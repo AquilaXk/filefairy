@@ -1,0 +1,59 @@
+{
+  "allowed": [
+    "MIT",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Apache-2.0",
+    "MPL-2.0",
+    "0BSD",
+    "MIT-0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "LGPL-3.0"
+  ],
+  "exceptions": {
+    "argparse@2.0.1": {
+      "license": "Python-2.0",
+      "reason": "Python Software Foundation licence: permissive, attribution only, no copyleft"
+    },
+    "caniuse-lite@1.0.30001812": {
+      "license": "CC-BY-4.0",
+      "reason": "Browser support data under CC-BY-4.0: attribution only, no copyleft"
+    },
+    "jstat@1.9.6": {
+      "license": "MIT",
+      "reason": "The lockfile entry has no licence field; the package ships an MIT LICENSE file (checked by hand at 1.9.6)"
+    },
+    "pako@1.0.11": {
+      "license": "(MIT AND Zlib)",
+      "reason": "Both parts are permissive: MIT plus the zlib licence for the ported deflate and inflate code"
+    },
+    "png-js@1.1.0": {
+      "license": "MIT",
+      "reason": "The lockfile entry has no licence field; the package ships an MIT LICENSE file (checked by hand at 1.1.0)"
+    }
+  },
+  "devAllowed": [
+    "BlueOak-1.0.0",
+    "Unlicense"
+  ],
+  "devExceptions": {
+    "buildcheck@0.0.7": {
+      "license": "MIT",
+      "reason": "Legacy npm licenses array omits lockfile license field; package ships an MIT LICENSE file"
+    },
+    "cpu-features@0.0.10": {
+      "license": "MIT",
+      "reason": "Legacy npm licenses array omits lockfile license field; package ships an MIT LICENSE file"
+    },
+    "occt-import-js@0.0.23": {
+      "license": "LGPL-2.1",
+      "reason": "Dev-only CAD test oracle; never bundled or shipped in any image (docs/licensing.md section 2.8)"
+    },
+    "ssh2@1.17.0": {
+      "license": "MIT",
+      "reason": "Legacy npm licenses array omits lockfile license field; package ships an MIT LICENSE file"
+    }
+  }
+}

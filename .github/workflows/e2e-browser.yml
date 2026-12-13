@@ -1,0 +1,137 @@
+name: Browser E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  browser-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      redis:
+        image: redis:7.4-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install FFmpeg for WebCodecs media checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Build Next.js server and worker bundles
+        run: npm run build && npm run build:worker
+
+      - name: Run two-tier Playwright E2E, browser accessibility, and WebCodecs suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          STORAGE_DIR="$(mktemp -d)"
+          WORKER_PID=""
+          WEB_PID=""
+          cleanup() {
+            if [ -n "$WEB_PID" ]; then kill "$WEB_PID" 2>/dev/null || true; fi
+            if [ -n "$WORKER_PID" ]; then kill "$WORKER_PID" 2>/dev/null || true; fi
+            rm -rf "${STORAGE_DIR:?}"
+          }
+          trap cleanup EXIT
+
+          NODE_ENV=production
+          WEB_EXECUTION_MODE=queue-only
+          REDIS_URL=redis://127.0.0.1:6379
+          APP_URL=http://127.0.0.1:3100
+          APP_ORIGIN=http://127.0.0.1:3100
+          TRUSTED_PROXIES=127.0.0.1/32
+          STORAGE_DRIVER=local
+          EASYCONVERT_STORAGE_DIR="$STORAGE_DIR"
+          STRICT_SANDBOX=false
+          JWT_SECRET="$(openssl rand -hex 32)"
+          KEY_HASH_PEPPER="$(openssl rand -hex 32)"
+          WEBHOOK_SECRET_KEK="$(openssl rand -hex 32)"
+          STORAGE_SIGNING_SECRET="$(openssl rand -hex 32)"
+          JOB_SECRET_KEK="$(openssl rand -hex 32)"
+          E2E_BASE_URL=http://127.0.0.1:3100
+          export NODE_ENV WEB_EXECUTION_MODE REDIS_URL APP_URL APP_ORIGIN TRUSTED_PROXIES STORAGE_DRIVER EASYCONVERT_STORAGE_DIR STRICT_SANDBOX JWT_SECRET KEY_HASH_PEPPER WEBHOOK_SECRET_KEK STORAGE_SIGNING_SECRET JOB_SECRET_KEK E2E_BASE_URL
+
+          node dist/worker.js > "$RUNNER_TEMP/e2e-worker.log" 2>&1 &
+          WORKER_PID=$!
+
+          npx next start --hostname 0.0.0.0 --port 3100 > "$RUNNER_TEMP/e2e-web.log" 2>&1 &
+          WEB_PID=$!
+
+          ready=false
+          for attempt in $(seq 1 60); do
+            if [ "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:3100/api/health || true)" = "200" ]; then
+              ready=true
+              echo "web ready after $attempt attempt(s)"
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo "web server did not become healthy" >&2
+            cat "$RUNNER_TEMP/e2e-web.log" >&2 || true
+            cat "$RUNNER_TEMP/e2e-worker.log" >&2 || true
+            exit 1
+          fi
+
+          worker_ready=false
+          for attempt in $(seq 1 40); do
+            if grep -q "Worker daemon online and listening for jobs" "$RUNNER_TEMP/e2e-worker.log" 2>/dev/null; then
+              worker_ready=true
+              echo "worker ready after $attempt attempt(s)"
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$worker_ready" != true ]; then
+            echo "worker did not become ready" >&2
+            cat "$RUNNER_TEMP/e2e-worker.log" >&2 || true
+            exit 1
+          fi
+
+          npm run test:e2e:stubbed
+          npm run test:e2e:a11y
+          npm run test:e2e:live
+          npm run test:e2e:webcodecs
+
+      - name: Upload Playwright report on failure
+        if: ${{ !cancelled() && failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7

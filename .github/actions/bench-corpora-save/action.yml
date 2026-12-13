@@ -1,0 +1,194 @@
+name: Save the public benchmark samples
+description: >-
+  Saves the verified downloads of the public sample sets (bench/corpus/remote-manifest.json) that ./.github/actions/bench-corpora
+  restores, whether the job passed or not, when a family actually wrote a file after the restore. Only updated families save a new
+  cache entry, and superseded entries for those families are deleted once the newly saved key is confirmed present in Actions caches.
+  Partial `.part` files are removed before checking or archiving.
+
+inputs:
+  families:
+    description: Comma-separated benchmark families the job measures (as for ./.github/actions/bench-corpora).
+    required: true
+  scope:
+    description: The kind of job that measures (parity-quality, parity-speed, office-image). A cache holds what its job downloaded, and a job of another kind that saved a later cache of the same manifest must not shadow it, because the restore takes the newest match.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Look for public samples written by this run
+      id: written
+      if: always()
+      shell: bash
+      env:
+        FAMILIES: ${{ inputs.families }}
+        SCOPE: ${{ inputs.scope }}
+      run: |
+        set -euo pipefail
+        marker="$RUNNER_TEMP/bench-corpora-$SCOPE-restored"
+        if [ ! -f "$marker" ]; then
+          echo "::warning::The restore marker is missing, so the samples of this run cannot be told from the restored ones; the public sample caches are not saved."
+          exit 0
+        fi
+        [ -n "$FAMILIES" ] || exit 0
+        IFS=',' read -r -a requested <<< "$FAMILIES"
+        for family in "${requested[@]+"${requested[@]}"}"; do
+          family="${family//[[:space:]]/}"
+          [ -n "$family" ] || continue
+          dir=".bench-corpora/$family"
+          [ -d "$dir" ] || continue
+          find "$dir" -type f -name '*.part' -delete
+          if [ -n "$(find "$dir" -type f -newer "$marker" -print -quit)" ]; then
+            echo "${family//-/_}=true" >> "$GITHUB_OUTPUT"
+          fi
+        done
+
+    - name: Save the image samples
+      id: save_image
+      if: always() && steps.written.outputs.image == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/image
+        key: bench-corpora-image-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the video samples
+      id: save_video
+      if: always() && steps.written.outputs.video == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/video
+        key: bench-corpora-video-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the audio samples
+      id: save_audio
+      if: always() && steps.written.outputs.audio == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/audio
+        key: bench-corpora-audio-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the compression samples
+      id: save_compression
+      if: always() && steps.written.outputs.compression == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/compression
+        key: bench-corpora-compression-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the document samples
+      id: save_document
+      if: always() && steps.written.outputs.document == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/document
+        key: bench-corpora-document-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the pdf-ops samples
+      id: save_pdf_ops
+      if: always() && steps.written.outputs.pdf_ops == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/pdf-ops
+        key: bench-corpora-pdf-ops-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the ebook samples
+      id: save_ebook
+      if: always() && steps.written.outputs.ebook == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/ebook
+        key: bench-corpora-ebook-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the font samples
+      id: save_font
+      if: always() && steps.written.outputs.font == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/font
+        key: bench-corpora-font-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the cad samples
+      id: save_cad
+      if: always() && steps.written.outputs.cad == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/cad
+        key: bench-corpora-cad-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the raw samples
+      id: save_raw
+      if: always() && steps.written.outputs.raw == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/raw
+        key: bench-corpora-raw-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the vector samples
+      id: save_vector
+      if: always() && steps.written.outputs.vector == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/vector
+        key: bench-corpora-vector-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Save the data samples
+      id: save_data
+      if: always() && steps.written.outputs.data == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .bench-corpora/data
+        key: bench-corpora-data-${{ inputs.scope }}-${{ hashFiles('bench/corpus/remote-manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    - name: Delete older sample caches for updated families
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SCOPE: ${{ inputs.scope }}
+        MANIFEST_HASH: ${{ hashFiles('bench/corpus/remote-manifest.json') }}
+        JOB_ID: ${{ github.job }}
+        SAVE_IMAGE: ${{ steps.save_image.outcome }}
+        SAVE_VIDEO: ${{ steps.save_video.outcome }}
+        SAVE_AUDIO: ${{ steps.save_audio.outcome }}
+        SAVE_COMPRESSION: ${{ steps.save_compression.outcome }}
+        SAVE_DOCUMENT: ${{ steps.save_document.outcome }}
+        SAVE_PDF_OPS: ${{ steps.save_pdf_ops.outcome }}
+        SAVE_EBOOK: ${{ steps.save_ebook.outcome }}
+        SAVE_FONT: ${{ steps.save_font.outcome }}
+        SAVE_CAD: ${{ steps.save_cad.outcome }}
+        SAVE_RAW: ${{ steps.save_raw.outcome }}
+        SAVE_VECTOR: ${{ steps.save_vector.outcome }}
+        SAVE_DATA: ${{ steps.save_data.outcome }}
+      run: |
+        set -euo pipefail
+        for entry in \
+          image:SAVE_IMAGE \
+          video:SAVE_VIDEO \
+          audio:SAVE_AUDIO \
+          compression:SAVE_COMPRESSION \
+          document:SAVE_DOCUMENT \
+          pdf-ops:SAVE_PDF_OPS \
+          ebook:SAVE_EBOOK \
+          font:SAVE_FONT \
+          cad:SAVE_CAD \
+          raw:SAVE_RAW \
+          vector:SAVE_VECTOR \
+          data:SAVE_DATA; do
+          family="${entry%%:*}"
+          var="${entry#*:}"
+          [ "${!var:-}" = "success" ] || continue
+          prefix="bench-corpora-${family}-${SCOPE}-"
+          keep="bench-corpora-${family}-${SCOPE}-${MANIFEST_HASH}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${JOB_ID}"
+          if ! response="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$prefix&ref=$GITHUB_REF&per_page=100")"; then
+            echo "::warning::could not list sample caches for $family"
+            continue
+          fi
+          if ! printf '%s\n' "$response" | jq -e --arg keep "$keep" 'any(.actions_caches[]?; .key == $keep)' >/dev/null; then
+            echo "::warning::skipping cache cleanup for $family because newly saved cache $keep was not found"
+            continue
+          fi
+          ids="$(printf '%s\n' "$response" | jq -r --arg keep "$keep" '.actions_caches[]? | select(.key != $keep and .id != null) | .id')"
+          for id in $ids; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || echo "::warning::could not delete cache $id"
+          done
+        done

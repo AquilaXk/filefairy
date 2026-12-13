@@ -1,0 +1,2518 @@
+{
+  "apiDocs": {
+    "metaTitle": "{topic} | Documentation de l'API FileFairy",
+    "toc": "Sur cette page",
+    "nav": {
+      "label": "Documentation de l'API",
+      "menu": "Menu de documentation",
+      "groups": {
+        "gettingStarted": "Prise en main",
+        "reference": "Référence de l'API"
+      }
+    },
+    "topics": {
+      "introduction": {
+        "nav": "Introduction",
+        "title": "Documentation de l'API",
+        "lead": "Convertissez des fichiers depuis votre code avec l'API FileFairy."
+      },
+      "quickstart": {
+        "nav": "Démarrage rapide",
+        "title": "Démarrage rapide",
+        "lead": "Créez une clé, convertissez un fichier et traitez un fichier volumineux via une tâche."
+      },
+      "convert": {
+        "nav": "Convertir",
+        "title": "Convertir",
+        "lead": "Convertissez un fichier en une seule requête."
+      },
+      "jobs": {
+        "nav": "Tâches",
+        "title": "Tâches",
+        "lead": "Créez, consultez, listez et annulez des tâches de conversion."
+      },
+      "uploads": {
+        "nav": "Envois",
+        "title": "Envois",
+        "lead": "Envoyez un fichier par morceaux lorsqu'il dépasse la taille d'une seule requête."
+      },
+      "downloads": {
+        "nav": "Téléchargements",
+        "title": "Téléchargements",
+        "lead": "Téléchargez le résultat d'une conversion."
+      },
+      "formats": {
+        "nav": "Formats",
+        "title": "Formats",
+        "lead": "Listez les formats pris en charge et les conversions entre eux."
+      },
+      "ocr-languages": {
+        "nav": "Langues OCR",
+        "title": "Langues OCR",
+        "lead": "Listez les langues prises en charge par la reconnaissance de texte."
+      },
+      "archives": {
+        "nav": "Archives",
+        "title": "Archives",
+        "lead": "Consultez le contenu d'une archive sans l'extraire."
+      },
+      "usage": {
+        "nav": "Utilisation",
+        "title": "Utilisation",
+        "lead": "Consultez le nombre de conversions restantes aujourd'hui."
+      },
+      "errors": {
+        "nav": "Erreurs",
+        "title": "Erreurs",
+        "lead": "Consultez un type de problème ou un code de refus de l'API."
+      }
+    },
+    "intro": {
+      "headings": {
+        "base-url": "URL de base",
+        "authentication": "Authentification",
+        "api-keys": "Clés API",
+        "scopes": "Portées",
+        "errors": "Erreurs",
+        "limits": "Limites",
+        "daily-allowance": "Crédits",
+        "request-rate": "Débit de requêtes",
+        "concurrent-conversions": "Conversions simultanées",
+        "file-size": "Taille de fichier"
+      },
+      "lead1": "Voici la documentation de la version 1 de l'API FileFairy, sous les chemins <code>/api/v1</code>. Envoyez un fichier et un format cible, puis récupérez le fichier converti.",
+      "lead2": "Cette page couvre l'URL de base, l'authentification, les erreurs et les limites. Le menu liste les points d'accès. Pour envoyer une première requête, suivez le <quickstart>Démarrage rapide</quickstart>.",
+      "lead3": "Chaque point d'accès est aussi décrit dans le <openapi>document OpenAPI</openapi> (JSON), utilisable par un client API ou un générateur de code.",
+      "baseUrl": "L'URL de base de l'API est <code>{origin}</code>. Chaque chemin de cette documentation part de cette adresse, par exemple <code>{origin}/api/v1/convert</code>.",
+      "authentication": "Chaque requête porte une clé API. Les rares points d'accès qui n'en demandent pas l'indiquent sur leur page.",
+      "apiKeys1": "Connectez-vous et créez une clé sur la page <keys>Clés API</keys> du tableau de bord. Une clé commence par <code>ec_live_</code> et n'est affichée qu'une seule fois lors de sa création.",
+      "apiKeys2": "Envoyez la clé dans l'en-tête <code>x-api-key</code> ou comme jeton Bearer dans l'en-tête <code>Authorization</code> :",
+      "apiKeys3": "Une clé peut être limitée à des adresses IP ou des plages CIDR et comporter une date d'expiration. Toute requête issue d'une autre adresse ou d'une clé expirée ou supprimée est refusée.",
+      "scopes": "Une clé détient une ou plusieurs portées. Chaque point d'accès indique la portée requise et renvoie 403 si elle manque.",
+      "scopeColumn": "Portée",
+      "allowsColumn": "Autorise",
+      "scopeAllows": {
+        "convert:write": "Convertir des fichiers, envoyer des fichiers, créer et annuler des tâches.",
+        "convert:read": "Afficher et lister les tâches, lire les langues OCR et le décalage d'un envoi.",
+        "storage:download": "Télécharger les résultats des conversions créées avec cette clé."
+      },
+      "errors1": "Une requête refusée ou en échec renvoie un statut 400 ou supérieur accompagné d'un corps de détails de problème (RFC 9457) de type <code>application/problem+json</code> :",
+      "problemFields": {
+        "type": "Référence URI identifiant le type de problème.",
+        "title": "Résumé court et lisible du type de problème.",
+        "status": "Code de statut HTTP généré pour cette occurrence.",
+        "detail": "Explication lisible propre à cette occurrence.",
+        "instance": "Référence URI identifiant cette occurrence précise.",
+        "invalidParams": "Liste des paramètres invalides en cas d'erreur de validation.",
+        "code": "Cause stable d'un refus de conversion d'une version à l'autre lorsque l'erreur en fournit une (par exemple `engine_unavailable`).",
+        "success": "Indicateur hérité de compatibilité (toujours false).",
+        "error": "Message d'erreur hérité reprenant detail."
+      },
+      "errors2": "Le champ <code>type</code> indique la cause, et certaines causes ajoutent leurs propres champs tels que <code>dailyLimit</code> et <code>remaining</code>. Quelques routes, dont <downloads>Téléchargements</downloads> et <usage>Utilisation</usage>, renvoient un JSON avec <code>success</code> à false et un champ <code>error</code>. Signification des statuts :",
+      "statuses": {
+        "400": "La requête est mal formée : champ manquant, format inconnu ou conversion non proposée.",
+        "401": "Aucune clé API, ou clé inconnue, expirée ou supprimée.",
+        "403": "La clé ne possède pas la portée requise ou la requête provient d'une adresse non autorisée.",
+        "404": "La tâche, l'envoi ou le fichier n'existe pas ou appartient à un autre compte.",
+        "409": "Une requête portant la même <code>Idempotency-Key</code> est encore en cours, ou la tâche ne peut plus être annulée.",
+        "413": "Le fichier ou la requête dépasse une limite ; detail indique laquelle.",
+        "415": "Le corps n'utilise pas le type accepté par ce point d'accès.",
+        "422": "La requête est bien formée mais impossible à traiter : document protégé, contenu incohérent avec l'extension ou <code>Idempotency-Key</code> réutilisée pour une autre requête.",
+        "429": "Le quota journalier est épuisé, la clé a dépassé son débit ou trop de conversions tournent en même temps. Consultez <code>Retry-After</code>.",
+        "500": "La conversion a échoué sur le serveur. Aucun crédit n'est débité.",
+        "503": "La conversion demande un moteur indisponible sur ce serveur.",
+        "504": "La conversion a dépassé son délai maximal. Envoyez-la plutôt comme tâche."
+      },
+      "limits": "Les crédits et les conversions simultanées sont comptés par compte quelle que soit la clé utilisée ; le débit de requêtes est compté par clé.",
+      "dailyAllowance1": "Les conversions consomment des crédits. La plupart utilisent {general, plural, one {# crédit} other {# crédits}}, les documents Office et iWork vers PDF utilisent {office, plural, one {# crédit} other {# crédits}} et PDF vers Office utilise {pdfToOffice, plural, one {# crédit} other {# crédits}} ; chaque minute de traitement entamée après la première ajoute 1 crédit. Un compte gratuit dispose de {daily} crédits par jour sur le serveur, réinitialisés à minuit UTC. Un pack ajoute des crédits sans expiration et un abonnement ajoute des crédits à chaque période de facturation ; les crédits d'abonnement sont consommés en premier. Seules les conversions réussies sont facturées.",
+      "dailyAllowance2": "Chaque réponse de conversion renvoie <code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code> et <code>RateLimit-Reset</code> (secondes avant la réinitialisation des crédits de période ; les crédits de pack ne se réinitialisent pas). <code>RateLimit-Limit</code> et <code>RateLimit-Remaining</code> cumulent les crédits de période et de pack. Sans crédit restant, la réponse est 429 avec <code>Retry-After</code>. Le point d'accès <usage>Utilisation</usage> retourne ces mêmes chiffres.",
+      "requestRate": "Une clé du plan gratuit accepte jusqu'à {burst} requêtes en rafale puis {perSecond} par seconde. Au-delà, l'API répond 429 avec <code>Retry-After</code>.",
+      "concurrentConversions": "Un compte du plan gratuit peut avoir jusqu'à {concurrent} conversions en file ou en cours simultanément. Toute demande supplémentaire reçoit 429 avec <code>Retry-After</code> sans consommer de crédit.",
+      "fileSize1": "Une seule requête transporte au plus {requestMax} de fichier et champs de formulaire. Un fichier jusqu'à {fileMax} s'envoie par morceaux via <uploads>Envois</uploads> puis se convertit via une <jobs>tâche</jobs>.",
+      "fileSize2": "<code>POST /api/v1/convert</code> convertit un fichier jusqu'à {syncMax} pendant l'attente de la requête ; un fichier plus grand est mis en file comme tâche avec le statut 202."
+    },
+    "quickstart": {
+      "headings": {
+        "create-a-key": "Créer une clé API",
+        "convert-a-file": "Convertir un fichier",
+        "convert-a-large-file": "Convertir un fichier volumineux",
+        "download-the-result": "Télécharger le résultat"
+      },
+      "lead": "Ce guide envoie un fichier à l'API et enregistre le résultat, d'abord en une requête directe puis via un envoi par morceaux et une tâche. Les commandes utilisent curl et lisent la clé dans la variable d'environnement <code>EASYCONVERT_API_KEY</code>.",
+      "createKey1": "Connectez-vous et ouvrez la page <keys>Clés API</keys> du tableau de bord. Créez une clé avec les portées <code>convert:write</code>, <code>convert:read</code> et <code>storage:download</code>.",
+      "createKey2": "Copiez la clé lorsqu'elle s'affiche ; elle n'apparaît qu'une seule fois. Conservez-la côté serveur et ne la placez jamais dans une page web ou une application cliente.",
+      "convert1": "Envoyez le fichier et le format cible sous forme de formulaire à <code>POST /api/v1/convert</code>. Avec <code>Accept: application/octet-stream</code>, la réponse contient directement le fichier converti :",
+      "convert2": "Sans cet en-tête, la réponse est un JSON avec le nom, la taille et <code>downloadUrl</code> du résultat. Voir <downloads>Téléchargements</downloads>.",
+      "convert3": "Un fichier dépassant {syncMax} n'est pas converti de façon synchrone : il est placé en file avec une réponse 202 contenant <code>jobId</code> et <code>statusUrl</code>. Poursuivez comme ci-dessous.",
+      "large1": "Une seule requête accepte au maximum {requestMax}. Envoyez un fichier plus volumineux par morceaux puis convertissez-le via une tâche :",
+      "largeStep1": "Démarrez un envoi direct. La réponse fournit une URL d'envoi pour chaque morceau.",
+      "largeStep2": "Envoyez chaque morceau avec <code>PUT</code> vers son URL et conservez le champ <code>ETag</code> de chaque réponse.",
+      "largeStep3": "Terminez l'envoi avec les numéros de morceaux et leurs ETag. La réponse renvoie le <code>storageKey</code> du fichier.",
+      "large2": "Créez une tâche pour le fichier stocké :",
+      "large3": "La réponse est 202 avec le <code>jobId</code>. Interrogez la tâche jusqu'à ce que <code>status</code> vaille <code>completed</code> ou <code>failed</code> ; une tâche terminée fournit le fichier dans <code>result.downloadUrl</code>. Avec <code>webhookUrl</code>, vous êtes notifié automatiquement.",
+      "download1": "Téléchargez le résultat depuis son <code>downloadUrl</code> avec votre clé :",
+      "download2": "Un résultat est supprimé peu après son téléchargement complet, ou après un délai s'il n'est pas téléchargé ; enregistrez-le dès qu'il est prêt."
+    },
+    "operation": {
+      "authentication": "Authentification",
+      "parameters": "Paramètres",
+      "requestBody": "Corps de la requête",
+      "response": "Réponse",
+      "errors": "Erreurs",
+      "example": "Exemple de requête",
+      "status": "Statut",
+      "meaning": "Signification",
+      "required": "requis",
+      "childProperties": "Afficher les propriétés imbriquées",
+      "mediaType": "En <code>{mediaType}</code> :",
+      "binaryBody": "Les octets du fichier.",
+      "copy": "Copier l'exemple",
+      "copied": "Exemple copié",
+      "in": {
+        "header": "en-tête",
+        "query": "requête",
+        "path": "chemin"
+      },
+      "access": {
+        "public": "Aucune. Tout le monde peut appeler ce point d'accès.",
+        "key": "Une clé API dans l'en-tête <code>x-api-key</code> ou <code>Authorization</code>.",
+        "keyScoped": "Une clé API dotée de la portée <code>{scopes}</code> dans l'en-tête <code>x-api-key</code> ou <code>Authorization</code>.",
+        "optionalKey": "Une clé API, ou aucune pour un fichier dont l'URL contrôle l'accès.",
+        "optionalKeyScoped": "Une clé API avec la portée <code>{scopes}</code> pour un fichier de compte. Un fichier créé sans compte n'en a pas besoin : son URL suffit."
+      }
+    },
+    "errors": {
+      "intro": "Le champ <code>type</code> d'un corps de détails de problème renvoie vers cette page, et la partie après <code>#</code> nomme le problème. Comparez sur ce nom stable entre versions. Certaines réponses ajoutent un <code>code</code> plus détaillé, listé après les types de problème.",
+      "problemTypesLead": "Chaque type de problème correspond à un seul code de statut.",
+      "codesLead": "Un même code peut apparaître avec plusieurs statuts selon la route. La signification reprend le texte affiché dans l'interface web.",
+      "typeColumn": "Type de problème",
+      "codeColumn": "Code",
+      "headings": {
+        "problem-types": "Types de problème",
+        "refusal-codes": "Codes de refus",
+        "codes-conversion": "Conversion",
+        "codes-urlImport": "Import par lien",
+        "codes-auth": "Connexion et comptes",
+        "codes-dashboard": "Tableau de bord",
+        "codes-billing": "Facturation"
+      },
+      "areas": {
+        "conversion": "Codes d'une conversion refusée ou en échec : réponse de requête ou échec enregistré sur une tâche.",
+        "urlImport": "Codes lors de l'import d'un fichier depuis un lien.",
+        "auth": "Codes d'inscription, de connexion et de confirmation d'adresse.",
+        "dashboard": "Codes du tableau de bord : fichiers, clés API et webhooks en échec.",
+        "billing": "Codes lors de l'achat de crédits et de la gestion d'un abonnement."
+      },
+      "meanings": {
+        "login_locked": "Trop de tentatives de connexion échouées. L'en-tête <code>Retry-After</code> indique le délai d'attente en secondes.",
+        "mail_rate_limited": "Trop de requêtes. L'en-tête <code>Retry-After</code> indique le délai d'attente en secondes.",
+        "file_too_large": "Un fichier importé depuis un lien peut mesurer au plus {limit}. Envoyez un fichier plus grand via un envoi par morceaux."
+      }
+    },
+    "operations": {
+      "convert-a-file": {
+        "title": "Convertir un fichier",
+        "lead": "Convertit un fichier pendant la requête. Envoyez le fichier et le format cible en formulaire. Avec <code>Accept: application/octet-stream</code> la réponse est le fichier converti ; sinon un JSON décrivant le résultat. Un gros fichier est mis en file comme tâche avec statut 202."
+      },
+      "create-a-job": {
+        "title": "Créer une tâche",
+        "lead": "Place une conversion en file et renvoie immédiatement l'identifiant de tâche pendant son exécution asynchrone. Utile pour un fichier issu de <uploads>Envois</uploads> (via <code>storageKey</code>) ou une conversion longue. Avec <code>webhookUrl</code>, la tâche envoie <code>job.completed</code> ou <code>job.failed</code> à la fin."
+      },
+      "show-a-job": {
+        "title": "Afficher une tâche",
+        "lead": "Renvoie le statut, l'avancement et, une fois terminée, le résultat d'une tâche."
+      },
+      "list-jobs": {
+        "title": "Lister les tâches",
+        "lead": "Liste les tâches du compte, avec filtrage optionnel par état."
+      },
+      "cancel-a-job": {
+        "title": "Annuler une tâche",
+        "lead": "Arrête une tâche en attente ou en cours. Une tâche annulée n'est pas facturée."
+      },
+      "start-a-direct-upload": {
+        "title": "Démarrer un envoi direct",
+        "lead": "Démarre un envoi par morceaux et renvoie une URL d'envoi par morceau, valable 15 minutes."
+      },
+      "upload-a-part": {
+        "title": "Envoyer un morceau",
+        "lead": "Envoie un morceau vers son URL dédiée. L'URL étant signée, aucune clé API n'est envoyée."
+      },
+      "complete-a-direct-upload": {
+        "title": "Terminer un envoi direct",
+        "lead": "Assemble les morceaux en un seul fichier et vérifie la cohérence avec son format. Renvoie le <code>storageKey</code> exploitable par une tâche."
+      },
+      "abort-a-direct-upload": {
+        "title": "Abandonner un envoi direct",
+        "lead": "Arrête un envoi et supprime les morceaux déjà reçus."
+      },
+      "create-a-resumable-upload": {
+        "title": "Créer un envoi reprenable",
+        "lead": "Démarre un envoi selon le protocole tus 1.0.0, reprenable après une coupure réseau. Une bibliothèque cliente tus gère ces requêtes."
+      },
+      "append-a-chunk": {
+        "title": "Ajouter un bloc",
+        "lead": "Ajoute des octets à un envoi reprenable à partir du décalage enregistré par le serveur."
+      },
+      "read-the-upload-offset": {
+        "title": "Lire le décalage d'envoi",
+        "lead": "Indique combien d'octets le serveur a reçus pour reprendre un envoi interrompu."
+      },
+      "terminate-a-resumable-upload": {
+        "title": "Clore un envoi reprenable",
+        "lead": "Arrête un envoi reprenable et supprime les données reçues."
+      },
+      "discover-the-upload-capabilities": {
+        "title": "Découvrir les capacités d'envoi",
+        "lead": "Renvoie la version tus, les extensions et la taille maximale acceptée dans les en-têtes."
+      },
+      "download-a-file": {
+        "title": "Télécharger un fichier",
+        "lead": "Télécharge un résultat à partir de la clé de son <code>downloadUrl</code>. Prend en charge une plage d'octets pour reprendre un téléchargement interrompu."
+      },
+      "list-formats": {
+        "title": "Lister les formats",
+        "lead": "Liste chaque format avec sa catégorie et les formats de sortie disponibles."
+      },
+      "list-ocr-languages": {
+        "title": "Lister les langues OCR",
+        "lead": "Liste les langues connues de la reconnaissance de texte et leur disponibilité sur ce serveur. Indiquez le code dans l'option <code>ocrLanguage</code>."
+      },
+      "inspect-an-archive": {
+        "title": "Inspecter une archive",
+        "lead": "Liste les entrées d'une archive avec leur taille et leur statut de chiffrement sans l'extraire."
+      },
+      "show-the-daily-allowance": {
+        "title": "Afficher les crédits",
+        "lead": "Renvoie les crédits utilisés dans la période courante, les crédits de pack, le solde restant et la prochaine date de réinitialisation."
+      }
+    }
+  },
+  "auth": {
+    "loginHeading": "Connexion",
+    "registerHeading": "Inscription",
+    "registerDocumentTitle": "Inscription | FileFairy",
+    "switchToRegister": "Pas encore de compte ? <link>S'inscrire</link>.",
+    "switchToLogin": "Déjà un compte ? <link>Se connecter</link>.",
+    "emailDivider": "ou",
+    "loading": "Chargement du formulaire de connexion",
+    "form": {
+      "google": "Continuer avec Google",
+      "name": "Nom complet",
+      "namePlaceholder": "Alex Morgan",
+      "email": "Adresse e-mail",
+      "emailPlaceholder": "alex@example.com",
+      "password": "Mot de passe",
+      "hidePassword": "Masquer le mot de passe",
+      "showPassword": "Afficher le mot de passe",
+      "confirmPassword": "Confirmer le mot de passe",
+      "acceptTerms": "J'accepte les <link>conditions d'utilisation</link>.",
+      "signIn": "Se connecter",
+      "createAccount": "Créer un compte",
+      "forgotPassword": "Mot de passe oublié ?"
+    },
+    "oauthErrors": {
+      "oauth_code_missing": "Demande d'authentification annulée ou code d'autorisation manquant.",
+      "oauth_denied": "La connexion avec Google a été annulée avant d'aboutir.",
+      "invalid_oauth_callback": "La demande de connexion n'est pas valide. Recommencez.",
+      "invalid_oauth_state": "État d'authentification invalide. Essayez de vous reconnecter.",
+      "oauth_exchange_failed": "Impossible de vérifier votre compte Google. Essayez de vous reconnecter.",
+      "account_linking_required": "Un compte existe déjà avec cet e-mail. Connectez-vous d'abord par mot de passe pour lier Google.",
+      "terms_required": "Pour créer un compte avec Google, ouvrez Inscription et acceptez d'abord les conditions d'utilisation.",
+      "terms_outdated": "Les conditions d'utilisation ont changé depuis l'ouverture de cette page. Rechargez la page puis acceptez-les à nouveau.",
+      "generic": "Échec de l'authentification. Veuillez réessayer de vous connecter."
+    },
+    "messages": {
+      "googleFailed": "Impossible de démarrer la connexion avec Google. Réessayez.",
+      "googleNetwork": "La connexion réseau a été interrompue et la connexion Google n'a pas démarré. Réessayez.",
+      "missingFields": "Remplissez tous les champs obligatoires.",
+      "passwordTooShort": "Le mot de passe doit contenir au moins 8 caractères.",
+      "passwordMismatch": "Les mots de passe ne correspondent pas.",
+      "signedIn": "Connecté. Redirection...",
+      "connection": "La connexion a été interrompue. Réessayez."
+    },
+    "forgot": {
+      "heading": "Réinitialiser le mot de passe",
+      "intro": "Saisissez l'adresse e-mail de votre compte. Si une réinitialisation est possible, un lien valable 10 minutes est envoyé.",
+      "submit": "Envoyer le lien de réinitialisation",
+      "sent": "Si un compte éligible correspond à cette adresse, un lien est en route. Il est valable 10 minutes et à usage unique. Vérifiez vos spams si besoin.",
+      "backToSignIn": "Retour à la connexion",
+      "connection": "La connexion a été interrompue. Réessayez."
+    },
+    "reset": {
+      "heading": "Choisir un nouveau mot de passe",
+      "intro": "Utilisez au moins 8 caractères. L'enregistrement déconnecte toutes les autres sessions.",
+      "newPassword": "Nouveau mot de passe",
+      "submit": "Enregistrer le mot de passe",
+      "done": "Votre mot de passe a été modifié. Connectez-vous avec le nouveau mot de passe.",
+      "toSignIn": "Aller à la connexion",
+      "noToken": "Ce lien est incomplet. Rouvrez le lien reçu par e-mail ou demandez-en un nouveau.",
+      "requestNew": "Demander un nouveau lien"
+    },
+    "checkMail": {
+      "heading": "Consultez votre boîte mail",
+      "text": "Nous avons envoyé un lien de vérification à <strong>{email}</strong>. Ouvrez-le pour finaliser l'inscription.",
+      "hint": "S'il n'arrive pas, vérifiez votre dossier de courriers indésirables.",
+      "toSignIn": "Aller à la connexion"
+    },
+    "verify": {
+      "heading": "Confirmer votre adresse e-mail",
+      "intro": "Confirmez que cette adresse vous appartient.",
+      "submit": "Confirmer l'adresse e-mail",
+      "confirmedHeading": "Adresse e-mail confirmée",
+      "confirmedText": "Vous pouvez maintenant utiliser vos crédits gratuits.",
+      "noToken": "Ce lien est incomplet. Rouvrez le lien reçu par e-mail.",
+      "toSignIn": "Aller à la connexion",
+      "toDashboard": "Aller au tableau de bord"
+    }
+  },
+  "converterPage": {
+    "formatConverter": "Convertisseur {format}",
+    "formatCardsLabel": "Formats",
+    "crossLinks": {
+      "from": {
+        "heading": "Convertir depuis {format}",
+        "intro": "Choisissez un format cible pour lancer une conversion {format}."
+      },
+      "to": {
+        "heading": "Convertir vers {format}",
+        "intro": "Choisissez un format source à convertir en {format}."
+      },
+      "pair": "{src} vers {tgt}",
+      "eyebrow": "Types de conversion",
+      "category": {
+        "eyebrow": "Convertisseurs disponibles",
+        "heading": "Convertisseurs {category}",
+        "intro": "Chaque format pris en charge dans cette catégorie dispose de son propre convertisseur."
+      }
+    }
+  },
+  "dashboard": {
+    "loading": "Chargement de la session...",
+    "dismissError": "Fermer l'erreur du tableau de bord",
+    "header": {
+      "heading": "Tableau de bord",
+      "tier": "Plan {tier}",
+      "provider": "Connecté avec <strong>{provider}</strong>",
+      "providers": {
+        "email": "E-mail",
+        "google": "Google"
+      },
+      "memberSince": "Membre depuis le {date}",
+      "signOut": "Déconnexion",
+      "sectionsLabel": "Sections du tableau de bord",
+      "tabs": {
+        "api": "Clés API",
+        "files": "Fichiers convertis",
+        "dlq": "Webhooks en échec",
+        "usage": "Utilisation et limites",
+        "security": "Sécurité"
+      }
+    },
+    "files": {
+      "heading": "Fichiers récents",
+      "intro": "Les fichiers de sortie temporaires sont supprimés après téléchargement ou à expiration de leur délai de conservation.",
+      "refresh": "Actualiser",
+      "emptyHeading": "Aucun fichier converti",
+      "emptyBody": "Les fichiers convertis avec votre compte ou vos clés API apparaissent ici.",
+      "openWorkbench": "Ouvrir le convertisseur",
+      "columns": {
+        "name": "Nom du fichier",
+        "format": "Format",
+        "size": "Taille",
+        "ttl": "Conservation",
+        "actions": "Actions"
+      },
+      "pair": "{src} vers {tgt}",
+      "downloadLabel": "Télécharger {name}",
+      "expiresIn": "Supprimé {when}",
+      "expiresSoon": "Supprimé bientôt",
+      "deleteLabel": "Supprimer {name}",
+      "deleteDialog": {
+        "title": "Supprimer le fichier",
+        "warning": "Un fichier supprimé ne peut plus être téléchargé.",
+        "name": "Nom du fichier",
+        "confirm": "Supprimer le fichier",
+        "cancel": "Annuler",
+        "close": "Fermer la fenêtre de suppression de fichier"
+      }
+    },
+    "quota": {
+      "unavailable": "Affiché une fois votre adresse e-mail confirmée.",
+      "used": "Crédits utilisés aujourd'hui",
+      "usedMonth": "Crédits utilisés sur la période",
+      "allowed": "/ {limit, number} crédits",
+      "remaining": "Crédits restants",
+      "callsLeft": "crédits restants",
+      "remainingNote": "Compte les crédits des conversions effectuées via vos clés API et sur le site. Les résultats sont supprimés automatiquement.",
+      "reset": "Réinitialisation quotidienne",
+      "resetMonth": "Réinitialisation par période",
+      "resetNote": "Les crédits journaliers sont réinitialisés à minuit UTC.",
+      "resetNoteMonth": "Les crédits d'abonnement sont réinitialisés au renouvellement."
+    },
+    "keys": {
+      "heading": "Clés API",
+      "intro": "Créez et supprimez des clés pour vos scripts et webhooks, chacune avec ses propres portées.",
+      "generate": "Nouvelle clé",
+      "defaultName": "Clé API de production",
+      "createHeading": "Nouvelle clé API",
+      "name": "Nom de la clé",
+      "namePlaceholder": "Backend de production",
+      "scopesLegend": "Portées",
+      "scopes": {
+        "convertWrite": "{scope} (envoyer et convertir)",
+        "convertRead": "{scope} (statut des tâches)",
+        "storageDownload": "{scope} (télécharger les résultats)"
+      },
+      "scopesRequired": "Sélectionnez au moins une portée pour générer une clé.",
+      "expiry": "Expiration de la clé",
+      "expiryChoices": {
+        "30d": "30 jours",
+        "60d": "60 jours",
+        "90d": "90 jours",
+        "1y": "1 an",
+        "never": "Aucune expiration"
+      },
+      "expiryNote": "Un webhook <code>key.expiring_soon</code> est envoyé 7 jours avant l'expiration.",
+      "acceptTerms": "J'accepte les <link>conditions d'utilisation</link>.",
+      "create": "Créer la clé API",
+      "cancel": "Annuler",
+      "generated": {
+        "label": "Clé API générée",
+        "copiedAnnouncement": "Clé secrète copiée.",
+        "generatedAnnouncement": "Clé API créée.",
+        "heading": "Clé API créée",
+        "body": "Copiez cette clé secrète maintenant. Seul son empreinte est enregistrée et le secret ne sera plus affiché.",
+        "inputLabel": "Clé secrète API générée",
+        "copyLabel": "Copier la clé API générée",
+        "copied": "Copiée",
+        "copy": "Copier la clé",
+        "dismiss": "Fermer"
+      },
+      "table": {
+        "noExpiry": "Jamais",
+        "neverUsed": "Jamais",
+        "expired": "Expirée",
+        "expiringIn": "Expire dans {days} j",
+        "emptyHeading": "Aucune clé API créée",
+        "emptyBody": "Générez une clé API pour authentifier vos requêtes de conversion automatisées.",
+        "columns": {
+          "name": "Nom et portées",
+          "prefix": "Préfixe",
+          "created": "Créée",
+          "expires": "Expire",
+          "lastUsed": "Dernier usage",
+          "actions": "Actions"
+        },
+        "allScopes": "toutes les portées (*)",
+        "deleteLabel": "Supprimer la clé API {name}"
+      },
+      "deleteDialog": {
+        "title": "Supprimer la clé API",
+        "warning": "La clé cesse de fonctionner dès sa suppression. Cette action est irréversible.",
+        "name": "Nom",
+        "prefix": "Préfixe",
+        "phraseLabel": "Saisissez le nom de la clé API pour confirmer : <code>{name}</code>",
+        "confirm": "Supprimer",
+        "pending": "Suppression",
+        "cancel": "Annuler",
+        "close": "Fermer la fenêtre de suppression de clé API"
+      }
+    },
+    "dlq": {
+      "heading": "Webhooks en échec",
+      "failedCount": "{count} en échec",
+      "intro": "Webhooks qui n'ont pas pu être livrés après toutes les tentatives. Inspectez la charge utile ou renvoyez-la.",
+      "refresh": "Actualiser",
+      "clear": "Tout effacer",
+      "dismissFeedback": "Fermer la notification webhook",
+      "emptyHeading": "Aucun webhook en échec",
+      "emptyBody": "Tous les webhooks ont été livrés.",
+      "columns": {
+        "event": "Événement",
+        "target": "URL cible",
+        "status": "Statut",
+        "failedAt": "Échec le",
+        "retries": "Tentatives",
+        "actions": "Actions"
+      },
+      "replayed": "RENVOYÉ",
+      "attempts": "{count} tentatives",
+      "inspectLabel": "Inspecter la charge utile de {event}",
+      "replayLabel": "Renvoyer le webhook {id}",
+      "replay": "Renvoyer",
+      "deleteLabel": "Supprimer le webhook en échec {id}",
+      "deleteDialog": {
+        "title": "Supprimer le webhook en échec",
+        "warning": "Un webhook supprimé ne pourra plus être renvoyé.",
+        "id": "ID du webhook",
+        "confirm": "Supprimer le webhook",
+        "cancel": "Annuler",
+        "close": "Fermer la fenêtre de suppression du webhook"
+      },
+      "clearDialog": {
+        "title": "Effacer les webhooks en échec",
+        "warning": "{count, plural, one {Le webhook en échec sera supprimé.} other {Les # webhooks en échec seront supprimés.}} Un webhook supprimé ne pourra plus être renvoyé.",
+        "confirm": "Tout effacer",
+        "cancel": "Annuler",
+        "close": "Fermer la fenêtre d'effacement des webhooks"
+      },
+      "dialog": {
+        "heading": "Charge utile du webhook",
+        "close": "Fermer l'aperçu de charge utile",
+        "target": "URL cible",
+        "error": "Erreur de livraison",
+        "payload": "JSON de la charge utile",
+        "copyLabel": "Copier le JSON de la charge utile",
+        "copied": "Copié",
+        "copy": "Copier la charge utile",
+        "copiedAnnouncement": "Charge utile du webhook copiée",
+        "replay": "Renvoyer maintenant",
+        "closeButton": "Fermer"
+      }
+    },
+    "usage": {
+      "heading": "Utilisation et limites",
+      "intro": "Votre offre, vos crédits et les règles de conservation.",
+      "tier": "Offre : {tier}",
+      "quota": "Crédits aujourd'hui",
+      "quotaMonth": "Crédits d'abonnement sur la période",
+      "remaining": "{count, plural, one {# crédit restant aujourd'hui} other {# crédits restants aujourd'hui}}",
+      "remainingMonth": "{count, plural, one {# crédit d'abonnement restant sur la période} other {# crédits d'abonnement restants sur la période}}",
+      "activeKeys": "Clés API actives",
+      "activeKeysNote": "Clés disposant de portées actives sur ce compte",
+      "reset": "Réinitialisation des crédits",
+      "nextReset": "Prochaine réinitialisation le {date}",
+      "resetDaily": "Les crédits journaliers sont réinitialisés chaque jour à minuit UTC",
+      "resetMonthly": "Les crédits d'abonnement sont réinitialisés au renouvellement",
+      "workbench": {
+        "heading": "Convertisseur web",
+        "free": "Conversions gratuites dans votre navigateur",
+        "local": "Certains formats sont convertis dans votre navigateur"
+      },
+      "api": {
+        "heading": "Politique API",
+        "scopes": "Portées par clé (<code>convert:write</code>, <code>convert:read</code>, <code>storage:download</code>)",
+        "isolation": "Un résultat est supprimé 10 minutes après téléchargement, ou au plus tard 1 heure après la conversion"
+      },
+      "reference": "Voir la référence OpenAPI",
+      "package": "Crédits de pack",
+      "packageNote": "{count, plural, =0 {Aucun crédit de pack} one {# crédit sans expiration} other {# crédits sans expiration}}",
+      "promo": "Crédits promotionnels",
+      "promoNote": "Utilisés avant les crédits de pack. Prochaine expiration : {date}.",
+      "promoNoteOpen": "Utilisés avant les crédits de pack. Sans expiration.",
+      "charges": {
+        "heading": "Débits récents",
+        "empty": "Aucune conversion n'a encore été débitée.",
+        "when": "Date",
+        "what": "Conversion",
+        "credits": "Crédits",
+        "extra": "{base, plural, one {# crédit} other {# crédits}} et {surcharge, number} pour le temps de traitement",
+        "batch": "Lot de fichiers",
+        "graph": "Tâche en plusieurs étapes",
+        "capture": "Site web vers {to}",
+        "tool": "{tool}",
+        "toolNames": {
+          "merge": "Fusionner PDF",
+          "archiveCreate": "Créer une archive",
+          "archiveExtract": "Extraire une archive",
+          "split": "Diviser PDF",
+          "rotate": "Pivoter PDF",
+          "protect": "Protéger PDF",
+          "unlock": "Déverrouiller PDF",
+          "watermark": "Filigrane PDF",
+          "extractPages": "Extraire des pages",
+          "deletePages": "Supprimer des pages",
+          "captureWebsite": "Capture de site web"
+        },
+        "pair": "{from} vers {to}",
+        "fromPackage": "{count, number} depuis votre pack",
+        "uncharged": "{count, number} dus et non débités"
+      }
+    },
+    "security": {
+      "heading": "Paramètres de sécurité",
+      "intro": "Gérez votre mot de passe de connexion et la suppression du compte.",
+      "password": {
+        "heading": "Mot de passe",
+        "intro": "Modifier votre mot de passe déconnecte toutes les autres sessions du compte.",
+        "oauthNotice": "Vous vous connectez avec Google. Gérez votre mot de passe dans les paramètres de votre compte Google.",
+        "currentLabel": "Mot de passe actuel",
+        "newLabel": "Nouveau mot de passe (8 caractères min.)",
+        "confirmLabel": "Confirmer le nouveau mot de passe",
+        "submit": "Mettre à jour le mot de passe",
+        "submitting": "Mise à jour…",
+        "saved": "Votre mot de passe a été mis à jour.",
+        "missing": "Saisissez votre mot de passe actuel et un nouveau mot de passe.",
+        "tooShort": "Utilisez au moins 8 caractères pour le nouveau mot de passe.",
+        "mismatch": "Les nouveaux mots de passe ne correspondent pas."
+      },
+      "delete": {
+        "heading": "Supprimer le compte",
+        "intro": "La suppression du compte est définitive et irréversible. Toutes les clés API, webhooks, fichiers conservés et historiques d'utilisation sont immédiatement effacés et tout abonnement actif est résilié.",
+        "open": "Supprimer le compte",
+        "close": "Fermer la fenêtre de suppression de compte",
+        "passwordLabel": "Mot de passe actuel",
+        "confirmEmailLabel": "Confirmez l'e-mail du compte ({email})",
+        "confirmPhraseLabel": "Saisissez <code>DELETE</code> pour confirmer",
+        "confirm": "Supprimer définitivement le compte",
+        "confirming": "Suppression…",
+        "cancel": "Annuler",
+        "draining": "Les conversions en cours ont été arrêtées. Sélectionnez à nouveau Supprimer définitivement le compte dans quelques secondes."
+      }
+    },
+    "guide": {
+      "heading": "Guide d'intégration",
+      "intro": "Envoyez des requêtes de conversion avec votre clé API.",
+      "languageLabel": "Langage du SDK",
+      "copyLabel": "Copier l'extrait d'intégration {language}",
+      "copied": "Copié",
+      "copy": "Copier",
+      "copiedAnnouncement": "Extrait d'intégration {language} copié"
+    },
+    "errors": {
+      "loadFiles": "Impossible de charger vos fichiers convertis. Réessayez dans un instant.",
+      "loadFilesNetwork": "La connexion a été interrompue et vos fichiers convertis n'ont pas pu être chargés. Réessayez.",
+      "loadDlq": "Impossible de charger les webhooks en échec. Réessayez dans un instant.",
+      "loadDlqNetwork": "La connexion a été interrompue et les webhooks en échec n'ont pas pu être chargés. Réessayez.",
+      "deleteFile": "Impossible de supprimer le fichier. Réessayez dans un instant.",
+      "deleteFileGone": "Le fichier a déjà été supprimé.",
+      "deleteFileNetwork": "La connexion a été interrompue et le fichier n'a pas été supprimé. Réessayez.",
+      "replaySucceeded": "Le webhook a été renvoyé.",
+      "replayFailed": "Impossible de renvoyer le webhook.",
+      "replayRequestFailed": "Impossible de demander le renvoi du webhook. Vérifiez votre connexion.",
+      "deleteDlq": "Impossible de supprimer le webhook. Réessayez dans un instant.",
+      "deleteDlqGone": "Le webhook a déjà été supprimé.",
+      "deleteDlqNetwork": "La connexion a été interrompue et le webhook n'a pas été supprimé. Réessayez.",
+      "clearDlq": "Impossible d'effacer les webhooks en échec. Réessayez dans un instant.",
+      "dlqCleared": "Tous les webhooks en échec ont été effacés.",
+      "clearDlqNetwork": "La connexion a été interrompue et les webhooks en échec n'ont pas été effacés. Réessayez.",
+      "loadKeys": "Impossible de charger vos clés API. Réessayez dans un instant.",
+      "loadKeysNetwork": "La connexion a été interrompue et vos clés API n'ont pas pu être chargées. Réessayez.",
+      "noScopes": "Sélectionnez au moins une portée avant de créer une clé API.",
+      "createKey": "Impossible de créer la clé API. Réessayez dans un instant.",
+      "createKeyNetwork": "La connexion a été interrompue et la clé API n'a pas été créée. Réessayez.",
+      "deleteKey": "Impossible de supprimer la clé API. Réessayez dans un instant.",
+      "deleteKeyGone": "Cette clé API n'existe plus.",
+      "deleteKeyNetwork": "La connexion a été interrompue et la clé API n'a pas été supprimée. Réessayez.",
+      "signOutNetwork": "La connexion a été interrompue et la déconnexion n'a pas abouti. Réessayez."
+    },
+    "emailNotice": {
+      "text": "Confirmez votre adresse e-mail pour utiliser vos crédits gratuits.",
+      "resend": "Renvoyer le lien",
+      "sent": "Le lien est en route. Il reste valable 24 heures.",
+      "connection": "La connexion a été interrompue. Réessayez."
+    }
+  },
+  "errorPage": {
+    "code": "Erreur",
+    "title": "Une erreur est survenue",
+    "description": "Une erreur inattendue est survenue lors de l'affichage de cette page.",
+    "retry": "Réessayer",
+    "home": "Retour à l'accueil"
+  },
+  "features": {
+    "directoryHeading": "Formats pris en charge",
+    "directoryIntro": "{categories} catégories, {formats} formats, {pairs} conversions.",
+    "extensionsHeading": "Formats {category}",
+    "pairsHeading": "Conversions {category} courantes",
+    "categoryNouns": {
+      "image": "image",
+      "document": "document",
+      "archive": "archive",
+      "video": "vidéo",
+      "audio": "audio",
+      "subtitle": "sous-titres",
+      "ebook": "livre numérique",
+      "spreadsheet": "tableur",
+      "presentation": "présentation",
+      "data": "données",
+      "vector": "vectoriel",
+      "font": "police",
+      "cad": "CAO et 3D"
+    },
+    "pairs": {
+      "png-webp": "Image web plus légère avec transparence",
+      "heic-jpg": "Photo ouvrable sur tout appareil",
+      "jpg-pdf": "PDF prêt pour l'impression",
+      "pdf-docx": "Document Word modifiable",
+      "docx-pdf": "PDF prêt pour l'impression",
+      "hwp-pdf": "Document Hangul en PDF",
+      "rar-zip": "Archive ZIP standard",
+      "7z-zip": "ZIP ouvrable partout",
+      "tar-zip": "Archive ZIP",
+      "mp4-mp3": "Audio extrait d'une vidéo",
+      "mkv-mp4": "MP4 pour navigateurs et mobiles",
+      "mov-mp4": "Vidéo MP4 H.264",
+      "wav-mp3": "MP3 plus compact",
+      "flac-mp3": "MP3 portable",
+      "m4a-wav": "Audio WAV non compressé",
+      "epub-pdf": "PDF paginé",
+      "mobi-epub": "Livre numérique EPUB",
+      "fb2-txt": "Export en texte brut",
+      "xlsx-csv": "Données tabulaires CSV",
+      "xlsx-pdf": "Feuille prête pour l'impression",
+      "ods-xlsx": "Classeur Excel",
+      "pptx-pdf": "Diapositives en PDF",
+      "pptx-html": "Diapositives pour navigateur",
+      "odp-pptx": "Diapositives PowerPoint",
+      "csv-json": "Tableau d'enregistrements JSON",
+      "yaml-json": "Fichier de configuration JSON",
+      "json-csv": "Données tabulaires CSV",
+      "svg-png": "Image PNG",
+      "ai-pdf": "Illustration vectorielle en PDF",
+      "eps-svg": "Vecteur SVG pour le web",
+      "ttf-woff2": "Police web WOFF2",
+      "otf-ttf": "Police TrueType",
+      "woff-ttf": "Police TrueType installable",
+      "dwg-pdf": "Plan en PDF",
+      "step-stl": "STL pour impression 3D",
+      "dxf-svg": "Plan 2D en SVG",
+      "srt-vtt": "Sous-titres pour lecteurs web",
+      "vtt-srt": "Sous-titres compatibles partout",
+      "ass-srt": "Sous-titres de dialogue simples"
+    },
+    "extensionsListed": "{count} listés"
+  },
+  "footer": {
+    "navLabel": "Pied de page",
+    "columns": {
+      "company": "Entreprise",
+      "resources": "Ressources",
+      "legal": "Mentions légales",
+      "contact": "Contact"
+    },
+    "copyright": "© 2026 FileFairy"
+  },
+  "formatDetail": {
+    "fallbackName": "Format {ext}",
+    "fallbackDesc": "{name} est un format de fichier pris en charge par de nombreux systèmes et convertisseurs."
+  },
+  "formatSelector": {
+    "defaultTitle": "Choisir un format",
+    "noTargets": "Aucun format de sortie pris en charge pour ce fichier.",
+    "noMatches": "Aucun format correspondant à \"{search}\"",
+    "searchLabel": "Rechercher un format",
+    "searchPlaceholder": "Rechercher un format...",
+    "formatName": "{format} {category, select, image {Image} document {Document} archive {Archive} video {Vidéo} audio {Audio} ebook {Livre numérique} spreadsheet {Tableur} presentation {Présentation} data {Données} vector {Vectoriel} font {Police} cad {CAO} other {Fichier}}",
+    "unknownFile": "Fichier inconnu"
+  },
+  "formatSpecs": {
+    "pdf": {
+      "desc": "PDF est un standard ouvert d'échange de documents électroniques. Texte, graphiques, images et polices conservent leur mise en page sur tout appareil."
+    },
+    "docx": {
+      "desc": "DOCX est le format de document de Microsoft Word. Il rassemble texte mis en forme, tableaux, graphiques, images et styles dans un seul fichier."
+    },
+    "doc": {
+      "desc": "DOC est l'ancien format de Microsoft Word 97 à 2003 contenant texte mis en forme, images et tableaux."
+    },
+    "csv": {
+      "desc": "CSV stocke des données tabulaires en texte brut, chaque champ étant séparé par une virgule ou un autre délimiteur."
+    },
+    "json": {
+      "desc": "JSON est un format texte pour données structurées composées de clés, valeurs, listes, nombres et chaînes."
+    },
+    "xlsx": {
+      "desc": "XLSX est le format de classeur Excel réunissant plusieurs feuilles, cellules, formules et formats numériques dans un fichier."
+    },
+    "xls": {
+      "desc": "XLS est l'ancien format de classeur d'Excel 97 à 2003 contenant feuilles, cellules et formules."
+    },
+    "pptx": {
+      "desc": "PPTX est le format de présentation PowerPoint regroupant diapositives, formes, images et notes dans un fichier."
+    },
+    "mp4": {
+      "desc": "MP4 réunit vidéo, audio et sous-titres dans un seul fichier. Il se compresse bien et se lit dans les navigateurs et sur la plupart des appareils."
+    },
+    "mp3": {
+      "desc": "MP3 est un format audio compressé avec perte lisible par presque tous les lecteurs et appareils."
+    },
+    "wav": {
+      "desc": "WAV est un format audio non compressé qui enregistre le son tel quel sans altération."
+    },
+    "aac": {
+      "desc": "AAC est un format audio avec perte conçu comme successeur du MP3, courant dans les fichiers MP4 et M4A."
+    },
+    "flac": {
+      "desc": "FLAC est un format audio libre sans perte. Un fichier compressé restitue une copie identique à l'original."
+    },
+    "ogg": {
+      "desc": "OGG est un conteneur ouvert pour l'audio Vorbis ou Opus, fréquent en diffusion et dans les jeux."
+    },
+    "m4a": {
+      "desc": "M4A est un format audio MPEG-4 pour AAC ou Apple Lossless, pouvant aussi inclure chapitres et pochette."
+    },
+    "png": {
+      "desc": "PNG est un format d'image sans perte prenant en charge palettes, niveaux de gris, transparence et jusqu'à 16 bits par canal."
+    },
+    "jpg": {
+      "desc": "JPG est le format standard pour les photographies, offrant des dégradés naturels tout en réduisant le poids du fichier."
+    },
+    "jpeg": {
+      "desc": "JPEG est un autre nom du format JPG utilisant la même compression photo standard."
+    },
+    "webp": {
+      "desc": "WebP est un format d'image pour le web prenant en charge compression avec et sans perte, transparence, profils de couleur et animation."
+    },
+    "avif": {
+      "desc": "AVIF est un format d'image basé sur la compression AV1, compatible 8, 10 et 12 bits ainsi que HDR."
+    },
+    "heic": {
+      "desc": "HEIC est un format photo compressé en HEVC (H.265) occupant environ la moitié du poids d'un JPEG standard."
+    },
+    "svg": {
+      "desc": "SVG est un format vectoriel dessiné par tracés, formes, texte et dégradés qui s'adapte à toute résolution."
+    },
+    "gif": {
+      "desc": "GIF est un format d'image jusqu'à 256 couleurs par image, utilisé pour les courtes animations en boucle."
+    },
+    "epub": {
+      "desc": "EPUB est un format de livre numérique au texte adaptable à l'écran, réunissant texte, styles, polices et sommaire."
+    },
+    "mobi": {
+      "desc": "MOBI est un format de livre numérique créé par Mobipocket pour liseuses à encre électronique."
+    },
+    "zip": {
+      "desc": "ZIP regroupe fichiers et dossiers en un seul fichier et compresse chaque entrée."
+    },
+    "rar": {
+      "desc": "RAR est un format d'archive offrant une forte compression, des données de récupération et le découpage en volumes."
+    },
+    "7z": {
+      "desc": "7Z est un format d'archive ouvert à forte compression doté du chiffrement AES-256."
+    },
+    "tar": {
+      "desc": "TAR regroupe fichiers et dossiers en un fichier sans les compresser, en conservant droits, propriétaires et dates."
+    },
+    "dxf": {
+      "desc": "DXF sert à échanger des plans entre logiciels CAO avec objets 2D et 3D, calques, blocs et courbes."
+    },
+    "ttf": {
+      "desc": "TTF est un format de police contenant contours de glyphes, tables de caractères, espacements et hinting."
+    },
+    "woff2": {
+      "desc": "WOFF2 est un format compressé de police web issu de polices TrueType ou OpenType."
+    }
+  },
+  "header": {
+    "homeLabel": "Accueil FileFairy",
+    "brandName": "FileFairy",
+    "primaryNavLabel": "Navigation principale",
+    "mobileNavLabel": "Navigation mobile",
+    "tools": "Outils",
+    "fileConverterTitle": "Convertisseur de fichiers",
+    "fileConverterDescription": "Convertissez entre plus de 300 formats : documents, images, audio, vidéo et archives.",
+    "toolGroups": {
+      "converters": "Convertisseurs",
+      "pdfTools": "Outils PDF",
+      "archives": "Archives",
+      "compressImages": "Compresser des images",
+      "websiteCapture": "Capture web"
+    },
+    "menuLabel": "Menu de navigation",
+    "openMenu": "Ouvrir le menu",
+    "closeMenu": "Fermer le menu",
+    "api": "API"
+  },
+  "hero": {
+    "fileInputLabel": "Sélectionner des fichiers à convertir",
+    "title": {
+      "pair": "Convertisseur {src} vers {tgt}",
+      "source": "Convertisseur {src}",
+      "target": "Convertir en {tgt}",
+      "default": "Convertisseur de fichiers"
+    },
+    "subtitle": {
+      "pair": "Convertissez des fichiers {src} en {tgt} en ligne.",
+      "source": "Convertissez des fichiers {src} dans tout format en ligne.",
+      "default": "Importez un fichier et choisissez le format souhaité. Documents, images, audio, vidéo, archives et plus."
+    },
+    "operations": {
+      "merge": {
+        "fileInputLabel": "Sélectionner des fichiers à fusionner",
+        "heading": "Sélectionnez les fichiers à fusionner",
+        "selectFile": "Sélectionner des fichiers"
+      },
+      "compress": {
+        "fileInputLabel": "Sélectionner des fichiers à compresser",
+        "heading": "Sélectionnez votre fichier à compresser",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "ocr": {
+        "fileInputLabel": "Sélectionner des fichiers pour lire le texte",
+        "heading": "Sélectionnez votre fichier pour lire son texte",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "pdfa": {
+        "fileInputLabel": "Sélectionner des fichiers à convertir en PDF/A",
+        "heading": "Sélectionnez votre fichier à convertir en PDF/A",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "archiveCreate": {
+        "fileInputLabel": "Sélectionner des fichiers à archiver",
+        "heading": "Sélectionnez les fichiers à archiver",
+        "selectFile": "Sélectionner des fichiers"
+      },
+      "archiveExtract": {
+        "fileInputLabel": "Sélectionner une archive à extraire",
+        "heading": "Sélectionnez votre archive",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "splitPdf": {
+        "fileInputLabel": "Sélectionner un PDF à diviser",
+        "heading": "Sélectionnez le PDF à diviser",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "rotatePdf": {
+        "fileInputLabel": "Sélectionner un PDF à pivoter",
+        "heading": "Sélectionnez le PDF à pivoter",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "protectPdf": {
+        "fileInputLabel": "Sélectionner un PDF à protéger",
+        "heading": "Sélectionnez le PDF à protéger",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "unlockPdf": {
+        "fileInputLabel": "Sélectionner un PDF à déverrouiller",
+        "heading": "Sélectionnez le PDF à déverrouiller",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "watermarkPdf": {
+        "fileInputLabel": "Sélectionner un PDF pour filigrane",
+        "heading": "Sélectionnez le PDF à filigraner",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "extractPdfPages": {
+        "fileInputLabel": "Sélectionner un PDF pour extraire des pages",
+        "heading": "Sélectionnez le PDF dont extraire des pages",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "deletePdfPages": {
+        "fileInputLabel": "Sélectionner un PDF pour supprimer des pages",
+        "heading": "Sélectionnez le PDF dont supprimer des pages",
+        "selectFile": "Sélectionner un fichier"
+      }
+    },
+    "dropzone": {
+      "heading": "Sélectionnez votre fichier à convertir",
+      "hint": "ou déposez vos fichiers ici",
+      "selectFile": "Sélectionner un fichier",
+      "moreSources": "Autres sources de fichiers",
+      "sourcesMenu": "Sources de fichiers",
+      "fromDevice": "Depuis l'appareil",
+      "fromUrl": "Depuis une URL",
+      "autoDeleted": "Fichiers supprimés automatiquement",
+      "paidCredits": "Crédits de votre pack ou abonnement",
+      "dailyCredits": "{count, plural, one {# crédit} other {# crédits}} par jour"
+    }
+  },
+  "home": {
+    "security": {
+      "heading": "Sécurité et gestion des données",
+      "intro": "Vos fichiers servent uniquement à la conversion demandée puis sont supprimés.",
+      "tls": {
+        "heading": "Chiffrement en transit",
+        "body": "Les envois et téléchargements transitent en HTTPS."
+      },
+      "sandbox": {
+        "heading": "Traitement isolé",
+        "body": "Les conversions s'exécutent dans votre navigateur ou dans des processus serveur isolés."
+      },
+      "cleanup": {
+        "heading": "Suppression automatique",
+        "body": "Les fichiers envoyés sont supprimés 10 minutes après leur dernière tâche ; les résultats 10 minutes après téléchargement ou 1 heure après conversion."
+      }
+    },
+    "api": {
+      "heading": "API et traitements par lots",
+      "intro": "Combinez import, conversion et export dans une seule tâche et recevez le résultat par webhook.",
+      "copiedAnnouncement": "Exemple API copié",
+      "copyLabel": "Copier l'exemple API",
+      "explore": "Explorer l'API"
+    },
+    "quality": {
+      "heading": "Qualité de conversion",
+      "intro": "Nous évaluons nos sorties chaque jour.",
+      "measured": {
+        "heading": "Comparé chaque jour",
+        "body": "Nous convertissons les mêmes fichiers de test avec des outils de référence et comparons qualité et temps de traitement."
+      },
+      "options": {
+        "heading": "Options par format",
+        "body": "Qualité d'image, débit audio, définition vidéo et autres réglages adaptés au fichier."
+      }
+    }
+  },
+  "infoPages": {
+    "about": {
+      "purpose": {
+        "heading": "Un outil dédié à la conversion de fichiers",
+        "body": "FileFairy convertit {count} formats : documents, tableurs, présentations, images (RAW compris), graphiques vectoriels, plans CAO, audio, vidéo, polices, livres numériques et archives."
+      },
+      "architecture": {
+        "heading": "Conversion navigateur et serveur",
+        "body": "Certains formats sont convertis dans votre navigateur. Les autres transitent via une connexion chiffrée et sont traités sur nos serveurs dans un environnement isolé. Chaque résultat est supprimé 10 minutes après téléchargement ou au bout d'une heure."
+      },
+      "contact": {
+        "heading": "Contact",
+        "page": "Page de contact"
+      }
+    },
+    "security": {
+      "transport": {
+        "heading": "Chiffrement en transit",
+        "body": "Tout le trafic utilise HTTPS. Les requêtes d'un navigateur connecté sont vérifiées contre la falsification et les programmes appellent l'API avec des clés à portées limitées. {count} formats sont pris en charge."
+      },
+      "isolation": {
+        "heading": "Traitement isolé",
+        "body": "Les conversions locales restent dans votre navigateur. Les conversions serveur s'exécutent dans des processus séparés avec ressources limitées, contrôle des entrées, limites de taille d'archive et suppression automatique."
+      }
+    },
+    "accessibility": {
+      "conformance": {
+        "heading": "Conformité",
+        "body": "FileFairy vise la conformité WCAG 2.1 niveau AA sur ordinateur, tablette et mobile, en thèmes clair et sombre."
+      },
+      "keyboard": {
+        "heading": "Navigation au clavier",
+        "body": "Chaque commande interactive est utilisable au clavier seul. Un lien d'évitement mène à <code>#main-content</code>, le focus reste visible, les sélecteurs et onglets gèrent flèches et tabulation et les modales utilisent HTML natif <code>'<'dialog></code> avec fermeture par <code>Escape</code>."
+      },
+      "landmarks": {
+        "heading": "Lecteurs d'écran",
+        "body": "Les pages exposent des repères sémantiques <code>'<'header></code>, <code>'<'nav></code>, <code>'<'main></code> et <code>'<'footer></code>, une hiérarchie de titres de <code>h1</code> à <code>h3</code>, des balises <code>'<'label htmlFor></code> associées, des noms <code>aria-label</code> sur les boutons icônes et des zones d'état pour la progression."
+      },
+      "contrast": {
+        "heading": "Contraste, animation et zoom",
+        "body": "Le texte respecte un contraste d'au moins 4.5:1 et les bordures de champ au moins 3:1 en clair et en sombre. Les champs emploient au moins 16 px, les boutons principaux offrent une cible tactile de 44 px, les pages s'adaptent à 390 px et 200 % de zoom sans défilement horizontal et respectent <code>prefers-reduced-motion</code>."
+      },
+      "feedback": {
+        "heading": "Retours",
+        "body": "Si vous rencontrez un obstacle d'accessibilité sur une page FileFairy ou dans l'API, écrivez-nous pour reproduire et corriger le problème.",
+        "link": "support@aquilaxk.site (Retour accessibilité)"
+      }
+    },
+    "contact": {
+      "heading": "Nous contacter",
+      "intro": "Envoyez vos questions sur les formats, les résultats de conversion ou l'API.",
+      "email": {
+        "heading": "E-mail d'assistance",
+        "body": "Écrivez-nous pour toute question technique, sur l'API ou toute suggestion."
+      },
+      "bugs": {
+        "heading": "Signaler un bug",
+        "body": "Un résultat semble incorrect ? Envoyez les étapes de reproduction ainsi qu'un fichier d'exemple sans donnée sensible.",
+        "link": "Signaler un bug"
+      }
+    }
+  },
+  "languageSwitcher": {
+    "label": "Langue",
+    "currentLabel": "Langue : {language}"
+  },
+  "layout": {
+    "skipToContent": "Aller au contenu principal"
+  },
+  "legal": {
+    "effective": "En vigueur le {date}",
+    "contents": "Sommaire",
+    "englishFallbackNotice": "Ce document juridique est fourni en anglais, version qui fait foi."
+  },
+  "meta": {
+    "site": {
+      "title": "FileFairy | Convertisseur de fichiers en ligne",
+      "description": "Convertissez documents, images, audio, vidéo, tableurs, données et archives en ligne. Transferts chiffrés et suppression automatique."
+    },
+    "home": {
+      "title": "FileFairy | Convertisseur de fichiers en ligne",
+      "description": "Convertissez documents, images, audio, vidéo, tableurs, données et archives en ligne. Transferts chiffrés et suppression automatique."
+    },
+    "auth": {
+      "title": "Connexion | FileFairy",
+      "description": "Connectez-vous ou créez un compte FileFairy pour gérer vos clés API, webhooks et historique de conversions."
+    },
+    "dashboard": {
+      "title": "Tableau de bord | FileFairy",
+      "description": "Gérez les clés API, fichiers convertis, webhooks et limites d'utilisation de votre compte FileFairy."
+    },
+    "apiDocs": {
+      "title": "Documentation de l'API | FileFairy",
+      "description": "Documentation de l'API FileFairy : URL de base, clés API, erreurs, limites et chaque point d'accès avec requête et réponse."
+    },
+    "converter": {
+      "title": "{title} | FileFairy"
+    },
+    "legal": {
+      "title": "{title} | FileFairy"
+    },
+    "notFound": {
+      "title": "Page introuvable | FileFairy",
+      "description": "Désolé, la page que vous recherchez est introuvable."
+    },
+    "passwordReset": {
+      "title": "Réinitialiser le mot de passe | FileFairy",
+      "description": "Réinitialisez le mot de passe de votre compte FileFairy ou confirmez votre adresse e-mail."
+    },
+    "emailVerification": {
+      "title": "Confirmer l'adresse e-mail | FileFairy",
+      "description": "Confirmez l'adresse e-mail de votre compte FileFairy."
+    },
+    "pricing": {
+      "title": "Tarifs | FileFairy",
+      "description": "FileFairy est gratuit. Découvrez les crédits, le quota journalier gratuit, les packs, abonnements et limites de chaque offre."
+    }
+  },
+  "options": {
+    "modal": {
+      "heading": "Options de conversion",
+      "subtitle": "{filename} ({src} vers {tgt})",
+      "targetFallback": "CIBLE",
+      "close": "Fermer les options",
+      "noOptions": "Cette paire de formats ne comporte aucune option réglable.",
+      "reset": "Réinitialiser",
+      "apply": "Appliquer les options"
+    },
+    "trim": {
+      "start": "Début de découpe (HH:MM:SS)",
+      "end": "Fin de découpe (HH:MM:SS)"
+    },
+    "image": {
+      "heading": "Réglages d'image",
+      "width": "Largeur (px)",
+      "height": "Hauteur (px)",
+      "original": "Originale",
+      "fit": "Redimensionnement",
+      "fitAuto": "Automatique (contenir au redimensionnement)",
+      "fitChoices": {
+        "contain": "Contenir",
+        "cover": "Couvrir",
+        "fill": "Étirer pour remplir",
+        "inside": "Ajuster à l'intérieur"
+      },
+      "quality": "Qualité",
+      "stripMetadata": "Supprimer les métadonnées EXIF, GPS et appareil photo"
+    },
+    "video": {
+      "heading": "Réglages vidéo",
+      "codec": "Codec vidéo",
+      "codecAuto": "Automatique (défaut du format)",
+      "codecs": {
+        "h264": "H.264 (AVC)",
+        "hevc": "H.265 (HEVC)",
+        "vp9": "VP9",
+        "av1": "AV1",
+        "prores": "Apple ProRes"
+      },
+      "fps": "Images par seconde (FPS)",
+      "fpsKeep": "Conserver les FPS d'origine",
+      "fpsValue": "{fps} fps",
+      "maxWidth": "Largeur max (px)",
+      "maxHeight": "Hauteur max (px)",
+      "original": "Originale"
+    },
+    "audio": {
+      "heading": "Réglages audio",
+      "codec": "Codec audio",
+      "codecAuto": "Automatique pour le format",
+      "codecs": {
+        "aac": "AAC",
+        "mp3": "MP3",
+        "opus": "Opus",
+        "flac": "FLAC (sans perte)",
+        "vorbis": "Vorbis",
+        "pcm": "PCM 16 bits"
+      },
+      "bitrate": "Débit audio",
+      "bitrateAuto": "Automatique (défaut du format)",
+      "kbps": "{value} kbps",
+      "sampleRate": "Fréquence d'échantillonnage",
+      "sampleRateKeep": "Conserver la fréquence source",
+      "hertz": "{value} Hz",
+      "channels": "Canaux",
+      "channelsKeep": "Conserver les canaux source",
+      "channelChoices": {
+        "mono": "Mono (1.0)",
+        "stereo": "Stéréo (2.0)",
+        "surround51": "Surround (5.1)",
+        "surround71": "Surround (7.1)"
+      },
+      "gain": "Volume"
+    },
+    "document": {
+      "heading": "Réglages de document",
+      "pages": "Plage de pages",
+      "pagesPlaceholder": "Toutes les pages (ex. 1-5)",
+      "orientation": "Orientation",
+      "orientationAuto": "Automatique (selon source)",
+      "portrait": "Portrait",
+      "landscape": "Paysage",
+      "ocrAutomatic": "L'OCR s'exécute automatiquement pour les sorties XML consultables.",
+      "ocrEnable": "Activer la reconnaissance de texte OCR",
+      "ocrDeskew": "Redresser les pages inclinées",
+      "ocrDeskewHelp": "Remet de niveau les numérisations inclinées avant enregistrement afin que le texte se lise dans le bon ordre.",
+      "ocrLanguage": "Langue OCR",
+      "ocrLanguages": {
+        "eng": "Anglais",
+        "auto": "Détection automatique",
+        "kor": "Coréen",
+        "jpn": "Japonais",
+        "chi_sim": "Chinois (simplifié)",
+        "deu": "Allemand",
+        "fra": "Français",
+        "spa": "Espagnol"
+      },
+      "pdfOptimize": "Optimisation PDF",
+      "pdfOptimizeAuto": "Standard",
+      "pdfOptimizeProfiles": {
+        "web": "Web (150 DPI)",
+        "print": "Impression (300 DPI)",
+        "archive": "Archive",
+        "max": "Compression maximale (72 DPI)"
+      },
+      "pdfa": "Conformité PDF/A",
+      "pdfaProfiles": {
+        "pdfa-1b": "PDF/A-1b",
+        "pdfa-2b": "PDF/A-2b",
+        "pdfa-3b": "PDF/A-3b"
+      }
+    },
+    "password": {
+      "zipConstraint": "Les mots de passe ZIP acceptent jusqu'à 99 caractères ASCII imprimables.",
+      "placeholder": "Laissez vide si aucun mot de passe n'est requis",
+      "encrypt": {
+        "heading": "Chiffrement d'archive",
+        "label": "Mot de passe de l'archive de sortie ({tgt})",
+        "helper": "Mot de passe AES-256 facultatif pour protéger l'archive."
+      },
+      "reencrypt": {
+        "heading": "Mot de passe et rechiffrement d'archive",
+        "label": "Mot de passe d'archive ({src} vers {tgt})",
+        "sourceFallback": "Source",
+        "helper": "Déverrouille une archive {src} chiffrée et chiffre l'archive {tgt} de sortie avec ce mot de passe."
+      },
+      "decrypt": {
+        "heading": "Déchiffrement PDF",
+        "label": "Mot de passe d'ouverture (PDF)",
+        "helper": "Saisissez le mot de passe d'ouverture si le PDF source est chiffré."
+      },
+      "errors": {
+        "zipCharset": "Les mots de passe ZIP acceptent uniquement de 1 à 99 caractères ASCII imprimables.",
+        "forbiddenChars": "Les mots de passe ne peuvent pas contenir de retours à la ligne ou caractères invalides.",
+        "tooLong": "Les mots de passe doivent comporter 256 caractères au plus."
+      }
+    },
+    "data": {
+      "heading": "Réglages de tableaux et données",
+      "delimiter": "Délimiteur de champ",
+      "delimiterAuto": "Automatique (selon format)",
+      "delimiters": {
+        "comma": "Virgule (,)",
+        "semicolon": "Point-virgule (;)",
+        "tab": "Tabulation (\\t)",
+        "pipe": "Barre verticale (|)"
+      },
+      "sheetIndex": "Index de feuille (à partir de 0)",
+      "sheetIndexPlaceholder": "0 (première feuille)"
+    },
+    "archive": {
+      "heading": "Compression d'archive",
+      "level": "Niveau de compression",
+      "levelValue": "Niveau {level}"
+    },
+    "vectorize": {
+      "heading": "Vectorisation",
+      "preset": "Préréglage",
+      "presetChoices": {
+        "none": "aucun",
+        "bw": "nb",
+        "poster": "affiche",
+        "photo": "photo"
+      },
+      "presetDescriptions": {
+        "bw": "Dessin au trait noir et blanc.",
+        "poster": "Graphismes plats à peu de couleurs.",
+        "photo": "Photographies."
+      },
+      "mode": "Mode",
+      "modeChoices": {
+        "spline": "courbes",
+        "polygon": "polygone",
+        "pixel": "pixel"
+      },
+      "modeDescriptions": {
+        "spline": "Courbes lisses.",
+        "polygon": "Bords droits.",
+        "pixel": "Garde les bords nets pour le pixel art."
+      },
+      "hierarchical": "Calques",
+      "hierarchicalChoices": {
+        "stacked": "empilés",
+        "cutout": "découpés"
+      },
+      "hierarchicalDescriptions": {
+        "stacked": "Calques superposés dans l'ordre de dessin.",
+        "cutout": "Mosaïque sans espace à bords partagés."
+      },
+      "advanced": "Avancé",
+      "fieldWithUnit": "{field} ({unit})",
+      "unitPixels": "px",
+      "unitBits": "bits",
+      "unitStep": "pas",
+      "unitColors": "couleurs",
+      "unitDecimals": "déc",
+      "filterSpeckle": "Filtre de taches",
+      "filterSpeckleHint": "Écarte les taches inférieures à cette taille en pixels ({min} à {max}). Augmentez pour retirer le bruit de scan et les artefacts JPEG.",
+      "colorPrecision": "Détail des couleurs",
+      "colorPrecisionHint": "Bits significatifs par canal RGB ({min} à {max}). Des valeurs basses donnent moins de couleurs et des aplats plus simples.",
+      "colorPrecisionNotApplied": "Le préréglage noir et blanc trace deux couleurs, ce réglage ne s'applique donc pas.",
+      "gradientStep": "Pas de dégradé",
+      "gradientStepHint": "Écart de couleur entre couches de dégradé ({min} à {max}). Des valeurs élevées regroupent les nuances subtiles.",
+      "gradientStepNotApplied": "S'applique uniquement au tracé par groupes de couleurs.",
+      "maxColors": "Couleurs max",
+      "maxColorsOff": "Illimité",
+      "maxColorsHint": "Limite la palette de sortie dans OKLab ({min} à {max}) et fusionne les formes voisines de même couleur.",
+      "maxColorsNotApplied": "Ne s'applique pas en mode noir et blanc ni avec une palette fixe.",
+      "simplify": "Simplifier",
+      "simplifyOff": "Désactivé",
+      "simplifyHint": "Ajuste les courbes à cette distance en pixels avec un minimum de points. Essayez 1 à 2.5 pour alléger le fichier.",
+      "simplifyNotApplied": "S'applique uniquement en mode courbes.",
+      "pathPrecision": "Décimales de tracé",
+      "pathPrecisionHint": "Nombre de décimales écrites pour les coordonnées de tracé ({min} à {max}).",
+      "adaptive": "Seuil de luminosité adaptatif",
+      "adaptiveHint": "Compare chaque pixel à la luminosité locale pour isoler les traits sombres sur des scans ombragés.",
+      "adaptiveNotApplied": "S'applique uniquement au tracé noir et blanc."
+    }
+  },
+  "plans": {
+    "fileLimit": "Jusqu'à {size} par fichier",
+    "exactBytes": "{count, number} octets",
+    "tooLarge": "La taille de {size} dépasse la limite de {limit} pour {plan, select, anonymous {l'usage anonyme} free {l'offre gratuite} other {une offre payante}}.",
+    "nextPlanAllows": "Une offre payante autorise des fichiers jusqu'à {limit}.",
+    "tier": {
+      "free": "Gratuit",
+      "paid": "Payant"
+    }
+  },
+  "queue": {
+    "status": {
+      "converting": "Conversion des fichiers en file...",
+      "empty": "Aucun fichier dans la file",
+      "oversize": "{count, plural, one {# fichier dépasse la taille limite. Retirez-le pour continuer.} other {# fichiers dépassent la taille limite. Retirez-les pour continuer.}}",
+      "unconvertible": "{count, plural, one {# fichier ne peut pas être converti. Retirez-le pour continuer.} other {# fichiers ne peuvent pas être convertis. Retirez-les pour continuer.}}",
+      "chooseFormat": "Choisissez un format de sortie pour continuer",
+      "fixOptions": "Mettez à jour les options de mot de passe ou le format de sortie pour continuer.",
+      "complete": "Conversion terminée pour {count, plural, one {# fichier} other {# fichiers}}",
+      "failed": "{count, plural, one {# fichier a échoué} other {# fichiers ont échoué}}. Relancez la conversion ou retirez-les pour continuer.",
+      "ready": "{count, plural, one {# fichier prêt} other {# fichiers prêts}} à convertir"
+    },
+    "convertAllTo": "Tout convertir en",
+    "chooseFormat": "Choisir un format",
+    "convertAllTitle": "Convertir tous les fichiers compatibles en",
+    "filesInQueue": "{count, plural, one {# fichier dans la file} other {# fichiers dans la file}}",
+    "clearAll": "Tout effacer",
+    "dismissZipError": "Fermer l'erreur d'archive",
+    "addMore": "Ajouter d'autres fichiers",
+    "downloadAll": "Tout télécharger (.zip)",
+    "converting": "Conversion...",
+    "convert": "Convertir",
+    "row": {
+      "unchanged": "Déjà optimisé",
+      "uploadingLabel": "Envoi de {name}",
+      "convertingLabel": "Conversion de {name}",
+      "uploading": "Envoi...",
+      "done": "Terminé",
+      "download": "Télécharger",
+      "failed": "Échec",
+      "targetLabel": "{name} : convertir {src} en {tgt}, {state, select, uploading {envoi} converting {conversion} completed {terminé} failed {échec} blocked {impossible à convertir} other {prêt}}",
+      "chooseTargetLabel": "{name} : choisir un format pour {src}",
+      "selectFormat": "Choisir un format",
+      "selectorTitle": "Convertir {format} en",
+      "optionsLabel": "Options de conversion pour {name}",
+      "cancelLabel": "Annuler {name}",
+      "removeLabel": "Retirer {name}",
+      "options": "Options",
+      "emptyFile": "Ce fichier est vide (0 octet) et ne peut pas être converti.",
+      "unsupportedFormat": "Les fichiers {format} ne sont pas pris en charge pour la conversion.",
+      "unsupportedFile": "Ce type de fichier n'est pas pris en charge pour la conversion."
+    },
+    "label": "Fichiers à convertir"
+  },
+  "tools": {
+    "label": "Fichiers à traiter",
+    "actions": {
+      "merge": "Fusionner",
+      "archive-create": "Créer une archive",
+      "archive-extract": "Extraire",
+      "split": "Diviser",
+      "rotate": "Pivoter",
+      "protect": "Protéger",
+      "unlock": "Déverrouiller",
+      "watermark": "Filigrane",
+      "extract-pages": "Extraire des pages",
+      "delete-pages": "Supprimer des pages"
+    },
+    "running": "Traitement en cours",
+    "cancel": "Annuler",
+    "status": {
+      "ready": "{count, plural, one {# fichier est prêt} other {# fichiers sont prêts}}",
+      "needTwo": "Ajoutez au moins deux PDF",
+      "done": "Terminé",
+      "skipped": "{count, plural, one {# fichier a été ignoré car cet outil ne prend pas en charge son format} other {# fichiers ont été ignorés car cet outil ne prend pas en charge leurs formats}}",
+      "surplus": "{count, plural, one {# fichier supplémentaire a été ignoré car cet outil traite un fichier à la fois} other {# fichiers supplémentaires ont été ignorés car cet outil traite un fichier à la fois}}",
+      "oversize": "Certains fichiers sont trop volumineux pour être ajoutés",
+      "needRanges": "Saisissez les plages de pages à diviser",
+      "needPassword": "Saisissez un mot de passe dans Options",
+      "needUnlockPassword": "Saisissez le mot de passe du PDF dans Options",
+      "needWatermark": "Saisissez le texte du filigrane dans Options",
+      "needPages": "Saisissez la plage de pages dans Options",
+      "empty": "Certains fichiers sont vides",
+      "tooMany": "Une exécution accepte au plus {max} fichiers",
+      "tooLarge": "Une exécution accepte au plus {size} au total"
+    },
+    "row": {
+      "moveUp": "Monter {name}",
+      "moveDown": "Descendre {name}",
+      "remove": "Retirer {name}"
+    },
+    "result": {
+      "label": "Résultat",
+      "downloadAll": "Tout télécharger",
+      "files": "{count, plural, one {# fichier} other {# fichiers}}",
+      "startOver": "Recommencer",
+      "downloadName": "Télécharger {name}"
+    },
+    "options": {
+      "label": "Options de {tool}",
+      "format": {
+        "label": "Format d'archive",
+        "zip": "ZIP",
+        "7z": "7Z",
+        "tar": "TAR",
+        "tarGz": "TAR.GZ",
+        "tarBz2": "TAR.BZ2"
+      },
+      "split": {
+        "label": "Mode de division",
+        "every": "Diviser chaque page",
+        "everyN": "Diviser toutes les N pages",
+        "everyNLabel": "Pages par fichier",
+        "ranges": "Diviser par plages",
+        "rangesLabel": "Plages de pages",
+        "rangesHint": "1-3,5",
+        "rangesHelp": "Chaque plage séparée par une virgule crée un fichier."
+      },
+      "rotate": {
+        "label": "Sens de rotation",
+        "r90": "90 degrés horaire",
+        "r180": "180 degrés",
+        "r270": "90 degrés antihoraire",
+        "pagesLabel": "Pages",
+        "pagesHint": "Toutes les pages",
+        "pagesHelp": "Laissez vide pour pivoter toutes les pages. Par exemple 1-3,5"
+      },
+      "protect": {
+        "userPassword": "Mot de passe d'ouverture",
+        "ownerPassword": "Mot de passe propriétaire",
+        "keyLength": "Longueur de clé",
+        "key128": "AES 128 bits",
+        "key256": "AES 256 bits",
+        "permissions": "Actions autorisées",
+        "permPrint": "Autoriser l'impression",
+        "permCopy": "Autoriser la copie de texte et graphiques",
+        "permModify": "Autoriser les modifications du document"
+      },
+      "unlock": {
+        "password": "Mot de passe",
+        "confirmRights": "J'ai le droit de modifier ce document"
+      },
+      "watermark": {
+        "text": "Texte du filigrane",
+        "textHint": "CONFIDENTIEL",
+        "opacity": "Opacité",
+        "position": "Position",
+        "posCenter": "Centre",
+        "posTile": "Grille répétée",
+        "posTopRight": "En haut à droite",
+        "posBottomRight": "En bas à droite",
+        "rotation": "Angle (degrés)",
+        "pages": "Pages",
+        "pagesHint": "Toutes les pages (ex. 1-3,5)"
+      },
+      "pages": {
+        "label": "Numéros ou plages de pages",
+        "hint": "1-3,5",
+        "help": "Numéros ou plages de pages séparés par des virgules."
+      },
+      "password": {
+        "label": "Mot de passe",
+        "hint": "Mot de passe (si chiffré)"
+      }
+    }
+  },
+  "siteLinks": {
+    "pdfConverter": "Convertisseur PDF",
+    "imageConverter": "Convertisseur d'images",
+    "videoConverter": "Convertisseur vidéo",
+    "audioConverter": "Convertisseur audio",
+    "archiveConverter": "Convertisseur d'archives",
+    "spreadsheetConverter": "Convertisseur de tableurs",
+    "pdfOcr": "OCR PDF",
+    "compressPdf": "Compresser PDF",
+    "compressPng": "Compresser PNG",
+    "compressJpg": "Compresser JPG",
+    "mergePdf": "Fusionner PDF",
+    "splitPdf": "Diviser PDF",
+    "rotatePdf": "Pivoter PDF",
+    "convertToPdfA": "Convertir en PDF/A",
+    "archiveCreate": "Créer une archive",
+    "archiveExtract": "Extraire une archive",
+    "protectPdf": "Protéger PDF",
+    "unlockPdf": "Déverrouiller PDF",
+    "watermarkPdf": "Filigrane PDF",
+    "extractPdfPages": "Extraire pages PDF",
+    "deletePdfPages": "Supprimer pages PDF",
+    "saveWebsiteAsPdf": "Site web en PDF",
+    "websitePngScreenshot": "Capture web PNG",
+    "websiteJpgScreenshot": "Capture web JPG",
+    "formats": "Formats",
+    "apiDocs": "Docs API",
+    "dashboard": "Tableau de bord",
+    "aboutUs": "À propos",
+    "privacy": "Confidentialité",
+    "terms": "Conditions",
+    "refunds": "Remboursements",
+    "dpa": "Traitement des données",
+    "acceptableUse": "Utilisation acceptable",
+    "security": "Sécurité",
+    "accessibility": "Accessibilité",
+    "contact": "Contact",
+    "pricing": "Tarifs",
+    "apiKeys": "Clés API"
+  },
+  "slugPages": {
+    "info": {
+      "contact": {
+        "title": "Nous contacter",
+        "description": "Contactez notre équipe pour toute question ou remarque."
+      },
+      "about": {
+        "title": "À propos d'FileFairy",
+        "description": "FileFairy convertit documents, images, audio, vidéo, données et archives en ligne, sur nos serveurs et pour certains formats dans votre navigateur."
+      },
+      "security": {
+        "title": "Aperçu de la sécurité",
+        "description": "Protection de vos fichiers : chiffrement TLS en transit et processus isolé par tâche. Chaque résultat est supprimé 10 minutes après téléchargement ou au bout d'une heure."
+      },
+      "accessibility": {
+        "title": "Déclaration d'accessibilité",
+        "description": "Navigation au clavier, repères pour lecteurs d'écran, contrastes et conformité WCAG 2.1 AA d'FileFairy."
+      }
+    },
+    "ocr": {
+      "title": "Convertisseur OCR PDF",
+      "description": "Reconnaissez le texte de PDF numérisés et d'images pour obtenir un PDF consultable et sélectionnable. Choisissez la langue dans les options."
+    },
+    "pdfa": {
+      "title": "Convertisseur PDF/A",
+      "description": "Transformez des PDF et documents en fichiers PDF/A dédiés à l'archivage longue durée. Chaque résultat est vérifié selon la norme PDF/A."
+    },
+    "pair": {
+      "title": "Convertisseur {src} vers {tgt}",
+      "lead": {
+        "extractAudio": "Extrayez l'audio de {src} en {tgtFiles} en ligne.",
+        "convert": "Convertissez {src} en {tgt} en ligne."
+      }
+    },
+    "format": {
+      "title": "Convertisseur {name}",
+      "lead": "Convertissez des {files} en ligne."
+    },
+    "files": {
+      "format": "fichiers {name}",
+      "category": {
+        "video": "vidéos",
+        "audio": "fichiers audio",
+        "image": "images",
+        "document": "documents",
+        "ebook": "livres numériques",
+        "archive": "archives",
+        "vector": "images vectorielles",
+        "font": "polices",
+        "cad": "plans CAO",
+        "spreadsheet": "tableurs",
+        "presentation": "présentations",
+        "data": "fichiers de données"
+      },
+      "kind": {
+        "audio": "fichiers audio {name}",
+        "subtitle": "sous-titres {name}",
+        "video": "vidéos {name}",
+        "image": "images {name}",
+        "vector": "images vectorielles {name}",
+        "document": "documents {name}",
+        "spreadsheet": "tableurs {name}",
+        "presentation": "présentations {name}",
+        "data": "fichiers de données {name}",
+        "ebook": "livres numériques {name}",
+        "archive": "archives {name}",
+        "font": "polices {name}",
+        "cad": "plans {name}"
+      }
+    },
+    "merge": {
+      "title": "Fusionner {format}",
+      "description": "Combinez plusieurs fichiers {format} en un seul fichier {format} en ligne."
+    },
+    "compress": {
+      "title": "Compresser {format}",
+      "description": "Allégez vos fichiers {format} en ligne."
+    },
+    "archiveCreate": {
+      "title": "Créer une archive",
+      "description": "Regroupez plusieurs fichiers dans une seule archive en ligne."
+    },
+    "archiveExtract": {
+      "title": "Extraire une archive",
+      "description": "Extrayez les fichiers d'une archive ZIP, 7Z, RAR ou TAR en ligne."
+    },
+    "splitPdf": {
+      "title": "Diviser PDF",
+      "description": "Séparez un PDF en fichiers distincts par page."
+    },
+    "rotatePdf": {
+      "title": "Pivoter PDF",
+      "description": "Faites pivoter les pages d'un PDF selon vos besoins."
+    },
+    "protectPdf": {
+      "title": "Protéger PDF",
+      "description": "Ajoutez des mots de passe utilisateur ou propriétaire et des autorisations à un PDF en ligne."
+    },
+    "unlockPdf": {
+      "title": "Déverrouiller PDF",
+      "description": "Retirez la protection par mot de passe et les restrictions d'un document PDF en ligne."
+    },
+    "watermarkPdf": {
+      "title": "Filigrane PDF",
+      "description": "Ajoutez des filigranes texte ou image sur les pages d'un PDF en ligne."
+    },
+    "extractPdfPages": {
+      "title": "Extraire des pages PDF",
+      "description": "Extrayez les pages choisies d'un PDF dans un nouveau document PDF en ligne."
+    },
+    "deletePdfPages": {
+      "title": "Supprimer des pages PDF",
+      "description": "Supprimez les pages choisies d'un document PDF en ligne."
+    },
+    "saveWebsiteAsPdf": {
+      "title": "Enregistrer un site web en PDF",
+      "description": "Enregistrez une page web publique en PDF à partir de son adresse."
+    },
+    "websiteScreenshot": {
+      "title": "Capture web {format}",
+      "description": "Capturez une page web publique sous forme d'image {format} à partir de son adresse."
+    },
+    "names": {
+      "Video": "Vidéo",
+      "Audio": "Audio",
+      "Image": "Image",
+      "Vector": "Vectoriel",
+      "Document": "Document",
+      "Spreadsheet": "Tableur",
+      "Archive": "Archive",
+      "Presentation": "Présentation",
+      "Ebook": "Livre numérique",
+      "Data": "Données",
+      "Font": "Police",
+      "CAD": "CAO"
+    },
+    "related": {
+      "pair": "Autres cibles : {formats}.",
+      "format": "Cibles : {formats}."
+    },
+    "options": "{count, plural, =1 {Options : {subjects}.} other {Options : {subjects}.}}",
+    "subjects": {
+      "imageSize": "taille d'image",
+      "quality": "qualité",
+      "metadata": "suppression des métadonnées",
+      "videoCodec": "codec vidéo",
+      "frameRate": "fréquence d'images",
+      "resolution": "définition",
+      "bitrate": "débit",
+      "sampleRate": "fréquence d'échantillonnage",
+      "channels": "canaux audio",
+      "pages": "plage de pages",
+      "ocr": "reconnaissance de texte",
+      "password": "mot de passe",
+      "compression": "niveau de compression"
+    }
+  },
+  "theme": {
+    "toLight": "Passer en mode clair",
+    "toDark": "Passer en mode sombre"
+  },
+  "notFound": {
+    "code": "404",
+    "title": "La page {route} est introuvable.",
+    "description": "Désolé, la page que vous recherchez est introuvable."
+  },
+  "urlImport": {
+    "heading": "Ajouter un fichier depuis une URL",
+    "intro": "Saisissez un lien direct HTTP ou HTTPS vers un fichier jusqu'à {size}",
+    "close": "Fermer la fenêtre",
+    "label": "URL du fichier",
+    "cancel": "Annuler",
+    "fetching": "Récupération...",
+    "submit": "Charger le fichier",
+    "invalidUrl": "Saisissez un lien complet commençant par http:// ou https://.",
+    "networkError": "Le lien est invalide ou la connexion a été interrompue. Vérifiez-le et réessayez."
+  },
+  "userNav": {
+    "dashboard": "Tableau de bord",
+    "logIn": "Connexion",
+    "signUp": "S'inscrire"
+  },
+  "errors": {
+    "generic": {
+      "client": "La requête a été refusée. Vérifiez vos saisies et vos réglages.",
+      "server": "Un incident s'est produit de notre côté. Réessayez."
+    },
+    "problems": {
+      "bad-request": "Impossible de lire la requête. Vérifiez les valeurs et réessayez.",
+      "unauthorized": "Connectez-vous pour continuer.",
+      "forbidden": "Cette action n'est pas autorisée pour votre compte.",
+      "not-found": "Cet élément n'existe plus.",
+      "method-not-allowed": "Cette requête ne peut pas être envoyée ainsi.",
+      "conflict": "L'état actuel de cette ressource n'autorise pas cette action.",
+      "payload-too-large": "Le fichier dépasse la taille acceptée par cette requête.",
+      "length-required": "L'envoi n'a pas communiqué sa taille. Réessayez.",
+      "unsupported-media-type": "Ce type de fichier ne peut pas être envoyé ici.",
+      "rate-limited": "Trop de requêtes en peu de temps. Patientez un instant puis réessayez.",
+      "concurrency-limit": "Trop de conversions s'exécutent simultanément. Réessayez lorsqu'une se termine.",
+      "quota-exceeded": "Vous avez atteint votre limite journalière de conversions. Réessayez demain.",
+      "upload-budget-exceeded": "Vous avez atteint votre limite journalière d'envois et d'imports par lien. Réessayez demain.",
+      "storage-full": "Le stockage est plein pour le moment. Réessayez plus tard.",
+      "service-unavailable": "Le service est temporairement indisponible. Réessayez bientôt.",
+      "internal-server-error": "Un incident s'est produit de notre côté. Réessayez.",
+      "unprocessable-entity": "Ce fichier ne peut pas être converti avec ces réglages.",
+      "engine-unavailable": "Le moteur requis pour cette conversion n'est pas disponible pour le moment. Réessayez plus tard.",
+      "job-timeout": "La conversion ne s'est pas terminée à temps. Réessayez.",
+      "client-closed-request": "La conversion s'est arrêtée car la connexion a été fermée. Réessayez.",
+      "pdf-postprocess-failed": "Le document a été converti mais l'étape PDF choisie n'a pas pu être appliquée.",
+      "pdfa-validation-failed": "Le PDF n'a pas pu être rendu conforme au profil PDF/A sélectionné.",
+      "option-not-supported": "L'un des réglages choisis ne s'applique pas à cette conversion.",
+      "unknown-format": "Le format de ce fichier n'a pas pu être reconnu.",
+      "invalid-archive": "L'archive est endommagée ou illisible.",
+      "missing-archive-volume": "Il manque une partie de cette archive multivolume. Ajoutez toutes les parties.",
+      "archive-encrypted-header": "L'archive est protégée par mot de passe et son contenu ne peut pas être listé.",
+      "job-state-corrupt": "Impossible de lire l'état de la conversion. Relancez la conversion.",
+      "part-in-flight": "Une partie de cet envoi est encore en cours de réception. Réessayez dans un instant.",
+      "idempotency-key-reused": "La même clé de requête a été réutilisée avec un autre contenu. Recommencez.",
+      "idempotency-key-in-flight": "La même requête est toujours en cours de traitement. Réessayez dans un instant.",
+      "idempotency-response-not-kept": "Cette requête a déjà été traitée, mais sa réponse était trop grande pour être conservée. Téléchargez le résultat depuis votre liste de fichiers.",
+      "client-ip-trust-unconfigured": "Le service est temporairement indisponible. Réessayez bientôt.",
+      "byos-invalid-endpoint": "Ce point d'accès de stockage ne peut pas être utilisé. Vérifiez l'adresse et réessayez.",
+      "byos-provider-unavailable": "Ce fournisseur de stockage ne peut pas encore être connecté. Choisissez un autre fournisseur.",
+      "byos-credential-limit": "Votre compte détient déjà le nombre maximal d'identifiants de stockage enregistrés. Supprimez-en un avant d'en enregistrer un autre.",
+      "preset-limit": "Votre compte détient déjà le nombre maximal de préréglages enregistrés. Supprimez-en un avant d'en ajouter un autre.",
+      "watched-source-limit": "Votre compte détient déjà le nombre maximal de sources surveillées. Supprimez-en une avant d'en ajouter une autre.",
+      "graph-without-conversion": "Une tâche nécessite au moins une conversion. Ajoutez une étape de conversion entre l'import et l'export.",
+      "task-name-invalid": "Un nom d'étape doit commencer par une lettre minuscule et n'utiliser que minuscules, chiffres, tirets et tirets bas, jusqu'à 64 caractères.",
+      "task-name-duplicate": "Deux étapes portent le même nom. Donnez un nom distinct à chaque étape.",
+      "task-count-exceeded": "La tâche comporte plus d'étapes que votre offre ne l'autorise. Retirez des étapes ou scindez la tâche.",
+      "task-input-unknown": "Une étape lit la sortie d'une étape inexistante. Vérifiez les noms d'entrée.",
+      "task-graph-cycle": "Les étapes lisent leurs sorties en boucle. Retirez l'entrée qui referme la boucle.",
+      "ocr-asset-integrity-failed": "Les données de reconnaissance de texte du serveur n'ont pas pu être vérifiées. Réessayez plus tard."
+    },
+    "limits": {
+      "payload-too-large": "Une requête accepte au plus {limit}.",
+      "concurrency-limit": "{limit} conversions sont déjà en cours simultanément. Réessayez lorsqu'une se termine.",
+      "quota-exceeded": "Vous avez utilisé la limite journalière de {limit} crédits. Réessayez demain.",
+      "quota-exceeded-month": "Vous avez utilisé les {limit} crédits d'abonnement de cette période sans crédit de pack restant. Réessayez après renouvellement.",
+      "quota-short": "Cette tâche nécessite {required, plural, one {# crédit} other {# crédits}}, et il en reste {left} aujourd'hui.",
+      "quota-short-month": "Cette tâche nécessite {required, plural, one {# crédit} other {# crédits}}, et il en reste {left} sur cette période.",
+      "open-uploads": "Sans compte, jusqu'à {limit} envois peuvent rester ouverts simultanément. Terminez ou annulez-en un puis réessayez.",
+      "account-open-uploads": "Avec votre offre, jusqu'à {limit} envois peuvent rester ouverts simultanément. Terminez ou annulez-en un puis réessayez.",
+      "open-bytes": "Avec votre offre, les envois ouverts simultanément totalisent au plus {limit}. Terminez ou annulez-en un puis réessayez.",
+      "daily-bytes": "Sans compte, les envois et imports par lien totalisent au plus {limit} par jour. Réessayez demain.",
+      "daily-import-bytes": "Avec votre offre, les imports par lien totalisent au plus {limit} par jour. Réessayez demain.",
+      "imports-larger-than-left": "Ce fichier dépasse les {limit} restants aujourd'hui pour les imports par lien. Réessayez demain."
+    },
+    "conversion": {
+      "file_required": "Choisissez un fichier à convertir.",
+      "multipart_required": "Le fichier n'a pas été envoyé dans un formulaire lisible. Rechargez la page et réessayez.",
+      "empty_file": "Le fichier est vide.",
+      "too_few_files": "Ajoutez au moins deux fichiers.",
+      "too_many_files": "Trop de fichiers pour une seule exécution.",
+      "target_required": "Choisissez un format cible.",
+      "unknown_format": "Impossible de déduire le format de ce fichier depuis son nom. Vérifiez son extension.",
+      "invalid_options": "Impossible de lire les réglages de conversion. Réinitialisez-les et réessayez.",
+      "spoofed_file": "Le contenu du fichier ne correspond pas à son extension. Vérifiez la nature du fichier.",
+      "unsupported_pair": "Ce fichier ne peut pas être converti vers le format choisi. Choisissez un autre format.",
+      "option_not_supported": "L'un des réglages choisis ne s'applique pas à cette conversion.",
+      "invalid_pages": "La plage de pages n'est pas valide. Vérifiez les numéros.",
+      "password_required": "Le fichier est protégé par un mot de passe. Saisissez-le dans les réglages.",
+      "invalid_password": "Ce mot de passe n'ouvre pas le fichier.",
+      "unsupported_method": "L'archive utilise une méthode de compression illisible.",
+      "encrypted_input": "Le fichier est chiffré ou protégé et son contenu ne peut pas être lu.",
+      "missing_volume": "Il manque une partie de cette archive multivolume. Ajoutez toutes les parties.",
+      "archive_entry_collision": "L'archive contient deux entrées portant le même nom.",
+      "unsafe_archive": "L'archive contient des entrées impossibles à extraire en sécurité.",
+      "malformed_input": "Le fichier est endommagé ou incomplet et ne peut pas être lu.",
+      "unsupported_input": "Ce type de fichier ne peut pas être converti bien qu'il semble intact.",
+      "input_over_limit": "Le fichier dépasse les limites de traitement, par exemple trop de pixels ou de données décompressées.",
+      "import_budget_exceeded": "Le quota journalier d'imports par lien ne suffit plus pour ce fichier. Réessayez demain.",
+      "quota_exceeded": "Cette tâche demande plus de crédits qu'il n'en reste. Réessayez après réinitialisation.",
+      "timeout": "La conversion ne s'est pas terminée à temps. Sélectionnez Convertir pour réessayer.",
+      "storage_credential_not_found": "L'identifiant de stockage enregistré est introuvable, expiré ou ne vous appartient pas.",
+      "storage_credential_limit_reached": "Votre compte détient déjà le nombre maximal d'identifiants de stockage enregistrés. Supprimez-en un d'abord.",
+      "storage_access_denied": "Le stockage a refusé les identifiants ou droits requis. Vérifiez vos clés et l'accès au compartiment ou dossier.",
+      "storage_endpoint_blocked": "Cette adresse de stockage est inaccessible depuis ici. Utilisez une adresse publique sécurisée.",
+      "storage_object_not_found": "Aucun fichier trouvé pour la clé, le préfixe ou le chemin indiqué. Vérifiez le nom et le dossier.",
+      "storage_too_many_objects": "Le préfixe ou dossier contient plus de fichiers que permis. Affinez le filtre ou augmentez la limite.",
+      "storage_unavailable": "Le stockage n'a pas répondu à temps. Sélectionnez Convertir pour réessayer.",
+      "engine_not_offered": "Le moteur choisi ne prend pas en charge cette paire. Choisissez un moteur proposé ou laissez vide.",
+      "engine_version_unavailable": "La version de moteur demandée n'est pas installée. Utilisez la version installée ou laissez vide.",
+      "metadata_write_unsupported": "Ce type de fichier n'accepte pas de nouvelles métadonnées sans modifier d'autres données. Utilisez JPEG, PNG ou PDF.",
+      "metadata_field_invalid": "Un champ de métadonnées n'est pas pris en charge par ce fichier ou sa valeur est invalide. Vérifiez noms et valeurs.",
+      "capture_unavailable": "La capture de sites web n'est pas activée sur ce serveur.",
+      "capture_target_blocked": "Cette adresse ne peut pas être capturée. Seules les pages web publiques sur les ports standards sont autorisées.",
+      "capture_failed": "La page n'a pas pu être chargée ou affichée. Vérifiez l'adresse ou réessayez plus tard.",
+      "pdf_postprocess_failed": "L'étape PDF n'a pas pu être appliquée à ce fichier. Vérifiez les réglages et les pages sélectionnées.",
+      "engine_unavailable": "Le moteur requis pour cette conversion n'est pas disponible pour le moment. Réessayez plus tard.",
+      "conversion_failed": "La conversion a échoué. Essayez un autre format ou sélectionnez Convertir à nouveau."
+    },
+    "queue": {
+      "conversionFailed": "La conversion a échoué. Essayez un autre format ou sélectionnez Convertir à nouveau.",
+      "jobFailed": "La conversion a échoué sur le serveur. Sélectionnez Convertir pour réessayer ou testez un autre format.",
+      "clientEdgeFailed": "Le navigateur n'a pas pu convertir ce fichier. Il reste sur votre appareil car la conversion locale seule est activée.",
+      "clientOnlyBlocked": "{source} → {target} ne se convertit que sur le serveur et ce fichier est limité au navigateur.",
+      "edgeFailedFirst": "Le navigateur a essayé en premier sans parvenir à convertir ce fichier.",
+      "zipFailed": "Impossible de créer l'archive ZIP."
+    },
+    "quotaActions": {
+      "signIn": "Se connecter",
+      "viewPlans": "Acheter des crédits"
+    },
+    "urlImport": {
+      "url_required": "Saisissez le lien d'un fichier.",
+      "invalid_json": "Impossible de lire la demande de lien. Rechargez la page et réessayez.",
+      "invalid_url": "Ce lien est illisible. Saisissez un lien complet commençant par http:// ou https://.",
+      "invalid_headers": "Un ou plusieurs en-têtes de requête sont invalides ou interdits.",
+      "unsupported_scheme": "Seuls les liens commençant par http:// ou https:// peuvent être importés.",
+      "address_blocked": "Les liens vers des adresses réseau privées ou locales ne peuvent pas être importés.",
+      "redirect_without_location": "Le lien a redirigé sans indiquer de destination. Utilisez le lien direct du fichier.",
+      "too_many_redirects": "Le lien a redirigé trop de fois. Utilisez le lien direct du fichier.",
+      "invalid_redirect": "Le lien a redirigé vers une adresse illisible. Utilisez le lien direct du fichier.",
+      "remote_error": "Le site du lien n'a pas envoyé le fichier. Vérifiez que le lien s'ouvre bien dans un navigateur.",
+      "empty_body": "Le site du lien a renvoyé un fichier vide.",
+      "file_too_large": "Un fichier importé par lien peut mesurer au plus {limit}. Téléchargez-le puis ajoutez-le depuis votre appareil (jusqu'à {planLimit}).",
+      "fetch_failed": "Impossible de récupérer le fichier depuis ce lien. Réessayez.",
+      "fetch_timeout": "Le site du lien n'a pas transmis le fichier complet à temps. Réessayez ou importez-le depuis votre appareil."
+    },
+    "auth": {
+      "failed": "Échec de l'authentification. Réessayez.",
+      "invalid_json": "Impossible de lire la demande de connexion. Rechargez la page et réessayez.",
+      "missing_fields": "Saisissez votre adresse e-mail et votre mot de passe.",
+      "invalid_credentials": "L'adresse e-mail ou le mot de passe est incorrect.",
+      "login_locked": "Trop de tentatives échouées. Réessayez dans {seconds, plural, one {# seconde} other {# secondes}}.",
+      "client_address_unknown": "Impossible d'identifier votre connexion. Essayez depuis un autre réseau.",
+      "client_ip_unconfigured": "La connexion est indisponible pendant la configuration du serveur. Réessayez plus tard.",
+      "invalid_email": "Saisissez une adresse e-mail valide.",
+      "invalid_name": "Le nom comporte 100 caractères au maximum.",
+      "password_length": "Le mot de passe doit contenir entre 8 et 1024 caractères.",
+      "terms_not_accepted": "Acceptez les conditions d'utilisation pour créer un compte.",
+      "terms_outdated": "Les conditions d'utilisation ont changé depuis l'ouverture de cette page. Rechargez la page puis acceptez-les à nouveau.",
+      "disposable_email": "Les adresses e-mail jetables ne sont pas autorisées. Saisissez votre propre adresse.",
+      "mail_temporarily_unavailable": "L'inscription est indisponible pour le moment. Réessayez plus tard ou continuez avec Google.",
+      "mail_unavailable": "Cette fonction n'est pas disponible sur ce serveur.",
+      "mail_rate_limited": "Trop de requêtes. Réessayez dans {seconds, plural, one {# seconde} other {# secondes}}.",
+      "invalid_token": "Ce lien n'est plus valide ou a expiré. Demandez-en un nouveau.",
+      "oauth_unavailable": "La connexion avec Google n'est pas disponible sur ce serveur. Connectez-vous par e-mail."
+    },
+    "dashboard": {
+      "admin_scope_required": "Cette action nécessite une clé API avec portée complète (*).",
+      "terms_not_accepted": "Acceptez les conditions d'utilisation pour créer une clé API.",
+      "terms_outdated": "Les conditions d'utilisation ont changé depuis l'ouverture de cette page. Rechargez la page puis acceptez-les à nouveau.",
+      "invalid_key_settings": "Vérifiez les paramètres de la clé : nom, portées, liste d'adresses ou expiration invalides.",
+      "invalid_grace_period": "Choisissez un délai de grâce entre 0 seconde et 7 jours.",
+      "key_limit_reached": "Votre compte possède déjà le nombre maximal de clés API actives. Supprimez une clé inutilisée avant d'en créer une autre.",
+      "key_create_failed": "Impossible de créer la clé API. Réessayez dans un instant."
+    },
+    "billing": {
+      "billing_unavailable": "L'achat de crédits n'est pas encore ouvert.",
+      "billing_provider_failed": "Impossible de joindre le service de paiement. Réessayez dans un instant.",
+      "billing_hold": "Les achats sont suspendus sur ce compte suite à un litige de paiement. Contactez l'assistance.",
+      "already_subscribed": "Vous avez déjà un abonnement de ce volume. Choisissez un autre volume ou modifiez-le dans Gérer l'abonnement.",
+      "no_subscription": "Vous n'avez aucun abonnement actif.",
+      "invalid_signature": "Impossible de vérifier la requête.",
+      "invalid_product": "Ce pack ou cet abonnement n'est pas disponible."
+    }
+  },
+  "billing": {
+    "comingSoon": "Bientôt disponible",
+    "buyPackage": "Acheter un pack",
+    "subscribe": "S'abonner",
+    "switchTo": "Passer à cet abonnement",
+    "signInToBuy": "Se connecter pour acheter",
+    "signInToSubscribe": "Se connecter pour s'abonner",
+    "currentPlan": "Abonnement actuel",
+    "manage": "Gérer l'abonnement",
+    "starting": "Ouverture du paiement",
+    "completed": "Merci. Vos crédits seront ajoutés dans quelques instants.",
+    "switched": "Effectué. Le nouvel abonnement prend effet dans quelques instants.",
+    "volume": {
+      "label": "Crédits",
+      "hint": "Choisissez le nombre de crédits"
+    },
+    "package": {
+      "name": "Pack",
+      "tagline": "Achetez des crédits une fois et utilisez-les quand vous le souhaitez.",
+      "credits": "{credits, number} crédits",
+      "never": "Les crédits n'expirent pas tant que votre compte existe",
+      "after": "Utilisés après vos crédits d'abonnement"
+    },
+    "subscription": {
+      "name": "Abonnement",
+      "tagline": "Des crédits chaque mois à un tarif unitaire réduit.",
+      "credits": "{credits, number} crédits par mois",
+      "noRollover": "Les crédits mensuels non utilisés ne sont pas reportés",
+      "cancel": "Résiliable à tout moment",
+      "startsAt": "Les abonnements commencent à {credits, number} crédits par mois."
+    },
+    "enterprise": {
+      "name": "Entreprise",
+      "tagline": "Pour les grandes équipes et besoins spécifiques.",
+      "price": "Sur mesure",
+      "body": "Tarifs dégressifs, facturation dédiée et engagements de support.",
+      "contact": "Nous contacter"
+    },
+    "limits": {
+      "fileSize": "Jusqu'à {size} par fichier",
+      "concurrent": "{count, number} conversions en même temps",
+      "processing": "Jusqu'à {minutes, plural, one {# minute} other {# minutes}} par conversion",
+      "priority": "Priorité élevée dans la file"
+    },
+    "price": {
+      "month": "{price} par mois",
+      "year": "{price} par an",
+      "once": "{price} une fois",
+      "other": "{price}"
+    },
+    "perCredit": "{price} par crédit",
+    "account": {
+      "heading": "Abonnement",
+      "credits": "{credits, number} crédits par mois",
+      "renews": "Renouvellement le {date}.",
+      "endsOn": "Se termine le {date}. Ensuite, votre compte reprend les crédits et limites du plan Gratuit, plus vos crédits de pack.",
+      "pastDue": "Le dernier paiement n'est pas passé. L'abonnement reste actif jusqu'au {date}.",
+      "ended": "L'abonnement est terminé.",
+      "none": "Vous n'avez aucun abonnement.",
+      "manage": "Gérer l'abonnement",
+      "plans": "Voir les packs et abonnements"
+    }
+  },
+  "pricing": {
+    "title": "Tarifs",
+    "intro": "FileFairy est gratuit. Pour convertir davantage, achetez des crédits en pack ou par abonnement.",
+    "plan": {
+      "name": "Gratuit",
+      "tagline": "Pour les conversions quotidiennes, essais et petits projets.",
+      "price": "$0",
+      "cta": "S'inscrire"
+    },
+    "plansLabel": "Offres",
+    "limitsHeading": "Limites",
+    "limits": {
+      "daily": {
+        "label": "Crédits",
+        "value": "{daily} par jour"
+      },
+      "fileSize": {
+        "label": "Taille max par fichier",
+        "value": "{fileSize}"
+      },
+      "concurrent": {
+        "label": "Conversions simultanées",
+        "value": "{concurrent}"
+      },
+      "processing": {
+        "label": "Durée max de traitement",
+        "value": "{processing, plural, one {# minute} other {# minutes}}"
+      },
+      "deletion": {
+        "label": "Suppression des fichiers",
+        "value": "{deletion, plural, one {# minute} other {# minutes}} après téléchargement"
+      }
+    },
+    "includedHeading": "Inclus",
+    "features": {
+      "formats": "Tous les formats et conversions du site",
+      "api": "Accès API avec une clé depuis votre compte",
+      "noCard": "Sans carte bancaire"
+    },
+    "creditsHeading": "Crédits par conversion",
+    "creditsIntro": "Une conversion réussie consomme des crédits selon sa nature. Une conversion en échec n'en consomme aucun.",
+    "creditRows": {
+      "general": {
+        "label": "Toutes les autres conversions",
+        "value": "{count, plural, one {# crédit} other {# crédits}}"
+      },
+      "office-to-pdf": {
+        "label": "Documents Office vers PDF",
+        "value": "{count, plural, one {# crédit} other {# crédits}}"
+      },
+      "iwork-to-pdf": {
+        "label": "Pages, Numbers et Keynote vers PDF",
+        "value": "{count, plural, one {# crédit} other {# crédits}}"
+      },
+      "pdf-to-office": {
+        "label": "PDF vers Word, Excel et PowerPoint",
+        "value": "{count, plural, one {# crédit} other {# crédits}}"
+      },
+      "minutes": {
+        "label": "Chaque minute entamée après la première",
+        "value": "+{count, plural, one {# crédit} other {# crédits}}"
+      }
+    },
+    "faqHeading": "Questions fréquentes",
+    "faq": {
+      "credits": {
+        "question": "Que sont les crédits ?",
+        "answer": "Les crédits servent à payer les conversions. Chaque conversion réussie en consomme selon son type : la plupart {general, plural, one {# crédit} other {# crédits}}, Office vers PDF {office, plural, one {# crédit} other {# crédits}} et PDF vers Office {pdfToOffice, plural, one {# crédit} other {# crédits}}. Les conversions échouées ne coûtent rien."
+      },
+      "baseCost": {
+        "question": "Pourquoi chaque conversion a-t-elle un coût de base ?",
+        "answer": "Le coût de base reflète le travail effectué par nos serveurs. Une conversion simple coûte {general, plural, one {# crédit} other {# crédits}}. Convertir entre documents et PDF demande plus de ressources et coûte {office, plural, one {# crédit} other {# crédits}} ou {pdfToOffice, plural, one {# crédit} other {# crédits}}. Au-delà d'une minute, chaque minute supplémentaire entamée ajoute 1 crédit."
+      },
+      "free": {
+        "question": "Combien de crédits gratuits ai-je ?",
+        "answer": "{anonymous, plural, one {# crédit} other {# crédits}} par jour sans compte et {daily, plural, one {# crédit} other {# crédits}} par jour avec un compte gratuit. Le compteur se réinitialise chaque jour à minuit UTC. Les conversions effectuées dans votre navigateur ne sollicitent pas nos serveurs et ne consomment aucun crédit."
+      },
+      "account": {
+        "question": "Ai-je besoin d'un compte ?",
+        "answer": "Non. Vous pouvez convertir des fichiers sans vous connecter. Un compte donne accès au tableau de bord et aux clés API, et est nécessaire pour acheter des crédits."
+      },
+      "packageOrSubscription": {
+        "question": "Quelle différence entre un pack et un abonnement ?",
+        "answer": "Un pack est un achat ponctuel dont les crédits n'expirent pas tant que votre compte existe. Un abonnement ajoute des crédits chaque mois à un prix unitaire inférieur ; les crédits d'abonnement non utilisés dans le mois ne sont pas reportés."
+      },
+      "combine": {
+        "question": "Puis-je combiner un pack et un abonnement ?",
+        "answer": "Oui. Les crédits d'abonnement sont consommés en premier, puis les crédits de pack, qui restent disponibles jusqu'à utilisation."
+      },
+      "cancel": {
+        "question": "Puis-je résilier ou modifier mon abonnement ?",
+        "answer": "Vous pouvez résilier à tout moment depuis le tableau de bord. Vos crédits et limites restent valables jusqu'à la fin de la période payée. Vous pouvez changer de volume à tout moment : le changement s'applique aussitôt au tarif plein et les crédits restants de l'ancien volume ne sont pas reportés. Paddle assure le paiement."
+      },
+      "limits": {
+        "question": "Quelles autres limites s'appliquent ?",
+        "answer": "Avec le plan gratuit, un fichier peut atteindre {fileSize}, vous pouvez lancer {concurrent} conversions en parallèle et chaque conversion dure au plus {processing, plural, one {# minute} other {# minutes}}. Avec des crédits de pack ou un abonnement, ces limites passent à {paidFileSize}, {paidConcurrent} conversions simultanées, {paidProcessing, plural, one {# minute} other {# minutes}}, avec priorité dans la file."
+      },
+      "deletion": {
+        "question": "Quand mes fichiers sont-ils supprimés ?",
+        "answer": "Un fichier converti est supprimé {deletion, plural, one {# minute} other {# minutes}} après téléchargement, ou une heure après la conversion sans téléchargement. Un fichier envoyé est supprimé {deletion, plural, one {# minute} other {# minutes}} après la fin de la dernière tâche qui le lit."
+      },
+      "api": {
+        "question": "Puis-je utiliser l'API gratuitement ?",
+        "answer": "Oui. Créez une clé API dans votre compte et envoyez des requêtes. L'API partage les mêmes {daily, plural, one {# crédit} other {# crédits}} par jour."
+      }
+    },
+    "cta": {
+      "heading": "Prêt à commencer ?",
+      "body": "Convertissez vos fichiers avec jusqu'à {anonymous, plural, one {# crédit} other {# crédits}} par jour, sans compte ni carte bancaire.",
+      "button": "Convertir un fichier"
+    }
+  },
+  "websiteCapture": {
+    "heading": {
+      "pdf": "Enregistrer une page web en PDF",
+      "png": "Capturer une page web en PNG",
+      "jpg": "Capturer une page web en JPG"
+    },
+    "hint": "Saisissez une adresse publique http ou https sur un port web standard.",
+    "urlLabel": "URL de la page web",
+    "urlPlaceholder": "https://example.com",
+    "submit": {
+      "pdf": "Enregistrer en PDF",
+      "png": "Capturer PNG",
+      "jpg": "Capturer JPG"
+    },
+    "optionsButton": "Options",
+    "cancel": "Annuler",
+    "capturing": "Capture de la page web...",
+    "queued": "En attente dans la file...",
+    "progress": "{percent}%",
+    "validation": {
+      "empty": "Saisissez d'abord une adresse web.",
+      "tooLong": "L'adresse est trop longue pour être capturée.",
+      "invalidUrl": "Saisissez une adresse web valide commençant par http:// ou https://.",
+      "scheme": "Seules les adresses web publiques http et https peuvent être capturées.",
+      "credentials": "Les adresses contenant un identifiant ou un mot de passe ne peuvent pas être capturées.",
+      "port": "Seuls les ports web standards (80 et 443) peuvent être capturés."
+    },
+    "result": {
+      "ready": "Capture terminée",
+      "download": "Télécharger",
+      "startOver": "Capturer une autre URL",
+      "warningsHeading": "Certaines requêtes de la page ont été bloquées"
+    },
+    "options": {
+      "title": "Options de capture",
+      "close": "Fermer",
+      "cancel": "Annuler",
+      "save": "Enregistrer",
+      "reset": "Réinitialiser",
+      "waitUntilLabel": "Attendre jusqu'à",
+      "waitUntilLoad": "Page chargée",
+      "waitUntilIdle": "Réseau inactif",
+      "waitUntilHelp": "Réseau inactif attend que la page cesse d'effectuer des requêtes réseau.",
+      "pdfSection": "Mise en page PDF",
+      "paperLabel": "Format de papier",
+      "papers": {
+        "A4": "A4",
+        "Letter": "Lettre",
+        "A3": "A3",
+        "A5": "A5",
+        "Legal": "Légal",
+        "Tabloid": "Tabloïd"
+      },
+      "landscapeLabel": "Orientation paysage",
+      "marginLabel": "Marge (mm)",
+      "printBackgroundLabel": "Inclure les arrière-plans",
+      "imageSection": "Réglages de capture",
+      "viewportWidthLabel": "Largeur de fenêtre (px)",
+      "viewportHeightLabel": "Hauteur de fenêtre (px)",
+      "fullPageLabel": "Capturer toute la hauteur de la page",
+      "qualityLabel": "Qualité JPG"
+    }
+  },
+  "formatDescriptions": {
+    "123": "Classeur Lotus 1-2-3 97, 98 et Millennium Edition.",
+    "mp3": "MPEG-1 Audio Layer III - Format audio universel compressé avec perte.",
+    "wav": "Waveform Audio File Format - Audio linéaire PCM non compressé de studio.",
+    "aac": "Advanced Audio Coding - Successeur à haute efficacité du MP3.",
+    "flac": "Free Lossless Audio Codec - Compression audio sans perte.",
+    "ogg": "Conteneur ouvert utilisant la compression Vorbis ou Opus.",
+    "wma": "Format audio propriétaire Windows Media Audio.",
+    "m4a": "Conteneur audio MPEG-4 courant sur les appareils Apple et iTunes.",
+    "opus": "Codec normalisé par l'IETF pour la voix interactive et la diffusion musicale.",
+    "aiff": "Format d'échange audio conçu par Apple pour le PCM non compressé.",
+    "aif": "Extension alternative pour Audio Interchange File Format.",
+    "alac": "Apple Lossless Audio Codec pour le stockage audio sans perte.",
+    "amr": "Codec Adaptive Multi-Rate conçu pour les enregistrements vocaux mobiles.",
+    "au": "Format de fichier audio de Sun Microsystems et NeXT.",
+    "caf": "Apple Core Audio Format gérant l'audio multicanal et les fichiers volumineux.",
+    "dts": "Audio multicanal surround Digital Theater Systems.",
+    "ac3": "Norme de son surround Dolby Digital Audio Coding 3.",
+    "mka": "Conteneur multimédia audio ouvert Matroska.",
+    "ra": "Format de diffusion RealNetworks RealAudio.",
+    "voc": "Format audio Creative Sound Blaster VOC.",
+    "mid": "Piste de notation musicale Musical Instrument Digital Interface.",
+    "midi": "Fichier MIDI standard contenant des séquences pour synthétiseurs.",
+    "ape": "Format de compression audio sans perte Monkey's Audio.",
+    "mpc": "Codec audio en sous-bandes Musepack.",
+    "spx": "Codec vocal libre de brevets Speex conçu pour la téléphonie.",
+    "mp4": "MPEG-4 Partie 14 - Conteneur vidéo numérique universel.",
+    "webm": "Conteneur vidéo HTML5 libre de droits utilisant VP8, VP9 ou AV1.",
+    "mkv": "Conteneur multimédia Matroska réunissant pistes vidéo, audio et sous-titres.",
+    "avi": "Conteneur Audio Video Interleave conçu par Microsoft.",
+    "mov": "Conteneur vidéo de l'architecture Apple QuickTime.",
+    "wmv": "Format vidéo Microsoft Windows Media Video.",
+    "flv": "Format de diffusion Adobe Flash Video.",
+    "3gp": "Conteneur vidéo 3GPP conçu pour la téléphonie mobile.",
+    "3g2": "Conteneur standard 3GPP2 pour réseaux mobiles CDMA.",
+    "ts": "Flux de transport MPEG-2 pour la télévision numérique.",
+    "mts": "Format AVCHD couramment utilisé par les caméscopes.",
+    "m2ts": "Flux de transport BDAV MPEG-2 utilisé sur les disques Blu-ray.",
+    "vob": "Conteneur DVD Video Object combinant flux MPEG-2 et audio AC3.",
+    "ogv": "Conteneur multiplexé Ogg Video avec compression Theora.",
+    "m4v": "Format vidéo MPEG-4 d'Apple couramment utilisé dans iTunes.",
+    "f4v": "Format vidéo Adobe Flash basé sur MP4.",
+    "asf": "Microsoft Advanced Systems Format pour la diffusion audio et vidéo.",
+    "rm": "Ancien format de diffusion RealNetworks RealMedia.",
+    "rmvb": "Vidéo numérique RealMedia à débit variable.",
+    "divx": "Codec vidéo à forte compression basé sur MPEG-4 Partie 2.",
+    "xvid": "Conteneur vidéo MPEG-4 open source.",
+    "mpg": "Flux vidéo MPEG normalisé par le Moving Picture Experts Group.",
+    "mpeg": "Format vidéo numérique MPEG de diffusion.",
+    "m2v": "Flux élémentaire ne contenant que de la vidéo MPEG-2.",
+    "h264": "Flux binaire brut Advanced Video Coding (AVC).",
+    "h265": "Flux binaire brut High Efficiency Video Coding.",
+    "hevc": "Norme de compression vidéo HEVC de nouvelle génération.",
+    "av1": "Format d'encodage vidéo ouvert et libre de droits pour le web.",
+    "webpvideo": "Graphique WebP animé et séquence vidéo courte.",
+    "pdf": "Portable Document Format - Standard de document à mise en page fixe.",
+    "docx": "Document OpenXML Microsoft Word avec styles et tableaux complets.",
+    "doc": "Ancien format binaire de document Microsoft Word.",
+    "docm": "Document OpenXML Microsoft Word prenant en charge les macros.",
+    "dotx": "Modèle Word pour structures de documents prédéfinies.",
+    "dot": "Ancien fichier modèle Word.",
+    "rtf": "Format de document multiplateforme avec mise en forme et polices.",
+    "odt": "Standard OASIS OpenDocument Text utilisé par LibreOffice et OpenOffice.",
+    "ott": "Modèle OpenDocument Text pour documents bureautiques structurés.",
+    "fodt": "Texte OpenDocument enregistré dans un unique fichier XML plat.",
+    "txt": "Document standard en texte brut sans mise en forme.",
+    "text": "Fichier texte brut générique.",
+    "md": "Langage de balisage léger à syntaxe de mise en forme en texte brut.",
+    "html": "HyperText Markup Language - Format standard des pages web.",
+    "htm": "Fichier HTML à extension courte.",
+    "xhtml": "Document HTML formulé en XML avec validation stricte.",
+    "pages": "Document de traitement de texte Apple iWork Pages.",
+    "wpd": "Ancien document de traitement de texte Corel WordPerfect.",
+    "wps": "Document de traitement de texte Microsoft Works.",
+    "rst": "Balisage structuré utilisé par Python Sphinx et Docutils.",
+    "tex": "Source de composition TeX/LaTeX pour articles scientifiques et mathématiques.",
+    "latex": "Document complet utilisant les macros de publication LaTeX.",
+    "djvu": "Format de compression conçu pour les livres numérisés et textes haute définition.",
+    "abw": "Fichier XML du traitement de texte open source AbiWord.",
+    "zabw": "Document AbiWord compressé avec GZ.",
+    "sdw": "Document de traitement de texte StarOffice StarWriter.",
+    "sxw": "Ancien document texte Sun OpenOffice 1.x.",
+    "pdb": "Format de base documentaire pour Palm OS.",
+    "pdfa": "Variante ISO du PDF spécialisée pour l'archivage à long terme.",
+    "xps": "Format de document fixe Microsoft XML Paper Specification.",
+    "oxps": "Open XML Paper Specification normalisé par ECMA-388.",
+    "eml": "Message de courrier électronique RFC-822 avec en-têtes et corps.",
+    "msg": "Format binaire composite de message Microsoft Outlook.",
+    "log": "Fichier texte consignant chronologiquement des événements système.",
+    "man": "Format de page de manuel Unix troff/groff.",
+    "hocr": "Sortie OCR XHTML standard hOCR 1.2 avec zones spatiales et scores de confiance.",
+    "alto": "Format XML ALTO 4.x de la Bibliothèque du Congrès pour mise en page et géométrie OCR.",
+    "epub": "Format officiel de livre numérique adaptable publié par l'IDPF.",
+    "mobi": "Livre numérique adaptable Mobipocket pour Amazon Kindle.",
+    "azw": "Format propriétaire initial de livre numérique Amazon Kindle.",
+    "azw3": "Kindle Format 8 prenant en charge les styles HTML5 et CSS3.",
+    "fb2": "Format ouvert de livre numérique en XML avec métadonnées sémantiques.",
+    "ibooks": "Format interactif de livre numérique d'Apple Books.",
+    "cbr": "Archive de bande dessinée empaquetée en compression RAR.",
+    "cbz": "Archive de bande dessinée empaquetée en compression ZIP standard.",
+    "cb7": "Archive de bande dessinée au format 7-Zip LZMA.",
+    "cbt": "Archive de bande dessinée au format TAR.",
+    "lit": "Livre numérique compressé Microsoft Reader.",
+    "lrf": "Format de liseuse Sony Broadband Electronic Book (BBeB).",
+    "prc": "Paquet compilé de livre numérique Mobipocket pour PalmOS.",
+    "rb": "Format historique de liseuse NuvoMedia Rocket eBook.",
+    "snb": "Format d'archive de livre numérique Shanda Bambook.",
+    "tcr": "Livre numérique compressé pour Psion Series 3.",
+    "chm": "Fichier d'aide HTML compilé de Microsoft.",
+    "djv": "Extension courte pour document numérisé DjVu.",
+    "csv": "Valeurs séparées par des virgules en format tabulaire structuré.",
+    "tsv": "Valeurs séparées par des tabulations pour l'échange de données.",
+    "json": "JavaScript Object Notation, format léger universel d'échange de données.",
+    "yaml": "Standard lisible de sérialisation de données.",
+    "yml": "Extension courte pour fichiers YAML de configuration et données.",
+    "xml": "Extensible Markup Language pour documents hiérarchiques structurés.",
+    "toml": "Format de configuration TOML v1.0.0 avec tables typées, tableaux et dates.",
+    "xlsx": "Feuille de calcul OpenXML Microsoft Excel avec grilles, formules et cellules.",
+    "xls": "Ancien format binaire BIFF8 de Microsoft Excel 97-2003.",
+    "xlsm": "Classeur Excel prenant en charge les macros VBA intégrées.",
+    "xltx": "Modèle OpenXML de classeur Microsoft Excel.",
+    "xlt": "Ancien modèle binaire de classeur Microsoft Excel.",
+    "ods": "Format OASIS OpenDocument Spreadsheet utilisé par LibreOffice Calc.",
+    "ots": "Fichier modèle OpenDocument Spreadsheet.",
+    "fods": "Représentation XML unique non compressée d'un classeur OpenDocument.",
+    "numbers": "Fichier tableur d'Apple iWork Numbers.",
+    "sdc": "Ancien classeur binaire StarOffice StarCalc.",
+    "dif": "Data Interchange Format pour l'import de données tabulaires.",
+    "dbf": "Format de table du système de base de données dBase.",
+    "wk1": "Classeur historique standard Lotus 1-2-3.",
+    "wks": "Format de feuille de calcul Lotus 1-2-3 Release 1.",
+    "slk": "Format texte Microsoft Symbolic Link (SYLK) pour tableurs.",
+    "qpw": "Document tableur Corel Quattro Pro.",
+    "prn": "Sortie texte imprimable de tableur espacée par colonnes.",
+    "ndjson": "Données structurées en flux avec une valeur JSON valide par ligne.",
+    "jsonl": "Format pratique pour enregistrer des données traitables ligne par ligne.",
+    "tab": "Tableau de données texte séparées par tabulations.",
+    "parquet": "Format ouvert de stockage en colonnes conçu pour l'analytique et les requêtes.",
+    "pptx": "Présentation de diapositives OpenXML Microsoft PowerPoint.",
+    "ppt": "Ancien format binaire de présentation Microsoft PowerPoint.",
+    "pptm": "Présentation OpenXML Microsoft PowerPoint avec macros.",
+    "potx": "Modèle OpenXML de présentation PowerPoint.",
+    "pot": "Ancien modèle de présentation PowerPoint.",
+    "ppsx": "Présentation PowerPoint s'ouvrant directement en mode diaporama.",
+    "pps": "Ancien diaporama binaire PowerPoint.",
+    "odp": "Standard OASIS OpenDocument Presentation utilisé par LibreOffice Impress.",
+    "otp": "Modèle de présentation de diapositives OpenDocument.",
+    "fodp": "Présentation OpenDocument enregistrée dans un unique fichier XML.",
+    "key": "Fichier de présentation Apple iWork Keynote.",
+    "keynotes": "Paquet multidiapositives Apple Keynote.",
+    "sda": "Dessin StarOffice StarDraw rendu en PDF ou images de page.",
+    "sxd": "Dessin Sun OpenOffice 1.x rendu en PDF ou images de page.",
+    "sxi": "Fichier de diapositives Sun OpenOffice 1.x Impress.",
+    "dps": "Présentation de diapositives WPS Office Kingsoft Presentation.",
+    "shw": "Format de diaporama Corel Presentations.",
+    "presentation": "Fichier générique de présentation OpenXML.",
+    "png": "Portable Network Graphics - Format matriciel sans perte avec transparence alpha.",
+    "jpg": "Joint Photographic Experts Group - Compression standard avec perte pour la photo.",
+    "jpeg": "Format d'image standard Joint Photographic Experts Group.",
+    "webp": "Format d'image web moderne offrant compression sans perte et avec perte.",
+    "avif": "Format d'image AV1 de nouvelle génération à forte compression.",
+    "tiff": "Tagged Image File Format - Format matriciel haute profondeur utilisé en édition et impression.",
+    "tif": "Extension courte pour Tagged Image File Format.",
+    "gif": "Graphics Interchange Format prenant en charge animations et transparence.",
+    "bmp": "Bitmap Image File - Image matricielle standard non compressée.",
+    "svg": "Scalable Vector Graphics - Format vectoriel 2D en XML indépendant de la définition.",
+    "ico": "Format d'icône utilisé pour les favicons web et icônes d'applications.",
+    "cur": "Format graphique de curseur de souris Windows.",
+    "heic": "High Efficiency Image Container adopté par les appareils photo Apple iOS.",
+    "heif": "High Efficiency Image File Format normalisé par MPEG.",
+    "jxl": "Image JPEG XL (ISO/IEC 18181) avec ou sans perte, large gamme, haute profondeur, transparence et animation.",
+    "psd": "Document graphique matriciel à calques Adobe Photoshop.",
+    "psb": "Format Photoshop Big pour très grands documents jusqu'à 300 000 pixels.",
+    "raw": "Données brutes de capteur d'appareils photo numériques.",
+    "cr2": "Format RAW version 2 d'appareils photo numériques Canon.",
+    "cr3": "Format RAW version 3 d'appareils photo numériques Canon.",
+    "nef": "Format RAW d'appareils photo reflex numériques Nikon.",
+    "arw": "Format RAW d'appareils photo numériques Sony Alpha.",
+    "dng": "Négatif numérique RAW ouvert d'Adobe pour l'archivage photo.",
+    "orf": "Format photo RAW d'appareils Olympus.",
+    "rw2": "Format RAW d'appareils photo numériques Panasonic Lumix.",
+    "pef": "Format photo RAW Pentax Electronic File.",
+    "raf": "Format photo RAW Fujifilm X-Trans et FinePix.",
+    "xcf": "Format de projet à calques de GIMP.",
+    "ai": "Format de projet vectoriel Adobe Illustrator.",
+    "eps": "Format vectoriel PostScript courant dans l'imprimerie commerciale.",
+    "tga": "Format d'image Truevision TARGA.",
+    "pcx": "Format matriciel historique ZSoft PC Paintbrush.",
+    "pnm": "Fichier graphique portable anymap de Netpbm.",
+    "pbm": "Format bitmap monochrome 1 bit de Netpbm.",
+    "pgm": "Format d'image en niveaux de gris 8 ou 16 bits de Netpbm.",
+    "ppm": "Format pixmap couleur RGB 24 bits de Netpbm.",
+    "wbmp": "Format bitmap monochrome Wireless Application Protocol.",
+    "exr": "Format matriciel à grande plage dynamique d'Industrial Light & Magic.",
+    "ultrahdr": "Image HDR accompagnée d'une carte de gain ISO 21496-1.",
+    "jfif": "Format standard JPEG File Interchange Format.",
+    "jp2": "Format d'image JPEG 2000 par ondelettes à forte compression.",
+    "j2k": "Flux de code brut JPEG 2000.",
+    "dds": "Conteneur Microsoft DirectDraw Surface pour textures GPU.",
+    "zip": "Conteneur universel d'archive compressée sans perte.",
+    "tar": "Format d'archive sur bande utilisé pour regrouper des fichiers sous Unix.",
+    "gz": "Format de compression mono-fichier GNU zip.",
+    "tgz": "Archive TAR compressée avec GNU zip.",
+    "7z": "Archive ouverte à forte compression LZMA/LZMA2.",
+    "zst": "Algorithme de compression temps réel Zstandard créé par Yann Collet.",
+    "zstd": "Format de compression sans perte conforme à RFC 8878.",
+    "tar_zst": "Archive TAR compressée avec l'algorithme Zstandard.",
+    "tbz2": "Archive TAR compressée avec bzip2.",
+    "xz": "Format de compression de données à fort taux basé sur LZMA2.",
+    "txz": "Archive TAR compressée avec l'utilitaire xz.",
+    "rar": "Format propriétaire d'archive multivolume avec récupération d'erreurs.",
+    "cab": "Archive compressée de paquet d'installation Windows.",
+    "deb": "Paquet logiciel binaire pour Debian et Ubuntu Linux.",
+    "rpm": "Paquet logiciel pour Red Hat Enterprise Linux et Fedora.",
+    "cpio": "Format d'archivage standard sous Unix.",
+    "iso": "Image secteur par secteur de système de fichiers de disque optique.",
+    "dmg": "Image disque montable pour macOS.",
+    "jar": "Archive Java basée sur ZIP pour classes et ressources.",
+    "war": "Archive d'application web d'entreprise Java.",
+    "ear": "Archive d'empaquetage d'entreprise Java EE.",
+    "ttf": "Standard de police à contours TrueType créé par Apple et Microsoft.",
+    "otf": "Standard typographique OpenType doté de tables avancées.",
+    "woff": "Format de police web recommandé par le W3C avec compression gzip.",
+    "woff2": "Format de police web utilisant la compression Brotli pour réduire le poids.",
+    "eot": "Ancien format de police web intégrée pour Internet Explorer.",
+    "pfa": "Représentation ASCII de police Adobe PostScript Type 1.",
+    "pfb": "Police binaire à contours Adobe PostScript Type 1.",
+    "bin": "Police classique Macintosh encodée en MacBinary.",
+    "dfont": "Conteneur de police sur branche de données Apple Mac OS X.",
+    "dwg": "Format binaire de CAO 2D et 3D Autodesk AutoCAD.",
+    "dxf": "Format ASCII d'échange de dessins vectoriels AutoCAD.",
+    "step": "Norme d'échange de modèles de produits ISO 10303-21.",
+    "stp": "Échange normalisé ISO STEP de géométrie solide CAO 3D.",
+    "iges": "Norme ANSI de représentation numérique de surfaces CAO.",
+    "igs": "Extension courte pour fichiers CAO IGES.",
+    "stl": "Géométrie de maillage triangulaire Stereolithography pour impression 3D et CAO.",
+    "obj": "Format de géométrie 3D Wavefront représentant sommets, normales et faces polygonales.",
+    "svgfont": "Représentation de contours de police selon la spécification W3C SVG.",
+    "tar_bz2": "Archive TAR compressée par l'algorithme de tri par blocs bzip2.",
+    "tar_gz": "Archive TAR compressée avec GNU zip standard.",
+    "ace": "Conteneur d'archive compressée WinAce.",
+    "alz": "Format propriétaire d'archive compressée ALZip.",
+    "arc": "Format classique de compression sans perte et d'archivage de SEA.",
+    "arj": "Format d'archive à forte compression créé par Robert Jung.",
+    "bz": "Ancien fichier compressé par tri de blocs Burrows-Wheeler.",
+    "bz2": "Fichier compressé à fort taux Burrows-Wheeler.",
+    "img": "Fichier d'image disque brute secteur par secteur.",
+    "lha": "Archive compressée Lempel-Ziv et Haruyasu.",
+    "lz": "Format compressé basé sur LZMA conçu pour l'archivage longue durée.",
+    "lzma": "Archive compressée par l'algorithme Lempel-Ziv-Markov.",
+    "lzo": "Format de compression en temps réel Lempel-Ziv-Oberhumer.",
+    "rz": "Archive compressée par redondance longue distance.",
+    "tar_7z": "Archive TAR compressée avec 7-Zip LZMA/LZMA2.",
+    "tar_bz": "Archive TAR compressée avec bzip.",
+    "tar_lzo": "Archive TAR compressée avec l'algorithme LZO.",
+    "tar_xz": "Archive TAR compressée avec l'algorithme LZMA2 XZ.",
+    "tar_z": "Archive TAR compressée avec UNIX compress.",
+    "tbz": "Extension courte pour archive TAR compressée avec bzip.",
+    "tz": "Archive TAR compressée portant l'extension .tz.",
+    "tzo": "Archive TAR compressée avec LZOP en extension courte.",
+    "z": "Fichier unique compressé classique UNIX LZW.",
+    "aifc": "Audio Interchange File Format avec prise en charge de la compression.",
+    "dss": "Format propriétaire d'enregistrement vocal conçu pour la dictée.",
+    "m4b": "Conteneur de livre audio encodé en AAC avec signets de chapitres.",
+    "oga": "Conteneur Ogg réservé strictement aux flux audio.",
+    "weba": "Conteneur WebM dédié à la lecture audio Opus ou Vorbis dans les navigateurs.",
+    "3gpp": "Conteneur mobile 3GPP pour vidéo et audio.",
+    "cavs": "Format de flux vidéo Audio Video Coding Standard.",
+    "dv": "Flux Digital Video enregistré par caméscopes avec compression DCT.",
+    "dvr": "Fichier Digital Video Recording créé par Windows Media Center.",
+    "mod": "Format vidéo basé sur MPEG-2 employé par des caméscopes numériques.",
+    "mxf": "Conteneur professionnel normalisé SMPTE pour vidéo et audio numériques.",
+    "swf": "Format d'animations vectorielles et vidéo interactive Adobe Flash.",
+    "wtv": "Conteneur d'enregistrement télévisé Windows Media Center.",
+    "cdr": "Format propriétaire d'illustration et design vectoriel CorelDRAW.",
+    "cgm": "Standard ISO d'échange de graphiques vectoriels 2D et matriciels.",
+    "dwf": "Format vectoriel compact Autodesk pour diffuser des plans CAO.",
+    "emf": "Métafichier graphique vectoriel GDI Windows 32 bits.",
+    "ps": "Format vectoriel de langage de description de page Adobe PostScript.",
+    "sk": "Format vectoriel utilisé par Sketch et des outils vectoriels ouverts.",
+    "sk1": "Format open source d'illustration vectorielle multipage sK1.",
+    "svgz": "Document Scalable Vector Graphics compressé avec gzip.",
+    "vsd": "Format de diagrammes techniques et schémas vectoriels Microsoft Visio.",
+    "wmf": "Métafichier graphique GDI Windows 16 bits pour vecteurs et images bitmap.",
+    "3fr": "Photographie RAW non compressée d'appareils Hasselblad.",
+    "crw": "Premier format RAW Canon Camera Image File Format.",
+    "dcr": "Photographie RAW non compressée d'appareils numériques Kodak.",
+    "erf": "Image RAW non compressée d'appareils numériques Epson.",
+    "icns": "Conteneur d'icônes d'application macOS de 16x16 jusqu'à 1024x1024 Retina.",
+    "mos": "Capture photo RAW d'appareils Leaf Aptus.",
+    "mrw": "Photographie RAW non compressée d'appareils Konica Minolta.",
+    "x3f": "Photographie RAW à capteur trois couches Foveon X3 de Sigma.",
+    "hwp": "Format standard coréen de traitement de texte par Hancom.",
+    "hwpx": "Document de traitement de texte coréen XML conforme à la norme KS X 6101.",
+    "lwp": "Format de document IBM Lotus SmartSuite Word Pro.",
+    "odd": "Modèle de dessin vectoriel XML OASIS OpenDocument.",
+    "odg": "Format standard OASIS de dessin et graphique vectoriel.",
+    "pub": "Format de mise en page et publication Microsoft Publisher.",
+    "azw4": "Livre numérique PDF encapsulé Amazon Kindle Print Replica.",
+    "cbc": "Format composite d'archive de bande dessinée numérique.",
+    "htmlz": "Paquet HTML compressé en ZIP contenant images et feuilles de style.",
+    "pml": "Livre numérique au langage de balisage Palm eReader.",
+    "txtz": "Conteneur ZIP de livre en texte brut UTF-8 avec métadonnées.",
+    "oeb": "Ancien format de livre numérique Open eBook Publication Structure.",
+    "et": "Format de classeur tableur de Kingsoft WPS Office.",
+    "srt": "Sous-titres texte SubRip : blocs numérotés avec horodatages et texte brut.",
+    "vtt": "Web Video Text Tracks, format de sous-titres W3C pour vidéo HTML5.",
+    "ass": "Sous-titres Advanced SubStation Alpha avec styles et positionnement minuté.",
+    "ssa": "Sous-titres SubStation Alpha, prédécesseur d'Advanced SubStation Alpha.",
+    "sub": "Sous-titres texte MicroDVD cadencés en images vidéo.",
+    "wk3": "Classeur multifeuille Lotus 1-2-3 Release 3.",
+    "wk4": "Classeur multifeuille Lotus 1-2-3 Release 4 et 5."
+  },
+  "formatCategories": {
+    "image": "Images",
+    "document": "Documents",
+    "archive": "Archives",
+    "video": "Vidéo",
+    "audio": "Audio",
+    "subtitle": "Sous-titres",
+    "ebook": "Livres numériques",
+    "spreadsheet": "Tableurs",
+    "presentation": "Présentations",
+    "data": "Données et tableaux",
+    "vector": "Vectoriel",
+    "font": "Polices",
+    "cad": "CAO et 3D"
+  }
+}

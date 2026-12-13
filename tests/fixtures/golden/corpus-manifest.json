@@ -1,0 +1,158 @@
+{
+  "version": "1.0.0",
+  "generatedAt": "2026-09-28T04:25:57.887Z",
+  "totalFiles": 15,
+  "totalSizeBytes": 64798,
+  "files": [
+    {
+      "name": "multi-sheet-enterprise.xlsx",
+      "category": "office",
+      "format": "xlsx",
+      "relativePath": "tests/fixtures/golden/office/multi-sheet-enterprise.xlsx",
+      "sizeBytes": 3890,
+      "sha256": "af3458645c6ea5a3d3510e0f0d637c528ec02f30512ce1558831b1be0b0b5b89",
+      "verified": true,
+      "description": "3-sheet workbook with custom number formats ($#,##0.00, 0.0%) and SUM/AVERAGE formula trees"
+    },
+    {
+      "name": "multi-sheet-enterprise.ods",
+      "category": "office",
+      "format": "ods",
+      "relativePath": "tests/fixtures/golden/office/multi-sheet-enterprise.ods",
+      "sizeBytes": 1156,
+      "sha256": "2c490aaa84cfa1264cef7b09950c50594dbd66a0ce6da68a9a113d53f40cb263",
+      "verified": true,
+      "description": "OpenDocument Spreadsheet with multi-table manifest and OASIS XML table definitions"
+    },
+    {
+      "name": "drawingml-shapes-presentation.pptx",
+      "category": "office",
+      "format": "pptx",
+      "relativePath": "tests/fixtures/golden/office/drawingml-shapes-presentation.pptx",
+      "sizeBytes": 3744,
+      "sha256": "c725c370ed3bc186febc061fe655a4bc1acb341aa19b4af227fdb0961d9c4d77",
+      "verified": true,
+      "description": "3-slide 16:9 presentation with DrawingML vector preset shapes (rect, ellipse, triangle) and tables"
+    },
+    {
+      "name": "multi-column-annotated.docx",
+      "category": "office",
+      "format": "docx",
+      "relativePath": "tests/fixtures/golden/office/multi-column-annotated.docx",
+      "sizeBytes": 2185,
+      "sha256": "aa75e68f5a07fe330b70304092d7a68ebb7a220d83677ed7579be08376d156c8",
+      "verified": true,
+      "description": "WordprocessingML document with multi-column layout, footnotes, and nested 2x2 data table"
+    },
+    {
+      "name": "differential-layout.pdf",
+      "category": "document",
+      "format": "pdf",
+      "relativePath": "tests/fixtures/golden/document/differential-layout.pdf",
+      "sizeBytes": 1723,
+      "sha256": "fdced84ea260ce02debbe5d60c3d6fb6cfcaef606725ab328b2e0d1b769f9358",
+      "verified": true,
+      "description": "A4 multi-column PDF with Helvetica font embedding, compressed object streams, and sandwich OCR"
+    },
+    {
+      "name": "enterprise-compound-document.hwp",
+      "category": "document",
+      "format": "hwp",
+      "relativePath": "tests/fixtures/golden/document/enterprise-compound-document.hwp",
+      "sizeBytes": 3584,
+      "sha256": "5b5865ab60f799d5aaffec3c427c98154c36ab8609d6816d5eff42f89ffdbddc",
+      "verified": true,
+      "description": "HWP 5.0 document written record by record: FileHeader, DocInfo, three paragraphs, three EqEdit equations and a 3 x 3 table"
+    },
+    {
+      "name": "brep-solid.step",
+      "category": "cad",
+      "format": "step",
+      "relativePath": "tests/fixtures/golden/cad/brep-solid.step",
+      "sizeBytes": 2723,
+      "sha256": "6c595a2c1c1906b39a54ae798fdd6664258b73774f553b2f9fc0d76ea81764cf",
+      "verified": true,
+      "description": "ISO-10303-21 STEP B-Rep manifold solid with Euler characteristic χ = 2 and vertex topologies"
+    },
+    {
+      "name": "multi-layer-drawing.dxf",
+      "category": "cad",
+      "format": "dxf",
+      "relativePath": "tests/fixtures/golden/cad/multi-layer-drawing.dxf",
+      "sizeBytes": 794,
+      "sha256": "fb7c4d218465f09676305081f109b0a646b3163e66d7bf7dffe85b13c521c11a",
+      "verified": true,
+      "description": "AutoCAD DXF (AC1015) drawing with two LINE, one CIRCLE, one 3DFACE and one TEXT entity on two layers"
+    },
+    {
+      "name": "sensor-raw-frame.raw",
+      "category": "media",
+      "format": "raw",
+      "relativePath": "tests/fixtures/golden/media/sensor-raw-frame.raw",
+      "sizeBytes": 8192,
+      "sha256": "ea9d7590ff5bb785e4379493473b287abf3912e9f5dcf6b87c5d34dad050ce84",
+      "verified": true,
+      "description": "64x64 14-bit RGGB Bayer Color Filter Array (CFA) raw camera sensor frame with color checker patches"
+    },
+    {
+      "name": "perceptual-stress-card.png",
+      "category": "media",
+      "format": "png",
+      "relativePath": "tests/fixtures/golden/media/perceptual-stress-card.png",
+      "sizeBytes": 27517,
+      "sha256": "37e3855660eaad57450185b2fc171a41766dd68a515a3f955c005f4336314010",
+      "verified": true,
+      "description": "96x96 RGB perceptual gradient and high-frequency edge stress card for SSIM and PSNR verification"
+    },
+    {
+      "name": "columnar-snappy-records.parquet",
+      "category": "data",
+      "format": "parquet",
+      "relativePath": "tests/fixtures/golden/data/columnar-snappy-records.parquet",
+      "sizeBytes": 4902,
+      "sha256": "ef00c1350b9b331dfdae778a172cb831ee420e05fd473e0d69c8e251a5999118",
+      "verified": true,
+      "description": "Apache Parquet columnar dataset containing 60 records across 10 typed columns with Snappy block compression"
+    },
+    {
+      "name": "variable-geometric.otf",
+      "category": "font",
+      "format": "otf",
+      "relativePath": "tests/fixtures/golden/font/variable-geometric.otf",
+      "sizeBytes": 952,
+      "sha256": "969718815245727f9d64a058f5b336d45fb398e092c0d04d661d3ce73ccdfbc7",
+      "verified": true,
+      "description": "OpenType variable font with head, hhea, maxp, OS/2, fvar, and STAT tables for dynamic weight/width axes"
+    },
+    {
+      "name": "enterprise-bundle.7z",
+      "category": "archive",
+      "format": "7z",
+      "relativePath": "tests/fixtures/golden/archive/enterprise-bundle.7z",
+      "sizeBytes": 271,
+      "sha256": "499bdfc71db39b905f931675eb0911006fd9055340a8009e8bab5a72d396c77a",
+      "verified": true,
+      "description": "7-Zip archive with multi-stream LZMA2 compression, folder structures, and valid header CRC"
+    },
+    {
+      "name": "compressed-stream.zst",
+      "category": "archive",
+      "format": "zstd",
+      "relativePath": "tests/fixtures/golden/archive/compressed-stream.zst",
+      "sizeBytes": 93,
+      "sha256": "3a57982dcbafd91e6399446fa8ac962d7826a3fcb73af8f9af2bac02cea5fbd9",
+      "verified": true,
+      "description": "RFC 8878 Zstandard compressed stream with frame magic 0x28B52FFD and raw decompressed text"
+    },
+    {
+      "name": "conformance-bundle.tar",
+      "category": "archive",
+      "format": "tar",
+      "relativePath": "tests/fixtures/golden/archive/conformance-bundle.tar",
+      "sizeBytes": 3072,
+      "sha256": "6646a5f49092cbbbc4a8dd68f391a2906db1584c2e1a31d6dc92e738494c3ac9",
+      "verified": true,
+      "description": "Standard POSIX ustar TAR archive with structured directory hierarchy and exact byte offsets"
+    }
+  ]
+}

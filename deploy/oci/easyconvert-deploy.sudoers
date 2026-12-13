@@ -1,0 +1,12 @@
+# /etc/sudoers.d/easyconvert-deploy
+# Grants the deploy runner user least-privilege permission to execute the deploy script without docker group membership.
+# Prerequisites (all MUST be owned by root:root and not group/world writable):
+#   - /opt/easyconvert, /opt/easyconvert/bin, /opt/easyconvert/releases, and /opt/easyconvert/source (mode 0755)
+#   - /opt/easyconvert/bin/deploy.sh (mode 0755), env-allowlist.txt, and nginx-easyconvert.conf (mode 0644)
+#   - /opt/easyconvert/current and /opt/easyconvert/previous symlinks (root:root, pointing into /opt/easyconvert/releases)
+#   - /opt/easyconvert/source manifests (docker-compose.prod.yml, docker/seccomp-worker.json, deploy/oci/*, mode 0644)
+# SOURCE_DIR and DOCKER_CONFIG are omitted from env_keep and always_set_home resets HOME to /root so sudo deployments read only
+# the root-owned /opt/easyconvert/source tree and create a root-owned ephemeral DOCKER_CONFIG directory for GHCR login.
+# ENV_FILE and GHCR_TOKEN_FILE must be canonical regular non-symlink mode 0600/0400 files owned by the invoking SUDO_UID.
+Defaults!/opt/easyconvert/bin/deploy.sh !setenv, env_reset, always_set_home, env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT GHCR_TOKEN_FILE GHCR_USERNAME"
+easyconvert-deploy ALL=(root) NOPASSWD: /opt/easyconvert/bin/deploy.sh deploy *, /opt/easyconvert/bin/deploy.sh rollback, /opt/easyconvert/bin/deploy.sh reconcile

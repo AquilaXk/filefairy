@@ -1,0 +1,136 @@
+/* ============================================================================
+   Format list (FormatMatrix.astro): search box, category toggles, category cards.
+   Adapted from shadcn/ui `input`, `toggle` and `badge` (MIT, shadcn-ui/ui @ 4057453,
+   originals in third_party/shadcn-ui) and Starlight's docs `fluid-grid` (MIT,
+   withastro/starlight @ 9fdf3d3, original in third_party/starlight). The Tailwind
+   utilities of the originals are written out as CSS on this site's tokens
+   (--cl-*, from site-theme.css).
+   ============================================================================ */
+
+.fm [hidden] { display: none !important; }
+.fm-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.fm-toolbar { display: grid; gap: 0.75rem; margin-block: 1.25rem 0.5rem; }
+
+/* input: h-9 w-full rounded-md border px-3 py-1 text-base shadow-xs, ring-[3px] on focus */
+.fm-search { position: relative; display: block; }
+.fm-search > svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 0.75rem;
+  translate: 0 -50%;
+  color: var(--cl-muted-fg);
+  pointer-events: none;
+}
+.fm-input {
+  width: 100%;
+  min-width: 0;
+  height: 2.25rem;
+  padding: 0.25rem 0.75rem 0.25rem 2.25rem;
+  border: 1px solid var(--cl-hair-strong);
+  border-radius: 0.375rem;
+  outline: none;
+  background: transparent;
+  color: var(--cl-fg);
+  font: inherit;
+  font-size: 1rem;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  transition: color 0.15s, box-shadow 0.15s;
+  appearance: none;
+}
+.fm-input::placeholder { color: var(--cl-muted-fg); }
+.fm-input::-webkit-search-cancel-button { display: none; }
+.fm-input:focus-visible {
+  border-color: var(--cl-ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cl-ring) 50%, transparent);
+}
+@media (min-width: 48rem) { .fm-input { font-size: var(--sl-text-sm); } }
+
+/* toggle (outline variant, sm): h-8 rounded-md border text-sm font-medium, pressed = accent */
+.fm-toggles { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.fm-toggle,
+.fm-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-width: 2rem;
+  height: 2rem;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--cl-hair-strong);
+  border-radius: 0.375rem;
+  outline: none;
+  background: transparent;
+  color: var(--cl-fg);
+  font: inherit;
+  font-size: var(--sl-text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  transition: color 0.15s, background-color 0.15s, box-shadow 0.15s;
+}
+.fm-toggle:hover,
+.fm-clear:hover { background: var(--ecv-hover); }
+.fm-toggle:focus-visible,
+.fm-clear:focus-visible {
+  border-color: var(--cl-ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cl-ring) 50%, transparent);
+}
+.fm-toggle[aria-pressed='true'] {
+  background: var(--cl-fg);
+  border-color: var(--cl-fg);
+  color: var(--cl-bg);
+}
+.fm-toggle-count { color: var(--cl-muted-fg); font-family: var(--sl-font-mono); font-size: var(--sl-text-xs); font-weight: 400; }
+.fm-toggle[aria-pressed='true'] .fm-toggle-count { color: inherit; opacity: 0.75; }
+.fm-clear { color: var(--cl-muted-fg); border-style: dashed; }
+
+.fm-status { margin: 0.5rem 0 1rem; color: var(--cl-muted-fg); font-size: var(--sl-text-sm); }
+.fm-empty { padding-block: 2rem; text-align: center; color: var(--cl-muted-fg); }
+
+/* fluid-grid: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)) with a wider column for the pills */
+.fm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fm-card {
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--cl-border);
+  border-radius: 0.75rem;
+  background: var(--cl-surface);
+  scroll-margin-top: calc(var(--sl-nav-height) + 1rem);
+}
+/* site-theme.css gives every content h2 a top rule and margin; a card title takes neither */
+.sl-markdown-content .fm .fm-title { margin: 0 0 0.75rem; padding: 0; border: 0; font-size: 1.0625rem; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; color: var(--cl-fg); }
+.fm-count { margin-inline-start: 0.35rem; color: var(--cl-muted-fg); font-family: var(--sl-font-mono); font-size: var(--sl-text-sm); font-weight: 400; }
+.fm-exts { display: flex; flex-wrap: wrap; gap: 0.375rem; margin: 0; padding: 0; list-style: none; }
+/* badge (outline): rounded-full border px-2 py-0.5 text-xs font-medium */
+.fm-ext {
+  margin: 0;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--cl-border);
+  border-radius: 999px;
+  color: var(--cl-fg);
+  font-family: var(--sl-font-mono);
+  font-size: var(--sl-text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+html:lang(ko) .fm-title { word-break: keep-all; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fm-input, .fm-toggle, .fm-clear { transition: none; }
+}

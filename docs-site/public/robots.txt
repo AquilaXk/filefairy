@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://aquilaxk.github.io/filefairy/sitemap-index.xml

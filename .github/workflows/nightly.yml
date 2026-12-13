@@ -1,0 +1,951 @@
+name: Nightly
+
+# Checks that need a quiet machine or a long time, kept out of the push gate (ci.yml): the timing-ratio
+# suites (*.perf.test.ts), the quality benchmark, the real-world corpus run and the dependency licence gate. A failure
+# shows as a failed run in Actions (GitHub emails the owner); the job summaries and artifacts hold the detail.
+on:
+  schedule:
+    # 02:37 UTC every day, off the busy top of the hour.
+    - cron: '37 2 * * *'
+  workflow_dispatch:
+    inputs:
+      ab_base_ref:
+        description: 'A commit to measure the speed rows against in the same pairs, by a process of its own (bench/ab-speed.ts); empty: against the reference tools alone. The commit under test itself gives the noise and the bias of the comparison.'
+        required: false
+        default: ''
+      ab_repeats:
+        description: 'With ab_base_ref: how many times to measure'
+        required: false
+        default: '1'
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The libvips the worker image ships, from the cache main's runs keep, or built when its key is not there
+  # (.github/workflows/sharp-libvips.yml). The jobs that convert pictures wait for it.
+  sharp-libvips:
+    uses: ./.github/workflows/sharp-libvips.yml
+
+  # Timing comparisons run one file at a time, so a suite neither starves the others nor is starved by them.
+  perf:
+    if: inputs.ab_base_ref == ''
+    needs: sharp-libvips
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The library the worker image ships (Dockerfile.worker, stage 4c), not the copy of the npm package.
+      - name: Use the libvips of the worker image
+        uses: ./.github/actions/sharp-libvips
+
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+
+      # Timing suites read real-world corpus files; fetch them here, not inside a test's timeout (scripts/prefetch-test-samples.ts).
+      - name: Fetch the corpus files the tests read
+        uses: ./.github/actions/test-samples
+
+      - name: Run performance suites
+        env:
+          ORACLE_STRICT_MODE: "1"
+        run: npx --no-install vitest run --no-file-parallelism .perf.test.ts
+
+  # Long-running and opt-in suites kept out of the push gate: multi-gigabyte ZIP64 threshold checks
+  # (ZIP64_NIGHTLY=1) and all media transcoder pairs in the registry conformance gate (REGISTRY_CONFORMANCE_MEDIA=1).
+  nightly-suites:
+    if: inputs.ab_base_ref == ''
+    needs: sharp-libvips
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The library the worker image ships (Dockerfile.worker, stage 4c), not the copy of the npm package.
+      - name: Use the libvips of the worker image
+        uses: ./.github/actions/sharp-libvips
+
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+
+      - name: Run ZIP64 multi-gigabyte threshold suites
+        env:
+          ORACLE_STRICT_MODE: "1"
+          ZIP64_NIGHTLY: "1"
+        run: npx --no-install vitest run tests/zip64-writer.test.ts -t "ZIP64 at its real thresholds"
+
+      - name: Run media transcoder conformance pairs
+        env:
+          ORACLE_STRICT_MODE: "1"
+          REGISTRY_CONFORMANCE_MEDIA: "1"
+        run: npx --no-install vitest run tests/registry-engine-conformance.test.ts -t "audio and video sources routed through the media transcoder"
+
+      - name: Run security guard mutation tests
+        run: npx --no-install tsx scripts/run-mutation-check.ts
+
+      - name: Run qpdf-runner frame fuzzer under ASan/UBSan
+        run: python3 native/qpdf-runner/fuzz-frames.py 200 1
+
+  # Output quality against reference encoders, gated on bench/baseline.json (non-office) and bench/baseline-office-image.json (office on LibreOffice 26.8).
+  bench:
+    if: inputs.ab_base_ref == ''
+    needs: sharp-libvips
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The library the worker image ships (Dockerfile.worker, stage 4c), not the copy of the npm package.
+      - name: Use the libvips of the worker image
+        uses: ./.github/actions/sharp-libvips
+
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+        with:
+          libreoffice: 'true'
+          libreoffice-activate: 'false'
+
+      # The generated corpus against the baseline: non-office families keep bench/baseline.json on the runner's tools,
+      # and the office families (`document`, `data`, `cad`) run on LibreOffice 26.8 against bench/baseline-office-image.json.
+      - name: Run the quality benchmark
+        shell: bash
+        env:
+          BENCH_CORPUS_TIER: pr
+          ORACLE_STRICT_MODE: "1"
+          RUNNER_FAMILIES: image,video,audio,ocr,compression,pdf-ops,ebook,font,raw,vector,vectorize,hdr-image
+          OFFICE_FAMILIES: document,data,cad
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.['bench:quality'] ? 0 : 1)"; then
+            rc=0
+            npm run bench:quality -- --family "$RUNNER_FAMILIES" --out bench-results/runner || rc=$?
+            PATH="/opt/libreoffice26.8/program:$PATH" SOFFICE_PATH=/opt/libreoffice26.8/program/soffice \
+              npm run bench:quality -- --family "$OFFICE_FAMILIES" --baseline bench/baseline-office-image.json --out bench-results/office-image || rc=$?
+            exit "$rc"
+          else
+            echo "skipped: package.json has no bench:quality script"
+          fi
+
+      - name: Upload the benchmark report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-results
+          path: bench-results/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # Reference parity on every family and every case: quality against the reference tools (the reference side is
+  # measured here and cached for the pull request jobs) and speed by a confidence interval of the speed ratio. Also
+  # gated on bench/baseline.json (non-office) and bench/baseline-office-image.json (office). The quality and the speed half run in separate jobs, so each fits one runner and
+  # the timing job has the machine to itself. The plain baseline run above stays as it was.
+  #
+  # The quality half is one shard per family group: all families in one job took 18 to 57 minutes and was cut at 60 on
+  # two nights, and the public sample sets (#780) add to that. The heavy families (image, video, RAW, documents,
+  # compression) run alone and the light ones share a runner; the groups cover every benchmark family once
+  # (tests/ci-parity-workflow.test.ts checks it). Each shard saves the reference measurements
+  # under a key of its own group, which the push job reads back with ./.github/actions/bench-ref-cache; the
+  # report of a shard is uploaded under the name of its group. A failed shard fails
+  # bench-parity-quality.
+  bench-parity-quality:
+    if: inputs.ab_base_ref == ''
+    name: bench-parity-quality (${{ matrix.group }})
+    needs: sharp-libvips
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # `actions: write` deletes superseded sample caches after bench-corpora-save writes a new entry.
+    permissions:
+      contents: read
+      actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: image
+            families: image
+            libreoffice: 'false'
+          - group: video
+            families: video
+            libreoffice: 'false'
+          - group: raw
+            families: raw
+            libreoffice: 'false'
+          - group: office
+            families: document,data,cad
+            libreoffice: 'true'
+          - group: compression
+            families: compression
+            libreoffice: 'false'
+          - group: pdf-audio
+            families: pdf-ops,audio
+            libreoffice: 'false'
+          - group: small
+            families: ocr,ebook,font,vector,vectorize,hdr-image
+            libreoffice: 'false'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The library the worker image ships (Dockerfile.worker, stage 4c), not the copy of the npm package.
+      - name: Use the libvips of the worker image
+        uses: ./.github/actions/sharp-libvips
+
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+        with:
+          libreoffice: ${{ matrix.libreoffice }}
+
+      # The public sample sets (bench/corpus/remote-manifest.json), fetched by digest and cached.
+      - name: Restore the public samples
+        uses: ./.github/actions/bench-corpora
+        with:
+          families: ${{ matrix.families }}
+          scope: parity-quality
+
+      - name: Fingerprint the reference tools
+        id: tools
+        run: echo "fingerprint=$(npx --no-install tsx bench/run.ts --print-tool-fingerprint)" >> "$GITHUB_OUTPUT"
+
+      # This run is the writer of the cache the pull request jobs read: the reference side of every quality row.
+      - name: Restore the reference measurements
+        id: ref-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .bench-cache
+          key: bench-ref-${{ runner.os }}-${{ steps.tools.outputs.fingerprint }}-${{ matrix.group }}-${{ hashFiles('bench/corpus/manifest.json', 'bench/corpus/remote-manifest.json') }}
+          restore-keys: |
+            bench-ref-${{ runner.os }}-${{ steps.tools.outputs.fingerprint }}-${{ matrix.group }}-
+
+      - name: Run the quality parity benchmark
+        env:
+          ORACLE_STRICT_MODE: "1"
+          BENCH_FAMILIES: ${{ matrix.families }}
+          USE_OFFICE_BASELINE: ${{ matrix.libreoffice }}
+          # The heap bound the service runs with (docker-compose.yml); see the parity quality job in ci.yml.
+          MALLOC_ARENA_MAX: "2"
+        run: |
+          extra=()
+          if [ "$USE_OFFICE_BASELINE" = "true" ]; then
+            extra=(--baseline bench/baseline-office-image.json --gaps bench/parity-gaps-office-image.json)
+          fi
+          npm run bench:quality -- --parity --quality-only --family "$BENCH_FAMILIES" "${extra[@]}"
+
+      # Saved even when the benchmark fails: a host that refuses a download one night (a rate limit, an outage) would otherwise
+      # be asked for every file again the next night, since the cache of a job that fails is not kept. Files are digest-checked
+      # before they are written, so what is kept is complete.
+      - name: Save the public samples
+        if: always()
+        uses: ./.github/actions/bench-corpora-save
+        with:
+          families: ${{ matrix.families }}
+          scope: parity-quality
+
+      # Saved even when the benchmark fails, since a failing night is exactly when the pull requests need the cache.
+      # The key carries the run id: a cache entry is immutable, and entries are keyed inside the cache anyway.
+      - name: Save the reference measurements
+        if: always()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .bench-cache
+          key: bench-ref-${{ runner.os }}-${{ steps.tools.outputs.fingerprint }}-${{ matrix.group }}-${{ hashFiles('bench/corpus/manifest.json', 'bench/corpus/remote-manifest.json') }}-${{ github.run_id }}
+
+      - name: Upload the benchmark report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-quality-results-${{ matrix.group }}
+          path: bench-results/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # The office rows against the suite the worker image ships. The non-office shards above keep the runner's LibreOffice (Ubuntu 24.04, 24.2), while the office shard runs LibreOffice 26.8 on the runner; the image
+  # carries 26.8 from trixie-backports (docs/policy-decisions.md, entry 383), and the Debian packages cannot be installed on an Ubuntu runner, so
+  # this job runs the families that use the suite inside the image that production runs: the build deploy-oci.yml promoted to `main`, pulled as
+  # is (the package is private, so the job logs in with the workflow token; the image is arm64 only, hence the arm runner; no image is built here). Both sides of every row meet that suite and its fonts, and the
+  # worker's sandbox runs in the container with the flags of docker-compose.yml. The numbers are the family's own, quality and speed together,
+  # against their own baseline and gap file: the rows differ from the runner's (the reference's DXF reader is another one, and the suite starts
+  # about twice as fast), so they do not share bench/baseline.json. `vector` stays on the runner: its reference side needs the host's ImageMagick
+  # to write AVIF and ICO. The baseline is populated from this job's report with `--baseline-from-report` (bench/README.md,
+  # "Office rows in the worker image").
+  bench-parity-office-image:
+    if: inputs.ab_base_ref == ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    # The worker package is private: the pull is authenticated with the token of this run, which reads the packages that name this
+    # repository (docs/policy-decisions.md, entry 389). `actions: write` deletes superseded sample caches after bench-corpora-save.
+    permissions:
+      contents: read
+      packages: read
+      actions: write
+    env:
+      OFFICE_IMAGE_FAMILIES: document,data,cad
+      WORKER_REPO: ghcr.io/aquilaxk/easyconvert-worker
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The sandbox of the worker (`unshare -r -n`) runs inside the container and needs unprivileged user namespaces on the host.
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # The same pinned release the other jobs install; the image's Java runs it (scripts/bench-in-worker-image.sh mounts it).
+      - name: Install EPUBCheck
+        env:
+          RELEASE_DOWNLOADS: ${{ runner.temp }}/release-downloads
+        run: |
+          source .github/actions/ci-setup/install-tools.sh
+          task_epubcheck
+
+      - name: Restore the public samples
+        uses: ./.github/actions/bench-corpora
+        with:
+          families: ${{ env.OFFICE_IMAGE_FAMILIES }}
+          scope: office-image
+
+      - name: Log in to the container registry
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull the worker image of main
+        id: image
+        run: |
+          set -euo pipefail
+          # deploy-oci.yml publishes under ghcr.io/aquilaxk/easyconvert-worker; fall back to GITHUB_REPOSITORY when WORKER_REPO is unset.
+          image="${WORKER_REPO:+${WORKER_REPO,,}:main}"
+          : "${image:=ghcr.io/${GITHUB_REPOSITORY,,}-worker:main}"
+          pulled=0
+          for attempt in 1 2 3; do
+            if docker pull --quiet "$image"; then
+              pulled=1
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep "$((attempt * 10))"
+            fi
+          done
+          if [ "$pulled" -ne 1 ]; then
+            echo "::error::could not pull $image after 3 attempts" >&2
+            exit 1
+          fi
+          digests="$(docker image inspect --format '{{range .RepoDigests}}{{.}}{{"\n"}}{{end}}' "$image")"
+          expected_prefix="${image%:main}@sha256:"
+          pinned=""
+          shopt -u nocasematch
+          while IFS= read -r entry; do
+            [ -n "$entry" ] || continue
+            if [ "${entry:0:${#expected_prefix}}" = "$expected_prefix" ] && [[ "${entry:${#expected_prefix}}" =~ ^[0123456789abcdef]{64}$ ]]; then
+              pinned="$entry"
+              break
+            fi
+          done <<< "$digests"
+          if [ -z "$pinned" ]; then
+            echo "::error::could not resolve pinned sha256 digest for $image" >&2
+            exit 1
+          fi
+          revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$pinned")"
+          soffice_version="$(docker run --rm --entrypoint soffice "$pinned" --version)"
+          echo "image=$pinned" >> "$GITHUB_OUTPUT"
+          echo "### Worker image" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$image\` (\`$pinned\`, $revision, $soffice_version)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the parity benchmark in the worker image
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          ORACLE_STRICT_MODE: "1"
+          # The heap bound the service runs with (docker-compose.yml).
+          MALLOC_ARENA_MAX: "2"
+        run: >-
+          bash scripts/bench-in-worker-image.sh "$IMAGE" --parity --family "$OFFICE_IMAGE_FAMILIES"
+          --baseline bench/baseline-office-image.json --gaps bench/parity-gaps-office-image.json
+
+      - name: Save the public samples
+        if: always()
+        uses: ./.github/actions/bench-corpora-save
+        with:
+          families: ${{ env.OFFICE_IMAGE_FAMILIES }}
+          scope: office-image
+
+      - name: Publish the parity table
+        if: always()
+        run: |
+          if [ -f bench-results/parity-verdict.md ]; then
+            { echo '### Reference parity: office rows in the worker image'; cat bench-results/parity-verdict.md; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the benchmark report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-office-image-results
+          path: bench-results/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  bench-parity-speed:
+    if: inputs.ab_base_ref == ''
+    needs: sharp-libvips
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # `actions: write` deletes superseded sample caches after bench-corpora-save writes a new entry.
+    permissions:
+      contents: read
+      actions: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The library the worker image ships (Dockerfile.worker, stage 4c), not the copy of the npm package.
+      - name: Use the libvips of the worker image
+        uses: ./.github/actions/sharp-libvips
+
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+
+      # The product is timed with the 7-Zip build the worker image ships; the reference keeps the distribution's 7-Zip.
+      - name: Install the pinned upstream 7-Zip
+        uses: ./.github/actions/pinned-7zip
+        with:
+          export-env: "true"
+
+      # The public sample sets (bench/corpus/remote-manifest.json), fetched by digest and cached.
+      # `document`, `data` and `cad` speed parity runs on LibreOffice 26.8 in `bench-parity-office-image` above.
+      - name: Restore the public samples
+        uses: ./.github/actions/bench-corpora
+        with:
+          families: image,video,audio,compression,pdf-ops,ebook,font,raw,vector
+          scope: parity-speed
+
+      # The service runs the PDF text thread from the bundle `npm run build` makes (Dockerfile.worker); time what is deployed, not
+      # the TypeScript source through tsx.
+      - name: Build the PDF text worker bundle
+        run: npm run build:pdf-text-worker
+
+      - name: Run the speed parity benchmark
+        env:
+          ORACLE_STRICT_MODE: "1"
+          BENCH_FAMILIES: image,video,audio,ocr,compression,pdf-ops,ebook,font,raw,vector,vectorize,hdr-image
+          # The heap bound the service runs with (docker-compose.yml), as in the parity quality job of ci.yml.
+          MALLOC_ARENA_MAX: "2"
+        run: npm run bench:quality -- --parity --speed-only --family "$BENCH_FAMILIES"
+
+      # Saved even when the benchmark fails: a host that refuses a download one night (a rate limit, an outage) would otherwise
+      # be asked for every file again the next night, since the cache of a job that fails is not kept. Files are digest-checked
+      # before they are written, so what is kept is complete.
+      - name: Save the public samples
+        if: always()
+        uses: ./.github/actions/bench-corpora-save
+        with:
+          families: image,video,audio,compression,pdf-ops,ebook,font,raw,vector
+          scope: parity-speed
+
+      # The ratios this run measured on the runner are what bench/baseline.json and bench/parity-gaps.json record. This
+      # step lists what refreshing them from this run would change; the refresh itself is a reviewed commit:
+      #   gh run download <run id> -n bench-speed-results -D speed-results && npm run bench:refresh-speed -- --write speed-results
+      - name: Show what refreshing the recorded speed ratios would change
+        if: always()
+        continue-on-error: true
+        run: |
+          {
+            echo '### Recorded speed ratios: dry run of the refresh'
+            echo '```'
+            npx --no-install tsx bench/refresh-speed.ts bench-results
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the benchmark report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-speed-results
+          path: bench-results/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # By hand only (`ab_base_ref`): the speed rows against another commit in the same pairs (bench/ab-speed.ts), one shard per
+  # family like the pull request job. With the commit under test as its own base it measures the noise and the bias of the
+  # comparison (bench/ab-noise-samples.json) and the time the shards take.
+  bench-ab-speed:
+    if: inputs.ab_base_ref != ''
+    needs: sharp-libvips
+    name: bench-ab-speed (${{ matrix.family }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [image, video, audio, ocr, document, compression, pdf-ops, data, ebook, font, cad, raw, vector, vectorize, hdr-image]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+        with:
+          libreoffice: ${{ (matrix.family == 'document' || matrix.family == 'data' || matrix.family == 'cad') && 'true' || 'false' }}
+
+      # The product is timed with the 7-Zip build the worker image ships; the reference keeps the distribution's 7-Zip.
+      - name: Install the pinned upstream 7-Zip
+        uses: ./.github/actions/pinned-7zip
+        with:
+          export-env: "true"
+
+      # The commit to compare with runs on its own dependencies and its own libvips (scripts/ab-base-dependencies.sh).
+      - name: Check out the commit to compare with
+        id: base
+        run: |
+          if [[ "$AB_BASE_REF" == -* || "$AB_BASE_REF" == *..* || ! "$AB_BASE_REF" =~ ^[0-9A-Za-z._/-]{1,256}$ ]]; then
+            echo "::error::Invalid ab_base_ref: $AB_BASE_REF"
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin -- "$AB_BASE_REF"
+          git worktree add --detach ab-base FETCH_HEAD
+          bash scripts/ab-base-dependencies.sh false >> "$GITHUB_OUTPUT"
+        env:
+          AB_BASE_REF: ${{ inputs.ab_base_ref }}
+
+      # After the step above, which may copy this tree's node_modules for the commit to compare with.
+      - name: Use the libvips of the worker image
+        uses: ./.github/actions/sharp-libvips
+
+      - name: Use the libvips of the worker image of the commit to compare with
+        if: steps.base.outputs.own-libvips == 'true'
+        uses: ./.github/actions/sharp-libvips
+        with:
+          root: ab-base
+
+      # The service runs the PDF text thread from the bundle `npm run build` makes (Dockerfile.worker); time what is deployed, not
+      # the TypeScript source through tsx.
+      - name: Build the PDF text worker bundle
+        run: npm run build:pdf-text-worker
+
+      - name: Build the PDF text worker bundle of the commit to compare with
+        run: |
+          if grep -q '"build:pdf-text-worker"' ab-base/package.json; then
+            (cd ab-base && npm run build:pdf-text-worker)
+          fi
+
+      - name: Measure the speed rows against that commit
+        env:
+          ORACLE_STRICT_MODE: "1"
+          BENCH_BASE_ROOT: ab-base
+          MALLOC_ARENA_MAX: "2"
+          FAMILY: ${{ matrix.family }}
+          AB_REPEATS: ${{ inputs.ab_repeats }}
+          # The comparison with a base stands in for the pull request speed job, which times the generated corpus only.
+          BENCH_CORPUS_TIER: pr
+        run: |
+          set +e
+          extra=()
+          case "$FAMILY" in
+            document|data|cad)
+              extra=(--baseline bench/baseline-office-image.json --gaps bench/parity-gaps-office-image.json)
+              ;;
+          esac
+          for run in $(seq 1 "$AB_REPEATS"); do
+            npm run bench:quality -- --parity --speed-only --family "$FAMILY" "${extra[@]}" --out "bench-results/run-$run"
+          done
+          exit 0
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-ab-results-${{ matrix.family }}
+          path: bench-results/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # The dependency licence gate arrives with its own script; until the script exists the job says so and passes.
+  licenses:
+    if: inputs.ab_base_ref == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Check dependency licences
+        shell: bash
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.['licenses:check'] ? 0 : 1)"; then
+            npm run licenses:check
+          else
+            echo "skipped: package.json has no licenses:check script yet"
+          fi
+
+  # Checks that trixie-backports still serves the LibreOffice and Orcus versions Dockerfile.worker pins on amd64 and arm64.
+  libreoffice-backports:
+    if: inputs.ab_base_ref == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Check trixie-backports LibreOffice and Orcus pins
+        run: node scripts/check-libreoffice-backports.mjs
+
+  # Daily vulnerability scan over the repository filesystem and the promoted linux/arm64 production images (`main` tags)
+  # so newly disclosed CVEs fail Actions even when no code push triggers deploy-oci.yml (docs/policy-decisions.md, entry 561).
+  trivy:
+    if: inputs.ab_base_ref == ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      WORKER_REPO: ghcr.io/aquilaxk/easyconvert-worker
+      WEB_REPO: ghcr.io/aquilaxk/easyconvert-web
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to the container registry
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve promoted production image digests
+        id: digests
+        shell: bash
+        run: |
+          set -euo pipefail
+          worker_digest="$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "$WORKER_REPO:main" | tr -d '"')"
+          web_digest="$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "$WEB_REPO:main" | tr -d '"')"
+          [[ "$worker_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::invalid worker digest: $worker_digest" >&2; exit 1; }
+          [[ "$web_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::invalid web digest: $web_digest" >&2; exit 1; }
+          worker_rev="$(docker buildx imagetools inspect --format '{{json .Image}}' "$WORKER_REPO@$worker_digest" | jq -r '.config.Labels["org.opencontainers.image.revision"] // "unknown"')"
+          web_rev="$(docker buildx imagetools inspect --format '{{json .Image}}' "$WEB_REPO@$web_digest" | jq -r '.config.Labels["org.opencontainers.image.revision"] // "unknown"')"
+          {
+            echo "worker_digest=$worker_digest"
+            echo "web_digest=$web_digest"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo '### Nightly Trivy targets'
+            echo "- worker: \`${WORKER_REPO}@${worker_digest}\` (revision \`${worker_rev}\`)"
+            echo "- web: \`${WEB_REPO}@${web_digest}\` (revision \`${web_rev}\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Scan repository files with Trivy (fs)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+          skip-dirs: 'node_modules,.next,dist'
+          cache-dir: '${{ runner.temp }}/trivy-cache'
+
+      # Keep image scan fscache and java-db out of the cached fs cache-dir, and strip any non-db files restored from older caches.
+      - name: Seed isolated Trivy cache for image scans
+        id: seed
+        if: ${{ !cancelled() && steps.digests.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "${RUNNER_TEMP:?}/trivy-image-cache"
+          mkdir -p "$RUNNER_TEMP/trivy-image-cache"
+          if [ -d "$RUNNER_TEMP/trivy-cache/db" ]; then
+            cp -a "$RUNNER_TEMP/trivy-cache/db" "$RUNNER_TEMP/trivy-image-cache/db"
+            rm -rf "${RUNNER_TEMP:?}/trivy-cache"
+            mkdir -p "$RUNNER_TEMP/trivy-cache"
+            cp -a "$RUNNER_TEMP/trivy-image-cache/db" "$RUNNER_TEMP/trivy-cache/db"
+          elif [ -d "$RUNNER_TEMP/trivy-cache" ]; then
+            rm -rf "${RUNNER_TEMP:?}/trivy-cache"
+          fi
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            if command -v trivy >/dev/null 2>&1; then
+              echo "trivy_ready=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "trivy_ready=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Scan the promoted worker image with Trivy
+        if: ${{ !cancelled() && steps.digests.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: '${{ env.WORKER_REPO }}@${{ steps.digests.outputs.worker_digest }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+          cache-dir: '${{ runner.temp }}/trivy-image-cache'
+          skip-setup-trivy: ${{ steps.seed.outputs.trivy_ready == 'true' }}
+          cache: false
+
+      - name: Scan the promoted web image with Trivy
+        if: ${{ !cancelled() && steps.digests.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: '${{ env.WEB_REPO }}@${{ steps.digests.outputs.web_digest }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+          cache-dir: '${{ runner.temp }}/trivy-image-cache'
+          skip-setup-trivy: ${{ steps.seed.outputs.trivy_ready == 'true' }}
+          cache: false
+
+  # Real-world files through every advertised pair (bench/realworld): zero crashes, hangs and bad outputs, and no growth
+  # of any pair's typed-refusal rate past bench/realworld/baseline.json. Files are fetched by digest and cached per shard.
+  realworld:
+    if: inputs.ab_base_ref == ''
+    needs: sharp-libvips
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # `actions: write` deletes the superseded corpus caches of the shard; nothing else here writes.
+    permissions:
+      contents: read
+      actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The library the worker image ships (Dockerfile.worker, stage 4c), not the copy of the npm package.
+      - name: Use the libvips of the worker image
+        uses: ./.github/actions/sharp-libvips
+
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+
+      # The distribution's 7-Zip package has no RAR decoders; the worker image ships the pinned upstream build, so the
+      # corpus is judged with that exact binary.
+      - name: Install the pinned upstream 7-Zip
+        uses: ./.github/actions/pinned-7zip
+        with:
+          export-env: "true"
+
+      # The newest cache of this shard, whatever manifest it was saved under: the fetcher checks every file against the manifest's
+      # SHA-256, so a stale cache costs a download, never a wrong measurement.
+      - name: Restore the corpus cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/easyconvert-realworld
+          key: realworld-${{ matrix.shard }}-${{ hashFiles('bench/realworld/manifest.json') }}-${{ github.run_id }}
+          restore-keys: |
+            realworld-${{ matrix.shard }}-${{ hashFiles('bench/realworld/manifest.json') }}
+            realworld-${{ matrix.shard }}-
+
+      - name: Mark the restored corpus cache
+        run: touch "$RUNNER_TEMP/realworld-restored"
+
+      - name: Run the corpus shard
+        run: npm run bench:realworld -- run --shard ${{ matrix.shard }}/10 --out realworld-shard-${{ matrix.shard }}.json
+
+      # Saved even when the shard fails: a host that refuses a download one night (a rate limit, an outage) would otherwise be
+      # asked for every file again the next night, since the cache of a job that fails is not kept. Only a shard that wrote a file
+      # after the restore saves (by modification time, so a file replaced by one of the same size counts), because the shards hold
+      # 200 to 450 MB each and the repository's caches share 10 GB. Files are digest-checked before they are written, so what is
+      # kept is complete. The partial file of a killed run is deleted first: the cache action archives the directory whole, and an
+      # exclusion pattern under a directory path removes nothing from it. The key carries the run id: a cache entry is immutable,
+      # and the restore above reads the newest.
+      - name: Look for corpus files written by this run
+        if: always()
+        id: written
+        run: |
+          cache="$HOME/.cache/easyconvert-realworld"
+          marker="$RUNNER_TEMP/realworld-restored"
+          if [ ! -f "$marker" ]; then
+            echo "::warning::The restore marker is missing, so the files of this run cannot be told from the restored ones; the corpus cache is not saved."
+          elif [ -d "$cache" ]; then
+            find "$cache" -type f -name '*.part' -delete
+            if [ -n "$(find "$cache" -type f -newer "$marker" | head -n 1)" ]; then
+              echo "any=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Save the corpus cache
+        if: always() && steps.written.outputs.any == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/easyconvert-realworld
+          key: realworld-${{ matrix.shard }}-${{ hashFiles('bench/realworld/manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # The entry just saved holds every file of the older ones of this shard, which the restore above never reads again. Left in place
+      # they keep the repository over its 10 GB of caches until the oldest entries are evicted, and the evicted ones were the office
+      # suite install that every CI job restores (2026-11-28: 10.7 GB, the CI then downloaded the suite from a mirror that failed TLS).
+      # A prefix of `realworld-1-` does not match shard 10's `realworld-10-`.
+      - name: Delete the older corpus caches of this shard
+        if: always() && steps.written.outputs.any == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: realworld-${{ matrix.shard }}-
+          KEEP: realworld-${{ matrix.shard }}-${{ hashFiles('bench/realworld/manifest.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          ids="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$PREFIX&ref=$GITHUB_REF&per_page=100" --jq ".actions_caches[] | select(.key != \"$KEEP\") | .id")"
+          for id in $ids; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || echo "::warning::could not delete cache $id"
+          done
+
+      - name: Upload the shard report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: realworld-shard-${{ matrix.shard }}
+          path: realworld-shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 30
+
+  realworld-gate:
+    needs: [realworld]
+    if: always() && inputs.ab_base_ref == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Download the shard reports
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: realworld-shard-*
+          path: realworld-shards
+          merge-multiple: true
+
+      - name: Merge and gate
+        shell: bash
+        run: npm run bench:realworld -- merge --out realworld-results realworld-shards/*.json
+
+      - name: Upload the corpus report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: realworld-results
+          path: realworld-results/
+          if-no-files-found: ignore
+          retention-days: 30

@@ -1,0 +1,188 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "id": "libredwg-pre-r13",
+      "description": "Pre-R13 AutoCAD DWG drawings (R10 AC1006 and R11/R12 AC1009) from the LibreDWG test-data tree at a pinned commit, used for fail-closed version refusal tests.",
+      "licence": "GNU GPL-3.0-or-later (COPYING of LibreDWG/libredwg). Not committed here; fetched at run time by digest for read-only refusal testing only."
+    },
+    {
+      "id": "libreoffice-sw-qa",
+      "description": "Word binary (.doc) and OOXML (.docx) documents using Wingdings and Wingdings 2 check boxes and <w:sym> elements from LibreOffice core sw/qa at a pinned commit.",
+      "licence": "MPL-2.0 (LICENSE of LibreOffice/core). Not committed here; fetched at run time by digest for testing only."
+    },
+    {
+      "id": "icdar-2013-table-competition-corrected",
+      "description": "ICDAR 2013 Table Competition Corrected dataset (bsmock/ICDAR-2013-Table-Competition-Corrected on Hugging Face at a pinned revision): real US Government and EU PDFs with human-corrected cell XML transcriptions.",
+      "licence": "CDLA-Permissive-2.0 (README.md of bsmock/ICDAR-2013-Table-Competition-Corrected). Not committed here; fetched at run time by digest for OCR bordered-table evaluation only."
+    },
+    {
+      "id": "qt-doc-diagrams-rare",
+      "description": "Qt 4 documentation Sketch (.sk) diagrams and paired PNG assets from qt/qt at a pinned commit, used to verify landscape orientation (layout('A3', 1)) and embedded picture top-row orientation (im()).",
+      "licence": "GNU LGPL-2.1 or GPL-3.0 (LICENSE of qt/qt). Not committed here; fetched at run time by digest for testing only."
+    },
+    {
+      "id": "inkscape-sk1-ref",
+      "description": "Inkscape sK1 export reference drawing (##sK1 1 2) from deepin-community/inkscape at a pinned commit, used to verify sK1 parsing of bare page(), 3-hex-digit Unicode escapes, and 4-channel RGBA tuples.",
+      "licence": "GNU GPL-2.0-or-later (COPYING of Inkscape). Not committed here; fetched at run time by digest for testing only."
+    }
+  ],
+  "files": [
+    {
+      "id": "dwg-r11-entities-2d.dwg",
+      "source": "libredwg-pre-r13",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/LibreDWG/libredwg/a3d51f13f7afc143c2adb87d4b0e858e24cdac95/test/test-data/r11/entities-2d.dwg"
+      },
+      "format": "dwg",
+      "size": 5416,
+      "sha256": "f9b372579812de9867961f12a842898c27a7dff763a71f41ea10335964b877d4",
+      "producer": "AutoCAD R11/R12 (AC1009) 2D entities drawing"
+    },
+    {
+      "id": "dwg-r11-aceb10.dwg",
+      "source": "libredwg-pre-r13",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/LibreDWG/libredwg/a3d51f13f7afc143c2adb87d4b0e858e24cdac95/test/test-data/r11/ACEB10.dwg"
+      },
+      "format": "dwg",
+      "size": 93538,
+      "sha256": "cc5808621cfdc597f6e726a4f3591402b92ea627e581ce4380344c5dd02392f1",
+      "producer": "AutoCAD R11/R12 (AC1009) mechanical assembly drawing"
+    },
+    {
+      "id": "dwg-r10-entities.dwg",
+      "source": "libredwg-pre-r13",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/LibreDWG/libredwg/a3d51f13f7afc143c2adb87d4b0e858e24cdac95/test/test-data/r10/entities.dwg"
+      },
+      "format": "dwg",
+      "size": 4305,
+      "sha256": "a821c7b29a7be02a9db6db223398360b59173316d8a07c14f01e9f4f1766bb55",
+      "producer": "AutoCAD R10 (AC1006) entities drawing"
+    },
+    {
+      "id": "word-wingdings-checkboxes-tdf92281.doc",
+      "source": "libreoffice-sw-qa",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/LibreOffice/core/ee635c00431ee7fe912e2dd5362afd6135a747c8/sw/qa/extras/ww8export/data/tdf92281.doc"
+      },
+      "format": "doc",
+      "size": 9728,
+      "sha256": "0c30cd7cc56683b45a3eff12c02187b2484e003468449b071c981c4da7f44d05",
+      "producer": "Word 97-2003 document with Wingdings check and cross boxes (0xFB-0xFE)"
+    },
+    {
+      "id": "word-wingdings-sym-tdf103664.docx",
+      "source": "libreoffice-sw-qa",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/LibreOffice/core/ee635c00431ee7fe912e2dd5362afd6135a747c8/sw/qa/extras/ooxmlimport/data/tdf103664.docx"
+      },
+      "format": "docx",
+      "size": 11444,
+      "sha256": "22e7b08a302aace3880e651530c8bbe37009ceda7573320f6f5e17cf54973a53",
+      "producer": "Word OOXML document with Wingdings <w:sym> elements (F020, F0FC, F0DC, F081)"
+    },
+    {
+      "id": "word-wingdings2-checkboxes-tdf171762.docx",
+      "source": "libreoffice-sw-qa",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/LibreOffice/core/ee635c00431ee7fe912e2dd5362afd6135a747c8/sw/qa/extras/ooxmlimport/data/tdf171762.docx"
+      },
+      "format": "docx",
+      "size": 13655,
+      "sha256": "bb4af63c171da19a304eb3e7835119950876a66e1ab4ad30179cced22324892a",
+      "producer": "Word OOXML document with Wingdings 2 check-box runs (U+F052, U+F053)"
+    },
+    {
+      "id": "icdar-2013-table-competition-corrected.tar.gz",
+      "source": "icdar-2013-table-competition-corrected",
+      "origin": {
+        "kind": "file",
+        "url": "https://huggingface.co/datasets/bsmock/ICDAR-2013-Table-Competition-Corrected/resolve/bdb9585690d261e568fd86e3db78df5f24fbf3ae/ICDAR-2013-Table-Competition-Corrected.tar.gz"
+      },
+      "format": "tar.gz",
+      "size": 12340973,
+      "sha256": "fbea3d39d186256c56cca5640c197af458d06e1f73210adb78526b92068c193a",
+      "producer": "ICDAR 2013 Table Competition Corrected archive (125 US/EU PDFs and 129 -str.xml files)"
+    },
+    {
+      "id": "qt-standard-views.sk",
+      "source": "qt-doc-diagrams-rare",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/qt/qt/0a2f2382541424726168804be2c90b91381608c6/doc/src/diagrams/standard-views.sk"
+      },
+      "format": "sk",
+      "size": 436,
+      "sha256": "d061bc47785e43b7ed7707e86f7b5dab8ca60f91dee637a431269905c7b3fbe2",
+      "producer": "Qt 4 documentation Sketch diagram with landscape layout('A3', 1) and three im() image placements"
+    },
+    {
+      "id": "qt-shapedclock.sk",
+      "source": "qt-doc-diagrams-rare",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/qt/qt/0a2f2382541424726168804be2c90b91381608c6/doc/src/diagrams/shapedclock.sk"
+      },
+      "format": "sk",
+      "size": 787,
+      "sha256": "c037ee92833a35aed8de02ab6bb8e297a90f58634a2baf42c51222f9c19977d0",
+      "producer": "Qt 4 documentation Sketch diagram pairing im((30,697.5)) with top-left coordinate annotation"
+    },
+    {
+      "id": "qt-plastique-listview.png",
+      "source": "qt-doc-diagrams-rare",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/qt/qt/0a2f2382541424726168804be2c90b91381608c6/doc/src/images/plastique-listview.png"
+      },
+      "format": "png",
+      "size": 4895,
+      "sha256": "d751351975a5077d4eff1770a4e681c5d4d31053e86e0bbde1c4008f98d4396a",
+      "producer": "Qt 4 documentation PNG asset referenced by standard-views.sk (251x175)"
+    },
+    {
+      "id": "qt-plastique-treeview.png",
+      "source": "qt-doc-diagrams-rare",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/qt/qt/0a2f2382541424726168804be2c90b91381608c6/doc/src/images/plastique-treeview.png"
+      },
+      "format": "png",
+      "size": 8453,
+      "sha256": "d15d50eff240d53f6c0c7971165ade8b525797f55674680a3cb86566de1d5d31",
+      "producer": "Qt 4 documentation PNG asset referenced by standard-views.sk (251x175)"
+    },
+    {
+      "id": "qt-plastique-tableview.png",
+      "source": "qt-doc-diagrams-rare",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/qt/qt/0a2f2382541424726168804be2c90b91381608c6/doc/src/images/plastique-tableview.png"
+      },
+      "format": "png",
+      "size": 6052,
+      "sha256": "6ccc3c1469e3d076fc624986b2772d155772811ae66c409b33031049cb91a146",
+      "producer": "Qt 4 documentation PNG asset referenced by standard-views.sk (251x175)"
+    },
+    {
+      "id": "inkscape-sk1-output.sk1",
+      "source": "inkscape-sk1-ref",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/deepin-community/inkscape/ba39c3ae56e887215863dd7b89932bf99b705faf/share/extensions/tests/data/refs/sk1_output.out"
+      },
+      "format": "sk1",
+      "size": 2657,
+      "sha256": "d91db1cc946015461bef04a27fe1366d054004a9d7f33b17ccd81d0fe8845a2c",
+      "producer": "Inkscape sK1 export reference drawing (##sK1 1 2) with bare page(), 3-hex Unicode escapes, and RGBA tuples"
+    }
+  ]
+}

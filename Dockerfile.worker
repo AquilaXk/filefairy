@@ -1,0 +1,918 @@
+# EasyConvert OCI Backend Container Worker
+# Enterprise Multi-Stage Build: linux/arm64 (OCI Ampere A1), linux/amd64
+
+# Base of every stage: Node.js 24 (active LTS) on Debian 13 (trixie). The exact release tag and the digest of its
+# multi-architecture index are pinned together, so a rebuild cannot pick up a different base. Bump both together to take
+# a newer Node.js 24 release or a rebuilt base (docs/policy-decisions.md, "Base image and Node.js LTS").
+ARG NODE_IMAGE=node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
+
+# ==============================================================================
+# Stage 1: Dependency & Application Builder
+# ==============================================================================
+FROM ${NODE_IMAGE} AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV NODE_ENV=production
+
+WORKDIR /app
+
+# Copy dependency manifests
+COPY package*.json ./
+
+# Install dependencies (ignoring lifecycle scripts for supply-chain security)
+RUN npm ci --include=dev --ignore-scripts
+
+# Copy configuration and source files
+COPY tsconfig.json ./
+COPY src/ ./src/
+COPY scripts/erase-account.ts scripts/backfill-dlq-index.ts scripts/set-account-tier.ts scripts/confirm-account-email.ts scripts/grant-test-credits.ts scripts/set-account-suspension.ts scripts/cancel-job.ts scripts/count-accounts.ts scripts/grant-event-credits.ts ./scripts/
+
+RUN npm run build:worker
+
+# Prune devDependencies to ship production dependencies only
+RUN npm prune --omit=dev --ignore-scripts
+
+# onnxruntime-node ships its native library for every platform it supports (293 MB unpacked); the image keeps the one for its own
+# architecture (linux x64 47.5 MB, linux arm64 25.3 MB) and the binding beside it. The build fails if that library is not left.
+RUN set -eu; \
+    case "$(dpkg --print-architecture)" in amd64) ort_arch=x64 ;; arm64) ort_arch=arm64 ;; *) echo "No onnxruntime build for $(dpkg --print-architecture)" >&2; exit 1 ;; esac; \
+    cd node_modules/onnxruntime-node/bin/napi-v6; \
+    rm -rf darwin win32; \
+    for dir in linux/*; do [ "$(basename "$dir")" = "$ort_arch" ] || rm -rf "$dir"; done; \
+    ls linux/"$ort_arch"/libonnxruntime.so.1 linux/"$ort_arch"/onnxruntime_binding.node
+
+# ==============================================================================
+# Stage 2: Pinned 7-Zip console build
+# ==============================================================================
+# The maintained upstream 7-Zip, not the legacy p7zip packages. Debian ships 7-Zip as the `7zip` package without the
+# RAR decoder (it is the separate non-free `7zip-rar` package), so RAR input uses the upstream build. The final grep
+# fails the build if the RAR decoder is ever missing. Each archive is pinned by SHA-256: bump SEVEN_ZIP_VERSION,
+# SEVEN_ZIP_RELEASE and both digests together.
+FROM ${NODE_IMAGE} AS sevenzip
+
+ARG SEVEN_ZIP_VERSION=26.01
+ARG SEVEN_ZIP_RELEASE=2601
+ARG SEVEN_ZIP_SHA256_X64=8ea0fc8a135e7b848e80a4116fe22dff56c8c4518dde1f43cce67f4e340b437a
+ARG SEVEN_ZIP_SHA256_ARM64=39f8c9070c300a63c7484d9a983119ef3edf841e1ddf69f1affae29fdec5f612
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+    && case "$(dpkg --print-architecture)" in \
+        amd64) SEVEN_ZIP_ARCH=x64; SEVEN_ZIP_SHA256="${SEVEN_ZIP_SHA256_X64}" ;; \
+        arm64) SEVEN_ZIP_ARCH=arm64; SEVEN_ZIP_SHA256="${SEVEN_ZIP_SHA256_ARM64}" ;; \
+        *) echo "No pinned 7-Zip build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+    && curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 \
+        --output /tmp/7zip.tar.xz \
+        "https://github.com/ip7z/7zip/releases/download/${SEVEN_ZIP_VERSION}/7z${SEVEN_ZIP_RELEASE}-linux-${SEVEN_ZIP_ARCH}.tar.xz" \
+    && echo "${SEVEN_ZIP_SHA256}  /tmp/7zip.tar.xz" | sha256sum --check --strict - \
+    && mkdir /seven-zip \
+    && tar -xJf /tmp/7zip.tar.xz -C /seven-zip 7zzs License.txt \
+    && /seven-zip/7zzs i > /tmp/7zip-formats.txt \
+    && grep -q ' Rar5 ' /tmp/7zip-formats.txt
+
+# ==============================================================================
+# Stage 3: Pinned LibreDWG reader and writer (dwg2dxf, dxf2dwg)
+# ==============================================================================
+# The DWG to DXF step of DWG input and the DXF to DWG step of DWG output. LibreDWG is GPL-3.0-or-later and is built here from its unmodified release archive,
+# pinned by SHA-256 in scripts/install-libredwg.sh, as a statically linked program that the worker runs as a separate
+# sandboxed process; nothing links it into the application. Debian ships no package of it. The stage fails the build if
+# the program does not start.
+FROM ${NODE_IMAGE} AS libredwg
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils build-essential pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-libredwg.sh /tmp/install-libredwg.sh
+RUN /tmp/install-libredwg.sh /opt/libredwg
+
+# ==============================================================================
+# Stage 3a: Pinned LibRaw snapshot for Nikon High Efficiency NEF (dcraw_emu)
+# ==============================================================================
+# Nikon NEF files with High Efficiency (HE, HE*) compression, which no released LibRaw reads (0.22.3 and earlier; Debian 13 packages
+# 0.21.4). LibRaw is LGPL-2.1 or CDDL-1.0 at the user's choice, and the decoder, `src/decoders/nikonhe.cpp`, is in the development
+# branch since "snapshot 202611". The program is built here from the unmodified source of one commit, fetched by its hash and checked
+# in scripts/install-libraw-he.sh, as a separate program that the worker runs sandboxed for those NEF files and for a camera file that the
+# distribution's LibRaw does not recognise (the Sony ILCE-7M5; every other camera file keeps the distribution's LibRaw) and that nothing
+# links into the application. The stage fails the build if the program does not start.
+FROM ${NODE_IMAGE} AS librawhe
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates git build-essential \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-libraw-he.sh /tmp/install-libraw-he.sh
+RUN /tmp/install-libraw-he.sh /opt/libraw-he
+
+# ==============================================================================
+# Stage 3b: Pinned GhostXPS renderer (gxps)
+# ==============================================================================
+# XPS and OpenXPS input. GhostXPS is part of GhostPDL (AGPL-3.0-or-later) and is built here from the unmodified release archive,
+# pinned by SHA-256 in scripts/install-ghostxps.sh, with the copies of its libraries that ship in that archive, so the program needs
+# only the C library; the worker runs it as a separate sandboxed process and nothing links it into the application. Debian ships
+# no package of it. The stage fails the build if the program does not start.
+FROM ${NODE_IMAGE} AS ghostxps
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils build-essential \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-ghostxps.sh /tmp/install-ghostxps.sh
+RUN /tmp/install-ghostxps.sh /opt/ghostxps
+
+# ==============================================================================
+# Stage 3b': Pinned vtracer (raster to SVG tracer)
+# ==============================================================================
+# PNG, JPEG, WebP, GIF, BMP and TIFF to SVG. vtracer is MIT OR Apache-2.0. Two separate programs trace for the worker, which runs
+# them sandboxed and nothing links into the application. vtracer-pixels is the vtracer command-line front-end reading the raw pixels
+# the worker decoded (scripts/vtracer-pixels, copied from the pinned source), built here with the pinned Rust toolchain as one static
+# musl program by scripts/install-vtracer-pixels.sh; it is the program the worker uses. The project's own statically
+# linked musl release build for this architecture, pinned by SHA-256 in scripts/install-vtracer.sh, stays as the fallback. Debian ships
+# no package of either; both carry their licence text and the notices of the crates linked into them.
+FROM ${NODE_IMAGE} AS vtracer
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-vtracer.sh /tmp/install-vtracer.sh
+COPY scripts/install-vtracer-pixels.sh /tmp/install-vtracer-pixels.sh
+COPY scripts/vtracer-notices/THIRD-PARTY-NOTICES /tmp/vtracer-notices/THIRD-PARTY-NOTICES
+COPY scripts/vtracer-pixels/ /tmp/vtracer-pixels/
+RUN /tmp/install-vtracer.sh /opt/vtracer
+RUN /tmp/install-vtracer-pixels.sh /opt/vtracer-pixels
+
+# ==============================================================================
+# Stage 3b'''': Pinned quantizr-pixels (palette quantiser of the compress page)
+# ==============================================================================
+# The palette of every indexed PNG the worker writes (the compress page, entry 253). quantizr (DarthSim) is MIT; scripts/quantizr-pixels is a
+# small program of ours around it that reads the raw pixels the worker decoded, built here with the pinned Rust toolchain as one static musl
+# program by scripts/install-quantizr-pixels.sh and run as a separate sandboxed process; nothing links it into the application. Debian ships no
+# package of it. It carries its licence text and, beside it, the notices of the Rust standard library and musl (the vtracer notices, a superset).
+# Without it the image library chooses the palette, as before.
+FROM ${NODE_IMAGE} AS quantizr
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-quantizr-pixels.sh /tmp/install-quantizr-pixels.sh
+COPY scripts/vtracer-notices/THIRD-PARTY-NOTICES /tmp/vtracer-notices/THIRD-PARTY-NOTICES
+COPY scripts/quantizr-pixels/ /tmp/quantizr-pixels/
+RUN /tmp/install-quantizr-pixels.sh /opt/quantizr-pixels
+
+# ==============================================================================
+# Stage 3b''': Pinned oxipng (lossless PNG optimiser)
+# ==============================================================================
+# Every PNG the worker writes from a PNG (the compress page and the PNG to PNG conversions, entry 232). oxipng is MIT; the program is the
+# project's own statically linked musl release for this architecture, pinned by SHA-256 in scripts/install-oxipng.sh and used unmodified, as a
+# separate sandboxed process; nothing links it into the application. Debian ships no package of it. It carries its licence text and the notices
+# of the crates linked into it. Without it a PNG is written as before, only larger.
+FROM ${NODE_IMAGE} AS oxipng
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-oxipng.sh /tmp/install-oxipng.sh
+COPY scripts/oxipng-notices/THIRD-PARTY-NOTICES /tmp/oxipng-notices/THIRD-PARTY-NOTICES
+RUN /tmp/install-oxipng.sh /opt/oxipng
+
+# ==============================================================================
+# Stage 3b-pandoc: Pinned pandoc (Markdown, plain text and HTML to LaTeX; Markdown to reStructuredText)
+# ==============================================================================
+# The four pairs md to tex and rst, html to tex and txt to tex (entry 310). pandoc is GPL-2.0-or-later; the program is the project's own
+# statically linked release for this architecture, pinned by SHA-256 in scripts/install-pandoc.sh and used unmodified, as a separate sandboxed
+# process; nothing links it into the application and no code of it is copied. Debian ships a pandoc package of the same version that depends
+# on shared libraries and a data package; the pinned release is the program the reference runs. The image grows by about 160 MB: the program is
+# one statically linked file. It carries its licence text, its copyright notice (which lists the libraries linked into it), the licence texts of
+# the Haskell packages and C libraries linked into it (scripts/pandoc-notices, checked by digest in the install script) and a note that
+# names the archive and its digest. Without it the four pairs answer 503.
+FROM ${NODE_IMAGE} AS pandoc
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-pandoc.sh /tmp/install-pandoc.sh
+COPY scripts/pandoc-notices/THIRD-PARTY-NOTICES /tmp/pandoc-notices/THIRD-PARTY-NOTICES
+RUN /tmp/install-pandoc.sh /opt/pandoc
+
+# ==============================================================================
+# Stage 3b'': Pinned avifenc (AVIF encoder)
+# ==============================================================================
+# Every AVIF the worker writes from a picture file. avifenc is the command-line encoder of libavif (BSD-2-Clause) and drives libaom, the
+# AV1 encoder (BSD-2-Clause with the AOMedia patent licence). Both are built here from the releases that Debian 13 packages (libavif
+# 1.2.1, libaom 3.12.1), with libyuv, libpng, zlib-ng and libjpeg-turbo, each pinned by SHA-256 in scripts/install-avifenc.sh, as one
+# static program that the worker runs sandboxed; nothing links it into the application. It writes the files the package writes; the
+# package (libavif-bin, installed in the runner below) stays as the fallback. Every licence text goes with the program.
+FROM ${NODE_IMAGE} AS avifenc
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils gcc g++ make perl libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-avifenc.sh /tmp/install-avifenc.sh
+COPY scripts/avifenc/SOURCE /tmp/avifenc/SOURCE
+RUN /tmp/install-avifenc.sh /opt/avifenc
+
+# ==============================================================================
+# Stage 3b-3: Pinned cjpegli (JPEG encoder)
+# ==============================================================================
+# The JPEG of a colour photograph decoded from a PNG at quality 88 and above (entry 515). cjpegli is the command-line encoder of jpegli
+# (BSD-3-Clause), the libjpeg-compatible encoder of the JPEG XL project. It is built here from the commit of its repository and the commits of highway and skcms that its tree names (plus the headers
+# of the libjpeg API it implements), each archive pinned by SHA-256 in scripts/install-cjpegli.sh, as one static program that the worker runs
+# sandboxed; nothing links it into the application. A worker without it encodes JPEG with the image library. Every licence text goes with the program.
+FROM ${NODE_IMAGE} AS cjpegli
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl gcc g++ make libc6-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-cjpegli.sh /tmp/install-cjpegli.sh
+COPY scripts/cjpegli/SOURCE /tmp/cjpegli/SOURCE
+RUN /tmp/install-cjpegli.sh /opt/cjpegli
+
+# ==============================================================================
+# Stage 3c: Pinned FFmpeg (ffmpeg, ffprobe)
+# ==============================================================================
+# Every audio and video conversion. FFmpeg is built here from its release archive and one patch (scripts/ffmpeg-patches), both
+# pinned by SHA-256 in scripts/install-ffmpeg.sh, against the codec libraries of this Debian release (the development packages named
+# below; the runtime stage installs the same libraries). Debian 13 ships FFmpeg 7.1, which decodes only part of an xHE-AAC stream,
+# and trixie-backports holds no newer one. The build is GPL-2.0-or-later (libx264 and libx265) with no nonfree component, and the worker runs it as a
+# separate sandboxed process; nothing links it into the application. The stage fails the build if a hardening property, a codec or
+# a filter the conversions name is missing.
+FROM ${NODE_IMAGE} AS ffmpeg
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        xz-utils \
+        build-essential \
+        patch \
+        nasm \
+        pkg-config \
+        libx264-dev \
+        libx265-dev \
+        libvpx-dev \
+        libsvtav1enc-dev \
+        libdav1d-dev \
+        libopus-dev \
+        libmp3lame-dev \
+        libvorbis-dev \
+        libtheora-dev \
+        libwebp-dev \
+        libsoxr-dev \
+        libzimg-dev \
+        libass-dev \
+        libva-dev \
+        libdrm-dev \
+        libffmpeg-nvenc-dev \
+        zlib1g-dev \
+        libbz2-dev \
+        liblzma-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-ffmpeg.sh /tmp/install-ffmpeg.sh
+COPY scripts/ffmpeg-patches /tmp/ffmpeg-patches
+RUN /tmp/install-ffmpeg.sh /opt/ffmpeg
+
+# ==============================================================================
+# Stage 3d: Patched djvulibre (ddjvu, djvused)
+# ==============================================================================
+# DjVu input. djvulibre (GPL-2.0-or-later) is built here from the Debian 13 source of 3.5.28 (the upstream archive and the Debian
+# packaging with its patches) and two patches to libdjvu (scripts/djvulibre-patches), all pinned by SHA-256 in
+# scripts/install-djvulibre.sh, with the library linked into the programs; the worker runs them as separate sandboxed processes and
+# nothing links them into the application. The distribution package of the same version is installed in this stage only, as the
+# reference the patched program is checked against; it must be the pinned revision, so a Debian update of the source stops the build.
+# The stage fails if a patch does not apply, a hardening property is missing, or a program fails its checks (a page drawn, the chains
+# that only the patches end in time while the reference still searches them, the reference manual drawn to the same pixels).
+FROM ${NODE_IMAGE} AS djvulibre
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        xz-utils \
+        build-essential \
+        patch \
+        autoconf \
+        automake \
+        libtool \
+        pkg-config \
+        libjpeg-dev \
+        libtiff-dev \
+        djvulibre-bin \
+        poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-djvulibre.sh /tmp/install-djvulibre.sh
+COPY scripts/djvulibre-patches /tmp/djvulibre-patches
+COPY scripts/lib/djvulibre-gates.sh /tmp/lib/djvulibre-gates.sh
+RUN DJVULIBRE_REFERENCE_DDJVU=/usr/bin/ddjvu /tmp/install-djvulibre.sh /opt/djvulibre
+
+# ==============================================================================
+# Stage 4: Open CASCADE program (cad-convert)
+# ==============================================================================
+# STEP and IGES input and output. native/cad-convert is our own small program, built here against the unmodified Open CASCADE
+# libraries of Debian (LGPL-2.1 with the exception) and linked to them dynamically; the worker runs it as a separate sandboxed process.
+# The runtime stage installs only the libraries it needs and copies the binary. The stage fails the build if the program does not link.
+FROM ${NODE_IMAGE} AS cadconvert
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        g++ \
+        libocct-data-exchange-dev \
+        libocct-ocaf-dev \
+        libocct-modeling-algorithms-dev \
+        libocct-modeling-data-dev \
+        libocct-foundation-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY native/cad-convert/ /src/cad-convert/
+RUN /src/cad-convert/build.sh /usr/local/bin/cad-convert
+
+# ==============================================================================
+# Stage 4b: qpdf job runner (qpdf-runner)
+# ==============================================================================
+# native/qpdf-runner is our own small C program (about 900 lines): it opens libqpdf of the runtime image with dlopen and runs each qpdf job
+# of the PDF operations in a forked child, each in a user and network namespace of its own, instead of starting the qpdf program (1.26 ms of
+# the 2.14 ms of an extraction are the start of qpdf). Nothing of qpdf is linked in, so it builds with a C compiler only. The worker falls
+# back to the qpdf program for any job the runner declines, and when the runner is not there.
+FROM ${NODE_IMAGE} AS qpdfrunner
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY native/common/ /src/common/
+COPY native/qpdf-runner/ /src/qpdf-runner/
+RUN /src/qpdf-runner/build.sh /usr/local/bin/qpdf-runner
+# pid-init (native/pid-init, about 220 lines of C) starts every sandboxed program in a PID namespace of its own, with the program as PID 2, so one
+# run cannot see or signal another, and under a Landlock ruleset that refuses it the /proc entries of the other runs. It needs the same C compiler and nothing else, so it is built here.
+COPY native/pid-init/ /src/pid-init/
+RUN /src/pid-init/build.sh /usr/local/bin/pid-init
+# The preload library that makes tmpfile() use TMPDIR (native/tmpfile-redirect): FontForge reads a Type 1 font through tmpfile(), which makes its file in /tmp,
+# where a program under the file confinement of pid-init may not write.
+COPY native/tmpfile-redirect/ /src/tmpfile-redirect/
+RUN /src/tmpfile-redirect/build.sh /usr/local/lib/libeasyconvert-tmpfile.so
+# The preload library that redirects LibreOffice OSL_PIPE sockets from /tmp into TMPDIR (native/osl-pipe-redirect),
+# so LibreOffice runs under pid-init --confine without widening Landlock socket/unlink permissions on /tmp.
+COPY native/osl-pipe-redirect/ /src/osl-pipe-redirect/
+RUN /src/osl-pipe-redirect/build.sh /usr/lib/libeasyconvert-osl-pipe.so
+
+# ==============================================================================
+# Stage 4b, second part: Models of the ONNX OCR engine
+# ==============================================================================
+# The PP-OCRv5 mobile detector and the Korean and English recognizers (PaddleOCR weights, Apache-2.0, converted to ONNX by RapidOCR,
+# Apache-2.0) and each recognizer's character list, 26 MB in all (the English recognizer and its list are 7.9 MB), each pinned by SHA-256 in scripts/install-onnx-ocr-models.sh, which checks it before it is
+# copied. They are data that onnxruntime reads in a sandboxed helper process (docs/policy-decisions.md, entries 230 and 246).
+FROM ${NODE_IMAGE} AS ocronnx
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-onnx-ocr-models.sh /tmp/install-onnx-ocr-models.sh
+RUN /tmp/install-onnx-ocr-models.sh /opt/ocr-onnx
+
+# ==============================================================================
+# Stage 4c: sharp's libvips (libvips-cpp.so) with the codecs built for speed
+# ==============================================================================
+# sharp loads libvips from its @img/sharp-libvips-linux-<arch> package, which the upstream sharp-libvips release builds with
+# libwebp, mozjpeg and libpng at -Os. This stage runs that release's own build, at its commit and in its own build container
+# (Rocky Linux 8, pinned here by the digest of its multi-architecture index), with those three at -O3: the outputs are
+# byte-identical and WebP and JPEG encodes are 6 to 31% faster (docs/policy-decisions.md, entry 84). On both platforms, aom
+# is built as a Release at -O3 instead of MinSizeRel at -Os (entries 121 and 130). The scripts, the patches
+# and the pins are in docker/sharp-libvips/. Every source the build script downloads with curl is pinned by SHA-256 and the
+# toolchain downloads by digest or version, Meson may use only the subprojects its tarballs unpack, and git answers only local
+# queries; the entry says what that does not cover. The runtime stage takes only libvips-cpp.so and its digest file from this stage, and
+# fails the build unless sharp loads that file and is still the release it was built for.
+FROM rockylinux/rockylinux:8-ubi-init@sha256:ae0813ccb1bb83f4e0220acdd1539f52831517de334368e960824db7e37ee210 AS sharplibvips-build
+
+COPY docker/sharp-libvips/env.sh docker/sharp-libvips/toolchain.sh docker/sharp-libvips/requirements.txt /src/sharp-libvips/
+RUN bash /src/sharp-libvips/toolchain.sh
+COPY docker/sharp-libvips/build.sh docker/sharp-libvips/fetch-pinned.sh docker/sharp-libvips/git-local-only.sh docker/sharp-libvips/sources.sha256 docker/sharp-libvips/option-f.patch docker/sharp-libvips/aom-release.patch docker/sharp-libvips/pinned-notices.patch docker/sharp-libvips/webp-thread-level.patch docker/sharp-libvips/libvips-webp-thread-level.patch docker/sharp-libvips/heif-auto-tiles.patch docker/sharp-libvips/libvips-heif-auto-tiles.patch /src/sharp-libvips/
+RUN bash /src/sharp-libvips/build.sh /out
+
+FROM scratch AS sharplibvips
+COPY --from=sharplibvips-build /out/ /
+
+# ==============================================================================
+# Stage 5: Hardened Runtime Container
+# ==============================================================================
+FROM ${NODE_IMAGE} AS runner
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV NODE_ENV=production
+
+# The office suite is LibreOffice 26.8 from trixie-backports, as the converters of the same kind install it (Debian 13 itself ships 25.2).
+# The packages named below are installed at this exact version, which is the same on amd64 and arm64, and the pin below (priority 990 for
+# the packages of the source `libreoffice` from that suite only) keeps every other package on the release. Its two outside dependencies,
+# the Orcus spreadsheet libraries, exist only in the backports suite and are pinned too. A suite holds one version of a package: when
+# trixie-backports moves on, the build stops on this line and the three values are bumped together, after
+# `tests/worker-libreoffice-packaging.test.ts` and the office parity rows have been read on the new build
+# (docs/policy-decisions.md, "LibreOffice 26.8 from trixie-backports").
+ARG LIBREOFFICE_VERSION=4:26.8.3.1-3~bpo13+1
+ARG LIBORCUS_VERSION=0.21.0-4~bpo13+1
+
+# 1. Install Tini Init, util-linux (prlimit), libcap2-bin (capsh, used by scripts/verify-worker-container.sh), Native Conversion Engines (7-Zip and FFmpeg come from the pinned stages, FFmpeg with the runtime libraries of the codecs it was built against; libdeflate-tools is the deflate encoder for ZIP and gzip payloads past 4 MiB; lbzip2 is the bzip2 encoder for tarballs of up to two blocks; xz-utils is the .xz encoder and decoder, which the node base image installs only to unpack Node and then purges), and CJK Font Packages
+# The Open CASCADE libraries (STEP and IGES, see the cadconvert stage) are packaged with occt-misc, whose 55 MB of sample models and images
+# and 5 MB of resource files the program never reads (it converts all four targets of the 11 real samples with the directory removed, and
+# opens nothing under it); the dpkg exclusion keeps the directory out of the image and nothing else of the package.
+# fontforge-nox (FontForge without its graphical interface, GPL-3.0-or-later) reads PostScript Type 1 fonts as a separate sandboxed program; with
+# --no-install-recommends it adds ten packages, 37.7 MB installed (23.4 MB of it the Python runtime library it links).
+# calibre (GPL-3.0-or-later) writes the MOBI, AZW3, PDB, LRF and OEB books: the worker runs its `ebook-convert` unmodified as a separate sandboxed
+# program (Qt without a display), and nothing links it into the application (docs/policy-decisions.md, "E-book targets written by calibre").
+# The package depends on the Qt WebEngine and the scientific Python packages that the five targets never load; the two Qt plug-in packages are the
+# image-format and SVG decoders that the books' pictures need and that the package only recommends.
+# The date of the last Debian security refresh. The registry layer cache otherwise keeps the packages of the build that made it, so a
+# fixed package (an OpenSSL update the image scan reports as HIGH) reaches the image only when this date moves: raise it to the day of the
+# fix whenever the scan of the image fails on a Debian package that has a fixed version.
+ARG SECURITY_UPDATES=2026-12-08
+RUN echo "security updates of ${SECURITY_UPDATES}" \
+    && sed -i 's/Components: main/Components: main contrib non-free/g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || true \
+    && echo 'path-exclude=/usr/share/opencascade/*' > /etc/dpkg/dpkg.cfg.d/opencascade-unused-files \
+    && printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie-backports\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' > /etc/apt/sources.list.d/debian-backports.sources \
+    && printf 'Package: src:libreoffice\nPin: release n=trixie-backports\nPin-Priority: 990\n' > /etc/apt/preferences.d/libreoffice-backports \
+    && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && EXTRA_PKGS="" \
+    && if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+        EXTRA_PKGS="intel-media-va-driver"; \
+    fi \
+    && apt-get install -y --no-install-recommends \
+        tini \
+        util-linux \
+        libcap2-bin \
+        ca-certificates \
+        curl \
+        libass9 \
+        libdav1d7 \
+        libmp3lame0 \
+        libopus0 \
+        libsoxr0 \
+        libsvtav1enc2 \
+        libtheoradec1 \
+        libtheoraenc1 \
+        libvorbisenc2 \
+        libvpx9 \
+        libwebp7 \
+        libwebpmux3 \
+        libx264-164 \
+        libx265-215 \
+        libzimg2 \
+        libdrm2 \
+        libva-drm2 \
+        mesa-va-drivers \
+        $EXTRA_PKGS \
+        vainfo \
+        fonts-dejavu-core \
+        fonts-freefont-ttf \
+        fonts-noto-cjk \
+        fonts-noto-core \
+        fonts-noto-ui-core \
+        fonts-noto-color-emoji \
+        libreoffice-calc-nogui=${LIBREOFFICE_VERSION} \
+        libreoffice-draw-nogui=${LIBREOFFICE_VERSION} \
+        libreoffice-impress-nogui=${LIBREOFFICE_VERSION} \
+        libreoffice-core-nogui=${LIBREOFFICE_VERSION} \
+        libreoffice-writer-nogui=${LIBREOFFICE_VERSION} \
+        libreoffice-common=${LIBREOFFICE_VERSION} \
+        liborcus-0.21-0=${LIBORCUS_VERSION} \
+        liborcus-parser-0.21-0=${LIBORCUS_VERSION} \
+        libraw-bin \
+        imagemagick-7.q16 \
+        libheif-plugin-libde265 \
+        libopenjp2-tools \
+        libjxl-tools \
+        poppler-utils \
+        tesseract-ocr \
+        tesseract-ocr-eng \
+        tesseract-ocr-kor \
+        tesseract-ocr-jpn \
+        qpdf \
+        openssl \
+        ghostscript \
+        librsvg2-bin \
+        libavif-bin \
+        default-jre-headless \
+        unzip \
+        libdeflate-tools \
+        lbzip2 \
+        xz-utils \
+        libocct-data-exchange-7.8 \
+        libocct-ocaf-7.8 \
+        libocct-modeling-algorithms-7.8 \
+        libocct-modeling-data-7.8 \
+        libocct-foundation-7.8 \
+        fluidsynth \
+        timgm6mb-soundfont \
+        fontforge-nox \
+        calibre \
+        qt6-image-formats-plugins \
+        qt6-svg-plugins \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r -f video && groupadd -r -f render \
+    && groupadd -g 10001 -r easyconvert \
+    && useradd -u 10001 -r -g easyconvert -G video,render -m -d /home/easyconvert -s /bin/bash easyconvert
+
+# ImageMagick runs only under this policy (MAGICK_CONFIGURE_PATH names its directory on every run): root-owned and read-only. The
+# directories are made first: `COPY --chmod` gives the mode of the file to the parents it creates, and a directory without the search
+# bit hides the policy from the user the application runs as, which then refuses every ImageMagick conversion (503).
+RUN install -d -o root -g root -m 0555 /etc/easyconvert /etc/easyconvert/imagemagick
+COPY --chmod=0444 docker/imagemagick/policy.xml /etc/easyconvert/imagemagick/policy.xml
+COPY --chmod=0555 scripts/verify-imagemagick-policy.sh /usr/local/bin/verify-imagemagick-policy
+
+# Decoders of the picture formats the image library has no loader for: ImageMagick reads PSD, XCF, TGA, PCX, DDS, PNM, HEIC, HEIF and
+# old-style JPEG TIFF (HEIC is HEVC-coded, which libheif decodes through its libde265 module; without recommends the module is named
+# here), OpenJPEG reads JPEG 2000, and libjxl's `djxl` (libjxl-tools, 0.11 on Debian 13, BSD-3-Clause) reads JPEG XL. Each runs as a
+# separate sandboxed program (docs/policy-decisions.md, "Pictures the image library cannot read" and entry 189 for JPEG XL). The
+# distribution's own ImageMagick policy file (/etc/ImageMagick-7/policy.xml on Debian 13, from imagemagick-7-common) is overwritten with
+# ours, because a policy file read after ours could allow a coder again; the build fails if ImageMagick lists any policy file but ours (and that
+# one) or any file that allows more than ours, if it cannot list the HEIC and PSD coders, or if a tool is missing.
+RUN MAGICK="$(command -v magick || command -v magick-im7.q16)" \
+    && "${MAGICK}" -list format | grep -Eq '^ +HEIC\*? +HEIC +r' \
+    && "${MAGICK}" -list format | grep -Eq '^ +PSD\*? +PSD +r' \
+    && dpkg -s libheif-plugin-libde265 > /dev/null \
+    && for policy in /etc/ImageMagick-*/policy.xml; do if [ -e "${policy}" ]; then cp /etc/easyconvert/imagemagick/policy.xml "${policy}"; fi; done \
+    && verify-imagemagick-policy "${MAGICK}" /etc/easyconvert/imagemagick \
+    && runuser -u easyconvert -- verify-imagemagick-policy "${MAGICK}" /etc/easyconvert/imagemagick \
+    && opj_decompress -h 2>&1 | grep -q 'OpenJPEG' \
+    && djxl --version 2>&1 | grep -q '^djxl v' \
+    && runuser -u easyconvert -- djxl --version > /dev/null \
+    && dpkg-query -W -f='${binary:Package} ${Version}\n' 'libheif-plugin-*' 'libheif1*'
+
+# 7-Zip: the statically linked upstream build is installed as `7zz`, with `7z` as an alias so
+# operators and scripts find it under the usual name. The worker resolves either name.
+COPY --from=sevenzip /seven-zip/7zzs /usr/local/bin/7zz
+COPY --from=sevenzip /seven-zip/License.txt /usr/share/doc/7zip/License.txt
+RUN ln -s 7zz /usr/local/bin/7z
+
+# DWG reader and writer (pinned release built in the libredwg stage). Its licence text goes to /usr/share/doc/libredwg/copyright, which the
+# notices step below collects into /licenses with the system packages; the SOURCE file names the release archive it was built from.
+COPY --from=libredwg /opt/libredwg/bin/dwg2dxf /usr/local/bin/dwg2dxf
+COPY --from=libredwg /opt/libredwg/bin/dxf2dwg /usr/local/bin/dxf2dwg
+COPY --from=libredwg /opt/libredwg/share/doc/libredwg /usr/share/doc/libredwg
+RUN dwg2dxf --version && dxf2dwg --version
+
+# Pinned LibRaw snapshot for Nikon High Efficiency NEF files (built in the librawhe stage), installed beside the distribution's LibRaw as
+# `dcraw_emu_he`; the worker runs it for those NEF files and for a camera file the distribution's LibRaw does not recognise. Its licence texts go to /usr/share/doc/libraw-he/copyright, which the notices step
+# below collects into /licenses with the system packages; the SOURCE file names the commit it was built from.
+COPY --from=librawhe /opt/libraw-he/bin/dcraw_emu /usr/local/bin/dcraw_emu_he
+COPY --from=librawhe /opt/libraw-he/share/doc/libraw-he /usr/share/doc/libraw-he
+RUN { dcraw_emu_he 2>&1 || true; } | grep -q 'almost complete dcraw emulator'
+
+# XPS renderer (pinned release built in the ghostxps stage). Its licence text goes to /usr/share/doc/ghostxps/copyright, which the
+# notices step below collects into /licenses with the system packages; the SOURCE file names the release archive it was built from.
+COPY --from=ghostxps /opt/ghostxps/bin/gxps /usr/local/bin/gxps
+COPY --from=ghostxps /opt/ghostxps/share/doc/ghostxps /usr/share/doc/ghostxps
+RUN gxps -v
+
+# Raster to SVG tracers (the vtracer stage): the front-end for raw pixels that the worker uses, and the pinned release program it falls back
+# to. Their licence texts go to /usr/share/doc/vtracer/copyright and /usr/share/doc/vtracer-pixels/copyright, which the notices step
+# below collects into /licenses with the system packages; THIRD-PARTY-NOTICES beside them holds the licences of the crates linked into
+# them, and the SOURCE files name the archive and the source and their digests. The build fails unless each program traces a black square
+# on white, written here as bytes (an 8 x 8 PNG, and the same 8 x 8 picture as raw RGBA), into an SVG with a path.
+COPY --from=vtracer /opt/vtracer/bin/vtracer /usr/local/bin/vtracer
+COPY --from=vtracer /opt/vtracer/share/doc/vtracer /usr/share/doc/vtracer
+COPY --from=vtracer /opt/vtracer-pixels/bin/vtracer-pixels /usr/local/bin/vtracer-pixels
+COPY --from=vtracer /opt/vtracer-pixels/share/doc/vtracer-pixels /usr/share/doc/vtracer-pixels
+RUN dir="$(mktemp -d)" \
+    && printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\010\000\000\000\010\001\003\000\000\000\376\301,\310\000\000\000\006PLTE\377\377\377\000\000\000U\302\323~\000\000\000\021IDAT\010\327c\140\000\002\033(d\140\140\000\000\007\220\000\361\354\255\014\032\000\000\000\000IEND\256B\140\202' > "$dir/in.png" \
+    && vtracer --input "$dir/in.png" --output "$dir/out.svg" \
+    && grep -q '<path d="M' "$dir/out.svg" \
+    && rm -rf "$dir"
+RUN dir="$(mktemp -d)" \
+    && { printf '\010\000\000\000\010\000\000\000'; y=0; while [ "$y" -lt 8 ]; do x=0; while [ "$x" -lt 8 ]; do if [ "$x" -ge 2 ] && [ "$x" -lt 6 ] && [ "$y" -ge 2 ] && [ "$y" -lt 6 ]; then printf '\000\000\000\377'; else printf '\377\377\377\377'; fi; x=$((x + 1)); done; y=$((y + 1)); done; } > "$dir/in.rgba" \
+    && vtracer-pixels --input "$dir/in.rgba" --output "$dir/out.svg" \
+    && grep -q '<path d="M' "$dir/out.svg" \
+    && rm -rf "$dir"
+
+# Palette quantiser of the compress page (the quantizr stage). Its licence text goes to /usr/share/doc/quantizr-pixels/copyright, which the notices
+# step below collects into /licenses with the system packages; THIRD-PARTY-NOTICES beside it holds the licences of the standard library and musl, and
+# the SOURCE file names the source and the digest of the program. The build fails unless the program answers a palette of two colours and 64 indices
+# for an 8 x 8 picture of two colours, written here as bytes.
+COPY --from=quantizr /opt/quantizr-pixels/bin/quantizr-pixels /usr/local/bin/quantizr-pixels
+COPY --from=quantizr /opt/quantizr-pixels/share/doc/quantizr-pixels /usr/share/doc/quantizr-pixels
+RUN dir="$(mktemp -d)" \
+    && { printf '\010\000\000\000\010\000\000\000'; y=0; while [ "$y" -lt 8 ]; do x=0; while [ "$x" -lt 8 ]; do if [ "$x" -ge 2 ] && [ "$x" -lt 6 ] && [ "$y" -ge 2 ] && [ "$y" -lt 6 ]; then printf '\000\000\000\377'; else printf '\377\377\377\377'; fi; x=$((x + 1)); done; y=$((y + 1)); done; } > "$dir/in.rgba" \
+    && quantizr-pixels < "$dir/in.rgba" > "$dir/out.bin" \
+    && [ "$(wc -c < "$dir/out.bin")" -eq 76 ] \
+    && rm -rf "$dir"
+
+# Lossless PNG optimiser (the oxipng stage). Its licence text goes to /usr/share/doc/oxipng/copyright, which the notices step below collects
+# into /licenses with the system packages; THIRD-PARTY-NOTICES beside it holds the licences of the crates linked into it, and the SOURCE file names
+# the archive and its digest. The build fails unless the program starts.
+#
+COPY --from=oxipng /opt/oxipng/bin/oxipng /usr/local/bin/oxipng
+COPY --from=oxipng /opt/oxipng/share/doc/oxipng /usr/share/doc/oxipng
+RUN oxipng --version
+
+# Markdown, plain text and HTML to LaTeX, and Markdown to reStructuredText (the pandoc stage). Its licence text goes to /usr/share/doc/pandoc/copyright,
+# which the notices step below collects into /licenses with the system packages; COPYRIGHT beside it lists the libraries linked into the program,
+# THIRD-PARTY-NOTICES holds the licences of the Haskell packages and C libraries linked into it, and the SOURCE file names the archive and its digest. The build fails unless the program converts a Markdown file to LaTeX under the options of the
+# worker's route (`--sandbox`, no file read but the input).
+COPY --from=pandoc /opt/pandoc/bin/pandoc /usr/local/bin/pandoc
+COPY --from=pandoc /opt/pandoc/share/doc/pandoc /usr/share/doc/pandoc
+RUN printf '# Title\n\nA *line*.\n' > /tmp/pandoc-check.md \
+    && test "$(pandoc --sandbox --from markdown --to latex /tmp/pandoc-check.md | head -n 1)" = '\section{Title}\label{title}' \
+    && rm -f /tmp/pandoc-check.md
+
+# AVIF encoder (the avifenc stage): the pinned build the worker finds first, beside the distribution's /usr/bin/avifenc, which it falls back to.
+# Its licence texts go to /usr/share/doc/avifenc, which the notices step below collects into /licenses; the SOURCE file names the archives
+# and their digests. The build fails unless the program writes an AVIF file for an 8 x 8 PNG with a black square, written here as bytes.
+COPY --from=avifenc /opt/avifenc/bin/avifenc /usr/local/bin/avifenc-pinned
+COPY --from=avifenc /opt/avifenc/share/doc/avifenc /usr/share/doc/avifenc
+RUN dir="$(mktemp -d)" \
+    && printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\010\000\000\000\010\001\003\000\000\000\376\301,\310\000\000\000\006PLTE\377\377\377\000\000\000U\302\323~\000\000\000\021IDAT\010\327c\140\000\002\033(d\140\140\000\000\007\220\000\361\354\255\014\032\000\000\000\000IEND\256B\140\202' > "$dir/in.png" \
+    && avifenc-pinned -q 70 -s 6 "$dir/in.png" -o "$dir/out.avif" \
+    && head -c 12 "$dir/out.avif" | grep -q 'ftypavif' \
+    && rm -rf "$dir"
+
+# JPEG encoder (the cjpegli stage): the pinned build the worker finds, beside the image library's own encoder, which it falls back to. Its licence
+# texts go to /usr/share/doc/cjpegli, which the notices step below collects into /licenses; the SOURCE file names the archives and their digests. The
+# build fails unless the program writes a JPEG file for an 8 x 8 black picture, written here as bytes.
+COPY --from=cjpegli /opt/cjpegli/bin/cjpegli /usr/local/bin/cjpegli-pinned
+COPY --from=cjpegli /opt/cjpegli/share/doc/cjpegli /usr/share/doc/cjpegli
+RUN dir="$(mktemp -d)" \
+    && { printf 'P6\n8 8\n255\n'; head -c 192 /dev/zero; } | cjpegli-pinned - "$dir/out.jpg" -q 70 --quiet \
+    && head -c 3 "$dir/out.jpg" | od -An -tx1 | grep -q 'ff d8 ff' \
+    && rm -rf "$dir"
+
+# DjVu renderer (the patched djvulibre built in the djvulibre stage, GPL-2.0-or-later, started as a separate program like the other GPL
+# tools above). The worker finds it as /usr/local/bin/ddjvu with djvused beside it; the distribution's package is not installed, so no
+# /usr/bin/ddjvu comes first. Its licence text goes to /usr/share/doc/djvulibre/copyright, which the notices step below collects into
+# /licenses with the system packages; the SOURCE file names the source package and the patches, which sit beside it. The build fails if
+# a library is missing or the programs cannot do their part: djvused (which the worker runs before it draws, to learn the pages and
+# their sizes) must report one page of 8 x 8 pixels from a page written here as bytes (an INFO chunk, libdjvu/DjVuInfo.cpp), and ddjvu
+# draws it, which goes through its TIFF and PDF writers.
+COPY --from=djvulibre /opt/djvulibre /opt/djvulibre
+COPY --from=djvulibre /opt/djvulibre/share/doc/djvulibre /usr/share/doc/djvulibre
+RUN ln -s /opt/djvulibre/bin/ddjvu /usr/local/bin/ddjvu \
+    && ln -s /opt/djvulibre/bin/djvused /usr/local/bin/djvused \
+    && ! ldd /opt/djvulibre/bin/ddjvu /opt/djvulibre/bin/djvused | grep -q 'not found' \
+    && test ! -e /usr/bin/ddjvu \
+    && dir="$(mktemp -d)" \
+    && printf 'AT&TFORM\000\000\000\026DJVUINFO\000\000\000\012\000\010\000\010\030\000\054\001\026\000' > "$dir/page.djvu" \
+    && [ "$(djvused -e n "$dir/page.djvu")" = "1" ] \
+    && [ "$(djvused -e size "$dir/page.djvu")" = "width=8 height=8" ] \
+    && ddjvu -format=pdf "$dir/page.djvu" "$dir/page.pdf" \
+    && head -c 5 "$dir/page.pdf" | grep -q '%PDF-' \
+    && rm -rf "$dir"
+
+# FFmpeg (pinned release built in the ffmpeg stage). It loads its own libav* libraries from /opt/ffmpeg/lib (RUNPATH) and the codec
+# libraries installed above, and is found by the worker as /usr/local/bin/ffmpeg and ffprobe; the distribution's ffmpeg package is not
+# installed, or /usr/bin/ffmpeg would come first. Its licence text goes to /usr/share/doc/ffmpeg/copyright, which the notices step
+# below collects into /licenses with the system packages; the SOURCE file names the release archive it was built from. The build fails
+# if a library is missing or the programs do not start.
+COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
+COPY --from=ffmpeg /opt/ffmpeg/share/doc/ffmpeg /usr/share/doc/ffmpeg
+RUN ln -s /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg \
+    && ln -s /opt/ffmpeg/bin/ffprobe /usr/local/bin/ffprobe \
+    && ! ldd /opt/ffmpeg/bin/ffmpeg /opt/ffmpeg/bin/ffprobe /opt/ffmpeg/lib/*.so.* | grep -q 'not found' \
+    && test ! -e /usr/bin/ffmpeg \
+    && test ! -e /usr/bin/ffprobe \
+    && ffmpeg -version | head -n 1 \
+    && ffprobe -version | head -n 1
+
+# STEP and IGES reader and writer (built in the cadconvert stage). It needs the Open CASCADE runtime libraries installed above and no
+# resource files; the build fails if one of them is missing or the program does not start. The libraries' licence texts are collected
+# into /licenses with the other system packages by the notices step below.
+COPY --from=cadconvert /usr/local/bin/cad-convert /usr/local/bin/cad-convert
+RUN ! ldd /usr/local/bin/cad-convert | grep -q 'not found' \
+    && cad-convert 2>&1 | grep -q 'usage: cad-convert'
+
+# qpdf job runner (built in the qpdfrunner stage). It opens the libqpdf that the qpdf package above installs; the build fails if the library
+# cannot be loaded or has no job entry (--check prints its version).
+COPY --from=qpdfrunner /usr/local/bin/qpdf-runner /usr/local/bin/qpdf-runner
+RUN qpdf-runner --check | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+RUN openssl version
+
+# pid-init (built in the qpdfrunner stage). Run without arguments it prints its usage and exits 2; that line is the sign that it starts.
+COPY --from=qpdfrunner /usr/local/bin/pid-init /usr/local/bin/pid-init
+COPY --from=qpdfrunner /usr/local/lib/libeasyconvert-tmpfile.so /usr/local/lib/libeasyconvert-tmpfile.so
+COPY --from=qpdfrunner /usr/lib/libeasyconvert-osl-pipe.so /usr/lib/libeasyconvert-osl-pipe.so
+RUN test -s /usr/local/lib/libeasyconvert-tmpfile.so && test -s /usr/lib/libeasyconvert-osl-pipe.so
+RUN pid-init 2>&1 | grep -q '^usage: pid-init'
+
+# Models of the ONNX OCR engine, at the fixed directory the worker reads (src/lib/conversions/ocr-onnx-helper.ts). The engine runs in a
+# sandboxed helper process; without these files Korean pages, and English pages that Tesseract read poorly, are read by Tesseract alone.
+COPY --from=ocronnx /opt/ocr-onnx /opt/ocr-onnx
+RUN test -s /opt/ocr-onnx/det.onnx && test -s /opt/ocr-onnx/rec.onnx && test -s /opt/ocr-onnx/dict.txt && test -s /opt/ocr-onnx/rec-eng.onnx && test -s /opt/ocr-onnx/dict-eng.txt
+
+# MIDI renderer: FluidSynth (LGPL, run unmodified as a separate sandboxed program) turns a Standard MIDI File into sound with the General MIDI
+# SoundFont of timgm6mb-soundfont (6 MB, GPL-2 data that the program only reads), which the Debian alternatives link default-GM.sf2 names.
+# The build fails if the program does not start or the link leads nowhere (docs/policy-decisions.md, "MIDI sources").
+RUN fluidsynth --version | grep -q 'FluidSynth runtime version' \
+    && test -s /usr/share/sounds/sf2/default-GM.sf2
+
+# PostScript Type 1 reader (fontforge-nox, installed above): the build fails if the program does not start.
+RUN fontforge -lang=ff -c 'Print($version)' 2>/dev/null | grep -Eq '^[0-9]{8}$'
+
+# E-book writer (calibre, installed above): the build fails unless `ebook-convert` starts, finds its Qt platform plug-in without a display and
+# writes all five targets (MOBI, AZW3, PDB, LRF, OEB) from a text file with the options of the worker's route and its configuration in a scratch
+# directory, and each result carries its format's signature: the Palm database type and creator `BOOKMOBI` (MOBI) or `TEXtREAd` (PDB), the MOBI
+# version 8 (AZW3), the LRF magic, or an OPF package in the OEB folder.
+RUN scratch="$(mktemp -d)" \
+    && mkdir "${scratch}/config" "${scratch}/cache" "${scratch}/tmp" \
+    && printf 'Hello\n' > "${scratch}/book.txt" \
+    && export HOME="${scratch}" QT_QPA_PLATFORM=offscreen CALIBRE_CONFIG_DIRECTORY="${scratch}/config" \
+        CALIBRE_CACHE_DIRECTORY="${scratch}/cache" CALIBRE_TEMP_DIR="${scratch}/tmp" \
+    && for target in mobi azw3 pdb lrf oeb; do \
+        case "${target}" in \
+            mobi) set -- --mobi-file-type old --no-inline-toc ;; \
+            azw3) set -- --no-inline-toc ;; \
+            pdb) set -- --format doc --pdb-output-encoding cp1252 ;; \
+            *) set -- ;; \
+        esac; \
+        timeout 120 ebook-convert "${scratch}/book.txt" "${scratch}/book.${target}" "$@" > /dev/null || exit 1; \
+    done \
+    && test "$(dd if="${scratch}/book.mobi" bs=1 skip=60 count=8 2> /dev/null)" = "BOOKMOBI" \
+    && test "$(dd if="${scratch}/book.azw3" bs=1 skip=60 count=8 2> /dev/null)" = "BOOKMOBI" \
+    && record0="$(od -An -tu4 --endian=big -j78 -N4 "${scratch}/book.azw3")" \
+    && test "$(od -An -tu4 --endian=big -j$((record0 + 36)) -N4 "${scratch}/book.azw3" | tr -d ' ')" = "8" \
+    && test "$(dd if="${scratch}/book.pdb" bs=1 skip=60 count=8 2> /dev/null)" = "TEXtREAd" \
+    && test "$(od -An -tx1 -N8 "${scratch}/book.lrf" | tr -d ' \n')" = "4c00520046000000" \
+    && find "${scratch}/book.oeb" -name '*.opf' | grep -q . \
+    && rm -rf "${scratch}"
+
+# E-book reader for the Psion TCR, Microsoft Reader and Compiled HTML Help books (calibre, installed above): the build fails unless its CHM reader (the
+# `python3-chm` module the package depends on) loads, and unless calibre writes a TCR book from a text file and reads it back to EPUB, PDF, RTF and text,
+# each with its format's signature (the ZIP entry `mimetypeapplication/epub+zip` at byte 30, `%PDF-`, `{\rtf1`) and the text. The PDF writer draws with
+# Chromium, which refuses to run as root without its sandbox switched off and makes shared memory in /dev/shm unless it is told not to (the worker's run
+# sets both, and gives it the wide address space the website capture gives the same engine).
+# The text is `Sample text`, not `Hello`: calibre's TCR writer and reader turn `Hello` into `Helllo` in about a third of the runs (8 of 25
+# runs on the image of 2026-11-21, 0 of 60 for this text), which failed the build on the last check below (docs/policy-decisions.md, entry 385).
+RUN scratch="$(mktemp -d)" \
+    && install -d -o easyconvert -g easyconvert -m 0700 "${scratch}" "${scratch}/config" "${scratch}/cache" "${scratch}/tmp" "${scratch}/runtime" \
+    && python3 -c 'import chm.chm' \
+    && printf 'Sample text\n' > "${scratch}/book.txt" \
+    && chown easyconvert:easyconvert "${scratch}/book.txt" \
+    && runuser -u easyconvert -- env HOME="${scratch}" TMPDIR="${scratch}/tmp" XDG_RUNTIME_DIR="${scratch}/runtime" \
+        XDG_CONFIG_HOME="${scratch}/config" XDG_CACHE_HOME="${scratch}/cache" XDG_DATA_HOME="${scratch}" \
+        QT_QPA_PLATFORM=offscreen QTWEBENGINE_DISABLE_SANDBOX=1 \
+        QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu --disable-dev-shm-usage --disable-background-networking --disable-component-update --disable-sync --disable-domain-reliability --dns-prefetch-disable --mute-audio --no-first-run" \
+        DBUS_SESSION_BUS_ADDRESS=disabled: \
+        CALIBRE_CONFIG_DIRECTORY="${scratch}/config" CALIBRE_CACHE_DIRECTORY="${scratch}/cache" CALIBRE_TEMP_DIR="${scratch}/tmp" \
+        sh -c 'timeout 120 ebook-convert "$1/book.txt" "$1/book.tcr" >"$1/calibre.log" 2>&1 && for target in epub pdf rtf txt; do timeout 120 ebook-convert "$1/book.tcr" "$1/book-from-tcr.${target}" >>"$1/calibre.log" 2>&1 || { tail -n 50 "$1/calibre.log" >&2; exit 1; }; done' _ "${scratch}" \
+    && test "$(dd if="${scratch}/book-from-tcr.epub" bs=1 skip=30 count=28 2> /dev/null)" = "mimetypeapplication/epub+zip" \
+    && test "$(head -c 5 "${scratch}/book-from-tcr.pdf")" = '%PDF-' \
+    && test "$(head -c 6 "${scratch}/book-from-tcr.rtf")" = '{\rtf1' \
+    && grep -q 'Sample text' "${scratch}/book-from-tcr.txt" \
+    && rm -rf "${scratch}"
+
+# SNB reader of calibre (installed above). calibre 8.5.0 reads no SNB book: its reader keeps the entry names of the container as bytes and looks them up
+# with text names, so it finds no entry, writes an empty text book and stops with `IndexError` for every other target (docs/policy-decisions.md, entries 309
+# and 465). Upstream fixed it in 9.10.0 (kovidgoyal/calibre commit c33f0a54bd63ac25fb3009ab5ac587a62dacfd80); the change is applied unmodified to the
+# installed `snbfile.py` (scripts/calibre-patches, GPL-3.0, kept in /usr/share/doc/calibre/patches as the changed source of the program). The build
+# fails when the patch does not apply (a file that changed, or one that already has the fix under a version below 9.10) and skips it with a message from
+# calibre 9.10. `patch` is installed for this step only and removed in the same layer. Then calibre writes an SNB book from a text file and reads it back
+# to EPUB and text: the book starts with `SNBP000B`, the EPUB carries its media type entry at byte 30 and the text holds the words that were written.
+COPY scripts/calibre-patches /tmp/calibre-patches
+RUN calibre_version="$(dpkg-query -W -f='${Version}' calibre)" \
+    && snbfile="$(dpkg -L calibre | grep -E '/calibre/ebooks/snb/snbfile\.py$')" \
+    && test "$(printf '%s\n' "${snbfile}" | wc -l)" = 1 \
+    && if dpkg --compare-versions "${calibre_version}" ge 9.10; then \
+        echo "calibre ${calibre_version} has the SNB reader fix (9.10.0): the patch is skipped"; \
+    else \
+        apt-get update \
+        && apt-get install -y --no-install-recommends patch \
+        && patch --batch --forward --fuzz=0 --no-backup-if-mismatch --reject-file=- "${snbfile}" /tmp/calibre-patches/snb-entry-names-as-text.patch \
+        && python3 -m py_compile "${snbfile}" \
+        && install -D -m 0644 /tmp/calibre-patches/snb-entry-names-as-text.patch /usr/share/doc/calibre/patches/snb-entry-names-as-text.patch \
+        && apt-get purge -y patch \
+        && apt-get clean \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi \
+    && rm -rf /tmp/calibre-patches \
+    && scratch="$(mktemp -d)" \
+    && mkdir "${scratch}/config" "${scratch}/cache" "${scratch}/tmp" \
+    && printf 'Sample text\n' > "${scratch}/book.txt" \
+    && export HOME="${scratch}" QT_QPA_PLATFORM=offscreen CALIBRE_CONFIG_DIRECTORY="${scratch}/config" \
+        CALIBRE_CACHE_DIRECTORY="${scratch}/cache" CALIBRE_TEMP_DIR="${scratch}/tmp" \
+    && timeout 120 ebook-convert "${scratch}/book.txt" "${scratch}/book.snb" > "${scratch}/calibre.log" 2>&1 \
+    && for target in epub txt; do \
+        timeout 120 ebook-convert "${scratch}/book.snb" "${scratch}/book-from-snb.${target}" >> "${scratch}/calibre.log" 2>&1 || { tail -n 50 "${scratch}/calibre.log" >&2; exit 1; }; \
+    done \
+    && test "$(head -c 8 "${scratch}/book.snb")" = 'SNBP000B' \
+    && test "$(dd if="${scratch}/book-from-snb.epub" bs=1 skip=30 count=28 2> /dev/null)" = "mimetypeapplication/epub+zip" \
+    && grep -q 'Sample text' "${scratch}/book-from-snb.txt" \
+    && rm -rf "${scratch}"
+
+# Website capture (src/lib/capture/website-capture.ts): the page is drawn by Qt WebEngine (Chromium), which calibre's dependencies already put in this image
+# (libqt6webenginecore6 and python3-pyqt6.qtwebengine; nothing is added), driven by our own script as a separate sandboxed process whose only route to the
+# network is the gate proxy of the worker. The build fails unless the browser starts without a display and draws a page, from a `data:` URL that needs no
+# network, as a PDF, a PNG and a JPEG that carry their format's signature.
+COPY --chmod=0555 native/capture-website/capture.py /usr/local/lib/easyconvert/capture-website.py
+RUN scratch="$(mktemp -d)" \
+    && for format in pdf png jpg; do \
+        mkdir "${scratch}/${format}" \
+        && printf '{"url":"data:text/html,<h1>Capture</h1>","format":"%s","proxyPort":9,"timeoutMs":60000,"output":"out.%s"}' "${format}" "${format}" > "${scratch}/${format}/request.json" \
+        && HOME="${scratch}/${format}" XDG_RUNTIME_DIR="${scratch}/${format}" XDG_CONFIG_HOME="${scratch}/${format}" \
+            timeout 120 python3 -I /usr/local/lib/easyconvert/capture-website.py "${scratch}/${format}/request.json" | grep -q '"ok": true' \
+        || exit 1; \
+    done \
+    && test "$(head -c 5 "${scratch}/pdf/out.pdf")" = "%PDF-" \
+    && test "$(od -An -tx1 -N4 "${scratch}/png/out.png" | tr -d ' \n')" = "89504e47" \
+    && test "$(od -An -tx1 -N3 "${scratch}/jpg/out.jpg" | tr -d ' \n')" = "ffd8ff" \
+    && rm -rf "${scratch}"
+
+# PDF/A validator (pinned release, checksum-verified); the PDF/A post-process refuses to run without it.
+COPY scripts/install-verapdf.sh /tmp/install-verapdf.sh
+RUN /tmp/install-verapdf.sh /opt/verapdf && rm /tmp/install-verapdf.sh
+
+WORKDIR /app
+
+# 2. Copy artifacts from builder with explicit non-root ownership (production dependencies only)
+COPY --from=builder --chown=easyconvert:easyconvert /app/node_modules ./node_modules
+COPY --from=builder --chown=easyconvert:easyconvert /app/package*.json ./
+COPY --from=builder --chown=easyconvert:easyconvert /app/dist ./dist
+# sharp's libvips from the sharplibvips stage, over the copy of its npm package. The stage is mounted whole, so the build fails
+# unless it holds exactly the library and its digest file, as the CI build of it does (docker/sharp-libvips/check-build-output.sh);
+# check-sharp.sh then fails it unless sharp loads that library. The ownership is set with the rest of /app below.
+RUN --mount=type=bind,from=sharplibvips,target=/mnt/sharplibvips \
+    --mount=type=bind,source=docker/sharp-libvips,target=/mnt/sharp-libvips \
+    bash /mnt/sharp-libvips/use-libvips.sh /app /mnt/sharplibvips
+COPY --chown=easyconvert:easyconvert scripts/worker-healthcheck.js ./scripts/worker-healthcheck.js
+# The ONNX runtime must load here (the image's libc, the binding of its architecture); the engine itself is checked by scripts/verify-worker-container.sh.
+RUN node -e "const ort = require('onnxruntime-node'); if (typeof ort.InferenceSession.create !== 'function') process.exit(1)"
+
+# 2b. Additional global Tesseract tessdata_fast language packs (Apache-2.0; installed before step 3 chmods /tmp to 0750 so _apt can write temp files,
+# and before step 4 so /usr/share/doc/tesseract-ocr-*/copyright and dpkg-query tool-versions.txt record every language package).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        tesseract-ocr-chi-sim \
+        tesseract-ocr-chi-tra \
+        tesseract-ocr-deu \
+        tesseract-ocr-fra \
+        tesseract-ocr-spa \
+        tesseract-ocr-por \
+        tesseract-ocr-ita \
+        tesseract-ocr-rus \
+        tesseract-ocr-vie \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# 3. Create strictly permissioned scratch directories
+RUN mkdir -p /shared/storage /tmp /home/easyconvert \
+    && chown -R easyconvert:easyconvert /app /shared/storage /tmp /home/easyconvert \
+    && chmod 0750 /tmp /shared/storage /home/easyconvert
+
+# 4. Copy system copyright notices and third-party notices
+RUN mkdir -p /licenses \
+    && copied=0 \
+    && for d in /usr/share/doc/*; do \
+         if [ -f "$d/copyright" ]; then \
+           cp "$d/copyright" "/licenses/$(basename "$d").copyright" || exit 1; \
+           copied=$((copied + 1)); \
+         fi; \
+       done \
+    && if [ "$copied" -eq 0 ]; then echo "no copyright files found under /usr/share/doc" >&2; exit 1; fi
+COPY THIRD_PARTY_NOTICES.md /licenses/
+RUN cp /usr/share/doc/libredwg/SOURCE /licenses/libredwg.SOURCE
+RUN cp /usr/share/doc/libraw-he/SOURCE /licenses/libraw-he.SOURCE
+RUN cp /usr/share/doc/ghostxps/SOURCE /licenses/ghostxps.SOURCE
+RUN cp /usr/share/doc/vtracer/SOURCE /licenses/vtracer.SOURCE
+RUN cp /usr/share/doc/vtracer/THIRD-PARTY-NOTICES /licenses/vtracer.THIRD-PARTY-NOTICES
+RUN cp /usr/share/doc/vtracer-pixels/SOURCE /licenses/vtracer-pixels.SOURCE
+RUN cp /usr/share/doc/vtracer-pixels/THIRD-PARTY-NOTICES /licenses/vtracer-pixels.THIRD-PARTY-NOTICES
+RUN cp /usr/share/doc/vtracer-pixels/NOTICE-mimalloc /licenses/vtracer-pixels.NOTICE-mimalloc
+RUN cp /usr/share/doc/quantizr-pixels/SOURCE /licenses/quantizr-pixels.SOURCE
+RUN cp /usr/share/doc/quantizr-pixels/THIRD-PARTY-NOTICES /licenses/quantizr-pixels.THIRD-PARTY-NOTICES
+RUN cp /usr/share/doc/oxipng/SOURCE /licenses/oxipng.SOURCE
+RUN cp /usr/share/doc/oxipng/THIRD-PARTY-NOTICES /licenses/oxipng.THIRD-PARTY-NOTICES
+RUN cp /usr/share/doc/pandoc/SOURCE /licenses/pandoc.SOURCE
+RUN cp /usr/share/doc/pandoc/COPYRIGHT /licenses/pandoc.COPYRIGHT
+RUN cp /usr/share/doc/pandoc/THIRD-PARTY-NOTICES /licenses/pandoc.THIRD-PARTY-NOTICES
+# The ONNX OCR engine: the MIT text and the third-party notices of onnxruntime (the npm package ships neither), the Apache-2.0 texts of the PaddleOCR
+# weights and the RapidOCR conversion, and the NOTICE that names the models (installed beside them by scripts/install-onnx-ocr-models.sh).
+RUN cd /opt/ocr-onnx/licenses && for f in *; do cp "$f" "/licenses/onnx-ocr.$f" || exit 1; done && cp /opt/ocr-onnx/NOTICE /licenses/onnx-ocr.NOTICE
+RUN cd /usr/share/doc/avifenc && for f in SOURCE LICENSE.libaom PATENTS.libaom LICENSE.libyuv PATENTS.libyuv LICENSE.libpng LICENSE.zlib-ng LICENSE.libjpeg-turbo README.ijg; do cp "$f" "/licenses/avifenc.$f" || exit 1; done
+RUN cd /usr/share/doc/cjpegli && for f in SOURCE PATENTS LICENSE.highway LICENSE.skcms LICENSE.libjpeg-turbo README.ijg; do cp "$f" "/licenses/cjpegli.$f" || exit 1; done
+RUN cp /usr/share/doc/ffmpeg/SOURCE /licenses/ffmpeg.SOURCE
+RUN cp /usr/share/doc/djvulibre/SOURCE /licenses/djvulibre.SOURCE
+# The licence texts of the pdf.js decoders (JBIG2, OpenJPEG) sit in a subfolder of the package, which the notices file does not embed.
+RUN mkdir -p /licenses/pdfjs-dist-wasm && cp /app/node_modules/pdfjs-dist/wasm/LICENSE_* /licenses/pdfjs-dist-wasm/
+# The versions this image was built with (every Debian package, and the Node.js runtime), kept next to the notices.
+RUN { dpkg-query -W -f='${binary:Package} ${Version}\n' | sort; printf 'nodejs %s\n' "$(node --version)"; cat /usr/share/doc/ffmpeg/tool-version.txt; cat /usr/share/doc/djvulibre/tool-version.txt; } > /licenses/tool-versions.txt
+RUN chmod -R a+rX /licenses
+
+# Remove global package managers (npm, corepack, yarn) and their transitive JS packages unused at runtime.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+    /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
+# The caches of the font directories, written last: a cache records the modification time of its directory to the nanosecond, the layers of an
+# image keep whole seconds, and fontconfig refuses the cache of a directory whose time differs for every process but root, so each office
+# conversion (a new home each time) rebuilt 26 caches, 0.12 s of every run (docs/policy-decisions.md, entry 385). Each directory is set to its own
+# time without the fraction, then the caches are written. The step changes no second, because a layer records a change of a directory's time only
+# when it has to (the build of f11f771a set the CMap folders to the time of their links, 2023-02-09, which the layer did not keep: five caches
+# stayed stale). `find -L` and `stat -L` reach the directories that `/usr/share/fonts/cmap/*` links to (`/usr/share/poppler/cMap/*`), whose
+# times the caches record. It is the last step that runs as root: a step after it that touches a font directory (a package that installs a font,
+# a trigger of the package manager) leaves that directory's cache stale again, which `scripts/verify-worker-container.sh` (check 13) reports.
+RUN find -L /usr/share/fonts /usr/local/share/fonts -type d -exec sh -c 'for d; do touch -d "@$(stat -L -c %Y "$d")" "$d"; done' sh {} + \
+    && fc-cache -f -s
+
+# 5. Drop to unprivileged non-root user (UID:GID 10001:10001) and enforce strict namespace sandboxing by default
+ENV STRICT_SANDBOX=true
+USER easyconvert:easyconvert
+
+# Healthcheck to verify Redis connectivity and worker heartbeat vitality
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD node scripts/worker-healthcheck.js || exit 1
+
+# Process init wrapper for signal forwarding (SIGTERM/SIGINT) and zombie reaping (/usr/bin/tini -g)
+ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
+
+# Start the compiled OCI worker daemon directly with Node (no npm, no tsx)
+CMD ["node", "dist/worker.js"]

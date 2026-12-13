@@ -1,0 +1,15 @@
+# Daily removal of stale worker and staging files: deploy.sh sweep (docs/deploy-oci.md, step 10).
+# Install: sudo install -m 0644 deploy/oci/easyconvert-sweep.timer /etc/systemd/system/ && sudo systemctl daemon-reload
+#          && sudo systemctl enable --now easyconvert-sweep.timer
+[Unit]
+Description=EasyConvert sweep
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 UTC
+Unit=easyconvert-ops@sweep.service
+# A run missed while the host was off is made up at the next start.
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

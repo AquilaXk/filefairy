@@ -1,0 +1,30 @@
+##sK1 1 2
+document()
+layout('',(100,50),0)
+page()
+layer('Page one',1,1,0,0,("RGB",0,0,0))
+fp(("CMYK",1,0,0,0))
+lp(("SPOT","Pantone","Red 032",0.937,0.169,0.2,0,0.9,0.8,0))
+lw(3)
+r(40,0,0,30,10,10)
+fp(("RGB",0,0.5,0,0.5))
+le()
+r(30,0,0,30,60,10)
+fp(("RGB",0,0,0))
+Fn('Helvetica','Bold Italic')
+Fs(10)
+txt(2,(5,40),0,0,1,1,1)
+Hello
+Wörld
+page('Two','',(80,60),0)
+layer('Page two',1,1,0,0,("RGB",0,0,0))
+bm(1)
+iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAA
+FElEQVQI12P4z8DAAMIM////ZwAAHu8E/Iv1mMsAAAAASUVORK5CYII=
+-
+im((20,0,0,20,10,10),1)
+masterlayer('Master',1,1,0,0,("RGB",0,0,0))
+fp(("RGB",0,0,1))
+le()
+r(6,0,0,6,0,0)
+guidelayer('Guide Lines',1,0,0,1,("RGB",0,0.3,1))

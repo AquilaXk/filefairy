@@ -1,0 +1,22 @@
+[
+  "ace->7z",
+  "ace->tar",
+  "ace->tar.bz2",
+  "ace->tar.gz",
+  "ace->zip",
+  "alz->7z",
+  "alz->tar",
+  "alz->tar.bz2",
+  "alz->tar.gz",
+  "alz->zip",
+  "arc->7z",
+  "arc->tar",
+  "arc->tar.bz2",
+  "arc->tar.gz",
+  "arc->zip",
+  "rz->7z",
+  "rz->tar",
+  "rz->tar.bz2",
+  "rz->tar.gz",
+  "rz->zip"
+]

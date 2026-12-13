@@ -1,0 +1,183 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { admittingNewFiles } from '@/lib/api/storage-full-response';
+import { validateApiAccess, authErrorHeaders, reserveConversionUnit, withReservedUnit } from '@/lib/api-keys/guard';
+import { baseCredits } from '@/lib/billing/credits';
+import type { ReservedUnit } from '@/lib/api-keys/hand-off';
+import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
+import { loggingOutcomes, type ConversionTrace } from '@/lib/api/conversion-outcome-log';
+import { formText, releaseMultipartForm } from '@/lib/api/multipart-body';
+import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
+import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
+import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
+import { isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
+import { resolveEffectiveWebhook } from '@/lib/security/ssrf';
+import { createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { buildRateLimitHeaders } from '@/lib/api/rate-limit';
+import { SYNC_CONVERSION_MAX_BYTES, withinSingleRequest } from '@/lib/api/file-size-limit';
+import { validateOrProblem, ConversionOptionsSchema } from '@/lib/api/contracts';
+import { releaseKey, replyUnderKey } from '@/lib/api/with-idempotency';
+import { wantsRawResponse } from '@/lib/api/idempotency';
+import { resolveEngineChoice } from '@/worker/engine-registry';
+import {
+  HTTP_BAD_REQUEST,
+  admitConvertRequest,
+  parseConvertFormData,
+  type ConvertAdmissionState,
+} from '@/lib/api/v1/convert-validation';
+import {
+  executeSyncConversion,
+  queueReservedConversion,
+  type ReservedConversion,
+} from '@/lib/api/v1/convert-service';
+import {
+  buildJsonConversionResponse,
+  buildRawConversionResponse,
+  errorResponseForConvert,
+  type ConversionAnswer,
+} from '@/lib/api/v1/convert-response';
+
+export const dynamic = 'force-dynamic';
+
+/** The fields of the form that are read as text and change the conversion or where its result goes; none of them may be sent as a file. */
+const TEXT_FIELDS = ['targetFormat', 'sourceFormat', 'options', 'webhookUrl', 'webhookSecret', 'presetId'] as const;
+
+export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/convert', async function POST(req: NextRequest, trace: ConversionTrace) {
+  const startTime = Date.now();
+  const instanceUri = req.nextUrl?.pathname || '/api/v1/convert';
+
+  // 1. Guard check: Authenticate and enforce 'convert:write' scope
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  if (!auth.authorized || !auth.user) {
+    // The guard only rejects with 429 here for the per-key burst limit (requiredUnits is 0), so the
+    // daily-quota headers report the real remaining quota and the burst Retry-After takes precedence.
+    let headers = authErrorHeaders(auth);
+    if (auth.user) {
+      try {
+        const userQuota = await redisKeyStore.getQuotaUsage(auth.user.id);
+        headers = { ...buildRateLimitHeaders(userQuota), ...headers };
+      } catch (quotaError) {
+        // The quota headers are a courtesy: the guard's rejection stands without them.
+        console.error('[v1/convert] Quota headers left out of a rejection, the quota lookup failed:', quotaError);
+      }
+    }
+    return createProblemDetailsResponse(
+      auth.status ?? 401,
+      auth.error ?? 'Unauthorized',
+      instanceUri,
+      undefined,
+      auth.problemType,
+      headers
+    );
+  }
+
+  // At most five conversions in flight (queued plus running) for an anonymous or free caller. The slot is held until
+  // the request ends; an asynchronous handoff stays counted through the job it queues.
+  const state: ConvertAdmissionState = { rateLimitHeaders: {} };
+  try {
+    const admission = await admitConvertRequest({ req, user: auth.user, instanceUri, state });
+    if (admission.response) return admission.response;
+
+    const { body } = admission;
+    const { idempotencyCtx, rateLimitHeaders } = state;
+    // Only a success is kept under the key, and the answer stands whatever the idempotency store does: a store failure after
+    // a conversion was charged must not turn its success into an error the client would retry, and pay for again.
+    const reply = (res: NextResponse | Response) => replyUnderKey(idempotencyCtx, res, instanceUri);
+
+    if (body.malformed) {
+      trace.cause = body.malformed;
+      return reply(createProblemDetailsResponse(HTTP_BAD_REQUEST, 'The request body is not well-formed multipart/form-data.', instanceUri, undefined, undefined, rateLimitHeaders));
+    }
+    const formData = body.form;
+    const validation = await parseConvertFormData(formData, auth.user.id, instanceUri, rateLimitHeaders, TEXT_FIELDS);
+    Object.assign(trace, validation.facts);
+    if (!validation.data) return reply(validation.problem);
+
+    const { file, sourceDef, targetDef, options } = validation.data;
+
+    // Validate conversion options against SSOT JSON Schema contract BEFORE reserving quota
+    if (options && Object.keys(options).length > 0) {
+      const optionsValidation = validateOrProblem(ConversionOptionsSchema, options, instanceUri);
+      if (!optionsValidation.ok) {
+        return reply(optionsValidation.response as NextResponse);
+      }
+    }
+
+    // An engine the pair does not list, or a version that is not installed, is refused before anything is reserved.
+    await resolveEngineChoice(sourceDef.id, targetDef.id, options, { checkLocalInstall: !isQueueOnlyWebMode() });
+
+    trace.keepPrivate(sanitizeNodeOutputFilename(file.name, 'upload'), options);
+
+    const webhookUrlParam = formText(formData, 'webhookUrl')?.trim() || undefined;
+    const webhookSecretParam = formText(formData, 'webhookSecret')?.trim() || undefined;
+    const resolvedWebhook = resolveEffectiveWebhook(
+      webhookUrlParam,
+      webhookSecretParam,
+      auth.apiKey?.webhookUrl,
+      auth.apiKey?.webhookSecret,
+      auth.apiKey?.id
+    );
+    if (resolvedWebhook.error) {
+      return reply(
+        createProblemDetailsResponse(
+          400,
+          resolvedWebhook.error,
+          instanceUri,
+          'Bad Request',
+          undefined,
+          rateLimitHeaders
+        )
+      );
+    }
+    const { webhookUrl: effectiveWebhookUrl, webhookSecret: effectiveWebhookSecret, webhookKeyId } = resolvedWebhook;
+
+    // Phase 1: Atomically reserve quota unit BEFORE CPU-intensive conversion
+    const unit = await reserveConversionUnit(auth.user, baseCredits(sourceDef.id, targetDef.id));
+    if (!unit.reserved) return reply(conversionRefusalResponse(unit.refusal, instanceUri));
+
+    const conversion: ReservedConversion = {
+      req,
+      user: auth.user,
+      file,
+      sourceDef,
+      targetDef,
+      options,
+      webhookUrl: effectiveWebhookUrl,
+      webhookSecret: effectiveWebhookSecret,
+      webhookKeyId,
+      rateLimitHeaders,
+      instanceUri,
+      startTime,
+      reply,
+      trace,
+    };
+    return await withReservedUnit(unit.reservationId, (reserved) => convertReserved(conversion, reserved));
+  } catch (err: unknown) {
+    trace.cause = err;
+    await releaseKey(state.idempotencyCtx, instanceUri);
+    if (err instanceof AuthStoreUnavailableError) throw err;
+    return errorResponseForConvert(err, instanceUri, state.rateLimitHeaders);
+  } finally {
+    state.releaseSlot?.();
+    await releaseMultipartForm(req);
+  }
+})));
+
+/**
+ * Converts a request whose unit is reserved. A synchronous conversion is charged once its result is stored, recorded and
+ * its answer built, the last step that can fail, so no error answers a charged conversion.
+ */
+async function convertReserved(c: ReservedConversion, unit: ReservedUnit): Promise<NextResponse | Response> {
+  const preferHeader = c.req.headers.get('prefer') || '';
+  const isPreferAsync = preferHeader.toLowerCase().includes('respond-async');
+  if (isPreferAsync || c.file.size > SYNC_CONVERSION_MAX_BYTES) {
+    return queueReservedConversion(c, unit);
+  }
+  return executeSyncConversion(c, unit, answerOfConversion);
+}
+
+/** The answer of a finished synchronous conversion: the raw bytes when asked for, else JSON with a data URI for a small result. */
+function answerOfConversion(req: NextRequest, a: ConversionAnswer): NextResponse {
+  // Check if raw binary is requested (Zero-Heap: skip base64 serialization completely)
+  const wantsRaw = wantsRawResponse(req);
+  return wantsRaw ? buildRawConversionResponse(a) : buildJsonConversionResponse(a);
+}

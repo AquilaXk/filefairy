@@ -1,0 +1,58 @@
+name: Deploy Docs to GitHub Pages
+
+# Builds the project page in docs-site/ and publishes it to GitHub Pages. It runs when a push to main changes the
+# site, its workflow, or the generated registry stats that the formats page reads, and by hand. Policy decision 517.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs-site/**"
+      - "docs/generated/registry-stats.json"
+      - ".github/workflows/deploy-docs.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Require trusted main ref
+        run: |
+          { test "$GITHUB_EVENT_NAME" = push || test "$GITHUB_EVENT_NAME" = workflow_dispatch; } && test "$GITHUB_REF" = refs/heads/main || {
+            echo '::error::Deploy docs only from refs/heads/main.'; exit 1;
+          }
+      - name: Checkout trusted revision
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build with Astro
+        uses: withastro/action@e84f40bd8d2caa9e768ec82ad30dd81f0b280853 # v6.1.2
+        with:
+          path: ./docs-site
+          node-version: 24
+          package-manager: npm
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5.0.0

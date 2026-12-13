@@ -1,0 +1,207 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { getAvailableTargetFormats, getFormatByExtension } from '../src/lib/registry';
+import { readManifest } from '../bench/realworld/manifest';
+import { parseCommand } from '../bench/production/args';
+import { DAILY_MAX_PAIRS, DAILY_MIN_PAIRS, MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES } from '../bench/production/config';
+import { DAILY_PAIRS, dailyPairList } from '../bench/production/pairs';
+import { corpusCandidates, fixtureCandidates, formatOfName, indexCandidates, loadSample, type SampleCandidate } from '../bench/production/samples';
+import { advertisedPairs, CatalogueError, familyOf, parseCatalogue, parsePairList, selectPairs, splitPair } from '../bench/production/select';
+
+/** Pair selection, sample choice and the command line of the production probe. */
+
+const catalogue = parseCatalogue({
+  formats: [
+    { id: 'png', category: 'image', targetFormats: ['jpg', 'pdf', 'gone'] },
+    { id: 'jpg', category: 'image', targetFormats: ['png'] },
+    { id: 'pdf', category: 'document', targetFormats: ['txt'] },
+    { id: 'txt', category: 'document', targetFormats: ['pdf'] },
+    { id: 'gone', category: 'image', targetFormats: ['png'], available: false },
+  ],
+});
+
+describe('the daily set', () => {
+  it('has 4 to 6 pairs for each of the 13 format categories and 50 to 80 in all', () => {
+    expect(Object.keys(DAILY_PAIRS)).toHaveLength(13);
+    for (const [category, pairs] of Object.entries(DAILY_PAIRS)) {
+      expect(pairs.length, category).toBeGreaterThanOrEqual(4);
+      expect(pairs.length, category).toBeLessThanOrEqual(6);
+    }
+    expect(dailyPairList().length).toBeGreaterThanOrEqual(DAILY_MIN_PAIRS);
+    expect(dailyPairList().length).toBeLessThanOrEqual(DAILY_MAX_PAIRS);
+    expect(new Set(dailyPairList()).size).toBe(dailyPairList().length);
+  });
+
+  it('names pairs of the registry, filed under the category of their source format', () => {
+    for (const [category, pairs] of Object.entries(DAILY_PAIRS)) {
+      for (const pair of pairs) {
+        const { source, target } = splitPair(pair);
+        expect(getFormatByExtension(source)?.category, pair).toBe(category);
+        expect(getAvailableTargetFormats(source).map((def) => def.id), pair).toContain(target);
+      }
+    }
+  });
+
+  it('has a small real sample for every source format within the daily size cap, without any download', () => {
+    const index = indexCandidates([...corpusCandidates(readManifest()), ...fixtureCandidates()], 'daily');
+    for (const pair of dailyPairList()) {
+      const { source } = splitPair(pair);
+      const best = index.get(source)?.[0];
+      expect(best, `a sample for ${pair}`).toBeDefined();
+      expect(best!.bytes).toBeLessThanOrEqual(MAX_SAMPLE_BYTES.daily);
+    }
+  });
+
+  it('costs few credits: the sum over the set stays under 100', async () => {
+    const { baseCredits } = await import('../src/lib/billing/credits');
+    const total = dailyPairList().reduce((sum, pair) => sum + baseCredits(splitPair(pair).source, splitPair(pair).target), 0);
+    expect(total).toBeLessThan(100);
+  });
+});
+
+describe('selectPairs', () => {
+  it('lists the pairs the catalogue advertises, both formats available, sorted', () => {
+    expect(advertisedPairs(catalogue)).toEqual(['jpg->png', 'pdf->txt', 'png->jpg', 'png->pdf', 'txt->pdf']);
+  });
+
+  it('takes every advertised pair in the weekly mode', () => {
+    expect(selectPairs(catalogue, { mode: 'weekly' }).pairs).toEqual(advertisedPairs(catalogue));
+  });
+
+  it('takes the daily pairs that are advertised and reports the others by name', () => {
+    const selection = selectPairs(catalogue, { mode: 'daily' });
+    expect(selection.pairs).toEqual(['png->jpg', 'png->pdf', 'pdf->txt']);
+    expect(selection.pairs.every((pair) => advertisedPairs(catalogue).includes(pair))).toBe(true);
+    expect(selection.notAdvertised.length).toBe(dailyPairList().length - selection.pairs.length);
+  });
+
+  it('takes a list given by hand in its order, reports a pair that is not advertised, and cuts at --limit', () => {
+    const selection = selectPairs(catalogue, { mode: 'manual', pairs: ['png->pdf', 'png->nothing', 'jpg->png', 'png->jpg'], limit: 2 });
+    expect(selection).toEqual({ pairs: ['png->pdf', 'jpg->png'], notAdvertised: ['png->nothing'] });
+  });
+
+  it('files a pair under the categories of its two formats', () => {
+    expect(familyOf('png->pdf', catalogue)).toBe('image>document');
+    expect(familyOf('png->unknown', catalogue)).toBe('image>unknown');
+  });
+});
+
+describe('the catalogue and the pair list', () => {
+  it('rejects a catalogue without formats or with a malformed one', () => {
+    expect(() => parseCatalogue({})).toThrow(CatalogueError);
+    expect(() => parseCatalogue({ formats: [] })).toThrow(CatalogueError);
+    expect(() => parseCatalogue({ formats: [{ id: 'png', category: 'image', targetFormats: 'jpg' }] })).toThrow(/malformed/);
+  });
+
+  it('reads pairs from a comma list, once each', () => {
+    expect(parsePairList(' png->jpg, docx->pdf ,png->jpg')).toEqual(['png->jpg', 'docx->pdf']);
+    for (const bad of ['', 'png', 'png->', '->jpg', ',']) expect(() => parsePairList(bad), bad).toThrow();
+  });
+});
+
+describe('the choice of sample', () => {
+  const candidate = (id: string, bytes: number, over: Partial<SampleCandidate> = {}): SampleCandidate => ({ id, origin: 'corpus', bytes, format: 'docx', emptyInput: false, ...over });
+
+  it('prefers a corpus file of a representative size, then a fixture, then a fuzzer case, then a file under a kilobyte; smaller first', () => {
+    const list = [
+      candidate('tiny', MIN_REPRESENTATIVE_BYTES - 1),
+      candidate('clusterfuzz-minimized-x', 2000),
+      candidate('fixture', 1500, { origin: 'fixture' }),
+      candidate('big', 90_000),
+      candidate('small', 3000),
+    ];
+    expect(indexCandidates(list, 'daily').get('docx')!.map((c) => c.id)).toEqual(['small', 'big', 'fixture', 'clusterfuzz-minimized-x', 'tiny']);
+  });
+
+  it('leaves out an empty input, an empty file and a file over the cap of the mode', () => {
+    const list = [candidate('empty-input', 3000, { emptyInput: true }), candidate('zero', 0), candidate('huge', MAX_SAMPLE_BYTES.daily + 1), candidate('ok', 5000)];
+    expect(indexCandidates(list, 'daily').get('docx')!.map((c) => c.id)).toEqual(['ok']);
+    expect(indexCandidates(list, 'weekly').get('docx')!.map((c) => c.id)).toEqual(['ok', 'huge']);
+  });
+
+  it('knows the registry format of a name, two-part extensions first', () => {
+    expect(formatOfName('x.tar.gz')).toBe('tar.gz');
+    expect(formatOfName('report.DOCX')).toBe('docx');
+    expect(formatOfName('README')).toBeUndefined();
+  });
+
+  it('finds committed files for formats the corpus lacks, and never a test measurement', () => {
+    const fixtures = fixtureCandidates();
+    const formats = new Set(fixtures.map((fixture) => fixture.format));
+    for (const format of ['epub', 'svg', 'ttf', 'flac', 'dxf']) expect(formats.has(format), format).toBe(true);
+    expect(fixtures.some((fixture) => /truth|reference-decoded|manifest/i.test(fixture.id))).toBe(false);
+  });
+});
+
+describe('loading a sample', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prodprobe-samples-'));
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'x.txt');
+  fs.writeFileSync(file, 'hello');
+
+  const fixture = (id: string, p: string): SampleCandidate => ({ id, origin: 'fixture', bytes: 5, format: 'txt', emptyInput: false, path: p });
+
+  it('takes the next candidate when the first cannot be read, and lists the one that failed', async () => {
+    const loaded = await loadSample([fixture('missing', path.join(dir, 'nope.txt')), fixture('x', file)], { cacheDir: dir, attempts: 3 });
+    expect(loaded.sample?.candidate.id).toBe('x');
+    expect(loaded.unavailable.map((entry) => entry.file)).toEqual(['missing']);
+  });
+
+  it('gives none after `attempts` unreadable candidates', async () => {
+    const loaded = await loadSample([fixture('a', path.join(dir, 'a')), fixture('b', path.join(dir, 'b')), fixture('c', file)], { cacheDir: dir, attempts: 2 });
+    expect(loaded.sample).toBeNull();
+    expect(loaded.unavailable).toHaveLength(2);
+  });
+
+  it('fetches nothing when a corpus file is already cached under its digest, and rejects bytes that differ from the manifest', async () => {
+    const bytes = Buffer.from('cached corpus bytes');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    fs.writeFileSync(path.join(dir, 'corpus-1'), bytes);
+    const server = http.createServer((_req, res) => res.end('other bytes entirely'));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/file`;
+    const corpus = (id: string, digest: string): SampleCandidate => ({
+      id, origin: 'corpus', bytes: bytes.length, format: 'txt', emptyInput: false,
+      corpus: { id, source: 's', origin: { kind: 'file', url }, format: 'txt', size: bytes.length, sha256: digest },
+    });
+    try {
+      expect((await loadSample([corpus('corpus-1', sha256)], { cacheDir: dir, attempts: 1 })).sample?.file).toBe(path.join(dir, 'corpus-1'));
+      const changed = await loadSample([corpus('corpus-2', sha256)], { cacheDir: dir, attempts: 1 });
+      expect(changed.sample).toBeNull();
+      expect(changed.unavailable).toEqual([{ file: 'corpus-2', reason: expect.stringContaining('manifest says') }]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+describe('the command line', () => {
+  it('defaults to the daily mode against production with one request at a time', () => {
+    const command = parseCommand([]);
+    expect(command.options).toMatchObject({ mode: 'daily', concurrency: 1, forceAsync: false });
+    expect(command.baseUrl).toBe('https://convert.aquilaxk.site');
+  });
+
+  it('runs the weekly mode with two in flight and a longer cap', () => {
+    const daily = parseCommand(['--mode', 'daily']).options;
+    const weekly = parseCommand(['--mode', 'weekly']).options;
+    expect(weekly.concurrency).toBe(2);
+    expect(weekly.timeCapMs).toBeGreaterThan(daily.timeCapMs);
+  });
+
+  it('is a manual run when pairs are given, with the list and the limit', () => {
+    expect(parseCommand(['--pairs', 'png->pdf,docx->pdf,mp3->wav', '--limit', '3']).options).toMatchObject({ mode: 'manual', pairs: ['png->pdf', 'docx->pdf', 'mp3->wav'], limit: 3 });
+  });
+
+  it('refuses more than two requests in flight, an unknown mode, an unknown flag and a bad limit', () => {
+    expect(() => parseCommand(['--concurrency', '3'])).toThrow(/at most 2/);
+    expect(() => parseCommand(['--mode', 'hourly'])).toThrow(/daily or weekly/);
+    expect(() => parseCommand(['--surprise'])).toThrow(/unknown arguments/);
+    expect(() => parseCommand(['--limit', '0'])).toThrow(/positive integer/);
+  });
+});

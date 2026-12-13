@@ -1,0 +1,23 @@
+/* Latin faces of Geist and Geist Mono (SIL OFL 1.1, from @fontsource-variable/geist and
+   @fontsource-variable/geist-mono, same @font-face rules as their index.css). The package CSS also
+   declares Cyrillic, Vietnamese and Latin Extended faces; the site is English and Korean only,
+   so those are left out. Hangul comes from Wanted Sans (split by unicode-range, loaded in
+   astro.config.mjs). The Latin Geist file is not preloaded: a preload made the header nav
+   jump 200px on the landing page at the first font swap (CLS 0.006 against 0 without it)
+   and gained no measurable LCP. */
+@font-face {
+  font-family: 'Geist Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2) format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face {
+  font-family: 'Geist Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2) format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}

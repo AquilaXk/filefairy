@@ -1,0 +1,443 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Colour tokens are RGB channels so Tailwind can apply opacity (`bg-surface/60`); `.dark` redefines each one.
+   The violet-iris palette and violet-tinted neutrals match the FileFairy brand mark (`public/filefairy-logo.webp`);
+   entry 560 of docs/policy-decisions.md records each token, its source, and its WCAG AA contrast ratios. */
+:root {
+  color-scheme: light;
+  --radius-xs: 2.4px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-xl: 20px;
+  /* The height of the sticky header, which in-page anchors and the queue section leave room for. */
+  --header-height: 4rem;
+
+  --c-canvas: 250 249 254;
+  --c-surface: 255 255 255;
+  --c-sunken: 244 242 251;
+  --c-ink: 24 19 42;
+  --c-ink-2: 61 55 86;
+  --c-ink-3: 98 92 124;
+  --c-on-accent: 255 255 255;
+  --c-rule: 231 227 244;
+  --c-rule-strong: 106 99 134;
+  --c-accent: 102 68 214;
+  --c-accent-hover: 84 51 194;
+  --c-accent-ink: 89 55 199;
+  --c-accent-soft: 243 239 255;
+  --c-accent-edge: 214 201 252;
+  --c-success: 19 122 58;
+  --c-success-soft: 240 253 244;
+  --c-success-edge: 187 247 208;
+  --c-warning: 168 75 8;
+  --c-warning-soft: 255 251 235;
+  --c-warning-edge: 253 230 138;
+  --c-danger: 185 28 28;
+  --c-danger-soft: 254 242 242;
+  --c-danger-edge: 254 202 202;
+  --c-info: 89 55 199;
+  --c-info-soft: 243 239 255;
+  --c-info-edge: 214 201 252;
+
+  --scrim: rgb(24 19 42 / 0.38);
+
+  --elev-1: 0 12px 34px rgb(47 30 105 / 0.06);
+  --elev-2: 0 24px 70px rgb(47 30 105 / 0.11);
+}
+
+.dark {
+  color-scheme: dark;
+  --c-canvas: 19 18 26;
+  --c-surface: 31 29 42;
+  --c-sunken: 25 23 34;
+  --c-ink: 237 235 246;
+  --c-ink-2: 206 201 224;
+  --c-ink-3: 158 151 182;
+  --c-on-accent: 255 255 255;
+  --c-rule: 54 50 72;
+  --c-rule-strong: 120 113 145;
+  --c-accent: 102 68 214;
+  --c-accent-hover: 120 86 230;
+  --c-accent-ink: 189 164 252;
+  --c-accent-soft: 39 30 66;
+  --c-accent-edge: 78 57 142;
+  --c-success: 74 222 128;
+  --c-success-soft: 26 48 39;
+  --c-success-edge: 44 103 67;
+  --c-warning: 251 191 36;
+  --c-warning-soft: 54 44 26;
+  --c-warning-edge: 115 91 31;
+  --c-danger: 248 113 113;
+  --c-danger-soft: 56 33 39;
+  --c-danger-edge: 114 60 61;
+  --c-info: 189 164 252;
+  --c-info-soft: 39 30 66;
+  --c-info-edge: 78 57 142;
+
+  --scrim: rgb(8 6 18 / 0.65);
+
+  --elev-1: none;
+  --elev-2: none;
+}
+
+@layer base {
+  /* In-page anchors land below the sticky header. */
+  /* Pages with and without a scrollbar keep the same width, so the centred header does not move between them. */
+  html {
+    scrollbar-gutter: stable;
+    scroll-padding-top: calc(var(--header-height) + 0.5rem);
+    accent-color: rgb(var(--c-accent));
+  }
+
+  html.dark {
+    accent-color: rgb(var(--c-accent-hover));
+  }
+
+  /* While the file bar is pinned to the bottom, a control that takes focus scrolls into view above it; the bar publishes
+     its measured height (`--queue-bar-height`, ConversionQueue.tsx), which changes as it stacks or shows an error. */
+  html:has([data-queue-bar]) {
+    scroll-padding-bottom: calc(var(--queue-bar-height, 0px) + 0.5rem);
+  }
+
+  body {
+    background-color: rgb(var(--c-canvas));
+    color: rgb(var(--c-ink));
+    overflow-x: hidden;
+  }
+
+  /* Page titles are 700 and section headings 600, both at -0.025em; the size classes of each heading set the scale. */
+  h1 {
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+
+  h2 {
+    font-weight: 600;
+    letter-spacing: -0.025em;
+  }
+
+  /* Korean breaks between words, not between syllables (no syllable left alone on a line); a word wider than its line
+     still wraps. */
+  :lang(ko) body {
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
+  /* Keyboard focus, drawn the way the most-used component library draws it (entry 272): a 1 px line in the accent on the
+     edge of the control, with no gap, and a 3 px halo of the same colour at half strength around it, both following the
+     control's radius. The line keeps the 3:1 a focus indicator needs: the accent on the light surfaces, its lighter ink on the
+     dark ones (the accent is 2.65:1 on a dark card). Nothing is drawn after a pointer or touch press, even where the browser
+     counts a scripted focus as visible (src/lib/input-modality.ts); the next key press brings it back. */
+  :focus-visible {
+    outline: none;
+  }
+
+  :root:not([data-input-modality='pointer']) :focus-visible {
+    outline: 1px solid rgb(var(--c-accent));
+    outline-offset: 0;
+    box-shadow: 0 0 0 4px rgb(var(--c-accent) / 0.5);
+  }
+
+  :root.dark:not([data-input-modality='pointer']) :focus-visible {
+    outline-color: rgb(var(--c-accent-ink));
+    box-shadow: 0 0 0 4px rgb(var(--c-accent-ink) / 0.5);
+  }
+
+  /* Inside a scrolling list the edge would be cut, so the line and the halo go inside the control. */
+  :root:not([data-input-modality='pointer']) .focus-inset:focus-visible {
+    outline-offset: -1px;
+    box-shadow: inset 0 0 0 4px rgb(var(--c-accent) / 0.5);
+  }
+
+  :root.dark:not([data-input-modality='pointer']) .focus-inset:focus-visible {
+    box-shadow: inset 0 0 0 4px rgb(var(--c-accent-ink) / 0.5);
+  }
+
+  /* Preflight colours a placeholder with a fixed grey (2.54:1 on a white field); the tertiary ink is 4.5:1 or more on every surface. */
+  input::placeholder,
+  textarea::placeholder {
+    color: rgb(var(--c-ink-3));
+    opacity: 1;
+  }
+
+  ::selection {
+    background: rgb(var(--c-accent-edge));
+    color: rgb(var(--c-ink));
+  }
+}
+
+@layer components {
+  /* Primary action: a solid accent with no gradient and no shadow. On hover the fill steps to the darker accent over 0.15s. */
+  .btn-primary {
+    color: rgb(var(--c-on-accent));
+    background-color: rgb(var(--c-accent));
+    transition: background-color 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .btn-primary:not(:disabled):hover {
+    background-color: rgb(var(--c-accent-hover));
+  }
+
+  /* Checkbox: a 16 px square with the 2.4 px corner and a rule border; checked, it fills with the accent and shows a white tick. */
+  .checkbox {
+    appearance: none;
+    flex-shrink: 0;
+    width: 1rem;
+    height: 1rem;
+    border: 1px solid rgb(var(--c-rule-strong));
+    border-radius: var(--radius-xs);
+    background-color: rgb(var(--c-surface));
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 0.75rem;
+  }
+  .checkbox:checked {
+    border-color: rgb(var(--c-accent));
+    background-color: rgb(var(--c-accent));
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
+  }
+  /* Dark checked checkbox uses --c-accent-hover (#7856E6): 3.37:1 on dark surface and 4.92:1 against the white tick. */
+  .dark .checkbox:checked {
+    border-color: rgb(var(--c-accent-hover));
+    background-color: rgb(var(--c-accent-hover));
+  }
+
+  /* The progress strand: a track in the rule colour and a fill in the accent. */
+  .thread {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 3px;
+    border: 0;
+    border-radius: 9999px;
+    background: rgb(var(--c-rule));
+    color: rgb(var(--c-accent));
+  }
+  .thread::-webkit-progress-bar {
+    background: rgb(var(--c-rule));
+    border-radius: 9999px;
+  }
+  .thread::-webkit-progress-value {
+    border-radius: 9999px;
+    background: rgb(var(--c-accent));
+    transition: width 0.2s ease;
+  }
+  /* Vendor pseudo-elements stay in separate rules: a browser drops a whole selector list it cannot parse. */
+  .thread::-moz-progress-bar {
+    border-radius: 9999px;
+    background: rgb(var(--c-accent));
+  }
+  /* Without a value the bar is indeterminate: a segment of the fill runs along the track until the stage ends. */
+  .thread:indeterminate {
+    background: linear-gradient(rgb(var(--c-accent)), rgb(var(--c-accent))) no-repeat rgb(var(--c-rule));
+    background-size: 40% 100%;
+    animation: thread-indeterminate 1.4s linear infinite;
+  }
+  .thread:indeterminate::-webkit-progress-bar {
+    background: transparent;
+  }
+  .thread:indeterminate::-moz-progress-bar {
+    background: transparent;
+  }
+  /* Dark progress fill uses --c-accent-ink (#BDA4FC): 5.79:1 against the dark track and 7.79:1 on dark surfaces. */
+  .dark .thread {
+    color: rgb(var(--c-accent-ink));
+  }
+  .dark .thread::-webkit-progress-value {
+    background: rgb(var(--c-accent-ink));
+  }
+  .dark .thread::-moz-progress-bar {
+    background: rgb(var(--c-accent-ink));
+  }
+  .dark .thread:indeterminate {
+    background: linear-gradient(rgb(var(--c-accent-ink)), rgb(var(--c-accent-ink))) no-repeat rgb(var(--c-rule));
+    background-size: 40% 100%;
+  }
+
+  /* Native range: a 3px track filled to the thumb (`--range-ratio` from 0 to 1, set by the field) and a ringed thumb. */
+  .range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    min-height: 44px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .range::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 9999px;
+    background: linear-gradient(
+      to right,
+      rgb(var(--c-accent)) calc(9px + var(--range-ratio, 0) * (100% - 18px)),
+      rgb(var(--c-rule-strong)) 0
+    );
+  }
+  .range::-moz-range-track {
+    height: 3px;
+    border-radius: 9999px;
+    background: rgb(var(--c-rule-strong));
+  }
+  .range::-moz-range-progress {
+    height: 3px;
+    border-radius: 9999px;
+    background: rgb(var(--c-accent));
+  }
+  .range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-top: -7.5px;
+    border-radius: 9999px;
+    border: 2px solid rgb(var(--c-accent));
+    background: rgb(var(--c-surface));
+  }
+  .range::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    box-sizing: border-box;
+    border-radius: 9999px;
+    border: 2px solid rgb(var(--c-accent));
+    background: rgb(var(--c-surface));
+  }
+  /* Dark slider fill and thumb ring use --c-accent-ink (#BDA4FC) for 7.79:1 contrast on dark surfaces. */
+  .dark .range::-webkit-slider-runnable-track {
+    background: linear-gradient(
+      to right,
+      rgb(var(--c-accent-ink)) calc(9px + var(--range-ratio, 0) * (100% - 18px)),
+      rgb(var(--c-rule-strong)) 0
+    );
+  }
+  .dark .range::-moz-range-progress {
+    background: rgb(var(--c-accent-ink));
+  }
+  .dark .range::-webkit-slider-thumb {
+    border-color: rgb(var(--c-accent-ink));
+  }
+  .dark .range::-moz-range-thumb {
+    border-color: rgb(var(--c-accent-ink));
+  }
+
+  /* Native select without the platform arrow: a chevron in the secondary ink, drawn as two diagonal strokes. */
+  .select-chevron {
+    -webkit-appearance: none;
+    appearance: none;
+    background-image:
+      linear-gradient(45deg, transparent calc(50% - 0.75px), rgb(var(--c-ink-2)) calc(50% - 0.75px), rgb(var(--c-ink-2)) calc(50% + 0.75px), transparent calc(50% + 0.75px)),
+      linear-gradient(135deg, transparent calc(50% - 0.75px), rgb(var(--c-ink-2)) calc(50% - 0.75px), rgb(var(--c-ink-2)) calc(50% + 0.75px), transparent calc(50% + 0.75px));
+    background-position:
+      right 1.25rem center,
+      right 0.875rem center;
+    background-size: 6px 6px;
+    background-repeat: no-repeat;
+  }
+
+  /* Forced colors replace author colours, so the drawn chevron and track would vanish: the select takes the platform arrow
+     back, and the range paints its track and thumb in system colours (Highlight for the filled part). */
+  @media (forced-colors: active) {
+    .select-chevron {
+      appearance: auto;
+      background-image: none;
+    }
+    .range::-webkit-slider-runnable-track,
+    .dark .range::-webkit-slider-runnable-track {
+      forced-color-adjust: none;
+      background: linear-gradient(to right, Highlight calc(9px + var(--range-ratio, 0) * (100% - 18px)), ButtonText 0);
+    }
+    .range::-moz-range-track,
+    .dark .range::-moz-range-track {
+      forced-color-adjust: none;
+      background: ButtonText;
+    }
+    .range::-moz-range-progress,
+    .dark .range::-moz-range-progress {
+      forced-color-adjust: none;
+      background: Highlight;
+    }
+    .range::-webkit-slider-thumb,
+    .dark .range::-webkit-slider-thumb {
+      forced-color-adjust: none;
+      border-color: ButtonText;
+      background: Canvas;
+    }
+    .range::-moz-range-thumb,
+    .dark .range::-moz-range-thumb {
+      forced-color-adjust: none;
+      border-color: ButtonText;
+      background: Canvas;
+    }
+  }
+}
+
+dialog:modal {
+  max-width: min(calc(100dvw - 1.5rem), 48rem);
+  max-height: calc(100dvh - 2rem);
+  overscroll-behavior: contain;
+  margin: auto;
+}
+
+dialog::backdrop {
+  background: var(--scrim);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+html:has(dialog:modal) {
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--c-rule));
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--c-accent));
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--c-accent-ink));
+}
+
+@keyframes thread-indeterminate {
+  from {
+    background-position: -67% 0;
+  }
+  to {
+    background-position: 167% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:root:root,
+  html:root:root:root *,
+  html:root:root:root *::before,
+  html:root:root:root *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
+
+  /* Pseudo-elements the universal selectors above do not reach, one rule per vendor. */
+  .thread::-webkit-progress-value {
+    transition: none;
+  }
+
+  /* A bar with no value that does not move would read as a share of the track: the whole track is filled in a quiet tone. */
+  .thread:indeterminate {
+    animation: none;
+    background: rgb(var(--c-accent-edge));
+  }
+}

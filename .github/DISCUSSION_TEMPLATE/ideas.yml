@@ -1,0 +1,37 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use Ideas for open-ended proposals that benefit from discussion. Concrete format or option requests belong in a [feature request](https://github.com/AquilaXk/filefairy/issues/new?template=feature_request.yml).
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Objectives
+      description: List what this proposal intends to achieve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: List anything this proposal deliberately leaves unchanged.
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Motivation
+      description: Explain why this matters and how you handle the problem today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: design
+    attributes:
+      label: Proposed approach
+      description: Outline how it should behave in the web app or API, and note if you plan to contribute a patch.
+    validations:
+      required: true

@@ -1,0 +1,2518 @@
+{
+  "apiDocs": {
+    "metaTitle": "{topic} | FileFairy API 문서",
+    "toc": "이 페이지의 내용",
+    "nav": {
+      "label": "API 문서",
+      "menu": "문서 메뉴",
+      "groups": {
+        "gettingStarted": "시작하기",
+        "reference": "API 레퍼런스"
+      }
+    },
+    "topics": {
+      "introduction": {
+        "nav": "소개",
+        "title": "API 문서",
+        "lead": "FileFairy API로 내 코드에서 파일을 변환합니다."
+      },
+      "quickstart": {
+        "nav": "빠른 시작",
+        "title": "빠른 시작",
+        "lead": "키를 만들고, 파일을 변환하고, 큰 파일은 작업으로 변환합니다."
+      },
+      "convert": {
+        "nav": "변환",
+        "title": "변환",
+        "lead": "요청 하나로 파일 하나를 변환합니다."
+      },
+      "jobs": {
+        "nav": "작업",
+        "title": "작업",
+        "lead": "변환 작업을 만들고, 확인하고, 목록을 보고, 취소합니다."
+      },
+      "uploads": {
+        "nav": "업로드",
+        "title": "업로드",
+        "lead": "요청 하나에 담기지 않는 큰 파일을 나눠서 올립니다."
+      },
+      "downloads": {
+        "nav": "다운로드",
+        "title": "다운로드",
+        "lead": "변환 결과를 다운로드합니다."
+      },
+      "formats": {
+        "nav": "형식",
+        "title": "형식",
+        "lead": "형식과 형식 사이의 변환 목록을 확인합니다."
+      },
+      "ocr-languages": {
+        "nav": "OCR 언어",
+        "title": "OCR 언어",
+        "lead": "문자 인식이 읽을 수 있는 언어 목록을 확인합니다."
+      },
+      "archives": {
+        "nav": "압축 파일",
+        "title": "압축 파일",
+        "lead": "압축을 풀지 않고 압축 파일에 든 항목을 읽습니다."
+      },
+      "usage": {
+        "nav": "사용량",
+        "title": "사용량",
+        "lead": "이번 기간에 쓴 크레딧과 남은 크레딧을 확인합니다."
+      },
+      "errors": {
+        "nav": "오류",
+        "title": "오류",
+        "lead": "API가 돌려주는 문제 유형과 거절 코드를 찾아봅니다."
+      }
+    },
+    "intro": {
+      "headings": {
+        "base-url": "기본 URL",
+        "authentication": "인증",
+        "api-keys": "API 키",
+        "scopes": "권한 범위",
+        "errors": "오류",
+        "limits": "한도",
+        "daily-allowance": "크레딧",
+        "request-rate": "요청 속도",
+        "concurrent-conversions": "동시에 진행하는 변환",
+        "file-size": "파일 크기"
+      },
+      "lead1": "FileFairy API 버전 1(<code>/api/v1</code> 아래 경로)의 문서입니다. 파일과 대상 형식을 보내면 변환된 파일을 돌려받습니다.",
+      "lead2": "이 페이지에서는 기본 URL, 인증, 오류, 한도를 설명합니다. 엔드포인트는 메뉴에 있습니다. 첫 요청 예시는 <quickstart>빠른 시작</quickstart>에서 확인합니다.",
+      "lead3": "모든 엔드포인트는 <openapi>OpenAPI 문서</openapi>(JSON)에도 있습니다. API 클라이언트나 코드 생성기가 이 문서를 읽을 수 있습니다.",
+      "baseUrl": "API의 기본 URL은 <code>{origin}</code>입니다. 이 문서의 모든 경로는 여기서 시작합니다. 예를 들면 <code>{origin}/api/v1/convert</code>입니다.",
+      "authentication": "요청에 API 키를 담습니다. 키가 필요 없는 엔드포인트는 해당 페이지에 적혀 있습니다.",
+      "apiKeys1": "로그인한 뒤 대시보드의 <keys>API 키</keys> 페이지에서 키를 만듭니다. 키는 <code>ec_live_</code>로 시작하고 만들 때 한 번만 표시됩니다.",
+      "apiKeys2": "키는 <code>x-api-key</code> 헤더에 담거나, <code>Authorization</code> 헤더에 bearer 토큰으로 담습니다.",
+      "apiKeys3": "키는 IP 주소나 CIDR 범위로 제한할 수 있고, 만료일을 둘 수 있습니다. 다른 주소에서 온 요청이나 만료되거나 삭제된 키로 보낸 요청은 거절됩니다.",
+      "scopes": "키에는 권한 범위가 하나 이상 있습니다. 엔드포인트마다 필요한 권한 범위가 적혀 있고, 그 권한이 없는 키는 403으로 거절됩니다.",
+      "scopeColumn": "권한 범위",
+      "allowsColumn": "할 수 있는 일",
+      "scopeAllows": {
+        "convert:write": "파일 변환, 파일 업로드, 작업 만들기와 취소",
+        "convert:read": "작업 확인과 목록, OCR 언어와 업로드 위치 읽기",
+        "storage:download": "이 키로 변환한 결과 다운로드"
+      },
+      "errors1": "거절되거나 실패한 요청에는 400 이상의 상태 코드와 <code>application/problem+json</code> 형식의 문제 상세 본문(RFC 9457)이 옵니다.",
+      "problemFields": {
+        "type": "문제의 종류를 가리키는 URI 참조입니다.",
+        "title": "문제의 종류를 사람이 읽을 수 있게 짧게 요약한 문장입니다.",
+        "status": "이번 응답에 쓴 HTTP 상태 코드입니다.",
+        "detail": "이번 문제를 사람이 읽을 수 있게 설명한 문장입니다.",
+        "instance": "이번 문제를 가리키는 URI 참조입니다.",
+        "invalidParams": "검증에 실패한 매개변수의 목록입니다.",
+        "code": "변환을 거절한 원인입니다. 응답을 정한 오류가 원인을 알려 줄 때만 담기고, 릴리스가 바뀌어도 값이 그대로입니다(예: `engine_unavailable`).",
+        "success": "예전 응답과 맞추기 위한 값입니다. 항상 false입니다.",
+        "error": "예전 응답과 맞추기 위한 오류 문장입니다. detail과 같은 내용입니다."
+      },
+      "errors2": "<code>type</code>이 원인을 알려 주고, 원인에 따라 필드가 더 붙습니다. 크레딧을 다 사용했을 때의 <code>dailyLimit</code>와 <code>remaining</code>이 그 예입니다. <downloads>다운로드</downloads>와 <usage>사용량</usage>은 대신 <code>success</code>가 false이고 <code>error</code> 문장이 담긴 JSON으로 응답합니다. 상태 코드의 의미는 다음과 같습니다.",
+      "statuses": {
+        "400": "요청 형식이 잘못됐습니다. 필드가 누락됐거나, 모르는 형식이거나, 제공하지 않는 변환입니다.",
+        "401": "API 키가 없거나, 모르는 키이거나, 만료되거나 삭제된 키입니다.",
+        "403": "키에 그 권한 범위가 없거나, 키가 허용하지 않는 주소에서 온 요청입니다.",
+        "404": "작업, 업로드, 파일이 없거나 다른 계정의 것입니다.",
+        "409": "같은 <code>Idempotency-Key</code>의 요청이 아직 진행 중이거나, 이미 취소할 수 없는 작업입니다.",
+        "413": "파일이나 요청이 한도를 넘었습니다. 상세 내용에 한도가 적혀 있습니다.",
+        "415": "엔드포인트가 받는 형식의 본문이 아닙니다.",
+        "422": "형식은 맞지만 처리할 수 없습니다. 보호된 문서, 내용이 형식과 맞지 않는 파일, 다른 요청에 다시 쓴 <code>Idempotency-Key</code>가 그 예입니다.",
+        "429": "크레딧을 다 사용했거나, 키의 요청 속도가 한도를 넘었거나, 진행 중인 변환이 너무 많습니다. <code>Retry-After</code>를 확인하세요.",
+        "500": "서버에서 변환이 실패했습니다. 횟수는 차감되지 않습니다.",
+        "503": "이 서버에 없는 엔진이 필요한 변환입니다.",
+        "504": "변환이 제한 시간을 넘겼습니다. 작업으로 보내세요."
+      },
+      "limits": "크레딧과 동시에 진행하는 변환은 어떤 키를 쓰든 계정 단위로 집계하고, 요청 속도는 키마다 집계합니다.",
+      "dailyAllowance1": "변환에는 크레딧이 듭니다. 대부분 {general}크레딧이고, Office와 iWork 문서에서 PDF로는 {office}크레딧, PDF에서 Office 문서로는 {pdfToOffice}크레딧이며, 처리가 1분을 넘기면 이후 시작하는 1분마다 1크레딧이 더해집니다. 무료 요금제 계정은 서버에서 하루 {daily}크레딧을 쓸 수 있고, 크레딧은 UTC 자정에 다시 시작합니다. 충전 크레딧은 만료되지 않고, 정기 구독은 결제 기간마다 크레딧을 더해 주며, 구독 크레딧을 먼저 씁니다. 끝까지 완료된 변환만 차감됩니다. 거절되거나 실패하거나 취소된 변환은 차감되지 않습니다.",
+      "dailyAllowance2": "변환 응답마다 <code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code>, <code>RateLimit-Reset</code>(기간 크레딧이 다시 시작하기까지 남은 초, 충전 크레딧은 초기화되지 않음)이 옵니다. <code>RateLimit-Limit</code>와 <code>RateLimit-Remaining</code>은 기간 크레딧과 충전 크레딧을 합쳐 셉니다. 남은 크레딧이 없으면 변환은 <code>Retry-After</code>와 함께 429로 거절됩니다. 같은 숫자는 <usage>사용량</usage> 엔드포인트로도 읽을 수 있습니다.",
+      "requestRate": "무료 요금제의 키는 요청을 한 번에 {burst}개까지, 그 뒤로는 초당 {perSecond}개까지 보낼 수 있습니다. 그보다 빠른 요청은 <code>Retry-After</code>와 함께 429로 거절됩니다.",
+      "concurrentConversions": "무료 요금제 계정은 대기 중이거나 진행 중인 변환을 동시에 {concurrent}개까지 둘 수 있습니다. 그 이상은 <code>Retry-After</code>와 함께 429로 거절되고, 변환 횟수는 차감되지 않습니다.",
+      "fileSize1": "요청 하나에는 파일과 폼 필드를 합쳐 {requestMax}까지 담을 수 있습니다. {fileMax}까지의 파일은 <uploads>업로드</uploads>로 나눠 올린 뒤 <jobs>작업</jobs>으로 변환합니다.",
+      "fileSize2": "<code>POST /api/v1/convert</code>는 {syncMax}까지의 파일을 요청을 보낸 채로 변환합니다. 더 큰 파일은 작업으로 대기열에 들어가고 202로 응답합니다."
+    },
+    "quickstart": {
+      "headings": {
+        "create-a-key": "API 키 만들기",
+        "convert-a-file": "파일 변환하기",
+        "convert-a-large-file": "큰 파일 변환하기",
+        "download-the-result": "결과 다운로드하기"
+      },
+      "lead": "이 안내에서는 API로 파일을 보내고 변환된 파일을 저장합니다. 먼저 요청 하나로, 다음에는 업로드와 작업으로 진행합니다. 명령은 curl을 사용하고, 키는 <code>EASYCONVERT_API_KEY</code> 환경 변수에서 읽습니다.",
+      "createKey1": "로그인한 뒤 대시보드의 <keys>API 키</keys> 페이지를 엽니다. <code>convert:write</code>, <code>convert:read</code>, <code>storage:download</code> 권한 범위로 키를 만듭니다.",
+      "createKey2": "키는 한 번만 표시되므로 바로 복사해 두세요. 키는 서버에만 두고 웹 페이지나 앱에는 넣지 마세요.",
+      "convert1": "파일과 대상 형식을 폼으로 <code>POST /api/v1/convert</code>에 보냅니다. <code>Accept: application/octet-stream</code>을 보내면 변환된 파일이 그대로 옵니다.",
+      "convert2": "이 헤더가 없으면 결과의 이름, 크기, <code>downloadUrl</code>이 담긴 JSON이 옵니다. <downloads>다운로드</downloads>를 참고하세요.",
+      "convert3": "크기가 {syncMax}보다 큰 파일은 요청을 보낸 채로 변환하지 않습니다. 작업으로 대기열에 들어가고 <code>jobId</code>와 <code>statusUrl</code>이 담긴 202로 응답합니다. 이어서 아래 안내대로 작업으로 진행합니다.",
+      "large1": "요청 하나에는 {requestMax}까지 담을 수 있습니다. 더 큰 파일은 나눠 올린 뒤 작업으로 변환합니다.",
+      "largeStep1": "직접 업로드를 시작합니다. 응답에 조각마다 올릴 URL이 있습니다.",
+      "largeStep2": "조각마다 그 URL로 <code>PUT</code>을 보내고 응답의 <code>ETag</code>를 모아 둡니다.",
+      "largeStep3": "조각 번호와 ETag로 업로드를 완료합니다. 응답에 파일의 <code>storageKey</code>가 있습니다.",
+      "large2": "올린 파일로 작업을 만듭니다.",
+      "large3": "<code>jobId</code>가 담긴 202로 응답합니다. <code>status</code>가 <code>completed</code>나 <code>failed</code>로 끝날 때까지 작업을 확인합니다. 끝난 작업은 <code>result.downloadUrl</code>에 파일 경로를 알려 줍니다. 작업에 <code>webhookUrl</code>을 보내면 그 주소로 알림이 가서 따로 확인하지 않아도 됩니다.",
+      "download1": "키를 담아 <code>downloadUrl</code>에서 결과를 다운로드합니다.",
+      "download2": "결과는 다운로드한 뒤 곧 삭제되고, 아무도 받지 않아도 얼마 뒤 삭제됩니다. 준비되면 바로 저장하세요."
+    },
+    "operation": {
+      "authentication": "인증",
+      "parameters": "매개변수",
+      "requestBody": "요청 본문",
+      "response": "응답",
+      "errors": "오류",
+      "example": "요청 예시",
+      "status": "상태",
+      "meaning": "의미",
+      "required": "필수",
+      "childProperties": "하위 속성 보기",
+      "mediaType": "<code>{mediaType}</code> 본문:",
+      "binaryBody": "파일의 바이트입니다.",
+      "copy": "예시 복사",
+      "copied": "예시를 복사했습니다",
+      "in": {
+        "header": "헤더",
+        "query": "쿼리",
+        "path": "경로"
+      },
+      "access": {
+        "public": "필요 없습니다. 누구나 호출할 수 있는 엔드포인트입니다.",
+        "key": "<code>x-api-key</code>나 <code>Authorization</code> 헤더에 담은 API 키가 필요합니다.",
+        "keyScoped": "<code>{scopes}</code> 권한 범위가 있는 API 키를 <code>x-api-key</code>나 <code>Authorization</code> 헤더에 담습니다.",
+        "optionalKey": "API 키를 담습니다. URL만으로 받을 수 있는 파일은 키가 없어도 됩니다.",
+        "optionalKeyScoped": "계정의 파일은 <code>{scopes}</code> 권한 범위가 있는 API 키가 필요합니다. 계정 없이 만든 파일은 URL만으로 받을 수 있어 키가 필요 없습니다."
+      }
+    },
+    "errors": {
+      "intro": "문제 상세 본문의 <code>type</code>은 이 페이지의 해당 항목으로 연결되는 링크이고, <code>#</code> 뒤가 문제 이름입니다. 이름은 버전이 바뀌어도 그대로이므로 이 이름으로 구분하세요. 일부 응답에는 원인을 더 구체적으로 알려 주는 <code>code</code>가 함께 옵니다. 코드는 문제 유형 다음에 나옵니다.",
+      "problemTypesLead": "문제 유형마다 상태 코드는 하나입니다.",
+      "codesLead": "코드는 여러 경로에서 발생하므로 상태 코드가 둘 이상일 수 있습니다. 의미 열은 웹 화면에 보이는 문장입니다.",
+      "typeColumn": "문제 유형",
+      "codeColumn": "코드",
+      "headings": {
+        "problem-types": "문제 유형",
+        "refusal-codes": "거절 코드",
+        "codes-conversion": "변환",
+        "codes-urlImport": "링크 가져오기",
+        "codes-auth": "로그인과 계정",
+        "codes-dashboard": "대시보드",
+        "codes-billing": "결제"
+      },
+      "areas": {
+        "conversion": "거절되거나 실패한 변환의 코드입니다. 변환 요청의 응답이나 작업에 기록된 실패에 들어 있습니다.",
+        "urlImport": "링크에서 파일을 가져올 때의 코드입니다.",
+        "auth": "가입, 로그인, 주소 확인 때의 코드입니다.",
+        "dashboard": "파일, API 키, 실패한 웹훅을 다루는 대시보드의 코드입니다.",
+        "billing": "크레딧 구매와 구독 관리 때의 코드입니다."
+      },
+      "meanings": {
+        "login_locked": "로그인에 여러 번 실패해 잠시 막혔습니다. 기다려야 하는 초는 <code>Retry-After</code> 헤더에 있습니다.",
+        "mail_rate_limited": "요청이 너무 많습니다. 기다려야 하는 초는 <code>Retry-After</code> 헤더에 있습니다.",
+        "file_too_large": "링크로 가져오는 파일은 최대 {limit}까지입니다. 더 큰 파일은 업로드로 보내세요."
+      }
+    },
+    "operations": {
+      "convert-a-file": {
+        "title": "파일 변환하기",
+        "lead": "요청을 보낸 채로 파일 하나를 변환합니다. 파일과 대상 형식을 폼으로 보냅니다. <code>Accept: application/octet-stream</code>을 보내면 변환된 파일이 그대로 오고, 보내지 않으면 결과를 알려 주는 JSON이 옵니다. 큰 파일은 대신 작업으로 대기열에 들어가며, 아래 202 응답이 그 경우입니다."
+      },
+      "create-a-job": {
+        "title": "작업 만들기",
+        "lead": "변환을 대기열에 넣고 작업 ID로 바로 응답합니다. 변환은 따로 진행됩니다. <uploads>업로드</uploads>로 올린 파일(<code>storageKey</code>)이나 요청을 보낸 채로 기다리기 어려운 변환에 사용합니다. <code>webhookUrl</code>을 보내면 작업이 끝날 때 그 주소로 <code>job.completed</code>나 <code>job.failed</code>를 보냅니다."
+      },
+      "show-a-job": {
+        "title": "작업 확인하기",
+        "lead": "작업의 상태와 진행률을 알려 주고, 완료된 작업은 결과도 알려 줍니다."
+      },
+      "list-jobs": {
+        "title": "작업 목록 보기",
+        "lead": "계정의 작업 목록을 보여 줍니다. 원하는 상태의 작업만 볼 수도 있습니다."
+      },
+      "cancel-a-job": {
+        "title": "작업 취소하기",
+        "lead": "대기 중이거나 진행 중인 작업을 멈춥니다. 취소한 작업은 차감되지 않습니다."
+      },
+      "start-a-direct-upload": {
+        "title": "직접 업로드 시작하기",
+        "lead": "파일을 나눠 올리는 업로드를 시작하고, 조각마다 올릴 URL을 알려 줍니다. URL은 15분 동안 쓸 수 있습니다."
+      },
+      "upload-a-part": {
+        "title": "조각 올리기",
+        "lead": "조각 하나를 그 URL로 보냅니다. URL에 서명이 들어 있어서 키는 보내지 않습니다."
+      },
+      "complete-a-direct-upload": {
+        "title": "직접 업로드 완료하기",
+        "lead": "조각을 파일 하나로 합치고, 내용이 형식과 맞는지 확인합니다. 응답에 작업으로 변환할 <code>storageKey</code>가 있습니다."
+      },
+      "abort-a-direct-upload": {
+        "title": "직접 업로드 중단하기",
+        "lead": "업로드를 멈추고 지금까지 올린 조각을 삭제합니다."
+      },
+      "create-a-resumable-upload": {
+        "title": "이어 올리기 업로드 만들기",
+        "lead": "연결이 끊겨도 이어서 올릴 수 있는 tus 1.0.0 방식의 업로드를 시작합니다. tus 클라이언트 라이브러리가 이 요청들을 대신 보내 줍니다."
+      },
+      "append-a-chunk": {
+        "title": "조각 이어 붙이기",
+        "lead": "서버가 받은 위치부터 이어 올리기 업로드에 바이트를 더합니다."
+      },
+      "read-the-upload-offset": {
+        "title": "업로드 위치 읽기",
+        "lead": "서버가 받은 바이트 수를 알려 줍니다. 끊긴 업로드를 그 위치부터 이어 올릴 수 있습니다."
+      },
+      "terminate-a-resumable-upload": {
+        "title": "이어 올리기 업로드 끝내기",
+        "lead": "이어 올리기 업로드를 멈추고 받은 내용을 삭제합니다."
+      },
+      "discover-the-upload-capabilities": {
+        "title": "업로드 지원 기능 확인하기",
+        "lead": "서버가 받는 tus 버전, 확장 기능, 최대 크기를 응답 헤더로 알려 줍니다."
+      },
+      "download-a-file": {
+        "title": "파일 다운로드하기",
+        "lead": "<code>downloadUrl</code>에 든 키로 결과를 다운로드합니다. 바이트 범위를 하나 지정할 수 있어서 끊긴 다운로드를 이어 받을 수 있습니다."
+      },
+      "list-formats": {
+        "title": "형식 목록 보기",
+        "lead": "모든 형식과 그 분류, 변환할 수 있는 대상 형식을 보여 줍니다."
+      },
+      "list-ocr-languages": {
+        "title": "OCR 언어 목록 보기",
+        "lead": "문자 인식이 지원하는 언어와, 이 서버에 언어별 데이터가 있는지 보여 줍니다. <code>ocrLanguage</code> 옵션에 코드로 언어를 지정합니다."
+      },
+      "inspect-an-archive": {
+        "title": "압축 파일 살펴보기",
+        "lead": "압축을 풀지 않고 압축 파일에 든 항목의 크기와 암호화 여부를 보여 줍니다."
+      },
+      "show-the-daily-allowance": {
+        "title": "크레딧 확인하기",
+        "lead": "이번 기간에 계정이 쓴 크레딧, 충전 크레딧, 남은 크레딧, 기간이 다시 시작하는 때를 알려 줍니다."
+      }
+    }
+  },
+  "auth": {
+    "loginHeading": "로그인",
+    "registerHeading": "회원가입",
+    "registerDocumentTitle": "회원가입 | FileFairy",
+    "switchToRegister": "계정이 없다면 <link>회원가입</link>",
+    "switchToLogin": "이미 계정이 있다면 <link>로그인</link>",
+    "emailDivider": "또는",
+    "loading": "불러오는 중입니다",
+    "form": {
+      "google": "Google로 계속하기",
+      "name": "이름",
+      "namePlaceholder": "홍길동",
+      "email": "이메일 주소",
+      "emailPlaceholder": "name@example.com",
+      "password": "비밀번호",
+      "hidePassword": "비밀번호 숨기기",
+      "showPassword": "비밀번호 표시",
+      "confirmPassword": "비밀번호 확인",
+      "acceptTerms": "<link>이용약관</link>에 동의합니다.",
+      "signIn": "로그인",
+      "createAccount": "계정 만들기",
+      "forgotPassword": "비밀번호 재설정"
+    },
+    "oauthErrors": {
+      "oauth_code_missing": "로그인이 취소됐거나 인증 코드를 받지 못했습니다. 다시 로그인하세요.",
+      "oauth_denied": "Google 로그인이 취소됐습니다.",
+      "invalid_oauth_callback": "로그인 요청이 올바르지 않습니다. 다시 로그인하세요.",
+      "invalid_oauth_state": "로그인 상태가 올바르지 않습니다. 다시 로그인하세요.",
+      "oauth_exchange_failed": "Google 계정을 확인하지 못했습니다. 다시 로그인하세요.",
+      "account_linking_required": "이 이메일로 만든 계정이 이미 있습니다. Google 계정을 연결하려면 먼저 비밀번호로 로그인하세요.",
+      "terms_required": "Google로 계정을 만들려면 회원가입에서 이용약관에 먼저 동의하세요.",
+      "terms_outdated": "이 페이지를 연 뒤에 이용약관이 바뀌었습니다. 페이지를 새로 고친 뒤 다시 동의하세요.",
+      "generic": "로그인하지 못했습니다. 다시 시도하세요."
+    },
+    "messages": {
+      "googleFailed": "Google 로그인을 시작하지 못했습니다. 다시 시도하세요.",
+      "googleNetwork": "연결이 끊겨 Google 로그인을 시작하지 못했습니다. 다시 시도하세요.",
+      "missingFields": "빈 항목을 모두 입력하세요.",
+      "passwordTooShort": "비밀번호는 8자 이상이어야 합니다.",
+      "passwordMismatch": "비밀번호가 서로 다릅니다.",
+      "signedIn": "로그인했습니다. 이동 중입니다.",
+      "connection": "연결이 끊겼습니다. 다시 시도하세요."
+    },
+    "forgot": {
+      "heading": "비밀번호 다시 설정",
+      "intro": "이메일 주소를 입력하세요. 재설정할 수 있는 계정이면 10분간 유효한 링크를 보냅니다.",
+      "submit": "재설정 링크 보내기",
+      "sent": "재설정할 수 있는 계정이면 링크를 보냈습니다. 링크는 10분간 한 번만 쓸 수 있습니다. 메일이 오지 않으면 다른 폴더도 확인하세요.",
+      "backToSignIn": "로그인으로 돌아가기",
+      "connection": "연결이 끊겼습니다. 다시 시도하세요."
+    },
+    "reset": {
+      "heading": "새 비밀번호 정하기",
+      "intro": "8자 이상으로 정하세요. 저장하면 다른 기기에서는 모두 로그아웃됩니다.",
+      "newPassword": "새 비밀번호",
+      "submit": "새 비밀번호 저장",
+      "done": "비밀번호를 변경했습니다. 새 비밀번호로 로그인하세요.",
+      "toSignIn": "로그인하러 가기",
+      "noToken": "링크가 완전하지 않습니다. 메일의 링크를 다시 열거나 새 링크를 요청하세요.",
+      "requestNew": "새 링크 요청하기"
+    },
+    "checkMail": {
+      "heading": "메일을 확인하세요",
+      "text": "<strong>{email}</strong> 주소로 인증 링크를 보냈습니다. 메일의 링크를 열어 가입을 마치세요.",
+      "hint": "메일이 오지 않으면 스팸 메일함을 확인하세요.",
+      "toSignIn": "로그인하러 가기"
+    },
+    "verify": {
+      "heading": "이메일 주소 확인",
+      "intro": "이 주소가 내 것이 맞는지 확인하세요.",
+      "submit": "이메일 주소 확인",
+      "confirmedHeading": "이메일 주소를 확인했습니다",
+      "confirmedText": "이제 무료 크레딧을 쓸 수 있습니다.",
+      "noToken": "링크가 완전하지 않습니다. 메일의 링크를 다시 여세요.",
+      "toSignIn": "로그인하러 가기",
+      "toDashboard": "대시보드로 가기"
+    }
+  },
+  "converterPage": {
+    "formatConverter": "{format} 변환기",
+    "formatCardsLabel": "형식",
+    "crossLinks": {
+      "from": {
+        "heading": "{format} 파일 변환",
+        "intro": "{format} 파일을 변환할 형식을 선택하세요."
+      },
+      "to": {
+        "heading": "{format} 형식으로 변환",
+        "intro": "{format} 형식으로 바꿀 원본 형식을 선택하세요."
+      },
+      "pair": "{src} → {tgt}",
+      "eyebrow": "변환 종류",
+      "category": {
+        "eyebrow": "제공 변환기",
+        "heading": "{category} 변환기",
+        "intro": "이 분류의 형식마다 전용 변환기가 있습니다."
+      }
+    }
+  },
+  "dashboard": {
+    "loading": "계정 정보를 불러오는 중입니다...",
+    "dismissError": "오류 닫기",
+    "header": {
+      "heading": "대시보드",
+      "tier": "{tier} 요금제",
+      "provider": "로그인 방식 <strong>{provider}</strong>",
+      "providers": {
+        "email": "이메일",
+        "google": "Google"
+      },
+      "memberSince": "가입일 {date}",
+      "signOut": "로그아웃",
+      "sectionsLabel": "대시보드 메뉴",
+      "tabs": {
+        "api": "API 키",
+        "files": "변환한 파일",
+        "dlq": "실패한 웹훅",
+        "usage": "사용량과 한도",
+        "security": "보안"
+      }
+    },
+    "files": {
+      "heading": "최근 변환 파일",
+      "intro": "임시 결과 파일은 다운로드 후 또는 보관 시간이 지나면 삭제됩니다.",
+      "refresh": "새로고침",
+      "emptyHeading": "보관 중인 변환 파일이 없습니다",
+      "emptyBody": "계정이나 API 키로 변환한 파일이 여기에 표시됩니다.",
+      "openWorkbench": "변환기 열기",
+      "columns": {
+        "name": "파일 이름",
+        "format": "형식",
+        "size": "크기",
+        "ttl": "보관",
+        "actions": "작업"
+      },
+      "pair": "{src} → {tgt}",
+      "downloadLabel": "{name} 다운로드",
+      "expiresIn": "{when} 삭제",
+      "expiresSoon": "곧 삭제",
+      "deleteLabel": "{name} 삭제",
+      "deleteDialog": {
+        "title": "파일 삭제",
+        "warning": "삭제한 파일은 다시 내려받을 수 없습니다.",
+        "name": "파일 이름",
+        "confirm": "파일 삭제",
+        "cancel": "취소",
+        "close": "닫기"
+      }
+    },
+    "quota": {
+      "unavailable": "이메일 주소를 확인하면 표시됩니다.",
+      "used": "오늘 사용한 크레딧",
+      "usedMonth": "이번 기간에 사용한 크레딧",
+      "allowed": "/ {limit, number}크레딧",
+      "remaining": "남은 크레딧",
+      "callsLeft": "크레딧 남음",
+      "remainingNote": "API 키로 한 변환과 사이트에서 한 변환의 크레딧을 합산합니다. 결과 파일은 자동으로 삭제됩니다.",
+      "reset": "일일 초기화",
+      "resetMonth": "기간 초기화",
+      "resetNote": "일일 크레딧은 매일 UTC 자정에 초기화됩니다.",
+      "resetNoteMonth": "구독 크레딧은 구독 갱신일에 초기화됩니다."
+    },
+    "keys": {
+      "heading": "API 비밀 키",
+      "intro": "백엔드 스크립트와 웹훅에 쓸 키를 권한 범위별로 만들고 삭제할 수 있습니다.",
+      "generate": "새 키 만들기",
+      "defaultName": "운영용 API 키",
+      "createHeading": "새 API 키 만들기",
+      "name": "키 이름",
+      "namePlaceholder": "운영 백엔드 작업자",
+      "scopesLegend": "권한 범위",
+      "scopes": {
+        "convertWrite": "{scope} (업로드와 변환)",
+        "convertRead": "{scope} (작업 상태 조회)",
+        "storageDownload": "{scope} (결과 파일 다운로드)"
+      },
+      "scopesRequired": "키를 만들려면 권한 범위를 하나 이상 선택하세요.",
+      "expiry": "키 만료",
+      "expiryChoices": {
+        "30d": "30일",
+        "60d": "60일",
+        "90d": "90일",
+        "1y": "1년",
+        "never": "만료 없음"
+      },
+      "expiryNote": "만료 7일 전에 <code>key.expiring_soon</code> 웹훅을 보냅니다.",
+      "acceptTerms": "<link>이용약관</link>에 동의합니다.",
+      "create": "API 키 만들기",
+      "cancel": "닫기",
+      "generated": {
+        "label": "생성된 API 키",
+        "copiedAnnouncement": "API 비밀 키를 복사했습니다",
+        "generatedAnnouncement": "API 키를 만들었습니다.",
+        "heading": "API 키를 만들었습니다",
+        "body": "지금 복사하세요. 서버에는 키의 해시만 저장하므로 비밀 키는 다시 볼 수 없습니다.",
+        "inputLabel": "생성된 API 비밀 키",
+        "copyLabel": "생성된 API 키 복사",
+        "copied": "복사됨",
+        "copy": "키 복사",
+        "dismiss": "닫기"
+      },
+      "table": {
+        "noExpiry": "만료 없음",
+        "neverUsed": "사용한 적 없음",
+        "expired": "만료됨",
+        "expiringIn": "{days}일 후 만료",
+        "emptyHeading": "아직 만든 API 키가 없습니다",
+        "emptyBody": "API 키를 만들면 프로그램에서 변환을 요청할 수 있습니다.",
+        "columns": {
+          "name": "이름과 권한 범위",
+          "prefix": "키 접두사",
+          "created": "만든 날짜",
+          "expires": "만료일",
+          "lastUsed": "마지막 사용",
+          "actions": "작업"
+        },
+        "allScopes": "모든 권한 범위(*)",
+        "deleteLabel": "API 키 {name} 삭제"
+      },
+      "deleteDialog": {
+        "title": "API 키 삭제",
+        "warning": "삭제 후 키는 즉시 무효화됩니다. 이 작업은 되돌릴 수 없습니다.",
+        "name": "이름",
+        "prefix": "키 접두사",
+        "phraseLabel": "확인하려면 API 키 이름을 입력하세요: <code>{name}</code>",
+        "confirm": "삭제",
+        "pending": "삭제하는 중",
+        "cancel": "취소",
+        "close": "닫기"
+      }
+    },
+    "dlq": {
+      "heading": "실패한 웹훅",
+      "failedCount": "실패 {count, number}건",
+      "intro": "재시도를 모두 마치고도 전송하지 못한 웹훅입니다. 내용을 확인하거나 다시 전송할 수 있습니다.",
+      "refresh": "새로고침",
+      "clear": "모두 비우기",
+      "dismissFeedback": "웹훅 알림 닫기",
+      "emptyHeading": "실패한 웹훅이 없습니다",
+      "emptyBody": "모든 웹훅을 전송했습니다.",
+      "columns": {
+        "event": "이벤트",
+        "target": "대상 URL",
+        "status": "상태",
+        "failedAt": "실패 시각",
+        "retries": "재시도",
+        "actions": "작업"
+      },
+      "replayed": "재전송됨",
+      "attempts": "{count, number}회 시도",
+      "inspectLabel": "{event} 페이로드 확인",
+      "replayLabel": "웹훅 {id} 다시 전송",
+      "replay": "다시 전송",
+      "deleteLabel": "실패한 웹훅 {id} 삭제",
+      "deleteDialog": {
+        "title": "실패한 웹훅 삭제",
+        "warning": "삭제한 웹훅은 다시 전송할 수 없습니다.",
+        "id": "웹훅 ID",
+        "confirm": "웹훅 삭제",
+        "cancel": "취소",
+        "close": "닫기"
+      },
+      "clearDialog": {
+        "title": "실패한 웹훅 모두 삭제",
+        "warning": "실패한 웹훅 {count, number}건을 모두 삭제합니다. 삭제한 웹훅은 다시 전송할 수 없습니다.",
+        "confirm": "모두 삭제",
+        "cancel": "취소",
+        "close": "닫기"
+      },
+      "dialog": {
+        "heading": "웹훅 페이로드 확인",
+        "close": "페이로드 보기 닫기",
+        "target": "대상 URL",
+        "error": "전송 오류",
+        "payload": "페이로드 JSON",
+        "copyLabel": "웹훅 JSON 페이로드 복사",
+        "copied": "복사됨",
+        "copy": "페이로드 복사",
+        "copiedAnnouncement": "웹훅 페이로드 JSON을 복사했습니다",
+        "replay": "지금 다시 전송",
+        "closeButton": "닫기"
+      }
+    },
+    "usage": {
+      "heading": "사용량과 한도",
+      "intro": "요금제, 크레딧, 파일 보관 규칙을 확인합니다.",
+      "tier": "현재 요금제: {tier}",
+      "quota": "오늘 사용한 크레딧",
+      "quotaMonth": "이번 기간 구독 크레딧",
+      "remaining": "오늘 남은 크레딧 {count, number}개",
+      "remainingMonth": "이번 기간 남은 구독 크레딧 {count, number}개",
+      "activeKeys": "사용 중인 API 키",
+      "activeKeysNote": "이 계정에서 사용 중인 권한 범위별 키",
+      "reset": "크레딧 초기화",
+      "nextReset": "다음 초기화 {date}",
+      "resetDaily": "일일 크레딧은 매일 UTC 자정에 초기화됩니다",
+      "resetMonthly": "구독 크레딧은 구독 갱신일에 초기화됩니다",
+      "workbench": {
+        "heading": "웹 변환기",
+        "free": "브라우저에서 무료로 변환합니다",
+        "local": "일부 형식은 브라우저에서 변환합니다"
+      },
+      "api": {
+        "heading": "API 이용 정책",
+        "scopes": "키마다 권한 범위를 지정합니다 (<code>convert:write</code>, <code>convert:read</code>, <code>storage:download</code>)",
+        "isolation": "결과는 다운로드 10분 후, 늦어도 변환 1시간 후 삭제합니다"
+      },
+      "reference": "OpenAPI 문서 보기",
+      "package": "충전 크레딧",
+      "packageNote": "{count, plural, =0 {충전 크레딧이 없습니다} other {만료되지 않는 크레딧 #개}}",
+      "promo": "이벤트 크레딧",
+      "promoNote": "충전 크레딧보다 먼저 사용합니다. 가장 빠른 만료일은 {date}입니다.",
+      "promoNoteOpen": "충전 크레딧보다 먼저 사용합니다. 만료일이 없습니다.",
+      "charges": {
+        "heading": "최근 차감 내역",
+        "empty": "아직 차감된 변환이 없습니다.",
+        "when": "시각",
+        "what": "변환",
+        "credits": "크레딧",
+        "extra": "기본 {base, number}크레딧과 처리 시간 {surcharge, number}크레딧",
+        "batch": "여러 파일의 일괄 변환",
+        "graph": "여러 단계로 된 작업",
+        "capture": "웹 페이지 → {to}",
+        "tool": "{tool}",
+        "toolNames": {
+          "merge": "PDF 병합",
+          "archiveCreate": "압축 파일 만들기",
+          "archiveExtract": "압축 풀기",
+          "split": "PDF 나누기",
+          "rotate": "PDF 회전",
+          "protect": "PDF 암호 설정",
+          "unlock": "PDF 암호 해제",
+          "watermark": "PDF 워터마크 추가",
+          "extractPages": "PDF 페이지 추출",
+          "deletePages": "PDF 페이지 삭제",
+          "captureWebsite": "웹사이트 캡처"
+        },
+        "pair": "{from} → {to}",
+        "fromPackage": "충전 크레딧에서 {count, number}크레딧",
+        "uncharged": "{count, number}크레딧은 남은 크레딧이 없어 차감하지 못했습니다"
+      }
+    },
+    "security": {
+      "heading": "보안 설정",
+      "intro": "로그인 비밀번호와 계정 삭제를 관리합니다.",
+      "password": {
+        "heading": "비밀번호",
+        "intro": "비밀번호를 바꾸면 다른 기기의 로그인 세션은 모두 해제됩니다.",
+        "oauthNotice": "Google 계정으로 로그인 중입니다. 비밀번호는 Google 계정 설정에서 관리합니다.",
+        "currentLabel": "현재 비밀번호",
+        "newLabel": "새 비밀번호 (8자 이상)",
+        "confirmLabel": "새 비밀번호 확인",
+        "submit": "비밀번호 변경",
+        "submitting": "변경 중…",
+        "saved": "비밀번호를 변경했습니다.",
+        "missing": "현재 비밀번호와 새 비밀번호를 모두 입력하세요.",
+        "tooShort": "새 비밀번호는 8자 이상으로 입력하세요.",
+        "mismatch": "새 비밀번호와 확인 입력이 일치하지 않습니다."
+      },
+      "delete": {
+        "heading": "계정 삭제",
+        "intro": "계정 삭제는 되돌릴 수 없습니다. API 키, 웹훅, 보관 중인 변환 파일, 사용량 기록을 즉시 영구 삭제하며 활성 구독이 있으면 함께 해지합니다.",
+        "open": "계정 삭제",
+        "close": "계정 삭제 대화상자 닫기",
+        "passwordLabel": "현재 비밀번호",
+        "confirmEmailLabel": "계정 이메일 확인 ({email})",
+        "confirmPhraseLabel": "확인란에 <code>DELETE</code> 입력",
+        "confirm": "영구 삭제 확인",
+        "confirming": "삭제 중…",
+        "cancel": "취소",
+        "draining": "진행 중인 변환 작업을 중단했습니다. 몇 초 뒤 다시 삭제할 수 있습니다."
+      }
+    },
+    "guide": {
+      "heading": "연동 안내",
+      "intro": "권한 범위를 지정한 API 키로 변환 요청을 보냅니다.",
+      "languageLabel": "SDK 언어",
+      "copyLabel": "{language} 연동 예시 복사",
+      "copied": "복사됨",
+      "copy": "복사",
+      "copiedAnnouncement": "{language} 연동 예시를 복사했습니다"
+    },
+    "errors": {
+      "loadFiles": "변환한 파일을 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
+      "loadFilesNetwork": "연결이 끊겨 변환한 파일을 불러오지 못했습니다. 다시 시도하세요.",
+      "loadDlq": "실패한 웹훅을 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
+      "loadDlqNetwork": "연결이 끊겨 실패한 웹훅을 불러오지 못했습니다. 다시 시도하세요.",
+      "deleteFile": "파일을 삭제하지 못했습니다. 잠시 후 다시 시도하세요.",
+      "deleteFileGone": "이미 삭제된 파일입니다.",
+      "deleteFileNetwork": "연결이 끊겨 파일을 삭제하지 못했습니다. 다시 시도하세요.",
+      "replaySucceeded": "웹훅을 다시 전송했습니다.",
+      "replayFailed": "웹훅을 다시 전송하지 못했습니다.",
+      "replayRequestFailed": "다시 전송을 요청하지 못했습니다. 연결을 확인하세요.",
+      "deleteDlq": "웹훅을 삭제하지 못했습니다. 잠시 후 다시 시도하세요.",
+      "deleteDlqGone": "이미 삭제된 웹훅입니다.",
+      "deleteDlqNetwork": "연결이 끊겨 웹훅을 삭제하지 못했습니다. 다시 시도하세요.",
+      "clearDlq": "실패한 웹훅을 비우지 못했습니다. 잠시 후 다시 시도하세요.",
+      "dlqCleared": "실패한 웹훅을 모두 비웠습니다.",
+      "clearDlqNetwork": "연결이 끊겨 실패한 웹훅을 비우지 못했습니다. 다시 시도하세요.",
+      "loadKeys": "API 키를 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
+      "loadKeysNetwork": "연결이 끊겨 API 키를 불러오지 못했습니다. 다시 시도하세요.",
+      "noScopes": "API 키를 만들려면 권한 범위를 하나 이상 선택하세요.",
+      "createKey": "API 키를 만들지 못했습니다. 잠시 후 다시 시도하세요.",
+      "createKeyNetwork": "연결이 끊겨 API 키를 만들지 못했습니다. 다시 시도하세요.",
+      "deleteKey": "API 키를 삭제하지 못했습니다. 잠시 후 다시 시도하세요.",
+      "deleteKeyGone": "이미 삭제되었거나 없는 API 키입니다.",
+      "deleteKeyNetwork": "연결이 끊겨 API 키를 삭제하지 못했습니다. 다시 시도하세요.",
+      "signOutNetwork": "연결이 끊겨 로그아웃하지 못했습니다. 다시 시도하세요."
+    },
+    "emailNotice": {
+      "text": "이메일 주소를 확인하면 무료 크레딧을 쓸 수 있습니다.",
+      "resend": "링크 다시 받기",
+      "sent": "링크를 보냈습니다. 24시간 동안 유효합니다.",
+      "connection": "연결이 끊겼습니다. 다시 시도하세요."
+    }
+  },
+  "errorPage": {
+    "code": "오류",
+    "title": "문제가 발생했습니다",
+    "description": "페이지를 표시하는 중 예기치 못한 오류가 발생했습니다.",
+    "retry": "다시 시도",
+    "home": "홈으로"
+  },
+  "features": {
+    "directoryHeading": "지원 파일 형식",
+    "directoryIntro": "{categories}개 분류, {formats}개 형식, 변환 조합 {pairs}개를 지원합니다.",
+    "extensionsHeading": "{category} 형식",
+    "pairsHeading": "자주 쓰는 {category} 변환",
+    "categoryNouns": {
+      "image": "이미지",
+      "document": "문서",
+      "archive": "압축 파일",
+      "video": "동영상",
+      "audio": "오디오",
+      "subtitle": "자막",
+      "ebook": "전자책",
+      "spreadsheet": "스프레드시트",
+      "presentation": "프레젠테이션",
+      "data": "데이터·표",
+      "vector": "벡터",
+      "font": "글꼴",
+      "cad": "CAD·3D"
+    },
+    "pairs": {
+      "png-webp": "투명 배경 유지, 더 작은 웹 이미지",
+      "heic-jpg": "어디서나 열리는 사진",
+      "jpg-pdf": "인쇄용 PDF",
+      "pdf-docx": "편집 가능한 Word 문서",
+      "docx-pdf": "인쇄용 PDF",
+      "hwp-pdf": "한글 문서를 PDF로",
+      "rar-zip": "표준 ZIP 압축 파일",
+      "7z-zip": "어디서나 열리는 ZIP",
+      "tar-zip": "ZIP 압축 파일",
+      "mp4-mp3": "동영상에서 오디오 추출",
+      "mkv-mp4": "브라우저·모바일 재생용 MP4",
+      "mov-mp4": "H.264 MP4 동영상",
+      "wav-mp3": "용량이 작은 MP3",
+      "flac-mp3": "휴대용 MP3",
+      "m4a-wav": "비압축 WAV 오디오",
+      "epub-pdf": "쪽 번호가 있는 PDF",
+      "mobi-epub": "EPUB 전자책",
+      "fb2-txt": "텍스트만 추출",
+      "xlsx-csv": "CSV 표 데이터",
+      "xlsx-pdf": "인쇄용 스프레드시트",
+      "ods-xlsx": "Excel 통합 문서",
+      "pptx-pdf": "공유용 슬라이드 PDF",
+      "pptx-html": "브라우저용 슬라이드",
+      "odp-pptx": "PowerPoint 슬라이드",
+      "csv-json": "JSON 레코드 배열",
+      "yaml-json": "JSON 설정 파일",
+      "json-csv": "CSV 표 데이터",
+      "svg-png": "PNG 이미지",
+      "ai-pdf": "벡터 아트워크 PDF",
+      "eps-svg": "웹용 SVG 벡터",
+      "ttf-woff2": "웹 글꼴 WOFF2",
+      "otf-ttf": "TrueType 글꼴",
+      "woff-ttf": "설치용 TrueType 글꼴",
+      "dwg-pdf": "도면 PDF",
+      "step-stl": "3D 프린팅용 STL",
+      "dxf-svg": "2D 도면 SVG",
+      "srt-vtt": "웹 플레이어용 자막",
+      "vtt-srt": "어디서나 열리는 자막",
+      "ass-srt": "서식 없는 대사 자막"
+    },
+    "extensionsListed": "{count}개"
+  },
+  "footer": {
+    "navLabel": "하단 메뉴",
+    "columns": {
+      "company": "회사",
+      "resources": "자료",
+      "legal": "약관과 정책",
+      "contact": "문의"
+    },
+    "copyright": "© 2026 FileFairy"
+  },
+  "formatDetail": {
+    "fallbackName": "{ext} 형식",
+    "fallbackDesc": "{name} 형식은 여러 운영체제와 변환 도구에서 널리 지원하는 파일 형식입니다."
+  },
+  "formatSelector": {
+    "defaultTitle": "형식 선택",
+    "noTargets": "이 파일을 변환할 수 있는 출력 형식이 없습니다.",
+    "noMatches": "‘{search}’ 검색 결과가 없습니다",
+    "searchLabel": "형식 검색",
+    "searchPlaceholder": "형식 검색...",
+    "formatName": "{format} {category, select, image {이미지} document {문서} archive {압축 파일} video {동영상} audio {오디오} ebook {전자책} spreadsheet {스프레드시트} presentation {프레젠테이션} data {데이터} vector {벡터} font {글꼴} cad {CAD} other {파일}}",
+    "unknownFile": "알 수 없는 파일"
+  },
+  "formatSpecs": {
+    "pdf": {
+      "desc": "PDF는 전자 문서를 주고받기 위한 개방형 표준 형식입니다. 텍스트, 그래픽, 이미지, 글꼴이 기기와 프로그램에 관계없이 같은 모습으로 열립니다."
+    },
+    "docx": {
+      "desc": "DOCX는 Microsoft Word의 문서 형식입니다. 서식이 있는 텍스트, 표, 차트, 이미지, 스타일을 하나의 파일에 담습니다."
+    },
+    "doc": {
+      "desc": "DOC는 Word 97부터 2003까지 사용한 이전 문서 형식입니다. 서식이 있는 텍스트, 그림, 표를 담습니다."
+    },
+    "csv": {
+      "desc": "CSV는 표 데이터를 쉼표 같은 구분 기호로 나눠 일반 텍스트로 저장하는 형식입니다."
+    },
+    "json": {
+      "desc": "JSON은 키와 값, 배열, 숫자, 문자열로 데이터를 나타내는 텍스트 형식입니다."
+    },
+    "xlsx": {
+      "desc": "XLSX는 Excel의 통합 문서 형식입니다. 여러 시트, 셀 값, 수식, 숫자 서식을 하나의 파일에 담습니다."
+    },
+    "xls": {
+      "desc": "XLS는 Excel 97부터 2003까지 사용한 이전 통합 문서 형식입니다. 워크시트, 셀, 수식을 담습니다."
+    },
+    "pptx": {
+      "desc": "PPTX는 PowerPoint의 프레젠테이션 형식입니다. 슬라이드, 도형, 이미지, 발표자 노트를 하나의 파일에 담습니다."
+    },
+    "mp4": {
+      "desc": "MP4는 동영상, 오디오, 자막을 하나의 파일에 담는 형식입니다. 압축 효율이 높고 브라우저와 대부분의 기기에서 바로 재생됩니다."
+    },
+    "mp3": {
+      "desc": "MP3는 손실 압축 오디오 형식입니다. 들리지 않는 소리 성분을 줄여 파일 크기를 작게 만듭니다."
+    },
+    "wav": {
+      "desc": "WAV는 압축하지 않은 오디오 형식입니다. 음질 손실 없이 소리를 그대로 기록합니다."
+    },
+    "aac": {
+      "desc": "AAC는 MP3의 후속으로 만든 오디오 형식입니다. 스테레오와 다채널을 모두 지원합니다."
+    },
+    "flac": {
+      "desc": "FLAC은 무료로 쓸 수 있는 무손실 오디오 형식입니다. 압축한 파일을 원본과 똑같이 복원할 수 있습니다."
+    },
+    "ogg": {
+      "desc": "OGG는 Vorbis나 Opus 오디오를 담는 개방형 형식입니다. 스트리밍과 게임 리소스에 널리 쓰입니다."
+    },
+    "m4a": {
+      "desc": "M4A는 AAC나 Apple Lossless 오디오를 담는 MPEG-4 형식입니다. 챕터와 앨범 이미지 같은 정보도 담을 수 있습니다."
+    },
+    "png": {
+      "desc": "PNG는 무손실 압축 이미지 형식입니다. 팔레트, 그레이스케일, 채널당 최대 16비트 색상과 투명도를 지원합니다."
+    },
+    "jpg": {
+      "desc": "JPG는 사진에 맞춘 표준 이미지 형식입니다. 자연스러운 색 변화를 살리면서 용량을 줄입니다."
+    },
+    "jpeg": {
+      "desc": "JPEG는 JPG와 같은 형식의 다른 이름입니다. 사진에 맞춘 표준 압축을 사용합니다."
+    },
+    "webp": {
+      "desc": "WebP는 웹 이미지용 형식입니다. 손실·무손실 압축을 모두 지원하고 투명도, 색상 프로필, 애니메이션을 담을 수 있습니다."
+    },
+    "avif": {
+      "desc": "AVIF는 AV1 압축을 쓰는 이미지 형식입니다. 8비트, 10비트, 12비트 색 깊이와 HDR을 지원합니다."
+    },
+    "heic": {
+      "desc": "HEIC는 HEVC(H.265)로 압축한 사진 형식입니다. 기본 JPEG보다 저장 용량이 절반 가까이 작습니다."
+    },
+    "svg": {
+      "desc": "SVG는 경로, 도형, 텍스트, 그라데이션으로 그리는 벡터 그래픽 형식입니다. 어떤 해상도에서도 선명합니다."
+    },
+    "gif": {
+      "desc": "GIF는 프레임당 최대 256색을 쓰는 이미지 형식입니다. 반복 재생되는 짧은 애니메이션에 쓰입니다."
+    },
+    "epub": {
+      "desc": "EPUB는 화면 크기에 맞춰 글이 다시 배치되는 전자책 형식입니다. 본문, 스타일, 글꼴, 목차를 하나의 파일에 담습니다."
+    },
+    "mobi": {
+      "desc": "MOBI는 Mobipocket이 전자잉크 리더용으로 만든 전자책 형식입니다. 본문, 이미지, 챕터 위치를 담습니다."
+    },
+    "zip": {
+      "desc": "ZIP은 여러 파일과 폴더를 하나로 묶고 항목별로 압축하는 형식입니다."
+    },
+    "rar": {
+      "desc": "RAR는 높은 압축률, 복구 정보, 분할 압축을 지원하는 압축 파일 형식입니다."
+    },
+    "7z": {
+      "desc": "7Z는 높은 압축률과 AES-256 암호화를 지원하는 개방형 압축 파일 형식입니다."
+    },
+    "tar": {
+      "desc": "TAR는 여러 파일과 폴더를 압축 없이 하나로 묶는 형식입니다. 권한, 소유자, 수정 시각이 유지됩니다."
+    },
+    "dxf": {
+      "desc": "DXF는 CAD 프로그램끼리 도면을 주고받는 형식입니다. 2D·3D 개체, 레이어, 블록, 곡선을 담습니다."
+    },
+    "ttf": {
+      "desc": "TTF는 글자 윤곽, 문자 매핑, 자간, 힌팅 정보를 하나의 파일에 담는 글꼴 형식입니다."
+    },
+    "woff2": {
+      "desc": "WOFF2는 TrueType과 OpenType 글꼴을 웹 전송용으로 압축한 글꼴 형식입니다."
+    }
+  },
+  "header": {
+    "homeLabel": "FileFairy 홈",
+    "brandName": "FileFairy",
+    "primaryNavLabel": "메인 메뉴",
+    "mobileNavLabel": "모바일 메인 메뉴",
+    "tools": "도구",
+    "fileConverterTitle": "파일 변환기",
+    "fileConverterDescription": "문서, 이미지, 오디오, 동영상, 압축 파일 등 300개 이상의 형식을 변환합니다.",
+    "toolGroups": {
+      "converters": "변환기",
+      "pdfTools": "PDF 도구",
+      "archives": "압축 파일",
+      "compressImages": "이미지 압축",
+      "websiteCapture": "웹사이트 캡처"
+    },
+    "menuLabel": "메뉴",
+    "openMenu": "메뉴 열기",
+    "closeMenu": "메뉴 닫기",
+    "api": "API"
+  },
+  "hero": {
+    "fileInputLabel": "변환할 파일 선택",
+    "title": {
+      "pair": "{src} → {tgt} 변환기",
+      "source": "{src} 변환기",
+      "target": "{tgt} 형식으로 변환",
+      "default": "파일 변환기"
+    },
+    "subtitle": {
+      "pair": "{src} 파일을 {tgt} 형식으로 온라인에서 변환합니다.",
+      "source": "{src} 파일을 원하는 형식으로 온라인에서 변환합니다.",
+      "default": "파일을 올리고 변환할 형식을 선택하세요. 문서, 이미지, 오디오, 동영상, 압축 파일을 지원합니다."
+    },
+    "operations": {
+      "merge": {
+        "fileInputLabel": "병합할 파일 선택",
+        "heading": "병합할 파일을 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "compress": {
+        "fileInputLabel": "압축할 파일 선택",
+        "heading": "압축할 파일을 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "ocr": {
+        "fileInputLabel": "글자를 읽을 파일 선택",
+        "heading": "글자를 읽을 파일을 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "pdfa": {
+        "fileInputLabel": "PDF/A로 바꿀 파일 선택",
+        "heading": "PDF/A로 바꿀 파일을 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "archiveCreate": {
+        "fileInputLabel": "묶을 파일 선택",
+        "heading": "묶을 파일을 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "archiveExtract": {
+        "fileInputLabel": "풀 압축 파일 선택",
+        "heading": "압축 파일을 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "splitPdf": {
+        "fileInputLabel": "나눌 PDF 선택",
+        "heading": "나눌 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "rotatePdf": {
+        "fileInputLabel": "돌릴 PDF 선택",
+        "heading": "돌릴 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "protectPdf": {
+        "fileInputLabel": "암호를 설정할 PDF 선택",
+        "heading": "암호를 설정할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "unlockPdf": {
+        "fileInputLabel": "암호를 해제할 PDF 선택",
+        "heading": "암호를 해제할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "watermarkPdf": {
+        "fileInputLabel": "워터마크를 넣을 PDF 선택",
+        "heading": "워터마크를 넣을 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "extractPdfPages": {
+        "fileInputLabel": "페이지를 추출할 PDF 선택",
+        "heading": "페이지를 추출할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "deletePdfPages": {
+        "fileInputLabel": "페이지를 삭제할 PDF 선택",
+        "heading": "페이지를 삭제할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      }
+    },
+    "dropzone": {
+      "heading": "변환할 파일을 선택하세요",
+      "hint": "또는 여기에 파일을 놓으세요",
+      "selectFile": "파일 선택",
+      "moreSources": "다른 파일 가져오기",
+      "sourcesMenu": "파일 가져오기",
+      "fromDevice": "기기에서",
+      "fromUrl": "URL에서",
+      "autoDeleted": "파일 자동 삭제",
+      "paidCredits": "충전이나 정기 구독의 크레딧",
+      "dailyCredits": "하루 {count, number}크레딧"
+    }
+  },
+  "home": {
+    "security": {
+      "heading": "보안과 데이터 처리",
+      "intro": "파일은 요청한 변환에만 사용하고 처리 후 삭제합니다.",
+      "tls": {
+        "heading": "전송 암호화",
+        "body": "업로드와 다운로드는 모두 HTTPS로 암호화됩니다."
+      },
+      "sandbox": {
+        "heading": "격리 처리",
+        "body": "브라우저 또는 다른 작업과 분리된 서버 환경에서 변환합니다."
+      },
+      "cleanup": {
+        "heading": "자동 삭제",
+        "body": "원본은 마지막 작업 10분 후, 변환 파일은 다운로드 10분 후(다운로드하지 않으면 1시간 후) 삭제됩니다."
+      }
+    },
+    "api": {
+      "heading": "API와 일괄 작업",
+      "intro": "가져오기, 변환, 내보내기를 하나의 작업으로 묶고 결과를 웹훅으로 받을 수 있습니다.",
+      "copiedAnnouncement": "API 예시를 복사했습니다",
+      "copyLabel": "API 예시 복사",
+      "explore": "API 살펴보기"
+    },
+    "quality": {
+      "heading": "변환 품질",
+      "intro": "변환 결과를 매일 직접 측정합니다.",
+      "measured": {
+        "heading": "매일 품질 비교",
+        "body": "같은 테스트 파일을 널리 쓰이는 변환 도구와 함께 변환해 품질과 속도를 비교합니다."
+      },
+      "options": {
+        "heading": "형식별 옵션",
+        "body": "이미지 품질, 오디오 비트레이트, 동영상 해상도 등 파일에 맞는 옵션을 제공합니다."
+      }
+    }
+  },
+  "infoPages": {
+    "about": {
+      "purpose": {
+        "heading": "파일 변환에 집중한 도구",
+        "body": "FileFairy는 문서, 스프레드시트, 프레젠테이션, 이미지(RAW 포함), 벡터 그래픽, CAD 도면, 오디오, 동영상, 글꼴, 전자책, 압축 파일까지 {count}개 형식을 변환합니다."
+      },
+      "architecture": {
+        "heading": "브라우저 변환과 서버 변환",
+        "body": "일부 형식은 내 기기의 브라우저에서 변환합니다. 나머지는 암호화된 연결로 서버에 보내 격리된 환경에서 변환합니다. 변환한 파일은 다운로드 10분 후, 다운로드하지 않으면 변환 1시간 후 삭제됩니다."
+      },
+      "contact": {
+        "heading": "문의",
+        "page": "문의 페이지"
+      }
+    },
+    "security": {
+      "transport": {
+        "heading": "전송 암호화",
+        "body": "모든 통신은 HTTPS로 암호화합니다. 로그인 상태의 요청에는 위조 요청 방지 검증을, 프로그램에서 호출하는 API에는 권한 범위를 지정한 키를 적용합니다. 지원 형식은 {count}개입니다."
+      },
+      "isolation": {
+        "heading": "격리 처리",
+        "body": "브라우저 변환은 브라우저 안에서만 실행됩니다. 서버 변환은 자원이 제한된 별도 환경에서 입력 검증, 압축 해제 한도, 결과 파일 자동 삭제와 함께 실행됩니다."
+      }
+    },
+    "accessibility": {
+      "conformance": {
+        "heading": "준수 목표",
+        "body": "FileFairy는 데스크톱, 태블릿, 모바일 화면과 라이트·다크 테마에서 웹 콘텐츠 접근성 지침(WCAG) 2.1 AA 수준을 목표로 합니다."
+      },
+      "keyboard": {
+        "heading": "키보드 탐색",
+        "body": "모든 컨트롤을 키보드만으로 조작할 수 있습니다. 바로가기 링크로 <code>#main-content</code>에 바로 이동하고, 모든 대화형 요소에 초점 표시가 나타납니다. 형식 선택기와 탭은 화살표 키와 Tab 키로 이동합니다. 모달 대화상자는 HTML 기본 <code>'<'dialog></code>로 초점을 가두고 <code>Escape</code> 키로 닫습니다."
+      },
+      "landmarks": {
+        "heading": "화면 낭독기",
+        "body": "각 페이지는 <code>'<'header></code>, <code>'<'nav></code>, <code>'<'main></code>, <code>'<'footer></code> 랜드마크와 <code>h1</code>부터 <code>h3</code>까지 순서대로 이어지는 제목 수준을 제공합니다. 모든 입력란과 선택기에는 <code>'<'label htmlFor></code> 연결이, 아이콘만 있는 컨트롤에는 설명이 있는 <code>aria-label</code> 이름이 있습니다. 변환 진행률과 클립보드 복사 결과는 polite 상태 영역으로 알립니다."
+      },
+      "contrast": {
+        "heading": "색 대비, 움직임, 확대",
+        "body": "글자는 4.5:1 이상, 입력란의 테두리는 3:1 이상의 명암비를 라이트·다크 팔레트 모두에서 유지합니다. 버튼은 테두리가 아니라 적힌 글자로 알아볼 수 있습니다. 입력 컨트롤의 글자 크기는 16px 이상이라 모바일 브라우저가 화면을 확대하지 않고, 주요 버튼과 아이콘 버튼은 44px 터치 영역을 제공합니다. 390px 너비와 200% 확대에서도 가로 스크롤 없이 배치가 바뀝니다. 꼭 필요하지 않은 움직임은 <code>prefers-reduced-motion</code> 설정을 따릅니다."
+      },
+      "feedback": {
+        "heading": "의견 보내기",
+        "body": "FileFairy 페이지나 API 도구에서 접근성 문제를 발견하면 아래 이메일로 제보할 수 있습니다. 재현 후 수정합니다.",
+        "link": "support@aquilaxk.site (접근성 의견)"
+      }
+    },
+    "contact": {
+      "heading": "이메일 문의",
+      "intro": "서비스 이용 질문과 기술 문의를 아래 주소로 받습니다.",
+      "email": {
+        "heading": "지원 이메일",
+        "body": "일반 문의, API 연동 질문, 요금제 문의를 접수합니다."
+      },
+      "bugs": {
+        "heading": "버그 신고",
+        "body": "변환 오류는 재현 순서와 민감하지 않은 예시 파일을 함께 보내면 확인합니다.",
+        "link": "버그 신고 메일 보내기"
+      }
+    }
+  },
+  "languageSwitcher": {
+    "label": "언어",
+    "currentLabel": "언어: {language}"
+  },
+  "layout": {
+    "skipToContent": "본문 바로가기"
+  },
+  "legal": {
+    "effective": "시행일 {date}",
+    "contents": "목차",
+    "englishFallbackNotice": "이 문서는 영문으로 제공됩니다."
+  },
+  "meta": {
+    "site": {
+      "title": "FileFairy | 온라인 파일 변환기",
+      "description": "문서, 스프레드시트, 이미지, 오디오, 동영상, 압축 파일을 온라인에서 변환합니다. 전송은 암호화되고 파일은 처리 후 자동 삭제됩니다."
+    },
+    "home": {
+      "title": "FileFairy | 온라인 파일 변환기",
+      "description": "문서, 스프레드시트, 이미지, 오디오, 동영상, 압축 파일을 온라인에서 변환합니다. 전송은 암호화되고 파일은 처리 후 자동 삭제됩니다."
+    },
+    "auth": {
+      "title": "로그인 | FileFairy",
+      "description": "로그인하거나 계정을 만들어 API 키, 웹훅, 변환 기록을 관리하세요."
+    },
+    "dashboard": {
+      "title": "대시보드 | FileFairy",
+      "description": "FileFairy 계정의 API 키, 변환한 파일, 웹훅 전송, 사용량 한도를 관리합니다."
+    },
+    "apiDocs": {
+      "title": "API 문서 | FileFairy",
+      "description": "FileFairy API 문서입니다. 기본 URL, API 키, 오류, 한도와 엔드포인트별 요청·응답을 설명합니다."
+    },
+    "converter": {
+      "title": "{title} | FileFairy"
+    },
+    "legal": {
+      "title": "{title} | FileFairy"
+    },
+    "notFound": {
+      "title": "페이지를 찾을 수 없습니다 | FileFairy",
+      "description": "주소가 잘못되었거나 페이지가 옮겨졌습니다."
+    },
+    "passwordReset": {
+      "title": "비밀번호 재설정 | FileFairy",
+      "description": "FileFairy 계정의 비밀번호를 다시 설정하거나 이메일 주소를 확인합니다."
+    },
+    "emailVerification": {
+      "title": "이메일 주소 확인 | FileFairy",
+      "description": "FileFairy 계정의 이메일 주소를 확인합니다."
+    },
+    "pricing": {
+      "title": "요금 | FileFairy",
+      "description": "FileFairy는 무료로 쓸 수 있습니다. 변환에 쓰는 크레딧, 무료 일일 크레딧, 충전과 정기 구독, 요금제별 한도를 확인하세요."
+    }
+  },
+  "options": {
+    "modal": {
+      "heading": "변환 옵션",
+      "subtitle": "{filename} ({src} → {tgt})",
+      "targetFallback": "대상",
+      "close": "옵션 닫기",
+      "noOptions": "이 형식 조합에는 설정할 옵션이 없습니다.",
+      "reset": "초기화",
+      "apply": "옵션 적용"
+    },
+    "trim": {
+      "start": "자르기 시작(HH:MM:SS)",
+      "end": "자르기 끝(HH:MM:SS)"
+    },
+    "image": {
+      "heading": "이미지 설정",
+      "width": "너비(px)",
+      "height": "높이(px)",
+      "original": "원본",
+      "fit": "크기 조정 방식",
+      "fitAuto": "자동(크기를 바꿀 때 비율 유지)",
+      "fitChoices": {
+        "contain": "비율 유지하며 맞춤",
+        "cover": "비율 유지하며 채움",
+        "fill": "늘려서 채움",
+        "inside": "안쪽에 맞춤"
+      },
+      "quality": "압축 품질",
+      "stripMetadata": "EXIF, GPS, 카메라 메타데이터 제거"
+    },
+    "video": {
+      "heading": "동영상 스트림 설정",
+      "codec": "동영상 코덱",
+      "codecAuto": "자동(형식 기본값)",
+      "codecs": {
+        "h264": "H.264 (AVC)",
+        "hevc": "H.265 (HEVC)",
+        "vp9": "VP9",
+        "av1": "AV1",
+        "prores": "Apple ProRes"
+      },
+      "fps": "프레임 속도(FPS)",
+      "fpsKeep": "원본 프레임 속도 유지",
+      "fpsValue": "{fps}fps",
+      "maxWidth": "최대 너비(px)",
+      "maxHeight": "최대 높이(px)",
+      "original": "원본"
+    },
+    "audio": {
+      "heading": "오디오 스트림 설정",
+      "codec": "오디오 코덱",
+      "codecAuto": "형식에 맞게 자동",
+      "codecs": {
+        "aac": "AAC",
+        "mp3": "MP3",
+        "opus": "Opus",
+        "flac": "FLAC(무손실)",
+        "vorbis": "Vorbis",
+        "pcm": "PCM 16비트"
+      },
+      "bitrate": "오디오 비트레이트",
+      "bitrateAuto": "자동(형식 기본값)",
+      "kbps": "{value}kbps",
+      "sampleRate": "샘플 레이트",
+      "sampleRateKeep": "원본 샘플 레이트 유지",
+      "hertz": "{value}Hz",
+      "channels": "채널",
+      "channelsKeep": "원본 채널 유지",
+      "channelChoices": {
+        "mono": "모노(1.0)",
+        "stereo": "스테레오(2.0)",
+        "surround51": "서라운드(5.1)",
+        "surround71": "서라운드(7.1)"
+      },
+      "gain": "출력 음량"
+    },
+    "document": {
+      "heading": "문서와 페이지 레이아웃",
+      "pages": "페이지 범위",
+      "pagesPlaceholder": "전체 페이지(예: 1-5)",
+      "orientation": "용지 방향",
+      "orientationAuto": "자동(원본과 같게)",
+      "portrait": "세로",
+      "landscape": "가로",
+      "ocrAutomatic": "검색 가능한 XML로 변환할 때는 OCR이 자동으로 실행됩니다.",
+      "ocrEnable": "OCR 문자 인식 사용",
+      "ocrDeskew": "기울어진 페이지 바로 세우기",
+      "ocrDeskewHelp": "기울어진 스캔을 수평으로 돌려 저장합니다. 텍스트 추출 순서가 바르게 됩니다.",
+      "ocrLanguage": "OCR 언어",
+      "ocrLanguages": {
+        "eng": "영어",
+        "auto": "자동 감지",
+        "kor": "한국어",
+        "jpn": "일본어",
+        "chi_sim": "중국어(간체)",
+        "deu": "독일어",
+        "fra": "프랑스어",
+        "spa": "스페인어"
+      },
+      "pdfOptimize": "PDF 최적화",
+      "pdfOptimizeAuto": "기본값",
+      "pdfOptimizeProfiles": {
+        "web": "웹 (150 DPI)",
+        "print": "인쇄 (300 DPI)",
+        "archive": "문서 보관용",
+        "max": "최대 압축 (72 DPI)"
+      },
+      "pdfa": "PDF/A 적합성",
+      "pdfaProfiles": {
+        "pdfa-1b": "PDF/A-1b",
+        "pdfa-2b": "PDF/A-2b",
+        "pdfa-3b": "PDF/A-3b"
+      }
+    },
+    "password": {
+      "zipConstraint": "ZIP 비밀번호는 영문, 숫자, 기호, 공백으로 최대 99자까지 쓸 수 있습니다.",
+      "placeholder": "비밀번호가 필요 없으면 비워 두세요",
+      "encrypt": {
+        "heading": "압축 파일 암호화",
+        "label": "출력 압축 파일 비밀번호({tgt})",
+        "helper": "만든 압축 파일을 보호할 AES-256 비밀번호입니다. 선택 사항입니다."
+      },
+      "reencrypt": {
+        "heading": "압축 파일 비밀번호와 재암호화",
+        "label": "압축 파일 비밀번호({src} → {tgt})",
+        "sourceFallback": "원본",
+        "helper": "암호화된 {src} 압축 파일을 열고, 결과 {tgt} 압축 파일을 이 비밀번호로 암호화합니다."
+      },
+      "decrypt": {
+        "heading": "PDF 암호 해제",
+        "label": "열기 비밀번호(PDF)",
+        "helper": "원본 PDF에 열기 비밀번호가 걸려 있으면 입력하세요."
+      },
+      "errors": {
+        "zipCharset": "ZIP 비밀번호는 영문, 숫자, 기호, 공백으로 1~99자만 쓸 수 있습니다.",
+        "forbiddenChars": "비밀번호에는 줄바꿈이나 쓸 수 없는 문자를 넣을 수 없습니다.",
+        "tooLong": "비밀번호는 256자 이하여야 합니다."
+      }
+    },
+    "data": {
+      "heading": "표와 구조화 데이터",
+      "delimiter": "필드 구분 기호",
+      "delimiterAuto": "자동(형식에 맞게)",
+      "delimiters": {
+        "comma": "쉼표(,)",
+        "semicolon": "세미콜론(;)",
+        "tab": "탭(\\t)",
+        "pipe": "세로 막대(|)"
+      },
+      "sheetIndex": "워크시트 번호(0부터)",
+      "sheetIndexPlaceholder": "0(첫 번째 시트)"
+    },
+    "archive": {
+      "heading": "압축 설정",
+      "level": "압축 수준",
+      "levelValue": "{level}단계"
+    },
+    "vectorize": {
+      "heading": "벡터화 설정",
+      "preset": "프리셋",
+      "presetChoices": {
+        "none": "사용 안 함",
+        "bw": "흑백",
+        "poster": "포스터",
+        "photo": "사진"
+      },
+      "presetDescriptions": {
+        "bw": "흑백 선화에 알맞습니다.",
+        "poster": "색이 적은 평면 그래픽에 알맞습니다.",
+        "photo": "사진에 알맞습니다."
+      },
+      "mode": "곡선 방식",
+      "modeChoices": {
+        "spline": "스플라인",
+        "polygon": "다각형",
+        "pixel": "픽셀"
+      },
+      "modeDescriptions": {
+        "spline": "부드러운 곡선으로 그립니다.",
+        "polygon": "곧은 모서리로 그립니다.",
+        "pixel": "픽셀 경계를 그대로 살립니다. 픽셀 아트에 알맞습니다."
+      },
+      "hierarchical": "레이어 구성",
+      "hierarchicalChoices": {
+        "stacked": "겹침",
+        "cutout": "컷아웃"
+      },
+      "hierarchicalDescriptions": {
+        "stacked": "아래부터 면을 겹쳐 쌓습니다.",
+        "cutout": "인접 경계를 공유해 틈새 없는 모자이크로 만듭니다."
+      },
+      "advanced": "고급 설정",
+      "fieldWithUnit": "{field}({unit})",
+      "unitPixels": "px",
+      "unitBits": "비트",
+      "unitStep": "단계",
+      "unitColors": "색",
+      "unitDecimals": "자리",
+      "filterSpeckle": "잡티 제거",
+      "filterSpeckleHint": "이 크기보다 작은 조각은 버립니다({min}~{max}픽셀). 스캔이나 JPEG 노이즈를 없애려면 값을 올리세요.",
+      "colorPrecision": "색 정밀도",
+      "colorPrecisionHint": "RGB 채널마다 쓰는 유효 비트 수입니다({min}~{max}). 값을 낮추면 색이 줄고 면이 단순해집니다.",
+      "colorPrecisionNotApplied": "흑백 선화 프리셋은 두 색으로만 그려서 적용되지 않습니다.",
+      "gradientStep": "그라데이션 간격",
+      "gradientStepHint": "그라데이션 층을 나누는 색상 차이입니다({min}~{max}). 값을 올리면 완만한 그라데이션이 한 면으로 합쳐집니다.",
+      "gradientStepNotApplied": "색상 클러스터 방식에만 적용됩니다.",
+      "maxColors": "최대 색상 수",
+      "maxColorsOff": "제한 없음",
+      "maxColorsHint": "OKLab 색공간에서 출력 팔레트를 이 색상 수 이하로 줄이고 인접한 같은 색 면을 합칩니다({min}~{max}).",
+      "maxColorsNotApplied": "흑백 방식이거나 고정 팔레트가 지정된 경우에는 적용되지 않습니다.",
+      "simplify": "단순화",
+      "simplifyOff": "사용 안 함",
+      "simplifyHint": "이 거리(픽셀) 안에서 곡선을 가장 적은 점으로 맞춥니다. 1에서 2.5 사이로 넣으면 파일이 작아집니다.",
+      "simplifyNotApplied": "스플라인 곡선 방식에만 적용됩니다.",
+      "pathPrecision": "좌표 소수 자리",
+      "pathPrecisionHint": "SVG 경로 좌표를 기록할 소수점 아래 자리수입니다({min}~{max}).",
+      "adaptive": "적응형 흑백 임계값",
+      "adaptiveHint": "그림자나 조명 얼룩이 있는 스캔본에서 지역 평균 밝기를 기준으로 흑백 선을 분리합니다.",
+      "adaptiveNotApplied": "흑백 선화 방식에만 적용됩니다."
+    }
+  },
+  "plans": {
+    "fileLimit": "파일당 최대 {size}",
+    "exactBytes": "{count, number}바이트",
+    "tooLarge": "파일 크기({size})가 {plan, select, anonymous {비로그인 이용} free {무료 요금제} other {유료 요금제}}의 한도({limit})를 넘었습니다.",
+    "nextPlanAllows": "유료 요금제에서는 최대 {limit}까지 변환할 수 있습니다.",
+    "tier": {
+      "free": "무료",
+      "paid": "유료"
+    }
+  },
+  "queue": {
+    "status": {
+      "converting": "변환 중입니다...",
+      "empty": "대기열에 파일이 없습니다",
+      "oversize": "파일 {count, number}개가 변환 크기 한도를 넘었습니다. 계속하려면 해당 파일을 제거하세요.",
+      "unconvertible": "파일 {count, number}개를 변환할 수 없습니다. 계속하려면 해당 파일을 제거하세요.",
+      "chooseFormat": "계속하려면 출력 형식을 선택하세요",
+      "fixOptions": "계속하려면 비밀번호 옵션이나 출력 형식을 확인하세요.",
+      "complete": "파일 {count, number}개를 변환했습니다",
+      "failed": "파일 {count, number}개를 변환하지 못했습니다. 계속하려면 다시 변환하거나 제거하세요.",
+      "ready": "파일 {count, number}개를 변환할 준비가 됐습니다"
+    },
+    "convertAllTo": "모두 변환할 형식",
+    "chooseFormat": "형식 선택",
+    "convertAllTitle": "호환되는 모든 파일을 변환할 형식",
+    "filesInQueue": "대기열의 파일 {count, number}개",
+    "clearAll": "모두 지우기",
+    "dismissZipError": "압축 오류 닫기",
+    "addMore": "파일 추가",
+    "downloadAll": "모두 다운로드(.zip)",
+    "converting": "변환 중...",
+    "convert": "변환하기",
+    "row": {
+      "unchanged": "이미 최적화돼 있습니다",
+      "uploadingLabel": "{name} 업로드 중",
+      "convertingLabel": "{name} 변환 중",
+      "uploading": "업로드 중...",
+      "done": "완료",
+      "download": "다운로드",
+      "failed": "실패",
+      "targetLabel": "{name}: {src} 파일을 {tgt} 형식으로 변환, {state, select, uploading {업로드 중} converting {변환 중} completed {완료} failed {실패} blocked {변환할 수 없음} other {준비됨}}",
+      "chooseTargetLabel": "{name}: {src} 파일의 변환 형식 선택",
+      "selectFormat": "형식 선택",
+      "selectorTitle": "{format} 변환 대상 형식",
+      "optionsLabel": "{name} 변환 옵션",
+      "cancelLabel": "{name} 취소",
+      "removeLabel": "{name} 제거",
+      "options": "옵션",
+      "emptyFile": "파일 크기가 0바이트여서 변환할 수 없습니다.",
+      "unsupportedFormat": "{format} 형식은 변환을 지원하지 않습니다.",
+      "unsupportedFile": "지원하지 않는 파일 형식입니다."
+    },
+    "label": "변환할 파일"
+  },
+  "tools": {
+    "label": "작업 파일",
+    "actions": {
+      "merge": "병합",
+      "archive-create": "압축하기",
+      "archive-extract": "풀기",
+      "split": "나누기",
+      "rotate": "돌리기",
+      "protect": "암호 설정",
+      "unlock": "암호 해제",
+      "watermark": "워터마크 추가",
+      "extract-pages": "페이지 추출",
+      "delete-pages": "페이지 삭제"
+    },
+    "running": "처리 중입니다",
+    "cancel": "취소",
+    "status": {
+      "ready": "파일 {count}개가 준비됐습니다",
+      "needTwo": "PDF를 두 개 이상 올리세요",
+      "done": "완료",
+      "skipped": "{count}개는 이 도구에서 쓸 수 없는 형식이라 제외했습니다",
+      "surplus": "이 도구는 파일을 하나씩만 처리해서 {count}개는 제외했습니다",
+      "oversize": "올릴 수 없는 파일이 있습니다",
+      "needRanges": "나눌 페이지 범위를 입력하세요",
+      "needPassword": "옵션에서 암호를 입력하세요",
+      "needUnlockPassword": "옵션에서 문서 암호를 입력하세요",
+      "needWatermark": "옵션에서 워터마크 텍스트를 입력하세요",
+      "needPages": "옵션에서 페이지 범위를 입력하세요",
+      "empty": "내용이 없는 파일이 있습니다",
+      "tooMany": "한 번에 파일 {max}개까지 처리할 수 있습니다",
+      "tooLarge": "한 번에 합쳐서 {size}까지 처리할 수 있습니다"
+    },
+    "row": {
+      "moveUp": "{name} 위로 옮기기",
+      "moveDown": "{name} 아래로 옮기기",
+      "remove": "{name} 삭제"
+    },
+    "result": {
+      "label": "결과",
+      "downloadAll": "모두 받기",
+      "files": "파일 {count}개",
+      "startOver": "처음부터",
+      "downloadName": "{name} 내려받기"
+    },
+    "options": {
+      "label": "{tool} 옵션",
+      "format": {
+        "label": "압축 형식",
+        "zip": "ZIP",
+        "7z": "7Z",
+        "tar": "TAR",
+        "tarGz": "TAR.GZ",
+        "tarBz2": "TAR.BZ2"
+      },
+      "split": {
+        "label": "나누는 방법",
+        "every": "페이지마다 나누기",
+        "everyN": "N페이지 단위로 나누기",
+        "everyNLabel": "파일당 페이지 수",
+        "ranges": "범위로 나누기",
+        "rangesLabel": "페이지 범위",
+        "rangesHint": "1-3,5",
+        "rangesHelp": "쉼표로 나눈 범위마다 파일이 하나씩 만들어집니다."
+      },
+      "rotate": {
+        "label": "방향",
+        "r90": "시계 방향으로 90도",
+        "r180": "180도",
+        "r270": "시계 반대 방향으로 90도",
+        "pagesLabel": "페이지",
+        "pagesHint": "모든 페이지",
+        "pagesHelp": "비워 두면 모든 페이지를 돌립니다. 예: 1-3,5"
+      },
+      "protect": {
+        "userPassword": "열기 암호",
+        "ownerPassword": "소유자 암호",
+        "keyLength": "암호화 방식",
+        "key128": "128비트 AES",
+        "key256": "256비트 AES",
+        "permissions": "허용 권한",
+        "permPrint": "인쇄 허용",
+        "permCopy": "텍스트·이미지 복사 허용",
+        "permModify": "문서 수정 허용"
+      },
+      "unlock": {
+        "password": "암호",
+        "confirmRights": "이 문서를 수정할 권한이 있습니다"
+      },
+      "watermark": {
+        "text": "워터마크 텍스트",
+        "textHint": "기밀, 초안 등",
+        "opacity": "투명도",
+        "position": "위치",
+        "posCenter": "가운데",
+        "posTile": "전체 반복 배치",
+        "posTopRight": "오른쪽 위",
+        "posBottomRight": "오른쪽 아래",
+        "rotation": "회전 각도(°)",
+        "pages": "적용 페이지",
+        "pagesHint": "모든 페이지 (예: 1-3,5)"
+      },
+      "pages": {
+        "label": "페이지 번호 또는 범위",
+        "hint": "1-3,5",
+        "help": "쉼표로 나눈 페이지 번호나 범위입니다."
+      },
+      "password": {
+        "label": "암호",
+        "hint": "암호 (암호화된 경우)"
+      }
+    }
+  },
+  "siteLinks": {
+    "pdfConverter": "PDF 변환기",
+    "imageConverter": "이미지 변환기",
+    "videoConverter": "동영상 변환기",
+    "audioConverter": "오디오 변환기",
+    "archiveConverter": "압축 파일 변환기",
+    "spreadsheetConverter": "스프레드시트 변환기",
+    "pdfOcr": "PDF OCR",
+    "compressPdf": "PDF 압축",
+    "compressPng": "PNG 압축",
+    "compressJpg": "JPG 압축",
+    "mergePdf": "PDF 병합",
+    "splitPdf": "PDF 나누기",
+    "rotatePdf": "PDF 회전",
+    "convertToPdfA": "PDF/A로 변환",
+    "archiveCreate": "압축 파일 만들기",
+    "archiveExtract": "압축 풀기",
+    "protectPdf": "PDF 암호 설정",
+    "unlockPdf": "PDF 암호 해제",
+    "watermarkPdf": "PDF 워터마크",
+    "extractPdfPages": "PDF 페이지 추출",
+    "deletePdfPages": "PDF 페이지 삭제",
+    "saveWebsiteAsPdf": "웹사이트 PDF 저장",
+    "websitePngScreenshot": "웹사이트 PNG 스크린샷",
+    "websiteJpgScreenshot": "웹사이트 JPG 스크린샷",
+    "formats": "파일 형식",
+    "apiDocs": "API 문서",
+    "dashboard": "대시보드",
+    "aboutUs": "서비스 소개",
+    "privacy": "개인정보 처리방침",
+    "terms": "이용약관",
+    "refunds": "환불 정책",
+    "dpa": "개인정보 처리위탁 약관",
+    "acceptableUse": "이용 제한 정책",
+    "security": "보안",
+    "accessibility": "접근성",
+    "contact": "문의",
+    "pricing": "요금",
+    "apiKeys": "API 키"
+  },
+  "slugPages": {
+    "info": {
+      "contact": {
+        "title": "문의",
+        "description": "지원 형식, 변환 결과, API 연동, 계정과 결제 문의를 이메일로 받습니다."
+      },
+      "about": {
+        "title": "서비스 소개",
+        "description": "FileFairy는 문서, 이미지, 오디오, 동영상, 데이터, 압축 파일을 온라인에서 변환합니다. 대부분은 서버에서, 일부 형식은 브라우저에서 변환합니다."
+      },
+      "security": {
+        "title": "보안 개요",
+        "description": "전송은 암호화하고 작업마다 격리된 환경에서 처리합니다. 변환한 파일은 다운로드 10분 후, 다운로드하지 않으면 변환 1시간 후 삭제됩니다."
+      },
+      "accessibility": {
+        "title": "접근성 안내",
+        "description": "FileFairy의 키보드 탐색, 화면 낭독기 랜드마크, 색 대비, WCAG 2.1 AA 준수 내용을 안내합니다."
+      }
+    },
+    "ocr": {
+      "title": "PDF OCR 변환기",
+      "description": "스캔한 PDF와 이미지의 글자를 인식해 검색하고 선택할 수 있는 PDF로 만듭니다. 인식할 언어는 옵션에서 고를 수 있습니다."
+    },
+    "pdfa": {
+      "title": "PDF/A 변환기",
+      "description": "PDF와 문서를 장기 보관용 PDF/A로 변환합니다. 변환한 파일이 PDF/A 표준에 맞는지 검증합니다."
+    },
+    "pair": {
+      "title": "{src} → {tgt} 변환기",
+      "lead": {
+        "extractAudio": "{src} 파일의 소리를 {tgtFiles} 파일로 온라인에서 추출합니다.",
+        "convert": "{src} 파일을 {tgt} 형식으로 온라인에서 변환합니다."
+      }
+    },
+    "format": {
+      "title": "{name} 변환기",
+      "lead": "{files} 파일을 온라인에서 변환합니다."
+    },
+    "files": {
+      "format": "{name}",
+      "category": {
+        "video": "동영상",
+        "audio": "오디오",
+        "image": "이미지",
+        "document": "문서",
+        "ebook": "전자책",
+        "archive": "압축",
+        "vector": "벡터 이미지",
+        "font": "글꼴",
+        "cad": "CAD 도면",
+        "spreadsheet": "스프레드시트",
+        "presentation": "프레젠테이션",
+        "data": "데이터"
+      },
+      "kind": {
+        "audio": "{name} 오디오",
+        "subtitle": "{name} 자막",
+        "video": "{name} 동영상",
+        "image": "{name} 이미지",
+        "vector": "{name} 벡터 이미지",
+        "document": "{name} 문서",
+        "spreadsheet": "{name} 스프레드시트",
+        "presentation": "{name} 프레젠테이션",
+        "data": "{name} 데이터",
+        "ebook": "{name} 전자책",
+        "archive": "{name} 압축",
+        "font": "{name} 글꼴",
+        "cad": "{name} 도면"
+      }
+    },
+    "merge": {
+      "title": "{format} 병합",
+      "description": "여러 {format} 파일을 온라인에서 하나의 {format} 파일로 합칩니다."
+    },
+    "compress": {
+      "title": "{format} 압축",
+      "description": "{format} 파일의 크기를 온라인에서 줄입니다."
+    },
+    "archiveCreate": {
+      "title": "압축 파일 만들기",
+      "description": "여러 파일을 하나의 압축 파일로 묶습니다."
+    },
+    "archiveExtract": {
+      "title": "압축 풀기",
+      "description": "ZIP, 7Z, RAR, TAR 압축 파일을 풀어서 안의 파일을 받습니다."
+    },
+    "splitPdf": {
+      "title": "PDF 나누기",
+      "description": "PDF를 페이지별로 나눕니다."
+    },
+    "rotatePdf": {
+      "title": "PDF 회전",
+      "description": "PDF 페이지를 원하는 방향으로 돌립니다."
+    },
+    "protectPdf": {
+      "title": "PDF 암호 설정",
+      "description": "PDF에 사용자 암호나 소유자 암호를 설정하고 권한을 제한합니다."
+    },
+    "unlockPdf": {
+      "title": "PDF 암호 해제",
+      "description": "PDF의 암호 보호와 권한 제한을 온라인에서 해제합니다."
+    },
+    "watermarkPdf": {
+      "title": "PDF 워터마크",
+      "description": "PDF 페이지에 텍스트 워터마크를 온라인에서 추가합니다."
+    },
+    "extractPdfPages": {
+      "title": "PDF 페이지 추출",
+      "description": "PDF에서 선택한 페이지만 새 문서로 추출합니다."
+    },
+    "deletePdfPages": {
+      "title": "PDF 페이지 삭제",
+      "description": "PDF에서 필요 없는 페이지를 온라인에서 삭제합니다."
+    },
+    "saveWebsiteAsPdf": {
+      "title": "웹사이트 PDF 저장",
+      "description": "공개된 웹 페이지를 주소로 불러와 PDF로 저장합니다."
+    },
+    "websiteScreenshot": {
+      "title": "웹사이트 {format} 스크린샷",
+      "description": "공개된 웹 페이지를 주소로 불러와 {format} 이미지로 캡처합니다."
+    },
+    "names": {
+      "Video": "동영상",
+      "Audio": "오디오",
+      "Image": "이미지",
+      "Vector": "벡터",
+      "Document": "문서",
+      "Spreadsheet": "스프레드시트",
+      "Archive": "압축 파일",
+      "Presentation": "프레젠테이션",
+      "Ebook": "전자책",
+      "Data": "데이터",
+      "Font": "글꼴",
+      "CAD": "CAD"
+    },
+    "related": {
+      "pair": "{formats} 형식으로도 바꿀 수 있습니다.",
+      "format": "{formats} 등으로 바꿀 수 있습니다."
+    },
+    "options": "{count, plural, =1 {{subjects} 옵션을 정할 수 있습니다.} other {옵션에서 {subjects} 등을 정할 수 있습니다.}}",
+    "subjects": {
+      "imageSize": "이미지 크기",
+      "quality": "품질",
+      "metadata": "메타데이터 제거",
+      "videoCodec": "동영상 코덱",
+      "frameRate": "프레임 속도",
+      "resolution": "해상도",
+      "bitrate": "비트레이트",
+      "sampleRate": "샘플레이트",
+      "channels": "오디오 채널",
+      "pages": "페이지 범위",
+      "ocr": "문자 인식",
+      "password": "비밀번호",
+      "compression": "압축 수준"
+    }
+  },
+  "theme": {
+    "toLight": "라이트 모드로 바꾸기",
+    "toDark": "다크 모드로 바꾸기"
+  },
+  "notFound": {
+    "code": "404",
+    "title": "{route, select, other {페이지를 찾을 수 없습니다.}}",
+    "description": "주소가 잘못되었거나 페이지가 옮겨졌습니다."
+  },
+  "urlImport": {
+    "heading": "URL로 파일 추가",
+    "intro": "{size} 이하 파일의 직접 링크(http 또는 https)를 입력하세요",
+    "close": "대화상자 닫기",
+    "label": "파일 URL",
+    "cancel": "닫기",
+    "fetching": "가져오는 중...",
+    "submit": "파일 가져오기",
+    "invalidUrl": "http:// 또는 https://로 시작하는 전체 링크를 입력하세요.",
+    "networkError": "링크가 올바르지 않거나 연결이 끊겼습니다. 다시 확인하세요."
+  },
+  "userNav": {
+    "dashboard": "대시보드",
+    "logIn": "로그인",
+    "signUp": "회원가입"
+  },
+  "formatCategories": {
+    "image": "이미지",
+    "document": "문서",
+    "archive": "압축 파일",
+    "video": "동영상",
+    "audio": "오디오",
+    "subtitle": "자막",
+    "ebook": "전자책",
+    "spreadsheet": "스프레드시트",
+    "presentation": "프레젠테이션",
+    "data": "데이터·표",
+    "vector": "벡터",
+    "font": "글꼴",
+    "cad": "CAD·3D"
+  },
+  "formatDescriptions": {
+    "mp3": "MPEG-1 Audio Layer III. 가장 널리 쓰이는 표준 손실 압축 오디오 형식입니다.",
+    "wav": "웨이브폼 오디오 파일 형식. 비압축 선형 PCM 오디오입니다.",
+    "aac": "Advanced Audio Coding. MP3를 잇는 고효율 오디오 형식입니다.",
+    "flac": "Free Lossless Audio Codec. 원본과 비트 단위까지 같은 무손실 오디오 압축입니다.",
+    "ogg": "Vorbis나 Opus 압축을 사용하는 개방형 컨테이너 형식입니다.",
+    "wma": "Windows Media Audio 독자 오디오 형식입니다.",
+    "m4a": "Apple 기기와 iTunes에서 주로 쓰는 MPEG-4 오디오 컨테이너입니다.",
+    "opus": "대화형 음성과 음악 스트리밍을 위한 IETF 표준 코덱입니다.",
+    "aiff": "Apple이 비압축 PCM용으로 개발한 오디오 교환 파일 형식입니다.",
+    "aif": "오디오 교환 파일 형식(AIFF)의 다른 확장자입니다.",
+    "alac": "무손실 오디오 보관을 위한 Apple Lossless 오디오 코덱입니다.",
+    "amr": "모바일 음성 녹음에 최적화된 적응형 다중 전송률 오디오 코덱입니다.",
+    "au": "Sun Microsystems·NeXT 오디오 파일 형식입니다.",
+    "caf": "다채널 오디오와 대용량 파일을 다루는 Apple Core Audio 형식입니다.",
+    "dts": "Digital Theater Systems 다채널 서라운드 오디오입니다.",
+    "ac3": "Dolby Digital(Audio Coding 3) 서라운드 사운드 표준입니다.",
+    "mka": "Matroska 개방형 표준 멀티미디어 오디오 컨테이너입니다.",
+    "ra": "RealNetworks의 RealAudio 스트리밍 형식입니다.",
+    "voc": "Creative Sound Blaster VOC 오디오 형식입니다.",
+    "mid": "악기 연주 정보를 담은 MIDI 악보 트랙입니다.",
+    "midi": "신시사이저 시퀀싱 데이터를 담은 표준 MIDI 파일입니다.",
+    "ape": "빠른 무손실 오디오 압축 형식인 Monkey's Audio입니다.",
+    "mpc": "고음질 서브밴드 오디오 코덱인 Musepack입니다.",
+    "spx": "음성 통신용으로 설계된 특허 부담 없는 음성 코덱 Speex입니다.",
+    "mp4": "MPEG-4 Part 14. 가장 널리 쓰이는 표준 디지털 동영상 컨테이너입니다.",
+    "webm": "VP8, VP9, AV1을 사용하는 로열티 없는 HTML5 동영상 컨테이너입니다.",
+    "mkv": "여러 동영상, 오디오, 자막 스트림을 담는 Matroska 멀티미디어 컨테이너입니다.",
+    "avi": "Microsoft가 개발한 Audio Video Interleave 컨테이너입니다.",
+    "mov": "Apple QuickTime 동영상 컨테이너입니다.",
+    "wmv": "Microsoft Windows Media Video 형식입니다.",
+    "flv": "Adobe Flash Video 스트리밍 형식입니다.",
+    "3gp": "휴대전화용 3GPP 동영상 컨테이너입니다.",
+    "3g2": "CDMA 이동통신망용 3GPP2 컨테이너 표준입니다.",
+    "ts": "디지털 방송용 MPEG-2 전송 스트림입니다.",
+    "mts": "캠코더에서 쓰는 AVCHD 고화질 동영상 형식입니다.",
+    "m2ts": "블루레이 디스크의 BDAV MPEG-2 전송 스트림입니다.",
+    "vob": "MPEG-2 스트림과 AC3 오디오를 담은 DVD 동영상 개체(VOB) 컨테이너입니다.",
+    "ogv": "Theora 동영상 압축을 사용하는 Ogg 동영상 컨테이너입니다.",
+    "m4v": "iTunes 동영상에 주로 쓰이는 Apple MPEG-4 동영상 형식입니다.",
+    "f4v": "MP4 기반의 Adobe Flash 동영상 형식입니다.",
+    "asf": "디지털 오디오·동영상 스트리밍을 위한 Microsoft Advanced Systems Format입니다.",
+    "rm": "RealNetworks의 구형 RealMedia 스트리밍 형식입니다.",
+    "rmvb": "가변 비트레이트 RealMedia 동영상입니다.",
+    "divx": "MPEG-4 Part 2 기반의 고압축 동영상 코덱입니다.",
+    "xvid": "오픈 소스 MPEG-4 동영상 코덱 컨테이너입니다.",
+    "mpg": "MPEG에서 표준화한 동영상 스트림입니다.",
+    "mpeg": "MPEG 디지털 동영상 방송 형식입니다.",
+    "m2v": "MPEG-2 동영상만 담은 기본 스트림입니다.",
+    "h264": "AVC(Advanced Video Coding) 원시 비트스트림입니다.",
+    "h265": "HEVC(High Efficiency Video Coding) 원시 비트스트림입니다.",
+    "hevc": "고효율 동영상 코딩 표준인 HEVC입니다.",
+    "av1": "웹 동영상을 위한 로열티 없는 개방형 동영상 코딩 형식입니다.",
+    "webpvideo": "움직이는 WebP 그래픽과 모션 시퀀스입니다.",
+    "pdf": "Portable Document Format. 레이아웃이 고정된 업계 표준 문서 형식입니다.",
+    "docx": "스타일과 표를 모두 담는 Microsoft Word OpenXML 문서 형식입니다.",
+    "doc": "구형 바이너리 Microsoft Word 문서 형식입니다.",
+    "docm": "매크로를 포함할 수 있는 Microsoft Word OpenXML 문서입니다.",
+    "dotx": "서식이 미리 정해진 문서 구조를 위한 Word 서식 파일입니다.",
+    "dot": "구형 Word 서식 파일입니다.",
+    "rtf": "텍스트 서식과 글꼴 표를 담는 플랫폼 간 문서 형식입니다.",
+    "odt": "LibreOffice와 OpenOffice에서 쓰는 OASIS OpenDocument 텍스트 표준입니다.",
+    "ott": "구조화된 오피스 문서를 만들기 위한 OpenDocument 텍스트 서식 파일입니다.",
+    "fodt": "하나의 평면 XML 파일로 저장한 OpenDocument 텍스트입니다.",
+    "txt": "서식이 없는 표준 일반 텍스트 문서입니다.",
+    "text": "일반 텍스트 파일 표준입니다.",
+    "md": "일반 텍스트 서식 문법을 쓰는 경량 마크업 언어입니다.",
+    "html": "HyperText Markup Language. 웹 페이지의 표준 문서 형식입니다.",
+    "htm": "확장자를 줄여 쓴 HTML 파일입니다.",
+    "xhtml": "XML 규칙에 따라 엄격하게 검증되는 HTML 문서입니다.",
+    "pages": "Apple iWork Pages 워드프로세서 문서입니다.",
+    "wpd": "Corel WordPerfect 구형 워드프로세서 문서입니다.",
+    "wps": "Microsoft Works 워드프로세서 문서입니다.",
+    "rst": "Python Sphinx와 Docutils에서 쓰는 구조화 텍스트 마크업입니다.",
+    "tex": "수학과 학술 논문을 위한 TeX/LaTeX 조판 원본 문서입니다.",
+    "latex": "LaTeX 출판용 매크로 패키지 문서입니다.",
+    "djvu": "스캔한 책과 고해상도 텍스트를 위해 설계된 고밀도 압축 형식입니다.",
+    "abw": "오픈 소스 워드프로세서 AbiWord의 XML 파일입니다.",
+    "zabw": "GZ로 압축한 AbiWord 문서입니다.",
+    "sdw": "StarOffice StarWriter 워드프로세서 문서입니다.",
+    "sxw": "구형 Sun OpenOffice 1.x 텍스트 문서입니다.",
+    "pdb": "Palm OS 문서 데이터베이스 파일 형식입니다.",
+    "pdfa": "장기 보존용으로 특화된 ISO 표준 PDF입니다.",
+    "xps": "Microsoft XML Paper Specification 고정 레이아웃 문서 형식입니다.",
+    "oxps": "ECMA-388로 표준화된 Open XML Paper Specification입니다.",
+    "eml": "헤더와 본문을 담은 RFC-822 표준 인터넷 이메일 메시지 파일입니다.",
+    "msg": "Microsoft Outlook의 바이너리 복합 파일 이메일 메시지 형식입니다.",
+    "log": "시스템 이벤트를 시간순으로 기록한 텍스트 파일입니다.",
+    "man": "Unix troff/groff 매뉴얼 페이지 문서 형식입니다.",
+    "hocr": "단어 위치 상자와 인식 신뢰도를 담은 hOCR 1.2 개방형 XHTML OCR 출력 형식입니다.",
+    "alto": "텍스트 배치와 OCR 좌표를 위한 미국 의회도서관 표준 ALTO 4.x XML 형식입니다.",
+    "epub": "IDPF의 공식 리플로우형 전자책 표준 형식입니다.",
+    "mobi": "Amazon Kindle Mobipocket 리플로우형 전자책 형식입니다.",
+    "azw": "Amazon Kindle의 독자 전자책 형식입니다.",
+    "azw3": "HTML5와 CSS3 스타일을 지원하는 Kindle Format 8입니다.",
+    "fb2": "구조화된 의미 메타데이터를 담는 러시아의 XML 기반 개방형 전자책 형식입니다.",
+    "ibooks": "Apple Books의 독자 멀티터치 대화형 전자책 형식입니다.",
+    "cbr": "만화책 이미지를 RAR로 묶은 압축 파일입니다.",
+    "cbz": "만화책 이미지를 표준 ZIP으로 묶은 압축 파일입니다.",
+    "cb7": "만화책 이미지를 7-Zip LZMA로 묶은 압축 파일입니다.",
+    "cbt": "만화책 이미지를 tar 아카이브로 묶은 파일입니다.",
+    "lit": "Microsoft Reader의 압축 전자책 형식입니다.",
+    "lrf": "Sony 전자책 리더용 BBeB 형식입니다.",
+    "prc": "PalmOS Mobipocket으로 컴파일한 전자책 패키지입니다.",
+    "rb": "NuvoMedia Rocket eBook의 초기 전자책 리더 형식입니다.",
+    "snb": "Shanda Bambook 전자책 패키지 형식입니다.",
+    "tcr": "Psion Series 3 팜톱 컴퓨터용 압축 전자책 형식입니다.",
+    "chm": "Microsoft 컴파일된 HTML 도움말 문서와 온라인 책 파일입니다.",
+    "djv": "스캔 문서 형식 DjVu의 짧은 확장자입니다.",
+    "csv": "쉼표로 값을 구분하는 표 형식의 구조화 데이터입니다.",
+    "tsv": "탭으로 값을 구분하는 구조화 데이터 교환 형식입니다.",
+    "json": "가볍고 널리 쓰이는 데이터 교환 형식인 JavaScript Object Notation입니다.",
+    "yaml": "사람이 읽기 쉬운 데이터 직렬화 표준입니다.",
+    "yml": "YAML 설정·데이터 형식의 짧은 확장자입니다.",
+    "xml": "계층 구조 문서를 위한 Extensible Markup Language입니다.",
+    "toml": "자료형이 있는 표, 배열, 날짜·시간을 지원하는 TOML v1.0.0 설정 형식입니다.",
+    "xlsx": "격자, 수식, 셀을 모두 담는 Microsoft Excel OpenXML 스프레드시트입니다.",
+    "xls": "Microsoft Excel 97-2003의 구형 바이너리 BIFF8 스프레드시트 형식입니다.",
+    "xlsm": "VBA 매크로를 포함할 수 있는 Excel 스프레드시트입니다.",
+    "xltx": "Microsoft Excel OpenXML 스프레드시트 서식 파일입니다.",
+    "xlt": "구형 Microsoft Excel 바이너리 스프레드시트 서식 파일입니다.",
+    "ods": "LibreOffice Calc에서 쓰는 OASIS OpenDocument 스프레드시트 형식입니다.",
+    "ots": "OpenDocument 스프레드시트 서식 파일입니다.",
+    "fods": "압축하지 않은 단일 XML로 표현한 OpenDocument 스프레드시트입니다.",
+    "numbers": "Apple iWork Numbers 스프레드시트 파일입니다.",
+    "sdc": "StarOffice StarCalc 구형 바이너리 스프레드시트입니다.",
+    "dif": "표 형식 스프레드시트를 가져오기 위한 데이터 교환 형식입니다.",
+    "dbf": "dBase 관계형 데이터베이스 관리 시스템의 표 형식입니다.",
+    "wk1": "과거 표준이던 Lotus 1-2-3 스프레드시트 통합 문서입니다.",
+    "wks": "Lotus 1-2-3 Release 1 워크시트 형식입니다.",
+    "wk3": "Lotus 1-2-3 Release 3의 다중 시트 통합 문서입니다.",
+    "wk4": "Lotus 1-2-3 Release 4·5의 다중 시트 통합 문서입니다.",
+    "123": "Lotus 1-2-3 97, 98, Millennium Edition 통합 문서입니다.",
+    "slk": "스프레드시트를 위한 Microsoft SYLK(Symbolic Link) 텍스트 형식입니다.",
+    "qpw": "Corel Quattro Pro 스프레드시트 문서입니다.",
+    "prn": "공백으로 정렬한 인쇄용 스프레드시트 텍스트 출력입니다.",
+    "ndjson": "한 줄에 JSON 값 하나씩 담는 스트리밍용 구조화 데이터입니다.",
+    "jsonl": "레코드를 한 줄씩 처리할 수 있도록 저장하는 형식입니다.",
+    "tab": "탭으로 구분한 텍스트 데이터 표입니다.",
+    "parquet": "고성능 분석과 질의에 최적화된 오픈 소스 열 기반 저장 형식입니다.",
+    "pptx": "Microsoft PowerPoint OpenXML 슬라이드 프레젠테이션 표준입니다.",
+    "ppt": "Microsoft PowerPoint 구형 바이너리 프레젠테이션 형식입니다.",
+    "pptm": "매크로를 포함할 수 있는 Microsoft PowerPoint OpenXML 프레젠테이션입니다.",
+    "potx": "PowerPoint OpenXML 프레젠테이션 서식 파일입니다.",
+    "pot": "구형 PowerPoint 프레젠테이션 서식 파일입니다.",
+    "ppsx": "열면 바로 전체 화면 슬라이드 쇼로 시작하는 PowerPoint 프레젠테이션입니다.",
+    "pps": "구형 PowerPoint 슬라이드 쇼 바이너리 파일입니다.",
+    "odp": "LibreOffice Impress에서 쓰는 OASIS OpenDocument 프레젠테이션 표준입니다.",
+    "otp": "OpenDocument 슬라이드 프레젠테이션 서식 파일입니다.",
+    "fodp": "단일 평면 XML 파일로 된 OpenDocument 프레젠테이션입니다.",
+    "key": "Apple iWork Keynote 프레젠테이션 파일입니다.",
+    "keynotes": "여러 슬라이드를 묶은 Apple Keynote 번들입니다.",
+    "sda": "StarOffice StarDraw 그림 파일입니다. PDF나 페이지 이미지로 변환됩니다.",
+    "sxd": "Sun OpenOffice 1.x 그림 파일입니다. PDF나 페이지 이미지로 변환됩니다.",
+    "sxi": "Sun OpenOffice 1.x Impress 프레젠테이션 슬라이드 파일입니다.",
+    "dps": "WPS Office Kingsoft Presentation 슬라이드 자료입니다.",
+    "shw": "Corel Presentations 슬라이드 쇼 형식입니다.",
+    "presentation": "일반 OpenXML 프레젠테이션 슬라이드 쇼 파일입니다.",
+    "png": "Portable Network Graphics. 알파 투명도를 지원하는 무손실 래스터 형식입니다.",
+    "jpg": "Joint Photographic Experts Group. 사진을 위한 표준 손실 압축 이미지 형식입니다.",
+    "jpeg": "Joint Photographic Experts Group 표준 이미지 형식입니다.",
+    "webp": "무손실과 손실 압축을 모두 지원하는 웹 이미지 형식입니다.",
+    "avif": "AV1 압축을 쓰는 이미지 파일 형식입니다.",
+    "tiff": "Tagged Image File Format. 출판과 인쇄에서 선호하는 고심도 래스터 형식입니다.",
+    "tif": "Tagged Image File Format(TIFF)의 짧은 확장자입니다.",
+    "gif": "애니메이션 프레임과 투명도를 지원하는 그래픽 교환 형식입니다.",
+    "bmp": "비트맵 이미지 파일. 압축하지 않은 표준 래스터 이미지입니다.",
+    "svg": "Scalable Vector Graphics. 해상도와 무관한 XML 기반 2D 벡터 형식입니다.",
+    "ico": "웹사이트 파비콘과 애플리케이션 아이콘에 쓰는 아이콘 형식입니다.",
+    "cur": "Windows 마우스 커서 그래픽 형식입니다.",
+    "heic": "최신 Apple iOS 카메라가 채택한 고효율 이미지 컨테이너 형식입니다.",
+    "heif": "MPEG에서 표준화한 고효율 이미지 파일 형식입니다.",
+    "psd": "레이어가 있는 Adobe Photoshop 래스터 그래픽 문서입니다.",
+    "psb": "최대 300,000픽셀의 대형 문서를 위한 Photoshop Big 형식입니다.",
+    "raw": "디지털 카메라 센서 데이터를 최소한으로만 처리한 원본 이미지입니다.",
+    "cr2": "Canon 디지털 카메라 RAW 이미지 형식 2판입니다.",
+    "cr3": "Canon 디지털 카메라 RAW 이미지 형식 3판입니다.",
+    "nef": "Nikon 디지털 SLR 카메라 RAW 이미지 형식입니다.",
+    "arw": "Sony Alpha 디지털 카메라 RAW 이미지 형식입니다.",
+    "dng": "Adobe의 개방형 표준 디지털 네거티브 RAW 보관 형식입니다.",
+    "orf": "Olympus 카메라 RAW 사진 형식입니다.",
+    "rw2": "Panasonic Lumix 디지털 카메라 RAW 형식입니다.",
+    "pef": "Pentax 전자 파일 카메라 RAW 형식입니다.",
+    "raf": "Fujifilm X-Trans·FinePix 카메라 RAW 사진 형식입니다.",
+    "xcf": "GNU 이미지 편집 프로그램(GIMP)의 레이어 프로젝트 형식입니다.",
+    "ai": "Adobe Illustrator 벡터 그래픽 프로젝트 형식입니다.",
+    "eps": "상업 인쇄소에서 널리 쓰는 PostScript 벡터 파일 형식입니다.",
+    "tga": "Truevision 고급 래스터 그래픽 어댑터 이미지 형식입니다.",
+    "pcx": "ZSoft PC Paintbrush의 초기 PCX 래스터 그래픽입니다.",
+    "pnm": "Netpbm 범용 애니맵 그래픽 파일입니다.",
+    "pbm": "Netpbm 1비트 흑백 비트맵 형식입니다.",
+    "pgm": "Netpbm 8비트 또는 16비트 그레이스케일 이미지 형식입니다.",
+    "ppm": "Netpbm 24비트 RGB 컬러 픽스맵 형식입니다.",
+    "wbmp": "무선 애플리케이션 프로토콜(WAP) 흑백 비트맵 형식입니다.",
+    "exr": "Industrial Light & Magic의 HDR 래스터 형식입니다.",
+    "ultrahdr": "ISO 21496-1 게인 맵 메타데이터를 담은 HDR 이미지입니다.",
+    "jfif": "표준 JPEG 파일 교환 형식입니다.",
+    "jp2": "웨이블릿 기반 고압축 JPEG 2000 이미지 형식입니다.",
+    "jxl": "높은 화질과 압축률을 함께 갖춘 차세대 JPEG XL 이미지 형식입니다. 투명도와 애니메이션도 담을 수 있습니다.",
+    "j2k": "JPEG 2000 원시 코드 스트림 이미지입니다.",
+    "dds": "GPU 텍스처 맵을 담는 Microsoft DirectDraw Surface 컨테이너입니다.",
+    "zip": "가장 널리 쓰이는 무손실 압축 파일 컨테이너입니다.",
+    "tar": "Unix 파일 묶음을 패키징할 때 주로 쓰는 테이프 아카이브(tar) 형식입니다.",
+    "gz": "단일 파일을 압축하는 GNU zip 형식입니다.",
+    "tgz": "GNU zip으로 압축한 tar 묶음입니다.",
+    "7z": "개방형 구조의 고압축률 LZMA/LZMA2 압축 파일입니다.",
+    "zst": "압축률이 높고 압축 해제가 매우 빠른 실시간 압축 알고리즘입니다(Yann Collet 개발).",
+    "zstd": "RFC 8878로 표준화된 고속 무손실 압축 형식입니다.",
+    "tar_zst": "Zstandard 알고리즘으로 압축한 tar 묶음입니다.",
+    "tbz2": "tar 아카이브를 bzip2로 압축한 파일입니다.",
+    "xz": "LZMA2 기반 고압축률 데이터 압축 형식입니다.",
+    "txz": "tar 아카이브를 xz로 압축한 파일입니다.",
+    "rar": "Eugene Roshal이 만든 분할 압축과 오류 복구를 지원하는 독자 압축 형식입니다.",
+    "cab": "Windows 설치 패키지용 압축 파일입니다.",
+    "deb": "Debian과 Ubuntu Linux의 바이너리 패키지 파일입니다.",
+    "rpm": "Red Hat Enterprise Linux와 Fedora의 소프트웨어 패키지입니다.",
+    "cpio": "표준 Unix 파일 묶음 형식입니다.",
+    "iso": "광학 디스크 파일 시스템의 섹터 이미지입니다.",
+    "dmg": "macOS에서 마운트할 수 있는 디스크 이미지입니다.",
+    "jar": "Java 클래스와 리소스를 ZIP 기반으로 묶은 Java 아카이브(JAR)입니다.",
+    "war": "Java 엔터프라이즈 웹 애플리케이션을 묶은 웹 애플리케이션 아카이브(WAR)입니다.",
+    "ear": "Java EE 엔터프라이즈 애플리케이션을 묶은 엔터프라이즈 아카이브(EAR)입니다.",
+    "ttf": "Apple과 Microsoft가 만든 TrueType 외곽선 글꼴 표준입니다.",
+    "otf": "고급 타이포그래피 표를 갖춘 OpenType 글꼴 표준입니다.",
+    "woff": "gzip 압축을 사용하는 W3C 권고 웹 글꼴 형식입니다.",
+    "woff2": "Brotli 압축을 쓰는 웹 글꼴 형식입니다.",
+    "eot": "Microsoft Internet Explorer의 구형 임베디드 웹 글꼴 형식입니다.",
+    "pfa": "Adobe PostScript Type 1 글꼴의 ASCII 표현입니다.",
+    "pfb": "Adobe PostScript Type 1 바이너리 외곽선 글꼴입니다.",
+    "bin": "MacBinary로 인코딩한 구형 Macintosh 외곽선 글꼴입니다.",
+    "dfont": "Apple Mac OS X의 데이터 포크 글꼴 컨테이너입니다.",
+    "dwg": "Autodesk AutoCAD의 바이너리 2D·3D 설계 형식입니다.",
+    "dxf": "AutoCAD의 ASCII 벡터 도면 교환 형식입니다.",
+    "step": "제품 모델 데이터 교환 표준(ISO 10303-21)입니다.",
+    "stp": "ISO 표준 STEP 3D CAD 솔리드 모델 형상 교환 형식입니다.",
+    "iges": "CAD 곡면 형상을 디지털로 표현하는 ANSI 표준입니다.",
+    "igs": "IGES CAD 파일의 짧은 확장자입니다.",
+    "stl": "3D 프린팅과 CAD에서 쓰는 스테레오리소그래피 삼각형 메시 형상입니다.",
+    "obj": "꼭짓점, 법선, 다각형 면을 표현하는 Wavefront 3D 형상 형식입니다.",
+    "svgfont": "W3C SVG 사양의 글리프 외곽선 글꼴 표현입니다.",
+    "tar_bz2": "tar 아카이브를 압축률이 높은 블록 정렬 알고리즘 bzip2로 압축한 파일입니다.",
+    "tar_gz": "tar 아카이브를 표준 GNU zip으로 압축한 파일입니다.",
+    "ace": "WinAce 형식의 데이터 압축 파일입니다.",
+    "alz": "알집(ALZip)의 독자 압축 파일 형식입니다.",
+    "arc": "SEA가 만든 표준 무손실 데이터 압축 파일 형식입니다.",
+    "arj": "Robert Jung이 만든 압축률이 높은 압축 파일 형식입니다.",
+    "bz": "구형 Burrows-Wheeler 블록 정렬 압축 파일입니다.",
+    "bz2": "압축률이 높은 Burrows-Wheeler 압축 데이터 파일입니다.",
+    "img": "디스크를 섹터 단위로 그대로 옮긴 원시 디스크 이미지 파일입니다.",
+    "lha": "Lempel-Ziv와 Haruyasu 방식을 쓰는 압축 파일입니다.",
+    "lz": "장기 데이터 보관용으로 설계된 LZMA 기반 압축 파일 형식입니다.",
+    "lzma": "Lempel-Ziv-Markov 연쇄 알고리즘을 쓰는 압축 파일입니다.",
+    "lzo": "Lempel-Ziv-Oberhumer 실시간 데이터 압축 형식입니다.",
+    "rz": "먼 거리의 중복까지 줄이는 압축 파일입니다.",
+    "tar_7z": "tar 아카이브를 7-Zip LZMA/LZMA2로 압축한 파일입니다.",
+    "tar_bz": "tar 아카이브를 bzip으로 압축한 파일입니다.",
+    "tar_lzo": "tar 아카이브를 고속 LZO 알고리즘으로 압축한 파일입니다.",
+    "tar_xz": "tar 아카이브를 LZMA2 XZ 알고리즘으로 압축한 파일입니다.",
+    "tar_z": "UNIX compress로 압축한 tar 묶음입니다.",
+    "tbz": "bzip으로 압축한 tar 묶음의 짧은 확장자입니다.",
+    "tz": ".tz 확장자를 쓰는 압축된 tar 아카이브 파일입니다.",
+    "tzo": "LZOP로 압축한 tar 묶음의 짧은 확장자입니다.",
+    "z": "전통적인 UNIX LZW 방식으로 압축한 단일 파일입니다.",
+    "aifc": "압축을 지원하는 오디오 교환 파일 형식입니다.",
+    "dss": "음성 받아쓰기용으로 개발된 독자 음성 녹음 형식입니다.",
+    "m4b": "챕터 책갈피를 담은 AAC 인코딩 오디오북 컨테이너입니다.",
+    "oga": "오디오 스트림만 담도록 제한한 Ogg 컨테이너입니다.",
+    "weba": "웹 브라우저에서 Opus나 Vorbis 오디오를 재생하기 위한 WebM 컨테이너입니다.",
+    "3gpp": "3GPP 모바일 동영상·오디오 컨테이너입니다.",
+    "cavs": "AVS(Audio Video Coding Standard) 동영상 스트림 형식입니다.",
+    "dv": "캠코더가 DCT 압축으로 녹화한 디지털 동영상(DV) 스트림입니다.",
+    "dvr": "Windows Media Center가 만든 디지털 녹화 파일입니다.",
+    "mod": "디지털 캠코더에서 쓰는 MPEG-2 기반 동영상 형식입니다.",
+    "mxf": "SMPTE 표준 전문가용 디지털 동영상·오디오 컨테이너입니다.",
+    "swf": "Adobe Flash 벡터 애니메이션과 대화형 동영상 스트림 형식입니다.",
+    "wtv": "Windows Media Center의 TV 방송 녹화 컨테이너입니다.",
+    "cdr": "CorelDRAW의 독자 벡터 일러스트·디자인 파일 형식입니다.",
+    "cgm": "ISO 표준 2D 벡터·래스터 그래픽 교환 형식입니다.",
+    "dwf": "CAD 설계 데이터를 배포하기 위한 Autodesk의 간결한 벡터 형식입니다.",
+    "emf": "32비트 Windows GDI 벡터 그래픽 메타파일 형식입니다.",
+    "ps": "Adobe PostScript 페이지 기술 언어 벡터 형식입니다.",
+    "sk": "Sketch와 오픈 소스 벡터 도구에서 쓰는 벡터 그래픽 문서 형식입니다.",
+    "sk1": "오픈 소스 sK1의 여러 페이지 벡터 일러스트 형식입니다.",
+    "svgz": "Gzip으로 압축한 SVG 문서입니다.",
+    "vsd": "Microsoft Visio 기술 도표·벡터 도식 형식입니다.",
+    "wmf": "16비트 Windows GDI 벡터·비트맵 그래픽 메타파일입니다.",
+    "3fr": "Hasselblad 카메라의 비압축 센서 RAW 사진입니다.",
+    "crw": "Canon 카메라의 초기 RAW 이미지 형식입니다.",
+    "dcr": "Kodak 디지털 카메라의 비압축 센서 RAW 사진입니다.",
+    "erf": "Epson 디지털 카메라의 비압축 RAW 이미지 파일입니다.",
+    "icns": "16x16부터 1024x1024 Retina까지 지원하는 Apple macOS 앱 아이콘 컨테이너입니다.",
+    "mos": "Leaf Aptus 디지털 카메라 RAW 사진입니다.",
+    "mrw": "Konica Minolta 카메라의 비압축 RAW 사진 데이터입니다.",
+    "x3f": "Sigma Foveon X3 3층 센서의 RAW 사진입니다.",
+    "hwp": "한컴의 한국 표준 워드프로세서 문서 형식입니다.",
+    "hwpx": "KS X 6101 표준 OPC XML 기반 한글 워드프로세서 문서입니다.",
+    "lwp": "IBM Lotus SmartSuite Word Pro 문서 파일 형식입니다.",
+    "odd": "OASIS OpenDocument XML 기반 벡터 그림 서식 파일입니다.",
+    "odg": "OASIS 표준 벡터 그림·그래픽 문서 형식입니다.",
+    "pub": "Microsoft Publisher 전자 출판 레이아웃 문서 형식입니다.",
+    "azw4": "PDF를 감싼 Amazon Kindle Print Replica 전자책입니다.",
+    "cbc": "여러 만화책을 묶은 디지털 만화 압축 파일 형식입니다.",
+    "htmlz": "이미지와 스타일시트를 함께 ZIP으로 묶은 HTML 문서 패키지입니다.",
+    "pml": "Palm eReader용 마크업 언어로 서식을 지정한 전자책입니다.",
+    "txtz": "메타데이터를 함께 ZIP으로 묶은 UTF-8 일반 텍스트 전자책 컨테이너입니다.",
+    "oeb": "구형 전자책 형식인 Open eBook Publication Structure입니다.",
+    "et": "Kingsoft WPS Office 통합 문서 스프레드시트 형식입니다.",
+    "srt": "번호와 시작·종료 시각, 텍스트로 이루어진 SubRip 자막 파일입니다.",
+    "vtt": "HTML5 동영상에서 쓰는 W3C 표준 웹 자막 형식(WebVTT)입니다.",
+    "ass": "스타일과 위치, 시간 효과를 지정할 수 있는 Advanced SubStation Alpha 자막입니다.",
+    "ssa": "ASS의 전신인 SubStation Alpha 자막 형식입니다.",
+    "sub": "프레임 번호로 시간을 지정하는 MicroDVD 텍스트 자막입니다."
+  },
+  "errors": {
+    "generic": {
+      "client": "요청을 처리하지 못했습니다. 입력한 내용과 고른 설정을 확인하세요.",
+      "server": "문제가 생겼습니다. 잠시 후 다시 시도하세요."
+    },
+    "problems": {
+      "bad-request": "요청을 읽지 못했습니다. 입력한 값을 확인한 뒤 다시 시도하세요.",
+      "unauthorized": "계속하려면 로그인하세요.",
+      "forbidden": "이 계정으로는 할 수 없는 작업입니다.",
+      "not-found": "요청한 항목을 찾을 수 없습니다.",
+      "method-not-allowed": "요청을 보내는 방식이 맞지 않습니다.",
+      "conflict": "현재 상태에서는 이 요청을 처리할 수 없습니다.",
+      "payload-too-large": "파일이 한 번에 보낼 수 있는 크기보다 큽니다.",
+      "length-required": "업로드 크기를 확인하지 못했습니다. 다시 시도하세요.",
+      "unsupported-media-type": "이 종류의 파일은 여기에 올릴 수 없습니다.",
+      "rate-limited": "짧은 시간에 요청이 너무 많았습니다. 잠시 후 다시 시도하세요.",
+      "concurrency-limit": "동시에 진행 중인 변환이 너무 많습니다. 하나가 끝난 뒤 다시 시도하세요.",
+      "quota-exceeded": "오늘 변환 한도를 모두 썼습니다. 내일 다시 시도하세요.",
+      "upload-budget-exceeded": "오늘 업로드와 링크 가져오기 한도를 모두 썼습니다. 내일 다시 시도하세요.",
+      "storage-full": "지금은 저장 공간이 가득 찼습니다. 잠시 후 다시 시도하세요.",
+      "service-unavailable": "서비스를 잠시 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
+      "internal-server-error": "문제가 생겼습니다. 잠시 후 다시 시도하세요.",
+      "unprocessable-entity": "이 설정으로는 이 파일을 변환할 수 없습니다.",
+      "engine-unavailable": "이 변환에 필요한 프로그램을 지금 쓸 수 없습니다. 나중에 다시 시도하세요.",
+      "job-timeout": "변환이 제한 시간 안에 끝나지 않았습니다. 다시 시도하세요.",
+      "client-closed-request": "연결이 끊겨 변환이 멈췄습니다. 다시 시도하세요.",
+      "pdf-postprocess-failed": "문서는 변환했지만 선택한 PDF 처리를 적용하지 못했습니다.",
+      "pdfa-validation-failed": "선택한 PDF/A 규격에 맞는 PDF를 만들지 못했습니다.",
+      "option-not-supported": "선택한 설정 중 하나는 이 변환에 쓸 수 없습니다.",
+      "unknown-format": "파일 형식을 알아내지 못했습니다.",
+      "invalid-archive": "압축 파일이 손상됐거나 읽을 수 없는 형태입니다.",
+      "missing-archive-volume": "분할 압축 파일의 일부가 없습니다. 모든 부분을 함께 추가하세요.",
+      "archive-encrypted-header": "압축 파일이 비밀번호로 보호되어 있어 내용을 볼 수 없습니다.",
+      "job-state-corrupt": "변환 기록을 읽지 못했습니다. 변환을 처음부터 다시 시작하세요.",
+      "part-in-flight": "업로드의 일부를 아직 받는 중입니다. 잠시 후 다시 시도하세요.",
+      "idempotency-key-reused": "같은 요청이지만 내용이 다릅니다. 처음부터 다시 시도하세요.",
+      "idempotency-key-in-flight": "같은 요청을 아직 처리하는 중입니다. 잠시 후 다시 시도하세요.",
+      "idempotency-response-not-kept": "이미 처리된 요청이지만 응답이 커서 보관하지 않았습니다. 파일 목록에서 결과를 내려받으세요.",
+      "client-ip-trust-unconfigured": "서비스를 잠시 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
+      "byos-invalid-endpoint": "저장소 주소를 쓸 수 없습니다. 주소를 확인한 뒤 다시 시도하세요.",
+      "byos-provider-unavailable": "이 저장소는 아직 연결할 수 없습니다. 다른 저장소를 선택하세요.",
+      "byos-credential-limit": "저장한 스토리지 인증 정보가 계정에 둘 수 있는 한도에 도달했습니다. 쓰지 않는 인증 정보를 삭제한 뒤 다시 저장하세요.",
+      "preset-limit": "저장한 프리셋이 계정에 둘 수 있는 한도에 도달했습니다. 쓰지 않는 프리셋을 삭제한 뒤 다시 저장하세요.",
+      "watched-source-limit": "등록한 감시 소스가 계정에 둘 수 있는 한도에 도달했습니다. 쓰지 않는 감시 소스를 삭제한 뒤 다시 등록하세요.",
+      "graph-without-conversion": "작업에는 변환이 하나 이상 있어야 합니다. 가져오기와 내보내기 사이에 변환 단계를 추가하세요.",
+      "task-name-invalid": "작업 이름은 소문자로 시작하고 소문자·숫자·하이픈·밑줄(_)로만 64자 이하로 만드세요.",
+      "task-name-duplicate": "이름이 같은 작업이 둘 이상 있습니다. 작업마다 다른 이름을 붙이세요.",
+      "task-count-exceeded": "요금제에서 허용하는 작업 수를 넘었습니다. 작업을 줄이거나 둘로 나누세요.",
+      "task-input-unknown": "없는 작업의 결과를 입력으로 쓰는 작업이 있습니다. 각 작업의 input에 적은 이름을 확인하세요.",
+      "task-graph-cycle": "작업들이 서로의 결과를 입력으로 삼아 순환합니다. 순환을 끊는 input을 지우세요.",
+      "ocr-asset-integrity-failed": "서버의 글자 인식 데이터를 확인하지 못했습니다. 나중에 다시 시도하세요."
+    },
+    "limits": {
+      "payload-too-large": "한 번에 보낼 수 있는 크기는 최대 {limit}입니다.",
+      "concurrency-limit": "동시에 진행할 수 있는 변환은 {limit}개입니다. 하나가 끝난 뒤 다시 시도하세요.",
+      "quota-exceeded": "오늘 크레딧 {limit}개를 모두 썼습니다. 내일 다시 시도하세요.",
+      "quota-exceeded-month": "이번 기간의 구독 크레딧 {limit}개를 모두 썼고 남은 충전 크레딧도 없습니다. 구독이 갱신된 뒤에 다시 시도하세요.",
+      "quota-short": "이 작업에는 {required}크레딧이 필요한데 오늘 남은 크레딧은 {left}입니다.",
+      "quota-short-month": "이 작업에는 {required}크레딧이 필요한데 이번 기간에 남은 크레딧은 {left}입니다.",
+      "open-uploads": "계정 없이는 업로드를 동시에 {limit}개까지 진행할 수 있습니다. 하나를 마치거나 취소한 뒤 다시 시도하세요.",
+      "account-open-uploads": "현재 플랜에서는 업로드를 동시에 {limit}개까지 진행할 수 있습니다. 하나를 마치거나 취소한 뒤 다시 시도하세요.",
+      "open-bytes": "현재 플랜에서는 동시에 진행하는 업로드의 합계가 {limit}까지입니다. 하나를 마치거나 취소한 뒤 다시 시도하세요.",
+      "daily-bytes": "계정 없이는 업로드와 링크 가져오기를 합쳐 하루에 {limit}까지 할 수 있습니다. 내일 다시 시도하세요.",
+      "daily-import-bytes": "지금 요금제에서는 링크 가져오기를 하루에 {limit}까지 할 수 있습니다. 내일 다시 시도하세요.",
+      "imports-larger-than-left": "이 파일은 오늘 링크 가져오기에 남은 {limit}보다 큽니다. 내일 다시 시도하세요."
+    },
+    "conversion": {
+      "file_required": "변환할 파일을 선택하세요.",
+      "multipart_required": "파일을 올바른 형태로 보내지 못했습니다. 페이지를 새로 고친 뒤 다시 시도하세요.",
+      "empty_file": "비어 있는 파일입니다.",
+      "too_few_files": "파일이 부족합니다. 두 개 이상 올리세요.",
+      "too_many_files": "한 번에 올릴 수 있는 파일 수를 넘었습니다.",
+      "target_required": "변환할 형식을 선택하세요.",
+      "unknown_format": "파일 이름으로는 형식을 알 수 없습니다. 확장자를 확인하세요.",
+      "invalid_options": "변환 설정을 읽지 못했습니다. 설정을 초기화한 뒤 다시 시도하세요.",
+      "spoofed_file": "파일 내용이 확장자와 맞지 않습니다. 파일 형식을 확인하세요.",
+      "unsupported_pair": "선택한 형식으로 변환할 수 없는 파일입니다. 다른 형식을 선택하세요.",
+      "option_not_supported": "선택한 설정 중 하나는 이 변환에 쓸 수 없습니다.",
+      "invalid_pages": "페이지 범위를 읽을 수 없습니다. 1-5처럼 입력하세요.",
+      "password_required": "비밀번호로 보호된 파일입니다. 설정에서 비밀번호를 입력하세요.",
+      "invalid_password": "비밀번호가 맞지 않아 파일을 열 수 없습니다.",
+      "unsupported_method": "읽을 수 없는 방식으로 압축된 파일입니다.",
+      "encrypted_input": "암호화됐거나 보호된 파일이라 내용을 읽을 수 없습니다.",
+      "missing_volume": "분할 압축 파일의 일부가 없습니다. 모든 부분을 함께 추가하세요.",
+      "archive_entry_collision": "압축 파일에 이름이 같은 항목이 두 개 있습니다.",
+      "unsafe_archive": "압축 파일에 안전하게 풀 수 없는 항목이 있습니다.",
+      "malformed_input": "파일이 손상됐거나 일부가 없어서 읽을 수 없습니다.",
+      "unsupported_input": "손상된 파일은 아니지만 이런 종류의 파일은 변환할 수 없습니다.",
+      "input_over_limit": "파일 내용이 변환할 수 있는 양보다 많습니다. 예를 들어 픽셀이 너무 많거나 압축을 풀면 너무 커집니다.",
+      "import_budget_exceeded": "오늘 남은 링크 가져오기 한도로는 이 파일을 가져올 수 없습니다. 내일 다시 시도하세요.",
+      "quota_exceeded": "이 작업에 필요한 크레딧이 남은 크레딧보다 많습니다. 크레딧이 초기화된 뒤에 다시 시도하세요.",
+      "timeout": "변환이 제한 시간 안에 끝나지 않았습니다. 변환을 눌러 다시 시도하세요.",
+      "storage_credential_not_found": "저장한 스토리지 인증 정보를 찾을 수 없습니다. 만료되었거나 내 계정의 것이 아닙니다. 다시 저장하거나 작업에 인증 정보를 직접 넣으세요.",
+      "storage_credential_limit_reached": "저장한 스토리지 인증 정보가 계정에 둘 수 있는 한도에 도달했습니다. 쓰지 않는 인증 정보를 삭제한 뒤 다시 저장하세요.",
+      "storage_access_denied": "스토리지가 인증 정보나 이 작업에 필요한 권한을 거부했습니다. 키와 폴더의 접근 권한을 확인하세요.",
+      "storage_endpoint_blocked": "이 스토리지 주소에는 여기서 연결할 수 없습니다. 보안 연결을 쓰는 공개 주소를 사용하세요.",
+      "storage_object_not_found": "지정한 키, 접두사, 경로에서 파일을 찾지 못했습니다. 이름과 폴더를 확인하세요.",
+      "storage_too_many_objects": "접두사나 폴더에 이 작업이 받을 수 있는 것보다 파일이 많습니다. 범위를 줄이거나 한도를 늘리세요.",
+      "storage_unavailable": "스토리지가 제때 응답하지 않았습니다. 변환을 눌러 다시 시도하세요.",
+      "engine_not_offered": "선택한 엔진으로는 이 변환을 할 수 없습니다. 지원하는 엔진을 선택하거나 엔진을 지정하지 마세요.",
+      "engine_version_unavailable": "선택한 엔진 버전이 설치되어 있지 않습니다. 설치된 버전을 쓰거나 버전을 지정하지 마세요.",
+      "metadata_write_unsupported": "이 형식은 다른 부분을 건드리지 않고는 새 메타데이터를 넣을 수 없습니다. JPEG/PNG/PDF 파일에 넣으세요.",
+      "metadata_field_invalid": "이 파일에 넣을 수 없는 메타데이터 항목이거나 항목에 맞지 않는 값입니다. 항목 이름과 값을 확인하세요.",
+      "capture_unavailable": "이 서버에서는 웹사이트 캡처를 쓸 수 없습니다.",
+      "capture_target_blocked": "이 주소는 캡처할 수 없습니다. 일반 웹 포트의 공개 웹 페이지만 캡처할 수 있습니다.",
+      "capture_failed": "페이지를 불러오거나 그리지 못했습니다. 주소를 확인하거나 나중에 다시 시도하세요.",
+      "pdf_postprocess_failed": "이 파일에는 PDF 처리를 적용할 수 없습니다. 설정과 파일을 확인하세요. 예를 들어 지정한 페이지가 문서의 모든 페이지이면 안 됩니다.",
+      "engine_unavailable": "이 변환에 필요한 프로그램을 지금 쓸 수 없습니다. 나중에 다시 시도하세요.",
+      "conversion_failed": "변환하지 못했습니다. 다른 형식을 고르거나 변환을 눌러 다시 시도하세요."
+    },
+    "queue": {
+      "conversionFailed": "변환하지 못했습니다. 다른 형식을 고르거나 변환을 눌러 다시 시도하세요.",
+      "jobFailed": "서버에서 변환하지 못했습니다. 변환을 눌러 다시 시도하거나 다른 형식을 선택하세요.",
+      "clientEdgeFailed": "브라우저에서 이 파일을 변환하지 못했습니다. 브라우저에서만 변환하도록 설정돼 있어서 파일은 기기 밖으로 보내지 않았습니다.",
+      "clientOnlyBlocked": "{source} → {target} 변환은 서버에서만 할 수 있습니다. 이 파일은 브라우저에서만 변환하도록 설정돼 있습니다.",
+      "edgeFailedFirst": "브라우저에서 먼저 변환을 시도했지만 실패했습니다.",
+      "zipFailed": "ZIP 파일을 만들지 못했습니다. 다시 시도하세요."
+    },
+    "quotaActions": {
+      "signIn": "로그인",
+      "viewPlans": "크레딧 충전하기"
+    },
+    "urlImport": {
+      "url_required": "파일 링크를 입력하세요.",
+      "invalid_json": "링크 요청을 읽지 못했습니다. 페이지를 새로 고친 뒤 다시 시도하세요.",
+      "invalid_url": "링크를 읽을 수 없습니다. http:// 또는 https://로 시작하는 전체 링크를 입력하세요.",
+      "invalid_headers": "허용되지 않거나 형식이 잘못된 요청 헤더가 포함되어 있습니다.",
+      "unsupported_scheme": "http:// 또는 https://로 시작하는 링크만 가져올 수 있습니다.",
+      "address_blocked": "사설 네트워크나 로컬 주소의 링크는 가져올 수 없습니다.",
+      "redirect_without_location": "링크가 이동할 주소를 알려 주지 않았습니다. 파일의 직접 링크로 다시 시도하세요.",
+      "too_many_redirects": "링크가 너무 여러 번 다른 주소로 넘어갔습니다. 파일의 직접 링크로 다시 시도하세요.",
+      "invalid_redirect": "링크가 읽을 수 없는 주소로 넘어갔습니다. 파일의 직접 링크로 다시 시도하세요.",
+      "remote_error": "링크의 사이트가 파일을 보내 주지 않았습니다. 브라우저에서 링크가 파일을 여는지 확인하세요.",
+      "empty_body": "링크의 사이트가 빈 파일을 보냈습니다.",
+      "file_too_large": "링크로 가져오는 파일은 최대 {limit}까지입니다. 최대 {planLimit}까지의 파일을 변환하려면 파일을 다운로드해 기기에서 추가하세요.",
+      "fetch_failed": "링크에서 파일을 가져오지 못했습니다. 다시 시도하세요.",
+      "fetch_timeout": "링크의 사이트가 파일을 제시간에 다 보내 주지 않았습니다. 다시 시도하거나, 파일을 다운로드해 기기에서 추가하세요."
+    },
+    "auth": {
+      "failed": "로그인하지 못했습니다. 다시 시도하세요.",
+      "invalid_json": "로그인 요청을 읽지 못했습니다. 페이지를 새로 고친 뒤 다시 시도하세요.",
+      "missing_fields": "이메일 주소와 비밀번호를 입력하세요.",
+      "invalid_credentials": "이메일 주소나 비밀번호가 맞지 않습니다.",
+      "login_locked": "로그인에 여러 번 실패해 잠시 막혔습니다. {seconds, number}초 뒤에 다시 시도하세요.",
+      "client_address_unknown": "접속한 네트워크를 확인하지 못했습니다. 다른 네트워크에서 다시 시도하세요.",
+      "client_ip_unconfigured": "지금은 로그인할 수 없습니다. 잠시 후 다시 시도하세요.",
+      "invalid_email": "올바른 이메일 주소를 입력하세요.",
+      "invalid_name": "이름은 100자까지 입력할 수 있습니다.",
+      "password_length": "비밀번호는 8자에서 1024자 사이여야 합니다.",
+      "terms_not_accepted": "계정을 만들려면 이용약관에 동의하세요.",
+      "terms_outdated": "이 페이지를 연 뒤에 이용약관이 바뀌었습니다. 페이지를 새로 고친 뒤 다시 동의하세요.",
+      "disposable_email": "일회용 이메일 주소는 쓸 수 없습니다. 본인의 이메일 주소를 입력하세요.",
+      "mail_temporarily_unavailable": "지금은 가입할 수 없습니다. 나중에 다시 시도하거나 Google로 계속하세요.",
+      "mail_unavailable": "이 서버에서는 쓸 수 없습니다.",
+      "mail_rate_limited": "요청이 너무 많습니다. {seconds, number}초 뒤에 다시 시도하세요.",
+      "invalid_token": "링크가 올바르지 않거나 만료됐습니다. 새 링크를 요청하세요.",
+      "oauth_unavailable": "이 서버에서는 Google 로그인을 쓸 수 없습니다. 이메일로 로그인하세요."
+    },
+    "dashboard": {
+      "admin_scope_required": "이 작업에는 전체 권한(*)이 있는 API 키가 필요합니다.",
+      "terms_not_accepted": "API 키를 만들려면 이용약관에 동의하세요.",
+      "terms_outdated": "이 페이지를 연 뒤에 이용약관이 바뀌었습니다. 페이지를 새로 고친 뒤 다시 동의하세요.",
+      "invalid_key_settings": "API 키 설정을 확인하세요. 이름, 권한 범위, 주소 목록, 만료일 중 맞지 않는 값이 있습니다.",
+      "invalid_grace_period": "유예 시간은 0초에서 7일 사이로 정하세요.",
+      "key_limit_reached": "활성 API 키를 더 만들 수 없습니다. 쓰지 않는 키를 삭제한 뒤 다시 만드세요.",
+      "key_create_failed": "API 키를 만들지 못했습니다. 잠시 후 다시 시도하세요."
+    },
+    "billing": {
+      "billing_unavailable": "크레딧은 아직 구매할 수 없습니다.",
+      "billing_provider_failed": "결제 서비스에 연결하지 못했습니다. 잠시 후 다시 시도하세요.",
+      "billing_hold": "결제 분쟁으로 이 계정의 구매가 일시 중지되었습니다. 결제를 복구하려면 지원팀에 문의하세요.",
+      "already_subscribed": "이미 같은 크기의 구독을 쓰고 있습니다. 다른 크기를 선택하거나 구독 관리에서 변경하거나 해지하세요.",
+      "no_subscription": "구독 중인 요금제가 없습니다.",
+      "invalid_signature": "요청을 확인하지 못했습니다.",
+      "invalid_product": "선택한 크레딧 충전이나 정기 구독을 이용할 수 없습니다."
+    }
+  },
+  "billing": {
+    "comingSoon": "출시 예정",
+    "buyPackage": "충전하기",
+    "subscribe": "구독하기",
+    "switchTo": "이 구독으로 변경",
+    "signInToBuy": "로그인하고 충전하기",
+    "signInToSubscribe": "로그인하고 구독하기",
+    "currentPlan": "현재 구독",
+    "manage": "구독 관리",
+    "starting": "결제 화면을 여는 중입니다",
+    "completed": "결제가 완료되었습니다. 크레딧은 잠시 후 추가됩니다.",
+    "switched": "변경했습니다. 새 구독은 잠시 후 적용됩니다.",
+    "volume": {
+      "label": "크레딧",
+      "hint": "크레딧 수량을 선택하세요"
+    },
+    "package": {
+      "name": "크레딧 충전",
+      "tagline": "한 번 결제하고, 크레딧은 만료되지 않습니다.",
+      "credits": "{credits, number}크레딧",
+      "never": "계정이 있는 동안 크레딧이 만료되지 않습니다",
+      "after": "구독 크레딧을 먼저 쓰고 그 다음에 씁니다"
+    },
+    "subscription": {
+      "name": "정기 구독",
+      "tagline": "매달 크레딧이 충전되고, 크레딧당 가격이 더 낮습니다.",
+      "credits": "매달 {credits, number}크레딧",
+      "noRollover": "쓰지 않은 크레딧은 다음 달로 넘어가지 않습니다",
+      "cancel": "언제든 해지할 수 있습니다",
+      "startsAt": "구독은 매달 {credits, number}크레딧부터 시작합니다."
+    },
+    "enterprise": {
+      "name": "엔터프라이즈",
+      "tagline": "대규모 사용이나 별도 조건이 필요한 팀을 위한 요금제입니다.",
+      "price": "별도 문의",
+      "body": "대량 할인, 세금계산서, 지원 계약을 안내합니다.",
+      "contact": "문의하기"
+    },
+    "limits": {
+      "fileSize": "파일당 최대 {size}",
+      "concurrent": "동시 변환 {count, number}개",
+      "processing": "변환 한 건당 최대 {minutes}분",
+      "priority": "대기열에서 우선 처리"
+    },
+    "price": {
+      "month": "한 달 {price}",
+      "year": "1년 {price}",
+      "once": "한 번 {price}",
+      "other": "{price}"
+    },
+    "perCredit": "크레딧당 {price}",
+    "account": {
+      "heading": "구독",
+      "credits": "한 달 {credits, number}크레딧",
+      "renews": "다음 결제일은 {date}입니다.",
+      "endsOn": "{date}에 종료되고, 이후에는 무료 요금제의 크레딧과 한도를 쓰며 충전 크레딧이 있으면 함께 씁니다.",
+      "pastDue": "마지막 결제가 처리되지 않았습니다. {date}까지는 구독을 쓸 수 있습니다.",
+      "ended": "구독이 종료됐습니다.",
+      "none": "구독 중이 아닙니다.",
+      "manage": "구독 관리",
+      "plans": "충전과 정기 구독 보기"
+    }
+  },
+  "pricing": {
+    "title": "요금",
+    "intro": "FileFairy는 무료로 쓸 수 있습니다. 변환을 더 많이 하려면 크레딧을 충전하거나 정기 구독하세요.",
+    "plan": {
+      "name": "무료",
+      "tagline": "일상적인 변환, 테스트, 작은 프로젝트를 위한 요금제입니다.",
+      "price": "0원",
+      "cta": "회원가입"
+    },
+    "plansLabel": "요금제",
+    "limitsHeading": "한도",
+    "limits": {
+      "daily": {
+        "label": "크레딧",
+        "value": "하루 {daily}크레딧"
+      },
+      "fileSize": {
+        "label": "파일 최대 크기",
+        "value": "{fileSize}"
+      },
+      "concurrent": {
+        "label": "동시 변환",
+        "value": "{concurrent}개"
+      },
+      "processing": {
+        "label": "최대 처리 시간",
+        "value": "{processing}분"
+      },
+      "deletion": {
+        "label": "파일 삭제",
+        "value": "내려받고 {deletion}분 뒤"
+      }
+    },
+    "includedHeading": "포함된 기능",
+    "features": {
+      "formats": "사이트의 모든 형식과 변환",
+      "api": "계정에서 만든 API 키로 API 사용",
+      "noCard": "신용카드 없이 사용"
+    },
+    "creditsHeading": "변환별 크레딧",
+    "creditsIntro": "변환에 성공하면 종류에 따라 크레딧이 쓰입니다. 실패한 변환은 크레딧을 쓰지 않습니다.",
+    "creditRows": {
+      "general": {
+        "label": "그 밖의 모든 변환",
+        "value": "{count}크레딧"
+      },
+      "office-to-pdf": {
+        "label": "Office 문서에서 PDF로",
+        "value": "{count}크레딧"
+      },
+      "iwork-to-pdf": {
+        "label": "Pages, Numbers, Keynote에서 PDF로",
+        "value": "{count}크레딧"
+      },
+      "pdf-to-office": {
+        "label": "PDF에서 Word, Excel, PowerPoint로",
+        "value": "{count}크레딧"
+      },
+      "minutes": {
+        "label": "처리 1분 이후 시작하는 1분마다",
+        "value": "+{count}크레딧"
+      }
+    },
+    "faqHeading": "자주 묻는 질문",
+    "faq": {
+      "credits": {
+        "question": "크레딧이 무엇인가요?",
+        "answer": "크레딧은 변환에 쓰는 단위입니다. 변환에 성공하면 종류에 따라 크레딧이 쓰입니다. 대부분 {general}크레딧, Office 문서에서 PDF로는 {office}크레딧, PDF에서 Office 문서로는 {pdfToOffice}크레딧입니다. 실패한 변환은 크레딧을 쓰지 않습니다."
+      },
+      "baseCost": {
+        "question": "변환마다 기본 크레딧이 다른 이유가 무엇인가요?",
+        "answer": "기본 크레딧은 서버가 하는 작업량에 맞춥니다. 간단한 변환은 작업이 적어 {general}크레딧입니다. 문서와 PDF 사이의 변환은 작업이 훨씬 많아 {office}크레딧이나 {pdfToOffice}크레딧입니다. 처리가 1분을 넘기면 이후 시작하는 1분마다 1크레딧이 더해집니다."
+      },
+      "free": {
+        "question": "무료로 몇 크레딧까지 쓸 수 있나요?",
+        "answer": "계정이 없으면 하루 {anonymous}크레딧, 무료 계정이면 하루 {daily}크레딧까지 쓸 수 있습니다. 횟수는 매일 UTC 자정에 다시 시작합니다. 브라우저에서 처리하는 변환은 서버를 쓰지 않아서 크레딧을 쓰지 않습니다."
+      },
+      "account": {
+        "question": "계정이 꼭 있어야 하나요?",
+        "answer": "아니요. 로그인하지 않아도 파일을 변환할 수 있습니다. 계정이 있으면 대시보드와 API 키를 쓸 수 있고, 크레딧을 구매하려면 계정이 필요합니다."
+      },
+      "packageOrSubscription": {
+        "question": "충전과 정기 구독은 어떻게 다른가요?",
+        "answer": "충전은 한 번 결제하는 크레딧이며, 계정이 있는 동안 만료되지 않습니다. 정기 구독은 매달 크레딧을 채워 주고 충전보다 크레딧당 가격이 낮습니다. 쓰지 않은 구독 크레딧은 다음 달로 넘어가지 않습니다."
+      },
+      "combine": {
+        "question": "충전과 정기 구독을 함께 쓸 수 있나요?",
+        "answer": "네. 구독 크레딧을 먼저 쓰고, 다 쓰면 충전 크레딧을 씁니다. 충전 크레딧은 쓸 때까지 남아 있습니다."
+      },
+      "cancel": {
+        "question": "구독을 해지하거나 바꿀 수 있나요?",
+        "answer": "대시보드에서 언제든 해지할 수 있고, 이미 결제한 기간이 끝날 때까지 크레딧과 한도를 쓸 수 있습니다. 다른 크기로 바꾸면 새 크기가 바로 적용되고 전체 금액이 결제됩니다. 이전 크기에 남은 크레딧은 이월되지 않습니다. 결제는 Paddle이 처리합니다."
+      },
+      "limits": {
+        "question": "다른 한도도 있나요?",
+        "answer": "무료 요금제에서는 파일을 {fileSize}까지 올릴 수 있고, 동시에 {concurrent}개까지 변환할 수 있으며, 변환 하나는 최대 {processing}분 동안 실행됩니다. 충전 크레딧이 있거나 구독 중이면 파일은 {paidFileSize}까지, 동시 변환은 {paidConcurrent}개까지, 변환 하나는 최대 {paidProcessing}분까지 가능하고, 변환이 대기열에서 먼저 처리됩니다."
+      },
+      "deletion": {
+        "question": "파일은 언제 삭제되나요?",
+        "answer": "변환한 파일은 내려받고 {deletion}분 뒤에 삭제됩니다. 내려받지 않으면 변환하고 1시간 뒤에 삭제됩니다. 올린 파일은 그 파일을 쓰는 마지막 작업이 끝나고 {deletion}분 뒤에 삭제됩니다."
+      },
+      "api": {
+        "question": "API도 무료로 쓸 수 있나요?",
+        "answer": "네, 계정에서 API 키를 만들어 요청을 보내면 됩니다. API 요청도 같은 하루 {daily}크레딧을 씁니다."
+      }
+    },
+    "cta": {
+      "heading": "지금 시작하세요",
+      "body": "계정도 신용카드도 없이 하루 {anonymous}크레딧까지 파일을 변환할 수 있습니다.",
+      "button": "파일 변환하기"
+    }
+  },
+  "websiteCapture": {
+    "heading": {
+      "pdf": "웹 페이지를 PDF로 저장하세요",
+      "png": "웹 페이지를 PNG로 캡처하세요",
+      "jpg": "웹 페이지를 JPG로 캡처하세요"
+    },
+    "hint": "일반 웹 포트를 쓰는 공개 http 또는 https 주소를 입력하세요.",
+    "urlLabel": "웹 페이지 주소",
+    "urlPlaceholder": "https://example.com",
+    "submit": {
+      "pdf": "PDF로 저장",
+      "png": "PNG 캡처",
+      "jpg": "JPG 캡처"
+    },
+    "optionsButton": "옵션",
+    "cancel": "취소",
+    "capturing": "웹 페이지를 캡처하는 중입니다...",
+    "queued": "대기열에서 기다리는 중입니다...",
+    "progress": "{percent}%",
+    "validation": {
+      "empty": "먼저 웹 페이지 주소를 입력하세요.",
+      "tooLong": "주소가 너무 깁니다.",
+      "invalidUrl": "http:// 또는 https://로 시작하는 올바른 주소를 입력하세요.",
+      "scheme": "공개 http 및 https 주소만 캡처할 수 있습니다.",
+      "credentials": "사용자 이름이나 암호가 들어 있는 주소는 캡처할 수 없습니다.",
+      "port": "표준 웹 포트(80, 443)만 캡처할 수 있습니다."
+    },
+    "result": {
+      "ready": "캡처 완료",
+      "download": "다운로드",
+      "startOver": "다른 주소 캡처",
+      "warningsHeading": "페이지의 일부 요청을 차단했습니다"
+    },
+    "options": {
+      "title": "캡처 옵션",
+      "close": "닫기",
+      "cancel": "취소",
+      "save": "저장",
+      "reset": "초기화",
+      "waitUntilLabel": "캡처 시점",
+      "waitUntilLoad": "페이지 불러오기 완료",
+      "waitUntilIdle": "네트워크 대기 완료",
+      "waitUntilHelp": "페이지가 네트워크 요청을 멈출 때까지 기다린 뒤 캡처합니다.",
+      "pdfSection": "PDF 문서 설정",
+      "paperLabel": "용지 크기",
+      "papers": {
+        "A4": "A4",
+        "Letter": "Letter",
+        "A3": "A3",
+        "A5": "A5",
+        "Legal": "Legal",
+        "Tabloid": "Tabloid"
+      },
+      "landscapeLabel": "가로 방향",
+      "marginLabel": "여백 (mm)",
+      "printBackgroundLabel": "배경 그래픽 포함",
+      "imageSection": "스크린샷 설정",
+      "viewportWidthLabel": "화면 너비 (px)",
+      "viewportHeightLabel": "화면 높이 (px)",
+      "fullPageLabel": "전체 페이지 높이 캡처",
+      "qualityLabel": "JPG 화질"
+    }
+  }
+}

@@ -1,0 +1,12 @@
+# Issues are for bug reports and feature requests only (entry 519 of docs/policy-decisions.md): no blank issues.
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/AquilaXk/filefairy/discussions/categories/q-a
+    about: How to use the web app, the API or a self-hosted instance.
+  - name: Report a security vulnerability
+    url: https://github.com/AquilaXk/filefairy/security/advisories/new
+    about: Report it privately, not in a public issue (SECURITY.md).
+  - name: Documentation
+    url: https://aquilaxk.github.io/filefairy/
+    about: How to use the web app and the API, the supported formats and self-hosting.

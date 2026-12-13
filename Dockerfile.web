@@ -1,0 +1,137 @@
+# EasyConvert OCI Web Server (Next.js), linux/arm64 (OCI Ampere A1) and linux/amd64
+#
+# Production builds the stateless `webslim` target (`--target webslim`): pure Node.js + Next.js on the pinned
+# Debian slim base with no native conversion engines, running in `WEB_EXECUTION_MODE=queue-only` behind a non-userns
+# AppArmor profile (`easyconvert-web`) and Docker's default seccomp profile. All conversions, archive inspections, and
+# `/api/health/conversion` smoke checks are dispatched over Redis to the sandboxed worker containers.
+#
+#   docker build -f Dockerfile.web --target webslim --build-arg APP_ORIGIN=https://<public host> .
+#
+# An optional `web` target layered on `${WORKER_IMAGE}` remains below for single-container hybrid runs when
+# `WEB_EXECUTION_MODE=hybrid` is explicitly desired.
+
+# Same pinned base as Dockerfile.worker (tests/oci-deploy.test.ts fails when the two differ).
+ARG NODE_IMAGE=node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
+ARG WORKER_IMAGE=${NODE_IMAGE}
+
+# ==============================================================================
+# Stage 1: Next.js build
+# ==============================================================================
+FROM ${NODE_IMAGE} AS webbuilder
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+
+WORKDIR /app
+
+COPY package*.json ./
+
+# Dependencies with the build tools (Tailwind, TypeScript), ignoring lifecycle scripts for supply-chain security
+RUN npm ci --include=dev --ignore-scripts
+
+COPY tsconfig.json next.config.mjs postcss.config.mjs tailwind.config.ts ./
+COPY messages/ ./messages/
+COPY public/ ./public/
+COPY src/ ./src/
+# The legal pages are built from these Markdown files (src/lib/legal/texts.ts).
+COPY docs/legal/ ./docs/legal/
+
+# The public origin (https://<host>) the build writes into the file it prerenders, robots.txt: search engines read its sitemap URL
+# as an absolute one, so the build fails without it. Pages and sitemap.xml render per request (policy entries 370 and 443) and take
+# the origin from the server's environment (scripts/boot-web-image.sh checks the pages against it).
+ARG APP_ORIGIN
+ENV APP_ORIGIN=${APP_ORIGIN}
+RUN test -n "$APP_ORIGIN" || { echo 'APP_ORIGIN must be set: pass --build-arg APP_ORIGIN=https://<public host>' >&2; exit 1; }
+
+# The commit the build is made from: a crash report of a page names it (policy entry 384). The build writes it into the scripts of the
+# page, so it is no secret; a build without it (a local one) leaves it out of the report.
+ARG RELEASE_SHA=
+ENV NEXT_PUBLIC_RELEASE_SHA=${RELEASE_SHA}
+
+# `next build` has no runtime environment: the production requirements of the configuration are enforced at start-up, not here
+# (NEXT_PHASE=phase-production-build).
+RUN ./node_modules/.bin/next build
+
+# ==============================================================================
+# Stage 2 (Production): Stateless control-plane Web runtime (`--target webslim`)
+# Pure Node.js + Next.js without native conversion engines for `WEB_EXECUTION_MODE=queue-only`.
+# ==============================================================================
+FROM ${NODE_IMAGE} AS webslim
+
+# The smoke probe the server answers (src/app/api/health/conversion), which deploy/oci/deploy.sh reads from each release it starts.
+LABEL easyconvert.smoke-probe="/api/health/conversion"
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV WEB_EXECUTION_MODE=queue-only
+ENV EASYCONVERT_STORAGE_DIR=/shared/storage
+
+WORKDIR /app
+
+COPY package*.json ./
+# The date of the last Debian security refresh. The registry layer cache otherwise keeps the packages of the build that made it, so a
+# fixed package (an OpenSSL update the image scan reports as HIGH) reaches the image only when this date moves: raise it to the day of the
+# fix whenever the scan of the image fails on a Debian package that has a fixed version.
+ARG SECURITY_UPDATES=2026-12-08
+RUN echo "security updates of ${SECURITY_UPDATES}" \
+    && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends tini ca-certificates \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 10001 -r easyconvert \
+    && useradd -u 10001 -r -g easyconvert -m -d /home/easyconvert -s /sbin/nologin easyconvert \
+    && mkdir -p /tmp /shared/storage /home/easyconvert \
+    && npm ci --omit=dev --ignore-scripts \
+    && npm cache clean --force \
+    && rm -rf node_modules/onnxruntime-node/bin \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+        /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+    && chown -R easyconvert:easyconvert /app /tmp /shared/storage /home/easyconvert \
+    && chmod 0750 /tmp /shared/storage /home/easyconvert
+COPY --from=webbuilder --chown=easyconvert:easyconvert /app/.next ./.next
+COPY --from=webbuilder --chown=easyconvert:easyconvert /app/public ./public
+COPY --chown=easyconvert:easyconvert next.config.mjs ./next.config.mjs
+
+USER easyconvert:easyconvert
+EXPOSE 3000
+
+# Liveness, not readiness: the container is unhealthy only when the process stops serving.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:3000/api/health/live',{signal:AbortSignal.timeout(8000)}).then((r)=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+
+ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
+CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
+
+# ==============================================================================
+# Stage 2: Web runtime on the worker image (default target)
+# ==============================================================================
+FROM ${WORKER_IMAGE} AS web
+
+# The worker image this one is built on (an OCI image-spec annotation key), which deploy/oci/deploy.sh compares with the worker image
+# it pins, so that a web and a worker image of two different builds are never started together.
+ARG WORKER_IMAGE
+LABEL org.opencontainers.image.base.name="${WORKER_IMAGE}"
+# The smoke probe the server answers (src/app/api/health/conversion), which deploy/oci/deploy.sh reads from each release it starts.
+# An image without it gets the smoke through /api/convert that it was built for.
+LABEL easyconvert.smoke-probe="/api/health/conversion"
+
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+
+COPY --from=webbuilder --chown=easyconvert:easyconvert /app/.next ./.next
+COPY --from=webbuilder --chown=easyconvert:easyconvert /app/public ./public
+COPY --chown=easyconvert:easyconvert next.config.mjs ./next.config.mjs
+
+EXPOSE 3000
+
+# Liveness, not readiness: the container is unhealthy only when the process stops serving. A Redis or storage outage is /api/health's
+# to report, and deploy/oci/deploy.sh still waits for that answer before it calls a release started.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl --fail --silent --show-error --max-time 8 http://127.0.0.1:3000/api/health/live > /dev/null || exit 1
+
+# Process init wrapper (tini) is the inherited ENTRYPOINT. The server runs as the unprivileged user of the worker image.
+CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]

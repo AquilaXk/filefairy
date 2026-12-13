@@ -1,0 +1,537 @@
+# Production stack for the shared OCI A1 host (docs/deploy-oci.md). It is a complete file, not an overlay: the local development
+# stack is docker-compose.yml, whose split and GPU workers stay there (see "Services" below for why production has neither).
+#
+#   docker compose --project-directory /opt/easyconvert/current --env-file /opt/easyconvert/.env \
+#     -f /opt/easyconvert/current/docker-compose.prod.yml up -d --wait
+#
+# The deploy workflow (.github/workflows/deploy-oci.yml, deploy/oci/deploy.sh) is the only thing that runs it.
+#
+# Host rules (docs/policy-decisions.md, entry 122)
+#   - The instance is shared with another service that is still in development. Every container has a hard CPU and memory limit, so
+#     neither side can exhaust the host, and a CPU weight below the default (512 against 1024), so this stack gives way under
+#     contention and uses idle cores otherwise. Revisit the budget when that service goes to production.
+#   - Every published port is bound to 127.0.0.1. Redis publishes nothing and sits on an internal network.
+#   - Uploads, results and conversion scratch live on one capped directory (EASYCONVERT_SCRATCH_DIR, a mounted loop file system of a
+#     fixed size, see docs/deploy-oci.md; deploy.sh writes it, the env secret cannot set it). No object storage is used: STORAGE_DRIVER is local and cannot be overridden here.
+#
+# Budget. The knob is EASYCONVERT_BUDGET_CPUS and EASYCONVERT_BUDGET_MEMORY_GB in the env file (defaults 3.5 and 20); deploy/oci/deploy.sh
+# derives the per-service values below from them (`deploy.sh budget`) and writes only the ones the env file does not set itself. The
+# defaults written here are what the derivation gives for 3.5 cpus and 20 GB, so the file also runs without the script:
+#   worker 2.1 cpus, 14g, 4 jobs; web 1.2 cpus, 5632m; redis 0.2 cpus, 512m. Total 3.5 cpus, 20 GB.
+#
+# Scaling later (docs/deploy-oci.md, "Scaling later"): web and worker share nothing but Redis (REDIS_URL) and the storage driver's root,
+# so the shape below does not tie them to one host. REDIS_URL set in the env file uses that Redis and leaves the local one off; a
+# STORAGE_DRIVER of s3 or oci with its variables moves objects off the host; `--profile split` runs one worker per resource class,
+# each with its own replica count.
+#
+# Variables without a default are required (`:?`): Compose stops with the message when one is missing, and the applications stop at
+# start-up when a secret is shorter than 32 bytes (docs/configuration.md). No secret, key or address ever gets a default value here.
+
+name: easyconvert
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "3"
+
+# Hardening shared by every EasyConvert application container: read-only root, no capabilities, no new privileges,
+# noexec/nosuid/nodev scratch, and pids_limit. Both Dockerfile.web and Dockerfile.worker run `/usr/bin/tini -g --`
+# directly as PID 1, so `init: true` is omitted here to avoid stacking `docker-init` ahead of `tini` (upstream
+# redis, prometheus, and alertmanager images lack tini and keep `init: true`). The web container runs the stateless
+# `webslim` image under Docker's default seccomp profile (no unshare/userns) and the non-userns AppArmor profile
+# `easyconvert-web` (deploy/oci/apparmor-easyconvert-web); worker containers extend this block in `x-worker` with
+# `seccomp=./docker/seccomp-worker.json` and `apparmor=easyconvert` (deploy/oci/apparmor-easyconvert) for per-job
+# `unshare -r -n` sandboxing. nproc is counted per uid across the whole host, and every application container runs
+# as uid 10001, so it is set far above the sum of their pids_limit and is never the limit that trips first.
+# oom_score_adj 500 ranks these containers ahead of Guaranteed pods (-997) and of Burstable pods that request over
+# half the host's memory, and behind BestEffort pods (1000), if the other service runs as pods.
+x-app: &app
+  restart: unless-stopped
+  read_only: true
+  pids_limit: 256
+  oom_score_adj: 500
+  ulimits:
+    nproc: 4096
+    nofile:
+      soft: 65536
+      hard: 65536
+    fsize: 10737418240
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+    - apparmor=easyconvert-web
+  logging: *logging
+  networks:
+    - backend
+    - egress
+
+x-app-environment: &app-environment
+  NODE_ENV: production
+  # Local files on the capped scratch directory: this deployment keeps no user file in cloud object storage. The driver is a variable
+  # only so that a later scale-out can set s3 or oci with their variables below (the root EASYCONVERT_STORAGE_DIR is then unused).
+  STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+  EASYCONVERT_STORAGE_DIR: /shared/storage
+  S3_ENDPOINT:
+  S3_REGION:
+  S3_BUCKET:
+  S3_ACCESS_KEY_ID:
+  S3_SECRET_ACCESS_KEY:
+  OCI_NAMESPACE:
+  OCI_REGION:
+  OCI_BUCKET:
+  OCI_ENDPOINT:
+  OCI_ACCESS_KEY_ID:
+  OCI_SECRET_ACCESS_KEY:
+  STORAGE_SIGNING_SECRET: ${STORAGE_SIGNING_SECRET:?set a random secret of at least 32 bytes, for example openssl rand -hex 32}
+  JOB_SECRET_KEK: ${JOB_SECRET_KEK:?set a random secret of at least 32 bytes, for example openssl rand -hex 32}
+  JOB_SECRET_KEK_PREVIOUS:
+  KEY_ENCRYPTION_KEY:
+  STORAGE_VAULT_KEY:
+  # The web process seals the rotated webhook signing secrets with it and every worker opens them to sign a delivery (src/lib/api-keys/
+  # webhook-secret-store.ts): a worker without it signs with the secret the job was queued with, ignoring a rotation.
+  WEBHOOK_SECRET_KEK: ${WEBHOOK_SECRET_KEK:?set a random secret of at least 32 bytes, for example openssl rand -hex 32}
+  # The Redis of this stack unless REDIS_URL names another (a managed or separate host). The password is hex (openssl rand -hex 24),
+  # so it needs no URL escaping.
+  # No `:?` inside the default: some Compose releases evaluate it even when REDIS_URL is set. deploy.sh refuses an env secret
+  # with neither, and the Redis of the stack refuses to start without a password.
+  REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD}@redis:6379}
+  # How long a stored result lives before and after it is downloaded, and the disk use (percent) above which results are deleted
+  # early, where that stops, and above which new uploads are refused. No default here: the application's schema holds them.
+  RESULT_UNDELIVERED_TTL_SECONDS:
+  RESULT_DELIVERED_GRACE_SECONDS:
+  RESULT_DISK_HIGH_PERCENT:
+  RESULT_DISK_LOW_PERCENT:
+  RESULT_DISK_REFUSE_PERCENT:
+  # The daily deletion of accounts whose address stayed unverified for 30 days (policy entry 364). Off unless ENABLED is true; no default
+  # here, the application's schema holds them (dry run on). The worker runs it; the web processes ignore both.
+  UNVERIFIED_ACCOUNT_PURGE_ENABLED:
+  UNVERIFIED_ACCOUNT_PURGE_DRY_RUN:
+  # Website capture (`capture.website`) is on by default (policy entries 270, 436 and 443). No default here, the schema holds it;
+  # both web and worker read it, so setting false immediately disables capture acceptance, execution and sitemap entries.
+  CAPTURE_WEBSITE_ENABLED:
+  # The anonymous daily allowance the servers enforce and their pages state: the repository variable, written to the env file by
+  # deploy/oci/deploy.sh. Empty means the default of src/lib/plan-limits.ts.
+  ANONYMOUS_DAILY_LIMIT: ${ANONYMOUS_DAILY_LIMIT:-}
+  APP_URL: ${APP_URL:?set the public origin, for example https://convert.aquilaxk.site}
+  # The origin that sign-in redirects and the same-origin check use (src/lib/auth/oauth.ts, src/middleware.ts); without it they
+  # would fall back to the forwarded Host header.
+  APP_ORIGIN: ${APP_ORIGIN:-${APP_URL}}
+  STRICT_SANDBOX: "true"
+  # On the container's own tmpfs, not on the shared /tmp directory, so replicas and classes do not share one heartbeat file.
+  WORKER_HEARTBEAT_FILE: /home/easyconvert/worker-heartbeat.json
+  # Bounds the glibc heap of the image library's threads; see docker-compose.yml.
+  MALLOC_ARENA_MAX: "2"
+  # The metrics listener of each process (docs/slo.md): port 9464 in the web container, 9465 in a worker. Defaults to 127.0.0.1
+  # when monitoring is disabled so metrics are unreachable from any bridge. When `--profile monitoring` is enabled, deploy.sh sets
+  # EASYCONVERT_METRICS_HOST=backend so each container binds strictly to its internal `backend` interface IP (never `egress`).
+  METRICS_HOST: ${EASYCONVERT_METRICS_HOST:-127.0.0.1}
+
+x-worker: &worker
+  <<: *app
+  image: ${EASYCONVERT_WORKER_IMAGE:?set by the deploy job to the digest-pinned worker image}
+  security_opt:
+    - no-new-privileges:true
+    - seccomp=./docker/seccomp-worker.json
+    - apparmor=easyconvert
+  cpu_shares: 512
+  stop_grace_period: 120s
+  depends_on:
+    redis:
+      condition: service_healthy
+      required: false
+  volumes:
+    - type: bind
+      source: ${EASYCONVERT_SCRATCH_DIR:?set the mounted scratch directory, see docs/deploy-oci.md}/storage
+      target: /shared/storage
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${EASYCONVERT_SCRATCH_DIR}/tmp-worker
+      target: /tmp
+      bind:
+        create_host_path: false
+  tmpfs:
+    - /home/easyconvert:size=512m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750
+
+services:
+  redis:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    container_name: easyconvert-redis
+    profiles:
+      - redis
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "999:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    oom_score_adj: 500
+    cpus: ${EASYCONVERT_REDIS_CPUS:-0.2}
+    cpu_shares: 512
+    mem_limit: ${EASYCONVERT_REDIS_MEMORY:-512m}
+    memswap_limit: ${EASYCONVERT_REDIS_MEMORY:-512m}
+    logging: *logging
+    networks:
+      - backend
+    # Persistence is on because users, API keys, quota counters and the queue live here and a restart must not log everyone out or
+    # forget keys. The append-only file is rewritten at 16 MB and the data is capped by maxmemory, so the footprint stays near
+    # 2 x 256 MB at launch (or 2 x EASYCONVERT_REDIS_MAXMEMORY on larger hosts) and a few MB in practice. noeviction: a full Redis
+    # refuses writes instead of dropping queued jobs.
+    # The password goes to a config file in the container's own tmpfs (/tmp, mode 0700 for the redis uid; the file is 0600 by the umask)
+    # and not to `--requirepass`, which would show in `ps`, `docker top` and `docker inspect`. printf is a shell builtin and sed reads
+    # the password from a pipe, so no argv holds it. The healthcheck and the backup script read it from the environment instead.
+    command:
+      - sh
+      - -c
+      - >-
+        umask 077;
+        test -n "$$REDIS_PASSWORD" || { echo "REDIS_PASSWORD is empty: refusing to start Redis without a password" >&2; exit 1; };
+        case "$$REDIS_MAXMEMORY" in '' | *[!0-9kmgtKMGTbB]*) echo "REDIS_MAXMEMORY is invalid" >&2; exit 1 ;; esac;
+        { printf 'requirepass "'; printf '%s' "$$REDIS_PASSWORD" | sed 's/[\\"]/\\&/g'; printf '"\n'; } > /tmp/redis.conf;
+        exec redis-server /tmp/redis.conf --maxmemory "$$REDIS_MAXMEMORY" --maxmemory-policy noeviction
+        --appendonly yes --appendfsync everysec --auto-aof-rewrite-percentage 100 --auto-aof-rewrite-min-size 16mb
+        --save "" --protected-mode yes
+    environment:
+      # Required for the web and worker URL below when this Redis is used; empty here only because a stack that sets REDIS_URL to
+      # another Redis does not start this service, and the command refuses an empty password.
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_MAXMEMORY: ${EASYCONVERT_REDIS_MAXMEMORY:-256mb}
+    volumes:
+      - redis-data:/data
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev,uid=999,gid=1000,mode=0700
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  web:
+    <<: *app
+    image: ${EASYCONVERT_WEB_IMAGE:?set by the deploy job to the digest-pinned web image}
+    container_name: easyconvert-web
+    depends_on:
+      redis:
+        condition: service_healthy
+        required: false
+    ports:
+      - "127.0.0.1:8090:3000"
+    cpus: ${EASYCONVERT_WEB_CPUS:-1.2}
+    cpu_shares: 512
+    mem_limit: ${EASYCONVERT_WEB_MEMORY:-5632m}
+    memswap_limit: ${EASYCONVERT_WEB_MEMORY:-5632m}
+    stop_grace_period: 60s
+    environment:
+      <<: *app-environment
+      # Every conversion and tool request waits for a worker (the 503 "no live worker" answers when none is up) and none runs on the event
+      # loop of this process: the engines are not bounded by the plan limits of the request that starts them, and one request would
+      # hold the loop of every visitor's page. Needs Redis, which this stack always has (src/lib/config/index.ts).
+      WEB_EXECUTION_MODE: queue-only
+      JWT_SECRET: ${JWT_SECRET:?set a random secret of at least 32 bytes, for example openssl rand -hex 32}
+      JWT_SECRET_PREVIOUS:
+      KEY_HASH_PEPPER: ${KEY_HASH_PEPPER:?set a random secret of at least 32 bytes, for example openssl rand -hex 32}
+      KEY_HASH_PEPPER_PREVIOUS:
+      GOOGLE_CLIENT_ID:
+      GOOGLE_CLIENT_SECRET:
+      # Mail for password reset and email verification; all empty means both features are off.
+      SMTP_HOST:
+      SMTP_PORT:
+      SMTP_USER:
+      SMTP_PASSWORD:
+      MAIL_FROM:
+      AUTH_MAIL_DAILY_WARN:
+      AUTH_MAIL_DAILY_VERIFY_CAP:
+      AUTH_MAIL_DAILY_HARD_CAP:
+      # Paid plans: all thirteen empty means they are not on sale (the pricing page says "coming soon"); a part of them stops the start.
+      PADDLE_API_KEY:
+      PADDLE_WEBHOOK_SECRET:
+      PADDLE_CLIENT_TOKEN:
+      PADDLE_ENVIRONMENT:
+      PADDLE_PRICE_ID_PACKAGE_500:
+      PADDLE_PRICE_ID_PACKAGE_1000:
+      PADDLE_PRICE_ID_PACKAGE_2500:
+      PADDLE_PRICE_ID_PACKAGE_5000:
+      PADDLE_PRICE_ID_PACKAGE_10000:
+      PADDLE_PRICE_ID_SUBSCRIPTION_1000:
+      PADDLE_PRICE_ID_SUBSCRIPTION_2500:
+      PADDLE_PRICE_ID_SUBSCRIPTION_5000:
+      PADDLE_PRICE_ID_SUBSCRIPTION_10000:
+      # The host reverse proxy is the only hop that can reach the published port; it overwrites X-Forwarded-For with the client
+      # address that the CDN in front of the origin reported (deploy/oci/nginx-easyconvert.conf), docs/client-ip-trust.md.
+      # Trust only loopback and the exact `egress` bridge gateway /32 so no container on any bridge can forge X-Forwarded-For.
+      # The value is a literal: the env file is written by the runner user, so it cannot widen the trusted proxies.
+      TRUSTED_PROXIES: 127.0.0.1/32,172.30.240.1/32
+    volumes:
+      - type: bind
+        source: ${EASYCONVERT_SCRATCH_DIR:?set the mounted scratch directory, see docs/deploy-oci.md}/storage
+        target: /shared/storage
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${EASYCONVERT_SCRATCH_DIR}/tmp-web
+        target: /tmp
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /home/easyconvert:size=512m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750
+      - /app/.next/cache:size=128m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750
+
+  # The worker that subscribes to every queue: the launch worker. Concurrency, not worker count, is its knob, because each worker repeats
+  # the baseline memory of its engines. It has no container_name, so EASYCONVERT_WORKER_REPLICAS can raise the count on a larger host,
+  # and 0 turns it off when `--profile split` runs a worker per resource class instead (two consumers of one queue do no harm, but the
+  # classes exist to isolate heavy jobs from light ones).
+  worker:
+    <<: *worker
+    deploy:
+      replicas: ${EASYCONVERT_WORKER_REPLICAS:-1}
+    cpus: ${EASYCONVERT_WORKER_CPUS:-2.1}
+    mem_limit: ${EASYCONVERT_WORKER_MEMORY:-14g}
+    memswap_limit: ${EASYCONVERT_WORKER_MEMORY:-14g}
+    environment:
+      <<: *app-environment
+      WORKER_CONCURRENCY: ${EASYCONVERT_WORKER_CONCURRENCY:-4}
+      WORKER_MAX_RSS_MB: ${EASYCONVERT_WORKER_MAX_RSS_MB:-4096}
+
+  # Workers per resource class (ResourceClass in src/lib/types.ts; WORKER_QUEUES in src/worker/index.ts). They are off at launch and
+  # start with `--profile split` (or `--profile gpu` for the GPU worker, which needs /dev/dri on its host). Each scales on its own through
+  # its replica count and its limits; the defaults are those of the same services in docker-compose.yml and are meant to be set for the
+  # host they run on (docs/deploy-oci.md, "Scaling later"). They talk to the others only through Redis and the storage driver.
+  worker-light:
+    <<: *worker
+    profiles:
+      - split
+    deploy:
+      replicas: ${EASYCONVERT_CLASS_LIGHT_REPLICAS:-1}
+    cpus: ${EASYCONVERT_CLASS_LIGHT_CPUS:-2.0}
+    mem_limit: ${EASYCONVERT_CLASS_LIGHT_MEMORY:-4g}
+    memswap_limit: ${EASYCONVERT_CLASS_LIGHT_MEMORY:-4g}
+    volumes:
+      - type: bind
+        source: ${EASYCONVERT_SCRATCH_DIR:?set the mounted scratch directory, see docs/deploy-oci.md}/storage
+        target: /shared/storage
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${EASYCONVERT_SCRATCH_DIR}/tmp-worker-light
+        target: /tmp
+        bind:
+          create_host_path: false
+    environment:
+      <<: *app-environment
+      WORKER_QUEUES: light
+      WORKER_CONCURRENCY: ${EASYCONVERT_CLASS_LIGHT_CONCURRENCY:-6}
+
+  worker-cpu:
+    <<: *worker
+    profiles:
+      - split
+    deploy:
+      replicas: ${EASYCONVERT_CLASS_CPU_REPLICAS:-1}
+    cpus: ${EASYCONVERT_CLASS_CPU_CPUS:-2.5}
+    mem_limit: ${EASYCONVERT_CLASS_CPU_MEMORY:-12g}
+    memswap_limit: ${EASYCONVERT_CLASS_CPU_MEMORY:-12g}
+    volumes:
+      - type: bind
+        source: ${EASYCONVERT_SCRATCH_DIR:?set the mounted scratch directory, see docs/deploy-oci.md}/storage
+        target: /shared/storage
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${EASYCONVERT_SCRATCH_DIR}/tmp-worker-cpu
+        target: /tmp
+        bind:
+          create_host_path: false
+    environment:
+      <<: *app-environment
+      WORKER_QUEUES: cpu
+      WORKER_CONCURRENCY: ${EASYCONVERT_CLASS_CPU_CONCURRENCY:-3}
+
+  worker-memory:
+    <<: *worker
+    profiles:
+      - split
+    deploy:
+      replicas: ${EASYCONVERT_CLASS_MEMORY_REPLICAS:-1}
+    cpus: ${EASYCONVERT_CLASS_MEMORY_CPUS:-2.0}
+    mem_limit: ${EASYCONVERT_CLASS_MEMORY_MEMORY:-14g}
+    memswap_limit: ${EASYCONVERT_CLASS_MEMORY_MEMORY:-14g}
+    volumes:
+      - type: bind
+        source: ${EASYCONVERT_SCRATCH_DIR:?set the mounted scratch directory, see docs/deploy-oci.md}/storage
+        target: /shared/storage
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${EASYCONVERT_SCRATCH_DIR}/tmp-worker-memory
+        target: /tmp
+        bind:
+          create_host_path: false
+    environment:
+      <<: *app-environment
+      WORKER_QUEUES: memory
+      WORKER_CONCURRENCY: "1"
+      # One job may legitimately hold most of the container's memory; recycle near the limit.
+      WORKER_MAX_RSS_MB: ${EASYCONVERT_CLASS_MEMORY_MAX_RSS_MB:-12288}
+
+  worker-gpu:
+    <<: *worker
+    profiles:
+      - gpu
+    deploy:
+      replicas: ${EASYCONVERT_CLASS_GPU_REPLICAS:-1}
+    devices:
+      - /dev/dri:/dev/dri
+    cpus: ${EASYCONVERT_CLASS_GPU_CPUS:-4.0}
+    mem_limit: ${EASYCONVERT_CLASS_GPU_MEMORY:-12g}
+    memswap_limit: ${EASYCONVERT_CLASS_GPU_MEMORY:-12g}
+    volumes:
+      - type: bind
+        source: ${EASYCONVERT_SCRATCH_DIR:?set the mounted scratch directory, see docs/deploy-oci.md}/storage
+        target: /shared/storage
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${EASYCONVERT_SCRATCH_DIR}/tmp-worker-gpu
+        target: /tmp
+        bind:
+          create_host_path: false
+    environment:
+      <<: *app-environment
+      WORKER_QUEUES: gpu
+      WORKER_CONCURRENCY: "3"
+
+  # Prometheus scraper and Alertmanager under `--profile monitoring` (enabled automatically by deploy.sh when ALERTMANAGER_WEBHOOK_URL
+  # is set in the env file). Neither publishes a host port (ports 9090 and 9093 on the host belong to the sibling service); Prometheus
+  # sits on the internal `backend` network only, scraping web:9464 and every worker container on 9465, while Alertmanager delivers
+  # paging alerts over `egress` using `/tmp/webhook_url` (mode 0600 on tmpfs so the webhook URL never appears in argv).
+  prometheus:
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    container_name: easyconvert-prometheus
+    profiles:
+      - monitoring
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    oom_score_adj: 500
+    cpus: 0.1
+    cpu_shares: 256
+    mem_limit: 256m
+    memswap_limit: 256m
+    logging: *logging
+    networks:
+      - backend
+    depends_on:
+      alertmanager:
+        condition: service_healthy
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=512MB
+      - --web.listen-address=127.0.0.1:9090
+    volumes:
+      - type: bind
+        source: ./deploy/oci/prometheus.yml
+        target: /etc/prometheus/prometheus.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/oci/prometheus-alerts.yml
+        target: /etc/prometheus/prometheus-alerts.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "/bin/wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    container_name: easyconvert-alertmanager
+    profiles:
+      - monitoring
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    oom_score_adj: 500
+    cpus: 0.05
+    cpu_shares: 256
+    mem_limit: 64m
+    memswap_limit: 64m
+    logging: *logging
+    networks:
+      - backend
+      - egress
+    entrypoint:
+      - /bin/sh
+      - -c
+    command:
+      - >-
+        umask 077;
+        test -n "$$ALERTMANAGER_WEBHOOK_URL" || { echo "ALERTMANAGER_WEBHOOK_URL is empty: refusing to start Alertmanager without a webhook receiver" >&2; exit 1; };
+        printf '%s' "$$ALERTMANAGER_WEBHOOK_URL" > /tmp/webhook_url;
+        egress_dev="$$(ip route show default | awk '{print $$5; exit}')";
+        test -n "$$egress_dev" || { echo "Could not resolve egress default route interface for Alertmanager" >&2; exit 1; };
+        backend_ip="$$(ip -o -4 addr show scope global | awk -v eg="$$egress_dev" '$$2 != eg { sub(/\/.*/, "", $$4); print $$4; exit }')";
+        test -n "$$backend_ip" || { echo "Could not resolve internal backend IP for Alertmanager" >&2; exit 1; };
+        exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager --cluster.listen-address="" --web.listen-address="127.0.0.1:9093" --web.listen-address="$${backend_ip}:9093"
+    environment:
+      ALERTMANAGER_WEBHOOK_URL:
+    volumes:
+      - type: bind
+        source: ./deploy/oci/alertmanager.yml
+        target: /etc/alertmanager/alertmanager.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - alertmanager-data:/alertmanager
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev,uid=65534,gid=65534,mode=0700
+    healthcheck:
+      test: ["CMD", "/bin/wget", "-qO-", "http://127.0.0.1:9093/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+networks:
+  # Redis and the application containers. No route out: Redis cannot be reached from the host or the internet.
+  backend:
+    internal: true
+  # Outbound access for the web (sign-in with Google), workers (URL imports), and alertmanager (webhook delivery).
+  # Disabling inter-container communication on this bridge blocks direct container-to-container traffic over egress,
+  # and pinning the gateway IP lets TRUSTED_PROXIES trust only loopback and the single host nginx gateway /32. The subnet and the
+  # gateway are literals: the env file is written by the runner user, and deploy/oci/docker-user-firewall.sh matches this subnet.
+  egress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config:
+        - subnet: 172.30.240.0/24
+          gateway: 172.30.240.1
+
+volumes:
+  redis-data:
+  prometheus-data:
+  alertmanager-data:

@@ -1,0 +1,242 @@
+name: CI setup
+description: >-
+  Installs the conversion and oracle CLI tools, the Python format oracles, veraPDF and the DWG reader, fetches the
+  RAW samples, and, for a job that asks for it, starts the S3 test server. Shared by every CI job that runs test
+  suites. The .deb files of the package install, the veraPDF install and the S3 test server image are cached, and
+  the independent parts of the setup run at once, each under a time limit (see install-tools.sh).
+
+inputs:
+  s3-test-server:
+    description: >-
+      'true' starts the S3 test server that the real-server storage tests read through STORAGE_TEST_S3_*, which the
+      job must set; 'false' (the default) leaves it out. Only a job that runs those tests asks for it.
+    required: false
+    default: 'false'
+
+  libreoffice:
+    description: >-
+      'true' also installs the LibreOffice release the worker image ships (26.8.3.1, entry 383, pinned in libreoffice-suite.env) under
+      /opt/libreoffice26.8 and, unless `libreoffice-activate` is 'false', links it as `soffice` in /usr/local/bin and names it in SOFFICE_PATH, so the
+      job's tests and benchmark meet that suite and not the runner's 24.2; 'false' (the default) leaves the runner's. The non-office nightly shards
+      that gate against bench/baseline.json keep the default.
+    required: false
+    default: 'false'
+  libreoffice-activate:
+    description: >-
+      'false' installs the suite without making it the one of the job: a job that measures some families on it and others on the runner's (the
+      reference measurements of the others are keyed by the version of every tool, soffice included) puts it on the PATH for its own steps.
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Allow unprivileged user namespaces for the child sandbox
+      shell: bash
+      run: |
+        # The runner's AppArmor policy denies unprivileged user namespaces; the worker's per-child sandbox
+        # (unshare -r -n) needs them, and the strict sandbox suites fail closed without them.
+        if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+        unshare -r -n -p --fork true
+
+    # The cached .deb files fit one base package set, so both the runner image version and a digest of the
+    # preinstalled dpkg status are part of the key (AWS and Azure runners share ImageVersion while shipping
+    # different preinstalled packages); a new image or base package set rebuilds the cache once.
+    - name: Name the runner image
+      id: image
+      shell: bash
+      run: |
+        echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+        dpkg_hash="$(dpkg-query -W -f='${binary:Package}=${Version}\n' | LC_ALL=C sort | sha256sum | cut -c1-16)"
+        echo "dpkg=${dpkg_hash}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the cached package files
+      id: apt-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/apt-debs
+        key: apt-debs-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ steps.image.outputs.dpkg }}-${{ hashFiles('.github/actions/ci-setup/apt-packages.txt', '.github/actions/ci-setup/install-apt-tools.sh') }}
+
+    # The Python oracles are pinned in pip-packages.txt, so its hash is the key. The task downloads the pinned wheels
+    # into this directory as the runner user (a restored cache makes that a metadata-only request) and installs from it
+    # without the network, so a slow package index cannot stop the setup. A new image rebuilds the cache once.
+    - name: Restore the cached Python wheels
+      id: pip-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/pip-wheels
+        key: pip-wheels-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('.github/actions/ci-setup/pip-packages.txt') }}
+
+    # The veraPDF release is pinned in scripts/install-verapdf.sh, so its hash is the key. The directory must be
+    # writable by the runner user for the cache to extract into it.
+    - name: Prepare the veraPDF directory
+      shell: bash
+      run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/verapdf
+
+    - name: Restore the cached veraPDF install
+      id: verapdf-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /opt/verapdf
+        key: verapdf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-verapdf.sh') }}
+
+    # The EPUB validator and vtracer release archives and the ONNX OCR models, kept as downloaded and checked against their pinned SHA-256 on every
+    # use, so a release download outage does not stop the jobs (every shard failed on 504s on 2026-11-08). The pins are in
+    # install-tools.sh, scripts/install-vtracer.sh, scripts/install-oxipng.sh, scripts/install-pandoc.sh, scripts/install-vmaf.sh and scripts/install-onnx-ocr-models.sh, so their hashes are the key.
+    - name: Restore the cached release downloads
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/release-downloads
+        key: release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/ci-setup/install-tools.sh', 'scripts/install-vtracer.sh', 'scripts/install-oxipng.sh', 'scripts/install-pandoc.sh', 'scripts/install-vmaf.sh', 'scripts/install-onnx-ocr-models.sh') }}
+        # Every file inside release-downloads is verified against its pinned SHA-256 on every use, so an older cache seeds a new key.
+        restore-keys: release-downloads-${{ runner.os }}-${{ runner.arch }}-
+
+    # The DWG reader is built from the release archive pinned in scripts/install-libredwg.sh, so its hash is the key.
+    - name: Prepare the DWG reader directory
+      shell: bash
+      run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/libredwg
+
+    - name: Restore the cached DWG reader build
+      id: libredwg-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /opt/libredwg
+        key: libredwg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-libredwg.sh') }}
+
+    # The Nikon High Efficiency decoder is built from the LibRaw commit pinned in scripts/install-libraw-he.sh, so its hash is the key.
+    - name: Prepare the Nikon High Efficiency decoder directory
+      shell: bash
+      run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/libraw-he
+
+    - name: Restore the cached Nikon High Efficiency decoder build
+      id: libraw-he-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /opt/libraw-he
+        key: libraw-he-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-libraw-he.sh') }}
+
+    # The XPS renderer is built from the GhostPDL release archive pinned in scripts/install-ghostxps.sh, so its hash is the key.
+    - name: Prepare the XPS renderer directory
+      shell: bash
+      run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/ghostxps
+
+    - name: Restore the cached XPS renderer build
+      id: ghostxps-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /opt/ghostxps
+        key: ghostxps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-ghostxps.sh') }}
+
+    # avifenc is built from the sources pinned in scripts/install-avifenc.sh (its note names them), so the hash of the two is the key.
+    - name: Prepare the AVIF encoder directory
+      shell: bash
+      run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/avifenc
+
+    - name: Restore the cached AVIF encoder build
+      id: avifenc-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /opt/avifenc
+        key: avifenc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-avifenc.sh', 'scripts/avifenc/SOURCE') }}
+
+    # cjpegli is built from the sources pinned in scripts/install-cjpegli.sh (its note names them), so the hash of the two is the key.
+    - name: Prepare the JPEG encoder directory
+      shell: bash
+      run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/cjpegli
+
+    - name: Restore the cached JPEG encoder build
+      id: cjpegli-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /opt/cjpegli
+        key: cjpegli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-cjpegli.sh', 'scripts/cjpegli/SOURCE') }}
+
+    # The patched djvulibre is built from the Debian source pinned in scripts/install-djvulibre.sh with the patches beside it, and links
+    # the libjpeg and libtiff of the runner image, so the image version, the script, its gates library and the patches are the key.
+    - name: Prepare the DjVu renderer directory
+      shell: bash
+      run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/djvulibre
+
+    - name: Restore the cached DjVu renderer build
+      id: djvulibre-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /opt/djvulibre
+        key: djvulibre-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('scripts/install-djvulibre.sh', 'scripts/lib/djvulibre-gates.sh', 'scripts/djvulibre-patches/*') }}
+
+    # The unpacked install of the suite is the cache (the archive is 221 MB, from one host), keyed by its pin file. The directory must be writable by the
+    # runner user for the cache to extract into it.
+    - name: Prepare the office suite directory
+      if: inputs.libreoffice == 'true'
+      shell: bash
+      run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/libreoffice26.8
+
+    - name: Restore the cached office suite
+      id: libreoffice-cache
+      if: inputs.libreoffice == 'true'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /opt/libreoffice26.8
+        key: libreoffice-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/ci-setup/libreoffice-suite.env') }}
+
+    - name: Restore RAW sample cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: tests/fixtures/raw/.cache
+        key: raw-fixtures-${{ hashFiles('tests/fixtures/raw/manifest.json', 'tests/fixtures/raw/variants.json', 'tests/fixtures/raw/cases.json') }}
+        # A new key starts from the newest older cache, and the fetcher downloads only the files missing from it or failing their SHA-256.
+        restore-keys: raw-fixtures-
+
+    # The S3 test server image is pinned by digest in s3-test-server-image.txt, which is also the key of its cache:
+    # a job that starts the server loads the image from the cache instead of pulling it from the registry, which
+    # limits anonymous pulls per address. Move the pin if that image repository is removed.
+    - name: Restore the cached S3 test server image
+      if: inputs.s3-test-server == 'true'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/s3-test-server-image
+        key: s3-test-server-image-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/ci-setup/s3-test-server-image.txt') }}
+
+    - name: Bypass degraded EC2 regional apt mirror
+      shell: bash
+      run: |
+        for f in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+          if [ -f "$f" ]; then
+            sudo sed -i 's|http://[^[:space:]/]*\.ec2\.archive\.ubuntu\.com/ubuntu/*|http://archive.ubuntu.com/ubuntu/|g' "$f"
+          fi
+        done
+
+    # Packages, Python oracles, veraPDF and RAW samples at once, and the S3 test server when the job asked for it,
+    # each part under its own time limit (see install-tools.sh). The name stays the one that the strict-mode failure
+    # message of tests/helpers/s3-test-server.ts points to.
+    - name: Install the tools and start the S3 test server
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        APT_DEBS: ${{ runner.temp }}/apt-debs
+        PIP_WHEELS: ${{ runner.temp }}/pip-wheels
+        APT_CACHE_HIT: ${{ steps.apt-cache.outputs.cache-hit }}
+        VERAPDF_CACHE_HIT: ${{ steps.verapdf-cache.outputs.cache-hit }}
+        LIBREDWG_CACHE_HIT: ${{ steps.libredwg-cache.outputs.cache-hit }}
+        LIBRAW_HE_CACHE_HIT: ${{ steps.libraw-he-cache.outputs.cache-hit }}
+        GHOSTXPS_CACHE_HIT: ${{ steps.ghostxps-cache.outputs.cache-hit }}
+        AVIFENC_CACHE_HIT: ${{ steps.avifenc-cache.outputs.cache-hit }}
+        CJPEGLI_CACHE_HIT: ${{ steps.cjpegli-cache.outputs.cache-hit }}
+        DJVULIBRE_CACHE_HIT: ${{ steps.djvulibre-cache.outputs.cache-hit }}
+        LIBREOFFICE_SUITE: ${{ inputs.libreoffice }}
+        LIBREOFFICE_CACHE_HIT: ${{ steps.libreoffice-cache.outputs.cache-hit }}
+        RELEASE_DOWNLOADS: ${{ runner.temp }}/release-downloads
+        S3_TEST_SERVER: ${{ inputs.s3-test-server }}
+        S3_IMAGE_CACHE_DIR: ${{ runner.temp }}/s3-test-server-image
+      run: bash "$ACTION_PATH/install-tools.sh"
+
+    # After the tools: the worker reads SOFFICE_PATH before its fixed locations, and the tests and the benchmark find `soffice` on the PATH
+    # (/usr/local/bin, linked by the install), so every later step of the job meets the same suite.
+    - name: Use the office suite of the worker image
+      if: inputs.libreoffice == 'true' && inputs.libreoffice-activate == 'true'
+      shell: bash
+      run: |
+        sudo ln -sf /opt/libreoffice26.8/program/soffice /usr/local/bin/soffice
+        echo "SOFFICE_PATH=/opt/libreoffice26.8/program/soffice" >> "$GITHUB_ENV"

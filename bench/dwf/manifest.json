@@ -1,0 +1,11 @@
+{
+"schema": 1,
+"sources": [
+{"id":"aspose-cad-examples","description":"Example drawings of the Aspose.CAD for .NET example repository (DWF and DWFx files written by AutoCAD and the Autodesk DWF toolkit), read from the repository at a pinned commit.","licence":"MIT (the LICENSE of aspose-cad/Aspose.CAD-for-.NET, Copyright Aspose Pty Ltd). Not committed here, fetched for testing only."},
+{"id":"ezdwf-fuzz-corpus","description":"The corpus of the fuzz targets of ezdwf (monozukuri-ai/ezdwf, fuzz/corpus), one DWFx package with a visual brush, a picture and a packaged font, read from the repository at the pinned commit of vendor/ezdwf.","licence":"MIT (the LICENSE of monozukuri-ai/ezdwf, Copyright (c) 2026 neka-nat). Not committed here, fetched for testing only."}
+],
+"files": [
+{"id":"aspose-cad-tyrannosaurus.dwfx","source":"aspose-cad-examples","origin":{"kind":"file","url":"https://raw.githubusercontent.com/aspose-cad/Aspose.CAD-for-.NET/44108cca2375adfd95f1a6f5a9632a952d44f1b2/Examples/Data/DWFX-Drawings/Tyrannosaurus.dwfx"},"format":"dwfx","size":61576,"sha256":"053b5fee25a04e832a9179b016deaeb38ef2fac2ad99287fc6091e65242dbda1","producer":"DWFx 1 sheet of 263 paths (Autodesk DWF toolkit)"},
+{"id":"ezdwf-fuzz-visual-image-font.dwfx","source":"ezdwf-fuzz-corpus","origin":{"kind":"file","url":"https://raw.githubusercontent.com/monozukuri-ai/ezdwf/ec8548d0ca7fba4355d8611e0474afde2bc1c446/fuzz/corpus/inspect_dwfx/visual-image-font.dwfx"},"format":"dwfx","size":3883,"sha256":"0fedd61ea3545ff350fa9864c92b2111dea698286e92226d8afb287ee334c9a3","producer":"ezdwf fuzz corpus (a DWFx page with a visual brush, a picture and a packaged font)"}
+]
+}

@@ -1,0 +1,42 @@
+{
+  "name": "filefairy-sdk",
+  "version": "2.0.0",
+  "description": "Official type-safe TypeScript/JavaScript client SDK for the FileFairy platform.",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=neutral --packages=external --outfile=dist/index.mjs && node -e \"const fs=require('fs');fs.cpSync('src/generated','dist/generated',{recursive:true});const dts=fs.readFileSync('dist/index.d.ts','utf8').replace(/(from\\s+['\\\"]\\.\\/[^'\\\"]+?)(?<!\\.js)(['\\\"])/g,(_,p,q)=>p+'.js'+q);fs.writeFileSync('dist/index.d.mts',dts);\"",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "filefairy",
+    "conversion",
+    "pdf",
+    "cad",
+    "media",
+    "sdk",
+    "api"
+  ],
+  "author": "FileFairy Engineering",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  }
+}

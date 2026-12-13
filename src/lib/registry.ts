@@ -1,0 +1,95 @@
+import { FormatCategory, FormatDefinition } from './types';
+import { AV_DOC_FORMAT_DEFINITIONS } from './registry-formats-av-doc';
+import { OFFICE_MEDIA_FORMAT_DEFINITIONS } from './registry-formats-office-media';
+import { ARCHIVE_EXTENDED_FORMAT_DEFINITIONS } from './registry-formats-archive-extended';
+import { LOTUS_RELEASE3_DEFINITIONS } from './registry-lotus';
+import { SUBTITLE_DEFINITIONS } from './registry-subtitles';
+
+export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(
+  Object.create(null) as Record<string, FormatDefinition>,
+  AV_DOC_FORMAT_DEFINITIONS,
+  OFFICE_MEDIA_FORMAT_DEFINITIONS,
+  ARCHIVE_EXTENDED_FORMAT_DEFINITIONS,
+  SUBTITLE_DEFINITIONS,
+  LOTUS_RELEASE3_DEFINITIONS
+);
+
+export const CATEGORY_LABELS: Record<FormatCategory, string> = {
+  image: 'Images', document: 'Documents', archive: 'Archives', video: 'Video', audio: 'Audio', subtitle: 'Subtitles', ebook: 'Ebooks',
+  spreadsheet: 'Spreadsheets', presentation: 'Presentations', data: 'Data & Tables', vector: 'Vector', font: 'Fonts', cad: 'CAD & 3D',
+};
+export const CATEGORY_ORDER = Object.keys(CATEGORY_LABELS) as FormatCategory[];
+const categoryCounts = new Map<FormatCategory, number>();
+for (const f of Object.values(FORMAT_REGISTRY)) categoryCounts.set(f.category, (categoryCounts.get(f.category) ?? 0) + 1);
+export const CATEGORIES: { id: FormatCategory; label: string; count: number }[] = CATEGORY_ORDER.map((id) => ({ id, label: CATEGORY_LABELS[id], count: categoryCounts.get(id) ?? 0 }));
+
+export function getFormatByExtension(ext: string): FormatDefinition | undefined {
+  const cleanExt = ext.toLowerCase().replace(/^\./, '').trim();
+  return Object.hasOwn(FORMAT_REGISTRY, cleanExt) ? FORMAT_REGISTRY[cleanExt] : undefined;
+}
+
+export function detectFormatFromFilename(filename: string): FormatDefinition | undefined {
+  if (filename.toLowerCase().endsWith('.tar.bz2')) {
+    return undefined; // Per format detector contract: tar.bz2 is unhandled by simple extension detector
+  }
+  const parts = filename.split('.');
+  if (parts.length <= 1) return undefined;
+  const ext = parts[parts.length - 1];
+  return getFormatByExtension(ext);
+}
+
+const ALL_FORMATS_CACHE: readonly FormatDefinition[] = Object.freeze(Object.values(FORMAT_REGISTRY));
+const FORMATS_BY_CATEGORY_CACHE = new Map<FormatCategory, readonly FormatDefinition[]>();
+const AVAILABLE_TARGETS_CACHE = new Map<string, readonly FormatDefinition[]>();
+const EMPTY_FORMAT_LIST: readonly FormatDefinition[] = Object.freeze([]);
+
+export function getAllFormats(): readonly FormatDefinition[] {
+  return ALL_FORMATS_CACHE;
+}
+
+export function getFormatsByCategory(category: FormatCategory): readonly FormatDefinition[] {
+  let cached = FORMATS_BY_CATEGORY_CACHE.get(category);
+  if (cached === undefined) {
+    cached = Object.freeze(ALL_FORMATS_CACHE.filter((f) => f.category === category));
+    FORMATS_BY_CATEGORY_CACHE.set(category, cached);
+  }
+  return cached;
+}
+
+export function getAvailableTargetFormats(sourceFormatId: string): readonly FormatDefinition[] {
+  const source = getFormatByExtension(sourceFormatId);
+  if (!source) return EMPTY_FORMAT_LIST;
+  let cached = AVAILABLE_TARGETS_CACHE.get(source.id);
+  if (cached === undefined) {
+    cached = Object.freeze(
+      source.targetFormats
+        .map((targetId) => getFormatByExtension(targetId))
+        .filter((def): def is FormatDefinition => def !== undefined && def.available !== false)
+    );
+    AVAILABLE_TARGETS_CACHE.set(source.id, cached);
+  }
+  return cached;
+}
+
+/**
+ * Actionable hint appended to unsupported-pair refusals when the requested target corresponds to an
+ * option or multi-step workflow (for example, PDF/A via `targetFormat: "pdf"` + `options.pdfStandard`,
+ * or image OCR text via `targetFormat: "pdf"` with `options.ocrEnabled: true` / an `ocr` task).
+ */
+export function unsupportedPairGuidance(sourceDef: FormatDefinition, targetId: string): string {
+  const cleanTarget = targetId.toLowerCase().replace(/^\./, '').trim();
+  if (cleanTarget === 'pdfa' && sourceDef.targetFormats.includes('pdf')) {
+    return ' To produce PDF/A, set targetFormat to "pdf" with options.pdfStandard (for example "pdfa-2b") or options.pdfa.';
+  }
+  if (cleanTarget === 'txt' && sourceDef.category === 'image' && sourceDef.targetFormats.includes('pdf')) {
+    return ' For OCR text extraction from images, convert to "pdf" with options.ocrEnabled: true (or run an "ocr" task followed by "convert" to "txt").';
+  }
+  return '';
+}
+
+export {
+  assertNotSpoofedFile,
+  FileExtensionSpoofError,
+  isFormatCompatibleWithMagicBytes,
+  sniffMimeTypeFromMagicBytes,
+} from './registry-sniff';

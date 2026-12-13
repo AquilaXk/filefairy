@@ -1,0 +1,53 @@
+name: Feature request
+description: Propose a new format pair, conversion option, or web/API capability.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [supported formats](https://aquilaxk.github.io/filefairy/reference/formats/) list first to verify the conversion is not already available.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - New format or conversion pair
+        - Output quality for an existing conversion
+        - Conversion option
+        - Web app
+        - HTTP API
+        - Self-hosting
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Requested capability
+      description: Describe the desired behavior. Name both source and target formats for conversions.
+      placeholder: Convert HEIC photos to a multi-page PDF with one image per page.
+    validations:
+      required: true
+
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use case
+      description: Explain the workflow this enables and any workaround you currently use.
+
+  - type: textarea
+    id: sample-input
+    attributes:
+      label: Sample files
+      description: Attach a non-sensitive example file when requesting support for a format.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Confirmation
+      options:
+        - label: I checked existing issues and found no matching feature request.
+          required: true

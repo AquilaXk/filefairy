@@ -1,0 +1,42 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask usage questions about the web app, HTTP API, or self-hosting. File defects as a [bug report](https://github.com/AquilaXk/filefairy/issues/new?template=bug_report.yml), and report security issues privately per SECURITY.md.
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: Describe what you are trying to accomplish.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      options:
+        - Web app (convert.aquilaxk.site)
+        - HTTP API
+        - Self-hosted
+    validations:
+      required: true
+
+  - type: input
+    id: conversion-pair
+    attributes:
+      label: Conversion pair
+      description: Source and target format if relevant.
+      placeholder: e.g., HEIC -> JPG
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Include request payloads, responses, or configuration snippets with secrets and API keys removed.
+      render: txt
+    validations:
+      required: false

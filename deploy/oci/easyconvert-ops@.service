@@ -1,0 +1,14 @@
+# Runs one maintenance command of deploy.sh as root: guard, reconcile or sweep (docs/deploy-oci.md, step 10).
+# Started by easyconvert-guard.timer, easyconvert-reconcile.timer and easyconvert-sweep.timer; the instance name is the command.
+# Install: sudo install -m 0644 deploy/oci/easyconvert-ops@.service /etc/systemd/system/
+[Unit]
+Description=EasyConvert deploy.sh %i
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/easyconvert/bin/deploy.sh %i
+# A reconcile that starts the stack again waits for its health checks; the limit stops a hung docker from holding the deploy lock.
+TimeoutStartSec=30min
+Nice=10

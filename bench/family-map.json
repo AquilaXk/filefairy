@@ -1,0 +1,350 @@
+{
+  "schemaVersion": 1,
+  "scope": "^bench/(corpus/|families/|dwf/|[^/]+\\.(ts|py|json)$)|^scripts/ci-parity-[^/]*\\.mjs$|^\\.github/workflows/ci\\.yml$|^src/(lib/conversions|lib/text|lib/workers|worker)/|^src/lib/jobs/artifact-helpers\\.ts$|^src/lib/queue/graph/node-executor(?:-ops)?\\.ts$|^src/lib/security/(process-sandbox|sandbox-output|svg-sanitizer[^/]*|helper-process|sandbox-launcher[^/]*)\\.ts$|^package(-lock)?\\.json$|^Dockerfile(?!\\.web$)[^/]*$|^docker/seccomp-[^/]*\\.json$|^\\.github/actions/ci-setup/|^native/|^docker/sharp-libvips/|^\\.github/(actions/sharp-libvips/|workflows/sharp-libvips\\.yml$)|^scripts/ab-base-dependencies\\.sh$|^scripts/(install-[^/]*\\.sh$|[^/]*-patches/|vtracer-pixels/|vtracer-notices/|oxipng-notices/|pandoc-notices/|quantizr-pixels/|avifenc/|lib/djvulibre-gates\\.sh$)",
+  "families": {
+    "image": { "bench": "image" },
+    "video": { "bench": "video" },
+    "audio": { "bench": "audio" },
+    "ocr": { "bench": "ocr" },
+    "document": { "bench": "document" },
+    "compression": { "bench": "compression" },
+    "pdf-ops": { "bench": "pdf-ops" },
+    "data": { "bench": "data" },
+    "ebook": { "bench": "ebook" },
+    "font": { "bench": "font" },
+    "cad": { "bench": "cad" },
+    "raw": { "bench": "raw" },
+    "vector": { "bench": "vector" },
+    "vectorize": { "bench": "vectorize" },
+    "hdr-image": { "bench": "hdr-image" }
+  },
+  "rules": [
+    {
+      "families": ["*"],
+      "match": "^bench/(family-map\\.json|ab-noise-samples\\.json|(baseline-from-report|gate|parity|parity-gaps|speed-history|speed-parity|ab-speed|ab-config|ab-host|ab-child|ab-child-core|ab-protocol|product|judge|speed-config|speed-timing|speed-rows|report-schema|simulate-speed-gate|replay-speed-reports|config|run|context|rows|report|tools|stats|measure|ref-cache|harness-hash|scope|convert|errors|refresh-speed|families/index)\\.ts)$|^bench/corpus/(?!remote-manifest\\.json$|PROVENANCE\\.md$)|^scripts/ci-parity-[^/]*\\.mjs$|^\\.github/workflows/ci\\.yml$"
+    },
+    {
+      "families": ["document", "pdf-ops", "ebook", "font", "cad", "raw", "vector", "data"],
+      "match": "^bench/public-support\\.ts$"
+    },
+    {
+      "families": ["*"],
+      "rows": "baseline",
+      "match": "^bench/baseline(-office-image)?\\.json$"
+    },
+    {
+      "families": ["*"],
+      "rows": "gaps",
+      "match": "^bench/parity-gaps(-office-image)?\\.json$"
+    },
+    {
+      "families": ["image"],
+      "match": "^bench/families/image(-[^/]*)?\\.ts$|^bench/png-metadata\\.ts$"
+    },
+    {
+      "families": ["video"],
+      "match": "^bench/families/video(-[^/]*)?\\.ts$|^bench/subtitle-reader\\.ts$|^src/lib/conversions/subtitle\\.ts$|^src/worker/subtitle-route\\.ts$"
+    },
+    {
+      "families": ["audio"],
+      "match": "^bench/families/audio\\.ts$"
+    },
+    {
+      "families": ["image", "video", "audio", "raw"],
+      "match": "^bench/bd-rate\\.ts$"
+    },
+    {
+      "families": ["image", "video", "audio", "compression", "document", "pdf-ops", "ebook", "font", "cad", "raw", "vector", "data", "vectorize"],
+      "match": "^bench/(corpora|class-rows|http-retry)\\.ts$|^bench/corpus/(remote-manifest\\.json|PROVENANCE\\.md)$"
+    },
+    {
+      "families": ["cad"],
+      "match": "^bench/families/cad\\.ts$|^bench/cad-ink\\.ts$"
+    },
+    {
+      "families": ["vector"],
+      "match": "^bench/families/vector(-[^/]*)?\\.ts$|^bench/metafile-check\\.ts$"
+    },
+    {
+      "families": ["cad", "vector"],
+      "match": "^bench/vector-raster\\.ts$"
+    },
+    {
+      "families": ["raw"],
+      "match": "^bench/families/raw\\.ts$"
+    },
+    {
+      "families": ["ocr"],
+      "match": "^bench/families/ocr\\.ts$"
+    },
+    {
+      "families": ["document"],
+      "match": "^bench/families/document[^/]*\\.ts$"
+    },
+    {
+      "families": ["document"],
+      "match": "^bench/pdf-colour(-measure|-metrics)?\\.(ts|py)$"
+    },
+    {
+      "families": ["document", "ebook"],
+      "match": "^bench/structure-(extract|metrics)\\.ts$"
+    },
+    {
+      "families": ["ocr", "document", "ebook", "pdf-ops"],
+      "match": "^bench/text-metrics\\.ts$"
+    },
+    {
+      "families": ["compression"],
+      "match": "^bench/families/compression[^/]*\\.ts$"
+    },
+    {
+      "families": ["data"],
+      "match": "^bench/families/data\\.ts$"
+    },
+    {
+      "families": ["ebook"],
+      "match": "^bench/families/ebook\\.ts$"
+    },
+    {
+      "families": ["font"],
+      "match": "^bench/families/font\\.ts$"
+    },
+    {
+      "families": ["data", "font", "cad", "document"],
+      "match": "^bench/reference-server\\.(ts|py)$"
+    },
+    {
+      "families": ["document"],
+      "match": "^bench/office-words\\.ts$"
+    },
+    {
+      "families": ["pdf-ops"],
+      "match": "^bench/families/pdf-ops[^/]*\\.ts$|^bench/pdf-(stamp|ink|photo)\\.ts$"
+    },
+    {
+      "families": ["*"],
+      "match": "^src/lib/conversions/(dispatch|index|job-time|options-guard|conversion-warnings|wasm-import-wrappers|engine-errors|engine-ids|route-formats)\\.ts$|^src/lib/workers/|^src/worker/(engines(-[^/]*)?|index|sandbox|sandbox-sweep|persisted-output|worker-output|worker-types|engine-registry|native-route-formats|native-route-plan)\\.ts$"
+    },
+    {
+      "families": ["*"],
+      "match": "^src/lib/queue/graph/node-executor(?:-ops)?\\.ts$"
+    },
+    {
+      "families": ["pdf-ops", "image"],
+      "match": "^src/lib/conversions/optimizers\\.ts$"
+    },
+    {
+      "families": ["pdf-ops"],
+      "match": "^src/lib/jobs/artifact-helpers\\.ts$"
+    },
+    {
+      "families": ["*"],
+      "match": "^native/(pid-init|common)/|^src/lib/security/(process-sandbox|sandbox-output)\\.ts$|^package(-lock)?\\.json$|^Dockerfile[^/]*$|^docker/seccomp-[^/]*\\.json$|^\\.github/actions/ci-setup/"
+    },
+    {
+      "families": ["*"],
+      "match": "^docker/sharp-libvips/|^\\.github/(actions/sharp-libvips/|workflows/sharp-libvips\\.yml$)|^scripts/ab-base-dependencies\\.sh$"
+    },
+    {
+      "families": ["image", "vector", "vectorize"],
+      "match": "^src/lib/security/svg-sanitizer[^/]*\\.ts$"
+    },
+    {
+      "families": ["vectorize"],
+      "match": "^bench/families/vectorize\\.ts$|^src/lib/conversions/raster-vectorize[^/]*\\.ts$|^scripts/(install-vtracer(-pixels)?\\.sh$|vtracer-pixels/|vtracer-notices/)"
+    },
+    {
+      "families": ["image", "raw"],
+      "match": "^scripts/(install-avifenc\\.sh$|avifenc/)"
+    },
+    {
+      "families": ["image"],
+      "match": "^scripts/(install-oxipng\\.sh$|oxipng-notices/)"
+    },
+    {
+      "families": ["document"],
+      "match": "^scripts/(install-pandoc\\.sh$|pandoc-notices/)"
+    },
+    {
+      "families": ["image"],
+      "match": "^scripts/(install-cjpegli\\.sh$|cjpegli/)"
+    },
+    {
+      "families": ["image"],
+      "match": "^scripts/(install-quantizr-pixels\\.sh$|quantizr-pixels/)"
+    },
+    {
+      "families": ["video"],
+      "match": "^scripts/install-vmaf\\.sh$"
+    },
+    {
+      "families": ["video", "audio"],
+      "match": "^scripts/(install-ffmpeg\\.sh$|ffmpeg-patches/)"
+    },
+    {
+      "families": ["document"],
+      "match": "^scripts/(install-djvulibre\\.sh$|djvulibre-patches/|lib/djvulibre-gates\\.sh$)"
+    },
+    {
+      "families": ["ebook"],
+      "match": "^scripts/calibre-patches/"
+    },
+    {
+      "families": ["document", "vector"],
+      "match": "^scripts/install-ghostxps\\.sh$"
+    },
+    {
+      "families": ["raw"],
+      "match": "^scripts/install-libraw-he\\.sh$"
+    },
+    {
+      "families": ["cad"],
+      "match": "^scripts/install-libredwg\\.sh$"
+    },
+    {
+      "families": ["pdf-ops"],
+      "match": "^scripts/install-verapdf\\.sh$"
+    },
+    {
+      "families": ["ocr"],
+      "match": "^scripts/install-onnx-(ocr-models|layout-model)\\.sh$"
+    },
+    {
+      "families": ["pdf-ops"],
+      "match": "^src/lib/security/(helper-process|sandbox-launcher[^/]*)\\.ts$|^native/qpdf-runner/"
+    },
+    {
+      "families": ["compression"],
+      "match": "^src/lib/conversions/(archive[^/]*|bounded-inflate|bzip2[^/]*|crc32|deflate-blocks|lz(ip|o1x|op)|lzma-[^/]*|rpm-[^/]*|sevenzip-reader|xz-format|xz-native|zip-writer|zstd[^/]*)\\.ts$|^src/lib/conversions/wasm/xxh64\\.ts$|^src/worker/archive-source-extraction\\.ts$"
+    },
+    {
+      "families": ["image", "raw", "vectorize"],
+      "match": "^src/lib/conversions/(bitmap-pipeline|bmp|png-scanlines|picture-file|image[^/]*)\\.ts$"
+    },
+    {
+      "families": ["image", "raw"],
+      "match": "^src/lib/conversions/(avif-cli|avif-colour|blue-noise-mask|bmp-palette-quantizer|ccitt-g4|cicp|color-quantizer(-[^/]*)?|colour-primaries|gif-writer|icc-(reader|srgb)|icns-(legacy|picture)|ico(-palette-quantizer)?|jpegli-cli|kd-tree|png-indexed-deflate|png-indexed-picture|png-optimise|png-palette-order|png-palette-quantizer|png-photo-bands|png-row-filter|png16|pnm|psd-writer|quantize|sdr-linear|still-cicp)\\.ts$"
+    },
+    {
+      "families": ["hdr-image"],
+      "match": "^bench/families/hdr-image\\.ts$|^src/lib/conversions/(float16|hdr-image|hdr-tonemap|openexr-[^/]*)\\.ts$"
+    },
+    {
+      "families": ["raw"],
+      "match": "^src/lib/conversions/raw-[^/]*\\.ts$|^src/worker/raw-[^/]*\\.ts$"
+    },
+    {
+      "families": ["audio"],
+      "match": "^src/lib/conversions/(audio-[^/]*|flac-[^/]*|media-audio-[^/]*|media-wav-input|midi-render|wav-header)\\.ts$|^src/lib/conversions/wasm/(resampler-mac|wasm-assembler)\\.ts$"
+    },
+    {
+      "families": ["video"],
+      "match": "^src/lib/conversions/(media|media-encoder|media-decoder|media-two-pass|media-hdr|media-vp9-effort|mp4-layout|video-watermark)\\.ts$"
+    },
+    {
+      "families": ["video", "audio"],
+      "match": "^src/lib/conversions/media-(decode-failures|dropped-streams|empty-output|encoder-threads|failure-reason|ffmpeg-args|ffmpeg-container-args|ffmpeg-packaging-args|ffmpeg-rewrap|ffmpeg-run|ffmpeg-video-args|hw-probe|video-codec|ffprobe|filter-escape|job-limit|packaging|process|stream-plan|undecodable-audio)\\.ts$"
+    },
+    {
+      "families": ["ocr"],
+      "match": "^src/lib/conversions/(ocr[^/]*\\.ts|ocr-calibration/.*|dla-engine\\.ts|pdf-page-render\\.ts)$"
+    },
+    {
+      "families": ["document", "ebook", "data", "font", "vector"],
+      "match": "^src/lib/text/(escape|decoders)\\.ts$"
+    },
+    {
+      "families": ["document", "ebook", "data"],
+      "match": "^src/lib/conversions/(office|office-macro-strip|xlsx-writer|sheet-text-tables|table-grid|office/(spreadsheet-limits|affine|chart-parse|chart-svg|convert-docx|convert-generic|convert-office|docx-html|docx-parse|docx-pdf|drawingml-formulas|drawingml-shapes|ebook-convert|odf-charts|odf-convert|odf-writers|odp-convert|odt-text|office-from-text|pdf-chart|pdf-shapes|pdf-text|ppt-convert|pptx-convert|pptx-scene|raster|rtf-escape|sheet-extract|slides-render|spreadsheet-format|spreadsheet-formula|spreadsheet-functions|spreadsheet-ranges|spreadsheet-xlookup|text-constants|text-extraction|types|xls-convert|xls-parse|xlsx-convert|xlsx-parse|xml-helpers))\\.ts$"
+    },
+    {
+      "families": ["document", "ebook", "data"],
+      "match": "^src/lib/conversions/office/vendor/fast-formula-parser/"
+    },
+    {
+      "families": ["vector", "cad"],
+      "match": "^src/lib/conversions/vendor/clipper2/"
+    },
+    {
+      "families": ["cad", "vector"],
+      "match": "^src/lib/conversions/vendor/ezdwf/"
+    },
+    {
+      "families": ["image", "raw", "cad", "vector"],
+      "match": "^src/lib/conversions/ccitt-tables\\.ts$"
+    },
+    {
+      "families": ["cad", "vector"],
+      "match": "^src/lib/conversions/(ccitt-fax-decoder\\.ts$|vendor/pdfjs-ccitt/)"
+    },
+    {
+      "families": ["vector", "cad"],
+      "match": "^src/lib/conversions/sketch/"
+    },
+    {
+      "families": ["cad", "vector"],
+      "match": "^bench/dwf/"
+    },
+    {
+      "families": ["document", "ebook"],
+      "match": "^src/lib/conversions/(epub-reader|document-model/epub)\\.ts$"
+    },
+    {
+      "families": ["ebook"],
+      "match": "^src/lib/conversions/(office/(mobi-reader|pml-reader|rocketbook-reader)|fb2-model|mobi-model|rocketbook-(model|source)|calibre-ebook-targets|comic-book|epub-rewrite)\\.ts$|^src/worker/(ebook-calibre|directory-growth-watch)\\.ts$"
+    },
+    {
+      "families": ["document"],
+      "match": "^src/lib/conversions/(document|document-language|document-targets|djvu-[a-z-]+|docx-[^/]*|epub-reader|office|markdown|markdown-pdf|github-slug|html-[^/]*|package-access|zip-entry-reader|source-model|text-input|text-pdf-render|text-wrap|css-references|ctl|symbol-font-map|public-address|hwp[^/]*|cfbf-writer|cfbf-reader|xml-tree|safe-xml-scanner|native-engine-pairs|ooxml-variants|output-check|pandoc-pairs)\\.ts$|^src/lib/conversions/(office|document-model)/|^src/worker/(libreoffice-pool|libreoffice-profile|office-suite-route|office-input-checks|office-pdf-page-edge|pdf-ink|xps-render|djvu-render|text-pdf-route|pandoc-route)\\.ts$|^native/capture-website/"
+    },
+    {
+      "families": ["document"],
+      "match": "^src/lib/conversions/(pdf-text-[^/]*|pdf-winansi-tounicode|pdf-office|pdf-blocks|pdf-fonts|pdf-font-tounicode|truetype-cmap|standard-font-glyph-order|pdfjs-data|cmyk-to-srgb)\\.ts$|^src/lib/conversions/(pdf-layout|text-shaping)/"
+    },
+    {
+      "families": ["pdf-ops"],
+      "match": "^src/lib/conversions/(pdf-[^/]*|pdfminer-[^/]*|pdfjs-node-compat|page-range|page-intervals)\\.ts$|^src/lib/conversions/pdf-postprocess/|^src/worker/(pdf-decrypt|page-loop-budget)\\.ts$"
+    },
+    {
+      "families": ["vector"],
+      "match": "^src/lib/conversions/(svg-[^/]*|vector-metafile|metafile-draw-plan|metafile-(bitmap|dib)|cgm-binary|openxps|xps-text-layout|odg)\\.ts$"
+    },
+    {
+      "families": ["vector"],
+      "match": "^src/worker/(postscript-(render|gs)|illustrator-route|(office-metafile-page|metafile-raster-fallback|svg-(page-encoders|render)))\\.ts$"
+    },
+    {
+      "families": ["document", "pdf-ops", "vector"],
+      "match": "^src/worker/poppler-ppm\\.ts$"
+    },
+    {
+      "families": ["document", "pdf-ops"],
+      "match": "^src/worker/postscript-page-limit\\.ts$"
+    },
+      { "families": ["document", "pdf-ops"], "match": "^src/worker/poppler-text\\.ts$" },
+    {
+      "families": ["cad", "vectorize"],
+      "match": "^src/lib/conversions/vector-cad\\.ts$"
+    },
+    {
+      "families": ["font"],
+      "match": "^native/tmpfile-redirect/"
+    },
+    {
+      "families": ["document", "pdf-ops"],
+      "match": "^native/osl-pipe-redirect/"
+    },
+    {
+      "families": ["cad"],
+      "match": "^src/lib/conversions/(bitmap-glyph-text|cad-[^/]*|vector-dxf)\\.ts$|^native/cad-convert/"
+    },
+    {
+      "families": ["font"],
+      "match": "^src/lib/conversions/font[^/]*\\.ts$"
+    },
+    {
+      "families": ["data"],
+      "match": "^src/lib/conversions/(data[^/]*|delimited-[^/]*|legacy-tables|parquet[^/]*|jsonl-[^/]*|table-text|chunked-output|flat-string|xml-wellformed)\\.ts$"
+    }
+  ]
+}

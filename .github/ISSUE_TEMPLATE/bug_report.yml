@@ -1,0 +1,88 @@
+name: Bug report
+description: Report a defect in file conversion, the web interface, or the HTTP API.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for defects only. Report security vulnerabilities privately using the security policy link on the previous page, and never attach files containing personal or confidential information.
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      options:
+        - Web app (convert.aquilaxk.site)
+        - HTTP API
+        - Self-hosted
+    validations:
+      required: true
+
+  - type: input
+    id: conversion-pair
+    attributes:
+      label: Conversion pair
+      description: Source and target format, or "none" if the defect is unrelated to a specific conversion.
+      placeholder: e.g., PDF -> DOCX
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual-vs-expected
+    attributes:
+      label: Actual and expected behavior
+      description: Describe what you ran, what you expected, and what happened instead.
+      placeholder: Converting the attached PDF to DOCX shifts the table on page 2 to page 3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      placeholder: |
+        1. Upload the file
+        2. Select DOCX
+        3. Download and inspect the output
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Sample files
+      description: Attach a sanitized input file (and output file when helpful). Remove any sensitive content first.
+
+  - type: input
+    id: release-version
+    attributes:
+      label: Version
+      description: Release tag or commit SHA for self-hosted deployments. Leave empty for the hosted web app.
+      placeholder: e.g., v0.10.65
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Error output or API response
+      description: Paste the error message or HTTP status and JSON body. Redact API keys and tokens.
+      render: txt
+
+  - type: dropdown
+    id: client-browser
+    attributes:
+      label: Browsers (web app only)
+      multiple: true
+      options:
+        - Chrome
+        - Safari
+        - Firefox
+        - Microsoft Edge
+        - Other
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Confirmation
+      options:
+        - label: I checked existing issues and found no matching bug report.
+          required: true

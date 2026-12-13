@@ -1,0 +1,193 @@
+# Local development: `docker compose up` starts Redis and one worker that shares `./.easyconvert/storage`
+# with host `npm run dev` (`STORAGE_DRIVER=local`, `NODE_ENV=development`). It asks for no cloud setting and no secret.
+#
+# Production: docker-compose.prod.yml is a complete stack of its own (web, worker, Redis, hard limits, loopback ports) for the shared OCI
+# host; it is not an overlay of this file. See docs/deploy-oci.md.
+#
+# Split deployment: `--profile split` adds one worker per resource class (light, cpu, memory, gpu),
+# each subscribed to its own queue through WORKER_QUEUES. The default `worker` subscribes to every
+# queue and keeps running, so turn it off to avoid two consumers of the same queues:
+#   docker compose --profile split up -d --scale worker=0
+# The gpu worker also starts alone with `--profile gpu` and needs /dev/dri on the host.
+
+# Hardening shared by every worker service: read-only root, no capabilities, no new privileges, the
+# worker seccomp profile (docker/seccomp-worker.json adds only the namespace calls the per-child
+# sandbox needs; see docker/AIRGAP.md D12) and noexec/nosuid/nodev scratch space. Dockerfile.worker
+# runs `/usr/bin/tini -g --` directly as PID 1, so `init: true` is omitted here. Services merge this
+# block with `<<: *worker` and set only their name, queues, concurrency and limits.
+x-worker: &worker
+  build:
+    context: .
+    dockerfile: Dockerfile.worker
+  restart: unless-stopped
+  stop_grace_period: 120s
+  read_only: true
+  tmpfs:
+    - /tmp:size=8g,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750
+    - /home/easyconvert:size=512m,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0750
+  # Some Compose releases reject `pids_limit` next to a `deploy.resources.limits` block unless
+  # `limits.pids` repeats it, so both carry the same value.
+  pids_limit: 256
+  ulimits:
+    nproc: 256
+    nofile:
+      soft: 65536
+      hard: 65536
+    fsize: 10737418240
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+    - seccomp=./docker/seccomp-worker.json
+  depends_on:
+    redis:
+      condition: service_healthy
+  volumes:
+    - ./.easyconvert/storage:/shared/storage
+  environment: &worker-environment
+    # Local mode: no cloud account and no secret are needed. Production values live in
+    # docker-compose.prod.yml (see the note at the top of this file).
+    NODE_ENV: development
+    # Passed through from the shell or .env when set, left unset otherwise (no default is invented).
+    # JOB_SECRET_KEK seals the URLs and headers stored in queued jobs: optional here (a development
+    # key is used when unset), required by docker-compose.prod.yml.
+    JOB_SECRET_KEK:
+    JOB_SECRET_KEK_PREVIOUS:
+    # Only needed to sign upload and download URLs. Unset, signing is refused, never faked.
+    STORAGE_SIGNING_SECRET:
+    # Website capture is on by default; set false in the shell or .env to disable it on workers.
+    CAPTURE_WEBSITE_ENABLED:
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    STORAGE_DRIVER: local
+    WORKER_CONCURRENCY: "3"
+    EASYCONVERT_STORAGE_DIR: /shared/storage
+    STRICT_SANDBOX: "true"
+    # Bounds the glibc heap of the image library's threads, which lets AVIF encodes of photographs lease up to 8 of them
+    # (2 without it): a run of 4-megapixel conversions peaks at 0.7 times its single-thread resident memory.
+    MALLOC_ARENA_MAX: "2"
+  deploy:
+    resources:
+      limits:
+        cpus: '2.5'
+        memory: 10G
+        pids: 256
+      reservations:
+        cpus: '0.5'
+        memory: 1G
+
+services:
+  # 1. Distributed Queue Broker
+  redis:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    container_name: easyconvert-redis
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "999:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - redis-data:/data
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev,uid=999,gid=1000,mode=0700
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+          pids: 64
+
+  # 2. EasyConvert OCI Backend Worker Daemon (all queues: the local default)
+  worker:
+    <<: *worker
+    container_name: easyconvert-oci-worker
+
+  # 3. Split deployment (`--profile split`): one worker per resource class. They differ from the
+  # default worker only in WORKER_QUEUES, concurrency and resource limits.
+  worker-light:
+    <<: *worker
+    container_name: easyconvert-oci-worker-light
+    profiles:
+      - split
+    environment:
+      <<: *worker-environment
+      WORKER_QUEUES: light
+      WORKER_CONCURRENCY: "6"
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4G
+          pids: 256
+        reservations:
+          cpus: '0.25'
+          memory: 512M
+
+  worker-cpu:
+    <<: *worker
+    container_name: easyconvert-oci-worker-cpu
+    profiles:
+      - split
+    environment:
+      <<: *worker-environment
+      WORKER_QUEUES: cpu
+      WORKER_CONCURRENCY: "3"
+
+  worker-memory:
+    <<: *worker
+    container_name: easyconvert-oci-worker-memory
+    profiles:
+      - split
+    environment:
+      <<: *worker-environment
+      WORKER_QUEUES: memory
+      WORKER_CONCURRENCY: "1"
+      # One job may legitimately hold most of the container's memory; recycle near the limit.
+      WORKER_MAX_RSS_MB: "12288"
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 14G
+          pids: 256
+        reservations:
+          cpus: '0.5'
+          memory: 2G
+
+  # 4. GPU worker (VA-API through /dev/dri): `--profile gpu` alone, or with `--profile split`.
+  worker-gpu:
+    <<: *worker
+    container_name: easyconvert-oci-worker-gpu
+    devices:
+      - /dev/dri:/dev/dri
+    profiles:
+      - gpu
+      - split
+    environment:
+      <<: *worker-environment
+      WORKER_QUEUES: gpu
+      WORKER_CONCURRENCY: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '4.0'
+          memory: 12G
+          pids: 256
+        reservations:
+          cpus: '1.0'
+          memory: 2G
+
+volumes:
+  redis-data:

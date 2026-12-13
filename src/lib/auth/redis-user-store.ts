@@ -1,0 +1,750 @@
+import crypto from 'node:crypto';
+import Redis from 'ioredis';
+import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { readyGatedRedis } from '../redis/when-ready';
+import { scanClusterSafe } from '../redis/cluster-ops';
+import { isEmailVerified } from './email-verified';
+import type { User, UserRecord, UserRecordUpdates, UserTier } from './types';
+import { isUserTier } from '../plan-limits';
+import { failClosed } from './store-unavailable';
+import { MAX_AVATAR_URL_LENGTH, MAX_DISPLAY_NAME_LENGTH } from '../api/field-limits';
+
+export interface RedisUserStoreOptions {
+  redisHost?: string;
+  redisPort?: number;
+  redisUrl?: string;
+  keyPrefix?: string;
+  redisClient?: Redis;
+}
+
+/**
+ * Enterprise Distributed Atomic Lua Scripts for User Records and Quotas.
+ */
+export const CREATE_USER_LUA_SCRIPT = `
+-- KEYS[1]: email index key (e.g. easyconvert:{user}:emailIndex:user@example.com)
+-- KEYS[2]: user record key (e.g. easyconvert:{user}:userId)
+-- ARGV[1]: user ID
+-- ARGV[2]: serialized user JSON
+-- ARGV[3]: user key TTL in seconds (optional, 0 for infinite)
+local exists = redis.call('EXISTS', KEYS[1])
+if exists == 1 then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[1])
+if tonumber(ARGV[3]) > 0 then
+  redis.call('SETEX', KEYS[2], tonumber(ARGV[3]), ARGV[2])
+else
+  redis.call('SET', KEYS[2], ARGV[2])
+end
+return 1
+`;
+
+export const UPDATE_USER_LUA_SCRIPT = `
+-- KEYS[1]: user record key
+-- KEYS[2]: session version counter key
+-- ARGV[1]: serialized partial updates JSON
+-- ARGV[2]: current timestamp
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return nil
+end
+local user = cjson.decode(raw)
+local updates = cjson.decode(ARGV[1])
+-- An account the purge of unverified accounts has claimed can no longer be confirmed (CLAIM_UNVERIFIED_FOR_PURGE_LUA_SCRIPT).
+if user["purgingAt"] and updates["emailVerified"] == true then
+  return nil
+end
+for k, v in pairs(updates) do
+  if v == cjson.null then
+    user[k] = nil
+  else
+    user[k] = v
+  end
+end
+local liveVersion = tonumber(redis.call('GET', KEYS[2]))
+if liveVersion and (tonumber(user["sessionVersion"]) or 1) < liveVersion then
+  user["sessionVersion"] = liveVersion
+end
+user["updatedAt"] = tonumber(ARGV[2])
+local updatedRaw = cjson.encode(user)
+redis.call('SET', KEYS[1], updatedRaw)
+return updatedRaw
+`;
+
+/**
+ * Replaces the password hash of an account only while it is still the one that was checked (a sign-in that upgrades a hash to the
+ * current iterations must not undo a password changed in between).
+ */
+export const REPLACE_PASSWORD_HASH_LUA_SCRIPT = `
+-- KEYS[1]: user record key
+-- KEYS[2]: session version counter key
+-- ARGV[1]: the hash that was checked
+-- ARGV[2]: serialized new fields (passwordHash, salt, passwordIterations)
+-- ARGV[3]: current timestamp
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return 0
+end
+local user = cjson.decode(raw)
+if user["passwordHash"] ~= ARGV[1] then
+  return 0
+end
+local fields = cjson.decode(ARGV[2])
+for k, v in pairs(fields) do
+  user[k] = v
+end
+local liveVersion = tonumber(redis.call('GET', KEYS[2]))
+if liveVersion and (tonumber(user["sessionVersion"]) or 1) < liveVersion then
+  user["sessionVersion"] = liveVersion
+end
+user["updatedAt"] = tonumber(ARGV[3])
+redis.call('SET', KEYS[1], cjson.encode(user))
+return 1
+`;
+
+/**
+ * Claims an account for the purge of unverified accounts only while it is still unverified and was made at or before the cutoff: the
+ * check and the mark are one step, so an address confirmed a moment earlier is never claimed, and once the mark is set the account's
+ * confirmation is refused (UPDATE_USER_LUA_SCRIPT). A claimed account answers 1 again, so a purge that stopped halfway can go on.
+ */
+export const CLAIM_UNVERIFIED_FOR_PURGE_LUA_SCRIPT = `
+-- KEYS[1]: user record key
+-- ARGV[1]: cutoff, the newest creation time (ms) that may be claimed
+-- ARGV[2]: current timestamp (ms)
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return 0
+end
+local user = cjson.decode(raw)
+if user["provider"] == "google" or user["emailVerified"] == true then
+  return 0
+end
+if (tonumber(user["createdAt"]) or 0) > tonumber(ARGV[1]) then
+  return 0
+end
+if not user["purgingAt"] then
+  user["purgingAt"] = tonumber(ARGV[2])
+  redis.call('SET', KEYS[1], cjson.encode(user))
+end
+return 1
+`;
+
+export const RECORD_CONVERSION_LUA_SCRIPT = `
+-- KEYS[1]: user record key
+-- ARGV[1]: current timestamp
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return nil
+end
+local user = cjson.decode(raw)
+local currentCount = tonumber(user["conversionsCount"]) or 0
+user["conversionsCount"] = currentCount + 1
+user["updatedAt"] = tonumber(ARGV[1])
+local updatedRaw = cjson.encode(user)
+redis.call('SET', KEYS[1], updatedRaw)
+return updatedRaw
+`;
+
+export const RAISE_SESSION_VERSION_LUA = `
+-- KEYS[1]: session version key
+-- KEYS[2]: user record key
+-- ARGV[1]: the version every issued token already carries at least (floor)
+-- ARGV[2]: current timestamp (ms)
+local current = tonumber(redis.call('GET', KEYS[1])) or 1
+local base = math.max(current, tonumber(ARGV[1]) or 1)
+local rawUser = redis.call('GET', KEYS[2])
+local user = nil
+if rawUser then
+  user = cjson.decode(rawUser)
+  base = math.max(base, tonumber(user["sessionVersion"]) or 1)
+end
+local nextVersion = base + 1
+redis.call('SET', KEYS[1], nextVersion)
+if user then
+  user["sessionVersion"] = nextVersion
+  user["updatedAt"] = tonumber(ARGV[2])
+  redis.call('SET', KEYS[2], cjson.encode(user))
+end
+return nextVersion
+`;
+
+/** Strips JSON `null` optional fields into `undefined` (absent properties) after deserialization. */
+function normalizeOptionalFields(record: UserRecord): UserRecord {
+  if (
+    record.tierUntil !== null &&
+    record.suspendedAt !== null &&
+    record.suspendedReason !== null &&
+    record.avatarUrl !== null &&
+    record.acceptedTermsVersion !== null
+  ) {
+    return record;
+  }
+  const clean = { ...record } as UserRecord & Record<string, unknown>;
+  for (const [key, value] of Object.entries(clean)) {
+    if (value === null) {
+      delete clean[key];
+    }
+  }
+  return clean;
+}
+
+/** The record a stored value holds, or null for a missing value or one that is not a record (a damaged value is left to the operator, not to the purge). */
+function parseUserRecord(raw: string | null): UserRecord | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed !== null && typeof (parsed as UserRecord).id === 'string' ? (parsed as UserRecord) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The record as a request sees it: a paid tier whose end has passed, or a retired legacy tier name, reads as free. */
+function withCurrentTier(record: UserRecord): UserRecord {
+  const normalized = normalizeOptionalFields(record);
+  if (!isUserTier(normalized.tier)) {
+    return { ...normalized, tier: 'free' };
+  }
+  if (normalized.tierUntil === undefined || normalized.tier === 'free' || normalized.tierUntil > Date.now()) {
+    return normalized;
+  }
+  return { ...normalized, tier: 'free' };
+}
+
+/**
+ * Enterprise Distributed User Store.
+ * Supports Redis distributed cluster storage with atomic Lua operations. Without Redis it keeps accounts in this process's
+ * memory (local development and tests). With a Redis client every step that fails throws AuthStoreUnavailableError and is
+ * never answered from memory: a process-local copy would accept a revoked session or a stale session version.
+ */
+function hasRedisHashTag(prefix: string): boolean {
+  let open = prefix.indexOf('{');
+  while (open !== -1) {
+    const close = prefix.indexOf('}', open + 1);
+    if (close === -1) return false;
+    if (close > open + 1) return true;
+    open = prefix.indexOf('{', close + 1);
+  }
+  return false;
+}
+
+export class RedisUserStore {
+  private readonly keyPrefix: string;
+  private isConnectedToRedis = false;
+  private redisClient: Redis | null = null;
+  private readonly distributedUsers: Map<string, UserRecord> = new Map();
+  private readonly distributedEmails: Map<string, string> = new Map();
+  private readonly revokedJtis: Map<string, number> = new Map();
+  private readonly userSessionVersions: Map<string, number> = new Map();
+
+  constructor(options: RedisUserStoreOptions = {}) {
+    const rawPrefix = options.keyPrefix || 'easyconvert:{user}:';
+    if (!hasRedisHashTag(rawPrefix)) {
+      if (rawPrefix.includes('user')) {
+        this.keyPrefix = rawPrefix.replace(/user/g, '{user}');
+      } else {
+        this.keyPrefix = rawPrefix.endsWith(':') ? `${rawPrefix}{user}:` : `${rawPrefix}:{user}:`;
+      }
+    } else {
+      this.keyPrefix = rawPrefix;
+    }
+    if (options.redisClient) {
+      this.redisClient = options.redisClient;
+      this.isConnectedToRedis = true;
+    } else {
+      const port =
+        options.redisPort || (process.env.REDIS_PORT ? parseInt(process.env.REDIS_PORT, 10) : 6379);
+
+      const failFast = { enableOfflineQueue: false, maxRetriesPerRequest: 1 };
+      try {
+        if (options.redisUrl) {
+          this.redisClient = readyGatedRedis(new Redis(options.redisUrl, failFast));
+          this.isConnectedToRedis = true;
+        } else if (options.redisHost) {
+          this.redisClient = readyGatedRedis(new Redis({ host: options.redisHost, port, ...failFast }));
+          this.isConnectedToRedis = true;
+        } else if (hasConfiguredRedis()) {
+          this.redisClient = readyGatedRedis(createConfiguredRedisClient(failFast));
+          this.isConnectedToRedis = true;
+        }
+      } catch {
+        this.isConnectedToRedis = false;
+      }
+    }
+  }
+
+  public getKeyPrefix(): string {
+    return this.keyPrefix;
+  }
+
+  public isDistributed(): boolean {
+    return this.isConnectedToRedis;
+  }
+
+  public setDistributed(enabled: boolean): void {
+    this.isConnectedToRedis = enabled;
+  }
+
+  public getRedisClient(): Redis | null {
+    return this.redisClient;
+  }
+
+  public setRedisClient(client: Redis | null): void {
+    this.redisClient = client;
+    this.isConnectedToRedis = !!client;
+  }
+
+  public async ping(): Promise<{ ok: boolean; latencyMs: number }> {
+    const start = Date.now();
+    if (this.redisClient) {
+      try {
+        await this.redisClient.ping();
+        return { ok: true, latencyMs: Date.now() - start };
+      } catch {
+        return { ok: false, latencyMs: Date.now() - start };
+      }
+    }
+    return { ok: true, latencyMs: Date.now() - start };
+  }
+
+  private normalizeEmail(email: string): string {
+    if (!email || typeof email !== 'string' || !email.includes('@')) {
+      throw new Error('Invalid email format: email must be a valid email string');
+    }
+    return email.toLowerCase().trim();
+  }
+
+  /** Refuses a name or an avatar address past its limit (`field-limits.ts`): the record is stored whole, and Redis does not evict. */
+  private assertTextLengths(fields: { name?: unknown; avatarUrl?: unknown }): void {
+    if (typeof fields.name === 'string' && fields.name.trim().length > MAX_DISPLAY_NAME_LENGTH) {
+      throw new Error(`Invalid name: name must be at most ${MAX_DISPLAY_NAME_LENGTH} characters`);
+    }
+    if (typeof fields.avatarUrl === 'string' && fields.avatarUrl.length > MAX_AVATAR_URL_LENGTH) {
+      throw new Error(`Invalid avatarUrl: avatarUrl must be at most ${MAX_AVATAR_URL_LENGTH} characters`);
+    }
+  }
+
+  public sanitizeUser(record: UserRecord): User {
+    const { passwordHash, salt, passwordIterations, verifiedAt, purgingAt, ...safeUser } = record;
+    return safeUser;
+  }
+
+  public async findById(id: string): Promise<UserRecord | null> {
+    if (!id || typeof id !== 'string') return null;
+
+    if (this.redisClient) {
+      try {
+        const userKey = `${this.keyPrefix}${id}`;
+        const raw = await this.redisClient.get(userKey);
+        return raw ? withCurrentTier(JSON.parse(raw)) : null;
+      } catch (err) {
+        return failClosed('RedisUserStore', 'findById', err);
+      }
+    }
+
+    const record = this.distributedUsers.get(id);
+    return record ? withCurrentTier(record) : null;
+  }
+
+  public async findByEmail(email: string): Promise<UserRecord | null> {
+    if (!email || typeof email !== 'string') return null;
+    let normalized: string;
+    try {
+      normalized = this.normalizeEmail(email);
+    } catch {
+      return null;
+    }
+
+    if (this.redisClient) {
+      let id: string | null;
+      try {
+        id = await this.redisClient.get(`${this.keyPrefix}emailIndex:${normalized}`);
+      } catch (err) {
+        return failClosed('RedisUserStore', 'findByEmail', err);
+      }
+      return id ? this.findById(id) : null;
+    }
+
+    const id = this.distributedEmails.get(normalized);
+    const record = id ? this.distributedUsers.get(id) : undefined;
+    return record ? withCurrentTier(record) : null;
+  }
+
+  public async createUser(data: {
+    email: string;
+    name: string;
+    avatarUrl?: string;
+    tier?: UserTier;
+    provider?: 'email' | 'google';
+    passwordHash?: string;
+    salt?: string;
+    passwordIterations?: number;
+    acceptedTermsVersion?: string;
+    /** True when the provider vouches for the address (Google sign-in); an email sign-up proves it by the mailed link. */
+    emailVerified?: boolean;
+  }): Promise<UserRecord> {
+    const normalizedEmail = this.normalizeEmail(data.email);
+    if (!data.name || typeof data.name !== 'string' || data.name.trim().length === 0) {
+      throw new Error('Invalid name: name must be a non-empty string');
+    }
+    this.assertTextLengths(data);
+
+    const now = Date.now();
+    const userRecord: UserRecord = {
+      id: crypto.randomUUID(),
+      email: normalizedEmail,
+      name: data.name.trim(),
+      avatarUrl: data.avatarUrl,
+      tier: data.tier || 'free',
+      provider: data.provider || 'email',
+      passwordHash: data.passwordHash,
+      salt: data.salt,
+      ...(data.passwordIterations === undefined ? {} : { passwordIterations: data.passwordIterations }),
+      acceptedTermsVersion: data.acceptedTermsVersion,
+      ...(data.emailVerified === undefined ? {} : { emailVerified: data.emailVerified }),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (this.redisClient) {
+      const emailKey = `${this.keyPrefix}emailIndex:${normalizedEmail}`;
+      const userKey = `${this.keyPrefix}${userRecord.id}`;
+      try {
+        const result = await this.redisClient.eval(
+          CREATE_USER_LUA_SCRIPT,
+          2,
+          emailKey,
+          userKey,
+          userRecord.id,
+          JSON.stringify(userRecord),
+          0
+        );
+        if (Number(result) === 0) {
+          throw new Error('A user with this email address already exists');
+        }
+        return userRecord;
+      } catch (err: unknown) {
+        if (err instanceof Error && err.message.includes('already exists')) {
+          throw err;
+        }
+        return failClosed('RedisUserStore', 'createUser', err);
+      }
+    }
+
+    if (this.distributedEmails.has(normalizedEmail)) {
+      throw new Error('A user with this email address already exists');
+    }
+    this.distributedUsers.set(userRecord.id, userRecord);
+    this.distributedEmails.set(normalizedEmail, userRecord.id);
+    return userRecord;
+  }
+
+  public async updateUser(
+    id: string,
+    updates: UserRecordUpdates
+  ): Promise<UserRecord | null> {
+    if (!id || typeof id !== 'string') return null;
+    this.assertTextLengths(updates);
+
+    if (this.redisClient) {
+      try {
+        const userKey = `${this.keyPrefix}${id}`;
+        const versionKey = `${this.keyPrefix}session_version:${id}`;
+        const updatedRaw = await this.redisClient.eval(
+          UPDATE_USER_LUA_SCRIPT,
+          2,
+          userKey,
+          versionKey,
+          JSON.stringify(updates),
+          String(Date.now())
+        );
+        if (!updatedRaw) return null;
+        return withCurrentTier(JSON.parse(updatedRaw as string) as UserRecord);
+      } catch (err) {
+        return failClosed('RedisUserStore', 'updateUser', err);
+      }
+    }
+
+    const existing = this.distributedUsers.get(id);
+    if (!existing) return null;
+    if (existing.purgingAt !== undefined && updates.emailVerified === true) return null;
+    const liveVersion = this.userSessionVersions.get(id);
+    const nextRecord: Record<string, unknown> = {
+      ...existing,
+      updatedAt: Date.now(),
+    };
+    for (const [key, value] of Object.entries(updates)) {
+      if (value === null) {
+        delete nextRecord[key];
+      } else if (value !== undefined) {
+        nextRecord[key] = value;
+      }
+    }
+    const updated = nextRecord as unknown as UserRecord;
+    if (liveVersion !== undefined && (updated.sessionVersion ?? 1) < liveVersion) {
+      updated.sessionVersion = liveVersion;
+    }
+    this.distributedUsers.set(id, updated);
+    return withCurrentTier(updated);
+  }
+
+  /**
+   * Replaces the password hash of an account with `next` when its stored hash is still `checkedHash`; false when the account is gone or
+   * its password changed since the hash was checked. The sessions of the account are not touched: the password is the same.
+   */
+  public async replacePasswordHash(
+    id: string,
+    checkedHash: string,
+    next: Required<Pick<UserRecord, 'passwordHash' | 'salt' | 'passwordIterations'>>
+  ): Promise<boolean> {
+    if (!id || typeof id !== 'string') return false;
+    if (this.redisClient) {
+      try {
+        const replaced = await this.redisClient.eval(
+          REPLACE_PASSWORD_HASH_LUA_SCRIPT,
+          2,
+          `${this.keyPrefix}${id}`,
+          `${this.keyPrefix}session_version:${id}`,
+          checkedHash,
+          JSON.stringify(next),
+          String(Date.now())
+        );
+        return Number(replaced) === 1;
+      } catch (err) {
+        return failClosed('RedisUserStore', 'replacePasswordHash', err);
+      }
+    }
+    if (this.distributedUsers.get(id)?.passwordHash !== checkedHash) return false;
+    return (await this.updateUser(id, next)) !== null;
+  }
+
+  /**
+   * Claims the account `id` for the purge of unverified accounts: true when it exists, its address is unverified and it was made at or
+   * before `createdBefore`, in one step (a Lua script on Redis), so an address confirmed a moment ago is never claimed. From the claim
+   * on, `updateUser` refuses to confirm it, so what the purge erases next cannot belong to an account that became verified.
+   */
+  public async claimUnverifiedForPurge(id: string, createdBefore: number): Promise<boolean> {
+    if (!id || typeof id !== 'string') return false;
+    if (this.redisClient) {
+      try {
+        const claimed = await this.redisClient.eval(
+          CLAIM_UNVERIFIED_FOR_PURGE_LUA_SCRIPT,
+          1,
+          `${this.keyPrefix}${id}`,
+          String(createdBefore),
+          String(Date.now())
+        );
+        return Number(claimed) === 1;
+      } catch (err) {
+        return failClosed('RedisUserStore', 'claimUnverifiedForPurge', err);
+      }
+    }
+    const existing = this.distributedUsers.get(id);
+    if (!existing || isEmailVerified(existing) || existing.createdAt > createdBefore) return false;
+    this.distributedUsers.set(id, { ...existing, purgingAt: existing.purgingAt ?? Date.now() });
+    return true;
+  }
+
+  /**
+   * The user records a page at a time as the keyspace is scanned: a record key is the key prefix and a UUID, so the pattern leaves
+   * out the email index, the session counters and the revoked tokens, and each page reads its records with one MGET (all of them
+   * share the hash tag of the prefix). Read-only; a record that does not parse is left out.
+   */
+  public async *scanRecords(pageSize = 1000): AsyncGenerator<UserRecord[]> {
+    if (!this.redisClient) {
+      const records = [...this.distributedUsers.values()];
+      if (records.length > 0) yield records;
+      return;
+    }
+    const client = this.redisClient;
+    const glob = this.keyPrefix.replace(/[\\*?[\]]/g, '\\$&');
+    try {
+      for await (const keys of scanClusterSafe(client, `${glob}????????-????-????-????-????????????`, pageSize)) {
+        const records = (await client.mget(...keys)).map(parseUserRecord).filter((record): record is UserRecord => Boolean(record));
+        if (records.length > 0) yield records;
+      }
+    } catch (err) {
+      return failClosed('RedisUserStore', 'scanRecords', err);
+    }
+  }
+
+  /**
+   * The ids of the accounts whose address is unverified and that were made at or before `createdBefore`, a page at a time
+   * (`scanRecords`). A claim (`claimUnverifiedForPurge`) still decides: an address confirmed after its page was read is not claimed.
+   */
+  public async *scanUnverifiedBefore(createdBefore: number, pageSize = 1000): AsyncGenerator<string[]> {
+    for await (const records of this.scanRecords(pageSize)) {
+      const ids = records.filter((record) => !isEmailVerified(record) && record.createdAt <= createdBefore).map((record) => record.id);
+      if (ids.length > 0) yield ids;
+    }
+  }
+
+  public async updateTier(id: string, tier: UserTier): Promise<UserRecord | null> {
+    return this.updateUser(id, { tier });
+  }
+
+  public async recordConversion(id: string): Promise<void> {
+    if (!id || typeof id !== 'string') return;
+
+    if (this.redisClient) {
+      try {
+        const userKey = `${this.keyPrefix}${id}`;
+        await this.redisClient.eval(
+          RECORD_CONVERSION_LUA_SCRIPT,
+          1,
+          userKey,
+          String(Date.now())
+        );
+        return;
+      } catch (err) {
+        return failClosed('RedisUserStore', 'recordConversion', err);
+      }
+    }
+
+    const user = await this.findById(id);
+    if (user) {
+      await this.updateUser(id, { conversionsCount: (user.conversionsCount || 0) + 1 });
+    }
+  }
+
+  public async revokeJti(jti: string, ttlSeconds: number): Promise<void> {
+    if (!jti) return;
+    const safeTtl = Math.max(1, Math.floor(ttlSeconds));
+    const expiresAt = Date.now() + safeTtl * 1000;
+
+    if (this.redisClient) {
+      try {
+        const key = `${this.keyPrefix}revoked_jti:${jti}`;
+        await this.redisClient.setex(key, safeTtl, '1');
+      } catch (err) {
+        return failClosed('RedisUserStore', 'revokeJti', err);
+      }
+    }
+
+    this.revokedJtis.set(jti, expiresAt);
+  }
+
+  public async isJtiRevoked(jti: string): Promise<boolean> {
+    if (!jti) return false;
+
+    if (this.redisClient) {
+      try {
+        const key = `${this.keyPrefix}revoked_jti:${jti}`;
+        const exists = await this.redisClient.exists(key);
+        if (exists === 1) return true;
+      } catch (err) {
+        return failClosed('RedisUserStore', 'isJtiRevoked', err);
+      }
+    }
+
+    const expiresAt = this.revokedJtis.get(jti);
+    if (!expiresAt) return false;
+    if (Date.now() > expiresAt) {
+      this.revokedJtis.delete(jti);
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Revokes every session of the account by raising its session version above the one any issued token carries (a token
+   * names the version of the record when it was made, 1 for an account that never revoked). The counter starts from the
+   * record's own version, so the first revocation also raises it: a plain INCR of an absent counter returns 1, which the
+   * tokens of a new account already carry.
+   */
+  public async incrementSessionVersion(userId: string): Promise<number> {
+    if (!userId) return 1;
+
+    const record = await this.findById(userId);
+    const floor = Math.max(record?.sessionVersion ?? 1, this.userSessionVersions.get(userId) ?? 1);
+    let nextVersion = floor + 1;
+    if (this.redisClient) {
+      try {
+        const versionKey = `${this.keyPrefix}session_version:${userId}`;
+        const userKey = `${this.keyPrefix}${userId}`;
+        nextVersion = Number(
+          await this.redisClient.eval(
+            RAISE_SESSION_VERSION_LUA,
+            2,
+            versionKey,
+            userKey,
+            String(floor),
+            String(Date.now())
+          )
+        );
+      } catch (err) {
+        return failClosed('RedisUserStore', 'incrementSessionVersion', err);
+      }
+      this.userSessionVersions.set(userId, nextVersion);
+      return nextVersion;
+    }
+
+    this.userSessionVersions.set(userId, nextVersion);
+
+    // Sync user record if it exists in local memory mode
+    await this.updateUser(userId, { sessionVersion: nextVersion });
+    return nextVersion;
+  }
+
+  public async getSessionVersion(userId: string): Promise<number> {
+    if (!userId) return 1;
+
+    if (this.redisClient) {
+      try {
+        const key = `${this.keyPrefix}session_version:${userId}`;
+        const val = await this.redisClient.get(key);
+        if (val) {
+          return parseInt(val, 10) || 1;
+        }
+      } catch (err) {
+        return failClosed('RedisUserStore', 'getSessionVersion', err);
+      }
+    }
+
+    if (this.userSessionVersions.has(userId)) {
+      return this.userSessionVersions.get(userId)!;
+    }
+
+    return this.distributedUsers.get(userId)?.sessionVersion || 1;
+  }
+
+  /**
+   * Removes the account `id`: its record, its email index and its session version. Its sessions stop working, since a
+   * session is accepted only while its account's record exists. Returns false when there is no such account.
+   */
+  public async deleteUser(id: string): Promise<boolean> {
+    const record = await this.findById(id);
+    if (!record) return false;
+    const email = this.normalizeEmail(record.email);
+    if (this.redisClient) {
+      await this.redisClient.del(`${this.keyPrefix}${id}`, `${this.keyPrefix}emailIndex:${email}`, `${this.keyPrefix}session_version:${id}`);
+    }
+    this.distributedUsers.delete(id);
+    this.distributedEmails.delete(email);
+    this.userSessionVersions.delete(id);
+    return true;
+  }
+
+  public async close(): Promise<void> {
+    if (this.redisClient) {
+      try {
+        await this.redisClient.quit();
+      } catch {
+        this.redisClient.disconnect();
+      }
+      this.redisClient = null;
+      this.isConnectedToRedis = false;
+    }
+  }
+
+  public resetStore(): void {
+    this.distributedUsers.clear();
+    this.distributedEmails.clear();
+    this.revokedJtis.clear();
+    this.userSessionVersions.clear();
+  }
+}
+
+export const redisUserStore = new RedisUserStore();
+
+

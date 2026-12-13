@@ -1,0 +1,483 @@
+---
+// Landing page shared by the two localized home pages: plain hero, API
+// example, highlights, format categories, docs map. Every sentence comes
+// from the README, README.ko or the generated registry stats; counts are
+// read from `docs/generated/registry-stats.json` at build time.
+// Styling lives in src/styles/landing.css under the `.lp` namespace.
+// No scroll-driven or pointer-driven motion. The one looping demo video
+// stops for `prefers-reduced-motion` (script at the bottom).
+import SiteJsonLd from './SiteJsonLd.astro';
+import LucideIcon from './LucideIcon.astro';
+import type { LucideName } from '../data/lucide';
+import '../styles/landing.css';
+import { GITHUB_URL, getStarCount, formatStarCount } from '../data/github-stars';
+import {
+	API_DOCS_URL,
+	SERVICE_URL,
+	categoryCount,
+	formatCount,
+	getCategories,
+	group,
+	pairCount,
+} from '../data/registry-stats';
+
+interface Props {
+	locale?: 'ko';
+}
+const { locale } = Astro.props;
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const prefix = locale ? `${base}${locale}/` : base;
+
+/** Select copy: English at the root, Korean under /ko. */
+const t = (en: string, ko: string): string => (locale === 'ko' ? ko : en);
+
+const starCount = await getStarCount();
+const starLocale = locale || 'en';
+const githubCta = t('Star on GitHub', 'GitHub 스타 누르기');
+const starLabel = t('Star on GitHub, {count} stars', 'GitHub 스타 누르기, 스타 {count}개');
+const githubAccessibleName = starCount === null ? githubCta
+	: starLabel.replace('{count}', new Intl.NumberFormat(starLocale).format(starCount));
+
+// Official GitHub Invertocat mark, the same path Starlight ships for its `github` icon.
+const GITHUB_MARK_PATH =
+	'M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3Z';
+
+const copyText = t('Copy', '복사');
+const copiedText = t('Copied', '복사됨');
+const copyFailedText = t('Copy failed', '복사 실패');
+
+const formats = group(formatCount);
+const pairs = group(pairCount);
+const categories = getCategories(locale);
+const SAMPLE_FORMATS = 8;
+
+// Product media under public/media/. Stills are 1440x820 CSS px at 2x, the demo
+// video is 1280x728, the phone still is 390x844; each has a light and a dark
+// variant that follows the site theme (see landing.css and the script below).
+const media = `${base}media/`;
+const shots = [
+	{
+		name: 'workspace-picker',
+		alt: t(
+			'FileFairy workspace with five uploaded files and the target format list open on the video file, showing the Images, Archives, Video and Audio categories',
+			'파일 5개를 올리고 동영상 파일의 변환 형식 목록을 연 FileFairy 작업 화면. 이미지, 압축 파일, 동영상, 오디오 분류가 보입니다',
+		),
+		caption: t('Choose a target format for each file', '파일마다 변환할 형식 선택'),
+	},
+	{
+		name: 'workspace-converting',
+		alt: t(
+			'FileFairy workspace while converting: some files are done with sizes and Download buttons, one shows a progress bar',
+			'변환 중인 FileFairy 작업 화면. 완료된 파일은 크기와 다운로드 버튼이 보이고 한 파일은 진행률 막대가 보입니다',
+		),
+		caption: t('Convert all files at once', '모든 파일을 한 번에 변환'),
+	},
+	{
+		name: 'workspace-done',
+		alt: t(
+			'FileFairy workspace with five finished conversions, each with its output size and a Download button, and a Download All button',
+			'변환 5건이 끝나 파일마다 결과 크기와 다운로드 버튼이 보이고 전체 다운로드 버튼이 있는 FileFairy 작업 화면',
+		),
+		caption: t('Download each result or all as a zip', '결과를 하나씩 또는 zip으로 다운로드'),
+	},
+];
+const mobileShot = {
+	name: 'workspace-done-mobile',
+	alt: t(
+		'FileFairy on a phone: finished conversions with Download buttons and a Download All button',
+		'휴대폰에서 본 FileFairy. 변환이 끝난 파일의 다운로드 버튼과 전체 다운로드 버튼이 보입니다',
+	),
+	caption: t('The same flow on a phone', '휴대폰에서도 같은 흐름'),
+};
+const demoLabel = t(
+	'Screen recording: add five files, choose a target format for each, convert them all, and download the results',
+	'화면 녹화: 파일 5개를 올리고 파일마다 변환 형식을 골라 한 번에 변환한 뒤 결과를 다운로드',
+);
+
+// README "Quick start / API": the synchronous convert call.
+const curlCommand = [
+	'curl -X POST https://convert.aquilaxk.site/api/v1/convert \\',
+	'  -H "Authorization: Bearer $EASYCONVERT_API_KEY" \\',
+	'  -F "file=@report.docx" \\',
+	'  -F "targetFormat=pdf" \\',
+	'  -o response.json',
+].join('\n');
+
+// The conversion flow, from the README sections "Highlights", "API" and "Architecture".
+const flow: { icon: LucideName; title: string; body: string }[] = [
+	{
+		icon: 'upload',
+		title: t('Upload', '업로드'),
+		body: t(
+			'Send the file and the targetFormat in a multipart request. Large files go through tus 1.0.0 resumable uploads or presigned direct multipart uploads.',
+			'파일과 targetFormat을 멀티파트 요청으로 보냅니다. 큰 파일은 tus 1.0.0 이어올리기나 사전 서명 직접 멀티파트 업로드를 씁니다.',
+		),
+	},
+	{
+		icon: 'arrow-right-left',
+		title: t('Convert', '변환'),
+		body: t(
+			'The web app checks quota and queues the work in Redis. Workers run each conversion in a sandboxed child process.',
+			'웹 앱이 쿼터를 확인하고 작업을 Redis에 쌓습니다. 워커가 변환마다 샌드박스 자식 프로세스를 띄워 처리합니다.',
+		),
+	},
+	{
+		icon: 'download',
+		title: t('Download', '다운로드'),
+		body: t(
+			'The response carries a downloadUrl, or the converted bytes with ?raw=true. A result is deleted 10 minutes after its first complete download or 1 hour after conversion.',
+			'응답에 downloadUrl이 담기고, ?raw=true를 보내면 변환된 바이트를 바로 받습니다. 변환 결과는 처음 끝까지 내려받은 뒤 10분 또는 변환 1시간 뒤에 삭제합니다.',
+		),
+	},
+];
+const flowApi = t(
+	'POST /api/v1/convert answers in the request. POST /api/v1/jobs queues single conversions, tasks pipelines, and graph DAGs, with retries, progress, and HMAC-SHA256 signed webhooks.',
+	'POST /api/v1/convert는 요청 안에서 바로 응답합니다. POST /api/v1/jobs는 단일 변환, tasks 파이프라인, graph DAG를 큐에 넣고, 재시도, 진행률, HMAC-SHA256 서명 웹훅을 지원합니다.',
+);
+
+// README "Highlights", in README order.
+const features = [
+	{
+		title: t('Formats and categories', '포맷과 카테고리'),
+		body: t(
+			`${formats} formats across ${categoryCount} categories (${pairs} source-to-target pairs), one API. Images (including camera RAW), documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data files, vector graphics, fonts, and CAD and 3D.`,
+			`${categoryCount}개 카테고리 ${formats}개 포맷 지원. 하나의 API로 이미지(카메라 RAW 포함), 문서, 압축 파일, 영상, 오디오, 자막, 전자책, 스프레드시트, 프레젠테이션, 데이터 파일, 벡터 그래픽, 폰트, CAD·3D 사이의 ${pairs}개 변환 쌍을 지원합니다.`,
+		),
+		href: `${prefix}reference/formats/`,
+	},
+	{
+		title: t('Sandboxed engines', '샌드박스 엔진'),
+		body: t(
+			'LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, and veraPDF run as external tools inside a per-job sandbox. Some formats use in-process TypeScript engines.',
+			'LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, veraPDF는 작업마다 격리된 샌드박스에서 외부 도구로 실행합니다. 일부 포맷은 프로세스 안의 TypeScript 엔진이 처리합니다.',
+		),
+		href: `${prefix}reference/architecture/`,
+	},
+	{
+		title: t('Searchable OCR', '검색 가능한 OCR'),
+		body: t(
+			'Scanned input becomes a PDF with a searchable text layer.',
+			'스캔한 입력을 텍스트 레이어가 있는 PDF로 바꿉니다.',
+		),
+		href: `${prefix}getting-started/api/`,
+	},
+	{
+		title: t('PDF/A output', 'PDF/A 출력'),
+		body: t(
+			'Every PDF/A result is validated with veraPDF against the requested level.',
+			'모든 PDF/A 결과를 요청한 수준에 맞춰 veraPDF로 검증합니다.',
+		),
+		href: `${prefix}getting-started/api/`,
+	},
+	{
+		title: t('Synchronous and queued conversion', '동기 변환과 큐 변환'),
+		body: t(
+			'POST /api/v1/convert answers in the request. POST /api/v1/jobs queues single conversions, tasks pipelines, and graph DAGs on a Redis-backed queue with retries, progress, and HMAC-SHA256 signed webhooks.',
+			'POST /api/v1/convert는 요청 안에서 바로 응답합니다. POST /api/v1/jobs는 단일 변환, tasks 파이프라인, graph DAG를 Redis 기반 큐에 넣습니다. 재시도, 진행률, HMAC-SHA256 서명 웹훅을 지원합니다.',
+		),
+		href: `${prefix}getting-started/api/`,
+	},
+	{
+		title: t('Large uploads', '큰 파일 업로드'),
+		body: t(
+			'tus 1.0.0 resumable uploads and presigned direct multipart uploads, with S3, OCI, or local storage behind them.',
+			'tus 1.0.0 이어올리기와 사전 서명 직접 멀티파트 업로드를 지원합니다. 저장소는 S3, OCI, 로컬 디스크 중에서 고릅니다.',
+		),
+		href: `${prefix}getting-started/api/`,
+	},
+	{
+		title: t('Fails closed', '잘못된 입력은 거부'),
+		body: t(
+			'Zero-byte files, spoofed magic bytes, corrupt headers, and unsupported pairs are refused with HTTP 400 or 422. There is no silent fallback.',
+			'0바이트 파일, 위조된 매직 바이트, 손상된 헤더, 지원하지 않는 변환 쌍은 HTTP 400 또는 422로 거부합니다. 조용한 대체 처리는 없습니다.',
+		),
+		href: `${prefix}project/security/`,
+	},
+	{
+		title: t('Scheduled deletion', '정해진 시점에 삭제'),
+		body: t(
+			'A result is deleted 10 minutes after its first complete download or 1 hour after conversion. An upload is deleted 10 minutes after the last job that reads it.',
+			'변환 결과는 처음 끝까지 내려받은 뒤 10분 또는 변환 1시간 뒤에 삭제합니다. 업로드는 그 파일을 읽는 마지막 작업이 끝나고 10분 뒤에 삭제합니다.',
+		),
+		href: `${prefix}project/security/`,
+	},
+	{
+		title: t('Localized UI and pair pages', '다국어 화면과 포맷 쌍 페이지'),
+		body: t(
+			'Pages such as /pdf-to-docx, /png-to-webp, and /mp4-to-mp3, and API reference pages generated from the OpenAPI 3.1 document.',
+			'/pdf-to-docx, /png-to-webp, /mp4-to-mp3 같은 페이지와 OpenAPI 3.1 문서에서 만든 API 문서 페이지를 제공합니다.',
+		),
+		href: SERVICE_URL,
+	},
+];
+
+// docs map for the closing sitemap band (also the mobile path to every section)
+const docsMap = [
+	{
+		label: t('Getting Started', '시작하기'),
+		links: [
+			{ label: 'API', href: `${prefix}getting-started/api/` },
+			{ label: t('Self-hosting', '직접 운영하기'), href: `${prefix}getting-started/self-hosting/` },
+		],
+	},
+	{
+		label: t('Reference', '레퍼런스'),
+		links: [
+			{ label: t('Formats', '포맷'), href: `${prefix}reference/formats/` },
+			{ label: t('Architecture', '아키텍처'), href: `${prefix}reference/architecture/` },
+		],
+	},
+	{
+		label: t('Project', '프로젝트'),
+		links: [
+			{ label: t('Security and Privacy', '보안과 개인정보'), href: `${prefix}project/security/` },
+			{ label: t('License', '라이선스'), href: `${prefix}project/license/` },
+			{ label: t('Live service', '서비스 바로가기'), href: SERVICE_URL },
+			{ label: t('API reference', 'API 문서'), href: API_DOCS_URL },
+			{ label: 'GitHub', href: GITHUB_URL },
+		],
+	},
+];
+---
+
+{/* Site-name markup: Landing only renders on the locale home pages, so this is
+    the one place Google should see a WebSite entity. */}
+<SiteJsonLd locale={locale} />
+
+<div class="lp not-content">
+	<section class="lp-hero">
+		<div class="lp-hero-copy">
+			<h1 id="_top">{t('The open-source file conversion service', '오픈소스 파일 변환 서비스')}</h1>
+			<p class="lp-sub">{t(
+				`With a web app and an HTTP API. FileFairy converts files across ${formats} file formats and ${pairs} conversion pairs in ${categoryCount} categories.`,
+				`웹 앱과 HTTP API를 함께 제공합니다. ${categoryCount}개 카테고리, ${formats}개 포맷, ${pairs}개 변환 쌍을 지원합니다.`,
+			)}</p>
+			<div class="lp-cta">
+				<a class="lp-btn-primary" href={SERVICE_URL}>
+					<span>{t('Live service', '서비스 바로가기')}</span>
+					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+				</a>
+				<a class="lp-btn-ghost" href={API_DOCS_URL}>{t('API reference', 'API 문서')}</a>
+			</div>
+			<ul class="lp-chips" aria-label={t('At a glance', '한눈에 보기')}>
+				<li>{t(`${formats} formats`, `포맷 ${formats}개`)}</li>
+				<li>{t(`${pairs} conversion pairs`, `변환 쌍 ${pairs}개`)}</li>
+				<li>{t(`${categoryCount} categories`, `카테고리 ${categoryCount}개`)}</li>
+				<li class="lp-chip-more"><a href={`${prefix}reference/formats/`}>{t('All formats', '전체 포맷')}</a></li>
+			</ul>
+		</div>
+	</section>
+
+	<section class="lp-media" aria-label={t('Product demo', '제품 데모')}>
+		<div class="lp-window lp-demo-frame" style={`--poster-light:url(${media}demo-poster-light.webp);--poster-dark:url(${media}demo-poster-dark.webp)`}>
+			<video class="lp-demo" autoplay muted loop playsinline preload="metadata" width="1280" height="728" aria-label={demoLabel}
+				data-src={media} data-light="demo-light" data-dark="demo-dark"></video>
+		</div>
+	</section>
+
+	<section class="lp-section lp-shots" id="web-app">
+		<h2 class="lp-section-title">{t('The web app', '웹 앱')}</h2>
+		<div class="lp-shot-grid">
+			{shots.map((shot) => (
+				<figure class="lp-shot">
+					<div class="lp-window">
+						<img class="lp-shot-light" src={`${media}${shot.name}-light.webp`} width="1440" height="820" alt={shot.alt} loading="lazy" decoding="async" />
+						<img class="lp-shot-dark" src={`${media}${shot.name}-dark.webp`} width="1440" height="820" alt={shot.alt} loading="lazy" decoding="async" />
+					</div>
+					<figcaption>{shot.caption}</figcaption>
+				</figure>
+			))}
+			<figure class="lp-shot lp-shot-phone">
+				<div class="lp-window">
+					<img class="lp-shot-light" src={`${media}${mobileShot.name}-light.webp`} width="390" height="844" alt={mobileShot.alt} loading="lazy" decoding="async" />
+					<img class="lp-shot-dark" src={`${media}${mobileShot.name}-dark.webp`} width="390" height="844" alt={mobileShot.alt} loading="lazy" decoding="async" />
+				</div>
+				<figcaption>{mobileShot.caption}</figcaption>
+			</figure>
+		</div>
+	</section>
+
+	<section class="lp-section lp-flow" id="how-it-works">
+		<h2 class="lp-section-title">{t('How a conversion runs', '변환이 진행되는 순서')}</h2>
+		<ol class="lp-steps">
+			{flow.map((step) => (
+				<li class="lp-step">
+					<span class="lp-step-icon"><LucideIcon name={step.icon} size={20} /></span>
+					<h3>{step.title}</h3>
+					<p>{step.body}</p>
+				</li>
+			))}
+		</ol>
+		<p class="lp-flow-api"><LucideIcon name="terminal" size={16} /> <span>{flowApi}</span></p>
+		<div class="lp-quick-links">
+			<a class="lp-inline-link" href={`${prefix}getting-started/api/`}>{t('API guide', 'API 안내')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+			<a class="lp-inline-link" href={`${prefix}reference/architecture/`}>{t('Architecture', '아키텍처')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+		</div>
+	</section>
+
+	<section class="lp-section lp-quick" id="quickstart">
+		<h2 class="lp-section-title">{t('Convert a file with one request', '요청 한 번으로 파일 변환')}</h2>
+		<div class="lp-terminal">
+			<div class="lp-terminal-bar">
+				<span class="lp-terminal-bar-left"><span>bash</span></span>
+				<span class="lp-copy-wrap">
+					<button type="button" class="lp-copy-btn" data-copy={curlCommand} data-label-copy={copyText} data-label-copied={copiedText} data-label-failed={copyFailedText}>
+						<svg class="lp-copy-ico lp-copy-ico-idle" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" /></svg>
+						<svg class="lp-copy-ico lp-copy-ico-ok" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
+						<span class="lp-copy-label">{copyText}</span>
+					</button>
+					<span class="lp-copy-status" role="status"></span>
+				</span>
+			</div>
+			<pre><code><span class="lp-prompt">$ </span>{curlCommand}</code></pre>
+		</div>
+		<div class="lp-quick-links">
+			<a class="lp-inline-link" href={`${prefix}getting-started/api/`}>{t('API guide', 'API 안내')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+			<a class="lp-inline-link" href={API_DOCS_URL}>{t('API reference', 'API 문서')} <span class="lp-link-arrow" aria-hidden="true">↗</span></a>
+		</div>
+	</section>
+
+	<section class="lp-section lp-features">
+		<h2 class="lp-section-title">{t('Highlights', '주요 기능')}</h2>
+		<ul class="lp-feature-grid">
+			{features.map((feature) => (
+				<li class="lp-feature">
+					<h3><a href={feature.href}>{feature.title}</a></h3>
+					<p>{feature.body}</p>
+				</li>
+			))}
+		</ul>
+	</section>
+
+	<section class="lp-section lp-formats" id="formats">
+		<h2 class="lp-section-title">{t('Supported formats', '지원 포맷')}</h2>
+		<ul class="lp-feature-grid">
+			{categories.map((category) => (
+				<li class="lp-feature">
+					<h3><a href={`${prefix}reference/formats/#${category.id}`}>{category.label}</a> <span class="lp-count">{category.count}</span></h3>
+					<p class="lp-ext">{category.formats.slice(0, SAMPLE_FORMATS).join(', ')}{category.formats.length > SAMPLE_FORMATS ? ` +${category.formats.length - SAMPLE_FORMATS}` : ''}</p>
+				</li>
+			))}
+		</ul>
+		<div class="lp-quick-links">
+			<a class="lp-inline-link" href={`${prefix}reference/formats/`}>{t('Full format list', '전체 포맷 목록')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+		</div>
+	</section>
+
+	<div class="lp-github-row">
+		<a class="lp-github-cta" href={GITHUB_URL} aria-label={githubAccessibleName}
+			data-gh-stars-label={starLabel} data-gh-stars-locale={starLocale}>
+			<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d={GITHUB_MARK_PATH} /></svg>
+			<span>{githubCta}</span>
+			{starCount !== null && <span data-gh-stars={starCount}>{formatStarCount(starCount)}</span>}
+		</a>
+	</div>
+
+	<!-- docs sitemap band: every section reachable from the landing -->
+	<section class="lp-next" id="docs-map" aria-label={t('Documentation map', '문서 맵')}>
+		<h2>{t('Explore the docs', '문서 살펴보기')}</h2>
+		<div class="lp-next-grid">
+			{docsMap.map((entry) => (
+				<div class="lp-next-col">
+					<h3>{entry.label}</h3>
+					<ul>
+						{entry.links.map((link) => (
+							<li><a href={link.href}>{link.label}</a></li>
+						))}
+					</ul>
+				</div>
+			))}
+		</div>
+	</section>
+</div>
+
+<script>
+	// Demo video: pick the light or dark recording from the site theme and follow later
+	// theme changes. With `prefers-reduced-motion` no source is attached, so the CSS
+	// poster stays and nothing plays.
+	const demo = document.querySelector<HTMLVideoElement>('.lp-demo');
+	if (demo && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		let current = '';
+		const attach = () => {
+			const variant = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+			if (variant === current) return;
+			current = variant;
+			const stem = `${demo.dataset.src}${demo.dataset[variant]}`;
+			demo.replaceChildren(
+				Object.assign(document.createElement('source'), { src: `${stem}.webm`, type: 'video/webm' }),
+				Object.assign(document.createElement('source'), { src: `${stem}.mp4`, type: 'video/mp4' }),
+			);
+			demo.load();
+			void demo.play().catch(() => {});
+		};
+		attach();
+		new MutationObserver(attach).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+	}
+</script>
+
+<script>
+	// Quickstart terminal copy controls: copy runnable commands only (comments omitted),
+	// with synchronous legacy textarea fallback, external role="status" live region, and
+	// VoiceOver duplicate-announcement guard.
+	const copyTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
+	let lastCopyStatus = '';
+	const legacyCopy = (text: string): boolean => {
+		const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const field = Object.assign(document.createElement('textarea'), { value: text });
+		field.setAttribute('readonly', '');
+		field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+		document.body.append(field);
+		field.select();
+		try {
+			return document.execCommand('copy');
+		} catch {
+			return false;
+		} finally {
+			field.remove();
+			previousFocus?.focus({ preventScroll: true });
+		}
+	};
+	const reportCopy = (btn: HTMLButtonElement, ok: boolean) => {
+		const label = btn.querySelector<HTMLElement>('.lp-copy-label');
+		const status = btn.nextElementSibling instanceof HTMLElement ? btn.nextElementSibling : null;
+		clearTimeout(copyTimers.get(btn));
+		btn.removeAttribute('data-copied');
+		btn.removeAttribute('data-failed');
+		void btn.offsetWidth;
+		const msg = ok ? (btn.dataset.labelCopied ?? 'Copied') : (btn.dataset.labelFailed ?? 'Copy failed');
+		btn.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+		if (label) label.textContent = msg;
+		if (status) {
+			let announce = msg;
+			if (announce === lastCopyStatus) announce += '\u00A0';
+			lastCopyStatus = announce;
+			status.textContent = '';
+			requestAnimationFrame(() => { status.textContent = announce; });
+		}
+		copyTimers.set(btn, setTimeout(() => {
+			btn.removeAttribute('data-copied');
+			btn.removeAttribute('data-failed');
+			if (label) label.textContent = btn.dataset.labelCopy ?? 'Copy';
+			if (status) status.textContent = '';
+		}, 2000));
+	};
+	document.querySelectorAll<HTMLButtonElement>('.lp-copy-btn').forEach((btn) => {
+		btn.addEventListener('click', async () => {
+			const text = btn.dataset.copy ?? '';
+			if (!text) return;
+			let ok = false;
+			if (navigator.clipboard?.writeText) {
+				try {
+					await navigator.clipboard.writeText(text);
+					ok = true;
+				} catch {
+					ok = legacyCopy(text);
+				}
+			} else {
+				ok = legacyCopy(text);
+			}
+			reportCopy(btn, ok);
+		});
+	});
+</script>

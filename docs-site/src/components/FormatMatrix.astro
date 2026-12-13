@@ -1,0 +1,141 @@
+---
+// Format list generated from docs/generated/registry-stats.json at build time, with a client-side
+// search box and category toggles (no framework: one small script).
+//
+// Adapted from open-source UI code, see CREDITS.md:
+//   - the search input and the toggle buttons follow shadcn/ui `input` and `toggle`
+//     (MIT, shadcn-ui/ui @ 4057453; originals in third_party/shadcn-ui),
+//   - the extension pills follow shadcn/ui `badge`,
+//   - the category grid is the auto-fit grid of Starlight's docs `fluid-grid`
+//     (MIT, withastro/starlight @ 9fdf3d3; original in third_party/starlight),
+//   - the search icon is Lucide `search` (ISC).
+import '../styles/formats.css';
+import LucideIcon from './LucideIcon.astro';
+import { getCategories } from '../data/registry-stats';
+
+interface Props {
+	locale?: 'ko';
+}
+const { locale } = Astro.props;
+const categories = getCategories(locale);
+// Entries listed below: one per extension, as in the README matrix (a format without a file
+// extension, such as ultrahdr, has no entry, so this can be one less than the registry count).
+const listed = categories.reduce((sum, category) => sum + category.formats.length, 0);
+const ko = locale === 'ko';
+const text = ko
+	? {
+			search: '포맷 검색',
+			placeholder: '확장자나 카테고리 (예: pdf)',
+			categories: '카테고리',
+			clear: '초기화',
+			status: '확장자 {total}개 중 {n}개 표시',
+			empty: '일치하는 포맷이 없습니다.',
+		}
+	: {
+			search: 'Search formats',
+			placeholder: 'Extension or category (for example pdf)',
+			categories: 'Categories',
+			clear: 'Clear',
+			status: 'Showing {n} of {total} extensions',
+			empty: 'No format matches.',
+		};
+---
+
+<div class="fm not-content" data-total={listed} data-status={text.status}>
+	<noscript><style>.fm-toolbar { display: none; }</style></noscript>
+	<div class="fm-toolbar" role="search">
+		<label class="fm-search">
+			<span class="fm-sr">{text.search}</span>
+			<LucideIcon name="search" size={16} />
+			<input
+				class="fm-input"
+				type="search"
+				placeholder={text.placeholder}
+				autocomplete="off"
+				spellcheck="false"
+				aria-controls="fm-grid"
+				data-fm-input
+			/>
+		</label>
+		<div class="fm-toggles" role="group" aria-label={text.categories}>
+			{categories.map((category) => (
+				<button type="button" class="fm-toggle" aria-pressed="false" data-fm-toggle={category.id}>
+					{category.label} <span class="fm-toggle-count">{category.count}</span>
+				</button>
+			))}
+			<button type="button" class="fm-clear" data-fm-clear hidden>
+				<LucideIcon name="x" size={14} />
+				{text.clear}
+			</button>
+		</div>
+	</div>
+	<p class="fm-status" role="status" data-fm-status>{text.status.replace('{n}', String(listed)).replace('{total}', String(listed))}</p>
+	<ul class="fm-grid" id="fm-grid">
+		{categories.map((category) => (
+			<li class="fm-card" id={category.id} data-fm-card={category.id} data-fm-name={`${category.label} ${category.id}`.toLowerCase()}>
+				<h2 class="fm-title">{category.label} <span class="fm-count">{category.count}</span></h2>
+				<ul class="fm-exts">
+					{category.formats.map((format) => (
+						<li class="fm-ext" data-fm-ext={format.toLowerCase()}>{format}</li>
+					))}
+				</ul>
+			</li>
+		))}
+	</ul>
+	<p class="fm-empty" data-fm-empty hidden>{text.empty}</p>
+</div>
+
+<script>
+	const root = document.querySelector<HTMLElement>('.fm');
+	if (root) {
+		const input = root.querySelector<HTMLInputElement>('[data-fm-input]')!;
+		const toggles = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-fm-toggle]'));
+		const clear = root.querySelector<HTMLButtonElement>('[data-fm-clear]')!;
+		const status = root.querySelector<HTMLElement>('[data-fm-status]')!;
+		const empty = root.querySelector<HTMLElement>('[data-fm-empty]')!;
+		const cards = Array.from(root.querySelectorAll<HTMLElement>('[data-fm-card]'));
+		const total = root.dataset.total ?? '';
+		const template = root.dataset.status ?? '';
+
+		const apply = () => {
+			const query = input.value.trim().toLowerCase();
+			const pressed = new Set(toggles.filter((t) => t.getAttribute('aria-pressed') === 'true').map((t) => t.dataset.fmToggle));
+			let shown = 0;
+			for (const card of cards) {
+				const inCategory = pressed.size === 0 || pressed.has(card.dataset.fmCard);
+				const nameMatch = query !== '' && (card.dataset.fmName ?? '').includes(query);
+				let visible = 0;
+				for (const ext of card.querySelectorAll<HTMLElement>('[data-fm-ext]')) {
+					const match = inCategory && (query === '' || nameMatch || (ext.dataset.fmExt ?? '').includes(query));
+					ext.hidden = !match;
+					if (match) visible += 1;
+				}
+				card.hidden = visible === 0;
+				shown += visible;
+			}
+			status.textContent = template.replace('{n}', String(shown)).replace('{total}', total);
+			empty.hidden = shown !== 0;
+			clear.hidden = query === '' && pressed.size === 0;
+		};
+
+		input.addEventListener('input', apply);
+		input.addEventListener('keydown', (event) => {
+			if (event.key === 'Escape' && input.value !== '') {
+				input.value = '';
+				apply();
+			}
+		});
+		for (const toggle of toggles) {
+			toggle.addEventListener('click', () => {
+				toggle.setAttribute('aria-pressed', toggle.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+				apply();
+			});
+		}
+		clear.addEventListener('click', () => {
+			input.value = '';
+			for (const toggle of toggles) toggle.setAttribute('aria-pressed', 'false');
+			apply();
+			input.focus();
+		});
+	}
+</script>

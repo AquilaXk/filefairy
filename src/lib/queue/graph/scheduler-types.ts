@@ -1,0 +1,168 @@
+import type { JobGraph, GraphNode, NodeId } from './types';
+import type { Recovery } from '../../api-keys/hand-off';
+
+export type GraphStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+
+/** Most graphs of one user the per-user index keeps; the oldest leave it first. */
+export const MAX_INDEXED_GRAPHS_PER_USER = 1000;
+
+export type NodeExecutionStatus =
+  | 'pending'
+  | 'waiting'
+  | 'active'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'skipped';
+
+export interface GraphNodeState {
+  id: NodeId;
+  op: GraphNode['op'];
+  status: NodeExecutionStatus;
+  outputs: string[];
+  /** Id of the engine that ran the node's conversions when all ran on one engine and version (as `GET /api/formats` lists it). */
+  engine?: string;
+  /** Installed version of that engine; absent when the program reports none. */
+  engineVersion?: string;
+  error?: string;
+  /** The refusal code of the failure that ended the node (`refusalCodeOf`), when it names one; set with `error`. */
+  errorCode?: string;
+  startedAt?: number;
+  finishedAt?: number;
+}
+
+/** Engine identity recorded on a completed node when every conversion of the node ran on one engine and version. */
+export interface NodeCompletionEngine {
+  engine?: string;
+  engineVersion?: string;
+}
+
+/** Normalizes optional per-node engine metadata, dropping empty/whitespace-only values and orphan versions without an engine. */
+export function normalizeNodeCompletionEngine(
+  info: NodeCompletionEngine | undefined
+): { engine: string; engineVersion?: string } | undefined {
+  if (typeof info?.engine !== 'string') return undefined;
+  const engine = info.engine.trim();
+  if (engine.length === 0) return undefined;
+  const engineVersion = typeof info.engineVersion === 'string' ? info.engineVersion.trim() : '';
+  return engineVersion.length > 0 ? { engine, engineVersion } : { engine };
+}
+
+export interface GraphMetadata {
+  ownerUserId?: string;
+  reservationId?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
+  /** The API key whose webhook this graph inherited (see `ConversionJobData.webhookKeyId`). */
+  webhookKeyId?: string;
+  originalFilename?: string;
+  sourceStorageKey?: string;
+  /** Submission formats and legacy linear tasks, echoed by the job status API. */
+  sourceFormat?: string;
+  targetFormat?: string;
+  tasks?: unknown[];
+  /** The graph was submitted as named tasks: its job answers its nodes by name (`namedTaskReports`). */
+  namedTasks?: boolean;
+  /** Optional caller-defined tag for filtering and correlation. */
+  tag?: string;
+  createdAt?: number;
+}
+
+/** What the node jobs of a graph carry: its owner, file name and start, never its reservation, which only the graph scheduler settles or gives back. */
+export type GraphNodeJobMetadata = Pick<GraphMetadata, 'ownerUserId' | 'originalFilename' | 'createdAt'>;
+
+export interface GraphExecutionState {
+  graphId: string;
+  status: GraphStatus;
+  policy: 'fail_fast' | 'continue';
+  ownerUserId?: string;
+  reservationId?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
+  webhookKeyId?: string;
+  originalFilename?: string;
+  /** Storage key of the submitted source object, as persisted by the Redis scheduler. */
+  sourceStorageKey?: string;
+  sourceFormat?: string;
+  targetFormat?: string;
+  tasks?: unknown[];
+  namedTasks?: boolean;
+  tag?: string;
+  createdAt: number;
+  finishedAt?: number;
+  failedReason?: string;
+  totalNodes: number;
+  completedNodes: number;
+  failedNodes: number;
+  nodes: Record<NodeId, GraphNodeState>;
+  graph: JobGraph;
+}
+
+export interface NodeCompletionResult {
+  graphCompleted: boolean;
+  graphStatus: GraphStatus;
+  readyNodeIds: NodeId[];
+}
+
+export interface NodeFailureResult {
+  graphFailed: boolean;
+  graphStatus: GraphStatus;
+  cancelledJobIds: string[];
+  skippedNodeIds: NodeId[];
+}
+
+declare const sealedGraph: unique symbol;
+
+/** A graph whose nodes carry their secrets sealed under their job ids (`sealGraph` in node-jobs.ts): the only graph a scheduler stores. */
+export type SealedJobGraph = JobGraph & { readonly [sealedGraph]: true };
+
+export interface IGraphScheduler {
+  initGraph(graphId: string, graph: SealedJobGraph, meta?: GraphMetadata): Promise<GraphExecutionState>;
+  /**
+   * Marks the node active as a worker takes its job, and answers whether the worker may run it: the graph is still running and
+   * the node has not ended. False for a node job that outlived its graph or its node (a cancel that could not reach the queue, a
+   * job redelivered after the node completed), which the worker then leaves alone.
+   */
+  onNodeStarted(graphId: string, nodeId: NodeId): Promise<boolean>;
+  /**
+   * Queues the ready nodes of graph `graphId` that no job was stored for yet: the ones a completion recorded but could not queue
+   * (its first try threw after the store took the completion), and the ones a failed start left behind. The queue keeps one job per
+   * node id, so a repeat adds none. Rejects when a job cannot be stored.
+   */
+  queueReadyNodes(graphId: string): Promise<unknown>;
+  onNodeCompleted(
+    graphId: string,
+    nodeId: NodeId,
+    outputs: string[],
+    actualUnits?: number,
+    engineInfo?: NodeCompletionEngine
+  ): Promise<NodeCompletionResult>;
+  /** `errorCode` is the refusal code of the failure, when it names one; the node and its job report it. */
+  onNodeFailed(graphId: string, nodeId: NodeId, error: string, errorCode?: string): Promise<NodeFailureResult>;
+  getGraphState(graphId: string): Promise<GraphExecutionState | undefined>;
+  /**
+   * Finishes the start of a graph whose `initGraph` threw after it stored the graph: queues the ready nodes the start left
+   * unqueued (the outbox, drained until it is empty) and answers the graph as started. A graph whose nodes still cannot be
+   * queued is cancelled, which gives its reservation back, and answered as not started; a graph that was not stored is
+   * unknown, as its write may still land.
+   */
+  recoverStart(graphId: string): Promise<Recovery<GraphExecutionState>>;
+  cancelGraph(graphId: string, reason?: string): Promise<boolean>;
+  /** The output keys of the nodes `nodeIds`, each key once. */
+  getNodeOutputs(graphId: string, nodeIds: NodeId | NodeId[]): Promise<string[]>;
+  /** The ids of the graphs `userId` owns. */
+  graphsOfUser(userId: string): Promise<string[]>;
+  /**
+   * The newest `limit` graphs `userId` owns whose status is one of `statuses` (any when omitted), newest first, for a list the
+   * client asks for. The Redis scheduler reads the per-user index once (at most `MAX_INDEXED_GRAPHS_PER_USER` graphs, the ones
+   * created within the retention of graph state) and then a graph at a time until the page is full, never scanning the keys.
+   */
+  listGraphsOfUser(userId: string, limit: number, statuses?: readonly GraphStatus[]): Promise<GraphExecutionState[]>;
+  /**
+   * Lightweight listing variant for `listVisibleWork`: reads windowed index chunks and scalar summary fields via `HMGET`,
+   * avoiding transfer/decryption of `webhookSecret`, `tasks`, and full `graph` JSON unless `namedTasks` is set.
+   */
+  listGraphSummariesOfUser?(userId: string, limit: number, statuses?: readonly GraphStatus[]): Promise<GraphExecutionState[]>;
+  /** Removes every stored record of `graphId`. */
+  deleteGraph(graphId: string): Promise<boolean>;
+}

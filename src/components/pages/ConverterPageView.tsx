@@ -1,0 +1,190 @@
+'use client';
+
+import React from 'react';
+import { useLocale, useTranslations } from '#intl';
+import Header from '@/components/Header';
+import { PairHero, QueueHeader } from '@/components/Hero';
+import { MAIN_FILE_INPUT_ID } from '@/components/hero/useHeroUpload';
+import ConversionQueue from '@/components/ConversionQueue';
+import Footer from '@/components/Footer';
+import { FORMAT_REGISTRY } from '@/lib/registry';
+import { otherFormats } from '@/lib/format-aliases';
+import { REGISTRY_STATS } from '@/lib/registry-stats';
+import { offersConversion, type ParsedSlug } from '@/lib/slug-parser';
+import { PAGE_TOOL_SLUGS } from '@/lib/slug-info-pages';
+import type { WebTool } from '@/lib/tools/tool-names';
+import ToolPageView from '@/components/tools/ToolPageView';
+import WebsiteCapturePageView from '@/components/capture/WebsiteCapturePageView';
+import type { HeroOperation } from '@/components/hero/useHeroUpload';
+import { useClientQueue } from '@/hooks/useClientQueue';
+import { localizeSlugCopy } from '@/components/converter/slug-copy';
+import { FormatCards } from '@/components/converter/FormatCards';
+import { CategoryConverters, FormatCrossLinks } from '@/components/converter/FormatCrossLinks';
+import { ConverterInfoPage } from '@/components/converter/ConverterInfoPage';
+
+/** The operation a page does instead of converting, whose upload card is worded for it. */
+function operationOf(kind: ParsedSlug['copy']['kind']): HeroOperation | undefined {
+  return kind === 'merge' || kind === 'compress' || kind === 'ocr' || kind === 'pdfa' || Object.hasOwn(PAGE_TOOL_SLUGS, kind) ? (kind as HeroOperation) : undefined;
+}
+
+/** The tool a page runs on the server in one request, with the files it takes; a page that converts file by file has none. */
+function toolOf(kind: ParsedSlug['copy']['kind']): WebTool | undefined {
+  switch (kind) {
+    case 'merge':
+      return 'merge';
+    case 'archiveCreate':
+      return 'archive-create';
+    case 'archiveExtract':
+      return 'archive-extract';
+    case 'splitPdf':
+      return 'split';
+    case 'rotatePdf':
+      return 'rotate';
+    case 'protectPdf':
+      return 'protect';
+    case 'unlockPdf':
+      return 'unlock';
+    case 'watermarkPdf':
+      return 'watermark';
+    case 'extractPdfPages':
+      return 'extract-pages';
+    case 'deletePdfPages':
+      return 'delete-pages';
+    default:
+      return undefined;
+  }
+}
+
+/** A converter, tool or information page, as the server's page parsed its slug; `dailyLimit` is the anonymous daily allowance the server enforces, read on the server. */
+export default function ConverterPageView({ parsed, dailyLimit }: Readonly<{ parsed: ParsedSlug; dailyLimit: number }>) {
+  const tool = toolOf(parsed.copy.kind);
+  const locale = useLocale();
+  const copy = localizeSlugCopy(useTranslations('slugPages'), parsed, locale);
+  if (tool) return <ToolPageView tool={tool} operation={operationOf(parsed.copy.kind) as HeroOperation} title={copy.title} description={copy.description} dailyLimit={dailyLimit} />;
+  if (parsed.copy.kind === 'saveWebsiteAsPdf' || parsed.copy.kind === 'websiteScreenshot') {
+    return (
+      <WebsiteCapturePageView
+        key={parsed.targetFormat}
+        targetFormat={parsed.targetFormat as 'pdf' | 'png' | 'jpg'}
+        title={copy.title}
+        description={copy.description}
+        dailyLimit={dailyLimit}
+      />
+    );
+  }
+  return <ConversionPageView parsed={parsed} dailyLimit={dailyLimit} />;
+}
+
+function ConversionPageView({ parsed, dailyLimit }: Readonly<{ parsed: ParsedSlug; dailyLimit: number }>) {
+  const locale = useLocale();
+  const tSlug = useTranslations('slugPages');
+  const copy = localizeSlugCopy(tSlug, parsed, locale);
+  const totalFormatCount = REGISTRY_STATS.formatCount;
+
+  const bundlePrefix = `filefairy_${parsed.sourceFormat}_to_${parsed.targetFormat || 'files'}`;
+  const operation = operationOf(parsed.copy.kind);
+
+  const {
+    queue,
+    isConverting,
+    zipError,
+    clearZipError: dismissZipError,
+    handleFilesSelected,
+    handleRemoveItem,
+    handleClearAll,
+    handleUpdateTargetFormat,
+    handleUpdateAllTargets,
+    handleUpdateOptions,
+    handleConvertAll,
+    handleDownloadAllZip,
+  } = useClientQueue({ bundlePrefix, operation });
+  const fixedTarget = parsed.targetFormat && parsed.targetFormat.toLowerCase() !== 'any' ? parsed.targetFormat.toLowerCase() : undefined;
+  const queueTarget = queue[0]?.targetFormat || fixedTarget;
+
+  if (parsed.isInfoPage) {
+    return <ConverterInfoPage parsed={parsed} copy={copy} totalFormatCount={totalFormatCount} dailyLimit={dailyLimit} />;
+  }
+
+  const srcKey = parsed.sourceFormat.toLowerCase();
+  const tgtKey = parsed.targetFormat.toLowerCase();
+  const isPair = parsed.copy.kind !== 'format' && tgtKey !== 'any' && tgtKey !== srcKey;
+  const isCategorySlug = parsed.copy.kind === 'format' && parsed.copy.name.kind === 'category';
+
+  const sourceFormatRegistry = FORMAT_REGISTRY[srcKey];
+  const convertFromTargets = otherFormats(sourceFormatRegistry.targetFormats, [srcKey]);
+
+  const targetForReverse = tgtKey !== 'any' ? tgtKey : srcKey;
+  const convertToSources = otherFormats(
+    Object.keys(FORMAT_REGISTRY).filter((key) => offersConversion(key, targetForReverse)),
+    [targetForReverse]
+  );
+
+  // A converter page shows its title alone (QA 2026-11-08: visitors found the "converts X to Y, also to Z" sentence noise); the
+  // sentence stays the page's meta description. Tool pages keep theirs, since it says what the tool does with the files.
+  const visibleIntro = parsed.copy.kind === 'pair' || parsed.copy.kind === 'format' ? undefined : copy.description;
+  return (
+    <div className="flex flex-col min-h-screen">
+      <Header />
+
+      <main id="main-content" className="flex-1">
+        {queue.length > 0 ? (
+          <QueueHeader
+            onFilesSelected={handleFilesSelected}
+            sourceFormat={queue[0].sourceFormat}
+            targetFormat={queueTarget}
+            pageTitle={copy.title}
+            pageDescription={visibleIntro}
+          />
+        ) : (
+          <PairHero
+            onFilesSelected={handleFilesSelected}
+            dailyLimit={dailyLimit}
+            targetFormat={fixedTarget}
+            title={copy.title}
+            description={visibleIntro}
+            operation={operation}
+          />
+        )}
+
+        {queue.length > 0 ? (
+          <ConversionQueue
+            items={queue}
+            onRemoveItem={handleRemoveItem}
+            onClearAll={handleClearAll}
+            onUpdateTargetFormat={handleUpdateTargetFormat}
+            onUpdateAllTargets={handleUpdateAllTargets}
+            onUpdateOptions={handleUpdateOptions}
+            onConvertAll={() => {
+              void handleConvertAll();
+            }}
+            onAddMoreFiles={() => {
+              const input = document.getElementById(MAIN_FILE_INPUT_ID) as HTMLInputElement | null;
+              if (input) input.click();
+            }}
+            onImportFile={(file) => handleFilesSelected([file], queueTarget)}
+            onDownloadAllZip={() => {
+              void handleDownloadAllZip();
+            }}
+            isConverting={isConverting}
+            operation={operation}
+            zipError={zipError}
+            onDismissZipError={dismissZipError}
+          />
+        ) : (
+          <>
+            {!isCategorySlug && <FormatCards ids={isPair ? [srcKey, tgtKey] : [srcKey]} />}
+
+            {parsed.copy.kind === 'format' && parsed.copy.name.kind === 'category' && (
+              <CategoryConverters category={parsed.copy.name.id} />
+            )}
+            {parsed.copy.kind === 'format' && parsed.copy.name.kind !== 'category' && (
+              <FormatCrossLinks format={parsed.sourceFormat} targets={convertFromTargets} sources={convertToSources} />
+            )}
+          </>
+        )}
+      </main>
+
+      <Footer />
+    </div>
+  );
+}

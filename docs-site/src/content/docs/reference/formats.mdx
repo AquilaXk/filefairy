@@ -1,0 +1,16 @@
+---
+title: Formats
+description: Every format FileFairy reads and writes, by category, generated from the format registry.
+tableOfContents: false
+---
+
+import FormatMatrix from '../../../components/FormatMatrix.astro';
+import { formatCount, pairCount, categoryCount, group } from '../../../data/registry-stats';
+
+FileFairy converts files across **{group(formatCount)} file formats** and **{group(pairCount)} conversion pairs** in **{categoryCount} categories**.
+
+FileFairy reads and writes the formats below. The `GET /api/formats` endpoint lists them with the pairs each one supports.
+
+<FormatMatrix />
+
+This list is generated from `docs/generated/registry-stats.json`, which `npm run docs:generate` rebuilds from `src/lib/registry.ts`.

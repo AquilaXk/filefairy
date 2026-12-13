@@ -1,0 +1,1018 @@
+import { EventEmitter } from 'node:events';
+import crypto from 'node:crypto';
+import { redactForOutput, redactText } from '../security/redact';
+import { maskFailure, maskServerText } from '../security/server-paths';
+import { refusalCodeOf, type ConversionRefusalCode } from '../refusal-codes';
+import { classifyJobFailure } from './job-failure';
+import { type DeadLetterMigration } from './dead-letters';
+import { ownerOf } from './stored-job';
+import { dropEndedData, finishedData, keepJobsOf, type KeepJobs } from './ended-jobs';
+import {
+  ATTEMPT_TOKEN_BYTES,
+  CANCELLABLE_JOB_STATES,
+  COMPLETION_COMMIT_MAX_ATTEMPTS,
+  COMPLETION_COMMIT_RETRY_BASE_DELAY_MS,
+  generateJobId,
+  JobCancelledError,
+  JobOwnershipLostError,
+  JobTimeoutError,
+  MAX_JOB_LOGS,
+  STALL_TIMEOUT_MS,
+  STALLED_JOB_FAILURE_REASON,
+  STALLED_SWEEP_INTERVAL_MS,
+  TERMINAL_JOB_STATES,
+  type JobCounts,
+  type JobOptions,
+  type JobState,
+} from './bullmq-constants';
+export class Job<T = unknown, R = unknown> {
+  id: string;
+  name: string;
+  data: T;
+  opts: JobOptions;
+  progress: number = 0;
+  returnvalue?: R;
+  failedReason?: string;
+  /** Error class name of a typed failure (for example `InputPixelLimitError`). */
+  failedCode?: string;
+  /** HTTP status the same failure answers on the synchronous API (for example 413). */
+  failedStatus?: number;
+  /** The `refusalCode` of the failure's error class (for example `input_over_limit`), which the interface words. */
+  failedRefusalCode?: ConversionRefusalCode;
+  stacktrace: string[] = [];
+  timestamp: number;
+  processedOn?: number;
+  finishedOn?: number;
+  attemptsMade: number = 0;
+  state: JobState = 'waiting';
+  logs: string[] = [];
+
+  /**
+   * @internal Redis mode: token of the attempt that popped this job. Completion, failure, requeue,
+   * heartbeat, and progress writes are accepted only while the job hash still holds this token.
+   */
+  _attemptToken?: string;
+
+  private emitter: EventEmitter;
+  private onUpdateHook?: (job: Job<T, R>) => Promise<void> | void;
+  private onLogHook?: (job: Job<T, R>, entry: string) => Promise<void> | void;
+
+  /**
+   * Abort controller of the current processing attempt. The worker replaces it when each attempt
+   * starts (`_beginAttempt`), so a timeout that aborted one attempt does not leak into its retry.
+   */
+  private attemptController = new AbortController();
+
+  /**
+   * Aborts when the job is cancelled or the current attempt exceeds `opts.timeout`. Each attempt has
+   * its own signal; processors should read it once when the attempt starts and keep that reference.
+   */
+  get signal(): AbortSignal {
+    return this.attemptController.signal;
+  }
+
+  constructor(
+    id: string,
+    name: string,
+    data: T,
+    opts: JobOptions = {},
+    emitter: EventEmitter,
+    hooks?:
+      | ((job: Job<T, R>) => Promise<void> | void)
+      | {
+          onUpdate?: (job: Job<T, R>) => Promise<void> | void;
+          onLog?: (job: Job<T, R>, entry: string) => Promise<void> | void;
+        }
+  ) {
+    this.id = id;
+    this.name = name;
+    this.data = data;
+    this.opts = {
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 1000 },
+      ...opts,
+    };
+    this.timestamp = Date.now();
+    this.emitter = emitter;
+    if (typeof hooks === 'function') {
+      this.onUpdateHook = hooks;
+    } else if (hooks) {
+      this.onUpdateHook = hooks.onUpdate;
+      this.onLogHook = hooks.onLog;
+    }
+    if (this.opts.delay && this.opts.delay > 0) {
+      this.state = 'delayed';
+    }
+  }
+
+  async updateProgress(progress: number): Promise<void> {
+    if (this.signal?.aborted || TERMINAL_JOB_STATES.has(this.state) || !Number.isFinite(progress)) return;
+    const next = Math.max(0, Math.min(100, Math.round(progress)));
+    if (next === this.progress) return;
+    this.progress = next;
+    this.emitter.emit('progress', this, this.progress);
+    if (this.onUpdateHook && !this.signal?.aborted && !TERMINAL_JOB_STATES.has(this.state)) {
+      try { await this.onUpdateHook(this); } catch {}
+    }
+  }
+
+  async log(row: string): Promise<void> {
+    const entry = `[${new Date().toISOString()}] ${maskServerText(row)}`;
+    this.logs.push(entry);
+    if (this.logs.length > MAX_JOB_LOGS) {
+      this.logs.splice(0, this.logs.length - MAX_JOB_LOGS);
+    }
+    if (this.onLogHook) {
+      try {
+        await this.onLogHook(this, entry);
+      } catch {}
+    } else if (this.onUpdateHook) {
+      try {
+        await this.onUpdateHook(this);
+      } catch {}
+    }
+  }
+
+  getState(): JobState {
+    return this.state;
+  }
+
+  /** True once the job was cancelled, either in this process or through the attempt's signal. */
+  isCancelled(): boolean {
+    return this.state === 'cancelled' || this.signal.reason instanceof JobCancelledError;
+  }
+
+  /** True once another attempt took this job over, so this attempt must not record anything. */
+  hasLostOwnership(): boolean {
+    return this.signal.reason instanceof JobOwnershipLostError;
+  }
+
+  /** @internal Starts a processing attempt with a fresh abort signal. Called by the worker. */
+  _beginAttempt(): void {
+    this.attemptController = new AbortController();
+  }
+
+  /** @internal Aborts the current attempt. The first reason wins. */
+  _abortAttempt(reason: JobCancelledError | JobTimeoutError | JobOwnershipLostError): void {
+    if (!this.attemptController.signal.aborted) {
+      this.attemptController.abort(reason);
+    }
+  }
+}
+
+export interface DlqEntry<T = unknown> {
+  jobId: string;
+  name: string;
+  data: T;
+  failedReason: string;
+  attemptsMade: number;
+  timestamp: number;
+  stacktrace: string[];
+}
+
+let lastPriorityTime = 0;
+
+/** A waiting score is `priorityRank * PRIORITY_SCORE_BAND + time in the band`: each priority rank owns one band (`<= MAX_PRIORITY_RANK` fits `Number.MAX_SAFE_INTEGER`). */
+export const PRIORITY_SCORE_BAND = 1e12;
+export const MAX_PRIORITY_RANK = 8191;
+/** Most priority ranks `oldestWaitingSince` reads; the tiers use a handful. */
+export const MAX_WAITING_BANDS = 16;
+
+export function getMonotonicPriorityTimestamp(): number {
+  const now = Date.now();
+  lastPriorityTime = now > lastPriorityTime ? now : lastPriorityTime + 1;
+  return lastPriorityTime;
+}
+
+/** Calculates priority score `priorityRank * 1e12 + (timestamp % 1e12)` (priority 1 > 2 > default 1000, strict FIFO per rank). */
+export function calculateJobPriorityScore(priority?: number, timestamp?: number): number {
+  const ts = typeof timestamp === 'number' ? timestamp : getMonotonicPriorityTimestamp();
+  const valid = typeof priority === 'number' && Number.isFinite(priority) && priority > 0;
+  const priorityRank = valid ? Math.max(1, Math.min(MAX_PRIORITY_RANK, Math.floor(priority))) : 1000;
+  return priorityRank * PRIORITY_SCORE_BAND + (ts % PRIORITY_SCORE_BAND);
+}
+
+/**
+ * What a list of the jobs of a user leaves out:
+ * - `excludeGraphNodes` drops the node jobs of graphs before `offset` and `limit` apply.
+ * - `summaryOnly` reads scalar summary fields via `HMGET` instead of `HGETALL`, skipping inline payloads, logs, and stacktraces.
+ */
+export interface UserJobsOptions {
+  excludeGraphNodes?: boolean;
+  summaryOnly?: boolean;
+}
+
+export function isGraphNode(job: { data?: unknown }): boolean {
+  return Boolean((job.data as { graphId?: unknown } | undefined)?.graphId);
+}
+
+export interface IQueueEngine<T = unknown, R = unknown> extends EventEmitter {
+  readonly name: string;
+  readonly isDistributed: boolean;
+  add(name: string, data: T, opts?: JobOptions): Promise<Job<T, R>>;
+  getJob(id: string): Promise<Job<T, R> | undefined>;
+  getJobs(types: JobState[]): Promise<Job<T, R>[]>;
+  getJobsByUser(userId: string, states?: JobState[], limit?: number, offset?: number, options?: UserJobsOptions): Promise<Job<T, R>[]>;
+  countJobsByUser?(userId: string, states?: JobState[], cap?: number, options?: UserJobsOptions): Promise<number>;
+  getJobCounts(): Promise<JobCounts>;
+  /**
+   * When the job that has waited longest in this queue (delayed jobs do not count) began to wait, in milliseconds since the
+   * epoch, or undefined when none waits. A job that was retried waits from its retry. It feeds the age of the queue metric.
+   */
+  oldestWaitingSince?(): Promise<number | undefined>;
+  clean(grace: number, limit: number, type: 'completed' | 'failed' | 'cancelled'): Promise<string[]>;
+  /** Removes job `id` and its entry in its user's index, as BullMQ's Queue.remove. False when the job is active or unknown. */
+  remove(id: string): Promise<boolean>;
+  /** Removes the `processed` jobs of `userId` that are not active, their dead letters and, once none is left, their index; answers the ids of the jobs left (active, or not processed). */
+  forgetUser?(userId: string, processed: ReadonlySet<string>): Promise<string[]>;
+  close(): Promise<void>;
+  _popNextWaiting?(): Promise<Job<T, R> | undefined> | Job<T, R> | undefined;
+  _popOwnWaiting?(): Promise<Job<T, R> | undefined> | Job<T, R> | undefined;
+  /** Moves an active job back to waiting/delayed. Returns false when the job is no longer active. */
+  _requeue?(job: Job<T, R>, delayMs?: number): Promise<boolean> | boolean;
+  /** Records completion. Returns false when the job is no longer active (for example, it was cancelled). */
+  _onJobCompleted?(job: Job<T, R>, result: R): Promise<boolean> | boolean;
+  /** Records final failure. Returns false when the job is no longer active (for example, it was cancelled). */
+  _onJobFailed?(job: Job<T, R>, err: unknown): Promise<boolean> | boolean;
+  /** Supervises an attempt the worker just started (heartbeat, remote cancel). Returns a stop function. */
+  _monitorActiveJob?(job: Job<T, R>): () => void;
+  /**
+   * @internal Distributed engines: records `candidateAt` as the job's absolute deadline unless one is already
+   * recorded, and returns the recorded one. The deadline outlives the attempt (a retry or a stall requeue loads the
+   * job from the store, where `opts` is the original), so every attempt of a job shares one deadline. Resolves
+   * undefined, writing nothing, when this queue holds no record of the job (it lives in another queue, or was removed):
+   * a claim never creates a job record.
+   */
+  _claimDeadline?(job: Job<T, R>, candidateAt: number): Promise<number | undefined>;
+  /** Recovers active jobs whose worker stopped heartbeating. Returns the jobs it moved to failed. */
+  _recoverStalledJobs?(): Promise<Job<T, R>[]>;
+  getDlqEntries?(): Promise<DlqEntry<T>[]>;
+  moveToDlq?(job: Job<T, R>, reason: string): Promise<void>;
+  purgeDlq?(): Promise<number>;
+  /** Distributed engines: moves the dead letters of the list of the earlier layout to the new one (`apply`), or only counts them. */
+  migrateDeadLetters?(apply: boolean): Promise<DeadLetterMigration>;
+  /**
+   * Cancels a waiting, delayed, or active job, emitting `cancelled` once. Returns false for
+   * completed, failed, already cancelled, or unknown jobs.
+   */
+  cancelJob(id: string, reason?: string): Promise<boolean>;
+  ping?(): Promise<{ ok: boolean; latencyMs: number }>;
+}
+
+export interface IQueueWorker<T = unknown, R = unknown> extends EventEmitter {
+  readonly name: string;
+  pause(): void;
+  close(): Promise<void>;
+}
+
+/**
+ * Dead-letter record of a failed job. Everything in it is masked: the reason and stack traces may
+ * quote a request, and the job data may hold credentials. A part of the data beyond the redaction
+ * limits is replaced by the mask rather than stored as it is.
+ */
+export function buildDlqEntry<T, R>(job: Job<T, R>, reason: string): DlqEntry<T> {
+  return {
+    jobId: job.id,
+    name: job.name,
+    data: redactForOutput(finishedData(job.data, job.opts?.removeDataOnFinish)),
+    failedReason: redactText(reason),
+    attemptsMade: job.attemptsMade,
+    timestamp: Date.now(),
+    stacktrace: job.stacktrace.map(redactText),
+  };
+}
+
+export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQueueEngine<T, R> {
+  readonly name: string;
+  readonly isDistributed: boolean = false;
+  private jobs = new Map<string, Job<T, R>>();
+  private waitingIds: string[] = [];
+  private waitingHead = 0;
+  private delayedIds: string[] = [];
+  private delayTimers = new Map<string, NodeJS.Timeout>();
+  private userJobs = new Map<string, string[]>();
+  private dlq: DlqEntry<T>[] = [];
+
+  constructor(name: string) {
+    super();
+    this.name = name;
+  }
+
+  private insertWaitingId(id: string): void {
+    const job = this.jobs.get(id);
+    const score = job ? calculateJobPriorityScore(job.opts.priority, job.timestamp) : Infinity;
+    let insertIdx = this.waitingIds.length;
+    for (let i = this.waitingHead; i < this.waitingIds.length; i++) {
+      const otherJob = this.jobs.get(this.waitingIds[i]);
+      const otherScore = otherJob ? calculateJobPriorityScore(otherJob.opts.priority, otherJob.timestamp) : Infinity;
+      if (score < otherScore) {
+        insertIdx = i;
+        break;
+      }
+    }
+    this.waitingIds.splice(insertIdx, 0, id);
+  }
+
+  private removeWaitingId(id: string): void {
+    const next: string[] = [];
+    for (let i = this.waitingHead; i < this.waitingIds.length; i++) {
+      const wid = this.waitingIds[i];
+      if (wid !== id) next.push(wid);
+    }
+    this.waitingIds = next;
+    this.waitingHead = 0;
+  }
+
+  async add(name: string, data: T, opts: JobOptions = {}): Promise<Job<T, R>> {
+    const id = opts.jobId || generateJobId();
+    const existing = this.jobs.get(id);
+    if (existing) {
+      return existing;
+    }
+    const timestamp = getMonotonicPriorityTimestamp();
+    const job = new Job<T, R>(id, name, data, opts, this);
+    job.timestamp = timestamp;
+    this.jobs.set(id, job);
+
+    const userId = !(data as { transientSyncWait?: unknown })?.transientSyncWait ? (data as { userId?: unknown })?.userId : undefined;
+    if (userId && typeof userId === 'string') {
+      const userList = this.userJobs.get(userId) || [];
+      userList.push(id);
+      this.userJobs.set(userId, userList);
+    }
+
+    if (opts.delay && opts.delay > 0) {
+      this.delayedIds.push(id);
+      const timer = setTimeout(() => {
+        this.delayTimers.delete(id);
+        const idx = this.delayedIds.indexOf(id);
+        if (idx !== -1) {
+          this.delayedIds.splice(idx, 1);
+          job.state = 'waiting';
+          this.insertWaitingId(id);
+          this.emit('waiting', job);
+        }
+      }, opts.delay);
+      this.delayTimers.set(id, timer);
+    } else {
+      this.insertWaitingId(id);
+      this.emit('waiting', job);
+    }
+
+    return job;
+  }
+
+  async getJob(id: string): Promise<Job<T, R> | undefined> {
+    return this.jobs.get(id);
+  }
+
+  async getJobs(types: JobState[]): Promise<Job<T, R>[]> {
+    const result: Job<T, R>[] = [];
+    if (types.includes('waiting')) {
+      for (let i = this.waitingHead; i < this.waitingIds.length; i++) {
+        const job = this.jobs.get(this.waitingIds[i]);
+        if (job && job.state === 'waiting') {
+          result.push(job);
+        }
+      }
+    }
+    for (const job of this.jobs.values()) {
+      if (job.state !== 'waiting' && types.includes(job.state)) {
+        result.push(job);
+      }
+    }
+    return result;
+  }
+
+  private removeUserJob(id: string, userId?: string): void {
+    if (!userId) return;
+    const userList = this.userJobs.get(userId);
+    if (userList) {
+      const next = userList.filter((jid) => jid !== id);
+      if (next.length === 0) {
+        this.userJobs.delete(userId);
+      } else {
+        this.userJobs.set(userId, next);
+      }
+    }
+  }
+
+  async getJobsByUser(
+    userId: string,
+    states?: JobState[],
+    limit: number = 50,
+    offset: number = 0,
+    options: UserJobsOptions = {}
+  ): Promise<Job<T, R>[]> {
+    const ids = this.userJobs.get(userId);
+    if (!ids || ids.length === 0) {
+      return [];
+    }
+    const validStates = states && states.length > 0 ? new Set(states) : null;
+    const matching: Job<T, R>[] = [];
+    const staleIds: string[] = [];
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const job = this.jobs.get(ids[i]);
+      if (!job) {
+        staleIds.push(ids[i]);
+        continue;
+      }
+      if ((!validStates || validStates.has(job.state)) && !(options.excludeGraphNodes && isGraphNode(job)) && !(job.data as { transientSyncWait?: unknown } | undefined)?.transientSyncWait) {
+        matching.push(job);
+      }
+    }
+    if (staleIds.length > 0) {
+      const staleSet = new Set(staleIds);
+      const remaining = ids.filter((id) => !staleSet.has(id));
+      if (remaining.length === 0) {
+        this.userJobs.delete(userId);
+      } else {
+        this.userJobs.set(userId, remaining);
+      }
+    }
+    matching.sort((a, b) => b.timestamp - a.timestamp);
+    return matching.slice(offset, offset + limit);
+  }
+
+  async countJobsByUser(
+    userId: string,
+    states?: JobState[],
+    cap: number = 100,
+    options: UserJobsOptions = {}
+  ): Promise<number> {
+    if (cap <= 0) return 0;
+    const ids = this.userJobs.get(userId);
+    if (!ids || ids.length === 0) return 0;
+    const validStates = states && states.length > 0 ? new Set(states) : null;
+    let count = 0;
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const job = this.jobs.get(ids[i]);
+      if (!job) continue;
+      if ((!validStates || validStates.has(job.state)) && !(options.excludeGraphNodes && isGraphNode(job)) && !(job.data as { transientSyncWait?: unknown } | undefined)?.transientSyncWait) {
+        count += 1;
+        if (count >= cap) return count;
+      }
+    }
+    return count;
+  }
+
+  async getJobCounts(): Promise<JobCounts> {
+    const counts: JobCounts = { waiting: 0, active: 0, completed: 0, failed: 0, delayed: 0, cancelled: 0 };
+    for (const job of this.jobs.values()) {
+      counts[job.state]++;
+    }
+    return counts;
+  }
+
+  async oldestWaitingSince(): Promise<number | undefined> {
+    let oldest: number | undefined;
+    for (let i = this.waitingHead; i < this.waitingIds.length; i++) {
+      const job = this.jobs.get(this.waitingIds[i]);
+      if (job?.state === 'waiting' && (oldest === undefined || job.timestamp < oldest)) oldest = job.timestamp;
+    }
+    return oldest;
+  }
+
+  // Internal worker queue interface
+  _popNextWaiting(): Job<T, R> | undefined {
+    while (this.waitingHead < this.waitingIds.length) {
+      const id = this.waitingIds[this.waitingHead++];
+      if (this.waitingHead === this.waitingIds.length) {
+        this.waitingIds.length = 0;
+        this.waitingHead = 0;
+      } else if (this.waitingHead >= 64 && this.waitingHead * 2 >= this.waitingIds.length) {
+        this.waitingIds = this.waitingIds.slice(this.waitingHead);
+        this.waitingHead = 0;
+      }
+      const job = this.jobs.get(id);
+      if (job && job.state === 'waiting') {
+        return job;
+      }
+    }
+    return undefined;
+  }
+
+  _requeue(job: Job<T, R>, delayMs: number = 0): boolean {
+    // Only an active attempt of a job this queue holds may be retried (a cancel wins; a delegated pop retries in its queue).
+    if (job.state !== 'active' || this.jobs.get(job.id) !== job) {
+      return false;
+    }
+    if (delayMs > 0) {
+      job.state = 'delayed';
+      this.delayedIds.push(job.id);
+      const timer = setTimeout(() => {
+        this.delayTimers.delete(job.id);
+        const idx = this.delayedIds.indexOf(job.id);
+        if (idx !== -1) {
+          this.delayedIds.splice(idx, 1);
+          job.state = 'waiting';
+          this.insertWaitingId(job.id);
+          this.emit('waiting', job);
+        }
+      }, delayMs);
+      this.delayTimers.set(job.id, timer);
+    } else {
+      job.state = 'waiting';
+      this.insertWaitingId(job.id);
+      this.emit('waiting', job);
+    }
+    return true;
+  }
+
+  _onJobCompleted(job: Job<T, R>, _result: R): boolean {
+    return this.finishJob(job, 'completed', job.opts?.removeOnComplete);
+  }
+
+  _onJobFailed(job: Job<T, R>, _err: unknown): boolean {
+    return this.finishJob(job, 'failed', job.opts?.removeOnFail);
+  }
+
+  private finishJob(job: Job<T, R>, state: 'completed' | 'failed', keepOpt: boolean | number | KeepJobs | undefined): boolean {
+    if (!this.jobs.has(job.id)) return false;
+    job.state = state;
+    job.finishedOn = job.finishedOn || Date.now();
+    this.keepEndedJobs(job, state, keepJobsOf(keepOpt));
+    return true;
+  }
+
+  private keepEndedJobs(job: Job<T, R>, state: 'completed' | 'failed', keep: KeepJobs): void {
+    if (keep.count === 0) {
+      this.removeJob(job);
+      return;
+    }
+    if (keep.age !== undefined) void this.clean(keep.age * 1000, Number.POSITIVE_INFINITY, state);
+    if (keep.count !== undefined && keep.count > 0) {
+      const older = Array.from(this.jobs.values())
+        .filter((j) => j.state === state)
+        .sort((a, b) => (b.finishedOn || 0) - (a.finishedOn || 0));
+      older.slice(keep.count).forEach((j) => this.removeJob(j));
+    }
+  }
+
+  private removeJob(job: Job<T, R>): void {
+    this.jobs.delete(job.id);
+    this.removeUserJob(job.id, ownerOf(job.data));
+  }
+
+  private removeEndedBefore(state: 'completed' | 'failed' | 'cancelled', threshold: number, limit: number): string[] {
+    const removed: string[] = [];
+    for (const job of this.jobs.values()) {
+      if (removed.length >= limit) break;
+      if (job.state === state && job.finishedOn && job.finishedOn <= threshold) {
+        this.removeJob(job);
+        removed.push(job.id);
+      }
+    }
+    return removed;
+  }
+
+  async clean(grace: number, limit: number, type: 'completed' | 'failed' | 'cancelled'): Promise<string[]> {
+    const threshold = Date.now() - grace;
+    if (type === 'failed') this.dlq = this.dlq.filter((entry) => entry.timestamp > threshold);
+    return this.removeEndedBefore(type, threshold, limit);
+  }
+
+  async remove(id: string): Promise<boolean> {
+    const job = this.jobs.get(id);
+    if (job?.state === 'active') return false;
+    this.dlq = this.dlq.filter((entry) => entry.jobId !== id);
+    if (!job) return false;
+    this.removeWaitingId(id);
+    this.delayedIds = this.delayedIds.filter((did) => did !== id);
+    const timer = this.delayTimers.get(id);
+    if (timer) clearTimeout(timer);
+    this.delayTimers.delete(id);
+    this.removeJob(job);
+    return true;
+  }
+
+  async forgetUser(userId: string, processed: ReadonlySet<string>): Promise<string[]> {
+    const ids = [...(this.userJobs.get(userId) ?? [])];
+    const left = ids.filter((id) => !processed.has(id) || this.jobs.get(id)?.state === 'active');
+    for (const id of ids) if (!left.includes(id) && ownerOf(this.jobs.get(id)?.data) === userId) await this.remove(id);
+    this.dlq = this.dlq.filter((entry) => ownerOf(entry.data) !== userId || !(processed.has(entry.jobId) || !this.jobs.has(entry.jobId)));
+    if (left.length === 0) this.userJobs.delete(userId);
+    return left;
+  }
+
+  async cancelJob(id: string, reason: string = 'Cancelled by user'): Promise<boolean> {
+    const job = this.jobs.get(id);
+    if (!job || !CANCELLABLE_JOB_STATES.has(job.state)) return false;
+
+    // Every state change happens before the first await, so no worker step can interleave with it.
+    const wasActive = job.state === 'active';
+    this.removeWaitingId(id);
+    this.delayedIds = this.delayedIds.filter((did) => did !== id);
+    const timer = this.delayTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      this.delayTimers.delete(id);
+    }
+
+    job.state = 'cancelled';
+    job.failedReason = reason;
+    job.finishedOn = Date.now();
+    if (wasActive) {
+      job._abortAttempt(new JobCancelledError(reason));
+    }
+    await job.log(`Job cancelled: ${reason}`);
+    this.emit('cancelled', job);
+    return true;
+  }
+
+  async getDlqEntries(): Promise<DlqEntry<T>[]> {
+    return [...this.dlq];
+  }
+
+  async moveToDlq(job: Job<T, R>, reason: string): Promise<void> {
+    const entry = buildDlqEntry(job, reason);
+    this.dlq.push(entry);
+    this.emit('dlq', entry);
+  }
+
+  async purgeDlq(): Promise<number> {
+    const count = this.dlq.length;
+    this.dlq = [];
+    return count;
+  }
+
+  async ping(): Promise<{ ok: boolean; latencyMs: number }> {
+    return { ok: true, latencyMs: 0 };
+  }
+
+  async close(): Promise<void> {
+    for (const timer of this.delayTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.delayTimers.clear();
+    this.removeAllListeners();
+  }
+}
+
+export interface WorkerOptions<T = unknown, R = unknown> {
+  concurrency?: number;
+  /** Timeout for a job that carries none (queued before deadlines existed), resolved when the attempt starts. */
+  defaultTimeoutMs?: (job: Job<T, R>) => Promise<number | undefined> | number | undefined;
+  /** Milliseconds an aborted processor may stay unsettled before the worker emits `stuck` (default 30 000). */
+  stuckProcessorMs?: number;
+  /** Queue names sharing a capped sub-pool (`maxHeavyConcurrency`) so fast queues keep at least one open slot. */
+  heavyQueueNames?: ReadonlySet<string>;
+  maxHeavyConcurrency?: number;
+}
+
+export const DEFAULT_STUCK_PROCESSOR_MS = 30_000;
+export type Processor<T, R> = (job: Job<T, R>) => Promise<R>;
+
+export function calculateBackoffWithJitter(attempt: number, baseDelayMs: number = 1000, maxDelayMs: number = 30000): number {
+  const capped = Math.min(baseDelayMs * Math.pow(2, Math.max(0, attempt - 1)), maxDelayMs);
+  const minFloor = Math.max(10, Math.floor(baseDelayMs * 0.25));
+  return capped <= minFloor ? capped : Math.min(capped, crypto.randomInt(minFloor, capped + 1));
+}
+
+/** An attempt whose job was cancelled or taken over by another attempt must not record anything. */
+function isAttemptDiscarded<T, R>(job: Job<T, R>): boolean {
+  return job.isCancelled() || job.hasLostOwnership();
+}
+
+export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQueueWorker<T, R> {
+  readonly name: string;
+  private queues: IQueueEngine<T, R>[];
+  private processor: Processor<T, R>;
+  private concurrency: number;
+  private activeCount: number = 0;
+  private heavyActiveCount: number = 0;
+  private readonly heavyQueueNames?: ReadonlySet<string>;
+  private readonly maxHeavyConcurrency: number;
+  private isRunning: boolean = true;
+  private pollingTimer?: NodeJS.Timeout;
+  private stalledSweepTimer?: NodeJS.Timeout;
+  private waitingListeners: Map<IQueueEngine<T, R>, () => void> = new Map();
+  private readonly defaultTimeoutMs?: WorkerOptions<T, R>['defaultTimeoutMs'];
+  private readonly stuckProcessorMs: number;
+  /** Processors that were aborted at their deadline and have not settled yet; each keeps its concurrency slot. */
+  private readonly unsettledProcessors = new WeakMap<Job<T, R>, Promise<void>>();
+
+  get queue(): IQueueEngine<T, R> {
+    return this.queues[0];
+  }
+
+  constructor(
+    queue: IQueueEngine<T, R> | IQueueEngine<T, R>[],
+    processor: Processor<T, R>,
+    opts: WorkerOptions<T, R> = {}
+  ) {
+    super();
+    const queueList = Array.isArray(queue) ? queue : [queue];
+    if (queueList.length === 0) {
+      throw new Error('Worker requires at least one queue to subscribe to');
+    }
+    this.queues = queueList;
+    this.name = queueList[0].name;
+    this.processor = processor;
+    this.concurrency = opts.concurrency || 5;
+    this.heavyQueueNames = opts.heavyQueueNames;
+    this.maxHeavyConcurrency = opts.maxHeavyConcurrency ?? this.concurrency;
+    this.defaultTimeoutMs = opts.defaultTimeoutMs;
+    this.stuckProcessorMs = opts.stuckProcessorMs ?? DEFAULT_STUCK_PROCESSOR_MS;
+
+    // Listen for new jobs arriving in any of the subscribed queues
+    for (const q of this.queues) {
+      const listener = () => { void this.checkAndProcess(); };
+      q.on('waiting', listener);
+      this.waitingListeners.set(q, listener);
+    }
+
+    // Start background interval polling if any queue is distributed across processes
+    if (this.queues.some((q) => q.isDistributed)) {
+      this.pollingTimer = setInterval(() => { void this.checkAndProcess(); }, 500);
+      if (typeof this.pollingTimer.unref === 'function') {
+        this.pollingTimer.unref();
+      }
+    }
+
+    // Recover jobs whose worker process died mid-attempt (distributed engines only)
+    if (this.queues.some((q) => q.isDistributed && Boolean(q._recoverStalledJobs))) {
+      this.stalledSweepTimer = setInterval(() => {
+        void this.recoverStalledJobs();
+      }, STALLED_SWEEP_INTERVAL_MS);
+      if (typeof this.stalledSweepTimer.unref === 'function') {
+        this.stalledSweepTimer.unref();
+      }
+    }
+
+    // Start initial polling loop
+    void this.checkAndProcess();
+  }
+
+  private isProcessing: boolean = false;
+  private hasPendingCheck: boolean = false;
+  private nextQueueCursor: number = 0;
+
+  private async popNextEligibleJob(): Promise<{ job: Job<T, R>; queue: IQueueEngine<T, R>; isHeavy: boolean } | undefined> {
+    const len = this.queues.length;
+    const useOwnPop = len > 1;
+    const start = useOwnPop ? this.nextQueueCursor % len : 0;
+    for (let offset = 0; offset < len; offset++) {
+      const idx = (start + offset) % len;
+      const q = this.queues[idx];
+      const isHeavy = this.heavyQueueNames?.has(q.name) ?? false;
+      if (isHeavy && this.heavyActiveCount >= this.maxHeavyConcurrency) continue;
+      const pop = useOwnPop && q._popOwnWaiting ? q._popOwnWaiting.bind(q) : q._popNextWaiting?.bind(q);
+      if (!pop) continue;
+      try {
+        const job = await pop();
+        if (job) {
+          if (useOwnPop) this.nextQueueCursor = (idx + 1) % len;
+          return { job, queue: q, isHeavy };
+        }
+      } catch {
+        continue;
+      }
+    }
+    return undefined;
+  }
+
+  private async checkAndProcess(): Promise<void> {
+    if (!this.isRunning) return;
+    if (this.isProcessing) {
+      this.hasPendingCheck = true;
+      return;
+    }
+    this.isProcessing = true;
+
+    try {
+      do {
+        this.hasPendingCheck = false;
+        while (this.isRunning && this.activeCount < this.concurrency) {
+          const picked = await this.popNextEligibleJob();
+          if (!picked) break;
+
+          this.activeCount++;
+          if (picked.isHeavy) this.heavyActiveCount++;
+          const { job: running, queue: sourceQueue, isHeavy } = picked;
+          void this.executeJob(running, sourceQueue)
+            .catch((err) => {
+              console.error(`[Worker:${this.name}] Unhandled executeJob error:`, err);
+            })
+            .finally(async () => {
+              // A processor that ignored its abort is still running: its slot is free only when it settles.
+              await this.unsettledProcessors.get(running);
+              this.activeCount--;
+              if (isHeavy) this.heavyActiveCount--;
+              void this.checkAndProcess();
+            });
+        }
+      } while (this.hasPendingCheck && this.isRunning && this.activeCount < this.concurrency);
+    } finally {
+      this.isProcessing = false;
+    }
+
+    if (this.activeCount === 0) {
+      try {
+        this.emit('drained');
+      } catch (err) {
+        console.error(`[Worker:${this.name}] Unhandled drained listener error:`, err);
+      }
+    }
+  }
+
+  private async executeJob(job: Job<T, R>, queue: IQueueEngine<T, R>): Promise<void> {
+    // A cancel can land between the pop and this call; a cancelled job never starts an attempt.
+    if (job.state === 'cancelled') {
+      return;
+    }
+    job._beginAttempt();
+    job.state = 'active';
+    job.processedOn = Date.now();
+    job.attemptsMade++;
+    this.emit('active', job);
+
+    const stopMonitoring = queue._monitorActiveJob ? queue._monitorActiveJob(job) : undefined;
+    try {
+      let result: R;
+      try {
+        result = await this.runAttempt(job, queue);
+      } catch (err: unknown) {
+        // A cancelled or superseded attempt never retries, never reaches the DLQ, and never emits `failed`.
+        if (isAttemptDiscarded(job)) {
+          return;
+        }
+        await this.handleJobFailure(job, queue, err);
+        return;
+      }
+      await this.completeJob(job, queue, result);
+    } finally {
+      stopMonitoring?.();
+    }
+  }
+
+  /**
+   * Runs the processor for one attempt. With a timeout, the attempt's signal is aborted with a JobTimeoutError once
+   * it elapses and the attempt fails even if the processor ignores the signal. The timeout is held to the job's
+   * absolute deadline, so a retry gets only the time that is left and a job whose deadline passed fails at once.
+   */
+  private async runAttempt(job: Job<T, R>, queue: IQueueEngine<T, R>): Promise<R> {
+    if (job.opts.timeout === undefined && this.defaultTimeoutMs) {
+      const resolved = await this.defaultTimeoutMs(job);
+      if (resolved !== undefined) job.opts.timeout = resolved;
+    }
+    const budgetMs = job.opts.timeout;
+    if (!budgetMs || budgetMs <= 0) {
+      return this.processor(job);
+    }
+
+    const startedAt = Date.now();
+    const claimedAt = (await queue._claimDeadline?.(job, startedAt + budgetMs)) ?? startedAt + budgetMs;
+    job.opts.deadlineAt = Math.min(job.opts.deadlineAt ?? Number.POSITIVE_INFINITY, claimedAt);
+    const timeoutMs = Math.min(budgetMs, job.opts.deadlineAt - startedAt);
+    if (timeoutMs <= 0) {
+      const expired = new JobTimeoutError(budgetMs);
+      job._abortAttempt(expired);
+      throw expired;
+    }
+
+    const processing = Promise.resolve(this.processor(job));
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const timeoutError = new JobTimeoutError(timeoutMs);
+        job._abortAttempt(timeoutError);
+        this.keepSlotUntilSettled(job, processing);
+        reject(timeoutError);
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([processing, timedOut]);
+    } catch (err) {
+      // A processor that wraps the abort into another error must not turn the deadline into a different failure.
+      if (job.signal.reason instanceof JobTimeoutError) throw job.signal.reason;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * An aborted processor may keep running (it ignored the signal, or is in a loop that does not look at it). Its
+   * slot stays taken until it settles, so work that cannot be stopped does not pile up beyond the concurrency, and
+   * `stuck` is emitted if it is still unsettled after `stuckProcessorMs`.
+   */
+  private keepSlotUntilSettled(job: Job<T, R>, processing: Promise<R>): void {
+    const settled = processing.then(
+      () => undefined,
+      () => undefined
+    );
+    this.unsettledProcessors.set(job, settled);
+    const stuckTimer = setTimeout(() => this.emit('stuck', job), this.stuckProcessorMs);
+    if (typeof stuckTimer.unref === 'function') stuckTimer.unref();
+    void settled.then(() => clearTimeout(stuckTimer));
+  }
+
+  private async completeJob(job: Job<T, R>, queue: IQueueEngine<T, R>, result: R): Promise<void> {
+    // A cancel (or a takeover) that landed while the processor ran wins: nothing is recorded or emitted.
+    if (isAttemptDiscarded(job)) {
+      return;
+    }
+    if (queue._onJobCompleted) {
+      const committed = await queue._onJobCompleted(job, result);
+      if (!committed) {
+        return;
+      }
+    }
+    // In-process engines share this job object, so a cancel can also land during the await above.
+    if (isAttemptDiscarded(job)) {
+      return;
+    }
+    job.returnvalue = result;
+    job.state = 'completed';
+    job.finishedOn = Date.now();
+    job.progress = 100;
+    this.emit('completed', job, result);
+  }
+
+  private async recoverStalledJobs(): Promise<void> {
+    if (!this.isRunning) {
+      return;
+    }
+    const distributedQueues = this.queues.filter((q) => q.isDistributed && q._recoverStalledJobs);
+    await Promise.all(
+      distributedQueues.map(async (q) => {
+        try {
+          const failedJobs = await q._recoverStalledJobs!();
+          for (const job of failedJobs) {
+            this.emit('failed', job, new Error(STALLED_JOB_FAILURE_REASON));
+          }
+        } catch (err) {
+          console.error(`[Worker:${this.name}] Stalled job sweep failed for queue ${q.name}:`, err);
+        }
+      })
+    );
+  }
+
+  private async handleJobFailure(job: Job<T, R>, queue: IQueueEngine<T, R>, err: unknown): Promise<void> {
+    // Mask the error itself so the failed event, its webhook and dead letter, console output and rethrows show the stored text.
+    const errorMessage = maskFailure(err);
+    job.failedReason = errorMessage;
+    const failure = classifyJobFailure(err);
+    job.failedCode = failure.code;
+    job.failedStatus = failure.status;
+    job.failedRefusalCode = refusalCodeOf(err);
+    if (err instanceof Error && err.stack) {
+      job.stacktrace.push(redactText(err.stack));
+    }
+
+    const maxAttempts = job.opts.attempts || 1;
+    if (failure.retryable && job.attemptsMade < maxAttempts) {
+      const backoffCfg = job.opts.backoff || { type: 'exponential', delay: 1000 };
+      const delay =
+        backoffCfg.type === 'exponential'
+          ? calculateBackoffWithJitter(job.attemptsMade, backoffCfg.delay)
+          : backoffCfg.delay;
+
+      await job.log(`Job attempt ${job.attemptsMade} failed. Retrying in ${delay}ms...`);
+      // The engine refuses the requeue when the job stopped being active (for example, it was cancelled).
+      if (queue._requeue) {
+        await queue._requeue(job, delay);
+      }
+      return;
+    }
+
+    if (queue._onJobFailed) {
+      const committed = await queue._onJobFailed(job, err);
+      if (!committed) {
+        return;
+      }
+    }
+    if (isAttemptDiscarded(job)) {
+      return;
+    }
+    job.state = 'failed';
+    job.finishedOn = Date.now();
+    if (queue.moveToDlq) {
+      await queue.moveToDlq(job, errorMessage);
+    }
+    this.emit('failed', job, err);
+  }
+
+  pause(): void {
+    this.isRunning = false;
+    if (this.pollingTimer) {
+      clearInterval(this.pollingTimer);
+      this.pollingTimer = undefined;
+    }
+    if (this.stalledSweepTimer) {
+      clearInterval(this.stalledSweepTimer);
+      this.stalledSweepTimer = undefined;
+    }
+    for (const [q, listener] of this.waitingListeners.entries()) {
+      q.removeListener('waiting', listener);
+    }
+    this.waitingListeners.clear();
+  }
+
+  async close(): Promise<void> {
+    this.pause();
+    this.removeAllListeners();
+  }
+}
+

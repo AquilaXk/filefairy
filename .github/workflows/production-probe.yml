@@ -1,0 +1,145 @@
+name: Production probe
+
+# Converts real sample files through the live service with the QA account's API key, times each step, checks every output with
+# independent readers, scores quality where a metric exists and gates the result against bench/production/baseline.json
+# (docs/policy-decisions.md, entry 516). Nothing here deploys or changes the service: it is a client, like any API user.
+#
+#   - Every day at 19:13 UTC (04:13 KST): the daily set, 4 to 6 pairs for each of the 13 format categories, one request at a time.
+#   - Every Sunday at 17:41 UTC (Monday 02:41 KST): every pair the production catalogue advertises, one sample input per source
+#     format, two requests at a time at most.
+#   - By hand: the mode, and for a trial a list of pairs and a limit.
+#
+# The run protects the service (bench/production/protect.ts): never more than 2 requests in flight, a pause for each Retry-After of a
+# 429 or 503, a readiness check with a doubling wait, a stop after 5 answers of 5xx in a row, a stop when the credits fall to a
+# reserve, and a time cap. Without the secret EASYCONVERT_PROD_PROBE_API_KEY the run is skipped with a notice, not failed.
+on:
+  schedule:
+    - cron: '13 19 * * *'
+    - cron: '41 17 * * 0'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'daily: the fixed set of about 65 pairs; weekly: every advertised pair'
+        type: choice
+        options: [daily, weekly]
+        default: daily
+      pairs:
+        description: 'Trial run: comma list of source->target pairs (empty: the set of the mode)'
+        required: false
+        default: ''
+      limit:
+        description: 'Trial run: convert at most this many pairs (empty: all of them)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# Two runs never overlap, and a run that is waiting is not cancelled by the next one: the key is one account's credits.
+concurrency:
+  group: production-probe
+  cancel-in-progress: false
+
+env:
+  # The schedule entry that starts the weekly run.
+  WEEKLY_CRON: '41 17 * * 0'
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    # The weekly time cap is 150 minutes (bench/production/config.ts); the rest is setup and the report.
+    timeout-minutes: 180
+    steps:
+      - name: Choose the mode
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            mode="$INPUT_MODE"
+          elif [ "$SCHEDULE" = "$WEEKLY_CRON" ]; then
+            mode=weekly
+          else
+            mode=daily
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Mode: $mode"
+
+      - name: Check for the API key
+        id: key
+        env:
+          EASYCONVERT_PROD_PROBE_API_KEY: ${{ secrets.EASYCONVERT_PROD_PROBE_API_KEY }}
+        run: |
+          if [ -z "$EASYCONVERT_PROD_PROBE_API_KEY" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Production probe skipped::The secret EASYCONVERT_PROD_PROBE_API_KEY is not set, so nothing was converted."
+            echo "## Production probe skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "The secret \`EASYCONVERT_PROD_PROBE_API_KEY\` is not set in this repository, so the run converted nothing." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.key.outputs.present == 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        if: steps.key.outputs.present == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        if: steps.key.outputs.present == 'true'
+        run: npm ci --ignore-scripts
+
+      # The readers that judge the outputs: pdfinfo and pdftotext, ImageMagick identify, ffmpeg and ffprobe.
+      - name: Install the readers
+        if: steps.key.outputs.present == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends poppler-utils imagemagick ffmpeg
+
+      - name: Restore the sample files
+        if: steps.key.outputs.present == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/easyconvert-realworld
+          key: probe-samples-${{ hashFiles('bench/realworld/manifest.json') }}
+          restore-keys: probe-samples-
+
+      - name: Probe production
+        id: probe
+        if: steps.key.outputs.present == 'true'
+        env:
+          EASYCONVERT_PROD_PROBE_API_KEY: ${{ secrets.EASYCONVERT_PROD_PROBE_API_KEY }}
+          MODE: ${{ steps.plan.outputs.mode }}
+          INPUT_PAIRS: ${{ inputs.pairs }}
+          INPUT_LIMIT: ${{ inputs.limit }}
+        run: |
+          args=(--strict-tools --out probe-results)
+          if [ -n "$INPUT_PAIRS" ]; then args+=(--pairs "$INPUT_PAIRS"); fi
+          if [ -n "$INPUT_LIMIT" ]; then args+=(--limit "$INPUT_LIMIT"); fi
+          if [ -z "$INPUT_PAIRS" ]; then args+=(--mode "$MODE"); fi
+          npx tsx bench/production/run.ts "${args[@]}"
+
+      - name: Show the report in the job summary
+        if: always() && steps.key.outputs.present == 'true'
+        run: |
+          if [ -f probe-results/production-probe.md ]; then
+            cat probe-results/production-probe.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The probe wrote no report (it stopped before the run started; see the log of the step above)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the report
+        if: always() && steps.key.outputs.present == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: production-probe-${{ steps.plan.outputs.mode }}-${{ github.run_id }}
+          path: probe-results/
+          if-no-files-found: ignore
+          retention-days: 90

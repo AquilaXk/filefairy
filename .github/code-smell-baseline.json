@@ -1,0 +1,310 @@
+[
+  {
+    "file": "src/lib/api-keys/webhook-dispatcher.ts",
+    "rule": "max-params",
+    "function": "verifyStandardSignatureWithDualSecrets",
+    "count": 2,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/api/problem-details.ts",
+    "rule": "max-params",
+    "function": "createProblemDetailsResponse",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/audio-resampler.ts",
+    "rule": "max-params",
+    "function": "buildKernelRows",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/audio-resampler.ts",
+    "rule": "max-params",
+    "function": "convolveExactBlock",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/audio-resampler.ts",
+    "rule": "max-params",
+    "function": "convolveInterpolatedBlock",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/audio-resampler.ts",
+    "rule": "max-params",
+    "function": "convolveRowAsymmetric",
+    "count": 1,
+    "maxValue": 10
+  },
+  {
+    "file": "src/lib/conversions/audio-resampler.ts",
+    "rule": "max-params",
+    "function": "convolveRowCentreSymmetric",
+    "count": 1,
+    "maxValue": 10
+  },
+  {
+    "file": "src/lib/conversions/audio-resampler.ts",
+    "rule": "max-params",
+    "function": "convolveRowPalindrome",
+    "count": 1,
+    "maxValue": 10
+  },
+  {
+    "file": "src/lib/conversions/audio-resampler.ts",
+    "rule": "max-params",
+    "function": "dotFrame",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/audio-resampler.ts",
+    "rule": "max-params",
+    "function": "dotStereo",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/cad-dxf.ts",
+    "rule": "max-params",
+    "function": "nurbsPoint",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/color-quantizer.ts",
+    "rule": "max-params",
+    "function": "diffuse",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/color-quantizer.ts",
+    "rule": "max-params",
+    "function": "mapToPalette",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/flac-encoder.ts",
+    "rule": "max-params",
+    "function": "tryLpc",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/font-svg-path.ts",
+    "rule": "max-params",
+    "function": "arcToSegments",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/hwp-reader.ts",
+    "rule": "max-params",
+    "function": "control",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/lzma-encoder-core.ts",
+    "rule": "max-params",
+    "function": "relax",
+    "count": 1,
+    "maxValue": 10
+  },
+  {
+    "file": "src/lib/conversions/media-ffmpeg-args.ts",
+    "rule": "max-params",
+    "function": "buildFfmpegArguments",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/media-ffmpeg-args.ts",
+    "rule": "max-params",
+    "function": "buildTwoPassArguments",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/ocr-export.ts",
+    "rule": "max-params",
+    "function": "writeAltoLine",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/ocr-sauvola.ts",
+    "rule": "max-params",
+    "function": "thresholdRow",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/openexr-decode-piz.ts",
+    "rule": "max-params",
+    "function": "waveletDecode",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/openexr-decode-piz.ts",
+    "rule": "max-params",
+    "function": "waveletLevel",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/openexr-decode.ts",
+    "rule": "max-params",
+    "function": "decodeScanlines",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/openexr-decode.ts",
+    "rule": "max-params",
+    "function": "decodeTiled",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/parquet-reader.ts",
+    "rule": "max-params",
+    "function": "decodeEncodedValues",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/parquet-text-writer.ts",
+    "rule": "max-params",
+    "function": "encodeTextColumnChunk",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/parquet-writer.ts",
+    "rule": "max-params",
+    "function": "encodeColumnChunk",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/pdf-postprocess/watermark.ts",
+    "rule": "max-params",
+    "function": "renderTiled",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/raw-demosaic-tiles.ts",
+    "rule": "max-params",
+    "function": "copyTile",
+    "count": 1,
+    "maxValue": 9
+  },
+  {
+    "file": "src/lib/conversions/raw-demosaic-tiles.ts",
+    "rule": "max-params",
+    "function": "emitRegion",
+    "count": 1,
+    "maxValue": 10
+  },
+  {
+    "file": "src/lib/conversions/raw-demosaic-tiles.ts",
+    "rule": "max-params",
+    "function": "gatherNormalized",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/raw-demosaic-tiles.ts",
+    "rule": "max-params",
+    "function": "median3x3",
+    "count": 1,
+    "maxValue": 10
+  },
+  {
+    "file": "src/lib/conversions/raw-demosaic-tiles.ts",
+    "rule": "max-params",
+    "function": "storeLab",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/raw-x3f.ts",
+    "rule": "max-params",
+    "function": "decodeCamfBlocks",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/raw-x3f.ts",
+    "rule": "max-params",
+    "function": "decodeTruePlane",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/wasm/resampler-mac.ts",
+    "rule": "max-params",
+    "function": "multiPeriodLoop",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/zstd-decoder.ts",
+    "rule": "max-params",
+    "function": "readSymbolTable",
+    "count": 1,
+    "maxValue": 9
+  },
+  {
+    "file": "src/lib/conversions/zstd-huffman.ts",
+    "rule": "max-params",
+    "function": "decodeFourStreamsLockstep",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/zstd-huffman.ts",
+    "rule": "max-params",
+    "function": "decodeHuffmanBulk",
+    "count": 1,
+    "maxValue": 8
+  },
+  {
+    "file": "src/lib/conversions/zstd-huffman.ts",
+    "rule": "max-params",
+    "function": "decodeHuffmanLiterals",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/zstd-huffman.ts",
+    "rule": "max-params",
+    "function": "decodeHuffmanStream",
+    "count": 1,
+    "maxValue": 7
+  },
+  {
+    "file": "src/lib/conversions/zstd-huffman.ts",
+    "rule": "max-params",
+    "function": "finishHuffmanStream",
+    "count": 1,
+    "maxValue": 10
+  },
+  {
+    "file": "src/lib/edge/workers/webcodecs.worker.ts",
+    "rule": "max-params",
+    "function": "encodeVideoTrack",
+    "count": 1,
+    "maxValue": 9
+  }
+]

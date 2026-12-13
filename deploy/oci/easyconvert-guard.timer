@@ -1,0 +1,15 @@
+# Hourly free-space guard of the scratch and the volume: deploy.sh guard (docs/deploy-oci.md, step 10).
+# Install: sudo install -m 0644 deploy/oci/easyconvert-guard.timer /etc/systemd/system/ && sudo systemctl daemon-reload
+#          && sudo systemctl enable --now easyconvert-guard.timer
+[Unit]
+Description=EasyConvert guard
+
+[Timer]
+OnCalendar=*-*-* *:00:00 UTC
+Unit=easyconvert-ops@guard.service
+# A run missed while the host was off is made up at the next start.
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

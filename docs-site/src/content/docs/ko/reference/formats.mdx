@@ -1,0 +1,16 @@
+---
+title: 포맷
+description: FileFairy가 읽고 쓰는 모든 포맷을 카테고리별로 보여 줍니다. 포맷 레지스트리에서 생성한 표입니다.
+tableOfContents: false
+---
+
+import FormatMatrix from '../../../../components/FormatMatrix.astro';
+import { formatCount, pairCount, categoryCount, group } from '../../../../data/registry-stats';
+
+**{categoryCount}개 카테고리**, **{group(formatCount)}개 포맷**, **{group(pairCount)}개 변환 쌍**을 지원합니다.
+
+아래 포맷을 읽고 씁니다. 포맷별로 지원하는 변환 쌍은 `GET /api/formats`로 조회합니다.
+
+<FormatMatrix locale="ko" />
+
+이 목록은 `docs/generated/registry-stats.json`에서 만듭니다. `src/lib/registry.ts`를 수정한 뒤 `npm run docs:generate`로 이 파일을 다시 생성합니다.

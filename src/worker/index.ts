@@ -1,0 +1,495 @@
+// First imports on purpose: load `.env.local` and `.env` in non-production runs before validating
+// `workerConfig`, so a bad production configuration stops the worker (non-zero exit, ConfigurationError
+// on stderr) before any later import connects to a queue, a store or a bucket.
+import '../lib/config/load-local-env';
+import { workerConfig } from '../lib/config/worker-startup';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {
+  conversionQueue,
+  resourceQueues,
+  allConversionQueues,
+  attachJobLifecycleListeners,
+  attachInputCleanupOnCompletion,
+  defaultQueueOwnJobCounts,
+  fastLaneReservationOptions,
+  startEndedRecordSweep,
+} from '../lib/queue/conversion-queue';
+import { Worker, Job, IQueueEngine, JobCancelledError } from '../lib/queue/bullmq-engine';
+import { legacyJobTimeoutMs } from '../lib/queue/enqueue';
+import type { ConversionJobData, ConversionJobResult, ResourceClass } from '../lib/types';
+import { storageProvider as ociStorage } from '../lib/storage';
+import { startBillingReconcile, stopBillingReconcile } from '../lib/billing/reconcile';
+import { startUnverifiedAccountPurge, stopUnverifiedAccountPurge } from '../lib/auth/purge-unverified-accounts';
+import { startRetentionSweep } from '../lib/storage/retention-service';
+import { startWatchedSourcesPoller, stopWatchedSourcesPoller } from '../lib/watched-sources/poller';
+import { processNodeJob, nativeEngine } from '../lib/queue/node-processor';
+import { redisKeyStore } from '../lib/api-keys/redis-key-store';
+import {
+  DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS,
+  markWorkerRecycling,
+  publishLiveWorkerEngines,
+  registerLiveWorkerHeartbeat,
+  unregisterLiveWorkerHeartbeat,
+} from '../lib/queue/worker-presence';
+import {
+  describeEngines,
+  probeEngineVersionsAtStartup,
+  type StartupEngineProbeOptions,
+  type StartupEngineProbeReport,
+} from './engine-registry';
+import { killProcessGroup } from '../lib/security/process-sandbox';
+import { startSandboxLauncher, stopSandboxLauncher } from '../lib/security/sandbox-launcher';
+import { libreOfficePool, probeNativeEngines } from './engines';
+import { startWorkerSandboxSweep, stopWorkerSandboxSweep } from './sandbox-sweep';
+import { startQpdfRunner, stopQpdfRunner } from '../lib/conversions/pdf-postprocess/qpdf-runner';
+import { shutdownPdfTextThreads } from '../lib/conversions/pdf-text-host';
+import { assertSealingKeyConfigured } from '../lib/security/job-secret-seal';
+import { getFfmpegPath } from '../lib/conversions/media';
+import { enforceFfmpegMinimumVersion } from '../lib/conversions/media-process';
+import { findFfprobeBinary } from '../lib/conversions/media-ffprobe';
+import { shutdownSharedOcrWorkerPool } from '../lib/conversions/ocr-worker-pool';
+import { shutdownOnnxLayoutHelpers } from '../lib/conversions/ocr-layout-onnx-helper';
+import { startMetricsFromConfig } from '../lib/metrics/server';
+import { sampleQueues, type QueueSource } from '../lib/metrics/queue-sampler';
+import { webhookDispatcher } from '../lib/api-keys/webhook-dispatcher';
+
+export interface WorkerLifecycleConfig {
+  concurrency: number;
+  maxJobsBeforeRecycle: number;
+  maxRssMbBeforeRecycle: number;
+  drainTimeoutMs: number;
+  heartbeatIntervalMs: number;
+  heartbeatFilePath: string;
+}
+
+export function getWorkerLifecycleConfig(): WorkerLifecycleConfig {
+  return {
+    concurrency: workerConfig.WORKER_CONCURRENCY,
+    maxJobsBeforeRecycle: workerConfig.WORKER_MAX_JOBS,
+    maxRssMbBeforeRecycle: workerConfig.WORKER_MAX_RSS_MB,
+    drainTimeoutMs: workerConfig.WORKER_DRAIN_TIMEOUT_MS,
+    heartbeatIntervalMs: workerConfig.WORKER_HEARTBEAT_INTERVAL_MS,
+    heartbeatFilePath: workerConfig.WORKER_HEARTBEAT_FILE ?? path.join(os.tmpdir(), 'worker-heartbeat.json'),
+  };
+}
+
+export const activeJobs = new Set<Job<ConversionJobData, ConversionJobResult>>();
+export let processedJobsCount = 0;
+export let isDraining = false;
+let heartbeatTimer: NodeJS.Timeout | null = null;
+
+export function setProcessedJobsCount(count: number): void {
+  processedJobsCount = count;
+}
+
+export function resetWorkerLifecycleState(): void {
+  activeJobs.clear();
+  processedJobsCount = 0;
+  isDraining = false;
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
+
+/**
+ * Checks whether the worker should be recycled due to processed job count or RSS memory threshold.
+ */
+export function checkRecycleNeeded(
+  config: WorkerLifecycleConfig = getWorkerLifecycleConfig()
+): { needed: boolean; reason?: 'job_count' | 'rss_memory' } {
+  if (config.maxJobsBeforeRecycle > 0 && processedJobsCount >= config.maxJobsBeforeRecycle) {
+    return { needed: true, reason: 'job_count' };
+  }
+
+  if (config.maxRssMbBeforeRecycle > 0) {
+    const rssMb = process.memoryUsage().rss / (1024 * 1024);
+    if (rssMb >= config.maxRssMbBeforeRecycle) {
+      return { needed: true, reason: 'rss_memory' };
+    }
+  }
+
+  return { needed: false };
+}
+
+/**
+ * Writes heartbeat metadata to local filesystem for healthcheck monitoring.
+ */
+export function writeHeartbeatSync(
+  status: 'healthy' | 'draining' | 'stopped' = 'healthy',
+  filePath?: string
+): void {
+  const targetPath = filePath || getWorkerLifecycleConfig().heartbeatFilePath;
+  const rssMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
+  const payload = {
+    pid: process.pid,
+    timestamp: Date.now(),
+    status,
+    activeJobs: activeJobs.size,
+    processedJobs: processedJobsCount,
+    rssMb,
+  };
+  try {
+    const tmpPath = `${targetPath}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), { encoding: 'utf-8', mode: 0o644 });
+    fs.renameSync(tmpPath, targetPath);
+  } catch {
+    // Non-fatal error in restricted test/local environments
+  }
+}
+
+let enginePublishInFlight = false;
+
+function refreshPublishedWorkerEngines(): void {
+  if (isDraining || enginePublishInFlight || !redisKeyStore.getRedisClient()) return;
+  enginePublishInFlight = true;
+  void describeEngines()
+    .then((engines) => (!isDraining && engines.length > 0 ? publishLiveWorkerEngines(engines) : undefined))
+    .catch(() => undefined)
+    .finally(() => {
+      enginePublishInFlight = false;
+    });
+}
+
+/**
+ * Probes installed engine versions once at worker startup without blocking job polling and publishes
+ * the result to the live worker fleet hash when Redis is connected (docs/policy-decisions.md, entry 543).
+ */
+export function startWorkerEngineVersionProbe(
+  options?: StartupEngineProbeOptions
+): Promise<StartupEngineProbeReport> {
+  return probeEngineVersionsAtStartup(options).then(async (report) => {
+    if (!isDraining && report.engines.length > 0 && redisKeyStore.getRedisClient()) {
+      await publishLiveWorkerEngines(report.engines).catch(() => undefined);
+    }
+    return report;
+  });
+}
+
+/**
+ * Starts periodic heartbeat updates.
+ */
+export function startHeartbeat(
+  intervalMs: number = getWorkerLifecycleConfig().heartbeatIntervalMs,
+  filePath?: string,
+  options: { publishEnginesImmediately?: boolean } = {}
+): NodeJS.Timeout {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+  }
+  writeHeartbeatSync('healthy', filePath);
+  void registerLiveWorkerHeartbeat();
+  if (options.publishEnginesImmediately !== false) {
+    refreshPublishedWorkerEngines();
+  }
+  heartbeatTimer = setInterval(() => {
+    if (!isDraining) {
+      writeHeartbeatSync('healthy', filePath);
+      void registerLiveWorkerHeartbeat();
+      refreshPublishedWorkerEngines();
+    }
+  }, intervalMs);
+  if (typeof heartbeatTimer.unref === 'function') {
+    heartbeatTimer.unref();
+  }
+  return heartbeatTimer;
+}
+
+/**
+ * Stops periodic heartbeat and marks heartbeat file as stopped/cleaned.
+ */
+export function stopHeartbeat(filePath?: string): void {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+  void unregisterLiveWorkerHeartbeat();
+  const targetPath = filePath || getWorkerLifecycleConfig().heartbeatFilePath;
+  try {
+    if (fs.existsSync(targetPath)) {
+      writeHeartbeatSync('stopped', targetPath);
+    }
+  } catch {}
+}
+
+/**
+ * Parses WORKER_QUEUES environment variable (e.g. 'light,cpu') to determine subscribed queues.
+ * Defaults to all queues (all resource queues + default conversion queue) for unified local DX.
+ */
+export function resolveSubscribedQueues(): IQueueEngine<ConversionJobData, ConversionJobResult>[] {
+  const envQueues = process.env.WORKER_QUEUES?.trim();
+  if (!envQueues) {
+    return allConversionQueues as IQueueEngine<ConversionJobData, ConversionJobResult>[];
+  }
+
+  const tokens = envQueues.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+  const selected: IQueueEngine<ConversionJobData, ConversionJobResult>[] = [];
+
+  for (const token of tokens) {
+    if (token === 'default' || token === 'easyconvert-jobs') {
+      selected.push(conversionQueue);
+    } else if (token in resourceQueues) {
+      selected.push(resourceQueues[token as ResourceClass]);
+    } else if (token.startsWith('easyconvert-jobs:')) {
+      const cls = token.replace('easyconvert-jobs:', '') as ResourceClass;
+      if (cls in resourceQueues) {
+        selected.push(resourceQueues[cls]);
+      }
+    }
+  }
+
+  return selected.length > 0
+    ? selected
+    : (allConversionQueues as IQueueEngine<ConversionJobData, ConversionJobResult>[]);
+}
+
+/** The queues the metrics read, all of them whichever the worker subscribes to: a queue no worker serves is the one to see grow. */
+export function metricsQueueSources(): QueueSource[] {
+  return [
+    { name: 'default', jobCounts: defaultQueueOwnJobCounts, oldestWaitingSince: () => conversionQueue.oldestWaitingSince?.() ?? Promise.resolve(undefined) },
+    ...(Object.keys(resourceQueues) as ResourceClass[]).map((name) => ({
+      name,
+      jobCounts: () => resourceQueues[name].getJobCounts(),
+      oldestWaitingSince: () => resourceQueues[name].oldestWaitingSince?.() ?? Promise.resolve(undefined),
+    })),
+  ];
+}
+
+// Fail closed before any job is popped: without a sealing key the worker could not open the
+// secrets of the jobs it would take, so it refuses to start (SealingKeyConfigError).
+assertSealingKeyConfigured();
+// Under STRICT_SANDBOX an ffmpeg or ffprobe older than the minimum (or of unknown release) stops the worker before it takes a job.
+const ffmpegBin = getFfmpegPath();
+enforceFfmpegMinimumVersion(ffmpegBin, findFfprobeBinary(ffmpegBin));
+
+const config = getWorkerLifecycleConfig();
+const subscribedQueues = resolveSubscribedQueues();
+
+console.log(
+  `[EasyConvert OCI Worker] Initializing daemon (Concurrency: ${config.concurrency}, Queues: ${subscribedQueues.map((q) => q.name).join(', ')})...`
+);
+
+// Resolve the native binaries and probe ffmpeg's hardware encoders once at startup. The probe is
+// synchronous and cached per binary, so jobs hit the cache instead of blocking the event loop.
+probeNativeEngines();
+if (process.env.NODE_ENV !== 'test') {
+  void startQpdfRunner();
+}
+
+export const ociWorker = new Worker<ConversionJobData, ConversionJobResult>(
+  subscribedQueues,
+  async (job: Job<ConversionJobData, ConversionJobResult>): Promise<ConversionJobResult> => {
+    activeJobs.add(job);
+    try {
+      return await processNodeJob(job, nativeEngine, ociStorage);
+    } finally {
+      activeJobs.delete(job);
+      processedJobsCount++;
+
+      // Evaluate self-recycling criteria upon job completion
+      if (!isDraining) {
+        const recycle = checkRecycleNeeded(config);
+        if (recycle.needed) {
+          console.log(
+            `[EasyConvert OCI Worker] Self-recycling triggered (reason: ${recycle.reason}, processed: ${processedJobsCount}). Draining worker cleanly...`
+          );
+          void drainWorker('RECYCLE').then(() => {
+            if (process.env.NODE_ENV !== 'test') {
+              process.exit(0);
+            }
+          });
+        }
+      }
+    }
+  },
+  {
+    concurrency: config.concurrency,
+    defaultTimeoutMs: legacyJobTimeoutMs,
+    stuckProcessorMs: workerConfig.JOB_STUCK_RECYCLE_MS,
+    ...fastLaneReservationOptions(subscribedQueues, config.concurrency),
+  }
+);
+
+// A conversion that ignored its abort at the job deadline cannot be stopped from inside the process: the worker
+// drains and exits through the recycle path, and the supervisor starts a fresh one.
+ociWorker.on('stuck', (job: Job<ConversionJobData, ConversionJobResult>) => {
+  console.error(
+    `[EasyConvert OCI Worker] Job ${job.id} ignored its abort for ${workerConfig.JOB_STUCK_RECYCLE_MS}ms. Recycling the worker...`
+  );
+  if (isDraining) return;
+  void drainWorker('RECYCLE').then(() => {
+    if (process.env.NODE_ENV !== 'test') {
+      process.exit(0);
+    }
+  });
+});
+
+// Attach 2-phase quota accounting, webhook dispatch listeners, and input cleanup
+attachJobLifecycleListeners(ociWorker);
+attachInputCleanupOnCompletion(ociWorker);
+webhookDispatcher.getWorker();
+
+/** Longest wait for the engines to stop at the end of a drain; the container's stop grace period is longer. */
+export const ENGINE_SHUTDOWN_TIMEOUT_MS = 10_000;
+
+/**
+ * Stops the engines the worker keeps between jobs: the LibreOffice pool (which removes its profile directories), the qpdf runner and
+ * the PDF text threads. Each is stopped on its own, so one that fails or hangs does not keep the others running, and the wait is bounded.
+ */
+export async function shutdownEngines(timeoutMs: number = ENGINE_SHUTDOWN_TIMEOUT_MS): Promise<void> {
+  const steps: Array<[string, () => void | Promise<void>]> = [
+    ['LibreOffice pool', () => libreOfficePool.shutdown()],
+    ['qpdf runner', () => stopQpdfRunner()],
+    ['sandbox launcher', () => stopSandboxLauncher()],
+    ['PDF text threads', () => shutdownPdfTextThreads()],
+    ['ONNX layout helpers', () => shutdownOnnxLayoutHelpers()],
+  ];
+  const stopped = Promise.all(
+    steps.map(async ([name, stop]) => {
+      try {
+        await stop();
+      } catch (error) {
+        console.warn(`[EasyConvert OCI Worker] The ${name} did not stop cleanly: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    })
+  ).then(() => 'stopped' as const);
+  let timer: NodeJS.Timeout | undefined;
+  const outcome = await Promise.race([
+    stopped,
+    new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), timeoutMs);
+    }),
+  ]);
+  if (timer) clearTimeout(timer);
+  if (outcome === 'timeout') {
+    console.warn(`[EasyConvert OCI Worker] The engines were still stopping after ${timeoutMs}ms; the process goes on without waiting for them.`);
+  }
+}
+
+/**
+ * Gracefully drains the worker daemon:
+ * 1. Stops popping new jobs immediately.
+ * 2. Updates heartbeat to 'draining'.
+ * 3. Waits up to drainTimeoutMs for active jobs to finish.
+ * 4. If timeout expires, aborts remaining active jobs and forces process group termination.
+ * 5. Closes queue worker, stops the engines that outlive a job (bounded) and cleans up heartbeat state.
+ */
+export async function drainWorker(
+  signal: string = 'SIGTERM',
+  timeoutMs: number = getWorkerLifecycleConfig().drainTimeoutMs
+): Promise<void> {
+  if (isDraining) return;
+  isDraining = true;
+  console.log(
+    `[EasyConvert OCI Worker] Received ${signal}. Draining active jobs (active: ${activeJobs.size}, timeout: ${timeoutMs}ms)...`
+  );
+  writeHeartbeatSync('draining');
+  // Stop polling for new jobs immediately while preserving lifecycle listeners
+  ociWorker.pause();
+
+  if (signal === 'RECYCLE') {
+    // Write the recycle marker before removing this worker from workers:live so control-plane waiters see zero gap.
+    await markWorkerRecycling(Math.max(DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS, timeoutMs + DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS));
+  }
+  await unregisterLiveWorkerHeartbeat();
+
+  if (activeJobs.size > 0) {
+    let timer: NodeJS.Timeout | null = null;
+    let checkInterval: NodeJS.Timeout | null = null;
+    const timeoutPromise = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), timeoutMs);
+    });
+
+    const drainPromise = new Promise<'drained'>((resolve) => {
+      checkInterval = setInterval(() => {
+        if (activeJobs.size === 0) {
+          if (checkInterval) clearInterval(checkInterval);
+          resolve('drained');
+        }
+      }, 50);
+    });
+
+    try {
+      const outcome = await Promise.race([drainPromise, timeoutPromise]);
+      if (outcome === 'timeout' && activeJobs.size > 0) {
+        console.warn(
+          `[EasyConvert OCI Worker] Grace timeout (${timeoutMs}ms) expired with ${activeJobs.size} jobs still active. Forcing termination...`
+        );
+        for (const job of activeJobs) {
+          try {
+            job._abortAttempt(new JobCancelledError('Worker shutdown grace period expired'));
+          } catch {}
+        }
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (checkInterval) clearInterval(checkInterval);
+    }
+  }
+
+  // Close worker queue subscriptions and clean up listeners after active jobs finish
+  await ociWorker.close();
+  await webhookDispatcher.close();
+  await shutdownSharedOcrWorkerPool();
+  await shutdownEngines();
+  stopWorkerSandboxSweep();
+  stopWatchedSourcesPoller();
+  stopBillingReconcile();
+  stopUnverifiedAccountPurge();
+
+  stopHeartbeat();
+  if (signal === 'RECYCLE') {
+    // Refresh the marker right before exit so container restart and Node startup get the full grace window.
+    await markWorkerRecycling(DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS);
+  }
+  console.log(`[EasyConvert OCI Worker] Worker daemon drain completed cleanly.`);
+}
+
+// Attach signal listeners in non-test environments
+if (process.env.NODE_ENV !== 'test') {
+  // Boot and pin the small sandbox-launcher helper while the worker RSS is low, before heavy jobs inflate memory.
+  void startSandboxLauncher({ idleMs: 0 }).catch(() => false);
+  // Start local heartbeat monitoring; initial engine publication is handled by the bounded startup probe below.
+  startHeartbeat(undefined, undefined, { publishEnginesImmediately: false });
+  // Warm the engine version cache and log installed engine versions without blocking job consumption.
+  void startWorkerEngineVersionProbe();
+  startRetentionSweep(ociStorage);
+  startEndedRecordSweep();
+  // What a worker killed without a clean exit left in the temporary directory, which a restart does not clear (policy entry 244).
+  startWorkerSandboxSweep();
+  // The hourly comparison of subscriptions with the payment provider's list; a worker without the seven billing variables does nothing (policy entry 277).
+  startBillingReconcile();
+  // The daily deletion of accounts whose address stayed unverified for 30 days, with what they own (policy entry 364).
+  startUnverifiedAccountPurge();
+  // Leader-locked background polling for customer watched storage sources.
+  startWatchedSourcesPoller();
+  // The metrics listener stays up while the worker drains, so a drain can be watched; it is closed with the process.
+  startMetricsFromConfig('worker', () => sampleQueues(metricsQueueSources())).catch((error: unknown) => {
+    console.error(`[metrics] worker metrics not started: ${error instanceof Error ? error.message : String(error)}`);
+  });
+
+  process.on('SIGINT', () => {
+    void drainWorker('SIGINT')
+      .then(() => process.exit(0))
+      .catch((err) => {
+        console.error(`[EasyConvert OCI Worker] Shutdown error on SIGINT:`, err);
+        process.exit(1);
+      });
+  });
+
+  process.on('SIGTERM', () => {
+    void drainWorker('SIGTERM')
+      .then(() => process.exit(0))
+      .catch((err) => {
+        console.error(`[EasyConvert OCI Worker] Shutdown error on SIGTERM:`, err);
+        process.exit(1);
+      });
+  });
+} else {
+  // Start local heartbeat monitoring in test mode without booting the sandbox launcher or spawning startup probes.
+  startHeartbeat();
+}
+
+console.log(`[EasyConvert OCI Worker] Worker daemon online and listening for jobs.`);

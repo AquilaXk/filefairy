@@ -1,0 +1,61 @@
+---
+// Site-name markup for Google, emitted ONLY from a locale home page.
+//
+// Google's site-names rules (developers.google.com/search/docs/appearance/site-names):
+//   - put the WebSite entity on the home page only, never site-wide;
+//   - one WebSite object per page: duplicate/conflicting entities are ignored;
+//   - for multilingual sites, emit a separate WebSite per localized home page,
+//     each with a single `inLanguage` value and its own `url`/`@id`.
+// Emitting one shared entity across every page and locale is what makes Google
+// fall back to the bare domain, so this component is home-page scoped by design.
+import { SERVICE_URL } from '../data/registry-stats';
+
+const SITE_URL = 'https://aquilaxk.github.io/filefairy';
+
+interface Props {
+	locale?: 'ko';
+}
+const { locale } = Astro.props;
+
+const homeUrl = locale ? `${SITE_URL}/${locale}/` : `${SITE_URL}/`;
+const inLanguage = locale ?? 'en';
+
+const descriptions = {
+	en: 'The open-source file conversion service with a web app and an HTTP API.',
+	ko: '웹 앱과 HTTP API를 함께 제공하는 오픈소스 파일 변환 서비스입니다.',
+} as const;
+
+type GraphNode = Record<string, unknown>;
+
+const graph: GraphNode[] = [
+	{
+		'@type': 'WebSite',
+		// Per-locale @id: the English root and the Korean home page describe
+		// distinct localized entities instead of redeclaring one shared object.
+		'@id': `${homeUrl}#website`,
+		url: homeUrl,
+		// `name` matches the visible site name (header wordmark + <title> prefix),
+		// which is what Google requires before it will adopt it over the domain.
+		name: 'FileFairy',
+		description: descriptions[inLanguage],
+		inLanguage,
+	},
+];
+
+// The software entity is site-wide truth, so it stays anchored to the English
+// root and is emitted exactly once, from the English home page.
+if (!locale) {
+	graph.push({
+		'@type': 'WebApplication',
+		'@id': `${SITE_URL}/#software`,
+		name: 'FileFairy',
+		description: descriptions.en,
+		url: SERVICE_URL,
+		sameAs: 'https://github.com/AquilaXk/filefairy',
+	});
+}
+
+const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph });
+---
+
+<script type="application/ld+json" is:inline set:html={jsonLd} />

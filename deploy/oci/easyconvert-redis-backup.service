@@ -1,0 +1,20 @@
+# Takes one Redis backup and prunes the old ones (docs/operations/backup-and-restore.md). Started by easyconvert-redis-backup.timer.
+# Install: sudo install -m 0644 deploy/oci/easyconvert-redis-backup.service /etc/systemd/system/
+[Unit]
+Description=EasyConvert Redis backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Root: the script reads the release's .env (root, 0600) and talks to the Docker socket, which the deploy user may not use.
+UMask=0077
+ExecStart=/opt/easyconvert/bin/redis-backup.sh
+# A run is a BGSAVE of a few megabytes; it ends in seconds. The limit stops a hung docker from holding the lock for hours.
+TimeoutStartSec=15min
+Nice=10
+# The script writes only to the backup directory and talks to the Docker socket (a read-only mount allows connecting to it).
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/filefairy-data/easyconvert/redis-backups

@@ -1,0 +1,85 @@
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+__pycache__/
+*.pyc
+
+# Dependencies
+node_modules
+node_modules/
+.pnp
+.pnp.js
+
+# Testing & Coverage
+coverage/
+*.lcov
+playwright-report/
+test-results/
+
+# Next.js build
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+
+# Environment variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Vercel & Turbopack
+.vercel
+.turbo
+
+# Temporary conversion uploads / caches
+/tmp/
+/uploads/
+/.conversions/
+/.cache/
+.easyconvert/
+
+# Local workspace docs and scratch plans
+AGENTS.md
+.agents/
+implementation_plan.md
+walkthrough.md
+docs/EXECUTION_PLAN*.md
+
+# Git worktrees
+.worktrees/
+
+# The base commit a speed run measures the change against (bench/ab-host.ts)
+ab-base/
+
+# OCR artifacts
+*.traineddata
+
+# Test temp fixtures & soak telemetry
+tests/fixtures/soak-telemetry.json
+tests/fixtures/golden-testnet-temp/
+
+# Camera-RAW samples fetched on demand (npm run fixtures:raw)
+tests/fixtures/raw/.cache/
+
+# Quality benchmark reports (npm run bench:quality)
+bench-results/
+
+# Reference-side measurements cached by the parity benchmark (npm run bench:quality -- --parity)
+.bench-cache/
+
+# Public benchmark samples fetched at run time
+/.bench-corpora/
+/.test-sample-list
+
+# Design captures of the capture scripts; never published under public/.
+/.screenshots/
+
+# qpdf-runner fuzz builds
+native/qpdf-runner/.fuzz-build/

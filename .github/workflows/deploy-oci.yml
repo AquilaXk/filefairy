@@ -1,0 +1,507 @@
+name: Deploy to the OCI host
+
+# Builds the arm64 images on every push to main that changes what they contain, promotes a build once CI has passed for its commit, and
+# deploys a chosen build to the shared OCI A1 host on request (docs/deploy-oci.md). Nothing here runs on a schedule and nothing deploys
+# by itself.
+#
+#   build    push to main: the worker image (Dockerfile.worker) and the stateless web image (Dockerfile.web, target webslim),
+#            both for linux/arm64, pushed to GHCR as sha-<commit>, labelled with the commit. The web image gets its tag only after the
+#            worker image started and stopped cleanly (scripts/boot-worker-image.sh) and the web image started with the production
+#            container flags (scripts/boot-web-image.sh). Nothing here names main.
+#   promote  push to main, after build: waits for the required check `verify` of CI on that commit, and only then tags both images main
+#            (scripts/ci-commit-gate.sh). A commit whose CI fails is never main; its sha-<commit> tag stays, and deploy refuses it.
+#   gate     workflow_dispatch on main: finds the commit the chosen image was built from (its revision label) and requires a successful
+#            `verify` for it, or for a later commit with the same image contents, so a test-only fix of a red build counts.
+#   deploy   workflow_dispatch on main, in the environment easyconvert-production, on the runner whose only label is
+#            easyconvert-production: checks out that same commit and verifies that the root-staged deploy script, compose file,
+#            seccomp profile and AppArmor profiles under /opt/easyconvert match the release checkout (`check-staged`). The runner
+#            user (`easyconvert-deploy`) has no docker group membership and invokes `sudo -n /opt/easyconvert/bin/deploy.sh`
+#            (`deploy/oci/easyconvert-deploy.sudoers`) with canonical mode 0600 `ENV_FILE` and ephemeral `GHCR_TOKEN_FILE`.
+#            `deploy.sh` logs in to ghcr.io in a root-owned temporary `DOCKER_CONFIG`, pulls and pins both digests, logs out and
+#            removes that config immediately, starts the stack, checks health and one conversion, and rolls back on failure.
+#            The runner is separate from the one of the other service on this host and touches only /opt/easyconvert. The job log
+#            is public: it names digests and line numbers, never a secret value. The steps `exec sudo -n` deploy.sh, so the
+#            runner's cancel signals reach it without a wrapper shell holding them back. A rollback needs no image and checks out main.
+#
+# Both packages are private (docs/policy-decisions.md, entry 389). Hosted jobs (`build`, `promote`, `gate`) log in to ghcr.io with
+# docker/login-action and the token of the run (`packages: read`, or `write` where it pushes). The self-hosted `deploy` job passes
+# the run token via a mode 0600 `GHCR_TOKEN_FILE` to `sudo -n /opt/easyconvert/bin/deploy.sh`, which creates an ephemeral root-owned
+# `DOCKER_CONFIG`, logs out and deletes it right after pulling, and the workflow removes `GHCR_TOKEN_FILE` in `if: always()`; no
+# registry credential is stored on the host or in the repository.
+#
+# Every push to main builds unless it changes only documentation or tests. The list is `paths` with negations rather than
+# `paths-ignore`, because only `paths` can take a path back in after a negation: the worker image copies THIRD_PARTY_NOTICES.md, and the
+# web image copies docs/legal/ (src/lib/legal/texts.ts imports the texts with `?raw`), which are Markdown under docs/ and still image content.
+# scripts/ci-commit-gate.sh holds the same list as git pathspecs, for the search of a later commit with the same image contents.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!tests/**'
+      - '!**/*.md'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'docs/legal/**'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'deploy a build, or roll back to the previous release'
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+      image_ref:
+        description: 'Tag of the build to deploy: main (the latest build whose commit passed CI) or sha-<40 character commit>'
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+env:
+  WORKER_REPO: ghcr.io/aquilaxk/easyconvert-worker
+  WEB_REPO: ghcr.io/aquilaxk/easyconvert-web
+
+jobs:
+  build:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    # One build at a time: they share the layer cache. Promotion waits for CI in its own job, so a slow CI run holds up no build.
+    concurrency:
+      group: deploy-oci-build
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      worker_digest: ${{ steps.worker.outputs.digest }}
+      web_digest: ${{ steps.web.outputs.digest }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to the container registry
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The sharplibvips stage compiles libvips; the layer cache keeps it, so only the first build and a change to that stage pay for it.
+      # The web build reads this image by digest, so it is pushed under its commit tag here; the web image gets its tag only after both
+      # boot checks, and main is named by the promote job, after CI. The revision label is what deploy reads to find the commit.
+      - name: Build and push the worker image
+        id: worker
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.worker
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: |
+            ${{ env.WORKER_REPO }}:sha-${{ github.sha }}
+          cache-from: type=registry,ref=${{ env.WORKER_REPO }}:buildcache-arm64
+          cache-to: type=registry,ref=${{ env.WORKER_REPO }}:buildcache-arm64,mode=max
+
+      # The stateless web image (`webslim`) carries Node.js + Next.js with no native conversion engines; it is loaded into the
+      # runner's Docker first and pushed only after it starts as production runs it and passes the full-stack worker queue check
+      # (docs/policy-decisions.md, entry 141). Both images share `org.opencontainers.image.revision=${{ github.sha }}` for pairing.
+      - name: Build the stateless web image (webslim)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.web
+          target: webslim
+          platforms: linux/arm64
+          load: true
+          push: false
+          provenance: false
+          # The public origin is the host of deploy/oci/nginx-easyconvert.conf (tests/oci-deploy.test.ts holds the two together): the
+          # build writes it into robots.txt (pages and sitemap.xml render per request). It is no secret, and the push build has no
+          # access to the environment secret that holds APP_URL for the running server.
+          build-args: |
+            APP_ORIGIN=https://convert.aquilaxk.site
+            RELEASE_SHA=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: |
+            ${{ env.WEB_REPO }}:sha-${{ github.sha }}
+
+      # Lift Ubuntu's unprivileged user-namespace AppArmor gate so the container hardening script can spawn `unshare -r -n` on arm64.
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # The worker image as production runs it, next to a Redis: it must pass its healthcheck, report that it listens for jobs and end
+      # with status 0 on SIGTERM. Until a worker was started here, only the web image was, and a worker that could not start was
+      # promoted all the same (policy entry 243).
+      - name: Start the worker image as production runs it
+        env:
+          WORKER_DIGEST: ${{ steps.worker.outputs.digest }}
+        run: bash scripts/boot-worker-image.sh "$WORKER_REPO@$WORKER_DIGEST"
+
+      # Verify Linux arm64 worker hardening (seccomp, Landlock, unprivileged net/pid isolation, sharp-libvips, FFmpeg, LibRaw, OCR, capture).
+      - name: Verify the hardened arm64 worker image
+        shell: bash
+        env:
+          WORKER_DIGEST: ${{ steps.worker.outputs.digest }}
+        run: |
+          set -euo pipefail
+          bash scripts/verify-worker-image-hardening.sh "$WORKER_REPO@$WORKER_DIGEST" | tee "$RUNNER_TEMP/verify-worker-arm64.log"
+
+      - name: Publish the arm64 worker verification output
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/verify-worker-arm64.log" ]; then
+            { echo '### Worker arm64 hardening verification'; echo '```'; cat "$RUNNER_TEMP/verify-worker-arm64.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The production container flags of docker-compose.prod.yml: read-only root, no capabilities, uid 10001, no new privileges,
+      # the seccomp profile and noexec scratch. v0.7.0 passed a plain start and failed only under these flags (entry 141).
+      - name: Start the web image as production runs it
+        run: bash scripts/boot-web-image.sh "$WEB_REPO:sha-$GITHUB_SHA"
+
+      # Full-stack integration across web (queue-only + middleware) -> Redis -> separate worker -> shared storage.
+      - name: Verify the full-stack web, worker, and Redis HTTP flow
+        shell: bash
+        env:
+          WORKER_DIGEST: ${{ steps.worker.outputs.digest }}
+        run: |
+          set -euo pipefail
+          bash scripts/verify-fullstack-stack.sh "$WEB_REPO:sha-$GITHUB_SHA" "$WORKER_REPO@$WORKER_DIGEST" | tee "$RUNNER_TEMP/verify-fullstack-arm64.log"
+
+      - name: Publish the arm64 full-stack verification output
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/verify-fullstack-arm64.log" ]; then
+            { echo '### Full-stack arm64 HTTP verification'; echo '```'; cat "$RUNNER_TEMP/verify-fullstack-arm64.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Scan repository files with Trivy (fs)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+          skip-dirs: 'node_modules,.next,dist'
+          cache-dir: '${{ runner.temp }}/trivy-cache'
+
+      # Keep image scan fscache and java-db out of the cached fs cache-dir, and strip any non-db files restored from older caches
+      # so the fs step's post-action archives only the vulnerability DB instead of ~1 GB per day, even if the fs scan fails.
+      - name: Seed isolated Trivy cache for image scans
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "${RUNNER_TEMP:?}/trivy-image-cache"
+          mkdir -p "$RUNNER_TEMP/trivy-image-cache"
+          if [ -d "$RUNNER_TEMP/trivy-cache/db" ]; then
+            cp -a "$RUNNER_TEMP/trivy-cache/db" "$RUNNER_TEMP/trivy-image-cache/db"
+            rm -rf "${RUNNER_TEMP:?}/trivy-cache"
+            mkdir -p "$RUNNER_TEMP/trivy-cache"
+            cp -a "$RUNNER_TEMP/trivy-image-cache/db" "$RUNNER_TEMP/trivy-cache/db"
+          elif [ -d "$RUNNER_TEMP/trivy-cache" ]; then
+            rm -rf "${RUNNER_TEMP:?}/trivy-cache"
+          fi
+
+      - name: Scan the worker image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: '${{ env.WORKER_REPO }}@${{ steps.worker.outputs.digest }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+          cache-dir: '${{ runner.temp }}/trivy-image-cache'
+          skip-setup-trivy: true
+          cache: false
+
+      - name: Scan the web image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: '${{ env.WEB_REPO }}:sha-${{ github.sha }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+          cache-dir: '${{ runner.temp }}/trivy-image-cache'
+          skip-setup-trivy: true
+          cache: false
+
+      - name: Push the web image
+        id: web
+        run: |
+          set -euo pipefail
+          docker push --quiet "$WEB_REPO:sha-$GITHUB_SHA"
+          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$WEB_REPO:sha-$GITHUB_SHA")"
+          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+
+      - name: Record the digests
+        env:
+          WORKER_DIGEST: ${{ steps.worker.outputs.digest }}
+          WEB_DIGEST: ${{ steps.web.outputs.digest }}
+        run: |
+          {
+            echo '### Images built for linux/arm64'
+            echo "- worker: \`${WORKER_REPO}@${WORKER_DIGEST}\`"
+            echo "- web: \`${WEB_REPO}@${WEB_DIGEST}\`"
+            echo "- they become \`main\` when CI has passed for this commit (the promote job); deploy them with the \`deploy-oci\` workflow and image_ref \`sha-${GITHUB_SHA}\` once it has"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Names the build main once the required check of CI has succeeded for its commit. A commit whose CI fails keeps its sha tag and
+  # never becomes main. It waits in a job of its own, so a CI run that takes half an hour holds up neither the next build nor this run's
+  # own build. When two promotions finish together the later commit wins: a build is not promoted over a newer one that already is main.
+  promote:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WORKER_DIGEST: ${{ needs.build.outputs.worker_digest }}
+      WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to the container registry
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Wait for the required check of CI on this commit
+        run: bash scripts/ci-commit-gate.sh wait "$GITHUB_SHA"
+
+      # A newer commit may have become main while this one waited. Its images were promoted after the check of its own commit, so main
+      # stays with it. The history is fetched again right before the check, since the clone is as old as the wait, and an unreadable
+      # main tag fails the job: it is not the same as having none.
+      - name: Find out whether a newer build is already main
+        id: newer
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          current="$(bash scripts/ci-commit-gate.sh current-main "$WEB_REPO")"
+          skip=false
+          if [ -n "$current" ]; then
+            behind=0
+            bash scripts/ci-commit-gate.sh is-behind "$GITHUB_SHA" "$current" || behind=$?
+            case "$behind" in
+              0) skip=true; echo "main already names the build of the newer commit $current: this build stays under sha-$GITHUB_SHA" ;;
+              1) ;;
+              *) exit "$behind" ;;
+            esac
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+      - name: Tag both images main
+        if: steps.newer.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create --prefer-index=false --tag "$WORKER_REPO:main" "$WORKER_REPO@$WORKER_DIGEST"
+          docker buildx imagetools create --prefer-index=false --tag "$WEB_REPO:main" "$WEB_REPO@$WEB_DIGEST"
+
+      # deploy.sh pins the digest it pulls for the worker and refuses a pair whose web image was built on another one, so main must
+      # name each digest itself, not an index that wraps it.
+      - name: Check that the main tags name the digests
+        if: steps.newer.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          for pair in "$WORKER_REPO $WORKER_DIGEST" "$WEB_REPO $WEB_DIGEST"; do
+            read -r repo digest <<< "$pair"
+            tagged="$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "$repo:main")"
+            if [ "$tagged" != "\"$digest\"" ]; then
+              echo "::error::$repo:main names $tagged, not the image $digest"
+              exit 1
+            fi
+          done
+          echo "- main now names the build of \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # The commit an image was built from, and whether CI succeeded for it, are read here, on a hosted runner that has gh, jq and the full
+  # history, so the self-hosted deploy runner needs neither. A rollback names no image and passes at once.
+  gate:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+      checks: read
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        if: inputs.action == 'deploy'
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to the container registry
+        if: inputs.action == 'deploy'
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Require a successful CI check for the commit of the images
+        id: commit
+        if: inputs.action == 'deploy'
+        env:
+          IMAGE_REF: ${{ inputs.image_ref }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci-commit-gate.sh deploy-commit "$WEB_REPO" "$WORKER_REPO" "$IMAGE_REF" | tee "$RUNNER_TEMP/gate.out"
+          cat "$RUNNER_TEMP/gate.out" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: gate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: [easyconvert-production]
+    environment: easyconvert-production
+    timeout-minutes: 45
+    concurrency:
+      group: deploy-oci-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      # The commit the images were built from, so `check-staged` verifies that the root-staged deploy script, compose file,
+      # seccomp profile and AppArmor profiles under /opt/easyconvert match the release the image was built with. Empty for a
+      # rollback, which checks out main and invokes `/opt/easyconvert/bin/deploy.sh rollback` via sudo.
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+
+      # The unprivileged runner user has no docker group membership and cannot supply SOURCE_DIR to sudo deploy.sh.
+      # Fail closed before touching secrets or Docker if the root-staged manifests under /opt/easyconvert/{bin,source}
+      # differ from the commit the gate approved.
+      - name: Verify staged host manifests match the checkout
+        if: inputs.action == 'deploy'
+        run: bash deploy/oci/deploy.sh check-staged "$GITHUB_WORKSPACE"
+
+      # The one secret is a KEY=VALUE file. Only the keys of /opt/easyconvert/bin/env-allowlist.txt are kept (a dropped line is
+      # logged by its number, never by any of its text) and the result is a canonical mode 0600 file owned by the runner user in
+      # the job's temporary directory. sudo deploy.sh re-verifies ownership and mode and re-filters it through the root allowlist.
+      - name: Filter the env secret through the allowlist
+        if: inputs.action == 'deploy'
+        env:
+          EASYCONVERT_ENV: ${{ secrets.EASYCONVERT_ENV }}
+        run: |
+          set -euo pipefail
+          [ -n "$EASYCONVERT_ENV" ] || { echo "the environment easyconvert-production has no secret EASYCONVERT_ENV" >&2; exit 1; }
+          temp_dir="$(readlink -f "$RUNNER_TEMP")"
+          rm -f -- "$temp_dir/easyconvert.env"
+          umask 077
+          printf '%s\n' "$EASYCONVERT_ENV" | /opt/easyconvert/bin/deploy.sh filter-env > "$temp_dir/easyconvert.env"
+          echo "ENV_FILE=$temp_dir/easyconvert.env" >> "$GITHUB_ENV"
+
+      # Private GHCR images are pulled inside sudo deploy.sh using an ephemeral root-owned DOCKER_CONFIG directory, so the
+      # unprivileged runner never runs docker or stores registry credentials on disk. The token file is mode 0600 and removed
+      # in the final always() step.
+      - name: Stage the ephemeral GHCR token for deploy
+        if: inputs.action == 'deploy'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$GHCR_TOKEN" ] || { echo "GITHUB_TOKEN is empty" >&2; exit 1; }
+          temp_dir="$(readlink -f "$RUNNER_TEMP")"
+          rm -f -- "$temp_dir/ghcr.token"
+          umask 077
+          printf '%s\n' "$GHCR_TOKEN" > "$temp_dir/ghcr.token"
+          echo "GHCR_TOKEN_FILE=$temp_dir/ghcr.token" >> "$GITHUB_ENV"
+
+      # ANONYMOUS_DAILY_LIMIT is the repository variable that holds the allowance: deploy.sh passes it to the servers, whose pages
+      # and 429 answers both read it at request time. SOURCE_DIR is omitted so sudo deploy.sh reads only root-owned
+      # /opt/easyconvert/source.
+      - name: Deploy, check health, roll back on failure
+        if: inputs.action == 'deploy'
+        env:
+          # The tag of the commit the gate checked, also when main was asked for: main may have moved to a newer build since, and the
+          # staged manifests belong to the commit the gate approved.
+          IMAGE_REF: sha-${{ needs.gate.outputs.commit }}
+          ANONYMOUS_DAILY_LIMIT: ${{ vars.ANONYMOUS_DAILY_LIMIT }}
+          GHCR_USERNAME: ${{ github.actor }}
+        run: exec sudo -n /opt/easyconvert/bin/deploy.sh deploy "$IMAGE_REF"
+
+      - name: Roll back to the previous release
+        if: inputs.action == 'rollback'
+        run: exec sudo -n /opt/easyconvert/bin/deploy.sh rollback
+
+      - name: Remove temporary secret files
+        if: always()
+        run: |
+          temp_dir="$(readlink -f "$RUNNER_TEMP" 2>/dev/null || printf '%s' "$RUNNER_TEMP")"
+          rm -f "$temp_dir/easyconvert.env" "$temp_dir/ghcr.token" "$RUNNER_TEMP/easyconvert.env" "$RUNNER_TEMP/ghcr.token"
+
+  # Pages are rendered per request (`no-store`, entry 370) and sitemap.xml renders per request with
+  # `public, max-age=0, must-revalidate` (entries 370 and 443), so the edge keeps only static files (`/_next/static`, icons,
+  # robots.txt) and revalidated sitemap.xml entries; a purge drops the ones a new release no longer serves. After a deploy or a rollback the whole zone's
+  # cache is purged. It is purged after a deploy that failed and rolled back too, since the new release served pages while it was checked; a
+  # deploy that was cancelled or skipped served none. The job runs on a hosted runner, so the token never reaches the production host;
+  # it can purge the cache of one zone and do nothing else (docs/policy-decisions.md, entry 278).
+  purge-edge-cache:
+    needs: deploy
+    if: always() && (needs.deploy.result == 'success' || needs.deploy.result == 'failure') && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+
+    steps:
+      - name: Purge the edge cache of the zone
+        env:
+          CLOUDFLARE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_TOKEN }}
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_PURGE_TOKEN" ] || [ -z "$CLOUDFLARE_ZONE_ID" ]; then
+            echo "::warning::CLOUDFLARE_PURGE_TOKEN or CLOUDFLARE_ZONE_ID is not set: purge the edge cache by hand, or pages of the previous release stay cached"
+            exit 0
+          fi
+          answer="$(curl -sS --fail-with-body --max-time 30 --retry 3 --retry-all-errors -X POST \
+            -H "Authorization: Bearer $CLOUDFLARE_PURGE_TOKEN" -H 'Content-Type: application/json' \
+            --data '{"purge_everything":true}' \
+            "https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/purge_cache")"
+          if [ "$(jq -r '.success' <<<"$answer")" != "true" ]; then
+            echo "::error::the edge cache was not purged: $(jq -c '.errors' <<<"$answer")"
+            exit 1
+          fi
+          echo "the edge cache of the zone was purged"

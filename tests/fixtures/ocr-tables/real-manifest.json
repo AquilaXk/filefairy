@@ -1,0 +1,219 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "id": "icdar-2013-table-competition-corrected",
+    "title": "ICDAR 2013 Table Competition (Corrected US Government and EU tables with human cell transcriptions)",
+    "url": "https://huggingface.co/datasets/bsmock/ICDAR-2013-Table-Competition-Corrected/resolve/bdb9585690d261e568fd86e3db78df5f24fbf3ae/ICDAR-2013-Table-Competition-Corrected.tar.gz",
+    "terms": "https://huggingface.co/datasets/bsmock/ICDAR-2013-Table-Competition-Corrected/blob/bdb9585690d261e568fd86e3db78df5f24fbf3ae/README.md",
+    "licence": "CDLA-Permissive-2.0",
+    "revision": "bdb9585690d261e568fd86e3db78df5f24fbf3ae",
+    "bytes": 12340973,
+    "sha256": "fbea3d39d186256c56cca5640c197af458d06e1f73210adb78526b92068c193a"
+  },
+  "pages": [
+    {
+      "id": "us-008-p1",
+      "subset": "us-gov",
+      "page": 1,
+      "cellCount": 16,
+      "expectRuledTrigger": false,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-008.pdf",
+        "bytes": 28508,
+        "sha256": "d0b4005d4a2e4f8597d0c3feb20fed9381ec45fccc77a4337b4f6f770f87065b"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-008-str.xml",
+        "bytes": 20107,
+        "sha256": "00b8373d4ef9d53d0bc1e1c03096a0afebc8cea99ce210061481bb08003c049e"
+      }
+    },
+    {
+      "id": "us-008-p3",
+      "subset": "us-gov",
+      "page": 3,
+      "cellCount": 23,
+      "expectRuledTrigger": false,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-008.pdf",
+        "bytes": 28508,
+        "sha256": "d0b4005d4a2e4f8597d0c3feb20fed9381ec45fccc77a4337b4f6f770f87065b"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-008-str.xml",
+        "bytes": 20107,
+        "sha256": "00b8373d4ef9d53d0bc1e1c03096a0afebc8cea99ce210061481bb08003c049e"
+      }
+    },
+    {
+      "id": "us-016-p2",
+      "subset": "us-gov",
+      "page": 2,
+      "cellCount": 16,
+      "expectRuledTrigger": false,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-016.pdf",
+        "bytes": 20491,
+        "sha256": "42ae351aed2a855be7f9c913fe7e279e508e2717b42567b69ac3efe95297ab50"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-016-str.xml",
+        "bytes": 28877,
+        "sha256": "c94b6e284ff0d0bacf634177c909f77f6ba5520796a3e263d72e84ada075087c"
+      }
+    },
+    {
+      "id": "us-028-p2",
+      "subset": "us-gov",
+      "page": 2,
+      "cellCount": 24,
+      "expectRuledTrigger": true,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-028.pdf",
+        "bytes": 32690,
+        "sha256": "df8a50e6b1e0a62ad07d4706d5081b211b7f703359ee2c3c533caaeeb05fc576"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-028-str.xml",
+        "bytes": 22978,
+        "sha256": "7c19e18269baf9dda3100f6e794190398d7054b0ae602cc40d10127884920540"
+      }
+    },
+    {
+      "id": "us-030-p2",
+      "subset": "us-gov",
+      "page": 2,
+      "cellCount": 43,
+      "expectRuledTrigger": false,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-030.pdf",
+        "bytes": 130115,
+        "sha256": "5445100424603942b94d42db86e5cac43ed11a227253483643a51dc7c6b74d53"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-030-str.xml",
+        "bytes": 23950,
+        "sha256": "4cf06c94a95f723c5df4c43361d9de33b07f3aa429676c9175c8ae0f4a2fc658"
+      }
+    },
+    {
+      "id": "us-038-p2",
+      "subset": "us-gov",
+      "page": 2,
+      "cellCount": 16,
+      "expectRuledTrigger": true,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-038.pdf",
+        "bytes": 10915,
+        "sha256": "5d01d12ccc6d5325b96fb181e6f50665e789c8e07da9a6a9c793fa339b841882"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-038-str.xml",
+        "bytes": 4536,
+        "sha256": "b5d88fe41e683593aa3c7250dffd970b18d2d8ecc89dc3585770f07813ac741c"
+      }
+    },
+    {
+      "id": "us-039-p2",
+      "subset": "us-gov",
+      "page": 2,
+      "cellCount": 14,
+      "expectRuledTrigger": true,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-039.pdf",
+        "bytes": 10054,
+        "sha256": "c6965de6d7f3974a3bcd5a5740de46ec7be9e4f39bb12bd6fbfe8e3b42f2e7d2"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-039-str.xml",
+        "bytes": 3951,
+        "sha256": "ddae6cdcb1077c91eebb1da34e16dd4141574d1b0167a9b6b01857b41a1de899"
+      }
+    },
+    {
+      "id": "us-040-p2",
+      "subset": "us-gov",
+      "page": 2,
+      "cellCount": 19,
+      "expectRuledTrigger": true,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-040.pdf",
+        "bytes": 21488,
+        "sha256": "1cb5898d7a461e0761dda75e1d4bfcfb33800a3a874ea5dc2c9c68e70284710e"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-us/us-040-str.xml",
+        "bytes": 6504,
+        "sha256": "84fb57e0b39547b260ee2cf2a16587666899df822e9577e4ee88ee353cab9880"
+      }
+    },
+    {
+      "id": "eu-002-p1",
+      "subset": "eu",
+      "page": 1,
+      "cellCount": 33,
+      "expectRuledTrigger": true,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-eu/eu-002.pdf",
+        "bytes": 129157,
+        "sha256": "c46d1f2dcaebfe96b84d399a608b7b50bb29c6b67dfc9a2dbb5d9d5bd592795b"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-eu/eu-002-str.xml",
+        "bytes": 12082,
+        "sha256": "ede6b3cd20c785c32966bba3074fe3340faf153a7d1e4ddc075e4edd3ff1b4fa"
+      }
+    },
+    {
+      "id": "eu-007-p1",
+      "subset": "eu",
+      "page": 1,
+      "cellCount": 18,
+      "expectRuledTrigger": true,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-eu/eu-007.pdf",
+        "bytes": 28192,
+        "sha256": "643d49e88d3a03dc7c360ab1af4d53ecfd0a409cd818aa835e84da38c55c2bef"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-eu/eu-007-str.xml",
+        "bytes": 57158,
+        "sha256": "d1eabe4ef66de799b672c019a2f2bd1f23ffcd2e8fb030225af193919be9acfd"
+      }
+    },
+    {
+      "id": "eu-008-p1",
+      "subset": "eu",
+      "page": 1,
+      "cellCount": 58,
+      "expectRuledTrigger": true,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-eu/eu-008.pdf",
+        "bytes": 39023,
+        "sha256": "582b1c5724c7dff5bd12123b01447eeff7de1b56946c7f67f1cd46dfb00c72d3"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-eu/eu-008-str.xml",
+        "bytes": 16316,
+        "sha256": "764dd0de58a1c2ab9f557b9cd71b6dc518697af299c8190b9149223ff6594638"
+      }
+    },
+    {
+      "id": "eu-015-p1",
+      "subset": "eu",
+      "page": 1,
+      "cellCount": 38,
+      "expectRuledTrigger": true,
+      "pdf": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-eu/eu-015.pdf",
+        "bytes": 75561,
+        "sha256": "874175bf3dbc1135f8adb556a394ed313bd61df04517a546c5549e0250787b40"
+      },
+      "groundTruthXml": {
+        "entry": "ICDAR-2013-Table-Competition-Corrected/competition-dataset-eu/eu-015-str.xml",
+        "bytes": 59533,
+        "sha256": "718a6937bacd34ff24a921cdf0107921fa8ad6ff2cb1f27ce73a2259ae6e882b"
+      }
+    }
+  ]
+}

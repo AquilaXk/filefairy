@@ -1,0 +1,1015 @@
+name: CI
+
+# One maintainer commits to `main`, and CI runs on every push to it. A push is compared with the commit it replaces
+# (`github.event.before`), so a docs-only push skips the heavy jobs and a push that changes a conversion family measures
+# that family. The `pull_request` trigger is kept for a branch someone proposes; it is compared with its base. A newer
+# push to a pull request cancels the run in progress, and the pushes to `main` queue instead.
+#
+# Wall time is set by the slowest job, so the work is split into jobs of about the same length:
+#   - the unit/integration files by recorded duration (scripts/ci-test-shards.mjs, .github/ci/test-durations.json),
+#   - the registry conformance pairs by recorded duration, in as many parts as keep each part near the tests.
+# Timing-ratio suites (*.perf.test.ts) do not run here: they need a quiet machine and run nightly (nightly.yml).
+#
+# Reference parity: parity-quality measures the quality rows of the families a push changes. Speed parity is not
+# measured here: the nightly run measures every family on main against its recorded history.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Decides whether the push or pull request changes anything but documentation. The heavy jobs wait for it and run only
+  # when `code` is true; `verify` accepts their being skipped only when this job said so.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      # Benchmark families the push or pull request changes (comma list), the conversion families it changes that have no
+      # reference-compared bench rows yet, and whether either is non-empty (see bench/family-map.json).
+      bench_families: ${{ steps.families.outputs.families }}
+      bench_unmapped: ${{ steps.families.outputs.unmapped }}
+      bench_changed: ${{ steps.families.outputs.changed }}
+
+    env:
+      # A file is documentation when it is under docs/ or is a Markdown file outside the directories whose
+      # Markdown the tests, benchmarks and scripts read as input.
+      DOCS_ONLY_DIRECTORY: '^docs/'
+      DOCS_ONLY_MARKDOWN: '\.md$'
+      MARKDOWN_INPUT_DIRECTORIES: '^(tests|src|bench|scripts|docker|public)/'
+      # Generated files that drift tests compare with their generators, and the legal texts that the web build imports and the web image
+      # copies: changing one alone is a code change.
+      GENERATED_DOCS: '^(THIRD_PARTY_NOTICES\.md|docs/configuration\.md|docs/configuration\.example\.env|docs/licensing\.md|docs/legal/.*)$'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      # Entry numbers and the contents of docs/policy-decisions.md are written by hand in many pull requests at once. The
+      # check needs no install and runs here, not in `checks`, because a pull request that changes documentation only
+      # skips `checks` and is the one most likely to edit the policy document.
+      - name: Check the numbering of docs/policy-decisions.md
+        run: node scripts/guard-policy-decisions.mjs
+
+      - name: Decide whether code changed
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          # Fail open: anything but a comparable push or pull request runs the full suite.
+          zero_sha=0000000000000000000000000000000000000000
+          code=true
+          if [ "$EVENT_NAME" = pull_request ]; then base="$PR_BASE_SHA"; else base="$PUSH_BEFORE_SHA"; fi
+          if [ -n "$base" ] && [ "$base" != "$zero_sha" ] && git fetch --no-tags --depth=1 origin "$base"; then
+            changed="$(git diff --name-only "$base" HEAD)"
+            printf 'changed files:\n%s\n' "$changed"
+            if [ -n "$changed" ]; then
+              code=false
+              while IFS= read -r file; do
+                if printf '%s\n' "$file" | grep -Eq "$GENERATED_DOCS"; then code=true; break; fi
+                if printf '%s\n' "$file" | grep -Eq "$DOCS_ONLY_DIRECTORY"; then continue; fi
+                if printf '%s\n' "$file" | grep -Eq "$DOCS_ONLY_MARKDOWN" && ! printf '%s\n' "$file" | grep -Eq "$MARKDOWN_INPUT_DIRECTORIES"; then continue; fi
+                code=true
+                break
+              done <<< "$changed"
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "code changed: $code"
+
+      # Which benchmark families the quality job must measure; the map is bench/family-map.json and the mapper needs no
+      # installed dependencies. The base is the commit a push replaces; for a pull request, the first parent of the merge
+      # commit under test, since the event's base sha can be another commit of main and a diff against it counts the
+      # commits between the two as changes of this pull request.
+      - name: Map changed paths to benchmark families
+        id: families
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          ALL_BENCH_FAMILIES: image,video,audio,ocr,document,compression,pdf-ops,data,ebook,font,cad,raw,vector,vectorize,hdr-image
+        run: |
+          families=""
+          unmapped=""
+          zero_sha=0000000000000000000000000000000000000000
+          if [ "$EVENT_NAME" = pull_request ]; then
+            parent="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
+            base="${parent:-$PR_BASE_SHA}"
+          else
+            base="$PUSH_BEFORE_SHA"
+          fi
+          if [ -n "$base" ] && [ "$base" != "$zero_sha" ] && git fetch --no-tags --depth=1 origin "$base"; then
+            mapped="$(git diff --name-only "$base" HEAD | PR_BASE_SHA="$base" node scripts/ci-parity-families.mjs)"
+            printf '%s\n' "$mapped"
+            families="$(printf '%s\n' "$mapped" | sed -n 's/^families=//p')"
+            unmapped="$(printf '%s\n' "$mapped" | sed -n 's/^unmapped=//p')"
+          else
+            # Fail open: without a comparable base, measure every family.
+            families="$ALL_BENCH_FAMILIES"
+          fi
+          changed=false
+          if [ -n "$families" ] || [ -n "$unmapped" ]; then changed=true; fi
+          {
+            echo "families=$families"
+            echo "unmapped=$unmapped"
+            echo "changed=$changed"
+          } >> "$GITHUB_OUTPUT"
+          echo "benchmark families: ${families:-none}; without bench rows: ${unmapped:-none}"
+
+  # Static gates that need no external tools: the anti-cheat scan, the code-smell ratchet, the linter and the production build (which
+  # type-checks). They run in their own job so the tool install does not delay them.
+  checks:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify test integrity and anti-cheating guards
+        run: npm run guard:anti-cheat
+
+      # Regenerates the TypeScript and Python SDKs from the served OpenAPI document and fails when sdk/ differs. The Python generator
+      # is installed from sdk/python/generator-requirements.txt (pinned with hashes) into a virtual environment, which the Python SDK
+      # round trip then reuses.
+      - name: Check the generated SDKs against the OpenAPI document
+        run: |
+          npm run sdk:check
+          EASYCONVERT_SDK_PYTHON_REQUIRED=1 npx vitest run tests/sdk-python-roundtrip.test.ts --maxWorkers=2
+
+      - name: Gate new code smells against the shrinking baseline
+        run: npm run guard:code-smells
+
+      # --update --allow-growth in a change would pass the step above, so the baseline is also compared with the base
+      # branch's copy per file and rule (a rename passes). The base is the commit a push replaces, or the first parent of
+      # the merge commit a pull request tested, not the branch as it is now. A push without a comparable base is skipped.
+      - name: Check the code-smell baseline does not grow against the base branch
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          zero_sha=0000000000000000000000000000000000000000
+          if [ "$EVENT_NAME" = pull_request ]; then
+            parent="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
+            parent="${parent:-$EVENT_BASE_SHA}"
+          else
+            parent="$PUSH_BEFORE_SHA"
+          fi
+          if [ -z "$parent" ] || [ "$parent" = "$zero_sha" ] || ! git fetch --no-tags --depth=1 origin "$parent"; then
+            echo "skipped: no comparable base commit"
+            exit 0
+          fi
+          git show "$parent:.github/code-smell-baseline.json" > "$RUNNER_TEMP/base-code-smell-baseline.json" 2>/dev/null || rm -f "$RUNNER_TEMP/base-code-smell-baseline.json"
+          npm run guard:code-smells -- --check-base "$RUNNER_TEMP/base-code-smell-baseline.json"
+
+      # The licence gate runs only when the dependency set or the notices tooling changes: an unchanged
+      # lockfile cannot bring in a new licence.
+      - name: Decide whether dependencies changed
+        id: deps
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          DEPENDENCY_PATHS: '^(package\.json|package-lock\.json|licenses\.allow\.json|THIRD_PARTY_NOTICES\.md|scripts/third-party-notices\.mjs|scripts/lib/spdx-policy\.mjs)$'
+        run: |
+          # Fail open: when the base commit cannot be compared, run the gate.
+          zero_sha=0000000000000000000000000000000000000000
+          changed=true
+          if [ "$EVENT_NAME" = pull_request ]; then base="$PR_BASE_SHA"; else base="$PUSH_BEFORE_SHA"; fi
+          if [ -n "$base" ] && [ "$base" != "$zero_sha" ] && git fetch --no-tags --depth=1 origin "$base"; then
+            if ! git diff --name-only "$base" HEAD | grep -Eq "$DEPENDENCY_PATHS"; then
+              changed=false
+              echo "skipped: no dependency changes"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+      - name: Verify third-party notices and dependency licences
+        if: steps.deps.outputs.changed == 'true'
+        run: npm run licenses:check
+
+      - name: Verify lockfile integrity, pin digests, and dev dependency licences
+        run: npm run guard:lockfile
+
+      - name: Run Semgrep SAST scan (source, scripts, deploy, and Dockerfiles)
+        shell: bash
+        run: |
+          set -euo pipefail
+          df_stage="$(mktemp -d)"
+          trap 'rm -rf "${df_stage:?}"' EXIT
+          for df in Dockerfile Dockerfile.*; do
+            [ -f "$df" ] || continue
+            if [ "$df" = "Dockerfile" ]; then
+              cp "$df" "$df_stage/Dockerfile"
+            else
+              cp "$df" "$df_stage/${df#Dockerfile.}.dockerfile"
+            fi
+          done
+          semgrep_image="semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062"
+          docker run --rm \
+            -v "$PWD:/src:ro" \
+            -w /src \
+            "$semgrep_image" \
+            semgrep scan --no-git-ignore --strict --config p/nodejs --config p/typescript --timeout 120 --metrics=off --error /src/src /src/scripts /src/deploy
+          # Dockerfile scan runs without --strict because Semgrep's Dockerfile parser flags valid ARG-expanded ENV and bracketed grep regexes as partial parses.
+          docker run --rm \
+            -v "$df_stage:/dockerfiles:ro" \
+            -w /dockerfiles \
+            "$semgrep_image" \
+            semgrep scan --no-git-ignore --config p/dockerfile --timeout 120 --metrics=off --error /dockerfiles
+
+      - name: Run linter
+        run: npm run lint
+
+      - name: Build application
+        run: npm run build
+
+  # The unit and integration suites, in shards of about equal recorded duration.
+  tests:
+    name: tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [changes, sharp-libvips]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    # A shard takes 10 to 13 minutes; the limit only has to catch a hang, not a slow runner.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+
+    # Real Redis for the queue suites that exercise Lua transitions, heartbeats,
+    # and stall recovery (an in-process mock cannot execute Lua).
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The library the worker image ships (Dockerfile.worker, stage 4c), not the copy of the npm package.
+      - name: Use the libvips of the worker image
+        uses: ./.github/actions/sharp-libvips
+
+      # The suite of the 169 test files that start LibreOffice is the one the worker image ships (26.8.3.1, entry 383), not the runner's 24.2.
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+        with:
+          libreoffice: 'true'
+
+      # Test files read real-world corpus files; fetch them here, not inside a test's timeout (scripts/prefetch-test-samples.ts).
+      - name: Fetch the corpus files the tests read
+        uses: ./.github/actions/test-samples
+
+      # The planner leaves out the registry conformance gate (its own jobs) and the timing suites (nightly). The JSON report
+      # holds the wall time of every file; the upload below keeps it, so the plan's duration table is refreshed from real CI
+      # numbers with `node scripts/ci-test-shards.mjs --update <reports>` (the reports of the shards of one run). Each shard
+      # also writes V8 LCOV coverage (`lcov-tests-<shard>.info`) for the `coverage` merge job.
+      - name: Run unit and integration tests
+        env:
+          ORACLE_STRICT_MODE: "1"
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ strategy.job-total }}
+          TEST_REPORT: ${{ runner.temp }}/test-report-${{ matrix.shard }}.json
+          COVERAGE_DIR: ${{ runner.temp }}/coverage-tests-${{ matrix.shard }}
+        run: |
+          mapfile -t files < <(node scripts/ci-test-shards.mjs "$SHARD" "$SHARD_COUNT")
+          echo "shard $SHARD/$SHARD_COUNT: ${#files[@]} files"
+          npx --no-install vitest run "${files[@]}" --testTimeout=15000 --reporter=default --reporter=json --outputFile.json="$TEST_REPORT" --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-tests-$SHARD.info"
+
+      - name: Upload the per-file durations
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-report-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-report-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload shard LCOV coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-shard-tests-${{ matrix.shard }}
+          path: ${{ runner.temp }}/coverage-tests-${{ matrix.shard }}/lcov-tests-${{ matrix.shard }}.info
+          if-no-files-found: error
+          retention-days: 7
+
+  conformance:
+    name: conformance (${{ matrix.part }}/${{ strategy.job-total }})
+    needs: [changes, sharp-libvips]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The library the worker image ships (Dockerfile.worker, stage 4c), not the copy of the npm package.
+      - name: Use the libvips of the worker image
+        uses: ./.github/actions/sharp-libvips
+
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+        with:
+          libreoffice: 'true'
+
+      # Test files read real-world corpus files; fetch them here, not inside a test's timeout (scripts/prefetch-test-samples.ts).
+      - name: Fetch the corpus files the tests read
+        uses: ./.github/actions/test-samples
+
+      # Every advertised registry pair through a real engine run; each part covers a disjoint share of the
+      # pairs (CONFORMANCE_PART), packed by recorded duration (.github/ci/conformance-durations.json), and part 1 also
+      # runs the registry-wide checks. The part writes what each of its keys cost; the upload below keeps it, so the
+      # table is refreshed from real CI numbers with `node scripts/ci-conformance-parts.mjs --update <recordings>`.
+      - name: Run the registry conformance gate
+        env:
+          ORACLE_STRICT_MODE: "1"
+          PART: ${{ matrix.part }}
+          CONFORMANCE_PART: ${{ matrix.part }}/${{ strategy.job-total }}
+          CONFORMANCE_DURATIONS_OUT: ${{ runner.temp }}/conformance-part-${{ matrix.part }}.json
+          COVERAGE_DIR: ${{ runner.temp }}/coverage-conformance-${{ matrix.part }}
+        run: |
+          npx --no-install vitest run tests/registry-engine-conformance.test.ts --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-conformance-$PART.info"
+
+      - name: Upload the recorded durations
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: conformance-durations-${{ matrix.part }}
+          path: ${{ runner.temp }}/conformance-part-${{ matrix.part }}.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload conformance part LCOV coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-shard-conformance-${{ matrix.part }}
+          path: ${{ runner.temp }}/coverage-conformance-${{ matrix.part }}/lcov-conformance-${{ matrix.part }}.info
+          if-no-files-found: error
+          retention-days: 7
+
+  # The checks that need both the tools and Redis and are not part of the shards.
+  integration:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    # Real Redis for the queue suites that exercise Lua transitions, heartbeats,
+    # and stall recovery (an in-process mock cannot execute Lua).
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    # Dummy credentials of the throwaway S3 test server started below (the only job that starts it), shared by
+    # the step that starts it and by the storage tests that read STORAGE_TEST_S3_*.
+    env:
+      STORAGE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+      STORAGE_TEST_S3_ACCESS_KEY_ID: ci-s3-access-key
+      STORAGE_TEST_S3_SECRET_ACCESS_KEY: ci-s3-secret-key
+      STORAGE_TEST_S3_BUCKET: easyconvert-client-test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+        with:
+          s3-test-server: 'true'
+          libreoffice: 'true'
+
+      # Test files read real-world corpus files; fetch them here, not inside a test's timeout (scripts/prefetch-test-samples.ts).
+      - name: Fetch the corpus files the tests read
+        uses: ./.github/actions/test-samples
+
+      # The storage tests that need a server this repository did not write. They are not in the shards
+      # (scripts/ci-test-shards.mjs), so this is the one job that starts the S3 test server; with
+      # ORACLE_STRICT_MODE a missing server is a failure, not a skip.
+      - name: Run the S3 storage tests against the real server
+        env:
+          ORACLE_STRICT_MODE: "1"
+          COVERAGE_DIR: ${{ runner.temp }}/coverage-integration-s3
+          COVERAGE_PARTS_DIR: ${{ runner.temp }}/coverage-integration-parts
+        run: |
+          npx --no-install vitest run tests/s3-minio-integration.test.ts tests/s3-object-client.test.ts --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+          mkdir -p "$COVERAGE_PARTS_DIR"
+          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-s3.info"
+
+      # The worker image ships only the pinned upstream 7-Zip build, so run the archive suites
+      # against that exact binary too.
+      - name: Install the pinned upstream 7-Zip
+        id: seven-zip
+        uses: ./.github/actions/pinned-7zip
+
+      - name: Run archive tests against pinned 7-Zip
+        env:
+          ORACLE_STRICT_MODE: "1"
+          P7ZIP_PATH: ${{ steps.seven-zip.outputs.path }}
+          COVERAGE_DIR: ${{ runner.temp }}/coverage-integration-archive
+          COVERAGE_PARTS_DIR: ${{ runner.temp }}/coverage-integration-parts
+        # The nightly speed suites are left out here, as the shard planner leaves them out.
+        run: |
+          shopt -s nullglob
+          files=()
+          for file in tests/*archive* tests/*7z* tests/*rar* tests/worker-seven-zip-packaging.test.ts; do
+            [[ "$file" == *.perf.* ]] || files+=("$file")
+          done
+          npx --no-install vitest run "${files[@]}" --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+          mkdir -p "$COVERAGE_PARTS_DIR"
+          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-archive.info"
+
+      # Kept separate from `npm test`: some suites assume no Redis is configured. Each registered suite in
+      # package.json#scripts['test:redis'] runs with isolated V8 LCOV output and merges into one report.
+      - name: Run Redis-mode queue tests
+        env:
+          REDIS_URL: redis://127.0.0.1:6379
+          COVERAGE_PARTS_DIR: ${{ runner.temp }}/coverage-integration-parts
+        run: |
+          mkdir -p "$COVERAGE_PARTS_DIR"
+          node scripts/ci-run-redis-tests.mjs --coverage-out "$COVERAGE_PARTS_DIR/lcov-integration-redis.info"
+
+      # The Parquet writer writes ZSTD pages through node:zlib, which has zstd from Node 22.15 (the job runs Node 24). The
+      # file is kept out of the shards (scripts/ci-test-shards.mjs) and runs here, last, in strict mode, so a runtime
+      # without zstd fails the ZSTD rows instead of skipping them.
+      - name: Run the Parquet writer conformance with ZSTD pages
+        env:
+          ORACLE_STRICT_MODE: "1"
+          COVERAGE_DIR: ${{ runner.temp }}/coverage-integration-parquet
+          COVERAGE_PARTS_DIR: ${{ runner.temp }}/coverage-integration-parts
+        run: |
+          npx --no-install vitest run tests/parquet-writer-conformance.test.ts --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+          mkdir -p "$COVERAGE_PARTS_DIR"
+          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-parquet.info"
+
+      - name: Merge integration LCOV coverage
+        env:
+          COVERAGE_PARTS_DIR: ${{ runner.temp }}/coverage-integration-parts
+          COVERAGE_OUT_DIR: ${{ runner.temp }}/coverage-integration
+        run: |
+          mkdir -p "$COVERAGE_OUT_DIR"
+          node scripts/ci-merge-lcov.mjs \
+            --input-dir "$COVERAGE_PARTS_DIR" \
+            --expected 4 \
+            --out "$COVERAGE_OUT_DIR/lcov-integration.info"
+
+      - name: Upload integration LCOV coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-shard-integration
+          path: ${{ runner.temp }}/coverage-integration/lcov-integration.info
+          if-no-files-found: error
+          retention-days: 7
+
+  # Builds the worker image and proves the container hardening from inside a container started with the
+  # compose security settings (scripts/verify-worker-container.sh). It runs in parallel with the other
+  # jobs and does the work only when a file that affects the image, its compose settings or the sandbox
+  # changed; otherwise it succeeds at once, so `verify` can always require it.
+  #
+  # The layer cache of the image is kept in the container registry of the repository (ghcr.io/<owner>/<repo>-worker:buildcache),
+  # not in the Actions cache, whose 10 GB limit the layers filled and evicted the sample, tool and dependency caches with. Only a
+  # push to main writes it (`packages: write` is used by that login alone), so a pull request cannot pollute it. The package is
+  # private (docs/policy-decisions.md, entry 389): a push and a pull request from this repository log in with the workflow token,
+  # which reads the packages that name the repository; a pull request from a fork has no token that can, and builds without the
+  # cache. A cache that is not there (the first run, a fork) is a build without cache, not a failure.
+  container:
+    needs: sharp-libvips
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+
+    env:
+      # Files whose change can alter the worker container or its sandbox.
+      CONTAINER_PATHS: '^(Dockerfile\.worker$|docker/|docker-compose[^/]*\.yml$|native/|scripts/(install-[^/]*\.sh$|[^/]*-patches/|vtracer-pixels/|vtracer-notices/|oxipng-notices/|pandoc-notices/|quantizr-pixels/|avifenc/|cjpegli/|lib/djvulibre-gates\.sh$|verify-worker-container\.sh$|verify-imagemagick-policy\.sh$|worker-healthcheck\.js$)|src/lib/security/process-sandbox\.ts$|\.github/workflows/ci\.yml$|\.github/actions/)'
+      WORKER_IMAGE: easyconvert-worker:ci
+      REDIS_PORT: '6379'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Decide whether the container changed
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          # Fail open: when the base commit cannot be compared, run the checks.
+          zero_sha=0000000000000000000000000000000000000000
+          relevant=true
+          if [ "$EVENT_NAME" = pull_request ]; then base="$PR_BASE_SHA"; else base="$PUSH_BEFORE_SHA"; fi
+          if [ -n "$base" ] && [ "$base" != "$zero_sha" ] && git fetch --no-tags --depth=1 origin "$base"; then
+            changed="$(git diff --name-only "$base" HEAD)"
+            printf 'changed files:\n%s\n' "$changed"
+            if printf '%s\n' "$changed" | grep -Eq "$CONTAINER_PATHS"; then
+              echo "container paths changed: running the container checks"
+            else
+              relevant=false
+              echo "skipped: no container changes"
+            fi
+          else
+            echo "no comparable base commit: running the container checks"
+          fi
+          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+
+      # The in-container `unshare -r -n` needs unprivileged user namespaces; recent runner images restrict
+      # them for AppArmor-confined programs by default.
+      - name: Allow unprivileged user namespaces
+        if: steps.changes.outputs.relevant == 'true'
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.changes.outputs.relevant == 'true'
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to the container registry
+        if: steps.changes.outputs.relevant == 'true' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Find the layer cache
+        id: layer-cache
+        if: steps.changes.outputs.relevant == 'true'
+        shell: bash
+        run: |
+          # Pin the worker package repo independently of the GitHub repository name (matching deploy-oci.yml and nightly.yml).
+          ref="ghcr.io/aquilaxk/easyconvert-worker:buildcache"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect "$ref" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "layer cache: $ref"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "layer cache: none at $ref (not written yet, or this run cannot read the private package): building without it"
+          fi
+
+      # The sharplibvips stage is the build the sharp-libvips job made from the same stage and keeps in the cache, so the image
+      # is not built a second time for it; the runtime stage copies and checks it as in any other build.
+      - name: Compute the cache key of the libvips build
+        id: libvips-key
+        if: steps.changes.outputs.relevant == 'true'
+        run: echo "key=$(bash docker/sharp-libvips/cache-key.sh .)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the libvips build
+        if: steps.changes.outputs.relevant == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/sharp-libvips
+          key: ${{ steps.libvips-key.outputs.key }}
+          fail-on-cache-miss: true
+
+      # A cache entry is trusted by its key, so the build context is checked before the image build mounts it.
+      - name: Check the libvips build
+        if: steps.changes.outputs.relevant == 'true'
+        run: bash docker/sharp-libvips/check-build-output.sh "$RUNNER_TEMP/sharp-libvips"
+
+      - name: Build the worker image
+        if: steps.changes.outputs.relevant == 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.worker
+          build-contexts: sharplibvips=${{ runner.temp }}/sharp-libvips
+          load: true
+          tags: ${{ env.WORKER_IMAGE }}
+          cache-from: ${{ steps.layer-cache.outputs.found == 'true' && format('type=registry,ref={0}', steps.layer-cache.outputs.ref) || '' }}
+          cache-to: ${{ github.event_name == 'push' && format('type=registry,ref={0},mode=max', steps.layer-cache.outputs.ref) || '' }}
+
+      # Redis runs as the compose service so the worker container can reach it over the project network.
+      - name: Start Redis
+        if: steps.changes.outputs.relevant == 'true'
+        shell: bash
+        run: |
+          docker compose up -d redis
+          for attempt in $(seq 1 30); do
+            if [ "$(docker compose exec -T redis redis-cli ping 2>/dev/null)" = PONG ]; then exit 0; fi
+            sleep 1
+          done
+          echo "Redis did not answer PING after 30 attempts" >&2
+          docker compose logs redis >&2
+          exit 1
+
+      # The worker service from docker-compose.yml (read_only, cap_drop ALL, no-new-privileges, the seccomp
+      # profile, nodev/noexec tmpfs), run against the image built above.
+      - name: Verify the hardened worker container
+        if: steps.changes.outputs.relevant == 'true'
+        shell: bash
+        run: |
+          override="$RUNNER_TEMP/compose.ci-image.yml"
+          printf 'services:\n  worker:\n    image: %s\n    pull_policy: never\n' "$WORKER_IMAGE" > "$override"
+          redis_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' easyconvert-redis)"
+          echo "Redis container address: $redis_ip"
+          docker compose -f docker-compose.yml -f "$override" run --rm --no-deps -T \
+            -e VERIFY_REDIS_HOST="$redis_ip" -e VERIFY_REDIS_PORT="$REDIS_PORT" -e VERIFY_LIBREOFFICE=1 \
+            -v "$PWD/scripts/verify-worker-container.sh:/verify.sh:ro" \
+            --entrypoint /bin/bash worker /verify.sh | tee "$RUNNER_TEMP/verify-worker-container.log"
+
+      - name: Publish the verification output
+        if: always() && steps.changes.outputs.relevant == 'true'
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/verify-worker-container.log" ]; then
+            { echo '### Worker container verification'; echo '```'; cat "$RUNNER_TEMP/verify-worker-container.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Show container state after a failure
+        if: failure() && steps.changes.outputs.relevant == 'true'
+        shell: bash
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color redis
+
+      - name: Stop Redis
+        if: always() && steps.changes.outputs.relevant == 'true'
+        run: docker compose down --volumes
+
+  # Reference parity, quality half: the changed families' quality rows (BD-rate, CER, F1, size, SSIM/PSNR) against the
+  # reference tools, on the quick subset of each family (QUICK_SUBSET in bench/config.ts). The reference side is
+  # deterministic for fixed tool versions, so it is read from the cache the nightly run keeps; ours is measured here.
+  # Runs only when a conversion family changed; no label excuses the verdict (scripts/ci-parity-policy.mjs).
+  parity-quality:
+    name: parity quality
+    needs: [changes, sharp-libvips]
+    if: needs.changes.outputs.bench_changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    env:
+      ORACLE_STRICT_MODE: "1"
+      BENCH_FAMILIES: ${{ needs.changes.outputs.bench_families }}
+      BENCH_UNMAPPED: ${{ needs.changes.outputs.bench_unmapped }}
+      # The families whose rows start the office suite (docs/policy-decisions.md, entry 386).
+      OFFICE_FAMILIES: document,data,cad
+      # Measured with the heap bound the service runs with (docker-compose.yml), so a photograph's AVIF is encoded on the threads
+      # the worker leases (src/lib/conversions/image-threads.ts), as in the nightly speed job.
+      MALLOC_ARENA_MAX: "2"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      # A family with no reference-compared rows cannot be judged, so a change to it cannot merge until the same
+      # change adds the rows and points its entry in bench/family-map.json at them.
+      - name: Require bench rows for every changed conversion family
+        if: env.BENCH_UNMAPPED != ''
+        run: |
+          for family in ${BENCH_UNMAPPED//,/ }; do
+            echo "::error::add reference-compared bench rows for $family"
+          done
+          exit 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The library the worker image ships (Dockerfile.worker, stage 4c), not the copy of the npm package.
+      - name: Use the libvips of the worker image
+        uses: ./.github/actions/sharp-libvips
+
+      # Installed, not made the suite of the job: the office families run on it in their own step, and the other families keep the runner's, so the
+      # fingerprint of the reference tools below (every tool's version, soffice included) stays the one the nightly run saved its cache under.
+      - name: Install tools and start test services
+        uses: ./.github/actions/ci-setup
+        with:
+          libreoffice: 'true'
+          libreoffice-activate: 'false'
+
+      - name: Fingerprint the reference tools
+        id: tools
+        run: |
+          echo "fingerprint=$(npx --no-install tsx bench/run.ts --print-tool-fingerprint)" >> "$GITHUB_OUTPUT"
+          echo "office-fingerprint=$(PATH="/opt/libreoffice26.8/program:$PATH" SOFFICE_PATH=/opt/libreoffice26.8/program/soffice npx --no-install tsx bench/run.ts --print-tool-fingerprint)" >> "$GITHUB_OUTPUT"
+
+      # Read-only: the nightly run on main writes this cache (a pull request cannot save into main's scope).
+      - name: Restore the reference measurements
+        uses: ./.github/actions/bench-ref-cache
+        with:
+          fingerprint: ${{ steps.tools.outputs.fingerprint }}
+          office-fingerprint: ${{ steps.tools.outputs.office-fingerprint }}
+
+      # The public sample sets the quick subset reads (bench/corpus/remote-manifest.json), checked against their digests.
+      - name: Restore the public samples
+        uses: ./.github/actions/bench-corpora
+        with:
+          families: ${{ env.BENCH_FAMILIES }}
+          scope: parity-quality
+
+      # A quality entry the change adds or edits in bench/parity-gaps.json is backed by the baseline of the base: it may not
+      # record a value worse than the baseline held the row to. The base is the first parent of the merge commit this job
+      # tested; only its files are read, from git: the two of the runner's rows and the two of the office rows (entry 386).
+      - name: Read the gap file and the baseline of the base
+        id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          zero_sha=0000000000000000000000000000000000000000
+          if [ "$EVENT_NAME" = pull_request ]; then
+            parent="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
+            parent="${parent:-$EVENT_BASE_SHA}"
+          else
+            parent="$PUSH_BEFORE_SHA"
+          fi
+          # A push with no comparable base (a new branch) is judged against its own parent.
+          if [ -z "$parent" ] || [ "$parent" = "$zero_sha" ]; then parent="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"; fi
+          git fetch --no-tags --depth=1 origin "$parent"
+          mkdir -p ab-base-files
+          git show "$parent:bench/parity-gaps.json" > ab-base-files/parity-gaps.json
+          git show "$parent:bench/baseline.json" > ab-base-files/baseline.json
+          git show "$parent:bench/parity-gaps-office-image.json" > ab-base-files/parity-gaps-office-image.json
+          git show "$parent:bench/baseline-office-image.json" > ab-base-files/baseline-office-image.json
+          echo "the base is $parent"
+
+      # The families that start the office suite (OFFICE_FAMILIES) are measured on the suite the worker image ships, against the baseline and the gap
+      # file recorded there; the others keep the runner's tools and bench/baseline.json.
+      - name: Split the changed families by the suite they run on
+        id: split
+        run: |
+          office=() ; rest=()
+          for family in ${BENCH_FAMILIES//,/ }; do
+            case ",$OFFICE_FAMILIES," in
+              *",$family,"*) office+=("$family") ;;
+              *) rest+=("$family") ;;
+            esac
+          done
+          echo "office=$(IFS=,; echo "${office[*]}")" >> "$GITHUB_OUTPUT"
+          echo "rest=$(IFS=,; echo "${rest[*]}")" >> "$GITHUB_OUTPUT"
+          echo "office families: ${office[*]:-none}; other families: ${rest[*]:-none}"
+
+      # The run exits 1 for a regression against our own baseline and 3 for a row below the reference; the verdict
+      # file it leaves is what the policy step below reads, so this step never fails the job by itself.
+      - name: Measure quality against the reference tools
+        id: bench
+        if: steps.split.outputs.rest != ''
+        env:
+          REST_FAMILIES: ${{ steps.split.outputs.rest }}
+        run: |
+          set +e
+          npm run bench:quality -- --parity --quality-only --quick --family "$REST_FAMILIES" --out bench-results/runner --base-gaps ab-base-files/parity-gaps.json --base-baseline ab-base-files/baseline.json
+          code=$?
+          echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+          echo "benchmark exit code: $code"
+          exit 0
+
+      # The office suite of the worker image first on the PATH and in SOFFICE_PATH, for this step only: both sides of a row meet it. The
+      # nightly office shard saves its 26.8 reference measurements under office-fingerprint, restored into .bench-cache above.
+      - name: Measure quality of the office families on the suite of the worker image
+        id: bench-office
+        if: steps.split.outputs.office != ''
+        env:
+          OFFICE_SELECTED: ${{ steps.split.outputs.office }}
+        run: |
+          set +e
+          export PATH="/opt/libreoffice26.8/program:$PATH" SOFFICE_PATH=/opt/libreoffice26.8/program/soffice
+          soffice --headless --version
+          npm run bench:quality -- --parity --quality-only --quick --family "$OFFICE_SELECTED" --out bench-results/office-image --baseline bench/baseline-office-image.json --gaps bench/parity-gaps-office-image.json --base-gaps ab-base-files/parity-gaps-office-image.json --base-baseline ab-base-files/baseline-office-image.json
+          code=$?
+          echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+          echo "benchmark exit code: $code"
+          exit 0
+
+      - name: Publish the parity table
+        if: always()
+        run: |
+          for part in runner office-image; do
+            if [ -f "bench-results/$part/parity-verdict.md" ]; then
+              { echo "### Reference parity: quality ($part)"; cat "bench-results/$part/parity-verdict.md"; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      - name: Upload the benchmark report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: parity-quality-results
+          path: bench-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # One verdict per run the job made: a run that left no file fails here.
+      - name: Apply the parity verdict
+        env:
+          REST_FAMILIES: ${{ steps.split.outputs.rest }}
+          OFFICE_SELECTED: ${{ steps.split.outputs.office }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const policy = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci-parity-policy.mjs`);
+            const runs = [];
+            if (process.env.REST_FAMILIES) runs.push('bench-results/runner/parity-verdict.json');
+            if (process.env.OFFICE_SELECTED) runs.push('bench-results/office-image/parity-verdict.json');
+            for (const runFilePath of runs) {
+              core.info(`verdict of ${runFilePath}`);
+              policy.applyParityVerdict({ core, fs: require('node:fs'), runFilePath });
+            }
+
+  # The libvips the worker image ships, built when its cache key is not in the cache (.github/workflows/sharp-libvips.yml). It
+  # runs on every event: a key in the cache costs a lookup, and the jobs that convert pictures wait for it.
+  sharp-libvips:
+    uses: ./.github/workflows/sharp-libvips.yml
+
+  # Merges the per-shard V8 LCOV reports from the 8 test shards, 4 conformance parts, and the integration job
+  # into one repository-relative `coverage/lcov.info` artifact with fail-closed shard count and path validation,
+  # then runs the CI SonarCloud scanner (docs/policy-decisions.md, entries 507, 508, and 565).
+  coverage:
+    needs: [changes, tests, conformance, integration]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Download shard LCOV reports
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-shard-*
+          path: ${{ runner.temp }}/coverage-shards
+          merge-multiple: true
+
+      - name: Merge and validate LCOV coverage
+        shell: bash
+        run: |
+          node scripts/ci-merge-lcov.mjs \
+            --input-dir "$RUNNER_TEMP/coverage-shards" \
+            --expected 13 \
+            --out coverage/lcov.info \
+            --summary-json coverage/coverage-summary.json \
+            --summary-md "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload merged LCOV coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-lcov
+          path: |
+            coverage/lcov.info
+            coverage/coverage-summary.json
+          if-no-files-found: error
+          retention-days: 14
+
+      # Pass the latest v* release tag as sonar.projectVersion so SonarCloud's Previous Version New Code period advances with releases.
+      - name: Resolve SonarCloud project version
+        id: sonar-version
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+          if [ -z "$version" ]; then
+            version="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version)")"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "SonarCloud project version: $version"
+
+      - name: Scan and report coverage to SonarCloud
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        with:
+          args: -Dsonar.projectVersion=${{ steps.sonar-version.outputs.version }}
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  # The required check. The heavy jobs may be skipped only when `changes` found documentation-only edits; any
+  # other skipped, cancelled or failed job fails the gate. Parity quality runs when a conversion family changed.
+  verify:
+    if: always()
+    needs: [changes, sharp-libvips, checks, tests, conformance, integration, coverage, container, parity-quality]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass, or to be skipped for a documentation-only change
+        env:
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          BENCH_CHANGED: ${{ needs.changes.outputs.bench_changed }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SHARP_LIBVIPS_RESULT: ${{ needs.sharp-libvips.result }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          TESTS_RESULT: ${{ needs.tests.result }}
+          CONFORMANCE_RESULT: ${{ needs.conformance.result }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
+          COVERAGE_RESULT: ${{ needs.coverage.result }}
+          CONTAINER_RESULT: ${{ needs.container.result }}
+          PARITY_QUALITY_RESULT: ${{ needs.parity-quality.result }}
+        run: |
+          echo "code changed: $CODE_CHANGED, conversion family changed: $BENCH_CHANGED"
+          echo "changes: $CHANGES_RESULT, sharp-libvips: $SHARP_LIBVIPS_RESULT, checks: $CHECKS_RESULT, tests: $TESTS_RESULT, conformance: $CONFORMANCE_RESULT, integration: $INTEGRATION_RESULT, coverage: $COVERAGE_RESULT, container: $CONTAINER_RESULT, parity quality: $PARITY_QUALITY_RESULT"
+          failed=0
+          if [ "$CHANGES_RESULT" != success ] || [ "$SHARP_LIBVIPS_RESULT" != success ] || [ "$CONTAINER_RESULT" != success ]; then failed=1; fi
+          # The expected result of the heavy jobs follows from the filter's verdict alone.
+          case "$CODE_CHANGED" in
+            true) expected=success ;;
+            false) expected=skipped ;;
+            *) expected=none; failed=1 ;;
+          esac
+          for result in "$CHECKS_RESULT" "$TESTS_RESULT" "$CONFORMANCE_RESULT" "$INTEGRATION_RESULT" "$COVERAGE_RESULT"; do
+            if [ "$result" != "$expected" ]; then failed=1; fi
+          done
+          # Parity quality runs when the push or pull request changes a conversion family, and on nothing else.
+          quality_expected=skipped
+          if [ "$BENCH_CHANGED" = true ]; then quality_expected=success; fi
+          if [ "$PARITY_QUALITY_RESULT" != "$quality_expected" ]; then failed=1; fi
+          if [ "$failed" != 0 ]; then
+            echo "::error::a required job did not finish as expected"
+            exit 1
+          fi

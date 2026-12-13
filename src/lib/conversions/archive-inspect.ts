@@ -1,0 +1,709 @@
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { recordEngineOutput } from '../engine-output';
+import {
+  ArchiveEncryptedHeaderError,
+  ArchiveEntryMetadata,
+  ArchiveInspectResponse,
+  ConversionFailedError,
+  ConversionOptions,
+  CorruptStreamError,
+  DecompressionLimitError,
+} from '../types';
+import {
+  UnsafeArchiveError,
+  assertListingResourceCaps,
+  inspectedKindOf,
+  listingBufferLimit,
+  parse7zTechnicalListing,
+  stripSevenZipPasswordPrompt,
+  summarizeInspectionSafety,
+  unpackedBytesCap,
+  unpackedBytesCapError,
+} from './archive-extraction-safety';
+import { decompressBzip2Async } from './bzip2';
+import { bzip2ListingFailure } from './archive-wrapper-sources';
+import { inspectLzSource, isRarArchive, isSevenZipArchive, isZipArchive, sniffLzSource, type InspectionBody } from './archive-inspection-sources';
+import { InflateBudget, inflateRawSalvage } from './bounded-inflate';
+import { RAR4_FILE_FLAG_UNICODE, decodeRar4FileName, readRar4BlockHeader } from './archive-rar4-name';
+import { createZipBuffer, ZIP_DEFAULT_LEVEL } from './zip-writer';
+import { readZipCentralDirectoryLocation, trySalvageZipLocalHeader } from './archive-zip-reader';
+import { safeCanonicalArchivePath } from './archive-entry-path';
+import { ZSTD_MAGIC_LE } from './zstd';
+import { decompressZstdNative } from './zstd-native';
+import { SandboxedBufferLimitError, execFileSyncConfined, getSanitizedEnvironment, resolveSandboxedCommand } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
+import { SEVEN_ZIP_LISTING_TIMEOUT_MS, archiveFailureStderr, isArchivePasswordError, isArchivePasswordFailure, sevenZipReadPasswordInput } from './archive-password';
+import { readSandboxOutputIfPresent } from '../security/sandbox-output';
+import { ARCHIVE_SECURITY_LIMITS, ZIP_PACKAGE_SOURCES, assertArchiveFileCount, extractZipArchive, get7zBinaryPath, gunzipStreamingWithLimits, unreadableArchiveSource, zipEntriesWithFolders } from './archive-common';
+import { readTarEntries } from './archive-tar';
+import { extract7zArchiveAsync } from './archive-sevenzip';
+
+let resolvedZipPath: string | null = null;
+export function getZipBinaryPath(): string | null {
+  const envOverride = process.env.ZIP_PATH;
+  if (envOverride !== undefined) {
+    if (path.isAbsolute(envOverride) && fs.existsSync(envOverride)) {
+      return envOverride;
+    }
+    return null;
+  }
+  if (resolvedZipPath !== null) return resolvedZipPath || null;
+  const fixedLocations = [
+    '/usr/bin/zip',
+    '/usr/local/bin/zip',
+    '/opt/homebrew/bin/zip',
+    '/bin/zip',
+  ];
+  for (const loc of fixedLocations) {
+    if (fs.existsSync(loc)) {
+      resolvedZipPath = loc;
+      return loc;
+    }
+  }
+  return null;
+}
+
+/**
+ * Repairs a damaged or truncated ZIP archive.
+ * First attempts sandboxed `zip -FF <in> --out <out> -q -y`.
+ * Falls back to pure TypeScript Local File Header scanner that salvages all valid entries
+ * and rebuilds an intact Central Directory structure.
+ */
+async function tryRepairZipWithCli(zipBin: string, zipBuffer: Buffer): Promise<Buffer | null> {
+  const workDir = path.join(os.tmpdir(), `easyconvert_zip_repair_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`);
+  fs.mkdirSync(workDir, { recursive: true });
+  try {
+    const inPath = path.join(workDir, 'corrupt.zip');
+    const outPath = path.join(workDir, 'repaired.zip');
+    fs.writeFileSync(inPath, zipBuffer);
+
+    const resolved = resolveSandboxedCommand(zipBin, [inPath, '-FF', '--out', outPath, '-q'], {
+      networkIsolated: true, workDir,
+    });
+    try {
+      execFileSyncConfined(resolved.binary, resolved.args, {
+        cwd: workDir,
+        env: getSanitizedEnvironment({}, true, workDir),
+        timeout: 60000,
+        input: Buffer.from('y\ny\ny\ny\n'),
+      });
+    } catch {
+      return null;
+    }
+    const repaired = readSandboxOutputIfPresent(outPath);
+    if (repaired === null || repaired.length <= 22) return null;
+    try {
+      return (await extractZipArchive(repaired)).length > 0 ? repaired : null;
+    } catch {
+      return null;
+    }
+  } finally {
+    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+export async function repairZipArchive(
+  zipBuffer: Buffer,
+  _options: ConversionOptions = {}
+): Promise<Buffer> {
+  const zipBin = getZipBinaryPath();
+  if (zipBin) {
+    const cliRepaired = await tryRepairZipWithCli(zipBin, zipBuffer);
+    if (cliRepaired) return cliRepaired;
+  }
+
+  // Pure TypeScript ZIP recovery:
+  // Scans for Local File Header magic bytes (0x04034b50 / PK\x03\x04),
+  // salvages recoverable uncompressed or deflated streams, and rebuilds Central Directory.
+  const salvagedFiles: { filename: string; buffer: Buffer }[] = [];
+  // The salvaged entries share the limits extraction applies: the size cap and the ratio to the damaged archive.
+  const salvageBudget = new InflateBudget(unpackedBytesCap(zipBuffer.length, ARCHIVE_SECURITY_LIMITS));
+  const MAX_REPAIR_INFLATE_TRIALS = 64;
+  const trialState = { count: 0 };
+  const salvageDeflate = async (data: Buffer, entryName: string): Promise<Buffer | null> => {
+    const salvage = await inflateRawSalvage(data, {
+      label: `ZIP entry '${entryName}'`,
+      budget: salvageBudget,
+      maxOutputLength: salvageBudget.limit,
+    });
+    return salvage.endedCleanly || salvage.data.length > 0 ? salvage.data : null;
+  };
+  let pos = 0;
+  while (pos + 30 <= zipBuffer.length) {
+    const nextPos = zipBuffer.indexOf(PK_LOCAL_HEADER_MAGIC, pos);
+    if (nextPos === -1 || nextPos + 30 > zipBuffer.length) break;
+    pos = nextPos;
+    const step = await trySalvageZipLocalHeader(zipBuffer, pos, trialState, MAX_REPAIR_INFLATE_TRIALS, salvageDeflate);
+    if (step) {
+      assertArchiveFileCount(salvagedFiles.length, ARCHIVE_SECURITY_LIMITS.MAX_FILES);
+      salvagedFiles.push(step.entry);
+      pos = step.nextPos;
+    } else {
+      pos += 4;
+    }
+  }
+
+  if (salvagedFiles.length === 0) {
+    throw new ConversionFailedError('ZIP archive repair failed: no recoverable file records found in buffer.');
+  }
+
+  return await createZipBuffer(zipEntriesWithFolders(salvagedFiles, ZIP_DEFAULT_LEVEL));
+}
+
+const PK_LOCAL_HEADER_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+const UNIX_FILE_TYPE_MASK = 0o170000;
+const UNIX_SYMLINK_TYPE = 0o120000;
+const ZIP_UNIX_HOST = 3;
+const ZIP_EXTERNAL_ATTR_MODE_SHIFT = 16;
+const ZIP_VERSION_MADE_BY_HOST_SHIFT = 8;
+
+function findZipEocdOffset(buffer: Buffer): number {
+  const maxScan = Math.min(buffer.length, 65535 + 22);
+  const startScan = buffer.length - maxScan;
+  for (let i = buffer.length - 22; i >= startScan; i--) {
+    if (buffer[i] === 0x50 && buffer[i + 1] === 0x4b && buffer[i + 2] === 0x05 && buffer[i + 3] === 0x06) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function readZip64ExtraSizes(
+  buffer: Buffer,
+  extraStart: number,
+  extraEnd: number,
+  uncompSize: number,
+  compSize: number
+): { uncompSize: number; compSize: number } {
+  let extraPos = extraStart;
+  while (extraPos + 4 <= extraEnd) {
+    const headerId = buffer.readUInt16LE(extraPos);
+    const dataSize = buffer.readUInt16LE(extraPos + 2);
+    if (headerId === 0x0001 && extraPos + 4 + dataSize <= extraEnd) {
+      let offsetInZip64 = extraPos + 4;
+      const limit = extraPos + 4 + dataSize;
+      if (uncompSize === 0xffffffff && offsetInZip64 + 8 <= limit) {
+        uncompSize = Number(buffer.readBigUInt64LE(offsetInZip64));
+        offsetInZip64 += 8;
+      }
+      if (compSize === 0xffffffff && offsetInZip64 + 8 <= limit) {
+        compSize = Number(buffer.readBigUInt64LE(offsetInZip64));
+      }
+      break;
+    }
+    extraPos += 4 + dataSize;
+  }
+  return { uncompSize, compSize };
+}
+
+function decodeDosDateTimeIso(modTime: number, modDate: number): string {
+  const year = ((modDate >> 9) & 0x7f) + 1980;
+  const month = Math.max(0, Math.min(11, ((modDate >> 5) & 0x0f) - 1));
+  const day = Math.max(1, Math.min(31, modDate & 0x1f));
+  const hour = Math.min(23, (modTime >> 11) & 0x1f);
+  const min = Math.min(59, (modTime >> 5) & 0x3f);
+  const sec = Math.min(59, (modTime & 0x1f) * 2);
+  return new Date(Date.UTC(year, month, day, hour, min, sec)).toISOString();
+}
+
+function inspectZipCentralDirectory(buffer: Buffer, eocdOffset: number): { entries: ArchiveEntryMetadata[]; isEncrypted: boolean } {
+  const { declaredEntries, cdOffset } = readZipCentralDirectoryLocation(buffer, eocdOffset);
+  if (declaredEntries > ARCHIVE_SECURITY_LIMITS.MAX_FILES) {
+    assertArchiveFileCount(ARCHIVE_SECURITY_LIMITS.MAX_FILES, ARCHIVE_SECURITY_LIMITS.MAX_FILES);
+  }
+
+  const entries: ArchiveEntryMetadata[] = [];
+  let isEncryptedArchive = false;
+  let pos = cdOffset;
+  while (
+    pos + 46 <= buffer.length &&
+    buffer[pos] === 0x50 &&
+    buffer[pos + 1] === 0x4b &&
+    buffer[pos + 2] === 0x01 &&
+    buffer[pos + 3] === 0x02
+  ) {
+    assertArchiveFileCount(entries.length, ARCHIVE_SECURITY_LIMITS.MAX_FILES);
+    const isEncrypted = (buffer.readUInt16LE(pos + 8) & 1) !== 0;
+    if (isEncrypted) isEncryptedArchive = true;
+
+    const modifiedAt = decodeDosDateTimeIso(buffer.readUInt16LE(pos + 12), buffer.readUInt16LE(pos + 14));
+    const crc32Str = buffer.readUInt32LE(pos + 16).toString(16).padStart(8, '0');
+    let compSize = buffer.readUInt32LE(pos + 20);
+    let uncompSize = buffer.readUInt32LE(pos + 24);
+    const fnLen = buffer.readUInt16LE(pos + 28);
+    const extraLen = buffer.readUInt16LE(pos + 30);
+    const commentLen = buffer.readUInt16LE(pos + 32);
+
+    const nameStart = pos + 46;
+    const nameEnd = nameStart + fnLen;
+    const rawName = nameEnd <= buffer.length ? buffer.toString('utf-8', nameStart, nameEnd) : 'unknown';
+
+    if (extraLen > 0 && nameEnd + extraLen <= buffer.length) {
+      ({ uncompSize, compSize } = readZip64ExtraSizes(buffer, nameEnd, nameEnd + extraLen, uncompSize, compSize));
+    }
+
+    const externalAttributes = buffer.readUInt32LE(pos + 38);
+    const isDirectory = rawName.endsWith('/') || (externalAttributes & 0x10) !== 0;
+    const madeByHost = buffer.readUInt16LE(pos + 4) >>> ZIP_VERSION_MADE_BY_HOST_SHIFT;
+    const unixFileType = (externalAttributes >>> ZIP_EXTERNAL_ATTR_MODE_SHIFT) & UNIX_FILE_TYPE_MASK;
+    const isSymlink = madeByHost === ZIP_UNIX_HOST && unixFileType === UNIX_SYMLINK_TYPE;
+
+    entries.push({
+      name: rawName,
+      uncompressedSize: uncompSize,
+      compressedSize: compSize,
+      isEncrypted,
+      isDirectory,
+      modifiedAt,
+      crc32: crc32Str,
+      ...(isSymlink ? { kind: 'symlink' as const } : {}),
+    });
+
+    pos += 46 + fnLen + extraLen + commentLen;
+  }
+  return { entries, isEncrypted: isEncryptedArchive };
+}
+
+function inspectZipLocalHeaders(buffer: Buffer): { entries: ArchiveEntryMetadata[]; isEncrypted: boolean } {
+  const entries: ArchiveEntryMetadata[] = [];
+  let isEncryptedArchive = false;
+  let pos = 0;
+  while (pos + 30 <= buffer.length) {
+    const nextPos = buffer.indexOf(PK_LOCAL_HEADER_MAGIC, pos);
+    if (nextPos === -1 || nextPos + 30 > buffer.length) break;
+    assertArchiveFileCount(entries.length, ARCHIVE_SECURITY_LIMITS.MAX_FILES);
+    pos = nextPos;
+    const isEncrypted = (buffer.readUInt16LE(pos + 6) & 1) !== 0;
+    if (isEncrypted) isEncryptedArchive = true;
+    const crc = buffer.readUInt32LE(pos + 14);
+    const compSize = buffer.readUInt32LE(pos + 18);
+    const uncompSize = buffer.readUInt32LE(pos + 22);
+    const nameLen = buffer.readUInt16LE(pos + 26);
+    const extraLen = buffer.readUInt16LE(pos + 28);
+    const name = pos + 30 + nameLen <= buffer.length ? buffer.toString('utf-8', pos + 30, pos + 30 + nameLen) : 'unknown';
+    entries.push({
+      name,
+      uncompressedSize: uncompSize,
+      compressedSize: compSize,
+      isEncrypted,
+      isDirectory: name.endsWith('/'),
+      crc32: crc.toString(16).padStart(8, '0'),
+    });
+    pos += Math.max(4, 30 + nameLen + extraLen + compSize);
+  }
+  return { entries, isEncrypted: isEncryptedArchive };
+}
+
+function inspectZipBuffer(buffer: Buffer): InspectionBody {
+  if (buffer.length < 22) {
+    throw new ConversionFailedError('Invalid ZIP archive: buffer too small');
+  }
+
+  const eocdOffset = findZipEocdOffset(buffer);
+  const { entries, isEncrypted } =
+    eocdOffset !== -1 ? inspectZipCentralDirectory(buffer, eocdOffset) : inspectZipLocalHeaders(buffer);
+
+  let totalUncompressedBytes = 0;
+  let totalCompressedBytes = 0;
+  for (const e of entries) {
+    totalUncompressedBytes += e.uncompressedSize;
+    totalCompressedBytes += e.compressedSize || 0;
+  }
+
+  return {
+    format: 'zip',
+    totalEntries: entries.length,
+    totalUncompressedBytes,
+    totalCompressedBytes,
+    isEncrypted,
+    entries,
+  };
+}
+
+function inspectTarBuffer(buffer: Buffer, format = 'tar'): InspectionBody {
+  const entries: ArchiveEntryMetadata[] = [];
+  let totalUncompressedBytes = 0;
+
+  // readTarEntries applies pax/GNU long names, verifies checksums and enforces the bomb limits. An unsafe name is reported as stored.
+  for (const entry of readTarEntries(buffer, { reportUnsafeNames: true })) {
+    const isDirectory = entry.type === 'directory';
+    const isFile = entry.type === 'file';
+    const size = isFile ? entry.buffer.length : 0;
+    entries.push({
+      name: entry.filename,
+      uncompressedSize: size,
+      compressedSize: size,
+      isEncrypted: false,
+      isDirectory,
+      modifiedAt: entry.mtime > 0 ? new Date(entry.mtime * 1000).toISOString() : undefined,
+      crc32: isFile ? zlib.crc32(entry.buffer).toString(16).padStart(8, '0') : undefined,
+    });
+    totalUncompressedBytes += size;
+  }
+
+  return {
+    format,
+    totalEntries: entries.length,
+    totalUncompressedBytes,
+    totalCompressedBytes: totalUncompressedBytes,
+    isEncrypted: false,
+    entries,
+  };
+}
+
+async function inspectArchiveVia7zCli(buffer: Buffer, format: '7z' | 'rar', p7z: string, password?: string, signal?: AbortSignal): Promise<InspectionBody> {
+  const tmpDir = os.tmpdir();
+  const token = crypto.randomBytes(8).toString('hex');
+  const workDir = path.join(tmpDir, `easyconvert_${format}_inspect_${Date.now()}_${token}`);
+  fs.mkdirSync(workDir, { recursive: true });
+  try {
+    const archivePath = path.join(workDir, `archive.${format}`);
+    await fs.promises.writeFile(archivePath, buffer);
+
+    // A password is answered on stdin (never in argv); without one, 7-Zip's prompt reads an empty answer.
+    // The run is asynchronous: a listing may take seconds, and the web process serves other requests meanwhile.
+    let stdoutStr = '';
+    try {
+      const out = await launchSandboxedBinary(p7z, ['l', '-slt', '-ba', archivePath], {
+        cwd: workDir, workDir, networkIsolated: true,
+        timeoutMs: SEVEN_ZIP_LISTING_TIMEOUT_MS,
+        stdin: sevenZipReadPasswordInput(password),
+        maxBuffer: listingBufferLimit(ARCHIVE_SECURITY_LIMITS),
+        signal, expectedOutputBytes: 4096, autoStart: false,
+      });
+      stdoutStr = out.stdout.toString('utf-8');
+    } catch (err: unknown) {
+      if (signal?.aborted) throw err;
+      const errCode = (err as { code?: unknown } | null)?.code;
+      if (err instanceof SandboxedBufferLimitError || errCode === 'ENOBUFS') {
+        throw new UnsafeArchiveError('entry-count', `Archive bomb detected: file count exceeds limit of ${ARCHIVE_SECURITY_LIMITS.MAX_FILES}`);
+      }
+      // Only 7-Zip's own stderr lines decide: stdout carries the prompt and entry names on every listing.
+      if (isArchivePasswordFailure(archiveFailureStderr(err))) {
+        throw new ArchiveEncryptedHeaderError('Archive header is encrypted and requires a password to inspect entries.');
+      }
+      const errMsg = err instanceof Error ? err.message : String(err);
+      recordEngineOutput('7-Zip', 'inspect', archiveFailureStderr(err) || errMsg);
+      throw new ConversionFailedError(`Failed to inspect ${format} archive.`);
+    }
+
+    // Inspection writes nothing and reports unsafe entries rather than refusing them. Only the resource caps,
+    // which protect this service from an unbounded listing, still refuse.
+    const listingText = stripSevenZipPasswordPrompt(stdoutStr);
+    const listed = parse7zTechnicalListing(listingText);
+    assertListingResourceCaps(listed, buffer.length, ARCHIVE_SECURITY_LIMITS);
+
+    const entries: ArchiveEntryMetadata[] = [];
+    const blocks = listingText.split(/\r?\n\r?\n/);
+    let isArchiveEncrypted = false;
+
+    for (const block of blocks) {
+      if (!block.includes('Path = ') || block.includes('Listing archive:')) continue;
+      const lines = block.split(/\r?\n/);
+      const record: Record<string, string> = {};
+      for (const line of lines) {
+        const eq = line.indexOf(' = ');
+        if (eq !== -1) {
+          record[line.slice(0, eq).trim()] = line.slice(eq + 3).trim();
+        }
+      }
+      if (!record.Path || record.Path === archivePath) continue;
+
+      const uncompSize = record.Size ? parseInt(record.Size, 10) : 0;
+      const compSize = record['Packed Size'] ? parseInt(record['Packed Size'], 10) : undefined;
+      const isEnc = record.Encrypted === '+';
+      if (isEnc) isArchiveEncrypted = true;
+      const isDir = record.Folder === '+' || (record.Attributes && record.Attributes.includes('D')) || record.Path.endsWith('/');
+      const modTime = record.Modified || undefined;
+      const crcHex = record.CRC || undefined;
+
+      // The name stays verbatim so a traversal or absolute path is visible to the caller; it is flagged, not followed.
+      entries.push({
+        name: record.Path,
+        uncompressedSize: uncompSize,
+        compressedSize: compSize,
+        isEncrypted: isEnc,
+        isDirectory: Boolean(isDir),
+        modifiedAt: modTime,
+        crc32: crcHex ? crcHex.toLowerCase() : undefined,
+      });
+    }
+
+    // Both parsers read the same blocks, so they agree entry for entry; anything else is a listing we cannot trust.
+    if (listed.length !== entries.length) {
+      throw new UnsafeArchiveError('malformed-listing', 'Archive listing could not be matched entry for entry.');
+    }
+    listed.forEach((item, index) => {
+      const kind = inspectedKindOf(item);
+      if (kind !== undefined) entries[index].kind = kind;
+    });
+
+    let totalUncompressedBytes = 0;
+    let totalCompressedBytes = 0;
+    for (const e of entries) {
+      totalUncompressedBytes += e.uncompressedSize;
+      totalCompressedBytes += e.compressedSize || 0;
+    }
+
+    return {
+      format,
+      totalEntries: entries.length,
+      totalUncompressedBytes,
+      totalCompressedBytes,
+      isEncrypted: isArchiveEncrypted,
+      entries,
+    };
+  } finally {
+    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+async function inspect7zBuffer(buffer: Buffer, password?: string, signal?: AbortSignal): Promise<InspectionBody> {
+  const p7z = get7zBinaryPath();
+  if (p7z) {
+    return await inspectArchiveVia7zCli(buffer, '7z', p7z, password, signal);
+  }
+
+  // Pure TS fallback for 7z inspection. With a password the in-process AES coder opens an encrypted header itself.
+  if (buffer.length >= 32 && !password) {
+    const nextHeaderOffset = Number(buffer.readBigUInt64LE(12));
+    const nextHeaderSize = Number(buffer.readBigUInt64LE(20));
+    const nhStart = 32 + nextHeaderOffset;
+    if (nhStart + nextHeaderSize <= buffer.length) {
+      const nh = buffer.subarray(nhStart, nhStart + nextHeaderSize);
+      if (nh.length > 0 && nh[0] === 0x17) {
+        for (let i = 0; i < nh.length - 4; i++) {
+          if (nh[i] === 0x06 && nh[i + 1] === 0xf1 && nh[i + 2] === 0x07 && nh[i + 3] === 0x01) {
+            throw new ArchiveEncryptedHeaderError('Archive header is encrypted and requires a password to inspect entries.');
+          }
+        }
+      }
+    }
+  }
+
+  const rawExtracted = await extract7zArchiveAsync(buffer, { password });
+  const entries: ArchiveEntryMetadata[] = rawExtracted.map((f) => ({
+    name: f.filename,
+    uncompressedSize: f.buffer.length,
+    compressedSize: f.buffer.length,
+    isEncrypted: false,
+    isDirectory: false,
+    crc32: zlib.crc32(f.buffer).toString(16).padStart(8, '0'),
+  }));
+
+  const totalUncompressedBytes = entries.reduce((acc, e) => acc + e.uncompressedSize, 0);
+  return {
+    format: '7z',
+    totalEntries: entries.length,
+    totalUncompressedBytes,
+    totalCompressedBytes: totalUncompressedBytes,
+    isEncrypted: false,
+    entries,
+  };
+}
+
+async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: AbortSignal): Promise<InspectionBody> {
+  // Fast byte-level inspection for RAR header encryption (MHD_PASSWORD flag)
+  if (buffer.length >= 14) {
+    const isRar4 =
+      buffer[0] === 0x52 &&
+      buffer[1] === 0x61 &&
+      buffer[2] === 0x72 &&
+      buffer[3] === 0x21 &&
+      buffer[4] === 0x1a &&
+      buffer[5] === 0x07 &&
+      buffer[6] === 0x00;
+    if (isRar4) {
+      const headType = buffer[9];
+      const headFlags = buffer.readUInt16LE(10);
+      if (headType === 0x73 && (headFlags & 0x0080) !== 0 && !password) {
+        throw new ArchiveEncryptedHeaderError(
+          'Archive header is encrypted and requires a password to inspect entries.'
+        );
+      }
+    }
+  }
+
+  const p7z = get7zBinaryPath();
+  if (p7z) {
+    return await inspectArchiveVia7zCli(buffer, 'rar', p7z, password, signal);
+  }
+
+  // Pure TS fallback for RAR inspection
+  if (buffer.length < 14) {
+    throw new ConversionFailedError('Invalid RAR archive: buffer too small');
+  }
+
+  let offset = 7;
+  if (offset + 7 <= buffer.length) {
+    const headType = buffer[offset + 2];
+    const headFlags = buffer.readUInt16LE(offset + 3);
+    const headSize = buffer.readUInt16LE(offset + 5);
+    if (headType === 0x73) {
+      if ((headFlags & 0x0080) !== 0) {
+        throw new ArchiveEncryptedHeaderError('Archive header is encrypted and requires a password to inspect entries.');
+      }
+      offset += headSize;
+    }
+  }
+
+  const entries: ArchiveEntryMetadata[] = [];
+  let isArchiveEncrypted = false;
+
+  while (offset + 7 <= buffer.length) {
+    const block = readRar4BlockHeader(buffer, offset);
+    if (!block) break;
+    if (block.headType === 0x7b) {
+      break;
+    }
+
+    if (block.headType === 0x74) {
+      if (entries.length >= ARCHIVE_SECURITY_LIMITS.MAX_FILES) {
+        throw new DecompressionLimitError(
+          `Archive bomb detected: file count exceeds limit of ${ARCHIVE_SECURITY_LIMITS.MAX_FILES}`
+        );
+      }
+      const { headFlags, packSize, unpSize, nameStart, nextOffset } = block;
+      const fileCrc = buffer.readUInt32LE(offset + 16);
+      const nameSize = buffer.readUInt16LE(offset + 26);
+      const isEnc = (headFlags & 0x0004) !== 0;
+      if (isEnc) isArchiveEncrypted = true;
+
+      const rawName = nameStart + nameSize <= buffer.length
+        ? decodeRar4FileName(buffer.subarray(nameStart, nameStart + nameSize), (headFlags & RAR4_FILE_FLAG_UNICODE) !== 0)
+        : 'unknown';
+
+      entries.push({
+        name: safeCanonicalArchivePath(rawName) || rawName,
+        uncompressedSize: unpSize,
+        compressedSize: packSize,
+        isEncrypted: isEnc,
+        isDirectory: rawName.endsWith('/'),
+        crc32: fileCrc.toString(16).padStart(8, '0'),
+      });
+
+      if (nextOffset <= offset) break;
+      offset = nextOffset;
+    } else {
+      if (block.nextOffset <= offset) break;
+      offset = block.nextOffset;
+    }
+  }
+
+  const totalUncompressedBytes = entries.reduce((acc, e) => acc + e.uncompressedSize, 0);
+  const totalCompressedBytes = entries.reduce((acc, e) => acc + (e.compressedSize || 0), 0);
+
+  return {
+    format: 'rar',
+    totalEntries: entries.length,
+    totalUncompressedBytes,
+    totalCompressedBytes,
+    isEncrypted: isArchiveEncrypted,
+    entries,
+  };
+}
+
+
+/**
+ * Describes an archive without extracting it. Unsafe entries are reported, not refused: links, absolute or
+ * traversing names and duplicated paths come back as per-entry flags with `extractable: false` and the
+ * reasons. Only resource caps (entry count, declared size, ratio) still reject, in the 7z/RAR listing.
+ */
+export async function inspectArchive(
+  archiveBuffer: Buffer,
+  options: { filename?: string; password?: string; signal?: AbortSignal } = {}
+): Promise<ArchiveInspectResponse> {
+  const body = await inspectArchiveEntries(archiveBuffer, options);
+  const safety = summarizeInspectionSafety(body.entries);
+  const entries = body.entries.map((entry, index) => {
+    const flag = safety.flags[index];
+    return {
+      ...entry,
+      ...(flag.kind !== undefined ? { kind: flag.kind } : {}),
+      ...(flag.unsafePath ? { unsafePath: true } : {}),
+      ...(flag.duplicate ? { duplicate: true } : {}),
+    };
+  });
+  return { ...body, entries, extractable: safety.extractable, unextractableReasons: safety.unextractableReasons };
+}
+
+async function inspectCompressedTarArchive(
+  archiveBuffer: Buffer,
+  signal?: AbortSignal
+): Promise<InspectionBody | null> {
+  if (archiveBuffer.length >= 2 && archiveBuffer[0] === 0x1f && archiveBuffer[1] === 0x8b) {
+    try {
+      const decompressed = await gunzipStreamingWithLimits(archiveBuffer);
+      return inspectTarBuffer(decompressed, 'tar.gz');
+    } catch (err) {
+      if (err instanceof DecompressionLimitError) throw err;
+      throw new ConversionFailedError('Failed to decompress gzip archive.');
+    }
+  }
+  if (archiveBuffer.length >= 3 && archiveBuffer[0] === 0x42 && archiveBuffer[1] === 0x5a && archiveBuffer[2] === 0x68) {
+    try {
+      const decompressed = await decompressBzip2Async(archiveBuffer, unpackedBytesCap(archiveBuffer.length, ARCHIVE_SECURITY_LIMITS), { signal });
+      return inspectTarBuffer(decompressed, 'tar.bz2');
+    } catch (err) {
+      throw bzip2ListingFailure(err, archiveBuffer.length, ARCHIVE_SECURITY_LIMITS);
+    }
+  }
+  if (archiveBuffer.length >= 4 && archiveBuffer.subarray(0, 4).equals(ZSTD_MAGIC_LE)) {
+    try {
+      const decompressed = await decompressZstdNative(archiveBuffer);
+      return inspectTarBuffer(decompressed, 'tar.zst');
+    } catch (err) {
+      // Typed decoder errors (bomb guard, malformed frame) already say what went wrong.
+      if (err instanceof ConversionFailedError) throw err;
+      throw new ConversionFailedError('Failed to decompress zstd archive.');
+    }
+  }
+  return null;
+}
+
+async function inspectArchiveEntries(
+  archiveBuffer: Buffer,
+  options: { filename?: string; password?: string; signal?: AbortSignal } = {}
+): Promise<InspectionBody> {
+  if (!archiveBuffer || archiveBuffer.length === 0) {
+    throw new ConversionFailedError('Archive buffer is empty.');
+  }
+
+  if (isZipArchive(archiveBuffer)) return inspectZipBuffer(archiveBuffer);
+  if (isSevenZipArchive(archiveBuffer)) return await inspect7zBuffer(archiveBuffer, options.password, options.signal);
+  if (isRarArchive(archiveBuffer)) return await inspectRarBuffer(archiveBuffer, options.password, options.signal);
+
+  const compressedTar = await inspectCompressedTarArchive(archiveBuffer, options.signal);
+  if (compressedTar !== null) return compressedTar;
+
+  // 5. lzip and lzop, which 7-Zip does not open: a tar is listed by its members, any other payload is the one file it holds
+  const lzSource = sniffLzSource(archiveBuffer);
+  if (lzSource !== null) return inspectLzSource(archiveBuffer, lzSource, options.filename, ARCHIVE_SECURITY_LIMITS, inspectTarBuffer);
+
+  // 6. TAR
+  if (archiveBuffer.length >= 512) {
+    const magic = archiveBuffer.toString('ascii', 257, 262);
+    if (magic.startsWith('ustar') || options.filename?.endsWith('.tar')) {
+      return inspectTarBuffer(archiveBuffer, 'tar');
+    }
+  }
+
+  const hint = options.filename ? path.extname(options.filename).toLowerCase() : '';
+  if (hint === '.zip') return inspectZipBuffer(archiveBuffer);
+  if (hint === '.7z') return await inspect7zBuffer(archiveBuffer, options.password, options.signal);
+  if (hint === '.rar') return await inspectRarBuffer(archiveBuffer, options.password, options.signal);
+  if (hint === '.tar') return inspectTarBuffer(archiveBuffer, 'tar');
+
+  throw new ConversionFailedError('Unsupported or unrecognized archive format for inspection.');
+}
+
+/**
+ * A failure that already names what is wrong with the archive (a limit, an unsupported method, a password, a collision,
+ * a malformed stream, an unsafe entry). It keeps its class, and with it the HTTP status the routes derive from it;
+ * only an untyped error is wrapped with the file name.
+ */
