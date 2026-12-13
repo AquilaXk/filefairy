@@ -6,7 +6,7 @@ import { fileSizeLimitProblem, withinSingleRequest } from '@/lib/api/file-size-l
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
 import { deadlineErrorResponse } from '@/lib/api/sync-deadline';
 import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
-import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
+import { SMALL_REQUEST_BODY_MAX_BYTES, TOOL_JOB_JSON_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
 import { isMultipartBody, readMultipartForm, releaseMultipartForm, formText } from '@/lib/api/multipart-body';
 import { codedRefusal, createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { queueErrorResponse } from '@/lib/api/queue-error-response';
@@ -51,8 +51,10 @@ import {
   assertToolUploadMetadata,
   expectedToolInputExtension,
   parseToolOptions,
+  readWatermarkImageAttachment,
   runWebTool,
   WebToolRefusal,
+  type ToolOptionAttachments,
   type WebToolFile,
   type WebToolOutput,
   type WebToolOptions,
@@ -69,6 +71,7 @@ interface StoredInputFileRef {
 interface ParsedToolJobInputs {
   toolName: WebTool;
   rawOptions: string | undefined;
+  attachments?: ToolOptionAttachments;
   totalBytes: number;
   inlineFiles?: WebToolFile[];
   storedRefs?: StoredInputFileRef[];
@@ -101,13 +104,14 @@ async function parseMultipartJobInputs(
     if (oversize) return oversize;
   }
   assertToolUploadMetadata(toolName, uploads);
+  const attachments = toolName === 'watermark' ? await readWatermarkImageAttachment(body.form) : undefined;
 
   const inlineFiles: WebToolFile[] = await Promise.all(
     uploads.map(async (file) => ({ name: file.name, buffer: Buffer.from(await file.arrayBuffer()) }))
   );
   assertToolInput(toolName, inlineFiles);
   const totalBytes = inlineFiles.reduce((sum, file) => sum + file.buffer.length, 0);
-  return { toolName, rawOptions: formText(body.form, 'options'), totalBytes, inlineFiles };
+  return { toolName, rawOptions: formText(body.form, 'options'), attachments, totalBytes, inlineFiles };
 }
 
 function serializeRawOptions(options: unknown): string | undefined {
@@ -122,7 +126,7 @@ async function parseJsonJobInputs(
   instanceUri: string
 ): Promise<ParsedToolJobInputs | NextResponse> {
   let payload: Record<string, unknown>;
-  const read = await readBoundedJsonText(req, SMALL_REQUEST_BODY_MAX_BYTES, instanceUri);
+  const read = await readBoundedJsonText(req, TOOL_JOB_JSON_BODY_MAX_BYTES, instanceUri);
   if ('refusal' in read) return read.refusal;
   try {
     const parsed = JSON.parse(read.text) as unknown;
@@ -138,6 +142,14 @@ async function parseJsonJobInputs(
   const toolName = rawTool as WebTool;
   if (!WEB_TOOLS.includes(toolName)) {
     return codedRefusal(400, 'unsupported_tool', `Unsupported tool: "${rawTool}".`);
+  }
+  const bodyBytes = Buffer.byteLength(read.text, 'utf8');
+  if (toolName !== 'watermark' && bodyBytes > SMALL_REQUEST_BODY_MAX_BYTES) {
+    return createProblemDetailsResponse(
+      413,
+      `This request carries ${bodyBytes} bytes, over the ${SMALL_REQUEST_BODY_MAX_BYTES} this route takes as JSON.`,
+      instanceUri
+    );
   }
 
   if (!Array.isArray(payload.files) || payload.files.length === 0) {
@@ -242,7 +254,7 @@ async function dispatchQueuedToolJob(input: QueuedToolDispatchInput): Promise<Ne
         ...(parsed.storedRefs ?? []).map((ref) => ref.key).filter((key) => isUploadKey(key)),
       ];
       const totalBytes = parsed.totalBytes;
-      const sourceFormat = webToolResourceFormat(parsed.toolName);
+      const sourceFormat = webToolResourceFormat(parsed.toolName, storedRefs[0]?.name);
       const resClass = resolveResourceClass(sourceFormat, sourceFormat, totalBytes, {});
       const targetQueue = getQueueForResourceClass(resClass);
 
@@ -321,7 +333,7 @@ function launchLocalToolJob(input: LocalToolRunInput): void {
           : await loadQueuedToolFiles(s3Storage, parsed.storedRefs ?? []);
         if (!parsed.inlineFiles) assertToolInput(parsed.toolName, files);
         const totalBytes = files.reduce((sum, file) => sum + file.buffer.length, 0);
-        const sourceFormat = webToolResourceFormat(parsed.toolName);
+        const sourceFormat = webToolResourceFormat(parsed.toolName, files[0]?.name);
         const deadlineMs = conversionDeadlineMs({ tier: caller.tier, sourceFormat, targetFormat: sourceFormat, inputBytes: totalBytes });
         deadlineTimer = setTimeout(() => {
           timedOut = true;
@@ -389,7 +401,8 @@ async function acquireToolJobCapacity(
     if (!room.allowed) return { response: concurrencyLimitResponse(room.limit, instanceUri) };
     return {};
   }
-  const sourceFormat = webToolResourceFormat(parsed.toolName);
+  const firstFilename = parsed.inlineFiles?.[0]?.name ?? parsed.storedRefs?.[0]?.name;
+  const sourceFormat = webToolResourceFormat(parsed.toolName, firstFilename);
   const localLeaseMs =
     conversionDeadlineMs({
       tier: caller.tier,
@@ -429,7 +442,7 @@ async function parseValidatedToolJobRequest(
   if (parsed instanceof NextResponse) return { response: parsed };
 
   try {
-    return { parsed, options: parseToolOptions(parsed.toolName, parsed.rawOptions) };
+    return { parsed, options: parseToolOptions(parsed.toolName, parsed.rawOptions, parsed.attachments) };
   } catch (err: unknown) {
     if (err instanceof WebToolRefusal) {
       return { response: codedRefusal(err.status, err.code, err.message) };

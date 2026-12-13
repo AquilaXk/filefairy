@@ -289,6 +289,32 @@ async function runMultipartToolJob(
   }
 }
 
+const WATERMARK_IMAGE_DATA_URI_RE = /^data:image\/(png|jpeg|jpg);base64,(.+)$/i;
+
+function decodeWatermarkImageBlob(
+  rawImage: string,
+  imageType?: 'png' | 'jpeg'
+): { blob: Blob; filename: string } | null {
+  const dataUriMatch = WATERMARK_IMAGE_DATA_URI_RE.exec(rawImage);
+  if (dataUriMatch) {
+    try {
+      const mime = dataUriMatch[1].toLowerCase() === 'png' ? 'image/png' : 'image/jpeg';
+      const bytes = bytesOfBase64(dataUriMatch[2]);
+      return { blob: new Blob([bytes], { type: mime }), filename: mime === 'image/png' ? 'watermark.png' : 'watermark.jpg' };
+    } catch {
+      return null;
+    }
+  }
+  if (/^data:/i.test(rawImage)) return null;
+  try {
+    const bytes = bytesOfBase64(rawImage);
+    const mime = imageType === 'jpeg' ? 'image/jpeg' : 'image/png';
+    return { blob: new Blob([bytes], { type: mime }), filename: mime === 'image/png' ? 'watermark.png' : 'watermark.jpg' };
+  } catch {
+    return null;
+  }
+}
+
 /** Runs `tool` on `files` on the server (one conversion of the day's allowance) and turns its answer into files to download. */
 export async function runToolRequest(
   tool: WebTool,
@@ -303,7 +329,19 @@ export async function runToolRequest(
 
   const form = new FormData();
   for (const file of files) form.append('files', file);
-  form.append('options', JSON.stringify(options));
+  let serializedOptions = options;
+  if (tool === 'watermark' && typeof options.watermark?.image === 'string' && options.watermark.image.length > 0) {
+    const decoded = decodeWatermarkImageBlob(options.watermark.image, options.watermark.imageType);
+    if (decoded) {
+      form.append('watermarkImage', decoded.blob, decoded.filename);
+      const { image: _strippedImage, ...restWatermark } = options.watermark;
+      serializedOptions = {
+        ...options,
+        watermark: { ...restWatermark, type: 'image' },
+      };
+    }
+  }
+  form.append('options', JSON.stringify(serializedOptions));
 
   const res = await fetch(`/api/tools/${tool}`, { method: 'POST', body: form, signal });
   if (!res.ok) throw serverRefusal(await res.json().catch(() => ({})), res.status, 'The tool failed on the server.');

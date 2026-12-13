@@ -24,6 +24,7 @@ import {
   assertToolInput,
   assertToolUploadMetadata,
   parseToolOptions,
+  readWatermarkImageAttachment,
   WebToolRefusal,
   type WebTool,
   type WebToolFile,
@@ -116,17 +117,8 @@ async function runTool(req: NextRequest, caller: User, tool: WebTool, unit: Rese
       if (oversize) return oversize;
     }
     assertToolUploadMetadata(tool, uploads);
-    const options = parseToolOptions(tool, formText(body.form, 'options'));
-    if (tool === 'watermark') {
-      const watermarkImage = body.form.get('watermarkImage');
-      if (watermarkImage instanceof Blob && watermarkImage.size > 0) {
-        if (watermarkImage.size > 5 * 1024 * 1024) {
-          throw new WebToolRefusal(413, 'input_over_limit', 'Watermark image exceeds 5 MiB limit.');
-        }
-        const imageBase64 = Buffer.from(await watermarkImage.arrayBuffer()).toString('base64');
-        options.watermark = { ...(options.watermark ?? {}), type: 'image', image: imageBase64 };
-      }
-    }
+    const attachments = tool === 'watermark' ? await readWatermarkImageAttachment(body.form) : undefined;
+    const options = parseToolOptions(tool, formText(body.form, 'options'), attachments);
     trace.keepPrivate(uploads.map((upload) => upload.name), {});
     const files: WebToolFile[] = await Promise.all(
       uploads.map(async (upload) => ({ name: upload.name, buffer: Buffer.from(await upload.arrayBuffer()) }))

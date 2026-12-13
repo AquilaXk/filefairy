@@ -44,10 +44,20 @@ describe('the JSON body of a job request', () => {
     expect(counted).toMatchObject({ countUpTo: INLINE_BASE64_BYTES + ENVELOPE_BYTES, status: 413 });
   });
 
-  it('takes the JSON of /api/tools/jobs, which names stored files and carries none, at the small limit', () => {
-    expect(verdict('/api/tools/jobs', MIB)).toBeNull();
-    expect(verdict('/api/tools/jobs', MIB + 1)?.status).toBe(413);
-    expect(requestBodyVerdict(new URL(`${BASE_URL}/api/tools/jobs`), new Headers(JSON_TYPE))).toMatchObject({ countUpTo: MIB, status: 413 });
+  it('takes the JSON of /api/tools/jobs at the 8 MiB tool-job cap while keeping non-watermark tools at 1 MiB', async () => {
+    expect(verdict('/api/tools/jobs', 8 * MIB)).toBeNull();
+    expect(verdict('/api/tools/jobs', 8 * MIB + 1)?.status).toBe(413);
+    expect(requestBodyVerdict(new URL(`${BASE_URL}/api/tools/jobs`), new Headers(JSON_TYPE))).toMatchObject({
+      countUpTo: 8 * MIB,
+      status: 413,
+    });
+    const oversizedMerge = JSON.stringify({
+      tool: 'merge',
+      files: [{ key: 'uploads/a.pdf', name: 'a.pdf' }],
+      options: { pad: 'x'.repeat(MIB + 1024) },
+    });
+    const mergeRes = await toolJobsRoute(post('/api/tools/jobs', oversizedMerge));
+    expect(mergeRes.status).toBe(413);
   });
 
   it.each([

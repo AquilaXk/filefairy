@@ -374,7 +374,8 @@ export async function runSignPdfTool(
   signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   if (!options.sign) throw new Error('Signing credentials are required.');
-  const signed = await signPdf(buffer, options.sign as PdfSignOptions, access, { signal });
+  const { password: _password, confirmEditRights: _confirmEditRights, ...signOptions } = options.sign;
+  const signed = await signPdf(buffer, signOptions as PdfSignOptions, access, { signal });
   return { filename: `${base}-signed.pdf`, mimeType: 'application/pdf', buffer: signed };
 }
 
@@ -386,7 +387,8 @@ export async function runRedactPdfTool(
   signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   if (!options.redact) throw new Error('Redaction options are required.');
-  const redacted = await redactPdf(buffer, options.redact as PdfRedactOptions, access, { signal });
+  const { password: _password, confirmEditRights: _confirmEditRights, ...redactOptions } = options.redact;
+  const redacted = await redactPdf(buffer, redactOptions as PdfRedactOptions, access, { signal });
   return { filename: `${base}-redacted.pdf`, mimeType: 'application/pdf', buffer: redacted };
 }
 

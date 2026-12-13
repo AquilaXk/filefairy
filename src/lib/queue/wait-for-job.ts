@@ -488,7 +488,7 @@ export async function dispatchSyncWebTool(params: {
   const totalBytes = params.files.reduce((sum, f) => sum + f.buffer.length, 0);
   const storedRefs: Array<{ key: string; name: string }> = [];
   const cleanupKeys: string[] = [];
-  const sourceFormat = webToolResourceFormat(params.tool);
+  const sourceFormat = webToolResourceFormat(params.tool, params.files[0]?.name);
   const resClass = resolveResourceClass(sourceFormat, sourceFormat, totalBytes, {});
   const targetQueue = getQueueForResourceClass(resClass);
 

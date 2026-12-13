@@ -22,6 +22,15 @@ const SEALED_CAPTURE_KEY = 'sealedCaptureSecrets';
 export const PROTECT_PASSWORD_KEYS = ['userPassword', 'ownerPassword'] as const;
 export const SIGN_SECRET_KEYS = ['p12Base64', 'privateKeyPem', 'passphrase'] as const;
 export const CAPTURE_SECRET_KEYS = ['cookies', 'headers'] as const;
+export const NESTED_PASSWORD_CONTAINERS = [
+  'unlock',
+  'sign',
+  'redact',
+  'metadata',
+  'watermark',
+  'extractPages',
+  'deletePages',
+] as const;
 
 type OptionsRecord = Record<string, unknown>;
 
@@ -31,6 +40,59 @@ function isRecord(value: unknown): value is OptionsRecord {
 
 function hasSecretPassword(value: unknown): boolean {
   return typeof value === 'string' && value.length > 0;
+}
+
+function sealNestedPassword(holder: OptionsRecord, jobId: string): OptionsRecord {
+  if (!hasSecretPassword(holder.password)) return holder;
+  const { password, ...rest } = holder;
+  return { ...rest, [SEALED_PASSWORD_KEY]: sealJobSecret(password as string, jobId) };
+}
+
+function openNestedPassword(holder: OptionsRecord, containerName: string, jobId: string): OptionsRecord {
+  const hasSealed = SEALED_PASSWORD_KEY in holder && holder[SEALED_PASSWORD_KEY] !== undefined;
+  if (!hasSealed) {
+    if (hasSecretPassword(holder.password)) {
+      throw new SecretSealError(
+        'UNSEALED_SECRET',
+        `[JobSecretSeal] Refusing ${containerName} options whose password is not sealed.`
+      );
+    }
+    return holder;
+  }
+  const sealed = holder[SEALED_PASSWORD_KEY];
+  if (typeof sealed !== 'string') {
+    throw new SecretSealError('MALFORMED_BLOB', `[JobSecretSeal] Sealed ${containerName} password is malformed.`);
+  }
+  if ('password' in holder && holder.password !== undefined) {
+    throw new SecretSealError(
+      'UNSEALED_SECRET',
+      `[JobSecretSeal] Refusing ${containerName} options carrying both sealed and plaintext passwords.`
+    );
+  }
+  const { [SEALED_PASSWORD_KEY]: _sealed, ...rest } = holder;
+  return { ...rest, password: unsealJobSecret(sealed, jobId) };
+}
+
+function sealAllNestedPasswords(record: OptionsRecord, jobId: string): OptionsRecord {
+  let next = record;
+  for (const container of NESTED_PASSWORD_CONTAINERS) {
+    const child = next[container];
+    if (!isRecord(child)) continue;
+    const sealedChild = sealNestedPassword(child, jobId);
+    if (sealedChild !== child) next = { ...next, [container]: sealedChild };
+  }
+  return next;
+}
+
+function openAllNestedPasswords(record: OptionsRecord, jobId: string): OptionsRecord {
+  let next = record;
+  for (const container of NESTED_PASSWORD_CONTAINERS) {
+    const child = next[container];
+    if (!isRecord(child)) continue;
+    const openedChild = openNestedPassword(child, container, jobId);
+    if (openedChild !== child) next = { ...next, [container]: openedChild };
+  }
+  return next;
 }
 
 function sealSignCredentials(holder: OptionsRecord, jobId: string): OptionsRecord {
@@ -187,13 +249,7 @@ export function sealPasswordOption<T>(options: T, jobId: string): T {
     const protect = sealProtectPasswords(options.protect, SEALED_PASSWORDS_KEY, jobId);
     if (protect !== options.protect) sealed = { ...sealed, protect };
   }
-  if (isRecord(options.unlock) && hasSecretPassword(options.unlock.password)) {
-    const { password: unlockPassword, ...unlockRest } = options.unlock;
-    sealed = {
-      ...sealed,
-      unlock: { ...unlockRest, [SEALED_PASSWORD_KEY]: sealJobSecret(unlockPassword as string, jobId) },
-    };
-  }
+  sealed = sealAllNestedPasswords(sealed, jobId);
   sealed = sealProtectPasswords(sealed, SEALED_PROTECT_KEY, jobId);
   if (isRecord(sealed.sign)) {
     const sign = sealSignCredentials(sealed.sign, jobId);
@@ -227,10 +283,7 @@ export function openPasswordOption<T>(options: T, jobId: string): T {
   if (isRecord(opened.protect)) {
     opened = { ...opened, protect: openProtectPasswords(opened.protect, SEALED_PASSWORDS_KEY, jobId) };
   }
-  if (isRecord(opened.unlock) && typeof opened.unlock[SEALED_PASSWORD_KEY] === 'string') {
-    const { [SEALED_PASSWORD_KEY]: sealedUnlock, ...unlockRest } = opened.unlock;
-    opened = { ...opened, unlock: { ...unlockRest, password: unsealJobSecret(sealedUnlock as string, jobId) } };
-  }
+  opened = openAllNestedPasswords(opened, jobId);
   opened = openProtectPasswords(opened, SEALED_PROTECT_KEY, jobId);
   if (isRecord(opened.sign)) {
     const openedSign = openSignCredentials(opened.sign, jobId);

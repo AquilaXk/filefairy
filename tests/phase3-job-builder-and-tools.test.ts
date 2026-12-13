@@ -1,23 +1,57 @@
 // @vitest-environment node
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
 import { PDFDocument } from 'pdf-lib';
 import { NextRequest } from 'next/server';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { buildJobPayload, buildJobSnippet, INITIAL_BUILDER_TASKS } from '../src/components/job-builder/job-builder-snippets';
 import { toolAccepts } from '../src/hooks/useToolRun';
+import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
+import { userStore } from '../src/lib/auth/user-store';
+import { openPasswordOption, sealPasswordOption } from '../src/lib/queue/option-secrets';
+import { webToolResourceFormat } from '../src/lib/queue/wait-for-job';
 import { parseConverterSlug } from '../src/lib/slug-parser';
+import { storageProvider } from '../src/lib/storage';
+import { stagedInputKey } from '../src/lib/storage/key-namespace';
 import { resultNameOf } from '../src/lib/tools/tool-client';
 import { TOOLS_WITH_OPTIONS, WEB_TOOLS } from '../src/lib/tools/tool-names';
 import { WebToolRefusal, assertToolInput, parseToolOptions, runWebTool } from '../src/lib/tools/web-tools';
 import { POST as createThumbnailPost } from '../src/app/api/tools/create-thumbnail/route';
 import { POST as editMetadataPost } from '../src/app/api/tools/edit-metadata/route';
+import { POST as toolJobsPost } from '../src/app/api/tools/jobs/route';
 import { POST as redactPdfPost } from '../src/app/api/tools/redact-pdf/route';
 import { POST as signPdfPost } from '../src/app/api/tools/sign-pdf/route';
+import { POST as watermarkPost } from '../src/app/api/tools/watermark/route';
 
 // Minimal valid 1x1 transparent PNG (67 bytes).
 const TINY_PNG_BYTES = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64'
 );
+
+/** Builds a valid PNG of at least `minBytes` by inserting a valid CRC32-checked ancillary tEXt chunk before IEND. */
+function makeLargeValidPng(minBytes: number): Buffer {
+  const payloadLen = Math.max(16, minBytes - TINY_PNG_BYTES.length);
+  const typeBuf = Buffer.from('tEXt', 'ascii');
+  const dataBuf = Buffer.concat([Buffer.from('Comment\0', 'ascii'), Buffer.alloc(payloadLen, 0x41)]);
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(dataBuf.length, 0);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(zlib.crc32(Buffer.concat([typeBuf, dataBuf])) >>> 0, 0);
+  const iendStart = TINY_PNG_BYTES.length - 12;
+  return Buffer.concat([
+    TINY_PNG_BYTES.subarray(0, iendStart),
+    lenBuf,
+    typeBuf,
+    dataBuf,
+    crcBuf,
+    TINY_PNG_BYTES.subarray(iendStart),
+  ]);
+}
 
 async function createMinimalPdf(text?: string): Promise<Buffer> {
   const doc = await PDFDocument.create();
@@ -252,5 +286,231 @@ describe('Phase 3 Watermark Image Mode and 4 New Dedicated Web Tools', () => {
     expect(badRouteRes.status).toBe(400);
     const badJson = (await badRouteRes.json()) as { code?: string };
     expect(badJson.code).toBe('invalid_options');
+  });
+
+  it('routes create-thumbnail and edit-metadata to the input format resource class', () => {
+    expect(webToolResourceFormat('create-thumbnail', 'clip.mp4')).toBe('mp4');
+    expect(webToolResourceFormat('edit-metadata', 'song.mp3')).toBe('mp3');
+    expect(webToolResourceFormat('create-thumbnail', 'photo.png')).toBe('png');
+    expect(webToolResourceFormat('watermark', 'doc.pdf')).toBe('pdf');
+    expect(webToolResourceFormat('archive-create', 'files.zip')).toBe('zip');
+  });
+
+  it('accepts >1.6 MiB multipart watermarkImage file part and >1.1 MiB /api/tools/jobs JSON while failing closed above caps', async () => {
+    const pdfBuf = await createMinimalPdf('Large Watermark Attachment');
+    const largePng = makeLargeValidPng(1_700_000);
+    expect(largePng.length).toBeGreaterThan(1_600_000);
+
+    const form = new FormData();
+    form.append('files', new Blob([new Uint8Array(pdfBuf)], { type: 'application/pdf' }), 'doc.pdf');
+    form.append('watermarkImage', new Blob([new Uint8Array(largePng)], { type: 'image/png' }), 'logo.png');
+    form.append('options', JSON.stringify({ watermark: { type: 'image', scale: 0.5, opacity: 0.4 } }));
+
+    const multipartRes = await watermarkPost(
+      new NextRequest('http://localhost/api/tools/watermark', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '198.51.100.211' },
+        body: form,
+      })
+    );
+    expect(multipartRes.status).toBe(200);
+    const multipartOut = Buffer.from(await multipartRes.arrayBuffer());
+    expect(multipartOut.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(multipartOut.length).toBeGreaterThan(pdfBuf.length);
+
+    const overCapForm = new FormData();
+    overCapForm.append('files', new Blob([new Uint8Array(pdfBuf)], { type: 'application/pdf' }), 'doc.pdf');
+    overCapForm.append('watermarkImage', new Blob([new Uint8Array(5 * 1024 * 1024 + 64)], { type: 'image/png' }), 'huge.png');
+    overCapForm.append('options', JSON.stringify({ watermark: { type: 'image' } }));
+    const overCapRes = await watermarkPost(
+      new NextRequest('http://localhost/api/tools/watermark', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '198.51.100.212' },
+        body: overCapForm,
+      })
+    );
+    expect(overCapRes.status).toBe(413);
+
+    const user = await userStore.createUser({
+      email: `wm_job_${crypto.randomBytes(6).toString('hex')}@tools.test`,
+      name: 'WM Job Tester',
+      tier: 'paid',
+    });
+    const apiKey = (
+      await redisKeyStore.generateApiKey(user.id, 'WM Job Key', { scopes: ['convert:write', 'convert:read'] })
+    ).secretKey;
+    const key = stagedInputKey(user.id, `wm_${crypto.randomUUID()}.pdf`);
+    await storageProvider.saveObject(key, pdfBuf, 'application/pdf', 'doc.pdf');
+
+    const jobPng = makeLargeValidPng(900_000);
+    const jobBase64 = `data:image/png;base64,${jobPng.toString('base64')}`;
+    expect(jobBase64.length).toBeGreaterThan(1_150_000);
+
+    const jsonJobRes = await toolJobsPost(
+      new NextRequest('http://localhost/api/tools/jobs', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          tool: 'watermark',
+          files: [{ key, name: 'doc.pdf' }],
+          options: { watermark: { type: 'image', image: jobBase64, imageType: 'png', scale: 0.5 } },
+        }),
+      })
+    );
+    expect(jsonJobRes.status).toBe(201);
+
+    const over8MibRes = await toolJobsPost(
+      new NextRequest('http://localhost/api/tools/jobs', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          tool: 'watermark',
+          files: [{ key, name: 'doc.pdf' }],
+          options: { watermark: { type: 'image', image: 'A'.repeat(8 * 1024 * 1024 + 128) } },
+        }),
+      })
+    );
+    expect(over8MibRes.status).toBe(413);
+  });
+});
+
+describe('Real OpenSSL PKCS#12 and PEM end-to-end integration for sign-pdf', () => {
+  let certDir = '';
+
+  afterAll(async () => {
+    if (certDir) {
+      await fs.rm(certDir, { recursive: true, force: true });
+    }
+  });
+
+  it('signs a PDF end-to-end with ephemeral OpenSSL PKCS#12 and PEM certs across runWebTool, POST /api/tools/sign-pdf, and option sealing', async () => {
+    certDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-sign-pdf-test-'));
+    const keyPath = path.join(certDir, 'signer.key.pem');
+    const certPath = path.join(certDir, 'signer.cert.pem');
+    const p12Path = path.join(certDir, 'signer.p12');
+    const passphrase = 'ephemeral-p12-pass-7712';
+
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-keyout',
+        keyPath,
+        '-out',
+        certPath,
+        '-days',
+        '2',
+        '-subj',
+        '/CN=FileFairy Integration Signer/O=FileFairy Test',
+      ],
+      { stdio: 'pipe' }
+    );
+    execFileSync(
+      'openssl',
+      [
+        'pkcs12',
+        '-export',
+        '-inkey',
+        keyPath,
+        '-in',
+        certPath,
+        '-out',
+        p12Path,
+        '-passout',
+        `pass:${passphrase}`,
+      ],
+      { stdio: 'pipe' }
+    );
+
+    const certificatePem = await fs.readFile(certPath, 'utf8');
+    const privateKeyPem = await fs.readFile(keyPath, 'utf8');
+    const p12Base64 = (await fs.readFile(p12Path)).toString('base64');
+    const pdfBuf = await createMinimalPdf('Contract Ready For Signature');
+
+    // 1. Direct runWebTool with PKCS#12
+    const p12Opts = parseToolOptions(
+      'sign-pdf',
+      JSON.stringify({
+        p12Base64,
+        passphrase,
+        reason: 'QA Verification',
+        location: 'Seoul',
+        name: 'QA Signer',
+      })
+    );
+    const p12Signed = await runWebTool('sign-pdf', [{ name: 'contract.pdf', buffer: pdfBuf }], p12Opts);
+    expect(p12Signed.kind).toBe('file');
+    if (p12Signed.kind === 'file') {
+      const latin1 = p12Signed.buffer.toString('latin1');
+      expect(p12Signed.filename).toBe('contract-signed.pdf');
+      expect(latin1.startsWith('%PDF-')).toBe(true);
+      expect(latin1).toContain('/Type /Sig');
+      expect(latin1).toContain('/ByteRange');
+      expect(p12Signed.buffer.length).toBeGreaterThan(pdfBuf.length);
+    }
+
+    // 2. Direct runWebTool with PEM cert + key
+    const pemOpts = parseToolOptions(
+      'sign-pdf',
+      JSON.stringify({
+        certificatePem,
+        privateKeyPem,
+        reason: 'PEM Signing',
+      })
+    );
+    const pemSigned = await runWebTool('sign-pdf', [{ name: 'contract.pdf', buffer: pdfBuf }], pemOpts);
+    expect(pemSigned.kind).toBe('file');
+    if (pemSigned.kind === 'file') {
+      const latin1 = pemSigned.buffer.toString('latin1');
+      expect(latin1).toContain('/Type /Sig');
+      expect(latin1).toContain('/ByteRange');
+    }
+
+    // 3. HTTP multipart route POST /api/tools/sign-pdf
+    const form = new FormData();
+    form.append('files', new Blob([new Uint8Array(pdfBuf)], { type: 'application/pdf' }), 'route-contract.pdf');
+    form.append('options', JSON.stringify({ p12Base64, passphrase, reason: 'HTTP Route Signing' }));
+    const routeRes = await signPdfPost(
+      new NextRequest('http://localhost/api/tools/sign-pdf', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '198.51.100.213' },
+        body: form,
+      })
+    );
+    expect(routeRes.status).toBe(200);
+    const routeBytes = Buffer.from(await routeRes.arrayBuffer());
+    expect(routeBytes.toString('latin1')).toContain('/Type /Sig');
+    expect(routeBytes.toString('latin1')).toContain('/ByteRange');
+
+    // 4. sealPasswordOption -> openPasswordOption -> runWebTool
+    const openPw = 'open-pdf-pw-seal-test';
+    const optsWithPw = parseToolOptions(
+      'sign-pdf',
+      JSON.stringify({
+        sign: { p12Base64, passphrase, password: openPw, reason: 'Sealed Queue Signing' },
+      })
+    );
+    const sealed = sealPasswordOption(optsWithPw, 'job_sign_e2e_1');
+    const serialized = JSON.stringify(sealed);
+    expect(serialized).not.toContain(p12Base64);
+    expect(serialized).not.toContain(passphrase);
+    expect(serialized).not.toContain(openPw);
+
+    const reopened = openPasswordOption(sealed, 'job_sign_e2e_1');
+    const sealedSigned = await runWebTool('sign-pdf', [{ name: 'sealed.pdf', buffer: pdfBuf }], reopened);
+    expect(sealedSigned.kind).toBe('file');
+    if (sealedSigned.kind === 'file') {
+      expect(sealedSigned.buffer.toString('latin1')).toContain('/Type /Sig');
+    }
   });
 });

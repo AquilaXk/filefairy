@@ -2,6 +2,13 @@ import dns from 'node:dns';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { Dispatcher } from 'undici';
 import { Queue, Worker, type Job } from '../src/lib/queue/bullmq-engine';
+import {
+  NESTED_PASSWORD_CONTAINERS,
+  openPasswordOption,
+  sealPasswordOption,
+} from '../src/lib/queue/option-secrets';
+import { SecretSealError } from '../src/lib/security/job-secret-seal';
+import { parseToolOptions, type WebTool } from '../src/lib/tools/web-tools';
 import { graphScheduler, InMemoryGraphScheduler, type JobGraph } from '../src/lib/queue/graph';
 import { graphNodeJobId, sealGraph } from '../src/lib/queue/graph/node-jobs';
 import { processGraphNodeJob } from '../src/lib/queue/graph/node-executor';
@@ -205,4 +212,94 @@ describe('graph node worker', () => {
     expectNoSecrets('thrown stack', thrown?.stack ?? '');
     expect(onNodeFailed).toHaveBeenCalledWith('g_mask_worker', 'in', MASKED);
   });
+});
+
+describe('nested PDF open passwords in queued tool options', () => {
+  const NESTED_OPEN_PW = 'nested-pdf-open-pw-83921';
+  const SIGN_PASSPHRASE = 'sign-passphrase-44109';
+  const SIGN_P12 = 'MIIFakePkcs12SecretPayload9981';
+
+  const toolFixtures: Array<{ tool: WebTool; container: (typeof NESTED_PASSWORD_CONTAINERS)[number]; raw: Record<string, unknown> }> = [
+    { tool: 'unlock', container: 'unlock', raw: { unlock: { password: NESTED_OPEN_PW, confirmEditRights: true } } },
+    {
+      tool: 'sign-pdf',
+      container: 'sign',
+      raw: { sign: { p12Base64: SIGN_P12, passphrase: SIGN_PASSPHRASE, password: NESTED_OPEN_PW, confirmEditRights: true } },
+    },
+    {
+      tool: 'redact-pdf',
+      container: 'redact',
+      raw: { redact: { patterns: ['SSN'], password: NESTED_OPEN_PW, confirmEditRights: true } },
+    },
+    {
+      tool: 'edit-metadata',
+      container: 'metadata',
+      raw: { metadata: { set: { Title: 'Locked' }, password: NESTED_OPEN_PW, confirmEditRights: true } },
+    },
+    {
+      tool: 'watermark',
+      container: 'watermark',
+      raw: { watermark: { text: 'SECRET', password: NESTED_OPEN_PW, confirmEditRights: true } },
+    },
+    {
+      tool: 'extract-pages',
+      container: 'extractPages',
+      raw: { extractPages: { pages: '1', password: NESTED_OPEN_PW, confirmEditRights: true } },
+    },
+    {
+      tool: 'delete-pages',
+      container: 'deletePages',
+      raw: { deletePages: { pages: '2', password: NESTED_OPEN_PW, confirmEditRights: true } },
+    },
+  ];
+
+  it.each(toolFixtures)(
+    'seals top-level and nested $container.password for $tool and round-trips cleanly via openPasswordOption',
+    ({ tool, container, raw }) => {
+      const parsed = parseToolOptions(tool, JSON.stringify(raw));
+      const jobId = `job_nested_${tool}`;
+      const sealed = sealPasswordOption(parsed, jobId);
+      const serialized = JSON.stringify(sealed);
+
+      expect(serialized).not.toContain(NESTED_OPEN_PW);
+      expect(serialized).not.toContain(SIGN_PASSPHRASE);
+      expect(serialized).not.toContain(SIGN_P12);
+
+      const opened = openPasswordOption(sealed, jobId) as Record<string, Record<string, unknown> | unknown>;
+      expect(opened.password).toBe(NESTED_OPEN_PW);
+      expect((opened[container] as Record<string, unknown>).password).toBe(NESTED_OPEN_PW);
+      if (tool === 'sign-pdf') {
+        expect((opened.sign as Record<string, unknown>).p12Base64).toBe(SIGN_P12);
+        expect((opened.sign as Record<string, unknown>).passphrase).toBe(SIGN_PASSPHRASE);
+      }
+
+      expect(() => openPasswordOption(sealed, `${jobId}_wrong`)).toThrow(SecretSealError);
+    }
+  );
+
+  it.each(NESTED_PASSWORD_CONTAINERS)(
+    'fails closed with UNSEALED_SECRET when %s carries an unsealed plaintext password',
+    (container) => {
+      try {
+        openPasswordOption({ [container]: { password: NESTED_OPEN_PW } }, 'job_unsealed_nested');
+        expect.unreachable(`Expected UNSEALED_SECRET for ${container}`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(SecretSealError);
+        expect((err as SecretSealError).code).toBe('UNSEALED_SECRET');
+      }
+
+      const sealedOnce = sealPasswordOption({ [container]: { password: NESTED_OPEN_PW } }, 'job_both_nested') as Record<
+        string,
+        Record<string, unknown>
+      >;
+      const mixed = { [container]: { ...sealedOnce[container], password: NESTED_OPEN_PW } };
+      try {
+        openPasswordOption(mixed, 'job_both_nested');
+        expect.unreachable(`Expected UNSEALED_SECRET for mixed ${container}`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(SecretSealError);
+        expect((err as SecretSealError).code).toBe('UNSEALED_SECRET');
+      }
+    }
+  );
 });

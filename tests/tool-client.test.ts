@@ -113,6 +113,38 @@ describe('runToolRequest direct single-request path and releaseToolResult', () =
       },
     });
   });
+
+  it('sends large watermark images as a separate watermarkImage multipart part and strips base64 from options JSON', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:wm-out');
+    const largeImageBytes = Buffer.alloc(1.7 * 1024 * 1024, 0x42);
+    const dataUri = `data:image/png;base64,${largeImageBytes.toString('base64')}`;
+
+    let capturedForm: FormData | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        capturedForm = init?.body as FormData;
+        return new Response('%PDF-1.4', { status: 200, headers: { 'content-type': 'application/pdf' } });
+      })
+    );
+
+    const out = await runToolRequest('watermark', [new File(['%PDF'], 'doc.pdf')], {
+      watermark: { type: 'image', image: dataUri, imageType: 'png', scale: 0.75, opacity: 0.5 },
+    });
+    expect(out.kind).toBe('file');
+    expect(capturedForm).not.toBeNull();
+    const rawOptions = capturedForm!.get('options');
+    expect(typeof rawOptions).toBe('string');
+    expect((rawOptions as string).length).toBeLessThan(256);
+    const parsedOpts = JSON.parse(rawOptions as string) as { watermark?: Record<string, unknown> };
+    expect(parsedOpts.watermark?.type).toBe('image');
+    expect(parsedOpts.watermark?.image).toBeUndefined();
+    expect(parsedOpts.watermark?.scale).toBe(0.75);
+
+    const wmPart = capturedForm!.get('watermarkImage');
+    expect(wmPart).toBeInstanceOf(Blob);
+    expect((wmPart as Blob).size).toBe(largeImageBytes.length);
+  });
 });
 
 describe('runToolRequest multipart direct upload, fallback, cleanup, and polling recovery', () => {

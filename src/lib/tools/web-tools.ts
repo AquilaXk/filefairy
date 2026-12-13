@@ -84,6 +84,13 @@ export class WebToolRefusal extends ConversionFailedError {
 
 const HTTP_BAD_REQUEST = 400;
 const HTTP_PAYLOAD_TOO_LARGE = 413;
+/** Maximum binary byte size accepted for a watermark image attachment (5 MiB). */
+export const MAX_WATERMARK_IMAGE_BYTES = 5 * 1024 * 1024;
+
+export interface ToolOptionAttachments {
+  watermarkImageBase64?: string;
+  watermarkImageType?: 'png' | 'jpeg';
+}
 
 export interface WebToolFile {
   name: string;
@@ -350,11 +357,25 @@ function unlockOptionsOf(value: unknown, top: Record<string, unknown>): WebToolO
   return { unlock: { password, confirmEditRights }, password, confirmEditRights };
 }
 
-function watermarkOptionsOf(value: unknown, top: Record<string, unknown>): WebToolOptions {
+function watermarkOptionsOf(
+  value: unknown,
+  top: Record<string, unknown>,
+  attachments?: ToolOptionAttachments
+): WebToolOptions {
   if (value !== undefined && !isPlainObject(value)) {
     refuseOptions('"watermark" must be an object.');
   }
-  const target = isPlainObject(value) ? value : top;
+  const rawTarget = isPlainObject(value) ? value : top;
+  const target = attachments?.watermarkImageBase64
+    ? {
+        ...rawTarget,
+        type: 'image',
+        image: attachments.watermarkImageBase64,
+        ...(rawTarget.imageType === undefined && attachments.watermarkImageType
+          ? { imageType: attachments.watermarkImageType }
+          : {}),
+      }
+    : rawTarget;
   const { password, confirmEditRights } = pdfAccessOptionsOf(target, top);
   const imageFields = parseWatermarkImageFields(target, refuseOptions);
   const fallbackText = imageFields.type === 'image' ? undefined : 'CONFIDENTIAL';
@@ -454,12 +475,38 @@ const TOOL_OPTION_PARSERS: Record<WebTool, ToolOptionParser> = {
   merge: (parsed) => (typeof parsed.password === 'string' ? { password: parsed.password } : {}),
 };
 
+/** Reads an optional `watermarkImage` multipart file part under the 5 MiB binary cap. */
+export async function readWatermarkImageAttachment(form: FormData): Promise<ToolOptionAttachments | undefined> {
+  const entry = form.get('watermarkImage');
+  if (!(entry instanceof Blob) || entry.size === 0) return undefined;
+  if (entry.size > MAX_WATERMARK_IMAGE_BYTES) {
+    throw new WebToolRefusal(HTTP_PAYLOAD_TOO_LARGE, 'input_over_limit', 'Watermark image exceeds 5 MiB limit.');
+  }
+  const bytes = Buffer.from(await entry.arrayBuffer());
+  if (bytes.length > MAX_WATERMARK_IMAGE_BYTES) {
+    throw new WebToolRefusal(HTTP_PAYLOAD_TOO_LARGE, 'input_over_limit', 'Watermark image exceeds 5 MiB limit.');
+  }
+  let watermarkImageType: 'png' | 'jpeg' | undefined;
+  if (entry.type === 'image/png') watermarkImageType = 'png';
+  else if (entry.type === 'image/jpeg' || entry.type === 'image/jpg') watermarkImageType = 'jpeg';
+  return { watermarkImageBase64: bytes.toString('base64'), watermarkImageType };
+}
+
 /**
  * The options of a request, as much of them as the tool reads: the field is bounded, and only the keys of the tool are
  * copied, so nothing else the body names reaches an engine.
  */
-export function parseToolOptions(tool: WebTool, raw: string | undefined): WebToolOptions {
-  if (!raw) return emptyOptionsForTool(tool);
+export function parseToolOptions(
+  tool: WebTool,
+  raw: string | undefined,
+  attachments?: ToolOptionAttachments
+): WebToolOptions {
+  if (!raw) {
+    if (tool === 'watermark' && attachments?.watermarkImageBase64) {
+      return watermarkOptionsOf(undefined, {}, attachments);
+    }
+    return emptyOptionsForTool(tool);
+  }
   const limit =
     tool === 'watermark' || tool === 'sign-pdf' ? MAX_TOOL_ATTACHMENT_OPTIONS_CHARS : MAX_TOOL_OPTIONS_CHARS;
   if (raw.length > limit) refuseOptions(`The "options" field may be at most ${limit} characters.`);
@@ -470,6 +517,9 @@ export function parseToolOptions(tool: WebTool, raw: string | undefined): WebToo
     refuseOptions('Invalid JSON format for "options" parameter.');
   }
   if (!isPlainObject(parsed)) refuseOptions('The "options" field must be a JSON object.');
+  if (tool === 'watermark' && attachments?.watermarkImageBase64) {
+    return watermarkOptionsOf(parsed.watermark, parsed, attachments);
+  }
   return TOOL_OPTION_PARSERS[tool](parsed);
 }
 

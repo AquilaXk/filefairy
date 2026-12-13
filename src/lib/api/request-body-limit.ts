@@ -18,6 +18,8 @@ function exactBytes(bytes: number): string {
 
 /** The body of a route that takes no file: JSON or a form of a few fields. */
 export const SMALL_REQUEST_BODY_MAX_BYTES = MIB;
+/** Bounded JSON body cap for queued tool jobs carrying an embedded watermark image attachment (up to 5 MiB binary). */
+export const TOOL_JOB_JSON_BODY_MAX_BYTES = 8 * MIB;
 
 /**
  * Routes that take file bytes in a request, each up to SINGLE_REQUEST_BODY_MAX_BYTES, with their sub-paths. A route
@@ -55,6 +57,8 @@ function isFileRoute({ pathname, searchParams }: RequestTarget): boolean {
 type BodyKind =
   /** A JSON or form of a few fields: 1 MiB, counted as it arrives when it has no length. */
   | 'small'
+  /** A queued tool-job JSON payload (stored file refs plus optional base64 watermark image up to 8 MiB). */
+  | 'tool-json'
   /** A JSON that may carry a file inline (a job's `inputBufferBase64`): that file as base64 and its fields, counted as it arrives when it has no length. */
   | 'inline'
   /** A file in one request (or a tus chunk): one request, and a length declared. */
@@ -96,7 +100,7 @@ function bodyKindOf(target: RequestTarget, headers: HeaderSource): BodyKind {
   }
   if (FORM_OR_JSON_ROUTES.some((route) => isUnder(pathname, route))) {
     if (isMultipartForm(headers)) return 'single';
-    return isUnder(pathname, STORED_FILES_JSON_ROUTE) ? 'small' : 'inline';
+    return isUnder(pathname, STORED_FILES_JSON_ROUTE) ? 'tool-json' : 'inline';
   }
   return isFileRoute(target) ? 'single' : 'small';
 }
@@ -153,6 +157,12 @@ function smallRequestOverflowDetail(declaredBytes: number): string {
 /** What a route that takes no file says to a body sent without a length once more than its limit arrived. */
 const COUNTED_OVERFLOW_DETAIL = `This request carries more than the ${formatBytes(SMALL_REQUEST_BODY_MAX_BYTES)} this route takes.`;
 
+/** What `/api/tools/jobs` JSON says when a body exceeds the bounded tool-job JSON cap. */
+function toolJsonOverflowDetail(declaredBytes?: number): string {
+  const carries = declaredBytes === undefined ? 'more than' : `${exactBytes(declaredBytes)}, over`;
+  return `This request carries ${carries} the ${formatBytes(TOOL_JOB_JSON_BODY_MAX_BYTES)} this route takes as JSON.`;
+}
+
 /** What a part route says to a part over the largest part. */
 function partOverflowDetail(declaredBytes: number): string {
   return `This part carries ${exactBytes(declaredBytes)}, over the largest part of ${formatBytes(UPLOAD_PART_MAX_BYTES)}.`;
@@ -186,11 +196,15 @@ export function requestBodyVerdict(target: RequestTarget, headers: HeaderSource)
   const kind = bodyKindOf(target, headers);
   if (headers.get('content-length') === null) {
     if (kind === 'small') return { countUpTo: SMALL_REQUEST_BODY_MAX_BYTES, status: 413, detail: COUNTED_OVERFLOW_DETAIL };
+    if (kind === 'tool-json') {
+      return { countUpTo: TOOL_JOB_JSON_BODY_MAX_BYTES, status: 413, detail: toolJsonOverflowDetail(undefined) };
+    }
     if (kind === 'inline') {
       return { countUpTo: INLINE_JSON_BODY_MAX_BYTES, status: 413, detail: inlineJsonOverflowDetail(undefined, target.pathname) };
     }
     return { countUpTo: 0, status: 411, detail: LENGTH_REQUIRED_DETAIL };
   }
+  if (kind === 'tool-json') return verdictFor(headers, TOOL_JOB_JSON_BODY_MAX_BYTES, toolJsonOverflowDetail);
   if (kind === 'inline') return inlineJsonVerdict(target.pathname, headers);
   if (kind === 'single') return singleRequestVerdict(target.pathname, headers);
   if (kind === 'part') return partBodyVerdict(headers);
