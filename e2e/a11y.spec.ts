@@ -2,7 +2,19 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { trackRuntimeErrors } from './helpers';
 
-const AUDIT_ROUTES = ['/', '/png-to-webp', '/pricing', '/api-docs', '/auth', '/ko'] as const;
+const AUDIT_ROUTES = [
+  '/',
+  '/png-to-webp',
+  '/pricing',
+  '/api-docs',
+  '/auth',
+  '/ko',
+  '/job-builder',
+  '/sign-pdf',
+  '/redact-pdf',
+  '/edit-metadata',
+  '/create-thumbnail',
+] as const;
 const VIEWPORTS = [
   { name: 'desktop-1440', width: 1440, height: 900 },
   { name: 'laptop-1024', width: 1024, height: 768 },

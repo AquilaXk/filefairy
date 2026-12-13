@@ -96,7 +96,7 @@ npm run dev            # 웹 앱: http://localhost:3000
 
 ## API
 
-API 문서는 `/api-docs`에서 볼 수 있습니다. [`/api-docs/quickstart`](https://convert.aquilaxk.site/api-docs/quickstart)부터 읽으면 됩니다(주제별 페이지: `quickstart`, `convert`, `jobs`, `uploads`, `downloads`, `formats`, `ocr-languages`, `archives`, `usage`, `errors`). OpenAPI 3.1 문서는 `GET /api/v1/openapi.json`(별칭 `GET /api/openapi.json`)입니다. TypeScript와 Python 클라이언트는 [sdk/](sdk)에 있습니다.
+API 문서는 `/api-docs`에서 볼 수 있습니다. [`/api-docs/quickstart`](https://convert.aquilaxk.site/api-docs/quickstart)부터 읽으면 됩니다(주제별 페이지: `quickstart`, `convert`, `jobs`, `presets`, `watched-sources`, `storage-credentials`, `signed-urls`, `sandbox`, `webhooks`, `uploads`, `downloads`, `formats`, `ocr-languages`, `archives`, `usage`, `errors`). 이름 지정 작업 파이프라인은 [`/job-builder`](https://convert.aquilaxk.site/job-builder)에서 직접 조합해 실행할 수 있습니다. OpenAPI 3.1 문서는 `GET /api/v1/openapi.json`(별칭 `GET /api/openapi.json`)입니다. TypeScript·Python 클라이언트와 무의존 CLI(`sdk/cli`, `filefairy-cli`)는 [sdk/](sdk)에 있습니다.
 
 파일을 동기 방식으로 변환하는 예시입니다.
 
@@ -125,7 +125,7 @@ curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
   - `layout` (PDF → TXT): `true`이면 페이지 배치를 유지해서 표의 행이 한 줄로 남습니다. 기본값은 읽기 순서대로 열 단위로 텍스트를 뽑습니다.
   - `imageDpi` (72-1200)와 `jpegQuality` (1-100) (오피스 → PDF): 압축 프로필을 고릅니다. 기본값은 내장 JPEG 스트림, 문서 개요, 링크를 그대로 둡니다.
   - `pdfa` (`{"conformance": "pdfa-1b" | "pdfa-2b" | "pdfa-3b"}`) 또는 `pdfStandard`: PDF/A 출력을 요청합니다. 수준을 정하지 않으면(`{}` 또는 `"pdfa"`) PDF/A-2b로 응답합니다. veraPDF가 없으면 `503`입니다. 검증에 실패하면 실패한 규칙 ID(`failedRules`)와 요청한 `profile`을 담아 `422`로 응답합니다.
-- **작업과 파이프라인**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `DELETE /api/v1/jobs/:id`. 단일 변환, 순차 `tasks` 파이프라인, 다중 노드 `graph` DAG를 지원합니다. 2단계 쿼터 예약과 선택적 HMAC-SHA256 웹훅 콜백을 제공합니다.
+- **작업과 파이프라인**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/wait`, `DELETE /api/v1/jobs/:id`. 단일 변환, 순차 `tasks` 파이프라인, 다중 노드 `graph` DAG를 지원합니다. 2단계 쿼터 예약, 서버 측 완료 대기(`wait`), 선택적 HMAC-SHA256 웹훅 콜백을 제공합니다.
 - **tus 1.0.0 업로드**: `OPTIONS`·`POST /api/v1/uploads`, `HEAD`·`PATCH`·`DELETE /api/v1/uploads/:id`.
 - **직접 멀티파트 업로드**: `POST /api/v1/uploads/direct`, `PUT /api/v1/uploads/direct/part`, `POST /api/v1/uploads/direct/complete`, `DELETE /api/v1/uploads/direct/:id`.
 - **압축 파일 검사**: `POST /api/v1/archives/inspect`는 압축을 풀지 않고 엔트리 목록과 암호화 여부를 알려 줍니다.
@@ -191,7 +191,7 @@ filefairy/
 │   │   ├── registry.ts      # 311개 표준 포맷 정의 및 옵션 스키마
 │   │   └── slug-parser.ts   # [source]-to-[target] 라우트 파서
 │   └── worker/              # 큐 워커 진입점
-├── sdk/                     # TypeScript, Python 클라이언트
+├── sdk/                     # TypeScript, Python, CLI(filefairy-cli) 클라이언트
 ├── bench/                   # 품질·속도 벤치마크
 ├── docs/                    # 정책 결정, 배포, 설정, 생성된 통계
 ├── scripts/                 # 빌드, 검증, 문서 생성 스크립트

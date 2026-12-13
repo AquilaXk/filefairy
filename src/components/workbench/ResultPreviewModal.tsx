@@ -170,7 +170,7 @@ function PreviewBody({
   kind: PreviewMediaKind | null;
   filename: string;
   previewUrl: string;
-  downloadHref: string;
+  downloadHref: string | undefined;
   textState: TextPreviewState;
   t: ReturnType<typeof useTranslations<'queue.preview'>>;
 }>) {

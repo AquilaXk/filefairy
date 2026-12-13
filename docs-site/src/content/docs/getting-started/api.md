@@ -3,9 +3,9 @@ title: API
 description: Convert a file with one HTTP request, queue jobs and pipelines, and upload large files. Endpoint overview with links to the live API reference.
 ---
 
-The written reference is served at [`/api-docs`](https://convert.aquilaxk.site/api-docs) on the live service, starting at [`/api-docs/quickstart`](https://convert.aquilaxk.site/api-docs/quickstart). The topic pages are `quickstart`, `convert`, `jobs`, `uploads`, `downloads`, `formats`, `ocr-languages`, `archives`, `usage`, and `errors`.
+The written reference is served at [`/api-docs`](https://convert.aquilaxk.site/api-docs) on the live service, starting at [`/api-docs/quickstart`](https://convert.aquilaxk.site/api-docs/quickstart). The topic pages are `quickstart`, `convert`, `jobs`, `presets`, `watched-sources`, `storage-credentials`, `signed-urls`, `sandbox`, `webhooks`, `uploads`, `downloads`, `formats`, `ocr-languages`, `archives`, `usage`, and `errors`. You can also compose and run named-task workflows interactively at [`/job-builder`](https://convert.aquilaxk.site/job-builder).
 
-The OpenAPI 3.1 document is at `GET /api/v1/openapi.json` (alias `GET /api/openapi.json`). TypeScript and Python clients are in [sdk/](https://github.com/AquilaXk/filefairy/tree/main/sdk).
+The OpenAPI 3.1 document is at `GET /api/v1/openapi.json` (alias `GET /api/openapi.json`). TypeScript, Python, and zero-dependency CLI (`sdk/cli`, `filefairy-cli`) clients are in [sdk/](https://github.com/AquilaXk/filefairy/tree/main/sdk).
 
 ## Convert a file synchronously
 
@@ -35,7 +35,7 @@ These endpoints live under `/api/v1/*`.
   - `layout` (PDF to TXT): `true` keeps the physical page layout so table rows stay on one line. The default reads text in reading order, column after column.
   - `imageDpi` (72-1200) and `jpegQuality` (1-100) (Office to PDF): opt into a compression profile. By default the embedded JPEG streams, the outline, and the links pass through unchanged.
   - `pdfa` (`{"conformance": "pdfa-1b" | "pdfa-2b" | "pdfa-3b"}`) or `pdfStandard`: request PDF/A output. A request that names no level (`{}` or `"pdfa"`) is answered at PDF/A-2b. A missing veraPDF answers `503`. A file that fails validation answers `422` with the failed rule IDs (`failedRules`) and the requested `profile`.
-- **Jobs and pipelines**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `DELETE /api/v1/jobs/:id`. Single-step conversions, sequential `tasks` pipelines, and multi-node `graph` DAGs, with two-phase quota reservation and optional HMAC-SHA256 webhook callbacks.
+- **Jobs and pipelines**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/wait`, `DELETE /api/v1/jobs/:id`. Single-step conversions, sequential `tasks` pipelines, and multi-node `graph` DAGs, with two-phase quota reservation, server-side wait polling, and optional HMAC-SHA256 webhook callbacks.
 - **tus 1.0.0 uploads**: `OPTIONS` and `POST /api/v1/uploads`, `HEAD`, `PATCH`, and `DELETE /api/v1/uploads/:id`.
 - **Direct multipart uploads**: `POST /api/v1/uploads/direct`, `PUT /api/v1/uploads/direct/part`, `POST /api/v1/uploads/direct/complete`, `DELETE /api/v1/uploads/direct/:id`.
 - **Archive inspection**: `POST /api/v1/archives/inspect` lists entries and encryption status without extracting payloads.

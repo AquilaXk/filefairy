@@ -401,4 +401,287 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     expect(bytes.includes(Buffer.from('beta.ico'))).toBe(true);
     tracker.assertClean();
   });
+
+  test('composes tasks on /job-builder, switches code tabs, runs a named-task job, and renders export download links', async ({ page }) => {
+    const tracker = trackRuntimeErrors(page);
+    const postBodies: Array<Record<string, unknown>> = [];
+    let pollCalls = 0;
+
+    await page.route('**/api/v1/jobs', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      postBodies.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({
+        status: 202,
+        contentType: 'application/json',
+        body: JSON.stringify({ jobId: 'jb-e2e-42', status: 'waiting' }),
+      });
+    });
+
+    await page.route('**/api/v1/jobs/jb-e2e-42', async (route) => {
+      pollCalls += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          jobId: 'jb-e2e-42',
+          status: 'completed',
+          tasks: {
+            'export-1': {
+              operation: 'export/url',
+              status: 'completed',
+              result: {
+                fileCount: 1,
+                files: [{ filename: 'report.pdf', downloadUrl: '/api/storage/file/jb-e2e-42/report.pdf' }],
+              },
+            },
+          },
+        }),
+      });
+    });
+
+    await page.goto('/job-builder');
+    await expect(page.locator('h1').first()).toBeVisible();
+    await page.locator('#jb-job-tag').fill('e2e-batch');
+    await page.getByRole('button', { name: 'Add task', exact: true }).click();
+    await expect(page.getByText('Task 4')).toBeVisible();
+
+    for (const tabName of ['cURL', 'TypeScript', 'Python', 'CLI'] as const) {
+      await page.getByRole('tab', { name: tabName, exact: true }).click();
+      await expect(page.locator('pre').first()).toContainText('/api/v1/jobs');
+    }
+
+    await page.getByRole('button', { name: 'Run Job', exact: true }).click();
+    const downloadLink = page.locator('a[href="/api/storage/file/jb-e2e-42/report.pdf"]');
+    await expect(downloadLink).toBeVisible({ timeout: 15_000 });
+    await expect(downloadLink).toContainText('report.pdf');
+    expect(pollCalls).toBeGreaterThanOrEqual(1);
+    expect(postBodies.at(-1)?.tag).toBe('e2e-batch');
+    tracker.assertClean();
+  });
+
+  test('renders Dashboard automation and integrations tabs with stubbed API responses', async ({ page }) => {
+    const tracker = trackRuntimeErrors(page);
+    const email = `e2e_dash_${Date.now()}@example.com`;
+    const password = 'StrongDashboardPass123!';
+
+    const regRes = await page.request.post('/api/auth/register', {
+      data: { email, password, name: 'E2E Dash', acceptedTermsVersion: '2026-12-13' },
+    });
+    expect(regRes.status()).toBe(202);
+    const loginRes = await page.request.post('/api/auth/login', {
+      data: { email, password },
+    });
+    expect(loginRes.status()).toBe(200);
+
+    await page.route('**/api/v1/presets', async (route) => {
+      if (route.request().method() === 'POST') {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        await route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true,
+            preset: { id: 'preset-new', name: body.name, kind: body.kind, createdAt: Date.now() },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          presets: [{ id: 'p-1', name: 'Invoice PDF', kind: 'convert', sourceFormat: 'docx', targetFormat: 'pdf', createdAt: Date.now() }],
+        }),
+      });
+    });
+    await page.route('**/api/v1/watched-sources', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          watchedSources: [
+            {
+              id: 'w-1',
+              name: 'Drop Bucket',
+              enabled: true,
+              source: { credentialId: 'c-1', prefix: 'in/' },
+              action: { presetId: 'p-1' },
+              destination: { credentialId: 'c-1', prefix: 'out/' },
+              pollIntervalSeconds: 300,
+              lastPolledAt: null,
+            },
+          ],
+        }),
+      });
+    });
+    await page.route('**/api/v1/storage/credentials', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          credentials: [{ id: 'c-1', name: 'Primary S3', providerType: 's3', createdAt: Date.now(), expiresAt: null }],
+        }),
+      });
+    });
+    await page.route('**/api/v1/signed-urls', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          signedUrls: [{ id: 'su-1', name: 'Public Thumb', runPath: '/api/v1/signed-urls/su-1/run', maxCacheTtlSeconds: 3600, createdAt: Date.now() }],
+        }),
+      });
+    });
+    await page.route('**/api/v1/sandbox/hashes', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          hashes: [{ hash: 'd41d8cd98f00b204e9800998ecf8427e', algorithm: 'md5', label: 'empty.pdf', createdAt: Date.now() }],
+          max: 32,
+        }),
+      });
+    });
+
+    await page.goto('/dashboard');
+    await expect(page.locator('#dashboard-tab-automation')).toBeVisible();
+    await page.locator('#dashboard-tab-automation').click();
+    await expect(page.getByText('Invoice PDF')).toBeVisible();
+    await expect(page.getByText('Drop Bucket')).toBeVisible();
+
+    await page.getByRole('button', { name: 'New preset', exact: true }).click();
+    await page.locator('#preset-name-input').fill('Default Pipeline');
+    await page.locator('#preset-kind-select').selectOption('tasks');
+    await expect(page.locator('#preset-tasks-textarea')).toHaveValue(/"input": "import"/);
+    await page.getByRole('button', { name: 'Save preset', exact: true }).click();
+    await expect(page.getByText('Default Pipeline')).toBeVisible();
+
+    await page.locator('#dashboard-tab-integrations').click();
+    await expect(page.getByText('Primary S3')).toBeVisible();
+    await expect(page.getByText('Public Thumb')).toBeVisible();
+    await expect(page.getByText('empty.pdf')).toBeVisible();
+    tracker.assertClean();
+  });
+
+  test('renders dedicated tools (/sign-pdf, /redact-pdf, /edit-metadata, /create-thumbnail) and /api-docs/signed-urls cleanly', async ({ page }) => {
+    const tracker = trackRuntimeErrors(page);
+    const pngBuf = makeValidPngBuffer();
+
+    await page.goto('/api-docs/signed-urls');
+    await expect(page.locator('h1').first()).toBeVisible();
+    await expect(page.locator('#main-content')).toContainText('/api/v1/signed-urls');
+
+    for (const route of ['/sign-pdf', '/redact-pdf', '/edit-metadata', '/create-thumbnail'] as const) {
+      await page.goto(route);
+      await expect(page.locator('h1').first()).toBeVisible();
+      await expect(page.locator('#main-file-input')).toBeAttached();
+    }
+
+    await page.route('**/api/tools/create-thumbnail', async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: {
+          'content-type': 'image/png',
+          'content-disposition': 'attachment; filename="frame-thumbnail.png"',
+        },
+        body: pngBuf,
+      });
+    });
+
+    await page.locator('#main-file-input').setInputFiles({
+      name: 'frame.png',
+      mimeType: 'image/png',
+      buffer: pngBuf,
+    });
+    await page.getByRole('button', { name: 'Options', exact: true }).click();
+    const optDialog = page.locator('dialog[open]');
+    await expect(optDialog).toBeVisible();
+    await expect(optDialog.locator('#tool-thumb-format')).toBeVisible();
+    await optDialog.getByRole('button', { name: 'Apply Options', exact: true }).click();
+    await expect(optDialog).toBeHidden();
+
+    await page.getByRole('button', { name: 'Create Thumbnail', exact: true }).click();
+    await expect(page.locator('a[download="frame-thumbnail.png"]').first()).toBeVisible();
+    tracker.assertClean();
+  });
+
+  test('opens ResultPreviewModal on PNG, TXT, and PDF without blanking or triggering unexpected downloads', async ({ page }) => {
+    const tracker = trackRuntimeErrors(page);
+    const pngBuf = makeValidPngBuffer(24, 24);
+    const txtBuf = Buffer.from('Preview line 1\n<script>alert("xss")</script>\n', 'utf8');
+    const pdfBuf = Buffer.from(
+      '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000056 00000 n \n0000000111 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n178\n%%EOF\n',
+      'ascii'
+    );
+
+    let unexpectedDownloads = 0;
+    page.on('download', () => {
+      unexpectedDownloads += 1;
+    });
+
+    // 1. PNG preview
+    await page.route('**/api/convert', async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'image/png', 'content-disposition': 'attachment; filename="sample.png"' },
+        body: pngBuf,
+      });
+    });
+    await page.goto('/webp-to-png');
+    await uploadFileAndStartConvert(page, { name: 'sample.webp', mimeType: 'image/webp', buffer: pngBuf });
+    await page.getByTestId('queue-show-preview-btn').click();
+    const pngDialog = page.locator('dialog[open]');
+    await expect(pngDialog).toBeVisible();
+    await expect.poll(() => pngDialog.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(24);
+    await page.keyboard.press('Escape');
+    await expect(pngDialog).toBeHidden();
+    await page.unroute('**/api/convert');
+
+    // 2. TXT preview
+    await page.route('**/api/convert', async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'attachment; filename="notes.txt"' },
+        body: txtBuf,
+      });
+    });
+    await page.goto('/md-to-txt');
+    await uploadFileAndStartConvert(page, { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Hello\n') });
+    await page.getByTestId('queue-show-preview-btn').click();
+    const txtDialog = page.locator('dialog[open]');
+    await expect(txtDialog).toBeVisible();
+    await expect(txtDialog.locator('pre')).toContainText('Preview line 1');
+    await expect(txtDialog.locator('pre')).toContainText('<script>alert("xss")</script>');
+    await expect(txtDialog.locator('pre script')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(txtDialog).toBeHidden();
+    await page.unroute('**/api/convert');
+
+    // 3. PDF preview (uses <object type="application/pdf">, never <iframe sandbox="">)
+    await page.route('**/api/convert', async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="doc.pdf"' },
+        body: pdfBuf,
+      });
+    });
+    await page.goto('/txt-to-pdf');
+    await uploadFileAndStartConvert(page, { name: 'doc.txt', mimeType: 'text/plain', buffer: Buffer.from('Hello PDF') });
+    await page.getByTestId('queue-show-preview-btn').click();
+    const pdfDialog = page.locator('dialog[open]');
+    await expect(pdfDialog).toBeVisible();
+    await expect(pdfDialog.locator('iframe')).toHaveCount(0);
+    const pdfObj = pdfDialog.locator('object[type="application/pdf"]');
+    await expect(pdfObj).toBeVisible();
+    const pdfDataAttr = await pdfObj.getAttribute('data');
+    expect(pdfDataAttr?.startsWith('blob:')).toBe(true);
+    const box = await pdfObj.boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThan(200);
+    expect(box?.height ?? 0).toBeGreaterThan(200);
+    await page.keyboard.press('Escape');
+    await expect(pdfDialog).toBeHidden();
+
+    expect(unexpectedDownloads).toBe(0);
+    tracker.assertClean();
+  });
 });

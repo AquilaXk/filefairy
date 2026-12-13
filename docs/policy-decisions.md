@@ -619,6 +619,7 @@ Security
 568. [Switch OCI deploy DATA_ROOT and Redis backup defaults to /var/lib/filefairy-data](#568-switch-oci-deploy-data_root-and-redis-backup-defaults-to-varlibfilefairy-data)
 569. [Add inline base64 and raw imports, expanded metadata write formats, HMAC signed URLs, Sandbox API mode, Swift storage adapter, 36 OCR languages, and official CLI](#569-add-inline-base64-and-raw-imports-expanded-metadata-write-formats-hmac-signed-urls-sandbox-api-mode-swift-storage-adapter-36-ocr-languages-and-official-cli)
 570. [Add dashboard management tabs, bounded result preview modal, complete API docs, interactive job builder, image watermark mode, and four dedicated PDF and media tools](#570-add-dashboard-management-tabs-bounded-result-preview-modal-complete-api-docs-interactive-job-builder-image-watermark-mode-and-four-dedicated-pdf-and-media-tools)
+571. [Harden nested PDF password sealing, watermark image upload caps, preview and builder UI fixes, SDK and CLI parity, and browser E2E coverage](#571-harden-nested-pdf-password-sealing-watermark-image-upload-caps-preview-and-builder-ui-fixes-sdk-and-cli-parity-and-browser-e2e-coverage)
 
 ---
 
@@ -16736,3 +16737,47 @@ Security
   - **Storing user uploaded signing keys or private keys in Redis for reuse**: Rejected fail-closed; signing credentials remain single-request in memory and are discarded when the request completes.
 - **Verified by**: `tests/phase3-dashboard-and-preview.test.ts`, `tests/phase3-job-builder-and-tools.test.ts`, `tests/api-docs-pages.test.ts`, `tests/tool-pages.test.ts`, `tests/web-tools-route.test.ts`, `tests/tool-client.test.ts`, `tests/web-font-licenses.test.ts`, `tests/i18n-messages.test.ts`, `tests/i18n-client-messages.test.ts`, `tests/dashboard-fetch-once.test.ts`, `tests/dashboard-fresh-data.test.ts`, `tests/openapi-web-tools-contract.test.ts`, `tests/openapi-route-parity.test.ts`, `tests/error-inventory.test.ts`, `tests/ci-parity-families.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npx tsc --noEmit`, `npm run lint`, `npm run licenses:check`, `npm run sdk:check`, `npm run guard:lockfile`, `npm run guard:anti-cheat`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, `scripts/guard-code-smells.ts --check-base`, `npm run build:worker`, `npx next build`, `scripts/ci-parity-families.mjs`, and Playwright multi-viewport verification captures.
 - **Revisit when**: Browser-native PDF/SVG preview sandboxing or multi-step persistent credential references on `/job-builder` require dedicated client sandboxes or storage pickers.
+
+---
+
+## 571. Harden nested PDF password sealing, watermark image upload caps, preview and builder UI fixes, SDK and CLI parity, and browser E2E coverage
+
+- **Status**: Implemented (QA-approved post-Phase-3 audit hardening), decided 2026-12-13 (extends entries 137, 456, 569, and 570).
+- **Decision**:
+  1. **Nested tool PDF open password sealing (`src/lib/queue/option-secrets.ts`, `src/lib/tools/web-tool-ops.ts`)**:
+     - Seal and open `password` inside all seven nested tool containers (`unlock`, `sign`, `redact`, `metadata`, `watermark`, `extractPages`, `deletePages`) in `sealPasswordOption` and `openPasswordOption`.
+     - Fail closed with `SecretSealError('UNSEALED_SECRET')` if any nested container carries an unsealed plaintext password at open time, and strip tool access fields (`password`, `confirmEditRights`) in `runSignPdfTool` and `runRedactPdfTool` before forwarding options to `signPdf` and `redactPdf`.
+  2. **Three-path `/watermark-pdf` image overlay upload fix (`src/lib/tools/web-tools.ts`, `src/app/api/tools/handler.ts`, `src/lib/tools/tool-client.ts`, `src/app/api/tools/jobs/route.ts`, `src/lib/api/request-body-limit.ts`)**:
+     - Read optional multipart `watermarkImage` file parts before `parseToolOptions` under the `5 MiB` binary cap, so `options: { watermark: { type: 'image' } }` validates cleanly without hitting `MAX_MULTIPART_FIELD_BYTES` (`2 MiB`).
+     - In `tool-client.ts`, send sync watermark images as the separate `watermarkImage` multipart file part and strip the base64 `image` field from serialized `options`.
+     - Raise the JSON body limit exclusively for `POST /api/tools/jobs` to `TOOL_JOB_JSON_BODY_MAX_BYTES` (`8 MiB`, matching `MAX_TOOL_ATTACHMENT_OPTIONS_CHARS`) at the request-body guard, while enforcing the `1 MiB` (`SMALL_REQUEST_BODY_MAX_BYTES`) cap inside `parseJsonJobInputs` for every non-watermark tool and keeping all other non-file routes at `1 MiB`.
+  3. **Tool resource-class routing (`src/lib/queue/wait-for-job.ts`, `src/app/api/tools/jobs/route.ts`)**:
+     - Pass the first input filename into `webToolResourceFormat` at all four queue and tool-job call sites so `create-thumbnail` and `edit-metadata` select video (`mp4`), audio (`mp3`), or image (`png`) resource queues and deadlines instead of defaulting to `pdf`.
+  4. **Web UI fixes (`src/components/job-builder/job-builder-snippets.ts`, `src/components/pages/JobBuilderPageView.tsx`, `src/components/dashboard/PresetCreateForm.tsx`, `src/components/workbench/ResultPreviewModal.tsx`)**:
+     - Extract downloadable files from `tasks[name].result.files[]` (`downloadUrl` and `filename`) alongside top-level `result.downloadUrl` in `/job-builder`.
+     - Change `DEFAULT_TASKS_JSON` in `PresetCreateForm` to use the template placeholder `input: "import"` accepted by `validatePresetCreateInput`.
+     - Append `?inline=1` to `/api/storage/file/...` URLs for preview loading while keeping Download buttons on the original attachment URL, and render PDFs with `<object type="application/pdf" data={previewUrl}>` restricted to verified `blob:` or same-origin `/api/storage/file/...` URLs with an accessible download fallback instead of `<iframe sandbox="">` (which blocked built-in PDF viewers).
+  5. **SDK, CLI, OpenSSL integration tests, Playwright E2E/a11y, and docs sync (`sdk/**`, `e2e/**`, `README*.md`, `docs-site/**`)**:
+     - Align `sdk/typescript` `createCredential` `providerType` union with live server providers (`s3`, `gcs`, `azure-blob`, `webdav`, `sftp`, `swift`, `http`) and add `tag`/`cursor` job listing, named-task job helpers, server-side `waitForJobServer` / `wait_for_job_server`, signed URL CRUD plus local HMAC `signUrl` / `sign_url`, sandbox hash CRUD, and OCR language listing across TypeScript and Python SDKs.
+     - Update `sdk/cli` `jobs wait` and async `convert --out` to call `GET /api/v1/jobs/{id}/wait` and loop cleanly across HTTP `202` `{ timedOut: true }` windows.
+     - Add ephemeral OpenSSL PKCS#12 and PEM `sign-pdf` integration tests, extend `e2e/stubbed.spec.ts` and `e2e/a11y.spec.ts` to cover `/job-builder`, Dashboard automation/integrations tabs, all four new dedicated tools, `/api-docs/signed-urls`, and `ResultPreviewModal` (PNG, TXT, PDF), and sync `README.md`, `README.ko.md`, and `docs-site` API docs.
+- **Three-tier OSS and clean-room reference check**:
+
+| Component | Candidate repository | Stars | License | Pin / version | Decision |
+| --- | --- | --- | --- | --- | --- |
+| Nested option sealing and HMAC signed URLs | `nodejs/node` (`node:crypto` + Web Crypto) | 109k+ | MIT | Node >=24 / Web Crypto | Adopted (Tier 2): reused existing `sealJobSecret` AES-256-GCM and Web Crypto / `node:crypto` HMAC-SHA256 helpers |
+| Ephemeral PKCS#12 / PEM test fixtures | `openssl/openssl` CLI | 26k+ | Apache-2.0 | Host OpenSSL CLI | Adopted (Tier 2): invoked unmodified CLI in test setup only to generate self-signed `.p12` and PEM fixtures |
+| Browser PDF inline preview | Standard HTML `<object type="application/pdf">` | N/A | HTML Living Standard | Browser built-in viewer | Adopted (Tier 3): replaced blocked `<iframe sandbox="">` with origin-verified `<object>` and accessible fallback link |
+| E2E and WCAG 2.2 AA browser verification | `microsoft/playwright` + `dequelabs/axe-core-npm` | 70k+ / 1k+ | Apache-2.0 / MPL-2.0 | Installed devDependencies | Adopted (Tier 2): extended `e2e/stubbed.spec.ts` and `e2e/a11y.spec.ts` directly |
+
+- **Why**:
+  - Closes six P0 security and functional defects uncovered during post-Phase-3 review: plaintext PDF password leakage in Redis tool payloads, three-path failures for large watermark image overlays, missing `/job-builder` named-task downloads, 400 rejection of the default tasks preset template, blocked PDF inline preview, and misrouted media tool resource classes.
+  - Brings TypeScript, Python, and CLI clients, public documentation, and real-browser Playwright coverage into alignment with shipped v1 endpoints.
+- **Trade-offs**:
+  - Raising the edge request-body guard for `POST /api/tools/jobs` JSON from `1 MiB` to `8 MiB` permits watermark image attachments on queued tool jobs while deferring the stricter `1 MiB` non-watermark rejection to `parseJsonJobInputs` after parsing the `tool` field; opener-count (`65,536`) bounds still run before `JSON.parse`.
+  - Replacing `<iframe sandbox="">` with `<object type="application/pdf">` allows built-in browser PDF plugins to render previews, relying on the strict `isTrustedPdfPreviewUrl` allowlist (`blob:` or same-origin `/api/storage/file/...`) plus server `Content-Type: application/pdf`, `X-Content-Type-Options: nosniff`, and CSP headers.
+- **Alternatives rejected**:
+  - **Raising `MAX_MULTIPART_FIELD_BYTES` above `2 MiB` globally to fit base64 watermark images inside the JSON `options` field**: Rejected because inflating text-field limits weakens multipart DoS bounds on every route; sending binary images in the `watermarkImage` file part keeps text fields tight.
+  - **Keeping `<iframe sandbox="">` or bundling `pdfjs-dist` into `ResultPreviewModal`**: Rejected because empty sandbox breaks Chromium and WebKit PDF rendering, while bundling a second viewer duplicates native browser capability and increases client bundle size.
+- **Verified by**: `tests/secret-masking-queue.test.ts`, `tests/phase3-dashboard-and-preview.test.ts`, `tests/phase3-job-builder-and-tools.test.ts`, `tests/filefairy-cli.test.ts`, `tests/web-tools-route.test.ts`, `tests/tool-client.test.ts`, `tests/json-body-bounds.test.ts`, `tests/request-body-limit.test.ts`, `tests/sdk-ergonomic-helpers.test.ts`, `tests/sdk-python-roundtrip.test.ts`, `tests/sdk-compatibility-and-coverage.test.ts`, `tests/sdk-convert-async.test.ts`, `tests/presets-api.test.ts`, `tests/api-docs-pages.test.ts`, `tests/ci-parity-families.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npx tsc --noEmit`, `npm run lint`, `npm run licenses:check`, `npm run sdk:check`, `npm run guard:lockfile`, `npm run guard:anti-cheat`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, `scripts/guard-code-smells.ts --check-base`, `npm run build:worker`, `npx next build`, `scripts/ci-parity-families.mjs`, and Playwright `e2e/stubbed.spec.ts` / `e2e/a11y.spec.ts`.
+- **Revisit when**: Queued watermark tool jobs upload watermark images via multipart storage keys instead of inline JSON base64, or browser PDF viewers support sandboxed plugin execution cleanly.

@@ -237,7 +237,7 @@ describe('P0-2: Official TypeScript & Python SDKs + Hygiene', () => {
     const client = new EasyConvertClient({ apiKey: paidApiKey, baseUrl: 'https://convert.aquilaxk.site', fetch: mockFetch });
 
     // credential provider union
-    for (const providerType of ['s3', 'r2', 'gcs', 'azure-blob', 'webdav', 'sftp'] as const) {
+    for (const providerType of ['s3', 'gcs', 'azure-blob', 'webdav', 'sftp', 'swift', 'http'] as const) {
       const cred = await client.createCredential({ providerType, credentials: { token: 'abc' } });
       expect(cred.credentialRef).toBe('cred_r2_1');
     }
