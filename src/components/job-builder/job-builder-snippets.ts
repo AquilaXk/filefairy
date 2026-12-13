@@ -158,6 +158,58 @@ function buildNamedTaskEntry(task: BuilderTaskItem): NamedTask {
   return entry;
 }
 
+export interface JobDownloadItem {
+  url: string;
+  filename?: string;
+}
+
+function appendDownloadItem(
+  items: JobDownloadItem[],
+  seen: Set<string>,
+  url: unknown,
+  filename?: unknown
+): void {
+  if (typeof url !== 'string' || !url || seen.has(url)) return;
+  seen.add(url);
+  items.push({
+    url,
+    ...(typeof filename === 'string' && filename.trim() ? { filename: filename.trim() } : {}),
+  });
+}
+
+function collectResultDownloads(
+  result: unknown,
+  items: JobDownloadItem[],
+  seen: Set<string>
+): void {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return;
+  const record = result as Record<string, unknown>;
+  appendDownloadItem(items, seen, record.downloadUrl, record.filename);
+  if (!Array.isArray(record.files)) return;
+  for (const fileEntry of record.files) {
+    if (!fileEntry || typeof fileEntry !== 'object' || Array.isArray(fileEntry)) continue;
+    const file = fileEntry as Record<string, unknown>;
+    appendDownloadItem(items, seen, file.downloadUrl, file.filename);
+  }
+}
+
+/** Collects deduplicated downloadable outputs from top-level `result` and named `tasks[name].result.files[]`. */
+export function collectDownloadUrls(record: Record<string, unknown>): JobDownloadItem[] {
+  const items: JobDownloadItem[] = [];
+  const seen = new Set<string>();
+  collectResultDownloads(record.result, items, seen);
+
+  const tasks = record.tasks;
+  if (tasks && typeof tasks === 'object') {
+    const entries = Array.isArray(tasks) ? tasks : Object.values(tasks);
+    for (const task of entries) {
+      if (!task || typeof task !== 'object' || Array.isArray(task)) continue;
+      collectResultDownloads((task as Record<string, unknown>).result, items, seen);
+    }
+  }
+  return items;
+}
+
 export function buildJobPayload(
   tasks: readonly BuilderTaskItem[],
   tag: string

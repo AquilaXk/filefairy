@@ -43,13 +43,52 @@ export function isSafePreviewUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('blob:') || trimmed.startsWith('/')) return true;
+  if (trimmed.startsWith('blob:') || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) return true;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
   }
+}
+
+/** Appends `?inline=1` to `/api/storage/file/...` URLs while preserving existing query parameters. */
+export function buildInlinePreviewUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('blob:')) return trimmed;
+  if (trimmed.startsWith('/api/storage/file/') && !trimmed.startsWith('//')) {
+    const parsed = new URL(trimmed, 'http://localhost');
+    parsed.searchParams.set('inline', '1');
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.pathname.startsWith('/api/storage/file/')) {
+      parsed.searchParams.set('inline', '1');
+      return parsed.toString();
+    }
+  } catch {
+    return trimmed;
+  }
+  return trimmed;
+}
+
+/** True only for `blob:` URLs or same-origin `/api/storage/file/...` URLs safe for inline PDF embedding. */
+export function isTrustedPdfPreviewUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('blob:')) return true;
+  if (trimmed.startsWith('/api/storage/file/') && !trimmed.startsWith('//')) return true;
+  if (typeof window !== 'undefined') {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/storage/file/');
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 function concatChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array {
@@ -123,34 +162,58 @@ export interface ResultPreviewModalProps {
 function PreviewBody({
   kind,
   filename,
-  url,
+  previewUrl,
+  downloadHref,
   textState,
   t,
 }: Readonly<{
   kind: PreviewMediaKind | null;
   filename: string;
-  url: string;
+  previewUrl: string;
+  downloadHref: string;
   textState: TextPreviewState;
   t: ReturnType<typeof useTranslations<'queue.preview'>>;
 }>) {
-  if (!kind || !isSafePreviewUrl(url)) {
+  if (!kind || !isSafePreviewUrl(previewUrl)) {
     return <p className="text-sm text-ink-3">{t('unsupported')}</p>;
   }
   if (kind === 'image') {
-    return <img src={url} alt={filename} className="max-h-[70vh] max-w-full object-contain mx-auto rounded-sm" />;
+    return <img src={previewUrl} alt={filename} className="max-h-[70vh] max-w-full object-contain mx-auto rounded-sm" />;
   }
   if (kind === 'audio') {
     return (
       <div className="py-6">
-        <audio controls src={url} className="w-full" />
+        <audio controls src={previewUrl} className="w-full" />
       </div>
     );
   }
   if (kind === 'video') {
-    return <video controls src={url} className="max-h-[70vh] w-full rounded-sm bg-canvas" />;
+    return <video controls src={previewUrl} className="max-h-[70vh] w-full rounded-sm bg-canvas" />;
   }
   if (kind === 'pdf') {
-    return <iframe sandbox="" title={filename} src={url} className="w-full h-[70vh] rounded-sm border border-rule" />;
+    if (!isTrustedPdfPreviewUrl(previewUrl)) {
+      return <p className="text-sm text-ink-3">{t('unsupported')}</p>;
+    }
+    return (
+      <object
+        type="application/pdf"
+        data={previewUrl}
+        aria-label={filename}
+        className="w-full h-[70vh] rounded-sm border border-rule bg-canvas"
+      >
+        <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
+          <p className="text-sm text-ink-2">{filename}</p>
+          <a
+            href={downloadHref}
+            download={filename}
+            className="btn-primary inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xs text-sm font-medium"
+          >
+            <Download aria-hidden="true" className="size-4" />
+            <span>{t('download')}</span>
+          </a>
+        </div>
+      </object>
+    );
   }
   if (textState.status === 'loading' || textState.status === 'idle') {
     return (
@@ -194,6 +257,7 @@ export function ResultPreviewModal({
   const priorFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const downloadHref = useDownloadHref(url);
+  const previewUrl = buildInlinePreviewUrl(url);
   const kind = resolvePreviewKind(targetFormat);
   const [textState, setTextState] = useState<TextPreviewState>({ status: 'idle' });
 
@@ -212,20 +276,20 @@ export function ResultPreviewModal({
   }, [open, returnFocusTo]);
 
   useEffect(() => {
-    if (!open || kind !== 'text' || !isSafePreviewUrl(url)) {
+    if (!open || kind !== 'text' || !isSafePreviewUrl(previewUrl)) {
       setTextState((prev) => (prev.status === 'idle' ? prev : { status: 'idle' }));
       return;
     }
     const controller = new AbortController();
     setTextState({ status: 'loading' });
-    void readBoundedUtf8Preview(url, controller.signal)
+    void readBoundedUtf8Preview(previewUrl, controller.signal)
       .then((result) => setTextState({ status: 'ready', ...result }))
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'AbortError') return;
         setTextState({ status: 'error' });
       });
     return () => controller.abort();
-  }, [open, kind, url]);
+  }, [open, kind, previewUrl]);
 
   if (!open) return null;
 
@@ -274,7 +338,14 @@ export function ResultPreviewModal({
         </div>
       </div>
       <div className="p-5 bg-sunken/30">
-        <PreviewBody kind={kind} filename={filename} url={url} textState={textState} t={t} />
+        <PreviewBody
+          kind={kind}
+          filename={filename}
+          previewUrl={previewUrl}
+          downloadHref={downloadHref}
+          textState={textState}
+          t={t}
+        />
       </div>
     </dialog>
   );

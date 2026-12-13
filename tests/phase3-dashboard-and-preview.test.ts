@@ -41,10 +41,14 @@ const { default: DashboardPageView } = await import('../src/components/pages/Das
 const { default: JobBuilderPageView } = await import('../src/components/pages/JobBuilderPageView');
 const { default: ToolOptionsModal } = await import('../src/components/tools/ToolOptionsModal');
 const { default: QueueItemRow } = await import('../src/components/workbench/QueueItemRow');
+const { DEFAULT_TASKS_JSON } = await import('../src/components/dashboard/PresetCreateForm');
+const { validatePresetCreateInput } = await import('../src/lib/presets/validate-preset');
 const {
   MAX_PREVIEW_TEXT_BYTES,
   ResultPreviewModal,
+  buildInlinePreviewUrl,
   isSafePreviewUrl,
+  isTrustedPdfPreviewUrl,
   resolvePreviewKind,
 } = await import('../src/components/workbench/ResultPreviewModal');
 
@@ -697,6 +701,14 @@ describe('Phase 3 Dashboard Backend Management UI', () => {
     expect(hashCall).toBeTruthy();
     expect(JSON.parse(hashCall!.body!)).toEqual({ hash: 'd41d8cd98f00b204e9800998ecf8427e', label: 'sample.txt' });
   });
+  it('validates DEFAULT_TASKS_JSON from PresetCreateForm through validatePresetCreateInput', () => {
+    const parsed = JSON.parse(DEFAULT_TASKS_JSON) as Record<string, unknown>;
+    const validation = validatePresetCreateInput(
+      { name: 'Default Tasks Preset', kind: 'tasks', tasks: parsed },
+      { instanceUri: '/api/v1/presets' }
+    );
+    expect(validation.ok).toBe(true);
+  });
 });
 
 describe('Phase 3 ResultPreviewModal and QueueItemRow Show button', () => {
@@ -802,7 +814,16 @@ describe('Phase 3 ResultPreviewModal and QueueItemRow Show button', () => {
     expect(document.activeElement).toBe(showBtn);
   });
 
-  it('renders sandboxed iframe for PDF, audio controls, video controls, img, and closes on backdrop click', async () => {
+  it('appends ?inline=1 on /api/storage/file URLs, renders safe PDF object without sandbox="", refuses untrusted PDF URLs, and closes on backdrop click', async () => {
+    expect(buildInlinePreviewUrl('/api/storage/file/results/a.pdf')).toBe('/api/storage/file/results/a.pdf?inline=1');
+    expect(buildInlinePreviewUrl('/api/storage/file/results/a.pdf?token=xyz')).toBe(
+      '/api/storage/file/results/a.pdf?token=xyz&inline=1'
+    );
+    expect(buildInlinePreviewUrl('blob:http://localhost/pdf-1')).toBe('blob:http://localhost/pdf-1');
+    expect(isTrustedPdfPreviewUrl('blob:http://localhost/pdf-1')).toBe(true);
+    expect(isTrustedPdfPreviewUrl('/api/storage/file/results/a.pdf?inline=1')).toBe(true);
+    expect(isTrustedPdfPreviewUrl('https://evil.example/doc.pdf')).toBe(false);
+
     const closeSpy = vi.fn();
     const container = mountDom(
       createElement('div', null,
@@ -810,41 +831,54 @@ describe('Phase 3 ResultPreviewModal and QueueItemRow Show button', () => {
           open: true,
           filename: 'doc.pdf',
           targetFormat: 'pdf',
-          url: '/api/storage/doc.pdf',
+          url: '/api/storage/file/doc.pdf',
           onClose: closeSpy,
+        }),
+        createElement(ResultPreviewModal, {
+          open: true,
+          filename: 'untrusted.pdf',
+          targetFormat: 'pdf',
+          url: 'https://evil.example/untrusted.pdf',
+          onClose: vi.fn(),
         }),
         createElement(ResultPreviewModal, {
           open: true,
           filename: 'pic.png',
           targetFormat: 'png',
-          url: '/api/storage/pic.png',
+          url: '/api/storage/file/pic.png?v=2',
           onClose: vi.fn(),
         }),
         createElement(ResultPreviewModal, {
           open: true,
           filename: 'clip.mp4',
           targetFormat: 'mp4',
-          url: '/api/storage/clip.mp4',
+          url: '/api/storage/file/clip.mp4',
           onClose: vi.fn(),
         }),
         createElement(ResultPreviewModal, {
           open: true,
           filename: 'sound.mp3',
           targetFormat: 'mp3',
-          url: '/api/storage/sound.mp3',
+          url: '/api/storage/file/sound.mp3',
           onClose: vi.fn(),
         })
       )
     );
 
-    const iframe = container.querySelector('iframe');
-    expect(iframe?.getAttribute('sandbox')).toBe('');
-    expect(iframe?.getAttribute('src')).toBe('/api/storage/doc.pdf');
-    expect(container.querySelector('img')?.getAttribute('src')).toBe('/api/storage/pic.png');
-    expect(container.querySelector('video[controls]')?.getAttribute('src')).toBe('/api/storage/clip.mp4');
-    expect(container.querySelector('audio[controls]')?.getAttribute('src')).toBe('/api/storage/sound.mp3');
+    expect(container.querySelector('iframe')).toBeNull();
+    const pdfObjects = container.querySelectorAll('object[type="application/pdf"]');
+    expect(pdfObjects).toHaveLength(1);
+    expect(pdfObjects[0]?.getAttribute('data')).toBe('/api/storage/file/doc.pdf?inline=1');
+    expect(pdfObjects[0]?.getAttribute('aria-label')).toBe('doc.pdf');
 
     const firstDialog = container.querySelector<HTMLDialogElement>('dialog')!;
+    const headerDownload = firstDialog.querySelector('a[download="doc.pdf"]');
+    expect(headerDownload?.getAttribute('href')).toBe('/api/storage/file/doc.pdf');
+
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/api/storage/file/pic.png?v=2&inline=1');
+    expect(container.querySelector('video[controls]')?.getAttribute('src')).toBe('/api/storage/file/clip.mp4?inline=1');
+    expect(container.querySelector('audio[controls]')?.getAttribute('src')).toBe('/api/storage/file/sound.mp3?inline=1');
+
     await act(async () => {
       firstDialog.dispatchEvent(new Event('pointerdown', { bubbles: true }));
       firstDialog.dispatchEvent(new Event('pointerup', { bubbles: true }));
@@ -872,7 +906,16 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
             JSON.stringify({
               jobId: 'jb-999',
               status: 'completed',
-              result: { downloadUrl: '/api/storage/jobs/jb-999/report.pdf' },
+              tasks: {
+                'export-1': {
+                  operation: 'export/url',
+                  status: 'completed',
+                  result: {
+                    fileCount: 1,
+                    files: [{ filename: 'report.pdf', downloadUrl: '/api/storage/file/jb-999/report.pdf' }],
+                  },
+                },
+              },
             }),
             { status: 200 }
           );
@@ -941,7 +984,8 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
       await vi.advanceTimersByTimeAsync(1100);
     });
     expect(container.textContent).toContain('jb-999');
-    expect(container.querySelector('a[href="/api/storage/jobs/jb-999/report.pdf"]')).not.toBeNull();
+    expect(container.querySelector('a[href="/api/storage/file/jb-999/report.pdf"]')).not.toBeNull();
+    expect(container.querySelector('a[href="/api/storage/file/jb-999/report.pdf"]')?.textContent).toContain('report.pdf');
   });
 
   it('switches /watermark-pdf options between text and image mode and configures sign/redact/metadata/thumbnail modals', async () => {

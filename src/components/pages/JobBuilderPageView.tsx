@@ -12,9 +12,11 @@ import { JobBuilderTaskCard } from '@/components/job-builder/JobBuilderTaskCard'
 import {
   buildJobPayload,
   buildJobSnippet,
+  collectDownloadUrls,
   INITIAL_BUILDER_TASKS,
   type BuilderSnippetLanguage,
   type BuilderTaskItem,
+  type JobDownloadItem,
 } from '@/components/job-builder/job-builder-snippets';
 
 type OutputTab = 'json' | BuilderSnippetLanguage;
@@ -25,7 +27,7 @@ interface JobRunState {
   phase: 'idle' | 'submitting' | 'polling' | 'completed' | 'failed' | 'unauthenticated';
   jobId?: string;
   status?: string;
-  downloadUrls: string[];
+  downloadUrls: JobDownloadItem[];
   error?: string;
 }
 
@@ -33,24 +35,6 @@ const subscribeToNothing = () => () => undefined;
 
 function useSiteOrigin(): string {
   return useSyncExternalStore(subscribeToNothing, () => window.location.origin, () => 'https://convert.aquilaxk.site');
-}
-
-function collectDownloadUrls(record: Record<string, unknown>): string[] {
-  const urls: string[] = [];
-  const topResult = record.result as Record<string, unknown> | undefined;
-  if (typeof topResult?.downloadUrl === 'string') {
-    urls.push(topResult.downloadUrl);
-  }
-  const tasks = record.tasks as Record<string, Record<string, unknown>> | undefined;
-  if (tasks && typeof tasks === 'object') {
-    for (const task of Object.values(tasks)) {
-      const taskResult = task?.result as Record<string, unknown> | undefined;
-      if (typeof taskResult?.downloadUrl === 'string' && !urls.includes(taskResult.downloadUrl)) {
-        urls.push(taskResult.downloadUrl);
-      }
-    }
-  }
-  return urls;
 }
 
 function extractCreatedJobId(data: Record<string, unknown> | null): string | null {
@@ -166,15 +150,15 @@ function JobBuilderPreviewSection({
           )}
           {runState.downloadUrls.length > 0 && (
             <div className="flex flex-wrap gap-2 pt-1">
-              {runState.downloadUrls.map((url, idx) => (
+              {runState.downloadUrls.map((item, idx) => (
                 <a
-                  key={url}
-                  href={url}
-                  download
+                  key={item.url}
+                  href={item.url}
+                  download={item.filename || true}
                   className="btn-primary min-h-[44px] inline-flex items-center gap-1.5 px-4 rounded-sm text-sm font-semibold"
                 >
                   <Download className="w-4 h-4" />
-                  <span>{t('run.downloadItem', { index: idx + 1 })}</span>
+                  <span>{item.filename || t('run.downloadItem', { index: idx + 1 })}</span>
                 </a>
               ))}
             </div>

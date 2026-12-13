@@ -8,7 +8,12 @@ import zlib from 'node:zlib';
 import { PDFDocument } from 'pdf-lib';
 import { NextRequest } from 'next/server';
 import { afterAll, describe, expect, it } from 'vitest';
-import { buildJobPayload, buildJobSnippet, INITIAL_BUILDER_TASKS } from '../src/components/job-builder/job-builder-snippets';
+import {
+  buildJobPayload,
+  buildJobSnippet,
+  collectDownloadUrls,
+  INITIAL_BUILDER_TASKS,
+} from '../src/components/job-builder/job-builder-snippets';
 import { toolAccepts } from '../src/hooks/useToolRun';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
@@ -120,6 +125,41 @@ describe('Phase 3 Job Builder Payload and Snippet Generation', () => {
     expect(py).toContain('wait_for_job');
     expect(cli).toContain('filefairy');
     expect(cli).toContain('jobs create');
+  });
+
+  it('extracts named-task tasks[name].result.files[].downloadUrl and filenames alongside top-level result.downloadUrl', () => {
+    const extracted = collectDownloadUrls({
+      result: { downloadUrl: '/api/storage/file/top.pdf', filename: 'top.pdf' },
+      tasks: {
+        'import-1': { operation: 'import/url', status: 'completed' },
+        'export-1': {
+          operation: 'export/url',
+          status: 'completed',
+          result: {
+            fileCount: 2,
+            files: [
+              { filename: 'report.pdf', downloadUrl: '/api/storage/file/results%2Fjb-1%2Freport.pdf' },
+              { filename: 'summary.pdf', downloadUrl: '/api/storage/file/results%2Fjb-1%2Fsummary.pdf' },
+              { filename: 'dup.pdf', downloadUrl: '/api/storage/file/top.pdf' },
+            ],
+          },
+        },
+        'export-s3': {
+          operation: 'export/s3',
+          status: 'completed',
+          result: {
+            fileCount: 1,
+            files: [{ filename: 'remote.pdf', destination: 's3://bucket/remote.pdf' }],
+          },
+        },
+      },
+    });
+
+    expect(extracted).toEqual([
+      { url: '/api/storage/file/top.pdf', filename: 'top.pdf' },
+      { url: '/api/storage/file/results%2Fjb-1%2Freport.pdf', filename: 'report.pdf' },
+      { url: '/api/storage/file/results%2Fjb-1%2Fsummary.pdf', filename: 'summary.pdf' },
+    ]);
   });
 });
 

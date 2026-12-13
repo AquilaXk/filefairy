@@ -9,9 +9,9 @@ import type { PresetCreateInput, PresetKind } from '@/lib/presets/types';
 const FIELD_CLASS =
   'mt-1 w-full min-h-[44px] px-3 rounded-sm bg-canvas border border-rule-strong text-base sm:text-sm text-ink';
 
-const DEFAULT_TASKS_JSON = JSON.stringify(
+export const DEFAULT_TASKS_JSON = JSON.stringify(
   {
-    'convert-step': { operation: 'convert', input: 'import-step', output_format: 'pdf' },
+    'convert-step': { operation: 'convert', input: 'import', output_format: 'pdf' },
   },
   null,
   2
