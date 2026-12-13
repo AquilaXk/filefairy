@@ -1,6 +1,6 @@
 import React from 'react';
 import { useFormatter, useNow, useTranslations } from '#intl';
-import { Key, Trash2 } from 'lucide-react';
+import { Key, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import type { ApiKey } from '@/lib/api-keys/types';
 
 const DATE_FORMAT = { dateStyle: 'medium' } as const;
@@ -38,9 +38,13 @@ function KeyExpirationBadge({ expiresAt }: Readonly<{ expiresAt?: number }>) {
 
 export function ApiKeysTable({
   apiKeys,
+  onRequestEdit,
+  onRequestRotate,
   onRequestDelete,
 }: Readonly<{
   apiKeys: ApiKey[];
+  onRequestEdit?: (key: ApiKey) => void;
+  onRequestRotate?: (key: ApiKey) => void;
   onRequestDelete: (id: string) => void;
 }>) {
   const t = useTranslations('dashboard.keys.table');
@@ -95,7 +99,14 @@ export function ApiKeysTable({
                 className="hover:bg-sunken/50"
               >
                 <td className="py-3.5 pr-4">
-                  <div className="font-semibold text-ink">{key.name}</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-ink">{key.name}</span>
+                    {key.sandbox && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-info-soft text-info border border-info-edge">
+                        {t('sandboxBadge')}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-wrap gap-1 mt-1">
                     {key.scopes && key.scopes.length > 0 ? (
                       key.scopes.map((scope) => (
@@ -126,14 +137,36 @@ export function ApiKeysTable({
                   {key.lastUsedAt ? format.dateTime(new Date(key.lastUsedAt), DATE_FORMAT) : t('neverUsed')}
                 </td>
                 <td className="py-3.5 text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => onRequestDelete(key.id)}
-                    aria-label={t('deleteLabel', { name: key.name })}
-                    className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-sm border border-rule text-ink-3 hover:text-danger hover:bg-danger-soft transition-colors"
-                  >
-                    <Trash2 aria-hidden="true" className="w-4 h-4" />
-                  </button>
+                  <div className="inline-flex items-center justify-end gap-1.5">
+                    {onRequestEdit && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestEdit(key)}
+                        aria-label={t('editLabel', { name: key.name })}
+                        className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-sm border border-rule text-ink-2 hover:text-ink hover:bg-sunken transition-colors cursor-pointer"
+                      >
+                        <Pencil aria-hidden="true" className="w-4 h-4" />
+                      </button>
+                    )}
+                    {onRequestRotate && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestRotate(key)}
+                        aria-label={t('rotateLabel', { name: key.name })}
+                        className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-sm border border-rule text-ink-2 hover:text-accent-ink hover:bg-accent-soft/40 transition-colors cursor-pointer"
+                      >
+                        <RotateCw aria-hidden="true" className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRequestDelete(key.id)}
+                      aria-label={t('deleteLabel', { name: key.name })}
+                      className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-sm border border-rule text-ink-3 hover:text-danger hover:bg-danger-soft transition-colors cursor-pointer"
+                    >
+                      <Trash2 aria-hidden="true" className="w-4 h-4" />
+                    </button>
+                  </div>
                 </td>
               </tr>
             );

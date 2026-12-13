@@ -3,6 +3,7 @@ import { useFormatter, useTranslations } from '#intl';
 import { Clock, Plus } from 'lucide-react';
 import type { ApiKey, ApiKeyScope, ChargeEntry, QuotaUsage } from '@/lib/api-keys/types';
 import { CreateApiKeyForm, GeneratedSecretBanner } from './ApiKeyCreateCard';
+import { EditApiKeyDialog, RotateApiKeyDialog, type ApiKeyEditPayload } from './ApiKeyDialogs';
 import { ApiKeysTable } from './ApiKeysTable';
 import { DeleteApiKeyDialog } from './DeleteApiKeyDialog';
 import { IntegrationGuide } from './IntegrationGuide';
@@ -83,6 +84,7 @@ export interface ApiKeysPanelState {
   charges: ChargeEntry[];
   newKeyName: string;
   generatedSecret: string | null;
+  generatedGraceExpiresAt?: number;
   isGeneratingKey: boolean;
   showGenerateForm: boolean;
   copiedKey: boolean;
@@ -90,6 +92,13 @@ export interface ApiKeysPanelState {
   /** Why the last attempt to delete that key failed; its dialog shows it. */
   deleteKeyError: string | null;
   deleteKeyPending: boolean;
+  editingKeyId?: string | null;
+  editKeyError?: string | null;
+  editKeyPending?: boolean;
+  rotatingKeyId?: string | null;
+  rotateKeyError?: string | null;
+  rotateKeyPending?: boolean;
+  sandbox?: boolean;
   selectedScopes: ApiKeyScope[];
   keyExpiry: KeyExpiryOption;
   acceptedTerms: boolean;
@@ -102,10 +111,15 @@ export interface ApiKeysPanelActions {
   onNameChange: (name: string) => void;
   onToggleScope: (scope: ApiKeyScope, checked: boolean) => void;
   onExpiryChange: (expiry: KeyExpiryOption) => void;
+  onSandboxChange?: (value: boolean) => void;
   onAcceptedTermsChange: (value: boolean) => void;
   onGenerateKey: (e: React.FormEvent) => void;
   onRequestDelete: (id: string | null) => void;
   onConfirmDelete: (id: string) => void;
+  onRequestEdit?: (id: string | null) => void;
+  onConfirmEdit?: (id: string, payload: ApiKeyEditPayload) => void;
+  onRequestRotate?: (id: string | null) => void;
+  onConfirmRotate?: (id: string, gracePeriodSeconds: number) => void;
   onCopy: (text: string) => void;
 }
 
@@ -129,12 +143,20 @@ export function ApiKeysPanel({ state, actions, quotaUnavailable = false }: Reado
     quota,
     newKeyName,
     generatedSecret,
+    generatedGraceExpiresAt,
     isGeneratingKey,
     showGenerateForm,
     copiedKey,
     deletingKeyId,
     deleteKeyError,
     deleteKeyPending,
+    editingKeyId = null,
+    editKeyError = null,
+    editKeyPending = false,
+    rotatingKeyId = null,
+    rotateKeyError = null,
+    rotateKeyPending = false,
+    sandbox = false,
     selectedScopes,
     keyExpiry,
     acceptedTerms,
@@ -155,6 +177,7 @@ export function ApiKeysPanel({ state, actions, quotaUnavailable = false }: Reado
       {generatedSecret && (
         <GeneratedSecretBanner
           secret={generatedSecret}
+          graceExpiresAt={generatedGraceExpiresAt}
           copiedKey={copiedKey}
           onCopy={actions.onCopy}
           onDismiss={actions.onDismissGeneratedSecret}
@@ -185,18 +208,25 @@ export function ApiKeysPanel({ state, actions, quotaUnavailable = false }: Reado
             newKeyName={newKeyName}
             selectedScopes={selectedScopes}
             keyExpiry={keyExpiry}
+            sandbox={sandbox}
             acceptedTerms={acceptedTerms}
             isGeneratingKey={isGeneratingKey}
             onNameChange={actions.onNameChange}
             onToggleScope={actions.onToggleScope}
             onExpiryChange={actions.onExpiryChange}
+            onSandboxChange={actions.onSandboxChange}
             onAcceptedTermsChange={actions.onAcceptedTermsChange}
             onSubmit={actions.onGenerateKey}
             onCancel={actions.onCloseGenerateForm}
           />
         )}
 
-        <ApiKeysTable apiKeys={apiKeys} onRequestDelete={actions.onRequestDelete} />
+        <ApiKeysTable
+          apiKeys={apiKeys}
+          onRequestEdit={actions.onRequestEdit ? (key) => actions.onRequestEdit?.(key.id) : undefined}
+          onRequestRotate={actions.onRequestRotate ? (key) => actions.onRequestRotate?.(key.id) : undefined}
+          onRequestDelete={actions.onRequestDelete}
+        />
         <DeleteApiKeyDialog
           apiKey={apiKeys.find((key) => key.id === deletingKeyId)}
           pending={deleteKeyPending}
@@ -204,6 +234,24 @@ export function ApiKeysPanel({ state, actions, quotaUnavailable = false }: Reado
           onConfirm={actions.onConfirmDelete}
           onClose={() => actions.onRequestDelete(null)}
         />
+        {actions.onConfirmEdit && actions.onRequestEdit && (
+          <EditApiKeyDialog
+            apiKey={apiKeys.find((key) => key.id === editingKeyId)}
+            pending={editKeyPending}
+            error={editKeyError}
+            onSave={actions.onConfirmEdit}
+            onClose={() => actions.onRequestEdit?.(null)}
+          />
+        )}
+        {actions.onConfirmRotate && actions.onRequestRotate && (
+          <RotateApiKeyDialog
+            apiKey={apiKeys.find((key) => key.id === rotatingKeyId)}
+            pending={rotateKeyPending}
+            error={rotateKeyError}
+            onConfirm={actions.onConfirmRotate}
+            onClose={() => actions.onRequestRotate?.(null)}
+          />
+        )}
       </div>
 
       <IntegrationGuide sampleKeyDisplay={sampleKeyDisplay} apiOrigin={siteOrigin} />

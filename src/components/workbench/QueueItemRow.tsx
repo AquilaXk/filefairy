@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { useTranslations } from '#intl';
-import { ArrowRight, ChevronDown, Download, Sliders, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, Download, Eye, Sliders, X } from 'lucide-react';
 import type { ConversionFailure } from '@/lib/conversion-failure';
 import { ConversionQueueItem } from '@/lib/types';
 import { getAvailableTargetFormats, getFormatByExtension } from '@/lib/registry';
@@ -17,6 +17,7 @@ import { FormatIcon } from './FormatIcon';
 import { unconvertibleReason } from './queue-item-convertibility';
 import FormatPickerButton from './FormatPickerButton';
 import { QuotaExhaustedActions } from './QuotaExhaustedActions';
+import { ResultPreviewModal, isSafePreviewUrl, resolvePreviewKind } from './ResultPreviewModal';
 
 export interface QueueItemRowProps {
   item: ConversionQueueItem;
@@ -97,17 +98,44 @@ function RowStatusDisplay({ item, isBusy }: Readonly<{ item: ConversionQueueItem
   const t = useTranslations('queue.row');
   const formatBytes = useFormatBytes();
   const downloadHref = useDownloadHref(item.resultUrl);
+  const [previewOpen, setPreviewOpen] = React.useState(false);
+  const showButtonRef = React.useRef<HTMLButtonElement | null>(null);
   if (isBusy) return <RowProgress item={item} />;
   if (item.status === 'completed') {
+    const filename = resolveCompletedDownloadFilename(item);
+    const canPreview = Boolean(item.resultUrl && isSafePreviewUrl(item.resultUrl) && resolvePreviewKind(item.targetFormat));
     return (
       <div className="flex items-center gap-2.5">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-success"><span aria-hidden="true" className="size-1.5 rounded-full bg-success" />{t('done')}</span>
         {item.resultSize !== undefined && <span className="text-xs text-ink-3 tabular-nums">{formatBytes(item.resultSize)}</span>}
         {item.unchanged && <span className="text-xs text-ink-3">{t('unchanged')}</span>}
+        {canPreview && item.resultUrl && (
+          <>
+            <button
+              ref={showButtonRef}
+              type="button"
+              data-testid="queue-show-preview-btn"
+              onClick={() => setPreviewOpen(true)}
+              aria-label={t('showLabel', { name: filename })}
+              className="transition-colors inline-flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] md:min-h-9 px-3 rounded-xs border border-rule text-sm font-medium text-ink hover:border-rule-strong hover:bg-sunken cursor-pointer"
+            >
+              <Eye aria-hidden="true" className="size-4" />
+              <span>{t('show')}</span>
+            </button>
+            <ResultPreviewModal
+              open={previewOpen}
+              filename={filename}
+              targetFormat={item.targetFormat}
+              url={item.resultUrl}
+              returnFocusTo={showButtonRef}
+              onClose={() => setPreviewOpen(false)}
+            />
+          </>
+        )}
         {item.resultUrl && (
           <a
             href={downloadHref}
-            download={resolveCompletedDownloadFilename(item)}
+            download={filename}
             className="btn-primary inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-9 px-4 rounded-xs text-sm font-medium"
           >
             <Download aria-hidden="true" className="size-4" /><span>{t('download')}</span>

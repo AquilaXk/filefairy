@@ -19,6 +19,10 @@ import { useReadSequence } from './useReadSequence';
 import { TERMS_VERSION } from '@/lib/legal/documents';
 import { assertNever } from '@/lib/type-guards';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { useApiKeyEditAndRotate } from '@/hooks/useApiKeyEditAndRotate';
+import { useDashboardAutomation } from '@/hooks/useDashboardAutomation';
+import { useDashboardIntegrations } from '@/hooks/useDashboardIntegrations';
+import { useDashboardJobs } from '@/hooks/useDashboardJobs';
 import { useRecordDelete } from './useRecordDelete';
 
 /** The body of a key creation, or why there is none; `defaultName` names a key the form left unnamed. */
@@ -27,9 +31,10 @@ export function buildKeyCreationRequest(
   selectedScopes: ApiKeyScope[],
   keyExpiry: KeyExpiryOption,
   nowMs: number,
-  defaultName: string
+  defaultName: string,
+  sandbox = false
 ):
-  | { ok: true; body: { name: string; scopes: ApiKeyScope[]; expiresAt?: number } }
+  | { ok: true; body: { name: string; scopes: ApiKeyScope[]; expiresAt?: number; sandbox?: boolean } }
   | { ok: false; error: 'noScopes' } {
   if (selectedScopes.length === 0) return { ok: false, error: 'noScopes' };
   return {
@@ -38,6 +43,7 @@ export function buildKeyCreationRequest(
       name: newKeyName || defaultName,
       scopes: selectedScopes,
       expiresAt: resolveExpiryTimestamp(keyExpiry, nowMs),
+      ...(sandbox ? { sandbox: true } : {}),
     },
   };
 }
@@ -62,7 +68,7 @@ type KeyCreationState =
   | { readonly phase: 'closed' }
   | { readonly phase: 'editing' }
   | { readonly phase: 'generating' }
-  | { readonly phase: 'created'; readonly secretKey: string };
+  | { readonly phase: 'created'; readonly secretKey: string; readonly graceExpiresAt?: number };
 
 type KeyDeleteDialogState =
   | { readonly phase: 'closed' }
@@ -78,6 +84,7 @@ function projectKeyCreation(state: KeyCreationState): {
   showGenerateForm: boolean;
   isGeneratingKey: boolean;
   generatedSecret: string | null;
+  generatedGraceExpiresAt?: number;
 } {
   switch (state.phase) {
     case 'closed':
@@ -87,7 +94,12 @@ function projectKeyCreation(state: KeyCreationState): {
     case 'generating':
       return { showGenerateForm: true, isGeneratingKey: true, generatedSecret: null };
     case 'created':
-      return { showGenerateForm: false, isGeneratingKey: false, generatedSecret: state.secretKey };
+      return {
+        showGenerateForm: false,
+        isGeneratingKey: false,
+        generatedSecret: state.secretKey,
+        generatedGraceExpiresAt: state.graceExpiresAt,
+      };
     default:
       return assertNever(state);
   }
@@ -143,6 +155,7 @@ export function useApiKeysController(
     'storage:download',
   ]);
   const [keyExpiry, setKeyExpiry] = useState<KeyExpiryOption>('30d');
+  const [sandbox, setSandbox] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const { copiedKey, copyToClipboard } = useClipboardCopyStatus();
   const keysReads = useReadSequence();
@@ -183,7 +196,7 @@ export function useApiKeysController(
 
   const handleGenerateKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    const request = buildKeyCreationRequest(newKeyName, selectedScopes, keyExpiry, Date.now(), tKeys('defaultName'));
+    const request = buildKeyCreationRequest(newKeyName, selectedScopes, keyExpiry, Date.now(), tKeys('defaultName'), sandbox);
     if (!request.ok) {
       onReportError(t(request.error));
       return;
@@ -208,6 +221,7 @@ export function useApiKeysController(
       ) {
         setCreationState({ phase: 'created', secretKey: data.secretKey });
         setNewKeyName('');
+        setSandbox(false);
         await fetchKeysAndQuota();
         return;
       }
@@ -243,12 +257,27 @@ export function useApiKeysController(
     });
   };
 
-  const { showGenerateForm, isGeneratingKey, generatedSecret } = projectKeyCreation(creationState);
+  const keyEditRotate = useApiKeyEditAndRotate({
+    fetchKeysAndQuota,
+    onRotatedSecret: (secretKey, graceExpiresAt) => {
+      setCreationState({ phase: 'created', secretKey, graceExpiresAt });
+    },
+  });
+
+  const { showGenerateForm, isGeneratingKey, generatedSecret, generatedGraceExpiresAt } = projectKeyCreation(creationState);
   const { deletingKeyId, deleteKeyError } = projectKeyDeleteDialog(deleteDialog);
 
   const state: ApiKeysPanelState = {
-    apiKeys, quota, charges, newKeyName, generatedSecret, isGeneratingKey,
-    showGenerateForm, copiedKey, deletingKeyId, deleteKeyError, selectedScopes, keyExpiry, acceptedTerms,
+    apiKeys, quota, charges, newKeyName, generatedSecret, generatedGraceExpiresAt, isGeneratingKey,
+    showGenerateForm, copiedKey, deletingKeyId, deleteKeyError,
+    editingKeyId: keyEditRotate.editingKeyId,
+    editKeyError: keyEditRotate.editError,
+    editKeyPending: keyEditRotate.editPending,
+    rotatingKeyId: keyEditRotate.rotatingKeyId,
+    rotateKeyError: keyEditRotate.rotateError,
+    rotateKeyPending: keyEditRotate.rotatePending,
+    sandbox,
+    selectedScopes, keyExpiry, acceptedTerms,
     deleteKeyPending: deletingKeyId !== null && keyDelete.pendingIds.includes(deletingKeyId),
   };
 
@@ -259,6 +288,7 @@ export function useApiKeysController(
     onNameChange: setNewKeyName,
     onToggleScope: handleToggleScope,
     onExpiryChange: setKeyExpiry,
+    onSandboxChange: setSandbox,
     onAcceptedTermsChange: setAcceptedTerms,
     onGenerateKey: (event) => { void handleGenerateKey(event); },
     onRequestDelete: (id) => {
@@ -271,13 +301,29 @@ export function useApiKeysController(
         }
       });
     },
+    onRequestEdit: keyEditRotate.requestEdit,
+    onConfirmEdit: (id, payload) => {
+      void keyEditRotate.confirmEdit(id, payload);
+    },
+    onRequestRotate: keyEditRotate.requestRotate,
+    onConfirmRotate: (id, gracePeriodSeconds) => {
+      void keyEditRotate.confirmRotate(id, gracePeriodSeconds);
+    },
     onCopy: copyToClipboard,
   };
 
   return { state, actions, copyToClipboard, refresh: fetchKeysAndQuota };
 }
 
-const VALID_DASHBOARD_TABS: ReadonlySet<string> = new Set<DashboardTab>(['api', 'files', 'dlq', 'usage', 'security']);
+const VALID_DASHBOARD_TABS: ReadonlySet<string> = new Set<DashboardTab>([
+  'api',
+  'files',
+  'dlq',
+  'automation',
+  'integrations',
+  'usage',
+  'security',
+]);
 
 function parseDashboardTab(raw: string | null | undefined): DashboardTab {
   return raw && VALID_DASHBOARD_TABS.has(raw) ? (raw as DashboardTab) : 'api';
@@ -292,6 +338,8 @@ function initialDashboardSession(initial?: DashboardSnapshot): DashboardSessionS
 export function useDashboardController(initial?: DashboardSnapshot) {
   const t = useTranslations('dashboard.errors');
   const router = useRouter();
+  const routerRef = useRef(router);
+  routerRef.current = router;
   const searchParams = useSearchParams();
   const requestedTab = searchParams?.get('tab');
   const [session, setSession] = useState<DashboardSessionState>(() => initialDashboardSession(initial));
@@ -305,22 +353,22 @@ export function useDashboardController(initial?: DashboardSnapshot) {
     try {
       const res = await fetch('/api/auth/me');
       if (!res.ok) {
-        setSession({ phase: 'unauthenticated' });
-        router.push('/auth');
+        setSession((prev) => (prev.phase === 'unauthenticated' ? prev : { phase: 'unauthenticated' }));
+        routerRef.current.push('/auth');
         return;
       }
       const data = await res.json();
       if (data.success && data.user) {
         setSession({ phase: 'authenticated', user: data.user });
       } else {
-        setSession({ phase: 'unauthenticated' });
-        router.push('/auth');
+        setSession((prev) => (prev.phase === 'unauthenticated' ? prev : { phase: 'unauthenticated' }));
+        routerRef.current.push('/auth');
       }
     } catch {
-      setSession({ phase: 'unauthenticated' });
-      router.push('/auth');
+      setSession((prev) => (prev.phase === 'unauthenticated' ? prev : { phase: 'unauthenticated' }));
+      routerRef.current.push('/auth');
     }
-  }, [router]);
+  }, []);
 
   const { user, loading } = projectDashboardSession(session);
 
@@ -345,6 +393,9 @@ export function useDashboardController(initial?: DashboardSnapshot) {
 
   const keys = useApiKeysController(Boolean(user), reportError, initial);
   const filesAndDlq = useFilesAndDlqController(Boolean(user), reportError, initial);
+  const jobs = useDashboardJobs(Boolean(user) && activeTab === 'files', reportError);
+  const automation = useDashboardAutomation(Boolean(user) && activeTab === 'automation', reportError);
+  const integrations = useDashboardIntegrations(Boolean(user) && activeTab === 'integrations', reportError);
 
   // A conversion made through the API changes the usage, the files and the failed webhooks without this page knowing,
   // so a tab reads its data again when it opens, and the summary and the badges when the person comes back to the page.
@@ -353,6 +404,8 @@ export function useDashboardController(initial?: DashboardSnapshot) {
     usage: keys.refresh,
     files: filesAndDlq.fetchUserFiles,
     dlq: filesAndDlq.fetchDlqEntries,
+    automation: async () => undefined,
+    integrations: async () => undefined,
     security: async () => undefined,
   };
   const readersRef = useRef({ ...readers, all: [keys.refresh, filesAndDlq.fetchUserFiles, filesAndDlq.fetchDlqEntries] });
@@ -396,6 +449,6 @@ export function useDashboardController(initial?: DashboardSnapshot) {
 
   return {
     user, loading, activeTab, selectTab, actionError, clearActionError,
-    handleLogout, keys, filesAndDlq,
+    handleLogout, keys, filesAndDlq, jobs, automation, integrations,
   };
 }

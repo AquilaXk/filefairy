@@ -14,6 +14,10 @@ const TOOL_CHARGE_KEYS = {
   watermark: 'toolNames.watermark',
   'extract-pages': 'toolNames.extractPages',
   'delete-pages': 'toolNames.deletePages',
+  'sign-pdf': 'toolNames.signPdf',
+  'redact-pdf': 'toolNames.redactPdf',
+  'edit-metadata': 'toolNames.editMetadata',
+  'create-thumbnail': 'toolNames.createThumbnail',
   'capture.website': 'toolNames.captureWebsite',
 } as const;
 

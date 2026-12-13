@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { useFormatter, useTranslations } from '#intl';
 import { Eye, Inbox, Loader2, Play, RefreshCw, Trash2, X } from 'lucide-react';
-import type { WebhookDlqEntry } from '@/lib/api-keys/types';
+import type { ApiKey, WebhookDlqEntry } from '@/lib/api-keys/types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DlqPayloadDialog } from './DlqPayloadDialog';
+import { WebhookSecretRotateCard } from './WebhookSecretRotateCard';
 
 interface WebhooksPanelProps {
   entries: WebhookDlqEntry[];
+  apiKeys?: ApiKey[];
   loading: boolean;
   replayingId: string | null;
   feedback: string | null;
@@ -21,6 +23,7 @@ interface WebhooksPanelProps {
 
 export function WebhooksPanel({
   entries,
+  apiKeys = [],
   loading,
   replayingId,
   feedback,
@@ -246,6 +249,8 @@ export function WebhooksPanel({
         }}
         onClose={closeConfirmation}
       />
+
+      <WebhookSecretRotateCard apiKeys={apiKeys} />
     </div>
   );
 }

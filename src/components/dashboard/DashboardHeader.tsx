@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import Image from 'next/image';
 import { useFormatter, useTranslations } from '#intl';
-import { FileText, Key, Layers, Lock, LogOut, Send, Shield } from 'lucide-react';
+import { FileText, HardDrive, Key, Layers, Lock, LogOut, Send, Shield, Sliders } from 'lucide-react';
 import type { User } from '@/lib/auth/types';
 import type { DashboardTab } from './dashboard-types';
 import { useTierLabel } from '../i18n/format';
@@ -30,6 +30,8 @@ export function DashboardHeader({
     api: null,
     files: null,
     dlq: null,
+    automation: null,
+    integrations: null,
     usage: null,
     security: null,
   });
@@ -44,6 +46,8 @@ export function DashboardHeader({
     { id: 'api', label: t('tabs.api'), icon: Key },
     { id: 'files', label: t('tabs.files'), icon: FileText, badge: filesCount },
     { id: 'dlq', label: t('tabs.dlq'), icon: Send, badge: dlqCount, badgeDanger: true },
+    { id: 'automation', label: t('tabs.automation'), icon: Sliders },
+    { id: 'integrations', label: t('tabs.integrations'), icon: HardDrive },
     { id: 'usage', label: t('tabs.usage'), icon: Layers },
     { id: 'security', label: t('tabs.security'), icon: Lock },
   ];

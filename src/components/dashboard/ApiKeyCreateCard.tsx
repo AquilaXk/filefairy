@@ -1,5 +1,5 @@
 import React from 'react';
-import { useTranslations } from '#intl';
+import { useFormatter, useTranslations } from '#intl';
 import { Check, Copy, Key, Loader2 } from 'lucide-react';
 import type { ApiKeyScope } from '@/lib/api-keys/types';
 import { Link } from '@/i18n/navigation';
@@ -19,16 +19,19 @@ const RBAC_SCOPE_ITEMS: ReadonlyArray<{ id: ApiKeyScope; key: 'convertWrite' | '
 
 export function GeneratedSecretBanner({
   secret,
+  graceExpiresAt,
   copiedKey,
   onCopy,
   onDismiss,
 }: Readonly<{
   secret: string;
+  graceExpiresAt?: number;
   copiedKey: boolean;
   onCopy: (text: string) => void;
   onDismiss: () => void;
 }>) {
   const t = useTranslations('dashboard.keys.generated');
+  const format = useFormatter();
   return (
     <section
       aria-label={t('label')}
@@ -43,11 +46,20 @@ export function GeneratedSecretBanner({
         </div>
         <div className="flex-1 min-w-0">
           <h2 className="text-lg text-ink">
-            {t('heading')}
+            {graceExpiresAt !== undefined ? t('rotatedHeading') : t('heading')}
           </h2>
           <p className="text-xs text-ink-2 mt-1">
             {t('body')}
           </p>
+          {graceExpiresAt !== undefined && (
+            <p className="text-xs font-medium text-accent-ink mt-1">
+              {graceExpiresAt > Date.now()
+                ? t('rotatedGraceUntil', {
+                    date: format.dateTime(new Date(graceExpiresAt), { dateStyle: 'medium', timeStyle: 'short' }),
+                  })
+                : t('rotatedImmediate')}
+            </p>
+          )}
 
           <div className="mt-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             <label htmlFor="generated-secret-key-input" className="sr-only">
@@ -91,11 +103,13 @@ interface CreateApiKeyFormProps {
   newKeyName: string;
   selectedScopes: ApiKeyScope[];
   keyExpiry: KeyExpiryOption;
+  sandbox?: boolean;
   acceptedTerms: boolean;
   isGeneratingKey: boolean;
   onNameChange: (name: string) => void;
   onToggleScope: (scope: ApiKeyScope, checked: boolean) => void;
   onExpiryChange: (expiry: KeyExpiryOption) => void;
+  onSandboxChange?: (value: boolean) => void;
   onAcceptedTermsChange: (value: boolean) => void;
   onSubmit: (e: React.FormEvent) => void;
   onCancel: () => void;
@@ -105,11 +119,13 @@ export function CreateApiKeyForm({
   newKeyName,
   selectedScopes,
   keyExpiry,
+  sandbox = false,
   acceptedTerms,
   isGeneratingKey,
   onNameChange,
   onToggleScope,
   onExpiryChange,
+  onSandboxChange,
   onAcceptedTermsChange,
   onSubmit,
   onCancel,
@@ -197,6 +213,20 @@ export function CreateApiKeyForm({
               {t.rich('expiryNote', { code: (chunks) => <code>{chunks}</code> })}
             </p>
           </div>
+        </div>
+
+        <div className="flex items-start gap-3 min-h-[44px] py-1">
+          <input
+            id="new-key-sandbox"
+            type="checkbox"
+            checked={sandbox}
+            onChange={(e) => onSandboxChange?.(e.target.checked)}
+            className="size-4 mt-0.5 cursor-pointer"
+          />
+          <label htmlFor="new-key-sandbox" className="text-sm text-ink cursor-pointer select-none">
+            <span className="font-medium block">{t('sandboxLabel')}</span>
+            <span className="text-xs text-ink-3 block">{t('sandboxHint')}</span>
+          </label>
         </div>
 
         <div className="flex items-center gap-3 min-h-[44px]">

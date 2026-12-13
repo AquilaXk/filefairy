@@ -7,6 +7,8 @@ import Footer from '@/components/Footer';
 import { AlertCircle, Loader2, X } from 'lucide-react';
 import { DashboardHeader } from '@/components/dashboard/DashboardHeader';
 import { ApiKeysPanel } from '@/components/dashboard/ApiKeysPanel';
+import { AutomationPanel } from '@/components/dashboard/AutomationPanel';
+import { IntegrationsPanel } from '@/components/dashboard/IntegrationsPanel';
 import { JobsHistoryPanel } from '@/components/dashboard/JobsHistoryPanel';
 import { WebhooksPanel } from '@/components/dashboard/WebhooksPanel';
 import { AccountQuotaPanel } from '@/components/dashboard/AccountQuotaPanel';
@@ -28,6 +30,9 @@ export default function DashboardPageView({ initial }: Readonly<{ initial?: Dash
     handleLogout,
     keys,
     filesAndDlq,
+    jobs,
+    automation,
+    integrations,
   } = useDashboardController(initial);
 
   return (
@@ -101,12 +106,22 @@ export default function DashboardPageView({ initial }: Readonly<{ initial?: Dash
                 onDeleteFile={(id) => {
                   void filesAndDlq.handleDeleteFile(id);
                 }}
+                jobs={jobs.jobs}
+                jobsLoading={jobs.jobsLoading}
+                cancellingJobIds={jobs.cancellingJobIds}
+                onRefreshJobs={() => {
+                  void jobs.fetchJobs();
+                }}
+                onCancelJob={(jobId) => {
+                  void jobs.cancelOrDeleteJob(jobId);
+                }}
               />
             )}
 
             {activeTab === 'dlq' && (
               <WebhooksPanel
                 entries={filesAndDlq.dlqEntries}
+                apiKeys={keys.state.apiKeys}
                 loading={filesAndDlq.dlqLoading}
                 replayingId={filesAndDlq.replayingDlqId}
                 feedback={filesAndDlq.dlqFeedback}
@@ -124,6 +139,71 @@ export default function DashboardPageView({ initial }: Readonly<{ initial?: Dash
                 }}
                 onDelete={(id) => {
                   void filesAndDlq.handleDeleteDlq(id);
+                }}
+              />
+            )}
+
+            {activeTab === 'automation' && (
+              <AutomationPanel
+                presets={automation.presets}
+                watchedSources={automation.watchedSources}
+                credentials={automation.credentials}
+                loading={automation.loading}
+                creatingPreset={automation.creatingPreset}
+                creatingWatch={automation.creatingWatch}
+                busyPresetIds={automation.busyPresetIds}
+                busyWatchIds={automation.busyWatchIds}
+                pollFeedback={automation.pollFeedback}
+                onDismissPollFeedback={automation.dismissPollFeedback}
+                onRefresh={() => {
+                  void automation.refresh();
+                }}
+                onCreatePreset={automation.createPreset}
+                onDeletePreset={(id) => {
+                  void automation.deletePreset(id);
+                }}
+                onCreateWatchedSource={automation.createWatchedSource}
+                onToggleWatchedSource={(id, enabled) => {
+                  void automation.toggleWatchedSource(id, enabled);
+                }}
+                onPollWatchedSource={(id) => {
+                  void automation.pollWatchedSource(id);
+                }}
+                onDeleteWatchedSource={(id) => {
+                  void automation.deleteWatchedSource(id);
+                }}
+              />
+            )}
+
+            {activeTab === 'integrations' && (
+              <IntegrationsPanel
+                credentials={integrations.credentials}
+                signedUrls={integrations.signedUrls}
+                sandboxHashes={integrations.sandboxHashes}
+                maxSandboxHashes={integrations.maxSandboxHashes}
+                loading={integrations.loading}
+                creatingCred={integrations.creatingCred}
+                creatingSignedUrl={integrations.creatingSignedUrl}
+                creatingHash={integrations.creatingHash}
+                busyCredIds={integrations.busyCredIds}
+                busySignedUrlIds={integrations.busySignedUrlIds}
+                busyHashes={integrations.busyHashes}
+                createdSignedUrl={integrations.createdSignedUrl}
+                onDismissCreatedSignedUrl={integrations.dismissCreatedSignedUrl}
+                onRefresh={() => {
+                  void integrations.refresh();
+                }}
+                onCreateCredential={integrations.createCredential}
+                onDeleteCredential={(id) => {
+                  void integrations.deleteCredential(id);
+                }}
+                onCreateSignedUrl={integrations.createSignedUrl}
+                onDeleteSignedUrl={(id) => {
+                  void integrations.deleteSignedUrl(id);
+                }}
+                onRegisterSandboxHash={integrations.registerSandboxHash}
+                onDeleteSandboxHash={(hash) => {
+                  void integrations.deleteSandboxHash(hash);
                 }}
               />
             )}
