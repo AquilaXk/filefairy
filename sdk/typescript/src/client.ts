@@ -845,27 +845,31 @@ export class FileFairyClient {
     if (!params.secret) throw new Error('signUrl requires secret');
     const jobJson = typeof params.job === 'string' ? params.job : JSON.stringify(params.job);
     const rawJobParam = encodeUtf8Base64Url(jobJson);
-    const expStr = params.exp !== undefined ? String(params.exp) : undefined;
+    const normalizedCacheKey = params.cacheKey && params.cacheKey.length > 0 ? params.cacheKey : undefined;
+    const rawExp = params.exp !== undefined && params.exp !== '' ? String(params.exp) : undefined;
+    if (rawExp !== undefined && !/^\d+$/.test(rawExp)) {
+      throw new Error('signUrl exp must be a non-negative Unix epoch timestamp in seconds');
+    }
     const canonical =
-      expStr !== undefined
-        ? `${params.baseId}\n${rawJobParam}\n${params.cacheKey ?? ''}\n${expStr}`
-        : `${params.baseId}\n${rawJobParam}\n${params.cacheKey ?? ''}`;
+      rawExp !== undefined
+        ? `${params.baseId}\n${rawJobParam}\n${normalizedCacheKey ?? ''}\n${rawExp}`
+        : `${params.baseId}\n${rawJobParam}\n${normalizedCacheKey ?? ''}`;
     const digest = await computeHmacSha256(params.secret, canonical);
     if (!digest) throw new Error('HMAC-SHA256 is unavailable in this runtime');
     const signature = Array.from(digest)
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
     const query = new URLSearchParams({ job: rawJobParam, s: signature });
-    if (params.cacheKey !== undefined) query.set('cache_key', params.cacheKey);
-    if (expStr !== undefined) query.set('exp', expStr);
+    if (normalizedCacheKey !== undefined) query.set('cache_key', normalizedCacheKey);
+    if (rawExp !== undefined) query.set('exp', rawExp);
     if (params.inline) query.set('inline', '1');
     const url = `${cleanBaseUrl}/api/v1/signed-urls/${encodeURIComponent(params.baseId)}/run?${query.toString()}`;
     return {
       url,
       baseId: params.baseId,
       signature,
-      ...(params.cacheKey !== undefined ? { cacheKey: params.cacheKey } : {}),
-      ...(expStr !== undefined ? { exp: Number(expStr) } : {}),
+      ...(normalizedCacheKey !== undefined ? { cacheKey: normalizedCacheKey } : {}),
+      ...(rawExp !== undefined ? { exp: Number(rawExp) } : {}),
     };
   }
 

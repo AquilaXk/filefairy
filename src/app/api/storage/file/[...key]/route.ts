@@ -6,6 +6,7 @@ import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { isAnonymousUserId } from '@/lib/auth/anonymous-identity';
 import {
   DOWNLOAD_SECURITY_HEADERS,
+  INLINE_PREVIEW_SECURITY_HEADERS,
   attachmentContentDisposition,
   inlineContentDisposition,
   isSafeInlineMimeType,
@@ -157,18 +158,18 @@ export async function GET(
     return goneResponse(availability.reason);
   }
 
+  const inlineParam = req.nextUrl?.searchParams?.get('inline') ?? new URL(req.url).searchParams.get('inline');
+  const wantsInline = inlineParam === '1' || inlineParam === 'true';
+  const serveInline = wantsInline && isSafeInlineMimeType(stored.mimeType);
   const fileHeaders: Record<string, string> = {
     'Accept-Ranges': 'bytes',
     'Cache-Control': PRIVATE_NO_STORE,
-    ...DOWNLOAD_SECURITY_HEADERS,
+    ...(serveInline ? INLINE_PREVIEW_SECURITY_HEADERS : DOWNLOAD_SECURITY_HEADERS),
     'ETag': stored.etag,
   };
-  const inlineParam = req.nextUrl?.searchParams?.get('inline') ?? new URL(req.url).searchParams.get('inline');
-  const wantsInline = inlineParam === '1' || inlineParam === 'true';
-  const contentDisposition =
-    wantsInline && isSafeInlineMimeType(stored.mimeType)
-      ? inlineContentDisposition(stored.filename)
-      : attachmentContentDisposition(stored.filename);
+  const contentDisposition = serveInline
+    ? inlineContentDisposition(stored.filename)
+    : attachmentContentDisposition(stored.filename);
   const contentHeaders: Record<string, string> = {
     ...fileHeaders,
     'Content-Type': stored.mimeType,

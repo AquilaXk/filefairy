@@ -63,7 +63,7 @@ describe('the page policy', () => {
     expect(policy.get('base-uri')).toBe("'self'");
     expect(policy.get('form-action')).toBe("'self'");
     expect(policy.get('frame-ancestors')).toBe("'self'");
-    expect(policy.get('frame-src')).toBe("'self' https://*.paddle.com");
+    expect(policy.get('frame-src')).toBe("'self' blob: https://*.paddle.com");
     expect(policy.get('worker-src')).toBe("'self' blob:");
     expect(policy.get('connect-src')).toBe("'self' blob: https://*.paddle.com");
     // React writes style="" attributes, which a nonce cannot allow (src/lib/security/page-csp.ts).

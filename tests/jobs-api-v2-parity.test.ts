@@ -557,6 +557,9 @@ describe('Jobs API v2 parity', () => {
     );
     expect(inlineDownloadRes.status).toBe(200);
     expect(inlineDownloadRes.headers.get('content-disposition')).toBe(inlineContentDisposition('summary.pdf'));
+    expect(inlineDownloadRes.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(inlineDownloadRes.headers.get('content-security-policy')).toBe("default-src 'none'; frame-ancestors 'self'");
+    expect(inlineDownloadRes.headers.get('x-content-type-options')).toBe('nosniff');
 
     // Security check: active MIME types are NEVER inlined even when ?inline=1 is requested
     const htmlKey = `conversions/${user.id}/xss.html`;
@@ -569,6 +572,8 @@ describe('Jobs API v2 parity', () => {
     );
     expect(htmlDownloadRes.status).toBe(200);
     expect(htmlDownloadRes.headers.get('content-disposition')).toMatch(/^attachment;/);
+    expect(htmlDownloadRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(htmlDownloadRes.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
 
     expect(isSafeInlineMimeType('application/pdf')).toBe(true);
     expect(isSafeInlineMimeType('image/png')).toBe(true);

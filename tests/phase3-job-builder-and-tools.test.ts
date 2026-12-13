@@ -17,6 +17,7 @@ import {
 import { toolAccepts } from '../src/hooks/useToolRun';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
+import { protectPdf } from '../src/lib/conversions/pdf-postprocess/protect';
 import { openPasswordOption, sealPasswordOption } from '../src/lib/queue/option-secrets';
 import { webToolResourceFormat } from '../src/lib/queue/wait-for-job';
 import { parseConverterSlug } from '../src/lib/slug-parser';
@@ -417,6 +418,23 @@ describe('Phase 3 Watermark Image Mode and 4 New Dedicated Web Tools', () => {
       })
     );
     expect(over8MibRes.status).toBe(413);
+
+    // Non-watermark tools stay capped at 1 MiB JSON inside parseJsonJobInputs even though the edge cap is 8 MiB.
+    const nonWatermarkOver1Mib = await toolJobsPost(
+      new NextRequest('http://localhost/api/tools/jobs', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          tool: 'rotate',
+          files: [{ key, name: 'doc.pdf' }],
+          options: { rotate: { rotation: 90, pages: '1'.repeat(1_100_000) } },
+        }),
+      })
+    );
+    expect(nonWatermarkOver1Mib.status).toBe(413);
   });
 });
 
@@ -532,12 +550,13 @@ describe('Real OpenSSL PKCS#12 and PEM end-to-end integration for sign-pdf', () 
     expect(routeBytes.toString('latin1')).toContain('/Type /Sig');
     expect(routeBytes.toString('latin1')).toContain('/ByteRange');
 
-    // 4. sealPasswordOption -> openPasswordOption -> runWebTool
+    // 4. sealPasswordOption -> openPasswordOption -> runWebTool on a real password-protected PDF
     const openPw = 'open-pdf-pw-seal-test';
+    const encryptedPdfBuf = await protectPdf(pdfBuf, { userPassword: openPw, ownerPassword: `${openPw}-owner`, keyLength: 256 });
     const optsWithPw = parseToolOptions(
       'sign-pdf',
       JSON.stringify({
-        sign: { p12Base64, passphrase, password: openPw, reason: 'Sealed Queue Signing' },
+        sign: { p12Base64, passphrase, password: openPw, confirmEditRights: true, reason: 'Sealed Queue Signing' },
       })
     );
     const sealed = sealPasswordOption(optsWithPw, 'job_sign_e2e_1');
@@ -547,10 +566,11 @@ describe('Real OpenSSL PKCS#12 and PEM end-to-end integration for sign-pdf', () 
     expect(serialized).not.toContain(openPw);
 
     const reopened = openPasswordOption(sealed, 'job_sign_e2e_1');
-    const sealedSigned = await runWebTool('sign-pdf', [{ name: 'sealed.pdf', buffer: pdfBuf }], reopened);
+    const sealedSigned = await runWebTool('sign-pdf', [{ name: 'sealed.pdf', buffer: encryptedPdfBuf }], reopened);
     expect(sealedSigned.kind).toBe('file');
     if (sealedSigned.kind === 'file') {
       expect(sealedSigned.buffer.toString('latin1')).toContain('/Type /Sig');
+      expect(sealedSigned.buffer.toString('latin1')).toContain('/ByteRange');
     }
   });
 });

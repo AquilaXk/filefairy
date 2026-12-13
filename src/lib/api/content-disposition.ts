@@ -234,3 +234,15 @@ export const DOWNLOAD_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Cross-Origin-Resource-Policy': 'same-origin',
   'X-Content-Type-Options': 'nosniff',
 };
+
+/**
+ * Security headers for allowlisted inline preview responses (`?inline=1` on safe non-active MIME types):
+ * permits same-origin framing (such as PDF preview inside ResultPreviewModal) while blocking scripts,
+ * subresources, MIME sniffing, and cross-origin framing.
+ */
+export const INLINE_PREVIEW_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'self'",
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'X-Content-Type-Options': 'nosniff',
+};

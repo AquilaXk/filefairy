@@ -35,7 +35,7 @@ export function buildPageCsp(nonce: string, isDevServer: boolean): string {
     `connect-src 'self'${devConnect} blob: https://*.paddle.com`,
     "worker-src 'self' blob:",
     "child-src 'self' blob: https://*.paddle.com",
-    "frame-src 'self' https://*.paddle.com",
+    "frame-src 'self' blob: https://*.paddle.com",
     "frame-ancestors 'self'",
     "object-src 'none'",
     "base-uri 'self'",

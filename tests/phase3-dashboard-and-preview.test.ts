@@ -814,7 +814,7 @@ describe('Phase 3 ResultPreviewModal and QueueItemRow Show button', () => {
     expect(document.activeElement).toBe(showBtn);
   });
 
-  it('appends ?inline=1 on /api/storage/file URLs, renders safe PDF object without sandbox="", refuses untrusted PDF URLs, and closes on backdrop click', async () => {
+  it('appends ?inline=1 on /api/storage/file URLs, renders safe PDF iframe without sandbox="", refuses untrusted PDF URLs, and closes on backdrop click', async () => {
     expect(buildInlinePreviewUrl('/api/storage/file/results/a.pdf')).toBe('/api/storage/file/results/a.pdf?inline=1');
     expect(buildInlinePreviewUrl('/api/storage/file/results/a.pdf?token=xyz')).toBe(
       '/api/storage/file/results/a.pdf?token=xyz&inline=1'
@@ -865,11 +865,12 @@ describe('Phase 3 ResultPreviewModal and QueueItemRow Show button', () => {
       )
     );
 
-    expect(container.querySelector('iframe')).toBeNull();
-    const pdfObjects = container.querySelectorAll('object[type="application/pdf"]');
-    expect(pdfObjects).toHaveLength(1);
-    expect(pdfObjects[0]?.getAttribute('data')).toBe('/api/storage/file/doc.pdf?inline=1');
-    expect(pdfObjects[0]?.getAttribute('aria-label')).toBe('doc.pdf');
+    expect(container.querySelector('object')).toBeNull();
+    const pdfFrames = container.querySelectorAll('iframe');
+    expect(pdfFrames).toHaveLength(1);
+    expect(pdfFrames[0]?.getAttribute('src')).toBe('/api/storage/file/doc.pdf?inline=1');
+    expect(pdfFrames[0]?.getAttribute('title')).toBe('doc.pdf');
+    expect(pdfFrames[0]?.hasAttribute('sandbox')).toBe(false);
 
     const firstDialog = container.querySelector<HTMLDialogElement>('dialog')!;
     const headerDownload = firstDialog.querySelector('a[download="doc.pdf"]');

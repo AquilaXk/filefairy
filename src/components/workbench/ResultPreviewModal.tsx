@@ -163,14 +163,12 @@ function PreviewBody({
   kind,
   filename,
   previewUrl,
-  downloadHref,
   textState,
   t,
 }: Readonly<{
   kind: PreviewMediaKind | null;
   filename: string;
   previewUrl: string;
-  downloadHref: string | undefined;
   textState: TextPreviewState;
   t: ReturnType<typeof useTranslations<'queue.preview'>>;
 }>) {
@@ -195,24 +193,11 @@ function PreviewBody({
       return <p className="text-sm text-ink-3">{t('unsupported')}</p>;
     }
     return (
-      <object
-        type="application/pdf"
-        data={previewUrl}
-        aria-label={filename}
+      <iframe
+        src={previewUrl}
+        title={filename}
         className="w-full h-[70vh] rounded-sm border border-rule bg-canvas"
-      >
-        <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
-          <p className="text-sm text-ink-2">{filename}</p>
-          <a
-            href={downloadHref}
-            download={filename}
-            className="btn-primary inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xs text-sm font-medium"
-          >
-            <Download aria-hidden="true" className="size-4" />
-            <span>{t('download')}</span>
-          </a>
-        </div>
-      </object>
+      />
     );
   }
   if (textState.status === 'loading' || textState.status === 'idle') {
@@ -342,7 +327,6 @@ export function ResultPreviewModal({
           kind={kind}
           filename={filename}
           previewUrl={previewUrl}
-          downloadHref={downloadHref}
           textState={textState}
           t={t}
         />

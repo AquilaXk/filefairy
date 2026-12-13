@@ -810,6 +810,38 @@ describe('SDK Ergonomic Helpers', () => {
         exp: signedUrl.searchParams.get('exp'),
       });
       expect(verified.ok).toBe(true);
+
+      // Empty-string cacheKey / exp must normalize identically to omitted params so server verification passes.
+      const signedEmpty = await FileFairyClient.signUrl({
+        baseUrl: BASE_URL,
+        baseId: 'su_ts_1',
+        secret: 'ts-signing-secret-xyz',
+        job: { tasks: { src: { operation: 'import/url', url: 'https://example.org/a.png' } } },
+        cacheKey: '',
+        exp: '',
+      });
+      const signedEmptyUrl = new URL(signedEmpty.url);
+      expect(signedEmptyUrl.searchParams.has('cache_key')).toBe(false);
+      expect(signedEmptyUrl.searchParams.has('exp')).toBe(false);
+      expect(
+        verifySignedUrlSignature({
+          baseId: 'su_ts_1',
+          signingSecret: 'ts-signing-secret-xyz',
+          rawJobParam: signedEmptyUrl.searchParams.get('job'),
+          signature: signedEmptyUrl.searchParams.get('s'),
+          cacheKey: signedEmptyUrl.searchParams.get('cache_key'),
+          exp: signedEmptyUrl.searchParams.get('exp'),
+        }).ok
+      ).toBe(true);
+      await expect(
+        FileFairyClient.signUrl({
+          baseUrl: BASE_URL,
+          baseId: 'su_ts_1',
+          secret: 'ts-signing-secret-xyz',
+          job: {},
+          exp: 'not-a-timestamp',
+        })
+      ).rejects.toThrow(/epoch/i);
     });
   });
 });

@@ -445,9 +445,15 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     await page.getByRole('button', { name: 'Add task', exact: true }).click();
     await expect(page.getByText('Task 4')).toBeVisible();
 
-    for (const tabName of ['cURL', 'TypeScript', 'Python', 'CLI'] as const) {
+    const tabExpectations: ReadonlyArray<readonly [string, string]> = [
+      ['cURL', '/api/v1/jobs'],
+      ['TypeScript SDK', 'FileFairyClient'],
+      ['Python SDK', 'FileFairyClient'],
+      ['CLI', 'jobs create'],
+    ];
+    for (const [tabName, expectedText] of tabExpectations) {
       await page.getByRole('tab', { name: tabName, exact: true }).click();
-      await expect(page.locator('pre').first()).toContainText('/api/v1/jobs');
+      await expect(page.locator('pre').first()).toContainText(expectedText);
     }
 
     await page.getByRole('button', { name: 'Run Job', exact: true }).click();
@@ -473,15 +479,28 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     });
     expect(loginRes.status()).toBe(200);
 
+    const presets: Array<Record<string, unknown>> = [
+      { id: 'p-1', name: 'Invoice PDF', kind: 'convert', sourceFormat: 'docx', targetFormat: 'pdf', createdAt: Date.now() },
+    ];
+    let createdPresetBody: Record<string, unknown> | null = null;
     await page.route('**/api/v1/presets', async (route) => {
       if (route.request().method() === 'POST') {
         const body = route.request().postDataJSON() as Record<string, unknown>;
+        createdPresetBody = body;
+        const created = {
+          id: 'preset-new',
+          name: body.name,
+          kind: body.kind,
+          tasks: body.tasks,
+          createdAt: Date.now(),
+        };
+        presets.push(created);
         await route.fulfill({
           status: 201,
           contentType: 'application/json',
           body: JSON.stringify({
             success: true,
-            preset: { id: 'preset-new', name: body.name, kind: body.kind, createdAt: Date.now() },
+            preset: created,
           }),
         });
         return;
@@ -489,9 +508,7 @@ test.describe('Stubbed browser UI and conversion flows', () => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          presets: [{ id: 'p-1', name: 'Invoice PDF', kind: 'convert', sourceFormat: 'docx', targetFormat: 'pdf', createdAt: Date.now() }],
-        }),
+        body: JSON.stringify({ presets }),
       });
     });
     await page.route('**/api/v1/watched-sources', async (route) => {
@@ -555,6 +572,11 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     await expect(page.locator('#preset-tasks-textarea')).toHaveValue(/"input": "import"/);
     await page.getByRole('button', { name: 'Save preset', exact: true }).click();
     await expect(page.getByText('Default Pipeline')).toBeVisible();
+    expect(createdPresetBody).toMatchObject({
+      name: 'Default Pipeline',
+      kind: 'tasks',
+      tasks: { 'convert-step': { operation: 'convert', input: 'import', output_format: 'pdf' } },
+    });
 
     await page.locator('#dashboard-tab-integrations').click();
     await expect(page.getByText('Primary S3')).toBeVisible();
@@ -600,7 +622,7 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     await optDialog.getByRole('button', { name: 'Apply Options', exact: true }).click();
     await expect(optDialog).toBeHidden();
 
-    await page.getByRole('button', { name: 'Create Thumbnail', exact: true }).click();
+    await page.getByRole('button', { name: 'Create thumbnail', exact: true }).click();
     await expect(page.locator('a[download="frame-thumbnail.png"]').first()).toBeVisible();
     tracker.assertClean();
   });
@@ -657,7 +679,7 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     await expect(txtDialog).toBeHidden();
     await page.unroute('**/api/convert');
 
-    // 3. PDF preview (uses <object type="application/pdf">, never <iframe sandbox="">)
+    // 3. PDF preview (renders verified blob: URL in <iframe> without sandbox="" or CSP object-src violations)
     await page.route('**/api/convert', async (route) => {
       await route.fulfill({
         status: 200,
@@ -670,12 +692,14 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     await page.getByTestId('queue-show-preview-btn').click();
     const pdfDialog = page.locator('dialog[open]');
     await expect(pdfDialog).toBeVisible();
-    await expect(pdfDialog.locator('iframe')).toHaveCount(0);
-    const pdfObj = pdfDialog.locator('object[type="application/pdf"]');
-    await expect(pdfObj).toBeVisible();
-    const pdfDataAttr = await pdfObj.getAttribute('data');
-    expect(pdfDataAttr?.startsWith('blob:')).toBe(true);
-    const box = await pdfObj.boundingBox();
+    await expect(pdfDialog.locator('object')).toHaveCount(0);
+    const pdfFrame = pdfDialog.locator('iframe');
+    await expect(pdfFrame).toBeVisible();
+    expect(await pdfFrame.getAttribute('sandbox')).toBeNull();
+    expect(await pdfFrame.getAttribute('title')).toBe('doc.pdf');
+    const pdfSrcAttr = await pdfFrame.getAttribute('src');
+    expect(pdfSrcAttr?.startsWith('blob:')).toBe(true);
+    const box = await pdfFrame.boundingBox();
     expect(box?.width ?? 0).toBeGreaterThan(200);
     expect(box?.height ?? 0).toBeGreaterThan(200);
     await page.keyboard.press('Escape');

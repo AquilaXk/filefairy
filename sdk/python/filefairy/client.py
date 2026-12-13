@@ -836,24 +836,27 @@ class FileFairyClient:
         clean_base = base_url.strip().rstrip("/")
         job_json = job if isinstance(job, str) else json.dumps(dict(job), separators=(",", ":"))
         raw_job = base64.urlsafe_b64encode(job_json.encode("utf-8")).rstrip(b"=").decode("ascii")
-        exp_str = str(exp) if exp is not None else None
+        norm_cache_key = cache_key if cache_key else None
+        exp_str = str(exp) if exp is not None and exp != "" else None
+        if exp_str is not None and not exp_str.isdigit():
+            raise ValueError("sign_url exp must be a non-negative Unix epoch timestamp in seconds")
         canonical = (
-            f"{base_id}\n{raw_job}\n{cache_key or ''}\n{exp_str}"
+            f"{base_id}\n{raw_job}\n{norm_cache_key or ''}\n{exp_str}"
             if exp_str is not None
-            else f"{base_id}\n{raw_job}\n{cache_key or ''}"
+            else f"{base_id}\n{raw_job}\n{norm_cache_key or ''}"
         )
         signature = hmac.new(secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
         params: list[tuple[str, str]] = [("job", raw_job), ("s", signature)]
-        if cache_key is not None:
-            params.append(("cache_key", cache_key))
+        if norm_cache_key is not None:
+            params.append(("cache_key", norm_cache_key))
         if exp_str is not None:
             params.append(("exp", exp_str))
         if inline:
             params.append(("inline", "1"))
         url = f"{clean_base}/api/v1/signed-urls/{quote(base_id, safe='')}/run?{urlencode(params)}"
         result: dict[str, Any] = {"url": url, "baseId": base_id, "signature": signature}
-        if cache_key is not None:
-            result["cacheKey"] = cache_key
+        if norm_cache_key is not None:
+            result["cacheKey"] = norm_cache_key
         if exp_str is not None:
             result["exp"] = int(exp_str)
         return result

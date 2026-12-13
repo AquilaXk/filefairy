@@ -435,6 +435,13 @@ signed = FileFairyClient.sign_url(
     exp=exp_ts,
     inline=True,
 )
+signed_empty = FileFairyClient.sign_url(
+    base_id="su_py_local",
+    secret="py-signing-secret-123",
+    job={"tasks": {"src": {"operation": "import/url", "url": "https://example.org/a.png"}}},
+    cache_key="",
+    exp="",
+)
 print(json.dumps({
     "listed": len(listed.jobs) if listed.jobs else 0,
     "named_id": named["jobId"],
@@ -445,6 +452,7 @@ print(json.dumps({
     "reg_ok": reg["success"],
     "ocr_count": len(ocr["languages"]),
     "signed_url": signed["url"],
+    "signed_empty_url": signed_empty["url"],
 }))
 `;
     const { stdout } = await promisify(execFile)(python!, ['-I', '-B', '-c', extraScript, SDK_PYTHON_DIR, String(futureExp)]);
@@ -458,6 +466,7 @@ print(json.dumps({
       reg_ok: boolean;
       ocr_count: number;
       signed_url: string;
+      signed_empty_url: string;
     };
     expect(parsed).toMatchObject({
       listed: 1,
@@ -479,5 +488,18 @@ print(json.dumps({
       exp: signedUrl.searchParams.get('exp'),
     });
     expect(verified.ok).toBe(true);
+    const signedEmptyUrl = new URL(parsed.signed_empty_url);
+    expect(signedEmptyUrl.searchParams.has('cache_key')).toBe(false);
+    expect(signedEmptyUrl.searchParams.has('exp')).toBe(false);
+    expect(
+      verifySignedUrlSignature({
+        baseId: 'su_py_local',
+        signingSecret: 'py-signing-secret-123',
+        rawJobParam: signedEmptyUrl.searchParams.get('job'),
+        signature: signedEmptyUrl.searchParams.get('s'),
+        cacheKey: signedEmptyUrl.searchParams.get('cache_key'),
+        exp: signedEmptyUrl.searchParams.get('exp'),
+      }).ok
+    ).toBe(true);
   }, 60_000);
 });
