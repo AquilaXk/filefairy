@@ -12,7 +12,7 @@ export interface SiteLink {
 }
 
 export interface ToolGroup {
-  key: 'converters' | 'pdfTools' | 'archives' | 'compressImages' | 'websiteCapture';
+  key: 'converters' | 'pdfTools' | 'archives' | 'compressImages' | 'websiteCapture' | 'utilities';
   links: readonly SiteLink[];
 }
 
@@ -41,6 +41,8 @@ export const TOOL_GROUPS = [
       { key: 'protectPdf', href: '/protect-pdf' },
       { key: 'unlockPdf', href: '/unlock-pdf' },
       { key: 'watermarkPdf', href: '/watermark-pdf' },
+      { key: 'signPdf', href: '/sign-pdf' },
+      { key: 'redactPdf', href: '/redact-pdf' },
       { key: 'pdfOcr', href: '/pdf-ocr' },
     ],
   },
@@ -66,6 +68,13 @@ export const TOOL_GROUPS = [
       { key: 'websiteJpgScreenshot', href: '/website-jpg-screenshot' },
     ],
   },
+  {
+    key: 'utilities',
+    links: [
+      { key: 'editMetadata', href: '/edit-metadata' },
+      { key: 'createThumbnail', href: '/create-thumbnail' },
+    ],
+  },
 ] as const satisfies readonly ToolGroup[];
 
 export type ToolGroupKey = (typeof TOOL_GROUPS)[number]['key'];
@@ -81,6 +90,7 @@ export const TOOL_ROUTES = [
   ...TOOL_GROUPS[2].links,
   ...TOOL_GROUPS[3].links,
   ...TOOL_GROUPS[4].links,
+  ...TOOL_GROUPS[5].links,
 ] as const satisfies readonly SiteLink[];
 
 /** Tool groups visible in navigation menus: website capture drops out when `CAPTURE_WEBSITE_ENABLED=false`. */
@@ -96,6 +106,7 @@ export function toolRoutesFor(websiteCaptureEnabled: boolean): readonly SiteLink
 export const PRIMARY_LINKS = [
   { key: 'formats', href: { pathname: '/', hash: 'format-catalog' } },
   { key: 'apiDocs', href: '/api-docs' },
+  { key: 'jobBuilder', href: '/job-builder' },
   { key: 'pricing', href: '/pricing' },
   { key: 'dashboard', href: '/dashboard' },
 ] as const satisfies readonly SiteLink[];
@@ -108,6 +119,7 @@ export function primaryLinksFor(signedIn: boolean): Array<(typeof PRIMARY_LINKS)
 /** What the mobile menu's collapsed API group holds. */
 export const API_LINKS = [
   { key: 'apiDocs', href: '/api-docs' },
+  { key: 'jobBuilder', href: '/job-builder' },
   { key: 'apiKeys', href: '/dashboard/api-keys' },
 ] as const satisfies readonly SiteLink[];
 
@@ -130,6 +142,7 @@ export const FOOTER_COLUMNS = [
     links: [
       { key: 'formats', href: { pathname: '/', hash: 'format-catalog' } },
       { key: 'apiDocs', href: '/api-docs' },
+      { key: 'jobBuilder', href: '/job-builder' },
       { key: 'pricing', href: '/pricing' },
     ],
   },

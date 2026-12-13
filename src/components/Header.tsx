@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useTranslations } from '#intl';
-import { Sun, Moon, ChevronDown, Menu, RefreshCw, ArrowRightLeft, FileText, Archive, Minimize2, Globe } from 'lucide-react';
+import { Sun, Moon, ChevronDown, Menu, RefreshCw, ArrowRightLeft, FileText, Archive, Minimize2, Globe, Wrench } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import { useThemeToggle } from '@/hooks/useThemeToggle';
 import BrandLogo from './BrandLogo';
@@ -19,6 +19,7 @@ const GROUP_ICONS: Readonly<Record<ToolGroup['key'], React.ComponentType<{ class
   archives: Archive,
   compressImages: Minimize2,
   websiteCapture: Globe,
+  utilities: Wrench,
 };
 
 function ToolMenuSection({
@@ -169,6 +170,11 @@ export default function Header({
                           onSelect={() => setIsToolsOpen(false)}
                         />
                       )}
+                      <ToolMenuSection
+                        groupKey={TOOL_GROUP_BY_KEY.utilities.key}
+                        links={TOOL_GROUP_BY_KEY.utilities.links}
+                        onSelect={() => setIsToolsOpen(false)}
+                      />
                     </div>
                     <div className="col-span-3 flex flex-col gap-6 min-w-0">
                       <ToolMenuSection

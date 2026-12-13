@@ -1,0 +1,433 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Check, Copy, Download, Loader2, Play, Plus } from 'lucide-react';
+import { useTranslations } from '#intl';
+import Header from '@/components/Header';
+import Footer from '@/components/Footer';
+import { useProblemWording } from '@/components/i18n/error-wording';
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { Link } from '@/i18n/navigation';
+import { JobBuilderTaskCard } from '@/components/job-builder/JobBuilderTaskCard';
+import {
+  buildJobPayload,
+  buildJobSnippet,
+  INITIAL_BUILDER_TASKS,
+  type BuilderSnippetLanguage,
+  type BuilderTaskItem,
+} from '@/components/job-builder/job-builder-snippets';
+
+type OutputTab = 'json' | BuilderSnippetLanguage;
+
+const OUTPUT_TABS: readonly OutputTab[] = ['json', 'curl', 'typescript', 'python', 'cli'];
+
+interface JobRunState {
+  phase: 'idle' | 'submitting' | 'polling' | 'completed' | 'failed' | 'unauthenticated';
+  jobId?: string;
+  status?: string;
+  downloadUrls: string[];
+  error?: string;
+}
+
+const subscribeToNothing = () => () => undefined;
+
+function useSiteOrigin(): string {
+  return useSyncExternalStore(subscribeToNothing, () => window.location.origin, () => 'https://convert.aquilaxk.site');
+}
+
+function collectDownloadUrls(record: Record<string, unknown>): string[] {
+  const urls: string[] = [];
+  const topResult = record.result as Record<string, unknown> | undefined;
+  if (typeof topResult?.downloadUrl === 'string') {
+    urls.push(topResult.downloadUrl);
+  }
+  const tasks = record.tasks as Record<string, Record<string, unknown>> | undefined;
+  if (tasks && typeof tasks === 'object') {
+    for (const task of Object.values(tasks)) {
+      const taskResult = task?.result as Record<string, unknown> | undefined;
+      if (typeof taskResult?.downloadUrl === 'string' && !urls.includes(taskResult.downloadUrl)) {
+        urls.push(taskResult.downloadUrl);
+      }
+    }
+  }
+  return urls;
+}
+
+function extractCreatedJobId(data: Record<string, unknown> | null): string | null {
+  if (!data) return null;
+  if (typeof data.jobId === 'string') return data.jobId;
+  return typeof data.id === 'string' ? data.id : null;
+}
+
+function JobBuilderPreviewSection({
+  activeTab,
+  previewText,
+  copiedKey,
+  busy,
+  runState,
+  tabRefs,
+  onSelectTab,
+  onTabKeyDown,
+  onCopy,
+  onRunJob,
+}: Readonly<{
+  activeTab: OutputTab;
+  previewText: string;
+  copiedKey: string | null;
+  busy: boolean;
+  runState: JobRunState;
+  tabRefs: React.MutableRefObject<Record<OutputTab, HTMLButtonElement | null>>;
+  onSelectTab: (tab: OutputTab) => void;
+  onTabKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>, tab: OutputTab) => void;
+  onCopy: () => void;
+  onRunJob: () => void;
+}>) {
+  const t = useTranslations('jobBuilder');
+  return (
+    <section aria-label={t('previewHeading')} className="lg:col-span-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div role="tablist" aria-label={t('tabsLabel')} className="flex flex-wrap gap-1 border-b border-rule">
+          {OUTPUT_TABS.map((tab) => {
+            const selected = activeTab === tab;
+            return (
+              <button
+                key={tab}
+                ref={(el) => {
+                  tabRefs.current[tab] = el;
+                }}
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                type="button"
+                onClick={() => onSelectTab(tab)}
+                onKeyDown={(event) => onTabKeyDown(event, tab)}
+                className={`min-h-[44px] px-3 text-sm border-b-2 transition-colors cursor-pointer ${
+                  selected ? 'border-accent text-accent-ink font-medium' : 'border-transparent text-ink-3 hover:text-ink'
+                }`}
+              >
+                {t(`tabs.${tab}`)}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={onCopy}
+          className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 rounded-sm border border-rule text-sm font-medium text-ink hover:bg-sunken cursor-pointer"
+        >
+          {copiedKey === 'jb-snippet' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+          <span>{copiedKey === 'jb-snippet' ? t('copied') : t('copy')}</span>
+        </button>
+      </div>
+
+      <pre className="p-4 rounded-md border border-rule bg-sunken text-xs font-mono text-ink overflow-x-auto max-h-[28rem]">
+        {previewText}
+      </pre>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onRunJob}
+          className="btn-primary min-h-[44px] inline-flex items-center gap-2 px-5 rounded-sm text-sm font-semibold disabled:opacity-60 cursor-pointer"
+        >
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+          <span>{busy ? t('run.running') : t('run.button')}</span>
+        </button>
+      </div>
+
+      {runState.phase === 'unauthenticated' && (
+        <div className="p-4 rounded-md border border-rule bg-surface text-sm text-ink space-y-2">
+          <p>{t('run.signInRequired')}</p>
+          <Link
+            href={{ pathname: '/auth', query: { redirect: '/job-builder' } }}
+            className="btn-primary min-h-[44px] inline-flex items-center px-4 rounded-sm text-sm font-semibold"
+          >
+            {t('run.signInAction')}
+          </Link>
+        </div>
+      )}
+
+      {runState.phase !== 'idle' && runState.phase !== 'unauthenticated' && (
+        <div className="p-4 rounded-md border border-rule bg-surface space-y-2 text-sm">
+          {runState.jobId && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs text-ink">{runState.jobId}</span>
+              <span className="px-2 py-0.5 rounded-sm text-xs font-medium bg-sunken border border-rule text-ink-2">
+                {runState.status ?? runState.phase}
+              </span>
+            </div>
+          )}
+          {runState.error && (
+            <p role="alert" className="text-danger">
+              {runState.error}
+            </p>
+          )}
+          {runState.downloadUrls.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {runState.downloadUrls.map((url, idx) => (
+                <a
+                  key={url}
+                  href={url}
+                  download
+                  className="btn-primary min-h-[44px] inline-flex items-center gap-1.5 px-4 rounded-sm text-sm font-semibold"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{t('run.downloadItem', { index: idx + 1 })}</span>
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function JobBuilderPageView() {
+  const t = useTranslations('jobBuilder');
+  const problemWording = useProblemWording();
+  const origin = useSiteOrigin();
+  const { copiedKey, copyText } = useCopyFeedback(2000);
+
+  const [tasks, setTasks] = useState<BuilderTaskItem[]>(() => [...INITIAL_BUILDER_TASKS]);
+  const [tag, setTag] = useState('');
+  const [activeTab, setActiveTab] = useState<OutputTab>('json');
+  const [runState, setRunState] = useState<JobRunState>({ phase: 'idle', downloadUrls: [] });
+  const nextIdRef = useRef(4);
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tabRefs = useRef<Record<OutputTab, HTMLButtonElement | null>>({
+    json: null,
+    curl: null,
+    typescript: null,
+    python: null,
+    cli: null,
+  });
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    };
+  }, []);
+
+  const payload = useMemo(() => buildJobPayload(tasks, tag), [tasks, tag]);
+  const previewText = useMemo(() => {
+    if (activeTab === 'json') return JSON.stringify(payload, null, 2);
+    return buildJobSnippet(activeTab, payload, origin);
+  }, [activeTab, payload, origin]);
+
+  const addTask = () => {
+    const num = nextIdRef.current++;
+    const previousName = tasks.at(-1)?.name ?? '';
+    setTasks((prev) => [
+      ...prev,
+      {
+        id: `task-${num}`,
+        name: `step-${num}`,
+        operation: 'convert',
+        input: previousName,
+        output_format: 'pdf',
+        filename: '',
+        url: '',
+        file: '',
+        credential_ref: '',
+        prefix: '',
+        directory: '',
+        optionsJson: '',
+      },
+    ]);
+  };
+
+  const updateTask = (index: number, patch: Partial<BuilderTaskItem>) => {
+    setTasks((prev) => prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)));
+  };
+
+  const moveTask = (index: number, delta: -1 | 1) => {
+    setTasks((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  };
+
+  const removeTask = (index: number) => {
+    setTasks((prev) => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== index)));
+  };
+
+  const handleRunJob = async () => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    setRunState({ phase: 'submitting', downloadUrls: [] });
+    try {
+      const res = await fetch('/api/v1/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (res.status === 401) {
+        setRunState({ phase: 'unauthenticated', downloadUrls: [] });
+        return;
+      }
+      const jobId = extractCreatedJobId(data);
+      if (!res.ok || !data || !jobId) {
+        setRunState({
+          phase: 'failed',
+          downloadUrls: [],
+          error: problemWording(data, res.status, t('run.submitFailed')),
+        });
+        return;
+      }
+      const initialDownloads = collectDownloadUrls(data);
+      const initialStatus = typeof data.status === 'string' ? data.status : 'waiting';
+      if (initialStatus === 'completed') {
+        setRunState({ phase: 'completed', jobId, status: initialStatus, downloadUrls: initialDownloads });
+        return;
+      }
+      setRunState({ phase: 'polling', jobId, status: initialStatus, downloadUrls: initialDownloads });
+
+      let attempts = 0;
+      pollTimerRef.current = setInterval(() => {
+        attempts += 1;
+        if (attempts > 60) {
+          if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+          setRunState((prev) => ({ ...prev, phase: 'failed', error: t('run.timedOut') }));
+          return;
+        }
+        void fetch(`/api/v1/jobs/${encodeURIComponent(jobId)}`)
+          .then(async (pollRes) => ({
+            ok: pollRes.ok,
+            status: pollRes.status,
+            body: (await pollRes.json().catch(() => null)) as Record<string, unknown> | null,
+          }))
+          .then(({ ok, status, body }) => {
+            if (!ok || !body) {
+              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+              setRunState({ phase: 'failed', jobId, downloadUrls: [], error: problemWording(body, status, t('run.pollFailed')) });
+              return;
+            }
+            const jobStatus = typeof body.status === 'string' ? body.status : 'waiting';
+            const downloads = collectDownloadUrls(body);
+            if (jobStatus === 'completed') {
+              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+              setRunState({ phase: 'completed', jobId, status: jobStatus, downloadUrls: downloads });
+            } else if (jobStatus === 'failed' || jobStatus === 'cancelled') {
+              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+              setRunState({
+                phase: 'failed',
+                jobId,
+                status: jobStatus,
+                downloadUrls: downloads,
+                error: typeof body.failedReason === 'string' ? body.failedReason : t('run.jobFailed'),
+              });
+            } else {
+              setRunState({ phase: 'polling', jobId, status: jobStatus, downloadUrls: downloads });
+            }
+          })
+          .catch(() => undefined);
+      }, 1000);
+    } catch {
+      setRunState({ phase: 'failed', downloadUrls: [], error: t('run.networkError') });
+    }
+  };
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, tab: OutputTab) => {
+    const idx = OUTPUT_TABS.indexOf(tab);
+    let next: OutputTab | null = null;
+    if (event.key === 'ArrowRight') next = OUTPUT_TABS[(idx + 1) % OUTPUT_TABS.length];
+    else if (event.key === 'ArrowLeft') next = OUTPUT_TABS[(idx - 1 + OUTPUT_TABS.length) % OUTPUT_TABS.length];
+    else if (event.key === 'Home') next = OUTPUT_TABS[0];
+    else if (event.key === 'End') next = OUTPUT_TABS.at(-1) ?? null;
+    if (next) {
+      event.preventDefault();
+      setActiveTab(next);
+      tabRefs.current[next]?.focus();
+    }
+  };
+
+  const busy = runState.phase === 'submitting' || runState.phase === 'polling';
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      <Header />
+
+      <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
+        <div className="max-w-3xl mb-8">
+          <h1 className="text-3xl sm:text-4xl font-semibold text-ink">{t('title')}</h1>
+          <p className="mt-2 text-base text-ink-2">{t('lead')}</p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <section aria-label={t('tasksHeading')} className="lg:col-span-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-xl text-ink">{t('tasksHeading')}</h2>
+              <button
+                type="button"
+                onClick={addTask}
+                className="btn-primary min-h-[44px] inline-flex items-center gap-1.5 px-4 rounded-sm text-sm font-semibold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{t('addTask')}</span>
+              </button>
+            </div>
+
+            <div>
+              <label htmlFor="jb-job-tag" className="block text-xs font-medium text-ink-2">
+                {t('tagLabel')}
+              </label>
+              <input
+                id="jb-job-tag"
+                type="text"
+                value={tag}
+                onChange={(event) => setTag(event.target.value)}
+                placeholder="monthly-batch"
+                className="mt-1 w-full min-h-[44px] px-3 rounded-sm bg-canvas border border-rule-strong text-base sm:text-sm text-ink"
+              />
+            </div>
+
+            <div className="space-y-4">
+              {tasks.map((task, index) => (
+                <JobBuilderTaskCard
+                  key={task.id}
+                  task={task}
+                  index={index}
+                  total={tasks.length}
+                  availableInputs={tasks.slice(0, index).map((item) => item.name).filter(Boolean)}
+                  onChange={(patch) => updateTask(index, patch)}
+                  onMoveUp={() => moveTask(index, -1)}
+                  onMoveDown={() => moveTask(index, 1)}
+                  onRemove={() => removeTask(index)}
+                />
+              ))}
+            </div>
+          </section>
+
+          <JobBuilderPreviewSection
+            activeTab={activeTab}
+            previewText={previewText}
+            copiedKey={copiedKey}
+            busy={busy}
+            runState={runState}
+            tabRefs={tabRefs}
+            onSelectTab={setActiveTab}
+            onTabKeyDown={handleTabKeyDown}
+            onCopy={() => void copyText(previewText, 'jb-snippet')}
+            onRunJob={() => void handleRunJob()}
+          />
+        </div>
+      </main>
+
+      <Footer />
+    </div>
+  );
+}

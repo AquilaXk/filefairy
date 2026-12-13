@@ -24,6 +24,7 @@ export const PAGE_NAMESPACES = {
   auth: [...CHROME, 'auth', 'errors'],
   dashboard: [...CHROME, 'dashboard', 'billing', 'errors'],
   apiDocs: [...CHROME],
+  jobBuilder: [...CHROME, 'jobBuilder', 'errors'],
   pricing: [...CHROME, 'billing', 'errors'],
   legal: [...CHROME],
   notFound: [...CHROME, 'notFound'],

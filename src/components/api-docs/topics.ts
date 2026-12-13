@@ -30,7 +30,65 @@ export const API_DOC_TOPICS = [
       { anchor: 'show-a-job', method: 'get', path: '/api/v1/jobs/{id}' },
       { anchor: 'list-jobs', method: 'get', path: '/api/v1/jobs' },
       { anchor: 'cancel-a-job', method: 'delete', path: '/api/v1/jobs/{id}' },
+      { anchor: 'wait-for-a-job', method: 'get', path: '/api/v1/jobs/{id}/wait' },
     ],
+  },
+  {
+    slug: 'presets',
+    group: 'reference',
+    operations: [
+      { anchor: 'create-a-preset', method: 'post', path: '/api/v1/presets' },
+      { anchor: 'list-presets', method: 'get', path: '/api/v1/presets' },
+      { anchor: 'show-a-preset', method: 'get', path: '/api/v1/presets/{id}' },
+      { anchor: 'update-a-preset', method: 'patch', path: '/api/v1/presets/{id}' },
+      { anchor: 'delete-a-preset', method: 'delete', path: '/api/v1/presets/{id}' },
+    ],
+  },
+  {
+    slug: 'watched-sources',
+    group: 'reference',
+    operations: [
+      { anchor: 'create-a-watched-source', method: 'post', path: '/api/v1/watched-sources' },
+      { anchor: 'list-watched-sources', method: 'get', path: '/api/v1/watched-sources' },
+      { anchor: 'show-a-watched-source', method: 'get', path: '/api/v1/watched-sources/{id}' },
+      { anchor: 'update-a-watched-source', method: 'patch', path: '/api/v1/watched-sources/{id}' },
+      { anchor: 'delete-a-watched-source', method: 'delete', path: '/api/v1/watched-sources/{id}' },
+      { anchor: 'poll-a-watched-source', method: 'post', path: '/api/v1/watched-sources/{id}/poll' },
+    ],
+  },
+  {
+    slug: 'storage-credentials',
+    group: 'reference',
+    operations: [
+      { anchor: 'create-storage-credentials', method: 'post', path: '/api/v1/storage/credentials' },
+      { anchor: 'list-storage-credentials', method: 'get', path: '/api/v1/storage/credentials' },
+      { anchor: 'delete-storage-credentials', method: 'delete', path: '/api/v1/storage/credentials/{id}' },
+    ],
+  },
+  {
+    slug: 'signed-urls',
+    group: 'reference',
+    operations: [
+      { anchor: 'list-signed-urls', method: 'get', path: '/api/v1/signed-urls' },
+      { anchor: 'create-a-signed-url', method: 'post', path: '/api/v1/signed-urls' },
+      { anchor: 'show-a-signed-url', method: 'get', path: '/api/v1/signed-urls/{id}' },
+      { anchor: 'delete-a-signed-url', method: 'delete', path: '/api/v1/signed-urls/{id}' },
+      { anchor: 'run-a-signed-url', method: 'get', path: '/api/v1/signed-urls/{id}/run' },
+    ],
+  },
+  {
+    slug: 'sandbox',
+    group: 'reference',
+    operations: [
+      { anchor: 'list-sandbox-hashes', method: 'get', path: '/api/v1/sandbox/hashes' },
+      { anchor: 'register-a-sandbox-hash', method: 'post', path: '/api/v1/sandbox/hashes' },
+      { anchor: 'delete-a-sandbox-hash', method: 'delete', path: '/api/v1/sandbox/hashes/{hash}' },
+    ],
+  },
+  {
+    slug: 'webhooks',
+    group: 'reference',
+    operations: [{ anchor: 'rotate-webhook-secret', method: 'post', path: '/api/v1/webhooks/secrets/rotate' }],
   },
   {
     slug: 'uploads',
