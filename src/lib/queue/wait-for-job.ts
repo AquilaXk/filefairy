@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { inspectArchive } from '../conversions';
 import { dispatchConversion } from '../conversions/dispatch';
+import { getFormatByExtension } from '../registry';
 import { JOB_DEADLINE_AT, type JobDeadlined } from '../conversions/job-time';
 import { CONVERSION_REFUSAL_CODES, isCodeOf, type ConversionRefusalCode } from '../refusal-codes';
 import { maskServerText } from '../security/server-paths';
@@ -58,8 +59,16 @@ import {
  */
 
 /** Resolves the format family used to select a resource-class queue for a web tool run. */
-export function webToolResourceFormat(tool: WebTool): 'zip' | 'pdf' {
-  return tool === 'archive-extract' || tool === 'archive-create' ? 'zip' : 'pdf';
+export function webToolResourceFormat(tool: WebTool, firstFilename?: string): string {
+  if (tool === 'archive-extract' || tool === 'archive-create') return 'zip';
+  if ((tool === 'create-thumbnail' || tool === 'edit-metadata') && firstFilename) {
+    const ext = firstFilename.split('.').pop()?.toLowerCase() ?? '';
+    const category = getFormatByExtension(ext)?.category;
+    if (category === 'video') return 'mp4';
+    if (category === 'audio') return 'mp3';
+    if (category === 'image') return 'png';
+  }
+  return 'pdf';
 }
 
 const POLL_INTERVAL_MS = 120;

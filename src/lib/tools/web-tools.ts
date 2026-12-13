@@ -12,7 +12,7 @@ import { gzipInBlocks } from '../conversions/deflate-blocks';
 import { compressBzip2Async } from '../conversions/bzip2';
 import type { ArchiveExtractionLimits } from '../conversions/archive-extraction-safety';
 import { mergePdfBuffers } from '../jobs';
-import { ARCHIVE_CREATE_FORMATS } from '../jobs/graph-operations';
+import { ARCHIVE_CREATE_FORMATS, METADATA_WRITE_FORMATS } from '../jobs/graph-operations';
 import { extractGraphArchiveEntries } from '../queue/graph/node-executor';
 import { sanitizeNodeOutputFilename } from '../queue/graph/node-jobs';
 import { SINGLE_REQUEST_FILE_MAX_BYTES } from '../plan-limits';
@@ -21,6 +21,7 @@ import { assertNotSpoofedFile } from '../security/file-guard';
 import {
   MAX_EXTRACTED_BYTES,
   MAX_EXTRACTED_ENTRIES,
+  MAX_TOOL_ATTACHMENT_OPTIONS_CHARS,
   MAX_TOOL_FILES,
   MAX_TOOL_OPTIONS_CHARS,
   MAX_TOOL_OUTPUT_BYTES,
@@ -28,6 +29,17 @@ import {
   type WebTool,
   type WebToolOptions,
 } from './tool-names';
+import {
+  createThumbnailOptionsOf,
+  editMetadataOptionsOf,
+  parseWatermarkImageFields,
+  redactPdfOptionsOf,
+  runCreateThumbnailTool,
+  runEditMetadataTool,
+  runRedactPdfTool,
+  runSignPdfTool,
+  signPdfOptionsOf,
+} from './web-tool-ops';
 import type { ConversionRefusalCode } from '../refusal-codes';
 import {
   ConversionFailedError,
@@ -123,6 +135,10 @@ const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'watermark',
   'extract-pages',
   'delete-pages',
+  'sign-pdf',
+  'redact-pdf',
+  'edit-metadata',
+  'create-thumbnail',
 ]);
 
 function extensionOfName(name: string): string {
@@ -162,6 +178,24 @@ function expectedExtension(tool: WebTool, name: string): { extension?: string; k
     return {
       extension: archiveExtensionOf(name),
       kind: 'an archive (ZIP, 7Z, RAR, TAR, TAR.GZ/TGZ, TAR.BZ2/TBZ2/TBZ, TAR.XZ/TXZ, TAR.ZST/TZST, BZ2, XZ, ZST or GZ)',
+    };
+  }
+  if (tool === 'edit-metadata') {
+    const ext = extensionOfName(name);
+    return {
+      extension: METADATA_WRITE_FORMATS.includes(ext) ? ext : undefined,
+      kind: `a supported metadata container (${METADATA_WRITE_FORMATS.join(', ').toUpperCase()})`,
+    };
+  }
+  if (tool === 'create-thumbnail') {
+    const ext = extensionOfName(name);
+    const def = getFormatByExtension(ext);
+    const supported =
+      def !== undefined &&
+      (def.category === 'image' || def.category === 'video' || def.targetFormats.includes('png'));
+    return {
+      extension: supported ? ext : undefined,
+      kind: 'an image, video, or document that converts to PNG',
     };
   }
   return { extension: pdfExtensionOf(name), kind: 'a PDF' };
@@ -317,11 +351,17 @@ function unlockOptionsOf(value: unknown, top: Record<string, unknown>): WebToolO
 }
 
 function watermarkOptionsOf(value: unknown, top: Record<string, unknown>): WebToolOptions {
+  if (value !== undefined && !isPlainObject(value)) {
+    refuseOptions('"watermark" must be an object.');
+  }
   const target = isPlainObject(value) ? value : top;
   const { password, confirmEditRights } = pdfAccessOptionsOf(target, top);
+  const imageFields = parseWatermarkImageFields(target, refuseOptions);
+  const fallbackText = imageFields.type === 'image' ? undefined : 'CONFIDENTIAL';
   return {
     watermark: {
-      text: typeof target.text === 'string' ? target.text : 'CONFIDENTIAL',
+      ...imageFields,
+      text: typeof target.text === 'string' ? target.text : fallbackText,
       fontSize: typeof target.fontSize === 'number' ? target.fontSize : undefined,
       fontColor: typeof target.fontColor === 'string' ? target.fontColor : undefined,
       opacity: typeof target.opacity === 'number' ? target.opacity : undefined,
@@ -355,13 +395,74 @@ function pageOpsOptionsOf(
     : { deletePages: { pages, password, confirmEditRights }, password, confirmEditRights };
 }
 
+function resolveParsedTarget(value: unknown, fallback: Record<string, unknown>, label: string): Record<string, unknown> {
+  if (value !== undefined && !isPlainObject(value)) {
+    refuseOptions(`"${label}" must be an object.`);
+  }
+  return isPlainObject(value) ? value : fallback;
+}
+
+function emptyOptionsForTool(tool: WebTool): WebToolOptions {
+  if (tool === 'rotate') return rotateOptionsOf(undefined, {});
+  if (tool === 'create-thumbnail') return createThumbnailOptionsOf({}, refuseOptions);
+  if (tool === 'sign-pdf') return signPdfOptionsOf({}, { password: undefined, confirmEditRights: false }, refuseOptions);
+  if (tool === 'redact-pdf') return redactPdfOptionsOf({}, { password: undefined, confirmEditRights: false }, pageSpecOf, refuseOptions);
+  if (tool === 'edit-metadata') return editMetadataOptionsOf({}, { password: undefined, confirmEditRights: false }, refuseOptions);
+  return {};
+}
+
+type ToolOptionParser = (parsed: Record<string, unknown>) => WebToolOptions;
+
+const TOOL_OPTION_PARSERS: Record<WebTool, ToolOptionParser> = {
+  'archive-create': (parsed) => {
+    const format = parsed.format ?? DEFAULT_ARCHIVE_FORMAT;
+    if (typeof format !== 'string' || !ARCHIVE_CREATE_FORMATS.has(format)) {
+      refuseOptions(`"format" must be one of ${[...ARCHIVE_CREATE_FORMATS].join(', ')}.`);
+    }
+    return { format };
+  },
+  split: (parsed) => splitOptionsOf(parsed.split, parsed),
+  rotate: (parsed) => rotateOptionsOf(parsed.rotate, parsed),
+  protect: (parsed) => protectOptionsOf(parsed.protect, parsed),
+  unlock: (parsed) => unlockOptionsOf(parsed.unlock, parsed),
+  watermark: (parsed) => watermarkOptionsOf(parsed.watermark, parsed),
+  'extract-pages': (parsed) => {
+    const hasCamel = parsed.extractPages !== undefined;
+    return pageOpsOptionsOf('extract-pages', hasCamel ? 'extractPages' : 'extract-pages', hasCamel ? parsed.extractPages : parsed['extract-pages'], parsed);
+  },
+  'delete-pages': (parsed) => {
+    const hasCamel = parsed.deletePages !== undefined;
+    return pageOpsOptionsOf('delete-pages', hasCamel ? 'deletePages' : 'delete-pages', hasCamel ? parsed.deletePages : parsed['delete-pages'], parsed);
+  },
+  'sign-pdf': (parsed) => {
+    const target = resolveParsedTarget(parsed.sign ?? parsed['sign-pdf'], parsed, 'sign');
+    return signPdfOptionsOf(target, pdfAccessOptionsOf(target, parsed), refuseOptions);
+  },
+  'redact-pdf': (parsed) => {
+    const target = resolveParsedTarget(parsed.redact ?? parsed['redact-pdf'], parsed, 'redact');
+    return redactPdfOptionsOf(target, pdfAccessOptionsOf(target, parsed), pageSpecOf, refuseOptions);
+  },
+  'edit-metadata': (parsed) => {
+    const target = resolveParsedTarget(parsed.metadata ?? parsed['edit-metadata'], parsed, 'metadata');
+    return editMetadataOptionsOf(target, pdfAccessOptionsOf(target, parsed), refuseOptions);
+  },
+  'create-thumbnail': (parsed) => {
+    const target = resolveParsedTarget(parsed.thumbnail ?? parsed['create-thumbnail'], parsed, 'thumbnail');
+    return createThumbnailOptionsOf(target, refuseOptions);
+  },
+  'archive-extract': (parsed) => (typeof parsed.password === 'string' ? { password: parsed.password } : {}),
+  merge: (parsed) => (typeof parsed.password === 'string' ? { password: parsed.password } : {}),
+};
+
 /**
  * The options of a request, as much of them as the tool reads: the field is bounded, and only the keys of the tool are
  * copied, so nothing else the body names reaches an engine.
  */
 export function parseToolOptions(tool: WebTool, raw: string | undefined): WebToolOptions {
-  if (!raw) return tool === 'rotate' ? rotateOptionsOf(undefined, {}) : {};
-  if (raw.length > MAX_TOOL_OPTIONS_CHARS) refuseOptions(`The "options" field may be at most ${MAX_TOOL_OPTIONS_CHARS} characters.`);
+  if (!raw) return emptyOptionsForTool(tool);
+  const limit =
+    tool === 'watermark' || tool === 'sign-pdf' ? MAX_TOOL_ATTACHMENT_OPTIONS_CHARS : MAX_TOOL_OPTIONS_CHARS;
+  if (raw.length > limit) refuseOptions(`The "options" field may be at most ${limit} characters.`);
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -369,37 +470,7 @@ export function parseToolOptions(tool: WebTool, raw: string | undefined): WebToo
     refuseOptions('Invalid JSON format for "options" parameter.');
   }
   if (!isPlainObject(parsed)) refuseOptions('The "options" field must be a JSON object.');
-  switch (tool) {
-    case 'archive-create': {
-      const format = parsed.format ?? DEFAULT_ARCHIVE_FORMAT;
-      if (typeof format !== 'string' || !ARCHIVE_CREATE_FORMATS.has(format)) refuseOptions(`"format" must be one of ${[...ARCHIVE_CREATE_FORMATS].join(', ')}.`);
-      return { format };
-    }
-    case 'split':
-      return splitOptionsOf(parsed.split, parsed);
-    case 'rotate':
-      return rotateOptionsOf(parsed.rotate, parsed);
-    case 'protect':
-      return protectOptionsOf(parsed.protect, parsed);
-    case 'unlock':
-      return unlockOptionsOf(parsed.unlock, parsed);
-    case 'watermark':
-      return watermarkOptionsOf(parsed.watermark, parsed);
-    case 'extract-pages': {
-      const hasCamel = parsed.extractPages !== undefined;
-      return pageOpsOptionsOf(tool, hasCamel ? 'extractPages' : tool, hasCamel ? parsed.extractPages : parsed[tool], parsed);
-    }
-    case 'delete-pages': {
-      const hasCamel = parsed.deletePages !== undefined;
-      return pageOpsOptionsOf(tool, hasCamel ? 'deletePages' : tool, hasCamel ? parsed.deletePages : parsed[tool], parsed);
-    }
-    case 'archive-extract':
-    case 'merge': {
-      const result: WebToolOptions = {};
-      if (typeof parsed.password === 'string') result.password = parsed.password;
-      return result;
-    }
-  }
+  return TOOL_OPTION_PARSERS[tool](parsed);
 }
 
 const mimeTypeOfName = (name: string): string => getFormatByExtension(extensionOfName(name))?.mimeType ?? OPAQUE_MIME_TYPE;
@@ -465,6 +536,9 @@ function nestedPdfAccessOf(tool: WebTool, options: WebToolOptions): { password?:
   if (tool === 'extract-pages') return options.extractPages;
   if (tool === 'delete-pages') return options.deletePages;
   if (tool === 'watermark') return options.watermark;
+  if (tool === 'sign-pdf') return options.sign;
+  if (tool === 'redact-pdf') return options.redact;
+  if (tool === 'edit-metadata') return options.metadata;
   return undefined;
 }
 
@@ -523,6 +597,23 @@ export async function runWebTool(
       return fileOutput(`${base}-extracted.pdf`, 'application/pdf', await extractPdfPages(first.buffer, options.extractPages?.pages ?? options.pages ?? '1', access));
     case 'delete-pages':
       return fileOutput(`${base}-deleted.pdf`, 'application/pdf', await deletePdfPages(first.buffer, options.deletePages?.pages ?? options.pages ?? '1', access));
+    case 'sign-pdf': {
+      const out = await runSignPdfTool(first.buffer, base, options, access, signal);
+      return fileOutput(out.filename, out.mimeType, out.buffer);
+    }
+    case 'redact-pdf': {
+      const out = await runRedactPdfTool(first.buffer, base, options, access, signal);
+      return fileOutput(out.filename, out.mimeType, out.buffer);
+    }
+    case 'edit-metadata': {
+      const out = await runEditMetadataTool(first.buffer, first.name, options, access);
+      return fileOutput(out.filename, out.mimeType, out.buffer);
+    }
+    case 'create-thumbnail': {
+      const srcExt = expectedExtension('create-thumbnail', first.name).extension ?? extensionOfName(first.name);
+      const out = await runCreateThumbnailTool(first.buffer, first.name, srcExt, options, signal);
+      return fileOutput(out.filename, out.mimeType, out.buffer);
+    }
   }
 }
 

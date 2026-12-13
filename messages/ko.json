@@ -29,7 +29,37 @@
       "jobs": {
         "nav": "작업",
         "title": "작업",
-        "lead": "변환 작업을 만들고, 확인하고, 목록을 보고, 취소합니다."
+        "lead": "변환 작업을 만들고, 확인하고, 목록을 보고, 완료를 기다리거나 취소합니다."
+      },
+      "presets": {
+        "nav": "프리셋",
+        "title": "프리셋",
+        "lead": "재사용할 수 있는 변환 옵션과 다단계 작업 구성을 저장합니다."
+      },
+      "watched-sources": {
+        "nav": "감시 폴더",
+        "title": "감시 폴더",
+        "lead": "원격 저장소 접두사를 확인해 새 파일을 자동으로 변환합니다."
+      },
+      "storage-credentials": {
+        "nav": "저장소 자격 증명",
+        "title": "저장소 자격 증명",
+        "lead": "요청마다 비밀 키를 보내지 않고 외부 저장소 계정을 암호화해 저장합니다."
+      },
+      "signed-urls": {
+        "nav": "서명된 URL",
+        "title": "서명된 URL",
+        "lead": "쿼리 서명으로 인증해 실행하는 온디맨드 변환 링크를 만들고 관리합니다."
+      },
+      "sandbox": {
+        "nav": "Sandbox",
+        "title": "Sandbox",
+        "lead": "Sandbox API 키로 크레딧 차감 없이 테스트할 파일 해시를 관리합니다."
+      },
+      "webhooks": {
+        "nav": "웹훅",
+        "title": "웹훅",
+        "lead": "유예 기간을 두어 웹훅 서명 비밀 키를 교체합니다."
       },
       "uploads": {
         "nav": "업로드",
@@ -230,6 +260,102 @@
         "title": "작업 취소하기",
         "lead": "대기 중이거나 진행 중인 작업을 멈춥니다. 취소한 작업은 차감되지 않습니다."
       },
+      "wait-for-a-job": {
+        "title": "작업 완료 기다리기",
+        "lead": "대기 중이거나 진행 중인 작업이 끝날 때까지 기다린 뒤 결과로 응답합니다."
+      },
+      "create-a-preset": {
+        "title": "프리셋 만들기",
+        "lead": "변환 요청이나 작업, 감시 폴더에서 다시 쓸 수 있는 프리셋을 저장합니다."
+      },
+      "list-presets": {
+        "title": "프리셋 목록 보기",
+        "lead": "계정에 저장된 프리셋 목록을 가져옵니다."
+      },
+      "show-a-preset": {
+        "title": "프리셋 확인하기",
+        "lead": "ID로 저장된 프리셋 하나의 구성을 확인합니다."
+      },
+      "update-a-preset": {
+        "title": "프리셋 수정하기",
+        "lead": "기존 프리셋의 이름이나 변환 구성을 변경합니다."
+      },
+      "delete-a-preset": {
+        "title": "프리셋 삭제하기",
+        "lead": "저장된 프리셋을 삭제합니다."
+      },
+      "create-a-watched-source": {
+        "title": "감시 폴더 만들기",
+        "lead": "저장소 자격 증명과 프리셋을 연결해 새 파일을 자동으로 변환합니다."
+      },
+      "list-watched-sources": {
+        "title": "감시 폴더 목록 보기",
+        "lead": "계정에 등록된 감시 폴더 목록을 가져옵니다."
+      },
+      "show-a-watched-source": {
+        "title": "감시 폴더 확인하기",
+        "lead": "감시 폴더 하나의 설정과 최근 실행 요약을 확인합니다."
+      },
+      "update-a-watched-source": {
+        "title": "감시 폴더 수정하기",
+        "lead": "감시 폴더를 켜거나 멈추고 확인 주기나 조건을 변경합니다."
+      },
+      "delete-a-watched-source": {
+        "title": "감시 폴더 삭제하기",
+        "lead": "감시 폴더를 삭제해 이후 자동 확인을 멈춥니다."
+      },
+      "poll-a-watched-source": {
+        "title": "감시 폴더 지금 확인하기",
+        "lead": "다음 주기를 기다리지 않고 바로 감시 폴더를 확인합니다."
+      },
+      "create-storage-credentials": {
+        "title": "저장소 자격 증명 등록하기",
+        "lead": "S3, GCS, Azure Blob, SFTP, WebDAV, Swift 또는 HTTP 자격 증명을 암호화해 저장하고 참조 ID를 받습니다."
+      },
+      "list-storage-credentials": {
+        "title": "저장소 자격 증명 목록 보기",
+        "lead": "비밀 값을 노출하지 않고 저장된 자격 증명 참조 목록을 확인합니다."
+      },
+      "delete-storage-credentials": {
+        "title": "저장소 자격 증명 삭제하기",
+        "lead": "저장된 저장소 자격 증명 참조를 삭제합니다."
+      },
+      "list-signed-urls": {
+        "title": "서명된 URL 목록 보기",
+        "lead": "계정에 등록된 서명된 URL 기본 경로 목록을 가져옵니다."
+      },
+      "create-a-signed-url": {
+        "title": "서명된 URL 만들기",
+        "lead": "서명된 URL 기본 경로를 만들고 <code>signingSecret</code>을 한 번만 반환합니다."
+      },
+      "show-a-signed-url": {
+        "title": "서명된 URL 확인하기",
+        "lead": "서명된 URL 기본 경로의 설정과 메타데이터를 확인합니다."
+      },
+      "delete-a-signed-url": {
+        "title": "서명된 URL 삭제하기",
+        "lead": "서명된 URL 기본 경로를 삭제해 이후 서명된 실행 요청을 막습니다."
+      },
+      "run-a-signed-url": {
+        "title": "서명된 URL 실행하기",
+        "lead": "쿼리 서명을 검증해 온디맨드 변환을 실행하거나 결과로 이동합니다."
+      },
+      "list-sandbox-hashes": {
+        "title": "Sandbox 해시 목록 보기",
+        "lead": "Sandbox API 키 변환에 허용된 MD5와 SHA-256 해시 목록을 확인합니다."
+      },
+      "register-a-sandbox-hash": {
+        "title": "Sandbox 해시 등록하기",
+        "lead": "Sandbox 허용 목록에 MD5 또는 SHA-256 파일 해시를 추가합니다."
+      },
+      "delete-a-sandbox-hash": {
+        "title": "Sandbox 해시 삭제하기",
+        "lead": "Sandbox 허용 목록에서 파일 해시를 제거합니다."
+      },
+      "rotate-webhook-secret": {
+        "title": "웹훅 비밀 키 교체하기",
+        "lead": "유예 기간 동안 이전 비밀 키를 유지하면서 새 웹훅 서명 비밀 키를 발급합니다."
+      },
       "start-a-direct-upload": {
         "title": "직접 업로드 시작하기",
         "lead": "파일을 나눠 올리는 업로드를 시작하고, 조각마다 올릴 URL을 알려 줍니다. URL은 15분 동안 쓸 수 있습니다."
@@ -405,9 +531,28 @@
         "api": "API 키",
         "files": "변환한 파일",
         "dlq": "실패한 웹훅",
+        "automation": "자동화",
+        "integrations": "연동 설정",
         "usage": "사용량과 한도",
         "security": "보안"
       }
+    },
+    "jobs": {
+      "heading": "최근 작업",
+      "intro": "진행 중이거나 최근에 끝난 비동기 변환 작업을 확인하고 취소하거나 삭제할 수 있습니다.",
+      "refresh": "작업 새로고침",
+      "empty": "최근 변환 작업이 없습니다.",
+      "columns": {
+        "job": "작업",
+        "status": "상태",
+        "tag": "태그",
+        "created": "생성 시각",
+        "actions": "작업"
+      },
+      "cancel": "취소",
+      "delete": "삭제",
+      "cancelLabel": "작업 {id} 취소",
+      "deleteLabel": "작업 {id} 삭제"
     },
     "files": {
       "heading": "최근 변환 파일",
@@ -474,6 +619,8 @@
         "never": "만료 없음"
       },
       "expiryNote": "만료 7일 전에 <code>key.expiring_soon</code> 웹훅을 보냅니다.",
+      "sandboxLabel": "Sandbox 테스트 키",
+      "sandboxHint": "등록된 Sandbox 파일 해시에 한해 최대 5 MiB까지 크레딧 차감 없이 테스트 변환을 실행합니다.",
       "acceptTerms": "<link>이용약관</link>에 동의합니다.",
       "create": "API 키 만들기",
       "cancel": "닫기",
@@ -482,6 +629,9 @@
         "copiedAnnouncement": "API 비밀 키를 복사했습니다",
         "generatedAnnouncement": "API 키를 만들었습니다.",
         "heading": "API 키를 만들었습니다",
+        "rotatedHeading": "API 키를 교체했습니다",
+        "rotatedGraceUntil": "이전 키는 {date}까지 함께 사용할 수 있습니다.",
+        "rotatedImmediate": "이전 키는 즉시 만료되었습니다.",
         "body": "지금 복사하세요. 서버에는 키의 해시만 저장하므로 비밀 키는 다시 볼 수 없습니다.",
         "inputLabel": "생성된 API 비밀 키",
         "copyLabel": "생성된 API 키 복사",
@@ -504,8 +654,42 @@
           "lastUsed": "마지막 사용",
           "actions": "작업"
         },
+        "sandboxBadge": "Sandbox",
         "allScopes": "모든 권한 범위(*)",
+        "editLabel": "API 키 {name} 수정",
+        "rotateLabel": "API 키 {name} 교체",
         "deleteLabel": "API 키 {name} 삭제"
+      },
+      "editDialog": {
+        "title": "API 키 수정",
+        "description": "키 이름, 권한 범위, 웹훅 URL, 허용 IP 목록을 수정합니다.",
+        "close": "키 수정 대화상자 닫기",
+        "nameLabel": "키 이름",
+        "scopesLabel": "권한 범위",
+        "scopesRequired": "권한 범위를 하나 이상 선택하세요.",
+        "webhookLabel": "웹훅 URL",
+        "webhookHint": "비워 두면 연결된 웹훅 URL을 제거합니다.",
+        "allowedIpsLabel": "허용 IP 또는 CIDR",
+        "allowedIpsHint": "쉼표로 구분한 IPv4, IPv6 또는 CIDR 목록입니다. 비워 두면 모든 주소를 허용합니다.",
+        "cancel": "취소",
+        "save": "변경 저장",
+        "saving": "저장 중..."
+      },
+      "rotateDialog": {
+        "title": "API 키 교체",
+        "description": "\"{name}\" 키의 새 비밀 키를 발급하고 이전 키의 유예 기간을 정합니다.",
+        "close": "키 교체 대화상자 닫기",
+        "graceLabel": "이전 키 유예 기간",
+        "graceHint": "유예 기간 동안에는 새 키와 이전 키를 모두 사용할 수 있습니다.",
+        "graceChoices": {
+          "oneHour": "1시간 (권장)",
+          "oneDay": "24시간",
+          "sevenDays": "7일",
+          "immediate": "즉시 만료 (0초)"
+        },
+        "cancel": "취소",
+        "confirm": "키 교체",
+        "rotating": "교체 중..."
       },
       "deleteDialog": {
         "title": "API 키 삭제",
@@ -569,6 +753,234 @@
         "copiedAnnouncement": "웹훅 페이로드 JSON을 복사했습니다",
         "replay": "지금 다시 전송",
         "closeButton": "닫기"
+      },
+      "rotateSecret": {
+        "heading": "웹훅 서명 비밀 키 교체",
+        "intro": "유예 기간을 두고 API 키 또는 웹훅 엔드포인트의 서명 비밀 키를 새로 발급합니다.",
+        "resultHeading": "새 웹훅 서명 비밀 키",
+        "resultOnce": "지금 비밀 키를 복사하세요. 이 화면을 닫으면 다시 볼 수 없습니다.",
+        "previousValidUntil": "이전 비밀 키는 {date}까지 유효합니다.",
+        "dismissResult": "비밀 키 알림 닫기",
+        "secretFieldLabel": "교체된 웹훅 서명 비밀 키",
+        "copied": "복사됨",
+        "copy": "비밀 키 복사",
+        "targetTypeLabel": "대상 종류",
+        "targetApiKey": "API 키",
+        "targetEndpoint": "엔드포인트 ID",
+        "apiKeyLabel": "API 키 선택",
+        "endpointLabel": "엔드포인트 ID",
+        "graceLabel": "유예 기간",
+        "graceChoices": {
+          "oneHour": "1시간",
+          "oneDay": "24시간",
+          "sevenDays": "7일"
+        },
+        "rotating": "교체 중...",
+        "submit": "웹훅 비밀 키 교체",
+        "failed": "웹훅 비밀 키를 교체하지 못했습니다.",
+        "networkError": "연결이 끊겨 웹훅 비밀 키를 교체하지 못했습니다."
+      }
+    },
+    "automation": {
+      "refresh": "새로고침",
+      "errors": {
+        "load": "자동화 설정을 불러오지 못했습니다.",
+        "loadNetwork": "연결이 끊겨 자동화 설정을 불러오지 못했습니다.",
+        "createPreset": "프리셋을 저장하지 못했습니다.",
+        "deletePreset": "프리셋을 삭제하지 못했습니다.",
+        "createWatch": "감시 폴더를 저장하지 못했습니다.",
+        "updateWatch": "감시 폴더를 수정하지 못했습니다.",
+        "pollWatch": "감시 폴더를 확인하지 못했습니다.",
+        "deleteWatch": "감시 폴더를 삭제하지 못했습니다.",
+        "network": "연결이 끊겼습니다. 다시 시도하세요."
+      },
+      "presets": {
+        "heading": "변환 프리셋",
+        "intro": "API 작업과 감시 폴더에서 다시 쓸 수 있는 변환 옵션이나 다단계 작업을 저장합니다.",
+        "add": "새 프리셋",
+        "empty": "저장한 프리셋이 없습니다.",
+        "taskCount": "작업 {count}개",
+        "deleteLabel": "프리셋 {name} 삭제",
+        "columns": {
+          "name": "프리셋",
+          "kind": "종류",
+          "spec": "구성",
+          "actions": "작업"
+        },
+        "form": {
+          "nameLabel": "프리셋 이름",
+          "namePlaceholder": "표준 PDF 보관용",
+          "kindLabel": "유형",
+          "kindConvert": "단일 변환",
+          "kindTasks": "작업 그래프",
+          "descriptionLabel": "설명 (선택)",
+          "sourceFormatLabel": "원본 형식 (선택)",
+          "targetFormatLabel": "대상 형식",
+          "tasksJsonLabel": "작업 JSON",
+          "nameRequired": "프리셋 이름을 입력하세요.",
+          "targetRequired": "대상 형식을 입력하세요.",
+          "invalidJson": "작업 JSON 형식이 올바르지 않습니다.",
+          "invalidTasksObject": "작업 JSON은 JSON 객체여야 합니다.",
+          "save": "프리셋 저장",
+          "cancel": "취소"
+        }
+      },
+      "watchedSources": {
+        "heading": "감시 저장소 폴더",
+        "intro": "등록한 원격 저장소 경로에 새 파일이 올라오면 자동으로 변환합니다.",
+        "add": "감시 폴더 추가",
+        "pollSummary": "발견 {discovered}개, 시작 {triggered}건, 제외 {skipped}건",
+        "dismissFeedback": "확인 결과 닫기",
+        "empty": "등록한 감시 폴더가 없습니다.",
+        "active": "활성",
+        "paused": "일시 중지",
+        "neverPolled": "아직 확인 안 함",
+        "pauseLabel": "{name} 일시 중지",
+        "resumeLabel": "{name} 다시 시작",
+        "pollNow": "지금 확인",
+        "deleteLabel": "감시 폴더 {name} 삭제",
+        "columns": {
+          "name": "이름",
+          "prefix": "경로",
+          "status": "상태",
+          "lastPoll": "마지막 확인",
+          "actions": "작업"
+        },
+        "form": {
+          "noCredentialsHint": "감시 폴더를 연결하려면 먼저 연동 설정 탭에서 저장소 자격 증명을 등록하세요.",
+          "nameLabel": "감시 폴더 이름",
+          "namePlaceholder": "신규 문서 수신함",
+          "intervalLabel": "확인 주기 (초)",
+          "sourceCredentialLabel": "원본 저장소 자격 증명",
+          "sourcePrefixLabel": "원본 경로 접두사",
+          "includeExtensionsLabel": "포함할 확장자 (선택)",
+          "excludePrefixLabel": "제외할 접두사 (선택)",
+          "actionModeLabel": "변환 방식",
+          "actionPreset": "저장한 프리셋",
+          "actionFormat": "대상 형식 지정",
+          "presetLabel": "프리셋 선택",
+          "targetFormatLabel": "대상 형식",
+          "destCredentialLabel": "결과 저장소 자격 증명",
+          "destPrefixLabel": "결과 경로 접두사",
+          "seedExistingLabel": "첫 확인 시 기존 파일 제외",
+          "enabledLabel": "자동 확인 사용",
+          "missingRequired": "이름과 원본·결과 저장소 자격 증명을 모두 입력하세요.",
+          "presetRequired": "프리셋을 선택하세요.",
+          "targetRequired": "대상 형식을 입력하세요.",
+          "save": "감시 폴더 저장",
+          "cancel": "취소"
+        }
+      }
+    },
+    "integrations": {
+      "refresh": "새로고침",
+      "errors": {
+        "load": "연동 설정을 불러오지 못했습니다.",
+        "loadNetwork": "연결이 끊겨 연동 설정을 불러오지 못했습니다.",
+        "createCredential": "저장소 자격 증명을 저장하지 못했습니다.",
+        "deleteCredential": "저장소 자격 증명을 삭제하지 못했습니다.",
+        "createSignedUrl": "서명된 URL 기본 경로를 만들지 못했습니다.",
+        "deleteSignedUrl": "서명된 URL 기본 경로를 삭제하지 못했습니다.",
+        "createHash": "Sandbox 파일 해시를 등록하지 못했습니다.",
+        "deleteHash": "Sandbox 파일 해시를 삭제하지 못했습니다.",
+        "network": "연결이 끊겼습니다. 다시 시도하세요."
+      },
+      "credentials": {
+        "heading": "저장소 자격 증명",
+        "intro": "작업과 감시 폴더에서 사용할 클라우드·원격 저장소 자격 증명을 암호화해 저장합니다.",
+        "add": "자격 증명 추가",
+        "providerLabel": "저장소 유형",
+        "nameLabel": "표시 이름 (선택)",
+        "namePlaceholder": "운영 S3 저장소",
+        "ttlLabel": "유효 기간 (초, 선택)",
+        "forcePathStyle": "경로 기반 주소 사용 (S3)",
+        "secretWriteOnlyNote": "비밀 값은 암호화해 저장하며 등록 후에는 다시 표시하지 않습니다.",
+        "save": "자격 증명 저장",
+        "cancel": "취소",
+        "empty": "저장한 저장소 자격 증명이 없습니다.",
+        "noExpiry": "만료 없음",
+        "deleteLabel": "자격 증명 {name} 삭제",
+        "columns": {
+          "name": "이름과 ID",
+          "provider": "유형",
+          "created": "등록일",
+          "expires": "만료일",
+          "actions": "작업"
+        },
+        "fields": {
+          "bucket": "저장소 이름",
+          "region": "리전",
+          "accessKeyId": "액세스 키 ID",
+          "secretAccessKey": "비밀 액세스 키",
+          "endpoint": "사용자 지정 엔드포인트 URL (선택)",
+          "sessionToken": "세션 토큰 (선택)",
+          "serviceAccountKeyJson": "서비스 계정 JSON",
+          "projectId": "프로젝트 ID",
+          "clientEmail": "클라이언트 이메일",
+          "privateKey": "개인 키",
+          "storageAccount": "스토리지 계정",
+          "containerName": "컨테이너 이름",
+          "accountKey": "계정 키",
+          "sasToken": "SAS 토큰",
+          "connectionString": "연결 문자열",
+          "host": "호스트",
+          "port": "포트",
+          "username": "사용자 이름",
+          "password": "비밀번호",
+          "passphrase": "키 암호문구 (선택)",
+          "basePath": "기본 경로 (선택)",
+          "url": "엔드포인트 URL",
+          "container": "컨테이너",
+          "storageUrl": "저장소 URL",
+          "authToken": "인증 토큰",
+          "authUrl": "인증 URL",
+          "projectName": "프로젝트 이름",
+          "bearerToken": "Bearer 토큰 (선택)"
+        }
+      },
+      "signedUrls": {
+        "heading": "서명된 URL 기본 경로",
+        "intro": "쿼리 서명으로 인증하는 온디맨드 변환 링크의 기본 경로를 생성합니다.",
+        "add": "새 서명된 URL",
+        "createdHeading": "서명된 URL 생성 완료: {name}",
+        "secretOnce": "지금 서명 비밀 키를 복사하세요. 다시 확인할 수 없습니다.",
+        "dismissBanner": "서명된 URL 알림 닫기",
+        "baseUrlLabel": "서명된 URL 실행 경로",
+        "copied": "복사됨",
+        "copyUrl": "URL 복사",
+        "secretFieldLabel": "서명 비밀 키",
+        "copySecret": "비밀 키 복사",
+        "nameLabel": "이름",
+        "namePlaceholder": "공개 이미지 변환 링크",
+        "cacheTtlLabel": "최대 캐시 시간 (초)",
+        "allowedOpsLabel": "허용 작업 목록 (선택)",
+        "save": "서명된 URL 만들기",
+        "cancel": "취소",
+        "empty": "생성한 서명된 URL 기본 경로가 없습니다.",
+        "deleteLabel": "서명된 URL {name} 삭제",
+        "columns": {
+          "name": "이름",
+          "basePath": "실행 경로",
+          "cacheTtl": "최대 캐시",
+          "actions": "작업"
+        }
+      },
+      "sandboxHashes": {
+        "heading": "Sandbox 파일 해시",
+        "intro": "Sandbox API 키로 최대 5 MiB 테스트 변환에 사용할 MD5 또는 SHA-256 해시를 등록합니다.",
+        "hashLabel": "MD5 또는 SHA-256 해시",
+        "labelField": "표시 이름 (선택)",
+        "labelPlaceholder": "sample-invoice.pdf",
+        "add": "해시 등록",
+        "empty": "등록한 Sandbox 파일 해시가 없습니다.",
+        "deleteLabel": "Sandbox 해시 {hash} 삭제",
+        "columns": {
+          "hash": "파일 해시",
+          "algorithm": "알고리즘",
+          "label": "표시 이름",
+          "created": "등록일",
+          "actions": "작업"
+        }
       }
     },
     "usage": {
@@ -623,6 +1035,10 @@
           "watermark": "PDF 워터마크 추가",
           "extractPages": "PDF 페이지 추출",
           "deletePages": "PDF 페이지 삭제",
+          "signPdf": "PDF 전자서명",
+          "redactPdf": "PDF 민감 정보 가리기",
+          "editMetadata": "메타데이터 편집",
+          "createThumbnail": "미리보기 이미지 생성",
           "captureWebsite": "웹사이트 캡처"
         },
         "pair": "{from} → {to}",
@@ -695,6 +1111,14 @@
       "deleteKey": "API 키를 삭제하지 못했습니다. 잠시 후 다시 시도하세요.",
       "deleteKeyGone": "이미 삭제되었거나 없는 API 키입니다.",
       "deleteKeyNetwork": "연결이 끊겨 API 키를 삭제하지 못했습니다. 다시 시도하세요.",
+      "editKey": "API 키 설정을 수정하지 못했습니다. 입력값을 확인하고 다시 시도하세요.",
+      "editKeyNetwork": "연결이 끊겨 API 키 설정을 수정하지 못했습니다. 다시 시도하세요.",
+      "rotateKey": "API 키를 교체하지 못했습니다. 잠시 후 다시 시도하세요.",
+      "rotateKeyNetwork": "연결이 끊겨 API 키를 교체하지 못했습니다. 다시 시도하세요.",
+      "loadJobs": "최근 작업을 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
+      "loadJobsNetwork": "연결이 끊겨 최근 작업을 불러오지 못했습니다.",
+      "cancelJob": "작업을 취소하거나 삭제하지 못했습니다.",
+      "cancelJobNetwork": "연결이 끊겨 작업을 처리하지 못했습니다.",
       "signOutNetwork": "연결이 끊겨 로그아웃하지 못했습니다. 다시 시도하세요."
     },
     "emailNotice": {
@@ -908,7 +1332,8 @@
       "pdfTools": "PDF 도구",
       "archives": "압축 파일",
       "compressImages": "이미지 압축",
-      "websiteCapture": "웹사이트 캡처"
+      "websiteCapture": "웹사이트 캡처",
+      "utilities": "기타 도구"
     },
     "menuLabel": "메뉴",
     "openMenu": "메뉴 열기",
@@ -992,6 +1417,26 @@
       "deletePdfPages": {
         "fileInputLabel": "페이지를 삭제할 PDF 선택",
         "heading": "페이지를 삭제할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "signPdf": {
+        "fileInputLabel": "서명할 PDF 선택",
+        "heading": "전자서명할 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "redactPdf": {
+        "fileInputLabel": "가릴 내용이 있는 PDF 선택",
+        "heading": "민감 정보를 가릴 PDF를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "editMetadata": {
+        "fileInputLabel": "메타데이터를 수정할 파일 선택",
+        "heading": "메타데이터를 편집할 파일을 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "createThumbnail": {
+        "fileInputLabel": "미리보기 이미지를 만들 파일 선택",
+        "heading": "미리보기 이미지를 생성할 파일을 선택하세요",
         "selectFile": "파일 선택"
       }
     },
@@ -1161,6 +1606,63 @@
     "pricing": {
       "title": "요금 | FileFairy",
       "description": "FileFairy는 무료로 쓸 수 있습니다. 변환에 쓰는 크레딧, 무료 일일 크레딧, 충전과 정기 구독, 요금제별 한도를 확인하세요."
+    },
+    "jobBuilder": {
+      "title": "작업 구성기 | FileFairy",
+      "description": "가져오기, 변환, 처리, 내보내기 단계를 조합해 API 작업 JSON과 코드 예시를 만듭니다."
+    }
+  },
+  "jobBuilder": {
+    "title": "대화형 작업 구성기",
+    "lead": "가져오기, 변환, 후처리, 내보내기 작업을 연결해 하나의 API 작업 요청을 구성합니다.",
+    "tasksHeading": "파이프라인 작업",
+    "addTask": "작업 추가",
+    "tagLabel": "작업 태그 (선택)",
+    "previewHeading": "요청 JSON과 코드 예시",
+    "tabsLabel": "출력 형식",
+    "tabs": {
+      "json": "JSON",
+      "curl": "cURL",
+      "typescript": "TypeScript SDK",
+      "python": "Python SDK",
+      "cli": "CLI"
+    },
+    "copy": "복사",
+    "copied": "복사됨",
+    "taskCard": {
+      "stepNumber": "작업 {index}",
+      "moveUp": "{name} 위로 이동",
+      "moveDown": "{name} 아래로 이동",
+      "remove": "{name} 제거",
+      "nameLabel": "작업 이름",
+      "operationLabel": "동작",
+      "groups": {
+        "import": "가져오기·캡처",
+        "process": "변환·처리",
+        "export": "내보내기"
+      },
+      "urlLabel": "원본 URL",
+      "inlineContentLabel": "인라인 데이터 (UTF-8 또는 Base64)",
+      "inputLabel": "입력 작업",
+      "selectInput": "입력 작업 선택",
+      "outputFormatLabel": "출력 형식",
+      "filenameLabel": "출력 파일 이름 (선택)",
+      "credentialRefLabel": "저장한 자격 증명 참조 (선택)",
+      "prefixLabel": "경로 접두사 (선택)",
+      "directoryLabel": "폴더 경로 (선택)",
+      "optionsJsonLabel": "작업 옵션 JSON (선택)"
+    },
+    "run": {
+      "button": "작업 실행",
+      "running": "작업 실행 중...",
+      "submitFailed": "작업을 시작하지 못했습니다.",
+      "pollFailed": "작업 상태를 확인하지 못했습니다.",
+      "jobFailed": "작업 실행이 실패했습니다.",
+      "timedOut": "작업 완료 대기 시간을 초과했습니다.",
+      "networkError": "연결이 끊겼습니다. 다시 시도하세요.",
+      "signInRequired": "브라우저에서 실제 작업을 실행하려면 로그인하세요.",
+      "signInAction": "로그인하고 실행",
+      "downloadItem": "결과 {index} 다운로드"
     }
   },
   "options": {
@@ -1434,7 +1936,18 @@
       "options": "옵션",
       "emptyFile": "파일 크기가 0바이트여서 변환할 수 없습니다.",
       "unsupportedFormat": "{format} 형식은 변환을 지원하지 않습니다.",
-      "unsupportedFile": "지원하지 않는 파일 형식입니다."
+      "unsupportedFile": "지원하지 않는 파일 형식입니다.",
+      "show": "미리보기",
+      "showLabel": "{name} 미리보기"
+    },
+    "preview": {
+      "title": "미리보기",
+      "close": "미리보기 닫기",
+      "download": "다운로드",
+      "loading": "미리보기를 불러오는 중입니다...",
+      "failed": "미리보기를 불러올 수 없습니다. 파일을 다운로드해 확인하세요.",
+      "truncated": "텍스트의 처음 {maxKiB} KiB만 표시합니다.",
+      "unsupported": "이 형식은 미리보기를 지원하지 않습니다."
     },
     "label": "변환할 파일"
   },
@@ -1450,7 +1963,11 @@
       "unlock": "암호 해제",
       "watermark": "워터마크 추가",
       "extract-pages": "페이지 추출",
-      "delete-pages": "페이지 삭제"
+      "delete-pages": "페이지 삭제",
+      "sign-pdf": "전자서명",
+      "redact-pdf": "민감 정보 가리기",
+      "edit-metadata": "메타데이터 저장",
+      "create-thumbnail": "이미지 생성"
     },
     "running": "처리 중입니다",
     "cancel": "취소",
@@ -1465,7 +1982,11 @@
       "needPassword": "옵션에서 암호를 입력하세요",
       "needUnlockPassword": "옵션에서 문서 암호를 입력하세요",
       "needWatermark": "옵션에서 워터마크 텍스트를 입력하세요",
+      "needWatermarkImage": "옵션에서 PNG 또는 JPEG 워터마크 이미지를 선택하세요",
       "needPages": "옵션에서 페이지 범위를 입력하세요",
+      "needSignCredentials": "옵션에서 PKCS#12 파일 또는 PEM 인증서와 개인 키를 입력하세요",
+      "needRedactTargets": "옵션에서 사전 설정을 고르거나 가릴 문구를 입력하세요",
+      "needMetadataFields": "옵션에서 저장할 메타데이터 항목을 하나 이상 입력하세요",
       "empty": "내용이 없는 파일이 있습니다",
       "tooMany": "한 번에 파일 {max}개까지 처리할 수 있습니다",
       "tooLarge": "한 번에 합쳐서 {size}까지 처리할 수 있습니다"
@@ -1527,8 +2048,17 @@
         "confirmRights": "이 문서를 수정할 권한이 있습니다"
       },
       "watermark": {
+        "modeLabel": "워터마크 종류",
+        "modeText": "텍스트",
+        "modeImage": "이미지 (PNG / JPEG)",
         "text": "워터마크 텍스트",
         "textHint": "기밀, 초안 등",
+        "imageLabel": "워터마크 이미지 (PNG 또는 JPEG, 최대 5 MiB)",
+        "imageLoaded": "워터마크 이미지를 선택했습니다.",
+        "clearImage": "이미지 지우기",
+        "imageTooLarge": "워터마크 이미지가 5 MiB 한도를 넘었습니다.",
+        "imageUnsupported": "PNG와 JPEG 이미지만 지원합니다.",
+        "scale": "이미지 배율",
         "opacity": "투명도",
         "position": "위치",
         "posCenter": "가운데",
@@ -1538,6 +2068,63 @@
         "rotation": "회전 각도(°)",
         "pages": "적용 페이지",
         "pagesHint": "모든 페이지 (예: 1-3,5)"
+      },
+      "sign": {
+        "privacyNotice": "인증서와 개인 키는 서명 처리에만 메모리에서 한 번 사용하고 저장하지 않습니다.",
+        "credentialType": "인증서 형식",
+        "modeP12": "PKCS#12 인증서 (.p12 / .pfx)",
+        "modePem": "PEM 인증서 + 개인 키",
+        "p12File": "PKCS#12 인증서 파일",
+        "p12Loaded": "PKCS#12 인증서 파일을 선택했습니다.",
+        "certificatePem": "PEM 인증서",
+        "certificateFileLabel": "PEM 인증서 파일 올리기",
+        "privateKeyPem": "PEM 개인 키",
+        "privateKeyFileLabel": "PEM 개인 키 파일 올리기",
+        "passphrase": "개인 키 암호 (선택)",
+        "digest": "해시 알고리즘",
+        "reason": "서명 사유 (선택)",
+        "location": "서명 위치 (선택)",
+        "fileTooLarge": "인증서 파일이 허용 크기를 넘었습니다."
+      },
+      "redact": {
+        "preset": "자동 탐지 설정",
+        "presetNone": "사용 안 함 (직접 입력한 문구만)",
+        "presetPii": "개인정보 (이메일, 전화번호, 주민번호, 카드번호)",
+        "presetStrict": "엄격 모드 (개인정보 + 날짜·식별자)",
+        "patterns": "가릴 문자열 목록 (줄마다 하나씩)",
+        "patternsHint": "대외비\n계좌번호",
+        "patternsHelp": "일치하는 텍스트를 PDF 스트림에서 영구 삭제합니다.",
+        "pages": "적용 페이지 (선택)",
+        "overlayText": "대체 문구 (선택)",
+        "caseSensitive": "대소문자 구분",
+        "stripMetadata": "문서 메타데이터 함께 제거"
+      },
+      "metadata": {
+        "help": "PDF, JPEG, PNG, WebP, TIFF, MP4, MP3 파일에 기록할 메타데이터 값을 입력하세요.",
+        "fields": {
+          "title": "제목",
+          "author": "작성자",
+          "subject": "주제",
+          "keywords": "키워드",
+          "artist": "아티스트",
+          "copyright": "저작권",
+          "description": "설명"
+        }
+      },
+      "thumbnail": {
+        "format": "출력 형식",
+        "fit": "크기 맞춤 방식",
+        "fits": {
+          "inside": "비율 유지 안쪽 맞춤",
+          "cover": "채우기 (넘치는 영역 자르기)",
+          "contain": "비율 유지 포함",
+          "fill": "지정 크기에 맞춰 늘리기",
+          "outside": "외부 맞춤"
+        },
+        "width": "너비 (px)",
+        "height": "높이 (px)",
+        "page": "문서 페이지 (선택)",
+        "at": "동영상 위치 (초 또는 HH:MM:SS)"
       },
       "pages": {
         "label": "페이지 번호 또는 범위",
@@ -1572,11 +2159,16 @@
     "watermarkPdf": "PDF 워터마크",
     "extractPdfPages": "PDF 페이지 추출",
     "deletePdfPages": "PDF 페이지 삭제",
+    "signPdf": "PDF 전자서명",
+    "redactPdf": "PDF 민감 정보 가리기",
+    "editMetadata": "메타데이터 편집",
+    "createThumbnail": "미리보기 이미지 생성",
     "saveWebsiteAsPdf": "웹사이트 PDF 저장",
     "websitePngScreenshot": "웹사이트 PNG 스크린샷",
     "websiteJpgScreenshot": "웹사이트 JPG 스크린샷",
     "formats": "파일 형식",
     "apiDocs": "API 문서",
+    "jobBuilder": "작업 구성기",
     "dashboard": "대시보드",
     "aboutUs": "서비스 소개",
     "privacy": "개인정보 처리방침",
@@ -1703,6 +2295,22 @@
     "deletePdfPages": {
       "title": "PDF 페이지 삭제",
       "description": "PDF에서 필요 없는 페이지를 온라인에서 삭제합니다."
+    },
+    "signPdf": {
+      "title": "PDF 전자서명",
+      "description": "개인 키를 저장하지 않고 PKCS#12 또는 PEM 인증서로 PDF에 전자서명합니다."
+    },
+    "redactPdf": {
+      "title": "PDF 민감 정보 가리기",
+      "description": "PDF에서 민감한 텍스트와 메타데이터를 영구적으로 삭제합니다."
+    },
+    "editMetadata": {
+      "title": "파일 메타데이터 편집",
+      "description": "PDF, 이미지, 오디오, 동영상 파일의 제목, 작성자, 저작권 등 메타데이터를 수정합니다."
+    },
+    "createThumbnail": {
+      "title": "미리보기 이미지 생성",
+      "description": "이미지, 동영상, 문서에서 지정한 크기의 PNG, JPG, WebP 이미지를 만듭니다."
     },
     "saveWebsiteAsPdf": {
       "title": "웹사이트 PDF 저장",

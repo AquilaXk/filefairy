@@ -1194,6 +1194,8 @@
   "tests/phase-6-large-stream-and-soak.test.ts": 2.4,
   "tests/phase-6-synthetic-corpus-and-oracle-vrt.test.ts": 1.1,
   "tests/phase-6-zstd-and-archive-parity.test.ts": 0.2,
+  "tests/phase3-dashboard-and-preview.test.ts": 1.5,
+  "tests/phase3-job-builder-and-tools.test.ts": 1.5,
   "tests/pid-init-confine.test.ts": 0.3,
   "tests/pid-init-userns-net.test.ts": 0.4,
   "tests/pid-init.test.ts": 6.2,

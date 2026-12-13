@@ -29,7 +29,37 @@
       "jobs": {
         "nav": "Jobs",
         "title": "Jobs",
-        "lead": "Create, show, list and cancel conversion jobs."
+        "lead": "Create, show, list, wait for, and cancel conversion jobs."
+      },
+      "presets": {
+        "nav": "Presets",
+        "title": "Presets",
+        "lead": "Save reusable conversion options and multi-task pipelines."
+      },
+      "watched-sources": {
+        "nav": "Watched sources",
+        "title": "Watched sources",
+        "lead": "Automatically convert new files that arrive under a remote storage prefix."
+      },
+      "storage-credentials": {
+        "nav": "Storage credentials",
+        "title": "Storage credentials",
+        "lead": "Store encrypted cloud and remote storage credentials without passing secrets per request."
+      },
+      "signed-urls": {
+        "nav": "Signed URLs",
+        "title": "Signed URLs",
+        "lead": "Create and run signed conversion links authenticated by query-string signature."
+      },
+      "sandbox": {
+        "nav": "Sandbox",
+        "title": "Sandbox",
+        "lead": "Register test file hashes that sandbox API keys may convert without spending credits."
+      },
+      "webhooks": {
+        "nav": "Webhooks",
+        "title": "Webhooks",
+        "lead": "Rotate webhook signing secrets cleanly with a grace period."
       },
       "uploads": {
         "nav": "Uploads",
@@ -230,6 +260,102 @@
         "title": "Cancel a job",
         "lead": "Stops a job that is waiting or running. A cancelled job is not charged."
       },
+      "wait-for-a-job": {
+        "title": "Wait for a job",
+        "lead": "Long-polls until a waiting or active job reaches a terminal state and answers with its result."
+      },
+      "create-a-preset": {
+        "title": "Create a preset",
+        "lead": "Saves a secret-free conversion or named-task pipeline preset for reuse."
+      },
+      "list-presets": {
+        "title": "List presets",
+        "lead": "Lists the conversion presets saved on the account."
+      },
+      "show-a-preset": {
+        "title": "Show a preset",
+        "lead": "Reads one saved preset by its id."
+      },
+      "update-a-preset": {
+        "title": "Update a preset",
+        "lead": "Updates the name or conversion configuration of an existing preset."
+      },
+      "delete-a-preset": {
+        "title": "Delete a preset",
+        "lead": "Deletes a saved preset."
+      },
+      "create-a-watched-source": {
+        "title": "Create a watched source",
+        "lead": "Connects a stored credential and a preset to convert newly uploaded files automatically."
+      },
+      "list-watched-sources": {
+        "title": "List watched sources",
+        "lead": "Lists all watched sources configured on the account."
+      },
+      "show-a-watched-source": {
+        "title": "Show a watched source",
+        "lead": "Reads the configuration and latest poll summary of a watched source."
+      },
+      "update-a-watched-source": {
+        "title": "Update a watched source",
+        "lead": "Enables, disables, or updates the schedule and filters of a watched source."
+      },
+      "delete-a-watched-source": {
+        "title": "Delete a watched source",
+        "lead": "Removes a watched source and stops scheduled polling."
+      },
+      "poll-a-watched-source": {
+        "title": "Poll a watched source",
+        "lead": "Triggers an immediate poll pass instead of waiting for the next interval."
+      },
+      "create-storage-credentials": {
+        "title": "Create storage credentials",
+        "lead": "Encrypts and stores credentials for S3, GCS, Azure Blob, SFTP, WebDAV, Swift, or HTTP and returns a reference id."
+      },
+      "list-storage-credentials": {
+        "title": "List storage credentials",
+        "lead": "Lists stored credential references without revealing secret values."
+      },
+      "delete-storage-credentials": {
+        "title": "Delete storage credentials",
+        "lead": "Deletes a stored storage credential reference."
+      },
+      "list-signed-urls": {
+        "title": "List signed URLs",
+        "lead": "Lists the signed URL bases registered on the account."
+      },
+      "create-a-signed-url": {
+        "title": "Create a signed URL base",
+        "lead": "Creates a signed URL base and returns its <code>signingSecret</code> once."
+      },
+      "show-a-signed-url": {
+        "title": "Show a signed URL base",
+        "lead": "Reads the settings and public metadata of a signed URL base."
+      },
+      "delete-a-signed-url": {
+        "title": "Delete a signed URL base",
+        "lead": "Deletes a signed URL base and invalidates requests signed with it."
+      },
+      "run-a-signed-url": {
+        "title": "Run a signed URL",
+        "lead": "Verifies the query signature and runs an on-demand conversion job or redirect."
+      },
+      "list-sandbox-hashes": {
+        "title": "List sandbox hashes",
+        "lead": "Lists MD5 and SHA-256 hashes allowed for sandbox API key conversions."
+      },
+      "register-a-sandbox-hash": {
+        "title": "Register a sandbox hash",
+        "lead": "Adds an MD5 or SHA-256 file hash to the sandbox allowlist."
+      },
+      "delete-a-sandbox-hash": {
+        "title": "Delete a sandbox hash",
+        "lead": "Removes a file hash from the sandbox allowlist."
+      },
+      "rotate-webhook-secret": {
+        "title": "Rotate webhook secret",
+        "lead": "Issues a new webhook signing secret while keeping the previous secret valid during the grace window."
+      },
       "start-a-direct-upload": {
         "title": "Start a direct upload",
         "lead": "Starts an upload in parts and answers with an upload URL for each part. The URLs are valid for 15 minutes."
@@ -405,9 +531,28 @@
         "api": "API keys",
         "files": "Converted files",
         "dlq": "Failed webhooks",
+        "automation": "Automation",
+        "integrations": "Integrations",
         "usage": "Usage and limits",
         "security": "Security"
       }
+    },
+    "jobs": {
+      "heading": "Active and recent jobs",
+      "intro": "Inspect recent asynchronous conversion jobs, check status tags, or cancel running tasks.",
+      "refresh": "Refresh jobs",
+      "empty": "No recent conversion jobs found.",
+      "columns": {
+        "job": "Job",
+        "status": "Status",
+        "tag": "Tag",
+        "created": "Created",
+        "actions": "Actions"
+      },
+      "cancel": "Cancel",
+      "delete": "Delete",
+      "cancelLabel": "Cancel job {id}",
+      "deleteLabel": "Delete job {id}"
     },
     "files": {
       "heading": "Recent files",
@@ -474,6 +619,8 @@
         "never": "No expiry"
       },
       "expiryNote": "A <code>key.expiring_soon</code> webhook fires 7 days before expiration.",
+      "sandboxLabel": "Sandbox test key",
+      "sandboxHint": "Runs conversions up to 5 MiB without deducting credits, restricted to registered sandbox file hashes.",
       "acceptTerms": "I accept the <link>terms of service</link>.",
       "create": "Create API Key",
       "cancel": "Cancel",
@@ -482,6 +629,9 @@
         "copiedAnnouncement": "Secret key copied.",
         "generatedAnnouncement": "API key created.",
         "heading": "API key created",
+        "rotatedHeading": "API key rotated",
+        "rotatedGraceUntil": "The previous key remains active until {date}.",
+        "rotatedImmediate": "The previous key was revoked immediately.",
         "body": "Copy this secret key now. Only the key hash is stored and the secret is not shown again.",
         "inputLabel": "Generated API secret key",
         "copyLabel": "Copy generated API key",
@@ -504,8 +654,42 @@
           "lastUsed": "Last used",
           "actions": "Actions"
         },
+        "sandboxBadge": "Sandbox",
         "allScopes": "all scopes (*)",
+        "editLabel": "Edit API key {name}",
+        "rotateLabel": "Rotate API key {name}",
         "deleteLabel": "Delete API key {name}"
+      },
+      "editDialog": {
+        "title": "Edit API key",
+        "description": "Update key name, permission scopes, webhook URL, or IP allowlist.",
+        "close": "Close edit key dialog",
+        "nameLabel": "Key name",
+        "scopesLabel": "Scopes",
+        "scopesRequired": "Select at least one scope.",
+        "webhookLabel": "Webhook URL",
+        "webhookHint": "Leave empty to remove the configured webhook URL.",
+        "allowedIpsLabel": "Allowed IPs or CIDRs",
+        "allowedIpsHint": "Comma-separated list of IPv4, IPv6, or CIDR ranges. Leave empty for any IP.",
+        "cancel": "Cancel",
+        "save": "Save changes",
+        "saving": "Saving..."
+      },
+      "rotateDialog": {
+        "title": "Rotate API key",
+        "description": "Generate a new secret for \"{name}\" and set how long the current key stays valid.",
+        "close": "Close rotate key dialog",
+        "graceLabel": "Grace period for old key",
+        "graceHint": "Both keys work during the grace period so deployments can update cleanly.",
+        "graceChoices": {
+          "oneHour": "1 hour (recommended)",
+          "oneDay": "24 hours",
+          "sevenDays": "7 days",
+          "immediate": "Immediate (0 seconds)"
+        },
+        "cancel": "Cancel",
+        "confirm": "Rotate key",
+        "rotating": "Rotating..."
       },
       "deleteDialog": {
         "title": "Delete API key",
@@ -569,6 +753,234 @@
         "copiedAnnouncement": "Webhook payload copied",
         "replay": "Replay now",
         "closeButton": "Close"
+      },
+      "rotateSecret": {
+        "heading": "Rotate webhook signing secret",
+        "intro": "Issue a new HMAC signing secret for an API key or custom webhook endpoint with zero downtime.",
+        "resultHeading": "New webhook signing secret",
+        "resultOnce": "Copy this signing secret now. It is shown only once.",
+        "previousValidUntil": "Previous secret remains accepted until {date}.",
+        "dismissResult": "Dismiss signing secret",
+        "secretFieldLabel": "Rotated webhook signing secret",
+        "copied": "Copied",
+        "copy": "Copy secret",
+        "targetTypeLabel": "Target type",
+        "targetApiKey": "API key",
+        "targetEndpoint": "Endpoint ID",
+        "apiKeyLabel": "API key",
+        "endpointLabel": "Endpoint ID",
+        "graceLabel": "Grace period",
+        "graceChoices": {
+          "oneHour": "1 hour",
+          "oneDay": "24 hours",
+          "sevenDays": "7 days"
+        },
+        "rotating": "Rotating...",
+        "submit": "Rotate webhook secret",
+        "failed": "Could not rotate webhook secret.",
+        "networkError": "The connection dropped while rotating the webhook secret."
+      }
+    },
+    "automation": {
+      "refresh": "Refresh",
+      "errors": {
+        "load": "Could not load automation settings.",
+        "loadNetwork": "The connection dropped while loading automation settings.",
+        "createPreset": "Could not save preset.",
+        "deletePreset": "Could not delete preset.",
+        "createWatch": "Could not save watched source.",
+        "updateWatch": "Could not update watched source.",
+        "pollWatch": "Could not poll watched source.",
+        "deleteWatch": "Could not delete watched source.",
+        "network": "The connection dropped. Try again."
+      },
+      "presets": {
+        "heading": "Conversion presets",
+        "intro": "Save reusable conversion options or multi-step pipelines for API jobs and watched sources.",
+        "add": "New preset",
+        "empty": "No presets saved yet.",
+        "taskCount": "{count} tasks",
+        "deleteLabel": "Delete preset {name}",
+        "columns": {
+          "name": "Preset",
+          "kind": "Kind",
+          "spec": "Configuration",
+          "actions": "Actions"
+        },
+        "form": {
+          "nameLabel": "Preset name",
+          "namePlaceholder": "Standard PDF archive",
+          "kindLabel": "Type",
+          "kindConvert": "Single conversion",
+          "kindTasks": "Named task pipeline",
+          "descriptionLabel": "Description (optional)",
+          "sourceFormatLabel": "Source format (optional)",
+          "targetFormatLabel": "Target format",
+          "tasksJsonLabel": "Tasks JSON",
+          "nameRequired": "Enter a preset name.",
+          "targetRequired": "Enter a target format.",
+          "invalidJson": "Tasks JSON is not valid JSON.",
+          "invalidTasksObject": "Tasks JSON must be a JSON object.",
+          "save": "Save preset",
+          "cancel": "Cancel"
+        }
+      },
+      "watchedSources": {
+        "heading": "Watched storage sources",
+        "intro": "Automatically convert new objects arriving under a registered remote storage prefix.",
+        "add": "New watched source",
+        "pollSummary": "Discovered {discovered}, triggered {triggered} job(s), skipped {skipped}.",
+        "dismissFeedback": "Dismiss poll summary",
+        "empty": "No watched sources configured yet.",
+        "active": "Active",
+        "paused": "Paused",
+        "neverPolled": "Never polled",
+        "pauseLabel": "Pause {name}",
+        "resumeLabel": "Resume {name}",
+        "pollNow": "Poll now",
+        "deleteLabel": "Delete watched source {name}",
+        "columns": {
+          "name": "Name",
+          "prefix": "Paths",
+          "status": "Status",
+          "lastPoll": "Last polled",
+          "actions": "Actions"
+        },
+        "form": {
+          "noCredentialsHint": "Add a storage credential in the Integrations tab first to connect a watched source.",
+          "nameLabel": "Watched source name",
+          "namePlaceholder": "Incoming invoices",
+          "intervalLabel": "Poll interval (seconds)",
+          "sourceCredentialLabel": "Source storage credential",
+          "sourcePrefixLabel": "Source prefix",
+          "includeExtensionsLabel": "Include extensions (optional)",
+          "excludePrefixLabel": "Exclude prefix (optional)",
+          "actionModeLabel": "Conversion action",
+          "actionPreset": "Saved preset",
+          "actionFormat": "Target format",
+          "presetLabel": "Preset",
+          "targetFormatLabel": "Target format",
+          "destCredentialLabel": "Destination credential",
+          "destPrefixLabel": "Destination prefix",
+          "seedExistingLabel": "Skip existing objects on first poll",
+          "enabledLabel": "Enable automatic polling",
+          "missingRequired": "Fill in name, source credential, and destination credential.",
+          "presetRequired": "Select a preset.",
+          "targetRequired": "Enter a target format.",
+          "save": "Save watched source",
+          "cancel": "Cancel"
+        }
+      }
+    },
+    "integrations": {
+      "refresh": "Refresh",
+      "errors": {
+        "load": "Could not load integration settings.",
+        "loadNetwork": "The connection dropped while loading integration settings.",
+        "createCredential": "Could not save storage credentials.",
+        "deleteCredential": "Could not delete storage credentials.",
+        "createSignedUrl": "Could not create signed URL base.",
+        "deleteSignedUrl": "Could not delete signed URL base.",
+        "createHash": "Could not register sandbox file hash.",
+        "deleteHash": "Could not delete sandbox file hash.",
+        "network": "The connection dropped. Try again."
+      },
+      "credentials": {
+        "heading": "Storage credentials",
+        "intro": "Encrypt and store cloud or remote storage credentials for reuse across jobs and watched sources.",
+        "add": "Add credentials",
+        "providerLabel": "Storage provider",
+        "nameLabel": "Label (optional)",
+        "namePlaceholder": "Production S3 bucket",
+        "ttlLabel": "Expires after (seconds, optional)",
+        "forcePathStyle": "Use path-style addressing (S3)",
+        "secretWriteOnlyNote": "Secrets are encrypted at rest and never displayed again after saving.",
+        "save": "Save credentials",
+        "cancel": "Cancel",
+        "empty": "No storage credentials saved yet.",
+        "noExpiry": "No expiry",
+        "deleteLabel": "Delete credential {name}",
+        "columns": {
+          "name": "Label and ID",
+          "provider": "Provider",
+          "created": "Created",
+          "expires": "Expires",
+          "actions": "Actions"
+        },
+        "fields": {
+          "bucket": "Bucket",
+          "region": "Region",
+          "accessKeyId": "Access key ID",
+          "secretAccessKey": "Secret access key",
+          "endpoint": "Custom endpoint URL (optional)",
+          "sessionToken": "Session token (optional)",
+          "serviceAccountKeyJson": "Service account JSON",
+          "projectId": "Project ID",
+          "clientEmail": "Client email",
+          "privateKey": "Private key",
+          "storageAccount": "Storage account",
+          "containerName": "Container name",
+          "accountKey": "Account key",
+          "sasToken": "SAS token",
+          "connectionString": "Connection string",
+          "host": "Host",
+          "port": "Port",
+          "username": "Username",
+          "password": "Password",
+          "passphrase": "Key passphrase (optional)",
+          "basePath": "Base path (optional)",
+          "url": "Endpoint URL",
+          "container": "Container",
+          "storageUrl": "Storage URL",
+          "authToken": "Auth token",
+          "authUrl": "Auth URL",
+          "projectName": "Project name",
+          "bearerToken": "Bearer token (optional)"
+        }
+      },
+      "signedUrls": {
+        "heading": "Signed URL bases",
+        "intro": "Create signing bases to authorize on-demand conversion URLs with HMAC query signatures.",
+        "add": "New signed URL",
+        "createdHeading": "Signed URL created: {name}",
+        "secretOnce": "Copy this signing secret now. It cannot be viewed again.",
+        "dismissBanner": "Dismiss signed URL banner",
+        "baseUrlLabel": "Signed URL execution endpoint",
+        "copied": "Copied",
+        "copyUrl": "Copy URL",
+        "secretFieldLabel": "Signing secret",
+        "copySecret": "Copy secret",
+        "nameLabel": "Name",
+        "namePlaceholder": "Public thumbnail pipeline",
+        "cacheTtlLabel": "Max cache TTL (seconds)",
+        "allowedOpsLabel": "Allowed operations (optional)",
+        "save": "Create signed URL",
+        "cancel": "Cancel",
+        "empty": "No signed URL bases created yet.",
+        "deleteLabel": "Delete signed URL {name}",
+        "columns": {
+          "name": "Name",
+          "basePath": "Run path",
+          "cacheTtl": "Max cache",
+          "actions": "Actions"
+        }
+      },
+      "sandboxHashes": {
+        "heading": "Sandbox file hashes",
+        "intro": "Register MD5 or SHA-256 digests that sandbox API keys may convert for testing up to 5 MiB.",
+        "hashLabel": "MD5 or SHA-256 hash",
+        "labelField": "Label (optional)",
+        "labelPlaceholder": "sample-invoice.pdf",
+        "add": "Register hash",
+        "empty": "No sandbox file hashes registered yet.",
+        "deleteLabel": "Delete sandbox hash {hash}",
+        "columns": {
+          "hash": "File hash",
+          "algorithm": "Algorithm",
+          "label": "Label",
+          "created": "Added",
+          "actions": "Actions"
+        }
       }
     },
     "usage": {
@@ -623,6 +1035,10 @@
           "watermark": "Watermark PDF",
           "extractPages": "Extract pages",
           "deletePages": "Delete pages",
+          "signPdf": "Sign PDF",
+          "redactPdf": "Redact PDF",
+          "editMetadata": "Edit metadata",
+          "createThumbnail": "Create thumbnail",
           "captureWebsite": "Website capture"
         },
         "pair": "{from} to {to}",
@@ -695,6 +1111,14 @@
       "deleteKey": "Could not delete the API key. Try again in a moment.",
       "deleteKeyGone": "That API key no longer exists.",
       "deleteKeyNetwork": "The connection dropped and the API key was not deleted. Try again.",
+      "editKey": "Could not update the API key. Check the values and try again.",
+      "editKeyNetwork": "The connection dropped and the API key was not updated. Try again.",
+      "rotateKey": "Could not rotate the API key. Try again in a moment.",
+      "rotateKeyNetwork": "The connection dropped and the API key was not rotated. Try again.",
+      "loadJobs": "Could not load recent jobs. Try again in a moment.",
+      "loadJobsNetwork": "The connection dropped while loading jobs.",
+      "cancelJob": "Could not cancel or delete the job.",
+      "cancelJobNetwork": "The connection dropped while updating the job.",
       "signOutNetwork": "The connection dropped and you were not signed out. Try again."
     },
     "emailNotice": {
@@ -908,7 +1332,8 @@
       "pdfTools": "PDF Tools",
       "archives": "Archives",
       "compressImages": "Compress Images",
-      "websiteCapture": "Website Capture"
+      "websiteCapture": "Website Capture",
+      "utilities": "Utilities"
     },
     "menuLabel": "Navigation menu",
     "openMenu": "Open menu",
@@ -992,6 +1417,26 @@
       "deletePdfPages": {
         "fileInputLabel": "Select a PDF to delete pages from",
         "heading": "Select the PDF to delete pages from",
+        "selectFile": "Select File"
+      },
+      "signPdf": {
+        "fileInputLabel": "Select a PDF to sign",
+        "heading": "Select the PDF to sign",
+        "selectFile": "Select File"
+      },
+      "redactPdf": {
+        "fileInputLabel": "Select a PDF to redact",
+        "heading": "Select the PDF to redact",
+        "selectFile": "Select File"
+      },
+      "editMetadata": {
+        "fileInputLabel": "Select a file to edit metadata",
+        "heading": "Select a file to edit its metadata",
+        "selectFile": "Select File"
+      },
+      "createThumbnail": {
+        "fileInputLabel": "Select a file to generate a thumbnail",
+        "heading": "Select a file to create a thumbnail",
         "selectFile": "Select File"
       }
     },
@@ -1161,6 +1606,63 @@
     "pricing": {
       "title": "Pricing | FileFairy",
       "description": "FileFairy is free to use. See how credits pay for conversions, the free daily credits, the packages and subscriptions, and the limits of each plan."
+    },
+    "jobBuilder": {
+      "title": "Job Builder | FileFairy",
+      "description": "Build multi-step conversion task graphs interactively and export cURL, TypeScript, Python, or CLI code."
+    }
+  },
+  "jobBuilder": {
+    "title": "Interactive Job Builder",
+    "lead": "Compose named import, conversion, processing, and export tasks into a single API job payload.",
+    "tasksHeading": "Pipeline tasks",
+    "addTask": "Add task",
+    "tagLabel": "Job tag (optional)",
+    "previewHeading": "Payload and code snippets",
+    "tabsLabel": "Output formats",
+    "tabs": {
+      "json": "JSON",
+      "curl": "cURL",
+      "typescript": "TypeScript SDK",
+      "python": "Python SDK",
+      "cli": "CLI"
+    },
+    "copy": "Copy",
+    "copied": "Copied",
+    "taskCard": {
+      "stepNumber": "Task {index}",
+      "moveUp": "Move {name} up",
+      "moveDown": "Move {name} down",
+      "remove": "Remove {name}",
+      "nameLabel": "Task name",
+      "operationLabel": "Operation",
+      "groups": {
+        "import": "Import & capture",
+        "process": "Process & convert",
+        "export": "Export"
+      },
+      "urlLabel": "Source URL",
+      "inlineContentLabel": "Inline content (UTF-8 or Base64)",
+      "inputLabel": "Input task(s)",
+      "selectInput": "Select an input task",
+      "outputFormatLabel": "Output format",
+      "filenameLabel": "Output filename (optional)",
+      "credentialRefLabel": "Stored credential ref (optional)",
+      "prefixLabel": "Prefix (optional)",
+      "directoryLabel": "Directory (optional)",
+      "optionsJsonLabel": "Task options JSON (optional)"
+    },
+    "run": {
+      "button": "Run Job",
+      "running": "Running job...",
+      "submitFailed": "Could not start job.",
+      "pollFailed": "Could not check job status.",
+      "jobFailed": "Job failed.",
+      "timedOut": "Timed out waiting for job completion.",
+      "networkError": "The connection dropped. Try again.",
+      "signInRequired": "Sign in to submit live jobs from the browser.",
+      "signInAction": "Sign in to run",
+      "downloadItem": "Download output {index}"
     }
   },
   "options": {
@@ -1434,7 +1936,18 @@
       "options": "Options",
       "emptyFile": "This file is empty (0 bytes) and cannot be converted.",
       "unsupportedFormat": "{format} files are not supported for conversion.",
-      "unsupportedFile": "This file type is not supported for conversion."
+      "unsupportedFile": "This file type is not supported for conversion.",
+      "show": "Show",
+      "showLabel": "Show preview for {name}"
+    },
+    "preview": {
+      "title": "Preview",
+      "close": "Close preview",
+      "download": "Download",
+      "loading": "Loading preview...",
+      "failed": "Preview could not be loaded. Download the file to view it.",
+      "truncated": "Showing the first {maxKiB} KiB of text.",
+      "unsupported": "Preview is not available for this format."
     },
     "label": "Files to convert"
   },
@@ -1450,7 +1963,11 @@
       "unlock": "Unlock",
       "watermark": "Watermark",
       "extract-pages": "Extract pages",
-      "delete-pages": "Delete pages"
+      "delete-pages": "Delete pages",
+      "sign-pdf": "Sign PDF",
+      "redact-pdf": "Redact PDF",
+      "edit-metadata": "Save metadata",
+      "create-thumbnail": "Create thumbnail"
     },
     "running": "Working on it",
     "cancel": "Cancel",
@@ -1465,7 +1982,11 @@
       "needPassword": "Enter a password in Options",
       "needUnlockPassword": "Enter the PDF password in Options",
       "needWatermark": "Enter watermark text in Options",
+      "needWatermarkImage": "Select a PNG or JPEG watermark image in Options",
       "needPages": "Enter the page range in Options",
+      "needSignCredentials": "Provide a PKCS#12 file or PEM credentials in Options",
+      "needRedactTargets": "Choose a preset or enter patterns in Options",
+      "needMetadataFields": "Set at least one metadata field in Options",
       "empty": "Some files are empty",
       "tooMany": "A run takes up to {max} files",
       "tooLarge": "A run takes up to {size} in total"
@@ -1527,8 +2048,17 @@
         "confirmRights": "I have the right to edit this document"
       },
       "watermark": {
+        "modeLabel": "Watermark type",
+        "modeText": "Text",
+        "modeImage": "Image (PNG / JPEG)",
         "text": "Watermark text",
         "textHint": "CONFIDENTIAL",
+        "imageLabel": "Watermark image (PNG or JPEG, max 5 MiB)",
+        "imageLoaded": "Watermark image selected.",
+        "clearImage": "Clear image",
+        "imageTooLarge": "Watermark image exceeds 5 MiB limit.",
+        "imageUnsupported": "Only PNG and JPEG images are supported.",
+        "scale": "Image scale",
         "opacity": "Opacity",
         "position": "Position",
         "posCenter": "Center",
@@ -1538,6 +2068,63 @@
         "rotation": "Angle (degrees)",
         "pages": "Pages",
         "pagesHint": "All pages (e.g. 1-3,5)"
+      },
+      "sign": {
+        "privacyNotice": "Certificates and private keys are used once in memory to sign your PDF and are never stored.",
+        "credentialType": "Credential format",
+        "modeP12": "PKCS#12 (.p12 / .pfx)",
+        "modePem": "PEM certificate + private key",
+        "p12File": "PKCS#12 certificate bundle",
+        "p12Loaded": "PKCS#12 certificate bundle loaded.",
+        "certificatePem": "PEM certificate",
+        "certificateFileLabel": "Upload PEM certificate file",
+        "privateKeyPem": "PEM private key",
+        "privateKeyFileLabel": "Upload PEM private key file",
+        "passphrase": "Key passphrase (optional)",
+        "digest": "Digest algorithm",
+        "reason": "Reason (optional)",
+        "location": "Location (optional)",
+        "fileTooLarge": "Credential file exceeds the allowed size limit."
+      },
+      "redact": {
+        "preset": "Detection preset",
+        "presetNone": "None (custom patterns only)",
+        "presetPii": "PII (emails, phone numbers, SSNs, cards)",
+        "presetStrict": "Strict (PII + dates and IDs)",
+        "patterns": "Patterns to redact (one per line)",
+        "patternsHint": "CONFIDENTIAL\nAccount #1234",
+        "patternsHelp": "Matched text is permanently removed from PDF content streams.",
+        "pages": "Pages (optional)",
+        "overlayText": "Replacement label (optional)",
+        "caseSensitive": "Match case",
+        "stripMetadata": "Strip document metadata"
+      },
+      "metadata": {
+        "help": "Enter values for any fields to write into PDF, JPEG, PNG, WebP, TIFF, MP4, or MP3 files.",
+        "fields": {
+          "title": "Title",
+          "author": "Author",
+          "subject": "Subject",
+          "keywords": "Keywords",
+          "artist": "Artist",
+          "copyright": "Copyright",
+          "description": "Description"
+        }
+      },
+      "thumbnail": {
+        "format": "Output format",
+        "fit": "Resize fit",
+        "fits": {
+          "inside": "Inside (preserve aspect)",
+          "cover": "Cover (crop to fit)",
+          "contain": "Contain",
+          "fill": "Stretch to fill",
+          "outside": "Outside"
+        },
+        "width": "Width (px)",
+        "height": "Height (px)",
+        "page": "Document page (optional)",
+        "at": "Video frame time (seconds or HH:MM:SS)"
       },
       "pages": {
         "label": "Page numbers or ranges",
@@ -1572,11 +2159,16 @@
     "watermarkPdf": "Watermark PDF",
     "extractPdfPages": "Extract PDF Pages",
     "deletePdfPages": "Delete PDF Pages",
+    "signPdf": "Sign PDF",
+    "redactPdf": "Redact PDF",
+    "editMetadata": "Edit Metadata",
+    "createThumbnail": "Create Thumbnail",
     "saveWebsiteAsPdf": "Save Website as PDF",
     "websitePngScreenshot": "Website PNG Screenshot",
     "websiteJpgScreenshot": "Website JPG Screenshot",
     "formats": "Formats",
     "apiDocs": "API Docs",
+    "jobBuilder": "Job Builder",
     "dashboard": "Dashboard",
     "aboutUs": "About Us",
     "privacy": "Privacy",
@@ -1703,6 +2295,22 @@
     "deletePdfPages": {
       "title": "Delete PDF Pages",
       "description": "Remove selected pages from a PDF document online."
+    },
+    "signPdf": {
+      "title": "Sign PDF",
+      "description": "Digitally sign a PDF document with a PKCS#12 or PEM certificate without storing private keys."
+    },
+    "redactPdf": {
+      "title": "Redact PDF",
+      "description": "Permanently remove sensitive text patterns and metadata from a PDF document online."
+    },
+    "editMetadata": {
+      "title": "Edit File Metadata",
+      "description": "Update title, author, copyright, and descriptive metadata in PDF, image, audio, or video files."
+    },
+    "createThumbnail": {
+      "title": "Create Thumbnail",
+      "description": "Generate resized PNG, JPG, or WebP thumbnails from images, videos, or documents online."
     },
     "saveWebsiteAsPdf": {
       "title": "Save Website as PDF",

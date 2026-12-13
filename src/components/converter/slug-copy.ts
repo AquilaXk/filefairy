@@ -149,6 +149,10 @@ export function localizeSlugCopy(t: SlugCopyTranslator, parsed: ParsedSlug, loca
     case 'watermarkPdf':
     case 'extractPdfPages':
     case 'deletePdfPages':
+    case 'signPdf':
+    case 'redactPdf':
+    case 'editMetadata':
+    case 'createThumbnail':
       return { title: t(`${copy.kind}.title`), description: t(`${copy.kind}.description`) };
     case 'saveWebsiteAsPdf':
       return { title: t('saveWebsiteAsPdf.title'), description: t('saveWebsiteAsPdf.description') };

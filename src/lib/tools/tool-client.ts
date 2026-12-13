@@ -66,6 +66,14 @@ export function resultNameOf(tool: WebTool, firstFileName: string, options: WebT
       return `${base}-extracted.pdf`;
     case 'delete-pages':
       return `${base}-deleted.pdf`;
+    case 'sign-pdf':
+      return `${base}-signed.pdf`;
+    case 'redact-pdf':
+      return `${base}-redacted.pdf`;
+    case 'edit-metadata':
+      return firstFileName;
+    case 'create-thumbnail':
+      return `${base}-thumbnail.${options.thumbnail?.format ?? 'png'}`;
   }
 }
 

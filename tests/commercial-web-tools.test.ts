@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { assertToolInput, parseToolOptions, runWebTool, WebToolRefusal } from '../src/lib/tools/web-tools';
 import { WEB_TOOLS } from '../src/lib/tools/tool-names';
 
-describe('Commercial Web Tools (10 reference-aligned tools)', () => {
-  it('includes the 10 reference-aligned tools in WEB_TOOLS', () => {
+describe('Commercial Web Tools (14 reference-aligned tools)', () => {
+  it('includes the 14 reference-aligned tools in WEB_TOOLS', () => {
     expect(WEB_TOOLS).toEqual([
       'merge',
       'archive-create',
@@ -15,12 +15,24 @@ describe('Commercial Web Tools (10 reference-aligned tools)', () => {
       'watermark',
       'extract-pages',
       'delete-pages',
+      'sign-pdf',
+      'redact-pdf',
+      'edit-metadata',
+      'create-thumbnail',
     ]);
   });
 
   describe('file type constraints', () => {
     it('refuses non-PDF files for PDF tools', () => {
-      const pdfTools = ['protect', 'unlock', 'watermark', 'extract-pages', 'delete-pages'] as const;
+      const pdfTools = [
+        'protect',
+        'unlock',
+        'watermark',
+        'extract-pages',
+        'delete-pages',
+        'sign-pdf',
+        'redact-pdf',
+      ] as const;
       for (const tool of pdfTools) {
         expect(() =>
           assertToolInput(tool, [{ name: 'test.docx', buffer: Buffer.from('hello') }])

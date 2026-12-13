@@ -29,7 +29,37 @@
       "jobs": {
         "nav": "Aufträge",
         "title": "Aufträge",
-        "lead": "Erstelle, zeige, liste und storniere Konvertierungsaufträge."
+        "lead": "Erstelle, zeige, liste, warte auf und storniere Konvertierungsaufträge."
+      },
+      "presets": {
+        "nav": "Vorlagen",
+        "title": "Vorlagen",
+        "lead": "Speichere wiederverwendbare Konvertierungsoptionen und mehrstufige Pipelines."
+      },
+      "watched-sources": {
+        "nav": "Überwachte Quellen",
+        "title": "Überwachte Quellen",
+        "lead": "Konvertiere neue Dateien unter einem entfernten Speicher-Präfix automatisch."
+      },
+      "storage-credentials": {
+        "nav": "Speicher-Zugangsdaten",
+        "title": "Speicher-Zugangsdaten",
+        "lead": "Speichere Cloud- und Speicher-Zugangsdaten verschlüsselt, ohne Geheimnisse pro Anfrage zu senden."
+      },
+      "signed-urls": {
+        "nav": "Signierte URLs",
+        "title": "Signierte URLs",
+        "lead": "Erstelle und starte signierte Konvertierungslinks mit Abfragesignatur."
+      },
+      "sandbox": {
+        "nav": "Sandbox",
+        "title": "Sandbox",
+        "lead": "Verwalte Test-Dateihashes für kostenlose Sandbox-Konvertierungen."
+      },
+      "webhooks": {
+        "nav": "Webhooks",
+        "title": "Webhooks",
+        "lead": "Rotiere Webhook-Signaturgeheimnisse sauber mit Übergangsfrist."
       },
       "uploads": {
         "nav": "Uploads",
@@ -230,6 +260,102 @@
         "title": "Auftrag stornieren",
         "lead": "Beendet einen wartenden oder laufenden Auftrag. Stornierte Aufträge werden nicht berechnet."
       },
+      "wait-for-a-job": {
+        "title": "Auf Auftrag warten",
+        "lead": "Wartet per Long-Polling, bis ein Auftrag abgeschlossen ist, und liefert das Ergebnis."
+      },
+      "create-a-preset": {
+        "title": "Vorlage erstellen",
+        "lead": "Speichert eine Konvertierungs- oder Task-Pipeline-Vorlage zur Wiederverwendung."
+      },
+      "list-presets": {
+        "title": "Vorlagen auflisten",
+        "lead": "Listet alle im Konto gespeicherten Konvertierungsvorlagen auf."
+      },
+      "show-a-preset": {
+        "title": "Vorlage anzeigen",
+        "lead": "Liest eine gespeicherte Vorlage anhand ihrer ID."
+      },
+      "update-a-preset": {
+        "title": "Vorlage aktualisieren",
+        "lead": "Aktualisiert Namen oder Konfiguration einer vorhandenen Vorlage."
+      },
+      "delete-a-preset": {
+        "title": "Vorlage löschen",
+        "lead": "Löscht eine gespeicherte Vorlage."
+      },
+      "create-a-watched-source": {
+        "title": "Überwachte Quelle erstellen",
+        "lead": "Verknüpft gespeicherte Zugangsdaten mit einer Vorlage zur automatischen Verarbeitung neuer Dateien."
+      },
+      "list-watched-sources": {
+        "title": "Überwachte Quellen auflisten",
+        "lead": "Listet alle konfigurierten überwachten Quellen des Kontos auf."
+      },
+      "show-a-watched-source": {
+        "title": "Überwachte Quelle anzeigen",
+        "lead": "Liest Konfiguration und letztes Abfrageergebnis einer überwachten Quelle."
+      },
+      "update-a-watched-source": {
+        "title": "Überwachte Quelle aktualisieren",
+        "lead": "Aktiviert, deaktiviert oder ändert Intervall und Filter einer überwachten Quelle."
+      },
+      "delete-a-watched-source": {
+        "title": "Überwachte Quelle löschen",
+        "lead": "Entfernt eine überwachte Quelle und stoppt automatische Abfragen."
+      },
+      "poll-a-watched-source": {
+        "title": "Überwachte Quelle abfragen",
+        "lead": "Löst sofort eine Prüfung aus, ohne auf das nächste Intervall zu warten."
+      },
+      "create-storage-credentials": {
+        "title": "Speicher-Zugangsdaten erstellen",
+        "lead": "Verschlüsselt Zugangsdaten für S3, GCS, Azure Blob, SFTP, WebDAV, Swift oder HTTP und liefert eine Referenz-ID."
+      },
+      "list-storage-credentials": {
+        "title": "Speicher-Zugangsdaten auflisten",
+        "lead": "Listet gespeicherte Zugangsdaten-Referenzen ohne Klartext-Geheimnisse auf."
+      },
+      "delete-storage-credentials": {
+        "title": "Speicher-Zugangsdaten löschen",
+        "lead": "Löscht eine gespeicherte Zugangsdaten-Referenz."
+      },
+      "list-signed-urls": {
+        "title": "Signierte URLs auflisten",
+        "lead": "Listet alle registrierten signierten URL-Basen des Kontos auf."
+      },
+      "create-a-signed-url": {
+        "title": "Signierte URL erstellen",
+        "lead": "Erstellt eine signierte URL-Basis und gibt ihr <code>signingSecret</code> einmalig zurück."
+      },
+      "show-a-signed-url": {
+        "title": "Signierte URL anzeigen",
+        "lead": "Liest Einstellungen und Metadaten einer signierten URL-Basis."
+      },
+      "delete-a-signed-url": {
+        "title": "Signierte URL löschen",
+        "lead": "Löscht eine signierte URL-Basis und macht damit signierte Anfragen ungültig."
+      },
+      "run-a-signed-url": {
+        "title": "Signierte URL ausführen",
+        "lead": "Prüft die Abfragesignatur und startet eine Konvertierung oder Weiterleitung."
+      },
+      "list-sandbox-hashes": {
+        "title": "Sandbox-Hashes auflisten",
+        "lead": "Listet MD5- und SHA-256-Hashes auf, die für Sandbox-Schlüssel freigegeben sind."
+      },
+      "register-a-sandbox-hash": {
+        "title": "Sandbox-Hash registrieren",
+        "lead": "Fügt einen MD5- oder SHA-256-Dateihash zur Sandbox-Zulassungsliste hinzu."
+      },
+      "delete-a-sandbox-hash": {
+        "title": "Sandbox-Hash löschen",
+        "lead": "Entfernt einen Dateihash aus der Sandbox-Zulassungsliste."
+      },
+      "rotate-webhook-secret": {
+        "title": "Webhook-Geheimnis rotieren",
+        "lead": "Erzeugt ein neues Webhook-Signaturgeheimnis und behält das alte während der Übergangsfrist gültig."
+      },
       "start-a-direct-upload": {
         "title": "Direkten Upload starten",
         "lead": "Startet einen mehrteiligen Upload und liefert für jeden Teil eine Upload-URL, die 15 Minuten gültig ist."
@@ -405,9 +531,28 @@
         "api": "API-Schlüssel",
         "files": "Konvertierte Dateien",
         "dlq": "Fehlgeschlagene Webhooks",
+        "automation": "Automatisierung",
+        "integrations": "Integrationen",
         "usage": "Nutzung und Limits",
         "security": "Sicherheit"
       }
+    },
+    "jobs": {
+      "heading": "Aktive und aktuelle Aufträge",
+      "intro": "Prüfe aktuelle asynchrone Konvertierungsaufträge, kontrolliere Tags oder brich laufende Aufgaben ab.",
+      "refresh": "Aufträge aktualisieren",
+      "empty": "Keine aktuellen Konvertierungsaufträge gefunden.",
+      "columns": {
+        "job": "Auftrag",
+        "status": "Status",
+        "tag": "Tag",
+        "created": "Erstellt",
+        "actions": "Aktionen"
+      },
+      "cancel": "Abbrechen",
+      "delete": "Löschen",
+      "cancelLabel": "Auftrag {id} abbrechen",
+      "deleteLabel": "Auftrag {id} löschen"
     },
     "files": {
       "heading": "Aktuelle Dateien",
@@ -474,6 +619,8 @@
         "never": "Kein Ablauf"
       },
       "expiryNote": "Der Webhook <code>key.expiring_soon</code> wird 7 Tage vor Ablauf ausgelöst.",
+      "sandboxLabel": "Sandbox-Testschlüssel",
+      "sandboxHint": "Führt Konvertierungen bis 5 MiB ohne Credit-Abzug aus, beschränkt auf registrierte Sandbox-Datei-Hashes.",
       "acceptTerms": "Ich akzeptiere die <link>Nutzungsbedingungen</link>.",
       "create": "API-Schlüssel erstellen",
       "cancel": "Abbrechen",
@@ -482,6 +629,9 @@
         "copiedAnnouncement": "Geheimer Schlüssel kopiert.",
         "generatedAnnouncement": "API-Schlüssel erstellt.",
         "heading": "API-Schlüssel erstellt",
+        "rotatedHeading": "API-Schlüssel rotiert",
+        "rotatedGraceUntil": "Der vorherige Schlüssel bleibt bis {date} aktiv.",
+        "rotatedImmediate": "Der vorherige Schlüssel wurde sofort widerrufen.",
         "body": "Kopiere diesen geheimen Schlüssel jetzt. Wir speichern nur seinen Hash und zeigen ihn nicht erneut an.",
         "inputLabel": "Erzeugter geheimer API-Schlüssel",
         "copyLabel": "Erzeugten API-Schlüssel kopieren",
@@ -504,8 +654,42 @@
           "lastUsed": "Zuletzt genutzt",
           "actions": "Aktionen"
         },
+        "sandboxBadge": "Sandbox",
         "allScopes": "alle Berechtigungen (*)",
+        "editLabel": "API-Schlüssel {name} bearbeiten",
+        "rotateLabel": "API-Schlüssel {name} rotieren",
         "deleteLabel": "API-Schlüssel {name} löschen"
+      },
+      "editDialog": {
+        "title": "API-Schlüssel bearbeiten",
+        "description": "Aktualisiere Name, Berechtigungen, Webhook-URL oder IP-Freigabeliste.",
+        "close": "Bearbeitungsdialog schließen",
+        "nameLabel": "Schlüsselname",
+        "scopesLabel": "Berechtigungen",
+        "scopesRequired": "Wähle mindestens eine Berechtigung.",
+        "webhookLabel": "Webhook-URL",
+        "webhookHint": "Leer lassen, um die konfigurierte Webhook-URL zu entfernen.",
+        "allowedIpsLabel": "Erlaubte IPs oder CIDRs",
+        "allowedIpsHint": "Kommagetrennte Liste aus IPv4, IPv6 oder CIDR-Bereichen. Leer lassen für beliebige IPs.",
+        "cancel": "Abbrechen",
+        "save": "Änderungen speichern",
+        "saving": "Speichert..."
+      },
+      "rotateDialog": {
+        "title": "API-Schlüssel rotieren",
+        "description": "Erzeuge ein neues Geheimnis für \"{name}\" und lege fest, wie lange der aktuelle Schlüssel gültig bleibt.",
+        "close": "Rotationsdialog schließen",
+        "graceLabel": "Übergangsfrist für alten Schlüssel",
+        "graceHint": "Während der Übergangsfrist funktionieren beide Schlüssel für einen nahtlosen Wechsel.",
+        "graceChoices": {
+          "oneHour": "1 Stunde (empfohlen)",
+          "oneDay": "24 Stunden",
+          "sevenDays": "7 Tage",
+          "immediate": "Sofort (0 Sekunden)"
+        },
+        "cancel": "Abbrechen",
+        "confirm": "Schlüssel rotieren",
+        "rotating": "Rotiert..."
       },
       "deleteDialog": {
         "title": "API-Schlüssel löschen",
@@ -569,6 +753,234 @@
         "copiedAnnouncement": "Webhook-Payload kopiert",
         "replay": "Jetzt erneut senden",
         "closeButton": "Schließen"
+      },
+      "rotateSecret": {
+        "heading": "Webhook-Signaturgeheimnis rotieren",
+        "intro": "Erstelle ohne Ausfallzeit ein neues HMAC-Signaturgeheimnis für einen API-Schlüssel oder ein benutzerdefiniertes Endpoint.",
+        "resultHeading": "Neues Webhook-Signaturgeheimnis",
+        "resultOnce": "Kopiere dieses Signaturgeheimnis jetzt. Es wird nur einmal angezeigt.",
+        "previousValidUntil": "Das vorherige Geheimnis bleibt bis {date} gültig.",
+        "dismissResult": "Signaturgeheimnis ausblenden",
+        "secretFieldLabel": "Rotiertes Webhook-Signaturgeheimnis",
+        "copied": "Kopiert",
+        "copy": "Geheimnis kopieren",
+        "targetTypeLabel": "Zieltyp",
+        "targetApiKey": "API-Schlüssel",
+        "targetEndpoint": "Endpoint-ID",
+        "apiKeyLabel": "API-Schlüssel",
+        "endpointLabel": "Endpoint-ID",
+        "graceLabel": "Übergangsfrist",
+        "graceChoices": {
+          "oneHour": "1 Stunde",
+          "oneDay": "24 Stunden",
+          "sevenDays": "7 Tage"
+        },
+        "rotating": "Rotiert...",
+        "submit": "Webhook-Geheimnis rotieren",
+        "failed": "Das Webhook-Geheimnis konnte nicht rotiert werden.",
+        "networkError": "Die Verbindung wurde beim Rotieren des Webhook-Geheimnisses unterbrochen."
+      }
+    },
+    "automation": {
+      "refresh": "Aktualisieren",
+      "errors": {
+        "load": "Automatisierungseinstellungen konnten nicht geladen werden.",
+        "loadNetwork": "Die Verbindung wurde beim Laden der Automatisierungseinstellungen unterbrochen.",
+        "createPreset": "Voreinstellung konnte nicht gespeichert werden.",
+        "deletePreset": "Voreinstellung konnte nicht gelöscht werden.",
+        "createWatch": "Überwachte Quelle konnte nicht gespeichert werden.",
+        "updateWatch": "Überwachte Quelle konnte nicht aktualisiert werden.",
+        "pollWatch": "Überwachte Quelle konnte nicht abgefragt werden.",
+        "deleteWatch": "Überwachte Quelle konnte nicht gelöscht werden.",
+        "network": "Die Verbindung wurde unterbrochen. Versuche es erneut."
+      },
+      "presets": {
+        "heading": "Konvertierungsvoreinstellungen",
+        "intro": "Speichere wiederverwendbare Konvertierungsoptionen oder mehrstufige Pipelines für API-Aufträge und überwachte Quellen.",
+        "add": "Neue Voreinstellung",
+        "empty": "Noch keine Voreinstellungen gespeichert.",
+        "taskCount": "{count} Aufgaben",
+        "deleteLabel": "Voreinstellung {name} löschen",
+        "columns": {
+          "name": "Voreinstellung",
+          "kind": "Typ",
+          "spec": "Konfiguration",
+          "actions": "Aktionen"
+        },
+        "form": {
+          "nameLabel": "Name der Voreinstellung",
+          "namePlaceholder": "Standard-PDF-Archiv",
+          "kindLabel": "Typ",
+          "kindConvert": "Einzelkonvertierung",
+          "kindTasks": "Benannte Aufgaben-Pipeline",
+          "descriptionLabel": "Beschreibung (optional)",
+          "sourceFormatLabel": "Quellformat (optional)",
+          "targetFormatLabel": "Zielformat",
+          "tasksJsonLabel": "Aufgaben-JSON",
+          "nameRequired": "Gib einen Namen für die Voreinstellung ein.",
+          "targetRequired": "Gib ein Zielformat ein.",
+          "invalidJson": "Aufgaben-JSON ist kein gültiges JSON.",
+          "invalidTasksObject": "Aufgaben-JSON muss ein JSON-Objekt sein.",
+          "save": "Voreinstellung speichern",
+          "cancel": "Abbrechen"
+        }
+      },
+      "watchedSources": {
+        "heading": "Überwachte Speicherquellen",
+        "intro": "Konvertiere automatisch neue Objekte unter einem registrierten Remote-Speicherpräfix.",
+        "add": "Neue überwachte Quelle",
+        "pollSummary": "{discovered} gefunden, {triggered} Auftrag/Aufträge gestartet, {skipped} übersprungen.",
+        "dismissFeedback": "Abfragezusammenfassung schließen",
+        "empty": "Noch keine überwachten Quellen eingerichtet.",
+        "active": "Aktiv",
+        "paused": "Pausiert",
+        "neverPolled": "Noch nie abgefragt",
+        "pauseLabel": "{name} pausieren",
+        "resumeLabel": "{name} fortsetzen",
+        "pollNow": "Jetzt abfragen",
+        "deleteLabel": "Überwachte Quelle {name} löschen",
+        "columns": {
+          "name": "Name",
+          "prefix": "Pfade",
+          "status": "Status",
+          "lastPoll": "Zuletzt abgefragt",
+          "actions": "Aktionen"
+        },
+        "form": {
+          "noCredentialsHint": "Füge zuerst Zugangsdaten im Tab Integrationen hinzu, um eine überwachte Quelle zu verbinden.",
+          "nameLabel": "Name der überwachten Quelle",
+          "namePlaceholder": "Eingehende Rechnungen",
+          "intervalLabel": "Abfrageintervall (Sekunden)",
+          "sourceCredentialLabel": "Quellspeicher-Zugangsdaten",
+          "sourcePrefixLabel": "Quellpräfix",
+          "includeExtensionsLabel": "Eingeschlossene Endungen (optional)",
+          "excludePrefixLabel": "Ausgeschlossenes Präfix (optional)",
+          "actionModeLabel": "Konvertierungsaktion",
+          "actionPreset": "Gespeicherte Voreinstellung",
+          "actionFormat": "Zielformat",
+          "presetLabel": "Voreinstellung",
+          "targetFormatLabel": "Zielformat",
+          "destCredentialLabel": "Zielspeicher-Zugangsdaten",
+          "destPrefixLabel": "Zielpräfix",
+          "seedExistingLabel": "Vorhandene Objekte beim ersten Abruf überspringen",
+          "enabledLabel": "Automatische Abfrage aktivieren",
+          "missingRequired": "Fülle Name sowie Quell- und Ziel-Zugangsdaten aus.",
+          "presetRequired": "Wähle eine Voreinstellung.",
+          "targetRequired": "Gib ein Zielformat ein.",
+          "save": "Überwachte Quelle speichern",
+          "cancel": "Abbrechen"
+        }
+      }
+    },
+    "integrations": {
+      "refresh": "Aktualisieren",
+      "errors": {
+        "load": "Integrationseinstellungen konnten nicht geladen werden.",
+        "loadNetwork": "Die Verbindung wurde beim Laden der Integrationseinstellungen unterbrochen.",
+        "createCredential": "Speicher-Zugangsdaten konnten nicht gespeichert werden.",
+        "deleteCredential": "Speicher-Zugangsdaten konnten nicht gelöscht werden.",
+        "createSignedUrl": "Signierte URL-Basis konnte nicht erstellt werden.",
+        "deleteSignedUrl": "Signierte URL-Basis konnte nicht gelöscht werden.",
+        "createHash": "Sandbox-Datei-Hash konnte nicht registriert werden.",
+        "deleteHash": "Sandbox-Datei-Hash konnte nicht gelöscht werden.",
+        "network": "Die Verbindung wurde unterbrochen. Versuche es erneut."
+      },
+      "credentials": {
+        "heading": "Speicher-Zugangsdaten",
+        "intro": "Verschlüssele und speichere Cloud- oder Remote-Speicher-Zugangsdaten zur Wiederverwendung in Aufträgen und überwachten Quellen.",
+        "add": "Zugangsdaten hinzufügen",
+        "providerLabel": "Speicheranbieter",
+        "nameLabel": "Bezeichnung (optional)",
+        "namePlaceholder": "Produktions-S3-Bucket",
+        "ttlLabel": "Läuft ab nach (Sekunden, optional)",
+        "forcePathStyle": "Path-Style-Adressierung verwenden (S3)",
+        "secretWriteOnlyNote": "Geheimnisse werden verschlüsselt gespeichert und nach dem Speichern nie erneut angezeigt.",
+        "save": "Zugangsdaten speichern",
+        "cancel": "Abbrechen",
+        "empty": "Noch keine Speicher-Zugangsdaten gespeichert.",
+        "noExpiry": "Kein Ablauf",
+        "deleteLabel": "Zugangsdaten {name} löschen",
+        "columns": {
+          "name": "Bezeichnung und ID",
+          "provider": "Anbieter",
+          "created": "Erstellt",
+          "expires": "Läuft ab",
+          "actions": "Aktionen"
+        },
+        "fields": {
+          "bucket": "Bucket",
+          "region": "Region",
+          "accessKeyId": "Zugriffsschlüssel-ID",
+          "secretAccessKey": "Geheimer Zugriffsschlüssel",
+          "endpoint": "Benutzerdefinierte Endpoint-URL (optional)",
+          "sessionToken": "Sitzungs-Token (optional)",
+          "serviceAccountKeyJson": "Dienstkonto-JSON",
+          "projectId": "Projekt-ID",
+          "clientEmail": "Client-E-Mail",
+          "privateKey": "Privater Schlüssel",
+          "storageAccount": "Speicherkonto",
+          "containerName": "Containername",
+          "accountKey": "Kontoschlüssel",
+          "sasToken": "SAS-Token",
+          "connectionString": "Verbindungszeichenfolge",
+          "host": "Host",
+          "port": "Port",
+          "username": "Benutzername",
+          "password": "Passwort",
+          "passphrase": "Schlüssel-Passphrase (optional)",
+          "basePath": "Basispfad (optional)",
+          "url": "Endpoint-URL",
+          "container": "Container",
+          "storageUrl": "Speicher-URL",
+          "authToken": "Auth-Token",
+          "authUrl": "Auth-URL",
+          "projectName": "Projektname",
+          "bearerToken": "Bearer-Token (optional)"
+        }
+      },
+      "signedUrls": {
+        "heading": "Signierte URL-Basen",
+        "intro": "Erstelle Signaturbasen, um Konvertierungs-URLs bei Bedarf mit HMAC-Abfragesignaturen zu autorisieren.",
+        "add": "Neue signierte URL",
+        "createdHeading": "Signierte URL erstellt: {name}",
+        "secretOnce": "Kopiere dieses Signaturgeheimnis jetzt. Es kann nicht erneut angezeigt werden.",
+        "dismissBanner": "Hinweis zur signierten URL schließen",
+        "baseUrlLabel": "Ausführungsendpunkt der signierten URL",
+        "copied": "Kopiert",
+        "copyUrl": "URL kopieren",
+        "secretFieldLabel": "Signaturgeheimnis",
+        "copySecret": "Geheimnis kopieren",
+        "nameLabel": "Name",
+        "namePlaceholder": "Öffentliche Thumbnail-Pipeline",
+        "cacheTtlLabel": "Maximale Cache-TTL (Sekunden)",
+        "allowedOpsLabel": "Erlaubte Operationen (optional)",
+        "save": "Signierte URL erstellen",
+        "cancel": "Abbrechen",
+        "empty": "Noch keine signierten URL-Basen erstellt.",
+        "deleteLabel": "Signierte URL {name} löschen",
+        "columns": {
+          "name": "Name",
+          "basePath": "Ausführungspfad",
+          "cacheTtl": "Max. Cache",
+          "actions": "Aktionen"
+        }
+      },
+      "sandboxHashes": {
+        "heading": "Sandbox-Datei-Hashes",
+        "intro": "Registriere MD5- oder SHA-256-Prüfsummen, die Sandbox-API-Schlüssel zu Testzwecken bis 5 MiB konvertieren dürfen.",
+        "hashLabel": "MD5- oder SHA-256-Hash",
+        "labelField": "Bezeichnung (optional)",
+        "labelPlaceholder": "beispiel-rechnung.pdf",
+        "add": "Hash registrieren",
+        "empty": "Noch keine Sandbox-Datei-Hashes registriert.",
+        "deleteLabel": "Sandbox-Hash {hash} löschen",
+        "columns": {
+          "hash": "Datei-Hash",
+          "algorithm": "Algorithmus",
+          "label": "Bezeichnung",
+          "created": "Hinzugefügt",
+          "actions": "Aktionen"
+        }
       }
     },
     "usage": {
@@ -623,6 +1035,10 @@
           "watermark": "PDF-Wasserzeichen",
           "extractPages": "Seiten extrahieren",
           "deletePages": "Seiten löschen",
+          "signPdf": "PDF signieren",
+          "redactPdf": "PDF schwärzen",
+          "editMetadata": "Metadaten bearbeiten",
+          "createThumbnail": "Thumbnail erstellen",
           "captureWebsite": "Website-Erfassung"
         },
         "pair": "{from} zu {to}",
@@ -695,6 +1111,14 @@
       "deleteKey": "Der API-Schlüssel konnte nicht gelöscht werden. Versuche es gleich noch einmal.",
       "deleteKeyGone": "Dieser API-Schlüssel existiert nicht mehr.",
       "deleteKeyNetwork": "Die Verbindung wurde unterbrochen und der API-Schlüssel wurde nicht gelöscht. Versuche es erneut.",
+      "editKey": "Der API-Schlüssel konnte nicht aktualisiert werden. Prüfe die Werte und versuche es erneut.",
+      "editKeyNetwork": "Die Verbindung wurde unterbrochen und der API-Schlüssel wurde nicht aktualisiert. Versuche es erneut.",
+      "rotateKey": "Der API-Schlüssel konnte nicht rotiert werden. Versuche es gleich noch einmal.",
+      "rotateKeyNetwork": "Die Verbindung wurde unterbrochen und der API-Schlüssel wurde nicht rotiert. Versuche es erneut.",
+      "loadJobs": "Aktuelle Aufträge konnten nicht geladen werden. Versuche es gleich noch einmal.",
+      "loadJobsNetwork": "Die Verbindung wurde beim Laden der Aufträge unterbrochen.",
+      "cancelJob": "Der Auftrag konnte nicht abgebrochen oder gelöscht werden.",
+      "cancelJobNetwork": "Die Verbindung wurde beim Aktualisieren des Auftrags unterbrochen.",
       "signOutNetwork": "Die Verbindung wurde unterbrochen und du wurdest nicht abgemeldet. Versuche es erneut."
     },
     "emailNotice": {
@@ -908,7 +1332,8 @@
       "pdfTools": "PDF-Werkzeuge",
       "archives": "Archive",
       "compressImages": "Bilder komprimieren",
-      "websiteCapture": "Website erfassen"
+      "websiteCapture": "Website erfassen",
+      "utilities": "Dienstprogramme"
     },
     "menuLabel": "Navigationsmenü",
     "openMenu": "Menü öffnen",
@@ -992,6 +1417,26 @@
       "deletePdfPages": {
         "fileInputLabel": "PDF zum Löschen von Seiten auswählen",
         "heading": "Wähle das PDF zum Seiten löschen",
+        "selectFile": "Datei wählen"
+      },
+      "signPdf": {
+        "fileInputLabel": "PDF zum Signieren auswählen",
+        "heading": "Wähle das PDF zum Signieren",
+        "selectFile": "Datei wählen"
+      },
+      "redactPdf": {
+        "fileInputLabel": "PDF zum Schwärzen auswählen",
+        "heading": "Wähle das PDF zum Schwärzen",
+        "selectFile": "Datei wählen"
+      },
+      "editMetadata": {
+        "fileInputLabel": "Datei zum Bearbeiten der Metadaten auswählen",
+        "heading": "Wähle eine Datei für Metadaten",
+        "selectFile": "Datei wählen"
+      },
+      "createThumbnail": {
+        "fileInputLabel": "Datei für ein Thumbnail auswählen",
+        "heading": "Wähle eine Datei für das Thumbnail",
         "selectFile": "Datei wählen"
       }
     },
@@ -1161,6 +1606,63 @@
     "pricing": {
       "title": "Preise | FileFairy",
       "description": "FileFairy ist kostenlos nutzbar. Informiere dich über Credits, das tägliche Frei-Kontingent, Pakete, Abonnements und Tariflimits."
+    },
+    "jobBuilder": {
+      "title": "Auftrags-Editor | FileFairy",
+      "description": "Erstelle mehrstufige Konvertierungs-Auftragsgraphen interaktiv und exportiere cURL-, TypeScript-, Python- oder CLI-Code."
+    }
+  },
+  "jobBuilder": {
+    "title": "Interaktiver Job Builder",
+    "lead": "Stelle benannte Import-, Konvertierungs-, Verarbeitungs- und Export-Aufgaben in einer einzigen API-Nutzlast zusammen.",
+    "tasksHeading": "Pipeline-Aufgaben",
+    "addTask": "Aufgabe hinzufügen",
+    "tagLabel": "Auftrags-Tag (optional)",
+    "previewHeading": "Nutzlast und Codebeispiele",
+    "tabsLabel": "Ausgabeformate",
+    "tabs": {
+      "json": "JSON",
+      "curl": "cURL",
+      "typescript": "TypeScript SDK",
+      "python": "Python SDK",
+      "cli": "CLI"
+    },
+    "copy": "Kopieren",
+    "copied": "Kopiert",
+    "taskCard": {
+      "stepNumber": "Aufgabe {index}",
+      "moveUp": "{name} nach oben",
+      "moveDown": "{name} nach unten",
+      "remove": "{name} entfernen",
+      "nameLabel": "Aufgabenname",
+      "operationLabel": "Operation",
+      "groups": {
+        "import": "Import und Erfassung",
+        "process": "Verarbeitung und Konvertierung",
+        "export": "Export"
+      },
+      "urlLabel": "Quell-URL",
+      "inlineContentLabel": "Inline-Inhalt (UTF-8 oder Base64)",
+      "inputLabel": "Eingabeaufgabe(n)",
+      "selectInput": "Eingabeaufgabe wählen",
+      "outputFormatLabel": "Zielformat",
+      "filenameLabel": "Ausgabedateiname (optional)",
+      "credentialRefLabel": "Gespeicherte Zugangsdaten-Ref (optional)",
+      "prefixLabel": "Präfix (optional)",
+      "directoryLabel": "Verzeichnis (optional)",
+      "optionsJsonLabel": "Aufgabenoptionen als JSON (optional)"
+    },
+    "run": {
+      "button": "Auftrag starten",
+      "running": "Auftrag läuft...",
+      "submitFailed": "Auftrag konnte nicht gestartet werden.",
+      "pollFailed": "Auftragsstatus konnte nicht geprüft werden.",
+      "jobFailed": "Auftrag fehlgeschlagen.",
+      "timedOut": "Zeitüberschreitung beim Warten auf den Auftrag.",
+      "networkError": "Die Verbindung wurde unterbrochen. Versuche es erneut.",
+      "signInRequired": "Melde dich an, um Live-Aufträge direkt im Browser zu starten.",
+      "signInAction": "Zum Ausführen anmelden",
+      "downloadItem": "Ausgabe {index} herunterladen"
     }
   },
   "options": {
@@ -1434,7 +1936,18 @@
       "options": "Optionen",
       "emptyFile": "Diese Datei ist leer (0 Bytes) und kann nicht konvertiert werden.",
       "unsupportedFormat": "{format}-Dateien werden für die Konvertierung nicht unterstützt.",
-      "unsupportedFile": "Dieser Dateityp wird für die Konvertierung nicht unterstützt."
+      "unsupportedFile": "Dieser Dateityp wird für die Konvertierung nicht unterstützt.",
+      "show": "Anzeigen",
+      "showLabel": "Vorschau für {name} anzeigen"
+    },
+    "preview": {
+      "title": "Vorschau",
+      "close": "Vorschau schließen",
+      "download": "Herunterladen",
+      "loading": "Vorschau wird geladen...",
+      "failed": "Vorschau konnte nicht geladen werden. Laden Sie die Datei herunter, um sie anzusehen.",
+      "truncated": "Es werden die ersten {maxKiB} KiB Text angezeigt.",
+      "unsupported": "Für dieses Format ist keine Vorschau verfügbar."
     },
     "label": "Dateien zum Konvertieren"
   },
@@ -1450,7 +1963,11 @@
       "unlock": "Entsperren",
       "watermark": "Wasserzeichen",
       "extract-pages": "Seiten extrahieren",
-      "delete-pages": "Seiten löschen"
+      "delete-pages": "Seiten löschen",
+      "sign-pdf": "PDF signieren",
+      "redact-pdf": "PDF schwärzen",
+      "edit-metadata": "Metadaten speichern",
+      "create-thumbnail": "Thumbnail erstellen"
     },
     "running": "Wird verarbeitet",
     "cancel": "Abbrechen",
@@ -1465,7 +1982,11 @@
       "needPassword": "Gib ein Passwort unter Optionen ein",
       "needUnlockPassword": "Gib das PDF-Passwort unter Optionen ein",
       "needWatermark": "Gib einen Wasserzeichentext unter Optionen ein",
+      "needWatermarkImage": "Wähle ein PNG- oder JPEG-Wasserzeichenbild unter Optionen",
       "needPages": "Gib den Seitenbereich unter Optionen ein",
+      "needSignCredentials": "Gib eine PKCS#12-Datei oder PEM-Zugangsdaten unter Optionen an",
+      "needRedactTargets": "Wähle ein Musterprofil oder gib Begriffe unter Optionen ein",
+      "needMetadataFields": "Fülle mindestens ein Metadatenfeld unter Optionen aus",
       "empty": "Einige Dateien sind leer",
       "tooMany": "Ein Durchlauf nimmt bis zu {max} Dateien auf",
       "tooLarge": "Ein Durchlauf nimmt insgesamt bis zu {size} auf"
@@ -1527,8 +2048,17 @@
         "confirmRights": "Ich habe das Recht, dieses Dokument zu bearbeiten"
       },
       "watermark": {
+        "modeLabel": "Wasserzeichen-Typ",
+        "modeText": "Text",
+        "modeImage": "Bild (PNG / JPEG)",
         "text": "Wasserzeichentext",
         "textHint": "VERTRAULICH",
+        "imageLabel": "Wasserzeichenbild (PNG oder JPEG, max. 5 MiB)",
+        "imageLoaded": "Wasserzeichenbild ausgewählt.",
+        "clearImage": "Bild entfernen",
+        "imageTooLarge": "Das Wasserzeichenbild überschreitet 5 MiB.",
+        "imageUnsupported": "Es werden nur PNG- und JPEG-Bilder unterstützt.",
+        "scale": "Bildskalierung",
         "opacity": "Deckkraft",
         "position": "Position",
         "posCenter": "Mitte",
@@ -1538,6 +2068,63 @@
         "rotation": "Winkel (Grad)",
         "pages": "Seiten",
         "pagesHint": "Alle Seiten (z. B. 1-3,5)"
+      },
+      "sign": {
+        "privacyNotice": "Zertifikate und private Schlüssel werden nur einmal im Speicher zum Signieren verwendet und niemals gespeichert.",
+        "credentialType": "Format der Zugangsdaten",
+        "modeP12": "PKCS#12-Zertifikat (.p12 / .pfx)",
+        "modePem": "PEM-Zertifikat + privater Schlüssel",
+        "p12File": "PKCS#12-Zertifikatspaket",
+        "p12Loaded": "PKCS#12-Zertifikatspaket geladen.",
+        "certificatePem": "PEM-Zertifikat",
+        "certificateFileLabel": "PEM-Zertifikatsdatei hochladen",
+        "privateKeyPem": "Privater PEM-Schlüssel",
+        "privateKeyFileLabel": "Private PEM-Schlüsseldatei hochladen",
+        "passphrase": "Schlüssel-Passphrase (optional)",
+        "digest": "Hash-Algorithmus",
+        "reason": "Grund (optional)",
+        "location": "Ort (optional)",
+        "fileTooLarge": "Die Zertifikatsdatei überschreitet das zulässige Größenlimit."
+      },
+      "redact": {
+        "preset": "Erkennungsprofil",
+        "presetNone": "Keines (nur eigene Muster)",
+        "presetPii": "PII (E-Mails, Telefonnummern, Ausweis- und Kartendaten)",
+        "presetStrict": "Streng (PII + Daten und Kennungen)",
+        "patterns": "Zu schwärzende Muster (eins pro Zeile)",
+        "patternsHint": "VERTRAULICH\nKonto #1234",
+        "patternsHelp": "Passender Text wird dauerhaft aus den PDF-Inhaltsströmen entfernt.",
+        "pages": "Seiten (optional)",
+        "overlayText": "Ersatztext (optional)",
+        "caseSensitive": "Groß-/Kleinschreibung beachten",
+        "stripMetadata": "Dokument-Metadaten entfernen"
+      },
+      "metadata": {
+        "help": "Gib Werte für Felder ein, die in PDF-, JPEG-, PNG-, WebP-, TIFF-, MP4- oder MP3-Dateien geschrieben werden sollen.",
+        "fields": {
+          "title": "Titel",
+          "author": "Autor",
+          "subject": "Betreff",
+          "keywords": "Schlagwörter",
+          "artist": "Künstler",
+          "copyright": "Urheberrecht",
+          "description": "Beschreibung"
+        }
+      },
+      "thumbnail": {
+        "format": "Ausgabeformat",
+        "fit": "Anpassung",
+        "fits": {
+          "inside": "Einpassen (Seitenverhältnis wahren)",
+          "cover": "Ausfüllen (zuschneiden)",
+          "contain": "Enthalten",
+          "fill": "Auf Zielgröße strecken",
+          "outside": "Außen anpassen"
+        },
+        "width": "Breite (px)",
+        "height": "Höhe (px)",
+        "page": "Dokumentseite (optional)",
+        "at": "Video-Zeitpunkt (Sekunden oder HH:MM:SS)"
       },
       "pages": {
         "label": "Seitenzahlen oder Bereiche",
@@ -1572,11 +2159,16 @@
     "watermarkPdf": "PDF-Wasserzeichen",
     "extractPdfPages": "PDF-Seiten extrahieren",
     "deletePdfPages": "PDF-Seiten löschen",
+    "signPdf": "PDF signieren",
+    "redactPdf": "PDF schwärzen",
+    "editMetadata": "Metadaten bearbeiten",
+    "createThumbnail": "Thumbnail erstellen",
     "saveWebsiteAsPdf": "Website als PDF",
     "websitePngScreenshot": "Website-PNG-Screenshot",
     "websiteJpgScreenshot": "Website-JPG-Screenshot",
     "formats": "Formate",
     "apiDocs": "API-Docs",
+    "jobBuilder": "Auftrags-Editor",
     "dashboard": "Dashboard",
     "aboutUs": "Über uns",
     "privacy": "Datenschutz",
@@ -1704,6 +2296,22 @@
       "title": "PDF-Seiten löschen",
       "description": "Entferne ausgewählte Seiten online aus einem PDF."
     },
+    "signPdf": {
+      "title": "PDF signieren",
+      "description": "Signiere ein PDF digital mit einem PKCS#12- oder PEM-Zertifikat, ohne private Schlüssel zu speichern."
+    },
+    "redactPdf": {
+      "title": "PDF schwärzen",
+      "description": "Entferne vertrauliche Textmuster und Metadaten dauerhaft online aus einem PDF."
+    },
+    "editMetadata": {
+      "title": "Datei-Metadaten bearbeiten",
+      "description": "Bearbeite Titel, Autor, Urheberrecht und beschreibende Metadaten in PDF-, Bild-, Audio- oder Videodateien."
+    },
+    "createThumbnail": {
+      "title": "Thumbnail erstellen",
+      "description": "Erstelle skalierte PNG-, JPG- oder WebP-Thumbnails aus Bildern, Videos oder Dokumenten online."
+    },
     "saveWebsiteAsPdf": {
       "title": "Website als PDF speichern",
       "description": "Speichere eine öffentliche Webseite anhand ihrer Adresse als PDF."
@@ -1781,6 +2389,7 @@
       "bad-request": "Die Anfrage konnte nicht gelesen werden. Prüfe die Angaben und versuche es erneut.",
       "unauthorized": "Melde dich an, um fortzufahren.",
       "forbidden": "Diese Aktion ist für dein Konto nicht erlaubt.",
+      "sandbox-route-not-allowed": "Sandbox-API-Schlüssel sind auf dieser Route nicht zulässig. Verwende einen Live-API-Schlüssel oder einen für Sandbox freigegebenen Endpunkt.",
       "not-found": "Dieser Eintrag existiert nicht mehr.",
       "method-not-allowed": "Diese Anfrage kann auf diesem Weg nicht gesendet werden.",
       "conflict": "Der aktuelle Zustand dieser Ressource erlaubt diese Aktion nicht.",
@@ -1816,6 +2425,7 @@
       "byos-credential-limit": "Dein Konto hat bereits die maximale Anzahl gespeicherter Speicher-Zugangsdaten erreicht. Lösche zuerst einen nicht mehr genutzten Eintrag.",
       "preset-limit": "Dein Konto hat bereits die maximale Anzahl gespeicherter Voreinstellungen erreicht. Lösche zuerst eine nicht mehr genutzte.",
       "watched-source-limit": "Dein Konto hat bereits die maximale Anzahl überwachter Quellen erreicht. Lösche zuerst eine nicht mehr genutzte.",
+      "signed-url-limit": "Dein Konto hat bereits die maximale Anzahl signierter URL-Basen erreicht. Lösche zuerst eine nicht mehr genutzte.",
       "graph-without-conversion": "Ein Auftrag benötigt mindestens eine Konvertierung. Füge einen Konvertierungsschritt zwischen Import und Export ein.",
       "task-name-invalid": "Ein Aufgabenname muss mit einem Kleinbuchstaben beginnen und darf nur Kleinbuchstaben, Ziffern, Bindestriche und Unterstriche bis 64 Zeichen enthalten.",
       "task-name-duplicate": "Zwei Aufgaben haben denselben Namen. Vergib für jede Aufgabe einen eindeutigen Namen.",

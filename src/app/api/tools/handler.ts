@@ -18,7 +18,7 @@ import type { User } from '@/lib/auth/types';
 import { storageProvider as s3Storage } from '@/lib/storage';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { eraseOwnedFile } from '@/lib/storage/retention-service';
-import { dispatchSyncWebTool, type SyncWebToolResult } from '@/lib/queue/wait-for-job';
+import { dispatchSyncWebTool, webToolResourceFormat, type SyncWebToolResult } from '@/lib/queue/wait-for-job';
 import { storeExtractedEntries } from '@/lib/tools/queued-tool-runner';
 import {
   assertToolInput,
@@ -117,13 +117,23 @@ async function runTool(req: NextRequest, caller: User, tool: WebTool, unit: Rese
     }
     assertToolUploadMetadata(tool, uploads);
     const options = parseToolOptions(tool, formText(body.form, 'options'));
+    if (tool === 'watermark') {
+      const watermarkImage = body.form.get('watermarkImage');
+      if (watermarkImage instanceof Blob && watermarkImage.size > 0) {
+        if (watermarkImage.size > 5 * 1024 * 1024) {
+          throw new WebToolRefusal(413, 'input_over_limit', 'Watermark image exceeds 5 MiB limit.');
+        }
+        const imageBase64 = Buffer.from(await watermarkImage.arrayBuffer()).toString('base64');
+        options.watermark = { ...(options.watermark ?? {}), type: 'image', image: imageBase64 };
+      }
+    }
     trace.keepPrivate(uploads.map((upload) => upload.name), {});
     const files: WebToolFile[] = await Promise.all(
       uploads.map(async (upload) => ({ name: upload.name, buffer: Buffer.from(await upload.arrayBuffer()) }))
     );
     assertToolInput(tool, files);
 
-    const source = tool === 'archive-extract' || tool === 'archive-create' ? 'zip' : 'pdf';
+    const source = webToolResourceFormat(tool, files[0]?.name);
     const toolStartedAt = Date.now();
     const deadlineMs = syncDeadlineMs(conversionDeadlineMs({ tier: caller.tier, sourceFormat: source, targetFormat: source, inputBytes: trace.bytes }));
     const output = await runUnderDeadline(req, deadlineMs, (limits) => {

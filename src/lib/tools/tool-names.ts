@@ -1,9 +1,11 @@
-// No imports: the OpenAPI document, the routes and the interface all read these names.
+import type { PdfRedactOptions, PdfSignOptions } from '../pdf-postprocess-types';
+
+// No imports beyond type-only declarations: OpenAPI, routes, and client components read these constants cleanly.
 
 /**
  * The tools of the web application that work on several files or on the pages of one: each is one run, charged one
  * conversion, and runs the code of the job graph node of the same name (`merge`, `archive.create`, `archive.extract`,
- * `pdf.split-pages`, `pdf.rotate-pages`).
+ * `pdf.split-pages`, `pdf.rotate-pages`, `pdf.sign`, `pdf.redact`, `metadata.write`, `thumbnail`).
  */
 export const WEB_TOOLS = [
   'merge',
@@ -16,6 +18,10 @@ export const WEB_TOOLS = [
   'watermark',
   'extract-pages',
   'delete-pages',
+  'sign-pdf',
+  'redact-pdf',
+  'edit-metadata',
+  'create-thumbnail',
 ] as const;
 export type WebTool = (typeof WEB_TOOLS)[number];
 
@@ -30,9 +36,13 @@ export const MAX_EXTRACTED_ENTRIES = 1000;
 export const MAX_EXTRACTED_BYTES = 32 * 1024 * 1024;
 /** The most bytes the file a tool answers may hold. */
 export const MAX_TOOL_OUTPUT_BYTES = 64 * 1024 * 1024;
-/** The longest `options` field a tool run takes. */
+/** The longest `options` field a standard tool run takes. */
 export const MAX_TOOL_OPTIONS_CHARS = 8 * 1024;
+/** The longest `options` field allowed when embedding watermark images or signing certificates. */
+export const MAX_TOOL_ATTACHMENT_OPTIONS_CHARS = 8 * 1024 * 1024;
 
+export type MetadataEditScalar = string | string[] | number | null;
+export type MetadataEditsMap = Record<string, MetadataEditScalar>;
 
 /** The tool's own options, as the `options` field of a request carries them. */
 export interface WebToolOptions {
@@ -57,9 +67,13 @@ export interface WebToolOptions {
   };
   unlock?: { password?: string; confirmEditRights?: boolean };
   watermark?: {
+    type?: 'text' | 'image';
     text?: string;
     fontSize?: number;
     fontColor?: string;
+    image?: string;
+    imageType?: 'png' | 'jpeg';
+    scale?: number;
     opacity?: number;
     rotation?: number;
     position?:
@@ -80,6 +94,17 @@ export interface WebToolOptions {
   };
   extractPages?: { pages?: string; password?: string; confirmEditRights?: boolean };
   deletePages?: { pages?: string; password?: string; confirmEditRights?: boolean };
+  sign?: PdfSignOptions & { password?: string; confirmEditRights?: boolean };
+  redact?: PdfRedactOptions & { password?: string; confirmEditRights?: boolean };
+  metadata?: { set?: MetadataEditsMap; password?: string; confirmEditRights?: boolean };
+  thumbnail?: {
+    format?: 'png' | 'jpg' | 'webp';
+    width?: number;
+    height?: number;
+    fit?: 'cover' | 'contain' | 'fill' | 'inside' | 'outside';
+    page?: number;
+    at?: string;
+  };
   password?: string;
   confirmEditRights?: boolean;
   pages?: string;
@@ -89,6 +114,8 @@ export interface WebToolOptions {
 export function defaultToolOptions(tool: WebTool): WebToolOptions {
   if (tool === 'archive-create') return { format: 'zip' };
   if (tool === 'rotate') return { rotate: { rotation: 90 } };
+  if (tool === 'create-thumbnail') return { thumbnail: { format: 'png', width: 320, height: 320, fit: 'inside' } };
+  if (tool === 'redact-pdf') return { redact: { preset: 'pii', stripMetadata: true } };
   return {};
 }
 
@@ -96,10 +123,14 @@ export function defaultToolOptions(tool: WebTool): WebToolOptions {
 export const TOOLS_WITH_OPTIONS: ReadonlySet<WebTool> = new Set<WebTool>([
   'archive-create',
   'archive-extract',
+  'create-thumbnail',
   'delete-pages',
+  'edit-metadata',
   'extract-pages',
   'protect',
+  'redact-pdf',
   'rotate',
+  'sign-pdf',
   'split',
   'unlock',
   'watermark',

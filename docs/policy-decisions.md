@@ -618,6 +618,7 @@ Security
 567. [Migrate to ESLint 9 flat config, enable noImplicitOverride, and raise TypeScript target to ES2022](#567-migrate-to-eslint-9-flat-config-enable-noimplicitoverride-and-raise-typescript-target-to-es2022)
 568. [Switch OCI deploy DATA_ROOT and Redis backup defaults to /var/lib/filefairy-data](#568-switch-oci-deploy-data_root-and-redis-backup-defaults-to-varlibfilefairy-data)
 569. [Add inline base64 and raw imports, expanded metadata write formats, HMAC signed URLs, Sandbox API mode, Swift storage adapter, 36 OCR languages, and official CLI](#569-add-inline-base64-and-raw-imports-expanded-metadata-write-formats-hmac-signed-urls-sandbox-api-mode-swift-storage-adapter-36-ocr-languages-and-official-cli)
+570. [Add dashboard management tabs, bounded result preview modal, complete API docs, interactive job builder, image watermark mode, and four dedicated PDF and media tools](#570-add-dashboard-management-tabs-bounded-result-preview-modal-complete-api-docs-interactive-job-builder-image-watermark-mode-and-four-dedicated-pdf-and-media-tools)
 
 ---
 
@@ -16695,3 +16696,43 @@ Security
   - **Bundling third-party CLI parsing libraries in `sdk/cli/`**: Rejected so `filefairy-cli` maintains zero runtime dependencies and zero transitive supply-chain surface.
 - **Verified by**: `tests/import-inline-operations.test.ts`, `tests/metadata-write-expanded-formats.test.ts`, `tests/signed-urls-api.test.ts`, `tests/sandbox-api-mode.test.ts`, `tests/swift-storage-adapter.test.ts`, `tests/filefairy-cli.test.ts`, `tests/graph-validator-ssot.test.ts`, `tests/openapi-route-parity.test.ts`, `tests/api-contract-drift.test.ts`, `tests/api-response-openapi-contract.test.ts`, `tests/openbeta-commercial-polish.test.ts`, `tests/worker-native-engines-and-api-dx.test.ts`, `tests/secret-masking-queue.test.ts`, `tests/auth-and-api-keys.test.ts`, `tests/ci-parity-families.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npx tsc --noEmit`, `npm run lint`, `npm run licenses:check`, `npm run sdk:check`, `npm run guard:lockfile`, `npm run guard:anti-cheat`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, `scripts/guard-code-smells.ts --check-base`, `npm run build:worker`, `npx next build`, and `scripts/ci-parity-families.mjs`.
 - **Revisit when**: High-throughput MP4 metadata edits justify an in-process clean-room ISOBMFF atom rewriter, or public CLI distribution requires standalone binary packaging.
+
+---
+
+## 570. Add dashboard management tabs, bounded result preview modal, complete API docs, interactive job builder, image watermark mode, and four dedicated PDF and media tools
+
+- **Status**: Implemented (QA request for complete web console and tool parity), decided 2026-12-13 (extends entries 456, 457, 546, 547, 559, 560, and 569).
+- **Decision**:
+  1. **Dashboard backend management (`src/components/dashboard/**`, `src/hooks/useDashboard*.ts`)**:
+     - Keep existing tab IDs (`api`, `files`, `dlq`, `usage`, `security`) and add `automation` and `integrations` tabs with full arrow, `Home`, and `End` keyboard navigation.
+     - Add sandbox key creation and badges (`sandbox: boolean`), key edit (`PATCH /api/keys/[id]`), key rotation (`POST /api/keys/[id]/rotate`) with grace-window expiry, webhook secret rotation (`POST /api/v1/webhooks/secrets/rotate`) without console logging, active and recent job management (`GET /api/v1/jobs?limit=20`, `DELETE /api/v1/jobs/[id]`), presets and watched storage sources CRUD/toggle/poll in `AutomationPanel`, and multi-provider BYOS credentials (`s3`, `gcs`, `azure-blob`, `sftp`, `webdav`, `swift`, `http`), signed URL bases, and sandbox file hashes in `IntegrationsPanel`.
+     - Load jobs, presets, watched sources, credentials, signed URL bases, and sandbox hashes lazily when the corresponding tab becomes active, so initial `/dashboard` mount issues no extra reads.
+  2. **Bounded in-browser result preview (`src/components/workbench/ResultPreviewModal.tsx`, `QueueItemRow.tsx`)**:
+     - Offer an accessible Show button (minimum `44x44px` tap target) only when `targetFormat` belongs to the safe allowlist (`png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp`, `avif`, `pdf`, `mp4`, `webm`, `mp3`, `wav`, `ogg`, `txt`, `md`, `json`, `csv`, `xml`) and `resultUrl` passes `blob:`, relative path, or `http:`/`https:` validation.
+     - Render PDF inside `<iframe sandbox="">`, plain text via a bounded `128 KiB` UTF-8 `ReadableStream` reader inside escaped `<pre>` nodes, and images, audio, and video via native media elements. Never render untrusted HTML or SVG inline, and close via Escape, backdrop pointer click, or close button with focus restoration.
+  3. **Complete `/api-docs` reference (`src/components/api-docs/topics.ts`, `TopicNav.tsx`)**:
+     - Document `GET /api/v1/jobs/{id}/wait` in `jobs` and add six reference topics (`presets`, `watched-sources`, `storage-credentials`, `signed-urls`, `sandbox`, `webhooks`) across all five locales without `<input>` controls or client-side drift.
+  4. **Interactive Job Builder (`src/app/[locale]/job-builder/page.tsx`, `src/components/pages/JobBuilderPageView.tsx`, `src/components/job-builder/**`)**:
+     - Compose multi-step named DAG tasks (`import/*`, `capture/website`, processing tasks, `export/*`), live JSON preview, copyable `cURL`, `filefairy-sdk` TypeScript, `filefairy` Python, and `filefairy` CLI snippets, and live browser submission to `POST /api/v1/jobs` with status polling and sign-in redirect prompts on HTTP 401.
+  5. **Image watermark mode and four dedicated tools (`src/lib/tools/**`, `src/app/api/tools/**`, `src/components/tools/**`)**:
+     - Extend `/watermark-pdf` to support PNG and JPEG image overlays alongside text watermarks, bound watermark image data URLs to `5 MiB` (max `8 MiB` serialized options for watermark and signing payloads while preserving the standard `8192` character cap on standard tools), and wire `sign-pdf`, `redact-pdf`, `edit-metadata`, and `create-thumbnail` directly into existing `signPdf`, `redactPdf`, `writeMetadata`, and `thumbnailPlan` plus `dispatchEngine` backends without persisting signing private keys.
+- **Three-tier OSS and clean-room reference check**:
+
+| Component | Candidate repository | Stars | License | Pin / version | Decision |
+| --- | --- | --- | --- | --- | --- |
+| Accessible modal dialog and focus return | Native HTML `<dialog>` + existing `useModalDialog` | N/A | Standard DOM / MIT in-repo | Existing hook | Adopted (Tier 2): reused `useModalDialog` with `aria-modal="true"` and explicit focus restoration |
+| Bounded text preview stream reader | Web `ReadableStream` + `TextDecoder` | N/A | Standard Web API | Browser runtime | Adopted (Tier 3): wrote clean-room `128 KiB` chunk reader with abort cancellation |
+| PDF image watermark & page signing/redaction | `Hopding/pdf-lib`, `FFmpeg/FFmpeg`, `lovell/sharp` | 7k+ / 48k+ / 30k+ | MIT / Apache-2.0 / LGPL CLI | Installed project packages | Adopted (Tier 2): reused `applyPdfWatermark`, `signPdf`, `redactPdf`, `writeMetadata`, and `thumbnailPlan` |
+| DAG JSON and multi-language snippet builder | Pure builder module (`job-builder-snippets.ts`) | N/A | In-repo | Tested against `sdk/*` manifests | Adopted (Tier 3): emits exact `filefairy-sdk`, Python `filefairy`, and CLI `filefairy` invocations with zero runtime dependencies |
+| Web UI iconography | `lucide-icons/lucide` | 15k+ | ISC | Installed dependency | Adopted (Tier 2): extended `TopicNav`, `Header`, `MobileMenu`, and dashboard tabs cleanly |
+
+- **Why**:
+  - Exposes all backend capabilities shipped in entry 569 through accessible web controls while enforcing fail-closed preview allowlists, byte caps, zero private-key persistence, zero lazy initial dashboard fetch regression, and single-owner engine dispatch.
+- **Trade-offs**:
+  - `watermark` and `sign-pdf` tool routes permit `MAX_TOOL_ATTACHMENT_OPTIONS_CHARS` (`8 MiB`) to carry client-selected PNG/JPEG logos or PKCS#12/PEM bundles inline without adding server-side credential storage, while all other tool routes keep the stricter `8 KiB` options limit.
+  - `ResultPreviewModal` excludes HTML and SVG from preview rather than embedding a client-side sanitizer inside an interactive modal, eliminating stored/reflected script execution risks in browser preview.
+- **Alternatives rejected**:
+  - **Adding third-party React modal or code-editor libraries (`@monaco-editor/react`, `react-syntax-highlighter`)**: Rejected to keep client bundle weight flat and avoid transitive supply-chain additions when semantic `<pre>` blocks and form controls meet accessibility and parity goals.
+  - **Storing user uploaded signing keys or private keys in Redis for reuse**: Rejected fail-closed; signing credentials remain single-request in memory and are discarded when the request completes.
+- **Verified by**: `tests/phase3-dashboard-and-preview.test.ts`, `tests/phase3-job-builder-and-tools.test.ts`, `tests/api-docs-pages.test.ts`, `tests/tool-pages.test.ts`, `tests/web-tools-route.test.ts`, `tests/tool-client.test.ts`, `tests/web-font-licenses.test.ts`, `tests/i18n-messages.test.ts`, `tests/i18n-client-messages.test.ts`, `tests/dashboard-fetch-once.test.ts`, `tests/dashboard-fresh-data.test.ts`, `tests/openapi-web-tools-contract.test.ts`, `tests/openapi-route-parity.test.ts`, `tests/error-inventory.test.ts`, `tests/ci-parity-families.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npx tsc --noEmit`, `npm run lint`, `npm run licenses:check`, `npm run sdk:check`, `npm run guard:lockfile`, `npm run guard:anti-cheat`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, `scripts/guard-code-smells.ts --check-base`, `npm run build:worker`, `npx next build`, `scripts/ci-parity-families.mjs`, and Playwright multi-viewport verification captures.
+- **Revisit when**: Browser-native PDF/SVG preview sandboxing or multi-step persistent credential references on `/job-builder` require dedicated client sandboxes or storage pickers.

@@ -29,7 +29,37 @@
       "jobs": {
         "nav": "Tâches",
         "title": "Tâches",
-        "lead": "Créez, consultez, listez et annulez des tâches de conversion."
+        "lead": "Créez, consultez, listez, attendez et annulez des tâches de conversion."
+      },
+      "presets": {
+        "nav": "Préréglages",
+        "title": "Préréglages",
+        "lead": "Enregistrez des options de conversion et des chaînes de tâches réutilisables."
+      },
+      "watched-sources": {
+        "nav": "Sources surveillées",
+        "title": "Sources surveillées",
+        "lead": "Convertissez automatiquement les nouveaux fichiers déposés sous un préfixe de stockage distant."
+      },
+      "storage-credentials": {
+        "nav": "Identifiants de stockage",
+        "title": "Identifiants de stockage",
+        "lead": "Enregistrez des identifiants cloud et distants chiffrés sans transmettre de secrets à chaque requête."
+      },
+      "signed-urls": {
+        "nav": "URL signées",
+        "title": "URL signées",
+        "lead": "Créez et exécutez des liens de conversion authentifiés par signature dans l'URL."
+      },
+      "sandbox": {
+        "nav": "Sandbox",
+        "title": "Sandbox",
+        "lead": "Enregistrez des empreintes de fichiers de test convertibles sans consommer de crédits."
+      },
+      "webhooks": {
+        "nav": "Webhooks",
+        "title": "Webhooks",
+        "lead": "Renouvelez les secrets de signature webhook avec une période de grâce."
       },
       "uploads": {
         "nav": "Envois",
@@ -230,6 +260,102 @@
         "title": "Annuler une tâche",
         "lead": "Arrête une tâche en attente ou en cours. Une tâche annulée n'est pas facturée."
       },
+      "wait-for-a-job": {
+        "title": "Attendre une tâche",
+        "lead": "Maintient l'attente jusqu'à la fin d'une tâche et renvoie son résultat."
+      },
+      "create-a-preset": {
+        "title": "Créer un préréglage",
+        "lead": "Enregistre un préréglage de conversion ou de graphe de tâches réutilisable."
+      },
+      "list-presets": {
+        "title": "Lister les préréglages",
+        "lead": "Liste les préréglages de conversion enregistrés sur le compte."
+      },
+      "show-a-preset": {
+        "title": "Afficher un préréglage",
+        "lead": "Consulte un préréglage enregistré par son identifiant."
+      },
+      "update-a-preset": {
+        "title": "Mettre à jour un préréglage",
+        "lead": "Met à jour le nom ou la configuration d'un préréglage existant."
+      },
+      "delete-a-preset": {
+        "title": "Supprimer un préréglage",
+        "lead": "Supprime un préréglage enregistré."
+      },
+      "create-a-watched-source": {
+        "title": "Créer une source surveillée",
+        "lead": "Associe un identifiant enregistré et un préréglage pour convertir automatiquement les nouveaux fichiers."
+      },
+      "list-watched-sources": {
+        "title": "Lister les sources surveillées",
+        "lead": "Liste toutes les sources surveillées configurées sur le compte."
+      },
+      "show-a-watched-source": {
+        "title": "Afficher une source surveillée",
+        "lead": "Renvoie la configuration et le dernier bilan d'analyse d'une source surveillée."
+      },
+      "update-a-watched-source": {
+        "title": "Mettre à jour une source surveillée",
+        "lead": "Active, désactive ou modifie l'intervalle et les filtres d'une source surveillée."
+      },
+      "delete-a-watched-source": {
+        "title": "Supprimer une source surveillée",
+        "lead": "Supprime une source surveillée et arrête sa vérification automatique."
+      },
+      "poll-a-watched-source": {
+        "title": "Vérifier une source surveillée",
+        "lead": "Déclenche une analyse immédiate sans attendre le prochain intervalle."
+      },
+      "create-storage-credentials": {
+        "title": "Créer des identifiants de stockage",
+        "lead": "Chiffre et enregistre des identifiants S3, GCS, Azure Blob, SFTP, WebDAV, Swift ou HTTP et renvoie un identifiant de référence."
+      },
+      "list-storage-credentials": {
+        "title": "Lister les identifiants de stockage",
+        "lead": "Liste les références enregistrées sans exposer les secrets."
+      },
+      "delete-storage-credentials": {
+        "title": "Supprimer des identifiants de stockage",
+        "lead": "Supprime une référence d'identifiants enregistrée."
+      },
+      "list-signed-urls": {
+        "title": "Lister les URL signées",
+        "lead": "Liste les bases d'URL signées enregistrées sur le compte."
+      },
+      "create-a-signed-url": {
+        "title": "Créer une URL signée",
+        "lead": "Crée une base d'URL signée et renvoie son <code>signingSecret</code> une seule fois."
+      },
+      "show-a-signed-url": {
+        "title": "Afficher une URL signée",
+        "lead": "Consulte la configuration et les métadonnées publiques d'une base d'URL signée."
+      },
+      "delete-a-signed-url": {
+        "title": "Supprimer une URL signée",
+        "lead": "Supprime une base d'URL signée et invalide les requêtes signées avec elle."
+      },
+      "run-a-signed-url": {
+        "title": "Exécuter une URL signée",
+        "lead": "Vérifie la signature de requête et lance une conversion ou une redirection à la demande."
+      },
+      "list-sandbox-hashes": {
+        "title": "Lister les empreintes sandbox",
+        "lead": "Liste les empreintes MD5 et SHA-256 autorisées pour les clés API sandbox."
+      },
+      "register-a-sandbox-hash": {
+        "title": "Enregistrer une empreinte sandbox",
+        "lead": "Ajoute une empreinte MD5 ou SHA-256 de fichier à la liste autorisée sandbox."
+      },
+      "delete-a-sandbox-hash": {
+        "title": "Supprimer une empreinte sandbox",
+        "lead": "Retire une empreinte de fichier de la liste autorisée sandbox."
+      },
+      "rotate-webhook-secret": {
+        "title": "Renouveler le secret webhook",
+        "lead": "Émet un nouveau secret de signature webhook tout en conservant l'ancien valide pendant le délai de grâce."
+      },
       "start-a-direct-upload": {
         "title": "Démarrer un envoi direct",
         "lead": "Démarre un envoi par morceaux et renvoie une URL d'envoi par morceau, valable 15 minutes."
@@ -405,9 +531,28 @@
         "api": "Clés API",
         "files": "Fichiers convertis",
         "dlq": "Webhooks en échec",
+        "automation": "Automatisation",
+        "integrations": "Intégrations",
         "usage": "Utilisation et limites",
         "security": "Sécurité"
       }
+    },
+    "jobs": {
+      "heading": "Tâches actives et récentes",
+      "intro": "Consultez les tâches asynchrones récentes, vérifiez les étiquettes ou annulez les tâches en cours.",
+      "refresh": "Actualiser les tâches",
+      "empty": "Aucune tâche de conversion récente.",
+      "columns": {
+        "job": "Tâche",
+        "status": "Statut",
+        "tag": "Étiquette",
+        "created": "Créée",
+        "actions": "Actions"
+      },
+      "cancel": "Annuler",
+      "delete": "Supprimer",
+      "cancelLabel": "Annuler la tâche {id}",
+      "deleteLabel": "Supprimer la tâche {id}"
     },
     "files": {
       "heading": "Fichiers récents",
@@ -474,6 +619,8 @@
         "never": "Aucune expiration"
       },
       "expiryNote": "Un webhook <code>key.expiring_soon</code> est envoyé 7 jours avant l'expiration.",
+      "sandboxLabel": "Clé de test Sandbox",
+      "sandboxHint": "Exécute des conversions jusqu'à 5 MiB sans déduire de crédits, limitées aux empreintes de fichiers Sandbox enregistrées.",
       "acceptTerms": "J'accepte les <link>conditions d'utilisation</link>.",
       "create": "Créer la clé API",
       "cancel": "Annuler",
@@ -482,6 +629,9 @@
         "copiedAnnouncement": "Clé secrète copiée.",
         "generatedAnnouncement": "Clé API créée.",
         "heading": "Clé API créée",
+        "rotatedHeading": "Clé API renouvelée",
+        "rotatedGraceUntil": "L'ancienne clé reste active jusqu'au {date}.",
+        "rotatedImmediate": "L'ancienne clé a été révoquée immédiatement.",
         "body": "Copiez cette clé secrète maintenant. Seul son empreinte est enregistrée et le secret ne sera plus affiché.",
         "inputLabel": "Clé secrète API générée",
         "copyLabel": "Copier la clé API générée",
@@ -504,8 +654,42 @@
           "lastUsed": "Dernier usage",
           "actions": "Actions"
         },
+        "sandboxBadge": "Sandbox",
         "allScopes": "toutes les portées (*)",
+        "editLabel": "Modifier la clé API {name}",
+        "rotateLabel": "Renouveler la clé API {name}",
         "deleteLabel": "Supprimer la clé API {name}"
+      },
+      "editDialog": {
+        "title": "Modifier la clé API",
+        "description": "Mettez à jour le nom, les portées, l'URL de webhook ou la liste d'IP autorisées.",
+        "close": "Fermer la fenêtre de modification",
+        "nameLabel": "Nom de la clé",
+        "scopesLabel": "Portées",
+        "scopesRequired": "Sélectionnez au moins une portée.",
+        "webhookLabel": "URL de webhook",
+        "webhookHint": "Laissez vide pour retirer l'URL de webhook configurée.",
+        "allowedIpsLabel": "IP ou plages CIDR autorisées",
+        "allowedIpsHint": "Liste séparée par des virgules d'IPv4, d'IPv6 ou de CIDR. Laissez vide pour autoriser toute IP.",
+        "cancel": "Annuler",
+        "save": "Enregistrer",
+        "saving": "Enregistrement..."
+      },
+      "rotateDialog": {
+        "title": "Renouveler la clé API",
+        "description": "Générez un nouveau secret pour \"{name}\" et définissez la durée de validité de la clé actuelle.",
+        "close": "Fermer la fenêtre de renouvellement",
+        "graceLabel": "Période de grâce pour l'ancienne clé",
+        "graceHint": "Les deux clés fonctionnent pendant la période de grâce pour assurer une transition fluide.",
+        "graceChoices": {
+          "oneHour": "1 heure (recommandé)",
+          "oneDay": "24 heures",
+          "sevenDays": "7 jours",
+          "immediate": "Immédiat (0 seconde)"
+        },
+        "cancel": "Annuler",
+        "confirm": "Renouveler la clé",
+        "rotating": "Renouvellement..."
       },
       "deleteDialog": {
         "title": "Supprimer la clé API",
@@ -569,6 +753,234 @@
         "copiedAnnouncement": "Charge utile du webhook copiée",
         "replay": "Renvoyer maintenant",
         "closeButton": "Fermer"
+      },
+      "rotateSecret": {
+        "heading": "Renouveler le secret de signature webhook",
+        "intro": "Générez un nouveau secret de signature HMAC pour une clé API ou un endpoint personnalisé sans interruption.",
+        "resultHeading": "Nouveau secret de signature webhook",
+        "resultOnce": "Copiez ce secret de signature maintenant. Il n'est affiché qu'une seule fois.",
+        "previousValidUntil": "L'ancien secret reste accepté jusqu'au {date}.",
+        "dismissResult": "Fermer le secret de signature",
+        "secretFieldLabel": "Secret de signature webhook renouvelé",
+        "copied": "Copié",
+        "copy": "Copier le secret",
+        "targetTypeLabel": "Type de cible",
+        "targetApiKey": "Clé API",
+        "targetEndpoint": "ID de l'endpoint",
+        "apiKeyLabel": "Clé API",
+        "endpointLabel": "ID de l'endpoint",
+        "graceLabel": "Période de grâce",
+        "graceChoices": {
+          "oneHour": "1 heure",
+          "oneDay": "24 heures",
+          "sevenDays": "7 jours"
+        },
+        "rotating": "Renouvellement...",
+        "submit": "Renouveler le secret webhook",
+        "failed": "Impossible de renouveler le secret webhook.",
+        "networkError": "La connexion a été interrompue lors du renouvellement du secret webhook."
+      }
+    },
+    "automation": {
+      "refresh": "Actualiser",
+      "errors": {
+        "load": "Impossible de charger les paramètres d'automatisation.",
+        "loadNetwork": "La connexion a été interrompue lors du chargement de l'automatisation.",
+        "createPreset": "Impossible d'enregistrer le préréglage.",
+        "deletePreset": "Impossible de supprimer le préréglage.",
+        "createWatch": "Impossible d'enregistrer la source surveillée.",
+        "updateWatch": "Impossible de mettre à jour la source surveillée.",
+        "pollWatch": "Impossible d'interroger la source surveillée.",
+        "deleteWatch": "Impossible de supprimer la source surveillée.",
+        "network": "La connexion a été interrompue. Réessayez."
+      },
+      "presets": {
+        "heading": "Préréglages de conversion",
+        "intro": "Enregistrez des options de conversion réutilisables ou des pipelines multi-étapes pour les tâches API et les sources surveillées.",
+        "add": "Nouveau préréglage",
+        "empty": "Aucun préréglage enregistré.",
+        "taskCount": "{count} tâches",
+        "deleteLabel": "Supprimer le préréglage {name}",
+        "columns": {
+          "name": "Préréglage",
+          "kind": "Type",
+          "spec": "Configuration",
+          "actions": "Actions"
+        },
+        "form": {
+          "nameLabel": "Nom du préréglage",
+          "namePlaceholder": "Archive PDF standard",
+          "kindLabel": "Type",
+          "kindConvert": "Conversion simple",
+          "kindTasks": "Pipeline de tâches nommées",
+          "descriptionLabel": "Description (optionnel)",
+          "sourceFormatLabel": "Format source (optionnel)",
+          "targetFormatLabel": "Format cible",
+          "tasksJsonLabel": "JSON des tâches",
+          "nameRequired": "Saisissez un nom de préréglage.",
+          "targetRequired": "Saisissez un format cible.",
+          "invalidJson": "Le JSON des tâches est invalide.",
+          "invalidTasksObject": "Le JSON des tâches doit être un objet JSON.",
+          "save": "Enregistrer le préréglage",
+          "cancel": "Annuler"
+        }
+      },
+      "watchedSources": {
+        "heading": "Sources de stockage surveillées",
+        "intro": "Convertissez automatiquement les nouveaux objets arrivant sous un préfixe de stockage distant enregistré.",
+        "add": "Nouvelle source surveillée",
+        "pollSummary": "{discovered} détecté(s), {triggered} tâche(s) lancée(s), {skipped} ignoré(s).",
+        "dismissFeedback": "Fermer le résumé d'analyse",
+        "empty": "Aucune source surveillée configurée.",
+        "active": "Actif",
+        "paused": "En pause",
+        "neverPolled": "Jamais analysé",
+        "pauseLabel": "Mettre {name} en pause",
+        "resumeLabel": "Reprendre {name}",
+        "pollNow": "Analyser maintenant",
+        "deleteLabel": "Supprimer la source surveillée {name}",
+        "columns": {
+          "name": "Nom",
+          "prefix": "Chemins",
+          "status": "Statut",
+          "lastPoll": "Dernière analyse",
+          "actions": "Actions"
+        },
+        "form": {
+          "noCredentialsHint": "Ajoutez d'abord des identifiants de stockage dans l'onglet Intégrations pour connecter une source surveillée.",
+          "nameLabel": "Nom de la source surveillée",
+          "namePlaceholder": "Factures entrantes",
+          "intervalLabel": "Intervalle d'analyse (secondes)",
+          "sourceCredentialLabel": "Identifiant source",
+          "sourcePrefixLabel": "Préfixe source",
+          "includeExtensionsLabel": "Extensions incluses (optionnel)",
+          "excludePrefixLabel": "Préfixe exclu (optionnel)",
+          "actionModeLabel": "Action de conversion",
+          "actionPreset": "Préréglage enregistré",
+          "actionFormat": "Format cible",
+          "presetLabel": "Préréglage",
+          "targetFormatLabel": "Format cible",
+          "destCredentialLabel": "Identifiant cible",
+          "destPrefixLabel": "Préfixe cible",
+          "seedExistingLabel": "Ignorer les objets existants lors de la première analyse",
+          "enabledLabel": "Activer l'analyse automatique",
+          "missingRequired": "Renseignez le nom ainsi que les identifiants source et cible.",
+          "presetRequired": "Sélectionnez un préréglage.",
+          "targetRequired": "Saisissez un format cible.",
+          "save": "Enregistrer la source",
+          "cancel": "Annuler"
+        }
+      }
+    },
+    "integrations": {
+      "refresh": "Actualiser",
+      "errors": {
+        "load": "Impossible de charger les paramètres d'intégration.",
+        "loadNetwork": "La connexion a été interrompue lors du chargement des intégrations.",
+        "createCredential": "Impossible d'enregistrer les identifiants de stockage.",
+        "deleteCredential": "Impossible de supprimer les identifiants de stockage.",
+        "createSignedUrl": "Impossible de créer la base d'URL signée.",
+        "deleteSignedUrl": "Impossible de supprimer la base d'URL signée.",
+        "createHash": "Impossible d'enregistrer l'empreinte Sandbox.",
+        "deleteHash": "Impossible de supprimer l'empreinte Sandbox.",
+        "network": "La connexion a été interrompue. Réessayez."
+      },
+      "credentials": {
+        "heading": "Identifiants de stockage",
+        "intro": "Chiffrez et stockez des identifiants cloud ou distants pour les réutiliser dans vos tâches et sources surveillées.",
+        "add": "Ajouter des identifiants",
+        "providerLabel": "Fournisseur de stockage",
+        "nameLabel": "Libellé (optionnel)",
+        "namePlaceholder": "Bucket S3 de production",
+        "ttlLabel": "Expire après (secondes, optionnel)",
+        "forcePathStyle": "Utiliser l'adressage path-style (S3)",
+        "secretWriteOnlyNote": "Les secrets sont chiffrés au repos et ne sont plus jamais affichés après l'enregistrement.",
+        "save": "Enregistrer les identifiants",
+        "cancel": "Annuler",
+        "empty": "Aucun identifiant de stockage enregistré.",
+        "noExpiry": "Aucune expiration",
+        "deleteLabel": "Supprimer l'identifiant {name}",
+        "columns": {
+          "name": "Libellé et ID",
+          "provider": "Fournisseur",
+          "created": "Créé",
+          "expires": "Expire",
+          "actions": "Actions"
+        },
+        "fields": {
+          "bucket": "Bucket",
+          "region": "Région",
+          "accessKeyId": "ID de clé d'accès",
+          "secretAccessKey": "Clé d'accès secrète",
+          "endpoint": "URL d'endpoint personnalisée (optionnel)",
+          "sessionToken": "Jeton de session (optionnel)",
+          "serviceAccountKeyJson": "JSON de compte de service",
+          "projectId": "ID du projet",
+          "clientEmail": "E-mail client",
+          "privateKey": "Clé privée",
+          "storageAccount": "Compte de stockage",
+          "containerName": "Nom du conteneur",
+          "accountKey": "Clé du compte",
+          "sasToken": "Jeton SAS",
+          "connectionString": "Chaîne de connexion",
+          "host": "Hôte",
+          "port": "Port",
+          "username": "Nom d'utilisateur",
+          "password": "Mot de passe",
+          "passphrase": "Phrase secrète de clé (optionnel)",
+          "basePath": "Chemin de base (optionnel)",
+          "url": "URL d'endpoint",
+          "container": "Conteneur",
+          "storageUrl": "URL de stockage",
+          "authToken": "Jeton d'authentification",
+          "authUrl": "URL d'authentification",
+          "projectName": "Nom du projet",
+          "bearerToken": "Jeton Bearer (optionnel)"
+        }
+      },
+      "signedUrls": {
+        "heading": "Bases d'URL signées",
+        "intro": "Créez des bases de signature pour autoriser des URL de conversion à la demande via des signatures HMAC.",
+        "add": "Nouvelle URL signée",
+        "createdHeading": "URL signée créée : {name}",
+        "secretOnce": "Copiez ce secret de signature maintenant. Il ne pourra plus être affiché.",
+        "dismissBanner": "Fermer le bandeau d'URL signée",
+        "baseUrlLabel": "Endpoint d'exécution de l'URL signée",
+        "copied": "Copié",
+        "copyUrl": "Copier l'URL",
+        "secretFieldLabel": "Secret de signature",
+        "copySecret": "Copier le secret",
+        "nameLabel": "Nom",
+        "namePlaceholder": "Pipeline public de miniatures",
+        "cacheTtlLabel": "TTL max. du cache (secondes)",
+        "allowedOpsLabel": "Opérations autorisées (optionnel)",
+        "save": "Créer l'URL signée",
+        "cancel": "Annuler",
+        "empty": "Aucune base d'URL signée créée.",
+        "deleteLabel": "Supprimer l'URL signée {name}",
+        "columns": {
+          "name": "Nom",
+          "basePath": "Chemin d'exécution",
+          "cacheTtl": "Cache max.",
+          "actions": "Actions"
+        }
+      },
+      "sandboxHashes": {
+        "heading": "Empreintes de fichiers Sandbox",
+        "intro": "Enregistrez les empreintes MD5 ou SHA-256 que les clés API Sandbox peuvent convertir pour test jusqu'à 5 MiB.",
+        "hashLabel": "Empreinte MD5 ou SHA-256",
+        "labelField": "Libellé (optionnel)",
+        "labelPlaceholder": "exemple-facture.pdf",
+        "add": "Enregistrer l'empreinte",
+        "empty": "Aucune empreinte Sandbox enregistrée.",
+        "deleteLabel": "Supprimer l'empreinte Sandbox {hash}",
+        "columns": {
+          "hash": "Empreinte",
+          "algorithm": "Algorithme",
+          "label": "Libellé",
+          "created": "Ajoutée",
+          "actions": "Actions"
+        }
       }
     },
     "usage": {
@@ -623,6 +1035,10 @@
           "watermark": "Filigrane PDF",
           "extractPages": "Extraire des pages",
           "deletePages": "Supprimer des pages",
+          "signPdf": "Signer PDF",
+          "redactPdf": "Biffer PDF",
+          "editMetadata": "Modifier métadonnées",
+          "createThumbnail": "Créer une miniature",
           "captureWebsite": "Capture de site web"
         },
         "pair": "{from} vers {to}",
@@ -695,6 +1111,14 @@
       "deleteKey": "Impossible de supprimer la clé API. Réessayez dans un instant.",
       "deleteKeyGone": "Cette clé API n'existe plus.",
       "deleteKeyNetwork": "La connexion a été interrompue et la clé API n'a pas été supprimée. Réessayez.",
+      "editKey": "Impossible de mettre à jour la clé API. Vérifiez les valeurs et réessayez.",
+      "editKeyNetwork": "La connexion a été interrompue et la clé API n'a pas été mise à jour. Réessayez.",
+      "rotateKey": "Impossible de renouveler la clé API. Réessayez dans un instant.",
+      "rotateKeyNetwork": "La connexion a été interrompue et la clé API n'a pas été renouvelée. Réessayez.",
+      "loadJobs": "Impossible de charger les tâches récentes. Réessayez dans un instant.",
+      "loadJobsNetwork": "La connexion a été interrompue lors du chargement des tâches.",
+      "cancelJob": "Impossible d'annuler ou de supprimer la tâche.",
+      "cancelJobNetwork": "La connexion a été interrompue lors de la mise à jour de la tâche.",
       "signOutNetwork": "La connexion a été interrompue et la déconnexion n'a pas abouti. Réessayez."
     },
     "emailNotice": {
@@ -908,7 +1332,8 @@
       "pdfTools": "Outils PDF",
       "archives": "Archives",
       "compressImages": "Compresser des images",
-      "websiteCapture": "Capture web"
+      "websiteCapture": "Capture web",
+      "utilities": "Utilitaires"
     },
     "menuLabel": "Menu de navigation",
     "openMenu": "Ouvrir le menu",
@@ -992,6 +1417,26 @@
       "deletePdfPages": {
         "fileInputLabel": "Sélectionner un PDF pour supprimer des pages",
         "heading": "Sélectionnez le PDF dont supprimer des pages",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "signPdf": {
+        "fileInputLabel": "Sélectionner un PDF à signer",
+        "heading": "Sélectionnez le PDF à signer",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "redactPdf": {
+        "fileInputLabel": "Sélectionner un PDF à biffer",
+        "heading": "Sélectionnez le PDF à biffer",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "editMetadata": {
+        "fileInputLabel": "Sélectionner un fichier pour modifier les métadonnées",
+        "heading": "Sélectionnez un fichier pour modifier ses métadonnées",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "createThumbnail": {
+        "fileInputLabel": "Sélectionner un fichier pour créer une miniature",
+        "heading": "Sélectionnez un fichier pour créer une miniature",
         "selectFile": "Sélectionner un fichier"
       }
     },
@@ -1161,6 +1606,63 @@
     "pricing": {
       "title": "Tarifs | FileFairy",
       "description": "FileFairy est gratuit. Découvrez les crédits, le quota journalier gratuit, les packs, abonnements et limites de chaque offre."
+    },
+    "jobBuilder": {
+      "title": "Constructeur de tâches | FileFairy",
+      "description": "Composez de manière interactive des graphes de tâches de conversion multi-étapes et exportez le code cURL, TypeScript, Python ou CLI."
+    }
+  },
+  "jobBuilder": {
+    "title": "Constructeur interactif de tâches",
+    "lead": "Composez des tâches nommées d'importation, de conversion, de traitement et d'exportation dans une seule requête API.",
+    "tasksHeading": "Tâches du pipeline",
+    "addTask": "Ajouter une tâche",
+    "tagLabel": "Étiquette de tâche (optionnel)",
+    "previewHeading": "Charge utile et extraits de code",
+    "tabsLabel": "Formats de sortie",
+    "tabs": {
+      "json": "JSON",
+      "curl": "cURL",
+      "typescript": "TypeScript SDK",
+      "python": "Python SDK",
+      "cli": "CLI"
+    },
+    "copy": "Copier",
+    "copied": "Copié",
+    "taskCard": {
+      "stepNumber": "Tâche {index}",
+      "moveUp": "Monter {name}",
+      "moveDown": "Descendre {name}",
+      "remove": "Supprimer {name}",
+      "nameLabel": "Nom de la tâche",
+      "operationLabel": "Opération",
+      "groups": {
+        "import": "Importation et capture",
+        "process": "Traitement et conversion",
+        "export": "Exportation"
+      },
+      "urlLabel": "URL source",
+      "inlineContentLabel": "Contenu intégré (UTF-8 ou Base64)",
+      "inputLabel": "Tâche(s) d'entrée",
+      "selectInput": "Sélectionnez une tâche d'entrée",
+      "outputFormatLabel": "Format de sortie",
+      "filenameLabel": "Nom de fichier de sortie (optionnel)",
+      "credentialRefLabel": "Référence d'identifiant (optionnel)",
+      "prefixLabel": "Préfixe (optionnel)",
+      "directoryLabel": "Répertoire (optionnel)",
+      "optionsJsonLabel": "Options de tâche JSON (optionnel)"
+    },
+    "run": {
+      "button": "Exécuter la tâche",
+      "running": "Exécution en cours...",
+      "submitFailed": "Impossible de démarrer la tâche.",
+      "pollFailed": "Impossible de vérifier l'état de la tâche.",
+      "jobFailed": "La tâche a échoué.",
+      "timedOut": "Délai dépassé lors de l'attente de la tâche.",
+      "networkError": "La connexion a été interrompue. Réessayez.",
+      "signInRequired": "Connectez-vous pour exécuter des tâches réelles depuis le navigateur.",
+      "signInAction": "Se connecter pour exécuter",
+      "downloadItem": "Télécharger la sortie {index}"
     }
   },
   "options": {
@@ -1434,7 +1936,18 @@
       "options": "Options",
       "emptyFile": "Ce fichier est vide (0 octet) et ne peut pas être converti.",
       "unsupportedFormat": "Les fichiers {format} ne sont pas pris en charge pour la conversion.",
-      "unsupportedFile": "Ce type de fichier n'est pas pris en charge pour la conversion."
+      "unsupportedFile": "Ce type de fichier n'est pas pris en charge pour la conversion.",
+      "show": "Aperçu",
+      "showLabel": "Afficher l'aperçu de {name}"
+    },
+    "preview": {
+      "title": "Aperçu",
+      "close": "Fermer l'aperçu",
+      "download": "Télécharger",
+      "loading": "Chargement de l'aperçu...",
+      "failed": "Impossible de charger l'aperçu. Téléchargez le fichier pour le consulter.",
+      "truncated": "Seuls les premiers {maxKiB} Kio de texte sont affichés.",
+      "unsupported": "L'aperçu n'est pas disponible pour ce format."
     },
     "label": "Fichiers à convertir"
   },
@@ -1450,7 +1963,11 @@
       "unlock": "Déverrouiller",
       "watermark": "Filigrane",
       "extract-pages": "Extraire des pages",
-      "delete-pages": "Supprimer des pages"
+      "delete-pages": "Supprimer des pages",
+      "sign-pdf": "Signer PDF",
+      "redact-pdf": "Biffer PDF",
+      "edit-metadata": "Enregistrer métadonnées",
+      "create-thumbnail": "Créer une miniature"
     },
     "running": "Traitement en cours",
     "cancel": "Annuler",
@@ -1465,7 +1982,11 @@
       "needPassword": "Saisissez un mot de passe dans Options",
       "needUnlockPassword": "Saisissez le mot de passe du PDF dans Options",
       "needWatermark": "Saisissez le texte du filigrane dans Options",
+      "needWatermarkImage": "Sélectionnez une image PNG ou JPEG de filigrane dans Options",
       "needPages": "Saisissez la plage de pages dans Options",
+      "needSignCredentials": "Fournissez un fichier PKCS#12 ou des identifiants PEM dans Options",
+      "needRedactTargets": "Choisissez un profil ou saisissez des motifs dans Options",
+      "needMetadataFields": "Renseignez au moins un champ de métadonnées dans Options",
       "empty": "Certains fichiers sont vides",
       "tooMany": "Une exécution accepte au plus {max} fichiers",
       "tooLarge": "Une exécution accepte au plus {size} au total"
@@ -1527,8 +2048,17 @@
         "confirmRights": "J'ai le droit de modifier ce document"
       },
       "watermark": {
+        "modeLabel": "Type de filigrane",
+        "modeText": "Texte",
+        "modeImage": "Image (PNG ou JPEG)",
         "text": "Texte du filigrane",
         "textHint": "CONFIDENTIEL",
+        "imageLabel": "Image de filigrane (PNG ou JPEG, max 5 MiB)",
+        "imageLoaded": "Image de filigrane sélectionnée.",
+        "clearImage": "Supprimer l'image",
+        "imageTooLarge": "L'image de filigrane dépasse la limite de 5 MiB.",
+        "imageUnsupported": "Seules les images PNG et JPEG sont acceptées.",
+        "scale": "Échelle de l'image",
         "opacity": "Opacité",
         "position": "Position",
         "posCenter": "Centre",
@@ -1538,6 +2068,63 @@
         "rotation": "Angle (degrés)",
         "pages": "Pages",
         "pagesHint": "Toutes les pages (ex. 1-3,5)"
+      },
+      "sign": {
+        "privacyNotice": "Les certificats et clés privées sont utilisés une seule fois en mémoire pour signer le PDF et ne sont jamais conservés.",
+        "credentialType": "Format des identifiants",
+        "modeP12": "Certificat PKCS#12 (.p12 / .pfx)",
+        "modePem": "Certificat PEM + clé privée",
+        "p12File": "Fichier certificat PKCS#12",
+        "p12Loaded": "Fichier PKCS#12 chargé.",
+        "certificatePem": "Certificat PEM",
+        "certificateFileLabel": "Importer un fichier de certificat PEM",
+        "privateKeyPem": "Clé privée PEM",
+        "privateKeyFileLabel": "Importer un fichier de clé privée PEM",
+        "passphrase": "Phrase secrète de clé (optionnel)",
+        "digest": "Algorithme de hachage",
+        "reason": "Motif (optionnel)",
+        "location": "Lieu (optionnel)",
+        "fileTooLarge": "Le fichier d'identifiant dépasse la taille maximale autorisée."
+      },
+      "redact": {
+        "preset": "Profil de détection",
+        "presetNone": "Aucun (motifs personnalisés uniquement)",
+        "presetPii": "PII (e-mails, numéros, identifiants, cartes)",
+        "presetStrict": "Strict (PII + dates et identifiants)",
+        "patterns": "Motifs à biffer (un par ligne)",
+        "patternsHint": "CONFIDENTIEL\nCompte #1234",
+        "patternsHelp": "Le texte correspondant est définitivement retiré des flux de contenu PDF.",
+        "pages": "Pages (optionnel)",
+        "overlayText": "Libellé de remplacement (optionnel)",
+        "caseSensitive": "Respecter la casse",
+        "stripMetadata": "Supprimer les métadonnées du document"
+      },
+      "metadata": {
+        "help": "Saisissez les valeurs à écrire dans les fichiers PDF, JPEG, PNG, WebP, TIFF, MP4 ou MP3.",
+        "fields": {
+          "title": "Titre",
+          "author": "Auteur",
+          "subject": "Objet",
+          "keywords": "Mots-clés",
+          "artist": "Artiste",
+          "copyright": "Droits d'auteur",
+          "description": "Description"
+        }
+      },
+      "thumbnail": {
+        "format": "Format de sortie",
+        "fit": "Ajustement",
+        "fits": {
+          "inside": "Intérieur (conserver les proportions)",
+          "cover": "Couvrir (recadrer)",
+          "contain": "Contenir",
+          "fill": "Étirer",
+          "outside": "Extérieur"
+        },
+        "width": "Largeur (px)",
+        "height": "Hauteur (px)",
+        "page": "Page du document (optionnel)",
+        "at": "Instant vidéo (secondes ou HH:MM:SS)"
       },
       "pages": {
         "label": "Numéros ou plages de pages",
@@ -1572,11 +2159,16 @@
     "watermarkPdf": "Filigrane PDF",
     "extractPdfPages": "Extraire pages PDF",
     "deletePdfPages": "Supprimer pages PDF",
+    "signPdf": "Signer PDF",
+    "redactPdf": "Biffer PDF",
+    "editMetadata": "Modifier métadonnées",
+    "createThumbnail": "Créer une miniature",
     "saveWebsiteAsPdf": "Site web en PDF",
     "websitePngScreenshot": "Capture web PNG",
     "websiteJpgScreenshot": "Capture web JPG",
     "formats": "Formats",
     "apiDocs": "Docs API",
+    "jobBuilder": "Constructeur de tâches",
     "dashboard": "Tableau de bord",
     "aboutUs": "À propos",
     "privacy": "Confidentialité",
@@ -1704,6 +2296,22 @@
       "title": "Supprimer des pages PDF",
       "description": "Supprimez les pages choisies d'un document PDF en ligne."
     },
+    "signPdf": {
+      "title": "Signer PDF",
+      "description": "Signez numériquement un document PDF avec un certificat PKCS#12 ou PEM sans conserver de clés privées."
+    },
+    "redactPdf": {
+      "title": "Biffer PDF",
+      "description": "Supprimez définitivement en ligne les textes sensibles et les métadonnées d'un document PDF."
+    },
+    "editMetadata": {
+      "title": "Modifier les métadonnées d'un fichier",
+      "description": "Mettez à jour le titre, l'auteur, les droits d'auteur et la description des fichiers PDF, image, audio ou vidéo."
+    },
+    "createThumbnail": {
+      "title": "Créer une miniature",
+      "description": "Générez en ligne des miniatures PNG, JPG ou WebP redimensionnées à partir d'images, de vidéos ou de documents."
+    },
     "saveWebsiteAsPdf": {
       "title": "Enregistrer un site web en PDF",
       "description": "Enregistrez une page web publique en PDF à partir de son adresse."
@@ -1781,6 +2389,7 @@
       "bad-request": "Impossible de lire la requête. Vérifiez les valeurs et réessayez.",
       "unauthorized": "Connectez-vous pour continuer.",
       "forbidden": "Cette action n'est pas autorisée pour votre compte.",
+      "sandbox-route-not-allowed": "Les clés API Sandbox ne sont pas autorisées sur cette route. Utilisez une clé API active ou un point d'accès compatible Sandbox.",
       "not-found": "Cet élément n'existe plus.",
       "method-not-allowed": "Cette requête ne peut pas être envoyée ainsi.",
       "conflict": "L'état actuel de cette ressource n'autorise pas cette action.",
@@ -1816,6 +2425,7 @@
       "byos-credential-limit": "Votre compte détient déjà le nombre maximal d'identifiants de stockage enregistrés. Supprimez-en un avant d'en enregistrer un autre.",
       "preset-limit": "Votre compte détient déjà le nombre maximal de préréglages enregistrés. Supprimez-en un avant d'en ajouter un autre.",
       "watched-source-limit": "Votre compte détient déjà le nombre maximal de sources surveillées. Supprimez-en une avant d'en ajouter une autre.",
+      "signed-url-limit": "Votre compte détient déjà le nombre maximal de bases d'URL signées. Supprimez-en une avant d'en créer une autre.",
       "graph-without-conversion": "Une tâche nécessite au moins une conversion. Ajoutez une étape de conversion entre l'import et l'export.",
       "task-name-invalid": "Un nom d'étape doit commencer par une lettre minuscule et n'utiliser que minuscules, chiffres, tirets et tirets bas, jusqu'à 64 caractères.",
       "task-name-duplicate": "Deux étapes portent le même nom. Donnez un nom distinct à chaque étape.",

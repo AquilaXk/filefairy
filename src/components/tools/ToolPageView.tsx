@@ -281,27 +281,53 @@ function ToolBar({ summary, failure, rawFailure, busy, done, canRun, actionLabel
   );
 }
 
-type MissingOptionKey = 'needRanges' | 'needPassword' | 'needUnlockPassword' | 'needWatermark' | 'needPages';
+type MissingOptionKey =
+  | 'needRanges'
+  | 'needPassword'
+  | 'needUnlockPassword'
+  | 'needWatermark'
+  | 'needWatermarkImage'
+  | 'needPages'
+  | 'needSignCredentials'
+  | 'needRedactTargets'
+  | 'needMetadataFields';
+
+type MissingOptionChecker = (options: WebToolOptions) => MissingOptionKey | null;
+
+const MISSING_OPTION_CHECKERS: Partial<Record<WebTool, MissingOptionChecker>> = {
+  split: (options) =>
+    options.split?.ranges !== undefined && options.split.ranges.trim() === '' ? 'needRanges' : null,
+  protect: (options) =>
+    options.protect?.userPassword?.trim() || options.protect?.ownerPassword?.trim() ? null : 'needPassword',
+  unlock: (options) =>
+    (options.unlock?.password ?? options.password)?.trim() ? null : 'needUnlockPassword',
+  watermark: (options) => {
+    if (options.watermark?.type === 'image') {
+      return options.watermark.image ? null : 'needWatermarkImage';
+    }
+    return options.watermark?.text?.trim() ? null : 'needWatermark';
+  },
+  'extract-pages': (options) => (options.pages?.trim() ? null : 'needPages'),
+  'delete-pages': (options) => (options.pages?.trim() ? null : 'needPages'),
+  'sign-pdf': (options) => {
+    const hasP12 = Boolean(options.sign?.p12Base64?.trim());
+    const hasPem = Boolean(options.sign?.certificatePem?.trim() && options.sign?.privateKeyPem?.trim());
+    return hasP12 || hasPem ? null : 'needSignCredentials';
+  },
+  'redact-pdf': (options) => {
+    const redact = options.redact;
+    const hasTargets = Boolean(redact?.patterns?.length || redact?.preset || redact?.regions?.length);
+    return hasTargets ? null : 'needRedactTargets';
+  },
+  'edit-metadata': (options) => {
+    const metadataSet = options.metadata?.set;
+    return metadataSet && Object.keys(metadataSet).length > 0 ? null : 'needMetadataFields';
+  },
+};
 
 function missingOptionKeyOf(tool: WebTool, options: WebToolOptions): MissingOptionKey | null {
-  if (tool === 'split' && options.split?.ranges !== undefined && options.split.ranges.trim() === '') {
-    return 'needRanges';
-  }
-  if (tool === 'protect') {
-    const hasPass = Boolean(options.protect?.userPassword?.trim() || options.protect?.ownerPassword?.trim());
-    return hasPass ? null : 'needPassword';
-  }
-  if (tool === 'unlock') {
-    const hasPass = Boolean((options.unlock?.password ?? options.password)?.trim());
-    return hasPass ? null : 'needUnlockPassword';
-  }
-  if (tool === 'watermark') {
-    return options.watermark?.text?.trim() ? null : 'needWatermark';
-  }
-  if (tool === 'extract-pages' || tool === 'delete-pages') {
-    return options.pages?.trim() ? null : 'needPages';
-  }
-  return null;
+  const check = MISSING_OPTION_CHECKERS[tool];
+  return check ? check(options) : null;
 }
 
 interface SummaryParams {

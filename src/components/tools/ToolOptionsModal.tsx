@@ -6,6 +6,12 @@ import { X } from 'lucide-react';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { defaultToolOptions, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
 import { HELP_TEXT_CLASS, INPUT_CLASS, LABEL_CLASS, SECTION_HEADING_CLASS, SELECT_CLASS } from '../workbench/options/section-primitives';
+import {
+  CreateThumbnailSection,
+  EditMetadataSection,
+  RedactPdfSection,
+  SignPdfSection,
+} from './ToolExtraOptionSections';
 
 /** Each archive format and the key of its label: a key cannot hold a dot. */
 const ARCHIVE_FORMATS = [['zip', 'zip'], ['7z', '7z'], ['tar', 'tar'], ['tar.gz', 'tarGz'], ['tar.bz2', 'tarBz2']] as const;
@@ -192,19 +198,123 @@ function UnlockSection({ options, onChange, t }: Readonly<SectionProps>) {
 
 function WatermarkSection({ options, onChange, t }: Readonly<SectionProps>) {
   const watermark = options.watermark ?? {};
+  const mode = watermark.type === 'image' ? 'image' : 'text';
+  const [imageError, setImageError] = useState<string | null>(null);
   const setWatermark = (patch: Partial<NonNullable<WebToolOptions['watermark']>>) =>
     onChange({ ...options, watermark: { ...watermark, ...patch } });
+
+  const handleImagePick = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    setImageError(null);
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setImageError(t('watermark.imageTooLarge'));
+      return;
+    }
+    const lower = file.name.toLowerCase();
+    const isPng = file.type === 'image/png' || lower.endsWith('.png');
+    const isJpeg = file.type === 'image/jpeg' || lower.endsWith('.jpg') || lower.endsWith('.jpeg');
+    if (!isPng && !isJpeg) {
+      setImageError(t('watermark.imageUnsupported'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setWatermark({
+          type: 'image',
+          image: reader.result,
+          imageType: isPng ? 'png' : 'jpeg',
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   return (
     <section className="space-y-4">
-      <div>
-        <label htmlFor="tool-wm-text" className={LABEL_CLASS}>{t('watermark.text')}</label>
-        <input
-          id="tool-wm-text" type="text" autoComplete="off" value={watermark.text ?? ''}
-          placeholder={t('watermark.textHint')}
-          onChange={(e) => setWatermark({ text: e.target.value || undefined })}
-          className={INPUT_CLASS}
-        />
-      </div>
+      <fieldset className="space-y-1">
+        <legend className={LABEL_CLASS}>{t('watermark.modeLabel')}</legend>
+        <div className="flex flex-wrap gap-4">
+          <label className={RADIO_ROW}>
+            <input
+              type="radio"
+              name="tool-wm-mode"
+              checked={mode === 'text'}
+              onChange={() => setWatermark({ type: 'text' })}
+              className="size-4 accent-accent cursor-pointer"
+            />
+            <span>{t('watermark.modeText')}</span>
+          </label>
+          <label className={RADIO_ROW}>
+            <input
+              type="radio"
+              name="tool-wm-mode"
+              checked={mode === 'image'}
+              onChange={() => setWatermark({ type: 'image' })}
+              className="size-4 accent-accent cursor-pointer"
+            />
+            <span>{t('watermark.modeImage')}</span>
+          </label>
+        </div>
+      </fieldset>
+
+      {mode === 'text' ? (
+        <div>
+          <label htmlFor="tool-wm-text" className={LABEL_CLASS}>{t('watermark.text')}</label>
+          <input
+            id="tool-wm-text" type="text" autoComplete="off" value={watermark.text ?? ''}
+            placeholder={t('watermark.textHint')}
+            onChange={(e) => setWatermark({ type: 'text', text: e.target.value || undefined })}
+            className={INPUT_CLASS}
+          />
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div>
+            <label htmlFor="tool-wm-image" className={LABEL_CLASS}>{t('watermark.imageLabel')}</label>
+            <input
+              id="tool-wm-image"
+              type="file"
+              accept="image/png,image/jpeg"
+              onChange={handleImagePick}
+              className="mt-1.5 block w-full text-sm text-ink file:mr-3 file:min-h-[44px] file:px-3 file:rounded-sm file:border file:border-rule file:bg-sunken file:text-ink"
+            />
+            {watermark.image && (
+              <div className="mt-2 flex items-center justify-between gap-2 text-xs text-success">
+                <span>{t('watermark.imageLoaded')}</span>
+                <button
+                  type="button"
+                  onClick={() => setWatermark({ image: undefined, imageType: undefined })}
+                  className="min-h-[44px] px-3 rounded-sm border border-rule text-ink hover:bg-sunken cursor-pointer"
+                >
+                  {t('watermark.clearImage')}
+                </button>
+              </div>
+            )}
+            {imageError && (
+              <p role="alert" className="mt-1 text-xs text-danger">
+                {imageError}
+              </p>
+            )}
+          </div>
+          <div>
+            <label htmlFor="tool-wm-scale" className={LABEL_CLASS}>{t('watermark.scale')}</label>
+            <input
+              id="tool-wm-scale"
+              type="number"
+              min={0.05}
+              max={5}
+              step={0.05}
+              value={watermark.scale ?? 1}
+              onChange={(e) => setWatermark({ scale: Number(e.target.value) })}
+              className={INPUT_CLASS}
+            />
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label htmlFor="tool-wm-position" className={LABEL_CLASS}>{t('watermark.position')}</label>
@@ -233,7 +343,7 @@ function WatermarkSection({ options, onChange, t }: Readonly<SectionProps>) {
         <div>
           <label htmlFor="tool-wm-rotation" className={LABEL_CLASS}>{t('watermark.rotation')}</label>
           <input
-            id="tool-wm-rotation" type="number" min={-180} max={180} step={15} value={watermark.rotation ?? -45}
+            id="tool-wm-rotation" type="number" min={-180} max={180} step={15} value={watermark.rotation ?? (mode === 'image' ? 0 : -45)}
             onChange={(e) => setWatermark({ rotation: Number(e.target.value) })}
             className={INPUT_CLASS}
           />
@@ -293,6 +403,10 @@ const SECTIONS: Partial<Record<WebTool, (props: Readonly<SectionProps>) => React
   watermark: WatermarkSection,
   'extract-pages': PageRangeSection,
   'delete-pages': PageRangeSection,
+  'sign-pdf': SignPdfSection,
+  'redact-pdf': RedactPdfSection,
+  'edit-metadata': EditMetadataSection,
+  'create-thumbnail': CreateThumbnailSection,
 };
 
 interface ToolOptionsModalProps {

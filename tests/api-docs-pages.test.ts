@@ -15,35 +15,11 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
   'PATCH /api/keys/{id}': 'key management lives on the dashboard',
   'DELETE /api/keys/{id}': 'key management lives on the dashboard',
   'POST /api/keys/{id}/rotate': 'key management lives on the dashboard',
-  'POST /api/v1/storage/credentials': 'storage credentials are an account setting',
-  'GET /api/v1/storage/credentials': 'storage credentials are an account setting',
-  'DELETE /api/v1/storage/credentials/{id}': 'storage credentials are an account setting',
   'GET /api/webhooks/dlq': 'webhook dead letters are an operator tool',
   'DELETE /api/webhooks/dlq': 'webhook dead letters are an operator tool',
   'GET /api/webhooks/dlq/{id}': 'webhook dead letters are an operator tool',
   'DELETE /api/webhooks/dlq/{id}': 'webhook dead letters are an operator tool',
   'POST /api/webhooks/dlq/{id}/replay': 'webhook dead letters are an operator tool',
-  'POST /api/v1/webhooks/secrets/rotate': 'it rotates the secret of a webhook endpoint, which only the dashboard registers',
-  'POST /api/v1/presets': 'presets are an account automation setting published in the OpenAPI document',
-  'GET /api/v1/presets': 'presets are an account automation setting published in the OpenAPI document',
-  'GET /api/v1/presets/{id}': 'presets are an account automation setting published in the OpenAPI document',
-  'PATCH /api/v1/presets/{id}': 'presets are an account automation setting published in the OpenAPI document',
-  'DELETE /api/v1/presets/{id}': 'presets are an account automation setting published in the OpenAPI document',
-  'POST /api/v1/watched-sources': 'watched sources are an account automation setting published in the OpenAPI document',
-  'GET /api/v1/watched-sources': 'watched sources are an account automation setting published in the OpenAPI document',
-  'GET /api/v1/watched-sources/{id}': 'watched sources are an account automation setting published in the OpenAPI document',
-  'PATCH /api/v1/watched-sources/{id}': 'watched sources are an account automation setting published in the OpenAPI document',
-  'DELETE /api/v1/watched-sources/{id}': 'watched sources are an account automation setting published in the OpenAPI document',
-  'POST /api/v1/watched-sources/{id}/poll': 'watched sources are an account automation setting published in the OpenAPI document',
-  'GET /api/v1/jobs/{id}/wait': 'synchronous job wait endpoint published in the OpenAPI document pending API docs topic refresh',
-  'GET /api/v1/signed-urls': 'signed URL bases are an account setting published in the OpenAPI document',
-  'POST /api/v1/signed-urls': 'signed URL bases are an account setting published in the OpenAPI document',
-  'GET /api/v1/signed-urls/{id}': 'signed URL bases are an account setting published in the OpenAPI document',
-  'DELETE /api/v1/signed-urls/{id}': 'signed URL bases are an account setting published in the OpenAPI document',
-  'GET /api/v1/signed-urls/{id}/run': 'signed URL execution endpoint published in the OpenAPI document pending API docs topic refresh',
-  'GET /api/v1/sandbox/hashes': 'sandbox hash allowlist is an account test setting published in the OpenAPI document',
-  'POST /api/v1/sandbox/hashes': 'sandbox hash allowlist is an account test setting published in the OpenAPI document',
-  'DELETE /api/v1/sandbox/hashes/{hash}': 'sandbox hash allowlist is an account test setting published in the OpenAPI document',
 };
 
 function publishedOperations(): string[] {
@@ -129,7 +105,7 @@ describe('what the documentation shows', () => {
 
   it('names no route of the web application, the key management or the dead letters', () => {
     const text = API_DOC_TOPICS.map((topic) => visibleText(main(page(topic.slug)))).join('\n');
-    expect(text).not.toMatch(/\/api\/(?:queue|convert\b|webhooks\/dlq|auth|account|storage\/multipart|v1\/storage\/credentials)|\/api\/keys(?:\/\{id\}|\b(?!\/usage))/);
+    expect(text).not.toMatch(/\/api\/(?:queue|convert\b|webhooks\/dlq|auth|account|storage\/multipart)|\/api\/keys(?:\/\{id\}|\b(?!\/usage))/);
   });
 
   it('says who may call each operation: anyone for the formats, a scoped key for a conversion', () => {

@@ -96,13 +96,21 @@ describe('what a tool run is called and starts with', () => {
     expect(defaultToolOptions('archive-create')).toEqual({ format: 'zip' });
     expect(defaultToolOptions('rotate')).toEqual({ rotate: { rotation: 90 } });
     expect(defaultToolOptions('split')).toEqual({});
+    expect(defaultToolOptions('create-thumbnail')).toEqual({
+      thumbnail: { format: 'png', width: 320, height: 320, fit: 'inside' },
+    });
+    expect(defaultToolOptions('redact-pdf')).toEqual({ redact: { preset: 'pii', stripMetadata: true } });
     expect([...TOOLS_WITH_OPTIONS].sort()).toEqual([
       'archive-create',
       'archive-extract',
+      'create-thumbnail',
       'delete-pages',
+      'edit-metadata',
       'extract-pages',
       'protect',
+      'redact-pdf',
       'rotate',
+      'sign-pdf',
       'split',
       'unlock',
       'watermark',
@@ -121,6 +129,10 @@ describe('what a tool run is called and starts with', () => {
       'watermark-pdf',
       'extract-pdf-pages',
       'delete-pdf-pages',
+      'sign-pdf',
+      'redact-pdf',
+      'edit-metadata',
+      'create-thumbnail',
     ].map((slug) => parseConverterSlug(slug)?.canonicalPath);
     expect(paths).toEqual([
       '/merge-pdf',
@@ -133,6 +145,10 @@ describe('what a tool run is called and starts with', () => {
       '/watermark-pdf',
       '/extract-pdf-pages',
       '/delete-pdf-pages',
+      '/sign-pdf',
+      '/redact-pdf',
+      '/edit-metadata',
+      '/create-thumbnail',
     ]);
     expect(WEB_TOOLS).toHaveLength(paths.length);
   });

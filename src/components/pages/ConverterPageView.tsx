@@ -50,6 +50,14 @@ function toolOf(kind: ParsedSlug['copy']['kind']): WebTool | undefined {
       return 'extract-pages';
     case 'deletePdfPages':
       return 'delete-pages';
+    case 'signPdf':
+      return 'sign-pdf';
+    case 'redactPdf':
+      return 'redact-pdf';
+    case 'editMetadata':
+      return 'edit-metadata';
+    case 'createThumbnail':
+      return 'create-thumbnail';
     default:
       return undefined;
   }

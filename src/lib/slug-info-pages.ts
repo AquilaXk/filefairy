@@ -36,6 +36,10 @@ export const PAGE_TOOL_SLUGS = {
   watermarkPdf: 'watermark-pdf',
   extractPdfPages: 'extract-pdf-pages',
   deletePdfPages: 'delete-pdf-pages',
+  signPdf: 'sign-pdf',
+  redactPdf: 'redact-pdf',
+  editMetadata: 'edit-metadata',
+  createThumbnail: 'create-thumbnail',
 } as const;
 export type PageToolKind = keyof typeof PAGE_TOOL_SLUGS;
 
@@ -50,6 +54,10 @@ const PAGE_TOOL_FORMATS: Readonly<Record<PageToolKind, string>> = {
   watermarkPdf: 'pdf',
   extractPdfPages: 'pdf',
   deletePdfPages: 'pdf',
+  signPdf: 'pdf',
+  redactPdf: 'pdf',
+  editMetadata: 'pdf',
+  createThumbnail: 'png',
 };
 
 export type SlugInfoType =
@@ -114,6 +122,10 @@ export function canonicalPathOf(copy: SlugCopy): string {
     case 'watermarkPdf':
     case 'extractPdfPages':
     case 'deletePdfPages':
+    case 'signPdf':
+    case 'redactPdf':
+    case 'editMetadata':
+    case 'createThumbnail':
       return `/${PAGE_TOOL_SLUGS[copy.kind]}`;
     case 'saveWebsiteAsPdf':
       return '/save-website-as-pdf';

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { conversionFailureOf, type ConversionFailure } from '@/lib/conversion-failure';
 import { useBeforeUnloadWhileBusy } from '@/lib/queue-session-persistence';
+import { getFormatByExtension } from '@/lib/registry';
 import { releaseToolResult, runToolRequest, type ToolResult } from '@/lib/tools/tool-client';
 import { defaultToolOptions, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
 
@@ -15,6 +16,7 @@ export type ToolPhase = 'idle' | 'running' | 'done' | 'failed';
 
 const PDF_NAME = /\.pdf$/i;
 const ARCHIVE_NAME = /\.(?:zip|7z|rar|tar|tar\.gz|tgz|tar\.bz2|tbz2|tbz|tar\.xz|txz|tar\.zst|tzst|bz2|xz|zst|gz)$/i;
+const METADATA_WRITE_NAME = /\.(?:jpe?g|png|pdf|webp|tiff?|mp4|mp3)$/i;
 /** The tools that take one file: a new file replaces the one before. */
 const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'archive-extract',
@@ -25,12 +27,25 @@ const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'watermark',
   'extract-pages',
   'delete-pages',
+  'sign-pdf',
+  'redact-pdf',
+  'edit-metadata',
+  'create-thumbnail',
 ]);
 
-/** Whether `tool` takes a file of this name: PDFs for the PDF tools, archives for extract, anything for create. */
+/** Whether `tool` takes a file of this name: PDFs for PDF tools, archives for extract, containers for metadata, thumbnails, or anything for archive-create. */
 export function toolAccepts(tool: WebTool, name: string): boolean {
   if (tool === 'archive-create') return true;
   if (tool === 'archive-extract') return ARCHIVE_NAME.test(name);
+  if (tool === 'edit-metadata') return METADATA_WRITE_NAME.test(name);
+  if (tool === 'create-thumbnail') {
+    const ext = name.split('.').pop()?.toLowerCase() ?? '';
+    const def = getFormatByExtension(ext);
+    return (
+      def !== undefined &&
+      (def.category === 'image' || def.category === 'video' || def.targetFormats.includes('png'))
+    );
+  }
   return PDF_NAME.test(name);
 }
 

@@ -273,6 +273,41 @@ const TOOL_DOCS: Record<WebTool, { summary: string; operationId: string; descrip
     options: 'JSON with pages specification to remove.',
     answer: { description: 'The trimmed PDF.', mediaTypes: ['application/pdf'] },
   },
+  'sign-pdf': {
+    summary: 'Sign a PDF (Web Application)',
+    operationId: 'toolSignPdfInternal',
+    description: `Applies an ISO 32000-1 / PAdES detached digital signature to a PDF using uploaded PKCS#12 or PEM credentials without storing private keys. Runs \`pdf.sign\`. ${TOOL_RUN_NOTE}`,
+    files: 'The one PDF to sign.',
+    options: 'JSON under `sign` with `p12Base64` or `certificatePem`+`privateKeyPem`, optional `passphrase`, metadata, and visible badge options.',
+    answer: { description: 'The signed PDF.', mediaTypes: ['application/pdf'] },
+  },
+  'redact-pdf': {
+    summary: 'Redact a PDF (Web Application)',
+    operationId: 'toolRedactPdfInternal',
+    description: `Permanently excises matched patterns, presets, or regions from a PDF. Runs \`pdf.redact\`. ${TOOL_RUN_NOTE}`,
+    files: 'The one PDF to redact.',
+    options: 'JSON under `redact` with `patterns`, `preset` (`pii` or `strict`), optional `pages`, `caseSensitive`, and `stripMetadata`.',
+    answer: { description: 'The redacted PDF.', mediaTypes: ['application/pdf'] },
+  },
+  'edit-metadata': {
+    summary: 'Edit File Metadata (Web Application)',
+    operationId: 'toolEditMetadataInternal',
+    description: `Rewrites metadata fields in supported PDF, image, and media containers cleanly. Runs \`metadata.write\`. ${TOOL_RUN_NOTE}`,
+    files: 'One supported file (PDF, JPG, PNG, WebP, TIFF, MP4, MP3).',
+    options: 'JSON under `metadata.set` mapping field names (Title, Author, Subject, Keywords, Artist, Copyright, Description) to values.',
+    answer: {
+      description: 'The updated file with rewritten metadata.',
+      mediaTypes: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/tiff', 'video/mp4', 'audio/mpeg'],
+    },
+  },
+  'create-thumbnail': {
+    summary: 'Create a Thumbnail (Web Application)',
+    operationId: 'toolCreateThumbnailInternal',
+    description: `Renders a resized PNG, JPG, or WebP thumbnail from an image, video frame, or document page. Runs \`thumbnail\`. ${TOOL_RUN_NOTE}`,
+    files: 'One image, video, or convertible document file.',
+    options: 'JSON under `thumbnail` with `format` (`png`, `jpg`, `webp`), `width`, `height`, `fit`, `page`, and `at`.',
+    answer: { description: 'The generated thumbnail image.', mediaTypes: ['image/png', 'image/jpeg', 'image/webp'] },
+  },
 };
 
 const TOOL_LISTING_SCHEMA = {
