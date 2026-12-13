@@ -16,7 +16,7 @@ export const MAX_POLL_INTERVAL_SECONDS = 86_400;
 export const DEFAULT_POLL_INTERVAL_SECONDS = 300;
 export const DEFAULT_WATCHED_SOURCES_POLL_TICK_MS = 60_000;
 
-export type ListableStorageProvider = 's3' | 'gcs' | 'azure-blob' | 'sftp' | 'webdav';
+export type ListableStorageProvider = 's3' | 'gcs' | 'azure-blob' | 'sftp' | 'webdav' | 'swift';
 
 export const LISTABLE_STORAGE_PROVIDERS: ReadonlySet<string> = new Set<ListableStorageProvider>([
   's3',
@@ -24,6 +24,7 @@ export const LISTABLE_STORAGE_PROVIDERS: ReadonlySet<string> = new Set<ListableS
   'azure-blob',
   'sftp',
   'webdav',
+  'swift',
 ]);
 
 export interface WatchedSourceSourceConfig {

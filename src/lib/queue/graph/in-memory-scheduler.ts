@@ -18,6 +18,7 @@ import { assertSealedFor, cancelGraphNodeJobOrLog, enqueueGraphNodeJob, graphNod
 import { leaseToHandedOffWork, type Recovery } from '../../api-keys/hand-off';
 import { graphInputKeys } from './input-cleanup';
 import { maskTaskRecords } from './sealed-nodes';
+import { SOURCE_OPERATIONS } from '../../jobs/graph-operations';
 import { maskServerText } from '../../security/server-paths';
 import { finishGraph, type EndedGraph, type GraphEnd } from './graph-end';
 
@@ -90,6 +91,7 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
       tasks: maskTaskRecords(meta.tasks),
       ...(meta.namedTasks ? { namedTasks: true } : {}),
       ...(meta.tag ? { tag: meta.tag } : {}),
+      ...(meta.sandbox ? { sandbox: true } : {}),
       createdAt,
       totalNodes,
       completedNodes: 0,
@@ -363,7 +365,20 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     node: Parameters<typeof enqueueGraphNodeJob>[2],
     meta: GraphNodeJobMetadata
   ): Promise<void> {
-    const inputArtifacts = await this.getNodeOutputs(graphId, getNodeInputs(node));
+    const depIds = getNodeInputs(node);
+    const inputArtifacts = await this.getNodeOutputs(graphId, depIds);
+    if (meta.sandbox) {
+      const state = this.graphs.get(graphId)?.state;
+      const derivedIds = depIds.filter((depId) => {
+        const upstream = state?.graph.nodes[depId];
+        return upstream !== undefined && !SOURCE_OPERATIONS.has(upstream.op);
+      });
+      const derivedArtifacts = derivedIds.length > 0 ? await this.getNodeOutputs(graphId, derivedIds) : [];
+      await enqueueGraphNodeJob(graphId, nodeId, node, meta, inputArtifacts, {
+        sandboxDerivedArtifacts: derivedArtifacts,
+      });
+      return;
+    }
     await enqueueGraphNodeJob(graphId, nodeId, node, meta, inputArtifacts);
   }
 }

@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/uploads/direct/complete';
 
   // 1. Guard check: Authenticate and require 'convert:write' scope
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(

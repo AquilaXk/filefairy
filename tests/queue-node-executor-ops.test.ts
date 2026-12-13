@@ -109,12 +109,16 @@ describe('queue node executor operations', () => {
       ).rejects.toThrow(/Input artifact "tests\/none\/missing\.pdf" not found in storage/);
     });
 
-    it('rejects an input whose format differs from the target format', async () => {
+    it('rejects an input whose format differs from a non-PDF target format or cannot convert to PDF', async () => {
       const pdf = seed('a.pdf', await singlePagePdf(FIRST_PAGE_SIZE, 'A'), 'application/pdf');
       const txt = seed('notes.txt', Buffer.from('plain text', 'utf-8'), 'text/plain');
-      const run = processGraphNodeJob(nodeJob({ op: 'merge', targetFormat: 'pdf' }, [pdf, txt]), undefined, s3Storage);
-      await expect(run).rejects.toBeInstanceOf(ConversionFailedError);
-      await expect(run).rejects.toThrow(/received a "txt" input; expected "pdf"/);
+      const mp3 = seed('clip.mp3', Buffer.from('ID3-stub', 'utf-8'), 'audio/mpeg');
+      const textMerge = processGraphNodeJob(nodeJob({ op: 'merge', targetFormat: 'txt' }, [txt, pdf]), undefined, s3Storage);
+      await expect(textMerge).rejects.toBeInstanceOf(ConversionFailedError);
+      await expect(textMerge).rejects.toThrow(/received a "pdf" input; expected "txt"/);
+      const pdfMerge = processGraphNodeJob(nodeJob({ op: 'merge', targetFormat: 'pdf' }, [pdf, mp3]), undefined, s3Storage);
+      await expect(pdfMerge).rejects.toBeInstanceOf(ConversionFailedError);
+      await expect(pdfMerge).rejects.toThrow(/cannot be converted to "pdf" for merging/);
     });
 
     it('rejects a zero-byte PDF input with a typed error', async () => {

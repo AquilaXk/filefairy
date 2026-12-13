@@ -13,6 +13,7 @@ export type StorageProviderType =
   | 'azure-blob'
   | 'sftp'
   | 'webdav'
+  | 'swift'
   | 'http';
 
 export const STORAGE_PROVIDER_TYPES: ReadonlySet<StorageProviderType> = new Set<StorageProviderType>([
@@ -21,6 +22,7 @@ export const STORAGE_PROVIDER_TYPES: ReadonlySet<StorageProviderType> = new Set<
   'azure-blob',
   'sftp',
   'webdav',
+  'swift',
   'http',
 ]);
 
@@ -80,6 +82,22 @@ export interface WebDavCredentials {
   basePath?: string;
 }
 
+export interface SwiftCredentials {
+  type: 'swift';
+  container: string;
+  storageUrl?: string;
+  authToken?: string;
+  authUrl?: string;
+  username?: string;
+  password?: string;
+  projectName?: string;
+  projectId?: string;
+  userDomainName?: string;
+  projectDomainName?: string;
+  region?: string;
+  prefix?: string;
+}
+
 export interface HttpCredentials {
   type: 'http';
   url?: string;
@@ -93,6 +111,7 @@ export type CustomerStorageCredentials =
   | AzureBlobCredentials
   | SftpCredentials
   | WebDavCredentials
+  | SwiftCredentials
   | HttpCredentials;
 
 export interface CredentialSummary {

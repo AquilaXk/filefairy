@@ -34,7 +34,9 @@ class CreateStorageCredentialV1Body:
             (`storage.googleapis.com` for OAuth credentials). `azure-blob` takes `storageAccount`, `containerName`, and
             `accountKey`, `sasToken`, or `connectionString`, with optional `customEndpoint`. `sftp` takes `host`,
             `username`, `privateKey` (optional `port`, `passphrase`, `hostKey`, `basePath`). `webdav` takes public HTTPS
-            `url` and optional `username`, `password`, `basePath`.
+            `url` and optional `username`, `password`, `basePath`. `swift` takes `container` and either `storageUrl` +
+            `authToken` or Keystone v3 `authUrl`, `username`, `password` (optional `projectName`, `projectId`,
+            `userDomainName`, `projectDomainName`, `region`).
         name (str | Unset):
         ttl_seconds (int | Unset):
     """

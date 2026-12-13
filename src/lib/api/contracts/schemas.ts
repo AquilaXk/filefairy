@@ -958,7 +958,7 @@ export const JobGraphSchema = {
             type: 'string',
             enum: [...GRAPH_OPERATIONS],
             description:
-              'Operation type for this graph node. `thumbnail` makes one picture (JPEG, PNG or WebP) of the first page, or the page `options.thumbnail.page` names, of a document, or of a frame of a video (`options.thumbnail.at`), or of an image, within `options.thumbnail.width` x `height` as `options.thumbnail.fit` places it. `metadata` reads the metadata of its first input into `metadata.json` (the `MetadataReport` schema). `metadata.write` writes `options.metadata.set` into each input, a JPEG, a PNG or a PDF, and keeps the rest of the file as it is. `capture.website` (enabled by default; `CAPTURE_WEBSITE_ENABLED=false` turns it off, `GET /api/formats` reports `capture.website.enabled`, and where it is off the job is refused with a 422, code `capture_unavailable`, before anything is reserved) draws the public web page at `url` as a PDF, a PNG or a JPEG (`targetFormat`, `options.capture`); it takes no input, and its `url` is kept sealed.',
+              'Operation type for this graph node. `import.base64` and `import.raw` decode inline payloads (up to 10 MiB). `import.swift` and `export.swift` transfer objects with OpenStack Swift. `thumbnail` makes one picture (JPEG, PNG or WebP) of the first page, or the page `options.thumbnail.page` names, of a document, or of a frame of a video (`options.thumbnail.at`), or of an image, within `options.thumbnail.width` x `height` as `options.thumbnail.fit` places it. `metadata` reads the metadata of its first input into `metadata.json` (the `MetadataReport` schema). `metadata.write` writes `options.metadata.set` into each input (JPEG, PNG, PDF, WebP, TIFF, MP4, or MP3) and preserves image pixels and media streams losslessly. `capture.website` (enabled by default; `CAPTURE_WEBSITE_ENABLED=false` turns it off, `GET /api/formats` reports `capture.website.enabled`, and where it is off the job is refused with a 422, code `capture_unavailable`, before anything is reserved) draws the public web page at `url` as a PDF, a PNG or a JPEG (`targetFormat`, `options.capture`); it takes no input, and its `url` is kept sealed.',
           },
           input: {
             description: 'Single upstream NodeId or array of upstream NodeIds. A merge node needs at least 2 distinct inputs.',
@@ -980,6 +980,11 @@ export const JobGraphSchema = {
           storageKey: {
             type: 'string',
             description: 'Storage key for import.upload node.',
+          },
+          file: {
+            type: 'string',
+            writeOnly: true,
+            description: 'Inline base64 bytes (for import.base64) or raw UTF-8 text (for import.raw), capped at 10 MiB.',
           },
           url: {
             type: 'string',
@@ -1034,6 +1039,14 @@ export const JobGraphSchema = {
               hostKey: { type: 'string' },
               basePath: { type: 'string' },
               url: { type: 'string' },
+              container: { type: 'string' },
+              storageUrl: { type: 'string' },
+              authToken: { type: 'string' },
+              authUrl: { type: 'string' },
+              projectName: { type: 'string' },
+              projectDomainName: { type: 'string' },
+              userDomainName: { type: 'string' },
+              prefix: { type: 'string' },
             },
           },
           key: {
@@ -1079,7 +1092,7 @@ export const JobGraphSchema = {
           filename: {
             type: 'string',
             maxLength: 255,
-            description: 'Optional output filename override sanitized to a safe basename without path traversal.',
+            description: 'Output filename (required for import.base64 and import.raw), sanitized to a safe basename without path traversal.',
           },
           inputFormat: {
             type: 'string',

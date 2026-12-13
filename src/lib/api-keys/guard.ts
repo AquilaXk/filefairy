@@ -14,7 +14,7 @@ import type { ApiKey, ApiKeyScope, QuotaUsage } from './types';
 import { webhookDispatcher } from './webhook-dispatcher';
 import { extractClientIp } from './ip-utils';
 import { CLIENT_IP_CONFIG_RETRY_AFTER_SECONDS, ClientIpConfigError, ClientIpError, rateLimitKey } from '@/lib/security/client-ip';
-import { RATE_LIMITED_PROBLEM_TYPE } from '../api/problem-details';
+import { RATE_LIMITED_PROBLEM_TYPE, SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE } from '../api/problem-details';
 import { HTTP_SERVICE_UNAVAILABLE, HTTP_TOO_MANY_REQUESTS, QUOTA_EXCEEDED_PROBLEM_TYPE, SERVICE_UNAVAILABLE_PROBLEM_TYPE } from '../refusal-codes';
 
 export { extractClientIp };
@@ -32,14 +32,26 @@ export interface ApiAuthResult {
   retryAfterSeconds?: number;
   /** RFC 9457 problem type for the rejection when it differs from the status default (burst limit). */
   problemType?: string;
+  /** Optional machine-readable error code when rejecting (for example `sandbox_route_not_allowed`). */
+  code?: string;
   /** Quota usage snapshot when resolved during auth/quota verification, for consistent `RateLimit-*` response headers. */
   rateLimit?: QuotaUsage;
+  /** True when authenticated with a sandbox (`ff_sandbox_...`) API key. */
+  sandbox?: boolean;
 }
+
+export const SANDBOX_HOURLY_RATE_LIMIT = {
+  capacity: 60,
+  refillRate: 60 / 3600,
+  ttlSeconds: 3600,
+} as const satisfies TokenBucketOptions;
 
 interface AccessScopeOptions {
   requiredScope?: string;
   scope?: string;
   allowAnonymous?: boolean;
+  /** Whether sandbox (`ff_sandbox_...`) API keys may access this endpoint (defaults to false, fail closed). */
+  allowSandbox?: boolean;
 }
 
 export type ValidateApiAccessOptions = AccessScopeOptions & {
@@ -156,7 +168,7 @@ export function extractApiKeySecret(request: Request): string | null {
   const authHeader = request.headers.get('authorization');
   if (authHeader?.startsWith('Bearer ')) {
     const token = authHeader.substring(7).trim();
-    if (token.startsWith('ec_live_')) {
+    if (token.startsWith('ec_live_') || token.startsWith('ff_sandbox_')) {
       return token;
     }
   }
@@ -272,14 +284,25 @@ async function checkQuotaAndReserve(userId: string, need: number): Promise<Quota
   }
 }
 
-async function verifyKeyAccess(
-  request: Request,
-  apiKeySecret: string,
-  need: number,
-  allowAnonymous: boolean,
-  requiredScope?: string,
-  clientIp?: string
-): Promise<ApiAuthResult> {
+interface VerifyKeyAccessParams {
+  request: Request;
+  apiKeySecret: string;
+  need: number;
+  allowAnonymous: boolean;
+  requiredScope?: string;
+  clientIp?: string;
+  allowSandbox?: boolean;
+}
+
+async function verifyKeyAccess({
+  request,
+  apiKeySecret,
+  need,
+  allowAnonymous,
+  requiredScope,
+  clientIp,
+  allowSandbox = false,
+}: VerifyKeyAccessParams): Promise<ApiAuthResult> {
   const verification = await redisKeyStore.verifyApiKey(apiKeySecret, clientIp);
   if (verification.serviceUnavailable) return storeUnavailable(verification.error);
   if (!verification.valid || !verification.user || !verification.key) {
@@ -324,19 +347,34 @@ async function verifyKeyAccess(
     };
   }
 
-  // Per-key burst rate limit (token bucket sized by account tier)
+  const isSandbox = Boolean(verification.key.sandbox);
+  if (isSandbox && !allowSandbox) {
+    return {
+      authorized: false,
+      user: verification.user,
+      apiKey: verification.key,
+      sandbox: true,
+      error: 'Forbidden: sandbox API keys are not allowed on this route.',
+      status: 403,
+      code: 'sandbox_route_not_allowed',
+      problemType: SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE,
+    };
+  }
   const effectiveTier = isUserTier(verification.user.tier) ? verification.user.tier : 'free';
-  const burst = await redisKeyStore.checkTokenBucketRateLimit(
-    `${API_KEY_RATE_LIMIT_PREFIX}${verification.key.id}`,
-    API_KEY_BURST_LIMITS[effectiveTier]
-  );
-  if (!burst.allowed) {
-    if (burst.serviceUnavailable) {
+  const rateCheck = isSandbox
+    ? await redisKeyStore.checkTokenBucketRateLimit(`sandbox_user:${verification.user.id}`, SANDBOX_HOURLY_RATE_LIMIT)
+    : await redisKeyStore.checkTokenBucketRateLimit(
+        `${API_KEY_RATE_LIMIT_PREFIX}${verification.key.id}`,
+        API_KEY_BURST_LIMITS[effectiveTier]
+      );
+  if (!rateCheck.allowed) {
+    if (rateCheck.serviceUnavailable) {
       return {
         authorized: false,
         user: verification.user,
         apiKey: verification.key,
-        error: burst.error || 'Service Unavailable: distributed rate limit engine is temporarily offline',
+        ...(isSandbox ? { sandbox: true } : {}),
+        error: rateCheck.error || 'Service Unavailable: distributed rate limit engine is temporarily offline',
         status: 503,
         retryAfterSeconds: 5,
         problemType: SERVICE_UNAVAILABLE_PROBLEM_TYPE,
@@ -346,9 +384,12 @@ async function verifyKeyAccess(
       authorized: false,
       user: verification.user,
       apiKey: verification.key,
-      error: 'Rate limit exceeded: too many requests for this API key. Retry after the delay in the Retry-After header.',
+      ...(isSandbox ? { sandbox: true } : {}),
+      error: isSandbox
+        ? 'Rate limit exceeded: too many sandbox requests for this account. Retry after the delay in the Retry-After header.'
+        : 'Rate limit exceeded: too many requests for this API key. Retry after the delay in the Retry-After header.',
       status: 429,
-      retryAfterSeconds: toRetryAfterSeconds(burst.retryAfterMs),
+      retryAfterSeconds: toRetryAfterSeconds(rateCheck.retryAfterMs),
       problemType: RATE_LIMITED_PROBLEM_TYPE,
     };
   }
@@ -356,7 +397,7 @@ async function verifyKeyAccess(
   const unconfirmed = await accessOfUnconfirmedAccount(request, verification.user, need, allowAnonymous);
   if (unconfirmed) return unconfirmed;
 
-  const quota = await checkQuotaAndReserve(verification.user.id, need);
+  const quota = await checkQuotaAndReserve(verification.user.id, isSandbox ? 0 : need);
   if (!quota.allowed) {
     return { authorized: false, user: verification.user, apiKey: verification.key, ...quotaRefusal(quota, verification.user.id) };
   }
@@ -366,7 +407,8 @@ async function verifyKeyAccess(
     user: verification.user,
     apiKey: verification.key,
     authMethod: 'api_key',
-    reservationId: quota.reservationId,
+    sandbox: isSandbox,
+    ...(isSandbox ? {} : { reservationId: quota.reservationId }),
     remaining: quota.remaining,
     ...(quota.usage ? { rateLimit: quota.usage } : {}),
   };
@@ -525,6 +567,7 @@ async function authenticateRequest(
   let need: number = 1;
   let requiredScope: string | undefined = legacyScope;
   let allowAnonymous = false;
+  let allowSandbox = false;
 
   if (typeof optionsOrUnits === 'number') {
     need = optionsOrUnits;
@@ -532,13 +575,22 @@ async function authenticateRequest(
     need = optionsOrUnits.requiredUnits ?? 1;
     requiredScope = optionsOrUnits.requiredScope || optionsOrUnits.scope || legacyScope;
     allowAnonymous = Boolean(optionsOrUnits.allowAnonymous);
+    allowSandbox = Boolean(optionsOrUnits.allowSandbox);
   }
 
   const apiKeySecret = extractApiKeySecret(request);
   if (apiKeySecret) {
     const resolved = resolveClientIpForAuth(request);
     if ('rejection' in resolved) return resolved.rejection;
-    return verifyKeyAccess(request, apiKeySecret, need, allowAnonymous, requiredScope, resolved.clientIp);
+    return verifyKeyAccess({
+      request,
+      apiKeySecret,
+      need,
+      allowAnonymous,
+      requiredScope,
+      clientIp: resolved.clientIp,
+      allowSandbox,
+    });
   }
 
   const sessionUser = await getSessionFromRequest(request);
@@ -551,6 +603,7 @@ async function authenticateRequest(
       authorized: true,
       user: sessionUser,
       authMethod: 'session',
+      sandbox: false,
       reservationId: quota.reservationId,
       remaining: quota.remaining,
       ...(quota.usage ? { rateLimit: quota.usage } : {}),
@@ -621,11 +674,16 @@ export function creditsUsedUp(user: User, usage: QuotaUsage, requiredUnits: numb
  * open to visitors has turned such an account into the visitor of its address bucket before it gets here; one that is not
  * has no address to charge, so the account is refused with 403 until it confirms the address (docs/policy-decisions.md, entry 288).
  */
-export async function reserveConversionUnit(user: User, units: number = 1): Promise<ConversionUnit> {
+export async function reserveConversionUnit(
+  user: User,
+  units: number = 1,
+  options?: { sandbox?: boolean }
+): Promise<ConversionUnit> {
   if (isUnattributedAnonymous(user.id)) return { reserved: true };
   if (!isAnonymousUserId(user.id) && countsAsAnonymousForConversions(user)) {
     return { reserved: false, refusal: { reason: 'unconfirmed', error: UNCONFIRMED_ADDRESS_MESSAGE } };
   }
+  if (options?.sandbox) return { reserved: true };
   const quota = await checkQuotaAndReserve(user.id, units);
   if (quota.allowed) return { reserved: true, reservationId: quota.reservationId };
   const offline = (): ConversionUnit => ({ reserved: false, refusal: { reason: 'offline', error: quotaRefusal({ allowed: false, serviceUnavailable: true }, user.id).error } });

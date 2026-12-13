@@ -56,7 +56,7 @@ export const components = {
     BearerAuth: {
       type: 'http',
       scheme: 'bearer',
-      description: 'Authorization header using Bearer ec_live_... API key.',
+      description: 'Authorization header using Bearer ec_live_... or ff_sandbox_... API key.',
     },
     SessionCookie: {
       type: 'apiKey',
@@ -197,6 +197,10 @@ export const components = {
         acceptedTermsVersion: {
           type: 'string',
           description: 'Version (effective date) of the terms of service in force when the key was created; absent on older keys.',
+        },
+        sandbox: {
+          type: 'boolean',
+          description: 'True for sandbox (`ff_sandbox_...`) keys.',
         },
       },
     },
@@ -378,5 +382,44 @@ export const components = {
     WatchedSourceCreateRequest: WatchedSourceCreateRequestSchema,
     WatchedSourceUpdateRequest: WatchedSourceUpdateRequestSchema,
     WatchedSourcePollResult: WatchedSourcePollResultSchema,
+    SignedUrlBase: {
+      type: 'object',
+      required: ['id', 'userId', 'name', 'maxCacheTtlSeconds', 'createdAt'],
+      properties: {
+        id: { type: 'string' },
+        userId: { type: 'string' },
+        name: { type: 'string' },
+        allowedOperations: { type: 'array', items: { type: 'string' } },
+        maxCacheTtlSeconds: { type: 'integer', minimum: 1, maximum: 86400 },
+        createdAt: { type: 'number' },
+      },
+    },
+    SignedUrlCreateRequest: {
+      type: 'object',
+      required: ['name'],
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 120 },
+        allowedOperations: { type: 'array', items: { type: 'string' } },
+        maxCacheTtlSeconds: { type: 'integer', minimum: 1, maximum: 86400, default: 3600 },
+      },
+    },
+    SandboxHashEntry: {
+      type: 'object',
+      required: ['hash', 'algorithm', 'createdAt'],
+      properties: {
+        hash: { type: 'string' },
+        algorithm: { type: 'string', enum: ['md5', 'sha256'] },
+        label: { type: 'string' },
+        createdAt: { type: 'number' },
+      },
+    },
+    SandboxHashCreateRequest: {
+      type: 'object',
+      required: ['hash'],
+      properties: {
+        hash: { type: 'string', description: '32-character MD5 or 64-character SHA-256 hex digest.' },
+        label: { type: 'string', maxLength: 128 },
+      },
+    },
   },
 };

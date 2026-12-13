@@ -32,7 +32,7 @@ import { publicJobFailedReason } from '@/lib/api/typed-failure-response';
 import { maskServerText } from '@/lib/security/server-paths';
 import { validatePageRangeSyntax } from '@/lib/conversions';
 import { isConversionOptionsObject } from '@/lib/conversions/options-guard';
-import { createProblemDetailsResponse, serverFault } from '@/lib/api/problem-details';
+import { createProblemDetailsResponse, SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE, serverFault } from '@/lib/api/problem-details';
 import { fileSizeLimitProblem, withinSingleRequest } from '@/lib/api/file-size-limit';
 import { graphJobState, graphProcessedOn, listVisibleWork } from '@/lib/queue/user-jobs';
 import { graphProgress } from '@/lib/queue/graph/graph-progress';
@@ -123,6 +123,18 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
   });
 
   if (!auth.authorized || !auth.user) {
+    if (auth.problemType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE) {
+      return createProblemDetailsResponse(
+        403,
+        auth.error ?? 'Forbidden: sandbox API keys are not allowed on this route.',
+        instanceUri,
+        'Forbidden',
+        auth.problemType,
+        authErrorHeaders(auth),
+        undefined,
+        { code: auth.code ?? 'sandbox_route_not_allowed' }
+      );
+    }
     return NextResponse.json(
       { success: false, error: auth.error ?? 'Unauthorized' },
       { status: auth.status ?? 401, headers: authErrorHeaders(auth) }
@@ -615,8 +627,21 @@ export async function GET(req: NextRequest) {
 }
 
 async function listOwnJobs(req: NextRequest) {
+  const instanceUri = req.nextUrl?.pathname || '/api/queue/jobs';
   const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
   if (!auth.authorized || !auth.user) {
+    if (auth.problemType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE) {
+      return createProblemDetailsResponse(
+        403,
+        auth.error ?? 'Forbidden: sandbox API keys are not allowed on this route.',
+        instanceUri,
+        'Forbidden',
+        auth.problemType,
+        authErrorHeaders(auth),
+        undefined,
+        { code: auth.code ?? 'sandbox_route_not_allowed' }
+      );
+    }
     return NextResponse.json(
       { success: false, error: auth.error ?? 'Unauthorized: Sign in or valid API key required.' },
       { status: auth.status ?? 401, headers: authErrorHeaders(auth) }

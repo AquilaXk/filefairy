@@ -5,6 +5,7 @@ import type {
   GcsCredentials,
   S3Credentials,
   SftpCredentials,
+  SwiftCredentials,
   WebDavCredentials,
 } from '@/lib/storage/credentials-vault';
 
@@ -37,12 +38,23 @@ export interface ImportUrlNode {
   sealed?: string;
 }
 
+export interface ImportBase64Node extends GraphNodeCommon {
+  op: 'import.base64';
+  file: string;
+}
+
+export interface ImportRawNode extends GraphNodeCommon {
+  op: 'import.raw';
+  file: string;
+}
+
 /** The credentials a customer-storage node submits inline: those of a saved credential, without `type`, which the operation gives. */
 export type InlineS3Credentials = Omit<S3Credentials, 'type'>;
 export type InlineGcsCredentials = Omit<GcsCredentials, 'type'>;
 export type InlineAzureBlobCredentials = Omit<AzureBlobCredentials, 'type'>;
 export type InlineSftpCredentials = Omit<SftpCredentials, 'type'>;
 export type InlineWebDavCredentials = Omit<WebDavCredentials, 'type'>;
+export type InlineSwiftCredentials = Omit<SwiftCredentials, 'type'>;
 
 /**
  * Where a customer-storage node gets its credentials: `credentialRef` names a saved credential of the graph's owner, or
@@ -95,6 +107,14 @@ export interface ImportWebDavNode extends CustomerStorageAuth<InlineWebDavCreden
   maxObjects?: number;
 }
 
+/** Brings in one object (`key`) or the objects under a key prefix (`prefix`, at most `maxObjects`) of the customer's OpenStack Swift container. */
+export interface ImportSwiftNode extends CustomerStorageAuth<InlineSwiftCredentials> {
+  op: 'import.swift';
+  key?: string;
+  prefix?: string;
+  maxObjects?: number;
+}
+
 /** Writes each input as `prefix` followed by its file name into the customer's bucket. */
 export interface ExportS3Node extends CustomerStorageAuth<InlineS3Credentials> {
   op: 'export.s3';
@@ -128,6 +148,13 @@ export interface ExportWebDavNode extends CustomerStorageAuth<InlineWebDavCreden
   op: 'export.webdav';
   input: NodeId | NodeId[];
   directory?: string;
+}
+
+/** Writes each input as `prefix` followed by its file name into the customer's OpenStack Swift container. */
+export interface ExportSwiftNode extends CustomerStorageAuth<InlineSwiftCredentials> {
+  op: 'export.swift';
+  input: NodeId | NodeId[];
+  prefix?: string;
 }
 
 /**
@@ -315,12 +342,15 @@ export type GraphNode = GraphNodeCommon &
   (
     | ImportUploadNode
     | ImportUrlNode
+    | ImportBase64Node
+    | ImportRawNode
     | CaptureWebsiteNode
     | ImportS3Node
     | ImportGcsNode
     | ImportAzureBlobNode
     | ImportSftpNode
     | ImportWebDavNode
+    | ImportSwiftNode
     | ConvertNode
     | OcrNode
     | OptimizeNode
@@ -348,6 +378,7 @@ export type GraphNode = GraphNodeCommon &
     | ExportAzureBlobNode
     | ExportSftpNode
     | ExportWebDavNode
+    | ExportSwiftNode
     | ExportInternalNode
   );
 

@@ -18,9 +18,15 @@ import { assertPublicOutboundUrl, safeFetch } from '../../security/safe-fetch';
 import { maskFailure } from '../../security/server-paths';
 import { refusalCodeList } from '../../refusal-codes';
 import { graphNodeJobId, nodeOutputKey, sanitizeNodeOutputFilename } from './node-jobs';
+import { decodeInlineImportBuffer } from '../../jobs/inline-import';
 import { openUrlNodeSecrets } from './sealed-nodes';
 import { exportToCustomerStorage, importFromCustomerStorage } from './node-storage-io';
 import { STORAGE_EXPORT_OPERATIONS, STORAGE_IMPORT_OPERATIONS } from '../../jobs/graph-operations';
+import {
+  assertSandboxBufferAllowed,
+  enforceSandboxImportOutputs,
+  enforceSandboxNodeInputs,
+} from '../../api-keys/sandbox-hashes';
 import { mapWithConcurrency } from '../../conversions/ocr-page-batch';
 import { MAX_STITCH_BUFFER_SIZE, MultiVolumeBufferOverflowError } from '../../conversions/archive-split';
 import {
@@ -270,6 +276,7 @@ async function convertGraphNodeInputs(
     targetFormat: string;
     options: Parameters<ConversionEnginePort['convert']>[3];
     fallbackFilename: string;
+    defaultOutputFilename?: string;
     outputFilenameOverride?: string;
     inputFormatOverride?: string;
     mimeTypeOverride?: string;
@@ -306,12 +313,12 @@ async function convertGraphNodeInputs(
       const resolvedFilename = spec.outputFilenameOverride
         ? resolveNodeFilename(
             spec.outputFilenameOverride,
-            convRes.filename,
+            spec.defaultOutputFilename ?? convRes.filename,
             spec.targetFormat,
             index,
             context.inputArtifacts.length
           )
-        : undefined;
+        : spec.defaultOutputFilename;
       keys.push(
         await saveIntermediateEngineOutput(
           context.storage,
@@ -369,7 +376,8 @@ async function runThumbnailNode(
       const source = await plan.prepare(input);
       return { ...source, options: { ...(node.options || {}), thumbnail: undefined, ...source.options, signal: context.attemptSignal } };
     },
-    outputFilenameOverride: node.filename || `thumbnail.${targetFormat}`,
+    outputFilenameOverride: node.filename,
+    defaultOutputFilename: `thumbnail.${targetFormat}`,
     inputFormatOverride: node.inputFormat,
     fallbackFilename: `thumbnail.${targetFormat}`,
   });
@@ -803,6 +811,31 @@ async function runOptimizeNode(
   return { outputKeys, optimizations };
 }
 
+export interface ProcessGraphNodeRuntimeOptions {
+  skipScheduler?: boolean;
+  collector?: string[];
+  reservationId?: string;
+}
+
+async function runInlineImportNode(
+  storage: IStorageBackend,
+  job: Pick<Job<ConversionJobData, ConversionJobResult>, 'log'> & { data: ConversionJobData },
+  params: { graphId: string; nodeId: string; op: 'import.base64' | 'import.raw'; file: unknown; filename?: string }
+): Promise<string[]> {
+  const buffer = decodeInlineImportBuffer(params.nodeId, params.op, params.file);
+  if (job.data.sandbox) {
+    await assertSandboxBufferAllowed(job.data.userId, buffer);
+  }
+  const safeFilename = sanitizeNodeOutputFilename(params.filename || '', 'input.bin');
+  const outKey = nodeOutputKey('intermediate', params.graphId, params.nodeId, 0, safeFilename);
+  const mimeType = lookupRegistryMimeTypeOfFilename(safeFilename) ?? NO_OUTPUT_MIME_TYPE;
+  await storage.saveObject(outKey, buffer, mimeType, safeFilename, INTERMEDIATE_TTL_MS);
+  await job.log(
+    `Node "${params.nodeId}" imported inline ${params.op === 'import.base64' ? 'base64' : 'raw'} payload (${buffer.length} bytes): ${outKey}`
+  );
+  return [outKey];
+}
+
 type PdfWatermarkOpts = Parameters<typeof applyPdfWatermark>[1];
 type PdfProtectOpts = Parameters<typeof protectPdf>[1];
 
@@ -946,6 +979,15 @@ async function dispatchGraphNodeOperation(params: {
       await job.log(`Node "${nodeId}" imported from URL: ${keys[0]}`);
       return keys;
     }
+    case 'import.base64':
+    case 'import.raw':
+      return runInlineImportNode(storage, job, {
+        graphId,
+        nodeId,
+        op: node.op,
+        file: node.file,
+        filename: node.filename,
+      });
     case 'convert': {
       assertHasInputs(nodeContext, 'convert');
       const keys = await convertGraphNodeInputs(timedContext, {
@@ -1018,7 +1060,8 @@ export async function processGraphNodeJob(
   job: Job<ConversionJobData, ConversionJobResult>,
   engine?: ConversionEnginePort,
   storage?: IStorageBackend,
-  optimizers: OptimizerRegistry = OPTIMIZERS
+  optimizers: OptimizerRegistry = OPTIMIZERS,
+  runtimeOptions?: ProcessGraphNodeRuntimeOptions
 ): Promise<ConversionJobResult> {
   const startTime = Date.now();
   const attemptSignal = job.signal;
@@ -1039,7 +1082,7 @@ export async function processGraphNodeJob(
     await job.updateProgress(10);
     attemptSignal.throwIfAborted();
     const inputArtifacts = await resolveInputArtifacts(graphId, node, job.data.inputArtifacts);
-    await holdUnitsForInputs(graphId, nodeId, node, inputArtifacts.length);
+    await holdUnitsForInputs(graphId, nodeId, node, inputArtifacts.length, runtimeOptions?.reservationId);
     const nodeContext: NodeContext = { graphId, nodeId, inputArtifacts, storage: effectiveStorage, engine: effectiveEngine, attemptSignal };
     const opRuntime: NodeOpRuntime = {
       ...nodeContext,
@@ -1052,7 +1095,17 @@ export async function processGraphNodeJob(
       requireTargetFormat,
     };
 
+    await enforceSandboxNodeInputs(
+      job.data.sandbox,
+      node.op,
+      job.data.sandboxDerivedArtifacts,
+      inputArtifacts,
+      effectiveStorage,
+      job.data.userId
+    );
     const outputKeys = await dispatchGraphNodeOperation({ node, opRuntime, nodeContext, job, optimizers, optimizations, fileDurations });
+
+    await enforceSandboxImportOutputs(job.data.sandbox, node.op, outputKeys, effectiveStorage, job.data.userId);
 
     const durationMs = Date.now() - startTime;
     await job.updateProgress(100);
@@ -1064,7 +1117,24 @@ export async function processGraphNodeJob(
 
     attemptSignal.throwIfAborted();
     const outputs = [...new Set(outputKeys)];
+    if (runtimeOptions?.collector) {
+      runtimeOptions.collector.push(...outputs);
+    }
     const actualUnits = await nodeCharge(node, inputArtifacts, { outputs: outputs.length, optimizations }, durationMs, effectiveStorage, fileDurations);
+    const extras = nodeResultExtras(effectiveEngine.conversions, optimizations);
+    if (runtimeOptions?.skipScheduler) {
+      return {
+        jobId: job.id,
+        status: 'completed',
+        resultKey: primaryKey,
+        downloadUrl: primaryKey ? `/api/storage/file/${encodeURIComponent(primaryKey)}` : '',
+        filename: path.basename(primaryKey),
+        mimeType: primaryOutput.mimeType,
+        size: primaryOutput.size,
+        durationMs,
+        ...extras,
+      };
+    }
     return finishNodeCompletion({
       graphId,
       nodeId,
@@ -1074,13 +1144,13 @@ export async function processGraphNodeJob(
       primaryOutput,
       durationMs,
       actualUnits,
-      extras: nodeResultExtras(effectiveEngine.conversions, optimizations),
+      extras,
     });
   } catch (err: unknown) {
     const pastDeadline = attemptSignal.reason instanceof JobTimeoutError;
     const failure: unknown = pastDeadline ? attemptSignal.reason : err;
     const reason = maskFailure(failure);
-    if ((!attemptSignal.aborted || pastDeadline) && isFinalFailure({ attemptsMade: job.attemptsMade, opts: { attempts: job.opts?.attempts ?? 1 } }, failure)) {
+    if (!runtimeOptions?.skipScheduler && (!attemptSignal.aborted || pastDeadline) && isFinalFailure({ attemptsMade: job.attemptsMade, opts: { attempts: job.opts?.attempts ?? 1 } }, failure)) {
       await graphScheduler.onNodeFailed(graphId, nodeId, reason, ...refusalCodeList(failure));
     }
     throw failure;

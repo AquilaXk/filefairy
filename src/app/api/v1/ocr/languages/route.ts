@@ -13,7 +13,7 @@ const LANGUAGES_CACHE_CONTROL = 'private, max-age=300';
 
 /** The OCR languages with their codes, scripts and whether this server has the data. */
 export async function GET(req: NextRequest) {
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(

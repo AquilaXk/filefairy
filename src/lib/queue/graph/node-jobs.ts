@@ -111,7 +111,12 @@ export function nodeOutputKey(area: NodeOutputArea, graphId: string, nodeId: Nod
 
 /** The metadata the node jobs of a graph carry: exactly the fields a node job reads, so nothing else reaches the queue. */
 export function graphNodeJobMetadata(graph: GraphNodeJobMetadata): GraphNodeJobMetadata {
-  return { ownerUserId: graph.ownerUserId, originalFilename: graph.originalFilename, createdAt: graph.createdAt };
+  return {
+    ownerUserId: graph.ownerUserId,
+    originalFilename: graph.originalFilename,
+    createdAt: graph.createdAt,
+    ...(graph.sandbox ? { sandbox: true } : {}),
+  };
 }
 
 /**
@@ -123,7 +128,8 @@ export async function enqueueGraphNodeJob(
   nodeId: NodeId,
   node: GraphNode,
   meta: GraphNodeJobMetadata,
-  inputArtifacts: string[]
+  inputArtifacts: string[],
+  enqueueOptions?: { sandboxDerivedArtifacts?: string[] }
 ): Promise<void> {
   const resourceClass = resolveNodeResourceClass(node);
   const jobId = graphNodeJobId(graphId, nodeId);
@@ -145,6 +151,10 @@ export async function enqueueGraphNodeJob(
       graphNode: sealGraphNode(node, jobId),
       inputArtifacts,
       resourceClass,
+      ...(meta.sandbox ? { sandbox: true } : {}),
+      ...(enqueueOptions?.sandboxDerivedArtifacts?.length
+        ? { sandboxDerivedArtifacts: enqueueOptions.sandboxDerivedArtifacts }
+        : {}),
     },
     { jobId, attempts: GRAPH_NODE_JOB_ATTEMPTS },
     // The size of a node's inputs is not known until it runs, so it gets the deadline maximum of its owner's tier,

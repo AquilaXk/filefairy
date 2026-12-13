@@ -19,6 +19,7 @@ import { openMediaInput } from '../src/lib/conversions/media-process';
 import { InvalidMediaOptionError } from '../src/lib/types';
 import { FORMAT_REGISTRY } from '../src/lib/registry';
 import { isAltoXmlPrefix, promoteAltoXmlSource } from '../src/lib/conversions/ocr-alto-sniff';
+import { OCR_LANGUAGES } from '../src/lib/conversions/ocr-languages';
 import { POST as convertPost } from '../src/app/api/convert/route';
 import { POST as v1ConvertPost } from '../src/app/api/v1/convert/route';
 import { userStore } from '../src/lib/auth/user-store';
@@ -372,6 +373,21 @@ describe('Open Beta commercial readiness polish (entry 318)', () => {
         'tesseract-ocr-vie',
       ]) {
         expect(dockerfile).toContain(pkg);
+      }
+    });
+
+    it('installs all 36 expanded Tesseract language packages matching valid OCR_LANGUAGES codes', () => {
+      const dockerfile = readFileSync(path.join(ROOT, 'Dockerfile.worker'), 'utf8');
+      const validTraineddata = new Set(OCR_LANGUAGES.map((entry) => entry.traineddata));
+      const expected36Codes = [
+        'eng', 'kor', 'jpn', 'chi-sim', 'chi-tra', 'deu', 'fra', 'spa', 'por', 'ita', 'rus', 'vie',
+        'ara', 'ben', 'bul', 'ces', 'dan', 'ell', 'fas', 'fin', 'heb', 'hin', 'hrv', 'hun',
+        'ind', 'msa', 'nld', 'nor', 'pol', 'ron', 'slk', 'swe', 'tam', 'tha', 'tur', 'ukr',
+      ];
+      expect(expected36Codes).toHaveLength(36);
+      for (const pkgCode of expected36Codes) {
+        expect(dockerfile).toContain(`tesseract-ocr-${pkgCode}`);
+        expect(validTraineddata.has(pkgCode.replace(/-/g, '_'))).toBe(true);
       }
     });
   });

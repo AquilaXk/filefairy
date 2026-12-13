@@ -111,6 +111,9 @@ export const PDFA_VALIDATION_PROBLEM_TYPE = `${PROBLEM_TYPE_BASE}pdfa-validation
 /** Problem type for a short-lived per-key burst rejection (retry after seconds), distinct from the daily quota. */
 export const RATE_LIMITED_PROBLEM_TYPE = `${PROBLEM_TYPE_BASE}rate-limited`;
 
+/** Problem type for a sandbox API key rejected on a non-sandbox endpoint. */
+export const SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE = `${PROBLEM_TYPE_BASE}sandbox-route-not-allowed`;
+
 /**
  * Formats and returns an RFC 9457 compliant problem details JSON response with Content-Type: application/problem+json.
  */
@@ -129,6 +132,11 @@ export function createProblemDetailsResponse(
     title: status >= 500 ? 'Internal Error' : 'Request Error',
   };
 
+  const implicitExtensions =
+    customType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE && !extensions?.code
+      ? { code: 'sandbox_route_not_allowed' }
+      : undefined;
+
   const payload: ProblemDetails = {
     type: customType || fallback.type,
     title: customTitle || fallback.title,
@@ -138,6 +146,7 @@ export function createProblemDetailsResponse(
     success: false,
     error: detail,
     ...(invalidParams && invalidParams.length > 0 ? { invalidParams } : {}),
+    ...implicitExtensions,
     ...extensions,
   };
 

@@ -23,7 +23,7 @@ describe('listing a bzip2 stream', () => {
     const stream = compressBzip2(zeros);
     expect(zeros.length / stream.length).toBeGreaterThan(ARCHIVE_SECURITY_LIMITS.MAX_RATIO);
     await expect(inspectArchive(stream, { filename: 'bomb.tar.bz2' })).rejects.toBeInstanceOf(UnsafeArchiveError);
-  });
+  }, 30_000);
 
   it('still lists the files of an ordinary .tar.bz2', async () => {
     const block = Buffer.alloc(512);

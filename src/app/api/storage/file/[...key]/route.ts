@@ -50,7 +50,8 @@ function decodeStorageKey(rawKey: string): string | undefined {
 async function authorizeAndStat(
   req: NextRequest,
   key: string,
-  notFound: () => NextResponse
+  notFound: () => NextResponse,
+  allowSandbox = false
 ): Promise<
   | { resolved: false; denied?: undefined; stored?: undefined; ownerUserId?: undefined }
   | { resolved: true; denied: NextResponse; stored?: undefined; ownerUserId?: string }
@@ -60,7 +61,7 @@ async function authorizeAndStat(
   if (!ownership.resolved) {
     return { resolved: false };
   }
-  const denied = await denyUnlessOwner(req, ownership.ownerUserId, STORAGE_DOWNLOAD_SCOPE, notFound);
+  const denied = await denyUnlessOwner(req, ownership.ownerUserId, STORAGE_DOWNLOAD_SCOPE, notFound, { allowSandbox });
   if (denied) {
     return { resolved: true, denied, ownerUserId: ownership.ownerUserId };
   }
@@ -82,20 +83,21 @@ async function resolveAuthorizedStorageTarget(
   rawKey: string,
   fullKey: string,
   instanceUri: string,
-  notFound: () => NextResponse
+  notFound: () => NextResponse,
+  allowSandbox = false
 ): Promise<AuthorizedStorageTarget> {
   let resolvedKey = fullKey;
   let stored: StorageStat = null;
   let ownershipResolved = false;
   let ownerUserId: string | undefined;
   try {
-    const primary = await authorizeAndStat(req, fullKey, notFound);
+    const primary = await authorizeAndStat(req, fullKey, notFound, allowSandbox);
     if (primary.denied) return { response: primary.denied };
     ownershipResolved = primary.resolved;
     stored = primary.stored ?? null;
     ownerUserId = primary.ownerUserId;
     if (!stored && canProbeLiteralKey(rawKey, fullKey, primary.resolved)) {
-      const literal = await authorizeAndStat(req, rawKey, notFound);
+      const literal = await authorizeAndStat(req, rawKey, notFound, allowSandbox);
       if (literal.denied) return { response: literal.denied };
       if (literal.resolved) {
         ownershipResolved = true;
@@ -138,7 +140,7 @@ export async function GET(
     );
 
   const instanceUri = req.nextUrl?.pathname || '/api/storage/file';
-  const authorized = await resolveAuthorizedStorageTarget(req, rawKey, fullKey, instanceUri, notFound);
+  const authorized = await resolveAuthorizedStorageTarget(req, rawKey, fullKey, instanceUri, notFound, true);
   if ('response' in authorized) return authorized.response;
   const { resolvedKey, stored } = authorized;
 

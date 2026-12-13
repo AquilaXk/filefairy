@@ -271,7 +271,7 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
       auth.error || 'Authentication required.',
       instanceUri,
       auth.status === 403 ? 'Forbidden' : 'Unauthorized',
-      undefined,
+      auth.problemType,
       headers
     );
   }

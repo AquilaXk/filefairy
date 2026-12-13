@@ -3,9 +3,10 @@ import { PDFDict, PDFHexString, PDFName, PDFString, type PDFDocument } from 'pdf
 import { METADATA_WRITE_FORMATS } from '../graph-operations';
 import { loadPdfLibDocument } from '../../conversions/pdf-lib-load';
 import { openPdfForEditing, PDF_LIB_OBJECTS_PER_TICK, type PdfAccess } from '../../conversions/pdf-access';
-import { editExif, ExifFormatError, ExifValueError, WRITABLE_EXIF_FIELDS, type ExifEdits } from './exif';
+import { editExif, editTiffMetadata, ExifFormatError, ExifValueError, readTiffXmp, WRITABLE_EXIF_FIELDS, type ExifEdits } from './exif';
 import { ImageContainerError, readEmbeddedBlocks, withEmbeddedBlocks } from './image-blocks';
 import { MetadataFieldError, MetadataWriteUnsupportedError } from './errors';
+import { writeMediaMetadata } from './media';
 import { buildXmp, WRITABLE_XMP_FIELDS } from './xmp';
 
 /**
@@ -35,7 +36,17 @@ export interface MetadataWriteResult {
   mimeType: string;
 }
 
-const MIME_TYPES: Readonly<Record<string, string>> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf' };
+const MIME_TYPES: Readonly<Record<string, string>> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  pdf: 'application/pdf',
+  webp: 'image/webp',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  mp4: 'video/mp4',
+  mp3: 'audio/mpeg',
+};
 
 /** The group a name carries and the name without it; a name without a group has none. */
 function splitField(key: string): { group?: string; name: string } {
@@ -100,7 +111,10 @@ async function writePdf(buf: Buffer, edits: MetadataEdits, access: PdfAccess): P
   return Buffer.from(await doc.save({ objectsPerTick: PDF_LIB_OBJECTS_PER_TICK }));
 }
 
-function writeImage(buf: Buffer, container: 'jpeg' | 'png', edits: MetadataEdits): Buffer {
+function parseImageEdits(edits: MetadataEdits): {
+  exifEdits: Record<string, string | number | null>;
+  xmpFields: Record<string, string | string[]>;
+} {
   const exifEdits: Record<string, string | number | null> = {};
   const xmpFields: Record<string, string | string[]> = {};
   for (const [key, value] of Object.entries(edits)) {
@@ -116,6 +130,20 @@ function writeImage(buf: Buffer, container: 'jpeg' | 'png', edits: MetadataEdits
       throw new MetadataFieldError(`"${key}" is not a field that can be written. A picture takes the EXIF fields ${WRITABLE_EXIF_FIELDS.join(', ')} and the XMP fields ${WRITABLE_XMP_FIELDS.map((field) => `XMP:${field}`).join(', ')}.`);
     }
   }
+  return { exifEdits, xmpFields };
+}
+
+function wrapImageMetadataError(error: unknown): never {
+  if (error instanceof ExifValueError) throw new MetadataFieldError(error.message);
+  if (error instanceof RangeError) throw new MetadataFieldError(error.message);
+  if (error instanceof ExifFormatError || error instanceof ImageContainerError) {
+    throw new MetadataWriteUnsupportedError(`${error.message} Its metadata is not changed.`);
+  }
+  throw error;
+}
+
+function writeImage(buf: Buffer, container: 'jpeg' | 'png' | 'webp', edits: MetadataEdits): Buffer {
+  const { exifEdits, xmpFields } = parseImageEdits(edits);
 
   try {
     const existing = readEmbeddedBlocks(buf, container);
@@ -130,12 +158,26 @@ function writeImage(buf: Buffer, container: 'jpeg' | 'png', edits: MetadataEdits
     }
     return withEmbeddedBlocks(buf, container, blocks);
   } catch (error) {
-    if (error instanceof ExifValueError) throw new MetadataFieldError(error.message);
-    if (error instanceof RangeError) throw new MetadataFieldError(error.message);
-    if (error instanceof ExifFormatError || error instanceof ImageContainerError) {
-      throw new MetadataWriteUnsupportedError(`${error.message} Its metadata is not changed.`);
+    wrapImageMetadataError(error);
+  }
+}
+
+function writeTiff(buf: Buffer, edits: MetadataEdits): Buffer {
+  const { exifEdits, xmpFields } = parseImageEdits(edits);
+
+  try {
+    const existingXmp = readTiffXmp(buf);
+    let packet: Buffer | undefined;
+    if (Object.keys(xmpFields).length > 0) {
+      if (existingXmp !== null) {
+        throw new MetadataWriteUnsupportedError('The picture already carries an XMP packet; writing XMP into it would drop properties the packet holds beyond the ones set. Write EXIF fields, or use a file without XMP.');
+      }
+      const built = buildXmp(xmpFields);
+      if (built !== null) packet = built;
     }
-    throw error;
+    return editTiffMetadata(buf, exifEdits as ExifEdits, packet);
+  } catch (error) {
+    wrapImageMetadataError(error);
   }
 }
 
@@ -150,6 +192,15 @@ export async function writeMetadata(buf: Buffer, filename: string, edits: Metada
     throw new MetadataWriteUnsupportedError(`A .${ext || '(none)'} file cannot get new metadata without more change than the metadata. Metadata is written into: ${WRITABLE_METADATA_FORMATS.join(', ')}.`);
   }
   assertEditShape(edits);
-  const buffer = ext === 'pdf' ? await writePdf(buf, edits, access) : writeImage(buf, ext === 'png' ? 'png' : 'jpeg', edits);
+  let buffer: Buffer;
+  if (ext === 'pdf') buffer = await writePdf(buf, edits, access);
+  else if (ext === 'mp4' || ext === 'mp3') buffer = await writeMediaMetadata(buf, ext, edits, access);
+  else if (ext === 'tif' || ext === 'tiff') buffer = writeTiff(buf, edits);
+  else {
+    let imageKind: 'png' | 'webp' | 'jpeg' = 'jpeg';
+    if (ext === 'png') imageKind = 'png';
+    else if (ext === 'webp') imageKind = 'webp';
+    buffer = writeImage(buf, imageKind, edits);
+  }
   return { buffer, filename: path.basename(filename), mimeType: MIME_TYPES[ext] };
 }

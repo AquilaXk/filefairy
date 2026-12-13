@@ -398,7 +398,7 @@ function checkMutationCsrf(request: NextRequest, pathname: string): NextResponse
   const hasApiKey =
     acceptsApiKey &&
     (Boolean(request.headers.get('x-api-key')) ||
-      Boolean(authHeader?.startsWith('Bearer ec_live_')));
+      Boolean(authHeader?.startsWith('Bearer ec_live_') || authHeader?.startsWith('Bearer ff_sandbox_')));
 
   // If request relies on ambient browser credentials (cookies) without an explicit API key:
   if (hasAmbientSession && !hasApiKey) {

@@ -42,6 +42,8 @@ export interface ApiKey {
   lastExpiryNotifiedAt?: number;
   /** The version of the terms in force when the key was created (`TERMS_VERSION`); absent on keys made before it was recorded. */
   acceptedTermsVersion?: string;
+  /** True when this key runs in sandbox mode (0 quota deducted, hash-allowlisted files up to 5 MiB). */
+  sandbox?: boolean;
 }
 
 export interface ApiKeyCreateOptions {
@@ -52,6 +54,7 @@ export interface ApiKeyCreateOptions {
   expiresAt?: number;
   acceptedTermsVersion?: string;
   maxActiveKeys?: number;
+  sandbox?: boolean;
 }
 
 export interface ApiKeyUpdateOptions {

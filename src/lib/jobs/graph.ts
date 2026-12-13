@@ -27,6 +27,7 @@ import {
   type GraphOperation,
 } from './graph-operations';
 import { storageImportFileName, storageNodeProblems } from './storage-node-validation';
+import { isInlineImportOp, validateInlineImportFields } from './inline-import';
 
 /** The scheduler's own policy: `fail_fast` ends the job as failed when a task fails, `continue` skips what depends on it. */
 export type GraphFailurePolicy = FailurePolicy;
@@ -53,6 +54,7 @@ export interface TaskNode {
   headers?: Record<string, string>;
   method?: 'PUT' | 'POST';
   entries?: string[];
+  file?: string;
   filename?: string;
   inputFormat?: string;
   dependsOn?: string | string[];
@@ -600,6 +602,13 @@ function categorizeAndCheckNodeOps(
           code: 'IMPORT_NODE_HAS_INPUT',
         });
       }
+      if (isInlineImportOp(op)) {
+        const inlineResult = validateInlineImportFields(nodeId, op, node, 'nodes');
+        errors.push(...inlineResult.errors);
+        if (inlineResult.sanitizedFilename !== undefined) {
+          node.filename = inlineResult.sanitizedFilename;
+        }
+      }
     } else if (EXPORT_OPERATIONS.has(op as GraphOperation)) {
       exportCount++;
     }
@@ -608,14 +617,14 @@ function categorizeAndCheckNodeOps(
   if (importCount === 0) {
     errors.push({
       path: 'nodes',
-      message: 'Graph must contain at least one import node (import.upload, import.url, import.s3, import.gcs, import.azure-blob, import.sftp or import.webdav) or a capture.website node.',
+      message: 'Graph must contain at least one import node (import.upload, import.url, import.base64, import.raw, import.s3, import.gcs, import.azure-blob, import.sftp, import.webdav or import.swift) or a capture.website node.',
       code: 'MISSING_IMPORT_NODE',
     });
   }
   if (exportCount === 0) {
     errors.push({
       path: 'nodes',
-      message: 'Graph must contain at least one export node (export.url, export.s3, export.gcs, export.azure-blob, export.sftp, export.webdav or export.internal).',
+      message: 'Graph must contain at least one export node (export.url, export.s3, export.gcs, export.azure-blob, export.sftp, export.webdav, export.swift or export.internal).',
       code: 'MISSING_EXPORT_NODE',
     });
   }
@@ -767,6 +776,9 @@ function inferNodeOutputFormat(
   switch (op) {
     case 'import.upload':
       return overrideFmt || uploadNodeFormat(node.storageKey, options);
+    case 'import.base64':
+    case 'import.raw':
+      return overrideFmt || extractExtension(node.filename) || UNKNOWN_FORMAT;
     case 'capture.website':
       checkCaptureWebsiteNode(nodeId, node, errors);
       return target ?? UNKNOWN_FORMAT;
@@ -783,6 +795,7 @@ function inferNodeOutputFormat(
       return FIXED_OUTPUT_FORMATS['media.package'] as string;
     case 'pdf.split-pages':
       checkPdfRequiredInputs(nodeId, op, getTaskDependencies(node), nodeInputFormats, errors);
+      return FIXED_OUTPUT_FORMATS['pdf.split-pages'] as string;
       return FIXED_OUTPUT_FORMATS['pdf.split-pages'] as string;
     case 'thumbnail':
     case 'merge':
@@ -1272,6 +1285,7 @@ const LEGACY_PROVIDER_EXPORTS: ReadonlySet<string> = new Set([
   'export/azure-blob',
   'export/sftp',
   'export/webdav',
+  'export/swift',
 ]);
 
 /** Legacy operations whose output format must be given explicitly. */

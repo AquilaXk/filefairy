@@ -3,6 +3,7 @@ import { isAnonymousUserId } from '../../auth/anonymous-identity';
 import { redisKeyStore } from '../../api-keys/redis-key-store';
 import { storageProvider } from '../../storage';
 import { resolveRetentionPolicy } from '../../storage/result-retention';
+import { STORAGE_IMPORT_OPERATIONS } from '../../jobs/graph-operations';
 import type { GraphExecutionState } from './scheduler-types';
 
 /** The id a final output is recorded under: the graph, the export node and the place in the node's outputs, so a completion reported again replaces the record. */
@@ -30,20 +31,29 @@ export function formatOfFilename(fileName: string): string {
   return path.extname(fileName).slice(1).toLowerCase();
 }
 
-const REMOTE_STORAGE_IMPORT_OPS: ReadonlySet<string> = new Set([
-  'import.s3',
-  'import.gcs',
-  'import.azure-blob',
-  'import.sftp',
-  'import.webdav',
-]);
-
-function formatFromUrlSafe(url: string): string {
+function formatOfUrlNode(rawUrl: string | undefined): string {
+  if (!rawUrl) return '';
   try {
-    return formatOfFilename(new URL(url).pathname);
+    return formatOfFilename(new URL(rawUrl).pathname);
   } catch {
     return '';
   }
+}
+
+function resolveImportNodeFormat(
+  state: GraphExecutionState,
+  nodeId: string,
+  node: GraphExecutionState['graph']['nodes'][string]
+): string | undefined {
+  const firstOutput = state.nodes[nodeId]?.outputs?.[0] || '';
+  if (node.op === 'capture.website') return 'html';
+  if (node.op === 'import.upload') return formatOfFilename(node.storageKey || firstOutput);
+  if (node.op === 'import.base64' || node.op === 'import.raw') {
+    return formatOfFilename(node.filename || firstOutput) || node.inputFormat?.toLowerCase() || '';
+  }
+  if (STORAGE_IMPORT_OPERATIONS.has(node.op)) return formatOfFilename(firstOutput);
+  if (node.op === 'import.url') return formatOfFilename(firstOutput) || formatOfUrlNode(node.url);
+  return undefined;
 }
 
 export function sourceFormatForExport(state: GraphExecutionState, exportNodeId: string, toFormat: string): string {
@@ -53,21 +63,9 @@ export function sourceFormatForExport(state: GraphExecutionState, exportNodeId: 
     visited.add(currentId);
     const node: GraphExecutionState['graph']['nodes'][string] | undefined = state.graph.nodes[currentId];
     if (!node) break;
-    const firstOutput = state.nodes[currentId]?.outputs?.[0] ?? '';
-    if (node.op === 'import.upload') {
-      const fromKey = formatOfFilename(node.storageKey || firstOutput);
-      if (fromKey) return fromKey;
-      break;
-    }
-    if (node.op === 'capture.website') return 'html';
-    if (REMOTE_STORAGE_IMPORT_OPS.has(node.op)) {
-      const fromOut = formatOfFilename(firstOutput);
-      if (fromOut) return fromOut;
-      break;
-    }
-    if (node.op === 'import.url') {
-      const fromOut = formatOfFilename(firstOutput) || (node.url ? formatFromUrlSafe(node.url) : '');
-      if (fromOut) return fromOut;
+    const importFmt = resolveImportNodeFormat(state, currentId, node);
+    if (importFmt !== undefined) {
+      if (importFmt) return importFmt;
       break;
     }
     const nextInput: string | string[] | undefined = 'input' in node ? node.input : undefined;

@@ -56,7 +56,7 @@ async function waitForJob(req: NextRequest, context: RouteContext): Promise<Next
   const jobId = resolvedParams.id;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/jobs/${jobId || ''}/wait`;
 
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(

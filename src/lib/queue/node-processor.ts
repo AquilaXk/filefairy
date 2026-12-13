@@ -29,6 +29,11 @@ import { assertConversionOptionsObject } from '../conversions/options-guard';
 import { cleanupQueuedToolUploads, processQueuedToolJob } from '../tools/queued-tool-runner';
 import { processQueuedCaptureJob } from '../capture/queued-capture-runner';
 import { openPasswordOption } from './option-secrets';
+import {
+  assertSandboxBufferAllowed,
+  MAX_SANDBOX_FILE_BYTES,
+  SandboxFileRejectedError,
+} from '../api-keys/sandbox-hashes';
 
 export type { ConversionEnginePort, EngineResult, VfsPayload };
 
@@ -400,6 +405,33 @@ async function logOutputSavedAndFinishProgress(params: {
  * Routes graph node jobs, multi-stage task pipelines, and single conversions
  * identically through the provided conversion engine and storage backend.
  */
+async function verifySandboxNodePayload(
+  sandbox: boolean | undefined,
+  userId: string | undefined,
+  inputPayload: Buffer | VfsPayload
+): Promise<void> {
+  if (!sandbox) return;
+  if (Buffer.isBuffer(inputPayload)) {
+    await assertSandboxBufferAllowed(userId, inputPayload);
+    return;
+  }
+  if (inputPayload.inputBuffer) {
+    await assertSandboxBufferAllowed(userId, inputPayload.inputBuffer);
+    return;
+  }
+  if (inputPayload.inputPath) {
+    const stat = fs.statSync(inputPayload.inputPath);
+    if (stat.size > MAX_SANDBOX_FILE_BYTES) {
+      throw new SandboxFileRejectedError(
+        `Sandbox files may not exceed ${MAX_SANDBOX_FILE_BYTES} bytes (5 MiB).`,
+        413,
+        'sandbox_file_too_large'
+      );
+    }
+    await assertSandboxBufferAllowed(userId, fs.readFileSync(inputPayload.inputPath));
+  }
+}
+
 export async function processNodeJob(
   job: Job<ConversionJobData, ConversionJobResult>,
   baseEngine: ConversionEnginePort = dispatchEngine,
@@ -477,6 +509,8 @@ export async function processNodeJob(
     } else {
       throw new Error('Invalid job payload: neither storageKey nor inputBufferBase64 provided.');
     }
+
+    await verifySandboxNodePayload(job.data.sandbox, job.data.userId, inputPayload);
 
     throwIfAttemptAborted(job.id, attemptSignal);
     await job.log(`[${engine.name}] Loaded input context. Dispatching to conversion engine...`);

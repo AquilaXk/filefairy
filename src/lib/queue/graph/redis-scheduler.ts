@@ -45,6 +45,7 @@ import {
   parseStoredList,
 } from './redis-state-parsers';
 import { leaseToHandedOffWork, RECOVERY_UNKNOWN, type Recovery } from '../../api-keys/hand-off';
+import { SOURCE_OPERATIONS } from '../../jobs/graph-operations';
 
 export interface RedisGraphSchedulerOptions {
   redisClient: Redis;
@@ -177,6 +178,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       tasks: meta.tasks ? JSON.stringify(maskTaskRecords(meta.tasks)) : '',
       namedTasks: meta.namedTasks ? '1' : '',
       tag: meta.tag || '',
+      sandbox: meta.sandbox ? '1' : '',
       inputKeys: JSON.stringify(graphInputKeys(graph.nodes)),
       createdAt: String(createdAt),
       totalNodes: String(entries.length),
@@ -285,7 +287,21 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
           inputs.length === 0
             ? []
             : Array.from(new Set(inputs.flatMap((inputId) => outputsByNode.get(inputId) ?? [])));
-        await this.enqueueNode(graphId, nodeId, node, graphMeta, inputArtifacts);
+        if (record.sandbox) {
+          const derivedArtifacts = Array.from(
+            new Set(
+              inputs.flatMap((inputId) => {
+                const upstream = Object.hasOwn(graph.nodes, inputId) ? graph.nodes[inputId] : undefined;
+                return upstream && !SOURCE_OPERATIONS.has(upstream.op) ? (outputsByNode.get(inputId) ?? []) : [];
+              })
+            )
+          );
+          await this.enqueueNode(graphId, nodeId, node, graphMeta, inputArtifacts, {
+            sandboxDerivedArtifacts: derivedArtifacts,
+          });
+        } else {
+          await this.enqueueNode(graphId, nodeId, node, graphMeta, inputArtifacts);
+        }
         enqueued.push(nodeId);
       }
     } catch (err) {

@@ -218,7 +218,7 @@ function stripSignatureFieldsFromArray(fields: PDFArray, doc: PDFDocument, depth
  * and clears `/AcroForm /SigFlags`. Returns the original buffer untouched when no signature fields exist.
  */
 export async function flattenPdfSignatures(pdf: Buffer): Promise<{ buffer: Buffer; flattenedCount: number }> {
-  const doc = await loadPdfLibDocument(pdf, { updateMetadata: false, ignoreEncryption: true });
+  const doc = await loadPdfLibDocument(pdf, { updateMetadata: false });
   let flattenedCount = 0;
 
   for (const page of doc.getPages()) {

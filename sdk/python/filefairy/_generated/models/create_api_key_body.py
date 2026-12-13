@@ -25,6 +25,8 @@ class CreateApiKeyBody:
         webhook_secret (str | Unset):
         scopes (list[CreateApiKeyBodyScopesItem] | Unset):
         expires_at (float | Unset): Unix timestamp in milliseconds when the key expires.
+        sandbox (bool | Unset): When true, issues an `ff_sandbox_...` key that charges 0 quota units and processes only
+            hash-allowlisted files up to 5 MiB.
     """
 
     accepted_terms_version: str
@@ -34,6 +36,7 @@ class CreateApiKeyBody:
     webhook_secret: str | Unset = UNSET
     scopes: list[CreateApiKeyBodyScopesItem] | Unset = UNSET
     expires_at: float | Unset = UNSET
+    sandbox: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +61,8 @@ class CreateApiKeyBody:
 
         expires_at = self.expires_at
 
+        sandbox = self.sandbox
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -76,6 +81,8 @@ class CreateApiKeyBody:
             field_dict["scopes"] = scopes
         if expires_at is not UNSET:
             field_dict["expiresAt"] = expires_at
+        if sandbox is not UNSET:
+            field_dict["sandbox"] = sandbox
 
         return field_dict
 
@@ -103,6 +110,8 @@ class CreateApiKeyBody:
 
         expires_at = d.pop("expiresAt", UNSET)
 
+        sandbox = d.pop("sandbox", UNSET)
+
         create_api_key_body = cls(
             accepted_terms_version=accepted_terms_version,
             name=name,
@@ -111,6 +120,7 @@ class CreateApiKeyBody:
             webhook_secret=webhook_secret,
             scopes=scopes,
             expires_at=expires_at,
+            sandbox=sandbox,
         )
 
         create_api_key_body.additional_properties = d

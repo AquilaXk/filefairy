@@ -32,7 +32,7 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
   }
 
   // 1. Guard check: Authenticate and require 'convert:write' scope
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(

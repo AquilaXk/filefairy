@@ -29,6 +29,8 @@ const ZIP_MIME_TYPE = 'application/zip';
 export interface ReservedConversion extends ValidatedConvertInput {
   req: NextRequest;
   user: User;
+  sandbox?: boolean;
+  validatedBuffer?: Buffer;
   webhookUrl?: string;
   webhookSecret?: string;
   webhookKeyId?: string;
@@ -107,6 +109,7 @@ export async function queueReservedConversion(c: ReservedConversion, unit: Reser
       webhookKeyId: c.webhookKeyId,
       userId: user.id,
       resourceClass: resClass,
+      sandbox: c.sandbox,
     },
     {
       attempts: 3,
@@ -139,7 +142,7 @@ export async function executeSyncConversion(
 ): Promise<NextResponse | Response> {
   const { req, user, file, sourceDef, targetDef, options, rateLimitHeaders, instanceUri, startTime, reply, trace } = c;
   const safeFilename = sanitizeNodeOutputFilename(file.name, 'upload');
-  const inputBuffer = Buffer.from(await file.arrayBuffer());
+  const inputBuffer = c.validatedBuffer ?? Buffer.from(await file.arrayBuffer());
 
   // Fail-closed verification against spoofed file extensions using initial-byte MIME magic sniffing
   try {

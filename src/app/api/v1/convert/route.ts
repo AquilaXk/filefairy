@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
 import { validateApiAccess, authErrorHeaders, reserveConversionUnit, withReservedUnit } from '@/lib/api-keys/guard';
+import {
+  assertSandboxBufferAllowed,
+  MAX_SANDBOX_FILE_BYTES,
+  SandboxFileRejectedError,
+  withSandboxHeader,
+} from '@/lib/api-keys/sandbox-hashes';
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
@@ -41,47 +47,105 @@ export const dynamic = 'force-dynamic';
 /** The fields of the form that are read as text and change the conversion or where its result goes; none of them may be sent as a file. */
 const TEXT_FIELDS = ['targetFormat', 'sourceFormat', 'options', 'webhookUrl', 'webhookSecret', 'presetId'] as const;
 
-export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/convert', async function POST(req: NextRequest, trace: ConversionTrace) {
-  const startTime = Date.now();
-  const instanceUri = req.nextUrl?.pathname || '/api/v1/convert';
-
-  // 1. Guard check: Authenticate and enforce 'convert:write' scope
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
-  if (!auth.authorized || !auth.user) {
-    // The guard only rejects with 429 here for the per-key burst limit (requiredUnits is 0), so the
-    // daily-quota headers report the real remaining quota and the burst Retry-After takes precedence.
-    let headers = authErrorHeaders(auth);
-    if (auth.user) {
-      try {
-        const userQuota = await redisKeyStore.getQuotaUsage(auth.user.id);
-        headers = { ...buildRateLimitHeaders(userQuota), ...headers };
-      } catch (quotaError) {
-        // The quota headers are a courtesy: the guard's rejection stands without them.
-        console.error('[v1/convert] Quota headers left out of a rejection, the quota lookup failed:', quotaError);
-      }
+async function convertAuthRefusal(
+  auth: Awaited<ReturnType<typeof validateApiAccess>>,
+  instanceUri: string
+): Promise<NextResponse> {
+  let headers = authErrorHeaders(auth);
+  if (auth.user) {
+    try {
+      const userQuota = await redisKeyStore.getQuotaUsage(auth.user.id);
+      headers = { ...buildRateLimitHeaders(userQuota), ...headers };
+    } catch (quotaError) {
+      // The quota headers are a courtesy: the guard's rejection stands without them.
+      console.error('[v1/convert] Quota headers left out of a rejection, the quota lookup failed:', quotaError);
     }
-    return createProblemDetailsResponse(
+  }
+  return withSandboxHeader(
+    createProblemDetailsResponse(
       auth.status ?? 401,
       auth.error ?? 'Unauthorized',
       instanceUri,
       undefined,
       auth.problemType,
       headers
-    );
+    ),
+    auth.sandbox
+  );
+}
+
+async function validateSandboxUpload(
+  file: File,
+  userId: string,
+  instanceUri: string,
+  rateLimitHeaders: Record<string, string>
+): Promise<{ buffer: Buffer } | { refusal: NextResponse }> {
+  if (file.size > MAX_SANDBOX_FILE_BYTES) {
+    return {
+      refusal: createProblemDetailsResponse(
+        413,
+        `Sandbox files may not exceed ${MAX_SANDBOX_FILE_BYTES} bytes (5 MiB).`,
+        instanceUri,
+        'Payload Too Large',
+        undefined,
+        rateLimitHeaders,
+        undefined,
+        { code: 'sandbox_file_too_large' }
+      ),
+    };
+  }
+  const buffer = Buffer.from(await file.arrayBuffer());
+  try {
+    await assertSandboxBufferAllowed(userId, buffer);
+    return { buffer };
+  } catch (err) {
+    if (err instanceof SandboxFileRejectedError) {
+      return {
+        refusal: createProblemDetailsResponse(
+          err.status,
+          err.message,
+          instanceUri,
+          err.status === 413 ? 'Payload Too Large' : 'Forbidden',
+          undefined,
+          rateLimitHeaders,
+          undefined,
+          { code: err.code }
+        ),
+      };
+    }
+    throw err;
+  }
+}
+
+export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/convert', async function POST(req: NextRequest, trace: ConversionTrace) {
+  const startTime = Date.now();
+  const instanceUri = req.nextUrl?.pathname || '/api/v1/convert';
+
+  // 1. Guard check: Authenticate and enforce 'convert:write' scope
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write', allowSandbox: true });
+  if (!auth.authorized || !auth.user) {
+    return convertAuthRefusal(auth, instanceUri);
   }
 
   // At most five conversions in flight (queued plus running) for an anonymous or free caller. The slot is held until
   // the request ends; an asynchronous handoff stays counted through the job it queues.
   const state: ConvertAdmissionState = { rateLimitHeaders: {} };
   try {
-    const admission = await admitConvertRequest({ req, user: auth.user, instanceUri, state });
-    if (admission.response) return admission.response;
+    const admission = await admitConvertRequest({
+      req,
+      user: auth.user,
+      instanceUri,
+      state,
+      sandbox: Boolean(auth.sandbox),
+    });
+    if (admission.response) return withSandboxHeader(admission.response, auth.sandbox);
 
     const { body } = admission;
     const { idempotencyCtx, rateLimitHeaders } = state;
     // Only a success is kept under the key, and the answer stands whatever the idempotency store does: a store failure after
     // a conversion was charged must not turn its success into an error the client would retry, and pay for again.
-    const reply = (res: NextResponse | Response) => replyUnderKey(idempotencyCtx, res, instanceUri);
+    const reply = async (res: NextResponse | Response) =>
+      withSandboxHeader(await replyUnderKey(idempotencyCtx, res, instanceUri), auth.sandbox);
 
     if (body.malformed) {
       trace.cause = body.malformed;
@@ -130,13 +194,24 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
     }
     const { webhookUrl: effectiveWebhookUrl, webhookSecret: effectiveWebhookSecret, webhookKeyId } = resolvedWebhook;
 
-    // Phase 1: Atomically reserve quota unit BEFORE CPU-intensive conversion
-    const unit = await reserveConversionUnit(auth.user, baseCredits(sourceDef.id, targetDef.id));
+    let validatedSandboxBuffer: Buffer | undefined;
+    if (auth.sandbox) {
+      const checked = await validateSandboxUpload(file, auth.user.id, instanceUri, rateLimitHeaders);
+      if ('refusal' in checked) return reply(checked.refusal);
+      validatedSandboxBuffer = checked.buffer;
+    }
+
+    // Phase 1: Atomically reserve quota unit BEFORE CPU-intensive conversion (waived in sandbox mode)
+    const unit = await reserveConversionUnit(auth.user, baseCredits(sourceDef.id, targetDef.id), {
+      sandbox: Boolean(auth.sandbox),
+    });
     if (!unit.reserved) return reply(conversionRefusalResponse(unit.refusal, instanceUri));
 
     const conversion: ReservedConversion = {
       req,
       user: auth.user,
+      sandbox: Boolean(auth.sandbox),
+      validatedBuffer: validatedSandboxBuffer,
       file,
       sourceDef,
       targetDef,
@@ -155,7 +230,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
     trace.cause = err;
     await releaseKey(state.idempotencyCtx, instanceUri);
     if (err instanceof AuthStoreUnavailableError) throw err;
-    return errorResponseForConvert(err, instanceUri, state.rateLimitHeaders);
+    return withSandboxHeader(errorResponseForConvert(err, instanceUri, state.rateLimitHeaders), auth.sandbox);
   } finally {
     state.releaseSlot?.();
     await releaseMultipartForm(req);

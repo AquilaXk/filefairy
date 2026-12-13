@@ -47,6 +47,14 @@ class JobGraphNodesAdditionalPropertyCredentials:
             host_key (str | Unset):
             base_path (str | Unset):
             url (str | Unset):
+            container (str | Unset):
+            storage_url (str | Unset):
+            auth_token (str | Unset):
+            auth_url (str | Unset):
+            project_name (str | Unset):
+            project_domain_name (str | Unset):
+            user_domain_name (str | Unset):
+            prefix (str | Unset):
     """
 
     bucket: str | Unset = UNSET
@@ -74,6 +82,14 @@ class JobGraphNodesAdditionalPropertyCredentials:
     host_key: str | Unset = UNSET
     base_path: str | Unset = UNSET
     url: str | Unset = UNSET
+    container: str | Unset = UNSET
+    storage_url: str | Unset = UNSET
+    auth_token: str | Unset = UNSET
+    auth_url: str | Unset = UNSET
+    project_name: str | Unset = UNSET
+    project_domain_name: str | Unset = UNSET
+    user_domain_name: str | Unset = UNSET
+    prefix: str | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         bucket = self.bucket
@@ -125,6 +141,22 @@ class JobGraphNodesAdditionalPropertyCredentials:
         base_path = self.base_path
 
         url = self.url
+
+        container = self.container
+
+        storage_url = self.storage_url
+
+        auth_token = self.auth_token
+
+        auth_url = self.auth_url
+
+        project_name = self.project_name
+
+        project_domain_name = self.project_domain_name
+
+        user_domain_name = self.user_domain_name
+
+        prefix = self.prefix
 
         field_dict: dict[str, Any] = {}
 
@@ -179,6 +211,22 @@ class JobGraphNodesAdditionalPropertyCredentials:
             field_dict["basePath"] = base_path
         if url is not UNSET:
             field_dict["url"] = url
+        if container is not UNSET:
+            field_dict["container"] = container
+        if storage_url is not UNSET:
+            field_dict["storageUrl"] = storage_url
+        if auth_token is not UNSET:
+            field_dict["authToken"] = auth_token
+        if auth_url is not UNSET:
+            field_dict["authUrl"] = auth_url
+        if project_name is not UNSET:
+            field_dict["projectName"] = project_name
+        if project_domain_name is not UNSET:
+            field_dict["projectDomainName"] = project_domain_name
+        if user_domain_name is not UNSET:
+            field_dict["userDomainName"] = user_domain_name
+        if prefix is not UNSET:
+            field_dict["prefix"] = prefix
 
         return field_dict
 
@@ -235,6 +283,22 @@ class JobGraphNodesAdditionalPropertyCredentials:
 
         url = d.pop("url", UNSET)
 
+        container = d.pop("container", UNSET)
+
+        storage_url = d.pop("storageUrl", UNSET)
+
+        auth_token = d.pop("authToken", UNSET)
+
+        auth_url = d.pop("authUrl", UNSET)
+
+        project_name = d.pop("projectName", UNSET)
+
+        project_domain_name = d.pop("projectDomainName", UNSET)
+
+        user_domain_name = d.pop("userDomainName", UNSET)
+
+        prefix = d.pop("prefix", UNSET)
+
         job_graph_nodes_additional_property_credentials = cls(
             bucket=bucket,
             access_key_id=access_key_id,
@@ -261,6 +325,14 @@ class JobGraphNodesAdditionalPropertyCredentials:
             host_key=host_key,
             base_path=base_path,
             url=url,
+            container=container,
+            storage_url=storage_url,
+            auth_token=auth_token,
+            auth_url=auth_url,
+            project_name=project_name,
+            project_domain_name=project_domain_name,
+            user_domain_name=user_domain_name,
+            prefix=prefix,
         )
 
         return job_graph_nodes_additional_property_credentials

@@ -53,6 +53,7 @@ export interface ConvertAdmissionOptions {
   user: User;
   instanceUri: string;
   state: ConvertAdmissionState;
+  sandbox?: boolean;
 }
 
 export interface ConvertAdmissionState {
@@ -249,7 +250,7 @@ async function admitExistingIdempotentConvert(
     if (precheck.response) return { response: precheck.response };
     state.idempotencyCtx = precheck.context;
     const refusal =
-      quota.remaining <= 0
+      !options.sandbox && quota.remaining <= 0
         ? quotaExhaustedResponse(user, quota, instanceUri)
         : unsupportedMediaTypeResponse(instanceUri, rateLimitHeaders);
     return { response: await replyUnderKey(precheck.context, refusal, instanceUri) };
@@ -262,7 +263,7 @@ async function admitExistingIdempotentConvert(
   if (precheck.response) return { response: precheck.response };
 
   state.idempotencyCtx = precheck.context;
-  if (quota.remaining <= 0) {
+  if (!options.sandbox && quota.remaining <= 0) {
     return { response: await replyUnderKey(precheck.context, quotaExhaustedResponse(user, quota, instanceUri), instanceUri) };
   }
 
@@ -283,7 +284,7 @@ async function admitFreshConvert(
   const { req, user, instanceUri, state, rawIdempotencyKey, quota } = options;
   const { rateLimitHeaders } = state;
 
-  if (quota.remaining <= 0) {
+  if (!options.sandbox && quota.remaining <= 0) {
     return { response: await usedUpResponse(options) };
   }
 

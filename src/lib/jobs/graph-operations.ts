@@ -7,11 +7,14 @@ import { baseCredits, minuteSurcharge } from '../billing/credits';
 export const GRAPH_OPERATIONS = [
   'import.upload',
   'import.url',
+  'import.base64',
+  'import.raw',
   'import.s3',
   'import.gcs',
   'import.azure-blob',
   'import.sftp',
   'import.webdav',
+  'import.swift',
   'convert',
   'ocr',
   'optimize',
@@ -40,6 +43,7 @@ export const GRAPH_OPERATIONS = [
   'export.azure-blob',
   'export.sftp',
   'export.webdav',
+  'export.swift',
   'export.internal',
 ] as const;
 
@@ -63,11 +67,14 @@ export const LEGACY_GRAPH_OPERATION_ALIASES: Readonly<Record<string, GraphOperat
 export const IMPORT_OPERATIONS: ReadonlySet<GraphOperation> = new Set<GraphOperation>([
   'import.upload',
   'import.url',
+  'import.base64',
+  'import.raw',
   'import.s3',
   'import.gcs',
   'import.azure-blob',
   'import.sftp',
   'import.webdav',
+  'import.swift',
 ]);
 /** Operations that make files from nothing the graph holds: an import brings a file in, a website capture draws a page. They take no input. */
 export const SOURCE_OPERATIONS: ReadonlySet<GraphOperation> = new Set<GraphOperation>([...IMPORT_OPERATIONS, 'capture.website']);
@@ -78,6 +85,7 @@ export const EXPORT_OPERATIONS: ReadonlySet<GraphOperation> = new Set<GraphOpera
   'export.azure-blob',
   'export.sftp',
   'export.webdav',
+  'export.swift',
   'export.internal',
 ]);
 
@@ -88,6 +96,7 @@ export const STORAGE_IMPORT_OPERATIONS: ReadonlySet<string> = new Set([
   'import.azure-blob',
   'import.sftp',
   'import.webdav',
+  'import.swift',
 ]);
 /** Exports that write to the customer's own store. */
 export const STORAGE_EXPORT_OPERATIONS: ReadonlySet<string> = new Set([
@@ -96,6 +105,7 @@ export const STORAGE_EXPORT_OPERATIONS: ReadonlySet<string> = new Set([
   'export.azure-blob',
   'export.sftp',
   'export.webdav',
+  'export.swift',
 ]);
 
 export function isGraphOperation(value: string): value is GraphOperation {
@@ -114,11 +124,14 @@ type ChargeRule = 'per-output' | 'per-gained-output' | 'once' | 'free';
 const CHARGE_RULES: Readonly<Record<GraphOperation, ChargeRule>> = {
   'import.upload': 'free',
   'import.url': 'free',
+  'import.base64': 'free',
+  'import.raw': 'free',
   'import.s3': 'free',
   'import.gcs': 'free',
   'import.azure-blob': 'free',
   'import.sftp': 'free',
   'import.webdav': 'free',
+  'import.swift': 'free',
   convert: 'per-output',
   ocr: 'per-output',
   optimize: 'per-gained-output',
@@ -147,6 +160,7 @@ const CHARGE_RULES: Readonly<Record<GraphOperation, ChargeRule>> = {
   'export.azure-blob': 'free',
   'export.sftp': 'free',
   'export.webdav': 'free',
+  'export.swift': 'free',
   'export.internal': 'free',
 };
 
@@ -304,7 +318,7 @@ export const THUMBNAIL_FORMATS: ReadonlySet<string> = new Set(['jpg', 'png', 'we
 export const CAPTURE_FORMATS_LIST: readonly string[] = ['pdf', 'png', 'jpg'];
 
 /** Formats a metadata.write node can write into without changing more than the metadata of the file. */
-export const METADATA_WRITE_FORMATS: readonly string[] = ['jpg', 'jpeg', 'png', 'pdf'];
+export const METADATA_WRITE_FORMATS: readonly string[] = ['jpg', 'jpeg', 'png', 'pdf', 'webp', 'tif', 'tiff', 'mp4', 'mp3'];
 
 /** Fewest distinct inputs a merge node needs; with one input there is nothing to merge. */
 export const MIN_MERGE_INPUTS = 2;

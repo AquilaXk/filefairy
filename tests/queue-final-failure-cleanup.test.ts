@@ -125,14 +125,14 @@ describe('a graph node fails its graph when a failure cannot be retried', () => 
   }
 
   it('fails the node on the first attempt when the input is rejected for what it is', async () => {
-    const key = `tests/final-failure/${Date.now()}_wrong.txt`;
-    s3Storage.saveObject(key, Buffer.from('not a pdf'), 'text/plain', 'wrong.txt', ARTIFACT_TTL_MS);
+    const key = `tests/final-failure/${Date.now()}_wrong.mp3`;
+    s3Storage.saveObject(key, Buffer.from('not a pdf'), 'audio/mpeg', 'wrong.mp3', ARTIFACT_TTL_MS);
     const failNode = vi.spyOn(graphScheduler, 'onNodeFailed').mockResolvedValue(undefined as never);
 
-    await expect(processGraphNodeJob(mergeJob(key, 1), undefined, s3Storage)).rejects.toThrow(/received a "txt" input/);
+    await expect(processGraphNodeJob(mergeJob(key, 1), undefined, s3Storage)).rejects.toThrow(/cannot be converted to "pdf" for merging/);
 
     expect(failNode).toHaveBeenCalledTimes(1);
-    expect(String(failNode.mock.calls[0][2])).toContain('received a "txt" input');
+    expect(String(failNode.mock.calls[0][2])).toContain('cannot be converted to "pdf" for merging');
   });
 
   it('leaves the node alone on a failure that a retry may cure', async () => {

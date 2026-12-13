@@ -9,6 +9,8 @@ import { conversionPaths } from './paths/conversion';
 import { internalPaths } from './paths/internal';
 import { keyPaths } from './paths/keys';
 import { storagePaths } from './paths/storage';
+import { signedUrlPaths } from './paths/signed-urls';
+import { sandboxPaths } from './paths/sandbox';
 import { uploadPaths } from './paths/uploads';
 import { webhookPaths } from './paths/webhooks';
 
@@ -57,6 +59,8 @@ export function buildOpenApiDocument() {
       automationPaths,
       uploadPaths,
       storagePaths,
+      signedUrlPaths,
+      sandboxPaths,
       keyPaths,
       billingPaths,
       webhookPaths,

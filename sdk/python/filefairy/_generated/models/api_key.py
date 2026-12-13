@@ -33,6 +33,7 @@ class ApiKey:
         scopes (list[ApiKeyScopesItem] | Unset):
         accepted_terms_version (str | Unset): Version (effective date) of the terms of service in force when the key was
             created; absent on older keys.
+        sandbox (bool | Unset): True for sandbox (`ff_sandbox_...`) keys.
     """
 
     id: str | Unset = UNSET
@@ -48,6 +49,7 @@ class ApiKey:
     has_webhook_secret: bool | Unset = UNSET
     scopes: list[ApiKeyScopesItem] | Unset = UNSET
     accepted_terms_version: str | Unset = UNSET
+    sandbox: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -86,6 +88,8 @@ class ApiKey:
 
         accepted_terms_version = self.accepted_terms_version
 
+        sandbox = self.sandbox
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -115,6 +119,8 @@ class ApiKey:
             field_dict["scopes"] = scopes
         if accepted_terms_version is not UNSET:
             field_dict["acceptedTermsVersion"] = accepted_terms_version
+        if sandbox is not UNSET:
+            field_dict["sandbox"] = sandbox
 
         return field_dict
 
@@ -159,6 +165,8 @@ class ApiKey:
 
         accepted_terms_version = d.pop("acceptedTermsVersion", UNSET)
 
+        sandbox = d.pop("sandbox", UNSET)
+
         api_key = cls(
             id=id,
             user_id=user_id,
@@ -173,6 +181,7 @@ class ApiKey:
             has_webhook_secret=has_webhook_secret,
             scopes=scopes,
             accepted_terms_version=accepted_terms_version,
+            sandbox=sandbox,
         )
 
         api_key.additional_properties = d

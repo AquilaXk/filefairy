@@ -34,6 +34,7 @@ interface ParsedKeyPayload {
   webhookSecret?: string;
   expiresAt?: number;
   scopes?: ApiKeyScope[];
+  sandbox?: boolean;
   error?: string;
 }
 
@@ -93,7 +94,15 @@ function parseKeyCreationPayload(body: Record<string, unknown> | null | undefine
   const parsedScopes = parseKeyScopes(payload.scopes);
   if ('error' in parsedScopes) return { keyName, error: parsedScopes.error };
 
-  return { keyName, allowedIps, webhookUrl, webhookSecret, expiresAt, scopes: parsedScopes.scopes };
+  let sandbox = false;
+  if (payload.sandbox !== undefined) {
+    if (typeof payload.sandbox !== 'boolean') {
+      return { keyName, error: 'sandbox must be a boolean.' };
+    }
+    sandbox = payload.sandbox;
+  }
+
+  return { keyName, allowedIps, webhookUrl, webhookSecret, expiresAt, scopes: parsedScopes.scopes, sandbox };
 }
 
 export async function POST(req: NextRequest) {
@@ -115,6 +124,7 @@ export async function POST(req: NextRequest) {
       expiresAt: parsed.expiresAt,
       acceptedTermsVersion: TERMS_VERSION,
       maxActiveKeys: MAX_ACTIVE_API_KEYS,
+      sandbox: parsed.sandbox,
     });
 
     return NextResponse.json({

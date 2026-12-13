@@ -14,7 +14,7 @@ T = TypeVar("T", bound="NamedTaskCredentials")
 class NamedTaskCredentials:
     """The credentials sent with the task, in place of `credential_ref`: sealed when the job is accepted, opened only by
     the worker that runs the task, never returned or logged. Matches the credential payload without `type` for S3, GCS,
-    Azure Blob, SFTP, or WebDAV.
+    Azure Blob, SFTP, WebDAV, or Swift.
 
     """
 

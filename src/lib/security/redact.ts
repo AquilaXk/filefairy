@@ -75,7 +75,12 @@ export const SECRET_KEY_NAMES: ReadonlySet<string> = new Set([
   'refreshtoken',
   'idtoken',
   'authtoken',
+  'xauthtoken',
+  'xsubjecttoken',
   'bearertoken',
+  'signedsecret',
+  'signingsecret',
+  'sealedsigningsecret',
   'auth',
   'authorization',
   'proxyauthorization',
@@ -527,6 +532,20 @@ function isSecretHeaderPair(value: unknown[]): boolean {
 /** Map keys under which an object's own keys are ids chosen by the user (`graph.nodes.token`), not field names. */
 const ID_MAP_KEYS: ReadonlySet<string> = new Set(['nodes', 'tasks']);
 
+function summarizeInlineImportFile(op: unknown, file: unknown): string | undefined {
+  if (op !== 'import.base64' && op !== 'import/base64' && op !== 'import.raw' && op !== 'import/raw') {
+    return undefined;
+  }
+  const kind = op === 'import.base64' || op === 'import/base64' ? 'base64' : 'raw';
+  if (typeof file === 'string') {
+    return `[redacted inline ${kind} payload, ${file.length} chars]`;
+  }
+  if (file !== undefined && file !== null) {
+    return `[redacted inline ${kind} payload]`;
+  }
+  return undefined;
+}
+
 function walk(value: unknown, depth: number, state: WalkState, keysAreIds = false): unknown {
   state.nodes++;
   if (state.nodes > MAX_REDACTION_NODES) {
@@ -556,10 +575,20 @@ function walk(value: unknown, depth: number, state: WalkState, keysAreIds = fals
       return value.map((item) => walk(item, depth + 1, state));
     }
     const out: Record<string, unknown> = {};
+    const nodeOp = !keysAreIds
+      ? ((value as { op?: unknown; operation?: unknown }).op ?? (value as { op?: unknown; operation?: unknown }).operation)
+      : undefined;
     for (const [key, item] of Object.entries(value)) {
       if (typeof item === 'string' && OWNER_DELIVERED_URL_KEYS.has(normalizeKeyName(key))) {
         out[key] = item;
         continue;
+      }
+      if (!keysAreIds && key === 'file') {
+        const inlineSummary = summarizeInlineImportFile(nodeOp, item);
+        if (inlineSummary !== undefined) {
+          out[key] = inlineSummary;
+          continue;
+        }
       }
       // Absent values and flags disclose nothing, so a mask would only hide that they are absent or false.
       const discloses = item !== undefined && item !== null && typeof item !== 'boolean';

@@ -44,6 +44,10 @@ export const keyPaths = {
           items: { type: 'string', enum: API_KEY_SCOPES },
         },
         expiresAt: { type: 'number', description: 'Unix timestamp in milliseconds when the key expires.' },
+        sandbox: {
+          type: 'boolean',
+          description: 'When true, issues an `ff_sandbox_...` key that charges 0 quota units and processes only hash-allowlisted files up to 5 MiB.',
+        },
       }, ['acceptedTermsVersion', 'name']),
       responses: {
         '200': { description: 'API key generated; `secretKey` is returned only once.' },

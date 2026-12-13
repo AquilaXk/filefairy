@@ -831,14 +831,38 @@ RUN node -e "const ort = require('onnxruntime-node'); if (typeof ort.InferenceSe
 # and before step 4 so /usr/share/doc/tesseract-ocr-*/copyright and dpkg-query tool-versions.txt record every language package).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
+        tesseract-ocr-ara \
+        tesseract-ocr-ben \
+        tesseract-ocr-bul \
+        tesseract-ocr-ces \
         tesseract-ocr-chi-sim \
         tesseract-ocr-chi-tra \
+        tesseract-ocr-dan \
         tesseract-ocr-deu \
+        tesseract-ocr-ell \
+        tesseract-ocr-fas \
+        tesseract-ocr-fin \
         tesseract-ocr-fra \
-        tesseract-ocr-spa \
-        tesseract-ocr-por \
+        tesseract-ocr-heb \
+        tesseract-ocr-hin \
+        tesseract-ocr-hrv \
+        tesseract-ocr-hun \
+        tesseract-ocr-ind \
         tesseract-ocr-ita \
+        tesseract-ocr-msa \
+        tesseract-ocr-nld \
+        tesseract-ocr-nor \
+        tesseract-ocr-pol \
+        tesseract-ocr-por \
+        tesseract-ocr-ron \
         tesseract-ocr-rus \
+        tesseract-ocr-slk \
+        tesseract-ocr-spa \
+        tesseract-ocr-swe \
+        tesseract-ocr-tam \
+        tesseract-ocr-tha \
+        tesseract-ocr-tur \
+        tesseract-ocr-ukr \
         tesseract-ocr-vie \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*

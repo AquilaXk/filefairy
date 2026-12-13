@@ -617,6 +617,7 @@ Security
 566. [Wire dead schema options, extend optimize/watermark/merge/archive/capture operations, and add Jobs API v2 parity](#566-wire-dead-schema-options-extend-optimizewatermarkmergearchivecapture-operations-and-add-jobs-api-v2-parity)
 567. [Migrate to ESLint 9 flat config, enable noImplicitOverride, and raise TypeScript target to ES2022](#567-migrate-to-eslint-9-flat-config-enable-noimplicitoverride-and-raise-typescript-target-to-es2022)
 568. [Switch OCI deploy DATA_ROOT and Redis backup defaults to /var/lib/filefairy-data](#568-switch-oci-deploy-data_root-and-redis-backup-defaults-to-varlibfilefairy-data)
+569. [Add inline base64 and raw imports, expanded metadata write formats, HMAC signed URLs, Sandbox API mode, Swift storage adapter, 36 OCR languages, and official CLI](#569-add-inline-base64-and-raw-imports-expanded-metadata-write-formats-hmac-signed-urls-sandbox-api-mode-swift-storage-adapter-36-ocr-languages-and-official-cli)
 
 ---
 
@@ -16645,3 +16646,52 @@ Security
   - **Relying on shell-exported `DATA_ROOT`/`BACKUP_DIR` overrides**: Fails under the production sudoers policy, `easyconvert-ops@.service`, and systemd `ProtectSystem=strict` `ReadWritePaths` sandboxing.
 - **Verified by**: `tests/oci-deploy.test.ts`, `tests/redis-backup.test.ts`, and `npm run guard:policy-decisions`.
 - **Revisit when**: Host volume layout or systemd environment configuration changes to support operator-supplied mount roots via a dedicated root-owned `EnvironmentFile` and matching `sudoers` / `ReadWritePaths` rules.
+
+---
+
+## 569. Add inline base64 and raw imports, expanded metadata write formats, HMAC signed URLs, Sandbox API mode, Swift storage adapter, 36 OCR languages, and official CLI
+
+- **Status**: Implemented (QA request for Phase 2 backend, API, SDK, and worker parity), decided 2026-12-13 (extends entries 270, 285, 566, and 567).
+- **Decision**:
+  1. **Inline DAG imports (`import.base64` and `import.raw`)**:
+     - Add `import.base64` (`import/base64`) and `import.raw` (`import/raw`) as free (`CHARGE_RULES = 'free'`) DAG import nodes (`src/lib/jobs/inline-import.ts`, `src/lib/jobs/graph-operations.ts`, `src/lib/queue/graph/node-executor.ts`).
+     - Validate strict RFC 4648 base64 syntax via O(N) linear character-code scans (avoiding regex recursion limits on multi-megabyte strings), non-empty UTF-8 length, required sanitized `filename`, and a hard `MAX_INLINE_IMPORT_BYTES = 10 MiB` (`<= getMaxInMemoryBytes()`) decoded limit.
+     - Redact raw inline `file` payloads from logs, errors, and job status responses (`summarizeInlinePayloads` in `src/lib/jobs/graph-history.ts` and `src/lib/security/redact.ts`).
+  2. **Lossless expanded `metadata/write` formats (WebP, TIFF, MP4, MP3)**:
+     - Extend `METADATA_WRITE_FORMATS` to `['jpg', 'jpeg', 'png', 'pdf', 'webp', 'tif', 'tiff', 'mp4', 'mp3']`.
+     - Implement clean-room RFC 9649 RIFF/`VP8X` container chunk rewriting for WebP (`src/lib/jobs/metadata/image-blocks.ts`) and IFD0 EXIF/XMP rewriting for TIFF (`src/lib/jobs/metadata/exif.ts`), preserving pixels and bitstreams losslessly without re-encoding.
+     - Write MP4 and MP3 container/ID3 tags (`title`, `artist`, `album`, `album_artist`, `genre`, `date`, `year`, `comment`, `composer`, `track`, `copyright`, `description`, `encoder`, including ExifTool group prefixes) via sandboxed FFmpeg stream copy (`-c copy -map 0`, `-movflags +faststart`, `-id3v2_version 3`) in `src/lib/jobs/metadata/media.ts`, rejecting control characters (`\0`, `\r`, `\n`) and unsupported fields fail-closed.
+  3. **Signed URLs with HMAC-SHA256 and tenant-scoped `cache_key`**:
+     - Add per-account Signed URL bases (`src/lib/signed-urls/`, max 20 bases per account, AES-256-GCM sealed signing secrets under `JOB_SECRET_KEK`, `ALLOWED_OPERATIONS` allowlist, max cache TTL 86,400s default 3,600s) and routes `GET/POST /api/v1/signed-urls`, `GET/DELETE /api/v1/signed-urls/{id}`, and public `GET /api/v1/signed-urls/{id}/run`.
+     - Verify canonical HMAC-SHA256 signatures with `crypto.timingSafeEqual`, enforce optional Unix epoch `exp` expiry, bound base64url `job` parameters to 16 KiB, reject SSRF URLs and credential-bearing storage/upload operations, normalize slash notation in `hasExplicitIoRestrictions`, enforce suspended owner checks (`account_suspended`), `assertGraphCaptureAllowed`, sync concurrency slots, and explicit `reservationId` multi-output fan-out quota extension, serve safe non-active MIME types inline only when requested, and cache outputs under `signed-url-cache/{ownerUserId}/{baseId}/{sha256(cacheKey)}` (0 quota charge on `HIT`, quota reservation + failure refund on `MISS`).
+  4. **Sandbox API mode (`ff_sandbox_` keys and hash allowlist)**:
+     - Add `sandbox?: boolean` to `ApiKey`, issuing `ff_sandbox_...` prefixed keys via `POST /api/keys` (`ec_live_...` preserved for live keys), exposing `sandbox` on public views, managing per-account test digests (`MD5` or `SHA-256`, max 32 entries) at `/api/v1/sandbox/hashes` and `/api/v1/sandbox/hashes/{hash}` (with URL-decoding error handling).
+     - Default `allowSandbox` to `false` in `validateApiAccess` so non-sandbox routes fail closed with HTTP 403 `sandbox_route_not_allowed`, while permitting sandbox keys only on sandbox conversion, job, upload, hash, usage, OCR, and storage file GET endpoints. Reject `capture.website` in sandbox jobs and worker execution (`sandbox_file_not_allowed`), classify all `SOURCE_OPERATIONS` as non-derived in graph schedulers, waive daily/paid quota deduction (0 units charged), enforce an hourly per-user sandbox rate limit (60 req/hr) and `MAX_SANDBOX_FILE_BYTES = 5 MiB`, verify file digests fail-closed, and set `X-FileFairy-Sandbox: true`.
+  5. **OpenStack Swift storage adapter (`import/swift` and `export/swift`)**:
+     - Implement clean-room Swift Object Storage v1 + Keystone v3 / TempAuth client (`src/lib/storage/adapters/swift.ts`) routed through `guardedRequest` with strict SSRF, TLS, DNS pinning on both `authUrl` and Keystone catalog `storageUrl` (plus DNS SSRF validation in `validateStorageCredentials` and body draining on 401/403 upload failures), relative-path enforcement, bounded listings, and secret sealing/redaction (`xauthtoken`, `xsubjecttoken`, `authtoken`).
+  6. **Expanded OCR language packs**:
+     - Add 24 Apache-2.0 Debian `tesseract-ocr-*` `tessdata_fast` language packs to `Dockerfile.worker` (36 total global languages matching `src/lib/conversions/ocr-languages.ts`).
+  7. **OpenAPI 3.1 contracts, regenerated SDKs, and zero-dependency CLI (`sdk/cli/`)**:
+     - Document all new endpoints, operations, and options in OpenAPI 3.1 (`src/lib/api/openapi/`), regenerate TypeScript and Python SDKs (`npm run sdk:generate`), and ship the zero-dependency ESM CLI `filefairy-cli` (`sdk/cli/`) with same-origin download header protection.
+- **Three-tier OSS and clean-room reference check**:
+
+| Component | Candidate repository | Stars | License | Pin / version | Decision |
+| --- | --- | --- | --- | --- | --- |
+| Inline base64/raw decoding | `nodejs/node` (`Buffer`) | 109k+ | MIT | Node >=24 built-in | Adopted (Tier 2): reused native `Buffer` with linear O(N) RFC 4648 character scan |
+| WebP & TIFF lossless metadata | `exiv2/exiv2` / `AOMedia/libwebp` (`RFC 9649`) | 1.6k+ / 4k+ | GPL-2.0 / BSD-3-Clause | spec reference only | Rejected GPL code; implemented Tier 3 clean-room RIFF `VP8X` and TIFF IFD0 writers |
+| MP4 & MP3 stream-copy tag writer | `FFmpeg/FFmpeg` (`ffmpeg -c copy`) | 48k+ | LGPL-2.1 / GPL-2.0 CLI | existing worker CLI | Adopted (Tier 2): invoked unmodified sandboxed CLI via `media-process.ts` |
+| Signed URLs & Sandbox rate/keys | `nodejs/node` (`node:crypto`) + in-tree Redis | 109k+ | MIT | existing AES-GCM & Lua | Adopted (Tier 2/3): reused `secret-encryption.ts` and Lua token buckets |
+| OpenStack Swift storage client | `openstack/python-swiftclient` / `pkgcloud/pkgcloud` | 1.7k+ | Apache-2.0 | unmaintained / reference | Rejected stale pkgcloud; built Tier 3 clean-room client over `http-guard.ts` SSRF guards |
+| Global OCR language packs | `tesseract-ocr/tessdata_fast` | 6k+ | Apache-2.0 | Debian apt packages | Adopted (Tier 1): installed 24 additional official `tesseract-ocr-*` packages |
+| Official FileFairy CLI | `tj/commander.js` / zero-dep Node | 26k+ | MIT | Node >=20 native APIs | Rejected deps; built Tier 3 zero-dependency ESM CLI using `fetch` and `FormData` |
+
+- **Why**:
+  - Completes commercial API parity for inline test workflows, lossless metadata editing, CDN-friendly HMAC signed conversions, sandbox testing, OpenStack Swift storage, global OCR coverage, and zero-install-overhead CLI automation without weakening SSRF, memory, redaction, or licensing guarantees.
+- **Trade-offs**:
+  - `node-executor.ts` passes `sandboxDerivedArtifacts` from the graph scheduler for chained multi-stage conversions so converted intermediates are not rejected against the allowlist of original test inputs.
+  - MP4/MP3 `metadata/write` spawns FFmpeg in `-c copy` stream-copy mode rather than full in-memory ISOBMFF/ID3 box rewriting, trading ~20–40 ms process overhead for container/stream safety across arbitrary MP4 box layouts.
+- **Alternatives rejected**:
+  - **Raster re-encoding WebP/TIFF via `sharp` to inject metadata**: Rejected because re-encoding degrades pixels or expands file sizes instead of preserving source bitstreams losslessly.
+  - **Bundling third-party CLI parsing libraries in `sdk/cli/`**: Rejected so `filefairy-cli` maintains zero runtime dependencies and zero transitive supply-chain surface.
+- **Verified by**: `tests/import-inline-operations.test.ts`, `tests/metadata-write-expanded-formats.test.ts`, `tests/signed-urls-api.test.ts`, `tests/sandbox-api-mode.test.ts`, `tests/swift-storage-adapter.test.ts`, `tests/filefairy-cli.test.ts`, `tests/graph-validator-ssot.test.ts`, `tests/openapi-route-parity.test.ts`, `tests/api-contract-drift.test.ts`, `tests/api-response-openapi-contract.test.ts`, `tests/openbeta-commercial-polish.test.ts`, `tests/worker-native-engines-and-api-dx.test.ts`, `tests/secret-masking-queue.test.ts`, `tests/auth-and-api-keys.test.ts`, `tests/ci-parity-families.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npx tsc --noEmit`, `npm run lint`, `npm run licenses:check`, `npm run sdk:check`, `npm run guard:lockfile`, `npm run guard:anti-cheat`, `npm run guard:policy-decisions`, `npm run guard:code-smells`, `scripts/guard-code-smells.ts --check-base`, `npm run build:worker`, `npx next build`, and `scripts/ci-parity-families.mjs`.
+- **Revisit when**: High-throughput MP4 metadata edits justify an in-process clean-room ISOBMFF atom rewriter, or public CLI distribution requires standalone binary packaging.

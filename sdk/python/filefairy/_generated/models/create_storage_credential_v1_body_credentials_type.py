@@ -8,6 +8,7 @@ class CreateStorageCredentialV1BodyCredentialsType(StrEnum):
     HTTP = "http"
     S3 = "s3"
     SFTP = "sftp"
+    SWIFT = "swift"
     WEBDAV = "webdav"
 
     def __str__(self) -> str:

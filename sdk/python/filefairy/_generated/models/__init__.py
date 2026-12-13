@@ -127,6 +127,7 @@ from .create_job_v1_response_202 import CreateJobV1Response202
 from .create_job_v1_response_202_nodes import CreateJobV1Response202Nodes
 from .create_job_v1_response_202_tasks import CreateJobV1Response202Tasks
 from .create_preset_v1_response_201 import CreatePresetV1Response201
+from .create_signed_url_v1_response_201 import CreateSignedUrlV1Response201
 from .create_storage_credential_v1_body import CreateStorageCredentialV1Body
 from .create_storage_credential_v1_body_credentials import (
     CreateStorageCredentialV1BodyCredentials,
@@ -148,6 +149,8 @@ from .create_storage_credential_v1_response_409_code import (
 )
 from .create_watched_source_v1_response_201 import CreateWatchedSourceV1Response201
 from .css_media_type_of_capture import CssMediaTypeOfCapture
+from .delete_sandbox_hash_v1_response_200 import DeleteSandboxHashV1Response200
+from .delete_signed_url_v1_response_200 import DeleteSignedUrlV1Response200
 from .demosaic_method import DemosaicMethod
 from .digest_algorithm_of_sign import DigestAlgorithmOfSign
 from .dither_of_audio import DitherOfAudio
@@ -176,6 +179,7 @@ from .get_quota_usage_response_200_charges_item import (
 from .get_quota_usage_response_200_charges_item_kind import (
     GetQuotaUsageResponse200ChargesItemKind,
 )
+from .get_signed_url_v1_response_200 import GetSignedUrlV1Response200
 from .get_watched_source_v1_response_200 import GetWatchedSourceV1Response200
 from .get_webhook_dlq_entry_response_200 import GetWebhookDlqEntryResponse200
 from .graph_node_report import GraphNodeReport
@@ -252,6 +256,8 @@ from .libre_office_filter import LibreOfficeFilter
 from .line_ending import LineEnding
 from .list_jobs_v1_response_200 import ListJobsV1Response200
 from .list_presets_v1_response_200 import ListPresetsV1Response200
+from .list_sandbox_hashes_v1_response_200 import ListSandboxHashesV1Response200
+from .list_signed_urls_v1_response_200 import ListSignedUrlsV1Response200
 from .list_storage_credentials_v1_response_200 import (
     ListStorageCredentialsV1Response200,
 )
@@ -350,14 +356,20 @@ from .quota_usage import QuotaUsage
 from .quota_usage_period import QuotaUsagePeriod
 from .quota_usage_tier import QuotaUsageTier
 from .range_ import Range
+from .register_sandbox_hash_v1_response_201 import RegisterSandboxHashV1Response201
 from .replay_webhook_dlq_response_200 import ReplayWebhookDlqResponse200
 from .resampler_of_audio import ResamplerOfAudio
 from .rotate_api_key_body import RotateApiKeyBody
 from .rotate_api_key_response_200 import RotateApiKeyResponse200
 from .rotate_of_video import RotateOfVideo
 from .rotation_of_rotate import RotationOfRotate
+from .sandbox_hash_create_request import SandboxHashCreateRequest
+from .sandbox_hash_entry import SandboxHashEntry
+from .sandbox_hash_entry_algorithm import SandboxHashEntryAlgorithm
 from .segment_type_of_packaging import SegmentTypeOfPackaging
 from .sheet_mode import SheetMode
+from .signed_url_base import SignedUrlBase
+from .signed_url_create_request import SignedUrlCreateRequest
 from .sub_filter_of_sign import SubFilterOfSign
 from .target_color_space import TargetColorSpace
 from .task_report import TaskReport
@@ -491,6 +503,7 @@ __all__ = (
     "CreateJobV1Response202Nodes",
     "CreateJobV1Response202Tasks",
     "CreatePresetV1Response201",
+    "CreateSignedUrlV1Response201",
     "CreateStorageCredentialV1Body",
     "CreateStorageCredentialV1BodyCredentials",
     "CreateStorageCredentialV1BodyCredentialsType",
@@ -500,6 +513,8 @@ __all__ = (
     "CreateStorageCredentialV1Response409Code",
     "CreateWatchedSourceV1Response201",
     "CssMediaTypeOfCapture",
+    "DeleteSandboxHashV1Response200",
+    "DeleteSignedUrlV1Response200",
     "DemosaicMethod",
     "DigestAlgorithmOfSign",
     "DitherOfAudio",
@@ -524,6 +539,7 @@ __all__ = (
     "GetQuotaUsageResponse200",
     "GetQuotaUsageResponse200ChargesItem",
     "GetQuotaUsageResponse200ChargesItemKind",
+    "GetSignedUrlV1Response200",
     "GetWatchedSourceV1Response200",
     "GetWebhookDlqEntryResponse200",
     "GraphNodeReport",
@@ -582,6 +598,8 @@ __all__ = (
     "LineEnding",
     "ListJobsV1Response200",
     "ListPresetsV1Response200",
+    "ListSandboxHashesV1Response200",
+    "ListSignedUrlsV1Response200",
     "ListStorageCredentialsV1Response200",
     "ListStorageCredentialsV1Response200CredentialsItem",
     "ListWatchedSourcesV1Response200",
@@ -674,14 +692,20 @@ __all__ = (
     "QuotaUsagePeriod",
     "QuotaUsageTier",
     "Range",
+    "RegisterSandboxHashV1Response201",
     "ReplayWebhookDlqResponse200",
     "ResamplerOfAudio",
     "RotateApiKeyBody",
     "RotateApiKeyResponse200",
     "RotateOfVideo",
     "RotationOfRotate",
+    "SandboxHashCreateRequest",
+    "SandboxHashEntry",
+    "SandboxHashEntryAlgorithm",
     "SegmentTypeOfPackaging",
     "SheetMode",
+    "SignedUrlBase",
+    "SignedUrlCreateRequest",
     "SubFilterOfSign",
     "TargetColorSpace",
     "TaskReport",

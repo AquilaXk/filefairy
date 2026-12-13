@@ -442,6 +442,8 @@ export interface ConversionJobData {
   archiveInspect?: QueuedArchiveInspectPayload;
   captureJob?: QueuedCaptureJobPayload;
   transientSyncWait?: boolean;
+  sandbox?: boolean;
+  sandboxDerivedArtifacts?: string[];
 }
 
 export interface ConversionJobResult {

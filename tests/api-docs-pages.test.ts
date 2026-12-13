@@ -35,6 +35,15 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
   'PATCH /api/v1/watched-sources/{id}': 'watched sources are an account automation setting published in the OpenAPI document',
   'DELETE /api/v1/watched-sources/{id}': 'watched sources are an account automation setting published in the OpenAPI document',
   'POST /api/v1/watched-sources/{id}/poll': 'watched sources are an account automation setting published in the OpenAPI document',
+  'GET /api/v1/jobs/{id}/wait': 'synchronous job wait endpoint published in the OpenAPI document pending API docs topic refresh',
+  'GET /api/v1/signed-urls': 'signed URL bases are an account setting published in the OpenAPI document',
+  'POST /api/v1/signed-urls': 'signed URL bases are an account setting published in the OpenAPI document',
+  'GET /api/v1/signed-urls/{id}': 'signed URL bases are an account setting published in the OpenAPI document',
+  'DELETE /api/v1/signed-urls/{id}': 'signed URL bases are an account setting published in the OpenAPI document',
+  'GET /api/v1/signed-urls/{id}/run': 'signed URL execution endpoint published in the OpenAPI document pending API docs topic refresh',
+  'GET /api/v1/sandbox/hashes': 'sandbox hash allowlist is an account test setting published in the OpenAPI document',
+  'POST /api/v1/sandbox/hashes': 'sandbox hash allowlist is an account test setting published in the OpenAPI document',
+  'DELETE /api/v1/sandbox/hashes/{hash}': 'sandbox hash allowlist is an account test setting published in the OpenAPI document',
 };
 
 function publishedOperations(): string[] {

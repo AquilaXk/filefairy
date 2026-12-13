@@ -99,7 +99,7 @@ export const MetadataWriteOptionsSchema = {
   additionalProperties: false,
   required: ['set'],
   description:
-    'Fields a `metadata.write` task writes into its input (a JPEG, a PNG or a PDF) without changing anything else in the file. The names are those of ExifTool and may carry their group (`EXIF:Artist`, `XMP:Title`, `PDF:Title`).',
+    'Fields a `metadata.write` task writes into its input (JPEG, PNG, PDF, WebP, TIFF, MP4, or MP3) without re-encoding pixels or media streams. The names follow ExifTool or container tag conventions and may carry their group (`EXIF:Artist`, `XMP:Title`, `PDF:Title`, `QuickTime:Title`, `ID3:Artist`).',
   properties: {
     set: {
       type: 'object',

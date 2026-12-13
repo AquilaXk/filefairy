@@ -4,6 +4,7 @@ export * from './azure-blob';
 export * from './webdav';
 export * from './sftp';
 export * from './s3';
+export * from './swift';
 
 import type { CustomerStorageCredentials } from '../credentials-vault';
 import {
@@ -16,6 +17,7 @@ import {
 import { GcsStorageAdapter, validateGcsAuthFields } from './gcs';
 import { AzureBlobStorageAdapter, resolveAzureBlobAuthFields } from './azure-blob';
 import { encodeWebDavBasePath, WebDavStorageAdapter } from './webdav';
+import { SwiftStorageAdapter, validateSwiftAuthFields } from './swift';
 import { SftpStorageAdapter, isSftpDevAllowlisted } from './sftp';
 import { assertSftpPort, normalizeBasePath, sftpDestination, sftpKnownHostsLine } from './sftp-protocol';
 import { S3StorageAdapter } from './s3';
@@ -199,6 +201,16 @@ function validateHttpCredentials(credentials: Extract<CustomerStorageCredentials
   }
 }
 
+function validateSwiftCredentials(credentials: Extract<CustomerStorageCredentials, { type: 'swift' }>): void {
+  validateSwiftAuthFields(credentials, 'swift');
+  if (credentials.storageUrl !== undefined) {
+    validateHttpEndpointSyntax(credentials.storageUrl, 'swift', 'Invalid Swift storageUrl');
+  }
+  if (credentials.authUrl !== undefined) {
+    validateHttpEndpointSyntax(credentials.authUrl, 'swift', 'Invalid Swift authUrl');
+  }
+}
+
 export function validateCredentials(credentials: CustomerStorageCredentials): void {
   if (!credentials || typeof credentials !== 'object' || Array.isArray(credentials)) {
     throw new StorageAdapterError('Invalid storage credentials payload', 'unknown');
@@ -215,6 +227,9 @@ export function validateCredentials(credentials: CustomerStorageCredentials): vo
       break;
     case 'webdav':
       validateWebDavCredentials(credentials);
+      break;
+    case 'swift':
+      validateSwiftCredentials(credentials);
       break;
     case 'sftp':
       validateSftpCredentials(credentials);
@@ -235,6 +250,16 @@ export async function validateStorageCredentials(credentials: CustomerStorageCre
   validateCredentials(credentials);
   if (credentials.type === 'webdav') {
     validateExternalEndpointUrl(credentials.url, 'webdav');
+  }
+  if (credentials.type === 'swift') {
+    for (const candidateUrl of [credentials.storageUrl, credentials.authUrl]) {
+      if (candidateUrl === undefined) continue;
+      validateExternalEndpointUrl(candidateUrl, 'swift');
+      const parsed = new URL(candidateUrl);
+      if (!isDevAllowlistedEndpoint(parsed) && !(await validateUrlForSsrf(parsed))) {
+        throw new StorageSsrfError(candidateUrl, 'swift');
+      }
+    }
   }
   if (credentials.type === 'http' && credentials.url) {
     const parsed = new URL(credentials.url);
@@ -261,6 +286,8 @@ export function createStorageAdapter(credentials: CustomerStorageCredentials): I
       return new AzureBlobStorageAdapter(credentials);
     case 'webdav':
       return new WebDavStorageAdapter(credentials);
+    case 'swift':
+      return new SwiftStorageAdapter(credentials);
     case 'sftp':
       return new SftpStorageAdapter(credentials);
     default:

@@ -18,6 +18,7 @@ import { AzureBlobStorageAdapter } from '../../storage/adapters/azure-blob';
 import { GcsStorageAdapter } from '../../storage/adapters/gcs';
 import { S3StorageAdapter } from '../../storage/adapters/s3';
 import { SftpStorageAdapter } from '../../storage/adapters/sftp';
+import { SwiftStorageAdapter } from '../../storage/adapters/swift';
 import { WebDavStorageAdapter } from '../../storage/adapters/webdav';
 import { StorageNotFoundError, StorageSizeLimitError } from '../../storage/adapters/adapter-interface';
 import {
@@ -41,11 +42,13 @@ import type {
   ExportGcsNode,
   ExportS3Node,
   ExportSftpNode,
+  ExportSwiftNode,
   ExportWebDavNode,
   ImportAzureBlobNode,
   ImportGcsNode,
   ImportS3Node,
   ImportSftpNode,
+  ImportSwiftNode,
   ImportWebDavNode,
 } from './types';
 
@@ -54,9 +57,9 @@ import type {
  * HTTP/HTTPS providers pin connections to checked public addresses via `assertAdapterUrlSafe` + `adapterDispatcher`.
  */
 
-type StorageKind = 's3' | 'gcs' | 'azure-blob' | 'sftp' | 'webdav';
-type ImportStorageNode = ImportS3Node | ImportGcsNode | ImportAzureBlobNode | ImportSftpNode | ImportWebDavNode;
-type ExportStorageNode = ExportS3Node | ExportGcsNode | ExportAzureBlobNode | ExportSftpNode | ExportWebDavNode;
+type StorageKind = 's3' | 'gcs' | 'azure-blob' | 'sftp' | 'webdav' | 'swift';
+type ImportStorageNode = ImportS3Node | ImportGcsNode | ImportAzureBlobNode | ImportSftpNode | ImportWebDavNode | ImportSwiftNode;
+type ExportStorageNode = ExportS3Node | ExportGcsNode | ExportAzureBlobNode | ExportSftpNode | ExportWebDavNode | ExportSwiftNode;
 type StorageNode = ImportStorageNode | ExportStorageNode;
 type StorageJob = Job<ConversionJobData, ConversionJobResult>;
 
@@ -140,7 +143,20 @@ function webdavStore(adapter: WebDavStorageAdapter): CustomerStore {
   };
 }
 
-const KEY_PREFIX_KINDS: ReadonlySet<StorageKind> = new Set(['s3', 'gcs', 'azure-blob']);
+function swiftStore(adapter: SwiftStorageAdapter): CustomerStore {
+  return {
+    list: (prefix, max) => adapter.listObjects(prefix, max),
+    size: async (key) => {
+      const head = await adapter.head(key);
+      if (!head) throw new StorageNotFoundError(key, 'swift');
+      return head.size;
+    },
+    download: (key) => adapter.downloadStream(key),
+    upload: (key, body, meta) => adapter.uploadStream(key, body, meta),
+  };
+}
+
+const KEY_PREFIX_KINDS: ReadonlySet<StorageKind> = new Set(['s3', 'gcs', 'azure-blob', 'swift']);
 
 const KIND_OF_OPERATION: Readonly<Record<StorageNode['op'], StorageKind>> = {
   'import.s3': 's3',
@@ -153,6 +169,8 @@ const KIND_OF_OPERATION: Readonly<Record<StorageNode['op'], StorageKind>> = {
   'export.sftp': 'sftp',
   'import.webdav': 'webdav',
   'export.webdav': 'webdav',
+  'import.swift': 'swift',
+  'export.swift': 'swift',
 };
 
 /**
@@ -179,6 +197,7 @@ async function openStore(node: StorageNode, jobId: string, owner: string | undef
     if (adapter instanceof GcsStorageAdapter) return gcsStore(adapter);
     if (adapter instanceof AzureBlobStorageAdapter) return azureBlobStore(adapter);
     if (adapter instanceof WebDavStorageAdapter) return webdavStore(adapter);
+    if (adapter instanceof SwiftStorageAdapter) return swiftStore(adapter);
     return sftpStore(adapter as SftpStorageAdapter);
   } catch (err) {
     throw customerStorageFailure(err);

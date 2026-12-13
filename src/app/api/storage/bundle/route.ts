@@ -8,6 +8,7 @@ import { anonymousUserId, isAnonymousUserId } from '@/lib/auth/anonymous-identit
 import type { User, UserTier } from '@/lib/auth/types';
 import { CLIENT_IP_CONFIG_RETRY_AFTER_SECONDS, ClientIpError, rateLimitKey } from '@/lib/security/client-ip';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
+import { createProblemDetailsResponse, SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE } from '@/lib/api/problem-details';
 import { deliveryTrackedStream } from '@/lib/api/delivery-stream';
 import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
@@ -201,6 +202,18 @@ function hasExplicitAuthCredential(req: NextRequest): boolean {
 }
 
 function authFailureResponse(auth: ApiAuthResult, defaultError: string, defaultStatus: number): NextResponse {
+  if (auth.problemType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE) {
+    return createProblemDetailsResponse(
+      403,
+      auth.error ?? defaultError,
+      '/api/storage/bundle',
+      'Forbidden',
+      auth.problemType,
+      { 'Cache-Control': PRIVATE_NO_STORE, ...authErrorHeaders(auth) },
+      undefined,
+      { code: auth.code ?? 'sandbox_route_not_allowed' }
+    );
+  }
   return NextResponse.json(
     { success: false, error: auth.error ?? defaultError },
     {

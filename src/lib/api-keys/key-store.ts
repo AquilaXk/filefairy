@@ -282,9 +282,10 @@ export class KeyStore {
     options: ApiKeyCreateOptions = {}
   ): { storedKey: ApiKey; result: ApiKeyCreateResult } {
     const rawRandom = crypto.randomBytes(24).toString('hex');
-    const secretKey = `ec_live_${rawRandom}`;
+    const isSandbox = Boolean(options.sandbox);
+    const secretKey = `${isSandbox ? 'ff_sandbox_' : 'ec_live_'}${rawRandom}`;
     const keyHash = hashApiKeySecret(secretKey);
-    const prefix = `${secretKey.substring(0, 12)}...`;
+    const prefix = `${secretKey.substring(0, isSandbox ? 15 : 12)}...`;
 
     const keyId = crypto.randomUUID();
     const storedKey: ApiKey = {
@@ -301,6 +302,7 @@ export class KeyStore {
       webhookSecret: encryptSecret(options.webhookSecret, apiKeySecretAad(userId, keyId)),
       scopes: options.scopes,
       acceptedTermsVersion: options.acceptedTermsVersion,
+      ...(isSandbox ? { sandbox: true } : {}),
     };
 
     return {
@@ -516,9 +518,10 @@ export class KeyStore {
     }
 
     const rawRandom = crypto.randomBytes(24).toString('hex');
-    const newSecretKey = `ec_live_${rawRandom}`;
+    const isSandbox = Boolean(key.sandbox);
+    const newSecretKey = `${isSandbox ? 'ff_sandbox_' : 'ec_live_'}${rawRandom}`;
     const newKeyHash = hashApiKeySecret(newSecretKey);
-    const prefix = `${newSecretKey.substring(0, 12)}...`;
+    const prefix = `${newSecretKey.substring(0, isSandbox ? 15 : 12)}...`;
 
     const gracePeriodSeconds = Math.max(0, Math.min(options.gracePeriodSeconds ?? 3600, 7 * 24 * 3600));
     const graceExpiresAt = Date.now() + gracePeriodSeconds * 1000;

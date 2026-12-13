@@ -35,6 +35,10 @@ const TYPE_SIZES: readonly number[] = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
 
 const TAG_EXIF_IFD = 0x8769;
 const TAG_GPS_IFD = 0x8825;
+const TAG_TIFF_IMAGE_WIDTH = 0x0100;
+const TAG_TIFF_IMAGE_LENGTH = 0x0101;
+const TAG_TIFF_XMP = 0x02bc;
+const MAX_XMP_BYTES = 1024 * 1024;
 
 interface TagInfo {
   name: string;
@@ -452,20 +456,18 @@ function emptyBlock(): Buffer {
   return block;
 }
 
-/**
- * The EXIF block with `edits` applied: a field set takes the new value, one set to null is removed, every other entry stays as it
- * was. `block` is null for a picture without EXIF, which starts from an empty one. Throws ExifValueError for a value its field
- * cannot hold and ExifFormatError for a block that cannot be read.
- */
-export function editExif(block: Buffer | null, edits: ExifEdits): Buffer {
-  const source = block ?? emptyBlock();
-  const tiff = new Tiff(source);
-  const grow = new Growing(source);
-  const ifd0 = tiff.directory(tiff.u32(4));
-  const exifCurrent = subDirectory(tiff, ifd0, TAG_EXIF_IFD);
-  const gpsCurrent = subDirectory(tiff, ifd0, TAG_GPS_IFD);
-  const buckets = { ifd0: { remove: new Set<number>(), add: [] as NewEntry[] }, exif: { remove: new Set<number>(), add: [] as NewEntry[] }, gps: { remove: new Set<number>(), add: [] as NewEntry[] } };
+type EditBuckets = {
+  ifd0: { remove: Set<number>; add: NewEntry[] };
+  exif: { remove: Set<number>; add: NewEntry[] };
+  gps: { remove: Set<number>; add: NewEntry[] };
+};
 
+function collectExifBuckets(tiff: Tiff, edits: ExifEdits): EditBuckets {
+  const buckets: EditBuckets = {
+    ifd0: { remove: new Set<number>(), add: [] },
+    exif: { remove: new Set<number>(), add: [] },
+    gps: { remove: new Set<number>(), add: [] },
+  };
   for (const [name, value] of Object.entries(edits)) {
     const field = WRITABLE.find((candidate) => candidate.name === name);
     if (field !== undefined) {
@@ -479,8 +481,15 @@ export function editExif(block: Buffer | null, edits: ExifEdits): Buffer {
       throw new ExifValueError(name, `"${name}" is not an EXIF field that can be written.`);
     }
   }
+  return buckets;
+}
 
+function finalizeTiffEdits(source: Buffer, tiff: Tiff, ifd0: Directory, buckets: EditBuckets): Buffer {
+  const grow = new Growing(source);
+  const exifCurrent = subDirectory(tiff, ifd0, TAG_EXIF_IFD);
+  const gpsCurrent = subDirectory(tiff, ifd0, TAG_GPS_IFD);
   const pointer = (tag: number, offset: number): NewEntry => ({ tag, type: TYPE_LONG, count: 1, data: u32Bytes(tiff, offset) });
+
   if (buckets.exif.add.length > 0 || (buckets.exif.remove.size > 0 && exifCurrent !== null)) {
     const next = directoryWith(tiff, exifCurrent, buckets.exif.remove, buckets.exif.add);
     buckets.ifd0.add.push(pointer(TAG_EXIF_IFD, appendDirectory(tiff, next.entries, next.next, grow)));
@@ -497,4 +506,54 @@ export function editExif(block: Buffer | null, edits: ExifEdits): Buffer {
   if (tiff.little) out.writeUInt32LE(at, 4);
   else out.writeUInt32BE(at, 4);
   return out;
+}
+
+function assertTiffImageDirectory(ifd0: Directory): void {
+  const hasWidth = ifd0.entries.some((entry) => entry.tag === TAG_TIFF_IMAGE_WIDTH);
+  const hasLength = ifd0.entries.some((entry) => entry.tag === TAG_TIFF_IMAGE_LENGTH);
+  if (!hasWidth || !hasLength) {
+    throw new ExifFormatError('The TIFF directory does not declare image dimensions.');
+  }
+}
+
+/** Reads any embedded XMP packet stored in IFD0 tag 0x02BC of a TIFF image container. */
+export function readTiffXmp(block: Buffer): string | null {
+  const tiff = new Tiff(block);
+  const ifd0 = tiff.directory(tiff.u32(4));
+  assertTiffImageDirectory(ifd0);
+  const xmpEntry = ifd0.entries.find((entry) => entry.tag === TAG_TIFF_XMP);
+  if (!xmpEntry) return null;
+  if (xmpEntry.count > MAX_XMP_BYTES) {
+    throw new ExifFormatError('The XMP packet in the TIFF container exceeds the maximum size.');
+  }
+  const raw = tiff.valueBytes(xmpEntry);
+  if (!raw) return null;
+  return decodeText(raw);
+}
+
+/**
+ * Edits EXIF/GPS and optional XMP (tag 0x02BC) in a TIFF image without modifying pixel strips or tiles.
+ */
+export function editTiffMetadata(block: Buffer, edits: ExifEdits, xmpPacket?: Buffer): Buffer {
+  const tiff = new Tiff(block);
+  const ifd0 = tiff.directory(tiff.u32(4));
+  assertTiffImageDirectory(ifd0);
+  const buckets = collectExifBuckets(tiff, edits);
+  if (xmpPacket !== undefined) {
+    buckets.ifd0.add.push({ tag: TAG_TIFF_XMP, type: TYPE_BYTE, count: xmpPacket.length, data: xmpPacket });
+  }
+  return finalizeTiffEdits(block, tiff, ifd0, buckets);
+}
+
+/**
+ * The EXIF block with `edits` applied: a field set takes the new value, one set to null is removed, every other entry stays as it
+ * was. `block` is null for a picture without EXIF, which starts from an empty one. Throws ExifValueError for a value its field
+ * cannot hold and ExifFormatError for a block that cannot be read.
+ */
+export function editExif(block: Buffer | null, edits: ExifEdits): Buffer {
+  const source = block ?? emptyBlock();
+  const tiff = new Tiff(source);
+  const ifd0 = tiff.directory(tiff.u32(4));
+  const buckets = collectExifBuckets(tiff, edits);
+  return finalizeTiffEdits(source, tiff, ifd0, buckets);
 }

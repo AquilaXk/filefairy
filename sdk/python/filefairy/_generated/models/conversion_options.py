@@ -261,9 +261,10 @@ class ConversionOptions:
             the `url` of the task). The browser reaches the network only through a gate that refuses every address that is
             not a public web address, for the page and for each redirect, frame, image, script and request it makes; a hop
             to a private, loopback or link-local address ends the task with a 422 (`capture_target_blocked`).
-        metadata (ConversionOptionsMetadata | Unset): Fields a `metadata.write` task writes into its input (a JPEG, a
-            PNG or a PDF) without changing anything else in the file. The names are those of ExifTool and may carry their
-            group (`EXIF:Artist`, `XMP:Title`, `PDF:Title`).
+        metadata (ConversionOptionsMetadata | Unset): Fields a `metadata.write` task writes into its input (JPEG, PNG,
+            PDF, WebP, TIFF, MP4, or MP3) without re-encoding pixels or media streams. The names follow ExifTool or
+            container tag conventions and may carry their group (`EXIF:Artist`, `XMP:Title`, `PDF:Title`, `QuickTime:Title`,
+            `ID3:Artist`).
         pdfa (ConversionOptionsPdfa | Unset): PDF/A archival conversion options (set targetFormat to 'pdf', not 'pdfa').
         split (ConversionOptionsSplit | Unset): pdf.split-pages node: cuts the PDF into parts and returns one ZIP of
             PDFs. Give `ranges` or `everyNPages`; with neither, every page becomes a file of its own.

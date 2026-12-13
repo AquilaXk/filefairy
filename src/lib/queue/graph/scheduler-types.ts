@@ -65,11 +65,13 @@ export interface GraphMetadata {
   namedTasks?: boolean;
   /** Optional caller-defined tag for filtering and correlation. */
   tag?: string;
+  /** True when the graph runs under a sandbox (`ff_sandbox_...`) API key. */
+  sandbox?: boolean;
   createdAt?: number;
 }
 
 /** What the node jobs of a graph carry: its owner, file name and start, never its reservation, which only the graph scheduler settles or gives back. */
-export type GraphNodeJobMetadata = Pick<GraphMetadata, 'ownerUserId' | 'originalFilename' | 'createdAt'>;
+export type GraphNodeJobMetadata = Pick<GraphMetadata, 'ownerUserId' | 'originalFilename' | 'createdAt' | 'sandbox'>;
 
 export interface GraphExecutionState {
   graphId: string;
@@ -88,6 +90,7 @@ export interface GraphExecutionState {
   tasks?: unknown[];
   namedTasks?: boolean;
   tag?: string;
+  sandbox?: boolean;
   createdAt: number;
   finishedAt?: number;
   failedReason?: string;

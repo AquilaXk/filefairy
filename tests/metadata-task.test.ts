@@ -315,10 +315,10 @@ describe('writing metadata', () => {
     await expect(run).rejects.toThrow(/already carries an XMP packet/);
   });
 
-  it.each(['webp', 'gif', 'tiff', 'heic', 'docx', 'odt', 'mp4', 'mp3', 'txt', 'svg'])('refuses a .%s file with the coded 422 and names the formats it writes', async (ext) => {
+  it.each(['bmp', 'gif', 'heic', 'docx', 'odt', 'txt', 'svg', 'mkv', 'wav'])('refuses a .%s file with the coded 422 and names the formats it writes', async (ext) => {
     const run = writeMetadata(Buffer.from('bytes'), `file.${ext}`, { Artist: 'x' });
     await expect(run).rejects.toBeInstanceOf(MetadataWriteUnsupportedError);
-    await expect(run).rejects.toThrow(/jpg, jpeg, png, pdf/);
+    await expect(run).rejects.toThrow(/jpg, jpeg, png, pdf, webp, tif, tiff, mp4, mp3/);
     const error = await run.catch((caught: unknown) => caught);
     expect(refusalCodeOf(error)).toBe('metadata_write_unsupported');
     expect((error as { status: number }).status).toBe(422);
@@ -432,9 +432,9 @@ describe('metadata nodes of a graph', () => {
 
   it('metadata.write without fields, and on a format that cannot be written, fails with the coded errors', async () => {
     const png = seed('p.png', await plainPng(), 'image/png');
-    const webp = seed('w.webp', await sharp({ create: { width: 4, height: 4, channels: 3, background: '#000' } }).webp().toBuffer(), 'image/webp');
+    const gif = seed('w.gif', await sharp({ create: { width: 4, height: 4, channels: 3, background: '#000' } }).gif().toBuffer(), 'image/gif');
     await expect(processGraphNodeJob(nodeJob({ op: 'metadata.write' }, [png]), undefined, s3Storage)).rejects.toThrow(/needs "options.metadata.set"/);
-    await expect(processGraphNodeJob(nodeJob({ op: 'metadata.write', options: { metadata: { set: { Artist: 'x' } } } }, [webp]), undefined, s3Storage)).rejects.toBeInstanceOf(MetadataWriteUnsupportedError);
+    await expect(processGraphNodeJob(nodeJob({ op: 'metadata.write', options: { metadata: { set: { Artist: 'x' } } } }, [gif]), undefined, s3Storage)).rejects.toBeInstanceOf(MetadataWriteUnsupportedError);
   });
 
   it('charges metadata.write for each output and metadata once', () => {

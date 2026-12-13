@@ -11,7 +11,7 @@ import { childElements, firstChild, ownText, parseXmlTree, type XmlElement } fro
 import { FFPROBE_TIMEOUT_MS, resolveFfprobeBinary } from '../../conversions/media-ffprobe';
 import { openMediaInput, runFfprobeAsync } from '../../conversions/media-process';
 import { getFormatByExtension } from '../../registry';
-import { readExif, tiffBlockOf } from './exif';
+import { readExif, readTiffXmp, tiffBlockOf } from './exif';
 import { readEmbeddedBlocks, type EmbeddedBlocks } from './image-blocks';
 import { readXmp } from './xmp';
 
@@ -123,16 +123,21 @@ async function readImage(buf: Buffer, ext: string, report: MetadataReport): Prom
   }
 }
 
-function jpegOrPng(ext: string): 'jpeg' | 'png' | undefined {
+function containerFormatOf(ext: string): 'jpeg' | 'png' | 'webp' | 'tiff' | undefined {
   if (ext === 'png') return 'png';
+  if (ext === 'webp') return 'webp';
+  if (ext === 'tif' || ext === 'tiff') return 'tiff';
   return ext === 'jpg' || ext === 'jpeg' ? 'jpeg' : undefined;
 }
 
-/** The blocks of a JPEG or PNG read from its container; none for another format or a container that cannot be walked. */
+/** The EXIF/XMP blocks read directly from the image container when Sharp does not expose them. */
 function readContainerBlocks(buf: Buffer, ext: string): EmbeddedBlocks {
-  const container = jpegOrPng(ext);
+  const container = containerFormatOf(ext);
   if (container === undefined) return { exif: null, xmp: null };
   try {
+    if (container === 'tiff') {
+      return { exif: buf, xmp: readTiffXmp(buf) };
+    }
     return readEmbeddedBlocks(buf, container);
   } catch {
     return { exif: null, xmp: null };

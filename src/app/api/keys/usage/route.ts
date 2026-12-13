@@ -7,7 +7,7 @@ import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const caller = await resolveDashboardCaller(req, { action: 'read the usage' });
+  const caller = await resolveDashboardCaller(req, { action: 'read the usage', allowSandbox: true });
   if ('refused' in caller) return caller.refused;
 
   let usage;

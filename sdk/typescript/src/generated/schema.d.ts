@@ -473,6 +473,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/signed-urls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Signed URL Bases
+         * @description Lists Signed URL base configurations owned by the authenticated account without exposing signing secrets.
+         */
+        get: operations["listSignedUrlsV1"];
+        put?: never;
+        /**
+         * Create Signed URL Base
+         * @description Creates a Signed URL base configuration with an HMAC-SHA256 signing secret returned once at creation. Maximum 20 bases per account.
+         */
+        post: operations["createSignedUrlV1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/signed-urls/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Signed URL Base
+         * @description Returns metadata for a single Signed URL base owned by the caller. Foreign or missing bases return 404.
+         */
+        get: operations["getSignedUrlV1"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Signed URL Base
+         * @description Deletes a Signed URL base owned by the caller and invalidates its signing secret.
+         */
+        delete: operations["deleteSignedUrlV1"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/signed-urls/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Execute Signed URL Conversion
+         * @description Executes a public HMAC-SHA256 signed on-demand conversion job and streams the converted result. Supports optional `cache_key` caching (`X-FileFairy-Cache: HIT|MISS`) and optional Unix epoch `exp` expiry.
+         */
+        get: operations["runSignedUrlV1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sandbox/hashes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sandbox File Hashes
+         * @description Lists test file MD5/SHA-256 hashes registered for sandbox (`ff_sandbox_...`) API keys on this account.
+         */
+        get: operations["listSandboxHashesV1"];
+        put?: never;
+        /**
+         * Register Sandbox File Hash
+         * @description Registers an MD5 (32-hex) or SHA-256 (64-hex) test file digest for use with sandbox (`ff_sandbox_...`) API keys. Maximum 32 hashes per account and 5 MiB per sandbox file.
+         */
+        post: operations["registerSandboxHashV1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sandbox/hashes/{hash}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Sandbox File Hash
+         * @description Removes a registered MD5 or SHA-256 test file digest from the caller account sandbox allowlist.
+         */
+        delete: operations["deleteSandboxHashV1"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/keys": {
         parameters: {
             query?: never;
@@ -1377,7 +1489,7 @@ export interface components {
                     pageRanges?: string;
                 };
             };
-            /** @description Fields a `metadata.write` task writes into its input (a JPEG, a PNG or a PDF) without changing anything else in the file. The names are those of ExifTool and may carry their group (`EXIF:Artist`, `XMP:Title`, `PDF:Title`). */
+            /** @description Fields a `metadata.write` task writes into its input (JPEG, PNG, PDF, WebP, TIFF, MP4, or MP3) without re-encoding pixels or media streams. The names follow ExifTool or container tag conventions and may carry their group (`EXIF:Artist`, `XMP:Title`, `PDF:Title`, `QuickTime:Title`, `ID3:Artist`). */
             metadata?: {
                 /** @description The fields to set, by name. A JPEG or a PNG takes the EXIF fields ImageDescription, Make, Model, Orientation, Software, ModifyDate, Artist, Copyright, DateTimeOriginal, CreateDate, UserComment, LensMake, LensModel, SerialNumber, GPSLatitude, GPSLongitude and GPSAltitude (a field set to null is removed; dates are "YYYY:MM:DD HH:MM:SS", positions are signed decimal degrees and meters), and the XMP fields XMP:Title, XMP:Description, XMP:Rights, XMP:Creator, XMP:Subject and XMP:CreatorTool when the picture holds no XMP packet yet. A PDF takes Title, Author, Subject, Keywords, Creator, Producer, CreateDate and ModifyDate. Any other format, field or value is a 422 (`metadata_write_unsupported`, `metadata_field_invalid`). */
                 set: {
@@ -1453,10 +1565,10 @@ export interface components {
         /** @description One task of a job made of named tasks. Each operation takes only its own fields: a field that does not belong to it answers 422. */
         NamedTask: {
             /**
-             * @description `import/url` and `import/upload` bring a file in; `convert`, `ocr` (produces searchable PDF, hOCR, or ALTO; chain `convert` to `txt` for plain text from images), `optimize` (PDF, PNG, and JPEG), `thumbnail`, `media.package`, `watermark` (PDF, raster images PNG/JPG/JPEG/WebP/TIFF, and videos MP4/WebM/MOV/MKV), `merge` (PDF merges accept heterogeneous inputs convertible to PDF), `metadata` (reads the metadata of its input into `metadata.json`), `metadata/write` (writes `options.metadata.set` into a JPEG, a PNG or a PDF), `capture/website` (enabled by default unless `CAPTURE_WEBSITE_ENABLED=false`; `GET /api/formats` reports `capture.website.enabled`, and where it is off a job is refused with a 422 and the code `capture_unavailable`; draws the page at `url` as a PDF, a PNG or a JPEG, with `output_format` and `options.capture`; it takes no input and counts as a conversion), `archive/create` (ZIP, TAR, TAR.GZ, TAR.BZ2, 7Z), `archive/extract` and the `pdf.*` page operations work on it; `export/url` ends a branch: with `url` it sends the files there, without it keeps them for download and lists their download URLs in the task result. `import/{s3,gcs,azure-blob,sftp,webdav}` bring files in from the customer's own bucket/container/server, and `export/{s3,gcs,azure-blob,sftp,webdav}` write files there and list where each went in the task result; they take a saved credential (`credential_ref`) or inline `credentials`. A job needs at least one task that converts.
+             * @description `import/url`, `import/upload`, `import/base64`, and `import/raw` bring a file in; `convert`, `ocr` (produces searchable PDF, hOCR, or ALTO; chain `convert` to `txt` for plain text from images), `optimize` (PDF, PNG, and JPEG), `thumbnail`, `media.package`, `watermark` (PDF, raster images PNG/JPG/JPEG/WebP/TIFF, and videos MP4/WebM/MOV/MKV), `merge` (PDF merges accept heterogeneous inputs convertible to PDF), `metadata` (reads the metadata of its input into `metadata.json`), `metadata/write` (writes `options.metadata.set` into JPEG, PNG, PDF, WebP, TIFF, MP4, or MP3), `capture/website` (enabled by default unless `CAPTURE_WEBSITE_ENABLED=false`; `GET /api/formats` reports `capture.website.enabled`, and where it is off a job is refused with a 422 and the code `capture_unavailable`; draws the page at `url` as a PDF, a PNG or a JPEG, with `output_format` and `options.capture`; it takes no input and counts as a conversion), `archive/create` (ZIP, TAR, TAR.GZ, TAR.BZ2, 7Z), `archive/extract` and the `pdf.*` page operations work on it; `export/url` ends a branch: with `url` it sends the files there, without it keeps them for download and lists their download URLs in the task result. `import/{s3,gcs,azure-blob,sftp,webdav,swift}` bring files in from the customer's own bucket/container/server, and `export/{s3,gcs,azure-blob,sftp,webdav,swift}` write files there and list where each went in the task result; they take a saved credential (`credential_ref`) or inline `credentials`. A job needs at least one task that converts.
              * @enum {string}
              */
-            operation: "import/url" | "import/upload" | "archive/create" | "archive/extract" | "import/s3" | "import/gcs" | "import/azure-blob" | "import/sftp" | "import/webdav" | "export/s3" | "export/gcs" | "export/azure-blob" | "export/sftp" | "export/webdav" | "metadata/write" | "capture/website" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "pdf.sign" | "pdf.redact" | "merge" | "metadata" | "export/url";
+            operation: "import/url" | "import/upload" | "import/base64" | "import/raw" | "archive/create" | "archive/extract" | "import/s3" | "import/gcs" | "import/azure-blob" | "import/sftp" | "import/webdav" | "import/swift" | "export/s3" | "export/gcs" | "export/azure-blob" | "export/sftp" | "export/webdav" | "export/swift" | "metadata/write" | "capture/website" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "pdf.sign" | "pdf.redact" | "merge" | "metadata" | "export/url";
             /** @description The name of the task whose output this task reads, or a list of names. Every task but an import needs one. A `merge` needs at least 2 distinct names. */
             input?: string | string[];
             /** @description Format extension the task produces. Required by `convert`, `merge` and `archive/create`; `thumbnail` also takes it (`jpg` or `png`). */
@@ -1481,26 +1593,28 @@ export interface components {
             upload_id?: string;
             /** @description Key of a stored object the caller may use (`import/upload`), as `storageKey` of the job. */
             storage_key?: string;
+            /** @description `import/base64` or `import/raw`: inline base64 payload or UTF-8 raw text (1 byte to 10 MiB). */
+            file?: string;
             /** @description Glob patterns of the entries `archive/extract` unpacks; all when left out. */
             entries?: string[];
-            /** @description `import/{s3,gcs,azure-blob,sftp,webdav}`, `export/{s3,gcs,azure-blob,sftp,webdav}`: a credential saved for the account (`credentialRef`), which only its owner can use. Name this or `credentials`, not both. An unknown, expired, or mismatched reference answers 422. */
+            /** @description `import/{s3,gcs,azure-blob,sftp,webdav,swift}`, `export/{s3,gcs,azure-blob,sftp,webdav,swift}`: a credential saved for the account (`credentialRef`), which only its owner can use. Name this or `credentials`, not both. An unknown, expired, or mismatched reference answers 422. */
             credential_ref?: string;
-            /** @description The credentials sent with the task, in place of `credential_ref`: sealed when the job is accepted, opened only by the worker that runs the task, never returned or logged. Matches the credential payload without `type` for S3, GCS, Azure Blob, SFTP, or WebDAV. */
+            /** @description The credentials sent with the task, in place of `credential_ref`: sealed when the job is accepted, opened only by the worker that runs the task, never returned or logged. Matches the credential payload without `type` for S3, GCS, Azure Blob, SFTP, WebDAV, or Swift. */
             credentials?: Record<string, never>;
-            /** @description `import/{s3,gcs,azure-blob}`: the one object to bring in. Name `key` or `prefix`. Relative: no leading `/`, no `.` or `..` segment, at most 1024 bytes. */
+            /** @description `import/{s3,gcs,azure-blob,swift}`: the one object to bring in. Name `key` or `prefix`. Relative: no leading `/`, no `.` or `..` segment, at most 1024 bytes. */
             key?: string;
-            /** @description `import/{s3,gcs,azure-blob}`: bring in objects whose key starts with it (at most `max_objects`). `export/{s3,gcs,azure-blob}`: literal prefix put before each file name; bucket/container root when left out. */
+            /** @description `import/{s3,gcs,azure-blob,swift}`: bring in objects whose key starts with it (at most `max_objects`). `export/{s3,gcs,azure-blob,swift}`: literal prefix put before each file name; bucket/container root when left out. */
             prefix?: string;
             /** @description `import/{sftp,webdav}`: the one file to bring in, relative to `basePath`. Name `path` or `directory`. */
             path?: string;
             /** @description `import/{sftp,webdav}`: bring in files of this directory (at most `max_objects`). `export/{sftp,webdav}`: target directory, relative to `basePath`. */
             directory?: string;
             /**
-             * @description `import/{s3,gcs,azure-blob}` with `prefix`, `import/{sftp,webdav}` with `directory`: the most files to bring in. A listing with more fails the task with `storage_too_many_objects`; nothing is cut short.
+             * @description `import/{s3,gcs,azure-blob,swift}` with `prefix`, `import/{sftp,webdav}` with `directory`: the most files to bring in. A listing with more fails the task with `storage_too_many_objects`; nothing is cut short.
              * @default 20
              */
             max_objects?: number;
-            /** @description Optional output filename override for the task. Path segments and control characters are stripped to a safe basename. */
+            /** @description Filename for the task (required for `import/base64` and `import/raw`). Path segments and control characters are stripped to a safe basename. */
             filename?: string;
             /** @description Optional source format extension override (without leading dot) when the upstream filename lacks or mislabels its extension. */
             input_format?: string;
@@ -1516,7 +1630,7 @@ export interface components {
              * @description The operation the task was sent with.
              * @enum {string}
              */
-            operation: "import/url" | "import/upload" | "archive/create" | "archive/extract" | "import/s3" | "import/gcs" | "import/azure-blob" | "import/sftp" | "import/webdav" | "export/s3" | "export/gcs" | "export/azure-blob" | "export/sftp" | "export/webdav" | "metadata/write" | "capture/website" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "pdf.sign" | "pdf.redact" | "merge" | "metadata" | "export/url";
+            operation: "import/url" | "import/upload" | "import/base64" | "import/raw" | "archive/create" | "archive/extract" | "import/s3" | "import/gcs" | "import/azure-blob" | "import/sftp" | "import/webdav" | "import/swift" | "export/s3" | "export/gcs" | "export/azure-blob" | "export/sftp" | "export/webdav" | "export/swift" | "metadata/write" | "capture/website" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "pdf.sign" | "pdf.redact" | "merge" | "metadata" | "export/url";
             /**
              * @description `waiting` until the tasks it reads have completed, then `active`, then `completed` or `failed`. A task that did not run because a task it reads failed is `failed` too, with the code `dependency_failed`; a task the job stopped (after a failure elsewhere, or a cancel) that reads no failed task is `cancelled`.
              * @enum {string}
@@ -1580,14 +1694,16 @@ export interface components {
             nodes: {
                 [key: string]: {
                     /**
-                     * @description Operation type for this graph node. `thumbnail` makes one picture (JPEG, PNG or WebP) of the first page, or the page `options.thumbnail.page` names, of a document, or of a frame of a video (`options.thumbnail.at`), or of an image, within `options.thumbnail.width` x `height` as `options.thumbnail.fit` places it. `metadata` reads the metadata of its first input into `metadata.json` (the `MetadataReport` schema). `metadata.write` writes `options.metadata.set` into each input, a JPEG, a PNG or a PDF, and keeps the rest of the file as it is. `capture.website` (enabled by default; `CAPTURE_WEBSITE_ENABLED=false` turns it off, `GET /api/formats` reports `capture.website.enabled`, and where it is off the job is refused with a 422, code `capture_unavailable`, before anything is reserved) draws the public web page at `url` as a PDF, a PNG or a JPEG (`targetFormat`, `options.capture`); it takes no input, and its `url` is kept sealed.
+                     * @description Operation type for this graph node. `import.base64` and `import.raw` decode inline payloads (up to 10 MiB). `import.swift` and `export.swift` transfer objects with OpenStack Swift. `thumbnail` makes one picture (JPEG, PNG or WebP) of the first page, or the page `options.thumbnail.page` names, of a document, or of a frame of a video (`options.thumbnail.at`), or of an image, within `options.thumbnail.width` x `height` as `options.thumbnail.fit` places it. `metadata` reads the metadata of its first input into `metadata.json` (the `MetadataReport` schema). `metadata.write` writes `options.metadata.set` into each input (JPEG, PNG, PDF, WebP, TIFF, MP4, or MP3) and preserves image pixels and media streams losslessly. `capture.website` (enabled by default; `CAPTURE_WEBSITE_ENABLED=false` turns it off, `GET /api/formats` reports `capture.website.enabled`, and where it is off the job is refused with a 422, code `capture_unavailable`, before anything is reserved) draws the public web page at `url` as a PDF, a PNG or a JPEG (`targetFormat`, `options.capture`); it takes no input, and its `url` is kept sealed.
                      * @enum {string}
                      */
-                    op: "import.upload" | "import.url" | "import.s3" | "import.gcs" | "import.azure-blob" | "import.sftp" | "import.webdav" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "pdf.sign" | "pdf.redact" | "merge" | "metadata" | "metadata.write" | "capture.website" | "archive.create" | "archive.extract" | "export.url" | "export.s3" | "export.gcs" | "export.azure-blob" | "export.sftp" | "export.webdav" | "export.internal";
+                    op: "import.upload" | "import.url" | "import.base64" | "import.raw" | "import.s3" | "import.gcs" | "import.azure-blob" | "import.sftp" | "import.webdav" | "import.swift" | "convert" | "ocr" | "optimize" | "thumbnail" | "media.package" | "watermark" | "pdf.watermark" | "pdf.protect" | "pdf.unlock" | "pdf.split-pages" | "pdf.extract-pages" | "pdf.delete-pages" | "pdf.reorder-pages" | "pdf.rotate-pages" | "pdf.sign" | "pdf.redact" | "merge" | "metadata" | "metadata.write" | "capture.website" | "archive.create" | "archive.extract" | "export.url" | "export.s3" | "export.gcs" | "export.azure-blob" | "export.sftp" | "export.webdav" | "export.swift" | "export.internal";
                     /** @description Single upstream NodeId or array of upstream NodeIds. A merge node needs at least 2 distinct inputs. */
                     input?: string | string[];
                     /** @description Storage key for import.upload node. */
                     storageKey?: string;
+                    /** @description Inline base64 bytes (for import.base64) or raw UTF-8 text (for import.raw), capped at 10 MiB. */
+                    file?: string;
                     /**
                      * Format: uri
                      * @description URL for import.url or export.url node, or the page a capture.website node draws (an http or https page on port 80 or 443).
@@ -1631,6 +1747,14 @@ export interface components {
                         hostKey?: string;
                         basePath?: string;
                         url?: string;
+                        container?: string;
+                        storageUrl?: string;
+                        authToken?: string;
+                        authUrl?: string;
+                        projectName?: string;
+                        projectDomainName?: string;
+                        userDomainName?: string;
+                        prefix?: string;
                     };
                     /** @description import.s3, import.gcs, import.azure-blob: the single object to bring in. Name `key` or `prefix`. Relative: no leading `/`, no `.` or `..` segment, at most 1024 bytes. */
                     key?: string;
@@ -1651,7 +1775,7 @@ export interface components {
                     options?: components["schemas"]["ConversionOptions"];
                     /** @description Glob patterns for archive.extract entries. */
                     entries?: string[];
-                    /** @description Optional output filename override sanitized to a safe basename without path traversal. */
+                    /** @description Output filename (required for import.base64 and import.raw), sanitized to a safe basename without path traversal. */
                     filename?: string;
                     /** @description Optional source format extension override. */
                     inputFormat?: string;
@@ -2073,6 +2197,8 @@ export interface components {
             scopes?: ("convert:read" | "convert:write" | "storage:download" | "*")[];
             /** @description Version (effective date) of the terms of service in force when the key was created; absent on older keys. */
             acceptedTermsVersion?: string;
+            /** @description True for sandbox (`ff_sandbox_...`) keys. */
+            sandbox?: boolean;
         };
         WebhookDlqEntry: {
             id?: string;
@@ -2621,6 +2747,32 @@ export interface components {
             triggeredJobIds: string[];
             skipped: number;
             lastError?: string;
+        };
+        SignedUrlBase: {
+            id: string;
+            userId: string;
+            name: string;
+            allowedOperations?: string[];
+            maxCacheTtlSeconds: number;
+            createdAt: number;
+        };
+        SignedUrlCreateRequest: {
+            name: string;
+            allowedOperations?: string[];
+            /** @default 3600 */
+            maxCacheTtlSeconds?: number;
+        };
+        SandboxHashEntry: {
+            hash: string;
+            /** @enum {string} */
+            algorithm: "md5" | "sha256";
+            label?: string;
+            createdAt: number;
+        };
+        SandboxHashCreateRequest: {
+            /** @description 32-character MD5 or 64-character SHA-256 hex digest. */
+            hash: string;
+            label?: string;
         };
         /**
          * @description Image resize fit strategy.
@@ -5515,11 +5667,11 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    providerType: "s3" | "gcs" | "azure-blob" | "sftp" | "webdav" | "http";
-                    /** @description Provider-specific credentials; `type` must equal `providerType`. `s3` takes `bucket`, `accessKeyId`, `secretAccessKey`, and optional `region`, `sessionToken`, `endpoint` (HTTPS, public host), and `forcePathStyle` (defaults to true with a custom `endpoint`); requests are signed with AWS Signature Version 4. `gcs` takes `bucket` and either service-account JSON (`serviceAccountKeyJson`) or `projectId`, `clientEmail`, `privateKey`, with optional `endpoint` (`storage.googleapis.com` for OAuth credentials). `azure-blob` takes `storageAccount`, `containerName`, and `accountKey`, `sasToken`, or `connectionString`, with optional `customEndpoint`. `sftp` takes `host`, `username`, `privateKey` (optional `port`, `passphrase`, `hostKey`, `basePath`). `webdav` takes public HTTPS `url` and optional `username`, `password`, `basePath`. */
+                    providerType: "s3" | "gcs" | "azure-blob" | "sftp" | "webdav" | "swift" | "http";
+                    /** @description Provider-specific credentials; `type` must equal `providerType`. `s3` takes `bucket`, `accessKeyId`, `secretAccessKey`, and optional `region`, `sessionToken`, `endpoint` (HTTPS, public host), and `forcePathStyle` (defaults to true with a custom `endpoint`); requests are signed with AWS Signature Version 4. `gcs` takes `bucket` and either service-account JSON (`serviceAccountKeyJson`) or `projectId`, `clientEmail`, `privateKey`, with optional `endpoint` (`storage.googleapis.com` for OAuth credentials). `azure-blob` takes `storageAccount`, `containerName`, and `accountKey`, `sasToken`, or `connectionString`, with optional `customEndpoint`. `sftp` takes `host`, `username`, `privateKey` (optional `port`, `passphrase`, `hostKey`, `basePath`). `webdav` takes public HTTPS `url` and optional `username`, `password`, `basePath`. `swift` takes `container` and either `storageUrl` + `authToken` or Keystone v3 `authUrl`, `username`, `password` (optional `projectName`, `projectId`, `userDomainName`, `projectDomainName`, `region`). */
                     credentials: {
                         /** @enum {string} */
-                        type: "s3" | "gcs" | "azure-blob" | "sftp" | "webdav" | "http";
+                        type: "s3" | "gcs" | "azure-blob" | "sftp" | "webdav" | "swift" | "http";
                     } & {
                         [key: string]: unknown;
                     };
@@ -5661,6 +5813,576 @@ export interface operations {
             };
         };
     };
+    listSignedUrlsV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed URL bases owned by the caller. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        signedUrls?: components["schemas"]["SignedUrlBase"][];
+                        maxBases?: number;
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createSignedUrlV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignedUrlCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed URL base created; `signingSecret` is returned only once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        signedUrl?: components["schemas"]["SignedUrlBase"];
+                        signingSecret?: string;
+                        baseUrl?: string;
+                        warning?: string;
+                    };
+                };
+            };
+            /** @description Invalid signed URL configuration. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL base limit per account reached. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getSignedUrlV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Signed URL base identifier (`su_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed URL base metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        signedUrl?: components["schemas"]["SignedUrlBase"];
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL base not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteSignedUrlV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Signed URL base identifier (`su_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed URL base deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        id?: string;
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL base not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    runSignedUrlV1: {
+        parameters: {
+            query: {
+                /** @description Base64url-encoded JSON job payload (max 16 KiB decoded). */
+                job: string;
+                /** @description 64-character lowercase hex HMAC-SHA256 signature. */
+                s: string;
+                /** @description Optional tenant-scoped cache key (`[A-Za-z0-9._:-]+`). Cache hits return immediately and charge 0 quota units. */
+                cache_key?: string;
+                /** @description Optional Unix epoch expiry timestamp in seconds. */
+                exp?: string;
+                /** @description Set to `1` or `true` for inline `Content-Disposition` when the output MIME type is safe. */
+                inline?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Signed URL base identifier (`su_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Converted output bytes. */
+            200: {
+                headers: {
+                    /** @description Indicates cache status (`HIT` or `MISS`). */
+                    "X-FileFairy-Cache"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Malformed signed URL parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid or expired HMAC signature, or blocked import URL. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL base not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed job failed graph validation or contains disallowed operations. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Owner quota or burst rate limit exceeded. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL execution service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listSandboxHashesV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registered sandbox test file hashes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        hashes?: components["schemas"]["SandboxHashEntry"][];
+                        maxEntries?: number;
+                        maxFileBytes?: number;
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Sandbox hash store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    registerSandboxHashV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SandboxHashCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Sandbox test file hash registered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        entry?: components["schemas"]["SandboxHashEntry"];
+                    };
+                };
+            };
+            /** @description Invalid digest or label format. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Sandbox hash allowlist limit per account reached (32). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Sandbox hash store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteSandboxHashV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 32-hex MD5 or 64-hex SHA-256 digest to remove. */
+                hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sandbox file hash removed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        hash?: string;
+                    };
+                };
+            };
+            /** @description Malformed hash digest. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Sandbox hash entry not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Sandbox hash store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listApiKeys: {
         parameters: {
             query?: never;
@@ -5706,6 +6428,8 @@ export interface operations {
                     scopes?: ("convert:read" | "convert:write" | "storage:download" | "*")[];
                     /** @description Unix timestamp in milliseconds when the key expires. */
                     expiresAt?: number;
+                    /** @description When true, issues an `ff_sandbox_...` key that charges 0 quota units and processes only hash-allowlisted files up to 5 MiB. */
+                    sandbox?: boolean;
                 };
             };
         };

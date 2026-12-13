@@ -25,20 +25,21 @@ class NamedTask:
     answers 422.
 
         Attributes:
-            operation (NamedTaskOperation): `import/url` and `import/upload` bring a file in; `convert`, `ocr` (produces
-                searchable PDF, hOCR, or ALTO; chain `convert` to `txt` for plain text from images), `optimize` (PDF, PNG, and
-                JPEG), `thumbnail`, `media.package`, `watermark` (PDF, raster images PNG/JPG/JPEG/WebP/TIFF, and videos
-                MP4/WebM/MOV/MKV), `merge` (PDF merges accept heterogeneous inputs convertible to PDF), `metadata` (reads the
-                metadata of its input into `metadata.json`), `metadata/write` (writes `options.metadata.set` into a JPEG, a PNG
-                or a PDF), `capture/website` (enabled by default unless `CAPTURE_WEBSITE_ENABLED=false`; `GET /api/formats`
-                reports `capture.website.enabled`, and where it is off a job is refused with a 422 and the code
-                `capture_unavailable`; draws the page at `url` as a PDF, a PNG or a JPEG, with `output_format` and
-                `options.capture`; it takes no input and counts as a conversion), `archive/create` (ZIP, TAR, TAR.GZ, TAR.BZ2,
-                7Z), `archive/extract` and the `pdf.*` page operations work on it; `export/url` ends a branch: with `url` it
-                sends the files there, without it keeps them for download and lists their download URLs in the task result.
-                `import/{s3,gcs,azure-blob,sftp,webdav}` bring files in from the customer's own bucket/container/server, and
-                `export/{s3,gcs,azure-blob,sftp,webdav}` write files there and list where each went in the task result; they
-                take a saved credential (`credential_ref`) or inline `credentials`. A job needs at least one task that converts.
+            operation (NamedTaskOperation): `import/url`, `import/upload`, `import/base64`, and `import/raw` bring a file
+                in; `convert`, `ocr` (produces searchable PDF, hOCR, or ALTO; chain `convert` to `txt` for plain text from
+                images), `optimize` (PDF, PNG, and JPEG), `thumbnail`, `media.package`, `watermark` (PDF, raster images
+                PNG/JPG/JPEG/WebP/TIFF, and videos MP4/WebM/MOV/MKV), `merge` (PDF merges accept heterogeneous inputs
+                convertible to PDF), `metadata` (reads the metadata of its input into `metadata.json`), `metadata/write` (writes
+                `options.metadata.set` into JPEG, PNG, PDF, WebP, TIFF, MP4, or MP3), `capture/website` (enabled by default
+                unless `CAPTURE_WEBSITE_ENABLED=false`; `GET /api/formats` reports `capture.website.enabled`, and where it is
+                off a job is refused with a 422 and the code `capture_unavailable`; draws the page at `url` as a PDF, a PNG or a
+                JPEG, with `output_format` and `options.capture`; it takes no input and counts as a conversion),
+                `archive/create` (ZIP, TAR, TAR.GZ, TAR.BZ2, 7Z), `archive/extract` and the `pdf.*` page operations work on it;
+                `export/url` ends a branch: with `url` it sends the files there, without it keeps them for download and lists
+                their download URLs in the task result. `import/{s3,gcs,azure-blob,sftp,webdav,swift}` bring files in from the
+                customer's own bucket/container/server, and `export/{s3,gcs,azure-blob,sftp,webdav,swift}` write files there and
+                list where each went in the task result; they take a saved credential (`credential_ref`) or inline
+                `credentials`. A job needs at least one task that converts.
             input_ (list[str] | str | Unset): The name of the task whose output this task reads, or a list of names. Every
                 task but an import needs one. A `merge` needs at least 2 distinct names.
             output_format (str | Unset): Format extension the task produces. Required by `convert`, `merge` and
@@ -52,27 +53,28 @@ class NamedTask:
                 Name `upload_id` or `storage_key`.
             storage_key (str | Unset): Key of a stored object the caller may use (`import/upload`), as `storageKey` of the
                 job.
+            file (str | Unset): `import/base64` or `import/raw`: inline base64 payload or UTF-8 raw text (1 byte to 10 MiB).
             entries (list[str] | Unset): Glob patterns of the entries `archive/extract` unpacks; all when left out.
-            credential_ref (str | Unset): `import/{s3,gcs,azure-blob,sftp,webdav}`, `export/{s3,gcs,azure-
-                blob,sftp,webdav}`: a credential saved for the account (`credentialRef`), which only its owner can use. Name
-                this or `credentials`, not both. An unknown, expired, or mismatched reference answers 422.
+            credential_ref (str | Unset): `import/{s3,gcs,azure-blob,sftp,webdav,swift}`, `export/{s3,gcs,azure-
+                blob,sftp,webdav,swift}`: a credential saved for the account (`credentialRef`), which only its owner can use.
+                Name this or `credentials`, not both. An unknown, expired, or mismatched reference answers 422.
             credentials (NamedTaskCredentials | Unset): The credentials sent with the task, in place of `credential_ref`:
                 sealed when the job is accepted, opened only by the worker that runs the task, never returned or logged. Matches
-                the credential payload without `type` for S3, GCS, Azure Blob, SFTP, or WebDAV.
-            key (str | Unset): `import/{s3,gcs,azure-blob}`: the one object to bring in. Name `key` or `prefix`. Relative:
-                no leading `/`, no `.` or `..` segment, at most 1024 bytes.
-            prefix (str | Unset): `import/{s3,gcs,azure-blob}`: bring in objects whose key starts with it (at most
-                `max_objects`). `export/{s3,gcs,azure-blob}`: literal prefix put before each file name; bucket/container root
-                when left out.
+                the credential payload without `type` for S3, GCS, Azure Blob, SFTP, WebDAV, or Swift.
+            key (str | Unset): `import/{s3,gcs,azure-blob,swift}`: the one object to bring in. Name `key` or `prefix`.
+                Relative: no leading `/`, no `.` or `..` segment, at most 1024 bytes.
+            prefix (str | Unset): `import/{s3,gcs,azure-blob,swift}`: bring in objects whose key starts with it (at most
+                `max_objects`). `export/{s3,gcs,azure-blob,swift}`: literal prefix put before each file name; bucket/container
+                root when left out.
             path (str | Unset): `import/{sftp,webdav}`: the one file to bring in, relative to `basePath`. Name `path` or
                 `directory`.
             directory (str | Unset): `import/{sftp,webdav}`: bring in files of this directory (at most `max_objects`).
                 `export/{sftp,webdav}`: target directory, relative to `basePath`.
-            max_objects (int | Unset): `import/{s3,gcs,azure-blob}` with `prefix`, `import/{sftp,webdav}` with `directory`:
-                the most files to bring in. A listing with more fails the task with `storage_too_many_objects`; nothing is cut
-                short. Default: 20.
-            filename (str | Unset): Optional output filename override for the task. Path segments and control characters are
-                stripped to a safe basename.
+            max_objects (int | Unset): `import/{s3,gcs,azure-blob,swift}` with `prefix`, `import/{sftp,webdav}` with
+                `directory`: the most files to bring in. A listing with more fails the task with `storage_too_many_objects`;
+                nothing is cut short. Default: 20.
+            filename (str | Unset): Filename for the task (required for `import/base64` and `import/raw`). Path segments and
+                control characters are stripped to a safe basename.
             input_format (str | Unset): Optional source format extension override (without leading dot) when the upstream
                 filename lacks or mislabels its extension.
             depends_on (list[str] | str | Unset): Optional ordering-only upstream task name or list of task names. Waits for
@@ -92,6 +94,7 @@ class NamedTask:
     method: NamedTaskMethod | Unset = UNSET
     upload_id: str | Unset = UNSET
     storage_key: str | Unset = UNSET
+    file: str | Unset = UNSET
     entries: list[str] | Unset = UNSET
     credential_ref: str | Unset = UNSET
     credentials: NamedTaskCredentials | Unset = UNSET
@@ -137,6 +140,8 @@ class NamedTask:
         upload_id = self.upload_id
 
         storage_key = self.storage_key
+
+        file = self.file
 
         entries: list[str] | Unset = UNSET
         if not isinstance(self.entries, Unset):
@@ -198,6 +203,8 @@ class NamedTask:
             field_dict["upload_id"] = upload_id
         if storage_key is not UNSET:
             field_dict["storage_key"] = storage_key
+        if file is not UNSET:
+            field_dict["file"] = file
         if entries is not UNSET:
             field_dict["entries"] = entries
         if credential_ref is not UNSET:
@@ -280,6 +287,8 @@ class NamedTask:
 
         storage_key = d.pop("storage_key", UNSET)
 
+        file = d.pop("file", UNSET)
+
         entries = cast(list[str], d.pop("entries", UNSET))
 
         credential_ref = d.pop("credential_ref", UNSET)
@@ -334,6 +343,7 @@ class NamedTask:
             method=method,
             upload_id=upload_id,
             storage_key=storage_key,
+            file=file,
             entries=entries,
             credential_ref=credential_ref,
             credentials=credentials,

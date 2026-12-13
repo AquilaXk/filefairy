@@ -33,6 +33,7 @@ export interface SubmittedInput {
 /** A validated job submission whose conversion unit is reserved. */
 export interface ReservedSubmission {
   user: User;
+  sandbox?: boolean;
   sourceDef: FormatDefinition;
   targetDef: FormatDefinition;
   originalFilename: string;
@@ -109,6 +110,7 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
           start: (reservationId) =>
             graphScheduler.initGraph(graphId, sealedGraph, {
               ownerUserId: user.id,
+              sandbox: submission.sandbox,
               reservationId,
               webhookUrl: submission.webhookUrl,
               webhookSecret: submission.webhookSecret,
@@ -169,6 +171,7 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
         webhookKeyId: submission.webhookKeyId,
         userId: user.id,
         resourceClass: resClass,
+        sandbox: submission.sandbox,
         ...(submission.tag ? { tag: submission.tag } : {}),
       },
       { attempts: 3, backoff: { type: 'exponential', delay: 1000 }, priority: tierToPriority(user.tier) },

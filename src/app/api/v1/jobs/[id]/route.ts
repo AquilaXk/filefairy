@@ -28,7 +28,7 @@ async function readJob(req: NextRequest, context: RouteContext) {
   const jobId = resolvedParams.id;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/jobs/${jobId || ''}`;
 
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -58,7 +58,7 @@ async function cancelOrDeleteJobRequest(req: NextRequest, context: RouteContext)
   const instanceUri = req.nextUrl?.pathname || `/api/v1/jobs/${jobId || ''}`;
 
   // Require write access to cancel or delete conversion job
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(

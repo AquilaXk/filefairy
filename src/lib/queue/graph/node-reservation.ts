@@ -28,13 +28,14 @@ export async function holdUnitsForInputs(
   graphId: string,
   nodeId: string,
   node: { op?: string; input?: string | string[] },
-  files: number
+  files: number,
+  explicitReservationId?: string
 ): Promise<void> {
   // An operation the executor does not know is refused by the executor itself, as unsupported.
   if (node.op === undefined || !isGraphOperation(node.op) || !isChargedPerOutput(node.op)) return;
   const extra = files - graphNodeReservedUnits(node);
   if (extra <= 0) return;
-  const reservationId = (await graphScheduler.getGraphState(graphId))?.reservationId;
+  const reservationId = explicitReservationId ?? (await graphScheduler.getGraphState(graphId))?.reservationId;
   if (!reservationId) return;
   const held = await redisKeyStore.extendQuota(reservationId, nodeId, extra);
   // `no-reservation`: the day the graph was charged to is over, so its reservation and count are gone and nothing is left

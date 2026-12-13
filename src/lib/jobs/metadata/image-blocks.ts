@@ -30,6 +30,18 @@ const PNG_END = 'IEND';
 const PNG_HEADER = 'IHDR';
 const PNG_XMP_KEYWORD = 'XML:com.adobe.xmp';
 
+const WEBP_RIFF = Buffer.from('RIFF', 'latin1');
+const WEBP_SIGNATURE = Buffer.from('WEBP', 'latin1');
+const WEBP_HEADER_BYTES = 12;
+const WEBP_CHUNK_HEADER_BYTES = 8;
+const MAX_WEBP_CHUNKS = 4096;
+const WEBP_VP8X_BYTES = 10;
+const WEBP_FLAG_ANIM = 0x02;
+const WEBP_FLAG_XMP = 0x04;
+const WEBP_FLAG_EXIF = 0x08;
+const WEBP_FLAG_ALPHA = 0x10;
+const WEBP_FLAG_ICCP = 0x20;
+
 /** A file that cannot be walked as the container its name says: cut short, or not that container. */
 export class ImageContainerError extends Error {
   constructor(message: string) {
@@ -124,8 +136,8 @@ function xmpOfItxt(data: Buffer): string | null {
   }
 }
 
-/** The blocks of a JPEG or PNG file; null for a block it has not. */
-export function readEmbeddedBlocks(file: Buffer, container: 'jpeg' | 'png'): EmbeddedBlocks {
+/** The blocks of a JPEG, PNG, or WebP file; null for a block it has not. */
+export function readEmbeddedBlocks(file: Buffer, container: 'jpeg' | 'png' | 'webp'): EmbeddedBlocks {
   if (container === 'jpeg') {
     const segments = jpegSegments(file).filter((segment) => segment.marker === JPEG_APP1);
     const exif = segments.find((segment) => startsWith(segment.payload, EXIF_SIGNATURE));
@@ -133,6 +145,15 @@ export function readEmbeddedBlocks(file: Buffer, container: 'jpeg' | 'png'): Emb
     return {
       exif: exif ? tiffBlockOf(exif.payload) : null,
       xmp: xmp ? xmp.payload.subarray(XMP_SIGNATURE.length).toString('utf8') : null,
+    };
+  }
+  if (container === 'webp') {
+    const chunks = webpChunks(file);
+    const exif = chunks.find((chunk) => chunk.type === 'EXIF');
+    const xmp = chunks.find((chunk) => chunk.type === 'XMP ');
+    return {
+      exif: exif ? tiffBlockOf(exif.data) : null,
+      xmp: xmp ? xmp.data.toString('utf8') : null,
     };
   }
   const found = pngBlocksOf(pngChunks(file));
@@ -223,7 +244,159 @@ function withPngBlocks(file: Buffer, blocks: Partial<{ exif: Buffer; xmp: Buffer
   return Buffer.concat(pieces);
 }
 
+interface WebpChunk {
+  type: string;
+  data: Buffer;
+}
+
+/** Parses RIFF WEBP chunks with strict size, RIFF padding, and chunk-count limits (RFC 9649). */
+function webpChunks(file: Buffer): WebpChunk[] {
+  if (
+    file.length < WEBP_HEADER_BYTES ||
+    !file.subarray(0, 4).equals(WEBP_RIFF) ||
+    !file.subarray(8, 12).equals(WEBP_SIGNATURE)
+  ) {
+    throw new ImageContainerError('The file is not a WebP container.');
+  }
+  const riffSize = file.readUInt32LE(4);
+  const containerEnd = 8 + riffSize;
+  if (riffSize < 4 || containerEnd > file.length) {
+    throw new ImageContainerError('The WebP RIFF container is truncated.');
+  }
+  const chunks: WebpChunk[] = [];
+  let at = WEBP_HEADER_BYTES;
+  while (at < containerEnd) {
+    if (at + WEBP_CHUNK_HEADER_BYTES > containerEnd) {
+      throw new ImageContainerError('The WebP chunk header is cut short.');
+    }
+    if (chunks.length >= MAX_WEBP_CHUNKS) {
+      throw new ImageContainerError('The WebP container exceeds the chunk limit.');
+    }
+    const type = file.toString('latin1', at, at + 4);
+    const size = file.readUInt32LE(at + 4);
+    const payloadStart = at + WEBP_CHUNK_HEADER_BYTES;
+    const payloadEnd = payloadStart + size;
+    const paddedEnd = payloadEnd + (size & 1);
+    if (payloadEnd > containerEnd || paddedEnd > containerEnd) {
+      throw new ImageContainerError('The WebP chunk payload extends beyond the RIFF container.');
+    }
+    chunks.push({ type, data: file.subarray(payloadStart, payloadEnd) });
+    at = paddedEnd;
+  }
+  if (chunks.length === 0) {
+    throw new ImageContainerError('The WebP container has no image chunks.');
+  }
+  return chunks;
+}
+
+function webpGeometry(chunks: readonly WebpChunk[]): { flags: number; widthMinusOne: number; heightMinusOne: number } {
+  const hasBitstream = chunks.some((c) => c.type === 'VP8 ' || c.type === 'VP8L' || c.type === 'ANMF');
+  if (!hasBitstream) {
+    throw new ImageContainerError('The WebP container has no image bitstream.');
+  }
+  const hasIccp = chunks.some((c) => c.type === 'ICCP');
+  const hasAlphaChunk = chunks.some((c) => c.type === 'ALPH');
+  const hasAnimChunk = chunks.some((c) => c.type === 'ANIM' || c.type === 'ANMF');
+
+  const vp8x = chunks[0]?.type === 'VP8X' ? chunks[0] : undefined;
+  if (vp8x) {
+    if (vp8x.data.length !== WEBP_VP8X_BYTES) {
+      throw new ImageContainerError('The WebP VP8X header has an invalid length.');
+    }
+    const widthMinusOne = vp8x.data[4] | (vp8x.data[5] << 8) | (vp8x.data[6] << 16);
+    const heightMinusOne = vp8x.data[7] | (vp8x.data[8] << 8) | (vp8x.data[9] << 16);
+    const flags = vp8x.data[0] | (hasIccp ? WEBP_FLAG_ICCP : 0) | (hasAlphaChunk ? WEBP_FLAG_ALPHA : 0) | (hasAnimChunk ? WEBP_FLAG_ANIM : 0);
+    return { flags, widthMinusOne, heightMinusOne };
+  }
+
+  for (const chunk of chunks) {
+    if (chunk.type === 'VP8 ') {
+      const d = chunk.data;
+      if (d.length < 10 || (d[0] & 1) !== 0 || d[3] !== 0x9d || d[4] !== 0x01 || d[5] !== 0x2a) {
+        throw new ImageContainerError('The WebP VP8 keyframe header is invalid.');
+      }
+      const width = d.readUInt16LE(6) & 0x3fff;
+      const height = d.readUInt16LE(8) & 0x3fff;
+      if (width < 1 || height < 1) throw new ImageContainerError('The WebP dimensions are zero.');
+      return {
+        flags: (hasIccp ? WEBP_FLAG_ICCP : 0) | (hasAlphaChunk ? WEBP_FLAG_ALPHA : 0) | (hasAnimChunk ? WEBP_FLAG_ANIM : 0),
+        widthMinusOne: width - 1,
+        heightMinusOne: height - 1,
+      };
+    }
+    if (chunk.type === 'VP8L') {
+      const d = chunk.data;
+      if (d.length < 5 || d[0] !== 0x2f) {
+        throw new ImageContainerError('The WebP VP8L header is invalid.');
+      }
+      const bits = d.readUInt32LE(1);
+      const width = 1 + (bits & 0x3fff);
+      const height = 1 + ((bits >>> 14) & 0x3fff);
+      const hasAlpha = ((bits >>> 28) & 1) === 1;
+      return {
+        flags:
+          (hasIccp ? WEBP_FLAG_ICCP : 0) |
+          (hasAlpha || hasAlphaChunk ? WEBP_FLAG_ALPHA : 0) |
+          (hasAnimChunk ? WEBP_FLAG_ANIM : 0),
+        widthMinusOne: width - 1,
+        heightMinusOne: height - 1,
+      };
+    }
+  }
+  throw new ImageContainerError('The WebP container is missing a VP8, VP8L, or VP8X header.');
+}
+
+function buildWebpChunk(type: string, data: Buffer): Buffer {
+  const pad = data.length & 1;
+  const out = Buffer.alloc(WEBP_CHUNK_HEADER_BYTES + data.length + pad);
+  out.write(type, 0, 'latin1');
+  out.writeUInt32LE(data.length, 4);
+  data.copy(out, WEBP_CHUNK_HEADER_BYTES);
+  return out;
+}
+
+/** Rewrites WebP EXIF and XMP chunks losslessly, upgrading simple VP8/VP8L to VP8X when needed. */
+function withWebpBlocks(file: Buffer, blocks: Partial<{ exif: Buffer; xmp: Buffer }>): Buffer {
+  const chunks = webpChunks(file);
+  const geometry = webpGeometry(chunks);
+  const existingExif = chunks.find((c) => c.type === 'EXIF')?.data;
+  const existingXmp = chunks.find((c) => c.type === 'XMP ')?.data;
+  const finalExif = blocks.exif ?? existingExif;
+  const finalXmp = blocks.xmp ?? existingXmp;
+
+  const vp8xPayload = Buffer.alloc(WEBP_VP8X_BYTES);
+  vp8xPayload[0] =
+    (geometry.flags & ~(WEBP_FLAG_EXIF | WEBP_FLAG_XMP)) |
+    (finalExif ? WEBP_FLAG_EXIF : 0) |
+    (finalXmp ? WEBP_FLAG_XMP : 0);
+  vp8xPayload[4] = geometry.widthMinusOne & 0xff;
+  vp8xPayload[5] = (geometry.widthMinusOne >>> 8) & 0xff;
+  vp8xPayload[6] = (geometry.widthMinusOne >>> 16) & 0xff;
+  vp8xPayload[7] = geometry.heightMinusOne & 0xff;
+  vp8xPayload[8] = (geometry.heightMinusOne >>> 8) & 0xff;
+  vp8xPayload[9] = (geometry.heightMinusOne >>> 16) & 0xff;
+
+  const iccpChunks = chunks.filter((c) => c.type === 'ICCP');
+  const bodyChunks = chunks.filter((c) => c.type !== 'VP8X' && c.type !== 'ICCP' && c.type !== 'EXIF' && c.type !== 'XMP ');
+  const parts: Buffer[] = [
+    WEBP_SIGNATURE,
+    buildWebpChunk('VP8X', vp8xPayload),
+    ...iccpChunks.map((c) => buildWebpChunk(c.type, c.data)),
+    ...bodyChunks.map((c) => buildWebpChunk(c.type, c.data)),
+  ];
+  if (finalExif) parts.push(buildWebpChunk('EXIF', finalExif));
+  if (finalXmp) parts.push(buildWebpChunk('XMP ', finalXmp));
+
+  const body = Buffer.concat(parts);
+  const riffHead = Buffer.alloc(8);
+  WEBP_RIFF.copy(riffHead, 0);
+  riffHead.writeUInt32LE(body.length, 4);
+  return Buffer.concat([riffHead, body]);
+}
+
 /** The file with the EXIF block and/or the XMP packet given replacing (or added to) the ones it has. */
-export function withEmbeddedBlocks(file: Buffer, container: 'jpeg' | 'png', blocks: Partial<{ exif: Buffer; xmp: Buffer }>): Buffer {
-  return container === 'jpeg' ? withJpegBlocks(file, blocks) : withPngBlocks(file, blocks);
+export function withEmbeddedBlocks(file: Buffer, container: 'jpeg' | 'png' | 'webp', blocks: Partial<{ exif: Buffer; xmp: Buffer }>): Buffer {
+  if (container === 'jpeg') return withJpegBlocks(file, blocks);
+  if (container === 'webp') return withWebpBlocks(file, blocks);
+  return withPngBlocks(file, blocks);
 }

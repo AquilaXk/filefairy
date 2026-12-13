@@ -32,19 +32,22 @@ T = TypeVar("T", bound="JobGraphNodesAdditionalProperty")
 class JobGraphNodesAdditionalProperty:
     """
     Attributes:
-        op (JobGraphNodesAdditionalPropertyOp): Operation type for this graph node. `thumbnail` makes one picture (JPEG,
-            PNG or WebP) of the first page, or the page `options.thumbnail.page` names, of a document, or of a frame of a
-            video (`options.thumbnail.at`), or of an image, within `options.thumbnail.width` x `height` as
-            `options.thumbnail.fit` places it. `metadata` reads the metadata of its first input into `metadata.json` (the
-            `MetadataReport` schema). `metadata.write` writes `options.metadata.set` into each input, a JPEG, a PNG or a
-            PDF, and keeps the rest of the file as it is. `capture.website` (enabled by default;
-            `CAPTURE_WEBSITE_ENABLED=false` turns it off, `GET /api/formats` reports `capture.website.enabled`, and where it
-            is off the job is refused with a 422, code `capture_unavailable`, before anything is reserved) draws the public
-            web page at `url` as a PDF, a PNG or a JPEG (`targetFormat`, `options.capture`); it takes no input, and its
-            `url` is kept sealed.
+        op (JobGraphNodesAdditionalPropertyOp): Operation type for this graph node. `import.base64` and `import.raw`
+            decode inline payloads (up to 10 MiB). `import.swift` and `export.swift` transfer objects with OpenStack Swift.
+            `thumbnail` makes one picture (JPEG, PNG or WebP) of the first page, or the page `options.thumbnail.page` names,
+            of a document, or of a frame of a video (`options.thumbnail.at`), or of an image, within
+            `options.thumbnail.width` x `height` as `options.thumbnail.fit` places it. `metadata` reads the metadata of its
+            first input into `metadata.json` (the `MetadataReport` schema). `metadata.write` writes `options.metadata.set`
+            into each input (JPEG, PNG, PDF, WebP, TIFF, MP4, or MP3) and preserves image pixels and media streams
+            losslessly. `capture.website` (enabled by default; `CAPTURE_WEBSITE_ENABLED=false` turns it off, `GET
+            /api/formats` reports `capture.website.enabled`, and where it is off the job is refused with a 422, code
+            `capture_unavailable`, before anything is reserved) draws the public web page at `url` as a PDF, a PNG or a JPEG
+            (`targetFormat`, `options.capture`); it takes no input, and its `url` is kept sealed.
         input_ (list[str] | str | Unset): Single upstream NodeId or array of upstream NodeIds. A merge node needs at
             least 2 distinct inputs.
         storage_key (str | Unset): Storage key for import.upload node.
+        file (str | Unset): Inline base64 bytes (for import.base64) or raw UTF-8 text (for import.raw), capped at 10
+            MiB.
         url (str | Unset): URL for import.url or export.url node, or the page a capture.website node draws (an http or
             https page on port 80 or 443).
         headers (JobGraphNodesAdditionalPropertyHeaders | Unset): Optional HTTP headers for URL operations.
@@ -75,7 +78,8 @@ class JobGraphNodesAdditionalProperty:
         target_format (str | Unset): Target format extension for convert or archive.create.
         options (ConversionOptions | Unset):
         entries (list[str] | Unset): Glob patterns for archive.extract entries.
-        filename (str | Unset): Optional output filename override sanitized to a safe basename without path traversal.
+        filename (str | Unset): Output filename (required for import.base64 and import.raw), sanitized to a safe
+            basename without path traversal.
         input_format (str | Unset): Optional source format extension override.
         depends_on (list[str] | str | Unset): Optional ordering-only upstream node ID or list of node IDs (no artifact
             forwarding).
@@ -88,6 +92,7 @@ class JobGraphNodesAdditionalProperty:
     op: JobGraphNodesAdditionalPropertyOp
     input_: list[str] | str | Unset = UNSET
     storage_key: str | Unset = UNSET
+    file: str | Unset = UNSET
     url: str | Unset = UNSET
     headers: JobGraphNodesAdditionalPropertyHeaders | Unset = UNSET
     method: JobGraphNodesAdditionalPropertyMethod | Unset = UNSET
@@ -121,6 +126,8 @@ class JobGraphNodesAdditionalProperty:
             input_ = self.input_
 
         storage_key = self.storage_key
+
+        file = self.file
 
         url = self.url
 
@@ -186,6 +193,8 @@ class JobGraphNodesAdditionalProperty:
             field_dict["input"] = input_
         if storage_key is not UNSET:
             field_dict["storageKey"] = storage_key
+        if file is not UNSET:
+            field_dict["file"] = file
         if url is not UNSET:
             field_dict["url"] = url
         if headers is not UNSET:
@@ -254,6 +263,8 @@ class JobGraphNodesAdditionalProperty:
         input_ = _parse_input_(d.pop("input", UNSET))
 
         storage_key = d.pop("storageKey", UNSET)
+
+        file = d.pop("file", UNSET)
 
         url = d.pop("url", UNSET)
 
@@ -330,6 +341,7 @@ class JobGraphNodesAdditionalProperty:
             op=op,
             input_=input_,
             storage_key=storage_key,
+            file=file,
             url=url,
             headers=headers,
             method=method,

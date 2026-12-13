@@ -50,7 +50,7 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest, cont
   const action = searchParams.get('action');
 
   // 1. Guard check: Authenticate API key or user session with 'convert:write' scope
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -79,7 +79,8 @@ export async function HEAD(req: NextRequest, context: UploadRouteContext) {
     return tusProblemResponse(404, 'TUS upload session ID required in request path.', instanceUri);
   }
 
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  // Guard check: Require authenticated access
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -108,7 +109,8 @@ export async function PATCH(req: NextRequest, context: UploadRouteContext) {
     return tusProblemResponse(404, 'TUS upload session ID required in request path.', instanceUri);
   }
 
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  // Guard check: Authenticate API key or user session with 'convert:write' scope
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -149,7 +151,8 @@ export async function DELETE(req: NextRequest, context: UploadRouteContext) {
     return tusProblemResponse(404, 'TUS upload session ID required in request path.', instanceUri);
   }
 
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  // Guard check: Authenticate API key or user session with 'convert:write' scope
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(

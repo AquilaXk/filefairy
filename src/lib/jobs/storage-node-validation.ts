@@ -4,6 +4,7 @@ import { MAX_STORAGE_IMPORT_OBJECTS } from '@/lib/storage/customer-storage-limit
 import { remotePathProblem } from '@/lib/storage/customer-storage-paths';
 import type { CustomerStorageCredentials } from '@/lib/storage/credentials-vault';
 import { STORAGE_EXPORT_OPERATIONS, STORAGE_IMPORT_OPERATIONS } from './graph-operations';
+import { sanitizeNodeOutputFilename } from '../queue/graph/node-jobs';
 
 /**
  * The shape of the nodes that read from or write to the customer's own store (`import.{s3,gcs,azure-blob,sftp,webdav}`,
@@ -19,9 +20,9 @@ export interface StorageNodeProblem {
 /** The saved credential references the API accepts: `cred_` and 32 hex characters, as the vault makes them. */
 export const CREDENTIAL_REF_PATTERN = /^cred_[a-f0-9]{32}$/;
 
-export type StorageKind = 's3' | 'gcs' | 'azure-blob' | 'sftp' | 'webdav';
+export type StorageKind = 's3' | 'gcs' | 'azure-blob' | 'sftp' | 'webdav' | 'swift';
 
-const KEY_PREFIX_KINDS: ReadonlySet<StorageKind> = new Set(['s3', 'gcs', 'azure-blob']);
+const KEY_PREFIX_KINDS: ReadonlySet<StorageKind> = new Set(['s3', 'gcs', 'azure-blob', 'swift']);
 
 const STORAGE_KIND_BY_OP: Readonly<Record<string, StorageKind>> = {
   'import.s3': 's3',
@@ -34,6 +35,8 @@ const STORAGE_KIND_BY_OP: Readonly<Record<string, StorageKind>> = {
   'export.sftp': 'sftp',
   'import.webdav': 'webdav',
   'export.webdav': 'webdav',
+  'import.swift': 'swift',
+  'export.swift': 'swift',
 };
 
 const INLINE_FIELDS: Readonly<Record<StorageKind, Readonly<Record<string, 'string' | 'number' | 'boolean'>>>> = {
@@ -42,6 +45,20 @@ const INLINE_FIELDS: Readonly<Record<StorageKind, Readonly<Record<string, 'strin
   'azure-blob': { storageAccount: 'string', containerName: 'string', accountKey: 'string', sasToken: 'string', connectionString: 'string', customEndpoint: 'string' },
   sftp: { host: 'string', port: 'number', username: 'string', password: 'string', privateKey: 'string', passphrase: 'string', hostKey: 'string', basePath: 'string' },
   webdav: { url: 'string', username: 'string', password: 'string', basePath: 'string' },
+  swift: {
+    container: 'string',
+    storageUrl: 'string',
+    authToken: 'string',
+    authUrl: 'string',
+    username: 'string',
+    password: 'string',
+    projectName: 'string',
+    projectId: 'string',
+    userDomainName: 'string',
+    projectDomainName: 'string',
+    region: 'string',
+    prefix: 'string',
+  },
 };
 
 export function storageKindOf(op: string | undefined): StorageKind | undefined {
@@ -69,6 +86,9 @@ function inlineCredentialProblems(at: string, kind: StorageKind, credentials: Re
     createStorageAdapter(creds);
     if (creds.type === 'webdav') {
       validateExternalEndpointUrl(creds.url, 'webdav');
+    } else if (creds.type === 'swift') {
+      if (creds.storageUrl !== undefined) validateExternalEndpointUrl(creds.storageUrl, 'swift');
+      if (creds.authUrl !== undefined) validateExternalEndpointUrl(creds.authUrl, 'swift');
     }
   } catch (err) {
     if (!(err instanceof StorageAdapterError)) throw err;
@@ -144,15 +164,23 @@ export function storageImportFileName(node: { op?: string; key?: unknown; path?:
   return typeof name === 'string' && name !== '' ? name : undefined;
 }
 
-/** Whether a graph reads a file from somewhere it names (a link, or the customer's store) and so needs no input in the request. */
+/** Whether a graph reads a file from somewhere it names (a link, inline payload, or the customer's store) and so needs no input in the request. */
 export function hasRemoteImport(nodes: Readonly<Record<string, { op?: string }>>): boolean {
-  return Object.values(nodes).some((node) => node.op === 'import.url' || STORAGE_IMPORT_OPERATIONS.has(String(node.op)));
+  return Object.values(nodes).some(
+    (node) => node.op === 'import.url' || node.op === 'import.base64' || node.op === 'import.raw' || STORAGE_IMPORT_OPERATIONS.has(String(node.op))
+  );
 }
 
-/** The path of the first remote import that names a file (the path of a link, or the key or path in the customer's store), whose extension is the source format. */
-export function remoteImportPath(nodes: Readonly<Record<string, { op?: string; url?: unknown; key?: unknown; path?: unknown }>>): string | undefined {
+/** The path of the first remote import that names a file (the path of a link, inline filename, or the key or path in the customer's store), whose extension is the source format. */
+export function remoteImportPath(
+  nodes: Readonly<Record<string, { op?: string; url?: unknown; key?: unknown; path?: unknown; filename?: unknown }>>
+): string | undefined {
   for (const node of Object.values(nodes)) {
-    const name = node.op === 'import.url' ? linkPath(node.url) : storageImportFileName(node);
+    let name: string | undefined;
+    if (node.op === 'import.url') name = linkPath(node.url);
+    else if (node.op === 'import.base64' || node.op === 'import.raw') {
+      name = typeof node.filename === 'string' && node.filename ? sanitizeNodeOutputFilename(node.filename, '') || undefined : undefined;
+    } else name = storageImportFileName(node);
     if (name) return name;
   }
   return undefined;

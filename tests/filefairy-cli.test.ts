@@ -1,0 +1,307 @@
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parseArgs, runCli, signSignedUrl } from '../sdk/cli/src/cli.mjs';
+import { verifySignedUrlSignature } from '../src/lib/signed-urls/verify';
+
+const CLI_ROOT = path.resolve(__dirname, '../sdk/cli');
+
+async function invokeCli(argv: string[], env: Record<string, string | undefined> = {}) {
+  let out = '';
+  let err = '';
+  const exitCode = await runCli(argv, {
+    stdout: (chunk: string) => {
+      out += chunk;
+    },
+    stderr: (chunk: string) => {
+      err += chunk;
+    },
+    env,
+  });
+  return { exitCode, stdout: out, stderr: err };
+}
+
+describe('FileFairy zero-dependency CLI (sdk/cli)', () => {
+  let tmpDir: string;
+  let server: http.Server | undefined;
+  let baseUrl = '';
+  const receivedRequests: Array<{ method: string; url: string; auth?: string; bodyText: string }> = [];
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-cli-test-'));
+    receivedRequests.length = 0;
+  });
+
+  afterEach(async () => {
+    if (server) {
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+      server = undefined;
+    }
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  async function startStubServer(handler: http.RequestListener) {
+    server = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const bodyBuf = Buffer.concat(chunks);
+      (req as unknown as { rawBody: Buffer }).rawBody = bodyBuf;
+      receivedRequests.push({
+        method: req.method || '',
+        url: req.url || '',
+        auth: req.headers.authorization,
+        bodyText: bodyBuf.toString('utf8', 0, Math.min(bodyBuf.length, 4096)),
+      });
+      handler(req, res);
+    });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  }
+
+  it('declares zero runtime dependencies and executes bin/filefairy.mjs --help cleanly', () => {
+    const pkgText = execFileSync(process.execPath, ['-e', `console.log(require('fs').readFileSync('${path.join(CLI_ROOT, 'package.json')}', 'utf8'))`], {
+      encoding: 'utf8',
+    });
+    const pkg = JSON.parse(pkgText) as { name: string; type: string; dependencies?: Record<string, string> };
+    expect(pkg.name).toBe('filefairy-cli');
+    expect(pkg.type).toBe('module');
+    expect(pkg.dependencies).toBeUndefined();
+
+    const helpOut = execFileSync(process.execPath, [path.join(CLI_ROOT, 'bin/filefairy.mjs'), '--help'], {
+      encoding: 'utf8',
+    });
+    expect(helpOut).toContain('filefairy convert <input>');
+    expect(helpOut).toContain('filefairy signed-url sign');
+  });
+
+  it('parses flags cleanly and masks secrets on errors', async () => {
+    const parsed = parseArgs(['convert', 'in.png', '--to=webp', '--out', 'out.webp', '--json']);
+    expect(parsed.positionals).toEqual(['convert', 'in.png']);
+    expect(parsed.flags.to).toBe('webp');
+    expect(parsed.flags.out).toBe('out.webp');
+    expect(parsed.flags.json).toBe(true);
+
+    const leakedKey = 'ff_sandbox_supersecretkey0123456789';
+    await startStubServer((_req, res) => {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ detail: `Rejected token ${leakedKey}` }));
+    });
+    const errRes = await invokeCli(['jobs', 'status', 'job_123', '--api-key', leakedKey, '--base-url', baseUrl]);
+    expect(errRes.exitCode).toBe(1);
+    expect(errRes.stderr).not.toContain(leakedKey);
+    expect(errRes.stderr).toContain('***');
+  });
+
+  it('generates valid HMAC signed URLs locally matching verifySignedUrlSignature without leaking secret', async () => {
+    const signingSecret = 'signing-secret-must-never-echo-xyz';
+    const jobJson = JSON.stringify({
+      tasks: {
+        src: { operation: 'import/url', url: 'https://public.example.org/pic.png' },
+        conv: { operation: 'convert', input: 'src', output_format: 'webp' },
+        out: { operation: 'export/url', input: 'conv' },
+      },
+    });
+    const futureExp = String(Math.floor(Date.now() / 1000) + 600);
+
+    const signed = signSignedUrl({
+      baseUrl: 'https://convert.aquilaxk.site',
+      baseId: 'su_0123456789abcdef',
+      secret: signingSecret,
+      jobJson,
+      cacheKey: 'thumb:v1',
+      exp: futureExp,
+      inline: true,
+    });
+    const urlObj = new URL(signed.url);
+    expect(urlObj.pathname).toBe('/api/v1/signed-urls/su_0123456789abcdef/run');
+    expect(urlObj.searchParams.get('cache_key')).toBe('thumb:v1');
+    expect(urlObj.searchParams.get('exp')).toBe(futureExp);
+    expect(urlObj.searchParams.get('inline')).toBe('1');
+
+    const verified = verifySignedUrlSignature({
+      baseId: 'su_0123456789abcdef',
+      signingSecret,
+      rawJobParam: urlObj.searchParams.get('job')!,
+      signature: urlObj.searchParams.get('s')!,
+      cacheKey: urlObj.searchParams.get('cache_key') ?? undefined,
+      exp: urlObj.searchParams.get('exp') ?? undefined,
+    });
+    expect(verified.ok).toBe(true);
+
+    const cliOut = await invokeCli([
+      'signed-url',
+      'sign',
+      '--base-id',
+      'su_noexp',
+      '--secret',
+      signingSecret,
+      '--job',
+      jobJson,
+    ]);
+    expect(cliOut.exitCode).toBe(0);
+    expect(cliOut.stdout).not.toContain(signingSecret);
+    expect(cliOut.stderr).not.toContain(signingSecret);
+    const cliUrl = new URL(cliOut.stdout.trim());
+    const verifiedNoExp = verifySignedUrlSignature({
+      baseId: 'su_noexp',
+      signingSecret,
+      rawJobParam: cliUrl.searchParams.get('job')!,
+      signature: cliUrl.searchParams.get('s')!,
+    });
+    expect(verifiedNoExp.ok).toBe(true);
+  });
+
+  it('executes convert, jobs create/status/wait/delete, and formats against HTTP endpoints', async () => {
+    const apiKey = 'ec_live_clitesttoken000111222';
+    let pollCount = 0;
+    await startStubServer((req, res) => {
+      const u = new URL(req.url || '/', baseUrl);
+      if (req.method === 'POST' && u.pathname === '/api/v1/convert') {
+        if (u.searchParams.get('raw') === 'true') {
+          res.writeHead(200, { 'Content-Type': 'image/webp' });
+          res.end(Buffer.from('RAW-WEBP-OUT'));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, targetFormat: 'jpg', size: 42 }));
+        return;
+      }
+      if (req.method === 'POST' && u.pathname === '/api/v1/jobs') {
+        res.writeHead(202, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, jobId: 'job_cli_1', status: 'waiting' }));
+        return;
+      }
+      if (req.method === 'GET' && u.pathname === '/api/v1/jobs/job_cli_1') {
+        pollCount += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            jobId: 'job_cli_1',
+            status: pollCount >= 2 ? 'completed' : 'active',
+            result: pollCount >= 2 ? { downloadUrl: '/api/storage/file/res.pdf' } : undefined,
+          })
+        );
+        return;
+      }
+      if (req.method === 'GET' && u.pathname === '/api/v1/jobs/job_failed') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jobId: 'job_failed', status: 'failed', failedReason: 'Bad file' }));
+        return;
+      }
+      if (req.method === 'DELETE' && u.pathname === '/api/v1/jobs/job_cli_1') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, deleted: true }));
+        return;
+      }
+      if (req.method === 'GET' && u.pathname === '/api/formats') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            success: true,
+            count: 1,
+            pairs: [{ source: u.searchParams.get('source'), target: u.searchParams.get('target') }],
+          })
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end('Not Found');
+    });
+
+    const inFile = path.join(tmpDir, 'photo.png');
+    const outFile = path.join(tmpDir, 'photo.webp');
+    const jobFile = path.join(tmpDir, 'job.json');
+    await fs.writeFile(inFile, Buffer.from('FAKE-PNG-INPUT'));
+    await fs.writeFile(jobFile, JSON.stringify({ targetFormat: 'pdf' }));
+
+    const env = { FILEFAIRY_API_KEY: apiKey, FILEFAIRY_BASE_URL: baseUrl };
+
+    const convOut = await invokeCli(['convert', inFile, '--to', 'webp', '--out', outFile], env);
+    expect(convOut.exitCode).toBe(0);
+    expect(await fs.readFile(outFile, 'utf8')).toBe('RAW-WEBP-OUT');
+
+    const convJson = await invokeCli(['convert', inFile, '--to', 'jpg'], env);
+    expect(convJson.exitCode).toBe(0);
+    expect(JSON.parse(convJson.stdout).targetFormat).toBe('jpg');
+
+    const jobCreate = await invokeCli(['jobs', 'create', '--file', jobFile], env);
+    expect(jobCreate.exitCode).toBe(0);
+    expect(JSON.parse(jobCreate.stdout).jobId).toBe('job_cli_1');
+
+    const jobStatus = await invokeCli(['jobs', 'status', 'job_cli_1'], env);
+    expect(jobStatus.exitCode).toBe(0);
+    expect(JSON.parse(jobStatus.stdout).status).toBe('active');
+
+    const jobWait = await invokeCli(['jobs', 'wait', 'job_cli_1', '--timeout', '5', '--interval', '20'], env);
+    expect(jobWait.exitCode).toBe(0);
+    expect(JSON.parse(jobWait.stdout).status).toBe('completed');
+
+    const jobWaitFailed = await invokeCli(['jobs', 'wait', 'job_failed', '--timeout', '5', '--interval', '20'], env);
+    expect(jobWaitFailed.exitCode).toBe(1);
+
+    const jobDel = await invokeCli(['jobs', 'delete', 'job_cli_1'], env);
+    expect(jobDel.exitCode).toBe(0);
+    expect(JSON.parse(jobDel.stdout).deleted).toBe(true);
+
+    const formatsRes = await invokeCli(['formats', '--from', 'png', '--to', 'webp'], env);
+    expect(formatsRes.exitCode).toBe(0);
+    expect(JSON.parse(formatsRes.stdout).pairs[0]).toEqual({ source: 'png', target: 'webp' });
+    expect(receivedRequests.every((r) => !r.url.includes(apiKey))).toBe(true);
+    expect(receivedRequests.find((r) => r.url.startsWith('/api/v1/jobs'))?.auth).toBe(`Bearer ${apiKey}`);
+  });
+
+  it('does not send Authorization header to cross-origin downloadUrl after async 202 convert', async () => {
+    const apiKey = 'ec_live_crossorigintest001';
+    const cdnAuthHeaders: Array<string | undefined> = [];
+    const cdnServer = http.createServer((req, res) => {
+      cdnAuthHeaders.push(req.headers.authorization);
+      res.writeHead(200, { 'Content-Type': 'image/webp' });
+      res.end(Buffer.from('CROSS-ORIGIN-CDN-WEBP'));
+    });
+    await new Promise<void>((resolve) => cdnServer.listen(0, '127.0.0.1', () => resolve()));
+    const cdnPort = (cdnServer.address() as AddressInfo).port;
+    const cdnUrl = `http://127.0.0.1:${cdnPort}/signed-cdn-output.webp`;
+
+    try {
+      await startStubServer((req, res) => {
+        const u = new URL(req.url || '/', baseUrl);
+        if (req.method === 'POST' && u.pathname === '/api/v1/convert') {
+          res.writeHead(202, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, jobId: 'job_async_cdn', status: 'waiting' }));
+          return;
+        }
+        if (req.method === 'GET' && u.pathname === '/api/v1/jobs/job_async_cdn') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              jobId: 'job_async_cdn',
+              status: 'completed',
+              result: { downloadUrl: cdnUrl },
+            })
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      const inFile = path.join(tmpDir, 'async.png');
+      const outFile = path.join(tmpDir, 'async.webp');
+      await fs.writeFile(inFile, Buffer.from('ASYNC-PNG-IN'));
+      const res = await invokeCli(['convert', inFile, '--to', 'webp', '--out', outFile], {
+        FILEFAIRY_API_KEY: apiKey,
+        FILEFAIRY_BASE_URL: baseUrl,
+      });
+      expect(res.exitCode).toBe(0);
+      expect(await fs.readFile(outFile, 'utf8')).toBe('CROSS-ORIGIN-CDN-WEBP');
+      expect(cdnAuthHeaders).toEqual([undefined]);
+    } finally {
+      await new Promise<void>((resolve) => cdnServer.close(() => resolve()));
+    }
+  });
+});

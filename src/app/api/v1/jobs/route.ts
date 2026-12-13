@@ -1,22 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
-import { validateApiAccess, authErrorHeaders, creditsUsedUp, reserveConversionUnit, withReservedUnit } from '@/lib/api-keys/guard';
-import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
+import { validateApiAccess, authErrorHeaders, withReservedUnit } from '@/lib/api-keys/guard';
+import { withSandboxHeader } from '@/lib/api-keys/sandbox-hashes';
+import { admitPostJobRequest, parseOptionalJobTag, validateAndReserveJobUnit } from '@/lib/api/v1/jobs-sandbox';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
-import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
-import { concurrencyLimitResponse, mayEnqueue } from '@/lib/queue/concurrency-limit';
 import { resolveEffectiveWebhook } from '@/lib/security/ssrf';
 import { JobStatus } from '@/lib/types';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withinSingleRequest } from '@/lib/api/file-size-limit';
 import { decodeJobListCursor, listVisibleWorkPage } from '@/lib/queue/user-jobs';
 import { withQueueErrors } from '@/lib/api/queue-error-response';
-import { acquireIdempotency, type IdempotencyContext, releaseKey, replyUnderKey } from '@/lib/api/with-idempotency';
+import { releaseKey } from '@/lib/api/with-idempotency';
 import { releaseMultipartForm } from '@/lib/api/multipart-body';
 import {
+  collectStoredInputChecks,
   creditsToReserve,
   parseJobRequestBody,
-  parseOptionalJobTag,
   resolveUploadAndPreset,
   validateAndAdaptJobGraph,
   verifyJobSourceAndInputs,
@@ -39,31 +38,9 @@ function withMultipartRelease(handler: (req: NextRequest) => Promise<Response>) 
 export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/jobs';
 
-  // 1. Guard check: Authenticate API key or user session with 'convert:write' scope
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
-  if (!auth.authorized || !auth.user) {
-    return withRateLimitHeaders(
-      createProblemDetailsResponse(auth.status ?? 401, auth.error ?? 'Unauthorized', instanceUri, undefined, auth.problemType, authErrorHeaders(auth)),
-      auth.rateLimit
-    );
-  }
-
-  // 1b. Idempotency Check
-  const rawIdempotencyKey = req.headers.get('idempotency-key');
-  let idempotencyCtx: IdempotencyContext | undefined;
-  if (rawIdempotencyKey !== null) {
-    const precheck = await acquireIdempotency(req, auth.user.id, rawIdempotencyKey, instanceUri);
-    if (precheck.response) return withRateLimitHeaders(precheck.response, auth.rateLimit);
-    idempotencyCtx = precheck.context;
-  }
-
-  // Only a success is kept under the key, and the answer stands whatever the idempotency store does: a store failure after
-  // a conversion was charged must not turn its success into an error the client would retry, and pay for again.
-  const reply = async (res: NextResponse | Response) =>
-    withRateLimitHeaders(await replyUnderKey(idempotencyCtx, res, instanceUri), auth.rateLimit);
-
-  const quota = await redisKeyStore.getQuotaUsage(auth.user.id);
-  if (quota.remaining <= 0) return reply(conversionRefusalResponse(creditsUsedUp(auth.user, quota, 1), instanceUri));
+  const admission = await admitPostJobRequest(req, instanceUri);
+  if ('refusal' in admission) return admission.refusal;
+  const { auth, idempotencyCtx, reply } = admission;
 
   const fail = async (
     status: number,
@@ -75,14 +52,6 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
   ) => reply(createProblemDetailsResponse(status, message, instanceUri, title, undefined, headers, invalidParams, extensions));
 
   try {
-    // At most five conversions in flight (queued plus running) for an anonymous or free caller. A refusal is not
-    // stored as the answer of the idempotency key: the same request may succeed once a job has finished.
-    const room = await mayEnqueue(auth.user.id, auth.user.tier);
-    if (!room.allowed) {
-      await releaseKey(idempotencyCtx, instanceUri);
-      return withRateLimitHeaders(concurrencyLimitResponse(room.limit, instanceUri), auth.rateLimit);
-    }
-
     const bodyResult = await parseJobRequestBody(req, instanceUri);
     if ('response' in bodyResult) return reply(bodyResult.response);
     const payload = bodyResult.parsed;
@@ -125,13 +94,30 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
     if ('response' in verifiedResult) return reply(verifiedResult.response);
 
     const { sourceDef, targetDef, originalFilename, fileSize, statKey } = verifiedResult.verified;
-    const { graph, storageKey, reservedUnits } = graphResult.resolved;
+    const { graph, submittedGraph, storageKey, reservedUnits } = graphResult.resolved;
 
-    const unit = await reserveConversionUnit(auth.user, creditsToReserve(graph, reservedUnits, sourceDef.id, targetDef.id));
-    if (!unit.reserved) return reply(conversionRefusalResponse(unit.refusal, instanceUri));
+    const admitted = await validateAndReserveJobUnit({
+      user: auth.user,
+      sandbox: Boolean(auth.sandbox),
+      rateLimit: auth.rateLimit,
+      instanceUri,
+      fileSize,
+      uploadedBuffer: payload.uploadedBuffer,
+      inputBufferBase64: payload.inputBufferBase64,
+      graph,
+      submittedGraph,
+      storedKeys: collectStoredInputChecks({ storageKey, graph, sourceDef, originalFilename }).map((c) => c.key),
+      sourceFormat: sourceDef.id,
+      targetFormat: targetDef.id,
+      options: payload.options,
+      tasks: payload.tasks,
+      credits: creditsToReserve(graph, reservedUnits, sourceDef.id, targetDef.id),
+    });
+    if ('refusal' in admitted) return reply(admitted.refusal);
 
     const submission: ReservedSubmission = {
       user: auth.user,
+      sandbox: Boolean(auth.sandbox),
       sourceDef,
       targetDef,
       originalFilename,
@@ -152,10 +138,11 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       webhookKeyId: resolvedWebhook.webhookKeyId,
       tag: payload.tag,
     };
-    return reply(await withReservedUnit(unit.reservationId, (reserved) => queueReservedJob(submission, reserved)));
+
+    return reply(await withReservedUnit(admitted.reservationId, (reserved) => queueReservedJob(submission, reserved)));
   } catch (error: unknown) {
     await releaseKey(idempotencyCtx, instanceUri);
-    return mapPostJobError(error, instanceUri, auth.rateLimit, fail);
+    return withSandboxHeader(await mapPostJobError(error, instanceUri, auth.rateLimit, fail), auth.sandbox);
   }
 })));
 
@@ -165,7 +152,7 @@ export async function GET(req: NextRequest) {
 
 async function listJobs(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/jobs';
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read', allowSandbox: true });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(auth.status ?? 401, auth.error ?? 'Unauthorized', instanceUri, undefined, auth.problemType, authErrorHeaders(auth)),

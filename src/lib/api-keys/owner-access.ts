@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { validateApiAccess, authErrorHeaders } from './guard';
+import { createProblemDetailsResponse, SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE } from '../api/problem-details';
 import { conversionQueue } from '../queue/conversion-queue';
 import { graphScheduler } from '../queue/graph';
 import { storageProvider } from '../storage';
@@ -25,13 +26,28 @@ export async function denyUnlessOwner(
   req: Request,
   ownerUserId: string | undefined,
   requiredScope: string,
-  notFound: () => NextResponse
+  notFound: () => NextResponse,
+  options?: { allowSandbox?: boolean }
 ): Promise<NextResponse | null> {
+  const allowSandbox = options?.allowSandbox ?? false;
   if (!ownerUserId || isAnonymousUserId(ownerUserId)) {
     return null;
   }
 
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope, allowSandbox });
+  if (auth.problemType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE) {
+    const instanceUri = req.url ? new URL(req.url, 'http://localhost').pathname : '/api';
+    return createProblemDetailsResponse(
+      403,
+      auth.error ?? 'Forbidden: sandbox API keys are not allowed on this route.',
+      instanceUri,
+      'Forbidden',
+      auth.problemType,
+      authErrorHeaders(auth),
+      undefined,
+      { code: auth.code ?? 'sandbox_route_not_allowed' }
+    );
+  }
   if (auth.user?.id !== ownerUserId) {
     return notFound();
   }

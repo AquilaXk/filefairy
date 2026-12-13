@@ -1,6 +1,7 @@
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import type { ConversionOptions } from '@/lib/types';
 import { GRAPH_OPERATIONS, type GraphOperation } from './graph-operations';
+import { isInlineImportOp, validateInlineImportFields } from './inline-import';
 import { isValidNodeId, maxGraphNodesForTier, type GraphValidationErrorDetail, type JobGraph, type TaskNode } from './graph';
 
 /**
@@ -14,6 +15,8 @@ import { isValidNodeId, maxGraphNodesForTier, type GraphValidationErrorDetail, t
 const SLASH_OPERATIONS = {
   'import/url': 'import.url',
   'import/upload': 'import.upload',
+  'import/base64': 'import.base64',
+  'import/raw': 'import.raw',
   'archive/create': 'archive.create',
   'archive/extract': 'archive.extract',
   'import/s3': 'import.s3',
@@ -21,11 +24,13 @@ const SLASH_OPERATIONS = {
   'import/azure-blob': 'import.azure-blob',
   'import/sftp': 'import.sftp',
   'import/webdav': 'import.webdav',
+  'import/swift': 'import.swift',
   'export/s3': 'export.s3',
   'export/gcs': 'export.gcs',
   'export/azure-blob': 'export.azure-blob',
   'export/sftp': 'export.sftp',
   'export/webdav': 'export.webdav',
+  'export/swift': 'export.swift',
   'metadata/write': 'metadata.write',
   'capture/website': 'capture.website',
 } as const satisfies Record<string, GraphOperation>;
@@ -34,11 +39,14 @@ const SLASH_OPERATIONS = {
 const SLASH_ONLY: ReadonlySet<string> = new Set<GraphOperation>([
   'import.url',
   'import.upload',
+  'import.base64',
+  'import.raw',
   'import.s3',
   'import.gcs',
   'import.azure-blob',
   'import.sftp',
   'import.webdav',
+  'import.swift',
   'archive.create',
   'archive.extract',
   'metadata.write',
@@ -49,6 +57,7 @@ const SLASH_ONLY: ReadonlySet<string> = new Set<GraphOperation>([
   'export.azure-blob',
   'export.sftp',
   'export.webdav',
+  'export.swift',
   'export.internal',
 ]);
 
@@ -77,6 +86,8 @@ export interface NamedTask {
   method?: 'PUT' | 'POST';
   upload_id?: string;
   storage_key?: string;
+  /** `import/base64` and `import/raw`: inline payload string (`base64` bytes or `raw` UTF-8 text). */
+  file?: string;
   entries?: string[];
   /** `import/s3`, `export/s3`, `import/sftp` and `export/sftp`: a saved credential of the caller, or the credentials sent with the task (sealed, never returned). */
   credential_ref?: string;
@@ -115,11 +126,13 @@ const STORAGE_OPERATIONS: ReadonlySet<string> = new Set([
   'import/azure-blob',
   'import/sftp',
   'import/webdav',
+  'import/swift',
   'export/s3',
   'export/gcs',
   'export/azure-blob',
   'export/sftp',
   'export/webdav',
+  'export/swift',
 ]);
 const TARGET_OPERATIONS: ReadonlySet<string> = new Set(['convert', 'thumbnail', 'merge', 'archive/create', 'capture/website']);
 const INPUT_FIELDS = ['operation', 'input', 'depends_on', 'input_format'] as const;
@@ -135,6 +148,9 @@ function allowedFields(operation: string): ReadonlySet<string> {
       return new Set(['operation', 'url', 'options', 'output_format', 'filename', 'depends_on']);
     case 'import/upload':
       return new Set(['operation', 'upload_id', 'storage_key', 'filename', 'input_format', 'depends_on']);
+    case 'import/base64':
+    case 'import/raw':
+      return new Set(['operation', 'file', 'filename', 'input_format', 'depends_on']);
     case 'export/url':
       return new Set([...INPUT_FIELDS, ...URL_FIELDS, 'method', 'filename', 'inline', 'archive_multiple_files']);
     case 'archive/extract':
@@ -142,6 +158,7 @@ function allowedFields(operation: string): ReadonlySet<string> {
     case 'import/s3':
     case 'import/gcs':
     case 'import/azure-blob':
+    case 'import/swift':
       return new Set(['operation', ...STORAGE_FIELDS, 'key', 'prefix', 'max_objects', 'input_format', 'depends_on']);
     case 'import/sftp':
     case 'import/webdav':
@@ -149,6 +166,7 @@ function allowedFields(operation: string): ReadonlySet<string> {
     case 'export/s3':
     case 'export/gcs':
     case 'export/azure-blob':
+    case 'export/swift':
       return new Set([...INPUT_FIELDS, ...STORAGE_FIELDS, 'prefix']);
     case 'export/sftp':
     case 'export/webdav':
@@ -201,6 +219,11 @@ function taskNode(name: string, task: NamedTask, uploadKeys: Readonly<Record<str
     if (task.storage_key !== undefined && task.upload_id !== undefined) refuse('INVALID_TASK_FIELD', 'upload_id', `Task "${name}" names its upload by "upload_id" or by "storage_key", not both.`);
     else if (!key) refuse('MISSING_TASK_FIELD', 'upload_id', `Task "${name}" imports an upload and needs "upload_id" or "storage_key".`);
     node.storageKey = key;
+  } else if (isInlineImportOp(node.op)) {
+    const validated = validateInlineImportFields(name, node.op, { file: task.file, filename: task.filename }, 'tasks');
+    errors.push(...validated.errors);
+    if (task.file !== undefined) node.file = task.file;
+    if (validated.sanitizedFilename !== undefined) node.filename = validated.sanitizedFilename;
   } else if (STORAGE_OPERATIONS.has(task.operation)) {
     Object.assign(node, storageNodeFields(task));
   } else if (task.operation === 'export/url') {

@@ -231,7 +231,7 @@ interface StoredInputCheck {
 }
 
 /** Every distinct stored object a job reads as an upload (its own key and the `import.upload` nodes of its graph), each with the format its own name declares. */
-function collectStoredInputChecks(input: {
+export function collectStoredInputChecks(input: {
   storageKey: string | undefined;
   graph: JobGraph | undefined;
   sourceDef: { extension: string };
@@ -814,6 +814,9 @@ function resolveGraphFallbackFormat(
       if (detected) return detected;
     } else if (storageImportFileName(node)) {
       const detected = detectUploadedSourceFormat(storageImportFileName(node) as string)?.id;
+      if (detected) return detected;
+    } else if ((node.op === 'import.base64' || node.op === 'import.raw') && typeof node.filename === 'string') {
+      const detected = detectUploadedSourceFormat(node.filename)?.id;
       if (detected) return detected;
     } else if (node.op === 'import.url' && typeof node.url === 'string') {
       try {

@@ -5,6 +5,7 @@ import {
   GcsStorageAdapter,
   S3StorageAdapter,
   SftpStorageAdapter,
+  SwiftStorageAdapter,
   WebDavStorageAdapter,
 } from '../storage/adapters';
 import { credentialsVault, type CustomerStorageCredentials } from '../storage/credentials-vault';
@@ -85,7 +86,7 @@ async function listViaCredentials(
   if (adapter instanceof S3StorageAdapter) {
     return listS3Files(adapter, prefix, maxFiles);
   }
-  if (adapter instanceof GcsStorageAdapter || adapter instanceof AzureBlobStorageAdapter) {
+  if (adapter instanceof GcsStorageAdapter || adapter instanceof AzureBlobStorageAdapter || adapter instanceof SwiftStorageAdapter) {
     const items = await adapter.listObjects(prefix, maxFiles);
     return items.map((item) => ({ key: item.path, size: item.size }));
   }
