@@ -79,7 +79,14 @@ export function isTrustedPdfPreviewUrl(url: string | null | undefined): boolean 
   const trimmed = url.trim();
   if (!trimmed) return false;
   if (trimmed.startsWith('blob:')) return true;
-  if (trimmed.startsWith('/api/storage/file/') && !trimmed.startsWith('//')) return true;
+  if (trimmed.startsWith('/api/storage/file/') && !trimmed.startsWith('//')) {
+    try {
+      const normalized = new URL(trimmed, 'https://preview.local');
+      return normalized.pathname.startsWith('/api/storage/file/');
+    } catch {
+      return false;
+    }
+  }
   if (typeof window !== 'undefined') {
     try {
       const parsed = new URL(trimmed);

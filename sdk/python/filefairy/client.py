@@ -838,7 +838,7 @@ class FileFairyClient:
         raw_job = base64.urlsafe_b64encode(job_json.encode("utf-8")).rstrip(b"=").decode("ascii")
         norm_cache_key = cache_key if cache_key else None
         exp_str = str(exp) if exp is not None and exp != "" else None
-        if exp_str is not None and not exp_str.isdigit():
+        if exp_str is not None and (not exp_str.isascii() or not exp_str.isdigit()):
             raise ValueError("sign_url exp must be a non-negative Unix epoch timestamp in seconds")
         canonical = (
             f"{base_id}\n{raw_job}\n{norm_cache_key or ''}\n{exp_str}"
