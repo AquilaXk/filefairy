@@ -141,24 +141,34 @@ function sleep(ms) {
 async function pollJobUntilDone(fetchImpl, baseUrl, jobId, apiKey, opts) {
   const timeoutSec = opts.timeoutSec ?? 120;
   const intervalMs = opts.intervalMs ?? 500;
-  const maxAttempts = Math.max(1, Math.ceil((timeoutSec * 1000) / Math.max(10, intervalMs)) + 1);
   const deadline = Date.now() + timeoutSec * 1000;
-  const url = `${baseUrl}/api/v1/jobs/${encodeURIComponent(jobId)}`;
+  const maxAttempts = Math.max(10, Math.ceil((timeoutSec * 1000) / Math.max(10, intervalMs)) + 10);
+  let lastStatus = 'unknown';
+
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const statusBody = await fetchJsonOrThrow(fetchImpl, url, {
+    const remainingMs = deadline - Date.now();
+    const waitSec = Math.min(30, Math.max(0.05, Number((Math.max(50, remainingMs) / 1000).toFixed(2))));
+    const url = `${baseUrl}/api/v1/jobs/${encodeURIComponent(jobId)}/wait?timeout=${waitSec}`;
+    const response = await fetchImpl(url, {
       method: 'GET',
       headers: buildAuthHeaders(apiKey),
     });
+    if (!response.ok) {
+      throw new Error(await readErrorSummary(response));
+    }
+    const statusBody = await response.json();
     const status = String(statusBody?.status || '');
+    if (status) lastStatus = status;
     if (status === 'completed' || status === 'failed' || status === 'cancelled') {
       return statusBody;
     }
     if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for job "${jobId}" after ${timeoutSec}s (last status: ${status || 'unknown'})`);
+      throw new Error(`Timed out waiting for job "${jobId}" after ${timeoutSec}s (last status: ${lastStatus})`);
     }
-    await sleep(intervalMs);
+    const pauseMs = response.status === 202 && statusBody?.timedOut ? Math.min(intervalMs, 50) : intervalMs;
+    await sleep(Math.min(pauseMs, Math.max(10, deadline - Date.now())));
   }
-  throw new Error(`Timed out waiting for job "${jobId}" after ${timeoutSec}s`);
+  throw new Error(`Timed out waiting for job "${jobId}" after ${timeoutSec}s (last status: ${lastStatus})`);
 }
 
 function formatJson(value) {

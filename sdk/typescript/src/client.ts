@@ -253,16 +253,20 @@ export class FileFairyClient {
   }
 
   /** Lists asynchronous conversion jobs and graphs of the authenticated user. */
-  async listJobs(params: { status?: string; limit?: number } = {}): Promise<{
+  async listJobs(params: { status?: string; limit?: number; tag?: string; cursor?: string } = {}): Promise<{
     jobs?: JobDetails[];
     count?: number;
+    nextCursor?: string | null;
+    hasMore?: boolean;
   }> {
-    const query: { status?: string; limit?: number } = {};
+    const query: { status?: string; limit?: number; tag?: string; cursor?: string } = {};
     if (params.status !== undefined) query.status = params.status;
     if (params.limit !== undefined) query.limit = params.limit;
+    if (params.tag !== undefined) query.tag = params.tag;
+    if (params.cursor !== undefined) query.cursor = params.cursor;
     const { data, error, response } = await this.api.GET('/api/v1/jobs', { params: { query } });
     if (data === undefined) throw new FileFairyApiError(response.status, error as ProblemDetails | undefined);
-    return data as { jobs?: JobDetails[]; count?: number };
+    return data as { jobs?: JobDetails[]; count?: number; nextCursor?: string | null; hasMore?: boolean };
   }
 
   /** Cancels a waiting, delayed, or active conversion job and rolls back reserved quota units. */
@@ -281,6 +285,28 @@ export class FileFairyClient {
     });
     if (data === undefined) throw new FileFairyApiError(response.status, error as ProblemDetails | undefined);
     return data;
+  }
+
+  /** Waits server-side via `GET /api/v1/jobs/{id}/wait`; returns terminal job state (200) or `{ timedOut: true }` (202). */
+  async waitForJobServer(
+    jobId: string,
+    options: { timeoutSeconds?: number } = {},
+  ): Promise<JobDetails & { timedOut?: boolean }> {
+    const url = new URL(`/api/v1/jobs/${encodeURIComponent(jobId)}/wait`, this.baseUrl);
+    if (options.timeoutSeconds !== undefined) {
+      url.searchParams.set('timeout', String(options.timeoutSeconds));
+    }
+    const requestTimeoutMs = Math.max(this.timeoutMs, ((options.timeoutSeconds ?? 30) + 10) * 1000);
+    const res = await this.fetchImpl(url, {
+      method: 'GET',
+      headers: { Authorization: this.authorization },
+      signal: AbortSignal.timeout(requestTimeoutMs),
+    });
+    if (!res.ok) {
+      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
+      throw new FileFairyApiError(res.status, problem);
+    }
+    return (await res.json()) as JobDetails & { timedOut?: boolean };
   }
 
   /** Polls until the job completed, failed or was cancelled, and returns its last state; check `status`. */
@@ -326,18 +352,28 @@ export class FileFairyClient {
     return response;
   }
 
-  /** Queues a graph processing job and returns its id and status url. */
+  /** Queues a graph or named-tasks processing job and returns its id and status url. */
   async createGraphJob(params: {
-    graph: Record<string, unknown> | string;
+    graph?: Record<string, unknown> | string;
+    tasks?: Record<string, unknown> | string;
+    tag?: string;
     webhookUrl?: string;
     webhookSecret?: string;
     idempotencyKey?: string;
   }): Promise<{ jobId: string; statusUrl: string }> {
-    const graphObj = typeof params.graph === 'string' ? JSON.parse(params.graph) : params.graph;
-    const body = {
-      graph: graphObj,
-      webhookUrl: params.webhookUrl,
-      webhookSecret: params.webhookSecret,
+    if (params.graph === undefined && params.tasks === undefined) {
+      throw new Error('createGraphJob requires either graph or tasks');
+    }
+    const body: Record<string, unknown> = {
+      ...(params.graph !== undefined
+        ? { graph: typeof params.graph === 'string' ? JSON.parse(params.graph) : params.graph }
+        : {}),
+      ...(params.tasks !== undefined
+        ? { tasks: typeof params.tasks === 'string' ? JSON.parse(params.tasks) : params.tasks }
+        : {}),
+      ...(params.tag !== undefined ? { tag: params.tag } : {}),
+      ...(params.webhookUrl !== undefined ? { webhookUrl: params.webhookUrl } : {}),
+      ...(params.webhookSecret !== undefined ? { webhookSecret: params.webhookSecret } : {}),
     };
     const headers: Record<string, string> = {
       Authorization: this.authorization,
@@ -358,6 +394,17 @@ export class FileFairyClient {
     }
     const data = (await response.json()) as { jobId: string; statusUrl: string };
     return { jobId: data.jobId, statusUrl: data.statusUrl };
+  }
+
+  /** Queues a named-task DAG job (`{ tasks, tag? }`) and returns its id and status url. */
+  async createNamedTasksJob(params: {
+    tasks: Record<string, unknown> | string;
+    tag?: string;
+    webhookUrl?: string;
+    webhookSecret?: string;
+    idempotencyKey?: string;
+  }): Promise<{ jobId: string; statusUrl: string }> {
+    return this.createGraphJob(params);
   }
 
   /** Resumable upload via TUS 1.0 protocol in chunks. */
@@ -613,7 +660,7 @@ export class FileFairyClient {
 
   /** Registers encrypted storage credentials. */
   async createCredential(params: {
-    providerType: 's3' | 'r2' | 'gcs' | 'azure-blob' | 'webdav' | 'sftp';
+    providerType: 's3' | 'gcs' | 'azure-blob' | 'webdav' | 'sftp' | 'swift' | 'http';
     credentials: Record<string, unknown>;
     name?: string;
     ttlSeconds?: number;
@@ -732,6 +779,96 @@ export class FileFairyClient {
     return this.jsonRequest('POST', `/api/v1/watched-sources/${encodeURIComponent(id)}/poll`);
   }
 
+  /** Lists signed URL bases owned by the caller. */
+  async listSignedUrls(): Promise<Record<string, unknown>> {
+    return this.jsonRequest('GET', '/api/v1/signed-urls');
+  }
+
+  /** Creates a signed URL base and returns its one-time signing secret. */
+  async createSignedUrl(params: {
+    name: string;
+    allowedOperations?: string[];
+    maxCacheTtlSeconds?: number;
+  }): Promise<Record<string, unknown>> {
+    return this.jsonRequest('POST', '/api/v1/signed-urls', params);
+  }
+
+  /** Deletes a signed URL base by identifier. */
+  async deleteSignedUrl(id: string): Promise<void> {
+    return this.deleteRequest(`/api/v1/signed-urls/${encodeURIComponent(id)}`);
+  }
+
+  /** Lists registered sandbox test file hashes for the authenticated account. */
+  async listSandboxHashes(): Promise<Record<string, unknown>> {
+    return this.jsonRequest('GET', '/api/v1/sandbox/hashes');
+  }
+
+  /** Registers an MD5 or SHA-256 hash for zero-credit sandbox test runs. */
+  async registerSandboxHash(params: { hash: string; label?: string }): Promise<Record<string, unknown>> {
+    return this.jsonRequest('POST', '/api/v1/sandbox/hashes', params);
+  }
+
+  /** Deletes a registered sandbox test file hash. */
+  async deleteSandboxHash(hash: string): Promise<void> {
+    return this.deleteRequest(`/api/v1/sandbox/hashes/${encodeURIComponent(hash)}`);
+  }
+
+  /** Lists installed OCR language packs and script metadata. */
+  async listOcrLanguages(): Promise<Record<string, unknown>> {
+    return this.jsonRequest('GET', '/api/v1/ocr/languages');
+  }
+
+  private async deleteRequest(path: string): Promise<void> {
+    const res = await this.fetchImpl(new URL(path, this.baseUrl), {
+      method: 'DELETE',
+      headers: { Authorization: this.authorization },
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!res.ok) {
+      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
+      throw new FileFairyApiError(res.status, problem);
+    }
+  }
+
+  /** Signs a FileFairy Signed URL locally with HMAC-SHA256 without transmitting the signing secret. */
+  static async signUrl(params: {
+    baseId: string;
+    secret: string;
+    job: Record<string, unknown> | string;
+    baseUrl?: string;
+    cacheKey?: string;
+    exp?: number | string;
+    inline?: boolean;
+  }): Promise<{ url: string; baseId: string; signature: string; cacheKey?: string; exp?: number }> {
+    const cleanBaseUrl = (params.baseUrl ?? DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
+    if (!params.baseId) throw new Error('signUrl requires baseId');
+    if (!params.secret) throw new Error('signUrl requires secret');
+    const jobJson = typeof params.job === 'string' ? params.job : JSON.stringify(params.job);
+    const rawJobParam = encodeUtf8Base64Url(jobJson);
+    const expStr = params.exp !== undefined ? String(params.exp) : undefined;
+    const canonical =
+      expStr !== undefined
+        ? `${params.baseId}\n${rawJobParam}\n${params.cacheKey ?? ''}\n${expStr}`
+        : `${params.baseId}\n${rawJobParam}\n${params.cacheKey ?? ''}`;
+    const digest = await computeHmacSha256(params.secret, canonical);
+    if (!digest) throw new Error('HMAC-SHA256 is unavailable in this runtime');
+    const signature = Array.from(digest)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    const query = new URLSearchParams({ job: rawJobParam, s: signature });
+    if (params.cacheKey !== undefined) query.set('cache_key', params.cacheKey);
+    if (expStr !== undefined) query.set('exp', expStr);
+    if (params.inline) query.set('inline', '1');
+    const url = `${cleanBaseUrl}/api/v1/signed-urls/${encodeURIComponent(params.baseId)}/run?${query.toString()}`;
+    return {
+      url,
+      baseId: params.baseId,
+      signature,
+      ...(params.cacheKey !== undefined ? { cacheKey: params.cacheKey } : {}),
+      ...(expStr !== undefined ? { exp: Number(expStr) } : {}),
+    };
+  }
+
   private async jsonRequest(method: string, path: string, body?: Record<string, unknown>): Promise<Record<string, unknown>> {
     const headers: Record<string, string> = { Authorization: this.authorization };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -807,6 +944,10 @@ function encodeUtf8Base64(input: string): string {
     return Buffer.from(input, 'utf-8').toString('base64');
   }
   return bytesToBase64(new TextEncoder().encode(input));
+}
+
+function encodeUtf8Base64Url(input: string): string {
+  return encodeUtf8Base64(input).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

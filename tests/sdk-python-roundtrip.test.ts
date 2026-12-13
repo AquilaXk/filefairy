@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { verifySignedUrlSignature } from '../src/lib/signed-urls/verify';
 
 /**
  * The Python SDK (sdk/python/filefairy: the generated package plus the hand-written client) against a stub server, run by a real
@@ -372,5 +373,111 @@ print(json.dumps({
       wh_version: '26.8.3.1',
       wh_extra_keys: ['finishedAt', 'id', 'op', 'startedAt'],
     });
+  }, 60_000);
+
+  it('supports tag/cursor job listing, named tasks, server wait, signed URLs + local signing, sandbox hashes, and OCR languages', async () => {
+    const futureExp = Math.floor(Date.now() / 1000) + 600;
+    const extraScript = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import httpx2
+from filefairy import FileFairyClient
+
+exp_ts = int(sys.argv[2])
+
+def handler(req: httpx2.Request) -> httpx2.Response:
+    if req.method == "GET" and req.url.path == "/api/v1/jobs":
+        assert req.url.params.get("tag") == "batch-py"
+        assert req.url.params.get("cursor") == "cur_py"
+        return httpx2.Response(200, json={"jobs": [{"jobId": "job_py_1", "status": "completed"}], "count": 1})
+    if req.method == "POST" and req.url.path == "/api/v1/jobs":
+        body = json.loads(req.content.decode())
+        assert body["tag"] == "py-dag"
+        assert "tasks" in body
+        return httpx2.Response(202, json={"jobId": "job_py_dag", "statusUrl": "/api/v1/jobs/job_py_dag"})
+    if req.method == "GET" and req.url.path == "/api/v1/jobs/job_py_dag/wait":
+        assert req.url.params.get("timeout") == "15"
+        return httpx2.Response(202, json={"jobId": "job_py_dag", "status": "active", "timedOut": True})
+    if req.method == "GET" and req.url.path == "/api/v1/signed-urls":
+        return httpx2.Response(200, json={"success": True, "signedUrls": [{"id": "su_py_1"}]})
+    if req.method == "POST" and req.url.path == "/api/v1/signed-urls":
+        return httpx2.Response(201, json={"success": True, "signedUrl": {"id": "su_py_2"}, "signingSecret": "py_sec"})
+    if req.method == "DELETE" and req.url.path == "/api/v1/signed-urls/su_py_2":
+        return httpx2.Response(204)
+    if req.method == "GET" and req.url.path == "/api/v1/sandbox/hashes":
+        return httpx2.Response(200, json={"success": True, "hashes": []})
+    if req.method == "POST" and req.url.path == "/api/v1/sandbox/hashes":
+        return httpx2.Response(201, json={"success": True, "entry": {"hash": "d41d8cd98f00b204e9800998ecf8427e"}})
+    if req.method == "DELETE" and req.url.path.startswith("/api/v1/sandbox/hashes/"):
+        return httpx2.Response(204)
+    if req.method == "GET" and req.url.path == "/api/v1/ocr/languages":
+        return httpx2.Response(200, json={"success": True, "languages": [{"code": "eng"}]})
+    return httpx2.Response(404)
+
+client = FileFairyClient(api_key="ec_live_test", base_url="https://convert.aquilaxk.site")
+client.generated.set_httpx_client(httpx2.Client(base_url="https://convert.aquilaxk.site", transport=httpx2.MockTransport(handler)))
+
+listed = client.list_jobs(tag="batch-py", cursor="cur_py")
+named = client.create_named_tasks_job({"src": {"operation": "import/url", "url": "https://example.org/a.png"}}, tag="py-dag")
+waited = client.wait_for_job_server("job_py_dag", timeout_seconds=15)
+su_list = client.list_signed_urls()
+su_created = client.create_signed_url({"name": "Py Base"})
+client.delete_signed_url("su_py_2")
+hashes = client.list_sandbox_hashes()
+reg = client.register_sandbox_hash("d41d8cd98f00b204e9800998ecf8427e", label="empty")
+client.delete_sandbox_hash("d41d8cd98f00b204e9800998ecf8427e")
+ocr = client.list_ocr_languages()
+signed = FileFairyClient.sign_url(
+    base_id="su_py_local",
+    secret="py-signing-secret-123",
+    job={"tasks": {"src": {"operation": "import/url", "url": "https://example.org/a.png"}}},
+    cache_key="py:v1",
+    exp=exp_ts,
+    inline=True,
+)
+print(json.dumps({
+    "listed": len(listed.jobs) if listed.jobs else 0,
+    "named_id": named["jobId"],
+    "timed_out": waited["timedOut"],
+    "su_count": len(su_list["signedUrls"]),
+    "su_secret": su_created["signingSecret"],
+    "hashes": len(hashes["hashes"]),
+    "reg_ok": reg["success"],
+    "ocr_count": len(ocr["languages"]),
+    "signed_url": signed["url"],
+}))
+`;
+    const { stdout } = await promisify(execFile)(python!, ['-I', '-B', '-c', extraScript, SDK_PYTHON_DIR, String(futureExp)]);
+    const parsed = JSON.parse(stdout) as {
+      listed: number;
+      named_id: string;
+      timed_out: boolean;
+      su_count: number;
+      su_secret: string;
+      hashes: number;
+      reg_ok: boolean;
+      ocr_count: number;
+      signed_url: string;
+    };
+    expect(parsed).toMatchObject({
+      listed: 1,
+      named_id: 'job_py_dag',
+      timed_out: true,
+      su_count: 1,
+      su_secret: 'py_sec',
+      hashes: 0,
+      reg_ok: true,
+      ocr_count: 1,
+    });
+    const signedUrl = new URL(parsed.signed_url);
+    const verified = verifySignedUrlSignature({
+      baseId: 'su_py_local',
+      signingSecret: 'py-signing-secret-123',
+      rawJobParam: signedUrl.searchParams.get('job'),
+      signature: signedUrl.searchParams.get('s'),
+      cacheKey: signedUrl.searchParams.get('cache_key'),
+      exp: signedUrl.searchParams.get('exp'),
+    });
+    expect(verified.ok).toBe(true);
   }, 60_000);
 });

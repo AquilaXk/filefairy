@@ -177,18 +177,28 @@ describe('FileFairy zero-dependency CLI (sdk/cli)', () => {
         return;
       }
       if (req.method === 'GET' && u.pathname === '/api/v1/jobs/job_cli_1') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jobId: 'job_cli_1', status: 'active' }));
+        return;
+      }
+      if (req.method === 'GET' && u.pathname === '/api/v1/jobs/job_cli_1/wait') {
         pollCount += 1;
+        if (pollCount < 2) {
+          res.writeHead(202, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ jobId: 'job_cli_1', status: 'active', timedOut: true }));
+          return;
+        }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
             jobId: 'job_cli_1',
-            status: pollCount >= 2 ? 'completed' : 'active',
-            result: pollCount >= 2 ? { downloadUrl: '/api/storage/file/res.pdf' } : undefined,
+            status: 'completed',
+            result: { downloadUrl: '/api/storage/file/res.pdf' },
           })
         );
         return;
       }
-      if (req.method === 'GET' && u.pathname === '/api/v1/jobs/job_failed') {
+      if (req.method === 'GET' && u.pathname === '/api/v1/jobs/job_failed/wait') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ jobId: 'job_failed', status: 'failed', failedReason: 'Bad file' }));
         return;
@@ -240,6 +250,8 @@ describe('FileFairy zero-dependency CLI (sdk/cli)', () => {
     const jobWait = await invokeCli(['jobs', 'wait', 'job_cli_1', '--timeout', '5', '--interval', '20'], env);
     expect(jobWait.exitCode).toBe(0);
     expect(JSON.parse(jobWait.stdout).status).toBe('completed');
+    expect(pollCount).toBe(2);
+    expect(receivedRequests.some((r) => r.url.startsWith('/api/v1/jobs/job_cli_1/wait?timeout='))).toBe(true);
 
     const jobWaitFailed = await invokeCli(['jobs', 'wait', 'job_failed', '--timeout', '5', '--interval', '20'], env);
     expect(jobWaitFailed.exitCode).toBe(1);
@@ -275,7 +287,7 @@ describe('FileFairy zero-dependency CLI (sdk/cli)', () => {
           res.end(JSON.stringify({ success: true, jobId: 'job_async_cdn', status: 'waiting' }));
           return;
         }
-        if (req.method === 'GET' && u.pathname === '/api/v1/jobs/job_async_cdn') {
+        if (req.method === 'GET' && u.pathname === '/api/v1/jobs/job_async_cdn/wait') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({

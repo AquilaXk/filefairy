@@ -12,6 +12,7 @@ import time
 from collections.abc import Iterator, Mapping
 from io import BytesIO
 from typing import Any, BinaryIO
+from urllib.parse import quote, urlencode
 
 import httpx2
 
@@ -292,12 +293,21 @@ class FileFairyClient:
     def get_job(self, job_id: str) -> JobDetails:
         return _checked(get_job_status_v1.sync_detailed(job_id, client=self.generated))
 
-    def list_jobs(self, *, status: str | None = None, limit: int | None = None) -> ListJobsV1Response200:
+    def list_jobs(
+        self,
+        *,
+        status: str | None = None,
+        limit: int | None = None,
+        tag: str | None = None,
+        cursor: str | None = None,
+    ) -> ListJobsV1Response200:
         """Lists asynchronous conversion jobs and graphs of the authenticated user."""
         return _checked(
             list_jobs_v1.sync_detailed(
                 client=self.generated,
                 status=status if status is not None else UNSET,
+                tag=tag if tag is not None else UNSET,
+                cursor=cursor if cursor is not None else UNSET,
                 limit=limit if limit is not None else UNSET,
             )
         )
@@ -320,6 +330,27 @@ class FileFairyClient:
             grace_seconds=grace_seconds if grace_seconds is not None else UNSET,
         )
         return _checked(rotate_webhook_secret_v1.sync_detailed(client=self.generated, body=body))
+
+    def wait_for_job_server(
+        self,
+        job_id: str,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Waits server-side via ``GET /api/v1/jobs/{id}/wait``; returns terminal state (200) or ``timedOut: True`` (202)."""
+        client = self.generated.get_httpx_client()
+        params: dict[str, Any] = {}
+        if timeout_seconds is not None:
+            params["timeout"] = timeout_seconds
+        req_timeout = max(DEFAULT_TIMEOUT_SECONDS, float(timeout_seconds or 30.0) + 10.0)
+        res = client.get(
+            f"/api/v1/jobs/{quote(job_id, safe='')}/wait",
+            params=params,
+            timeout=httpx2.Timeout(req_timeout),
+        )
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
 
     def wait_for_job(self, job_id: str, interval: float = 1.0, timeout: float = 300.0) -> JobDetails:
         """Polls until the job completed, failed or was cancelled and returns its last state; check ``status``."""
@@ -365,11 +396,39 @@ class FileFairyClient:
         webhook_url: str | None = None,
         webhook_secret: str | None = None,
         idempotency_key: str | None = None,
+        tag: str | None = None,
     ) -> dict[str, Any]:
         """Queues a graph processing job and returns its id and status url."""
         client = self.generated.get_httpx_client()
         graph_obj = json.loads(graph) if isinstance(graph, str) else graph
         payload: dict[str, Any] = {"graph": graph_obj}
+        if tag:
+            payload["tag"] = tag
+        if webhook_url:
+            payload["webhookUrl"] = webhook_url
+        if webhook_secret:
+            payload["webhookSecret"] = webhook_secret
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        response = client.post("/api/v1/jobs", json=payload, headers=headers)
+        if response.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(response.status_code, _problem(response))
+        return response.json()
+
+    def create_named_tasks_job(
+        self,
+        tasks: Mapping[str, Any] | str,
+        *,
+        tag: str | None = None,
+        webhook_url: str | None = None,
+        webhook_secret: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Queues a named-task DAG job (``{ tasks, tag? }``) and returns its id and status url."""
+        client = self.generated.get_httpx_client()
+        tasks_obj = json.loads(tasks) if isinstance(tasks, str) else dict(tasks)
+        payload: dict[str, Any] = {"tasks": tasks_obj}
+        if tag:
+            payload["tag"] = tag
         if webhook_url:
             payload["webhookUrl"] = webhook_url
         if webhook_secret:
@@ -700,6 +759,104 @@ class FileFairyClient:
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
+
+    def list_signed_urls(self) -> dict[str, Any]:
+        """Lists signed URL bases owned by the caller."""
+        client = self.generated.get_httpx_client()
+        res = client.get("/api/v1/signed-urls")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def create_signed_url(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Creates a signed URL base and returns its one-time signing secret."""
+        client = self.generated.get_httpx_client()
+        res = client.post("/api/v1/signed-urls", json=dict(payload))
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def delete_signed_url(self, signed_url_id: str) -> None:
+        """Deletes a signed URL base by identifier."""
+        client = self.generated.get_httpx_client()
+        res = client.delete(f"/api/v1/signed-urls/{quote(signed_url_id, safe='')}")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+
+    def list_sandbox_hashes(self) -> dict[str, Any]:
+        """Lists registered sandbox test file hashes for the authenticated account."""
+        client = self.generated.get_httpx_client()
+        res = client.get("/api/v1/sandbox/hashes")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def register_sandbox_hash(self, file_hash: str, *, label: str | None = None) -> dict[str, Any]:
+        """Registers an MD5 or SHA-256 hash for zero-credit sandbox test runs."""
+        client = self.generated.get_httpx_client()
+        payload: dict[str, Any] = {"hash": file_hash}
+        if label is not None:
+            payload["label"] = label
+        res = client.post("/api/v1/sandbox/hashes", json=payload)
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def delete_sandbox_hash(self, file_hash: str) -> None:
+        """Deletes a registered sandbox test file hash."""
+        client = self.generated.get_httpx_client()
+        res = client.delete(f"/api/v1/sandbox/hashes/{quote(file_hash, safe='')}")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+
+    def list_ocr_languages(self) -> dict[str, Any]:
+        """Lists installed OCR language packs and script metadata."""
+        client = self.generated.get_httpx_client()
+        res = client.get("/api/v1/ocr/languages")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    @staticmethod
+    def sign_url(
+        *,
+        base_id: str,
+        secret: str,
+        job: Mapping[str, Any] | str,
+        base_url: str = DEFAULT_BASE_URL,
+        cache_key: str | None = None,
+        exp: int | str | None = None,
+        inline: bool = False,
+    ) -> dict[str, Any]:
+        """Computes a FileFairy Signed URL locally with HMAC-SHA256 without transmitting the signing secret."""
+        if not base_id:
+            raise ValueError("sign_url requires base_id")
+        if not secret:
+            raise ValueError("sign_url requires secret")
+        clean_base = base_url.strip().rstrip("/")
+        job_json = job if isinstance(job, str) else json.dumps(dict(job), separators=(",", ":"))
+        raw_job = base64.urlsafe_b64encode(job_json.encode("utf-8")).rstrip(b"=").decode("ascii")
+        exp_str = str(exp) if exp is not None else None
+        canonical = (
+            f"{base_id}\n{raw_job}\n{cache_key or ''}\n{exp_str}"
+            if exp_str is not None
+            else f"{base_id}\n{raw_job}\n{cache_key or ''}"
+        )
+        signature = hmac.new(secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+        params: list[tuple[str, str]] = [("job", raw_job), ("s", signature)]
+        if cache_key is not None:
+            params.append(("cache_key", cache_key))
+        if exp_str is not None:
+            params.append(("exp", exp_str))
+        if inline:
+            params.append(("inline", "1"))
+        url = f"{clean_base}/api/v1/signed-urls/{quote(base_id, safe='')}/run?{urlencode(params)}"
+        result: dict[str, Any] = {"url": url, "baseId": base_id, "signature": signature}
+        if cache_key is not None:
+            result["cacheKey"] = cache_key
+        if exp_str is not None:
+            result["exp"] = int(exp_str)
+        return result
 
     @staticmethod
     def verify_webhook_signature(

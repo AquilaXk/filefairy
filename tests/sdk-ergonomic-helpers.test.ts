@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { EasyConvertClient } from '../sdk/typescript/src/client';
+import { EasyConvertClient, FileFairyClient } from '../sdk/typescript/src/client';
+import { verifySignedUrlSignature } from '../src/lib/signed-urls/verify';
 import crypto from 'node:crypto';
 
 describe('SDK Ergonomic Helpers', () => {
@@ -702,6 +703,113 @@ describe('SDK Ergonomic Helpers', () => {
 
       await expect(client.deleteCredential('cred_123')).resolves.toBeUndefined();
       expect(mockFetch).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe('Phase 3 hardening SDK convenience methods', () => {
+    it('supports swift/http credentials, listJobs tag/cursor, named-task jobs, server wait, signed URLs, sandbox hashes, and OCR languages', async () => {
+      const seen: Array<{ method: string; url: string; body?: string }> = [];
+      const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : null;
+        const url = req ? req.url : input instanceof URL ? input.toString() : String(input);
+        const method = (req ? req.method : init?.method ?? 'GET').toUpperCase();
+        const body = typeof init?.body === 'string' ? init.body : undefined;
+        seen.push({ method, url, body });
+
+        const parsed = new URL(url);
+        if (method === 'POST' && parsed.pathname === '/api/v1/storage/credentials') {
+          return new Response(JSON.stringify({ credentialRef: 'cred_swift', providerType: 'swift' }), { status: 201 });
+        }
+        if (method === 'GET' && parsed.pathname === '/api/v1/jobs') {
+          return new Response(
+            JSON.stringify({ jobs: [{ jobId: 'job_t1', status: 'completed' }], count: 1, nextCursor: 'cur_next', hasMore: true }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (method === 'POST' && parsed.pathname === '/api/v1/jobs') {
+          return new Response(JSON.stringify({ jobId: 'job_named_1', statusUrl: '/api/v1/jobs/job_named_1' }), { status: 202 });
+        }
+        if (method === 'GET' && parsed.pathname === '/api/v1/jobs/job_named_1/wait') {
+          return new Response(JSON.stringify({ jobId: 'job_named_1', status: 'active', timedOut: true }), { status: 202 });
+        }
+        if (method === 'GET' && parsed.pathname === '/api/v1/signed-urls') {
+          return new Response(JSON.stringify({ success: true, signedUrls: [{ id: 'su_1' }] }), { status: 200 });
+        }
+        if (method === 'POST' && parsed.pathname === '/api/v1/signed-urls') {
+          return new Response(JSON.stringify({ success: true, signedUrl: { id: 'su_2' }, signingSecret: 'sec_1' }), { status: 201 });
+        }
+        if (method === 'DELETE' && parsed.pathname === '/api/v1/signed-urls/su_2') {
+          return new Response(null, { status: 204 });
+        }
+        if (method === 'GET' && parsed.pathname === '/api/v1/sandbox/hashes') {
+          return new Response(JSON.stringify({ success: true, hashes: [] }), { status: 200 });
+        }
+        if (method === 'POST' && parsed.pathname === '/api/v1/sandbox/hashes') {
+          return new Response(JSON.stringify({ success: true, entry: { hash: 'd41d8cd98f00b204e9800998ecf8427e' } }), { status: 201 });
+        }
+        if (method === 'DELETE' && parsed.pathname.startsWith('/api/v1/sandbox/hashes/')) {
+          return new Response(null, { status: 204 });
+        }
+        if (method === 'GET' && parsed.pathname === '/api/v1/ocr/languages') {
+          return new Response(JSON.stringify({ success: true, languages: [{ code: 'eng' }] }), { status: 200 });
+        }
+        return new Response('Not Found', { status: 404 });
+      });
+
+      const client = new FileFairyClient({ apiKey: API_KEY, baseUrl: BASE_URL, fetch: mockFetch });
+
+      const swiftCred = await client.createCredential({ providerType: 'swift', credentials: { type: 'swift', container: 'c' } });
+      expect(swiftCred.providerType).toBe('swift');
+
+      const listed = await client.listJobs({ status: 'completed', tag: 'batch-1', cursor: 'cur_1', limit: 20 });
+      expect(listed.nextCursor).toBe('cur_next');
+      const listUrl = new URL(seen.find((r) => r.method === 'GET' && r.url.includes('/api/v1/jobs?'))!.url);
+      expect(listUrl.searchParams.get('tag')).toBe('batch-1');
+      expect(listUrl.searchParams.get('cursor')).toBe('cur_1');
+
+      const named = await client.createNamedTasksJob({
+        tasks: { src: { operation: 'import/url', url: 'https://example.org/a.png' } },
+        tag: 'nightly',
+      });
+      expect(named.jobId).toBe('job_named_1');
+      const postBody = JSON.parse(seen.find((r) => r.method === 'POST' && r.url.endsWith('/api/v1/jobs'))!.body!);
+      expect(postBody.tag).toBe('nightly');
+      expect(postBody.tasks.src.operation).toBe('import/url');
+
+      const waited = await client.waitForJobServer('job_named_1', { timeoutSeconds: 12 });
+      expect(waited.timedOut).toBe(true);
+      expect(seen.some((r) => r.url.endsWith('/api/v1/jobs/job_named_1/wait?timeout=12'))).toBe(true);
+
+      expect((await client.listSignedUrls()).signedUrls).toEqual([{ id: 'su_1' }]);
+      expect((await client.createSignedUrl({ name: 'Thumbnails' })).signingSecret).toBe('sec_1');
+      await expect(client.deleteSignedUrl('su_2')).resolves.toBeUndefined();
+
+      expect((await client.listSandboxHashes()).hashes).toEqual([]);
+      expect((await client.registerSandboxHash({ hash: 'd41d8cd98f00b204e9800998ecf8427e', label: 'empty' })).success).toBe(true);
+      await expect(client.deleteSandboxHash('d41d8cd98f00b204e9800998ecf8427e')).resolves.toBeUndefined();
+
+      expect((await client.listOcrLanguages()).languages).toEqual([{ code: 'eng' }]);
+
+      const futureExp = Math.floor(Date.now() / 1000) + 600;
+      const signed = await FileFairyClient.signUrl({
+        baseUrl: BASE_URL,
+        baseId: 'su_ts_1',
+        secret: 'ts-signing-secret-xyz',
+        job: { tasks: { src: { operation: 'import/url', url: 'https://example.org/a.png' } } },
+        cacheKey: 'k1',
+        exp: futureExp,
+        inline: true,
+      });
+      const signedUrl = new URL(signed.url);
+      const verified = verifySignedUrlSignature({
+        baseId: 'su_ts_1',
+        signingSecret: 'ts-signing-secret-xyz',
+        rawJobParam: signedUrl.searchParams.get('job'),
+        signature: signedUrl.searchParams.get('s'),
+        cacheKey: signedUrl.searchParams.get('cache_key'),
+        exp: signedUrl.searchParams.get('exp'),
+      });
+      expect(verified.ok).toBe(true);
     });
   });
 });
