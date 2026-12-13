@@ -25,7 +25,7 @@ RUN npm ci --include=dev --ignore-scripts
 # Copy configuration and source files
 COPY tsconfig.json ./
 COPY src/ ./src/
-COPY scripts/erase-account.ts scripts/backfill-dlq-index.ts scripts/set-account-tier.ts scripts/confirm-account-email.ts scripts/grant-test-credits.ts scripts/set-account-suspension.ts scripts/cancel-job.ts scripts/count-accounts.ts scripts/grant-event-credits.ts ./scripts/
+COPY scripts/build-bundles.mjs scripts/erase-account.ts scripts/backfill-dlq-index.ts scripts/set-account-tier.ts scripts/confirm-account-email.ts scripts/grant-test-credits.ts scripts/set-account-suspension.ts scripts/cancel-job.ts scripts/count-accounts.ts scripts/grant-event-credits.ts ./scripts/
 
 RUN npm run build:worker
 
