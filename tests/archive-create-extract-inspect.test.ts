@@ -319,6 +319,38 @@ describe('WP-45: Archive Creation, Selective Extraction, Inspection, and Multi-V
       bogusEocd.writeUInt16LE(2, 10);
       bogusEocd.writeUInt32LE(999, 16);
       await expect(inspectArchive(bogusEocd, { filename: 'broken-cd.zip' })).rejects.toThrow(ConversionFailedError);
+
+      // Fake EOCD embedded in trailing garbage (commentLen does not reach EOF) must fail closed.
+      const fakeEocdTrailing = Buffer.concat([
+        Buffer.from('garbage123'),
+        Buffer.from([0x50, 0x4b, 0x05, 0x06]),
+        Buffer.alloc(18),
+        Buffer.alloc(50, 0x41),
+      ]);
+      await expect(inspectArchive(fakeEocdTrailing, { filename: 'fake-eocd.zip' })).rejects.toThrow(ConversionFailedError);
+
+      // Contradictory EOCD (declaredEntries=0 with non-zero cdSize) must fail closed.
+      const contradictoryEocd = Buffer.alloc(22);
+      contradictoryEocd.writeUInt32LE(0x06054b50, 0);
+      contradictoryEocd.writeUInt32LE(100, 12);
+      await expect(inspectArchive(contradictoryEocd, { filename: 'contradictory.zip' })).rejects.toThrow(ConversionFailedError);
+
+      // Garbage containing PK\x03\x04 with invalid nameLen/compMethod must not fabricate an "unknown" entry.
+      const fakeLfh = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(30, 0x41)]);
+      await expect(inspectArchive(fakeLfh, { filename: 'fake-lfh.zip' })).rejects.toThrow(ConversionFailedError);
+
+      // Valid SFX ZIP (stub prefix before archive) resolves central directory via directoryEnd - cdSize.
+      const sfxZip = Buffer.concat([Buffer.alloc(128, 0x90), realZip.buffer]);
+      const sfxInfo = await inspectArchive(sfxZip, { filename: 'sfx.zip' });
+      expect(sfxInfo.format).toBe('zip');
+      expect(sfxInfo.totalEntries).toBeGreaterThanOrEqual(1);
+      expect(sfxInfo.entries.some((e) => e.name === 'salvage.txt')).toBe(true);
+    });
+
+    it('fails closed on spoofed non-RAR/non-7z containers even when 7-Zip CLI is present', async () => {
+      const arArchive = Buffer.from('!<arch>\nhello.txt/      0           0     0     100644  5         `\nworld\n', 'ascii');
+      await expect(inspectArchive(arArchive, { filename: 'spoof.rar' })).rejects.toThrow(ConversionFailedError);
+      await expect(inspectArchive(arArchive, { filename: 'spoof.7z' })).rejects.toThrow(ConversionFailedError);
     });
 
     it('fails closed in pure-TS RAR and TAR inspection on corrupt, spoofed, and truncated inputs while accepting valid empty archives', async () => {
@@ -344,6 +376,14 @@ describe('WP-45: Archive Creation, Selective Extraction, Inspection, and Multi-V
         validMain.writeUInt16LE(13, 5);
         const trailingGarbageRar4 = Buffer.concat([Buffer.from('Rar!\x1a\x07\x00', 'latin1'), validMain, Buffer.from([0xde, 0xad, 0xbe])]);
         await expect(inspectArchive(trailingGarbageRar4, { filename: 'trailing.rar' })).rejects.toThrow(ConversionFailedError);
+
+        // RAR4 with marker + MAIN_HEAD only (missing ENDARC) and unknown block type 0xFF must fail closed.
+        const mainOnlyRar4 = Buffer.concat([Buffer.from('Rar!\x1a\x07\x00', 'latin1'), validMain]);
+        await expect(inspectArchive(mainOnlyRar4, { filename: 'main-only.rar' })).rejects.toThrow(ConversionFailedError);
+
+        const badBlockType = Buffer.from([0x11, 0x22, 0xff, 0x00, 0x00, 0x07, 0x00]);
+        const unknownBlockRar4 = Buffer.concat([Buffer.from('Rar!\x1a\x07\x00', 'latin1'), validMain, badBlockType]);
+        await expect(inspectArchive(unknownBlockRar4, { filename: 'unknown-block.rar' })).rejects.toThrow(ConversionFailedError);
 
         const validEmptyRar = storedRar([]);
         const emptyRarInfo = await inspectArchive(validEmptyRar, { filename: 'empty.rar' });

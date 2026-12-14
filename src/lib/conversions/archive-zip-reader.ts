@@ -848,29 +848,36 @@ export async function trySalvageZipLocalHeader(
   }
 }
 
-/** Reads standard or Zip64 EOCD entry count and central directory offset. */
+/** Reads standard or Zip64 EOCD entry count, central directory size, offset, and end boundary. */
 export function readZipCentralDirectoryLocation(
   buffer: Buffer,
   eocdOffset: number
-): { declaredEntries: number; cdOffset: number } {
+): { declaredEntries: number; cdSize: number; cdOffset: number; directoryEnd: number } {
   const declaredEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const cdSize = buffer.readUInt32LE(eocdOffset + 12);
   const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
   if (eocdOffset < 20 || buffer.readUInt32LE(eocdOffset - 20) !== 0x07064b50) {
-    return { declaredEntries, cdOffset };
+    return { declaredEntries, cdSize, cdOffset, directoryEnd: eocdOffset };
   }
 
-  const zip64EocdOffset = Number(buffer.readBigUInt64LE(eocdOffset - 12));
-  if (
-    buffer.length < 56 ||
-    zip64EocdOffset < 0 ||
-    zip64EocdOffset > buffer.length - 56 ||
-    buffer.readUInt32LE(zip64EocdOffset) !== 0x06064b50
-  ) {
-    return { declaredEntries, cdOffset };
+  const locatorAt = eocdOffset - 20;
+  const zip64EocdOffset = Number(buffer.readBigUInt64LE(locatorAt + 8));
+  let recordAt = -1;
+  for (const candidate of [zip64EocdOffset, locatorAt - 56]) {
+    if (candidate < 0 || candidate + 56 > locatorAt) continue;
+    if (buffer.readUInt32LE(candidate) === 0x06064b50) {
+      recordAt = candidate;
+      break;
+    }
+  }
+  if (recordAt < 0) {
+    return { declaredEntries, cdSize, cdOffset, directoryEnd: eocdOffset };
   }
 
   return {
-    declaredEntries: Number(buffer.readBigUInt64LE(zip64EocdOffset + 32)),
-    cdOffset: Number(buffer.readBigUInt64LE(zip64EocdOffset + 48)),
+    declaredEntries: Number(buffer.readBigUInt64LE(recordAt + 32)),
+    cdSize: Number(buffer.readBigUInt64LE(recordAt + 40)),
+    cdOffset: Number(buffer.readBigUInt64LE(recordAt + 48)),
+    directoryEnd: recordAt,
   };
 }

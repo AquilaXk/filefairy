@@ -162,15 +162,34 @@ const ZIP_UNIX_HOST = 3;
 const ZIP_EXTERNAL_ATTR_MODE_SHIFT = 16;
 const ZIP_VERSION_MADE_BY_HOST_SHIFT = 8;
 
+const MAX_ZIP_COMPRESSION_METHOD = 99;
+
 function findZipEocdOffset(buffer: Buffer): number {
   const maxScan = Math.min(buffer.length, 65535 + 22);
   const startScan = buffer.length - maxScan;
   for (let i = buffer.length - 22; i >= startScan; i--) {
-    if (buffer[i] === 0x50 && buffer[i + 1] === 0x4b && buffer[i + 2] === 0x05 && buffer[i + 3] === 0x06) {
+    if (
+      buffer[i] === 0x50 &&
+      buffer[i + 1] === 0x4b &&
+      buffer[i + 2] === 0x05 &&
+      buffer[i + 3] === 0x06 &&
+      i + 22 + buffer.readUInt16LE(i + 20) === buffer.length
+    ) {
       return i;
     }
   }
   return -1;
+}
+
+function isZipCentralDirHeader(buffer: Buffer, pos: number): boolean {
+  return (
+    pos >= 0 &&
+    pos + 46 <= buffer.length &&
+    buffer[pos] === 0x50 &&
+    buffer[pos + 1] === 0x4b &&
+    buffer[pos + 2] === 0x01 &&
+    buffer[pos + 3] === 0x02
+  );
 }
 
 function readZip64ExtraSizes(
@@ -212,21 +231,23 @@ function decodeDosDateTimeIso(modTime: number, modDate: number): string {
 }
 
 function inspectZipCentralDirectory(buffer: Buffer, eocdOffset: number): { entries: ArchiveEntryMetadata[]; isEncrypted: boolean } {
-  const { declaredEntries, cdOffset } = readZipCentralDirectoryLocation(buffer, eocdOffset);
+  const { declaredEntries, cdSize, cdOffset, directoryEnd } = readZipCentralDirectoryLocation(buffer, eocdOffset);
   if (declaredEntries > ARCHIVE_SECURITY_LIMITS.MAX_FILES) {
     assertArchiveFileCount(ARCHIVE_SECURITY_LIMITS.MAX_FILES, ARCHIVE_SECURITY_LIMITS.MAX_FILES);
+  }
+  if (cdSize > directoryEnd || (declaredEntries === 0 && cdSize > 0)) {
+    throw new ConversionFailedError('Invalid ZIP archive: central directory bounds in EOCD are inconsistent.');
   }
 
   const entries: ArchiveEntryMetadata[] = [];
   let isEncryptedArchive = false;
+  // Standard ZIP places central directory at cdOffset; SFX ZIP shifts it by prefix length to directoryEnd - cdSize.
+  const shiftedStart = directoryEnd - cdSize;
   let pos = cdOffset;
-  while (
-    pos + 46 <= buffer.length &&
-    buffer[pos] === 0x50 &&
-    buffer[pos + 1] === 0x4b &&
-    buffer[pos + 2] === 0x01 &&
-    buffer[pos + 3] === 0x02
-  ) {
+  if (!isZipCentralDirHeader(buffer, pos) && cdSize > 0 && shiftedStart >= cdOffset && isZipCentralDirHeader(buffer, shiftedStart)) {
+    pos = shiftedStart;
+  }
+  while (isZipCentralDirHeader(buffer, pos)) {
     assertArchiveFileCount(entries.length, ARCHIVE_SECURITY_LIMITS.MAX_FILES);
     const isEncrypted = (buffer.readUInt16LE(pos + 8) & 1) !== 0;
     if (isEncrypted) isEncryptedArchive = true;
@@ -279,16 +300,21 @@ function inspectZipLocalHeaders(buffer: Buffer): { entries: ArchiveEntryMetadata
   while (pos + 30 <= buffer.length) {
     const nextPos = buffer.indexOf(PK_LOCAL_HEADER_MAGIC, pos);
     if (nextPos === -1 || nextPos + 30 > buffer.length) break;
-    assertArchiveFileCount(entries.length, ARCHIVE_SECURITY_LIMITS.MAX_FILES);
     pos = nextPos;
+    const compMethod = buffer.readUInt16LE(pos + 8);
+    const nameLen = buffer.readUInt16LE(pos + 26);
+    const extraLen = buffer.readUInt16LE(pos + 28);
+    if (nameLen === 0 || compMethod > MAX_ZIP_COMPRESSION_METHOD || pos + 30 + nameLen + extraLen > buffer.length) {
+      pos += 4;
+      continue;
+    }
+    assertArchiveFileCount(entries.length, ARCHIVE_SECURITY_LIMITS.MAX_FILES);
     const isEncrypted = (buffer.readUInt16LE(pos + 6) & 1) !== 0;
     if (isEncrypted) isEncryptedArchive = true;
     const crc = buffer.readUInt32LE(pos + 14);
     const compSize = buffer.readUInt32LE(pos + 18);
     const uncompSize = buffer.readUInt32LE(pos + 22);
-    const nameLen = buffer.readUInt16LE(pos + 26);
-    const extraLen = buffer.readUInt16LE(pos + 28);
-    const name = pos + 30 + nameLen <= buffer.length ? buffer.toString('utf-8', pos + 30, pos + 30 + nameLen) : 'unknown';
+    const name = buffer.toString('utf-8', pos + 30, pos + 30 + nameLen);
     entries.push({
       name,
       uncompressedSize: uncompSize,
@@ -473,6 +499,9 @@ async function inspectArchiveVia7zCli(buffer: Buffer, format: '7z' | 'rar', p7z:
 }
 
 async function inspect7zBuffer(buffer: Buffer, password?: string, signal?: AbortSignal): Promise<InspectionBody> {
+  if (!isSevenZipArchive(buffer)) {
+    throw new ConversionFailedError('Invalid 7z archive: signature mismatch.');
+  }
   const p7z = get7zBinaryPath();
   if (p7z) {
     return await inspectArchiveVia7zCli(buffer, '7z', p7z, password, signal);
@@ -518,6 +547,8 @@ async function inspect7zBuffer(buffer: Buffer, password?: string, signal?: Abort
 
 const RAR4_MARKER_BYTES = 7;
 const RAR4_MAIN_HEADER_MIN_BYTES = 13;
+const RAR4_MIN_BLOCK_TYPE = 0x72;
+const RAR4_MAX_BLOCK_TYPE = 0x7b;
 
 function isRar4Buffer(buffer: Buffer): boolean {
   return buffer.length >= RAR4_MARKER_BYTES && isRarArchive(buffer) && buffer[6] === 0x00;
@@ -551,6 +582,10 @@ function readRar4MainHeaderEnd(buffer: Buffer): number {
 }
 
 async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: AbortSignal): Promise<InspectionBody> {
+  if (!isRarArchive(buffer)) {
+    throw new ConversionFailedError('Invalid RAR archive: signature mismatch.');
+  }
+
   // Fast byte-level inspection for RAR header encryption (MHD_PASSWORD flag)
   if (buffer.length >= 14 && isRar4Buffer(buffer)) {
     const headType = buffer[9];
@@ -578,6 +613,12 @@ async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: Abor
     if (!block) {
       if (entries.length === 0) {
         throw new ConversionFailedError('Invalid RAR archive: malformed or truncated block header.');
+      }
+      break;
+    }
+    if (block.headType < RAR4_MIN_BLOCK_TYPE || block.headType > RAR4_MAX_BLOCK_TYPE) {
+      if (entries.length === 0) {
+        throw new ConversionFailedError('Invalid RAR archive: unrecognized block type.');
       }
       break;
     }
@@ -619,8 +660,8 @@ async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: Abor
     }
   }
 
-  if (entries.length === 0 && !sawEndArc && offset < buffer.length) {
-    throw new ConversionFailedError('Invalid RAR archive: truncated trailing block data.');
+  if (entries.length === 0 && !sawEndArc) {
+    throw new ConversionFailedError('Invalid RAR archive: missing end-of-archive header.');
   }
 
   const totalUncompressedBytes = entries.reduce((acc, e) => acc + e.uncompressedSize, 0);
