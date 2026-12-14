@@ -22,13 +22,14 @@ import {
   readBoundedNodeStream,
   safeLeafFilenameOf,
 } from '../src/lib/storage/byos-browser-import';
-import { StorageSizeLimitError } from '../src/lib/storage/adapters/adapter-interface';
+import { StorageSizeLimitError, StorageTimeoutError } from '../src/lib/storage/adapters/adapter-interface';
 import { Readable } from 'node:stream';
 import { toolAccepts } from '../src/hooks/useToolRun';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
 import { protectPdf } from '../src/lib/conversions/pdf-postprocess/protect';
 import { openPasswordOption, sealPasswordOption } from '../src/lib/queue/option-secrets';
+import * as waitForJobModule from '../src/lib/queue/wait-for-job';
 import { webToolResourceFormat } from '../src/lib/queue/wait-for-job';
 import { conversionQueue, processConversionJob, resourceQueues } from '../src/lib/queue/conversion-queue';
 import { Worker } from '../src/lib/queue/bullmq-engine';
@@ -37,7 +38,7 @@ import { getFfmpegPath } from '../src/lib/conversions/media';
 import { readMetadata } from '../src/lib/jobs/metadata/read';
 import { writeMetadata } from '../src/lib/jobs/metadata/write';
 import { extractPrefillMetadataFields, normalizeWebToolMetadataEdits } from '../src/lib/tools/web-tool-ops';
-import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
+import { ConversionFailedError, EngineMissingError, type ConversionJobData, type ConversionJobResult } from '../src/lib/types';
 import sharp from 'sharp';
 import { parseConverterSlug } from '../src/lib/slug-parser';
 import { credentialsVault, S3_DEV_ENDPOINT_ALLOWLIST_ENV, storageProvider } from '../src/lib/storage';
@@ -1383,6 +1384,116 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
         })
       );
       expect(pdfUnsupportedRes.status).toBe(422);
+
+      // Array equality in normalizeWebToolMetadataEdits and fallback read groups for non-PDF/image/media extensions.
+      expect(
+        normalizeWebToolMetadataEdits('report.pdf', {
+          Author: ['Alice', 'Bob'] as unknown as string,
+          Artist: ['Alice', 'Bob'] as unknown as string,
+        })
+      ).toEqual({ Author: ['Alice', 'Bob'] });
+      expect(
+        extractPrefillMetadataFields({
+          schemaVersion: 1,
+          File: { FileTypeExtension: 'mkv' },
+          Media: { Title: 'Container Clip', Comment: 'Fallback Note' },
+        })
+      ).toEqual({ Title: 'Container Clip', Description: 'Fallback Note' });
+
+      // Route error mapping for EngineMissingError (503) and StorageServiceError (503).
+      const dispatchSpy = vi.spyOn(waitForJobModule, 'dispatchSyncMetadataInspection');
+      try {
+        dispatchSpy.mockRejectedValueOnce(new EngineMissingError('ffprobe missing'));
+        const engForm = new FormData();
+        engForm.append('file', new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' }), 'deck.pdf');
+        const engRes = await editMetadataInspectPost(
+          new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+            method: 'POST',
+            headers: { 'x-forwarded-for': '198.51.100.240' },
+            body: engForm,
+          })
+        );
+        expect(engRes.status).toBe(503);
+
+        dispatchSpy.mockRejectedValueOnce(new StorageTimeoutError(5000, 's3'));
+        const storForm = new FormData();
+        storForm.append('file', new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' }), 'deck.pdf');
+        const storRes = await editMetadataInspectPost(
+          new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+            method: 'POST',
+            headers: { 'x-forwarded-for': '198.51.100.241' },
+            body: storForm,
+          })
+        );
+        expect(storRes.status).toBe(503);
+      } finally {
+        dispatchSpy.mockRestore();
+      }
+
+      // Queue-only dispatch fails closed when worker omits metadataReport, and cancels cleanly on client abort.
+      while (openWorkers.length > 0) {
+        await openWorkers.pop()!.close();
+      }
+      openWorkers.push(
+        new Worker<ConversionJobData, ConversionJobResult>(
+          [resourceQueues.light, resourceQueues.cpu],
+          async (job) => ({
+            jobId: job.id,
+            status: 'completed',
+            resultKey: '',
+            downloadUrl: '',
+            filename: 'deck.pdf',
+            mimeType: 'application/json',
+            size: 0,
+            durationMs: 1,
+          }),
+          { concurrency: 1 }
+        )
+      );
+      await expect(
+        waitForJobModule.dispatchSyncMetadataInspection({
+          buffer: pdfBytes,
+          filename: 'deck.pdf',
+          userId: 'u-meta-err',
+          tier: 'paid',
+          deadlineAt: Date.now() + 10_000,
+        })
+      ).rejects.toBeInstanceOf(ConversionFailedError);
+
+      while (openWorkers.length > 0) {
+        await openWorkers.pop()!.close();
+      }
+      const abortCtrl = new AbortController();
+      openWorkers.push(
+        new Worker<ConversionJobData, ConversionJobResult>(
+          [resourceQueues.light, resourceQueues.cpu],
+          async (job) => {
+            abortCtrl.abort();
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            return {
+              jobId: job.id,
+              status: 'completed',
+              resultKey: '',
+              downloadUrl: '',
+              filename: 'deck.pdf',
+              mimeType: 'application/json',
+              size: 0,
+              durationMs: 1,
+            };
+          },
+          { concurrency: 1 }
+        )
+      );
+      await expect(
+        waitForJobModule.dispatchSyncMetadataInspection({
+          buffer: pdfBytes,
+          filename: 'deck.pdf',
+          userId: 'u-meta-abort',
+          tier: 'paid',
+          signal: abortCtrl.signal,
+          deadlineAt: Date.now() + 10_000,
+        })
+      ).rejects.toThrow();
     } finally {
       while (openWorkers.length > 0) {
         await openWorkers.pop()!.close();
