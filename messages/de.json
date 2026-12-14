@@ -1663,7 +1663,7 @@
       "prefixLabel": "Präfix (optional)",
       "directoryLabel": "Verzeichnis (optional)",
       "optionsJsonLabel": "Aufgabenoptionen als JSON (optional)",
-      "optionsJsonPlaceholder": "'{\"quality\": 85}'"
+      "optionsJsonPlaceholder": "z. B. {sample}"
     },
     "run": {
       "button": "Auftrag starten",

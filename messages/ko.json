@@ -1698,7 +1698,7 @@
       "prefixLabel": "경로 접두사 (선택)",
       "directoryLabel": "폴더 경로 (선택)",
       "optionsJsonLabel": "작업 옵션 JSON (선택)",
-      "optionsJsonPlaceholder": "'{\"quality\": 85}'"
+      "optionsJsonPlaceholder": "예: {sample}"
     },
     "run": {
       "button": "작업 실행",

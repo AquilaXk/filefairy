@@ -240,7 +240,7 @@ function TaskCardOutputFields({
           <input
             id={`${baseId}-opts`}
             type="text"
-            placeholder={t('optionsJsonPlaceholder')}
+            placeholder={t('optionsJsonPlaceholder', { sample: '{"quality": 85}' })}
             value={task.optionsJson}
             onChange={(event) => onChange({ optionsJson: event.target.value })}
             className={`${INPUT_CLASS} font-mono`}

@@ -1663,7 +1663,7 @@
       "prefixLabel": "Prefijo (opcional)",
       "directoryLabel": "Directorio (opcional)",
       "optionsJsonLabel": "Opciones de tarea JSON (opcional)",
-      "optionsJsonPlaceholder": "'{\"quality\": 85}'"
+      "optionsJsonPlaceholder": "p. ej., {sample}"
     },
     "run": {
       "button": "Ejecutar trabajo",

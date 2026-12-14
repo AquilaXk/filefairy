@@ -1663,7 +1663,7 @@
       "prefixLabel": "Préfixe (optionnel)",
       "directoryLabel": "Répertoire (optionnel)",
       "optionsJsonLabel": "Options de tâche JSON (optionnel)",
-      "optionsJsonPlaceholder": "'{\"quality\": 85}'"
+      "optionsJsonPlaceholder": "ex. {sample}"
     },
     "run": {
       "button": "Exécuter la tâche",
