@@ -16,14 +16,23 @@ export const WEB_TOOLS = [
   'protect',
   'unlock',
   'watermark',
+  'watermark-image',
+  'watermark-video',
   'extract-pages',
   'delete-pages',
+  'reorder-pages',
   'sign-pdf',
   'redact-pdf',
   'edit-metadata',
   'create-thumbnail',
+  'media-package',
 ] as const;
 export type WebTool = (typeof WEB_TOOLS)[number];
+
+/** True for the PDF, image, and video watermark web tools that share watermark options and image attachments. */
+export function isWatermarkTool(tool: WebTool): boolean {
+  return tool === 'watermark' || tool === 'watermark-image' || tool === 'watermark-video';
+}
 
 /** The fewest files a merge takes: with one there is nothing to join. */
 export const MIN_MERGE_FILES = 2;
@@ -94,9 +103,17 @@ export interface WebToolOptions {
   };
   extractPages?: { pages?: string; password?: string; confirmEditRights?: boolean };
   deletePages?: { pages?: string; password?: string; confirmEditRights?: boolean };
+  reorder?: { order?: string; password?: string; confirmEditRights?: boolean };
   sign?: PdfSignOptions & { password?: string; confirmEditRights?: boolean };
   redact?: PdfRedactOptions & { password?: string; confirmEditRights?: boolean };
   metadata?: { set?: MetadataEditsMap; password?: string; confirmEditRights?: boolean };
+  packaging?: {
+    format?: 'hls' | 'dash';
+    segmentSeconds?: number;
+    segmentType?: 'ts' | 'fmp4';
+    videoCodec?: 'h264' | 'hevc' | 'vp9' | 'av1';
+    audioCodec?: 'aac' | 'opus';
+  };
   thumbnail?: {
     format?: 'png' | 'jpg' | 'webp';
     width?: number;
@@ -116,6 +133,7 @@ export function defaultToolOptions(tool: WebTool): WebToolOptions {
   if (tool === 'rotate') return { rotate: { rotation: 90 } };
   if (tool === 'create-thumbnail') return { thumbnail: { format: 'png', width: 320, height: 320, fit: 'inside' } };
   if (tool === 'redact-pdf') return { redact: { preset: 'pii', stripMetadata: true } };
+  if (tool === 'media-package') return { packaging: { format: 'hls', segmentSeconds: 6, segmentType: 'ts' } };
   return {};
 }
 
@@ -127,11 +145,15 @@ export const TOOLS_WITH_OPTIONS: ReadonlySet<WebTool> = new Set<WebTool>([
   'delete-pages',
   'edit-metadata',
   'extract-pages',
+  'media-package',
   'protect',
   'redact-pdf',
+  'reorder-pages',
   'rotate',
   'sign-pdf',
   'split',
   'unlock',
   'watermark',
+  'watermark-image',
+  'watermark-video',
 ]);

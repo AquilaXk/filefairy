@@ -20,6 +20,7 @@ import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { eraseOwnedFile } from '@/lib/storage/retention-service';
 import { dispatchSyncWebTool, webToolResourceFormat, type SyncWebToolResult } from '@/lib/queue/wait-for-job';
 import { storeExtractedEntries } from '@/lib/tools/queued-tool-runner';
+import { isWatermarkTool } from '@/lib/tools/tool-names';
 import {
   assertToolInput,
   assertToolUploadMetadata,
@@ -117,7 +118,7 @@ async function runTool(req: NextRequest, caller: User, tool: WebTool, unit: Rese
       if (oversize) return oversize;
     }
     assertToolUploadMetadata(tool, uploads);
-    const attachments = tool === 'watermark' ? await readWatermarkImageAttachment(body.form) : undefined;
+    const attachments = isWatermarkTool(tool) ? await readWatermarkImageAttachment(body.form) : undefined;
     const options = parseToolOptions(tool, formText(body.form, 'options'), attachments);
     trace.keepPrivate(uploads.map((upload) => upload.name), {});
     const files: WebToolFile[] = await Promise.all(

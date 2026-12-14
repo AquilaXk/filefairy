@@ -1,7 +1,7 @@
 import { ConversionFailedError } from '../types';
 import { serverRefusal } from '../conversion-failure';
 import { SINGLE_REQUEST_FILE_MAX_BYTES, UPLOAD_PART_MAX_BYTES } from '../plan-limits';
-import { MAX_TOOL_FILES, type WebTool, type WebToolOptions } from './tool-names';
+import { isWatermarkTool, MAX_TOOL_FILES, type WebTool, type WebToolOptions } from './tool-names';
 import type { StoredToolJobResult } from './tool-job-store';
 
 /** A file of a tool's answer, ready to download from `url`. */
@@ -62,10 +62,17 @@ export function resultNameOf(tool: WebTool, firstFileName: string, options: WebT
       return `${base}-unlocked.pdf`;
     case 'watermark':
       return `${base}-watermarked.pdf`;
+    case 'watermark-image':
+    case 'watermark-video': {
+      const ext = firstFileName.split('.').pop()?.toLowerCase() || (tool === 'watermark-image' ? 'png' : 'mp4');
+      return `${base}-watermarked.${ext}`;
+    }
     case 'extract-pages':
       return `${base}-extracted.pdf`;
     case 'delete-pages':
       return `${base}-deleted.pdf`;
+    case 'reorder-pages':
+      return `${base}-reordered.pdf`;
     case 'sign-pdf':
       return `${base}-signed.pdf`;
     case 'redact-pdf':
@@ -74,6 +81,8 @@ export function resultNameOf(tool: WebTool, firstFileName: string, options: WebT
       return firstFileName;
     case 'create-thumbnail':
       return `${base}-thumbnail.${options.thumbnail?.format ?? 'png'}`;
+    case 'media-package':
+      return `${base}-${options.packaging?.format ?? 'hls'}.zip`;
   }
 }
 
@@ -330,7 +339,7 @@ export async function runToolRequest(
   const form = new FormData();
   for (const file of files) form.append('files', file);
   let serializedOptions = options;
-  if (tool === 'watermark' && typeof options.watermark?.image === 'string' && options.watermark.image.length > 0) {
+  if (isWatermarkTool(tool) && typeof options.watermark?.image === 'string' && options.watermark.image.length > 0) {
     const decoded = decodeWatermarkImageBlob(options.watermark.image, options.watermark.imageType);
     if (decoded) {
       form.append('watermarkImage', decoded.blob, decoded.filename);

@@ -46,10 +46,16 @@ function toolOf(kind: ParsedSlug['copy']['kind']): WebTool | undefined {
       return 'unlock';
     case 'watermarkPdf':
       return 'watermark';
+    case 'watermarkImage':
+      return 'watermark-image';
+    case 'watermarkVideo':
+      return 'watermark-video';
     case 'extractPdfPages':
       return 'extract-pages';
     case 'deletePdfPages':
       return 'delete-pages';
+    case 'reorderPdfPages':
+      return 'reorder-pages';
     case 'signPdf':
       return 'sign-pdf';
     case 'redactPdf':
@@ -58,6 +64,8 @@ function toolOf(kind: ParsedSlug['copy']['kind']): WebTool | undefined {
       return 'edit-metadata';
     case 'createThumbnail':
       return 'create-thumbnail';
+    case 'mediaPackage':
+      return 'media-package';
     default:
       return undefined;
   }

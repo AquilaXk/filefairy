@@ -3,6 +3,7 @@ import { FORMAT_REGISTRY, getAvailableTargetFormats } from '@/lib/registry';
 import { otherFormats } from '@/lib/format-aliases';
 import type { FormatCategory } from '@/lib/types';
 import type { AppLocale } from '@/i18n/routing';
+import { PAGE_TOOL_SLUGS, type PageToolKind } from '@/lib/slug-info-pages';
 import type { ParsedSlug, SlugName } from '@/lib/slug-parser';
 import {
   computeVisibleSections,
@@ -97,6 +98,10 @@ function introOf(lead: string, related: readonly string[], relatedSentence: (for
   return [lead, ...last].join(' ');
 }
 
+function isPageToolKind(kind: string): kind is PageToolKind {
+  return Object.hasOwn(PAGE_TOOL_SLUGS, kind);
+}
+
 /**
  * The title and description of a slug page in the page's language. A converter page says what it converts and which other
  * formats the registry converts its source to; an image, video or audio pair page also names what the options of that pair
@@ -104,6 +109,9 @@ function introOf(lead: string, related: readonly string[], relatedSentence: (for
  */
 export function localizeSlugCopy(t: SlugCopyTranslator, parsed: ParsedSlug, locale: AppLocale): LocalizedSlugCopy {
   const { copy, sourceFormat: source, targetFormat: target } = parsed;
+  if (isPageToolKind(copy.kind)) {
+    return { title: t(`${copy.kind}.title`), description: t(`${copy.kind}.description`) };
+  }
   switch (copy.kind) {
     case 'info':
       return { title: t(`info.${copy.page}.title`), description: t(`info.${copy.page}.description`) };
@@ -140,20 +148,6 @@ export function localizeSlugCopy(t: SlugCopyTranslator, parsed: ParsedSlug, loca
       return { title: t('merge.title', { format: copy.format.toUpperCase() }), description: t('merge.description', { format: copy.format.toUpperCase() }) };
     case 'compress':
       return { title: t('compress.title', { format: copy.format.toUpperCase() }), description: t('compress.description', { format: copy.format.toUpperCase() }) };
-    case 'archiveCreate':
-    case 'archiveExtract':
-    case 'splitPdf':
-    case 'rotatePdf':
-    case 'protectPdf':
-    case 'unlockPdf':
-    case 'watermarkPdf':
-    case 'extractPdfPages':
-    case 'deletePdfPages':
-    case 'signPdf':
-    case 'redactPdf':
-    case 'editMetadata':
-    case 'createThumbnail':
-      return { title: t(`${copy.kind}.title`), description: t(`${copy.kind}.description`) };
     case 'saveWebsiteAsPdf':
       return { title: t('saveWebsiteAsPdf.title'), description: t('saveWebsiteAsPdf.description') };
     case 'websiteScreenshot':

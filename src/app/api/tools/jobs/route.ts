@@ -28,7 +28,7 @@ import { readObjectHeader } from '@/lib/storage/object-header';
 import { assertNotSpoofedObject } from '@/lib/security/file-guard';
 import { hasLiveQueueWorker, isQueueOnlyWebMode, waitForRecyclingWorker } from '@/lib/queue/worker-presence';
 import { publicErrorFailureMessage, typedFailureProblem } from '@/lib/api/typed-failure-response';
-import { MAX_TOOL_FILES, WEB_TOOLS, type WebTool } from '@/lib/tools/tool-names';
+import { isWatermarkTool, MAX_TOOL_FILES, WEB_TOOLS, type WebTool } from '@/lib/tools/tool-names';
 import { loadQueuedToolFiles, storeQueuedToolOutput } from '@/lib/tools/queued-tool-runner';
 import {
   attachToolJobInputs,
@@ -104,7 +104,7 @@ async function parseMultipartJobInputs(
     if (oversize) return oversize;
   }
   assertToolUploadMetadata(toolName, uploads);
-  const attachments = toolName === 'watermark' ? await readWatermarkImageAttachment(body.form) : undefined;
+  const attachments = isWatermarkTool(toolName) ? await readWatermarkImageAttachment(body.form) : undefined;
 
   const inlineFiles: WebToolFile[] = await Promise.all(
     uploads.map(async (file) => ({ name: file.name, buffer: Buffer.from(await file.arrayBuffer()) }))
@@ -144,7 +144,7 @@ async function parseJsonJobInputs(
     return codedRefusal(400, 'unsupported_tool', `Unsupported tool: "${rawTool}".`);
   }
   const bodyBytes = Buffer.byteLength(read.text, 'utf8');
-  if (toolName !== 'watermark' && bodyBytes > SMALL_REQUEST_BODY_MAX_BYTES) {
+  if (!isWatermarkTool(toolName) && bodyBytes > SMALL_REQUEST_BODY_MAX_BYTES) {
     return createProblemDetailsResponse(
       413,
       `This request carries ${bodyBytes} bytes, over the ${SMALL_REQUEST_BODY_MAX_BYTES} this route takes as JSON.`,

@@ -100,6 +100,9 @@ describe('what a tool run is called and starts with', () => {
       thumbnail: { format: 'png', width: 320, height: 320, fit: 'inside' },
     });
     expect(defaultToolOptions('redact-pdf')).toEqual({ redact: { preset: 'pii', stripMetadata: true } });
+    expect(defaultToolOptions('media-package')).toEqual({
+      packaging: { format: 'hls', segmentSeconds: 6, segmentType: 'ts' },
+    });
     expect([...TOOLS_WITH_OPTIONS].sort()).toEqual([
       'archive-create',
       'archive-extract',
@@ -107,13 +110,17 @@ describe('what a tool run is called and starts with', () => {
       'delete-pages',
       'edit-metadata',
       'extract-pages',
+      'media-package',
       'protect',
       'redact-pdf',
+      'reorder-pages',
       'rotate',
       'sign-pdf',
       'split',
       'unlock',
       'watermark',
+      'watermark-image',
+      'watermark-video',
     ]);
   });
 
@@ -127,12 +134,16 @@ describe('what a tool run is called and starts with', () => {
       'protect-pdf',
       'unlock-pdf',
       'watermark-pdf',
+      'watermark-image',
+      'watermark-video',
       'extract-pdf-pages',
       'delete-pdf-pages',
+      'reorder-pdf-pages',
       'sign-pdf',
       'redact-pdf',
       'edit-metadata',
       'create-thumbnail',
+      'package-media',
     ].map((slug) => parseConverterSlug(slug)?.canonicalPath);
     expect(paths).toEqual([
       '/merge-pdf',
@@ -143,20 +154,23 @@ describe('what a tool run is called and starts with', () => {
       '/protect-pdf',
       '/unlock-pdf',
       '/watermark-pdf',
+      '/watermark-image',
+      '/watermark-video',
       '/extract-pdf-pages',
       '/delete-pdf-pages',
+      '/reorder-pdf-pages',
       '/sign-pdf',
       '/redact-pdf',
       '/edit-metadata',
       '/create-thumbnail',
+      '/package-media',
     ]);
     expect(WEB_TOOLS).toHaveLength(paths.length);
   });
 
-  it('keeps non-reference archive-inspect, zip-repair, and reorder-pdf-pages out of web tool slugs', () => {
+  it('keeps non-reference archive-inspect and zip-repair out of web tool slugs', () => {
     expect(parseConverterSlug('inspect-archive')).toBeNull();
     expect(parseConverterSlug('repair-zip')).toBeNull();
-    expect(parseConverterSlug('reorder-pdf-pages')).toBeNull();
   });
 });
 

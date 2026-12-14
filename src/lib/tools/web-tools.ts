@@ -3,9 +3,12 @@ import {
   create7zArchiveAsync,
   createTarArchive,
   createZipArchive,
+  reorderPdfPages,
   rotatePdfPages,
   splitPdfPages,
 } from '../conversions';
+import { IMAGE_WATERMARK_FORMATS } from '../conversions/image-watermark';
+import { VIDEO_WATERMARK_FORMATS } from '../conversions/video-watermark';
 import { ARCHIVE_SECURITY_LIMITS } from '../conversions/archive';
 import { ARCHIVE_COMPRESSION_LEVEL_DEFAULT } from '../conversions/archive-compression-level';
 import { gzipInBlocks } from '../conversions/deflate-blocks';
@@ -19,6 +22,7 @@ import { SINGLE_REQUEST_FILE_MAX_BYTES } from '../plan-limits';
 import { getFormatByExtension } from '../registry';
 import { assertNotSpoofedFile } from '../security/file-guard';
 import {
+  isWatermarkTool,
   MAX_EXTRACTED_BYTES,
   MAX_EXTRACTED_ENTRIES,
   MAX_TOOL_ATTACHMENT_OPTIONS_CHARS,
@@ -32,18 +36,25 @@ import {
 import {
   createThumbnailOptionsOf,
   editMetadataOptionsOf,
+  MEDIA_PACKAGE_INPUT_EXTENSIONS,
+  mediaPackageOptionsOf,
   parseWatermarkImageFields,
   redactPdfOptionsOf,
+  reorderPagesOptionsOf,
   runCreateThumbnailTool,
   runEditMetadataTool,
+  runImageWatermarkTool,
+  runMediaPackageTool,
   runRedactPdfTool,
   runSignPdfTool,
+  runVideoWatermarkTool,
   signPdfOptionsOf,
 } from './web-tool-ops';
 import type { ConversionRefusalCode } from '../refusal-codes';
 import {
   ConversionFailedError,
   type PdfProtectOptions,
+  type PdfReorderOptions,
   type PdfRotateOptions,
   type PdfRotationDegrees,
   type PdfWatermarkOptions,
@@ -140,12 +151,16 @@ const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'protect',
   'unlock',
   'watermark',
+  'watermark-image',
+  'watermark-video',
   'extract-pages',
   'delete-pages',
+  'reorder-pages',
   'sign-pdf',
   'redact-pdf',
   'edit-metadata',
   'create-thumbnail',
+  'media-package',
 ]);
 
 function extensionOfName(name: string): string {
@@ -203,6 +218,27 @@ function expectedExtension(tool: WebTool, name: string): { extension?: string; k
     return {
       extension: supported ? ext : undefined,
       kind: 'an image, video, or document that converts to PNG',
+    };
+  }
+  if (tool === 'media-package') {
+    const ext = extensionOfName(name);
+    return {
+      extension: MEDIA_PACKAGE_INPUT_EXTENSIONS.has(ext) ? ext : undefined,
+      kind: `a supported media file (${[...MEDIA_PACKAGE_INPUT_EXTENSIONS].join(', ').toUpperCase()})`,
+    };
+  }
+  if (tool === 'watermark-image') {
+    const ext = extensionOfName(name);
+    return {
+      extension: IMAGE_WATERMARK_FORMATS.has(ext) ? ext : undefined,
+      kind: `a supported image (${[...IMAGE_WATERMARK_FORMATS].join(', ').toUpperCase()})`,
+    };
+  }
+  if (tool === 'watermark-video') {
+    const ext = extensionOfName(name);
+    return {
+      extension: VIDEO_WATERMARK_FORMATS.has(ext) ? ext : undefined,
+      kind: `a supported video (${[...VIDEO_WATERMARK_FORMATS].join(', ').toUpperCase()})`,
     };
   }
   return { extension: pdfExtensionOf(name), kind: 'a PDF' };
@@ -426,6 +462,8 @@ function resolveParsedTarget(value: unknown, fallback: Record<string, unknown>, 
 function emptyOptionsForTool(tool: WebTool): WebToolOptions {
   if (tool === 'rotate') return rotateOptionsOf(undefined, {});
   if (tool === 'create-thumbnail') return createThumbnailOptionsOf({}, refuseOptions);
+  if (tool === 'media-package') return mediaPackageOptionsOf({}, refuseOptions);
+  if (tool === 'reorder-pages') return reorderPagesOptionsOf({}, { password: undefined, confirmEditRights: false }, pageSpecOf, refuseOptions);
   if (tool === 'sign-pdf') return signPdfOptionsOf({}, { password: undefined, confirmEditRights: false }, refuseOptions);
   if (tool === 'redact-pdf') return redactPdfOptionsOf({}, { password: undefined, confirmEditRights: false }, pageSpecOf, refuseOptions);
   if (tool === 'edit-metadata') return editMetadataOptionsOf({}, { password: undefined, confirmEditRights: false }, refuseOptions);
@@ -447,6 +485,8 @@ const TOOL_OPTION_PARSERS: Record<WebTool, ToolOptionParser> = {
   protect: (parsed) => protectOptionsOf(parsed.protect, parsed),
   unlock: (parsed) => unlockOptionsOf(parsed.unlock, parsed),
   watermark: (parsed) => watermarkOptionsOf(parsed.watermark, parsed),
+  'watermark-image': (parsed) => watermarkOptionsOf(parsed.watermark, parsed),
+  'watermark-video': (parsed) => watermarkOptionsOf(parsed.watermark, parsed),
   'extract-pages': (parsed) => {
     const hasCamel = parsed.extractPages !== undefined;
     return pageOpsOptionsOf('extract-pages', hasCamel ? 'extractPages' : 'extract-pages', hasCamel ? parsed.extractPages : parsed['extract-pages'], parsed);
@@ -454,6 +494,10 @@ const TOOL_OPTION_PARSERS: Record<WebTool, ToolOptionParser> = {
   'delete-pages': (parsed) => {
     const hasCamel = parsed.deletePages !== undefined;
     return pageOpsOptionsOf('delete-pages', hasCamel ? 'deletePages' : 'delete-pages', hasCamel ? parsed.deletePages : parsed['delete-pages'], parsed);
+  },
+  'reorder-pages': (parsed) => {
+    const target = resolveParsedTarget(parsed.reorder ?? parsed['reorder-pages'], parsed, 'reorder');
+    return reorderPagesOptionsOf(target, pdfAccessOptionsOf(target, parsed), pageSpecOf, refuseOptions);
   },
   'sign-pdf': (parsed) => {
     const target = resolveParsedTarget(parsed.sign ?? parsed['sign-pdf'], parsed, 'sign');
@@ -470,6 +514,10 @@ const TOOL_OPTION_PARSERS: Record<WebTool, ToolOptionParser> = {
   'create-thumbnail': (parsed) => {
     const target = resolveParsedTarget(parsed.thumbnail ?? parsed['create-thumbnail'], parsed, 'thumbnail');
     return createThumbnailOptionsOf(target, refuseOptions);
+  },
+  'media-package': (parsed) => {
+    const target = resolveParsedTarget(parsed.packaging ?? parsed['media-package'], parsed, 'packaging');
+    return mediaPackageOptionsOf(target, refuseOptions);
   },
   'archive-extract': (parsed) => (typeof parsed.password === 'string' ? { password: parsed.password } : {}),
   merge: (parsed) => (typeof parsed.password === 'string' ? { password: parsed.password } : {}),
@@ -502,13 +550,13 @@ export function parseToolOptions(
   attachments?: ToolOptionAttachments
 ): WebToolOptions {
   if (!raw) {
-    if (tool === 'watermark' && attachments?.watermarkImageBase64) {
+    if (isWatermarkTool(tool) && attachments?.watermarkImageBase64) {
       return watermarkOptionsOf(undefined, {}, attachments);
     }
     return emptyOptionsForTool(tool);
   }
   const limit =
-    tool === 'watermark' || tool === 'sign-pdf' ? MAX_TOOL_ATTACHMENT_OPTIONS_CHARS : MAX_TOOL_OPTIONS_CHARS;
+    isWatermarkTool(tool) || tool === 'sign-pdf' ? MAX_TOOL_ATTACHMENT_OPTIONS_CHARS : MAX_TOOL_OPTIONS_CHARS;
   if (raw.length > limit) refuseOptions(`The "options" field may be at most ${limit} characters.`);
   let parsed: unknown;
   try {
@@ -517,7 +565,7 @@ export function parseToolOptions(
     refuseOptions('Invalid JSON format for "options" parameter.');
   }
   if (!isPlainObject(parsed)) refuseOptions('The "options" field must be a JSON object.');
-  if (tool === 'watermark' && attachments?.watermarkImageBase64) {
+  if (isWatermarkTool(tool) && attachments?.watermarkImageBase64) {
     return watermarkOptionsOf(parsed.watermark, parsed, attachments);
   }
   return TOOL_OPTION_PARSERS[tool](parsed);
@@ -585,6 +633,7 @@ function listedEntries(extracted: readonly { filename: string; buffer: Buffer }[
 function nestedPdfAccessOf(tool: WebTool, options: WebToolOptions): { password?: string; confirmEditRights?: boolean } | undefined {
   if (tool === 'extract-pages') return options.extractPages;
   if (tool === 'delete-pages') return options.deletePages;
+  if (tool === 'reorder-pages') return options.reorder;
   if (tool === 'watermark') return options.watermark;
   if (tool === 'sign-pdf') return options.sign;
   if (tool === 'redact-pdf') return options.redact;
@@ -643,10 +692,26 @@ export async function runWebTool(
       return fileOutput(`${base}-unlocked.pdf`, 'application/pdf', await unlockPdf(first.buffer, access));
     case 'watermark':
       return fileOutput(`${base}-watermarked.pdf`, 'application/pdf', await applyPdfWatermark(first.buffer, options.watermark as PdfWatermarkOptions, access));
+    case 'watermark-image': {
+      const srcExt = expectedExtension('watermark-image', first.name).extension ?? extensionOfName(first.name);
+      const out = await runImageWatermarkTool(first.buffer, first.name, srcExt, options);
+      return fileOutput(out.filename, out.mimeType, out.buffer);
+    }
+    case 'watermark-video': {
+      const srcExt = expectedExtension('watermark-video', first.name).extension ?? extensionOfName(first.name);
+      const out = await runVideoWatermarkTool(first.buffer, first.name, srcExt, options, signal);
+      return fileOutput(out.filename, out.mimeType, out.buffer);
+    }
     case 'extract-pages':
       return fileOutput(`${base}-extracted.pdf`, 'application/pdf', await extractPdfPages(first.buffer, options.extractPages?.pages ?? options.pages ?? '1', access));
     case 'delete-pages':
       return fileOutput(`${base}-deleted.pdf`, 'application/pdf', await deletePdfPages(first.buffer, options.deletePages?.pages ?? options.pages ?? '1', access));
+    case 'reorder-pages':
+      return fileOutput(
+        `${base}-reordered.pdf`,
+        'application/pdf',
+        await reorderPdfPages(first.buffer, { order: options.reorder?.order ?? options.pages ?? '1' } as PdfReorderOptions, access)
+      );
     case 'sign-pdf': {
       const out = await runSignPdfTool(first.buffer, base, options, access, signal);
       return fileOutput(out.filename, out.mimeType, out.buffer);
@@ -662,6 +727,11 @@ export async function runWebTool(
     case 'create-thumbnail': {
       const srcExt = expectedExtension('create-thumbnail', first.name).extension ?? extensionOfName(first.name);
       const out = await runCreateThumbnailTool(first.buffer, first.name, srcExt, options, signal);
+      return fileOutput(out.filename, out.mimeType, out.buffer);
+    }
+    case 'media-package': {
+      const srcExt = expectedExtension('media-package', first.name).extension ?? extensionOfName(first.name);
+      const out = await runMediaPackageTool(first.buffer, first.name, srcExt, options, signal);
       return fileOutput(out.filename, out.mimeType, out.buffer);
     }
   }

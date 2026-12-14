@@ -569,6 +569,7 @@
         "actions": "Actions"
       },
       "pair": "{src} to {tgt}",
+      "previewLabel": "Preview {name}",
       "downloadLabel": "Download {name}",
       "expiresIn": "Deleted {when}",
       "expiresSoon": "Deleted soon",
@@ -1041,12 +1042,16 @@
           "protect": "Protect PDF",
           "unlock": "Unlock PDF",
           "watermark": "Watermark PDF",
+          "watermarkImage": "Watermark image",
+          "watermarkVideo": "Watermark video",
           "extractPages": "Extract pages",
           "deletePages": "Delete pages",
+          "reorderPages": "Reorder PDF pages",
           "signPdf": "Sign PDF",
           "redactPdf": "Redact PDF",
           "editMetadata": "Edit metadata",
           "createThumbnail": "Create thumbnail",
+          "mediaPackage": "Package media (HLS/DASH)",
           "captureWebsite": "Website capture"
         },
         "pair": "{from} to {to}",
@@ -1446,6 +1451,26 @@
         "fileInputLabel": "Select a file to generate a thumbnail",
         "heading": "Select a file to create a thumbnail",
         "selectFile": "Select File"
+      },
+      "reorderPdfPages": {
+        "fileInputLabel": "Select a PDF to reorder pages",
+        "heading": "Select the PDF to reorder pages",
+        "selectFile": "Select File"
+      },
+      "mediaPackage": {
+        "fileInputLabel": "Select a video or audio file to package",
+        "heading": "Select media to package for HLS or DASH",
+        "selectFile": "Select File"
+      },
+      "watermarkImage": {
+        "fileInputLabel": "Select an image to watermark",
+        "heading": "Select an image to watermark",
+        "selectFile": "Select File"
+      },
+      "watermarkVideo": {
+        "fileInputLabel": "Select a video to watermark",
+        "heading": "Select a video to watermark",
+        "selectFile": "Select File"
       }
     },
     "dropzone": {
@@ -1456,6 +1481,7 @@
       "sourcesMenu": "File sources",
       "fromDevice": "From Device",
       "fromUrl": "From URL",
+      "fromCloudStorage": "From Cloud Storage",
       "autoDeleted": "Files deleted automatically",
       "paidCredits": "Credits from your package or subscription",
       "dailyCredits": "{count, plural, one {# credit} other {# credits}} a day"
@@ -1658,8 +1684,17 @@
       "outputFormatPlaceholder": "pdf",
       "filenameLabel": "Output filename (optional)",
       "filenamePlaceholder": "output.pdf",
+      "savedCredentialLabel": "Saved storage credential",
+      "savedCredentialCustom": "Custom credential ref",
       "credentialRefLabel": "Stored credential ref (optional)",
       "credentialRefPlaceholder": "cred_...",
+      "uploadIdLabel": "Upload ID",
+      "storageKeyLabel": "Storage key (optional)",
+      "objectKeyLabel": "Object key (optional)",
+      "remotePathLabel": "Remote file path (optional)",
+      "maxObjectsLabel": "Max objects (optional)",
+      "entriesLabel": "Archive entries (comma-separated, optional)",
+      "entriesPlaceholder": "docs/report.pdf, images/logo.png",
       "prefixLabel": "Prefix (optional)",
       "directoryLabel": "Directory (optional)",
       "optionsJsonLabel": "Task options JSON (optional)",
@@ -1975,12 +2010,16 @@
       "protect": "Protect",
       "unlock": "Unlock",
       "watermark": "Watermark",
+      "watermark-image": "Watermark image",
+      "watermark-video": "Watermark video",
       "extract-pages": "Extract pages",
       "delete-pages": "Delete pages",
+      "reorder-pages": "Reorder pages",
       "sign-pdf": "Sign PDF",
       "redact-pdf": "Redact PDF",
       "edit-metadata": "Save metadata",
-      "create-thumbnail": "Create thumbnail"
+      "create-thumbnail": "Create thumbnail",
+      "media-package": "Package media"
     },
     "running": "Working on it",
     "cancel": "Cancel",
@@ -1997,6 +2036,7 @@
       "needWatermark": "Enter watermark text in Options",
       "needWatermarkImage": "Select a PNG or JPEG watermark image in Options",
       "needPages": "Enter the page range in Options",
+      "needOrder": "Enter the page order in Options",
       "needSignCredentials": "Provide a PKCS#12 file or PEM credentials in Options",
       "needRedactTargets": "Choose a preset or enter patterns in Options",
       "needMetadataFields": "Set at least one metadata field in Options",
@@ -2159,6 +2199,27 @@
         "hint": "1-3,5",
         "help": "Comma-separated page numbers or ranges."
       },
+      "reorder": {
+        "label": "Page order",
+        "hint": "3,1,2",
+        "help": "Comma-separated page numbers or ranges in the new order. Unlisted pages follow in original order."
+      },
+      "packaging": {
+        "format": "Streaming format",
+        "formats": {
+          "hls": "HLS (.m3u8)",
+          "dash": "MPEG-DASH (.mpd)"
+        },
+        "segmentType": "Segment container",
+        "segments": {
+          "ts": "MPEG-TS (.ts)",
+          "fmp4": "Fragmented MP4 (CMAF)"
+        },
+        "segmentSeconds": "Segment duration (s)",
+        "videoCodec": "Video codec",
+        "audioCodec": "Audio codec",
+        "auto": "Automatic"
+      },
       "password": {
         "label": "Password",
         "hint": "Password (if encrypted)"
@@ -2185,12 +2246,16 @@
     "protectPdf": "Protect PDF",
     "unlockPdf": "Unlock PDF",
     "watermarkPdf": "Watermark PDF",
+    "watermarkImage": "Watermark Image",
+    "watermarkVideo": "Watermark Video",
     "extractPdfPages": "Extract PDF Pages",
     "deletePdfPages": "Delete PDF Pages",
+    "reorderPdfPages": "Reorder PDF Pages",
     "signPdf": "Sign PDF",
     "redactPdf": "Redact PDF",
     "editMetadata": "Edit Metadata",
     "createThumbnail": "Create Thumbnail",
+    "mediaPackage": "Package Media (HLS/DASH)",
     "saveWebsiteAsPdf": "Save Website as PDF",
     "websitePngScreenshot": "Website PNG Screenshot",
     "websiteJpgScreenshot": "Website JPG Screenshot",
@@ -2340,6 +2405,22 @@
       "title": "Create Thumbnail",
       "description": "Generate resized PNG, JPG, or WebP thumbnails from images, videos, or documents online."
     },
+    "reorderPdfPages": {
+      "title": "Reorder PDF Pages",
+      "description": "Rearrange the pages of a PDF document into any custom order online."
+    },
+    "mediaPackage": {
+      "title": "Package Media for HLS & DASH",
+      "description": "Segment video or audio files into HLS or MPEG-DASH streaming playlists packaged in a ZIP archive."
+    },
+    "watermarkImage": {
+      "title": "Watermark Image",
+      "description": "Add text or PNG/JPEG image watermarks to PNG, JPG, WebP, or TIFF images online."
+    },
+    "watermarkVideo": {
+      "title": "Watermark Video",
+      "description": "Add text or PNG/JPEG image watermarks to MP4, WebM, MOV, or MKV videos online."
+    },
     "saveWebsiteAsPdf": {
       "title": "Save Website as PDF",
       "description": "Save a public web page as a PDF from its address."
@@ -2401,7 +2482,30 @@
     "fetching": "Fetching...",
     "submit": "Load File",
     "invalidUrl": "Enter a full link that starts with http:// or https://.",
-    "networkError": "The link is not valid or the connection dropped. Check it and try again."
+    "networkError": "The link is not valid or the connection dropped. Check it and try again.",
+    "byos": {
+      "heading": "Add File from Cloud Storage",
+      "intro": "Select a file of up to {size} from your saved S3, GCS, Azure Blob, SFTP, WebDAV, or Swift credentials",
+      "close": "Close dialog",
+      "loadingCredentials": "Loading saved storage credentials...",
+      "signInRequired": "Sign in to pick files from your saved cloud storage credentials.",
+      "signInAction": "Sign in",
+      "loadCredentialsFailed": "Could not load saved storage credentials. Try again.",
+      "noCredentials": "No saved cloud storage credentials yet. Add one in your Dashboard first.",
+      "manageCredentials": "Open Dashboard",
+      "credentialLabel": "Saved storage credential",
+      "prefixLabel": "Prefix or directory (optional)",
+      "browse": "List files",
+      "listing": "Listing...",
+      "emptyFolder": "No files found under this prefix or directory.",
+      "keyLabel": "Object key or remote file path",
+      "cancel": "Cancel",
+      "submit": "Load File",
+      "importing": "Importing...",
+      "listFailed": "Could not list files from this storage credential.",
+      "importFailed": "Could not import the selected file. Check the path and try again.",
+      "tooLarge": "The selected file exceeds the {size} browser import limit."
+    }
   },
   "userNav": {
     "dashboard": "Dashboard",

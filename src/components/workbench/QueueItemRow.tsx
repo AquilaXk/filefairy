@@ -17,7 +17,7 @@ import { FormatIcon } from './FormatIcon';
 import { unconvertibleReason } from './queue-item-convertibility';
 import FormatPickerButton from './FormatPickerButton';
 import { QuotaExhaustedActions } from './QuotaExhaustedActions';
-import { ResultPreviewModal, isSafePreviewUrl, resolvePreviewKind } from './ResultPreviewModal';
+import { ResultPreviewModal, canPreviewResult } from './ResultPreviewModal';
 
 export interface QueueItemRowProps {
   item: ConversionQueueItem;
@@ -103,7 +103,7 @@ function RowStatusDisplay({ item, isBusy }: Readonly<{ item: ConversionQueueItem
   if (isBusy) return <RowProgress item={item} />;
   if (item.status === 'completed') {
     const filename = resolveCompletedDownloadFilename(item);
-    const canPreview = Boolean(item.resultUrl && isSafePreviewUrl(item.resultUrl) && resolvePreviewKind(item.targetFormat));
+    const canPreview = canPreviewResult(item.targetFormat, item.resultUrl);
     return (
       <div className="flex items-center gap-2.5">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-success"><span aria-hidden="true" className="size-1.5 rounded-full bg-success" />{t('done')}</span>

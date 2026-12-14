@@ -38,6 +38,7 @@ export const TOOL_GROUPS = [
       { key: 'rotatePdf', href: '/rotate-pdf' },
       { key: 'extractPdfPages', href: '/extract-pdf-pages' },
       { key: 'deletePdfPages', href: '/delete-pdf-pages' },
+      { key: 'reorderPdfPages', href: '/reorder-pdf-pages' },
       { key: 'protectPdf', href: '/protect-pdf' },
       { key: 'unlockPdf', href: '/unlock-pdf' },
       { key: 'watermarkPdf', href: '/watermark-pdf' },
@@ -73,6 +74,9 @@ export const TOOL_GROUPS = [
     links: [
       { key: 'editMetadata', href: '/edit-metadata' },
       { key: 'createThumbnail', href: '/create-thumbnail' },
+      { key: 'mediaPackage', href: '/package-media' },
+      { key: 'watermarkImage', href: '/watermark-image' },
+      { key: 'watermarkVideo', href: '/watermark-video' },
     ],
   },
 ] as const satisfies readonly ToolGroup[];

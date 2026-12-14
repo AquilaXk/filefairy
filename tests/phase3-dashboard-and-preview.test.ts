@@ -40,6 +40,9 @@ vi.mock('../src/components/Footer', () => ({ default: () => null }));
 const { default: DashboardPageView } = await import('../src/components/pages/DashboardPageView');
 const { default: JobBuilderPageView } = await import('../src/components/pages/JobBuilderPageView');
 const { default: ToolOptionsModal } = await import('../src/components/tools/ToolOptionsModal');
+const { ToolResultRow } = await import('../src/components/tools/ToolPageView');
+const { JobsHistoryPanel } = await import('../src/components/dashboard/JobsHistoryPanel');
+const { default: FileSourceButton } = await import('../src/components/workbench/FileSourceButton');
 const { default: QueueItemRow } = await import('../src/components/workbench/QueueItemRow');
 const { DEFAULT_TASKS_JSON } = await import('../src/components/dashboard/PresetCreateForm');
 const { validatePresetCreateInput } = await import('../src/lib/presets/validate-preset');
@@ -1036,5 +1039,174 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
       applyBtn.click();
     });
     expect(savedCalls.at(-1)?.thumbnail?.format).toBe('webp');
+  });
+
+  it('wires ResultPreviewModal into ToolResultRow and JobsHistoryPanel for safe formats only', async () => {
+    const toolContainer = mountDom(
+      createElement(
+        'div',
+        null,
+        createElement(ToolResultRow, {
+          file: { name: 'output.png', size: 1234, url: '/api/storage/file/output.png' },
+          label: 'output.png',
+        }),
+        createElement(ToolResultRow, {
+          file: { name: 'unsafe.html', size: 321, url: '/api/storage/file/unsafe.html' },
+          label: 'unsafe.html',
+        })
+      )
+    );
+    const toolPreviewBtns = toolContainer.querySelectorAll<HTMLButtonElement>('[data-testid="tool-result-preview-btn"]');
+    expect(toolPreviewBtns).toHaveLength(1);
+    await act(async () => {
+      toolPreviewBtns[0]!.click();
+    });
+    const toolDialog = toolContainer.querySelector<HTMLDialogElement>('dialog');
+    expect(toolDialog).not.toBeNull();
+    expect(toolDialog?.querySelector('img')?.getAttribute('src')).toBe('/api/storage/file/output.png?inline=1');
+
+    act(() => {
+      root?.unmount();
+      root = null;
+    });
+    toolContainer.remove();
+    host = null;
+
+    const dashContainer = mountDom(
+      createElement(JobsHistoryPanel, {
+        files: [
+          {
+            id: 'f1',
+            userId: 'u1',
+            fileName: 'report.pdf',
+            fromFormat: 'docx',
+            toFormat: 'pdf',
+            size: 2048,
+            downloadUrl: '/api/storage/file/results/report.pdf',
+            createdAt: 1_700_000_000_000,
+            expiresAt: 1_700_000_600_000,
+            remainingSeconds: 600,
+          },
+          {
+            id: 'f2',
+            userId: 'u1',
+            fileName: 'page.html',
+            fromFormat: 'md',
+            toFormat: 'html',
+            size: 512,
+            downloadUrl: '/api/storage/file/results/page.html',
+            createdAt: 1_700_000_000_000,
+            expiresAt: 1_700_000_600_000,
+            remainingSeconds: 600,
+          },
+          {
+            id: 'f3',
+            userId: 'u1',
+            fileName: 'untrusted.pdf',
+            fromFormat: 'docx',
+            toFormat: 'pdf',
+            size: 1024,
+            downloadUrl: 'https://evil.example/untrusted.pdf',
+            createdAt: 1_700_000_000_000,
+            expiresAt: 1_700_000_600_000,
+            remainingSeconds: 600,
+          },
+        ],
+        deletingFileIds: [],
+        loading: false,
+        onRefresh: vi.fn(),
+        onDeleteFile: vi.fn(),
+      })
+    );
+    const dashPreviewBtns = dashContainer.querySelectorAll<HTMLButtonElement>('[data-testid="dashboard-file-preview-btn"]');
+    expect(dashPreviewBtns).toHaveLength(1);
+    await act(async () => {
+      dashPreviewBtns[0]!.click();
+    });
+    const dashDialog = dashContainer.querySelector<HTMLDialogElement>('dialog');
+    expect(dashDialog).not.toBeNull();
+    expect(dashDialog?.querySelector('iframe')?.getAttribute('src')).toBe('/api/storage/file/results/report.pdf?inline=1');
+  });
+
+  it('opens BYOS cloud-storage file picker from FileSourceButton, lists objects, and imports selected file', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/v1/storage/credentials') {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              credentials: [{ id: 'cred_s3_1', providerType: 's3', name: 'Team Bucket' }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url === '/api/storage/byos/list' && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              provider: 's3',
+              entries: [{ key: 'incoming/budget.pdf', size: 4096 }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url === '/api/storage/byos/import' && init?.method === 'POST') {
+          return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+            status: 200,
+            headers: { 'content-type': 'application/octet-stream', 'X-Filename': 'budget.pdf' },
+          });
+        }
+        return new Response('{}', { status: 404 });
+      })
+    );
+
+    const importedFiles: File[] = [];
+    const container = mountDom(
+      createElement(FileSourceButton, {
+        label: 'Select File',
+        variant: 'primary',
+        onPickDevice: vi.fn(),
+        onImportFile: (file) => importedFiles.push(file),
+      })
+    );
+
+    const toggleBtn = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+    await act(async () => {
+      toggleBtn.click();
+    });
+    const menuItems = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    expect(menuItems).toHaveLength(3);
+    await act(async () => {
+      menuItems[2]!.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const browseBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('List files')
+    )!;
+    await act(async () => {
+      browseBtn.click();
+    });
+
+    const fileRowBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('incoming/budget.pdf')
+    )!;
+    expect(fileRowBtn).toBeDefined();
+    await act(async () => {
+      fileRowBtn.click();
+    });
+
+    const submitBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => {
+      submitBtn.click();
+    });
+
+    expect(importedFiles).toHaveLength(1);
+    expect(importedFiles[0]?.name).toBe('budget.pdf');
+    expect(importedFiles[0]?.size).toBe(4);
   });
 });

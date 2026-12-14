@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { conversionFailureOf, type ConversionFailure } from '@/lib/conversion-failure';
+import { SINGLE_REQUEST_FILE_MAX_BYTES } from '@/lib/plan-limits';
 import { useBeforeUnloadWhileBusy } from '@/lib/queue-session-persistence';
 import { getFormatByExtension } from '@/lib/registry';
 import { releaseToolResult, runToolRequest, type ToolResult } from '@/lib/tools/tool-client';
-import { defaultToolOptions, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
+import { defaultToolOptions, type MetadataEditsMap, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
 
 export interface ToolFileItem {
   id: string;
@@ -17,6 +18,9 @@ export type ToolPhase = 'idle' | 'running' | 'done' | 'failed';
 const PDF_NAME = /\.pdf$/i;
 const ARCHIVE_NAME = /\.(?:zip|7z|rar|tar|tar\.gz|tgz|tar\.bz2|tbz2|tbz|tar\.xz|txz|tar\.zst|tzst|bz2|xz|zst|gz)$/i;
 const METADATA_WRITE_NAME = /\.(?:jpe?g|png|pdf|webp|tiff?|mp4|mp3)$/i;
+const IMAGE_WATERMARK_NAME = /\.(?:png|jpe?g|webp|tiff?)$/i;
+const VIDEO_WATERMARK_NAME = /\.(?:mp4|webm|mov|mkv)$/i;
+const MEDIA_PACKAGE_NAME = /\.(?:mp4|webm|mov|mkv|avi|m4v|mp3|aac|wav|flac|m4a|ogg|opus)$/i;
 /** The tools that take one file: a new file replaces the one before. */
 const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'archive-extract',
@@ -25,19 +29,26 @@ const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'protect',
   'unlock',
   'watermark',
+  'watermark-image',
+  'watermark-video',
   'extract-pages',
   'delete-pages',
+  'reorder-pages',
   'sign-pdf',
   'redact-pdf',
   'edit-metadata',
   'create-thumbnail',
+  'media-package',
 ]);
 
-/** Whether `tool` takes a file of this name: PDFs for PDF tools, archives for extract, containers for metadata, thumbnails, or anything for archive-create. */
+/** Whether `tool` takes a file of this name: PDFs for PDF tools, archives for extract, containers for metadata, images/videos for watermark/package/thumbnails, or anything for archive-create. */
 export function toolAccepts(tool: WebTool, name: string): boolean {
   if (tool === 'archive-create') return true;
   if (tool === 'archive-extract') return ARCHIVE_NAME.test(name);
   if (tool === 'edit-metadata') return METADATA_WRITE_NAME.test(name);
+  if (tool === 'watermark-image') return IMAGE_WATERMARK_NAME.test(name);
+  if (tool === 'watermark-video') return VIDEO_WATERMARK_NAME.test(name);
+  if (tool === 'media-package') return MEDIA_PACKAGE_NAME.test(name);
   if (tool === 'create-thumbnail') {
     const ext = name.split('.').pop()?.toLowerCase() ?? '';
     const def = getFormatByExtension(ext);
@@ -88,6 +99,38 @@ export function useToolRun(tool: WebTool) {
     controller.current?.abort();
     if (shown.current) releaseToolResult(shown.current);
   }, []);
+
+  const firstItemId = items[0]?.id;
+  const firstItemFile = items[0]?.file;
+  useEffect(() => {
+    if (tool !== 'edit-metadata' || !firstItemFile || firstItemFile.size === 0 || firstItemFile.size > SINGLE_REQUEST_FILE_MAX_BYTES) {
+      return;
+    }
+    const abort = new AbortController();
+    const form = new FormData();
+    form.append('file', firstItemFile);
+    void fetch('/api/tools/edit-metadata/inspect', { method: 'POST', body: form, signal: abort.signal })
+      .then((res) => (res.ok ? res.json().catch(() => null) : null))
+      .then((body: unknown) => {
+        if (abort.signal.aborted || !body || typeof body !== 'object') return;
+        const rawFields = (body as { fields?: unknown }).fields;
+        if (!rawFields || typeof rawFields !== 'object' || Array.isArray(rawFields)) return;
+        const prefill: MetadataEditsMap = {};
+        for (const [key, value] of Object.entries(rawFields as Record<string, unknown>)) {
+          if (typeof value === 'string' && value.trim()) prefill[key] = value.trim();
+        }
+        if (Object.keys(prefill).length === 0) return;
+        setOptions((current) => ({
+          ...current,
+          metadata: {
+            ...current.metadata,
+            set: { ...prefill, ...(current.metadata?.set ?? {}) },
+          },
+        }));
+      })
+      .catch(() => undefined);
+    return () => abort.abort();
+  }, [tool, firstItemId, firstItemFile]);
 
   const add = (files: File[]) => {
     const accepted = files.filter((file) => toolAccepts(tool, file.name));

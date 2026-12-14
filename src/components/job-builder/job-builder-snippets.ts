@@ -2,23 +2,43 @@ import type { NamedTask, NamedTaskMap } from '@/lib/jobs/named-tasks';
 
 export type BuilderOperationGroup = 'import' | 'process' | 'export';
 
+export type BuilderStorageProvider = 's3' | 'gcs' | 'azure-blob' | 'sftp' | 'webdav' | 'swift';
+
+export type BuilderStorageStyle = 'bucketPrefix' | 'pathDir' | 'bucketImport' | 'pathImport';
+
+export interface SavedStorageCredentialOption {
+  id: string;
+  providerType: string;
+  name?: string;
+}
+
 export interface BuilderOperationSpec {
   id: string;
   group: BuilderOperationGroup;
   needsUrl?: boolean;
   needsInlineFile?: boolean;
+  needsUpload?: boolean;
   acceptsInput?: boolean;
   multiInput?: boolean;
   acceptsOutputFormat?: boolean;
   acceptsFilename?: boolean;
   acceptsOptions?: boolean;
-  storageStyle?: 'bucketPrefix' | 'pathDir';
+  acceptsEntries?: boolean;
+  storageStyle?: BuilderStorageStyle;
+  providerType?: BuilderStorageProvider;
 }
 
 export const BUILDER_OPERATIONS: readonly BuilderOperationSpec[] = [
   { id: 'import/url', group: 'import', needsUrl: true, acceptsFilename: true },
+  { id: 'import/upload', group: 'import', needsUpload: true, acceptsFilename: true },
   { id: 'import/base64', group: 'import', needsInlineFile: true, acceptsFilename: true },
   { id: 'import/raw', group: 'import', needsInlineFile: true, acceptsFilename: true },
+  { id: 'import/s3', group: 'import', storageStyle: 'bucketImport', providerType: 's3' },
+  { id: 'import/gcs', group: 'import', storageStyle: 'bucketImport', providerType: 'gcs' },
+  { id: 'import/azure-blob', group: 'import', storageStyle: 'bucketImport', providerType: 'azure-blob' },
+  { id: 'import/sftp', group: 'import', storageStyle: 'pathImport', providerType: 'sftp' },
+  { id: 'import/webdav', group: 'import', storageStyle: 'pathImport', providerType: 'webdav' },
+  { id: 'import/swift', group: 'import', storageStyle: 'bucketImport', providerType: 'swift' },
   { id: 'capture/website', group: 'import', needsUrl: true, acceptsOutputFormat: true, acceptsFilename: true, acceptsOptions: true },
   { id: 'convert', group: 'process', acceptsInput: true, acceptsOutputFormat: true, acceptsFilename: true, acceptsOptions: true },
   { id: 'optimize', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
@@ -28,22 +48,55 @@ export const BUILDER_OPERATIONS: readonly BuilderOperationSpec[] = [
   { id: 'metadata', group: 'process', acceptsInput: true, acceptsFilename: true },
   { id: 'metadata/write', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
   { id: 'thumbnail', group: 'process', acceptsInput: true, acceptsOutputFormat: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'media.package', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
   { id: 'archive/create', group: 'process', acceptsInput: true, multiInput: true, acceptsOutputFormat: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'archive/extract', group: 'process', acceptsInput: true, acceptsEntries: true, acceptsOptions: true },
+  { id: 'pdf.watermark', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'pdf.protect', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'pdf.unlock', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'pdf.split-pages', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'pdf.extract-pages', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'pdf.delete-pages', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'pdf.reorder-pages', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'pdf.rotate-pages', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'pdf.sign', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
+  { id: 'pdf.redact', group: 'process', acceptsInput: true, acceptsFilename: true, acceptsOptions: true },
   { id: 'export/url', group: 'export', acceptsInput: true, acceptsFilename: true },
-  { id: 'export/s3', group: 'export', acceptsInput: true, storageStyle: 'bucketPrefix' },
-  { id: 'export/gcs', group: 'export', acceptsInput: true, storageStyle: 'bucketPrefix' },
-  { id: 'export/azure-blob', group: 'export', acceptsInput: true, storageStyle: 'bucketPrefix' },
-  { id: 'export/sftp', group: 'export', acceptsInput: true, storageStyle: 'pathDir' },
-  { id: 'export/webdav', group: 'export', acceptsInput: true, storageStyle: 'pathDir' },
-  { id: 'export/swift', group: 'export', acceptsInput: true, storageStyle: 'bucketPrefix' },
+  { id: 'export/s3', group: 'export', acceptsInput: true, storageStyle: 'bucketPrefix', providerType: 's3' },
+  { id: 'export/gcs', group: 'export', acceptsInput: true, storageStyle: 'bucketPrefix', providerType: 'gcs' },
+  { id: 'export/azure-blob', group: 'export', acceptsInput: true, storageStyle: 'bucketPrefix', providerType: 'azure-blob' },
+  { id: 'export/sftp', group: 'export', acceptsInput: true, storageStyle: 'pathDir', providerType: 'sftp' },
+  { id: 'export/webdav', group: 'export', acceptsInput: true, storageStyle: 'pathDir', providerType: 'webdav' },
+  { id: 'export/swift', group: 'export', acceptsInput: true, storageStyle: 'bucketPrefix', providerType: 'swift' },
 ];
 
 const OPERATION_MAP: ReadonlyMap<string, BuilderOperationSpec> = new Map(
   BUILDER_OPERATIONS.map((spec) => [spec.id, spec])
 );
+const DEFAULT_OPERATION_SPEC = OPERATION_MAP.get('convert')!;
 
 export function operationSpecOf(operation: string): BuilderOperationSpec {
-  return OPERATION_MAP.get(operation) ?? BUILDER_OPERATIONS[4];
+  return OPERATION_MAP.get(operation) ?? DEFAULT_OPERATION_SPEC;
+}
+
+/** Parses `GET /api/v1/storage/credentials` into selectable BYOS credential options. */
+export function parseSavedCredentialsResponse(body: unknown): SavedStorageCredentialOption[] {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return [];
+  const rawList = (body as { credentials?: unknown }).credentials;
+  if (!Array.isArray(rawList)) return [];
+  const items: SavedStorageCredentialOption[] = [];
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.id !== 'string' || !record.id.trim()) continue;
+    if (typeof record.providerType !== 'string' || !record.providerType.trim()) continue;
+    items.push({
+      id: record.id.trim(),
+      providerType: record.providerType.trim(),
+      ...(typeof record.name === 'string' && record.name.trim() ? { name: record.name.trim() } : {}),
+    });
+  }
+  return items;
 }
 
 export interface BuilderTaskItem {
@@ -59,6 +112,12 @@ export interface BuilderTaskItem {
   prefix: string;
   directory: string;
   optionsJson: string;
+  upload_id?: string;
+  storage_key?: string;
+  key?: string;
+  path?: string;
+  max_objects?: string;
+  entries?: string;
 }
 
 export const INITIAL_BUILDER_TASKS: readonly BuilderTaskItem[] = [
@@ -130,12 +189,54 @@ function parseTaskOptions(rawJson: string): Record<string, unknown> | undefined 
   return undefined;
 }
 
+function parsePositiveInt(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function parseEntryList(raw: string | undefined): string[] | undefined {
+  if (!raw) return undefined;
+  const parts = raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts : undefined;
+}
+
+function applyStorageFields(entry: NamedTask, task: BuilderTaskItem, style: BuilderStorageStyle): void {
+  if (task.credential_ref.trim()) entry.credential_ref = task.credential_ref.trim();
+  if (style === 'bucketPrefix') {
+    if (task.prefix.trim()) entry.prefix = task.prefix.trim();
+    return;
+  }
+  if (style === 'pathDir') {
+    if (task.directory.trim()) entry.directory = task.directory.trim();
+    return;
+  }
+  const maxObjects = parsePositiveInt(task.max_objects);
+  if (maxObjects !== undefined) entry.max_objects = maxObjects;
+  if (style === 'bucketImport') {
+    if (task.key?.trim()) entry.key = task.key.trim();
+    else if (task.prefix.trim()) entry.prefix = task.prefix.trim();
+    return;
+  }
+  if (task.path?.trim()) entry.path = task.path.trim();
+  else if (task.directory.trim()) entry.directory = task.directory.trim();
+}
+
 function buildNamedTaskEntry(task: BuilderTaskItem): NamedTask {
   const spec = operationSpecOf(task.operation);
   const entry: NamedTask = { operation: task.operation };
 
   if (spec.needsUrl && task.url.trim()) entry.url = task.url.trim();
   if (spec.needsInlineFile) entry.file = task.file;
+  if (spec.needsUpload) {
+    if (task.upload_id?.trim()) entry.upload_id = task.upload_id.trim();
+    else if (task.storage_key?.trim()) entry.storage_key = task.storage_key.trim();
+  }
   if (spec.acceptsInput) {
     const parsedInput = parseTaskInput(task.input, spec.multiInput);
     if (parsedInput !== undefined) entry.input = parsedInput;
@@ -146,14 +247,16 @@ function buildNamedTaskEntry(task: BuilderTaskItem): NamedTask {
   if (spec.acceptsFilename && task.filename.trim()) {
     entry.filename = task.filename.trim();
   }
+  if (spec.acceptsEntries) {
+    const entries = parseEntryList(task.entries);
+    if (entries) entry.entries = entries;
+  }
   if (spec.acceptsOptions) {
     const parsedOpts = parseTaskOptions(task.optionsJson);
     if (parsedOpts) entry.options = parsedOpts as NamedTask['options'];
   }
   if (spec.storageStyle) {
-    if (task.credential_ref.trim()) entry.credential_ref = task.credential_ref.trim();
-    if (spec.storageStyle === 'bucketPrefix' && task.prefix.trim()) entry.prefix = task.prefix.trim();
-    if (spec.storageStyle === 'pathDir' && task.directory.trim()) entry.directory = task.directory.trim();
+    applyStorageFields(entry, task, spec.storageStyle);
   }
   return entry;
 }

@@ -28,11 +28,7 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 ## Approved backlog (QA 2026-11-12: every Later and Waiting item is approved)
 - Engine choice, second step (entries 267, 543, and 545): install a second engine version when a pair needs it.
 - Run the first event credit campaign on or after 2026-12-13 (terms version naming event credits takes effect).
-- Extend `/job-builder` with the remaining 19 named-task operations (10 `pdf.*` operations, `import/upload`, BYOS `import/{s3,gcs,azure-blob,sftp,webdav,swift}`, `archive/extract`, and `media.package`) and a saved BYOS `credential_ref` selector backed by `GET /api/v1/storage/credentials`.
-- Wire `ResultPreviewModal` into web tool results (`ResultRow` in `src/components/tools/ToolPageView.tsx`) and dashboard converted files (`JobsHistoryPanel.tsx`).
-- Add dedicated web tool pages for `media.package` (HLS and DASH packaging) and `pdf.reorder-pages`, plus optional image/video watermark web tools and `/edit-metadata` prefill via `readMetadata`.
-- Add a saved BYOS cloud-storage file picker to `FileSourceButton.tsx` without external OAuth.
-- Expand `sdk/cli` subcommands (`presets`, `watched-sources`, `storage-credentials`, `sandbox-hashes`, `archives inspect`, `ocr-languages`) and add official SDKs for Go, PHP, Java, Ruby, and .NET.
+- Add official SDKs for Go, PHP, Java, Ruby, and .NET (`sdk/cli` subcommands for `presets`, `watched-sources`, `storage-credentials`, `sandbox-hashes`, `archives inspect`, and `ocr-languages` are now implemented).
 
 ## Deferred (QA 2026-12-14: Paddle billing deferred indefinitely)
 - Before Paddle billing goes on (entries 262 and 285): run one sandbox purchase of a package and one of a subscription end to end (account, the thirteen `PADDLE_` variables with the nine price ids, notification destination to `/api/billing/webhook` for subscription, transaction and adjustment events, CSP if one is added for `cdn.paddle.com` and checkout frames), then a refund of the package; check the webhook edge bucket (entry 277), whether an adjustment can arrive before its payment, whether the clock log stays silent, what the first hourly `[billing] reconcile` run reports against the sandbox lists, what `transaction.completed` carries in `details.totals.total` and `custom_data`, where `currentPeriodEnd` sits after a renewal and `subscriptions.update` of a switch (entry 285), and that `[billing] portal session failed` logs no authorization header or key.

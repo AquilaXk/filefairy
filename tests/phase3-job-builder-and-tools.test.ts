@@ -9,11 +9,21 @@ import { PDFDocument } from 'pdf-lib';
 import { NextRequest } from 'next/server';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  BUILDER_OPERATIONS,
   buildJobPayload,
   buildJobSnippet,
   collectDownloadUrls,
   INITIAL_BUILDER_TASKS,
+  parseSavedCredentialsResponse,
 } from '../src/components/job-builder/job-builder-snippets';
+import { NAMED_TASK_OPERATIONS, namedTasksToJobGraph } from '../src/lib/jobs/named-tasks';
+import {
+  isSafeRemotePathSegment,
+  readBoundedNodeStream,
+  safeLeafFilenameOf,
+} from '../src/lib/storage/byos-browser-import';
+import { StorageSizeLimitError } from '../src/lib/storage/adapters/adapter-interface';
+import { Readable } from 'node:stream';
 import { toolAccepts } from '../src/hooks/useToolRun';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
@@ -28,10 +38,17 @@ import { TOOLS_WITH_OPTIONS, WEB_TOOLS } from '../src/lib/tools/tool-names';
 import { WebToolRefusal, assertToolInput, parseToolOptions, runWebTool } from '../src/lib/tools/web-tools';
 import { POST as createThumbnailPost } from '../src/app/api/tools/create-thumbnail/route';
 import { POST as editMetadataPost } from '../src/app/api/tools/edit-metadata/route';
+import { POST as editMetadataInspectPost } from '../src/app/api/tools/edit-metadata/inspect/route';
+import { POST as mediaPackagePost } from '../src/app/api/tools/media-package/route';
+import { POST as reorderPagesPost } from '../src/app/api/tools/reorder-pages/route';
 import { POST as toolJobsPost } from '../src/app/api/tools/jobs/route';
 import { POST as redactPdfPost } from '../src/app/api/tools/redact-pdf/route';
 import { POST as signPdfPost } from '../src/app/api/tools/sign-pdf/route';
 import { POST as watermarkPost } from '../src/app/api/tools/watermark/route';
+import { POST as watermarkImagePost } from '../src/app/api/tools/watermark-image/route';
+import { POST as watermarkVideoPost } from '../src/app/api/tools/watermark-video/route';
+import { POST as byosListPost } from '../src/app/api/storage/byos/list/route';
+import { POST as byosImportPost } from '../src/app/api/storage/byos/import/route';
 
 // Minimal valid 1x1 transparent PNG (67 bytes).
 const TINY_PNG_BYTES = Buffer.from(
@@ -572,5 +589,232 @@ describe('Real OpenSSL PKCS#12 and PEM end-to-end integration for sign-pdf', () 
       expect(sealedSigned.buffer.toString('latin1')).toContain('/Type /Sig');
       expect(sealedSigned.buffer.toString('latin1')).toContain('/ByteRange');
     }
+  });
+});
+
+describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Prefill, and BYOS Bounds', () => {
+  it('covers 100% of NAMED_TASK_OPERATIONS in BUILDER_OPERATIONS and emits only allowed fields for every operation', () => {
+    const builderIds = BUILDER_OPERATIONS.map((spec) => spec.id).sort();
+    const backendIds = [...NAMED_TASK_OPERATIONS].sort();
+    expect(builderIds).toEqual(backendIds);
+    expect(builderIds).toHaveLength(39);
+
+    for (const spec of BUILDER_OPERATIONS) {
+      const payload = buildJobPayload(
+        [
+          {
+            id: 't1',
+            name: 'step-1',
+            operation: spec.id,
+            input: spec.acceptsInput ? 'upstream-1' : '',
+            output_format: spec.acceptsOutputFormat ? 'pdf' : '',
+            filename: spec.acceptsFilename ? 'out.pdf' : '',
+            url: spec.needsUrl ? 'https://example.com/a.pdf' : '',
+            file: spec.needsInlineFile ? 'hello' : '',
+            upload_id: spec.needsUpload ? 'upl_123' : '',
+            credential_ref: spec.storageStyle ? 'cred_abc' : '',
+            key: spec.storageStyle === 'bucketImport' ? 'docs/a.pdf' : '',
+            path: spec.storageStyle === 'pathImport' ? '/docs/a.pdf' : '',
+            prefix: spec.storageStyle === 'bucketPrefix' ? 'out/' : '',
+            directory: spec.storageStyle === 'pathDir' ? '/out' : '',
+            max_objects: spec.storageStyle === 'bucketImport' || spec.storageStyle === 'pathImport' ? '10' : '',
+            entries: spec.acceptsEntries ? 'a.txt, b.txt' : '',
+            optionsJson: spec.acceptsOptions ? '{"quality":85}' : '',
+          },
+        ],
+        ''
+      );
+      const translated = namedTasksToJobGraph(payload.tasks, { upl_123: 'uploads/u/a.pdf' });
+      const invalidFieldErrors = translated.ok
+        ? []
+        : translated.errors.filter((err) => err.code === 'INVALID_TASK_FIELD');
+      expect(invalidFieldErrors, `Disallowed field emitted for ${spec.id}`).toEqual([]);
+    }
+
+    expect(
+      parseSavedCredentialsResponse({
+        success: true,
+        credentials: [
+          { id: 'cred_1', providerType: 's3', name: 'Prod Bucket' },
+          { id: '', providerType: 's3' },
+          null,
+          { id: 'cred_2', providerType: 'sftp' },
+        ],
+      })
+    ).toEqual([
+      { id: 'cred_1', providerType: 's3', name: 'Prod Bucket' },
+      { id: 'cred_2', providerType: 'sftp' },
+    ]);
+  });
+
+  it('registers and executes reorder-pages, watermark-image, and edit-metadata inspect prefill with fail-closed validation', async () => {
+    expect(WEB_TOOLS).toContain('reorder-pages');
+    expect(WEB_TOOLS).toContain('media-package');
+    expect(WEB_TOOLS).toContain('watermark-image');
+    expect(WEB_TOOLS).toContain('watermark-video');
+
+    expect(parseConverterSlug('reorder-pdf-pages')?.copy).toEqual({ kind: 'reorderPdfPages' });
+    expect(parseConverterSlug('package-media')?.copy).toEqual({ kind: 'mediaPackage' });
+    expect(parseConverterSlug('watermark-image')?.copy).toEqual({ kind: 'watermarkImage' });
+    expect(parseConverterSlug('watermark-video')?.copy).toEqual({ kind: 'watermarkVideo' });
+
+    expect(resultNameOf('reorder-pages', 'slides.pdf', {})).toBe('slides-reordered.pdf');
+    expect(resultNameOf('media-package', 'clip.mp4', { packaging: { format: 'dash' } })).toBe('clip-dash.zip');
+    expect(resultNameOf('watermark-image', 'pic.webp', {})).toBe('pic-watermarked.webp');
+    expect(resultNameOf('watermark-video', 'clip.mkv', {})).toBe('clip-watermarked.mkv');
+
+    expect(toolAccepts('reorder-pages', 'slides.pdf')).toBe(true);
+    expect(toolAccepts('reorder-pages', 'slides.png')).toBe(false);
+    expect(toolAccepts('media-package', 'clip.mp4')).toBe(true);
+    expect(toolAccepts('media-package', 'notes.txt')).toBe(false);
+    expect(toolAccepts('watermark-image', 'pic.png')).toBe(true);
+    expect(toolAccepts('watermark-image', 'clip.mp4')).toBe(false);
+    expect(toolAccepts('watermark-video', 'clip.mp4')).toBe(true);
+    expect(toolAccepts('watermark-video', 'pic.png')).toBe(false);
+
+    expect(webToolResourceFormat('media-package', 'clip.mp4')).toBe('mp4');
+    expect(webToolResourceFormat('watermark-image', 'pic.png')).toBe('png');
+    expect(webToolResourceFormat('watermark-video', 'clip.mp4')).toBe('mp4');
+    expect(typeof reorderPagesPost).toBe('function');
+    expect(typeof mediaPackagePost).toBe('function');
+    expect(typeof watermarkImagePost).toBe('function');
+    expect(typeof watermarkVideoPost).toBe('function');
+
+    // Fail-closed option bounds
+    expect(() => parseToolOptions('reorder-pages', JSON.stringify({}))).toThrow(WebToolRefusal);
+    expect(() => parseToolOptions('media-package', JSON.stringify({ format: 'rtmp' }))).toThrow(WebToolRefusal);
+    expect(() => parseToolOptions('media-package', JSON.stringify({ format: 'hls', segmentSeconds: 999 }))).toThrow(
+      WebToolRefusal
+    );
+    const dashOpts = parseToolOptions('media-package', JSON.stringify({ format: 'dash', segmentType: 'ts', segmentSeconds: 4 }));
+    expect(dashOpts.packaging).toEqual({ format: 'dash', segmentType: 'fmp4', segmentSeconds: 4 });
+
+    // Real 3-page PDF reorder execution
+    const doc = await PDFDocument.create();
+    doc.addPage([200, 200]).drawText('Page One', { x: 10, y: 100, size: 12 });
+    doc.addPage([200, 200]).drawText('Page Two', { x: 10, y: 100, size: 12 });
+    doc.addPage([200, 200]).drawText('Page Three', { x: 10, y: 100, size: 12 });
+    doc.setTitle('Quarterly Review');
+    doc.setAuthor('FileFairy QA');
+    const threePagePdf = Buffer.from(await doc.save());
+
+    const reordered = await runWebTool(
+      'reorder-pages',
+      [{ name: 'deck.pdf', buffer: threePagePdf }],
+      parseToolOptions('reorder-pages', JSON.stringify({ order: '3,1,2' }))
+    );
+    expect(reordered.kind).toBe('file');
+    if (reordered.kind === 'file') {
+      expect(reordered.filename).toBe('deck-reordered.pdf');
+      const loaded = await PDFDocument.load(reordered.buffer);
+      expect(loaded.getPageCount()).toBe(3);
+    }
+
+    // Real PNG watermark-image execution
+    const wmImg = await runWebTool(
+      'watermark-image',
+      [{ name: 'photo.png', buffer: TINY_PNG_BYTES }],
+      parseToolOptions('watermark-image', JSON.stringify({ text: 'DRAFT', opacity: 0.5 }))
+    );
+    expect(wmImg.kind).toBe('file');
+    if (wmImg.kind === 'file') {
+      expect(wmImg.filename).toBe('photo-watermarked.png');
+      expect(wmImg.buffer.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    }
+
+    // POST /api/tools/edit-metadata/inspect prefill + fail-closed refusals
+    const inspectForm = new FormData();
+    inspectForm.append('file', new Blob([new Uint8Array(threePagePdf)], { type: 'application/pdf' }), 'deck.pdf');
+    const inspectRes = await editMetadataInspectPost(
+      new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '198.51.100.221' },
+        body: inspectForm,
+      })
+    );
+    expect(inspectRes.status).toBe(200);
+    const inspectJson = (await inspectRes.json()) as { success: boolean; fields: Record<string, string> };
+    expect(inspectJson.success).toBe(true);
+    expect(inspectJson.fields.Title).toBe('Quarterly Review');
+    expect(inspectJson.fields.Author).toBe('FileFairy QA');
+
+    const spoofForm = new FormData();
+    spoofForm.append('file', new Blob([Buffer.from('not-a-pdf')], { type: 'application/pdf' }), 'fake.pdf');
+    const spoofRes = await editMetadataInspectPost(
+      new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '198.51.100.222' },
+        body: spoofForm,
+      })
+    );
+    expect(spoofRes.status).toBe(400);
+  });
+
+  it('enforces BYOS browser picker path bounds, stream byte ceiling, and auth/IDOR fail-closed rules', async () => {
+    expect(isSafeRemotePathSegment('incoming/report.pdf', 1024)).toBe(true);
+    expect(isSafeRemotePathSegment('../etc/passwd', 1024)).toBe(false);
+    expect(isSafeRemotePathSegment('a/./b.pdf', 1024)).toBe(false);
+    expect(isSafeRemotePathSegment('bad\x00name.pdf', 1024)).toBe(false);
+    expect(safeLeafFilenameOf('folder/sub/report.pdf')).toBe('report.pdf');
+    expect(safeLeafFilenameOf('..')).toBe('cloud_file.bin');
+
+    const okBuf = await readBoundedNodeStream(Readable.from([Buffer.from('abc'), Buffer.from('def')]), 10, 's3');
+    expect(okBuf.toString('utf8')).toBe('abcdef');
+
+    await expect(
+      readBoundedNodeStream(Readable.from([Buffer.alloc(8, 1), Buffer.alloc(8, 2)]), 10, 's3')
+    ).rejects.toBeInstanceOf(StorageSizeLimitError);
+
+    // Unauthenticated callers rejected with 401
+    const unauthList = await byosListPost(
+      new NextRequest('http://localhost/api/storage/byos/list', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ credentialId: 'cred_1' }),
+      })
+    );
+    expect(unauthList.status).toBe(401);
+
+    const unauthImport = await byosImportPost(
+      new NextRequest('http://localhost/api/storage/byos/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ credentialId: 'cred_1', key: 'doc.pdf' }),
+      })
+    );
+    expect(unauthImport.status).toBe(401);
+
+    // Authenticated caller: traversal rejected with 400 and unknown credentialId rejected with 404
+    const user = await userStore.createUser({
+      email: `byos-picker-${crypto.randomUUID()}@example.com`,
+      name: 'BYOS Picker Tester',
+      tier: 'paid',
+    });
+    const issued = await redisKeyStore.generateApiKey(user.id, 'byos-test', {
+      scopes: ['convert:read', 'convert:write'],
+    });
+    const badPathRes = await byosImportPost(
+      new NextRequest('http://localhost/api/storage/byos/import', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${issued.secretKey}`,
+        },
+        body: JSON.stringify({ credentialId: 'cred_missing', key: '../secret.txt' }),
+      })
+    );
+    expect(badPathRes.status).toBe(400);
+
+    const missingCredRes = await byosListPost(
+      new NextRequest('http://localhost/api/storage/byos/list', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${issued.secretKey}`,
+        },
+        body: JSON.stringify({ credentialId: 'cred_missing', prefix: 'incoming/' }),
+      })
+    );
+    expect(missingCredRes.status).toBe(404);
   });
 });

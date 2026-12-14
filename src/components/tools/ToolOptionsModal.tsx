@@ -9,7 +9,9 @@ import { HELP_TEXT_CLASS, INPUT_CLASS, LABEL_CLASS, SECTION_HEADING_CLASS, SELEC
 import {
   CreateThumbnailSection,
   EditMetadataSection,
+  MediaPackageSection,
   RedactPdfSection,
+  ReorderPagesSection,
   SignPdfSection,
 } from './ToolExtraOptionSections';
 
@@ -413,12 +415,16 @@ const SECTIONS: Partial<Record<WebTool, (props: Readonly<SectionProps>) => React
   protect: ProtectSection,
   unlock: UnlockSection,
   watermark: WatermarkSection,
+  'watermark-image': WatermarkSection,
+  'watermark-video': WatermarkSection,
   'extract-pages': PageRangeSection,
   'delete-pages': PageRangeSection,
+  'reorder-pages': ReorderPagesSection,
   'sign-pdf': SignPdfSection,
   'redact-pdf': RedactPdfSection,
   'edit-metadata': EditMetadataSection,
   'create-thumbnail': CreateThumbnailSection,
+  'media-package': MediaPackageSection,
 };
 
 interface ToolOptionsModalProps {

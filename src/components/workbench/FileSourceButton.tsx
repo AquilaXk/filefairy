@@ -2,7 +2,8 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslations } from '#intl';
-import { ChevronDown, Globe, HardDrive, Upload } from 'lucide-react';
+import { ChevronDown, Cloud, Globe, HardDrive, Upload } from 'lucide-react';
+import ByosImportModal from '../ByosImportModal';
 import UrlImportModal from '../UrlImportModal';
 import { usePopoverDismiss } from './usePopoverDismiss';
 
@@ -63,6 +64,7 @@ export default function FileSourceButton({
   const t = useTranslations('hero.dropzone');
   const [menu, setMenu] = useState<MenuState>('closed');
   const [isUrlModalOpen, setIsUrlModalOpen] = useState(false);
+  const [isByosModalOpen, setIsByosModalOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -115,6 +117,7 @@ export default function FileSourceButton({
   const menuItems = [
     { key: 'device', Icon: HardDrive, text: t('fromDevice'), action: onPickDevice },
     { key: 'url', Icon: Globe, text: t('fromUrl'), action: () => setIsUrlModalOpen(true) },
+    { key: 'cloud', Icon: Cloud, text: t('fromCloudStorage'), action: () => setIsByosModalOpen(true) },
   ];
 
   return (
@@ -149,7 +152,7 @@ export default function FileSourceButton({
           aria-label={t('sourcesMenu')}
           onKeyDown={handleMenuKey}
           onMouseDown={(event) => event.preventDefault()}
-          className={`absolute right-0 ${styles.menu} w-44 max-w-[calc(100dvw-2rem)] rounded-xs bg-surface border border-rule shadow-elev-1 p-1 z-40 text-left`}
+          className={`absolute right-0 ${styles.menu} w-52 max-w-[calc(100dvw-2rem)] rounded-xs bg-surface border border-rule shadow-elev-1 p-1 z-40 text-left`}
         >
           {menuItems.map(({ key, Icon, text, action }, index) => (
             <button
@@ -172,6 +175,9 @@ export default function FileSourceButton({
 
       {isUrlModalOpen && (
         <UrlImportModal isOpen onAddFile={onImportFile} onClose={() => setIsUrlModalOpen(false)} />
+      )}
+      {isByosModalOpen && (
+        <ByosImportModal isOpen onAddFile={onImportFile} onClose={() => setIsByosModalOpen(false)} />
       )}
     </div>
   );

@@ -61,6 +61,8 @@ import {
 /** Resolves the format family used to select a resource-class queue for a web tool run. */
 export function webToolResourceFormat(tool: WebTool, firstFilename?: string): string {
   if (tool === 'archive-extract' || tool === 'archive-create') return 'zip';
+  if (tool === 'media-package' || tool === 'watermark-video') return 'mp4';
+  if (tool === 'watermark-image') return 'png';
   if ((tool === 'create-thumbnail' || tool === 'edit-metadata') && firstFilename) {
     const ext = firstFilename.split('.').pop()?.toLowerCase() ?? '';
     const category = getFormatByExtension(ext)?.category;

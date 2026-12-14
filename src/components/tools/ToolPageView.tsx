@@ -2,13 +2,14 @@
 
 import React, { useRef, useState } from 'react';
 import { useTranslations } from '#intl';
-import { ArrowDown, ArrowUp, CircleCheck, Download, Loader2, Package, Sliders, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, CircleCheck, Download, Eye, Loader2, Package, Sliders, X } from 'lucide-react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { usePublishedHeight } from '@/components/ConversionQueue';
 import HeroDropzoneCard from '@/components/workbench/HeroDropzoneCard';
 import FileSourceButton from '@/components/workbench/FileSourceButton';
 import { FormatIcon } from '@/components/workbench/FormatIcon';
+import { ResultPreviewModal, canPreviewResult } from '@/components/workbench/ResultPreviewModal';
 import { QuotaExhaustedActions } from '@/components/workbench/QuotaExhaustedActions';
 import { MAIN_FILE_INPUT_ID, useHeroUpload, type HeroOperation } from '@/components/hero/useHeroUpload';
 import { useFileTooLargeMessage, useFormatBytes } from '@/components/i18n/format';
@@ -98,23 +99,52 @@ function FileRow({ item, position, count, movable, locked, tooLarge, onMove, onR
   );
 }
 
-function ResultRow({ file, label }: Readonly<{ file: ToolResultFile; label: string }>) {
+export function ToolResultRow({ file, label }: Readonly<{ file: ToolResultFile; label: string }>) {
   const t = useTranslations('queue.row');
   const tResult = useTranslations('tools.result');
   const formatBytes = useFormatBytes();
   const downloadHref = useDownloadHref(file.url);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const showButtonRef = useRef<HTMLButtonElement | null>(null);
+  const ext = extensionOf(file.name);
+  const canPreview = canPreviewResult(ext, file.url);
   return (
     <div className={ROW_CLASS}>
       <div className="size-11 flex items-center justify-center rounded-xs bg-sunken shrink-0">
-        <FormatIcon format={extensionOf(file.name)} className="size-6 text-ink-3" />
+        <FormatIcon format={ext} className="size-6 text-ink-3" />
       </div>
       <div className="min-w-0 flex-1">
         <p className="text-[15px] font-semibold text-ink truncate" title={file.name}>{file.name}</p>
         <p className="mt-0.5 text-xs text-ink-3 tabular-nums">{formatBytes(file.size)}</p>
       </div>
-      <a href={downloadHref} download={file.name} aria-label={tResult('downloadName', { name: label })} className={DOWNLOAD_CLASS}>
-        <Download aria-hidden="true" className="size-4" /><span>{t('download')}</span>
-      </a>
+      <div className="flex items-center gap-2 shrink-0">
+        {canPreview && (
+          <>
+            <button
+              ref={showButtonRef}
+              type="button"
+              data-testid="tool-result-preview-btn"
+              onClick={() => setPreviewOpen(true)}
+              aria-label={t('showLabel', { name: label })}
+              className="transition-colors inline-flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] md:min-h-9 px-3 rounded-xs border border-rule text-sm font-medium text-ink hover:border-rule-strong hover:bg-sunken cursor-pointer"
+            >
+              <Eye aria-hidden="true" className="size-4" />
+              <span>{t('show')}</span>
+            </button>
+            <ResultPreviewModal
+              open={previewOpen}
+              filename={file.name}
+              targetFormat={ext}
+              url={file.url}
+              returnFocusTo={showButtonRef}
+              onClose={() => setPreviewOpen(false)}
+            />
+          </>
+        )}
+        <a href={downloadHref} download={file.name} aria-label={tResult('downloadName', { name: label })} className={DOWNLOAD_CLASS}>
+          <Download aria-hidden="true" className="size-4" /><span>{t('download')}</span>
+        </a>
+      </div>
     </div>
   );
 }
@@ -126,7 +156,7 @@ function ResultList({ result }: Readonly<{ result: ToolResult }>) {
     <section aria-label={t('label')} className="mt-8">
       <h2 className="mb-3 text-sm font-semibold text-ink-2">{result.kind === 'entries' ? t('files', { count: files.length }) : t('label')}</h2>
       <ul className="flex flex-col gap-3.5">
-        {files.map((file) => <li key={file.url}><ResultRow file={file} label={file.name} /></li>)}
+        {files.map((file) => <li key={file.url}><ToolResultRow file={file} label={file.name} /></li>)}
       </ul>
     </section>
   );
@@ -288,6 +318,7 @@ type MissingOptionKey =
   | 'needWatermark'
   | 'needWatermarkImage'
   | 'needPages'
+  | 'needOrder'
   | 'needSignCredentials'
   | 'needRedactTargets'
   | 'needMetadataFields';
@@ -307,8 +338,21 @@ const MISSING_OPTION_CHECKERS: Partial<Record<WebTool, MissingOptionChecker>> = 
     }
     return options.watermark?.text?.trim() ? null : 'needWatermark';
   },
+  'watermark-image': (options) => {
+    if (options.watermark?.type === 'image') {
+      return options.watermark.image ? null : 'needWatermarkImage';
+    }
+    return options.watermark?.text?.trim() ? null : 'needWatermark';
+  },
+  'watermark-video': (options) => {
+    if (options.watermark?.type === 'image') {
+      return options.watermark.image ? null : 'needWatermarkImage';
+    }
+    return options.watermark?.text?.trim() ? null : 'needWatermark';
+  },
   'extract-pages': (options) => (options.pages?.trim() ? null : 'needPages'),
   'delete-pages': (options) => (options.pages?.trim() ? null : 'needPages'),
+  'reorder-pages': (options) => (options.reorder?.order?.trim() ? null : 'needOrder'),
   'sign-pdf': (options) => {
     const hasP12 = Boolean(options.sign?.p12Base64?.trim());
     const hasPem = Boolean(options.sign?.certificatePem?.trim() && options.sign?.privateKeyPem?.trim());

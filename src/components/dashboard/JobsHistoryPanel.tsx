@@ -1,12 +1,13 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useFormatter, useTranslations } from '#intl';
-import { Clock, Download, FileText, Loader2, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import { Clock, Download, Eye, FileText, Loader2, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
 import type { DashboardJobItem } from '@/hooks/useDashboardJobs';
 import type { FileWithRemaining } from './dashboard-types';
 import { useFormatBytes } from '../i18n/format';
 import { useRetentionLabel } from './useRetentionLabel';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ResultPreviewModal, canPreviewResult } from '../workbench/ResultPreviewModal';
 
 function isActiveJobStatus(status: string): boolean {
   return status === 'waiting' || status === 'active' || status === 'delayed';
@@ -160,6 +161,8 @@ export function JobsHistoryPanel({
   const retentionLabel = useRetentionLabel();
   const dialogText = useTranslations('dashboard.files.deleteDialog');
   const [fileToDelete, setFileToDelete] = useState<FileWithRemaining | null>(null);
+  const [fileToPreview, setFileToPreview] = useState<FileWithRemaining | null>(null);
+  const previewTriggerRef = useRef<HTMLButtonElement | null>(null);
   return (
     <div
       id="dashboard-panel-files"
@@ -244,6 +247,20 @@ export function JobsHistoryPanel({
                   </td>
                   <td className="py-3.5 text-right whitespace-nowrap">
                     <div className="inline-flex items-center justify-end gap-2">
+                      {canPreviewResult(file.toFormat, file.downloadUrl) && (
+                        <button
+                          type="button"
+                          data-testid="dashboard-file-preview-btn"
+                          onClick={(event) => {
+                            previewTriggerRef.current = event.currentTarget;
+                            setFileToPreview(file);
+                          }}
+                          aria-label={t('previewLabel', { name: file.fileName })}
+                          className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-sm border border-rule text-ink-2 hover:text-ink hover:bg-sunken transition-colors cursor-pointer"
+                        >
+                          <Eye aria-hidden="true" className="w-4 h-4" />
+                        </button>
+                      )}
                       <a
                         href={file.downloadUrl}
                         download={file.fileName}
@@ -269,6 +286,15 @@ export function JobsHistoryPanel({
           </table>
         </div>
       )}
+
+      <ResultPreviewModal
+        open={fileToPreview !== null}
+        filename={fileToPreview?.fileName ?? ''}
+        targetFormat={fileToPreview?.toFormat ?? ''}
+        url={fileToPreview?.downloadUrl ?? ''}
+        returnFocusTo={previewTriggerRef}
+        onClose={() => setFileToPreview(null)}
+      />
 
       <ConfirmDialog
         open={fileToDelete !== null}

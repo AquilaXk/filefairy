@@ -316,4 +316,124 @@ describe('FileFairy zero-dependency CLI (sdk/cli)', () => {
       await new Promise<void>((resolve) => cdnServer.close(() => resolve()));
     }
   });
+
+  it('executes presets, watched-sources, storage-credentials, sandbox-hashes, archives inspect, and ocr-languages subcommands', async () => {
+    const apiKey = 'ec_live_cliresources001';
+    const archivePw = 'super-secret-zip-pass';
+    const validSha = 'a'.repeat(64);
+    const seen: Array<{ method: string; path: string; contentType: string | undefined }> = [];
+
+    await startStubServer((req, res) => {
+      const u = new URL(req.url || '/', baseUrl);
+      seen.push({ method: req.method || '', path: u.pathname, contentType: req.headers['content-type'] });
+      if (u.pathname === '/api/v1/presets' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, presets: [{ id: 'pre_1' }] }));
+        return;
+      }
+      if (u.pathname === '/api/v1/presets' && req.method === 'POST') {
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, preset: { id: 'pre_2' } }));
+        return;
+      }
+      if (u.pathname === '/api/v1/presets/pre_1' && (req.method === 'GET' || req.method === 'PATCH' || req.method === 'DELETE')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, id: 'pre_1', method: req.method }));
+        return;
+      }
+      if (u.pathname === '/api/v1/watched-sources' && (req.method === 'GET' || req.method === 'POST')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, watchedSources: [{ id: 'ws_1' }] }));
+        return;
+      }
+      if (u.pathname === '/api/v1/watched-sources/ws_1' && (req.method === 'GET' || req.method === 'PATCH' || req.method === 'DELETE')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, id: 'ws_1', method: req.method }));
+        return;
+      }
+      if (u.pathname === '/api/v1/watched-sources/ws_1/poll' && req.method === 'POST') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, polled: true }));
+        return;
+      }
+      if (u.pathname === '/api/v1/storage/credentials' && (req.method === 'GET' || req.method === 'POST')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, credentials: [{ id: 'cred_1' }] }));
+        return;
+      }
+      if (u.pathname === '/api/v1/storage/credentials/cred_1' && req.method === 'DELETE') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, deleted: true }));
+        return;
+      }
+      if (u.pathname === '/api/v1/sandbox/hashes' && (req.method === 'GET' || req.method === 'POST')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, hashes: [{ hash: validSha }] }));
+        return;
+      }
+      if (u.pathname === `/api/v1/sandbox/hashes/${validSha}` && req.method === 'DELETE') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, deleted: true }));
+        return;
+      }
+      if (u.pathname === '/api/v1/archives/inspect' && req.method === 'POST') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, entries: [{ path: 'readme.txt', size: 12 }] }));
+        return;
+      }
+      if (u.pathname === '/api/v1/ocr/languages' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, languages: [{ code: 'eng' }, { code: 'kor' }] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end('Not Found');
+    });
+
+    const payloadFile = path.join(tmpDir, 'resource.json');
+    const archiveFile = path.join(tmpDir, 'sample.zip');
+    await fs.writeFile(payloadFile, JSON.stringify({ name: 'demo' }));
+    await fs.writeFile(archiveFile, Buffer.from('PK\x05\x06' + '\x00'.repeat(18), 'latin1'));
+    const env = { FILEFAIRY_API_KEY: apiKey, FILEFAIRY_BASE_URL: baseUrl };
+
+    expect((await invokeCli(['presets', 'list'], env)).exitCode).toBe(0);
+    expect((await invokeCli(['presets', 'get', 'pre_1'], env)).exitCode).toBe(0);
+    expect((await invokeCli(['presets', 'create', '--file', payloadFile], env)).exitCode).toBe(0);
+    expect((await invokeCli(['presets', 'update', 'pre_1', '--file', payloadFile], env)).exitCode).toBe(0);
+    expect((await invokeCli(['presets', 'delete', 'pre_1'], env)).exitCode).toBe(0);
+
+    expect((await invokeCli(['watched-sources', 'list'], env)).exitCode).toBe(0);
+    expect((await invokeCli(['watched-sources', 'get', 'ws_1'], env)).exitCode).toBe(0);
+    expect((await invokeCli(['watched-sources', 'create', '--file', payloadFile], env)).exitCode).toBe(0);
+    expect((await invokeCli(['watched-sources', 'update', 'ws_1', '--file', payloadFile], env)).exitCode).toBe(0);
+    expect((await invokeCli(['watched-sources', 'poll', 'ws_1'], env)).exitCode).toBe(0);
+    expect((await invokeCli(['watched-sources', 'delete', 'ws_1'], env)).exitCode).toBe(0);
+
+    expect((await invokeCli(['storage-credentials', 'list'], env)).exitCode).toBe(0);
+    expect((await invokeCli(['storage-credentials', 'create', '--file', payloadFile], env)).exitCode).toBe(0);
+    expect((await invokeCli(['storage-credentials', 'delete', 'cred_1'], env)).exitCode).toBe(0);
+
+    expect((await invokeCli(['sandbox-hashes', 'list'], env)).exitCode).toBe(0);
+    expect((await invokeCli(['sandbox-hashes', 'register', validSha, '--label', 'sample'], env)).exitCode).toBe(0);
+    expect((await invokeCli(['sandbox-hashes', 'delete', validSha], env)).exitCode).toBe(0);
+    expect((await invokeCli(['sandbox-hashes', 'register', 'not-a-sha'], env)).exitCode).toBe(1);
+
+    const archMultipart = await invokeCli(['archives', 'inspect', archiveFile, '--password', archivePw], env);
+    expect(archMultipart.exitCode).toBe(0);
+    expect(JSON.parse(archMultipart.stdout).entries[0].path).toBe('readme.txt');
+    const archKey = await invokeCli(['archives', 'inspect', '--storage-key', 'uploads/u/a.zip', '--password', archivePw], env);
+    expect(archKey.exitCode).toBe(0);
+
+    const ocrRes = await invokeCli(['ocr-languages'], env);
+    expect(ocrRes.exitCode).toBe(0);
+    expect(JSON.parse(ocrRes.stdout).languages).toHaveLength(2);
+
+    // Ensure archive password is redacted if an error occurs
+    const badArch = await invokeCli(['archives', 'inspect', '/nonexistent/path.zip', '--password', archivePw], env);
+    expect(badArch.exitCode).toBe(1);
+    expect(badArch.stderr).not.toContain(archivePw);
+
+    expect(seen.some((r) => r.method === 'POST' && r.path === '/api/v1/watched-sources/ws_1/poll')).toBe(true);
+    expect(seen.some((r) => r.method === 'GET' && r.path === '/api/v1/ocr/languages')).toBe(true);
+  });
 });

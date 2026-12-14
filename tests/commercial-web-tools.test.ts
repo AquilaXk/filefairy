@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { assertToolInput, parseToolOptions, runWebTool, WebToolRefusal } from '../src/lib/tools/web-tools';
 import { WEB_TOOLS } from '../src/lib/tools/tool-names';
 
-describe('Commercial Web Tools (14 reference-aligned tools)', () => {
-  it('includes the 14 reference-aligned tools in WEB_TOOLS', () => {
+describe('Commercial Web Tools (18 reference-aligned tools)', () => {
+  it('includes the 18 reference-aligned tools in WEB_TOOLS', () => {
     expect(WEB_TOOLS).toEqual([
       'merge',
       'archive-create',
@@ -13,12 +13,16 @@ describe('Commercial Web Tools (14 reference-aligned tools)', () => {
       'protect',
       'unlock',
       'watermark',
+      'watermark-image',
+      'watermark-video',
       'extract-pages',
       'delete-pages',
+      'reorder-pages',
       'sign-pdf',
       'redact-pdf',
       'edit-metadata',
       'create-thumbnail',
+      'media-package',
     ]);
   });
 

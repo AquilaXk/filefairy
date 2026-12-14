@@ -34,12 +34,16 @@ export const PAGE_TOOL_SLUGS = {
   protectPdf: 'protect-pdf',
   unlockPdf: 'unlock-pdf',
   watermarkPdf: 'watermark-pdf',
+  watermarkImage: 'watermark-image',
+  watermarkVideo: 'watermark-video',
   extractPdfPages: 'extract-pdf-pages',
   deletePdfPages: 'delete-pdf-pages',
+  reorderPdfPages: 'reorder-pdf-pages',
   signPdf: 'sign-pdf',
   redactPdf: 'redact-pdf',
   editMetadata: 'edit-metadata',
   createThumbnail: 'create-thumbnail',
+  mediaPackage: 'package-media',
 } as const;
 export type PageToolKind = keyof typeof PAGE_TOOL_SLUGS;
 
@@ -52,12 +56,16 @@ const PAGE_TOOL_FORMATS: Readonly<Record<PageToolKind, string>> = {
   protectPdf: 'pdf',
   unlockPdf: 'pdf',
   watermarkPdf: 'pdf',
+  watermarkImage: 'png',
+  watermarkVideo: 'mp4',
   extractPdfPages: 'pdf',
   deletePdfPages: 'pdf',
+  reorderPdfPages: 'pdf',
   signPdf: 'pdf',
   redactPdf: 'pdf',
   editMetadata: 'pdf',
   createThumbnail: 'png',
+  mediaPackage: 'mp4',
 };
 
 export type SlugInfoType =
@@ -120,12 +128,16 @@ export function canonicalPathOf(copy: SlugCopy): string {
     case 'protectPdf':
     case 'unlockPdf':
     case 'watermarkPdf':
+    case 'watermarkImage':
+    case 'watermarkVideo':
     case 'extractPdfPages':
     case 'deletePdfPages':
+    case 'reorderPdfPages':
     case 'signPdf':
     case 'redactPdf':
     case 'editMetadata':
     case 'createThumbnail':
+    case 'mediaPackage':
       return `/${PAGE_TOOL_SLUGS[copy.kind]}`;
     case 'saveWebsiteAsPdf':
       return '/save-website-as-pdf';

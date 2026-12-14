@@ -543,3 +543,140 @@ export function CreateThumbnailSection({ options, onChange, t }: Readonly<ToolSe
     </section>
   );
 }
+
+export function ReorderPagesSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
+  const order = options.reorder?.order ?? '';
+  return (
+    <section className="space-y-3">
+      <div>
+        <label htmlFor="tool-reorder-input" className={LABEL_CLASS}>
+          {t('reorder.label')}
+        </label>
+        <input
+          id="tool-reorder-input"
+          type="text"
+          autoComplete="off"
+          value={order}
+          placeholder={t('reorder.hint')}
+          onChange={(event) =>
+            onChange({
+              ...options,
+              reorder: { ...options.reorder, order: event.target.value || undefined },
+            })
+          }
+          className={INPUT_CLASS}
+        />
+        <p className={HELP_TEXT_CLASS}>{t('reorder.help')}</p>
+      </div>
+    </section>
+  );
+}
+
+export function MediaPackageSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
+  const packaging = options.packaging ?? { format: 'hls' as const };
+  const format = packaging.format ?? 'hls';
+  const patchPackaging = (patch: Partial<NonNullable<WebToolOptions['packaging']>>) =>
+    onChange({ ...options, packaging: { ...packaging, ...patch } });
+
+  return (
+    <section className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label htmlFor="tool-pkg-format" className={LABEL_CLASS}>
+            {t('packaging.format')}
+          </label>
+          <select
+            id="tool-pkg-format"
+            value={format}
+            onChange={(event) => {
+              const nextFormat = event.target.value as 'hls' | 'dash';
+              patchPackaging({
+                format: nextFormat,
+                segmentType: nextFormat === 'dash' ? 'fmp4' : (packaging.segmentType ?? 'ts'),
+              });
+            }}
+            className={SELECT_CLASS}
+          >
+            <option value="hls">{t('packaging.formats.hls')}</option>
+            <option value="dash">{t('packaging.formats.dash')}</option>
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="tool-pkg-segment-type" className={LABEL_CLASS}>
+            {t('packaging.segmentType')}
+          </label>
+          <select
+            id="tool-pkg-segment-type"
+            value={format === 'dash' ? 'fmp4' : (packaging.segmentType ?? 'ts')}
+            disabled={format === 'dash'}
+            onChange={(event) => patchPackaging({ segmentType: event.target.value as 'ts' | 'fmp4' })}
+            className={SELECT_CLASS}
+          >
+            <option value="ts">{t('packaging.segments.ts')}</option>
+            <option value="fmp4">{t('packaging.segments.fmp4')}</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div>
+          <label htmlFor="tool-pkg-seconds" className={LABEL_CLASS}>
+            {t('packaging.segmentSeconds')}
+          </label>
+          <input
+            id="tool-pkg-seconds"
+            type="number"
+            min={1}
+            max={60}
+            value={packaging.segmentSeconds ?? 6}
+            onChange={(event) =>
+              patchPackaging({ segmentSeconds: event.target.value ? Number(event.target.value) : undefined })
+            }
+            className={INPUT_CLASS}
+          />
+        </div>
+        <div>
+          <label htmlFor="tool-pkg-vcodec" className={LABEL_CLASS}>
+            {t('packaging.videoCodec')}
+          </label>
+          <select
+            id="tool-pkg-vcodec"
+            value={packaging.videoCodec ?? ''}
+            onChange={(event) =>
+              patchPackaging({
+                videoCodec: (event.target.value || undefined) as NonNullable<WebToolOptions['packaging']>['videoCodec'],
+              })
+            }
+            className={SELECT_CLASS}
+          >
+            <option value="">{t('packaging.auto')}</option>
+            <option value="h264">H.264</option>
+            <option value="hevc">HEVC</option>
+            <option value="vp9">VP9</option>
+            <option value="av1">AV1</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="tool-pkg-acodec" className={LABEL_CLASS}>
+            {t('packaging.audioCodec')}
+          </label>
+          <select
+            id="tool-pkg-acodec"
+            value={packaging.audioCodec ?? ''}
+            onChange={(event) =>
+              patchPackaging({
+                audioCodec: (event.target.value || undefined) as NonNullable<WebToolOptions['packaging']>['audioCodec'],
+              })
+            }
+            className={SELECT_CLASS}
+          >
+            <option value="">{t('packaging.auto')}</option>
+            <option value="aac">AAC</option>
+            <option value="opus">Opus</option>
+          </select>
+        </div>
+      </div>
+    </section>
+  );
+}

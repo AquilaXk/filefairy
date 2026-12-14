@@ -12,12 +12,16 @@ const TOOL_CHARGE_KEYS = {
   protect: 'toolNames.protect',
   unlock: 'toolNames.unlock',
   watermark: 'toolNames.watermark',
+  'watermark-image': 'toolNames.watermarkImage',
+  'watermark-video': 'toolNames.watermarkVideo',
   'extract-pages': 'toolNames.extractPages',
   'delete-pages': 'toolNames.deletePages',
+  'reorder-pages': 'toolNames.reorderPages',
   'sign-pdf': 'toolNames.signPdf',
   'redact-pdf': 'toolNames.redactPdf',
   'edit-metadata': 'toolNames.editMetadata',
   'create-thumbnail': 'toolNames.createThumbnail',
+  'media-package': 'toolNames.mediaPackage',
   'capture.website': 'toolNames.captureWebsite',
 } as const;
 

@@ -18,6 +18,12 @@ Usage:
   filefairy jobs status <id>
   filefairy jobs wait <id> [--timeout <sec>] [--interval <ms>]
   filefairy jobs delete <id>
+  filefairy presets list|get <id>|create --file <json>|update <id> --file <json>|delete <id>
+  filefairy watched-sources list|get <id>|create --file <json>|update <id> --file <json>|delete <id>|poll <id>
+  filefairy storage-credentials list|create --file <json>|delete <id>
+  filefairy sandbox-hashes list|register <sha256> [--label <text>]|delete <sha256>
+  filefairy archives inspect [<file>|--storage-key <key>] [--password <pw>]
+  filefairy ocr-languages
   filefairy signed-url sign --base-id <id> --secret <secret> --job <json> [--cache-key <k>] [--exp <ts>] [--inline]
   filefairy formats [--from <fmt>] [--to <fmt>]
 
@@ -288,26 +294,28 @@ async function handleConvert(ctx) {
   return 0;
 }
 
+async function readJsonPayloadFile(filePath, maxBytes, label) {
+  if (typeof filePath !== 'string' || !filePath.trim()) {
+    throw new Error(`${label} requires --file <json>`);
+  }
+  const stat = await fs.stat(filePath);
+  if (stat.size > maxBytes) {
+    throw new Error(`JSON file exceeds ${maxBytes} bytes`);
+  }
+  const rawText = await fs.readFile(filePath, 'utf8');
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    throw new Error(`File "${filePath}" is not valid JSON`);
+  }
+}
+
 async function handleJobs(ctx) {
   const sub = ctx.positionals[1];
   const apiKey = requireApiKey(ctx.apiKey);
 
   if (sub === 'create') {
-    const filePath = ctx.flags.file;
-    if (typeof filePath !== 'string' || !filePath.trim()) {
-      throw new Error('jobs create requires --file <json>');
-    }
-    const stat = await fs.stat(filePath);
-    if (stat.size > MAX_CLI_JOB_JSON_BYTES) {
-      throw new Error(`Job JSON file exceeds ${MAX_CLI_JOB_JSON_BYTES} bytes`);
-    }
-    const rawText = await fs.readFile(filePath, 'utf8');
-    let parsed;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      throw new Error(`File "${filePath}" is not valid JSON`);
-    }
+    const parsed = await readJsonPayloadFile(ctx.flags.file, MAX_CLI_JOB_JSON_BYTES, 'jobs create');
     const data = await fetchJsonOrThrow(ctx.fetch, `${ctx.baseUrl}/api/v1/jobs`, {
       method: 'POST',
       headers: { ...buildAuthHeaders(apiKey), 'Content-Type': 'application/json' },
@@ -389,6 +397,160 @@ async function handleFormats(ctx) {
   return 0;
 }
 
+const MAX_RESOURCE_JSON_BYTES = 256 * 1024;
+const SHA256_HEX_RE = /^[a-fA-F0-9]{64}$/;
+
+async function handleCrudResource(ctx, resourceLabel, apiPath, options = {}) {
+  const sub = ctx.positionals[1];
+  const apiKey = requireApiKey(ctx.apiKey);
+  const endpoint = `${ctx.baseUrl}${apiPath}`;
+
+  if (sub === 'list') {
+    const data = await fetchJsonOrThrow(ctx.fetch, endpoint, { method: 'GET', headers: buildAuthHeaders(apiKey) });
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  if (sub === 'get' && options.allowGet) {
+    const id = ctx.positionals[2];
+    if (!id) throw new Error(`${resourceLabel} get requires <id>`);
+    const data = await fetchJsonOrThrow(ctx.fetch, `${endpoint}/${encodeURIComponent(id)}`, {
+      method: 'GET',
+      headers: buildAuthHeaders(apiKey),
+    });
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  if (sub === 'create') {
+    const parsed = await readJsonPayloadFile(ctx.flags.file, MAX_RESOURCE_JSON_BYTES, `${resourceLabel} create`);
+    const data = await fetchJsonOrThrow(ctx.fetch, endpoint, {
+      method: 'POST',
+      headers: { ...buildAuthHeaders(apiKey), 'Content-Type': 'application/json' },
+      body: JSON.stringify(parsed),
+    });
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  if (sub === 'update' && options.allowPatch) {
+    const id = ctx.positionals[2];
+    if (!id) throw new Error(`${resourceLabel} update requires <id>`);
+    const parsed = await readJsonPayloadFile(ctx.flags.file, MAX_RESOURCE_JSON_BYTES, `${resourceLabel} update`);
+    const data = await fetchJsonOrThrow(ctx.fetch, `${endpoint}/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { ...buildAuthHeaders(apiKey), 'Content-Type': 'application/json' },
+      body: JSON.stringify(parsed),
+    });
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  if (sub === 'delete') {
+    const id = ctx.positionals[2];
+    if (!id) throw new Error(`${resourceLabel} delete requires <id>`);
+    const data = await fetchJsonOrThrow(ctx.fetch, `${endpoint}/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: buildAuthHeaders(apiKey),
+    });
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  if (sub === 'poll' && options.allowPoll) {
+    const id = ctx.positionals[2];
+    if (!id) throw new Error(`${resourceLabel} poll requires <id>`);
+    const data = await fetchJsonOrThrow(ctx.fetch, `${endpoint}/${encodeURIComponent(id)}/poll`, {
+      method: 'POST',
+      headers: buildAuthHeaders(apiKey),
+    });
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  throw new Error(`Unknown ${resourceLabel} subcommand "${sub || ''}"`);
+}
+
+async function handleSandboxHashes(ctx) {
+  const sub = ctx.positionals[1];
+  const apiKey = requireApiKey(ctx.apiKey);
+  const endpoint = `${ctx.baseUrl}/api/v1/sandbox/hashes`;
+
+  if (sub === 'list') {
+    const data = await fetchJsonOrThrow(ctx.fetch, endpoint, { method: 'GET', headers: buildAuthHeaders(apiKey) });
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  if (sub === 'register') {
+    const hash = ctx.positionals[2];
+    if (!hash || !SHA256_HEX_RE.test(hash)) {
+      throw new Error('sandbox-hashes register requires a 64-character hex <sha256>');
+    }
+    const label = typeof ctx.flags.label === 'string' && ctx.flags.label.trim() ? ctx.flags.label.trim() : undefined;
+    const data = await fetchJsonOrThrow(ctx.fetch, endpoint, {
+      method: 'POST',
+      headers: { ...buildAuthHeaders(apiKey), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hash: hash.toLowerCase(), ...(label ? { label } : {}) }),
+    });
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  if (sub === 'delete') {
+    const hash = ctx.positionals[2];
+    if (!hash || !SHA256_HEX_RE.test(hash)) {
+      throw new Error('sandbox-hashes delete requires a 64-character hex <sha256>');
+    }
+    const data = await fetchJsonOrThrow(ctx.fetch, `${endpoint}/${encodeURIComponent(hash.toLowerCase())}`, {
+      method: 'DELETE',
+      headers: buildAuthHeaders(apiKey),
+    });
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  throw new Error(`Unknown sandbox-hashes subcommand "${sub || ''}"`);
+}
+
+async function handleArchives(ctx) {
+  const sub = ctx.positionals[1];
+  if (sub !== 'inspect') {
+    throw new Error(`Unknown archives subcommand "${sub || ''}"`);
+  }
+  const apiKey = requireApiKey(ctx.apiKey);
+  const password = typeof ctx.flags.password === 'string' && ctx.flags.password ? ctx.flags.password : undefined;
+  const storageKey = typeof ctx.flags['storage-key'] === 'string' && ctx.flags['storage-key'].trim()
+    ? ctx.flags['storage-key'].trim()
+    : undefined;
+  const endpoint = `${ctx.baseUrl}/api/v1/archives/inspect`;
+
+  if (storageKey) {
+    const data = await fetchJsonOrThrow(ctx.fetch, endpoint, {
+      method: 'POST',
+      headers: { ...buildAuthHeaders(apiKey), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ storageKey, ...(password ? { password } : {}) }),
+    });
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+
+  const inputPath = ctx.positionals[2];
+  if (!inputPath) throw new Error('archives inspect requires <file> or --storage-key <key>');
+  const bytes = await fs.readFile(inputPath);
+  const form = new FormData();
+  form.append('file', new Blob([bytes]), path.basename(inputPath));
+  if (password) form.append('password', password);
+  const data = await fetchJsonOrThrow(ctx.fetch, endpoint, {
+    method: 'POST',
+    headers: buildAuthHeaders(apiKey),
+    body: form,
+  });
+  ctx.stdout(formatJson(data));
+  return 0;
+}
+
+async function handleOcrLanguages(ctx) {
+  const apiKey = requireApiKey(ctx.apiKey);
+  const data = await fetchJsonOrThrow(ctx.fetch, `${ctx.baseUrl}/api/v1/ocr/languages`, {
+    method: 'GET',
+    headers: buildAuthHeaders(apiKey),
+  });
+  ctx.stdout(formatJson(data));
+  return 0;
+}
+
 /** Runs the FileFairy CLI entrypoint with injectable IO/env/fetch for isolated unit testing. */
 export async function runCli(argv, io = {}) {
   const stdout = io.stdout ?? ((chunk) => process.stdout.write(chunk));
@@ -403,7 +565,7 @@ export async function runCli(argv, io = {}) {
     const parsed = parseArgs(argv);
     rawFlags = parsed.flags;
     positionals = parsed.positionals;
-    rawSecrets.push(rawFlags['api-key'], rawFlags.secret);
+    rawSecrets.push(rawFlags['api-key'], rawFlags.secret, rawFlags.password);
 
     if (rawFlags.help || positionals.length === 0) {
       stdout(USAGE);
@@ -424,6 +586,12 @@ export async function runCli(argv, io = {}) {
     const cmd = positionals[0];
     if (cmd === 'convert') return await handleConvert(ctx);
     if (cmd === 'jobs') return await handleJobs(ctx);
+    if (cmd === 'presets') return await handleCrudResource(ctx, 'presets', '/api/v1/presets', { allowGet: true, allowPatch: true });
+    if (cmd === 'watched-sources') return await handleCrudResource(ctx, 'watched-sources', '/api/v1/watched-sources', { allowGet: true, allowPatch: true, allowPoll: true });
+    if (cmd === 'storage-credentials') return await handleCrudResource(ctx, 'storage-credentials', '/api/v1/storage/credentials');
+    if (cmd === 'sandbox-hashes') return await handleSandboxHashes(ctx);
+    if (cmd === 'archives') return await handleArchives(ctx);
+    if (cmd === 'ocr-languages') return await handleOcrLanguages(ctx);
     if (cmd === 'signed-url') return handleSignedUrl(ctx);
     if (cmd === 'formats') return await handleFormats(ctx);
     throw new Error(`Unknown command "${cmd}"`);

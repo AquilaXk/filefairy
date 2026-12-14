@@ -6,27 +6,175 @@ import { useTranslations } from '#intl';
 import {
   BUILDER_OPERATIONS,
   operationSpecOf,
+  type BuilderOperationSpec,
   type BuilderTaskItem,
+  type SavedStorageCredentialOption,
 } from './job-builder-snippets';
 
 const INPUT_CLASS =
   'mt-1 w-full min-h-[44px] px-3 rounded-sm bg-canvas border border-rule-strong text-base sm:text-sm text-ink';
 
-function TaskCardOutputFields({
+type TaskCardT = ReturnType<typeof useTranslations<'jobBuilder.taskCard'>>;
+
+function StorageFields({
   baseId,
   task,
   spec,
+  savedCredentials,
   onChange,
   t,
 }: Readonly<{
   baseId: string;
   task: BuilderTaskItem;
-  spec: ReturnType<typeof operationSpecOf>;
+  spec: BuilderOperationSpec;
+  savedCredentials: readonly SavedStorageCredentialOption[];
   onChange: (patch: Partial<BuilderTaskItem>) => void;
-  t: ReturnType<typeof useTranslations<'jobBuilder.taskCard'>>;
+  t: TaskCardT;
+}>) {
+  const style = spec.storageStyle;
+  if (!style) return null;
+  const matching = spec.providerType
+    ? savedCredentials.filter((cred) => cred.providerType === spec.providerType)
+    : savedCredentials;
+  const selectedSaved = matching.some((cred) => cred.id === task.credential_ref) ? task.credential_ref : '';
+  const isBucket = style === 'bucketPrefix' || style === 'bucketImport';
+  const isImport = style === 'bucketImport' || style === 'pathImport';
+
+  return (
+    <>
+      {matching.length > 0 && (
+        <div>
+          <label htmlFor={`${baseId}-saved-cred`} className="block text-xs font-medium text-ink-2">
+            {t('savedCredentialLabel')}
+          </label>
+          <select
+            id={`${baseId}-saved-cred`}
+            value={selectedSaved}
+            onChange={(event) => onChange({ credential_ref: event.target.value })}
+            className={INPUT_CLASS}
+          >
+            <option value="">{t('savedCredentialCustom')}</option>
+            {matching.map((cred) => (
+              <option key={cred.id} value={cred.id}>
+                {cred.name ? `${cred.name} (${cred.id})` : cred.id}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div>
+        <label htmlFor={`${baseId}-cred`} className="block text-xs font-medium text-ink-2">
+          {t('credentialRefLabel')}
+        </label>
+        <input
+          id={`${baseId}-cred`}
+          type="text"
+          placeholder={t('credentialRefPlaceholder')}
+          value={task.credential_ref}
+          onChange={(event) => onChange({ credential_ref: event.target.value })}
+          className={`${INPUT_CLASS} font-mono`}
+        />
+      </div>
+      {isImport && (
+        <div>
+          <label htmlFor={`${baseId}-object`} className="block text-xs font-medium text-ink-2">
+            {isBucket ? t('objectKeyLabel') : t('remotePathLabel')}
+          </label>
+          <input
+            id={`${baseId}-object`}
+            type="text"
+            placeholder={isBucket ? 'incoming/report.pdf' : '/incoming/report.pdf'}
+            value={isBucket ? (task.key ?? '') : (task.path ?? '')}
+            onChange={(event) =>
+              onChange(isBucket ? { key: event.target.value } : { path: event.target.value })
+            }
+            className={INPUT_CLASS}
+          />
+        </div>
+      )}
+      <div>
+        <label htmlFor={`${baseId}-prefix`} className="block text-xs font-medium text-ink-2">
+          {isBucket ? t('prefixLabel') : t('directoryLabel')}
+        </label>
+        <input
+          id={`${baseId}-prefix`}
+          type="text"
+          placeholder={isBucket ? 'converted/' : '/exports'}
+          value={isBucket ? task.prefix : task.directory}
+          onChange={(event) =>
+            onChange(isBucket ? { prefix: event.target.value } : { directory: event.target.value })
+          }
+          className={INPUT_CLASS}
+        />
+      </div>
+      {isImport && (
+        <div>
+          <label htmlFor={`${baseId}-max-objects`} className="block text-xs font-medium text-ink-2">
+            {t('maxObjectsLabel')}
+          </label>
+          <input
+            id={`${baseId}-max-objects`}
+            type="number"
+            min={1}
+            placeholder="20"
+            value={task.max_objects ?? ''}
+            onChange={(event) => onChange({ max_objects: event.target.value })}
+            className={INPUT_CLASS}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+function TaskCardOutputFields({
+  baseId,
+  task,
+  spec,
+  savedCredentials,
+  onChange,
+  t,
+}: Readonly<{
+  baseId: string;
+  task: BuilderTaskItem;
+  spec: BuilderOperationSpec;
+  savedCredentials: readonly SavedStorageCredentialOption[];
+  onChange: (patch: Partial<BuilderTaskItem>) => void;
+  t: TaskCardT;
 }>) {
   return (
     <>
+      {spec.needsUpload && (
+        <>
+          <div>
+            <label htmlFor={`${baseId}-upload-id`} className="block text-xs font-medium text-ink-2">
+              {t('uploadIdLabel')}
+            </label>
+            <input
+              id={`${baseId}-upload-id`}
+              type="text"
+              placeholder="upl_..."
+              value={task.upload_id ?? ''}
+              onChange={(event) => onChange({ upload_id: event.target.value })}
+              className={`${INPUT_CLASS} font-mono`}
+            />
+          </div>
+          <div>
+            <label htmlFor={`${baseId}-storage-key`} className="block text-xs font-medium text-ink-2">
+              {t('storageKeyLabel')}
+            </label>
+            <input
+              id={`${baseId}-storage-key`}
+              type="text"
+              placeholder="uploads/..."
+              value={task.storage_key ?? ''}
+              onChange={(event) => onChange({ storage_key: event.target.value })}
+              className={`${INPUT_CLASS} font-mono`}
+            />
+          </div>
+        </>
+      )}
+
       {spec.acceptsOutputFormat && (
         <div>
           <label htmlFor={`${baseId}-fmt`} className="block text-xs font-medium text-ink-2">
@@ -59,42 +207,30 @@ function TaskCardOutputFields({
         </div>
       )}
 
-      {spec.storageStyle && (
-        <>
-          <div>
-            <label htmlFor={`${baseId}-cred`} className="block text-xs font-medium text-ink-2">
-              {t('credentialRefLabel')}
-            </label>
-            <input
-              id={`${baseId}-cred`}
-              type="text"
-              placeholder={t('credentialRefPlaceholder')}
-              value={task.credential_ref}
-              onChange={(event) => onChange({ credential_ref: event.target.value })}
-              className={`${INPUT_CLASS} font-mono`}
-            />
-          </div>
-          <div>
-            <label htmlFor={`${baseId}-prefix`} className="block text-xs font-medium text-ink-2">
-              {spec.storageStyle === 'bucketPrefix' ? t('prefixLabel') : t('directoryLabel')}
-            </label>
-            <input
-              id={`${baseId}-prefix`}
-              type="text"
-              placeholder={spec.storageStyle === 'bucketPrefix' ? 'converted/' : '/exports'}
-              value={spec.storageStyle === 'bucketPrefix' ? task.prefix : task.directory}
-              onChange={(event) =>
-                onChange(
-                  spec.storageStyle === 'bucketPrefix'
-                    ? { prefix: event.target.value }
-                    : { directory: event.target.value }
-                )
-              }
-              className={INPUT_CLASS}
-            />
-          </div>
-        </>
+      {spec.acceptsEntries && (
+        <div className="sm:col-span-2">
+          <label htmlFor={`${baseId}-entries`} className="block text-xs font-medium text-ink-2">
+            {t('entriesLabel')}
+          </label>
+          <input
+            id={`${baseId}-entries`}
+            type="text"
+            placeholder={t('entriesPlaceholder')}
+            value={task.entries ?? ''}
+            onChange={(event) => onChange({ entries: event.target.value })}
+            className={`${INPUT_CLASS} font-mono`}
+          />
+        </div>
       )}
+
+      <StorageFields
+        baseId={baseId}
+        task={task}
+        spec={spec}
+        savedCredentials={savedCredentials}
+        onChange={onChange}
+        t={t}
+      />
 
       {spec.acceptsOptions && (
         <div className="sm:col-span-2">
@@ -120,6 +256,7 @@ export function JobBuilderTaskCard({
   index,
   total,
   availableInputs,
+  savedCredentials = [],
   onChange,
   onMoveUp,
   onMoveDown,
@@ -129,6 +266,7 @@ export function JobBuilderTaskCard({
   index: number;
   total: number;
   availableInputs: readonly string[];
+  savedCredentials?: readonly SavedStorageCredentialOption[];
   onChange: (patch: Partial<BuilderTaskItem>) => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
@@ -290,7 +428,14 @@ export function JobBuilderTaskCard({
           </div>
         )}
 
-        <TaskCardOutputFields baseId={baseId} task={task} spec={spec} onChange={onChange} t={t} />
+        <TaskCardOutputFields
+          baseId={baseId}
+          task={task}
+          spec={spec}
+          savedCredentials={savedCredentials}
+          onChange={onChange}
+          t={t}
+        />
       </div>
     </div>
   );

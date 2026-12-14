@@ -98,6 +98,17 @@ export function isTrustedPdfPreviewUrl(url: string | null | undefined): boolean 
   return false;
 }
 
+/** True when `targetFormat` is on the safe inline allowlist and `url` passes preview trust checks. */
+export function canPreviewResult(
+  targetFormat: string | null | undefined,
+  url: string | null | undefined
+): boolean {
+  if (!url || !isSafePreviewUrl(url)) return false;
+  const kind = resolvePreviewKind(targetFormat);
+  if (!kind) return false;
+  return kind !== 'pdf' || isTrustedPdfPreviewUrl(url);
+}
+
 function concatChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array {
   const out = new Uint8Array(totalBytes);
   let offset = 0;

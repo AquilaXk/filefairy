@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PdfAccess } from '../conversions/pdf-access';
+import { applyImageWatermark } from '../conversions/image-watermark';
+import { applyVideoWatermark } from '../conversions/video-watermark';
 import { redactPdf } from '../conversions/pdf-postprocess/redact';
 import {
   MAX_CERTIFICATE_PEM_BYTES,
@@ -11,12 +13,36 @@ import {
   MAX_VISIBLE_TEXT_CHARS,
   signPdf,
 } from '../conversions/pdf-postprocess/sign';
+import type { MetadataReport } from '../jobs/metadata/read';
 import { writeMetadata } from '../jobs/metadata/write';
 import { dispatchEngine } from '../queue/dispatch-engine';
 import { thumbnailPlan } from '../queue/graph/thumbnail-node';
 import { getFormatByExtension } from '../registry';
-import type { PdfRedactOptions, PdfRedactRegion, PdfSignOptions } from '../types';
+import type { MediaPackagingOptions, PdfRedactOptions, PdfRedactRegion, PdfSignOptions, PdfWatermarkOptions } from '../types';
 import type { MetadataEditsMap, WebToolOptions } from './tool-names';
+
+export const MEDIA_PACKAGE_INPUT_EXTENSIONS: ReadonlySet<string> = new Set([
+  'mp4',
+  'webm',
+  'mov',
+  'mkv',
+  'avi',
+  'm4v',
+  'mp3',
+  'aac',
+  'wav',
+  'flac',
+  'm4a',
+  'ogg',
+  'opus',
+]);
+
+const VALID_PACKAGING_FORMATS: ReadonlySet<string> = new Set(['hls', 'dash']);
+const VALID_PACKAGING_SEGMENTS: ReadonlySet<string> = new Set(['ts', 'fmp4']);
+const VALID_PACKAGING_VIDEO_CODECS: ReadonlySet<string> = new Set(['h264', 'hevc', 'vp9', 'av1']);
+const VALID_PACKAGING_AUDIO_CODECS: ReadonlySet<string> = new Set(['aac', 'opus']);
+const EDITABLE_METADATA_KEYS = ['Title', 'Author', 'Subject', 'Keywords', 'Artist', 'Copyright', 'Description'] as const;
+const METADATA_READ_GROUPS = ['PDF', 'EXIF', 'XMP', 'PNG', 'ID3', 'QuickTime', 'Format'] as const;
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const VALID_SUBFILTERS: ReadonlySet<string> = new Set(['adbe.pkcs7.detached', 'ETSI.CAdES.detached']);
@@ -452,4 +478,149 @@ export async function runCreateThumbnailTool(
       await Promise.allSettled(prepared.tempFilePaths.map((tempPath) => fs.promises.rm(tempPath, { force: true })));
     }
   }
+}
+
+export function reorderPagesOptionsOf(
+  target: Record<string, unknown>,
+  access: { password?: string; confirmEditRights: boolean },
+  pageSpec: PageSpecFn,
+  refuse: RefuseOptionsFn
+): WebToolOptions {
+  const order = pageSpec(target.order ?? target.pages, 'reorder.order');
+  if (!order) {
+    refuse('Provide a page order (for example, "3,1,2").');
+  }
+  return {
+    reorder: {
+      order,
+      ...(access.password !== undefined ? { password: access.password } : {}),
+      ...(access.confirmEditRights ? { confirmEditRights: true } : {}),
+    },
+    password: access.password,
+    confirmEditRights: access.confirmEditRights,
+  };
+}
+
+export function mediaPackageOptionsOf(target: Record<string, unknown>, refuse: RefuseOptionsFn): WebToolOptions {
+  const format = target.format ?? 'hls';
+  if (typeof format !== 'string' || !VALID_PACKAGING_FORMATS.has(format)) {
+    refuse('"packaging.format" must be "hls" or "dash".');
+  }
+  const result: NonNullable<WebToolOptions['packaging']> = {
+    format: format as 'hls' | 'dash',
+  };
+  if (target.segmentSeconds !== undefined) {
+    if (
+      typeof target.segmentSeconds !== 'number' ||
+      !Number.isInteger(target.segmentSeconds) ||
+      target.segmentSeconds < 1 ||
+      target.segmentSeconds > 60
+    ) {
+      refuse('"packaging.segmentSeconds" must be an integer between 1 and 60.');
+    }
+    result.segmentSeconds = target.segmentSeconds;
+  }
+  if (target.segmentType !== undefined) {
+    if (typeof target.segmentType !== 'string' || !VALID_PACKAGING_SEGMENTS.has(target.segmentType)) {
+      refuse('"packaging.segmentType" must be "ts" or "fmp4".');
+    }
+    result.segmentType = format === 'dash' ? 'fmp4' : (target.segmentType as 'ts' | 'fmp4');
+  }
+  if (target.videoCodec !== undefined && target.videoCodec !== '') {
+    if (typeof target.videoCodec !== 'string' || !VALID_PACKAGING_VIDEO_CODECS.has(target.videoCodec)) {
+      refuse('"packaging.videoCodec" must be h264, hevc, vp9, or av1.');
+    }
+    result.videoCodec = target.videoCodec as NonNullable<WebToolOptions['packaging']>['videoCodec'];
+  }
+  if (target.audioCodec !== undefined && target.audioCodec !== '') {
+    if (typeof target.audioCodec !== 'string' || !VALID_PACKAGING_AUDIO_CODECS.has(target.audioCodec)) {
+      refuse('"packaging.audioCodec" must be aac or opus.');
+    }
+    result.audioCodec = target.audioCodec as NonNullable<WebToolOptions['packaging']>['audioCodec'];
+  }
+  return { packaging: result };
+}
+
+export async function runMediaPackageTool(
+  buffer: Buffer,
+  filename: string,
+  srcExt: string,
+  options: WebToolOptions,
+  signal?: AbortSignal
+): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
+  const base = path.parse(filename).name || 'package';
+  const packaging: MediaPackagingOptions = {
+    format: options.packaging?.format ?? 'hls',
+    ...(options.packaging?.segmentSeconds !== undefined ? { segmentSeconds: options.packaging.segmentSeconds } : {}),
+    ...(options.packaging?.segmentType !== undefined ? { segmentType: options.packaging.segmentType } : {}),
+    ...(options.packaging?.videoCodec !== undefined ? { videoCodec: options.packaging.videoCodec } : {}),
+    ...(options.packaging?.audioCodec !== undefined ? { audioCodec: options.packaging.audioCodec } : {}),
+  };
+  const outName = `${base}-${packaging.format}.zip`;
+  const result = await dispatchEngine.convert(buffer, srcExt, packaging.format, { packaging, signal }, outName);
+  let outBuf = result.buffer;
+  if (outBuf.length === 0 && result.filePath) {
+    outBuf = await fs.promises.readFile(result.filePath);
+  }
+  if (result.filePath) {
+    await fs.promises.rm(result.filePath, { force: true }).catch(() => undefined);
+  }
+  return { filename: outName, mimeType: 'application/zip', buffer: outBuf };
+}
+
+export async function runImageWatermarkTool(
+  buffer: Buffer,
+  filename: string,
+  srcExt: string,
+  options: WebToolOptions
+): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
+  const base = path.parse(filename).name || 'image';
+  const outBuf = await applyImageWatermark(buffer, srcExt, (options.watermark ?? {}) as PdfWatermarkOptions);
+  const mimeType = getFormatByExtension(srcExt)?.mimeType ?? 'application/octet-stream';
+  return { filename: `${base}-watermarked.${srcExt}`, mimeType, buffer: outBuf };
+}
+
+export async function runVideoWatermarkTool(
+  buffer: Buffer,
+  filename: string,
+  srcExt: string,
+  options: WebToolOptions,
+  signal?: AbortSignal
+): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
+  const base = path.parse(filename).name || 'video';
+  const outBuf = await applyVideoWatermark(buffer, srcExt, (options.watermark ?? {}) as PdfWatermarkOptions, { signal });
+  const mimeType = getFormatByExtension(srcExt)?.mimeType ?? 'application/octet-stream';
+  return { filename: `${base}-watermarked.${srcExt}`, mimeType, buffer: outBuf };
+}
+
+/** Extracts editable string metadata fields from a `MetadataReport` for `/edit-metadata` form prefill. */
+export function extractPrefillMetadataFields(report: MetadataReport): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const fieldKey of EDITABLE_METADATA_KEYS) {
+    const lowerKey = fieldKey.toLowerCase();
+    for (const groupName of METADATA_READ_GROUPS) {
+      const group = report[groupName];
+      if (!group || typeof group !== 'object' || Array.isArray(group)) continue;
+      const rawValue =
+        group[fieldKey] ??
+        group[lowerKey] ??
+        (fieldKey === 'Description' ? group.ImageDescription ?? group.Comment : undefined) ??
+        (fieldKey === 'Author' ? group.Creator : undefined);
+      if (typeof rawValue === 'string' && rawValue.trim()) {
+        fields[fieldKey] = rawValue.trim().slice(0, MAX_METADATA_VALUE_CHARS);
+        break;
+      }
+      if (Array.isArray(rawValue)) {
+        const joined = rawValue
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .join(', ')
+          .trim();
+        if (joined) {
+          fields[fieldKey] = joined.slice(0, MAX_METADATA_VALUE_CHARS);
+          break;
+        }
+      }
+    }
+  }
+  return fields;
 }

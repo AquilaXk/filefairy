@@ -14,9 +14,11 @@ import {
   buildJobSnippet,
   collectDownloadUrls,
   INITIAL_BUILDER_TASKS,
+  parseSavedCredentialsResponse,
   type BuilderSnippetLanguage,
   type BuilderTaskItem,
   type JobDownloadItem,
+  type SavedStorageCredentialOption,
 } from '@/components/job-builder/job-builder-snippets';
 
 type OutputTab = 'json' | BuilderSnippetLanguage;
@@ -179,6 +181,7 @@ export default function JobBuilderPageView() {
   const [tag, setTag] = useState('');
   const [activeTab, setActiveTab] = useState<OutputTab>('json');
   const [runState, setRunState] = useState<JobRunState>({ phase: 'idle', downloadUrls: [] });
+  const [savedCredentials, setSavedCredentials] = useState<SavedStorageCredentialOption[]>([]);
   const nextIdRef = useRef(4);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const tabRefs = useRef<Record<OutputTab, HTMLButtonElement | null>>({
@@ -190,7 +193,16 @@ export default function JobBuilderPageView() {
   });
 
   useEffect(() => {
+    const controller = new AbortController();
+    void fetch('/api/v1/storage/credentials', { signal: controller.signal })
+      .then((res) => (res.ok ? res.json().catch(() => null) : null))
+      .then((body: unknown) => {
+        if (controller.signal.aborted) return;
+        setSavedCredentials(parseSavedCredentialsResponse(body));
+      })
+      .catch(() => undefined);
     return () => {
+      controller.abort();
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
     };
   }, []);
@@ -387,6 +399,7 @@ export default function JobBuilderPageView() {
                   index={index}
                   total={tasks.length}
                   availableInputs={tasks.slice(0, index).map((item) => item.name).filter(Boolean)}
+                  savedCredentials={savedCredentials}
                   onChange={(patch) => updateTask(index, patch)}
                   onMoveUp={() => moveTask(index, -1)}
                   onMoveDown={() => moveTask(index, 1)}

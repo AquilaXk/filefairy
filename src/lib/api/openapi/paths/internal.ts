@@ -308,6 +308,38 @@ const TOOL_DOCS: Record<WebTool, { summary: string; operationId: string; descrip
     options: 'JSON under `thumbnail` with `format` (`png`, `jpg`, `webp`), `width`, `height`, `fit`, `page`, and `at`.',
     answer: { description: 'The generated thumbnail image.', mediaTypes: ['image/png', 'image/jpeg', 'image/webp'] },
   },
+  'reorder-pages': {
+    summary: 'Reorder PDF Pages (Web Application)',
+    operationId: 'toolReorderPagesInternal',
+    description: `Reorders pages of one PDF document cleanly. Runs the code of the \`pdf.reorder-pages\` job graph node. ${TOOL_RUN_NOTE}`,
+    files: 'The one PDF to reorder.',
+    options: 'JSON under `reorder` with `order` (e.g. "3,1,2").',
+    answer: { description: 'The reordered PDF.', mediaTypes: ['application/pdf'] },
+  },
+  'media-package': {
+    summary: 'Package Media for HLS or DASH (Web Application)',
+    operationId: 'toolMediaPackageInternal',
+    description: `Packages one video or audio file into HLS or MPEG-DASH segments and playlists inside a ZIP archive. Runs \`media.package\`. ${TOOL_RUN_NOTE}`,
+    files: 'One supported video or audio file.',
+    options: 'JSON under `packaging` with `format` (`hls` or `dash`), optional `segmentSeconds`, `segmentType`, `videoCodec`, and `audioCodec`.',
+    answer: { description: 'A ZIP archive holding the playlist or manifest and segments.', mediaTypes: ['application/zip'] },
+  },
+  'watermark-image': {
+    summary: 'Watermark an Image (Web Application)',
+    operationId: 'toolWatermarkImageInternal',
+    description: `Overlays a text or PNG/JPEG image watermark onto one raster image (PNG, JPG, WebP, TIFF). Runs \`watermark\`. ${TOOL_RUN_NOTE}`,
+    files: 'One PNG, JPG, JPEG, WebP, or TIFF image.',
+    options: 'JSON under `watermark` with text or image overlay settings, opacity, scale, rotation, and position.',
+    answer: { description: 'The watermarked image.', mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/tiff'] },
+  },
+  'watermark-video': {
+    summary: 'Watermark a Video (Web Application)',
+    operationId: 'toolWatermarkVideoInternal',
+    description: `Overlays a text or PNG/JPEG image watermark onto one video file (MP4, WebM, MOV, MKV). Runs \`watermark\`. ${TOOL_RUN_NOTE}`,
+    files: 'One MP4, WebM, MOV, or MKV video.',
+    options: 'JSON under `watermark` with text or image overlay settings, opacity, scale, rotation, and position.',
+    answer: { description: 'The watermarked video.', mediaTypes: ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska'] },
+  },
 };
 
 const TOOL_LISTING_SCHEMA = {
