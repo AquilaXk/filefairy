@@ -693,6 +693,81 @@ describe('P0-3: CORS (Hono pattern), RateLimit Headers, Upload presign & open-by
     expect(v1Get.headers.get('Access-Control-Expose-Headers')).toContain('Idempotency-Replayed');
   });
 
+  it('serves wildcard CORS and 204 OPTIONS preflight on all 9 non-/api/v1/ public OpenAPI routes while preserving session CSRF and excluding private routes', async () => {
+    const publicNonV1Paths = [
+      '/api/formats',
+      '/api/storage/file/conversions%2Fuser_1%2Fsample.json',
+      '/api/keys',
+      '/api/keys/usage',
+      '/api/keys/key_123',
+      '/api/keys/key_123/rotate',
+      '/api/webhooks/dlq',
+      '/api/webhooks/dlq/dlq_123',
+      '/api/webhooks/dlq/dlq_123/replay',
+    ];
+
+    for (const pathname of publicNonV1Paths) {
+      const optRes = await middleware(
+        new NextRequest(`http://localhost:3000${pathname}`, {
+          method: 'OPTIONS',
+          headers: { Origin: 'https://partner.example', 'Access-Control-Request-Headers': 'Authorization, Range, If-None-Match' },
+        })
+      );
+      expect(optRes.status, `OPTIONS ${pathname}`).toBe(204);
+      expect(optRes.headers.get('Access-Control-Allow-Origin'), `OPTIONS ACAO ${pathname}`).toBe('*');
+      expect(optRes.headers.get('Access-Control-Allow-Credentials')).toBeNull();
+      expect(optRes.headers.get('Access-Control-Allow-Headers')).toContain('Range');
+      expect(optRes.headers.get('Access-Control-Allow-Headers')).toContain('If-None-Match');
+      expect(optRes.headers.get('Access-Control-Expose-Headers')).toContain('Accept-Ranges');
+      expect(optRes.headers.get('Access-Control-Expose-Headers')).toContain('Content-Range');
+      expect(optRes.headers.get('Access-Control-Expose-Headers')).toContain('X-FileFairy-Cache');
+      expect(optRes.headers.get('Access-Control-Expose-Headers')).toContain('X-FileFairy-Sandbox');
+
+      const getRes = await middleware(
+        new NextRequest(`http://localhost:3000${pathname}`, {
+          method: 'GET',
+          headers: { Origin: 'https://partner.example', Authorization: 'Bearer ec_live_dummy' },
+        })
+      );
+      expect(getRes.headers.get('Access-Control-Allow-Origin'), `GET ACAO ${pathname}`).toBe('*');
+      expect(getRes.headers.get('Access-Control-Allow-Credentials')).toBeNull();
+    }
+
+    // Internal/session routes and near-prefix paths must NOT receive wildcard CORS headers
+    for (const privatePath of ['/api/auth/login', '/api/storage/byos/import', '/api/storage/files', '/api/account/files']) {
+      const optPrivate = await middleware(
+        new NextRequest(`http://localhost:3000${privatePath}`, {
+          method: 'OPTIONS',
+          headers: { Origin: 'https://partner.example' },
+        })
+      );
+      expect(optPrivate.headers.get('Access-Control-Allow-Origin'), `OPTIONS private ${privatePath}`).toBeNull();
+
+      const reqPrivate = await middleware(
+        new NextRequest(`http://localhost:3000${privatePath}`, {
+          method: 'GET',
+          headers: { Origin: 'https://partner.example' },
+        })
+      );
+      expect(reqPrivate.headers.get('Access-Control-Allow-Origin'), `GET private ${privatePath}`).toBeNull();
+    }
+
+    // Cookie-authenticated cross-site mutation on a public CORS route still triggers CSRF 403 refusal
+    const crossSiteSessionPost = await middleware(
+      new NextRequest('http://localhost:3000/api/keys', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://evil.example',
+          Cookie: 'easyconvert_session=dummy-session-cookie',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ name: 'csrf-probe' }),
+      })
+    );
+    expect(crossSiteSessionPost.status).toBe(403);
+    expect(crossSiteSessionPost.headers.get('Access-Control-Allow-Origin')).toBe('*');
+  });
+
   it('attaches consistent IETF RateLimit-* headers across /api/v1/{jobs,uploads,storage,ocr,webhooks,archives}', async () => {
     const { secretKey, keyId } = await createPaidApiKey();
     const authHeaders = { Authorization: `Bearer ${secretKey}` };

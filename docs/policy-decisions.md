@@ -627,6 +627,7 @@ Security
 576. [Allow full-clone origin/main tip to recover an orphaned GHCR main tag in deploy-oci promote](#576-allow-full-clone-originmain-tip-to-recover-an-orphaned-ghcr-main-tag-in-deploy-oci-promote)
 577. [Disclose encrypted off-host Redis backup replication in OCI Object Storage Seoul and pin main branch in deploy test clones](#577-disclose-encrypted-off-host-redis-backup-replication-in-oci-object-storage-seoul-and-pin-main-branch-in-deploy-test-clones)
 578. [Dispatch metadata inspection to queue-only workers, align web-tool metadata prefill and writes, normalize local multipart ETags, and classify missing RAR volumes on archive inspect](#578-dispatch-metadata-inspection-to-queue-only-workers-align-web-tool-metadata-prefill-and-writes-normalize-local-multipart-etags-and-classify-missing-rar-volumes-on-archive-inspect)
+579. [Route signed URLs through queue-only workers with singleflight caching, complete signed-URL account erasure, and extend public OpenAPI CORS](#579-route-signed-urls-through-queue-only-workers-with-singleflight-caching-complete-signed-url-account-erasure-and-extend-public-openapi-cors)
 
 ---
 
@@ -16959,3 +16960,37 @@ Security
   - **Installing `ffprobe` in `easyconvert-web`**: Rejected because web containers stay stateless and engine-free under `WEB_EXECUTION_MODE=queue-only`.
 - **Verified by**: `tests/phase3-job-builder-and-tools.test.ts`, `tests/presigned-direct-upload.test.ts`, `tests/archive-inspect-keys-and-queue-only.test.ts`, `tests/metadata-task.test.ts`, `tests/metadata-write-expanded-formats.test.ts`, `tests/archive-missing-volume-and-method.test.ts`, `tests/ci-parity-families.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run typecheck`, `npm run lint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts --check-base`, `npm run build:worker`, and diff-scoped `jscpd`.
 - **Revisit when**: `src/lib/jobs/metadata/xmp.ts` adds lossless in-place XMP packet merging that preserves unknown namespaces.
+
+---
+
+## 579. Route signed URLs through queue-only workers with singleflight caching, complete signed-URL account erasure, and extend public OpenAPI CORS
+
+- **Status**: Implemented (follow-up to entries 56, 200, 569, and 578), decided 2026-12-14 (QA request: close pre-launch P0 blockers for signed URL execution, account erasure, and public OpenAPI CORS).
+- **Decision**:
+  1. **Queue-only dispatch, singleflight coalescing, streaming cache, and conditional HTTP semantics on `/api/v1/signed-urls/{id}/run`**:
+     - When `isQueueOnlyWebMode()` holds (`WEB_EXECUTION_MODE=queue-only`), `runSignedGraphSynchronously` (`src/lib/signed-urls/execute.ts`) checks live worker heartbeats (`assertLiveQueueWorker`), hands off any reserved quota unit, schedules the sealed graph on `graphScheduler` with `transientSyncWait: true`, awaits node telemetry and bounded `120 ms` state fallback polls up to `60_000 ms`, rehydrates typed worker failures, cancels and deletes transient graph artifacts in `finally`, and skips user file history (`graph-end.ts`).
+     - Concurrent cache misses for the same `(ownerUserId, baseId, cacheKey)` coalesce in `runSignedUrlSingleflight` via a bounded in-process map (`4096` cap, waiter-counted `AbortController` so one caller aborting does not drop sibling callers) and a Redis `NX`/`PX` distributed lock when Redis is ready.
+     - Cached outputs save via `saveObjectFromFile` or `saveObjectFromStream` without heap copies, register in the retention ledger under kind `'signed-url-cache'`, and stream back via `storageProvider.openReadStream`. `S3ObjectStorageService.getObject` enforces `expiresAt` immediately on reads.
+     - `GET` and `HEAD` compute `Cache-Control` clamped to `base.maxCacheTtlSeconds` and remaining `exp - now` (`private, no-store` when uncached or non-positive), emit a deterministic strong `ETag` matching storage `stat.etag`, and answer RFC 9110 `304 Not Modified` on `If-None-Match`.
+  2. **Complete account and signed URL erasure (`src/lib/auth/erase-account.ts`, `src/lib/auth/erase-account-keys.ts`, `src/app/api/v1/signed-urls/[id]/route.ts`)**:
+     - `SignedUrlStore` exports `signedUrlUserIndexKey` and `signedUrlItemKey` with `listIdsByUser` and Cluster-safe `deleteAllForUser`. `SandboxHashStore` exports `sandboxHashesKey` with `deleteAllForUser`.
+     - `planAccountErasure`, `accountTaggedKeys`, and `eraseAccount` collect and delete `su:user:{owner}`, `su:item:{id}`, `sandbox_hashes:{owner}`, and `signed-url-cache/{owner}/*` objects plus retention ledger entries.
+     - `DELETE /api/v1/signed-urls/{id}` purges all storage objects and retention records under `signedUrlBaseCachePrefix(ownerId, id)` immediately.
+  3. **Public OpenAPI CORS coverage (`src/lib/api/v1-cors.ts`, `src/middleware.ts`)**:
+     - `isPublicApiCorsPath` matches `/api/v1`, `/api/v1/*`, `/api/formats`, `/api/storage/file/*`, `/api/keys`, `/api/keys/*`, `/api/webhooks/dlq`, and `/api/webhooks/dlq/*` without adding wildcard CORS to internal or session routes and without setting `Access-Control-Allow-Credentials`. Cookie-session CSRF enforcement (`checkMutationCsrf`) stays active.
+- **Why**:
+  - Under `WEB_EXECUTION_MODE=queue-only`, the web container excludes native engines, so running signed URL graphs in-process failed on native formats and buffered outputs in web RAM. Missing `su:*` and `sandbox_hashes:*` keys also leaked permanently in 256 MB `noeviction` Redis after account deletion, and browser API clients lacked CORS headers on the 9 non-`/api/v1/` public OpenAPI routes.
+  - Three-tier open-source candidate evaluation:
+    | Candidate | Stars | License | Commit | Role & Decision |
+    | --- | --- | --- | --- | --- |
+    | `golang/sync` (`singleflight`) | 940 | BSD-3-Clause | `1f920df1` | Reference design for per-key miss coalescing; adapted clean-room in TypeScript with waiter-count cancellation (Go library cannot run in Node.js) |
+    | `honojs/hono` (`hono/cors`) | 33470 | MIT | `aa9467bc` | Reference pattern for Fetch Standard / RFC 6454 CORS headers; already matched by `src/lib/api/v1-cors.ts` (extended in-repo owner rather than adding router dependency) |
+    | `redis/ioredis` | 15375 | MIT | `ff932d83` | Existing dependency (`^5.x`); reused for `SET NX PX`, atomic Lua release, and `deleteKeysClusterSafe` |
+    | `taskforcesh/bullmq` (queue model) | 9676 | MIT | `dd6439cd` | Tier 2 reuse of in-repo `graphScheduler`, `subscribeToJobTelemetry`, and `storageProvider` streaming |
+- **Trade-offs**:
+  - Staging `deploy/oci/nginx-easyconvert.conf` updates requires root execution on the OCI host (`sudo deploy.sh stage`), so edge-error `413`/`502` CORS alignment on nginx stays tracked in `TODO.md` separately from Next.js middleware CORS.
+- **Alternatives rejected**:
+  - **Installing native conversion binaries inside the web image**: Rejected because web containers stay engine-free under `WEB_EXECUTION_MODE=queue-only` (entry 56).
+  - **Waiting for TTL expiry on `signed-url-cache/` keys after deletion**: Rejected because Redis retention and storage quota would hold deleted tenant artifacts and keys past erasure.
+- **Verified by**: `tests/signed-urls-api.test.ts`, `tests/erase-account.test.ts`, `tests/erase-account-completeness.test.ts`, `tests/b2b-p0-readiness.test.ts`, `tests/openapi-route-parity.test.ts`, `tests/sdk-openapi-normalization.test.ts`, `tests/job-deadline-enqueue-sites.test.ts`, `tests/archive-inspect-keys-and-queue-only.test.ts`, `tests/ci-parity-families.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run typecheck`, `npm run lint`, `npm run licenses:check`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts --check-base`, `npm run sdk:check`, and diff-scoped `jscpd`.
+- **Revisit when**: `deploy/oci/nginx-easyconvert.conf` updates are staged on the OCI host to extend `$is_v1_api` across nginx `error_page` responses.

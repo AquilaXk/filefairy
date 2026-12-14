@@ -90,6 +90,11 @@ export function validateSandboxLabel(raw: unknown): string | undefined {
   return trimmed;
 }
 
+/** Returns the Redis hash key holding sandbox fixture allowlist hashes for `userId`. */
+export function sandboxHashesKey(userId: string, keyPrefix = 'easyconvert:'): string {
+  return `${keyPrefix}sandbox_hashes:{${userId}}`;
+}
+
 export interface SandboxHashStoreOptions {
   keyPrefix?: string;
   redisClient?: Redis;
@@ -121,7 +126,7 @@ export class SandboxHashStore {
   }
 
   private redisKey(userId: string): string {
-    return `${this.keyPrefix}sandbox_hashes:{${userId}}`;
+    return sandboxHashesKey(userId, this.keyPrefix);
   }
 
   private getOrCreateUserMap(userId: string): Map<string, SandboxHashEntry> {
@@ -141,6 +146,24 @@ export class SandboxHashStore {
 
   public clearInMemoryForTest(): void {
     this.memoryUsers.clear();
+  }
+
+  public setRedisClient(client?: Redis | null): void {
+    this.redisClient = client ? readyGatedRedis(client) : undefined;
+  }
+
+  public async deleteAllForUser(userId: string): Promise<void> {
+    if (!userId) return;
+    if (this.redisClient) {
+      try {
+        await this.redisClient.del(this.redisKey(userId));
+        return;
+      } catch (err) {
+        if (err instanceof AuthStoreUnavailableError) throw err;
+        return failClosed('SandboxHashStore', 'deleteAllForUser', err);
+      }
+    }
+    this.memoryUsers.delete(userId);
   }
 
   public async listHashes(userId: string): Promise<SandboxHashEntry[]> {

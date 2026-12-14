@@ -353,7 +353,7 @@ export interface SyncConversionDispatchParams {
   tier: string;
 }
 
-async function assertLiveQueueWorker(params: {
+export async function assertLiveQueueWorker(params: {
   signal?: AbortSignal;
   deadlineAt?: number;
   detail: string;

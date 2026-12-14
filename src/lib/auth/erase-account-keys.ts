@@ -1,4 +1,5 @@
 import { redisKeyStore } from '../api-keys/redis-key-store';
+import { sandboxHashesKey } from '../api-keys/sandbox-hashes';
 import { deleteKeysClusterSafe, isClusterRedis } from '../redis/cluster-ops';
 import { billingMonthWindow, calendarMonthWindow, dayWindow } from '../api-keys/quota-window';
 import { allConversionQueues } from '../queue/conversion-queue';
@@ -8,6 +9,8 @@ import { storageProvider } from '../storage';
 import { userConversionPrefix, userUploadPrefix } from '../storage/key-namespace';
 import { getRetentionLedger } from '../storage/retention-ledger';
 import { presetItemKey, presetUserIndexKey } from '../presets/preset-store';
+import { signedUrlOwnerCachePrefix } from '../signed-urls/execute';
+import { signedUrlItemKey, signedUrlUserIndexKey } from '../signed-urls/store';
 import {
   watchedSourceItemKey,
   watchedSourceSeenKey,
@@ -28,6 +31,7 @@ export interface TaggedKeyContext {
   apiKeyIds?: readonly string[];
   presetIds?: readonly string[];
   watchedSourceIds?: readonly string[];
+  signedUrlIds?: readonly string[];
   uploadSessionIds?: readonly string[];
   tusSessionIds?: readonly string[];
   periodEnd?: number;
@@ -235,6 +239,21 @@ export async function accountTaggedKeys(userId: string, context: TaggedKeyContex
     candidates.add(watchedSourceSeenKey(userId, watchId));
     candidates.add(watchedSourceSeenOrderKey(userId, watchId));
   }
+  const suIndexKey = signedUrlUserIndexKey(userId);
+  candidates.add(suIndexKey);
+  const suIdSet = new Set(context.signedUrlIds ?? []);
+  if (typeof maybeClient.smembers === 'function') {
+    for (const suId of await maybeClient.smembers(suIndexKey)) {
+      suIdSet.add(suId);
+    }
+  }
+  for (const suId of suIdSet) {
+    candidates.add(signedUrlItemKey(suId));
+  }
+  candidates.add(sandboxHashesKey(userId, prefix));
+  if (prefix !== 'easyconvert:') {
+    candidates.add(sandboxHashesKey(userId));
+  }
   addQueueIndexCandidates(candidates, prefix, userId);
 
   return filterExistingKeys(client, candidates);
@@ -253,6 +272,7 @@ export async function accountStoredKeys(
   const prefixes = [
     userConversionPrefix(userId),
     userUploadPrefix(userId),
+    signedUrlOwnerCachePrefix(userId),
     ...jobIds.map((id) => `results/${id}/`),
     ...graphIds.map((id) => `results/${id}/`),
   ];

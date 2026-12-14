@@ -530,14 +530,18 @@ export interface paths {
         };
         /**
          * Execute Signed URL Conversion
-         * @description Executes a public HMAC-SHA256 signed on-demand conversion job and streams the converted result. Supports optional `cache_key` caching (`X-FileFairy-Cache: HIT|MISS`) and optional Unix epoch `exp` expiry.
+         * @description Executes a public HMAC-SHA256 signed on-demand conversion job and streams the converted result. Supports optional `cache_key` caching (`X-FileFairy-Cache: HIT|MISS`), `ETag`/`If-None-Match` (`304 Not Modified`), and optional Unix epoch `exp` expiry.
          */
         get: operations["runSignedUrlV1"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /**
+         * Inspect Signed URL Output Headers
+         * @description Validates a signed URL request and returns `ETag`, `Cache-Control`, `Content-Length`, and `X-FileFairy-Cache` headers with an empty body, or `304 Not Modified` when `If-None-Match` matches.
+         */
+        head: operations["headSignedUrlV1"];
         patch?: never;
         trace?: never;
     };
@@ -6093,7 +6097,10 @@ export interface operations {
                 /** @description Set to `1` or `true` for inline `Content-Disposition` when the output MIME type is safe. */
                 inline?: string;
             };
-            header?: never;
+            header?: {
+                /** @description Optional entity tag validator; returns 304 Not Modified when the output ETag matches. */
+                "If-None-Match"?: string;
+            };
             path: {
                 /** @description Signed URL base identifier (`su_...`). */
                 id: string;
@@ -6107,11 +6114,28 @@ export interface operations {
                 headers: {
                     /** @description Indicates cache status (`HIT` or `MISS`). */
                     "X-FileFairy-Cache"?: string;
+                    /** @description Deterministic strong entity tag for the output object. */
+                    ETag?: string;
+                    /** @description Cache policy clamped to `maxCacheTtlSeconds` and remaining `exp` (`private, no-store` when uncached). */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/octet-stream": string;
                 };
+            };
+            /** @description Cached or matching output has not changed (`If-None-Match` matched). */
+            304: {
+                headers: {
+                    /** @description Indicates cache status (`HIT` or `MISS`). */
+                    "X-FileFairy-Cache"?: string;
+                    /** @description Deterministic strong entity tag for the output object. */
+                    ETag?: string;
+                    /** @description Cache policy clamped to `maxCacheTtlSeconds` and remaining `exp` (`private, no-store` when uncached). */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Malformed signed URL parameters. */
             400: {
@@ -6165,6 +6189,140 @@ export interface operations {
             };
             /** @description Signed URL execution service unavailable. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL conversion exceeded its execution time limit. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    headSignedUrlV1: {
+        parameters: {
+            query: {
+                /** @description Base64url-encoded JSON job payload (max 16 KiB decoded). */
+                job: string;
+                /** @description 64-character lowercase hex HMAC-SHA256 signature. */
+                s: string;
+                /** @description Optional tenant-scoped cache key (`[A-Za-z0-9._:-]+`). Cache hits return immediately and charge 0 quota units. */
+                cache_key?: string;
+                /** @description Optional Unix epoch expiry timestamp in seconds. */
+                exp?: string;
+                /** @description Set to `1` or `true` for inline `Content-Disposition` when the output MIME type is safe. */
+                inline?: string;
+            };
+            header?: {
+                /** @description Optional entity tag validator; returns 304 Not Modified when the output ETag matches. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description Signed URL base identifier (`su_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response headers for the converted output without body. */
+            200: {
+                headers: {
+                    /** @description Indicates cache status (`HIT` or `MISS`). */
+                    "X-FileFairy-Cache"?: string;
+                    /** @description Deterministic strong entity tag for the output object. */
+                    ETag?: string;
+                    /** @description Cache policy clamped to `maxCacheTtlSeconds` and remaining `exp` (`private, no-store` when uncached). */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cached or matching output has not changed (`If-None-Match` matched). */
+            304: {
+                headers: {
+                    /** @description Indicates cache status (`HIT` or `MISS`). */
+                    "X-FileFairy-Cache"?: string;
+                    /** @description Deterministic strong entity tag for the output object. */
+                    ETag?: string;
+                    /** @description Cache policy clamped to `maxCacheTtlSeconds` and remaining `exp` (`private, no-store` when uncached). */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed signed URL parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid or expired HMAC signature, or blocked import URL. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL base not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed job failed graph validation or contains disallowed operations. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Owner quota or burst rate limit exceeded. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL execution service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Signed URL conversion exceeded its execution time limit. */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };

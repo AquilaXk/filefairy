@@ -2,6 +2,7 @@ import { deleteAuthTokensOfUser } from './auth-email-token-store';
 import { redisUserStore } from './redis-user-store';
 import { resetLoginAttempts } from './login-rate-limiter';
 import { redisKeyStore } from '../api-keys/redis-key-store';
+import { sandboxHashStore } from '../api-keys/sandbox-hashes';
 import { subscriptionStore } from '../billing/subscription-store';
 import type { SubscriptionRecord } from '../billing/types';
 import { getWebhookSecretStore } from '../api-keys/webhook-secret-store';
@@ -15,6 +16,8 @@ import { tusEngine } from '../storage/tus-engine';
 import { credentialsVault } from '../storage/credentials-vault';
 import { getRetentionLedger } from '../storage/retention-ledger';
 import { presetStore } from '../presets/preset-store';
+import { signedUrlOwnerCachePrefix } from '../signed-urls/execute';
+import { signedUrlStore } from '../signed-urls/store';
 import { abortLocalToolJobsOfUser, drainLocalToolJobsOfUser, eraseUserToolJobs } from '../tools/tool-job-store';
 import { watchedSourceStore } from '../watched-sources/watched-source-store';
 import {
@@ -33,6 +36,7 @@ export interface AccountErasurePlan {
   credentialIds: string[];
   presetIds: string[];
   watchedSourceIds: string[];
+  signedUrlIds: string[];
   graphIds: string[];
   jobs: { id: string; state: JobState }[];
   tusSessionIds: string[];
@@ -71,11 +75,12 @@ export async function planAccountErasure(idOrEmail: string): Promise<AccountEras
   const account = await findAccount(idOrEmail);
   if (!account) return undefined;
   const userId = account.id;
-  const [keys, credentialIds, presetIds, watchedSourceIds, graphIds, jobs, letters, subscription, packageCredits, tusSessionIds, uploadSessionIds] = await Promise.all([
+  const [keys, credentialIds, presetIds, watchedSourceIds, signedUrlIds, graphIds, jobs, letters, subscription, packageCredits, tusSessionIds, uploadSessionIds] = await Promise.all([
     redisKeyStore.listApiKeys(userId),
     credentialsVault.listByUser(userId),
     presetStore.listIdsByUser(userId),
     watchedSourceStore.listIdsByUser(userId),
+    signedUrlStore.listIdsByUser(userId),
     graphScheduler.graphsOfUser(userId),
     conversionQueue.getJobsByUser(userId, undefined, MAX_ERASURE_JOBS_PER_RUN, 0),
     webhookDispatcher.getDlqPage(userId, { includeExpired: true, limit: 1 }),
@@ -90,6 +95,7 @@ export async function planAccountErasure(idOrEmail: string): Promise<AccountEras
       apiKeyIds,
       presetIds,
       watchedSourceIds,
+      signedUrlIds,
       tusSessionIds,
       uploadSessionIds,
       periodEnd: subscription?.currentPeriodEnd,
@@ -103,6 +109,7 @@ export async function planAccountErasure(idOrEmail: string): Promise<AccountEras
     credentialIds,
     presetIds,
     watchedSourceIds,
+    signedUrlIds,
     graphIds,
     jobs: jobs.map((job) => ({ id: job.id, state: job.state })),
     tusSessionIds,
@@ -188,6 +195,8 @@ async function revokeStandingKeysAndSessions(plan: AccountErasurePlan): Promise<
   }
   await presetStore.deleteAllForUser(userId);
   await watchedSourceStore.deleteAllForUser(userId);
+  await signedUrlStore.deleteAllForUser(userId);
+  await sandboxHashStore.deleteAllForUser(userId);
   return keyIds;
 }
 
@@ -214,6 +223,7 @@ async function purgeStoredArtifactsAndLedger(
   await forgetUploadCompletionReceipts(ledger, ledgerKeys, userId);
   await storageProvider.deleteByPrefix?.(userConversionPrefix(userId));
   await storageProvider.deleteByPrefix?.(userUploadPrefix(userId));
+  await storageProvider.deleteByPrefix?.(signedUrlOwnerCachePrefix(userId));
 }
 
 /** Erases the account and every key, session, job, file, webhook, usage counter and subscription index tied to it. */
@@ -247,6 +257,7 @@ export async function eraseAccount(plan: AccountErasurePlan, options: AccountEra
         apiKeyIds: [...keyIds],
         presetIds: plan.presetIds,
         watchedSourceIds: plan.watchedSourceIds,
+        signedUrlIds: plan.signedUrlIds,
         uploadSessionIds: plan.uploadSessionIds,
         tusSessionIds: plan.tusSessionIds,
         periodEnd: plan.subscription?.currentPeriodEnd,

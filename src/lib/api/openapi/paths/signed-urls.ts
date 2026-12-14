@@ -7,6 +7,77 @@ import {
 } from '../shared';
 
 /** Signed on-demand conversion URL bases and public HMAC execution endpoints. */
+const SIGNED_RUN_PARAMETERS = [
+  createPathParameter('id', 'Signed URL base identifier (`su_...`).'),
+  {
+    name: 'job',
+    in: 'query',
+    required: true,
+    schema: { type: 'string' },
+    description: 'Base64url-encoded JSON job payload (max 16 KiB decoded).',
+  },
+  {
+    name: 's',
+    in: 'query',
+    required: true,
+    schema: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+    description: '64-character lowercase hex HMAC-SHA256 signature.',
+  },
+  {
+    name: 'cache_key',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', minLength: 1, maxLength: 128 },
+    description: 'Optional tenant-scoped cache key (`[A-Za-z0-9._:-]+`). Cache hits return immediately and charge 0 quota units.',
+  },
+  {
+    name: 'exp',
+    in: 'query',
+    required: false,
+    schema: { type: 'string' },
+    description: 'Optional Unix epoch expiry timestamp in seconds.',
+  },
+  {
+    name: 'inline',
+    in: 'query',
+    required: false,
+    schema: { type: 'string' },
+    description: 'Set to `1` or `true` for inline `Content-Disposition` when the output MIME type is safe.',
+  },
+  {
+    name: 'If-None-Match',
+    in: 'header',
+    required: false,
+    schema: { type: 'string' },
+    description: 'Optional entity tag validator; returns 304 Not Modified when the output ETag matches.',
+  },
+] as const;
+
+const SIGNED_RUN_OUTPUT_HEADERS = {
+  'X-FileFairy-Cache': {
+    description: 'Indicates cache status (`HIT` or `MISS`).',
+    schema: { type: 'string' },
+  },
+  ETag: {
+    description: 'Deterministic strong entity tag for the output object.',
+    schema: { type: 'string' },
+  },
+  'Cache-Control': {
+    description: 'Cache policy clamped to `maxCacheTtlSeconds` and remaining `exp` (`private, no-store` when uncached).',
+    schema: { type: 'string' },
+  },
+} as const;
+
+const SIGNED_RUN_ERROR_RESPONSES = {
+  '400': createProblemResponse('Malformed signed URL parameters.'),
+  '403': createProblemResponse('Invalid or expired HMAC signature, or blocked import URL.'),
+  '404': createProblemResponse('Signed URL base not found.'),
+  '422': createProblemResponse('Signed job failed graph validation or contains disallowed operations.'),
+  '429': createProblemResponse('Owner quota or burst rate limit exceeded.'),
+  '503': createProblemResponse('Signed URL execution service unavailable.'),
+  '504': createProblemResponse('Signed URL conversion exceeded its execution time limit.'),
+} as const;
+
 export const signedUrlPaths = {
   '/api/v1/signed-urls': {
     get: {
@@ -95,68 +166,44 @@ export const signedUrlPaths = {
     get: {
       summary: 'Execute Signed URL Conversion',
       description:
-        'Executes a public HMAC-SHA256 signed on-demand conversion job and streams the converted result. Supports optional `cache_key` caching (`X-FileFairy-Cache: HIT|MISS`) and optional Unix epoch `exp` expiry.',
+        'Executes a public HMAC-SHA256 signed on-demand conversion job and streams the converted result. Supports optional `cache_key` caching (`X-FileFairy-Cache: HIT|MISS`), `ETag`/`If-None-Match` (`304 Not Modified`), and optional Unix epoch `exp` expiry.',
       operationId: 'runSignedUrlV1',
       security: PUBLIC_ACCESS,
-      parameters: [
-        createPathParameter('id', 'Signed URL base identifier (`su_...`).'),
-        {
-          name: 'job',
-          in: 'query',
-          required: true,
-          schema: { type: 'string' },
-          description: 'Base64url-encoded JSON job payload (max 16 KiB decoded).',
-        },
-        {
-          name: 's',
-          in: 'query',
-          required: true,
-          schema: { type: 'string', pattern: '^[0-9a-f]{64}$' },
-          description: '64-character lowercase hex HMAC-SHA256 signature.',
-        },
-        {
-          name: 'cache_key',
-          in: 'query',
-          required: false,
-          schema: { type: 'string', minLength: 1, maxLength: 128 },
-          description: 'Optional tenant-scoped cache key (`[A-Za-z0-9._:-]+`). Cache hits return immediately and charge 0 quota units.',
-        },
-        {
-          name: 'exp',
-          in: 'query',
-          required: false,
-          schema: { type: 'string' },
-          description: 'Optional Unix epoch expiry timestamp in seconds.',
-        },
-        {
-          name: 'inline',
-          in: 'query',
-          required: false,
-          schema: { type: 'string' },
-          description: 'Set to `1` or `true` for inline `Content-Disposition` when the output MIME type is safe.',
-        },
-      ],
+      parameters: SIGNED_RUN_PARAMETERS,
       responses: {
         '200': {
           description: 'Converted output bytes.',
-          headers: {
-            'X-FileFairy-Cache': {
-              description: 'Indicates cache status (`HIT` or `MISS`).',
-              schema: { type: 'string' },
-            },
-          },
+          headers: SIGNED_RUN_OUTPUT_HEADERS,
           content: {
             'application/octet-stream': {
               schema: { type: 'string', format: 'binary' },
             },
           },
         },
-        '400': createProblemResponse('Malformed signed URL parameters.'),
-        '403': createProblemResponse('Invalid or expired HMAC signature, or blocked import URL.'),
-        '404': createProblemResponse('Signed URL base not found.'),
-        '422': createProblemResponse('Signed job failed graph validation or contains disallowed operations.'),
-        '429': createProblemResponse('Owner quota or burst rate limit exceeded.'),
-        '503': createProblemResponse('Signed URL execution service unavailable.'),
+        '304': {
+          description: 'Cached or matching output has not changed (`If-None-Match` matched).',
+          headers: SIGNED_RUN_OUTPUT_HEADERS,
+        },
+        ...SIGNED_RUN_ERROR_RESPONSES,
+      },
+    },
+    head: {
+      summary: 'Inspect Signed URL Output Headers',
+      description:
+        'Validates a signed URL request and returns `ETag`, `Cache-Control`, `Content-Length`, and `X-FileFairy-Cache` headers with an empty body, or `304 Not Modified` when `If-None-Match` matches.',
+      operationId: 'headSignedUrlV1',
+      security: PUBLIC_ACCESS,
+      parameters: SIGNED_RUN_PARAMETERS,
+      responses: {
+        '200': {
+          description: 'Response headers for the converted output without body.',
+          headers: SIGNED_RUN_OUTPUT_HEADERS,
+        },
+        '304': {
+          description: 'Cached or matching output has not changed (`If-None-Match` matched).',
+          headers: SIGNED_RUN_OUTPUT_HEADERS,
+        },
+        ...SIGNED_RUN_ERROR_RESPONSES,
       },
     },
   },

@@ -179,6 +179,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       namedTasks: meta.namedTasks ? '1' : '',
       tag: meta.tag || '',
       sandbox: meta.sandbox ? '1' : '',
+      transientSyncWait: meta.transientSyncWait ? '1' : '',
       inputKeys: JSON.stringify(graphInputKeys(graph.nodes)),
       createdAt: String(createdAt),
       totalNodes: String(entries.length),
@@ -201,7 +202,9 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       String(createdAt),
       String(endedJobRetentionMs() + JOB_DEADLINE_CEILING_MS)
     );
-    await this.indexGraph(graphId, meta.ownerUserId, createdAt);
+    if (!meta.transientSyncWait) {
+      await this.indexGraph(graphId, meta.ownerUserId, createdAt);
+    }
     await this.drainOutbox(graphId);
     const state = await this.getGraphState(graphId);
     if (!state) {

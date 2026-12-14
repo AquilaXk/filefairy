@@ -4,16 +4,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { GET as listBases, POST as createBase } from '../src/app/api/v1/signed-urls/route';
 import { DELETE as deleteBase, GET as getBase } from '../src/app/api/v1/signed-urls/[id]/route';
-import { GET as runSignedUrl } from '../src/app/api/v1/signed-urls/[id]/run/route';
+import { GET as runSignedUrl, HEAD as headSignedUrl } from '../src/app/api/v1/signed-urls/[id]/run/route';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
 import type { User } from '../src/lib/auth/types';
 import { redactForOutput } from '../src/lib/security/redact';
+import * as nodeExecutor from '../src/lib/queue/graph/node-executor';
+import { graphScheduler } from '../src/lib/queue/graph/scheduler';
+import { Worker } from '../src/lib/queue/bullmq-engine';
+import { processConversionJob, resourceQueues } from '../src/lib/queue/conversion-queue';
+import * as workerPresence from '../src/lib/queue/worker-presence';
 import { MAX_SIGNED_URL_BASES_PER_ACCOUNT, SignedUrlStore } from '../src/lib/signed-urls/store';
+import { resetSignedUrlSingleflightForTests } from '../src/lib/signed-urls/execute';
 import { signSignedUrlParams } from '../src/lib/signed-urls/verify';
 import { streamZip } from '../src/lib/archive/streaming-zip';
 import { acquireSyncSlot } from '../src/lib/queue/concurrency-limit';
+import { getRetentionLedger } from '../src/lib/storage/retention-ledger';
 import { s3Storage } from '../src/lib/storage/s3-storage';
+import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 
 const ORIGIN = 'https://easyconvert.app';
 
@@ -42,6 +50,8 @@ describe('Signed URLs API (HMAC on-demand conversion + cache_key)', () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
+    resetSignedUrlSingleflightForTests();
     vi.restoreAllMocks();
     for (const item of createdBaseIds.splice(0)) {
       await deleteBase(
@@ -226,7 +236,13 @@ describe('Signed URLs API (HMAC on-demand conversion + cache_key)', () => {
     );
     expect(missRes.status).toBe(200);
     expect(missRes.headers.get('X-FileFairy-Cache')).toBe('MISS');
-    expect(missRes.headers.get('Cache-Control')).toBe('private, max-age=300');
+    const missCacheControl = missRes.headers.get('Cache-Control') ?? '';
+    const missMaxAgeMatch = /^private, max-age=(\d+)$/.exec(missCacheControl);
+    expect(missMaxAgeMatch).not.toBeNull();
+    expect(Number(missMaxAgeMatch?.[1])).toBeGreaterThanOrEqual(115);
+    expect(Number(missMaxAgeMatch?.[1])).toBeLessThanOrEqual(120);
+    const missEtag = missRes.headers.get('ETag');
+    expect(missEtag).toMatch(/^"[0-9a-f]+"$/);
     expect(missRes.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
     expect(missRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(missRes.headers.get('Content-Disposition')).toMatch(/^inline;/);
@@ -234,13 +250,14 @@ describe('Signed URLs API (HMAC on-demand conversion + cache_key)', () => {
     expect((await sharp(outBytes1).metadata()).format).toBe('jpeg');
     expect((await redisKeyStore.getQuotaUsage(alice.id)).usedToday).toBe(quotaBefore + 1);
 
-    // Second hit: HIT, charges 0 units
+    // Second hit: HIT, charges 0 units, preserves ETag
     const hitRes = await runSignedUrl(
       buildRunRequest(aId, aSecret, jobA, { cacheKey: 'shared_key_1', exp: futureExp, inline: '1' }),
       { params: Promise.resolve({ id: aId }) }
     );
     expect(hitRes.status).toBe(200);
     expect(hitRes.headers.get('X-FileFairy-Cache')).toBe('HIT');
+    expect(hitRes.headers.get('ETag')).toBe(missEtag);
     const outBytes2 = Buffer.from(await hitRes.arrayBuffer());
     expect(outBytes2.equals(outBytes1)).toBe(true);
     expect((await redisKeyStore.getQuotaUsage(alice.id)).usedToday).toBe(quotaBefore + 1);
@@ -252,6 +269,7 @@ describe('Signed URLs API (HMAC on-demand conversion + cache_key)', () => {
     );
     expect(bobRes.status).toBe(200);
     expect(bobRes.headers.get('X-FileFairy-Cache')).toBe('MISS');
+    expect(bobRes.headers.get('Cache-Control')).toBe('private, max-age=3600');
     expect(bobRes.headers.get('Content-Type')).toContain('application/json');
     expect(JSON.parse(await bobRes.text())).toEqual([{ a: '10', b: '20' }]);
   });
@@ -530,5 +548,248 @@ describe('Signed URLs API (HMAC on-demand conversion + cache_key)', () => {
     );
     expect(okRes.status).toBe(200);
     expect((await redisKeyStore.getQuotaUsage(ampleUser.id)).usedToday).toBe(5);
+  });
+
+  it('streams cached hits without getObject, honors maxCacheTtlSeconds, serves 304 and HEAD, and purges cache on DELETE', async () => {
+    const { json: baseJson } = await createTestBase(aliceHeaders, { name: 'StreamHeaders', maxCacheTtlSeconds: 25 });
+    const baseId = baseJson.signedUrl.id as string;
+    const secret = baseJson.signingSecret as string;
+    const job = {
+      tasks: {
+        src: { operation: 'import/raw', file: 'col\nhello\n', filename: 'vals.csv' },
+        conv: { operation: 'convert', input: 'src', output_format: 'json' },
+        out: { operation: 'export/url', input: 'conv' },
+      },
+    };
+
+    // Uncached run MUST send private, no-store
+    const uncachedRes = await runSignedUrl(buildRunRequest(baseId, secret, job), {
+      params: Promise.resolve({ id: baseId }),
+    });
+    expect(uncachedRes.status).toBe(200);
+    expect(uncachedRes.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(uncachedRes.headers.get('ETag')).toMatch(/^"[0-9a-f]+"$/);
+
+    // Cached MISS clamps max-age to base maxCacheTtlSeconds when exp is omitted or larger
+    const quotaBefore = (await redisKeyStore.getQuotaUsage(alice.id)).usedToday;
+    const farExp = String(Math.floor(Date.now() / 1000) + 7200);
+    const missRes = await runSignedUrl(buildRunRequest(baseId, secret, job, { cacheKey: 'stream_k1', exp: farExp }), {
+      params: Promise.resolve({ id: baseId }),
+    });
+    expect(missRes.status).toBe(200);
+    expect(missRes.headers.get('Cache-Control')).toBe('private, max-age=25');
+    expect(missRes.headers.get('X-FileFairy-Cache')).toBe('MISS');
+    const etag = missRes.headers.get('ETag')!;
+    const bodyBytes = await missRes.text();
+    expect(JSON.parse(bodyBytes)).toEqual([{ col: 'hello' }]);
+
+    // Cached HIT streams via openReadStream without loading full object in the route handler
+    const streamSpy = vi.spyOn(s3Storage, 'openReadStream');
+    const hitRes = await runSignedUrl(buildRunRequest(baseId, secret, job, { cacheKey: 'stream_k1' }), {
+      params: Promise.resolve({ id: baseId }),
+    });
+    expect(hitRes.status).toBe(200);
+    expect(hitRes.headers.get('X-FileFairy-Cache')).toBe('HIT');
+    expect(hitRes.headers.get('ETag')).toBe(etag);
+    expect(hitRes.headers.get('Cache-Control')).toBe('private, max-age=25');
+    expect(await hitRes.text()).toBe(bodyBytes);
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+
+    // Isolate route-level calls (without internal S3ObjectStorageService stat->getObject lookup) to prove getObject() is never called on HIT
+    const { Readable } = await import('node:stream');
+    const getObjSpy = vi.spyOn(s3Storage, 'getObject');
+    const statSpy = vi.spyOn(s3Storage, 'stat').mockReturnValue({
+      size: Buffer.byteLength(bodyBytes),
+      etag,
+      mimeType: 'application/json',
+      filename: 'vals.json',
+    });
+    streamSpy.mockReturnValueOnce(Readable.from([Buffer.from(bodyBytes, 'utf8')]) as never);
+    const isolatedHitRes = await runSignedUrl(buildRunRequest(baseId, secret, job, { cacheKey: 'stream_k1' }), {
+      params: Promise.resolve({ id: baseId }),
+    });
+    expect(isolatedHitRes.status).toBe(200);
+    expect(await isolatedHitRes.text()).toBe(bodyBytes);
+    expect(getObjSpy).not.toHaveBeenCalled();
+    statSpy.mockRestore();
+    getObjSpy.mockRestore();
+
+    // Conditional If-None-Match returns 304 Not Modified without opening a stream
+    streamSpy.mockClear();
+    const condReq = buildRunRequest(baseId, secret, job, { cacheKey: 'stream_k1' });
+    condReq.headers.set('If-None-Match', `W/${etag}`);
+    const notModRes = await runSignedUrl(condReq, { params: Promise.resolve({ id: baseId }) });
+    expect(notModRes.status).toBe(304);
+    expect(notModRes.headers.get('ETag')).toBe(etag);
+    expect(notModRes.headers.get('Cache-Control')).toBe('private, max-age=25');
+    expect(await notModRes.text()).toBe('');
+    expect(streamSpy).not.toHaveBeenCalled();
+
+    // HEAD returns headers with empty body and supports If-None-Match 304 without charging quota
+    const headBaseReq = buildRunRequest(baseId, secret, job, { cacheKey: 'stream_k1' });
+    const headReq = new NextRequest(headBaseReq.url, { method: 'HEAD' });
+    const headRes = await headSignedUrl(headReq, { params: Promise.resolve({ id: baseId }) });
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get('X-FileFairy-Cache')).toBe('HIT');
+    expect(headRes.headers.get('ETag')).toBe(etag);
+    expect(headRes.headers.get('Cache-Control')).toBe('private, max-age=25');
+    expect(headRes.headers.get('Content-Length')).toBe(String(Buffer.byteLength(bodyBytes)));
+    expect(await headRes.text()).toBe('');
+    expect(streamSpy).not.toHaveBeenCalled();
+
+    const headCondReq = new NextRequest(headBaseReq.url, { method: 'HEAD', headers: { 'If-None-Match': etag } });
+    const head304Res = await headSignedUrl(headCondReq, { params: Promise.resolve({ id: baseId }) });
+    expect(head304Res.status).toBe(304);
+    expect(await head304Res.text()).toBe('');
+    expect((await redisKeyStore.getQuotaUsage(alice.id)).usedToday).toBe(quotaBefore + 1);
+
+    // DELETE immediately purges storage objects and retention records under signed-url-cache/<owner>/<baseId>/
+    const { signedUrlCacheStorageKey } = await import('../src/lib/signed-urls/execute');
+    const cachedKey = signedUrlCacheStorageKey(alice.id, baseId, 'stream_k1');
+    expect(s3Storage.stat(cachedKey)).not.toBeNull();
+    expect(await getRetentionLedger().get(cachedKey)).toBeDefined();
+
+    const delRes = await deleteBase(
+      new NextRequest(`${ORIGIN}/api/v1/signed-urls/${baseId}`, { method: 'DELETE', headers: aliceHeaders }),
+      { params: Promise.resolve({ id: baseId }) }
+    );
+    expect(delRes.status).toBe(200);
+    expect(s3Storage.stat(cachedKey)).toBeNull();
+    expect(await getRetentionLedger().get(cachedKey)).toBeUndefined();
+
+    // Expired cached entries are evicted immediately on read rather than returning stale HITs
+    const { json: shortBase } = await createTestBase(aliceHeaders, { name: 'ShortTTL', maxCacheTtlSeconds: 2 });
+    const shortId = shortBase.signedUrl.id as string;
+    const shortSecret = shortBase.signingSecret as string;
+    const shortMiss = await runSignedUrl(buildRunRequest(shortId, shortSecret, job, { cacheKey: 'short_1' }), {
+      params: Promise.resolve({ id: shortId }),
+    });
+    expect(shortMiss.status).toBe(200);
+    expect(shortMiss.headers.get('X-FileFairy-Cache')).toBe('MISS');
+    const shortKey = signedUrlCacheStorageKey(alice.id, shortId, 'short_1');
+    const storedShort = s3Storage.getObject(shortKey);
+    expect(storedShort?.expiresAt).toBeDefined();
+    const expiredNowSpy = vi.spyOn(Date, 'now').mockReturnValue((storedShort!.expiresAt ?? Date.now()) + 5000);
+    try {
+      const expiredReMiss = await runSignedUrl(buildRunRequest(shortId, shortSecret, job, { cacheKey: 'short_1' }), {
+        params: Promise.resolve({ id: shortId }),
+      });
+      expect(expiredReMiss.status).toBe(200);
+      expect(expiredReMiss.headers.get('X-FileFairy-Cache')).toBe('MISS');
+    } finally {
+      expiredNowSpy.mockRestore();
+    }
+  });
+
+  it('coalesces concurrent cache_key misses with singleflight and preserves survivor calls on partial abort', async () => {
+    const { json: baseJson } = await createTestBase(aliceHeaders, { name: 'Singleflight', maxCacheTtlSeconds: 120 });
+    const baseId = baseJson.signedUrl.id as string;
+    const secret = baseJson.signingSecret as string;
+    const job = {
+      tasks: {
+        src: { operation: 'import/raw', file: 'k,v\n1,a\n', filename: 'sf.csv' },
+        conv: { operation: 'convert', input: 'src', output_format: 'json' },
+        out: { operation: 'export/url', input: 'conv' },
+      },
+    };
+
+    const origProcess = nodeExecutor.processGraphNodeJob;
+    let convertCalls = 0;
+    const spy = vi.spyOn(nodeExecutor, 'processGraphNodeJob').mockImplementation(async (jobArg, a, b, c, opts) => {
+      if (jobArg.data.graphNode?.op === 'convert') {
+        convertCalls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+      return origProcess(jobArg, a, b, c, opts);
+    });
+
+    const quotaBefore = (await redisKeyStore.getQuotaUsage(alice.id)).usedToday;
+    const [r1, r2, r3] = await Promise.all([
+      runSignedUrl(buildRunRequest(baseId, secret, job, { cacheKey: 'sf_burst_1' }), { params: Promise.resolve({ id: baseId }) }),
+      runSignedUrl(buildRunRequest(baseId, secret, job, { cacheKey: 'sf_burst_1' }), { params: Promise.resolve({ id: baseId }) }),
+      runSignedUrl(buildRunRequest(baseId, secret, job, { cacheKey: 'sf_burst_1' }), { params: Promise.resolve({ id: baseId }) }),
+    ]);
+
+    expect([r1.status, r2.status, r3.status]).toEqual([200, 200, 200]);
+    expect(convertCalls).toBe(1);
+    expect((await redisKeyStore.getQuotaUsage(alice.id)).usedToday).toBe(quotaBefore + 1);
+    const caches = [r1.headers.get('X-FileFairy-Cache'), r2.headers.get('X-FileFairy-Cache'), r3.headers.get('X-FileFairy-Cache')];
+    expect(caches.filter((c) => c === 'MISS')).toHaveLength(1);
+    expect(caches.filter((c) => c === 'HIT')).toHaveLength(2);
+    expect(new Set([r1.headers.get('ETag'), r2.headers.get('ETag'), r3.headers.get('ETag')]).size).toBe(1);
+    const payloads = await Promise.all([r1.text(), r2.text(), r3.text()]);
+    expect(new Set(payloads).size).toBe(1);
+    expect(JSON.parse(payloads[0])).toEqual([{ k: '1', v: 'a' }]);
+
+    // Partial abort: Caller 1 disconnects while Caller 2 shares the same singleflight entry -> Caller 2 still succeeds
+    spy.mockClear();
+    convertCalls = 0;
+    const abortCtrl = new AbortController();
+    const baseReqA = buildRunRequest(baseId, secret, job, { cacheKey: 'sf_partial_abort' });
+    const reqA = new NextRequest(baseReqA.url, { method: 'GET', signal: abortCtrl.signal });
+    const reqB = buildRunRequest(baseId, secret, job, { cacheKey: 'sf_partial_abort' });
+
+    const pA = runSignedUrl(reqA, { params: Promise.resolve({ id: baseId }) });
+    const pB = runSignedUrl(reqB, { params: Promise.resolve({ id: baseId }) });
+    setTimeout(() => abortCtrl.abort(), 15);
+    const [resA, resB] = await Promise.all([pA, pB]);
+    expect(resA.status).toBe(499);
+    expect(resB.status).toBe(200);
+    expect(JSON.parse(await resB.text())).toEqual([{ k: '1', v: 'a' }]);
+    expect(convertCalls).toBe(1);
+  });
+
+  it('routes signed URL graphs through worker queues in WEB_EXECUTION_MODE=queue-only and fails closed 503 with no live worker', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    vi.spyOn(workerPresence, 'hasLiveQueueWorker').mockResolvedValue(false);
+
+    const { json: baseJson } = await createTestBase(aliceHeaders, { name: 'QueueOnly', maxCacheTtlSeconds: 60 });
+    const baseId = baseJson.signedUrl.id as string;
+    const secret = baseJson.signingSecret as string;
+    const job = {
+      tasks: {
+        src: { operation: 'import/raw', file: 'n,v\nx,42\n', filename: 'q.csv' },
+        conv: { operation: 'convert', input: 'src', output_format: 'json' },
+        out: { operation: 'export/url', input: 'conv' },
+      },
+    };
+
+    const quotaBefore = (await redisKeyStore.getQuotaUsage(alice.id)).usedToday;
+    const noWorkerRes = await runSignedUrl(buildRunRequest(baseId, secret, job, { cacheKey: 'qo_cache_1' }), {
+      params: Promise.resolve({ id: baseId }),
+    });
+    expect(noWorkerRes.status).toBe(503);
+    expect(noWorkerRes.headers.get('Retry-After')).toBe('5');
+    expect((await redisKeyStore.getQuotaUsage(alice.id)).usedToday).toBe(quotaBefore);
+
+    vi.spyOn(workerPresence, 'hasLiveQueueWorker').mockResolvedValue(true);
+    const worker = new Worker<ConversionJobData, ConversionJobResult>(
+      [resourceQueues.light, resourceQueues.cpu],
+      processConversionJob,
+      { concurrency: 2 }
+    );
+    try {
+      const okRes = await runSignedUrl(buildRunRequest(baseId, secret, job, { cacheKey: 'qo_cache_1' }), {
+        params: Promise.resolve({ id: baseId }),
+      });
+      expect(okRes.status).toBe(200);
+      expect(okRes.headers.get('X-FileFairy-Cache')).toBe('MISS');
+      expect(okRes.headers.get('Cache-Control')).toBe('private, max-age=60');
+      expect(JSON.parse(await okRes.text())).toEqual([{ n: 'x', v: '42' }]);
+      expect((await redisKeyStore.getQuotaUsage(alice.id)).usedToday).toBe(quotaBefore + 1);
+      // Transient signed URL graph must not pollute user file history or active graph list
+      expect(await redisKeyStore.listUserFiles(alice.id)).toEqual([]);
+      expect(await graphScheduler.listGraphsOfUser(alice.id, 10)).toEqual([]);
+
+      // Subsequent HIT is served from storage cache with 0 quota and 0 queued jobs
+      const hitRes = await runSignedUrl(buildRunRequest(baseId, secret, job, { cacheKey: 'qo_cache_1' }), {
+        params: Promise.resolve({ id: baseId }),
+      });
+      expect(hitRes.status).toBe(200);
+      expect(hitRes.headers.get('X-FileFairy-Cache')).toBe('HIT');
+      expect((await redisKeyStore.getQuotaUsage(alice.id)).usedToday).toBe(quotaBefore + 1);
+    } finally {
+      await worker.close();
+    }
   });
 });

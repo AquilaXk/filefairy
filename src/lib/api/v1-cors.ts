@@ -1,5 +1,5 @@
 /**
- * CORS and TUS 1.0.0 preflight header helpers for public `/api/v1/*` routes (Fetch Standard / RFC 6454).
+ * CORS and TUS 1.0.0 preflight header helpers for public OpenAPI routes (Fetch Standard / RFC 6454).
  */
 import { NextResponse } from 'next/server';
 import { LARGEST_PLAN_FILE_BYTES } from '@/lib/plan-limits';
@@ -12,6 +12,8 @@ export const V1_CORS_ALLOW_HEADERS = [
   'X-API-Key',
   'Content-Type',
   'Accept',
+  'Range',
+  'If-None-Match',
   'Idempotency-Key',
   'Tus-Resumable',
   'Upload-Length',
@@ -44,9 +46,13 @@ export const V1_CORS_EXPOSE_HEADERS = [
   'Tus-Extension',
   'Tus-Max-Size',
   'ETag',
+  'Accept-Ranges',
+  'Content-Range',
   'Content-Disposition',
   'X-Storage-Key',
   'EasyConvert-Storage-Key',
+  'X-FileFairy-Cache',
+  'X-FileFairy-Sandbox',
 ] as const;
 export const V1_CORS_EXPOSE_HEADERS_HEADER = V1_CORS_EXPOSE_HEADERS.join(', ');
 
@@ -64,6 +70,23 @@ export const V1_TUS_CAPABILITY_HEADERS: Readonly<Record<string, string>> = {
 
 export function isV1ApiPath(pathname: string): boolean {
   return pathname === '/api/v1' || pathname.startsWith('/api/v1/');
+}
+
+/**
+ * Matches `/api/v1/*` and all 9 non-`/api/v1/` public OpenAPI routes:
+ * `/api/formats`, `/api/storage/file/*`, `/api/keys`, `/api/keys/*`,
+ * `/api/webhooks/dlq`, and `/api/webhooks/dlq/*`.
+ */
+export function isPublicApiCorsPath(pathname: string): boolean {
+  return (
+    isV1ApiPath(pathname) ||
+    pathname === '/api/formats' ||
+    pathname.startsWith('/api/storage/file/') ||
+    pathname === '/api/keys' ||
+    pathname.startsWith('/api/keys/') ||
+    pathname === '/api/webhooks/dlq' ||
+    pathname.startsWith('/api/webhooks/dlq/')
+  );
 }
 
 export function isV1TusUploadPath(pathname: string): boolean {
@@ -84,7 +107,7 @@ export function applyV1CorsHeaders<T extends Response>(response: T): T {
   return response;
 }
 
-/** Builds a 204 CORS preflight response for `/api/v1/*`, preserving TUS headers on `/api/v1/uploads*`. */
+/** Builds a 204 CORS preflight response for public API paths, preserving TUS headers on `/api/v1/uploads*`. */
 export function createV1PreflightResponse(pathname: string): NextResponse {
   const headers = new Headers();
   headers.set('Access-Control-Allow-Origin', '*');

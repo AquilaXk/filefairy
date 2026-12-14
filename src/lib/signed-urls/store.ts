@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { decryptSecret, encryptSecret, SecretEncryptionKeyMissingError } from '../api-keys/secret-encryption';
 import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
-import { isClusterRedis } from '../redis/cluster-ops';
+import { deleteKeysClusterSafe, isClusterRedis } from '../redis/cluster-ops';
 import { readyGatedRedis } from '../redis/when-ready';
 
 export const MAX_SIGNED_URL_BASES_PER_ACCOUNT = 20;
@@ -58,12 +58,20 @@ function safeOwnerTag(userId: string): string {
   return encodeURIComponent(userId);
 }
 
-function userIndexKey(userId: string): string {
+export function signedUrlUserIndexKey(userId: string): string {
   return `${SU_USER_PREFIX}{${safeOwnerTag(userId)}}`;
 }
 
-function baseItemKey(id: string): string {
+export function signedUrlItemKey(id: string): string {
   return `${SU_ITEM_PREFIX}${id}`;
+}
+
+function userIndexKey(userId: string): string {
+  return signedUrlUserIndexKey(userId);
+}
+
+function baseItemKey(id: string): string {
+  return signedUrlItemKey(id);
 }
 
 export function signedUrlSecretAad(userId: string, baseId: string): string {
@@ -160,8 +168,19 @@ export class SignedUrlStore {
     if (redisClient) this.redisOverride = redisClient;
   }
 
+  setRedisClient(redisClient?: Redis | null): void {
+    this.redisOverride = redisClient;
+  }
+
+  clearInMemoryForTest(): void {
+    this.records.clear();
+    this.userIndex.clear();
+  }
+
   private getRedis(): Redis | null {
-    if (this.redisOverride) return readyGatedRedis(this.redisOverride);
+    if (this.redisOverride !== undefined) {
+      return this.redisOverride ? readyGatedRedis(this.redisOverride) : null;
+    }
     if (hasConfiguredRedis()) {
       if (!this.configuredRedis) {
         this.configuredRedis = readyGatedRedis(createConfiguredRedisClient());
@@ -327,6 +346,40 @@ export class SignedUrlStore {
       return Number(removed) > 0;
     } catch (err) {
       failClosed('delete', err);
+    }
+  }
+
+  async listIdsByUser(userId: string): Promise<string[]> {
+    if (!userId) return [];
+    const redis = this.getRedis();
+    if (!redis) {
+      const ids = this.userIndex.get(userId);
+      return ids ? [...ids].sort((a, b) => a.localeCompare(b)) : [];
+    }
+    try {
+      const ids = await redis.smembers(userIndexKey(userId));
+      return ids.sort((a, b) => a.localeCompare(b));
+    } catch (err) {
+      failClosed('listIdsByUser', err);
+    }
+  }
+
+  async deleteAllForUser(userId: string): Promise<string[]> {
+    if (!userId) return [];
+    const ids = await this.listIdsByUser(userId);
+    const redis = this.getRedis();
+    if (!redis) {
+      for (const id of ids) {
+        this.records.delete(id);
+      }
+      this.userIndex.delete(userId);
+      return ids;
+    }
+    try {
+      await deleteKeysClusterSafe(redis, [userIndexKey(userId), ...ids.map(baseItemKey)]);
+      return ids;
+    } catch (err) {
+      failClosed('deleteAllForUser', err);
     }
   }
 }

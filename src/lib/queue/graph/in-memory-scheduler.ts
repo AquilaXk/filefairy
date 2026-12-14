@@ -92,6 +92,7 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
       ...(meta.namedTasks ? { namedTasks: true } : {}),
       ...(meta.tag ? { tag: meta.tag } : {}),
       ...(meta.sandbox ? { sandbox: true } : {}),
+      ...(meta.transientSyncWait ? { transientSyncWait: true } : {}),
       createdAt,
       totalNodes,
       completedNodes: 0,
@@ -345,7 +346,7 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
   listGraphsOfUser(userId: string, limit: number, statuses?: readonly GraphStatus[]): Promise<GraphExecutionState[]> {
     const owned = [...this.graphs.values()]
       .map((data) => data.state)
-      .filter((state) => state.ownerUserId === userId && (!statuses || statuses.includes(state.status)))
+      .filter((state) => state.ownerUserId === userId && !state.transientSyncWait && (!statuses || statuses.includes(state.status)))
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, Math.max(0, limit));
     return Promise.resolve(JSON.parse(JSON.stringify(owned)) as GraphExecutionState[]);

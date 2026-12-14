@@ -13,7 +13,7 @@ import {
   type ResolvedClientIp,
 } from '@/lib/security/client-ip';
 import { requestBodyVerdict, type CountedBody } from '@/lib/api/request-body-limit';
-import { applyV1CorsHeaders, createV1PreflightResponse, isV1ApiPath } from '@/lib/api/v1-cors';
+import { applyV1CorsHeaders, createV1PreflightResponse, isPublicApiCorsPath } from '@/lib/api/v1-cors';
 import { hasSessionCookie } from '@/lib/auth/session-cookie';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import { PAGE_NONCE_HEADER, buildPageCsp, generatePageNonce } from '@/lib/security/page-csp';
@@ -448,7 +448,7 @@ function finalizeApiHeaders(pathname: string, response: NextResponse): NextRespo
   if (!response.headers.has('X-Content-Type-Options')) {
     response.headers.set('X-Content-Type-Options', 'nosniff');
   }
-  return isV1ApiPath(pathname) ? applyV1CorsHeaders(response) : response;
+  return isPublicApiCorsPath(pathname) ? applyV1CorsHeaders(response) : response;
 }
 
 function withV1Cors(pathname: string, outcome: NextResponse | Promise<NextResponse>): NextResponse | Promise<NextResponse> {
@@ -470,7 +470,7 @@ export function middleware(request: NextRequest): NextResponse | Promise<NextRes
   if (!isApiPath(pathname)) {
     return answerPageWithCsp(request, isRootLocalePath(pathname) ? rootLocaleAnswer : pageLocaleAnswer);
   }
-  if (isV1ApiPath(pathname) && request.method.toUpperCase() === 'OPTIONS') {
+  if (isPublicApiCorsPath(pathname) && request.method.toUpperCase() === 'OPTIONS') {
     return finalizeApiHeaders(pathname, createV1PreflightResponse(pathname));
   }
 

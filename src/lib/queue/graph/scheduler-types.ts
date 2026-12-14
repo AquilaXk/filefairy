@@ -67,6 +67,8 @@ export interface GraphMetadata {
   tag?: string;
   /** True when the graph runs under a sandbox (`ff_sandbox_...`) API key. */
   sandbox?: boolean;
+  /** True for ephemeral synchronous waiters (such as signed URL runs) whose outputs must not enter file history. */
+  transientSyncWait?: boolean;
   createdAt?: number;
 }
 
@@ -91,6 +93,7 @@ export interface GraphExecutionState {
   namedTasks?: boolean;
   tag?: string;
   sandbox?: boolean;
+  transientSyncWait?: boolean;
   createdAt: number;
   finishedAt?: number;
   failedReason?: string;

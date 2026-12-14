@@ -285,7 +285,15 @@ export class S3ObjectStorageService implements IStorageBackend {
   }
 
   getObject(key: string): StoredObject | undefined {
-    return this.objects.get(key) || globalSharedObjects.get(key);
+    const own = this.objects.get(key);
+    if (own) {
+      if (own.expiresAt && Date.now() > own.expiresAt && globalSharedObjects.renewedExpiry(own) < Date.now()) {
+        this.deleteObject(key);
+        return undefined;
+      }
+      return own;
+    }
+    return globalSharedObjects.get(key);
   }
 
   deleteObject(key: string): boolean {

@@ -137,7 +137,9 @@ export async function finishGraph<T>(
   await endGraphReservation(graph.graphId, graph.reservationId, end.reservation);
   const state = await readEndedState(graph);
   const result = between && (await orLogged(graph.graphId, 'a step between its settle and its announcement failed', () => between(state)));
-  if (state && end.outcome.status === 'completed') await orLogged(graph.graphId, 'its outputs could not be recorded in the file history', () => recordGraphOutputsInHistory(state));
+  if (state && end.outcome.status === 'completed' && !state.transientSyncWait) {
+    await orLogged(graph.graphId, 'its outputs could not be recorded in the file history', () => recordGraphOutputsInHistory(state));
+  }
   if (state) await notifyWebhook(state, end.outcome);
   const purgeUnpaidResults = end.outcome.status !== 'completed' && end.reservation.kind === 'rollback';
   await removeGraphFiles(graph.graphId, graph.inputKeys, purgeUnpaidResults);

@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
+import { signedUrlBaseCachePrefix } from '@/lib/signed-urls/execute';
 import { SignedUrlStoreError, signedUrlStore } from '@/lib/signed-urls/store';
+import { storageProvider } from '@/lib/storage';
+import { purgeStoragePrefixWithLedger } from '@/lib/storage/retention-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,6 +75,7 @@ export async function DELETE(
   try {
     const deleted = await signedUrlStore.delete(id, auth.user.id);
     if (!deleted) return withRateLimitHeaders(notFoundResponse(id, instanceUri), auth.rateLimit);
+    await purgeStoragePrefixWithLedger(storageProvider, signedUrlBaseCachePrefix(auth.user.id, id));
     return withRateLimitHeaders(NextResponse.json({ success: true, deleted: true }), auth.rateLimit);
   } catch (err) {
     return withRateLimitHeaders(handleStoreError(err, instanceUri), auth.rateLimit);

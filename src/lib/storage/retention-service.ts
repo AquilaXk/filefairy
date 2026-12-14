@@ -26,6 +26,7 @@ import {
   markGone,
   newRecord,
   newAccountUploadRecord,
+  newSignedUrlCacheRecord,
   newUnclaimedUploadRecord,
   newUploadRecord,
   reasonOf,
@@ -156,6 +157,34 @@ export async function registerCompletedUpload(
     await removeUnregistered(storage, key);
     throw error;
   }
+}
+
+/** Records a cached signed URL output in the retention ledger so sweeps and account erasure remove it cleanly. */
+export async function registerSignedUrlCacheObject(key: string, ttlMs: number): Promise<void> {
+  const now = Date.now();
+  await getRetentionLedger().update(key, () => newSignedUrlCacheRecord(key, now, ttlMs));
+}
+
+/** Deletes all objects under `prefix` from storage and forgets any matching records from the retention ledger. */
+export async function purgeStoragePrefixWithLedger(
+  storage: DeletableStorage & Partial<Pick<IStorageBackend, 'deleteByPrefix'>>,
+  prefix: string
+): Promise<number> {
+  if (!prefix) return 0;
+  const ledger = getRetentionLedger();
+  const keys = ledger.allKeys ? await ledger.allKeys() : (await ledger.liveRecords()).map((record) => record.key);
+  let removed = 0;
+  for (const key of keys) {
+    if (!key.startsWith(prefix)) continue;
+    if (await Promise.resolve(storage.deleteObject(key)).catch(() => false)) {
+      removed++;
+    }
+    await ledger.forget(key).catch((error: unknown) => {
+      console.warn(`[Retention] Could not forget the record of the purged key "${key}":`, error);
+    });
+  }
+  const extra = (await Promise.resolve(storage.deleteByPrefix?.(prefix))) ?? 0;
+  return removed + extra;
 }
 
 /**
@@ -633,9 +662,10 @@ async function deleteRecordedResult(
     await reopenAfterDeleteFailure(key, now);
     throw error;
   }
-  if (recordKind(tracked) === 'upload') {
+  const kind = recordKind(tracked);
+  if (kind === 'upload' || kind === 'signed-url-cache') {
     await ledger.forget(key).catch((forgetError: unknown) => {
-      console.warn(`[Retention] Could not forget the record of the deleted upload "${key}":`, forgetError);
+      console.warn(`[Retention] Could not forget the record of the deleted ${kind} "${key}":`, forgetError);
     });
   }
   return found ? 'removed' : 'missing';

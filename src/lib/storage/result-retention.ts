@@ -102,7 +102,7 @@ export interface UploadCompletion {
  * still get a signed link to it, a download does not deliver it, and it is not deleted for space. A completion is the
  * receipt of a completed upload, not a file (`newCompletionRecord`).
  */
-export type RecordKind = 'result' | 'upload' | 'account-upload' | 'completion';
+export type RecordKind = 'result' | 'upload' | 'account-upload' | 'completion' | 'signed-url-cache';
 
 export type RetentionReason = 'delivered' | 'expired' | 'capacity';
 
@@ -149,6 +149,11 @@ export function isResultRecord(record: RetentionRecord): boolean {
 
 export function newRecord(key: string, now: number, policy: RetentionPolicy): RetentionRecord {
   return { key, createdAt: now, deleteAt: now + policy.undeliveredTtlMs, received: [], kind: 'result' };
+}
+
+/** A cached signed URL response output kept until its cache TTL elapses. */
+export function newSignedUrlCacheRecord(key: string, now: number, ttlMs: number): RetentionRecord {
+  return { key, createdAt: now, deleteAt: now + Math.max(0, ttlMs), received: [], kind: 'signed-url-cache' };
 }
 
 /** `intervals` with `[first, last]` added; ranges that overlap or touch become one. Undefined when it would exceed MAX_RECEIVED_RANGES. */

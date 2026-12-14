@@ -300,6 +300,7 @@ export function parseGraphMeta(graphId: string, raw: Record<string, string | und
     ...(echoString(raw, 'namedTasks') === '1' ? { namedTasks: true } : {}),
     ...(echoString(raw, 'tag') ? { tag: echoString(raw, 'tag') } : {}),
     ...(echoString(raw, 'sandbox') === '1' ? { sandbox: true } : {}),
+    ...(echoString(raw, 'transientSyncWait') === '1' ? { transientSyncWait: true } : {}),
     createdAt: requireCount(graphId, raw, 'createdAt'),
     finishedAt: finishedOn ? Number(finishedOn) : undefined,
     failedReason: echoString(raw, 'failedReason'),
