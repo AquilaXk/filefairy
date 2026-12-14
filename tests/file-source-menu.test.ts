@@ -18,6 +18,7 @@ afterEach(() => {
   root?.unmount();
   root = undefined;
   document.body.innerHTML = '';
+  vi.unstubAllGlobals();
 });
 
 async function mount(onPickDevice = vi.fn()) {
@@ -50,23 +51,56 @@ async function open(host: HTMLElement, toggle: HTMLButtonElement) {
 }
 
 describe('the menu of more file sources', () => {
-  it('moves focus to its first item when it opens, and the arrows, Home and End move within it', async () => {
+  it('moves focus to its first item when it opens, and the arrows, Home and End move within all three items', async () => {
     const { host, toggle } = await mount();
+    expect(toggle.getAttribute('aria-haspopup')).toBe('menu');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     await open(host, toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    const [device, link] = items(host);
-    expect(items(host).map((item) => item.tabIndex)).toEqual([-1, -1]);
+    const menu = host.querySelector('[role=menu]');
+    expect(menu).not.toBeNull();
+    expect(menu?.getAttribute('aria-label')).toBeTruthy();
+
+    const menuItems = items(host);
+    expect(menuItems).toHaveLength(3);
+    const [device, link, cloud] = menuItems;
+    expect(menuItems.map((item) => item.tabIndex)).toEqual([-1, -1, -1]);
 
     press('ArrowDown');
     await vi.waitFor(() => expect(document.activeElement).toBe(link));
     press('ArrowDown');
+    await vi.waitFor(() => expect(document.activeElement).toBe(cloud));
+    press('ArrowDown');
     await vi.waitFor(() => expect(document.activeElement).toBe(device));
+    press('ArrowUp');
+    await vi.waitFor(() => expect(document.activeElement).toBe(cloud));
     press('ArrowUp');
     await vi.waitFor(() => expect(document.activeElement).toBe(link));
     press('Home');
     await vi.waitFor(() => expect(document.activeElement).toBe(device));
     press('End');
-    await vi.waitFor(() => expect(document.activeElement).toBe(link));
+    await vi.waitFor(() => expect(document.activeElement).toBe(cloud));
+  });
+
+  it('opens on ArrowUp from the closed button with focus on the last item (cloud storage)', async () => {
+    const { host, toggle } = await mount();
+    toggle.focus();
+    press('ArrowUp');
+    await vi.waitFor(() => expect(items(host)).toHaveLength(3));
+    expect(document.activeElement).toBe(items(host)[2]);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('opens the cloud storage dialog when the third item is chosen', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ credentials: [] }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    );
+    const { host, toggle } = await mount();
+    await open(host, toggle);
+    items(host)[2].click();
+    await vi.waitFor(() => expect(items(host)).toEqual([]));
+    await vi.waitFor(() => expect(document.querySelector('dialog[aria-labelledby=byos-import-heading]')).not.toBeNull());
   });
 
   it('closes on Escape and returns focus to the button', async () => {
@@ -107,7 +141,7 @@ describe('the menu of more file sources', () => {
     await open(host, toggle);
     items(host)[0].dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(items(host)).toHaveLength(2);
+    expect(items(host)).toHaveLength(3);
     items(host)[1].click();
     await vi.waitFor(() => expect(document.querySelector('dialog[aria-labelledby=url-import-heading]')).not.toBeNull());
   });

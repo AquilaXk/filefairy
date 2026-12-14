@@ -7,6 +7,7 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { useProblemWording } from '@/components/i18n/error-wording';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { useViewerAccount } from '@/hooks/useViewerPlan';
 import { Link } from '@/i18n/navigation';
 import { JobBuilderTaskCard } from '@/components/job-builder/JobBuilderTaskCard';
 import {
@@ -295,6 +296,7 @@ export default function JobBuilderPageView() {
   const problemWording = useProblemWording();
   const origin = useSiteOrigin();
   const { copiedKey, copyText } = useCopyFeedback(2000);
+  const viewerAccount = useViewerAccount();
 
   const [tasks, setTasks] = useState<BuilderTaskItem[]>(() => [...INITIAL_BUILDER_TASKS]);
   const [tag, setTag] = useState('');
@@ -312,6 +314,10 @@ export default function JobBuilderPageView() {
   });
 
   useEffect(() => {
+    if (!viewerAccount) {
+      setSavedCredentials((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
     const controller = new AbortController();
     void fetch('/api/v1/storage/credentials', { signal: controller.signal })
       .then((res) => (res.ok ? res.json().catch(() => null) : null))
@@ -322,6 +328,11 @@ export default function JobBuilderPageView() {
       .catch(() => undefined);
     return () => {
       controller.abort();
+    };
+  }, [viewerAccount]);
+
+  useEffect(() => {
+    return () => {
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
     };
   }, []);

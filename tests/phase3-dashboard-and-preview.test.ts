@@ -8,6 +8,7 @@ import type { PublicApiKey } from '../src/lib/api-keys/public-views';
 import type { DashboardSnapshot } from '../src/lib/dashboard/snapshot-types';
 import type { ConversionQueueItem } from '../src/lib/queue-item-types';
 import type { WebToolOptions } from '../src/lib/tools/tool-names';
+import { applySessionChange } from '../src/lib/viewer-plan';
 import { testMessages } from './helpers/intl-messages';
 
 const searchState = vi.hoisted(() => ({ tab: '', pushCalls: [] as string[] }));
@@ -429,6 +430,7 @@ afterEach(() => {
   host?.remove();
   host = null;
   restoreDialogPolyfill();
+  applySessionChange(null);
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -1491,11 +1493,95 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
     expect(saved).toEqual([{ metadata: { set: { Title: 'Custom Title', Author: 'Alice' } } }]);
   });
 
+  it('skips /api/v1/storage/credentials when unauthenticated and loads saved credentials when signed in', async () => {
+    const signedOutUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        signedOutUrls.push(url);
+        if (url === '/api/auth/me') {
+          return jsonReply({ success: false, authenticated: false, user: null, paidPlansOnSale: false });
+        }
+        return jsonReply({ status: 401 }, 401);
+      })
+    );
+
+    const guestContainer = mountDom(createElement(JobBuilderPageView));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(signedOutUrls).toContain('/api/auth/me');
+    expect(signedOutUrls).not.toContain('/api/v1/storage/credentials');
+    const guestOpSelect = guestContainer.querySelector<HTMLSelectElement>('#jb-task-task-1-op')!;
+    await act(async () => {
+      setControlValue(guestOpSelect, 'import/s3');
+    });
+    expect(guestContainer.querySelector('#jb-task-task-1-saved-cred')).toBeNull();
+
+    act(() => {
+      root?.unmount();
+      root = null;
+    });
+    guestContainer.remove();
+    host = null;
+    applySessionChange(null);
+
+    const signedInUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        signedInUrls.push(url);
+        if (url === '/api/auth/me') {
+          return jsonReply({
+            success: true,
+            authenticated: true,
+            user: { id: 'u-jb', name: 'Builder', tier: 'paid' },
+            paidPlansOnSale: false,
+          });
+        }
+        if (url === '/api/v1/storage/credentials') {
+          return jsonReply({
+            credentials: [{ id: 'cred_s3_9', providerType: 's3', name: 'Archive Bucket' }],
+          });
+        }
+        return jsonReply({});
+      })
+    );
+
+    const memberContainer = mountDom(createElement(JobBuilderPageView));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(signedInUrls).toContain('/api/auth/me');
+    expect(signedInUrls).toContain('/api/v1/storage/credentials');
+
+    const memberOpSelect = memberContainer.querySelector<HTMLSelectElement>('#jb-task-task-1-op')!;
+    await act(async () => {
+      setControlValue(memberOpSelect, 'import/s3');
+    });
+    const savedSelect = memberContainer.querySelector<HTMLSelectElement>('#jb-task-task-1-saved-cred')!;
+    expect(savedSelect).not.toBeNull();
+    expect([...savedSelect.options].map((opt) => opt.textContent)).toContain('Archive Bucket (s3)');
+  });
+
   it('uses select-chevron, right chevron inset padding, rounded-xs controls, WAI-ARIA tabpanel wiring, and single Add task button across JobBuilderPageView and ByosImportModal', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === '/api/auth/me') {
+          return jsonReply({
+            success: true,
+            authenticated: true,
+            user: { id: 'u-ui', name: 'Tester', tier: 'paid' },
+            paidPlansOnSale: false,
+          });
+        }
         if (url === '/api/v1/storage/credentials') {
           return jsonReply({
             credentials: [{ id: 'cred_s3_1', providerType: 's3', name: 'Prod S3' }],
@@ -1507,6 +1593,7 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
 
     const jbContainer = mountDom(createElement(JobBuilderPageView));
     await act(async () => {
+      await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
     });
