@@ -194,7 +194,7 @@ function PreviewBody({
     return <p className="text-sm text-ink-3">{t('unsupported')}</p>;
   }
   if (kind === 'image') {
-    return <img src={previewUrl} alt={filename} className="max-h-[70vh] max-w-full object-contain mx-auto rounded-sm" />;
+    return <img src={previewUrl} alt={filename} className="max-h-[70vh] max-w-full object-contain mx-auto rounded-xs" />;
   }
   if (kind === 'audio') {
     return (
@@ -204,7 +204,7 @@ function PreviewBody({
     );
   }
   if (kind === 'video') {
-    return <video controls src={previewUrl} className="max-h-[70vh] w-full rounded-sm bg-canvas" />;
+    return <video controls src={previewUrl} className="max-h-[70vh] w-full rounded-xs bg-canvas" />;
   }
   if (kind === 'pdf') {
     if (!isTrustedPdfPreviewUrl(previewUrl)) {
@@ -214,7 +214,7 @@ function PreviewBody({
       <iframe
         src={previewUrl}
         title={filename}
-        className="w-full h-[70vh] rounded-sm border border-rule bg-canvas"
+        className="w-full h-[70vh] rounded-xs border border-rule bg-canvas"
       />
     );
   }
@@ -238,7 +238,7 @@ function PreviewBody({
       {textState.truncated && (
         <p className="text-xs text-ink-3">{t('truncated', { maxKiB: PREVIEW_TEXT_KIB })}</p>
       )}
-      <pre tabIndex={0} className="max-h-[70vh] overflow-auto p-4 rounded-sm bg-canvas border border-rule text-xs font-mono text-ink whitespace-pre-wrap break-words">
+      <pre tabIndex={0} className="max-h-[70vh] overflow-auto p-4 rounded-xs bg-canvas border border-rule text-xs font-mono text-ink whitespace-pre-wrap break-words">
         {textState.text}
       </pre>
     </div>
@@ -311,9 +311,9 @@ export function ResultPreviewModal({
           onClose();
         }
       }}
-      className="!m-auto bg-surface rounded-md border border-rule shadow-elev-2 text-ink max-w-4xl w-[calc(100%-2rem)] p-0"
+      className="!m-auto bg-surface rounded-xs border border-rule shadow-elev-2 text-ink max-w-4xl w-[calc(100%-2rem)] p-0 overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-rule">
+      <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-rule">
         <div className="min-w-0">
           <h2 id={titleId} className="text-base font-semibold text-ink truncate" title={filename}>
             {filename}
@@ -324,7 +324,7 @@ export function ResultPreviewModal({
           <a
             href={downloadHref}
             download={filename}
-            className="btn-primary inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xs text-sm font-medium"
+            className="btn-primary inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-9 px-3.5 rounded-xs text-sm font-medium"
           >
             <Download aria-hidden="true" className="size-4" />
             <span>{t('download')}</span>
@@ -334,7 +334,7 @@ export function ResultPreviewModal({
             type="button"
             onClick={onClose}
             aria-label={t('close')}
-            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-sm text-ink-2 hover:text-ink hover:bg-sunken transition-colors cursor-pointer"
+            className="min-w-[44px] min-h-[44px] md:min-w-9 md:min-h-9 inline-flex items-center justify-center rounded-xs border border-rule text-ink-3 hover:text-ink hover:border-rule-strong transition-colors cursor-pointer"
           >
             <X aria-hidden="true" className="size-4" />
           </button>

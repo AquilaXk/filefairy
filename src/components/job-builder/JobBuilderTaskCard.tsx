@@ -6,15 +6,53 @@ import { useTranslations } from '#intl';
 import {
   BUILDER_OPERATIONS,
   operationSpecOf,
+  type BuilderOperationGroup,
   type BuilderOperationSpec,
   type BuilderTaskItem,
   type SavedStorageCredentialOption,
 } from './job-builder-snippets';
 
+const LABEL_CLASS = 'block text-[13px] font-medium leading-snug text-ink mb-1.5';
 const INPUT_CLASS =
-  'mt-1 w-full min-h-[44px] px-3 rounded-sm bg-canvas border border-rule-strong text-base sm:text-sm text-ink';
+  'w-full min-h-[44px] md:min-h-[38px] px-3 rounded-xs bg-canvas border border-rule-strong text-base md:text-sm font-normal text-ink focus:border-accent transition-colors';
+const MONO_INPUT_CLASS =
+  'w-full min-h-[44px] md:min-h-[38px] px-3 rounded-xs bg-canvas border border-rule-strong text-base md:text-[13px] font-mono font-normal text-ink focus:border-accent transition-colors';
+const SELECT_CLASS = `${INPUT_CLASS} select-chevron pr-9 cursor-pointer`;
+const TEXTAREA_CLASS =
+  'w-full p-3 rounded-xs bg-canvas border border-rule-strong font-mono text-base md:text-[13px] leading-relaxed text-ink focus:border-accent transition-colors';
+const HEADER_ICON_BTN_CLASS =
+  'min-w-[44px] min-h-[44px] md:min-w-8 md:min-h-8 inline-flex items-center justify-center rounded-xs border border-rule bg-surface text-ink-2 hover:text-ink hover:border-rule-strong disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer';
+
+const GROUP_BADGE_CLASS: Readonly<Record<BuilderOperationGroup, string>> = {
+  import: 'bg-canvas text-ink-2 border-rule',
+  process: 'bg-accent-soft text-accent-ink border-accent-edge',
+  export: 'bg-success-soft text-success border-success-edge',
+};
 
 type TaskCardT = ReturnType<typeof useTranslations<'jobBuilder.taskCard'>>;
+
+function inputColumnSpan(spec: BuilderOperationSpec): string {
+  if (spec.storageStyle) return 'sm:col-span-5';
+  if (spec.acceptsOutputFormat && spec.acceptsFilename) return 'sm:col-span-4';
+  if (spec.acceptsEntries) return 'sm:col-span-4';
+  if (spec.acceptsFilename) return 'sm:col-span-6';
+  return 'sm:col-span-12';
+}
+
+function filenameColumnSpan(spec: BuilderOperationSpec): string {
+  if (spec.needsUpload) return 'sm:col-span-4';
+  if (spec.needsUrl && !spec.acceptsOutputFormat) return 'sm:col-span-5';
+  if (spec.needsUrl && spec.acceptsOutputFormat) return 'sm:col-span-8';
+  if (spec.acceptsInput && spec.acceptsOutputFormat) return 'sm:col-span-5';
+  if (spec.acceptsInput) return 'sm:col-span-6';
+  return 'sm:col-span-12';
+}
+
+function outputFormatColumnSpan(spec: BuilderOperationSpec): string {
+  if (spec.acceptsInput && spec.acceptsFilename) return 'sm:col-span-3';
+  if (spec.needsUrl && spec.acceptsFilename) return 'sm:col-span-4';
+  return 'sm:col-span-6';
+}
 
 function StorageFields({
   baseId,
@@ -40,18 +78,36 @@ function StorageFields({
   const isBucket = style === 'bucketPrefix' || style === 'bucketImport';
   const isImport = style === 'bucketImport' || style === 'pathImport';
 
-  return (
+  const prefixField = (
+    <div className={isImport ? 'sm:col-span-4' : 'sm:col-span-7'}>
+      <label htmlFor={`${baseId}-prefix`} className={LABEL_CLASS}>
+        {isBucket ? t('prefixLabel') : t('directoryLabel')}
+      </label>
+      <input
+        id={`${baseId}-prefix`}
+        type="text"
+        placeholder={isBucket ? 'converted/' : '/exports'}
+        value={isBucket ? task.prefix : task.directory}
+        onChange={(event) =>
+          onChange(isBucket ? { prefix: event.target.value } : { directory: event.target.value })
+        }
+        className={INPUT_CLASS}
+      />
+    </div>
+  );
+
+  const credentialFields = (
     <>
       {matching.length > 0 && (
-        <div>
-          <label htmlFor={`${baseId}-saved-cred`} className="block text-xs font-medium text-ink-2">
+        <div className="sm:col-span-6">
+          <label htmlFor={`${baseId}-saved-cred`} className={LABEL_CLASS}>
             {t('savedCredentialLabel')}
           </label>
           <select
             id={`${baseId}-saved-cred`}
             value={selectedSaved}
             onChange={(event) => onChange({ credential_ref: event.target.value })}
-            className={INPUT_CLASS}
+            className={SELECT_CLASS}
           >
             <option value="">{t('savedCredentialCustom')}</option>
             {matching.map((cred) => (
@@ -62,8 +118,8 @@ function StorageFields({
           </select>
         </div>
       )}
-      <div>
-        <label htmlFor={`${baseId}-cred`} className="block text-xs font-medium text-ink-2">
+      <div className={matching.length > 0 ? 'sm:col-span-6' : 'sm:col-span-12'}>
+        <label htmlFor={`${baseId}-cred`} className={LABEL_CLASS}>
           {t('credentialRefLabel')}
         </label>
         <input
@@ -72,57 +128,54 @@ function StorageFields({
           placeholder={t('credentialRefPlaceholder')}
           value={task.credential_ref}
           onChange={(event) => onChange({ credential_ref: event.target.value })}
-          className={`${INPUT_CLASS} font-mono`}
+          className={MONO_INPUT_CLASS}
         />
       </div>
-      {isImport && (
-        <div>
-          <label htmlFor={`${baseId}-object`} className="block text-xs font-medium text-ink-2">
-            {isBucket ? t('objectKeyLabel') : t('remotePathLabel')}
-          </label>
-          <input
-            id={`${baseId}-object`}
-            type="text"
-            placeholder={isBucket ? 'incoming/report.pdf' : '/incoming/report.pdf'}
-            value={isBucket ? (task.key ?? '') : (task.path ?? '')}
-            onChange={(event) =>
-              onChange(isBucket ? { key: event.target.value } : { path: event.target.value })
-            }
-            className={INPUT_CLASS}
-          />
-        </div>
-      )}
-      <div>
-        <label htmlFor={`${baseId}-prefix`} className="block text-xs font-medium text-ink-2">
-          {isBucket ? t('prefixLabel') : t('directoryLabel')}
+    </>
+  );
+
+  if (!isImport) {
+    return (
+      <>
+        {prefixField}
+        {credentialFields}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {credentialFields}
+      <div className="sm:col-span-4">
+        <label htmlFor={`${baseId}-object`} className={LABEL_CLASS}>
+          {isBucket ? t('objectKeyLabel') : t('remotePathLabel')}
         </label>
         <input
-          id={`${baseId}-prefix`}
+          id={`${baseId}-object`}
           type="text"
-          placeholder={isBucket ? 'converted/' : '/exports'}
-          value={isBucket ? task.prefix : task.directory}
+          placeholder={isBucket ? 'incoming/report.pdf' : '/incoming/report.pdf'}
+          value={isBucket ? (task.key ?? '') : (task.path ?? '')}
           onChange={(event) =>
-            onChange(isBucket ? { prefix: event.target.value } : { directory: event.target.value })
+            onChange(isBucket ? { key: event.target.value } : { path: event.target.value })
           }
           className={INPUT_CLASS}
         />
       </div>
-      {isImport && (
-        <div>
-          <label htmlFor={`${baseId}-max-objects`} className="block text-xs font-medium text-ink-2">
-            {t('maxObjectsLabel')}
-          </label>
-          <input
-            id={`${baseId}-max-objects`}
-            type="number"
-            min={1}
-            placeholder="20"
-            value={task.max_objects ?? ''}
-            onChange={(event) => onChange({ max_objects: event.target.value })}
-            className={INPUT_CLASS}
-          />
-        </div>
-      )}
+      {prefixField}
+      <div className="sm:col-span-4">
+        <label htmlFor={`${baseId}-max-objects`} className={LABEL_CLASS}>
+          {t('maxObjectsLabel')}
+        </label>
+        <input
+          id={`${baseId}-max-objects`}
+          type="number"
+          min={1}
+          placeholder="20"
+          value={task.max_objects ?? ''}
+          onChange={(event) => onChange({ max_objects: event.target.value })}
+          className={INPUT_CLASS}
+        />
+      </div>
     </>
   );
 }
@@ -146,8 +199,8 @@ function TaskCardOutputFields({
     <>
       {spec.needsUpload && (
         <>
-          <div>
-            <label htmlFor={`${baseId}-upload-id`} className="block text-xs font-medium text-ink-2">
+          <div className="sm:col-span-4">
+            <label htmlFor={`${baseId}-upload-id`} className={LABEL_CLASS}>
               {t('uploadIdLabel')}
             </label>
             <input
@@ -156,11 +209,11 @@ function TaskCardOutputFields({
               placeholder={t('uploadIdPlaceholder')}
               value={task.upload_id ?? ''}
               onChange={(event) => onChange({ upload_id: event.target.value })}
-              className={`${INPUT_CLASS} font-mono`}
+              className={MONO_INPUT_CLASS}
             />
           </div>
-          <div>
-            <label htmlFor={`${baseId}-storage-key`} className="block text-xs font-medium text-ink-2">
+          <div className="sm:col-span-4">
+            <label htmlFor={`${baseId}-storage-key`} className={LABEL_CLASS}>
               {t('storageKeyLabel')}
             </label>
             <input
@@ -169,15 +222,15 @@ function TaskCardOutputFields({
               placeholder={t('storageKeyPlaceholder')}
               value={task.storage_key ?? ''}
               onChange={(event) => onChange({ storage_key: event.target.value })}
-              className={`${INPUT_CLASS} font-mono`}
+              className={MONO_INPUT_CLASS}
             />
           </div>
         </>
       )}
 
       {spec.acceptsOutputFormat && (
-        <div>
-          <label htmlFor={`${baseId}-fmt`} className="block text-xs font-medium text-ink-2">
+        <div className={outputFormatColumnSpan(spec)}>
+          <label htmlFor={`${baseId}-fmt`} className={LABEL_CLASS}>
             {t('outputFormatLabel')}
           </label>
           <input
@@ -192,8 +245,8 @@ function TaskCardOutputFields({
       )}
 
       {spec.acceptsFilename && (
-        <div>
-          <label htmlFor={`${baseId}-filename`} className="block text-xs font-medium text-ink-2">
+        <div className={filenameColumnSpan(spec)}>
+          <label htmlFor={`${baseId}-filename`} className={LABEL_CLASS}>
             {t('filenameLabel')}
           </label>
           <input
@@ -208,8 +261,8 @@ function TaskCardOutputFields({
       )}
 
       {spec.acceptsEntries && (
-        <div className="sm:col-span-2">
-          <label htmlFor={`${baseId}-entries`} className="block text-xs font-medium text-ink-2">
+        <div className="sm:col-span-8">
+          <label htmlFor={`${baseId}-entries`} className={LABEL_CLASS}>
             {t('entriesLabel')}
           </label>
           <input
@@ -218,7 +271,7 @@ function TaskCardOutputFields({
             placeholder={t('entriesPlaceholder')}
             value={task.entries ?? ''}
             onChange={(event) => onChange({ entries: event.target.value })}
-            className={`${INPUT_CLASS} font-mono`}
+            className={MONO_INPUT_CLASS}
           />
         </div>
       )}
@@ -233,8 +286,8 @@ function TaskCardOutputFields({
       />
 
       {spec.acceptsOptions && (
-        <div className="sm:col-span-2">
-          <label htmlFor={`${baseId}-opts`} className="block text-xs font-medium text-ink-2">
+        <div className="sm:col-span-12">
+          <label htmlFor={`${baseId}-opts`} className={LABEL_CLASS}>
             {t('optionsJsonLabel')}
           </label>
           <input
@@ -243,11 +296,79 @@ function TaskCardOutputFields({
             placeholder={t('optionsJsonPlaceholder', { sample: '{"quality": 85}' })}
             value={task.optionsJson}
             onChange={(event) => onChange({ optionsJson: event.target.value })}
-            className={`${INPUT_CLASS} font-mono`}
+            className={MONO_INPUT_CLASS}
           />
         </div>
       )}
     </>
+  );
+}
+
+function TaskCardHeader({
+  task,
+  spec,
+  index,
+  total,
+  onMoveUp,
+  onMoveDown,
+  onRemove,
+  t,
+}: Readonly<{
+  task: BuilderTaskItem;
+  spec: BuilderOperationSpec;
+  index: number;
+  total: number;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onRemove: () => void;
+  t: TaskCardT;
+}>) {
+  return (
+    <div className="px-4 py-2.5 bg-sunken/60 border-b border-rule flex items-center justify-between gap-2">
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="inline-flex items-center px-2 py-0.5 rounded-xs bg-surface border border-rule text-xs font-semibold text-ink tabular-nums shrink-0">
+          {t('stepNumber', { index: index + 1 })}
+        </span>
+        <span
+          className={`inline-flex items-center px-2 py-0.5 rounded-xs border text-[11px] font-medium shrink-0 ${GROUP_BADGE_CLASS[spec.group]}`}
+        >
+          {t(`groups.${spec.group}`)}
+        </span>
+        <code className="hidden sm:inline font-mono text-xs text-ink-3 truncate">
+          {task.operation}
+        </code>
+      </div>
+
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          disabled={index === 0}
+          onClick={onMoveUp}
+          aria-label={t('moveUp', { name: task.name })}
+          className={HEADER_ICON_BTN_CLASS}
+        >
+          <ArrowUp aria-hidden="true" className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          disabled={index >= total - 1}
+          onClick={onMoveDown}
+          aria-label={t('moveDown', { name: task.name })}
+          className={HEADER_ICON_BTN_CLASS}
+        >
+          <ArrowDown aria-hidden="true" className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          disabled={total <= 1}
+          onClick={onRemove}
+          aria-label={t('remove', { name: task.name })}
+          className="min-w-[44px] min-h-[44px] md:min-w-8 md:min-h-8 inline-flex items-center justify-center rounded-xs border border-rule bg-surface text-ink-3 hover:text-danger hover:border-danger-edge hover:bg-danger-soft disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+        >
+          <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -280,162 +401,140 @@ export function JobBuilderTaskCard({
   const exportOps = BUILDER_OPERATIONS.filter((item) => item.group === 'export');
 
   return (
-    <div className="p-4 rounded-md border border-rule bg-surface space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-ink-3">
-          {t('stepNumber', { index: index + 1 })}
-        </span>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={index === 0}
-            onClick={onMoveUp}
-            aria-label={t('moveUp', { name: task.name })}
-            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-sm border border-rule text-ink-2 hover:bg-sunken disabled:opacity-40 cursor-pointer"
-          >
-            <ArrowUp className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            disabled={index >= total - 1}
-            onClick={onMoveDown}
-            aria-label={t('moveDown', { name: task.name })}
-            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-sm border border-rule text-ink-2 hover:bg-sunken disabled:opacity-40 cursor-pointer"
-          >
-            <ArrowDown className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            disabled={total <= 1}
-            onClick={onRemove}
-            aria-label={t('remove', { name: task.name })}
-            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-sm border border-rule text-ink-3 hover:text-danger hover:bg-danger-soft disabled:opacity-40 cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
+    <div className="rounded-xs border border-rule bg-surface shadow-elev-1 overflow-hidden">
+      <TaskCardHeader
+        task={task}
+        spec={spec}
+        index={index}
+        total={total}
+        onMoveUp={onMoveUp}
+        onMoveDown={onMoveDown}
+        onRemove={onRemove}
+        t={t}
+      />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label htmlFor={`${baseId}-name`} className="block text-xs font-medium text-ink-2">
-            {t('nameLabel')}
-          </label>
-          <input
-            id={`${baseId}-name`}
-            type="text"
-            value={task.name}
-            onChange={(event) => onChange({ name: event.target.value })}
-            className={`${INPUT_CLASS} font-mono`}
-          />
-        </div>
-        <div>
-          <label htmlFor={`${baseId}-op`} className="block text-xs font-medium text-ink-2">
-            {t('operationLabel')}
-          </label>
-          <select
-            id={`${baseId}-op`}
-            value={task.operation}
-            onChange={(event) => onChange({ operation: event.target.value })}
-            className={INPUT_CLASS}
-          >
-            <optgroup label={t('groups.import')}>
-              {importOps.map((op) => (
-                <option key={op.id} value={op.id}>
-                  {op.id}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label={t('groups.process')}>
-              {processOps.map((op) => (
-                <option key={op.id} value={op.id}>
-                  {op.id}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label={t('groups.export')}>
-              {exportOps.map((op) => (
-                <option key={op.id} value={op.id}>
-                  {op.id}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {spec.needsUrl && (
-          <div className="sm:col-span-2">
-            <label htmlFor={`${baseId}-url`} className="block text-xs font-medium text-ink-2">
-              {t('urlLabel')}
+      <div className="p-4 space-y-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor={`${baseId}-name`} className={LABEL_CLASS}>
+              {t('nameLabel')}
             </label>
             <input
-              id={`${baseId}-url`}
-              type="url"
-              placeholder="https://example.com/document.docx"
-              value={task.url}
-              onChange={(event) => onChange({ url: event.target.value })}
-              className={INPUT_CLASS}
+              id={`${baseId}-name`}
+              type="text"
+              value={task.name}
+              onChange={(event) => onChange({ name: event.target.value })}
+              className={MONO_INPUT_CLASS}
             />
           </div>
-        )}
-
-        {spec.needsInlineFile && (
-          <div className="sm:col-span-2">
-            <label htmlFor={`${baseId}-file`} className="block text-xs font-medium text-ink-2">
-              {t('inlineContentLabel')}
-            </label>
-            <textarea
-              id={`${baseId}-file`}
-              rows={2}
-              value={task.file}
-              onChange={(event) => onChange({ file: event.target.value })}
-              className="mt-1 w-full p-2.5 rounded-sm bg-canvas border border-rule-strong font-mono text-xs text-ink"
-            />
-          </div>
-        )}
-
-        {spec.acceptsInput && (
           <div>
-            <label htmlFor={`${baseId}-input`} className="block text-xs font-medium text-ink-2">
-              {t('inputLabel')}
+            <label htmlFor={`${baseId}-op`} className={LABEL_CLASS}>
+              {t('operationLabel')}
             </label>
-            {!spec.multiInput && availableInputs.length > 0 ? (
-              <select
-                id={`${baseId}-input`}
-                value={task.input}
-                onChange={(event) => onChange({ input: event.target.value })}
-                className={INPUT_CLASS}
-              >
-                <option value="">{t('selectInput')}</option>
-                {availableInputs.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
+            <select
+              id={`${baseId}-op`}
+              value={task.operation}
+              onChange={(event) => onChange({ operation: event.target.value })}
+              className={SELECT_CLASS}
+            >
+              <optgroup label={t('groups.import')}>
+                {importOps.map((op) => (
+                  <option key={op.id} value={op.id}>
+                    {op.id}
                   </option>
                 ))}
-              </select>
-            ) : (
-              <input
-                id={`${baseId}-input`}
-                type="text"
-                placeholder={availableInputs.join(', ') || 'import-1'}
-                value={task.input}
-                onChange={(event) => onChange({ input: event.target.value })}
-                className={`${INPUT_CLASS} font-mono`}
-              />
-            )}
+              </optgroup>
+              <optgroup label={t('groups.process')}>
+                {processOps.map((op) => (
+                  <option key={op.id} value={op.id}>
+                    {op.id}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label={t('groups.export')}>
+                {exportOps.map((op) => (
+                  <option key={op.id} value={op.id}>
+                    {op.id}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
           </div>
-        )}
+        </div>
 
-        <TaskCardOutputFields
-          baseId={baseId}
-          task={task}
-          spec={spec}
-          savedCredentials={savedCredentials}
-          onChange={onChange}
-          t={t}
-        />
+        <div className="border-t border-rule/70 pt-3.5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+          {spec.needsUrl && (
+            <div className={spec.acceptsFilename && !spec.acceptsOutputFormat ? 'sm:col-span-7' : 'sm:col-span-12'}>
+              <label htmlFor={`${baseId}-url`} className={LABEL_CLASS}>
+                {t('urlLabel')}
+              </label>
+              <input
+                id={`${baseId}-url`}
+                type="url"
+                placeholder="https://example.com/document.docx"
+                value={task.url}
+                onChange={(event) => onChange({ url: event.target.value })}
+                className={INPUT_CLASS}
+              />
+            </div>
+          )}
+
+          {spec.needsInlineFile && (
+            <div className="sm:col-span-12">
+              <label htmlFor={`${baseId}-file`} className={LABEL_CLASS}>
+                {t('inlineContentLabel')}
+              </label>
+              <textarea
+                id={`${baseId}-file`}
+                rows={2}
+                value={task.file}
+                onChange={(event) => onChange({ file: event.target.value })}
+                className={TEXTAREA_CLASS}
+              />
+            </div>
+          )}
+
+          {spec.acceptsInput && (
+            <div className={inputColumnSpan(spec)}>
+              <label htmlFor={`${baseId}-input`} className={LABEL_CLASS}>
+                {t('inputLabel')}
+              </label>
+              {!spec.multiInput && availableInputs.length > 0 ? (
+                <select
+                  id={`${baseId}-input`}
+                  value={task.input}
+                  onChange={(event) => onChange({ input: event.target.value })}
+                  className={SELECT_CLASS}
+                >
+                  <option value="">{t('selectInput')}</option>
+                  {availableInputs.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id={`${baseId}-input`}
+                  type="text"
+                  placeholder={availableInputs.join(', ') || 'import-1'}
+                  value={task.input}
+                  onChange={(event) => onChange({ input: event.target.value })}
+                  className={MONO_INPUT_CLASS}
+                />
+              )}
+            </div>
+          )}
+
+          <TaskCardOutputFields
+            baseId={baseId}
+            task={task}
+            spec={spec}
+            savedCredentials={savedCredentials}
+            onChange={onChange}
+            t={t}
+          />
+        </div>
       </div>
     </div>
   );

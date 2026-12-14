@@ -109,7 +109,7 @@ export function PresetCreateForm({
             id="preset-kind-select"
             value={kind}
             onChange={(event) => setKind(event.target.value === 'tasks' ? 'tasks' : 'convert')}
-            className={FIELD_CLASS}
+            className={`${FIELD_CLASS} select-chevron pr-9 cursor-pointer`}
           >
             <option value="convert">{t('kindConvert')}</option>
             <option value="tasks">{t('kindTasks')}</option>

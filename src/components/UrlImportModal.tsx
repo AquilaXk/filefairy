@@ -117,9 +117,9 @@ export default function UrlImportModal({
     <dialog
       ref={dialogRef}
       aria-labelledby="url-import-heading"
-      className="w-[calc(100dvw-1.5rem)] max-w-3xl rounded-xs p-0 bg-surface text-ink text-left border border-rule shadow-elev-2 overflow-hidden"
+      className="w-[calc(100dvw-1.5rem)] max-w-lg rounded-xs p-0 bg-surface text-ink text-left border border-rule shadow-elev-2 overflow-hidden"
     >
-      <div className="px-5 py-4 border-b border-rule flex items-center justify-between gap-3">
+      <div className="px-5 py-4 border-b border-rule flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 id="url-import-heading" className="text-lg font-semibold leading-snug text-ink">
             {t('heading')}
@@ -132,7 +132,7 @@ export default function UrlImportModal({
           type="button"
           onClick={handleClose}
           aria-label={t('close')}
-          className="min-w-[44px] min-h-[44px] -mr-2 inline-flex items-center justify-center rounded-xs text-ink-2 hover:text-ink hover:bg-sunken transition-colors cursor-pointer"
+          className="min-w-[44px] min-h-[44px] md:min-w-9 md:min-h-9 inline-flex items-center justify-center rounded-xs border border-rule text-ink-3 hover:text-ink hover:border-rule-strong transition-colors cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
@@ -142,45 +142,46 @@ export default function UrlImportModal({
         onSubmit={(e) => {
           void handleSubmit(e);
         }}
-        className="p-5 space-y-4"
       >
-        <div>
-          <label
-            htmlFor="url-input"
-            className="block text-sm font-medium leading-snug text-ink mb-1.5"
-          >
-            {t('label')}
-          </label>
-          <input
-            id="url-input"
-            type="url"
-            required
-            placeholder="https://example.com/document.pdf"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            className="w-full min-h-[44px] px-3.5 text-base md:text-sm font-normal bg-surface/80 border border-rule-strong rounded-xs text-ink placeholder-ink-3 focus:border-accent"
-          />
+        <div className="p-5 space-y-4">
+          <div>
+            <label
+              htmlFor="url-input"
+              className="block text-sm font-medium leading-snug text-ink mb-1.5"
+            >
+              {t('label')}
+            </label>
+            <input
+              id="url-input"
+              type="url"
+              required
+              placeholder="https://example.com/document.pdf"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              className="w-full min-h-[44px] px-3.5 text-base md:text-sm font-normal bg-surface/80 border border-rule-strong rounded-xs text-ink placeholder-ink-3 focus:border-accent"
+            />
+          </div>
+
+          {error && (
+            <div className="flex items-start gap-2 p-3 rounded-xs bg-danger-soft border border-danger-edge text-danger text-xs">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <p role="alert" className="min-w-0">{error}</p>
+            </div>
+          )}
         </div>
 
-        {error && (
-          <div className="flex items-start gap-2 p-3 rounded-xs bg-danger-soft border border-danger-edge text-danger text-xs">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <p role="alert" className="min-w-0">{error}</p>
-          </div>
-        )}
-
-        <div className="flex items-center justify-end gap-2.5 pt-1">
+        <div className="px-5 py-3.5 bg-sunken/50 border-t border-rule flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={handleClose}
-            className="min-h-[44px] px-4 text-sm font-medium text-ink-2 hover:text-ink hover:bg-sunken rounded-xs transition-colors cursor-pointer"
+            className="min-h-[44px] md:min-h-[40px] px-4 rounded-xs border border-rule text-sm font-medium text-ink-2 hover:text-ink hover:border-rule-strong transition-colors cursor-pointer"
           >
             {t('cancel')}
           </button>
           <button
             type="submit"
             disabled={loading || !url.trim()}
-            className="btn-primary min-h-[44px] px-5 inline-flex items-center gap-2 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed rounded-xs cursor-pointer"
+            className="btn-primary min-h-[44px] md:min-h-[40px] px-5 inline-flex items-center gap-2 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed rounded-xs cursor-pointer"
           >
             {loading ? (
               <>

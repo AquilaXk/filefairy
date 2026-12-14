@@ -14,6 +14,7 @@ import {
 
 const FIELD_CLASS =
   'mt-1 w-full min-h-[44px] px-3 rounded-sm bg-canvas border border-rule-strong text-base sm:text-sm text-ink';
+const SELECT_FIELD_CLASS = `${FIELD_CLASS} select-chevron pr-9 cursor-pointer`;
 
 interface ActionSectionProps {
   actionMode: 'format' | 'preset';
@@ -46,7 +47,7 @@ function WatchedSourceActionSection({
           id="watch-action-mode"
           value={actionMode}
           onChange={(event) => onModeChange(event.target.value === 'preset' ? 'preset' : 'format')}
-          className={FIELD_CLASS}
+          className={SELECT_FIELD_CLASS}
         >
           <option value="preset" disabled={presets.length === 0}>
             {t('actionPreset')}
@@ -65,7 +66,7 @@ function WatchedSourceActionSection({
               id="watch-preset-select"
               value={effectivePreset}
               onChange={(event) => onPresetChange(event.target.value)}
-              className={FIELD_CLASS}
+              className={SELECT_FIELD_CLASS}
             >
               {presets.map((preset) => (
                 <option key={preset.id} value={preset.id}>
@@ -120,7 +121,7 @@ function WatchedSourceDestinationFields({
           id="watch-dest-cred"
           value={effectiveDestCred}
           onChange={(event) => onDestCredChange(event.target.value)}
-          className={FIELD_CLASS}
+          className={SELECT_FIELD_CLASS}
         >
           {listableCredentials.map((cred) => (
             <option key={cred.id} value={cred.id}>
@@ -279,7 +280,7 @@ export function WatchedSourceCreateForm({
             id="watch-source-cred"
             value={effectiveSourceCred}
             onChange={(event) => setSourceCredId(event.target.value)}
-            className={FIELD_CLASS}
+            className={SELECT_FIELD_CLASS}
           >
             {listableCredentials.map((cred) => (
               <option key={cred.id} value={cred.id}>

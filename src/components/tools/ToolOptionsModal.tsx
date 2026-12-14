@@ -295,7 +295,7 @@ function WatermarkSection({
               <button
                 type="button"
                 onClick={() => wmImageInputRef.current?.click()}
-                className="mt-1.5 min-h-[44px] px-3 rounded-sm border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong hover:bg-canvas transition-colors cursor-pointer"
+                className="mt-1.5 min-h-[44px] px-3 rounded-xs border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong hover:bg-canvas transition-colors cursor-pointer"
               >
                 {t('watermark.imagePick')}
               </button>
@@ -306,7 +306,7 @@ function WatermarkSection({
                 <button
                   type="button"
                   onClick={() => setWatermark({ image: undefined, imageType: undefined })}
-                  className="min-h-[44px] px-3 rounded-sm border border-rule text-ink hover:bg-sunken cursor-pointer"
+                  className="min-h-[44px] px-3 rounded-xs border border-rule text-ink hover:bg-sunken cursor-pointer"
                 >
                   {t('watermark.clearImage')}
                 </button>

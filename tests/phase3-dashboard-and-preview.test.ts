@@ -1490,4 +1490,66 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
     });
     expect(saved).toEqual([{ metadata: { set: { Title: 'Custom Title', Author: 'Alice' } } }]);
   });
+
+  it('uses select-chevron, right chevron inset padding, rounded-xs controls, and single-row tabs in JobBuilderPageView and ByosImportModal', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === '/api/v1/storage/credentials') {
+          return jsonReply({
+            credentials: [{ id: 'cred_s3_1', providerType: 's3', name: 'Prod S3' }],
+          });
+        }
+        return jsonReply({});
+      })
+    );
+
+    const jbContainer = mountDom(createElement(JobBuilderPageView));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const firstOpSelect = jbContainer.querySelector<HTMLSelectElement>('#jb-task-task-1-op')!;
+    await act(async () => {
+      setControlValue(firstOpSelect, 'import/s3');
+    });
+
+    const jbSelects = [...jbContainer.querySelectorAll<HTMLSelectElement>('select')];
+    expect(jbSelects.length).toBeGreaterThanOrEqual(4);
+    for (const select of jbSelects) {
+      expect(select.className).toContain('select-chevron');
+      expect(select.className).toContain('pr-9');
+      expect(select.className).toContain('rounded-xs');
+    }
+
+    const tabs = [...jbContainer.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs).toHaveLength(5);
+    for (const tab of tabs) {
+      expect(tab.className).toContain('whitespace-nowrap');
+    }
+    expect(jbContainer.textContent).toContain('POST');
+    expect(jbContainer.textContent).toContain('/api/v1/jobs');
+
+    act(() => {
+      root?.unmount();
+      root = null;
+    });
+    jbContainer.remove();
+    host = null;
+
+    const { default: ByosImportModal } = await import('../src/components/ByosImportModal');
+    const byosContainer = mountDom(createElement(ByosImportModal, { isOpen: true, onClose: vi.fn() }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const byosSelect = byosContainer.querySelector<HTMLSelectElement>('#byos-cred-select')!;
+    expect(byosSelect).not.toBeNull();
+    expect(byosSelect.className).toContain('select-chevron');
+    expect(byosSelect.className).toContain('pr-9');
+    expect(byosSelect.className).toContain('rounded-xs');
+  });
 });

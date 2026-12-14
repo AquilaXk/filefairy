@@ -144,7 +144,7 @@ export function WebhookSecretRotateCard({ apiKeys = [] }: Readonly<{ apiKeys?: A
               id="webhook-target-kind"
               value={targetKind}
               onChange={(event) => setTargetKind(event.target.value === 'endpoint' ? 'endpoint' : 'apiKey')}
-              className={INPUT_CLASS}
+              className={`${INPUT_CLASS} select-chevron pr-9 cursor-pointer`}
             >
               <option value="apiKey" disabled={apiKeys.length === 0}>
                 {t('targetApiKey')}
@@ -163,7 +163,7 @@ export function WebhookSecretRotateCard({ apiKeys = [] }: Readonly<{ apiKeys?: A
                   id="webhook-apikey-select"
                   value={activeKeyId}
                   onChange={(event) => setSelectedKeyId(event.target.value)}
-                  className={INPUT_CLASS}
+                  className={`${INPUT_CLASS} select-chevron pr-9 cursor-pointer`}
                 >
                   {apiKeys.map((key) => (
                     <option key={key.id} value={key.id}>
@@ -197,7 +197,7 @@ export function WebhookSecretRotateCard({ apiKeys = [] }: Readonly<{ apiKeys?: A
               id="webhook-grace-select"
               value={graceSeconds}
               onChange={(event) => setGraceSeconds(Number(event.target.value))}
-              className={INPUT_CLASS}
+              className={`${INPUT_CLASS} select-chevron pr-9 cursor-pointer`}
             >
               {GRACE_CHOICES.map((choice) => (
                 <option key={choice.seconds} value={choice.seconds}>

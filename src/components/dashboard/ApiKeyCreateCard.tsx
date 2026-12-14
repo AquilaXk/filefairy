@@ -201,7 +201,7 @@ export function CreateApiKeyForm({
                   onExpiryChange(e.target.value);
                 }
               }}
-              className="w-full min-h-[44px] px-3 py-2 rounded-sm border border-rule-strong bg-surface/80 text-base text-ink"
+              className="w-full min-h-[44px] px-3 pr-9 py-2 rounded-sm border border-rule-strong bg-surface/80 text-base text-ink select-chevron cursor-pointer"
             >
               {KEY_EXPIRY_OPTIONS.map((value) => (
                 <option key={value} value={value}>

@@ -15,9 +15,9 @@ export interface ToolSectionProps {
 
 const CHECKBOX_ROW = 'flex items-center gap-3 min-h-[44px] text-sm font-normal text-ink cursor-pointer';
 const PICK_FILE_BTN_CLASS =
-  'mt-1.5 min-h-[44px] px-3 rounded-sm border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong hover:bg-canvas transition-colors cursor-pointer';
+  'mt-1.5 min-h-[44px] px-3 rounded-xs border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong hover:bg-canvas transition-colors cursor-pointer';
 const TEXTAREA_CLASS =
-  'mt-1.5 w-full p-3 rounded-sm bg-canvas border border-rule-strong font-mono text-xs text-ink';
+  'mt-1.5 w-full p-3 rounded-xs bg-canvas border border-rule-strong font-mono text-xs text-ink';
 
 const MAX_P12_UPLOAD_BYTES = 256 * 1024;
 const MAX_PEM_UPLOAD_BYTES = 128 * 1024;
@@ -95,7 +95,7 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
 
   return (
     <section className="space-y-4">
-      <p className="text-xs text-ink-2 bg-sunken border border-rule rounded-sm px-3 py-2">
+      <p className="text-xs text-ink-2 bg-sunken border border-rule rounded-xs px-3 py-2">
         {t('sign.privacyNotice')}
       </p>
 

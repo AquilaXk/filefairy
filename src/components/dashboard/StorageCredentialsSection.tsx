@@ -181,7 +181,7 @@ export function StorageCredentialsSection({
                   setFields({});
                   setForcePathStyle(false);
                 }}
-                className={INPUT_CLASS}
+                className={`${INPUT_CLASS} select-chevron pr-9 cursor-pointer`}
               >
                 {PROVIDER_TYPES.map((type) => (
                   <option key={type} value={type}>

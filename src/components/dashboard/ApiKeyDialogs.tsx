@@ -349,7 +349,7 @@ export function RotateApiKeyDialog({
               disabled={pending}
               value={gracePeriodSeconds}
               onChange={(event) => setGracePeriodSeconds(Number(event.target.value))}
-              className={FIELD_CLASS}
+              className={`${FIELD_CLASS} select-chevron pr-9 cursor-pointer`}
             >
               {ROTATE_GRACE_CHOICES.map((choice) => (
                 <option key={choice.seconds} value={choice.seconds}>

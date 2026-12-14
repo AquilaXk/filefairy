@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Check, Copy, Download, Loader2, Play, Plus } from 'lucide-react';
+import { Check, ChevronDown, Copy, Download, Loader2, Play, Plus } from 'lucide-react';
 import { useTranslations } from '#intl';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
@@ -45,6 +45,17 @@ function extractCreatedJobId(data: Record<string, unknown> | null): string | nul
   return typeof data.id === 'string' ? data.id : null;
 }
 
+function PipelineConnector() {
+  return (
+    <div aria-hidden="true" className="flex items-center pl-6 py-0.5">
+      <div className="flex flex-col items-center text-ink-3/70">
+        <span className="w-px h-2.5 bg-rule-strong/50" />
+        <ChevronDown className="w-3.5 h-3.5 -mt-1" />
+      </div>
+    </div>
+  );
+}
+
 function JobBuilderPreviewSection({
   activeTab,
   previewText,
@@ -70,9 +81,34 @@ function JobBuilderPreviewSection({
 }>) {
   const t = useTranslations('jobBuilder');
   return (
-    <section aria-label={t('previewHeading')} className="lg:col-span-6 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label={t('tabsLabel')} className="flex flex-wrap gap-1 border-b border-rule">
+    <section aria-label={t('previewHeading')} className="lg:col-span-5 lg:sticky lg:top-24 space-y-4 min-w-0">
+      <div className="rounded-xs border border-rule bg-surface shadow-elev-1 overflow-hidden">
+        <div className="px-4 py-2.5 bg-sunken/60 border-b border-rule flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="shrink-0 rounded-xs px-1.5 py-0.5 text-[11px] font-semibold bg-info text-canvas">
+              POST
+            </span>
+            <code className="font-mono text-xs text-ink-2 truncate">/api/v1/jobs</code>
+          </div>
+          <button
+            type="button"
+            onClick={onCopy}
+            className="min-h-[44px] md:min-h-8 inline-flex items-center gap-1.5 px-2.5 rounded-xs border border-rule bg-surface text-xs font-medium text-ink-2 hover:text-ink hover:border-rule-strong transition-colors cursor-pointer shrink-0"
+          >
+            {copiedKey === 'jb-snippet' ? (
+              <Check aria-hidden="true" className="w-3.5 h-3.5 text-success" />
+            ) : (
+              <Copy aria-hidden="true" className="w-3.5 h-3.5" />
+            )}
+            <span>{copiedKey === 'jb-snippet' ? t('copied') : t('copy')}</span>
+          </button>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label={t('tabsLabel')}
+          className="flex items-center overflow-x-auto border-b border-rule bg-surface px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {OUTPUT_TABS.map((tab) => {
             const selected = activeTab === tab;
             return (
@@ -87,7 +123,7 @@ function JobBuilderPreviewSection({
                 type="button"
                 onClick={() => onSelectTab(tab)}
                 onKeyDown={(event) => onTabKeyDown(event, tab)}
-                className={`min-h-[44px] px-3 text-sm border-b-2 transition-colors cursor-pointer ${
+                className={`min-h-[44px] md:min-h-[40px] px-3 text-xs sm:text-[13px] border-b-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   selected ? 'border-accent text-accent-ink font-medium' : 'border-transparent text-ink-3 hover:text-ink'
                 }`}
               >
@@ -97,38 +133,33 @@ function JobBuilderPreviewSection({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={onCopy}
-          className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 rounded-sm border border-rule text-sm font-medium text-ink hover:bg-sunken cursor-pointer"
+        <pre
+          tabIndex={0}
+          className="p-4 bg-canvas/60 text-xs leading-6 font-mono text-ink overflow-x-auto max-h-[26rem] lg:max-h-[30rem]"
         >
-          {copiedKey === 'jb-snippet' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-          <span>{copiedKey === 'jb-snippet' ? t('copied') : t('copy')}</span>
-        </button>
-      </div>
+          <code>{previewText}</code>
+        </pre>
 
-      <pre tabIndex={0} className="p-4 rounded-md border border-rule bg-sunken text-xs font-mono text-ink overflow-x-auto max-h-[28rem]">
-        {previewText}
-      </pre>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onRunJob}
-          className="btn-primary min-h-[44px] inline-flex items-center gap-2 px-5 rounded-sm text-sm font-semibold disabled:opacity-60 cursor-pointer"
-        >
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-          <span>{busy ? t('run.running') : t('run.button')}</span>
-        </button>
+        <div className="px-4 py-3 bg-sunken/60 border-t border-rule flex flex-wrap items-center justify-between gap-3">
+          <span className="font-mono text-xs text-ink-3">application/json</span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onRunJob}
+            className="btn-primary min-h-[44px] md:min-h-[38px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 rounded-xs text-sm font-medium disabled:opacity-60 cursor-pointer"
+          >
+            {busy ? <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" /> : <Play aria-hidden="true" className="w-4 h-4" />}
+            <span>{busy ? t('run.running') : t('run.button')}</span>
+          </button>
+        </div>
       </div>
 
       {runState.phase === 'unauthenticated' && (
-        <div className="p-4 rounded-md border border-rule bg-surface text-sm text-ink space-y-2">
+        <div className="p-4 rounded-xs border border-rule bg-surface text-sm text-ink space-y-3">
           <p>{t('run.signInRequired')}</p>
           <Link
             href={{ pathname: '/auth', query: { redirect: '/job-builder' } }}
-            className="btn-primary min-h-[44px] inline-flex items-center px-4 rounded-sm text-sm font-semibold"
+            className="btn-primary min-h-[44px] md:min-h-9 inline-flex items-center px-4 rounded-xs text-sm font-medium"
           >
             {t('run.signInAction')}
           </Link>
@@ -136,17 +167,17 @@ function JobBuilderPreviewSection({
       )}
 
       {runState.phase !== 'idle' && runState.phase !== 'unauthenticated' && (
-        <div className="p-4 rounded-md border border-rule bg-surface space-y-2 text-sm">
+        <div className="p-4 rounded-xs border border-rule bg-surface space-y-2.5 text-sm">
           {runState.jobId && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-xs text-ink">{runState.jobId}</span>
-              <span className="px-2 py-0.5 rounded-sm text-xs font-medium bg-sunken border border-rule text-ink-2">
+              <span className="px-2 py-0.5 rounded-xs text-xs font-medium bg-sunken border border-rule text-ink-2">
                 {runState.status ?? runState.phase}
               </span>
             </div>
           )}
           {runState.error && (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-danger text-sm">
               {runState.error}
             </p>
           )}
@@ -157,9 +188,9 @@ function JobBuilderPreviewSection({
                   key={item.url}
                   href={item.url}
                   download={item.filename || true}
-                  className="btn-primary min-h-[44px] inline-flex items-center gap-1.5 px-4 rounded-sm text-sm font-semibold"
+                  className="btn-primary min-h-[44px] md:min-h-9 inline-flex items-center gap-1.5 px-4 rounded-xs text-sm font-medium"
                 >
-                  <Download className="w-4 h-4" />
+                  <Download aria-hidden="true" className="w-4 h-4" />
                   <span>{item.filename || t('run.downloadItem', { index: idx + 1 })}</span>
                 </a>
               ))}
@@ -167,6 +198,72 @@ function JobBuilderPreviewSection({
           )}
         </div>
       )}
+    </section>
+  );
+}
+
+function JobBuilderTasksSection({
+  tasks,
+  savedCredentials,
+  onAddTask,
+  onUpdateTask,
+  onMoveTask,
+  onRemoveTask,
+}: Readonly<{
+  tasks: readonly BuilderTaskItem[];
+  savedCredentials: readonly SavedStorageCredentialOption[];
+  onAddTask: () => void;
+  onUpdateTask: (index: number, patch: Partial<BuilderTaskItem>) => void;
+  onMoveTask: (index: number, delta: -1 | 1) => void;
+  onRemoveTask: (index: number) => void;
+}>) {
+  const t = useTranslations('jobBuilder');
+  return (
+    <section aria-label={t('tasksHeading')} className="lg:col-span-7 space-y-4 min-w-0">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <h2 className="text-base sm:text-lg font-semibold text-ink">{t('tasksHeading')}</h2>
+          <span className="px-2 py-0.5 rounded-xs bg-sunken border border-rule text-xs font-medium text-ink-2 tabular-nums">
+            {tasks.length}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onAddTask}
+          className="min-h-[44px] md:min-h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xs border border-accent-edge bg-accent-soft text-accent-ink hover:bg-accent hover:text-on-accent text-sm font-medium transition-colors cursor-pointer shrink-0"
+        >
+          <Plus aria-hidden="true" className="w-4 h-4" />
+          <span>{t('addTask')}</span>
+        </button>
+      </div>
+
+      <ol className="list-none m-0 p-0">
+        {tasks.map((task, index) => (
+          <li key={task.id}>
+            {index > 0 && <PipelineConnector />}
+            <JobBuilderTaskCard
+              task={task}
+              index={index}
+              total={tasks.length}
+              availableInputs={tasks.slice(0, index).map((item) => item.name).filter(Boolean)}
+              savedCredentials={savedCredentials}
+              onChange={(patch) => onUpdateTask(index, patch)}
+              onMoveUp={() => onMoveTask(index, -1)}
+              onMoveDown={() => onMoveTask(index, 1)}
+              onRemove={() => onRemoveTask(index)}
+            />
+          </li>
+        ))}
+      </ol>
+
+      <button
+        type="button"
+        onClick={onAddTask}
+        className="w-full min-h-[44px] md:min-h-[40px] rounded-xs border border-dashed border-rule-strong/60 bg-surface/50 text-sm font-medium text-ink-2 hover:text-accent-ink hover:border-accent-edge hover:bg-accent-soft/50 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+      >
+        <Plus aria-hidden="true" className="w-4 h-4" />
+        <span>{t('addTask')}</span>
+      </button>
     </section>
   );
 }
@@ -357,57 +454,36 @@ export default function JobBuilderPageView() {
     <div className="min-h-screen flex flex-col">
       <Header />
 
-      <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-        <div className="max-w-3xl mb-8">
-          <h1 className="text-3xl sm:text-4xl font-semibold text-ink">{t('title')}</h1>
-          <p className="mt-2 text-base text-ink-2">{t('lead')}</p>
+      <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+        <div className="border-b border-rule pb-6 mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="min-w-0 max-w-2xl">
+            <h1 className="text-2xl sm:text-3xl text-ink">{t('title')}</h1>
+            <p className="mt-1.5 text-sm sm:text-base text-ink-2">{t('lead')}</p>
+          </div>
+          <div className="w-full sm:w-64 shrink-0">
+            <label htmlFor="jb-job-tag" className="block text-[13px] font-medium leading-snug text-ink mb-1.5">
+              {t('tagLabel')}
+            </label>
+            <input
+              id="jb-job-tag"
+              type="text"
+              value={tag}
+              onChange={(event) => setTag(event.target.value)}
+              placeholder={t('tagPlaceholder')}
+              className="w-full min-h-[44px] md:min-h-[38px] px-3 rounded-xs bg-surface border border-rule-strong text-base md:text-sm text-ink focus:border-accent transition-colors"
+            />
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <section aria-label={t('tasksHeading')} className="lg:col-span-6 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-xl text-ink">{t('tasksHeading')}</h2>
-              <button
-                type="button"
-                onClick={addTask}
-                className="btn-primary min-h-[44px] inline-flex items-center gap-1.5 px-4 rounded-sm text-sm font-semibold cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{t('addTask')}</span>
-              </button>
-            </div>
-
-            <div>
-              <label htmlFor="jb-job-tag" className="block text-xs font-medium text-ink-2">
-                {t('tagLabel')}
-              </label>
-              <input
-                id="jb-job-tag"
-                type="text"
-                value={tag}
-                onChange={(event) => setTag(event.target.value)}
-                placeholder={t('tagPlaceholder')}
-                className="mt-1 w-full min-h-[44px] px-3 rounded-sm bg-canvas border border-rule-strong text-base sm:text-sm text-ink"
-              />
-            </div>
-
-            <div className="space-y-4">
-              {tasks.map((task, index) => (
-                <JobBuilderTaskCard
-                  key={task.id}
-                  task={task}
-                  index={index}
-                  total={tasks.length}
-                  availableInputs={tasks.slice(0, index).map((item) => item.name).filter(Boolean)}
-                  savedCredentials={savedCredentials}
-                  onChange={(patch) => updateTask(index, patch)}
-                  onMoveUp={() => moveTask(index, -1)}
-                  onMoveDown={() => moveTask(index, 1)}
-                  onRemove={() => removeTask(index)}
-                />
-              ))}
-            </div>
-          </section>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
+          <JobBuilderTasksSection
+            tasks={tasks}
+            savedCredentials={savedCredentials}
+            onAddTask={addTask}
+            onUpdateTask={updateTask}
+            onMoveTask={moveTask}
+            onRemoveTask={removeTask}
+          />
 
           <JobBuilderPreviewSection
             activeTab={activeTab}
