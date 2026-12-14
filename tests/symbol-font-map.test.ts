@@ -124,9 +124,29 @@ describe('WordPerfect Greek fonts', () => {
     expect(mapSymbolFontCharacter('WP Greek Courier', 0xf020)).toBe(' ');
   });
 
-  it('leaves the slots the set repeats and the codes beyond the verified letters unmapped', () => {
+  const EXTENDED_WP6: ReadonlyArray<readonly [number, string]> = [
+    [0x55, 'Ά'], [0x56, 'ά'], [0x57, 'Έ'], [0x58, 'έ'], [0x59, 'Ή'], [0x5a, 'ή'], [0x5b, 'Ί'], [0x5c, 'ί'],
+    [0x5d, 'Ϊ'], [0x5e, 'ϊ'], [0x5f, 'Ό'], [0x60, 'ό'], [0x61, 'Ύ'], [0x62, 'ύ'], [0x63, 'Ϋ'], [0x64, 'ϋ'],
+    [0x65, 'Ώ'], [0x66, 'ώ'], [0x67, 'ε'], [0x68, 'ϑ'], [0x69, 'ϰ'], [0x6a, 'ϖ'], [0x6b, 'ϱ'], [0x6d, 'ϒ'],
+    [0x70, ';'], [0x71, '·'], [0x72, 'ʹ'], [0x73, '͵'], [0x76, '΅'], [0x77, '῭'], [0x78, '`'],
+  ];
+
+  it('maps WP6 accented Greek letters, variants, and punctuation across every WP Greek face', () => {
+    for (const font of ['WP Greek Century', 'WP Greek Courier', 'WP Greek Helve']) {
+      const differences = EXTENDED_WP6.filter(([code, letter]) => mapSymbolFontCharacter(font, privateUse(code)) !== letter);
+      expect({ font, differences }).toEqual({ font, differences: [] });
+    }
+  });
+
+  it('leaves the slots the set repeats, divergent slots, and codes beyond the verified set unmapped', () => {
     expect(mapSymbolFontCharacter('WP Greek Courier', 0xf025)).toBeUndefined();
     expect(mapSymbolFontCharacter('WP Greek Courier', 0xf047)).toBeUndefined();
+    expect(mapSymbolFontCharacter('WP Greek Courier', 0xf06c)).toBeUndefined();
+    expect(mapSymbolFontCharacter('WP Greek Courier', 0xf06e)).toBeUndefined();
+    expect(mapSymbolFontCharacter('WP Greek Courier', 0xf06f)).toBeUndefined();
+    expect(mapSymbolFontCharacter('WP Greek Courier', 0xf074)).toBeUndefined();
+    expect(mapSymbolFontCharacter('WP Greek Courier', 0xf075)).toBeUndefined();
+    expect(mapSymbolFontCharacter('WP Greek Courier', 0xf079)).toBeUndefined();
     expect(mapSymbolFontCharacter('WP Greek Courier', 0xf0ff)).toBeUndefined();
   });
 });

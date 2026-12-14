@@ -41,6 +41,8 @@ const QT_PLASTIQUE_LISTVIEW_ID = 'qt-plastique-listview.png';
 const QT_PLASTIQUE_TREEVIEW_ID = 'qt-plastique-treeview.png';
 const QT_PLASTIQUE_TABLEVIEW_ID = 'qt-plastique-tableview.png';
 const INKSCAPE_SK1_ID = 'inkscape-sk1-output.sk1';
+const MMMV_NOTES_SK1_ID = 'mmmv-notes-logo.sk1';
+const MMMV_NOTES_REF_SVG_ID = 'mmmv-notes-logo-sk1-ref.svg';
 
 async function buildMinimalDocx(documentXml: string, extras?: { stylesXml?: string; numberingXml?: string }): Promise<Buffer> {
   const zip = new JSZip();
@@ -103,6 +105,7 @@ describe('rare samples manifest', () => {
       'icdar-2013-table-competition-corrected',
       'qt-doc-diagrams-rare',
       'inkscape-sk1-ref',
+      'mmmv-notes-sk1-editor',
     ]);
     const byId = new Map(manifest.files.map((file) => [file.id, file]));
     for (const c of PRE_R13_DWG_CASES) expect(byId.get(c.id)?.format, c.id).toBe('dwg');
@@ -115,6 +118,7 @@ describe('rare samples manifest', () => {
     expect(byId.get(QT_PLASTIQUE_TREEVIEW_ID)?.format).toBe('png');
     expect(byId.get(QT_PLASTIQUE_TABLEVIEW_ID)?.format).toBe('png');
     expect(byId.get(INKSCAPE_SK1_ID)?.format).toBe('sk1');
+    expect(byId.get(MMMV_NOTES_REF_SVG_ID)?.format).toBe('svg');
   });
 });
 
@@ -205,6 +209,28 @@ describe('DOCX Wingdings check-box and symbol-font decoding', () => {
     expect(out).toContain('\u{1F5F7} Cell crossed');
     expect(out).toContain('\u2BBD');
     expect(out).not.toMatch(PRIVATE_USE_RE);
+  });
+
+  it('decodes WP Greek accented letters, variants, and punctuation while failing closed on unmapped slots across both DOCX paths', async () => {
+    const documentXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+      '<w:p><w:r><w:sym w:font="WP Greek Century" w:char="F055"/></w:r>' +
+      '<w:r><w:sym w:font="WP Greek Century" w:char="0055"/></w:r>' +
+      '<w:r><w:sym w:font="WP Greek Courier" w:char="F056"/></w:r>' +
+      '<w:r><w:sym w:font="WP Greek Helve" w:char="F066"/></w:r>' +
+      '<w:r><w:sym w:font="WP Greek Courier" w:char="F06C"/></w:r>' +
+      '<w:r><w:rPr><w:rFonts w:ascii="WP Greek Century" w:hAnsi="WP Greek Century"/></w:rPr><w:t>&#xF058;&#xF05A;&#xF05C;&#xF060;&#xF062;&#xF067;&#xF068;&#xF06D;&#xF070;&#xF071;&#xF076;&#xF077;&#xF078;&#xF06E;&#xF074;&#xF079;</w:t></w:r></w:p>' +
+      '</w:body></w:document>';
+    const expected = 'ΆΆάώ\uFFFDέήίόύεϑϒ;·΅῭`\uFFFD\uFFFD\uFFFD';
+    const docx = await buildMinimalDocx(documentXml);
+    const txt = (await convertFile(docx, 'docx', 'txt', {}, 'wp-greek-accented.docx')).buffer.toString('utf8');
+    expect(txt).toBe(expected);
+    expect(txt).not.toMatch(PRIVATE_USE_RE);
+
+    const parsedText = parseDocxXml(documentXml).paragraphs.map((p) => p.text).join('\n');
+    expect(parsedText).toBe(expected);
+    expect(parsedText).not.toMatch(PRIVATE_USE_RE);
   });
 });
 
@@ -381,6 +407,48 @@ describe('real Sketch landscape, embedded-picture orientation, Inkscape sK1, and
       expect(meta.width).toBe(meta.height);
 
       const pdf = (await convertFile(sk1, 'sk1', 'pdf', {}, INKSCAPE_SK1_ID)).buffer;
+      expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    `${MMMV_NOTES_SK1_ID}: converts a real sK1 editor-saved drawing with zero losses and matches sK1's own exported reference SVG`,
+    async (ctx) => {
+      const sk1 = (await requireRealworldSample(ctx, MMMV_NOTES_SK1_ID)).bytes;
+      const refSvg = (await requireRealworldSample(ctx, MMMV_NOTES_REF_SVG_ID)).bytes;
+
+      const parsed = readSketch(sk1);
+      expect(parsed.format).toBe('sk1');
+      expect(parsed.sized).toBe(true);
+      expect(parsed.pages).toHaveLength(1);
+      expect(parsed.pages[0].width).toBeCloseTo(268.347, 3);
+      expect(parsed.pages[0].height).toBeCloseTo(268.347, 3);
+      expect([...parsed.losses]).toEqual([]);
+
+      const svg = (await convertFile(sk1, 'sk1', 'svg', {}, MMMV_NOTES_SK1_ID)).buffer.toString('utf8');
+      expect(svg).toContain('viewBox="0 0 268.347 268.347"');
+      expect(svg).toContain('fill="#5dff38"');
+      expect(svg).toContain('stroke="#000000" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"');
+      expect(svg.match(/<path /g)).toHaveLength(8);
+      expect(svg).toContain('d="M74.173 134.174L134.173 14.174L194.173 134.174"');
+      expect(svg).toContain('d="M14.173 254.174L14.173 14.174L134.173 254.174L254.173 14.174L254.173 254.174"');
+
+      // Compare rendered pixels against sK1/UniConvertor's own exported SVG at identical 268x268 RGB dimensions.
+      const ours = await sharp(Buffer.from(svg)).resize(268, 268).flatten({ background: '#ffffff' }).raw().toBuffer();
+      const ref = await sharp(refSvg).resize(268, 268).flatten({ background: '#ffffff' }).raw().toBuffer();
+      expect(ours.length).toBe(268 * 268 * 3);
+      expect(ref.length).toBe(ours.length);
+      let mad = 0;
+      for (let i = 0; i < ours.length; i++) mad += Math.abs(ours[i] - ref[i]);
+      expect(mad / ours.length).toBeLessThan(1);
+
+      const png = (await convertFile(sk1, 'sk1', 'png', {}, MMMV_NOTES_SK1_ID)).buffer;
+      const meta = await sharp(png).metadata();
+      expect(meta.width).toBeGreaterThan(100);
+      expect(meta.width).toBe(meta.height);
+
+      const pdf = (await convertFile(sk1, 'sk1', 'pdf', {}, MMMV_NOTES_SK1_ID)).buffer;
       expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     },
     TEST_TIMEOUT_MS

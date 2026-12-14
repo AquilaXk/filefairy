@@ -25,6 +25,11 @@
       "id": "inkscape-sk1-ref",
       "description": "Inkscape sK1 export reference drawing (##sK1 1 2) from deepin-community/inkscape at a pinned commit, used to verify sK1 parsing of bare page(), 3-hex-digit Unicode escapes, and 4-channel RGBA tuples.",
       "licence": "GNU GPL-2.0-or-later (COPYING of Inkscape). Not committed here; fetched at run time by digest for testing only."
+    },
+    {
+      "id": "mmmv-notes-sk1-editor",
+      "description": "sK1/UniConvertor reference SVG exported from mmmv-notes-logo.sk1 (martinvahi/mmmv_notes at a pinned commit), used to confirm geometry and rendered pixel parity of the real sK1 editor-saved drawing already pinned in bench/realworld/manifest.json.",
+      "licence": "BSD-compatible permissive licence (LICENSE.txt of martinvahi/mmmv_notes: BSD/MIT/public domain, no GPL restrictions). Not committed here; fetched at run time by digest for testing only."
     }
   ],
   "files": [
@@ -183,6 +188,18 @@
       "size": 2657,
       "sha256": "d91db1cc946015461bef04a27fe1366d054004a9d7f33b17ccd81d0fe8845a2c",
       "producer": "Inkscape sK1 export reference drawing (##sK1 1 2) with bare page(), 3-hex Unicode escapes, and RGBA tuples"
+    },
+    {
+      "id": "mmmv-notes-logo-sk1-ref.svg",
+      "source": "mmmv-notes-sk1-editor",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/martinvahi/mmmv_notes/ebd9d5231ac50b035f2e05b0a8d218ce4fc2a977/attic/logo_of_the_mmmv_notes/mmmv_notes_logo.svg"
+      },
+      "format": "svg",
+      "size": 2070,
+      "sha256": "50867f4d9ddd34ef097f6160638ea62091b2b59b406de6038e055fd7074695cc",
+      "producer": "sK1/UniConvertor reference SVG exported from mmmv_notes_logo_development_version.sk1"
     }
   ]
 }
