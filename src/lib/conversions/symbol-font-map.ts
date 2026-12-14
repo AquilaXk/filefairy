@@ -14,13 +14,40 @@ import { isOpenSymbolFontName, mapOpenSymbolCharacter } from './pdf-opensymbol-m
  * of Symbol, the Windows logo of Wingdings) are absent: the caller decides what to show in their place, and this
  * module invents no glyph.
  *
- * WP Greek (the WP Greek Century, Courier and Helve faces of WordPerfect) is a different kind of table: the faces lay
- * WordPerfect character set 8 out from code 0x21, so the code of a glyph is 0x21 plus its index in that set. The set
- * (WordPerfect 6 file format, "Greek" character set 8) holds the capital and small Greek letters as pairs in alphabet
- * order; the table keeps those letters, and leaves out the slots the set fills with a repeat of another letter and the
- * accented and polytonic letters, whose order differs between versions of the set. The layout was confirmed on
- * the text of two public documents: alpha at 0x22, delta at 0x29, mu at 0x3A and sigma at 0x46 read as the
- * letters their sentences need (a growth factor "TGF-alpha", "10 sigma", "3.5 micrometre", "capital Delta").
+ * WP Greek (the WP Greek Century, Courier and Helve faces of WordPerfect) lays WordPerfect 6 character set 8 out from
+ * code 0x21, so the code of a glyph is 0x21 plus its index in that set. The unaccented alphabet (0x21-0x54) was
+ * confirmed on two public documents ("TGF-alpha", "10 sigma", "3.5 micrometre", "capital Delta"). Accented Greek pairs
+ * (0x55-0x66), agreed Greek variants (0x67-0x6B, 0x6D), and agreed Greek punctuation and diacritics (0x70-0x73,
+ * 0x76-0x78) match across three independent sources: transpect/fontmaps (WP_Greek_Century.xml, WP_Greek_Courier.xml,
+ * and WP_Greek_Helve.xml at commit 24c8f2f12694dc42435468cd26347054d8cdbaa5, BSD-2-Clause), libwpd greekWP6, and
+ * fluree/fluree-doc-parse (commit c049b1fad9f7de38cfbdac853c102bcba87a308e, Apache-2.0). Slots that repeat another
+ * letter or diverge across sources (0x25, 0x47, 0x6C, 0x6E, 0x6F, 0x74, 0x75, and 0x79-0xFF) stay unmapped.
+ *
+ * BSD 2-Clause License (transpect/fontmaps, WP Greek 0x55-0x78 entries):
+ *
+ * Copyright (c) 2018, transpect.io
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * * Redistributions of source code must retain the above copyright notice, this
+ *   list of conditions and the following disclaimer.
+ *
+ * * Redistributions in binary form must reproduce the above copyright notice,
+ *   this list of conditions and the following disclaimer in the documentation
+ *   and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 /** First and last character code a symbol font defines, and the private-use offset Office adds to it. */
@@ -177,7 +204,10 @@ const WP_GREEK =
   '20:0020 21:0391 22:03B1 23:0392 24:03B2 26:03D0 27:0393 28:03B3 29:0394 2A:03B4 2B:0395 2C:03B5 2D:0396 2E:03B6 ' +
   '2F:0397 30:03B7 31:0398 32:03B8 33:0399 34:03B9 35:039A 36:03BA 37:039B 38:03BB 39:039C 3A:03BC 3B:039D 3C:03BD ' +
   '3D:039E 3E:03BE 3F:039F 40:03BF 41:03A0 42:03C0 43:03A1 44:03C1 45:03A3 46:03C3 48:03C2 49:03A4 4A:03C4 4B:03A5 ' +
-  '4C:03C5 4D:03A6 4E:03C6 4F:03A7 50:03C7 51:03A8 52:03C8 53:03A9 54:03C9';
+  '4C:03C5 4D:03A6 4E:03C6 4F:03A7 50:03C7 51:03A8 52:03C8 53:03A9 54:03C9 ' +
+  '55:0386 56:03AC 57:0388 58:03AD 59:0389 5A:03AE 5B:038A 5C:03AF 5D:03AA 5E:03CA 5F:038C 60:03CC 61:038E 62:03CD ' +
+  '63:03AB 64:03CB 65:038F 66:03CE 67:03B5 68:03D1 69:03F0 6A:03D6 6B:03F1 6D:03D2 ' +
+  '70:037E 71:0387 72:0374 73:0375 76:0385 77:1FED 78:1FEF';
 
 const HEX = 16;
 
