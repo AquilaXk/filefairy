@@ -7,7 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { PDFDocument } from 'pdf-lib';
 import { NextRequest } from 'next/server';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   BUILDER_OPERATIONS,
   buildJobPayload,
@@ -31,7 +31,9 @@ import { protectPdf } from '../src/lib/conversions/pdf-postprocess/protect';
 import { openPasswordOption, sealPasswordOption } from '../src/lib/queue/option-secrets';
 import { webToolResourceFormat } from '../src/lib/queue/wait-for-job';
 import { parseConverterSlug } from '../src/lib/slug-parser';
-import { storageProvider } from '../src/lib/storage';
+import { credentialsVault, S3_DEV_ENDPOINT_ALLOWLIST_ENV, storageProvider } from '../src/lib/storage';
+import { startS3StubServer } from './helpers/s3-stub-server';
+import testCredentials from './fixtures/sigv4/test-credentials.json';
 import { stagedInputKey } from '../src/lib/storage/key-namespace';
 import { resultNameOf } from '../src/lib/tools/tool-client';
 import { TOOLS_WITH_OPTIONS, WEB_TOOLS } from '../src/lib/tools/tool-names';
@@ -668,6 +670,8 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
     expect(toolAccepts('media-package', 'clip.mp4')).toBe(true);
     expect(toolAccepts('media-package', 'notes.txt')).toBe(false);
     expect(toolAccepts('watermark-image', 'pic.png')).toBe(true);
+    expect(toolAccepts('watermark-image', 'pic.tiff')).toBe(true);
+    expect(toolAccepts('watermark-image', 'pic.tif')).toBe(false);
     expect(toolAccepts('watermark-image', 'clip.mp4')).toBe(false);
     expect(toolAccepts('watermark-video', 'clip.mp4')).toBe(true);
     expect(toolAccepts('watermark-video', 'pic.png')).toBe(false);
@@ -816,5 +820,221 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
       })
     );
     expect(missingCredRes.status).toBe(404);
+  });
+
+  it('executes media-package (HLS and DASH) and watermark-video end-to-end with real FFmpeg via HTTP routes', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-media-tool-'));
+    try {
+      const mp4Path = path.join(tmpDir, 'sample.mp4');
+      execFileSync(
+        'ffmpeg',
+        [
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=navy:s=64x64:d=1',
+          '-f',
+          'lavfi',
+          '-i',
+          'anullsrc=r=44100:cl=mono',
+          '-t',
+          '1',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          mp4Path,
+        ],
+        { stdio: 'pipe' }
+      );
+      const mp4Bytes = await fs.readFile(mp4Path);
+
+      const hlsForm = new FormData();
+      hlsForm.append('files', new Blob([new Uint8Array(mp4Bytes)], { type: 'video/mp4' }), 'sample.mp4');
+      hlsForm.append('options', JSON.stringify({ packaging: { format: 'hls', segmentSeconds: 2, segmentType: 'ts' } }));
+      const hlsRes = await mediaPackagePost(
+        new NextRequest('http://localhost/api/tools/media-package', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.223' },
+          body: hlsForm,
+        })
+      );
+      expect(hlsRes.status).toBe(200);
+      const hlsZip = Buffer.from(await hlsRes.arrayBuffer());
+      expect(hlsZip.subarray(0, 4).toString('hex')).toBe('504b0304');
+      expect(hlsZip.toString('latin1')).toContain('.m3u8');
+
+      const dashForm = new FormData();
+      dashForm.append('files', new Blob([new Uint8Array(mp4Bytes)], { type: 'video/mp4' }), 'sample.mp4');
+      dashForm.append('options', JSON.stringify({ packaging: { format: 'dash', segmentSeconds: 2 } }));
+      const dashRes = await mediaPackagePost(
+        new NextRequest('http://localhost/api/tools/media-package', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.224' },
+          body: dashForm,
+        })
+      );
+      expect(dashRes.status).toBe(200);
+      const dashZip = Buffer.from(await dashRes.arrayBuffer());
+      expect(dashZip.subarray(0, 4).toString('hex')).toBe('504b0304');
+      expect(dashZip.toString('latin1')).toContain('.mpd');
+
+      const wmForm = new FormData();
+      wmForm.append('files', new Blob([new Uint8Array(mp4Bytes)], { type: 'video/mp4' }), 'sample.mp4');
+      wmForm.append('options', JSON.stringify({ watermark: { text: 'SAMPLE', opacity: 0.5, position: 'center' } }));
+      const wmRes = await watermarkVideoPost(
+        new NextRequest('http://localhost/api/tools/watermark-video', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.225' },
+          body: wmForm,
+        })
+      );
+      expect(wmRes.status).toBe(200);
+      const wmMp4 = Buffer.from(await wmRes.arrayBuffer());
+      expect(wmMp4.length).toBeGreaterThan(500);
+      expect(wmMp4.subarray(4, 8).toString('ascii')).toBe('ftyp');
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('lists and imports objects from a real SigV4 S3 stub via /api/storage/byos/{list,import}, enforces cross-user IDOR and HTTP rejection, and destroys stream on abort', async () => {
+    const bucket = 'picker-e2e-bucket';
+    const accessKey = testCredentials.roundtripStub.accessKeyId;
+    const secretKey = testCredentials.roundtripStub.secretAccessKey;
+    const stub = await startS3StubServer({ bucket, credentials: { [accessKey]: secretKey } });
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv(S3_DEV_ENDPOINT_ALLOWLIST_ENV, stub.host);
+    try {
+      const payload = Buffer.from('%PDF-1.4\nbyos-picker-body\n%%EOF\n', 'ascii');
+      stub.objects.set('incoming/invoice.pdf', {
+        body: payload,
+        contentType: 'application/pdf',
+        etag: '"etag-inv"',
+      });
+      stub.objects.set('other/ignored.txt', {
+        body: Buffer.from('skip', 'ascii'),
+        contentType: 'text/plain',
+        etag: '"etag-skip"',
+      });
+
+      const owner = await userStore.createUser({
+        email: `byos-owner-${crypto.randomUUID()}@example.com`,
+        name: 'BYOS Owner',
+        tier: 'paid',
+      });
+      const intruder = await userStore.createUser({
+        email: `byos-intruder-${crypto.randomUUID()}@example.com`,
+        name: 'BYOS Intruder',
+        tier: 'paid',
+      });
+      const ownerKey = (await redisKeyStore.generateApiKey(owner.id, 'owner-k', { scopes: ['convert:read'] })).secretKey;
+      const intruderKey = (await redisKeyStore.generateApiKey(intruder.id, 'intruder-k', { scopes: ['convert:read'] })).secretKey;
+
+      const s3CredId = await credentialsVault.store(
+        owner.id,
+        {
+          type: 's3',
+          bucket,
+          accessKeyId: accessKey,
+          secretAccessKey: secretKey,
+          region: 'us-west-2',
+          endpoint: stub.url,
+        },
+        { name: 'Picker S3' }
+      );
+      const httpCredId = await credentialsVault.store(
+        owner.id,
+        { type: 'http', url: 'https://example.com/file.pdf' },
+        { name: 'HTTP Only' }
+      );
+
+      const listRes = await byosListPost(
+        new NextRequest('http://localhost/api/storage/byos/list', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${ownerKey}` },
+          body: JSON.stringify({ credentialId: s3CredId, prefix: 'incoming/' }),
+        })
+      );
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as { success: boolean; provider: string; entries: Array<{ key: string; size: number }> };
+      expect(listJson).toEqual({
+        success: true,
+        provider: 's3',
+        entries: [{ key: 'incoming/invoice.pdf', size: payload.length }],
+      });
+
+      const importRes = await byosImportPost(
+        new NextRequest('http://localhost/api/storage/byos/import', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${ownerKey}` },
+          body: JSON.stringify({ credentialId: s3CredId, key: 'incoming/invoice.pdf' }),
+        })
+      );
+      expect(importRes.status).toBe(200);
+      expect(importRes.headers.get('X-Filename')).toBe('invoice.pdf');
+      expect(importRes.headers.get('Content-Disposition')).toContain('invoice.pdf');
+      expect(Buffer.from(await importRes.arrayBuffer())).toEqual(payload);
+
+      // Cross-user IDOR on real stored credential -> 404
+      const idorList = await byosListPost(
+        new NextRequest('http://localhost/api/storage/byos/list', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${intruderKey}` },
+          body: JSON.stringify({ credentialId: s3CredId, prefix: 'incoming/' }),
+        })
+      );
+      expect(idorList.status).toBe(404);
+      const idorImport = await byosImportPost(
+        new NextRequest('http://localhost/api/storage/byos/import', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${intruderKey}` },
+          body: JSON.stringify({ credentialId: s3CredId, key: 'incoming/invoice.pdf' }),
+        })
+      );
+      expect(idorImport.status).toBe(404);
+
+      // Missing remote object -> 404
+      const missingKeyRes = await byosImportPost(
+        new NextRequest('http://localhost/api/storage/byos/import', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${ownerKey}` },
+          body: JSON.stringify({ credentialId: s3CredId, key: 'incoming/missing.pdf' }),
+        })
+      );
+      expect(missingKeyRes.status).toBe(404);
+
+      // HTTP credential rejected cleanly with 400 on both routes
+      const httpList = await byosListPost(
+        new NextRequest('http://localhost/api/storage/byos/list', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${ownerKey}` },
+          body: JSON.stringify({ credentialId: httpCredId }),
+        })
+      );
+      expect(httpList.status).toBe(400);
+      const httpImport = await byosImportPost(
+        new NextRequest('http://localhost/api/storage/byos/import', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${ownerKey}` },
+          body: JSON.stringify({ credentialId: httpCredId, key: 'file.pdf' }),
+        })
+      );
+      expect(httpImport.status).toBe(400);
+
+      // Abort signal destroys the underlying Node stream immediately
+      const abortController = new AbortController();
+      const slowStream = new Readable({ read() {} });
+      const readPromise = readBoundedNodeStream(slowStream, 1024, 's3', abortController.signal);
+      abortController.abort(new Error('deadline_hit'));
+      await expect(readPromise).rejects.toThrow('deadline_hit');
+      expect(slowStream.destroyed).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      await stub.close();
+    }
   });
 });

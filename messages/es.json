@@ -569,6 +569,7 @@
         "actions": "Acciones"
       },
       "pair": "{src} a {tgt}",
+      "previewLabel": "Vista previa de {name}",
       "downloadLabel": "Descargar {name}",
       "expiresIn": "Se elimina {when}",
       "expiresSoon": "Se elimina pronto",
@@ -1041,12 +1042,16 @@
           "protect": "Proteger PDF",
           "unlock": "Desbloquear PDF",
           "watermark": "Marca de agua en PDF",
+          "watermarkImage": "Marca de agua en imagen",
+          "watermarkVideo": "Marca de agua en video",
           "extractPages": "Extraer páginas",
           "deletePages": "Eliminar páginas",
+          "reorderPages": "Reordenar páginas PDF",
           "signPdf": "Firmar PDF",
           "redactPdf": "Censurar PDF",
           "editMetadata": "Editar metadatos",
           "createThumbnail": "Crear miniatura",
+          "mediaPackage": "Empaquetar multimedia (HLS/DASH)",
           "captureWebsite": "Captura de sitio web"
         },
         "pair": "{from} a {to}",
@@ -1446,6 +1451,26 @@
         "fileInputLabel": "Seleccionar un archivo para crear una miniatura",
         "heading": "Selecciona un archivo para crear una miniatura",
         "selectFile": "Seleccionar archivo"
+      },
+      "reorderPdfPages": {
+        "fileInputLabel": "Seleccionar un PDF para reordenar páginas",
+        "heading": "Selecciona el PDF para reordenar sus páginas",
+        "selectFile": "Seleccionar archivo"
+      },
+      "mediaPackage": {
+        "fileInputLabel": "Seleccionar un video o audio para empaquetar",
+        "heading": "Selecciona contenido multimedia para empaquetar en HLS o DASH",
+        "selectFile": "Seleccionar archivo"
+      },
+      "watermarkImage": {
+        "fileInputLabel": "Seleccionar una imagen para añadir marca de agua",
+        "heading": "Selecciona una imagen para añadir una marca de agua",
+        "selectFile": "Seleccionar archivo"
+      },
+      "watermarkVideo": {
+        "fileInputLabel": "Seleccionar un video para añadir marca de agua",
+        "heading": "Selecciona un video para añadir una marca de agua",
+        "selectFile": "Seleccionar archivo"
       }
     },
     "dropzone": {
@@ -1456,6 +1481,7 @@
       "sourcesMenu": "Orígenes de archivo",
       "fromDevice": "Desde el dispositivo",
       "fromUrl": "Desde URL",
+      "fromCloudStorage": "Desde almacenamiento en la nube",
       "autoDeleted": "Archivos eliminados automáticamente",
       "paidCredits": "Créditos de tu paquete o suscripción",
       "dailyCredits": "{count, plural, one {# crédito} other {# créditos}} al día"
@@ -1658,8 +1684,19 @@
       "outputFormatPlaceholder": "pdf",
       "filenameLabel": "Nombre de salida (opcional)",
       "filenamePlaceholder": "output.pdf",
+      "savedCredentialLabel": "Credencial de almacenamiento guardada",
+      "savedCredentialCustom": "Referencia de credencial personalizada",
       "credentialRefLabel": "Referencia de credencial (opcional)",
       "credentialRefPlaceholder": "cred_...",
+      "uploadIdLabel": "ID de subida",
+      "uploadIdPlaceholder": "upl_...",
+      "storageKeyLabel": "Clave de almacenamiento (opcional)",
+      "storageKeyPlaceholder": "uploads/...",
+      "objectKeyLabel": "Clave de objeto (opcional)",
+      "remotePathLabel": "Ruta remota del archivo (opcional)",
+      "maxObjectsLabel": "Máximo de objetos (opcional)",
+      "entriesLabel": "Entradas del archivo (separadas por comas, opcional)",
+      "entriesPlaceholder": "docs/report.pdf, images/logo.png",
       "prefixLabel": "Prefijo (opcional)",
       "directoryLabel": "Directorio (opcional)",
       "optionsJsonLabel": "Opciones de tarea JSON (opcional)",
@@ -1975,12 +2012,16 @@
       "protect": "Proteger",
       "unlock": "Desbloquear",
       "watermark": "Marca de agua",
+      "watermark-image": "Añadir marca de agua",
+      "watermark-video": "Añadir marca de agua",
       "extract-pages": "Extraer páginas",
       "delete-pages": "Eliminar páginas",
+      "reorder-pages": "Reordenar páginas",
       "sign-pdf": "Firmar PDF",
       "redact-pdf": "Censurar PDF",
       "edit-metadata": "Guardar metadatos",
-      "create-thumbnail": "Crear miniatura"
+      "create-thumbnail": "Crear miniatura",
+      "media-package": "Empaquetar multimedia"
     },
     "running": "Procesando",
     "cancel": "Cancelar",
@@ -1997,6 +2038,7 @@
       "needWatermark": "Introduce el texto de la marca de agua en Opciones",
       "needWatermarkImage": "Selecciona una imagen PNG o JPEG de marca de agua en Opciones",
       "needPages": "Introduce el rango de páginas en Opciones",
+      "needOrder": "Introduce el orden de páginas en Opciones",
       "needSignCredentials": "Proporciona un archivo PKCS#12 o credenciales PEM en Opciones",
       "needRedactTargets": "Elige un perfil o introduce patrones en Opciones",
       "needMetadataFields": "Rellena al menos un campo de metadatos en Opciones",
@@ -2159,6 +2201,37 @@
         "hint": "1-3,5",
         "help": "Números o rangos de páginas separados por comas."
       },
+      "reorder": {
+        "label": "Orden de páginas",
+        "hint": "3,1,2",
+        "help": "Números o rangos de páginas separados por comas en el nuevo orden. Las páginas omitidas siguen en su orden original."
+      },
+      "packaging": {
+        "format": "Formato de transmisión",
+        "formats": {
+          "hls": "HLS (.m3u8)",
+          "dash": "MPEG-DASH (.mpd)"
+        },
+        "segmentType": "Contenedor de segmentos",
+        "segments": {
+          "ts": "MPEG-TS (.ts)",
+          "fmp4": "MP4 fragmentado (CMAF)"
+        },
+        "segmentSeconds": "Duración del segmento (s)",
+        "videoCodec": "Códec de video",
+        "videoCodecs": {
+          "h264": "H.264",
+          "hevc": "HEVC",
+          "vp9": "VP9",
+          "av1": "AV1"
+        },
+        "audioCodec": "Códec de audio",
+        "audioCodecs": {
+          "aac": "AAC",
+          "opus": "Opus"
+        },
+        "auto": "Automático"
+      },
       "password": {
         "label": "Contraseña",
         "hint": "Contraseña (si está cifrado)"
@@ -2185,12 +2258,16 @@
     "protectPdf": "Proteger PDF",
     "unlockPdf": "Desbloquear PDF",
     "watermarkPdf": "Marca de agua PDF",
+    "watermarkImage": "Marca de agua en imagen",
+    "watermarkVideo": "Marca de agua en video",
     "extractPdfPages": "Extraer páginas PDF",
     "deletePdfPages": "Eliminar páginas PDF",
+    "reorderPdfPages": "Reordenar páginas PDF",
     "signPdf": "Firmar PDF",
     "redactPdf": "Censurar PDF",
     "editMetadata": "Editar metadatos",
     "createThumbnail": "Crear miniatura",
+    "mediaPackage": "Empaquetar multimedia (HLS/DASH)",
     "saveWebsiteAsPdf": "Guardar web como PDF",
     "websitePngScreenshot": "Captura web en PNG",
     "websiteJpgScreenshot": "Captura web en JPG",
@@ -2340,6 +2417,22 @@
       "title": "Crear miniatura",
       "description": "Genera miniaturas PNG, JPG o WebP redimensionadas desde imágenes, videos o documentos en línea."
     },
+    "reorderPdfPages": {
+      "title": "Reordenar páginas PDF",
+      "description": "Reorganiza las páginas de un documento PDF en el orden que necesites en línea."
+    },
+    "mediaPackage": {
+      "title": "Empaquetar multimedia para HLS y DASH",
+      "description": "Segmenta archivos de video o audio en listas de reproducción HLS o MPEG-DASH dentro de un archivo ZIP."
+    },
+    "watermarkImage": {
+      "title": "Marca de agua en imagen",
+      "description": "Añade marcas de agua de texto o imagen PNG/JPEG a archivos PNG, JPG, WebP o TIFF en línea."
+    },
+    "watermarkVideo": {
+      "title": "Marca de agua en video",
+      "description": "Añade marcas de agua de texto o imagen PNG/JPEG a videos MP4, WebM, MOV o MKV en línea."
+    },
     "saveWebsiteAsPdf": {
       "title": "Guardar sitio web como PDF",
       "description": "Guarda una página web pública en formato PDF a partir de su dirección."
@@ -2401,7 +2494,32 @@
     "fetching": "Obteniendo...",
     "submit": "Cargar archivo",
     "invalidUrl": "Introduce un enlace completo que empiece por http:// o https://.",
-    "networkError": "El enlace no es válido o se perdió la conexión. Compruébalo e inténtalo de nuevo."
+    "networkError": "El enlace no es válido o se perdió la conexión. Compruébalo e inténtalo de nuevo.",
+    "byos": {
+      "heading": "Añadir archivo desde almacenamiento en la nube",
+      "intro": "Selecciona un archivo de hasta {size} desde tus credenciales guardadas de S3, GCS, Azure Blob, SFTP, WebDAV o Swift",
+      "close": "Cerrar diálogo",
+      "loadingCredentials": "Cargando credenciales de almacenamiento guardadas...",
+      "signInRequired": "Inicia sesión para elegir archivos desde tus credenciales de almacenamiento guardadas.",
+      "signInAction": "Iniciar sesión",
+      "loadCredentialsFailed": "No se pudieron cargar las credenciales de almacenamiento guardadas. Inténtalo de nuevo.",
+      "noCredentials": "Todavía no tienes credenciales de almacenamiento en la nube guardadas. Añade una primero en tu Panel.",
+      "manageCredentials": "Abrir Panel",
+      "credentialLabel": "Credencial de almacenamiento guardada",
+      "prefixLabel": "Prefijo o directorio (opcional)",
+      "prefixPlaceholder": "incoming/",
+      "browse": "Listar archivos",
+      "listing": "Listando...",
+      "emptyFolder": "No se encontraron archivos en este prefijo o directorio.",
+      "keyLabel": "Clave de objeto o ruta remota del archivo",
+      "keyPlaceholder": "incoming/document.pdf",
+      "cancel": "Cancelar",
+      "submit": "Cargar archivo",
+      "importing": "Importando...",
+      "listFailed": "No se pudieron listar los archivos desde esta credencial de almacenamiento.",
+      "importFailed": "No se pudo importar el archivo seleccionado. Comprueba la ruta e inténtalo de nuevo.",
+      "tooLarge": "El archivo seleccionado supera el límite de importación del navegador de {size}."
+    }
   },
   "userNav": {
     "dashboard": "Panel",

@@ -18,7 +18,7 @@ export type ToolPhase = 'idle' | 'running' | 'done' | 'failed';
 const PDF_NAME = /\.pdf$/i;
 const ARCHIVE_NAME = /\.(?:zip|7z|rar|tar|tar\.gz|tgz|tar\.bz2|tbz2|tbz|tar\.xz|txz|tar\.zst|tzst|bz2|xz|zst|gz)$/i;
 const METADATA_WRITE_NAME = /\.(?:jpe?g|png|pdf|webp|tiff?|mp4|mp3)$/i;
-const IMAGE_WATERMARK_NAME = /\.(?:png|jpe?g|webp|tiff?)$/i;
+const IMAGE_WATERMARK_NAME = /\.(?:png|jpe?g|webp|tiff)$/i;
 const VIDEO_WATERMARK_NAME = /\.(?:mp4|webm|mov|mkv)$/i;
 const MEDIA_PACKAGE_NAME = /\.(?:mp4|webm|mov|mkv|avi|m4v|mp3|aac|wav|flac|m4a|ogg|opus)$/i;
 /** The tools that take one file: a new file replaces the one before. */
@@ -132,6 +132,14 @@ export function useToolRun(tool: WebTool) {
     return () => abort.abort();
   }, [tool, firstItemId, firstItemFile]);
 
+  const resetPrefilledMetadata = () => {
+    if (tool !== 'edit-metadata') return;
+    setOptions((current) => {
+      if (!current.metadata?.set) return current;
+      return { ...current, metadata: { ...current.metadata, set: undefined } };
+    });
+  };
+
   const add = (files: File[]) => {
     const accepted = files.filter((file) => toolAccepts(tool, file.name));
     const taken = isSingleFileTool(tool) ? accepted.slice(0, 1) : accepted;
@@ -140,12 +148,14 @@ export function useToolRun(tool: WebTool) {
     if (taken.length === 0) return;
     stop();
     forget();
+    resetPrefilledMetadata();
     setItems((current) => (isSingleFileTool(tool) ? taken.map(newItem) : [...current, ...taken.map(newItem)]));
   };
 
   const remove = (id: string) => {
     stop();
     forget();
+    resetPrefilledMetadata();
     setItems((current) => current.filter((item) => item.id !== id));
   };
 
@@ -177,6 +187,7 @@ export function useToolRun(tool: WebTool) {
   const clear = () => {
     stop();
     forget();
+    resetPrefilledMetadata();
     setItems([]);
     setSkipped(0);
     setSurplus(0);

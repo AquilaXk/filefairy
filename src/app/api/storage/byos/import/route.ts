@@ -78,11 +78,18 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
       );
     }
 
+    if (credentials.type === 'http') {
+      return withRateLimitHeaders(
+        createProblemDetailsResponse(400, 'HTTP credentials are not supported by the cloud storage picker.', instanceUri, 'Bad Request'),
+        auth.rateLimit
+      );
+    }
+
     const maxBytes = Math.min(URL_IMPORT_MAX_BYTES, maxFileBytes(planOfCaller(auth.user)));
     const adapter = createStorageAdapter(credentials);
-    const buffer = await runUnderDeadline(req, IMPORT_DEADLINE_MS, async () => {
+    const buffer = await runUnderDeadline(req, IMPORT_DEADLINE_MS, async (limits) => {
       const stream = await adapter.downloadStream(key, { maxBytes });
-      return readBoundedNodeStream(stream, maxBytes, credentials.type);
+      return readBoundedNodeStream(stream, maxBytes, credentials.type, limits.signal);
     });
 
     if (buffer.length === 0) {

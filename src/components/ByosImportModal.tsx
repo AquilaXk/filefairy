@@ -126,6 +126,149 @@ function parseListedEntries(body: unknown): RemoteObjectEntry[] {
     .slice(0, 100);
 }
 
+interface ByosImportFormProps {
+  credentials: readonly SavedStorageCredentialOption[];
+  selectedCredId: string;
+  prefix: string;
+  objectKey: string;
+  entries: readonly RemoteObjectEntry[];
+  listedOnce: boolean;
+  listing: boolean;
+  importing: boolean;
+  error: string | null;
+  formatBytes: (bytes: number) => string;
+  t: ByosT;
+  onSelectCred: (id: string) => void;
+  onChangePrefix: (value: string) => void;
+  onChangeKey: (value: string) => void;
+  onBrowse: () => void;
+  onImport: (event: React.FormEvent) => void;
+  onClose: () => void;
+}
+
+function ByosImportForm({
+  credentials,
+  selectedCredId,
+  prefix,
+  objectKey,
+  entries,
+  listedOnce,
+  listing,
+  importing,
+  error,
+  formatBytes,
+  t,
+  onSelectCred,
+  onChangePrefix,
+  onChangeKey,
+  onBrowse,
+  onImport,
+  onClose,
+}: Readonly<ByosImportFormProps>) {
+  return (
+    <form onSubmit={onImport} className="space-y-4">
+      <div>
+        <label htmlFor="byos-cred-select" className="block text-sm font-medium text-ink mb-1.5">
+          {t('credentialLabel')}
+        </label>
+        <select
+          id="byos-cred-select"
+          value={selectedCredId}
+          onChange={(e) => onSelectCred(e.target.value)}
+          className="w-full min-h-[44px] px-3 text-base md:text-sm bg-canvas border border-rule-strong rounded-xs text-ink"
+        >
+          {credentials.map((cred) => (
+            <option key={cred.id} value={cred.id}>
+              {cred.name ? `${cred.name} (${cred.providerType})` : `${cred.providerType} (${cred.id})`}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
+        <div className="flex-1">
+          <label htmlFor="byos-prefix-input" className="block text-sm font-medium text-ink mb-1.5">
+            {t('prefixLabel')}
+          </label>
+          <input
+            id="byos-prefix-input"
+            type="text"
+            value={prefix}
+            onChange={(e) => onChangePrefix(e.target.value)}
+            placeholder={t('prefixPlaceholder')}
+            className="w-full min-h-[44px] px-3 text-base md:text-sm bg-canvas border border-rule-strong rounded-xs text-ink"
+          />
+        </div>
+        <button
+          type="button"
+          disabled={listing || !selectedCredId}
+          onClick={onBrowse}
+          className="min-h-[44px] px-4 inline-flex items-center justify-center gap-1.5 rounded-xs border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong disabled:opacity-50 cursor-pointer"
+        >
+          {listing ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderOpen className="w-4 h-4" />}
+          <span>{listing ? t('listing') : t('browse')}</span>
+        </button>
+      </div>
+
+      {listedOnce && (
+        <ByosObjectList
+          entries={entries}
+          selectedKey={objectKey}
+          onSelectKey={onChangeKey}
+          formatBytes={formatBytes}
+          t={t}
+        />
+      )}
+
+      <div>
+        <label htmlFor="byos-key-input" className="block text-sm font-medium text-ink mb-1.5">
+          {t('keyLabel')}
+        </label>
+        <input
+          id="byos-key-input"
+          type="text"
+          required
+          value={objectKey}
+          onChange={(e) => onChangeKey(e.target.value)}
+          placeholder={t('keyPlaceholder')}
+          className="w-full min-h-[44px] px-3 text-base md:text-sm font-mono bg-canvas border border-rule-strong rounded-xs text-ink"
+        />
+      </div>
+
+      {error && (
+        <div className="flex items-start gap-2 p-3 rounded-xs bg-danger-soft border border-danger-edge text-danger text-xs">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <p role="alert" className="min-w-0">{error}</p>
+        </div>
+      )}
+
+      <div className="flex items-center justify-end gap-2.5 pt-1">
+        <button
+          type="button"
+          onClick={onClose}
+          className="min-h-[44px] px-4 text-sm font-medium text-ink-2 hover:text-ink hover:bg-sunken rounded-xs transition-colors cursor-pointer"
+        >
+          {t('cancel')}
+        </button>
+        <button
+          type="submit"
+          disabled={importing || !selectedCredId || !objectKey.trim()}
+          className="btn-primary min-h-[44px] px-5 inline-flex items-center gap-2 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed rounded-xs cursor-pointer"
+        >
+          {importing ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>{t('importing')}</span>
+            </>
+          ) : (
+            <span>{t('submit')}</span>
+          )}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export default function ByosImportModal({
   isOpen = true,
   onClose,
@@ -179,7 +322,9 @@ export default function ByosImportModal({
           setCredState('error');
           return;
         }
-        const parsed = parseSavedCredentialsResponse(await res.json().catch(() => null));
+        const parsed = parseSavedCredentialsResponse(await res.json().catch(() => null)).filter(
+          (cred) => cred.providerType !== 'http'
+        );
         if (controller.signal.aborted) return;
         setCredentials(parsed);
         setSelectedCredId((prev) => (parsed.some((c) => c.id === prev) ? prev : (parsed[0]?.id ?? '')));
@@ -293,110 +438,29 @@ export default function ByosImportModal({
         <ByosEmptyStates credState={credState} hasCredentials={credentials.length > 0} t={t} />
 
         {credState === 'ready' && credentials.length > 0 && (
-          <form onSubmit={(e) => void handleImport(e)} className="space-y-4">
-            <div>
-              <label htmlFor="byos-cred-select" className="block text-sm font-medium text-ink mb-1.5">
-                {t('credentialLabel')}
-              </label>
-              <select
-                id="byos-cred-select"
-                value={selectedCredId}
-                onChange={(e) => {
-                  setSelectedCredId(e.target.value);
-                  setEntries([]);
-                  setListedOnce(false);
-                }}
-                className="w-full min-h-[44px] px-3 text-base md:text-sm bg-canvas border border-rule-strong rounded-xs text-ink"
-              >
-                {credentials.map((cred) => (
-                  <option key={cred.id} value={cred.id}>
-                    {cred.name ? `${cred.name} (${cred.providerType})` : `${cred.providerType} (${cred.id})`}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
-              <div className="flex-1">
-                <label htmlFor="byos-prefix-input" className="block text-sm font-medium text-ink mb-1.5">
-                  {t('prefixLabel')}
-                </label>
-                <input
-                  id="byos-prefix-input"
-                  type="text"
-                  value={prefix}
-                  onChange={(e) => setPrefix(e.target.value)}
-                  placeholder="incoming/"
-                  className="w-full min-h-[44px] px-3 text-base md:text-sm bg-canvas border border-rule-strong rounded-xs text-ink"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={listing || !selectedCredId}
-                onClick={() => void handleBrowse()}
-                className="min-h-[44px] px-4 inline-flex items-center justify-center gap-1.5 rounded-xs border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong disabled:opacity-50 cursor-pointer"
-              >
-                {listing ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderOpen className="w-4 h-4" />}
-                <span>{listing ? t('listing') : t('browse')}</span>
-              </button>
-            </div>
-
-            {listedOnce && (
-              <ByosObjectList
-                entries={entries}
-                selectedKey={objectKey}
-                onSelectKey={setObjectKey}
-                formatBytes={formatBytes}
-                t={t}
-              />
-            )}
-
-            <div>
-              <label htmlFor="byos-key-input" className="block text-sm font-medium text-ink mb-1.5">
-                {t('keyLabel')}
-              </label>
-              <input
-                id="byos-key-input"
-                type="text"
-                required
-                value={objectKey}
-                onChange={(e) => setObjectKey(e.target.value)}
-                placeholder="incoming/document.pdf"
-                className="w-full min-h-[44px] px-3 text-base md:text-sm font-mono bg-canvas border border-rule-strong rounded-xs text-ink"
-              />
-            </div>
-
-            {error && (
-              <div className="flex items-start gap-2 p-3 rounded-xs bg-danger-soft border border-danger-edge text-danger text-xs">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <p role="alert" className="min-w-0">{error}</p>
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={handleClose}
-                className="min-h-[44px] px-4 text-sm font-medium text-ink-2 hover:text-ink hover:bg-sunken rounded-xs transition-colors cursor-pointer"
-              >
-                {t('cancel')}
-              </button>
-              <button
-                type="submit"
-                disabled={importing || !selectedCredId || !objectKey.trim()}
-                className="btn-primary min-h-[44px] px-5 inline-flex items-center gap-2 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed rounded-xs cursor-pointer"
-              >
-                {importing ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{t('importing')}</span>
-                  </>
-                ) : (
-                  <span>{t('submit')}</span>
-                )}
-              </button>
-            </div>
-          </form>
+          <ByosImportForm
+            credentials={credentials}
+            selectedCredId={selectedCredId}
+            prefix={prefix}
+            objectKey={objectKey}
+            entries={entries}
+            listedOnce={listedOnce}
+            listing={listing}
+            importing={importing}
+            error={error}
+            formatBytes={formatBytes}
+            t={t}
+            onSelectCred={(nextId) => {
+              setSelectedCredId(nextId);
+              setEntries([]);
+              setListedOnce(false);
+            }}
+            onChangePrefix={setPrefix}
+            onChangeKey={setObjectKey}
+            onBrowse={() => void handleBrowse()}
+            onImport={(event) => void handleImport(event)}
+            onClose={handleClose}
+          />
         )}
       </div>
     </dialog>

@@ -198,7 +198,12 @@ function UnlockSection({ options, onChange, t }: Readonly<SectionProps>) {
   );
 }
 
-function WatermarkSection({ options, onChange, t }: Readonly<SectionProps>) {
+function WatermarkSection({
+  options,
+  onChange,
+  t,
+  showPages = true,
+}: Readonly<SectionProps & { showPages?: boolean }>) {
   const watermark = options.watermark ?? {};
   const mode = watermark.type === 'image' ? 'image' : 'text';
   const [imageError, setImageError] = useState<string | null>(null);
@@ -353,7 +358,7 @@ function WatermarkSection({ options, onChange, t }: Readonly<SectionProps>) {
           />
         </div>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className={showPages ? 'grid grid-cols-1 sm:grid-cols-2 gap-4' : undefined}>
         <div>
           <label htmlFor="tool-wm-rotation" className={LABEL_CLASS}>{t('watermark.rotation')}</label>
           <input
@@ -362,15 +367,17 @@ function WatermarkSection({ options, onChange, t }: Readonly<SectionProps>) {
             className={INPUT_CLASS}
           />
         </div>
-        <div>
-          <label htmlFor="tool-wm-pages" className={LABEL_CLASS}>{t('watermark.pages')}</label>
-          <input
-            id="tool-wm-pages" type="text" autoComplete="off" value={watermark.pages ?? ''}
-            placeholder={t('watermark.pagesHint')}
-            onChange={(e) => setWatermark({ pages: e.target.value || undefined })}
-            className={INPUT_CLASS}
-          />
-        </div>
+        {showPages && (
+          <div>
+            <label htmlFor="tool-wm-pages" className={LABEL_CLASS}>{t('watermark.pages')}</label>
+            <input
+              id="tool-wm-pages" type="text" autoComplete="off" value={watermark.pages ?? ''}
+              placeholder={t('watermark.pagesHint')}
+              onChange={(e) => setWatermark({ pages: e.target.value || undefined })}
+              className={INPUT_CLASS}
+            />
+          </div>
+        )}
       </div>
     </section>
   );
@@ -407,6 +414,10 @@ function PasswordOnlySection({ options, onChange, t }: Readonly<SectionProps>) {
   );
 }
 
+function MediaWatermarkSection(props: Readonly<SectionProps>) {
+  return <WatermarkSection {...props} showPages={false} />;
+}
+
 const SECTIONS: Partial<Record<WebTool, (props: Readonly<SectionProps>) => React.ReactElement>> = {
   'archive-create': ArchiveSection,
   'archive-extract': PasswordOnlySection,
@@ -415,8 +426,8 @@ const SECTIONS: Partial<Record<WebTool, (props: Readonly<SectionProps>) => React
   protect: ProtectSection,
   unlock: UnlockSection,
   watermark: WatermarkSection,
-  'watermark-image': WatermarkSection,
-  'watermark-video': WatermarkSection,
+  'watermark-image': MediaWatermarkSection,
+  'watermark-video': MediaWatermarkSection,
   'extract-pages': PageRangeSection,
   'delete-pages': PageRangeSection,
   'reorder-pages': ReorderPagesSection,

@@ -43,6 +43,7 @@ const { default: ToolOptionsModal } = await import('../src/components/tools/Tool
 const { ToolResultRow } = await import('../src/components/tools/ToolPageView');
 const { JobsHistoryPanel } = await import('../src/components/dashboard/JobsHistoryPanel');
 const { default: FileSourceButton } = await import('../src/components/workbench/FileSourceButton');
+const { useToolRun } = await import('../src/hooks/useToolRun');
 const { default: QueueItemRow } = await import('../src/components/workbench/QueueItemRow');
 const { DEFAULT_TASKS_JSON } = await import('../src/components/dashboard/PresetCreateForm');
 const { validatePresetCreateInput } = await import('../src/lib/presets/validate-preset');
@@ -1208,5 +1209,140 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
     expect(importedFiles).toHaveLength(1);
     expect(importedFiles[0]?.name).toBe('budget.pdf');
     expect(importedFiles[0]?.size).toBe(4);
+  });
+
+  it('hides PDF-only pages input on watermark-image and watermark-video while keeping it on PDF watermark', () => {
+    const unmountCurrent = () => {
+      if (root) {
+        act(() => {
+          root?.unmount();
+        });
+        root = null;
+      }
+      host?.remove();
+      host = null;
+    };
+
+    const imgContainer = mountDom(
+      createElement(ToolOptionsModal, {
+        tool: 'watermark-image',
+        toolName: 'Watermark Image',
+        initialOptions: {},
+        onSave: vi.fn(),
+        onClose: vi.fn(),
+      })
+    );
+    expect(imgContainer.querySelector('#tool-wm-text')).not.toBeNull();
+    expect(imgContainer.querySelector('#tool-wm-pages')).toBeNull();
+    unmountCurrent();
+
+    const vidContainer = mountDom(
+      createElement(ToolOptionsModal, {
+        tool: 'watermark-video',
+        toolName: 'Watermark Video',
+        initialOptions: {},
+        onSave: vi.fn(),
+        onClose: vi.fn(),
+      })
+    );
+    expect(vidContainer.querySelector('#tool-wm-text')).not.toBeNull();
+    expect(vidContainer.querySelector('#tool-wm-pages')).toBeNull();
+    unmountCurrent();
+
+    const pdfContainer = mountDom(
+      createElement(ToolOptionsModal, {
+        tool: 'watermark',
+        toolName: 'Watermark PDF',
+        initialOptions: {},
+        onSave: vi.fn(),
+        onClose: vi.fn(),
+      })
+    );
+    expect(pdfContainer.querySelector('#tool-wm-pages')).not.toBeNull();
+  });
+
+  it('filters out non-browseable HTTP credentials in ByosImportModal', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/v1/storage/credentials') {
+          return jsonReply({
+            success: true,
+            credentials: [
+              { id: 'cred_http_1', providerType: 'http', name: 'Webhook Endpoint' },
+              { id: 'cred_gcs_1', providerType: 'gcs', name: 'Media Bucket' },
+            ],
+          });
+        }
+        return jsonReply({}, 404);
+      })
+    );
+
+    const container = mountDom(
+      createElement(FileSourceButton, {
+        label: 'Select File',
+        variant: 'primary',
+        onPickDevice: vi.fn(),
+        onImportFile: vi.fn(),
+      })
+    );
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click();
+    });
+    const menuItems = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    await act(async () => {
+      menuItems[2]!.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const credSelect = container.querySelector<HTMLSelectElement>('#byos-cred-select')!;
+    expect(credSelect).not.toBeNull();
+    const values = [...credSelect.options].map((opt) => opt.value);
+    expect(values).toEqual(['cred_gcs_1']);
+  });
+
+  it('resets stale prefilled metadata when replacing a file in edit-metadata useToolRun', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/tools/edit-metadata/inspect' && init?.method === 'POST') {
+          const form = init.body as FormData;
+          const file = form.get('file') as File | null;
+          if (file?.name === 'first.pdf') {
+            return jsonReply({ success: true, fields: { Title: 'First Title', Author: 'Alice' } });
+          }
+          if (file?.name === 'second.pdf') {
+            return jsonReply({ success: true, fields: { Title: 'Second Title' } });
+          }
+        }
+        return jsonReply({}, 404);
+      })
+    );
+
+    let latestRun: ReturnType<typeof useToolRun> | null = null;
+    function Harness() {
+      latestRun = useToolRun('edit-metadata');
+      return null;
+    }
+    mountDom(createElement(Harness));
+
+    await act(async () => {
+      latestRun!.add([new File(['%PDF-1.4\nA'], 'first.pdf', { type: 'application/pdf' })]);
+    });
+    await vi.waitFor(() => {
+      expect(latestRun?.options.metadata?.set).toEqual({ Title: 'First Title', Author: 'Alice' });
+    });
+
+    await act(async () => {
+      latestRun!.add([new File(['%PDF-1.4\nB'], 'second.pdf', { type: 'application/pdf' })]);
+    });
+    await vi.waitFor(() => {
+      expect(latestRun?.options.metadata?.set).toEqual({ Title: 'Second Title' });
+    });
+    expect(latestRun!.options.metadata?.set?.Author).toBeUndefined();
   });
 });

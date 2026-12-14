@@ -654,6 +654,82 @@ function resolveWebToolPdfAccess(tool: WebTool, options: WebToolOptions, signal?
   };
 }
 
+type ToolRunnerContext = {
+  files: readonly WebToolFile[];
+  first: WebToolFile;
+  base: string;
+  options: WebToolOptions;
+  access: ReturnType<typeof resolveWebToolPdfAccess>;
+  signal?: AbortSignal;
+};
+
+type WebToolRunner = (ctx: ToolRunnerContext) => Promise<WebToolOutput>;
+
+async function runSingleOutputTool(
+  runner: () => Promise<{ filename: string; mimeType: string; buffer: Buffer }>
+): Promise<WebToolOutput> {
+  const out = await runner();
+  return fileOutput(out.filename, out.mimeType, out.buffer);
+}
+
+function resolveToolExt(tool: WebTool, name: string): string {
+  return expectedExtension(tool, name).extension ?? extensionOfName(name);
+}
+
+const WEB_TOOL_RUNNERS: Readonly<Record<WebTool, WebToolRunner>> = {
+  merge: async ({ files, access, signal }) =>
+    fileOutput(
+      'merged.pdf',
+      'application/pdf',
+      await mergePdfBuffers(files.map((file) => file.buffer), {
+        signal,
+        names: files.map((file) => file.name),
+        confirmEditRights: access.confirmEditRights,
+        passwords: access.password ? files.map(() => access.password!) : undefined,
+      })
+    ),
+  'archive-create': ({ files, options, signal }) =>
+    createArchive(files, options.format ?? DEFAULT_ARCHIVE_FORMAT, signal),
+  'archive-extract': async ({ first, options, signal }) => ({
+    kind: 'entries',
+    entries: listedEntries(await unpacked(first, options.password, signal)),
+  }),
+  split: async ({ first, base, options, access, signal }) =>
+    fileOutput(`${base}-split.zip`, 'application/zip', await splitPdfPages(first.buffer, options.split, access, base, signal)),
+  rotate: async ({ first, base, options, access, signal }) =>
+    fileOutput(`${base}-rotated.pdf`, 'application/pdf', await rotatePdfPages(first.buffer, options.rotate as PdfRotateOptions, access, signal)),
+  protect: async ({ first, base, options, access }) =>
+    fileOutput(`${base}-protected.pdf`, 'application/pdf', await protectPdf(first.buffer, options.protect as PdfProtectOptions, access)),
+  unlock: async ({ first, base, access }) =>
+    fileOutput(`${base}-unlocked.pdf`, 'application/pdf', await unlockPdf(first.buffer, access)),
+  watermark: async ({ first, base, options, access }) =>
+    fileOutput(`${base}-watermarked.pdf`, 'application/pdf', await applyPdfWatermark(first.buffer, options.watermark as PdfWatermarkOptions, access)),
+  'watermark-image': ({ first, options }) =>
+    runSingleOutputTool(() => runImageWatermarkTool(first.buffer, first.name, resolveToolExt('watermark-image', first.name), options)),
+  'watermark-video': ({ first, options, signal }) =>
+    runSingleOutputTool(() => runVideoWatermarkTool(first.buffer, first.name, resolveToolExt('watermark-video', first.name), options, signal)),
+  'extract-pages': async ({ first, base, options, access }) =>
+    fileOutput(`${base}-extracted.pdf`, 'application/pdf', await extractPdfPages(first.buffer, options.extractPages?.pages ?? options.pages ?? '1', access)),
+  'delete-pages': async ({ first, base, options, access }) =>
+    fileOutput(`${base}-deleted.pdf`, 'application/pdf', await deletePdfPages(first.buffer, options.deletePages?.pages ?? options.pages ?? '1', access)),
+  'reorder-pages': async ({ first, base, options, access }) =>
+    fileOutput(
+      `${base}-reordered.pdf`,
+      'application/pdf',
+      await reorderPdfPages(first.buffer, { order: options.reorder?.order ?? options.pages ?? '1' } as PdfReorderOptions, access)
+    ),
+  'sign-pdf': ({ first, base, options, access, signal }) =>
+    runSingleOutputTool(() => runSignPdfTool(first.buffer, base, options, access, signal)),
+  'redact-pdf': ({ first, base, options, access, signal }) =>
+    runSingleOutputTool(() => runRedactPdfTool(first.buffer, base, options, access, signal)),
+  'edit-metadata': ({ first, options, access }) =>
+    runSingleOutputTool(() => runEditMetadataTool(first.buffer, first.name, options, access)),
+  'create-thumbnail': ({ first, options, signal }) =>
+    runSingleOutputTool(() => runCreateThumbnailTool(first.buffer, first.name, resolveToolExt('create-thumbnail', first.name), options, signal)),
+  'media-package': ({ first, options, signal }) =>
+    runSingleOutputTool(() => runMediaPackageTool(first.buffer, first.name, resolveToolExt('media-package', first.name), options, signal)),
+};
+
 /**
  * Runs `tool` on `files`, already checked by `assertToolInput`, with the code of the job graph node of the same name.
  */
@@ -666,75 +742,7 @@ export async function runWebTool(
   const [first] = files;
   const base = path.parse(first.name).name;
   const access = resolveWebToolPdfAccess(tool, options, signal);
-  switch (tool) {
-    case 'merge':
-      return fileOutput(
-        'merged.pdf',
-        'application/pdf',
-        await mergePdfBuffers(files.map((file) => file.buffer), {
-          signal,
-          names: files.map((file) => file.name),
-          confirmEditRights: access.confirmEditRights,
-          passwords: access.password ? files.map(() => access.password!) : undefined,
-        })
-      );
-    case 'archive-create':
-      return createArchive(files, options.format ?? DEFAULT_ARCHIVE_FORMAT, signal);
-    case 'archive-extract':
-      return { kind: 'entries', entries: listedEntries(await unpacked(first, options.password, signal)) };
-    case 'split':
-      return fileOutput(`${base}-split.zip`, 'application/zip', await splitPdfPages(first.buffer, options.split, access, base, signal));
-    case 'rotate':
-      return fileOutput(`${base}-rotated.pdf`, 'application/pdf', await rotatePdfPages(first.buffer, options.rotate as PdfRotateOptions, access, signal));
-    case 'protect':
-      return fileOutput(`${base}-protected.pdf`, 'application/pdf', await protectPdf(first.buffer, options.protect as PdfProtectOptions, access));
-    case 'unlock':
-      return fileOutput(`${base}-unlocked.pdf`, 'application/pdf', await unlockPdf(first.buffer, access));
-    case 'watermark':
-      return fileOutput(`${base}-watermarked.pdf`, 'application/pdf', await applyPdfWatermark(first.buffer, options.watermark as PdfWatermarkOptions, access));
-    case 'watermark-image': {
-      const srcExt = expectedExtension('watermark-image', first.name).extension ?? extensionOfName(first.name);
-      const out = await runImageWatermarkTool(first.buffer, first.name, srcExt, options);
-      return fileOutput(out.filename, out.mimeType, out.buffer);
-    }
-    case 'watermark-video': {
-      const srcExt = expectedExtension('watermark-video', first.name).extension ?? extensionOfName(first.name);
-      const out = await runVideoWatermarkTool(first.buffer, first.name, srcExt, options, signal);
-      return fileOutput(out.filename, out.mimeType, out.buffer);
-    }
-    case 'extract-pages':
-      return fileOutput(`${base}-extracted.pdf`, 'application/pdf', await extractPdfPages(first.buffer, options.extractPages?.pages ?? options.pages ?? '1', access));
-    case 'delete-pages':
-      return fileOutput(`${base}-deleted.pdf`, 'application/pdf', await deletePdfPages(first.buffer, options.deletePages?.pages ?? options.pages ?? '1', access));
-    case 'reorder-pages':
-      return fileOutput(
-        `${base}-reordered.pdf`,
-        'application/pdf',
-        await reorderPdfPages(first.buffer, { order: options.reorder?.order ?? options.pages ?? '1' } as PdfReorderOptions, access)
-      );
-    case 'sign-pdf': {
-      const out = await runSignPdfTool(first.buffer, base, options, access, signal);
-      return fileOutput(out.filename, out.mimeType, out.buffer);
-    }
-    case 'redact-pdf': {
-      const out = await runRedactPdfTool(first.buffer, base, options, access, signal);
-      return fileOutput(out.filename, out.mimeType, out.buffer);
-    }
-    case 'edit-metadata': {
-      const out = await runEditMetadataTool(first.buffer, first.name, options, access);
-      return fileOutput(out.filename, out.mimeType, out.buffer);
-    }
-    case 'create-thumbnail': {
-      const srcExt = expectedExtension('create-thumbnail', first.name).extension ?? extensionOfName(first.name);
-      const out = await runCreateThumbnailTool(first.buffer, first.name, srcExt, options, signal);
-      return fileOutput(out.filename, out.mimeType, out.buffer);
-    }
-    case 'media-package': {
-      const srcExt = expectedExtension('media-package', first.name).extension ?? extensionOfName(first.name);
-      const out = await runMediaPackageTool(first.buffer, first.name, srcExt, options, signal);
-      return fileOutput(out.filename, out.mimeType, out.buffer);
-    }
-  }
+  return WEB_TOOL_RUNNERS[tool]({ files, first, base, options, access, signal });
 }
 
 export { WEB_TOOLS, type WebTool, type WebToolOptions } from './tool-names';

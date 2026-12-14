@@ -1689,7 +1689,9 @@
       "credentialRefLabel": "저장한 자격 증명 참조 (선택)",
       "credentialRefPlaceholder": "cred_...",
       "uploadIdLabel": "업로드 ID",
+      "uploadIdPlaceholder": "upl_...",
       "storageKeyLabel": "저장소 키 (선택)",
+      "storageKeyPlaceholder": "uploads/...",
       "objectKeyLabel": "파일 키 (선택)",
       "remotePathLabel": "원격 파일 경로 (선택)",
       "maxObjectsLabel": "최대 파일 수 (선택)",
@@ -2216,8 +2218,18 @@
           "fmp4": "분할 MP4 (CMAF)"
         },
         "segmentSeconds": "구간 길이 (초)",
-        "videoCodec": "비디오 코덱",
+        "videoCodec": "동영상 코덱",
+        "videoCodecs": {
+          "h264": "H.264",
+          "hevc": "HEVC",
+          "vp9": "VP9",
+          "av1": "AV1"
+        },
         "audioCodec": "오디오 코덱",
+        "audioCodecs": {
+          "aac": "AAC",
+          "opus": "Opus"
+        },
         "auto": "자동"
       },
       "password": {
@@ -2495,10 +2507,12 @@
       "manageCredentials": "대시보드 열기",
       "credentialLabel": "저장한 저장소 자격 증명",
       "prefixLabel": "경로 접두사 또는 폴더 (선택)",
+      "prefixPlaceholder": "incoming/",
       "browse": "파일 목록 보기",
       "listing": "불러오는 중...",
       "emptyFolder": "해당 경로에 파일이 없습니다.",
       "keyLabel": "파일 키 또는 원격 경로",
+      "keyPlaceholder": "incoming/document.pdf",
       "cancel": "닫기",
       "submit": "파일 가져오기",
       "importing": "가져오는 중...",

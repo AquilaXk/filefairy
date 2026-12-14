@@ -1689,7 +1689,9 @@
       "credentialRefLabel": "Stored credential ref (optional)",
       "credentialRefPlaceholder": "cred_...",
       "uploadIdLabel": "Upload ID",
+      "uploadIdPlaceholder": "upl_...",
       "storageKeyLabel": "Storage key (optional)",
+      "storageKeyPlaceholder": "uploads/...",
       "objectKeyLabel": "Object key (optional)",
       "remotePathLabel": "Remote file path (optional)",
       "maxObjectsLabel": "Max objects (optional)",
@@ -2217,7 +2219,17 @@
         },
         "segmentSeconds": "Segment duration (s)",
         "videoCodec": "Video codec",
+        "videoCodecs": {
+          "h264": "H.264",
+          "hevc": "HEVC",
+          "vp9": "VP9",
+          "av1": "AV1"
+        },
         "audioCodec": "Audio codec",
+        "audioCodecs": {
+          "aac": "AAC",
+          "opus": "Opus"
+        },
         "auto": "Automatic"
       },
       "password": {
@@ -2495,10 +2507,12 @@
       "manageCredentials": "Open Dashboard",
       "credentialLabel": "Saved storage credential",
       "prefixLabel": "Prefix or directory (optional)",
+      "prefixPlaceholder": "incoming/",
       "browse": "List files",
       "listing": "Listing...",
       "emptyFolder": "No files found under this prefix or directory.",
       "keyLabel": "Object key or remote file path",
+      "keyPlaceholder": "incoming/document.pdf",
       "cancel": "Cancel",
       "submit": "Load File",
       "importing": "Importing...",

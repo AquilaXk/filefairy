@@ -651,10 +651,10 @@ export function MediaPackageSection({ options, onChange, t }: Readonly<ToolSecti
             className={SELECT_CLASS}
           >
             <option value="">{t('packaging.auto')}</option>
-            <option value="h264">H.264</option>
-            <option value="hevc">HEVC</option>
-            <option value="vp9">VP9</option>
-            <option value="av1">AV1</option>
+            <option value="h264">{t('packaging.videoCodecs.h264')}</option>
+            <option value="hevc">{t('packaging.videoCodecs.hevc')}</option>
+            <option value="vp9">{t('packaging.videoCodecs.vp9')}</option>
+            <option value="av1">{t('packaging.videoCodecs.av1')}</option>
           </select>
         </div>
         <div>
@@ -672,8 +672,8 @@ export function MediaPackageSection({ options, onChange, t }: Readonly<ToolSecti
             className={SELECT_CLASS}
           >
             <option value="">{t('packaging.auto')}</option>
-            <option value="aac">AAC</option>
-            <option value="opus">Opus</option>
+            <option value="aac">{t('packaging.audioCodecs.aac')}</option>
+            <option value="opus">{t('packaging.audioCodecs.opus')}</option>
           </select>
         </div>
       </div>

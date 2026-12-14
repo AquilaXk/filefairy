@@ -37,16 +37,32 @@ export function safeLeafFilenameOf(remoteKey: string): string {
   return leaf.slice(0, 255);
 }
 
-/** Reads a Node readable stream into a Buffer while enforcing a hard `maxBytes` ceiling. */
+/** Reads a Node readable stream into a Buffer while enforcing a hard `maxBytes` ceiling and abort signal. */
 export async function readBoundedNodeStream(
   stream: NodeJS.ReadableStream,
   maxBytes: number,
-  provider: string
+  provider: string,
+  signal?: AbortSignal
 ): Promise<Buffer> {
+  const destroyable = stream as { destroy?: (error?: Error) => void };
+  const onAbort = () => {
+    const reason = signal?.reason instanceof Error ? signal.reason : new Error('Aborted');
+    destroyable.destroy?.(reason);
+  };
+  if (signal?.aborted) {
+    onAbort();
+    throw signal.reason instanceof Error ? signal.reason : new Error('Aborted');
+  }
+  signal?.addEventListener('abort', onAbort, { once: true });
+
   const chunks: Buffer[] = [];
   let total = 0;
   try {
     for await (const rawChunk of stream) {
+      if (signal?.aborted) {
+        onAbort();
+        throw signal.reason instanceof Error ? signal.reason : new Error('Aborted');
+      }
       let chunk: Buffer;
       if (Buffer.isBuffer(rawChunk)) {
         chunk = rawChunk;
@@ -57,7 +73,6 @@ export async function readBoundedNodeStream(
       }
       total += chunk.byteLength;
       if (total > maxBytes) {
-        const destroyable = stream as { destroy?: () => void };
         destroyable.destroy?.();
         throw new StorageSizeLimitError(maxBytes, provider);
       }
@@ -65,9 +80,13 @@ export async function readBoundedNodeStream(
     }
     return Buffer.concat(chunks, total);
   } catch (error) {
-    const destroyable = stream as { destroy?: () => void };
     destroyable.destroy?.();
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : error;
+    }
     throw error;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 

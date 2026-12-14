@@ -153,7 +153,7 @@ function TaskCardOutputFields({
             <input
               id={`${baseId}-upload-id`}
               type="text"
-              placeholder="upl_..."
+              placeholder={t('uploadIdPlaceholder')}
               value={task.upload_id ?? ''}
               onChange={(event) => onChange({ upload_id: event.target.value })}
               className={`${INPUT_CLASS} font-mono`}
@@ -166,7 +166,7 @@ function TaskCardOutputFields({
             <input
               id={`${baseId}-storage-key`}
               type="text"
-              placeholder="uploads/..."
+              placeholder={t('storageKeyPlaceholder')}
               value={task.storage_key ?? ''}
               onChange={(event) => onChange({ storage_key: event.target.value })}
               className={`${INPUT_CLASS} font-mono`}

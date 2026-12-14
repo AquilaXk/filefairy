@@ -569,6 +569,7 @@
         "actions": "Aktionen"
       },
       "pair": "{src} zu {tgt}",
+      "previewLabel": "Vorschau für {name}",
       "downloadLabel": "{name} herunterladen",
       "expiresIn": "Wird gelöscht {when}",
       "expiresSoon": "Wird bald gelöscht",
@@ -1041,12 +1042,16 @@
           "protect": "PDF schützen",
           "unlock": "PDF entsperren",
           "watermark": "PDF-Wasserzeichen",
+          "watermarkImage": "Bild-Wasserzeichen",
+          "watermarkVideo": "Video-Wasserzeichen",
           "extractPages": "Seiten extrahieren",
           "deletePages": "Seiten löschen",
+          "reorderPages": "PDF-Seiten neu ordnen",
           "signPdf": "PDF signieren",
           "redactPdf": "PDF schwärzen",
           "editMetadata": "Metadaten bearbeiten",
           "createThumbnail": "Thumbnail erstellen",
+          "mediaPackage": "Medien paketieren (HLS/DASH)",
           "captureWebsite": "Website-Erfassung"
         },
         "pair": "{from} zu {to}",
@@ -1446,6 +1451,26 @@
         "fileInputLabel": "Datei für ein Thumbnail auswählen",
         "heading": "Wähle eine Datei für das Thumbnail",
         "selectFile": "Datei wählen"
+      },
+      "reorderPdfPages": {
+        "fileInputLabel": "PDF zum Neuordnen der Seiten auswählen",
+        "heading": "Wähle die PDF-Datei zum Neuordnen der Seiten",
+        "selectFile": "Datei wählen"
+      },
+      "mediaPackage": {
+        "fileInputLabel": "Video- oder Audiodatei zum Paketieren auswählen",
+        "heading": "Wähle Medien für HLS- oder DASH-Paketierung",
+        "selectFile": "Datei wählen"
+      },
+      "watermarkImage": {
+        "fileInputLabel": "Bild für Wasserzeichen auswählen",
+        "heading": "Wähle ein Bild für das Wasserzeichen",
+        "selectFile": "Datei wählen"
+      },
+      "watermarkVideo": {
+        "fileInputLabel": "Video für Wasserzeichen auswählen",
+        "heading": "Wähle ein Video für das Wasserzeichen",
+        "selectFile": "Datei wählen"
       }
     },
     "dropzone": {
@@ -1456,6 +1481,7 @@
       "sourcesMenu": "Dateiquellen",
       "fromDevice": "Vom Gerät",
       "fromUrl": "Über URL",
+      "fromCloudStorage": "Aus Cloud-Speicher",
       "autoDeleted": "Dateien werden automatisch gelöscht",
       "paidCredits": "Credits aus deinem Paket oder Abonnement",
       "dailyCredits": "{count, plural, one {# Credit} other {# Credits}} pro Tag"
@@ -1658,8 +1684,19 @@
       "outputFormatPlaceholder": "pdf",
       "filenameLabel": "Ausgabedateiname (optional)",
       "filenamePlaceholder": "output.pdf",
+      "savedCredentialLabel": "Gespeicherte Speicher-Zugangsdaten",
+      "savedCredentialCustom": "Benutzerdefinierte Referenz",
       "credentialRefLabel": "Gespeicherte Zugangsdaten-Ref (optional)",
       "credentialRefPlaceholder": "cred_...",
+      "uploadIdLabel": "Upload-ID",
+      "uploadIdPlaceholder": "upl_...",
+      "storageKeyLabel": "Speicherschlüssel (optional)",
+      "storageKeyPlaceholder": "uploads/...",
+      "objectKeyLabel": "Objektschlüssel (optional)",
+      "remotePathLabel": "Entfernter Dateipfad (optional)",
+      "maxObjectsLabel": "Maximale Objekte (optional)",
+      "entriesLabel": "Archiveinträge (kommagetrennt, optional)",
+      "entriesPlaceholder": "docs/report.pdf, images/logo.png",
       "prefixLabel": "Präfix (optional)",
       "directoryLabel": "Verzeichnis (optional)",
       "optionsJsonLabel": "Aufgabenoptionen als JSON (optional)",
@@ -1975,12 +2012,16 @@
       "protect": "Schützen",
       "unlock": "Entsperren",
       "watermark": "Wasserzeichen",
+      "watermark-image": "Wasserzeichen hinzufügen",
+      "watermark-video": "Wasserzeichen hinzufügen",
       "extract-pages": "Seiten extrahieren",
       "delete-pages": "Seiten löschen",
+      "reorder-pages": "Seiten neu ordnen",
       "sign-pdf": "PDF signieren",
       "redact-pdf": "PDF schwärzen",
       "edit-metadata": "Metadaten speichern",
-      "create-thumbnail": "Thumbnail erstellen"
+      "create-thumbnail": "Thumbnail erstellen",
+      "media-package": "Medien paketieren"
     },
     "running": "Wird verarbeitet",
     "cancel": "Abbrechen",
@@ -1997,6 +2038,7 @@
       "needWatermark": "Gib einen Wasserzeichentext unter Optionen ein",
       "needWatermarkImage": "Wähle ein PNG- oder JPEG-Wasserzeichenbild unter Optionen",
       "needPages": "Gib den Seitenbereich unter Optionen ein",
+      "needOrder": "Gib die Seitenreihenfolge unter Optionen ein",
       "needSignCredentials": "Gib eine PKCS#12-Datei oder PEM-Zugangsdaten unter Optionen an",
       "needRedactTargets": "Wähle ein Musterprofil oder gib Begriffe unter Optionen ein",
       "needMetadataFields": "Fülle mindestens ein Metadatenfeld unter Optionen aus",
@@ -2159,6 +2201,37 @@
         "hint": "1-3,5",
         "help": "Durch Komma getrennte Seitenzahlen oder Bereiche."
       },
+      "reorder": {
+        "label": "Seitenreihenfolge",
+        "hint": "3,1,2",
+        "help": "Durch Komma getrennte Seitenzahlen oder Bereiche in neuer Reihenfolge. Nicht genannte Seiten folgen in ursprünglicher Reihenfolge."
+      },
+      "packaging": {
+        "format": "Streaming-Format",
+        "formats": {
+          "hls": "HLS (.m3u8)",
+          "dash": "MPEG-DASH (.mpd)"
+        },
+        "segmentType": "Segment-Container",
+        "segments": {
+          "ts": "MPEG-TS (.ts)",
+          "fmp4": "Fragmentiertes MP4 (CMAF)"
+        },
+        "segmentSeconds": "Segmentdauer (s)",
+        "videoCodec": "Videocodec",
+        "videoCodecs": {
+          "h264": "H.264",
+          "hevc": "HEVC",
+          "vp9": "VP9",
+          "av1": "AV1"
+        },
+        "audioCodec": "Audiocodec",
+        "audioCodecs": {
+          "aac": "AAC",
+          "opus": "Opus"
+        },
+        "auto": "Automatisch"
+      },
       "password": {
         "label": "Passwort",
         "hint": "Passwort (falls verschlüsselt)"
@@ -2185,12 +2258,16 @@
     "protectPdf": "PDF schützen",
     "unlockPdf": "PDF entsperren",
     "watermarkPdf": "PDF-Wasserzeichen",
+    "watermarkImage": "Bild-Wasserzeichen",
+    "watermarkVideo": "Video-Wasserzeichen",
     "extractPdfPages": "PDF-Seiten extrahieren",
     "deletePdfPages": "PDF-Seiten löschen",
+    "reorderPdfPages": "PDF-Seiten neu ordnen",
     "signPdf": "PDF signieren",
     "redactPdf": "PDF schwärzen",
     "editMetadata": "Metadaten bearbeiten",
     "createThumbnail": "Thumbnail erstellen",
+    "mediaPackage": "Medien paketieren (HLS/DASH)",
     "saveWebsiteAsPdf": "Website als PDF",
     "websitePngScreenshot": "Website-PNG-Screenshot",
     "websiteJpgScreenshot": "Website-JPG-Screenshot",
@@ -2340,6 +2417,22 @@
       "title": "Thumbnail erstellen",
       "description": "Erstelle skalierte PNG-, JPG- oder WebP-Thumbnails aus Bildern, Videos oder Dokumenten online."
     },
+    "reorderPdfPages": {
+      "title": "PDF-Seiten neu ordnen",
+      "description": "Sortiere die Seiten eines PDF-Dokuments online in eine beliebige Reihenfolge um."
+    },
+    "mediaPackage": {
+      "title": "Medien für HLS und DASH paketieren",
+      "description": "Segmentiere Video- oder Audiodateien in HLS- oder MPEG-DASH-Playlists als ZIP-Archiv."
+    },
+    "watermarkImage": {
+      "title": "Bild-Wasserzeichen",
+      "description": "Füge Text- oder PNG/JPEG-Bildwasserzeichen online zu PNG-, JPG-, WebP- oder TIFF-Bildern hinzu."
+    },
+    "watermarkVideo": {
+      "title": "Video-Wasserzeichen",
+      "description": "Füge Text- oder PNG/JPEG-Bildwasserzeichen online zu MP4-, WebM-, MOV- oder MKV-Videos hinzu."
+    },
     "saveWebsiteAsPdf": {
       "title": "Website als PDF speichern",
       "description": "Speichere eine öffentliche Webseite anhand ihrer Adresse als PDF."
@@ -2401,7 +2494,32 @@
     "fetching": "Wird geladen...",
     "submit": "Datei laden",
     "invalidUrl": "Gib einen vollständigen Link ein, der mit http:// oder https:// beginnt.",
-    "networkError": "Der Link ist ungültig oder die Verbindung wurde unterbrochen. Prüfe ihn und versuche es erneut."
+    "networkError": "Der Link ist ungültig oder die Verbindung wurde unterbrochen. Prüfe ihn und versuche es erneut.",
+    "byos": {
+      "heading": "Datei aus Cloud-Speicher hinzufügen",
+      "intro": "Wähle eine Datei bis {size} aus deinen gespeicherten S3-, GCS-, Azure-Blob-, SFTP-, WebDAV- oder Swift-Zugangsdaten",
+      "close": "Dialog schließen",
+      "loadingCredentials": "Gespeicherte Speicher-Zugangsdaten werden geladen...",
+      "signInRequired": "Melde dich an, um Dateien aus deinen gespeicherten Cloud-Speicher-Zugangsdaten auszuwählen.",
+      "signInAction": "Anmelden",
+      "loadCredentialsFailed": "Gespeicherte Speicher-Zugangsdaten konnten nicht geladen werden. Versuche es erneut.",
+      "noCredentials": "Noch keine Cloud-Speicher-Zugangsdaten gespeichert. Füge zuerst welche im Dashboard hinzu.",
+      "manageCredentials": "Dashboard öffnen",
+      "credentialLabel": "Gespeicherte Speicher-Zugangsdaten",
+      "prefixLabel": "Präfix oder Verzeichnis (optional)",
+      "prefixPlaceholder": "incoming/",
+      "browse": "Dateien auflisten",
+      "listing": "Wird aufgelistet...",
+      "emptyFolder": "Unter diesem Präfix oder Verzeichnis wurden keine Dateien gefunden.",
+      "keyLabel": "Objektschlüssel oder entfernter Dateipfad",
+      "keyPlaceholder": "incoming/document.pdf",
+      "cancel": "Abbrechen",
+      "submit": "Datei laden",
+      "importing": "Wird importiert...",
+      "listFailed": "Dateien konnten mit diesen Zugangsdaten nicht aufgelistet werden.",
+      "importFailed": "Die ausgewählte Datei konnte nicht importiert werden. Prüfe den Pfad und versuche es erneut.",
+      "tooLarge": "Die ausgewählte Datei überschreitet das Browser-Importlimit von {size}."
+    }
   },
   "userNav": {
     "dashboard": "Dashboard",

@@ -569,6 +569,7 @@
         "actions": "Actions"
       },
       "pair": "{src} vers {tgt}",
+      "previewLabel": "Aperçu de {name}",
       "downloadLabel": "Télécharger {name}",
       "expiresIn": "Supprimé {when}",
       "expiresSoon": "Supprimé bientôt",
@@ -1041,12 +1042,16 @@
           "protect": "Protéger PDF",
           "unlock": "Déverrouiller PDF",
           "watermark": "Filigrane PDF",
+          "watermarkImage": "Filigrane sur image",
+          "watermarkVideo": "Filigrane sur vidéo",
           "extractPages": "Extraire des pages",
           "deletePages": "Supprimer des pages",
+          "reorderPages": "Réorganiser les pages PDF",
           "signPdf": "Signer PDF",
           "redactPdf": "Biffer PDF",
           "editMetadata": "Modifier métadonnées",
           "createThumbnail": "Créer une miniature",
+          "mediaPackage": "Empaqueter média (HLS/DASH)",
           "captureWebsite": "Capture de site web"
         },
         "pair": "{from} vers {to}",
@@ -1446,6 +1451,26 @@
         "fileInputLabel": "Sélectionner un fichier pour créer une miniature",
         "heading": "Sélectionnez un fichier pour créer une miniature",
         "selectFile": "Sélectionner un fichier"
+      },
+      "reorderPdfPages": {
+        "fileInputLabel": "Sélectionner un PDF pour réorganiser les pages",
+        "heading": "Sélectionnez le PDF dont vous voulez réorganiser les pages",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "mediaPackage": {
+        "fileInputLabel": "Sélectionner une vidéo ou un audio à empaqueter",
+        "heading": "Sélectionnez un média à empaqueter pour HLS ou DASH",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "watermarkImage": {
+        "fileInputLabel": "Sélectionner une image à filigraner",
+        "heading": "Sélectionnez une image pour ajouter un filigrane",
+        "selectFile": "Sélectionner un fichier"
+      },
+      "watermarkVideo": {
+        "fileInputLabel": "Sélectionner une vidéo à filigraner",
+        "heading": "Sélectionnez une vidéo pour ajouter un filigrane",
+        "selectFile": "Sélectionner un fichier"
       }
     },
     "dropzone": {
@@ -1456,6 +1481,7 @@
       "sourcesMenu": "Sources de fichiers",
       "fromDevice": "Depuis l'appareil",
       "fromUrl": "Depuis une URL",
+      "fromCloudStorage": "Depuis le stockage cloud",
       "autoDeleted": "Fichiers supprimés automatiquement",
       "paidCredits": "Crédits de votre pack ou abonnement",
       "dailyCredits": "{count, plural, one {# crédit} other {# crédits}} par jour"
@@ -1658,8 +1684,19 @@
       "outputFormatPlaceholder": "pdf",
       "filenameLabel": "Nom de fichier de sortie (optionnel)",
       "filenamePlaceholder": "output.pdf",
+      "savedCredentialLabel": "Identifiant de stockage enregistré",
+      "savedCredentialCustom": "Référence personnalisée",
       "credentialRefLabel": "Référence d'identifiant (optionnel)",
       "credentialRefPlaceholder": "cred_...",
+      "uploadIdLabel": "ID de téléversement",
+      "uploadIdPlaceholder": "upl_...",
+      "storageKeyLabel": "Clé de stockage (optionnel)",
+      "storageKeyPlaceholder": "uploads/...",
+      "objectKeyLabel": "Clé d'objet (optionnel)",
+      "remotePathLabel": "Chemin distant du fichier (optionnel)",
+      "maxObjectsLabel": "Nombre maximal d'objets (optionnel)",
+      "entriesLabel": "Entrées de l'archive (séparées par des virgules, optionnel)",
+      "entriesPlaceholder": "docs/report.pdf, images/logo.png",
       "prefixLabel": "Préfixe (optionnel)",
       "directoryLabel": "Répertoire (optionnel)",
       "optionsJsonLabel": "Options de tâche JSON (optionnel)",
@@ -1975,12 +2012,16 @@
       "protect": "Protéger",
       "unlock": "Déverrouiller",
       "watermark": "Filigrane",
+      "watermark-image": "Ajouter un filigrane",
+      "watermark-video": "Ajouter un filigrane",
       "extract-pages": "Extraire des pages",
       "delete-pages": "Supprimer des pages",
+      "reorder-pages": "Réorganiser les pages",
       "sign-pdf": "Signer PDF",
       "redact-pdf": "Biffer PDF",
       "edit-metadata": "Enregistrer métadonnées",
-      "create-thumbnail": "Créer une miniature"
+      "create-thumbnail": "Créer une miniature",
+      "media-package": "Empaqueter média"
     },
     "running": "Traitement en cours",
     "cancel": "Annuler",
@@ -1997,6 +2038,7 @@
       "needWatermark": "Saisissez le texte du filigrane dans Options",
       "needWatermarkImage": "Sélectionnez une image PNG ou JPEG de filigrane dans Options",
       "needPages": "Saisissez la plage de pages dans Options",
+      "needOrder": "Saisissez l'ordre des pages dans Options",
       "needSignCredentials": "Fournissez un fichier PKCS#12 ou des identifiants PEM dans Options",
       "needRedactTargets": "Choisissez un profil ou saisissez des motifs dans Options",
       "needMetadataFields": "Renseignez au moins un champ de métadonnées dans Options",
@@ -2159,6 +2201,37 @@
         "hint": "1-3,5",
         "help": "Numéros ou plages de pages séparés par des virgules."
       },
+      "reorder": {
+        "label": "Ordre des pages",
+        "hint": "3,1,2",
+        "help": "Numéros ou plages de pages séparés par des virgules dans le nouvel ordre. Les pages non listées suivent dans leur ordre initial."
+      },
+      "packaging": {
+        "format": "Format de diffusion",
+        "formats": {
+          "hls": "HLS (.m3u8)",
+          "dash": "MPEG-DASH (.mpd)"
+        },
+        "segmentType": "Conteneur des segments",
+        "segments": {
+          "ts": "MPEG-TS (.ts)",
+          "fmp4": "MP4 fragmenté (CMAF)"
+        },
+        "segmentSeconds": "Durée des segments (s)",
+        "videoCodec": "Codec vidéo",
+        "videoCodecs": {
+          "h264": "H.264",
+          "hevc": "HEVC",
+          "vp9": "VP9",
+          "av1": "AV1"
+        },
+        "audioCodec": "Codec audio",
+        "audioCodecs": {
+          "aac": "AAC",
+          "opus": "Opus"
+        },
+        "auto": "Automatique"
+      },
       "password": {
         "label": "Mot de passe",
         "hint": "Mot de passe (si chiffré)"
@@ -2185,12 +2258,16 @@
     "protectPdf": "Protéger PDF",
     "unlockPdf": "Déverrouiller PDF",
     "watermarkPdf": "Filigrane PDF",
+    "watermarkImage": "Filigrane sur image",
+    "watermarkVideo": "Filigrane sur vidéo",
     "extractPdfPages": "Extraire pages PDF",
     "deletePdfPages": "Supprimer pages PDF",
+    "reorderPdfPages": "Réorganiser pages PDF",
     "signPdf": "Signer PDF",
     "redactPdf": "Biffer PDF",
     "editMetadata": "Modifier métadonnées",
     "createThumbnail": "Créer une miniature",
+    "mediaPackage": "Empaqueter média (HLS/DASH)",
     "saveWebsiteAsPdf": "Site web en PDF",
     "websitePngScreenshot": "Capture web PNG",
     "websiteJpgScreenshot": "Capture web JPG",
@@ -2340,6 +2417,22 @@
       "title": "Créer une miniature",
       "description": "Générez en ligne des miniatures PNG, JPG ou WebP redimensionnées à partir d'images, de vidéos ou de documents."
     },
+    "reorderPdfPages": {
+      "title": "Réorganiser les pages PDF",
+      "description": "Réordonnez en ligne les pages d'un document PDF selon l'ordre de votre choix."
+    },
+    "mediaPackage": {
+      "title": "Empaqueter un média pour HLS et DASH",
+      "description": "Segmentez des fichiers vidéo ou audio en listes de lecture HLS ou MPEG-DASH dans une archive ZIP."
+    },
+    "watermarkImage": {
+      "title": "Filigrane sur image",
+      "description": "Ajoutez en ligne des filigranes texte ou image PNG/JPEG aux images PNG, JPG, WebP ou TIFF."
+    },
+    "watermarkVideo": {
+      "title": "Filigrane sur vidéo",
+      "description": "Ajoutez en ligne des filigranes texte ou image PNG/JPEG aux vidéos MP4, WebM, MOV ou MKV."
+    },
     "saveWebsiteAsPdf": {
       "title": "Enregistrer un site web en PDF",
       "description": "Enregistrez une page web publique en PDF à partir de son adresse."
@@ -2401,7 +2494,32 @@
     "fetching": "Récupération...",
     "submit": "Charger le fichier",
     "invalidUrl": "Saisissez un lien complet commençant par http:// ou https://.",
-    "networkError": "Le lien est invalide ou la connexion a été interrompue. Vérifiez-le et réessayez."
+    "networkError": "Le lien est invalide ou la connexion a été interrompue. Vérifiez-le et réessayez.",
+    "byos": {
+      "heading": "Ajouter un fichier depuis le stockage cloud",
+      "intro": "Sélectionnez un fichier de {size} maximum depuis vos identifiants S3, GCS, Azure Blob, SFTP, WebDAV ou Swift enregistrés",
+      "close": "Fermer la fenêtre",
+      "loadingCredentials": "Chargement des identifiants de stockage enregistrés...",
+      "signInRequired": "Connectez-vous pour sélectionner des fichiers depuis vos identifiants de stockage cloud enregistrés.",
+      "signInAction": "Connexion",
+      "loadCredentialsFailed": "Impossible de charger les identifiants de stockage enregistrés. Réessayez.",
+      "noCredentials": "Aucun identifiant de stockage cloud enregistré pour le moment. Ajoutez-en un dans votre tableau de bord.",
+      "manageCredentials": "Ouvrir le tableau de bord",
+      "credentialLabel": "Identifiant de stockage enregistré",
+      "prefixLabel": "Préfixe ou répertoire (optionnel)",
+      "prefixPlaceholder": "incoming/",
+      "browse": "Lister les fichiers",
+      "listing": "Chargement...",
+      "emptyFolder": "Aucun fichier trouvé sous ce préfixe ou répertoire.",
+      "keyLabel": "Clé d'objet ou chemin distant du fichier",
+      "keyPlaceholder": "incoming/document.pdf",
+      "cancel": "Annuler",
+      "submit": "Charger le fichier",
+      "importing": "Importation...",
+      "listFailed": "Impossible de lister les fichiers avec cet identifiant de stockage.",
+      "importFailed": "Impossible d'importer le fichier sélectionné. Vérifiez le chemin et réessayez.",
+      "tooLarge": "Le fichier sélectionné dépasse la limite de téléchargement navigateur de {size}."
+    }
   },
   "userNav": {
     "dashboard": "Tableau de bord",
