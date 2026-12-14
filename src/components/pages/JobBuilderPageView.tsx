@@ -296,7 +296,7 @@ export default function JobBuilderPageView() {
   const problemWording = useProblemWording();
   const origin = useSiteOrigin();
   const { copiedKey, copyText } = useCopyFeedback(2000);
-  const viewerAccount = useViewerAccount();
+  const signedIn = useViewerAccount() !== null;
 
   const [tasks, setTasks] = useState<BuilderTaskItem[]>(() => [...INITIAL_BUILDER_TASKS]);
   const [tag, setTag] = useState('');
@@ -314,7 +314,13 @@ export default function JobBuilderPageView() {
   });
 
   useEffect(() => {
-    if (!viewerAccount) {
+    return () => {
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!signedIn) {
       setSavedCredentials((prev) => (prev.length === 0 ? prev : []));
       return;
     }
@@ -329,13 +335,7 @@ export default function JobBuilderPageView() {
     return () => {
       controller.abort();
     };
-  }, [viewerAccount]);
-
-  useEffect(() => {
-    return () => {
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-    };
-  }, []);
+  }, [signedIn]);
 
   const payload = useMemo(() => buildJobPayload(tasks, tag), [tasks, tag]);
   const previewText = useMemo(() => {

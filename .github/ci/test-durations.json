@@ -1407,6 +1407,7 @@
   "tests/sdk-compatibility-and-coverage.test.ts": 10.6,
   "tests/sdk-convert-async.test.ts": 1.9,
   "tests/sdk-ergonomic-helpers.test.ts": 0.1,
+  "tests/sdk-multilang.test.ts": 1.8,
   "tests/sdk-openapi-normalization.test.ts": 0,
   "tests/sdk-python-roundtrip.test.ts": 0,
   "tests/seccomp-worker-profile.test.ts": 0,

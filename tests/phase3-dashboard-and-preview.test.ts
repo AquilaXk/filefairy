@@ -1596,6 +1596,7 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
+      await Promise.resolve();
     });
 
     const firstOpSelect = jbContainer.querySelector<HTMLSelectElement>('#jb-task-task-1-op')!;

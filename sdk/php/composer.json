@@ -1,0 +1,23 @@
+{
+  "name": "filefairy/sdk",
+  "description": "Official zero-dependency PHP 8.1+ client SDK for the FileFairy file conversion API.",
+  "type": "library",
+  "license": "Apache-2.0",
+  "homepage": "https://convert.aquilaxk.site",
+  "require": {
+    "php": ">=8.1",
+    "ext-curl": "*",
+    "ext-hash": "*",
+    "ext-json": "*"
+  },
+  "autoload": {
+    "psr-4": {
+      "FileFairy\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "FileFairy\\Tests\\": "tests/"
+    }
+  }
+}
