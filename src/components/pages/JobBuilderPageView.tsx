@@ -85,9 +85,9 @@ function JobBuilderPreviewSection({
       <div className="rounded-xs border border-rule bg-surface shadow-elev-1 overflow-hidden">
         <div className="px-4 py-2.5 bg-sunken/60 border-b border-rule flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="shrink-0 rounded-xs px-1.5 py-0.5 text-[11px] font-semibold bg-info text-canvas">
+            <code className="shrink-0 rounded-xs px-1.5 py-0.5 text-[11px] font-sans font-semibold bg-info text-canvas">
               POST
-            </span>
+            </code>
             <code className="font-mono text-xs text-ink-2 truncate">/api/v1/jobs</code>
           </div>
           <button
@@ -153,7 +153,7 @@ function JobBuilderPreviewSection({
         </output>
 
         <div className="px-4 py-3 bg-sunken/60 border-t border-rule flex flex-wrap items-center justify-between gap-3">
-          <span className="font-mono text-xs text-ink-3">application/json</span>
+          <code className="font-mono text-xs text-ink-3">application/json</code>
           <button
             type="button"
             disabled={busy}
