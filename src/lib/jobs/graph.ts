@@ -141,9 +141,24 @@ const DEFAULT_MAX_FAN_OUT = 16;
 const DEFAULT_MAX_DEPTH = 8;
 const MAX_NODES_HARD_CEILING = 32;
 
+const HTTP_URL_PREFIX = /^https?:\/\//i;
+
 function extractExtension(target: string | undefined): string | undefined {
   if (!target) return undefined;
-  const clean = target.split('?')[0].split('#')[0];
+  const trimmed = target.trim();
+  if (!trimmed) return undefined;
+  let clean: string;
+  if (HTTP_URL_PREFIX.test(trimmed)) {
+    try {
+      const { pathname } = new URL(trimmed);
+      if (pathname.endsWith('/')) return undefined;
+      clean = pathname;
+    } catch {
+      return undefined;
+    }
+  } else {
+    clean = trimmed.split('?')[0].split('#')[0];
+  }
   const ext = path.extname(clean).replace(/^\./, '').toLowerCase().trim();
   return ext || undefined;
 }

@@ -48,6 +48,22 @@ describe('named tasks become a graph of the same names', () => {
     expect(verdict.topologicalOrder).toEqual(['import-1', 'convert-1', 'export-1']);
   });
 
+  it('accepts import/url root URLs without treating host TLDs as source formats', () => {
+    for (const url of ['https://example.com/', 'https://example.ai/', 'https://example.md?q=1', 'https://example.ps/#frag']) {
+      const verdict = validateJobGraph(
+        translated({
+          'import-1': { operation: 'import/url', url },
+          'convert-1': { operation: 'convert', input: 'import-1', output_format: 'pdf' },
+          'export-1': { operation: 'export/url', input: ['convert-1'] },
+        }) as never,
+        { userTier: 'free' }
+      );
+      expect(verdict.valid, url).toBe(true);
+      expect(verdict.errors, url).toEqual([]);
+      expect(verdict.inferredOutputFormats?.['import-1'], url).toBe('dynamic');
+    }
+  });
+
   it('sends the files of an export that names a url there, and keeps those of one that names none', () => {
     const sent = translated({
       'in-1': { operation: 'import/upload', storage_key: 'uploads/a/b.csv' },

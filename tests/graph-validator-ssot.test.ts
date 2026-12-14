@@ -115,6 +115,60 @@ describe('source format checks fail closed', () => {
     expect(result.errors).toEqual([]);
     expect(result.inferredOutputFormats?.src).toBe('dynamic');
   });
+
+  it.each([
+    'https://example.com/',
+    'https://example.com',
+    'https://example.ai/',
+    'https://example.md?q=1',
+    'https://example.ps/#frag',
+    'https://example.au',
+    'HTTP://EXAMPLE.COM/',
+    'https://example.com/v1.0/',
+  ])('treats root and directory URL %s as dynamic format instead of misclassifying its TLD or directory dot', (url) => {
+    const result = validateJobGraph(
+      graph({
+        src: { op: 'import.url', url },
+        step: { op: 'convert', input: 'src', targetFormat: 'pdf' },
+        out: exportOf('step'),
+      })
+    );
+    expect(result.valid, url).toBe(true);
+    expect(result.errors, url).toEqual([]);
+    expect(result.inferredOutputFormats?.src, url).toBe('dynamic');
+  });
+
+  it('extracts file extensions from URL pathnames while ignoring query strings, fragments, and preserving plain filename extensions', () => {
+    const fromUrl = validateJobGraph(
+      graph({
+        src: { op: 'import.url', url: 'https://example.com/dir/report.pdf?token=1#p=2' },
+        step: { op: 'convert', input: 'src', targetFormat: 'docx' },
+        out: exportOf('step'),
+      })
+    );
+    expect(fromUrl.valid).toBe(true);
+    expect(fromUrl.inferredOutputFormats?.src).toBe('pdf');
+
+    const fromStorageKey = validateJobGraph(
+      graph({
+        src: { op: 'import.upload', storageKey: 'uploads/u1/archive.tar.gz' },
+        step: { op: 'convert', input: 'src', targetFormat: 'zip' },
+        out: exportOf('step'),
+      })
+    );
+    expect(fromStorageKey.valid).toBe(true);
+    expect(fromStorageKey.inferredOutputFormats?.src).toBe('gz');
+
+    const fromBase64Name = validateJobGraph(
+      graph({
+        src: { op: 'import.base64', file: 'SGVsbG8=', filename: 'notes.md' },
+        step: { op: 'convert', input: 'src', targetFormat: 'pdf' },
+        out: exportOf('step'),
+      })
+    );
+    expect(fromBase64Name.valid).toBe(true);
+    expect(fromBase64Name.inferredOutputFormats?.src).toBe('md');
+  });
 });
 
 describe('legacy task translation', () => {
