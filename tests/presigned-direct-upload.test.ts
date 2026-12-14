@@ -1122,6 +1122,24 @@ describe('Presigned Direct Multipart Upload (WP-22)', () => {
         expect(body.detail).toMatch(/ETag mismatch/i);
       }
 
+      // Duplicate part numbers fail closed with HTTP 400 (parity with RemoteStorageBackend).
+      const dupRes = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: JSON.stringify({
+            uploadId: badSession.uploadId,
+            parts: [
+              { partNumber: 1, etag: badSession.unquotedEtag },
+              { partNumber: 1, etag: badSession.unquotedEtag },
+            ],
+          }),
+        })
+      );
+      expect(dupRes.status).toBe(400);
+      const dupBody = (await dupRes.json()) as { detail?: string };
+      expect(dupBody.detail).toMatch(/listed twice/i);
+
       // Same session still completes once a valid quoted ETag is sent.
       const quotedComplete = await directCompletePostHandler(
         new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {

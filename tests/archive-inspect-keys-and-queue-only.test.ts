@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import JSZip from 'jszip';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -43,7 +44,9 @@ import {
   type ConversionJobResult,
 } from '../src/lib/types';
 import { restoreIsolatedRetentionLedger } from './helpers/isolated-retention-ledger';
+import { oracleTest } from './helpers/oracle-test';
 import { buildStoredRar4 } from './helpers/rar4-stored';
+import { requireRealworldSample } from './helpers/realworld-sample';
 
 const ROUTE_URL = 'http://localhost:3000/api/v1/archives/inspect';
 const ONE_HOUR_MS = 3_600_000;
@@ -987,6 +990,29 @@ describe('P1-08: POST /api/v1/archives/inspect key authorization, object release
       expect(newProblem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
       expect(newProblem.detail).toContain('bundle.part2.rar');
 
+      // Renamed new-numbering multi-volume RAR must not leak internal scratch filenames (`archive.r00` / `archive.part2.rar`).
+      const renamedRes = await postMultipart(rarNewFirst, 'upload.bin');
+      expect(renamedRes.status).toBe(422);
+      const renamedProblem = (await renamedRes.json()) as { type: string; detail: string };
+      expect(renamedProblem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
+      expect(renamedProblem.detail).toBe(
+        'Could not read the archive: it is the first part of a multi-volume set and the other parts are not part of the upload; upload all parts together as one archive.'
+      );
+
+      // Multi-volume RAR4 whose entries fit completely inside volume 1 (MHD_VOLUME + EARC_NEXT_VOLUME, no LHD_SPLIT_AFTER).
+      const unsplitVol = Buffer.from(buildStoredRar4([{ name: 'whole.txt', data: Buffer.from('complete in vol 1') }]));
+      unsplitVol.writeUInt16LE(0x0001, 10);
+      unsplitVol.writeUInt16LE(zlib.crc32(unsplitVol.subarray(9, 20)) & 0xffff, 7);
+      const endOff = unsplitVol.length - 7;
+      unsplitVol.writeUInt16LE(0x0001, endOff + 3);
+      unsplitVol.writeUInt16LE(zlib.crc32(unsplitVol.subarray(endOff + 2, endOff + 7)) & 0xffff, endOff);
+
+      const unsplitRes = await postMultipart(unsplitVol, 'unsplit.rar');
+      expect(unsplitRes.status).toBe(422);
+      const unsplitProblem = (await unsplitRes.json()) as { type: string; detail: string };
+      expect(unsplitProblem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
+      expect(unsplitProblem.detail).toContain('unsplit.r00');
+
       // 2. Pure-TS RAR4 fallback when 7z is unavailable also throws MissingVolumeError -> 422 #missing-archive-volume.
       vi.stubEnv('SEVEN_ZIP_PATH', '/nonexistent/7z-missing');
       const fallbackRes = await postMultipart(rarOldFirst, 'rarfile-rar3-old.rar');
@@ -994,6 +1020,12 @@ describe('P1-08: POST /api/v1/archives/inspect key authorization, object release
       const fallbackProblem = (await fallbackRes.json()) as { type: string; detail: string };
       expect(fallbackProblem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
       expect(fallbackProblem.detail).toContain('rarfile-rar3-old.r00');
+
+      const unsplitFallbackRes = await postMultipart(unsplitVol, 'unsplit.rar');
+      expect(unsplitFallbackRes.status).toBe(422);
+      const unsplitFallbackProblem = (await unsplitFallbackRes.json()) as { type: string; detail: string };
+      expect(unsplitFallbackProblem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
+      expect(unsplitFallbackProblem.detail).toContain('unsplit.r00');
       vi.unstubAllEnvs();
       vi.stubEnv('JOB_SECRET_SEAL_KEY', 'p108-archive-inspect-secret-seal-key-0001');
 
@@ -1015,5 +1047,28 @@ describe('P1-08: POST /api/v1/archives/inspect key authorization, object release
       expect(queuedProblem.title).toBe('Missing Archive Volume');
       expect(queuedProblem.detail).toContain('rarfile-rar3-old.r00');
     });
+
+    oracleTest(
+      'classifies the real-world rarfile-rar3-old.rar corpus sample as 422 #missing-archive-volume naming rarfile-rar3-old.r00',
+      ['7z'],
+      async (ctx) => {
+        const sample = await requireRealworldSample(ctx, 'rarfile-rar3-old.rar');
+        const alice = await makeUser('rar3_realworld');
+        const form = new FormData();
+        form.append('file', new Blob([new Uint8Array(sample.bytes)], { type: 'application/vnd.rar' }), 'rarfile-rar3-old.rar');
+        const res = await inspectRoute(
+          new NextRequest(ROUTE_URL, {
+            method: 'POST',
+            headers: alice.headers,
+            body: form,
+          })
+        );
+        expect(res.status).toBe(422);
+        const problem = (await res.json()) as { type: string; title: string; detail: string };
+        expect(problem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
+        expect(problem.title).toBe('Missing Archive Volume');
+        expect(problem.detail).toContain('rarfile-rar3-old.r00');
+      }
+    );
   });
 });

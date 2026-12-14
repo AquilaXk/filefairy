@@ -1149,13 +1149,16 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
       );
       expect(noWorkerRes.status).toBe(503);
 
-      // Start one worker subscribed to all queues so both MP3 and MP4 metadata inspect jobs run on the worker.
+      // Start a worker covering light, cpu, and memory queues (deliberately excluding gpu) to prove
+      // MP4 metadata inspection runs on the CPU lane rather than stalling without a GPU worker.
       const seenJobNames: string[] = [];
+      const seenInspectClasses: Array<string | undefined> = [];
       openWorkers.push(
         new Worker<ConversionJobData, ConversionJobResult>(
-          [conversionQueue, ...Object.values(resourceQueues)],
+          [conversionQueue, resourceQueues.light, resourceQueues.cpu, resourceQueues.memory],
           async (job) => {
             seenJobNames.push(job.name);
+            if (job.name === 'metadata-inspect-sync') seenInspectClasses.push(job.data.resourceClass);
             return processConversionJob(job);
           },
           { concurrency: 2 }
@@ -1203,6 +1206,21 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
           Artist: 'Director A',
           Description: 'Opening Scene',
         },
+      });
+      expect(seenInspectClasses).toEqual(['cpu', 'cpu']);
+
+      // Case-insensitive Media prefill handles uppercase ffprobe tag keys (e.g. TITLE/ARTIST/COMMENT).
+      expect(
+        extractPrefillMetadataFields({
+          schemaVersion: 1,
+          File: { FileTypeExtension: 'mp3' },
+          Media: { TITLE: 'Upper Track', ARTIST: 'Upper Band', COPYRIGHT: '2026', COMMENT: 'Upper Note' },
+        })
+      ).toEqual({
+        Title: 'Upper Track',
+        Artist: 'Upper Band',
+        Copyright: '2026',
+        Description: 'Upper Note',
       });
 
       // 3. Bug 1C: Full inspect -> prefill -> submit round-trip for JPEG (with existing XMP), MP3, MP4, and PDF.
@@ -1305,6 +1323,54 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
         })
       );
       expect(conflictRes.status).toBe(422);
+
+      // Even on a clean JPEG without XMP, conflicting Description + EXIF:ImageDescription must fail closed (422),
+      // and case-variant alias collisions on MP3/MP4 must also fail closed instead of silently overwriting.
+      const cleanDescConflictForm = new FormData();
+      cleanDescConflictForm.append('files', new Blob([new Uint8Array(jpegBase)], { type: 'image/jpeg' }), 'clean.jpg');
+      cleanDescConflictForm.append(
+        'options',
+        JSON.stringify({ metadata: { set: { Description: 'From Form', 'EXIF:ImageDescription': 'From EXIF' } } })
+      );
+      const cleanDescConflictRes = await editMetadataPost(
+        new NextRequest('http://localhost/api/tools/edit-metadata', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.239' },
+          body: cleanDescConflictForm,
+        })
+      );
+      expect(cleanDescConflictRes.status).toBe(422);
+      expect(() => normalizeWebToolMetadataEdits('sample.mp3', { Author: 'Alice', author: 'Bob' })).toThrow(/Conflicting metadata fields/);
+      expect(normalizeWebToolMetadataEdits('sample.mp3', { Author: 'Alice', author: 'Alice' })).toEqual({ Artist: 'Alice' });
+
+      // Round-trip verification on PNG, WebP, and TIFF with existing XMP preserved.
+      for (const [ext, buildBuf] of [
+        ['png', () => sharp({ create: { width: 8, height: 8, channels: 3, background: '#224466' } }).png().toBuffer()],
+        ['webp', () => sharp({ create: { width: 8, height: 8, channels: 3, background: '#224466' } }).webp().toBuffer()],
+        ['tiff', () => sharp({ create: { width: 8, height: 8, channels: 3, background: '#224466' } }).tiff().toBuffer()],
+      ] as const) {
+        const seeded = (
+          await writeMetadata(await buildBuf(), `sample.${ext}`, {
+            Artist: `Artist ${ext}`,
+            Copyright: `Copy ${ext}`,
+            ImageDescription: `Desc ${ext}`,
+            'XMP:Title': `Keep XMP ${ext}`,
+          })
+        ).buffer;
+        const prefill = extractPrefillMetadataFields(await readMetadata(seeded, `sample.${ext}`));
+        expect(prefill, ext).toEqual({ Artist: `Artist ${ext}`, Copyright: `Copy ${ext}`, Description: `Desc ${ext}` });
+        const edited = await runWebTool(
+          'edit-metadata',
+          [{ name: `sample.${ext}`, buffer: seeded }],
+          parseToolOptions('edit-metadata', JSON.stringify({ metadata: { set: { ...prefill, Description: `New ${ext}` } } }))
+        );
+        expect(edited.kind, ext).toBe('file');
+        if (edited.kind === 'file') {
+          const after = await readMetadata(edited.buffer, `sample.${ext}`);
+          expect(after.EXIF, ext).toMatchObject({ Artist: `Artist ${ext}`, Copyright: `Copy ${ext}`, ImageDescription: `New ${ext}` });
+          expect(after.XMP, ext).toMatchObject({ Title: `Keep XMP ${ext}` });
+        }
+      }
 
       const pdfUnsupportedForm = new FormData();
       pdfUnsupportedForm.append('files', new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' }), 'report.pdf');

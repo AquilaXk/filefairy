@@ -717,7 +717,9 @@ export async function dispatchSyncMetadataInspection(
   const safeName = sanitizeNodeOutputFilename(params.filename, 'input.bin');
   const tempInputKey = stagedInputKey(params.userId, `${jobId}_${safeName}`);
   const sourceFormat = webToolResourceFormat('edit-metadata', params.filename);
-  const resourceClass = resolveResourceClass(sourceFormat, sourceFormat, params.buffer.length, {});
+  // Metadata inspection runs ffprobe header reads only, so video probes use the CPU lane instead of requiring a GPU worker.
+  const probeFormat = sourceFormat === 'mp4' ? 'mp3' : sourceFormat;
+  const resourceClass = resolveResourceClass(probeFormat, probeFormat, params.buffer.length, {});
   const targetQueue = getQueueForResourceClass(resourceClass);
   const inputKeys: string[] = [];
   let enqueued = false;

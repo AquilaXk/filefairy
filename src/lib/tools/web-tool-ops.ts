@@ -14,6 +14,7 @@ import {
   signPdf,
 } from '../conversions/pdf-postprocess/sign';
 import type { MetadataReport } from '../jobs/metadata/read';
+import { MetadataFieldError } from '../jobs/metadata/errors';
 import { writeMetadata } from '../jobs/metadata/write';
 import { dispatchEngine } from '../queue/dispatch-engine';
 import { thumbnailPlan } from '../queue/graph/thumbnail-node';
@@ -495,11 +496,20 @@ export function normalizeWebToolMetadataEdits(filename: string, edits: MetadataE
     const rule = key.includes(':') ? undefined : metadataAliasRuleOf(ext, key);
     if (rule) {
       const existing = existingKeyMatch(edits, rule.matchCanonical);
-      if (!existing.found) {
-        normalized[rule.targetKey] = value;
-        continue;
+      if (existing.found) {
+        if (metadataValuesEqual(existing.value, value)) continue;
+        throw new MetadataFieldError(
+          `Conflicting metadata fields: "${key}" maps to "${rule.targetKey}", which already has a different value.`
+        );
       }
-      if (metadataValuesEqual(existing.value, value)) continue;
+      if (Object.hasOwn(normalized, rule.targetKey)) {
+        if (metadataValuesEqual(normalized[rule.targetKey], value)) continue;
+        throw new MetadataFieldError(
+          `Conflicting metadata fields: "${key}" maps to "${rule.targetKey}", which already has a different value.`
+        );
+      }
+      normalized[rule.targetKey] = value;
+      continue;
     }
     normalized[key] = value;
   }
@@ -690,16 +700,34 @@ function prefillPlanOf(report: MetadataReport): { keys: readonly string[]; group
   return { keys: EDITABLE_METADATA_KEYS, groups: FALLBACK_READ_GROUPS };
 }
 
+function lookupGroupCandidate(group: Record<string, unknown>, candidates: readonly string[]): unknown {
+  for (const name of candidates) {
+    if (group[name] !== undefined) return group[name];
+    const lower = name.toLowerCase();
+    if (group[lower] !== undefined) return group[lower];
+  }
+  const lowerEntries = new Map<string, unknown>();
+  for (const [key, value] of Object.entries(group)) {
+    const lower = key.toLowerCase();
+    if (!lowerEntries.has(lower)) lowerEntries.set(lower, value);
+  }
+  for (const name of candidates) {
+    const matched = lowerEntries.get(name.toLowerCase());
+    if (matched !== undefined) return matched;
+  }
+  return undefined;
+}
+
 function prefillCandidateValue(groupName: string, group: Record<string, unknown>, fieldKey: string): unknown {
-  const lowerKey = fieldKey.toLowerCase();
   if (fieldKey === 'Description') {
-    if (groupName === 'EXIF') return group.ImageDescription ?? group.Description ?? group.description;
-    return group.Description ?? group.description ?? group.ImageDescription ?? group.Comment ?? group.comment;
+    const candidates = groupName === 'EXIF' ? ['ImageDescription', 'Description'] : ['Description', 'ImageDescription', 'Comment'];
+    return lookupGroupCandidate(group, candidates);
   }
   if (fieldKey === 'Author') {
-    return group.Author ?? group.author ?? (groupName === 'PDF' ? group.Creator : undefined);
+    const candidates = groupName === 'PDF' ? ['Author', 'Creator'] : ['Author'];
+    return lookupGroupCandidate(group, candidates);
   }
-  return group[fieldKey] ?? group[lowerKey];
+  return lookupGroupCandidate(group, [fieldKey]);
 }
 
 /** Extracts format-writable string metadata fields from a `MetadataReport` for `/edit-metadata` form prefill. */

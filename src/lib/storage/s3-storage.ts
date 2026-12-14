@@ -64,10 +64,15 @@ function partsToComplete(uploadId: string, stored: readonly StoredPart[], expect
     throw new Error(`Cannot complete multipart upload with zero parts: ${uploadId}`);
   }
   const byNumber = new Map(stored.map((part) => [part.partNumber, part] as const));
+  const seen = new Set<number>();
   return expectedParts
     .map((listed) => {
       const part = byNumber.get(listed?.partNumber);
       if (!part) throw new Error(`Missing part number ${listed?.partNumber} in multipart upload session: ${uploadId}`);
+      if (seen.has(part.partNumber)) {
+        throw new Error(`Part number ${part.partNumber} is listed twice in multipart upload session: ${uploadId}`);
+      }
+      seen.add(part.partNumber);
       if (listed.etag !== undefined && listed.etag !== '') {
         if (typeof listed.etag !== 'string' || stripEtagQuotes(listed.etag) !== stripEtagQuotes(part.etag)) {
           throw new Error(`ETag mismatch for part number ${listed.partNumber}: expected ${String(listed.etag)}, got ${part.etag}`);

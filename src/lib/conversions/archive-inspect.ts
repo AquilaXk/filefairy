@@ -41,7 +41,7 @@ import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { SEVEN_ZIP_LISTING_TIMEOUT_MS, archiveFailureStderr, isArchivePasswordError, isArchivePasswordFailure, sevenZipReadPasswordInput } from './archive-password';
 import { readSandboxOutputIfPresent } from '../security/sandbox-output';
 import { ARCHIVE_SECURITY_LIMITS, ZIP_PACKAGE_SOURCES, assertArchiveFileCount, extractZipArchive, get7zBinaryPath, gunzipStreamingWithLimits, unreadableArchiveSource, zipEntriesWithFolders } from './archive-common';
-import { multiVolumeMessage, nextVolumeName, nextVolumeNameFromHeader, printableEntryName } from './archive-refusal-reasons';
+import { multiVolumeMessage, nextVolumeName, nextVolumeNameFromHeader } from './archive-refusal-reasons';
 import { readTarEntries } from './archive-tar';
 import { extract7zArchiveAsync } from './archive-sevenzip';
 
@@ -394,8 +394,57 @@ function inspectTarBuffer(buffer: Buffer, format = 'tar'): InspectionBody {
 }
 
 const MISSING_VOLUME_OUTPUT_PATTERN = /^ERROR\s*[=:]\s*Missing volume\s*:\s*(.+)$/m;
+const RAR4_MAIN_FLAG_VOLUME = 0x0001;
 const RAR4_FILE_FLAG_SPLIT_BEFORE = 0x0001;
 const RAR4_FILE_FLAG_SPLIT_AFTER = 0x0002;
+const RAR4_END_FLAG_NEXT_VOLUME = 0x0001;
+const RAR5_HEADER_TYPE_MAIN = 1;
+const RAR5_HFL_EXTRA = 0x0001;
+const RAR5_HFL_DATA = 0x0002;
+const RAR5_AFL_VOLUME = 0x0001;
+const RAR5_AFL_VOLNUMBER = 0x0002;
+const RAR5_VINT_MAX_BYTES = 10;
+
+function readRar5Vint(buffer: Buffer, offset: number): { value: number; nextOffset: number } | null {
+  let value = 0;
+  let shift = 0;
+  const limit = Math.min(buffer.length, offset + RAR5_VINT_MAX_BYTES);
+  for (let i = offset; i < limit; i++) {
+    const byte = buffer[i];
+    if (shift < 49) value += (byte & 0x7f) * 2 ** shift;
+    if ((byte & 0x80) === 0) return { value, nextOffset: i + 1 };
+    shift += 7;
+  }
+  return null;
+}
+
+/** Whether a RAR 4.x or RAR 5.x main archive header declares a multi-volume set, and whether it is a later volume. */
+function rarHeaderVolumeKind(buffer: Buffer): 'first-or-unspecified' | 'later' | null {
+  if (isRar4Buffer(buffer) && buffer.length >= 14 && buffer[9] === 0x73) {
+    return (buffer.readUInt16LE(10) & RAR4_MAIN_FLAG_VOLUME) !== 0 ? 'first-or-unspecified' : null;
+  }
+  if (!isRar5Buffer(buffer) || buffer.length < 16) return null;
+  const headerSize = readRar5Vint(buffer, 12);
+  if (!headerSize) return null;
+  const headerType = readRar5Vint(buffer, headerSize.nextOffset);
+  if (!headerType || headerType.value !== RAR5_HEADER_TYPE_MAIN) return null;
+  const headerFlags = readRar5Vint(buffer, headerType.nextOffset);
+  if (!headerFlags) return null;
+  let pos = headerFlags.nextOffset;
+  if ((headerFlags.value & RAR5_HFL_EXTRA) !== 0) {
+    const extra = readRar5Vint(buffer, pos);
+    if (!extra) return null;
+    pos = extra.nextOffset;
+  }
+  if ((headerFlags.value & RAR5_HFL_DATA) !== 0) {
+    const data = readRar5Vint(buffer, pos);
+    if (!data) return null;
+    pos = data.nextOffset;
+  }
+  const archiveFlags = readRar5Vint(buffer, pos);
+  if (!archiveFlags || (archiveFlags.value & RAR5_AFL_VOLUME) === 0) return null;
+  return (archiveFlags.value & RAR5_AFL_VOLNUMBER) !== 0 ? 'later' : 'first-or-unspecified';
+}
 
 function missingVolumeErrorFromListing(
   listed: ReadonlyArray<{ splitAfter?: boolean; splitBefore?: boolean }>,
@@ -408,19 +457,22 @@ function missingVolumeErrorFromListing(
   };
   const message = multiVolumeMessage(listed, resolveNext);
   if (message === null) return null;
-  return new MissingVolumeError(resolveNext() ?? '', message);
+  return new MissingVolumeError(cached ?? '', message);
 }
 
 function missingVolumeErrorFrom7zFailure(
   err: unknown,
+  buffer: Buffer,
   archivePath: string,
   filename: string | undefined
 ): MissingVolumeError | null {
   const printed = (err as { stdout?: unknown } | null)?.stdout;
   const stdoutText = typeof printed === 'string' || Buffer.isBuffer(printed) ? printed.toString() : '';
+  let parsedEntries = 0;
   if (stdoutText.length > 0) {
     try {
       const listed = parse7zTechnicalListing(stripSevenZipPasswordPrompt(stdoutText));
+      parsedEntries = listed.length;
       const fromListing = missingVolumeErrorFromListing(listed, () => nextVolumeName(archivePath, filename));
       if (fromListing !== null) return fromListing;
     } catch {
@@ -428,15 +480,21 @@ function missingVolumeErrorFrom7zFailure(
     }
   }
   const stderrText = archiveFailureStderr(err);
-  const match = MISSING_VOLUME_OUTPUT_PATTERN.exec(stderrText) ?? MISSING_VOLUME_OUTPUT_PATTERN.exec(stdoutText);
-  if (!match) return null;
-  const expectedNext = nextVolumeName(archivePath, filename);
-  const reportedLeaf = printableEntryName(path.basename(match[1].trim()));
-  const missingName = expectedNext ?? (reportedLeaf && !/^archive\.r\d{2}$/i.test(reportedLeaf) ? reportedLeaf : '');
-  const detail = missingName
-    ? `Could not read the archive: it is part of a multi-volume set and the next volume, ${missingName}, is not part of the upload; upload all parts together as one archive.`
-    : 'Could not read the archive: it is part of a multi-volume set and the other parts are not part of the upload; upload all parts together as one archive.';
-  return new MissingVolumeError(missingName, detail);
+  const hasMissingVolumeLine = MISSING_VOLUME_OUTPUT_PATTERN.test(stderrText) || MISSING_VOLUME_OUTPUT_PATTERN.test(stdoutText);
+  if (hasMissingVolumeLine) {
+    // 7-Zip sees only our scratch basename `archive.<ext>`, so derive the user-facing next name strictly from `filename`.
+    return missingVolumeErrorFromListing([{ splitAfter: true }], () => nextVolumeName(archivePath, filename));
+  }
+  if (parsedEntries > 0 && stderrText.trim() === '') {
+    // `-ba` suppresses the archive header block where 7-Zip prints `ERROR = Missing volume`; a multi-volume RAR
+    // whose entries happen not to straddle the volume boundary still exits non-zero with a clean listing and empty stderr.
+    const volumeKind = rarHeaderVolumeKind(buffer);
+    if (volumeKind !== null) {
+      const marker = volumeKind === 'later' ? { splitBefore: true } : { splitAfter: true };
+      return missingVolumeErrorFromListing([marker], () => nextVolumeNameFromHeader(buffer, filename));
+    }
+  }
+  return null;
 }
 
 function parse7zListingEntries(
@@ -519,7 +577,7 @@ async function inspectArchiveVia7zCli(
       if (isArchivePasswordFailure(archiveFailureStderr(err))) {
         throw new ArchiveEncryptedHeaderError('Archive header is encrypted and requires a password to inspect entries.');
       }
-      const missingVolume = missingVolumeErrorFrom7zFailure(err, archivePath, filename);
+      const missingVolume = missingVolumeErrorFrom7zFailure(err, buffer, archivePath, filename);
       if (missingVolume !== null) throw missingVolume;
       const errMsg = err instanceof Error ? err.message : String(err);
       recordEngineOutput('7-Zip', 'inspect', archiveFailureStderr(err) || errMsg);
@@ -675,6 +733,7 @@ async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: Abor
   const splitFlags: Array<{ splitAfter?: boolean; splitBefore?: boolean }> = [];
   let isArchiveEncrypted = false;
   let sawEndArc = false;
+  let hasNextVolumeEnd = false;
 
   while (offset + 7 <= buffer.length) {
     const block = readRar4BlockHeader(buffer, offset);
@@ -692,6 +751,9 @@ async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: Abor
     }
     if (block.headType === 0x7b) {
       sawEndArc = true;
+      if ((block.headFlags & RAR4_END_FLAG_NEXT_VOLUME) !== 0) {
+        hasNextVolumeEnd = true;
+      }
       break;
     }
 
@@ -732,7 +794,11 @@ async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: Abor
     }
   }
 
-  const missingVolume = missingVolumeErrorFromListing(splitFlags, () => nextVolumeNameFromHeader(buffer, filename));
+  const missingVolume =
+    missingVolumeErrorFromListing(splitFlags, () => nextVolumeNameFromHeader(buffer, filename)) ??
+    (hasNextVolumeEnd && rarHeaderVolumeKind(buffer) !== null
+      ? missingVolumeErrorFromListing([{ splitAfter: true }], () => nextVolumeNameFromHeader(buffer, filename))
+      : null);
   if (missingVolume !== null) throw missingVolume;
 
   if (entries.length === 0 && !sawEndArc) {
