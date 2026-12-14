@@ -23,7 +23,7 @@ const LIST_DEADLINE_MS = 15_000;
 /** Lists up to 100 files under a user-owned saved BYOS storage credential for the web file picker. */
 export async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/storage/byos/list';
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(

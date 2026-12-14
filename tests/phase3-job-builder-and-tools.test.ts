@@ -931,8 +931,9 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
         name: 'BYOS Intruder',
         tier: 'paid',
       });
-      const ownerKey = (await redisKeyStore.generateApiKey(owner.id, 'owner-k', { scopes: ['convert:read'] })).secretKey;
-      const intruderKey = (await redisKeyStore.generateApiKey(intruder.id, 'intruder-k', { scopes: ['convert:read'] })).secretKey;
+      const readOnlyOwnerKey = (await redisKeyStore.generateApiKey(owner.id, 'owner-read', { scopes: ['convert:read'] })).secretKey;
+      const ownerKey = (await redisKeyStore.generateApiKey(owner.id, 'owner-k', { scopes: ['convert:write'] })).secretKey;
+      const intruderKey = (await redisKeyStore.generateApiKey(intruder.id, 'intruder-k', { scopes: ['convert:write'] })).secretKey;
 
       const s3CredId = await credentialsVault.store(
         owner.id,
@@ -951,6 +952,27 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
         { type: 'http', url: 'https://example.com/file.pdf' },
         { name: 'HTTP Only' }
       );
+
+      // Least privilege: convert:read-only API keys cannot enumerate or import private BYOS storage
+      const readOnlyList = await byosListPost(
+        new NextRequest('http://localhost/api/storage/byos/list', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${readOnlyOwnerKey}` },
+          body: JSON.stringify({ credentialId: s3CredId, prefix: 'incoming/' }),
+        })
+      );
+      expect(readOnlyList.status).toBe(403);
+      expect((await readOnlyList.json()).detail).toContain('convert:write');
+
+      const readOnlyImport = await byosImportPost(
+        new NextRequest('http://localhost/api/storage/byos/import', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${readOnlyOwnerKey}` },
+          body: JSON.stringify({ credentialId: s3CredId, key: 'incoming/invoice.pdf' }),
+        })
+      );
+      expect(readOnlyImport.status).toBe(403);
+      expect((await readOnlyImport.json()).detail).toContain('convert:write');
 
       const listRes = await byosListPost(
         new NextRequest('http://localhost/api/storage/byos/list', {

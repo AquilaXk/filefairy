@@ -26,7 +26,7 @@ const IMPORT_DEADLINE_MS = 30_000;
 /** Downloads one file from a user-owned saved BYOS storage credential under strict byte bounds for the web workbench. */
 export const POST = admittingNewFiles(async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/storage/byos/import';
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
