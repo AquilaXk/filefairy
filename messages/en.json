@@ -1663,7 +1663,7 @@
       "prefixLabel": "Prefix (optional)",
       "directoryLabel": "Directory (optional)",
       "optionsJsonLabel": "Task options JSON (optional)",
-      "optionsJsonPlaceholder": "'{\"quality\": 85}'"
+      "optionsJsonPlaceholder": "e.g. {sample}"
     },
     "run": {
       "button": "Run Job",
