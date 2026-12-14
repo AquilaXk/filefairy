@@ -32,3 +32,8 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 - Engine choice, second step (entries 267, 543, and 545): install a second engine version when a pair needs it.
 - Rare samples: WP Greek accented letters (DWG before R13 and Word Wingdings check boxes resolved in entry 550; expanded search across public document corpora, office test suites, and web archives in entry 557 still found no real public document with WordPerfect Character Set 8 accented Greek codes `>= 0x55` to confirm WP5 vs WP6 ordering).
 - Run the first event credit campaign on or after 2026-12-13 (terms version naming event credits takes effect).
+- Extend `/job-builder` with the remaining 19 named-task operations (10 `pdf.*` operations, `import/upload`, BYOS `import/{s3,gcs,azure-blob,sftp,webdav,swift}`, `archive/extract`, and `media.package`) and a saved BYOS `credential_ref` selector backed by `GET /api/v1/storage/credentials`.
+- Wire `ResultPreviewModal` into web tool results (`ResultRow` in `src/components/tools/ToolPageView.tsx`) and dashboard converted files (`JobsHistoryPanel.tsx`).
+- Add dedicated web tool pages for `media.package` (HLS and DASH packaging) and `pdf.reorder-pages`, plus optional image/video watermark web tools and `/edit-metadata` prefill via `readMetadata`.
+- Add a saved BYOS cloud-storage file picker to `FileSourceButton.tsx` without external OAuth.
+- Expand `sdk/cli` subcommands (`presets`, `watched-sources`, `storage-credentials`, `sandbox-hashes`, `archives inspect`, `ocr-languages`) and add official SDKs for Go, PHP, Java, Ruby, and .NET.
