@@ -955,6 +955,109 @@ esac
     });
   });
 
+  describe('orphaned main tag recovery in the promote newer step', () => {
+    const newerStep = workflow.jobs.promote.steps.find((step) => step.id === 'newer');
+    const sandboxes: string[] = [];
+
+    afterAll(() => {
+      for (const dir of sandboxes) rmSync(dir, { recursive: true, force: true });
+    });
+
+    const runNewer = (opts: { shallow?: boolean; behindOrigin?: boolean; currentMain: 'older' | 'newer' | 'orphaned' }) => {
+      const sandbox = mkdtempSync(path.join(tmpdir(), 'promote-newer-'));
+      sandboxes.push(sandbox);
+      const remote = path.join(sandbox, 'remote.git');
+      const work = path.join(sandbox, 'work');
+      const bin = path.join(sandbox, 'bin');
+      const output = path.join(sandbox, 'github-output');
+      mkdirSync(bin);
+
+      const git = (cwd: string, args: string[]) => {
+        const res = spawnSync('git', args, {
+          cwd,
+          encoding: 'utf-8',
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: 'Test',
+            GIT_AUTHOR_EMAIL: 'test@example.com',
+            GIT_COMMITTER_NAME: 'Test',
+            GIT_COMMITTER_EMAIL: 'test@example.com',
+          },
+        });
+        if (res.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
+        return res.stdout.trim();
+      };
+
+      git(sandbox, ['init', '--bare', remote]);
+      git(sandbox, ['clone', remote, work]);
+      git(work, ['checkout', '-b', 'main']);
+      mkdirSync(path.join(work, 'scripts'), { recursive: true });
+      writeFileSync(path.join(work, 'scripts/ci-commit-gate.sh'), read('scripts/ci-commit-gate.sh'));
+      git(work, ['add', 'scripts/ci-commit-gate.sh']);
+      git(work, ['commit', '-m', 'Initial commit']);
+      const firstSha = git(work, ['rev-parse', 'HEAD']);
+      writeFileSync(path.join(work, 'a.txt'), 'v2\n');
+      git(work, ['add', 'a.txt']);
+      git(work, ['commit', '-m', 'Second commit']);
+      const secondSha = git(work, ['rev-parse', 'HEAD']);
+      git(work, ['push', '-u', 'origin', 'main']);
+
+      const targetRepo = opts.shallow ? path.join(sandbox, 'shallow') : work;
+      if (opts.shallow) {
+        git(sandbox, ['clone', '--depth=1', `file://${remote}`, targetRepo]);
+      }
+
+      const githubSha = opts.behindOrigin ? firstSha : secondSha;
+      let currentSha: string;
+      if (opts.currentMain === 'older') currentSha = firstSha;
+      else if (opts.currentMain === 'newer') currentSha = secondSha;
+      else currentSha = 'd'.repeat(40);
+
+      writeFileSync(
+        path.join(bin, 'docker'),
+        `#!/usr/bin/env bash
+printf '{"config":{"Labels":{"org.opencontainers.image.revision":"%s"}}}\\n' "${currentSha}"
+`
+      );
+      chmodSync(path.join(bin, 'docker'), 0o755);
+      writeFileSync(output, '');
+
+      const res = spawnSync('bash', ['-c', newerStep?.run ?? 'exit 99'], {
+        cwd: targetRepo,
+        encoding: 'utf-8',
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH ?? ''}`,
+          WEB_REPO: 'ghcr.io/aquilaxk/easyconvert-web',
+          GITHUB_SHA: githubSha,
+          GITHUB_OUTPUT: output,
+        },
+        timeout: 15_000,
+      });
+      return { status: res.status, stdout: res.stdout, stderr: res.stderr, output: readFileSync(output, 'utf-8').trim() };
+    };
+
+    it('skips promotion when main already names a newer commit on origin/main', () => {
+      const res = runNewer({ behindOrigin: true, currentMain: 'newer' });
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.output).toBe('skip=true');
+    });
+
+    it('advances main when current main is an orphaned commit absent from a full clone and GITHUB_SHA is origin/main tip', () => {
+      const res = runNewer({ currentMain: 'orphaned' });
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.output).toBe('skip=false');
+      expect(res.stdout).toContain('orphaned commit');
+    });
+
+    it('fails closed with exit 2 for an orphaned main commit when GITHUB_SHA is behind origin/main or the clone is shallow', () => {
+      const behind = runNewer({ behindOrigin: true, currentMain: 'orphaned' });
+      expect(behind.status).toBe(2);
+      const shallow = runNewer({ shallow: true, currentMain: 'orphaned' });
+      expect(shallow.status).toBe(2);
+    });
+  });
+
   it('starts the web image with the non-userns hardening of the web service in the production compose file', () => {
     const boot = read('scripts/boot-web-image.sh');
     const webService = compose.services.web;

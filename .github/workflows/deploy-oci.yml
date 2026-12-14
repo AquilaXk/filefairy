@@ -303,7 +303,8 @@ jobs:
 
       # A newer commit may have become main while this one waited. Its images were promoted after the check of its own commit, so main
       # stays with it. The history is fetched again right before the check, since the clone is as old as the wait, and an unreadable
-      # main tag fails the job: it is not the same as having none.
+      # main tag fails the job: it is not the same as having none. When main names an orphaned commit absent from a full clone after a
+      # history rewrite, only the current tip of origin/main may advance main (docs/policy-decisions.md, entry 576).
       - name: Find out whether a newer build is already main
         id: newer
         run: |
@@ -317,6 +318,16 @@ jobs:
             case "$behind" in
               0) skip=true; echo "main already names the build of the newer commit $current: this build stays under sha-$GITHUB_SHA" ;;
               1) ;;
+              2)
+                if [ "$(git rev-parse --is-shallow-repository)" = "false" ] \
+                  && git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
+                  && ! git cat-file -e "$current^{commit}" 2>/dev/null \
+                  && [ "$(git rev-parse refs/remotes/origin/main)" = "$GITHUB_SHA" ]; then
+                  echo "main names orphaned commit $current absent from full history; advancing main to current origin/main $GITHUB_SHA"
+                else
+                  exit "$behind"
+                fi
+                ;;
               *) exit "$behind" ;;
             esac
           fi

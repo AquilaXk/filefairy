@@ -624,6 +624,7 @@ Security
 573. [Expand Job Builder to all 39 named-task operations, wire inline result previews, add four web tools with metadata prefill, add a saved BYOS browser file picker, and extend CLI resource subcommands](#573-expand-job-builder-to-all-39-named-task-operations-wire-inline-result-previews-add-four-web-tools-with-metadata-prefill-add-a-saved-byos-browser-file-picker-and-extend-cli-resource-subcommands)
 574. [Add zero-dependency official SDKs for Go, PHP, Java, Ruby, and .NET with method parity and upload/crypto bounds](#574-add-zero-dependency-official-sdks-for-go-php-java-ruby-and-net-with-method-parity-and-uploadcrypto-bounds)
 575. [Gate Job Builder credential fetches on viewer session, fail closed in archive inspection, parse HTTP URL pathnames in job graphs, and scale weekly regression shards to 24 with a 90-minute timeout](#575-gate-job-builder-credential-fetches-on-viewer-session-fail-closed-in-archive-inspection-parse-http-url-pathnames-in-job-graphs-and-scale-weekly-regression-shards-to-24-with-a-90-minute-timeout)
+576. [Allow full-clone origin/main tip to recover an orphaned GHCR main tag in deploy-oci promote](#576-allow-full-clone-originmain-tip-to-recover-an-orphaned-ghcr-main-tag-in-deploy-oci-promote)
 
 ---
 
@@ -16896,3 +16897,22 @@ Security
   - **Using a regex instead of WHATWG `URL` in `extractExtension`**: Rejected because ad-hoc URL regexes mishandle userinfo, ports, IPv6 literals, and `#` before `?`.
 - **Verified by**: `tests/file-source-menu.test.ts`, `tests/request-body-limit.test.ts`, `tests/phase3-dashboard-and-preview.test.ts`, `tests/a11y-axe.test.ts`, `tests/archive-create-extract-inspect.test.ts`, `tests/archive-inspect-malformed-input.test.ts`, `tests/archive-inspection-unsafe-report.test.ts`, `tests/archive-unsafe-entry-names.test.ts`, `tests/archive-tar-posix-hardening.test.ts` (with GNU tar), `tests/archive-inspection-lzip-lzop.test.ts`, `tests/parser-bit-hardening.test.ts`, `tests/graph-validator-ssot.test.ts`, `tests/named-tasks.test.ts`, `tests/named-task-jobs.test.ts`, `tests/regression-corpus-workflow.test.ts`, `tests/regression-corpus-manifest-real.test.ts`, `tests/regression-corpus-schedule.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-test-shards.test.ts`, `tests/ci-parity-families.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npx tsc --noEmit`, `npm run lint`, `npm run guard:anti-cheat`, `npm run guard:policy-decisions`, `scripts/guard-code-smells.ts --check-base`, `scripts/ci-parity-families.mjs`, and diff-scoped `jscpd`.
 - **Revisit when**: Weekly regression corpus job times approach 60 minutes per shard at 24 shards, or when RAR5 pure-TS inspection is implemented.
+
+---
+
+## 576. Allow full-clone origin/main tip to recover an orphaned GHCR main tag in deploy-oci promote
+
+- **Status**: Implemented (follow-up to entry 243), decided 2026-12-14 (QA request: resolve remaining post-deploy follow-up work).
+- **Decision**:
+  - Keep `scripts/ci-commit-gate.sh is-behind` strictly fail-closed (exit `2` when either commit is missing from the clone).
+  - In `.github/workflows/deploy-oci.yml` (`promote` job, step `newer`), allow recovery from exit `2` only when all four conditions hold after `git fetch --no-tags origin main`: (1) `git rev-parse --is-shallow-repository` is `false`, (2) `GITHUB_SHA` exists in the clone, (3) `current` does not exist in the clone (orphaned pre-rewrite commit), and (4) `git rev-parse origin/main` equals `GITHUB_SHA`. Otherwise exit `2` fail-closed.
+- **Why**:
+  - After the repository history rewrite (`4b651490`), the existing GHCR `:main` tag still pointed to orphaned commit `d52bb9313b9b2b77cc425362c5a0e27bfcee5c2a`, causing `is-behind` to exit `2` on every push to `main` (`49221949734`).
+  - Requiring a full clone plus exact equality between `GITHUB_SHA` and `origin/main` guarantees an older queued push or shallow clone can never overwrite a newer `:main` build, while letting the latest CI-verified `origin/main` push heal the orphaned `:main` tag automatically.
+  - Three-tier open-source evaluation: Tier 1 (standard Git CLI plumbing `git rev-parse --is-shallow-repository` and `git cat-file -e`), Tier 2 (reuses `scripts/ci-commit-gate.sh` unchanged), Tier 3 (minimal 9-line shell guard in `deploy-oci.yml`).
+- **Trade-offs**:
+  - If two pushes land rapidly while `:main` still names an orphaned commit, the earlier push exits `2` and only the current `origin/main` tip promotes `:main`, which is the desired monotonic outcome.
+- **Alternatives rejected**:
+  - **Making `ci-commit-gate.sh is-behind` return `1` for any missing commit**: Rejected because shallow clones or un-fetched histories must remain fail-closed (`tests/ci-commit-gate.test.ts`).
+- **Verified by**: `tests/oci-deploy.test.ts`, `tests/ci-commit-gate.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-parity-families.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run typecheck`, `npm run lint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, and `scripts/guard-code-smells.ts --check-base`.
+- **Revisit when**: Registry promotion moves to an immutable release-manifest index independent of mutable `:main` tags.
