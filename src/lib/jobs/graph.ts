@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { getFormatByExtension, unsupportedPairGuidance } from '@/lib/registry';
+import { compoundFormatExtensionOf } from '@/lib/uploaded-source-format';
 import { canConvertPair, resolveTaskDrivenTargetDef } from '@/lib/conversions/route-formats';
 import { isInlineInputKey } from '@/lib/storage/key-namespace';
 import { assertAllowedLibreOfficeFilter } from '@/lib/conversions/pdf-export-options';
@@ -159,6 +160,8 @@ function extractExtension(target: string | undefined): string | undefined {
   } else {
     clean = trimmed.split('?')[0].split('#')[0];
   }
+  const compound = compoundFormatExtensionOf(clean);
+  if (compound) return compound;
   const ext = path.extname(clean).replace(/^\./, '').toLowerCase().trim();
   return ext || undefined;
 }

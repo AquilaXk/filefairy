@@ -834,16 +834,34 @@ function graphHasCapture(graph: JobGraph): boolean {
   return Object.values(normalizeGraphNodes(graph)).some((node) => node.op === 'capture.website');
 }
 
+function explicitGraphInputFormat(nodes: Readonly<Record<string, { inputFormat?: unknown }>>): FormatDefinition | undefined {
+  for (const node of Object.values(nodes)) {
+    if (typeof node.inputFormat === 'string' && node.inputFormat.trim() !== '') {
+      const def = getFormatByExtension(node.inputFormat.trim().replace(/^\./, '').toLowerCase());
+      if (def) return def;
+    }
+  }
+  return undefined;
+}
+
 function graphSourceWithoutFile(graph: JobGraph, originalFilename: string): { sourceDef: FormatDefinition | undefined; originalFilename: string } {
-  const remote = remoteImportPath(normalizeGraphNodes(graph));
-  if (remote) {
+  const nodes = normalizeGraphNodes(graph);
+  const remote = remoteImportPath(nodes);
+  if (remote && !remote.endsWith('/')) {
     return {
-      sourceDef: getFormatByExtension(path.extname(remote).replace(/^\./, '').toLowerCase()),
+      sourceDef: detectUploadedSourceFormat(remote) ?? explicitGraphInputFormat(nodes),
       originalFilename: originalFilename || path.basename(remote) || 'remote_file',
     };
   }
+  const explicit = explicitGraphInputFormat(nodes);
+  if (explicit) {
+    return {
+      sourceDef: explicit,
+      originalFilename: originalFilename || 'remote_file',
+    };
+  }
   if (graphHasCapture(graph)) return { sourceDef: getFormatByExtension('html'), originalFilename: originalFilename || 'page.html' };
-  return { sourceDef: undefined, originalFilename };
+  return { sourceDef: undefined, originalFilename: originalFilename || (hasRemoteImport(nodes) ? 'remote_file' : '') };
 }
 
 function fixedNodeTargetFormat(nodes: ReturnType<typeof normalizeGraphNodes>[string][]): string {

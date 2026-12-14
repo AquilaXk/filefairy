@@ -189,7 +189,8 @@ export function remoteImportPath(
 function linkPath(url: unknown): string | undefined {
   if (typeof url !== 'string') return undefined;
   try {
-    return new URL(url).pathname;
+    const { pathname } = new URL(url);
+    return pathname.endsWith('/') ? undefined : pathname;
   } catch {
     return undefined;
   }

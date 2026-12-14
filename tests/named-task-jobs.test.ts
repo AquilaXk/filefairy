@@ -333,6 +333,53 @@ describe('a named task graph that is refused', () => {
     expect(status).toBe(422);
     expect(problem.invalidParams).toEqual([{ name: 'tasks', reason: 'cannot be combined with graph' }]);
   });
+
+  it('handles import/url root and directory URLs without misclassifying host TLDs or trailing-slash segments as file formats', async () => {
+    const who = await caller();
+    for (const url of ['https://example.com/', 'https://example.com', 'https://example.ai/', 'https://example.md?q=1', 'https://example.ps/#frag', 'https://example.com/docs.pdf/']) {
+      const noFmtRes = await post(who.authorization, {
+        tasks: {
+          imp: { operation: 'import/url', url },
+          conv: { operation: 'convert', input: 'imp', output_format: 'pdf' },
+          exp: { operation: 'export/url', input: ['conv'] },
+        },
+      });
+      const noFmtBody = await noFmtRes.json();
+      expect(noFmtRes.status, url).toBe(400);
+      expect(noFmtBody.detail, url).toContain('Could not identify source format');
+
+      const explicitRes = await post(who.authorization, {
+        tasks: {
+          imp: { operation: 'import/url', url },
+          conv: { operation: 'convert', input: 'imp', input_format: 'html', output_format: 'pdf' },
+          exp: { operation: 'export/url', input: ['conv'] },
+        },
+      });
+      const explicitBody = await explicitRes.json();
+      expect(explicitRes.status, url).toBe(202);
+      expect(explicitBody.sourceFormat, url).toBe('html');
+    }
+
+    const pdfUrlRes = await post(who.authorization, {
+      tasks: {
+        imp: { operation: 'import/url', url: 'https://example.com/dir/report.pdf?token=1#p=2' },
+        conv: { operation: 'convert', input: 'imp', output_format: 'png' },
+        exp: { operation: 'export/url', input: ['conv'] },
+      },
+    });
+    expect(pdfUrlRes.status).toBe(202);
+    expect(await pdfUrlRes.json()).toMatchObject({ sourceFormat: 'pdf', targetFormat: 'png', originalFilename: 'report.pdf' });
+
+    const tarGzUrlRes = await post(who.authorization, {
+      tasks: {
+        imp: { operation: 'import/url', url: 'https://example.com/dir/bundle.tar.gz?sig=1' },
+        conv: { operation: 'convert', input: 'imp', output_format: 'zip' },
+        exp: { operation: 'export/url', input: ['conv'] },
+      },
+    });
+    expect(tarGzUrlRes.status).toBe(202);
+    expect(await tarGzUrlRes.json()).toMatchObject({ sourceFormat: 'tar.gz', targetFormat: 'zip', originalFilename: 'bundle.tar.gz' });
+  });
 });
 
 describe('the quota of a named task graph', () => {

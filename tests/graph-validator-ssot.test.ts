@@ -157,7 +157,17 @@ describe('source format checks fail closed', () => {
       })
     );
     expect(fromStorageKey.valid).toBe(true);
-    expect(fromStorageKey.inferredOutputFormats?.src).toBe('gz');
+    expect(fromStorageKey.inferredOutputFormats?.src).toBe('tar.gz');
+
+    const fromCompoundUrl = validateJobGraph(
+      graph({
+        src: { op: 'import.url', url: 'https://example.com/releases/bundle.tar.bz2?download=1' },
+        step: { op: 'convert', input: 'src', targetFormat: 'zip' },
+        out: exportOf('step'),
+      })
+    );
+    expect(fromCompoundUrl.valid).toBe(true);
+    expect(fromCompoundUrl.inferredOutputFormats?.src).toBe('tar.bz2');
 
     const fromBase64Name = validateJobGraph(
       graph({
