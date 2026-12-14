@@ -146,7 +146,7 @@ describe('no conversion job is queued without a deadline', () => {
       visit(sf);
     }
 
-    expect(checkedCalls).toBe(9);
+    expect(checkedCalls).toBe(10);
     expect(offenders).toEqual([]);
   });
 

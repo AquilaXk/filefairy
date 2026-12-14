@@ -29,6 +29,7 @@ import { processQueuedArchiveInspection } from '../src/lib/queue/node-processor'
 import { dispatchSyncArchiveInspection, rehydrateQueuedJobFailure } from '../src/lib/queue/wait-for-job';
 import * as workerPresence from '../src/lib/queue/worker-presence';
 import { PROBLEM_TYPE_BASE } from '../src/lib/refusal-codes';
+import * as sandboxLauncher from '../src/lib/security/sandbox-launcher';
 import { storageProvider } from '../src/lib/storage';
 import { S3ObjectStorageService } from '../src/lib/storage/s3-storage';
 import { globalSharedObjects } from '../src/lib/storage/shared-store';
@@ -1014,7 +1015,7 @@ describe('P1-08: POST /api/v1/archives/inspect key authorization, object release
       expect(unsplitProblem.detail).toContain('unsplit.r00');
 
       // 2. Pure-TS RAR4 fallback when 7z is unavailable also throws MissingVolumeError -> 422 #missing-archive-volume.
-      vi.stubEnv('SEVEN_ZIP_PATH', '/nonexistent/7z-missing');
+      vi.stubEnv('P7ZIP_PATH', '/nonexistent/7z-missing');
       const fallbackRes = await postMultipart(rarOldFirst, 'rarfile-rar3-old.rar');
       expect(fallbackRes.status).toBe(422);
       const fallbackProblem = (await fallbackRes.json()) as { type: string; detail: string };
@@ -1046,6 +1047,60 @@ describe('P1-08: POST /api/v1/archives/inspect key authorization, object release
       expect(queuedProblem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
       expect(queuedProblem.title).toBe('Missing Archive Volume');
       expect(queuedProblem.detail).toContain('rarfile-rar3-old.r00');
+    });
+
+    it('classifies RAR5 multi-volume headers and 7z Missing volume errors while rejecting non-volume or truncated RAR5 headers', async () => {
+      const RAR5_SIG = Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00]);
+      const buildRar5Header = (bodyBytes: number[]): Buffer =>
+        Buffer.concat([RAR5_SIG, Buffer.from([0, 0, 0, 0]), Buffer.from(bodyBytes)]);
+
+      const cleanListing = 'Path = entry.txt\nSize = 12\nPacked Size = 12\nSplit Before = -\nSplit After = -\n';
+      const spy = vi.spyOn(sandboxLauncher, 'launchSandboxedBinary');
+      try {
+        // 1. RAR5 first volume with multi-byte vint headerSize, HFL_EXTRA (0x01), HFL_DATA (0x02), and AFL_VOLUME (0x01).
+        const rar5First = buildRar5Header([0x80, 0x01, 0x01, 0x03, 0x04, 0x00, 0x01, 0x00]);
+        spy.mockRejectedValueOnce(Object.assign(new Error('7z exit 2'), { stdout: cleanListing, stderr: '' }));
+        await expect(conversions.inspectArchive(rar5First, { filename: 'photos.part1.rar' })).rejects.toSatisfy(
+          (err: unknown) => err instanceof MissingVolumeError && err.message.includes('photos.part2.rar')
+        );
+
+        // 2. RAR5 later volume (AFL_VOLUME | AFL_VOLNUMBER = 0x03) reports later-part refusal.
+        const rar5Later = buildRar5Header([0x10, 0x01, 0x00, 0x03, 0x01, 0x00]);
+        spy.mockRejectedValueOnce(Object.assign(new Error('7z exit 2'), { stdout: cleanListing, stderr: '' }));
+        await expect(conversions.inspectArchive(rar5Later, { filename: 'photos.part2.rar' })).rejects.toSatisfy(
+          (err: unknown) => err instanceof MissingVolumeError && err.message.includes('later part')
+        );
+
+        // 3. Explicit 7z `ERROR = Missing volume : archive.r00` stderr line derives next volume from caller filename without leaking `archive.r00`.
+        const rar4Single = buildStoredRar4([{ name: 'solo.txt', data: Buffer.from('solo') }]);
+        spy.mockRejectedValueOnce(
+          Object.assign(new Error('7z exit 2'), { stdout: '', stderr: 'ERROR = Missing volume : archive.r00\n' })
+        );
+        await expect(conversions.inspectArchive(rar4Single, { filename: 'archive-real.rar' })).rejects.toSatisfy(
+          (err: unknown) =>
+            err instanceof MissingVolumeError &&
+            err.message.includes('archive-real.r00') &&
+            !err.message.includes('archive.r00')
+        );
+
+        // 4. Non-volume RAR5, non-main header type, short RAR5, and truncated vint payloads fall through to ConversionFailedError.
+        const invalidCases = [
+          buildRar5Header([0x10, 0x01, 0x00, 0x00]), // archiveFlags without AFL_VOLUME
+          buildRar5Header([0x10, 0x02, 0x00, 0x01]), // headerType !== MAIN (1)
+          buildRar5Header([0x80, 0x80, 0x80, 0x80]), // unterminated headerSize vint
+          buildRar5Header([0x10, 0x01, 0x80, 0x80]), // unterminated headerFlags vint
+          buildRar5Header([0x10, 0x01, 0x01, 0x80]), // unterminated HFL_EXTRA vint
+          buildRar5Header([0x10, 0x01, 0x02, 0x80]), // unterminated HFL_DATA vint
+        ];
+        for (const buf of invalidCases) {
+          spy.mockRejectedValueOnce(Object.assign(new Error('7z exit 2'), { stdout: cleanListing, stderr: '' }));
+          await expect(conversions.inspectArchive(buf, { filename: 'corrupt.rar' })).rejects.toBeInstanceOf(
+            ConversionFailedError
+          );
+        }
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     oracleTest(
