@@ -796,7 +796,6 @@ function inferNodeOutputFormat(
     case 'pdf.split-pages':
       checkPdfRequiredInputs(nodeId, op, getTaskDependencies(node), nodeInputFormats, errors);
       return FIXED_OUTPUT_FORMATS['pdf.split-pages'] as string;
-      return FIXED_OUTPUT_FORMATS['pdf.split-pages'] as string;
     case 'thumbnail':
     case 'merge':
     case 'archive.create':
