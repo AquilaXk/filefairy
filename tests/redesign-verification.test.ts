@@ -93,6 +93,7 @@ describe('Redesign & Free Static Architecture Verification', () => {
       { text: 'FileFairy', href: '/' },
       { text: 'Formats', href: '/#format-catalog' },
       { text: 'API Docs', href: '/api-docs' },
+      { text: 'Job Builder', href: '/job-builder' },
       { text: 'Pricing', href: '/pricing' },
       { text: 'Log in', href: '/auth' },
       { text: 'Sign up', href: '/auth?tab=register' },

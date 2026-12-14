@@ -18,7 +18,7 @@ import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
 import { OutboundRequestBlockedError } from '@/lib/security/safe-fetch';
 import { maskServerText } from '@/lib/security/server-paths';
 import { UNATTRIBUTED_CLIENT_KEY } from '@/lib/security/client-ip';
-import { SignedUrlStoreUnavailableError, signedUrlStore } from '@/lib/signed-urls/store';
+import { SignedUrlStoreError, signedUrlStore } from '@/lib/signed-urls/store';
 import { runSignedGraphSynchronously, signedUrlCacheStorageKey } from '@/lib/signed-urls/execute';
 import { validateSignedUrlJob, verifySignedUrlSignature } from '@/lib/signed-urls/verify';
 import { storageProvider } from '@/lib/storage';
@@ -186,7 +186,7 @@ export async function GET(
   try {
     baseWithSecret = await signedUrlStore.getWithSecret(id);
   } catch (err) {
-    if (err instanceof SignedUrlStoreUnavailableError) {
+    if (err instanceof SignedUrlStoreError) {
       return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
     }
     throw err;

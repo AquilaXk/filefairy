@@ -166,7 +166,7 @@ export function SignedUrlsSection({
               <input
                 id="signed-url-ops"
                 type="text"
-                placeholder="import/url, convert, export/url"
+                placeholder={t('allowedOpsPlaceholder')}
                 value={allowedOps}
                 onChange={(event) => setAllowedOps(event.target.value)}
                 className={INPUT_CLASS}
@@ -216,7 +216,9 @@ export function SignedUrlsSection({
                     <td className="py-3 pr-4 font-mono text-xs text-ink-2 break-all">
                       {`/api/v1/signed-urls/${item.id}/run`}
                     </td>
-                    <td className="py-3 pr-4 text-xs text-ink-2 whitespace-nowrap">{item.maxCacheTtlSeconds}s</td>
+                    <td className="py-3 pr-4 text-xs text-ink-2 whitespace-nowrap">
+                      {t('cacheTtlValue', { seconds: item.maxCacheTtlSeconds })}
+                    </td>
                     <td className="py-3 text-right whitespace-nowrap">
                       <button
                         type="button"

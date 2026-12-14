@@ -72,6 +72,7 @@ const RELEVANT_PATHS = [
   'scripts/lib/djvulibre-gates.sh',
   'scripts/avifenc/SOURCE',
   'scripts/verify-imagemagick-policy.sh',
+  'scripts/build-bundles.mjs',
   'scripts/worker-healthcheck.js',
 ];
 const UNRELATED_PATHS = [

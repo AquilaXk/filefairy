@@ -19,6 +19,7 @@ import type { QuotaUsage } from '@/lib/api-keys/types';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
 import { checkSubmittedEngineChoices } from '@/lib/api/engine-choice-check';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { typedFailureProblem } from '@/lib/api/typed-failure-response';
 import { acquireIdempotency, releaseKey, replyUnderKey, type IdempotencyContext } from '@/lib/api/with-idempotency';
@@ -67,17 +68,28 @@ export async function admitPostJobRequest(
   const reply = async (res: NextResponse | Response) =>
     withRateLimitHeaders(withSandboxHeader(await replyUnderKey(idempotencyCtx, res, instanceUri), auth.sandbox), auth.rateLimit);
 
-  const quota = await redisKeyStore.getQuotaUsage(auth.user.id);
-  if (!auth.sandbox && quota.remaining <= 0) {
-    return { refusal: await reply(conversionRefusalResponse(creditsUsedUp(auth.user, quota, 1), instanceUri)) };
-  }
+  try {
+    const quota = await redisKeyStore.getQuotaUsage(auth.user.id);
+    if (!auth.sandbox && quota.remaining <= 0) {
+      return { refusal: await reply(conversionRefusalResponse(creditsUsedUp(auth.user, quota, 1), instanceUri)) };
+    }
 
-  const room = await mayEnqueue(auth.user.id, auth.user.tier);
-  if (!room.allowed) {
-    await releaseKey(idempotencyCtx, instanceUri);
-    return {
-      refusal: withRateLimitHeaders(withSandboxHeader(concurrencyLimitResponse(room.limit, instanceUri), auth.sandbox), auth.rateLimit),
-    };
+    const room = await mayEnqueue(auth.user.id, auth.user.tier);
+    if (!room.allowed) {
+      await releaseKey(idempotencyCtx, instanceUri);
+      return {
+        refusal: withRateLimitHeaders(withSandboxHeader(concurrencyLimitResponse(room.limit, instanceUri), auth.sandbox), auth.rateLimit),
+      };
+    }
+  } catch (err: unknown) {
+    const queueRes = queueErrorResponse(err, instanceUri);
+    if (queueRes) {
+      await releaseKey(idempotencyCtx, instanceUri);
+      return {
+        refusal: withRateLimitHeaders(withSandboxHeader(queueRes, auth.sandbox), auth.rateLimit),
+      };
+    }
+    throw err;
   }
 
   return { auth: auth as ApiAuthResult & { user: User }, idempotencyCtx, reply };

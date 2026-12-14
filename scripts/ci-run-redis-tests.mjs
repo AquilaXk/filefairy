@@ -19,6 +19,7 @@ import {
   serializeLcov,
   summarizeCoverage,
 } from './ci-merge-lcov.mjs';
+import { FILTERED_REDIS_TEST_SUITES, REDIS_TEST_SUITES } from './run-redis-tests.mjs';
 
 const ROOT_DEFAULT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -150,6 +151,16 @@ export function parseRedisScriptCommands(script) {
     throw new LcovMergeError('test:redis script has no commands', EXIT_POLICY_FAILURE);
   }
 
+  if (segments.length === 1) {
+    const tokens = tokenizeCommand(segments[0]);
+    if (tokens.length === 2 && tokens[0] === 'node' && tokens[1] === 'scripts/run-redis-tests.mjs') {
+      return [
+        ...REDIS_TEST_SUITES.map((file) => ['run', file]),
+        ...FILTERED_REDIS_TEST_SUITES.map((entry) => ['run', entry.file, '-t', entry.pattern]),
+      ];
+    }
+  }
+
   return segments.map((segment, index) => {
     const tokens = tokenizeCommand(segment);
     if (tokens.length < 3 || tokens[0] !== 'vitest' || tokens[1] !== 'run') {
@@ -211,6 +222,7 @@ export function parseCliArgs(argv) {
     coverageOut: null,
     root: ROOT_DEFAULT,
     verifyPaths: true,
+    dryRun: false,
   };
 
   const nextValue = (flag, index) => {
@@ -231,12 +243,14 @@ export function parseCliArgs(argv) {
       i += 1;
     } else if (arg === '--no-verify-paths') {
       options.verifyPaths = false;
+    } else if (arg === '--dry-run') {
+      options.dryRun = true;
     } else {
       throw new LcovMergeError(`unknown argument: ${arg}`);
     }
   }
 
-  if (!options.coverageOut) {
+  if (!options.dryRun && !options.coverageOut) {
     throw new LcovMergeError('--coverage-out is required');
   }
   return options;
@@ -301,7 +315,7 @@ export function runRedisTestsWithCoverage({
 
       const result = spawnSync(vitestBin, fullArgs, {
         cwd: resolvedRoot,
-        env,
+        env: { ...env, EASYCONVERT_REDIS_SUITE_FLUSH: env.EASYCONVERT_REDIS_SUITE_FLUSH ?? '1' },
         stdio: 'inherit',
       });
       if (result.error) {
@@ -369,6 +383,15 @@ export function runRedisTestsWithCoverage({
 function main() {
   try {
     const options = parseCliArgs(process.argv.slice(2));
+    if (options.dryRun) {
+      const pkgPath = path.join(path.resolve(options.root), 'package.json');
+      const commands = parseRedisScriptCommands(JSON.parse(fs.readFileSync(pkgPath, 'utf8')).scripts?.['test:redis'] ?? '');
+      const batches = batchRedisCommands(commands);
+      console.log(
+        `ci-run-redis-tests: dry-run resolved ${commands.length} suites across ${batches.length} sequential batches`
+      );
+      return;
+    }
     const summary = runRedisTestsWithCoverage(options);
     console.log(
       `ci-run-redis-tests: merged ${summary.suites} Redis suites across ${summary.batches} sequential batches and ${summary.files} source files (${summary.lines.pct.toFixed(2)}% lines)`

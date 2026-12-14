@@ -180,7 +180,7 @@ export function WebhookSecretRotateCard({ apiKeys = [] }: Readonly<{ apiKeys?: A
                 <input
                   id="webhook-endpoint-input"
                   type="text"
-                  placeholder="endpoint_primary"
+                  placeholder={t('endpointPlaceholder')}
                   value={endpointId}
                   onChange={(event) => setEndpointId(event.target.value)}
                   className={INPUT_CLASS}

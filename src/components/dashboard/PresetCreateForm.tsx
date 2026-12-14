@@ -141,7 +141,7 @@ export function PresetCreateForm({
               type="text"
               value={sourceFormat}
               onChange={(event) => setSourceFormat(event.target.value)}
-              placeholder="docx"
+              placeholder={t('sourceFormatPlaceholder')}
               className={FIELD_CLASS}
             />
           </div>
@@ -155,7 +155,7 @@ export function PresetCreateForm({
               required
               value={targetFormat}
               onChange={(event) => setTargetFormat(event.target.value)}
-              placeholder="pdf"
+              placeholder={t('targetFormatPlaceholder')}
               className={FIELD_CLASS}
             />
           </div>

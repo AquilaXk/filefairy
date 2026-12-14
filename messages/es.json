@@ -769,6 +769,7 @@
         "targetEndpoint": "ID de endpoint",
         "apiKeyLabel": "Clave de API",
         "endpointLabel": "ID de endpoint",
+        "endpointPlaceholder": "endpoint_primary",
         "graceLabel": "Período de gracia",
         "graceChoices": {
           "oneHour": "1 hora",
@@ -815,7 +816,9 @@
           "kindTasks": "Flujo con tareas con nombre",
           "descriptionLabel": "Descripción (opcional)",
           "sourceFormatLabel": "Formato de origen (opcional)",
+          "sourceFormatPlaceholder": "docx",
           "targetFormatLabel": "Formato de destino",
+          "targetFormatPlaceholder": "pdf",
           "tasksJsonLabel": "JSON de tareas",
           "nameRequired": "Introduce un nombre de preajuste.",
           "targetRequired": "Introduce un formato de destino.",
@@ -854,7 +857,9 @@
           "sourceCredentialLabel": "Credencial de origen",
           "sourcePrefixLabel": "Prefijo de origen",
           "includeExtensionsLabel": "Extensiones incluidas (opcional)",
+          "includeExtensionsPlaceholder": "p. ej. docx, xlsx",
           "excludePrefixLabel": "Prefijo excluido (opcional)",
+          "excludePrefixPlaceholder": "incoming/archive/",
           "actionModeLabel": "Acción de conversión",
           "actionPreset": "Preajuste guardado",
           "actionFormat": "Formato de destino",
@@ -953,7 +958,9 @@
         "nameLabel": "Nombre",
         "namePlaceholder": "Flujo público de miniaturas",
         "cacheTtlLabel": "TTL máx. de caché (segundos)",
+        "cacheTtlValue": "{seconds} s",
         "allowedOpsLabel": "Operaciones permitidas (opcional)",
+        "allowedOpsPlaceholder": "p. ej. import/url, convert, export/url",
         "save": "Crear URL firmada",
         "cancel": "Cancelar",
         "empty": "Todavía no hay bases de URL firmadas.",
@@ -969,6 +976,7 @@
         "heading": "Hashes de archivo Sandbox",
         "intro": "Registra resúmenes MD5 o SHA-256 que las claves de API Sandbox pueden convertir para pruebas hasta 5 MiB.",
         "hashLabel": "Hash MD5 o SHA-256",
+        "hashPlaceholder": "d41d8cd98f00b204e9800998ecf8427e",
         "labelField": "Etiqueta (opcional)",
         "labelPlaceholder": "factura-ejemplo.pdf",
         "add": "Registrar hash",
@@ -1618,6 +1626,7 @@
     "tasksHeading": "Tareas del flujo",
     "addTask": "Añadir tarea",
     "tagLabel": "Etiqueta del trabajo (opcional)",
+    "tagPlaceholder": "monthly-batch",
     "previewHeading": "Carga útil y fragmentos de código",
     "tabsLabel": "Formatos de salida",
     "tabs": {
@@ -1646,11 +1655,15 @@
       "inputLabel": "Tarea(s) de entrada",
       "selectInput": "Selecciona una tarea de entrada",
       "outputFormatLabel": "Formato de salida",
+      "outputFormatPlaceholder": "pdf",
       "filenameLabel": "Nombre de salida (opcional)",
+      "filenamePlaceholder": "output.pdf",
       "credentialRefLabel": "Referencia de credencial (opcional)",
+      "credentialRefPlaceholder": "cred_...",
       "prefixLabel": "Prefijo (opcional)",
       "directoryLabel": "Directorio (opcional)",
-      "optionsJsonLabel": "Opciones de tarea JSON (opcional)"
+      "optionsJsonLabel": "Opciones de tarea JSON (opcional)",
+      "optionsJsonPlaceholder": "'{\"quality\": 85}'"
     },
     "run": {
       "button": "Ejecutar trabajo",
@@ -2054,6 +2067,7 @@
         "text": "Texto de la marca de agua",
         "textHint": "CONFIDENCIAL",
         "imageLabel": "Imagen de marca de agua (PNG o JPEG, máx. 5 MiB)",
+        "imagePick": "Elegir imagen PNG o JPEG",
         "imageLoaded": "Imagen de marca de agua seleccionada.",
         "clearImage": "Quitar imagen",
         "imageTooLarge": "La imagen de marca de agua supera el límite de 5 MiB.",
@@ -2070,18 +2084,26 @@
         "pagesHint": "Todas las páginas (p. ej. 1-3,5)"
       },
       "sign": {
-        "privacyNotice": "Los certificados y claves privadas se usan una sola vez en memoria para firmar el PDF y nunca se almacenan.",
+        "privacyNotice": "Los certificados y claves privadas solo se aplican a este trabajo de firma PDF y se omiten del historial de trabajos.",
         "credentialType": "Formato de credencial",
         "modeP12": "Certificado PKCS#12 (.p12 / .pfx)",
         "modePem": "Certificado PEM + clave privada",
         "p12File": "Paquete de certificado PKCS#12",
+        "p12FilePick": "Elegir archivo PKCS#12",
         "p12Loaded": "Paquete PKCS#12 cargado.",
         "certificatePem": "Certificado PEM",
+        "certificatePlaceholder": "-----BEGIN CERTIFICATE-----",
         "certificateFileLabel": "Subir archivo de certificado PEM",
         "privateKeyPem": "Clave privada PEM",
+        "privateKeyPlaceholder": "p. ej. -----BEGIN PRIVATE KEY-----",
         "privateKeyFileLabel": "Subir archivo de clave privada PEM",
         "passphrase": "Frase de acceso (opcional)",
         "digest": "Algoritmo de resumen",
+        "digests": {
+          "sha256": "SHA-256",
+          "sha384": "SHA-384",
+          "sha512": "SHA-512"
+        },
         "reason": "Motivo (opcional)",
         "location": "Ubicación (opcional)",
         "fileTooLarge": "El archivo de credencial supera el límite de tamaño permitido."
@@ -2096,6 +2118,7 @@
         "patternsHelp": "El texto coincidente se elimina de forma permanente del contenido del PDF.",
         "pages": "Páginas (opcional)",
         "overlayText": "Etiqueta de reemplazo (opcional)",
+        "overlayPlaceholder": "CENSURADO",
         "caseSensitive": "Distinguir mayúsculas",
         "stripMetadata": "Eliminar metadatos del documento"
       },
@@ -2113,6 +2136,11 @@
       },
       "thumbnail": {
         "format": "Formato de salida",
+        "formats": {
+          "png": "PNG",
+          "jpg": "JPG",
+          "webp": "WebP"
+        },
         "fit": "Ajuste de tamaño",
         "fits": {
           "inside": "Dentro (mantener proporción)",

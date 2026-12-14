@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { useTranslations } from '#intl';
 import type { MetadataEditsMap, WebToolOptions } from '@/lib/tools/tool-names';
 import { HELP_TEXT_CLASS, INPUT_CLASS, LABEL_CLASS, SELECT_CLASS } from '../workbench/options/section-primitives';
@@ -14,6 +14,8 @@ export interface ToolSectionProps {
 }
 
 const CHECKBOX_ROW = 'flex items-center gap-3 min-h-[44px] text-sm font-normal text-ink cursor-pointer';
+const PICK_FILE_BTN_CLASS =
+  'mt-1.5 min-h-[44px] px-3 rounded-sm border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong hover:bg-canvas transition-colors cursor-pointer';
 const TEXTAREA_CLASS =
   'mt-1.5 w-full p-3 rounded-sm bg-canvas border border-rule-strong font-mono text-xs text-ink';
 
@@ -46,6 +48,9 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
     sign.certificatePem || sign.privateKeyPem ? 'pem' : 'p12'
   );
   const [fileError, setFileError] = useState<string | null>(null);
+  const p12InputRef = useRef<HTMLInputElement | null>(null);
+  const certInputRef = useRef<HTMLInputElement | null>(null);
+  const keyInputRef = useRef<HTMLInputElement | null>(null);
 
   const patchSign = (patch: Partial<NonNullable<WebToolOptions['sign']>>) =>
     onChange({ ...options, sign: { ...sign, ...patch } });
@@ -126,12 +131,23 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
             {t('sign.p12File')}
           </label>
           <input
+            ref={p12InputRef}
             id="tool-sign-p12"
             type="file"
+            tabIndex={-1}
             accept=".p12,.pfx,application/x-pkcs12"
             onChange={handleP12Upload}
-            className="mt-1.5 block w-full text-sm text-ink file:mr-3 file:min-h-[44px] file:px-3 file:rounded-sm file:border file:border-rule file:bg-sunken file:text-ink"
+            className="sr-only"
           />
+          <div>
+            <button
+              type="button"
+              onClick={() => p12InputRef.current?.click()}
+              className={PICK_FILE_BTN_CLASS}
+            >
+              {t('sign.p12FilePick')}
+            </button>
+          </div>
           {sign.p12Base64 && (
             <p className="mt-1 text-xs text-success">{t('sign.p12Loaded')}</p>
           )}
@@ -143,17 +159,28 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
               {t('sign.certificatePem')}
             </label>
             <input
+              ref={certInputRef}
               type="file"
+              tabIndex={-1}
               accept=".pem,.crt,.cer"
               aria-label={t('sign.certificateFileLabel')}
               onChange={handlePemFile('certificatePem')}
-              className="mt-1 block w-full text-xs text-ink-2"
+              className="sr-only"
             />
+            <div>
+              <button
+                type="button"
+                onClick={() => certInputRef.current?.click()}
+                className={PICK_FILE_BTN_CLASS}
+              >
+                {t('sign.certificateFileLabel')}
+              </button>
+            </div>
             <textarea
               id="tool-sign-cert"
               rows={3}
               value={sign.certificatePem ?? ''}
-              placeholder="-----BEGIN CERTIFICATE-----"
+              placeholder={t('sign.certificatePlaceholder')}
               onChange={(event) => patchSign({ certificatePem: event.target.value || undefined })}
               className={TEXTAREA_CLASS}
             />
@@ -163,17 +190,28 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
               {t('sign.privateKeyPem')}
             </label>
             <input
+              ref={keyInputRef}
               type="file"
+              tabIndex={-1}
               accept=".pem,.key"
               aria-label={t('sign.privateKeyFileLabel')}
               onChange={handlePemFile('privateKeyPem')}
-              className="mt-1 block w-full text-xs text-ink-2"
+              className="sr-only"
             />
+            <div>
+              <button
+                type="button"
+                onClick={() => keyInputRef.current?.click()}
+                className={PICK_FILE_BTN_CLASS}
+              >
+                {t('sign.privateKeyFileLabel')}
+              </button>
+            </div>
             <textarea
               id="tool-sign-key"
               rows={3}
               value={sign.privateKeyPem ?? ''}
-              placeholder="-----BEGIN PRIVATE KEY-----"
+              placeholder={t('sign.privateKeyPlaceholder')}
               onChange={(event) => patchSign({ privateKeyPem: event.target.value || undefined })}
               className={TEXTAREA_CLASS}
             />
@@ -213,9 +251,9 @@ export function SignPdfSection({ options, onChange, t }: Readonly<ToolSectionPro
             }
             className={SELECT_CLASS}
           >
-            <option value="sha256">SHA-256</option>
-            <option value="sha384">SHA-384</option>
-            <option value="sha512">SHA-512</option>
+            <option value="sha256">{t('sign.digests.sha256')}</option>
+            <option value="sha384">{t('sign.digests.sha384')}</option>
+            <option value="sha512">{t('sign.digests.sha512')}</option>
           </select>
         </div>
       </div>
@@ -322,7 +360,7 @@ export function RedactPdfSection({ options, onChange, t }: Readonly<ToolSectionP
             id="tool-redact-overlay"
             type="text"
             value={redact.overlayText ?? ''}
-            placeholder="REDACTED"
+            placeholder={t('redact.overlayPlaceholder')}
             onChange={(event) => patchRedact({ overlayText: event.target.value || undefined })}
             className={INPUT_CLASS}
           />
@@ -410,9 +448,9 @@ export function CreateThumbnailSection({ options, onChange, t }: Readonly<ToolSe
             onChange={(event) => patchThumb({ format: event.target.value as 'png' | 'jpg' | 'webp' })}
             className={SELECT_CLASS}
           >
-            <option value="png">PNG</option>
-            <option value="jpg">JPG</option>
-            <option value="webp">WebP</option>
+            <option value="png">{t('thumbnail.formats.png')}</option>
+            <option value="jpg">{t('thumbnail.formats.jpg')}</option>
+            <option value="webp">{t('thumbnail.formats.webp')}</option>
           </select>
         </div>
         <div>

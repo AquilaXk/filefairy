@@ -200,6 +200,7 @@ function WatermarkSection({ options, onChange, t }: Readonly<SectionProps>) {
   const watermark = options.watermark ?? {};
   const mode = watermark.type === 'image' ? 'image' : 'text';
   const [imageError, setImageError] = useState<string | null>(null);
+  const wmImageInputRef = useRef<HTMLInputElement | null>(null);
   const setWatermark = (patch: Partial<NonNullable<WebToolOptions['watermark']>>) =>
     onChange({ ...options, watermark: { ...watermark, ...patch } });
 
@@ -275,12 +276,23 @@ function WatermarkSection({ options, onChange, t }: Readonly<SectionProps>) {
           <div>
             <label htmlFor="tool-wm-image" className={LABEL_CLASS}>{t('watermark.imageLabel')}</label>
             <input
+              ref={wmImageInputRef}
               id="tool-wm-image"
               type="file"
+              tabIndex={-1}
               accept="image/png,image/jpeg"
               onChange={handleImagePick}
-              className="mt-1.5 block w-full text-sm text-ink file:mr-3 file:min-h-[44px] file:px-3 file:rounded-sm file:border file:border-rule file:bg-sunken file:text-ink"
+              className="sr-only"
             />
+            <div>
+              <button
+                type="button"
+                onClick={() => wmImageInputRef.current?.click()}
+                className="mt-1.5 min-h-[44px] px-3 rounded-sm border border-rule bg-sunken text-sm font-medium text-ink hover:border-rule-strong hover:bg-canvas transition-colors cursor-pointer"
+              >
+                {t('watermark.imagePick')}
+              </button>
+            </div>
             {watermark.image && (
               <div className="mt-2 flex items-center justify-between gap-2 text-xs text-success">
                 <span>{t('watermark.imageLoaded')}</span>

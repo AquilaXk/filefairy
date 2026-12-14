@@ -65,7 +65,7 @@ export function SandboxHashesSection({
             required
             value={hash}
             onChange={(event) => setHash(event.target.value)}
-            placeholder="d41d8cd98f00b204e9800998ecf8427e"
+            placeholder={t('hashPlaceholder')}
             className={`${INPUT_CLASS} font-mono`}
           />
         </div>
@@ -113,7 +113,7 @@ export function SandboxHashesSection({
                   <tr key={entry.hash} className="hover:bg-sunken/50">
                     <td className="py-3 pr-4 font-mono text-xs text-ink break-all">{entry.hash}</td>
                     <td className="py-3 pr-4 text-xs text-ink-2 uppercase whitespace-nowrap">{entry.algorithm}</td>
-                    <td className="py-3 pr-4 text-xs text-ink-2">{entry.label ?? '—'}</td>
+                    <td className="py-3 pr-4 text-xs text-ink-2">{entry.label ?? '-'}</td>
                     <td className="py-3 pr-4 text-xs text-ink-2 whitespace-nowrap">
                       {format.dateTime(new Date(entry.createdAt), { dateStyle: 'medium' })}
                     </td>

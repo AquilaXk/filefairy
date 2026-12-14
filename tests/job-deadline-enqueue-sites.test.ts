@@ -88,8 +88,8 @@ describe('no conversion job is queued without a deadline', () => {
       'app/api/capture/jobs/route.ts',
       'app/api/queue/jobs/route.ts',
       'app/api/tools/jobs/route.ts',
-      'app/api/v1/convert/route.ts',
-      'app/api/v1/jobs/route.ts',
+      'lib/api/v1/convert-service.ts',
+      'lib/api/v1/jobs-service.ts',
       'lib/queue/graph/node-jobs.ts',
       'lib/queue/wait-for-job.ts',
     ]);
@@ -100,8 +100,8 @@ describe('no conversion job is queued without a deadline', () => {
       'app/api/capture/jobs/route.ts',
       'app/api/queue/jobs/route.ts',
       'app/api/tools/jobs/route.ts',
-      'app/api/v1/convert/route.ts',
-      'app/api/v1/jobs/route.ts',
+      'lib/api/v1/convert-service.ts',
+      'lib/api/v1/jobs-service.ts',
       'lib/queue/graph/node-jobs.ts',
       'lib/queue/wait-for-job.ts',
     ];

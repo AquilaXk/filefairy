@@ -8,7 +8,7 @@ import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import {
   SignedUrlBaseLimitError,
-  SignedUrlStoreUnavailableError,
+  SignedUrlStoreError,
   signedUrlStore,
 } from '@/lib/signed-urls/store';
 import { validateCreateSignedUrlBaseInput } from '@/lib/signed-urls/verify';
@@ -30,7 +30,7 @@ function handleSignedUrlStoreError(err: unknown, instanceUri: string): NextRespo
       { code: err.code }
     );
   }
-  if (err instanceof SignedUrlStoreUnavailableError || err instanceof SecretEncryptionKeyMissingError) {
+  if (err instanceof SignedUrlStoreError || err instanceof SecretEncryptionKeyMissingError) {
     return createProblemDetailsResponse(503, 'Signed URL service is temporarily unavailable.', instanceUri, 'Service Unavailable');
   }
   console.error('[v1/signed-urls]', err);

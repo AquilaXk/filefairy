@@ -769,6 +769,7 @@
         "targetEndpoint": "Endpoint ID",
         "apiKeyLabel": "API key",
         "endpointLabel": "Endpoint ID",
+        "endpointPlaceholder": "endpoint_primary",
         "graceLabel": "Grace period",
         "graceChoices": {
           "oneHour": "1 hour",
@@ -815,7 +816,9 @@
           "kindTasks": "Named task pipeline",
           "descriptionLabel": "Description (optional)",
           "sourceFormatLabel": "Source format (optional)",
+          "sourceFormatPlaceholder": "docx",
           "targetFormatLabel": "Target format",
+          "targetFormatPlaceholder": "pdf",
           "tasksJsonLabel": "Tasks JSON",
           "nameRequired": "Enter a preset name.",
           "targetRequired": "Enter a target format.",
@@ -854,7 +857,9 @@
           "sourceCredentialLabel": "Source storage credential",
           "sourcePrefixLabel": "Source prefix",
           "includeExtensionsLabel": "Include extensions (optional)",
+          "includeExtensionsPlaceholder": "e.g. docx, xlsx",
           "excludePrefixLabel": "Exclude prefix (optional)",
+          "excludePrefixPlaceholder": "incoming/archive/",
           "actionModeLabel": "Conversion action",
           "actionPreset": "Saved preset",
           "actionFormat": "Target format",
@@ -953,7 +958,9 @@
         "nameLabel": "Name",
         "namePlaceholder": "Public thumbnail pipeline",
         "cacheTtlLabel": "Max cache TTL (seconds)",
+        "cacheTtlValue": "{seconds}s",
         "allowedOpsLabel": "Allowed operations (optional)",
+        "allowedOpsPlaceholder": "e.g. import/url, convert, export/url",
         "save": "Create signed URL",
         "cancel": "Cancel",
         "empty": "No signed URL bases created yet.",
@@ -969,6 +976,7 @@
         "heading": "Sandbox file hashes",
         "intro": "Register MD5 or SHA-256 digests that sandbox API keys may convert for testing up to 5 MiB.",
         "hashLabel": "MD5 or SHA-256 hash",
+        "hashPlaceholder": "d41d8cd98f00b204e9800998ecf8427e",
         "labelField": "Label (optional)",
         "labelPlaceholder": "sample-invoice.pdf",
         "add": "Register hash",
@@ -1618,6 +1626,7 @@
     "tasksHeading": "Pipeline tasks",
     "addTask": "Add task",
     "tagLabel": "Job tag (optional)",
+    "tagPlaceholder": "monthly-batch",
     "previewHeading": "Payload and code snippets",
     "tabsLabel": "Output formats",
     "tabs": {
@@ -1646,11 +1655,15 @@
       "inputLabel": "Input task(s)",
       "selectInput": "Select an input task",
       "outputFormatLabel": "Output format",
+      "outputFormatPlaceholder": "pdf",
       "filenameLabel": "Output filename (optional)",
+      "filenamePlaceholder": "output.pdf",
       "credentialRefLabel": "Stored credential ref (optional)",
+      "credentialRefPlaceholder": "cred_...",
       "prefixLabel": "Prefix (optional)",
       "directoryLabel": "Directory (optional)",
-      "optionsJsonLabel": "Task options JSON (optional)"
+      "optionsJsonLabel": "Task options JSON (optional)",
+      "optionsJsonPlaceholder": "'{\"quality\": 85}'"
     },
     "run": {
       "button": "Run Job",
@@ -2054,6 +2067,7 @@
         "text": "Watermark text",
         "textHint": "CONFIDENTIAL",
         "imageLabel": "Watermark image (PNG or JPEG, max 5 MiB)",
+        "imagePick": "Choose PNG or JPEG image",
         "imageLoaded": "Watermark image selected.",
         "clearImage": "Clear image",
         "imageTooLarge": "Watermark image exceeds 5 MiB limit.",
@@ -2070,18 +2084,26 @@
         "pagesHint": "All pages (e.g. 1-3,5)"
       },
       "sign": {
-        "privacyNotice": "Certificates and private keys are used once in memory to sign your PDF and are never stored.",
+        "privacyNotice": "Certificates and private keys apply only to this PDF signing job and are excluded from job listings.",
         "credentialType": "Credential format",
         "modeP12": "PKCS#12 (.p12 / .pfx)",
         "modePem": "PEM certificate + private key",
         "p12File": "PKCS#12 certificate bundle",
+        "p12FilePick": "Choose PKCS#12 file",
         "p12Loaded": "PKCS#12 certificate bundle loaded.",
         "certificatePem": "PEM certificate",
+        "certificatePlaceholder": "-----BEGIN CERTIFICATE-----",
         "certificateFileLabel": "Upload PEM certificate file",
         "privateKeyPem": "PEM private key",
+        "privateKeyPlaceholder": "-----BEGIN PRIVATE KEY-----",
         "privateKeyFileLabel": "Upload PEM private key file",
         "passphrase": "Key passphrase (optional)",
         "digest": "Digest algorithm",
+        "digests": {
+          "sha256": "SHA-256",
+          "sha384": "SHA-384",
+          "sha512": "SHA-512"
+        },
         "reason": "Reason (optional)",
         "location": "Location (optional)",
         "fileTooLarge": "Credential file exceeds the allowed size limit."
@@ -2096,6 +2118,7 @@
         "patternsHelp": "Matched text is permanently removed from PDF content streams.",
         "pages": "Pages (optional)",
         "overlayText": "Replacement label (optional)",
+        "overlayPlaceholder": "REDACTED",
         "caseSensitive": "Match case",
         "stripMetadata": "Strip document metadata"
       },
@@ -2113,6 +2136,11 @@
       },
       "thumbnail": {
         "format": "Output format",
+        "formats": {
+          "png": "PNG",
+          "jpg": "JPG",
+          "webp": "WebP"
+        },
         "fit": "Resize fit",
         "fits": {
           "inside": "Inside (preserve aspect)",

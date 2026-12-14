@@ -769,6 +769,7 @@
         "targetEndpoint": "Endpoint-ID",
         "apiKeyLabel": "API-Schlüssel",
         "endpointLabel": "Endpoint-ID",
+        "endpointPlaceholder": "endpoint_primary",
         "graceLabel": "Übergangsfrist",
         "graceChoices": {
           "oneHour": "1 Stunde",
@@ -815,7 +816,9 @@
           "kindTasks": "Benannte Aufgaben-Pipeline",
           "descriptionLabel": "Beschreibung (optional)",
           "sourceFormatLabel": "Quellformat (optional)",
+          "sourceFormatPlaceholder": "docx",
           "targetFormatLabel": "Zielformat",
+          "targetFormatPlaceholder": "pdf",
           "tasksJsonLabel": "Aufgaben-JSON",
           "nameRequired": "Gib einen Namen für die Voreinstellung ein.",
           "targetRequired": "Gib ein Zielformat ein.",
@@ -854,7 +857,9 @@
           "sourceCredentialLabel": "Quellspeicher-Zugangsdaten",
           "sourcePrefixLabel": "Quellpräfix",
           "includeExtensionsLabel": "Eingeschlossene Endungen (optional)",
+          "includeExtensionsPlaceholder": "z. B. docx, xlsx",
           "excludePrefixLabel": "Ausgeschlossenes Präfix (optional)",
+          "excludePrefixPlaceholder": "incoming/archive/",
           "actionModeLabel": "Konvertierungsaktion",
           "actionPreset": "Gespeicherte Voreinstellung",
           "actionFormat": "Zielformat",
@@ -953,7 +958,9 @@
         "nameLabel": "Name",
         "namePlaceholder": "Öffentliche Thumbnail-Pipeline",
         "cacheTtlLabel": "Maximale Cache-TTL (Sekunden)",
+        "cacheTtlValue": "{seconds} s",
         "allowedOpsLabel": "Erlaubte Operationen (optional)",
+        "allowedOpsPlaceholder": "z. B. import/url, convert, export/url",
         "save": "Signierte URL erstellen",
         "cancel": "Abbrechen",
         "empty": "Noch keine signierten URL-Basen erstellt.",
@@ -969,6 +976,7 @@
         "heading": "Sandbox-Datei-Hashes",
         "intro": "Registriere MD5- oder SHA-256-Prüfsummen, die Sandbox-API-Schlüssel zu Testzwecken bis 5 MiB konvertieren dürfen.",
         "hashLabel": "MD5- oder SHA-256-Hash",
+        "hashPlaceholder": "d41d8cd98f00b204e9800998ecf8427e",
         "labelField": "Bezeichnung (optional)",
         "labelPlaceholder": "beispiel-rechnung.pdf",
         "add": "Hash registrieren",
@@ -1618,6 +1626,7 @@
     "tasksHeading": "Pipeline-Aufgaben",
     "addTask": "Aufgabe hinzufügen",
     "tagLabel": "Auftrags-Tag (optional)",
+    "tagPlaceholder": "monthly-batch",
     "previewHeading": "Nutzlast und Codebeispiele",
     "tabsLabel": "Ausgabeformate",
     "tabs": {
@@ -1646,11 +1655,15 @@
       "inputLabel": "Eingabeaufgabe(n)",
       "selectInput": "Eingabeaufgabe wählen",
       "outputFormatLabel": "Zielformat",
+      "outputFormatPlaceholder": "pdf",
       "filenameLabel": "Ausgabedateiname (optional)",
+      "filenamePlaceholder": "output.pdf",
       "credentialRefLabel": "Gespeicherte Zugangsdaten-Ref (optional)",
+      "credentialRefPlaceholder": "cred_...",
       "prefixLabel": "Präfix (optional)",
       "directoryLabel": "Verzeichnis (optional)",
-      "optionsJsonLabel": "Aufgabenoptionen als JSON (optional)"
+      "optionsJsonLabel": "Aufgabenoptionen als JSON (optional)",
+      "optionsJsonPlaceholder": "'{\"quality\": 85}'"
     },
     "run": {
       "button": "Auftrag starten",
@@ -2054,6 +2067,7 @@
         "text": "Wasserzeichentext",
         "textHint": "VERTRAULICH",
         "imageLabel": "Wasserzeichenbild (PNG oder JPEG, max. 5 MiB)",
+        "imagePick": "PNG- oder JPEG-Bild wählen",
         "imageLoaded": "Wasserzeichenbild ausgewählt.",
         "clearImage": "Bild entfernen",
         "imageTooLarge": "Das Wasserzeichenbild überschreitet 5 MiB.",
@@ -2070,18 +2084,26 @@
         "pagesHint": "Alle Seiten (z. B. 1-3,5)"
       },
       "sign": {
-        "privacyNotice": "Zertifikate und private Schlüssel werden nur einmal im Speicher zum Signieren verwendet und niemals gespeichert.",
+        "privacyNotice": "Zertifikate und private Schlüssel gelten nur für diesen PDF-Signierauftrag und erscheinen nicht in der Auftragsliste.",
         "credentialType": "Format der Zugangsdaten",
         "modeP12": "PKCS#12-Zertifikat (.p12 / .pfx)",
         "modePem": "PEM-Zertifikat + privater Schlüssel",
         "p12File": "PKCS#12-Zertifikatspaket",
+        "p12FilePick": "PKCS#12-Datei wählen",
         "p12Loaded": "PKCS#12-Zertifikatspaket geladen.",
         "certificatePem": "PEM-Zertifikat",
+        "certificatePlaceholder": "-----BEGIN CERTIFICATE-----",
         "certificateFileLabel": "PEM-Zertifikatsdatei hochladen",
         "privateKeyPem": "Privater PEM-Schlüssel",
+        "privateKeyPlaceholder": "z. B. -----BEGIN PRIVATE KEY-----",
         "privateKeyFileLabel": "Private PEM-Schlüsseldatei hochladen",
         "passphrase": "Schlüssel-Passphrase (optional)",
         "digest": "Hash-Algorithmus",
+        "digests": {
+          "sha256": "SHA-256",
+          "sha384": "SHA-384",
+          "sha512": "SHA-512"
+        },
         "reason": "Grund (optional)",
         "location": "Ort (optional)",
         "fileTooLarge": "Die Zertifikatsdatei überschreitet das zulässige Größenlimit."
@@ -2096,6 +2118,7 @@
         "patternsHelp": "Passender Text wird dauerhaft aus den PDF-Inhaltsströmen entfernt.",
         "pages": "Seiten (optional)",
         "overlayText": "Ersatztext (optional)",
+        "overlayPlaceholder": "UNKENNTLICH",
         "caseSensitive": "Groß-/Kleinschreibung beachten",
         "stripMetadata": "Dokument-Metadaten entfernen"
       },
@@ -2113,6 +2136,11 @@
       },
       "thumbnail": {
         "format": "Ausgabeformat",
+        "formats": {
+          "png": "PNG",
+          "jpg": "JPG",
+          "webp": "WebP"
+        },
         "fit": "Anpassung",
         "fits": {
           "inside": "Einpassen (Seitenverhältnis wahren)",

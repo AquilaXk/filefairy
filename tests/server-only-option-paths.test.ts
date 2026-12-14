@@ -296,7 +296,7 @@ const CAST_OPTION_READ =
   /\(\s*(?:[\w$]+(?:\?\.|\.))*(?:options|opts)[?!]?\s+as\s+[^()]*?\)\s*(?:(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)|(?:\?\.)?\[\s*['"]([^'"]+)['"]\s*\])/g;
 
 /** Keys read through a cast that the schema does not declare and that name no file; each waits to be declared or removed. */
-const UNDECLARED_ROUTING_READS = ['brightnessDelta', 'grayscale', 'hwaccel', 'invert'];
+const UNDECLARED_ROUTING_READS = ['hwaccel'];
 
 describe('every options key production code reads through a cast is public or server-only', () => {
   it('names no other key, so the server-only list cannot go stale', () => {

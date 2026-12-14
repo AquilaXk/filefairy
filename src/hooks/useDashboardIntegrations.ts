@@ -30,7 +30,7 @@ export interface CreateStorageCredentialInput {
 interface IntegrationDeleteConfig {
   url: string;
   id: string;
-  logLabel: string;
+  onWarnFailure: (error: unknown) => void;
   fallbackError: string;
   networkError: string;
   setBusy: React.Dispatch<React.SetStateAction<string[]>>;
@@ -51,7 +51,7 @@ async function performIntegrationDelete(cfg: IntegrationDeleteConfig): Promise<v
     }
     await cfg.refresh();
   } catch (error) {
-    warnBrowserFailure(cfg.logLabel, error);
+    cfg.onWarnFailure(error);
     cfg.onReportError(cfg.networkError);
   } finally {
     cfg.setBusy((prev) => prev.filter((item) => item !== cfg.id));
@@ -172,7 +172,7 @@ export function useDashboardIntegrations(
       performIntegrationDelete({
         url: `/api/v1/storage/credentials/${encodeURIComponent(id)}`,
         id,
-        logLabel: 'Deleting storage credential failed',
+        onWarnFailure: (error) => warnBrowserFailure('Deleting storage credential failed', error),
         fallbackError: t('deleteCredential'),
         networkError: t('network'),
         setBusy: setBusyCredIds,
@@ -232,7 +232,7 @@ export function useDashboardIntegrations(
       performIntegrationDelete({
         url: `/api/v1/signed-urls/${encodeURIComponent(id)}`,
         id,
-        logLabel: 'Deleting signed URL failed',
+        onWarnFailure: (error) => warnBrowserFailure('Deleting signed URL failed', error),
         fallbackError: t('deleteSignedUrl'),
         networkError: t('network'),
         setBusy: setBusySignedUrlIds,
@@ -276,7 +276,7 @@ export function useDashboardIntegrations(
       performIntegrationDelete({
         url: `/api/v1/sandbox/hashes/${encodeURIComponent(hash)}`,
         id: hash,
-        logLabel: 'Deleting sandbox hash failed',
+        onWarnFailure: (error) => warnBrowserFailure('Deleting sandbox hash failed', error),
         fallbackError: t('deleteHash'),
         networkError: t('network'),
         setBusy: setBusyHashes,

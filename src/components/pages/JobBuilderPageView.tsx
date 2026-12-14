@@ -105,7 +105,7 @@ function JobBuilderPreviewSection({
         </button>
       </div>
 
-      <pre className="p-4 rounded-md border border-rule bg-sunken text-xs font-mono text-ink overflow-x-auto max-h-[28rem]">
+      <pre tabIndex={0} className="p-4 rounded-md border border-rule bg-sunken text-xs font-mono text-ink overflow-x-auto max-h-[28rem]">
         {previewText}
       </pre>
 
@@ -374,7 +374,7 @@ export default function JobBuilderPageView() {
                 type="text"
                 value={tag}
                 onChange={(event) => setTag(event.target.value)}
-                placeholder="monthly-batch"
+                placeholder={t('tagPlaceholder')}
                 className="mt-1 w-full min-h-[44px] px-3 rounded-sm bg-canvas border border-rule-strong text-base sm:text-sm text-ink"
               />
             </div>

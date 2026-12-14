@@ -1141,7 +1141,8 @@ function checkOcrNode(
   errors: GraphValidationErrorDetail[]
 ): string {
   const fixed = FIXED_OUTPUT_FORMATS.ocr as string;
-  const requested = (node.options as { ocrFormat?: unknown } | undefined)?.ocrFormat;
+  const nodeOptions: (ConversionOptions & { ocrFormat?: unknown }) | undefined = node.options;
+  const requested = nodeOptions?.ocrFormat;
   if (requested !== undefined && requested !== fixed) {
     errors.push({
       path: `nodes.${nodeId}.options.ocrFormat`,

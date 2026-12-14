@@ -310,7 +310,7 @@ export function WatchedSourceCreateForm({
           <input
             id="watch-include-exts"
             type="text"
-            placeholder="docx, xlsx"
+            placeholder={t('includeExtensionsPlaceholder')}
             value={includeExtensions}
             onChange={(event) => setIncludeExtensions(event.target.value)}
             className={FIELD_CLASS}
@@ -323,7 +323,7 @@ export function WatchedSourceCreateForm({
           <input
             id="watch-exclude-prefix"
             type="text"
-            placeholder="incoming/archive/"
+            placeholder={t('excludePrefixPlaceholder')}
             value={excludePrefix}
             onChange={(event) => setExcludePrefix(event.target.value)}
             className={FIELD_CLASS}

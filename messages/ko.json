@@ -769,6 +769,7 @@
         "targetEndpoint": "엔드포인트 ID",
         "apiKeyLabel": "API 키 선택",
         "endpointLabel": "엔드포인트 ID",
+        "endpointPlaceholder": "endpoint_primary",
         "graceLabel": "유예 기간",
         "graceChoices": {
           "oneHour": "1시간",
@@ -815,7 +816,9 @@
           "kindTasks": "작업 그래프",
           "descriptionLabel": "설명 (선택)",
           "sourceFormatLabel": "원본 형식 (선택)",
+          "sourceFormatPlaceholder": "docx",
           "targetFormatLabel": "대상 형식",
+          "targetFormatPlaceholder": "pdf",
           "tasksJsonLabel": "작업 JSON",
           "nameRequired": "프리셋 이름을 입력하세요.",
           "targetRequired": "대상 형식을 입력하세요.",
@@ -854,7 +857,9 @@
           "sourceCredentialLabel": "원본 저장소 자격 증명",
           "sourcePrefixLabel": "원본 경로 접두사",
           "includeExtensionsLabel": "포함할 확장자 (선택)",
+          "includeExtensionsPlaceholder": "예: docx, xlsx",
           "excludePrefixLabel": "제외할 접두사 (선택)",
+          "excludePrefixPlaceholder": "incoming/archive/",
           "actionModeLabel": "변환 방식",
           "actionPreset": "저장한 프리셋",
           "actionFormat": "대상 형식 지정",
@@ -953,7 +958,9 @@
         "nameLabel": "이름",
         "namePlaceholder": "공개 이미지 변환 링크",
         "cacheTtlLabel": "최대 캐시 시간 (초)",
+        "cacheTtlValue": "{seconds}초",
         "allowedOpsLabel": "허용 작업 목록 (선택)",
+        "allowedOpsPlaceholder": "예: import/url, convert, export/url",
         "save": "서명된 URL 만들기",
         "cancel": "취소",
         "empty": "생성한 서명된 URL 기본 경로가 없습니다.",
@@ -969,6 +976,7 @@
         "heading": "Sandbox 파일 해시",
         "intro": "Sandbox API 키로 최대 5 MiB 테스트 변환에 사용할 MD5 또는 SHA-256 해시를 등록합니다.",
         "hashLabel": "MD5 또는 SHA-256 해시",
+        "hashPlaceholder": "d41d8cd98f00b204e9800998ecf8427e",
         "labelField": "표시 이름 (선택)",
         "labelPlaceholder": "sample-invoice.pdf",
         "add": "해시 등록",
@@ -1618,6 +1626,7 @@
     "tasksHeading": "파이프라인 작업",
     "addTask": "작업 추가",
     "tagLabel": "작업 태그 (선택)",
+    "tagPlaceholder": "monthly-batch",
     "previewHeading": "요청 JSON과 코드 예시",
     "tabsLabel": "출력 형식",
     "tabs": {
@@ -1646,11 +1655,15 @@
       "inputLabel": "입력 작업",
       "selectInput": "입력 작업 선택",
       "outputFormatLabel": "출력 형식",
+      "outputFormatPlaceholder": "pdf",
       "filenameLabel": "출력 파일 이름 (선택)",
+      "filenamePlaceholder": "output.pdf",
       "credentialRefLabel": "저장한 자격 증명 참조 (선택)",
+      "credentialRefPlaceholder": "cred_...",
       "prefixLabel": "경로 접두사 (선택)",
       "directoryLabel": "폴더 경로 (선택)",
-      "optionsJsonLabel": "작업 옵션 JSON (선택)"
+      "optionsJsonLabel": "작업 옵션 JSON (선택)",
+      "optionsJsonPlaceholder": "'{\"quality\": 85}'"
     },
     "run": {
       "button": "작업 실행",
@@ -2054,6 +2067,7 @@
         "text": "워터마크 텍스트",
         "textHint": "기밀, 초안 등",
         "imageLabel": "워터마크 이미지 (PNG 또는 JPEG, 최대 5 MiB)",
+        "imagePick": "PNG 또는 JPEG 이미지 선택",
         "imageLoaded": "워터마크 이미지를 선택했습니다.",
         "clearImage": "이미지 지우기",
         "imageTooLarge": "워터마크 이미지가 5 MiB 한도를 넘었습니다.",
@@ -2070,18 +2084,26 @@
         "pagesHint": "모든 페이지 (예: 1-3,5)"
       },
       "sign": {
-        "privacyNotice": "인증서와 개인 키는 서명 처리에만 메모리에서 한 번 사용하고 저장하지 않습니다.",
+        "privacyNotice": "인증서와 개인 키는 이번 PDF 서명 작업에만 사용하며 작업 목록에는 포함되지 않습니다.",
         "credentialType": "인증서 형식",
         "modeP12": "PKCS#12 인증서 (.p12 / .pfx)",
         "modePem": "PEM 인증서 + 개인 키",
         "p12File": "PKCS#12 인증서 파일",
+        "p12FilePick": "PKCS#12 파일 선택",
         "p12Loaded": "PKCS#12 인증서 파일을 선택했습니다.",
         "certificatePem": "PEM 인증서",
+        "certificatePlaceholder": "-----BEGIN CERTIFICATE-----",
         "certificateFileLabel": "PEM 인증서 파일 올리기",
         "privateKeyPem": "PEM 개인 키",
+        "privateKeyPlaceholder": "예: -----BEGIN PRIVATE KEY-----",
         "privateKeyFileLabel": "PEM 개인 키 파일 올리기",
         "passphrase": "개인 키 암호 (선택)",
         "digest": "해시 알고리즘",
+        "digests": {
+          "sha256": "SHA-256",
+          "sha384": "SHA-384",
+          "sha512": "SHA-512"
+        },
         "reason": "서명 사유 (선택)",
         "location": "서명 위치 (선택)",
         "fileTooLarge": "인증서 파일이 허용 크기를 넘었습니다."
@@ -2096,6 +2118,7 @@
         "patternsHelp": "일치하는 텍스트를 PDF 스트림에서 영구 삭제합니다.",
         "pages": "적용 페이지 (선택)",
         "overlayText": "대체 문구 (선택)",
+        "overlayPlaceholder": "비공개",
         "caseSensitive": "대소문자 구분",
         "stripMetadata": "문서 메타데이터 함께 제거"
       },
@@ -2113,6 +2136,11 @@
       },
       "thumbnail": {
         "format": "출력 형식",
+        "formats": {
+          "png": "PNG",
+          "jpg": "JPG",
+          "webp": "WebP"
+        },
         "fit": "크기 맞춤 방식",
         "fits": {
           "inside": "비율 유지 안쪽 맞춤",

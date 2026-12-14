@@ -61,10 +61,18 @@ describe('package metadata and build targets', () => {
     expect(read('.nvmrc').trim()).toBe(String(NODE_MAJOR));
   });
 
-  it('bundles every worker script for Node.js 24', () => {
-    const bundled = Object.entries(manifest.scripts).filter(([, command]) => command.includes('esbuild '));
-    expect(bundled.length).toBeGreaterThanOrEqual(6);
-    for (const [name, command] of bundled) {
+  it('bundles every worker script for Node.js 24', async () => {
+    const { BUNDLE_MANIFEST } = await import('../scripts/build-bundles.mjs');
+    const workerTargets = Object.entries(BUNDLE_MANIFEST).filter(([, spec]) => spec.groups.includes('worker'));
+    expect(workerTargets.length).toBeGreaterThanOrEqual(6);
+    expect(manifest.scripts['build:worker']).toContain('scripts/build-bundles.mjs');
+
+    const bundlerSource = read('scripts/build-bundles.mjs');
+    expect(bundlerSource).toContain(`target: 'node${NODE_MAJOR}'`);
+    expect(bundlerSource).not.toMatch(/target:\s*['"]node(?!24['"])/);
+
+    const inlineEsbuildScripts = Object.entries(manifest.scripts).filter(([, command]) => command.includes('esbuild '));
+    for (const [name, command] of inlineEsbuildScripts) {
       expect(command, name).toContain(`--target=node${NODE_MAJOR}`);
       expect(command, name).not.toMatch(/--target=node(?!24)/);
     }

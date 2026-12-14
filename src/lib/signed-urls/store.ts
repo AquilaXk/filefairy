@@ -105,18 +105,18 @@ export class SignedUrlBaseLimitError extends Error {
   }
 }
 
-export class SignedUrlStoreUnavailableError extends Error {
+export class SignedUrlStoreError extends Error {
   readonly status = 503;
 
   constructor(message = 'The signed URL store is temporarily unavailable.') {
     super(message);
-    this.name = 'SignedUrlStoreUnavailableError';
+    this.name = 'SignedUrlStoreError';
   }
 }
 
 function failClosed(step: string, err: unknown): never {
   console.error(`[SignedUrlStore] Redis ${step} failed; refusing to answer from memory:`, err);
-  throw new SignedUrlStoreUnavailableError();
+  throw new SignedUrlStoreError();
 }
 
 export function toPublicSignedUrlBase(record: SignedUrlBaseRecord): PublicSignedUrlBase {

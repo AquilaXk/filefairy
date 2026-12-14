@@ -74,3 +74,46 @@ export interface PdfRedactOptions {
   stripMetadata?: boolean;
   dpi?: number;
 }
+
+export type PdfWatermarkPosition =
+  | 'tile'
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'center-left'
+  | 'center'
+  | 'center-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right';
+
+export type PdfWatermarkLayer = 'over' | 'under';
+
+export interface PdfWatermarkOptions {
+  type?: 'text' | 'image';
+  text?: string;
+  fontSize?: number;
+  fontColor?: string;
+  fontFamily?: string;
+  image?: Buffer | string;
+  imageType?: 'png' | 'jpeg';
+  opacity?: number;
+  rotation?: number;
+  position?: PdfWatermarkPosition;
+  pages?: string;
+  layer?: PdfWatermarkLayer;
+  scale?: number;
+}
+
+export type PdfAConformance = 'pdfa-1b' | 'pdfa-2b' | 'pdfa-3b';
+
+export interface PdfAOptions {
+  conformance?: PdfAConformance;
+  recalculate?: boolean;
+}
+
+export interface PdfAConversionResult {
+  buffer: Buffer;
+  pdfaValidated: boolean;
+  conformanceLevel: string;
+}

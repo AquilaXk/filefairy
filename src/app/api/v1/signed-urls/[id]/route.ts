@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
-import { SignedUrlStoreUnavailableError, signedUrlStore } from '@/lib/signed-urls/store';
+import { SignedUrlStoreError, signedUrlStore } from '@/lib/signed-urls/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,7 +11,7 @@ function notFoundResponse(id: string, instanceUri: string): NextResponse {
 }
 
 function handleStoreError(err: unknown, instanceUri: string): NextResponse {
-  if (err instanceof SignedUrlStoreUnavailableError) {
+  if (err instanceof SignedUrlStoreError) {
     return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
   }
   console.error('[v1/signed-urls/[id]]', err);

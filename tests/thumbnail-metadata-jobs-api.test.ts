@@ -88,7 +88,7 @@ describe('thumbnail and metadata graphs through POST /api/v1/jobs', () => {
       out: { op: 'export.internal', input: 'w' },
     });
     expect(docx.res.status).toBe(422);
-    expect(docx.json.invalidParams).toEqual([{ name: 'nodes.w.input', reason: expect.stringMatching(/writes into jpg, jpeg, png, pdf files, but input "src" produces "docx"/) }]);
+    expect(docx.json.invalidParams).toEqual([{ name: 'nodes.w.input', reason: expect.stringMatching(/writes into jpg, jpeg, png, pdf, webp, tif, tiff, mp4, mp3 files, but input "src" produces "docx"/) }]);
 
     const empty = await submit('pic.png', await png(), 'image/png', { w: { op: 'metadata.write', input: 'src' }, out: { op: 'export.internal', input: 'w' } });
     expect(empty.res.status).toBe(422);

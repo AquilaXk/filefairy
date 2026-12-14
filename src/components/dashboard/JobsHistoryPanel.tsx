@@ -99,12 +99,12 @@ function ActiveJobsSection({
                       </span>
                     </td>
                     <td className="py-3 pr-4 text-xs text-ink-2 whitespace-nowrap">
-                      {job.tag ? <span className="px-2 py-0.5 rounded-sm bg-sunken border border-rule">{job.tag}</span> : '—'}
+                      {job.tag ? <span className="px-2 py-0.5 rounded-sm bg-sunken border border-rule">{job.tag}</span> : '-'}
                     </td>
                     <td className="py-3 pr-4 text-xs text-ink-2 whitespace-nowrap">
                       {job.createdAt
                         ? format.dateTime(new Date(job.createdAt), { dateStyle: 'medium', timeStyle: 'short' })
-                        : '—'}
+                        : '-'}
                     </td>
                     <td className="py-3 text-right whitespace-nowrap">
                       <button

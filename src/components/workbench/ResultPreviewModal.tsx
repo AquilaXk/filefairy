@@ -227,7 +227,7 @@ function PreviewBody({
       {textState.truncated && (
         <p className="text-xs text-ink-3">{t('truncated', { maxKiB: PREVIEW_TEXT_KIB })}</p>
       )}
-      <pre className="max-h-[70vh] overflow-auto p-4 rounded-sm bg-canvas border border-rule text-xs font-mono text-ink whitespace-pre-wrap break-words">
+      <pre tabIndex={0} className="max-h-[70vh] overflow-auto p-4 rounded-sm bg-canvas border border-rule text-xs font-mono text-ink whitespace-pre-wrap break-words">
         {textState.text}
       </pre>
     </div>
@@ -248,7 +248,7 @@ export function ResultPreviewModal({
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const priorFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
-  const downloadHref = useDownloadHref(url);
+  const downloadHref = useDownloadHref(open ? url : undefined);
   const previewUrl = buildInlinePreviewUrl(url);
   const kind = resolvePreviewKind(targetFormat);
   const [textState, setTextState] = useState<TextPreviewState>({ status: 'idle' });

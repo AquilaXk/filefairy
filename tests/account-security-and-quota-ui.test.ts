@@ -388,7 +388,7 @@ describe('Typography weight hierarchy and Korean contact register', () => {
     );
 
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs).toHaveLength(5);
+    expect(tabs).toHaveLength(7);
     const active = tabs.find((tab) => tab.getAttribute('aria-selected') === 'true')!;
     const inactive = tabs.filter((tab) => tab.getAttribute('aria-selected') === 'false');
     expect(active.className).toContain('font-medium');

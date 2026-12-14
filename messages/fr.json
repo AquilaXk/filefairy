@@ -769,6 +769,7 @@
         "targetEndpoint": "ID de l'endpoint",
         "apiKeyLabel": "Clé API",
         "endpointLabel": "ID de l'endpoint",
+        "endpointPlaceholder": "endpoint_primary",
         "graceLabel": "Période de grâce",
         "graceChoices": {
           "oneHour": "1 heure",
@@ -815,7 +816,9 @@
           "kindTasks": "Pipeline de tâches nommées",
           "descriptionLabel": "Description (optionnel)",
           "sourceFormatLabel": "Format source (optionnel)",
+          "sourceFormatPlaceholder": "docx",
           "targetFormatLabel": "Format cible",
+          "targetFormatPlaceholder": "pdf",
           "tasksJsonLabel": "JSON des tâches",
           "nameRequired": "Saisissez un nom de préréglage.",
           "targetRequired": "Saisissez un format cible.",
@@ -854,7 +857,9 @@
           "sourceCredentialLabel": "Identifiant source",
           "sourcePrefixLabel": "Préfixe source",
           "includeExtensionsLabel": "Extensions incluses (optionnel)",
+          "includeExtensionsPlaceholder": "ex. docx, xlsx",
           "excludePrefixLabel": "Préfixe exclu (optionnel)",
+          "excludePrefixPlaceholder": "incoming/archive/",
           "actionModeLabel": "Action de conversion",
           "actionPreset": "Préréglage enregistré",
           "actionFormat": "Format cible",
@@ -953,7 +958,9 @@
         "nameLabel": "Nom",
         "namePlaceholder": "Pipeline public de miniatures",
         "cacheTtlLabel": "TTL max. du cache (secondes)",
+        "cacheTtlValue": "{seconds} s",
         "allowedOpsLabel": "Opérations autorisées (optionnel)",
+        "allowedOpsPlaceholder": "ex. import/url, convert, export/url",
         "save": "Créer l'URL signée",
         "cancel": "Annuler",
         "empty": "Aucune base d'URL signée créée.",
@@ -969,6 +976,7 @@
         "heading": "Empreintes de fichiers Sandbox",
         "intro": "Enregistrez les empreintes MD5 ou SHA-256 que les clés API Sandbox peuvent convertir pour test jusqu'à 5 MiB.",
         "hashLabel": "Empreinte MD5 ou SHA-256",
+        "hashPlaceholder": "d41d8cd98f00b204e9800998ecf8427e",
         "labelField": "Libellé (optionnel)",
         "labelPlaceholder": "exemple-facture.pdf",
         "add": "Enregistrer l'empreinte",
@@ -1618,6 +1626,7 @@
     "tasksHeading": "Tâches du pipeline",
     "addTask": "Ajouter une tâche",
     "tagLabel": "Étiquette de tâche (optionnel)",
+    "tagPlaceholder": "monthly-batch",
     "previewHeading": "Charge utile et extraits de code",
     "tabsLabel": "Formats de sortie",
     "tabs": {
@@ -1646,11 +1655,15 @@
       "inputLabel": "Tâche(s) d'entrée",
       "selectInput": "Sélectionnez une tâche d'entrée",
       "outputFormatLabel": "Format de sortie",
+      "outputFormatPlaceholder": "pdf",
       "filenameLabel": "Nom de fichier de sortie (optionnel)",
+      "filenamePlaceholder": "output.pdf",
       "credentialRefLabel": "Référence d'identifiant (optionnel)",
+      "credentialRefPlaceholder": "cred_...",
       "prefixLabel": "Préfixe (optionnel)",
       "directoryLabel": "Répertoire (optionnel)",
-      "optionsJsonLabel": "Options de tâche JSON (optionnel)"
+      "optionsJsonLabel": "Options de tâche JSON (optionnel)",
+      "optionsJsonPlaceholder": "'{\"quality\": 85}'"
     },
     "run": {
       "button": "Exécuter la tâche",
@@ -2054,6 +2067,7 @@
         "text": "Texte du filigrane",
         "textHint": "CONFIDENTIEL",
         "imageLabel": "Image de filigrane (PNG ou JPEG, max 5 MiB)",
+        "imagePick": "Choisir une image PNG ou JPEG",
         "imageLoaded": "Image de filigrane sélectionnée.",
         "clearImage": "Supprimer l'image",
         "imageTooLarge": "L'image de filigrane dépasse la limite de 5 MiB.",
@@ -2070,18 +2084,26 @@
         "pagesHint": "Toutes les pages (ex. 1-3,5)"
       },
       "sign": {
-        "privacyNotice": "Les certificats et clés privées sont utilisés une seule fois en mémoire pour signer le PDF et ne sont jamais conservés.",
+        "privacyNotice": "Les certificats et clés privées s'appliquent uniquement à cette signature PDF et sont exclus de la liste des tâches.",
         "credentialType": "Format des identifiants",
         "modeP12": "Certificat PKCS#12 (.p12 / .pfx)",
         "modePem": "Certificat PEM + clé privée",
         "p12File": "Fichier certificat PKCS#12",
+        "p12FilePick": "Choisir un fichier PKCS#12",
         "p12Loaded": "Fichier PKCS#12 chargé.",
         "certificatePem": "Certificat PEM",
+        "certificatePlaceholder": "-----BEGIN CERTIFICATE-----",
         "certificateFileLabel": "Importer un fichier de certificat PEM",
         "privateKeyPem": "Clé privée PEM",
+        "privateKeyPlaceholder": "ex. -----BEGIN PRIVATE KEY-----",
         "privateKeyFileLabel": "Importer un fichier de clé privée PEM",
         "passphrase": "Phrase secrète de clé (optionnel)",
         "digest": "Algorithme de hachage",
+        "digests": {
+          "sha256": "SHA-256",
+          "sha384": "SHA-384",
+          "sha512": "SHA-512"
+        },
         "reason": "Motif (optionnel)",
         "location": "Lieu (optionnel)",
         "fileTooLarge": "Le fichier d'identifiant dépasse la taille maximale autorisée."
@@ -2096,6 +2118,7 @@
         "patternsHelp": "Le texte correspondant est définitivement retiré des flux de contenu PDF.",
         "pages": "Pages (optionnel)",
         "overlayText": "Libellé de remplacement (optionnel)",
+        "overlayPlaceholder": "MASQUE",
         "caseSensitive": "Respecter la casse",
         "stripMetadata": "Supprimer les métadonnées du document"
       },
@@ -2113,6 +2136,11 @@
       },
       "thumbnail": {
         "format": "Format de sortie",
+        "formats": {
+          "png": "PNG",
+          "jpg": "JPG",
+          "webp": "WebP"
+        },
         "fit": "Ajustement",
         "fits": {
           "inside": "Intérieur (conserver les proportions)",

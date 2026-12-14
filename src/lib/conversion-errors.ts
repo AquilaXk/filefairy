@@ -1,4 +1,5 @@
 import { refusalCodeOf, type ConversionRefusalCode } from './refusal-codes';
+import type { PdfAConformance } from './pdf-postprocess-types';
 
 export class ConversionFailedError extends Error {
   readonly refusalCode: ConversionRefusalCode = 'conversion_failed';
@@ -880,37 +881,26 @@ export class ArchiveEncryptedHeaderError extends ArchiveInputUnprocessableError 
   }
 }
 
-export type PdfWatermarkPosition =
-  | 'tile'
-  | 'top-left'
-  | 'top-center'
-  | 'top-right'
-  | 'center-left'
-  | 'center'
-  | 'center-right'
-  | 'bottom-left'
-  | 'bottom-center'
-  | 'bottom-right';
-
-export type PdfWatermarkLayer = 'over' | 'under';
-
-export interface PdfWatermarkOptions {
-  type?: 'text' | 'image';
-  text?: string;
-  fontSize?: number;
-  fontColor?: string; // hex like '#ff0000' or rgb like 'rgb(1,0,0)'
-  fontFamily?: string;
-  image?: Buffer | string; // Buffer or Base64 string
-  imageType?: 'png' | 'jpeg';
-  opacity?: number; // 0.0 to 1.0 (default 0.3)
-  rotation?: number; // degrees (default -45 for diagonal text or 0)
-  position?: PdfWatermarkPosition; // default 'center'
-  pages?: string; // page range string (WP-40 syntax), e.g. "1-3,5", default all pages
-  layer?: PdfWatermarkLayer; // default 'over'
-  scale?: number; // scale factor
-}
-
-export type { PdfPrintPermission, PdfModifyPermission, PdfProtectPermissions, PdfProtectOptions, PdfSignSubFilter, PdfSignDigestAlgorithm, PdfSignVisibleOptions, PdfSignOptions, PdfRedactRegion, PdfRedactPreset, PdfRedactMode, PdfRedactOptions } from './pdf-postprocess-types';
+export type {
+  PdfPrintPermission,
+  PdfModifyPermission,
+  PdfProtectPermissions,
+  PdfProtectOptions,
+  PdfSignSubFilter,
+  PdfSignDigestAlgorithm,
+  PdfSignVisibleOptions,
+  PdfSignOptions,
+  PdfRedactRegion,
+  PdfRedactPreset,
+  PdfRedactMode,
+  PdfRedactOptions,
+  PdfWatermarkPosition,
+  PdfWatermarkLayer,
+  PdfWatermarkOptions,
+  PdfAConformance,
+  PdfAOptions,
+  PdfAConversionResult,
+} from './pdf-postprocess-types';
 
 /**
  * How `pdf.split-pages` cuts a document; the parts come back as one ZIP. At most one of `ranges` and `everyNPages` is
@@ -955,18 +945,7 @@ export interface PdfOptimizeOptions {
   flattenSignatures?: boolean;
 }
 
-export type PdfAConformance = 'pdfa-1b' | 'pdfa-2b' | 'pdfa-3b';
 
-export interface PdfAOptions {
-  conformance?: PdfAConformance;
-  recalculate?: boolean;
-}
-
-export interface PdfAConversionResult {
-  buffer: Buffer;
-  pdfaValidated: boolean;
-  conformanceLevel: string;
-}
 
 /**
  * A text watermark the request cannot get: a font family that is not installed or has no glyph for the text, a

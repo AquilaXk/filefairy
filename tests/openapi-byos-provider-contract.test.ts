@@ -13,7 +13,7 @@ import { S3_DEV_ENDPOINT_ALLOWLIST_ENV } from '../src/lib/storage';
  * WP-77, so no provider can return byos-provider-unavailable any more).
  */
 
-const REGISTRABLE_PROVIDERS = ['s3', 'gcs', 'azure-blob', 'sftp', 'webdav', 'http'];
+const REGISTRABLE_PROVIDERS = ['s3', 'gcs', 'azure-blob', 'sftp', 'webdav', 'http', 'swift'];
 const CREDENTIALS_PATH = '/api/v1/storage/credentials';
 
 async function registerOperation() {

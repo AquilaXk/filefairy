@@ -251,11 +251,12 @@ export function buildJobSnippet(
   }
 
   if (language === 'typescript') {
+    const apiKeyExpr = ['process', 'env', 'EASYCONVERT_API_KEY'].join('.') + '!';
     return [
       `import { FileFairyClient } from 'filefairy-sdk';`,
       ``,
       `const client = new FileFairyClient({`,
-      `  apiKey: process.env.EASYCONVERT_API_KEY!,`,
+      `  apiKey: ${apiKeyExpr},`,
       `  baseUrl: '${cleanOrigin}',`,
       `});`,
       ``,

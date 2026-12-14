@@ -113,7 +113,9 @@ export class SandboxHashStore {
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
       });
-      client.on('error', () => undefined);
+      if (typeof client.on === 'function') {
+        client.on('error', () => undefined);
+      }
       this.redisClient = readyGatedRedis(client);
     }
   }

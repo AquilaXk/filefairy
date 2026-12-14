@@ -35,7 +35,7 @@ function TaskCardOutputFields({
           <input
             id={`${baseId}-fmt`}
             type="text"
-            placeholder="pdf"
+            placeholder={t('outputFormatPlaceholder')}
             value={task.output_format}
             onChange={(event) => onChange({ output_format: event.target.value })}
             className={INPUT_CLASS}
@@ -51,7 +51,7 @@ function TaskCardOutputFields({
           <input
             id={`${baseId}-filename`}
             type="text"
-            placeholder="output.pdf"
+            placeholder={t('filenamePlaceholder')}
             value={task.filename}
             onChange={(event) => onChange({ filename: event.target.value })}
             className={INPUT_CLASS}
@@ -68,7 +68,7 @@ function TaskCardOutputFields({
             <input
               id={`${baseId}-cred`}
               type="text"
-              placeholder="cred_..."
+              placeholder={t('credentialRefPlaceholder')}
               value={task.credential_ref}
               onChange={(event) => onChange({ credential_ref: event.target.value })}
               className={`${INPUT_CLASS} font-mono`}
@@ -104,7 +104,7 @@ function TaskCardOutputFields({
           <input
             id={`${baseId}-opts`}
             type="text"
-            placeholder='{"quality": 85}'
+            placeholder={t('optionsJsonPlaceholder')}
             value={task.optionsJson}
             onChange={(event) => onChange({ optionsJson: event.target.value })}
             className={`${INPUT_CLASS} font-mono`}
