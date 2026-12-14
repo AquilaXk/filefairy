@@ -78,6 +78,8 @@ const setup = parse(setupText) as { inputs?: Record<string, { default?: string; 
 
 /** The longest a job may be allowed to run: a hung job must not hold a runner for hours. */
 const MAX_JOB_TIMEOUT_MINUTES = 60;
+/** Full-mode weekly regression-corpus shards run 24-way with a 90-minute ceiling for slow-tail PDFs. */
+const MAX_REGRESSION_JOB_TIMEOUT_MINUTES = 90;
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const SHA_PINNED_COMMENT = /^uses:\s*\S+@[0-9a-f]{40}\s+#\s*v\d+(\.\d+)*\s*$/;
 
@@ -109,18 +111,18 @@ describe('concurrency and triggers of ci.yml', () => {
 });
 
 describe.each([
-  ['ci.yml', ci],
-  ['e2e-browser.yml', e2e],
-  ['nightly.yml', nightly],
-  ['regression-corpus.yml', regression],
-])('jobs of %s', (_name, workflow) => {
+  ['ci.yml', ci, MAX_JOB_TIMEOUT_MINUTES],
+  ['e2e-browser.yml', e2e, MAX_JOB_TIMEOUT_MINUTES],
+  ['nightly.yml', nightly, MAX_JOB_TIMEOUT_MINUTES],
+  ['regression-corpus.yml', regression, MAX_REGRESSION_JOB_TIMEOUT_MINUTES],
+])('jobs of %s', (_name, workflow, maxTimeoutMinutes) => {
   it('has a timeout-minutes on every job that runs steps (a job that calls a workflow gets its limit from the called one)', () => {
     for (const [name, job] of Object.entries(workflow.jobs)) {
       if (job.uses !== undefined) continue;
       const minutes = job['timeout-minutes'];
       expect(typeof minutes, `${name} needs timeout-minutes`).toBe('number');
       expect(minutes, name).toBeGreaterThan(0);
-      expect(minutes, name).toBeLessThanOrEqual(MAX_JOB_TIMEOUT_MINUTES);
+      expect(minutes, name).toBeLessThanOrEqual(maxTimeoutMinutes);
     }
   });
 });

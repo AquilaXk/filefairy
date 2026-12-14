@@ -16,10 +16,10 @@ const HASH_PREFIX_BYTES = 4;
 
 export type RunMode = 'full' | 'nightly';
 
-export const SHARDS: Readonly<Record<RunMode, number>> = { full: 16, nightly: 8 };
+export const SHARDS: Readonly<Record<RunMode, number>> = { full: 24, nightly: 8 };
 export const ESTIMATED_MS_PER_JOB = 3700;
 export const JOB_WORKERS = 3;
-/** Conversion time a shard may be estimated at, leaving the rest of the 60-minute job limit to set-up, fetching and slow tails. */
+/** Conversion time a shard may be estimated at, leaving the rest of the 90-minute job limit to set-up, fetching and slow tails. */
 export const SHARD_CONVERSION_BUDGET_MINUTES = 35;
 
 const hashPrefix = (text: string): number => createHash('sha256').update(text).digest().readUIntBE(0, HASH_PREFIX_BYTES);

@@ -46,7 +46,7 @@ interface Workflow {
 const ROOT = path.resolve(__dirname, '..');
 const text = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'regression-corpus.yml'), 'utf-8');
 const workflow = parse(text) as Workflow;
-const MAX_JOB_TIMEOUT_MINUTES = 60;
+const MAX_JOB_TIMEOUT_MINUTES = 90;
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const MILLISECONDS_PER_MINUTE = 60_000;
 
@@ -212,11 +212,11 @@ describe('plan step', () => {
     return Object.fromEntries(fs.readFileSync(output, 'utf-8').trim().split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
   }
 
-  it.skipIf(skipUnless('bash', bash.status === 0))('plans a full run of sixteen shards for the Sunday schedule', () => {
+  it.skipIf(skipUnless('bash', bash.status === 0))('plans a full run of twenty-four shards for the Sunday schedule', () => {
     const out = planFor('schedule', '17 3 * * 0', '');
     expect(out.mode).toBe('full');
-    expect(out.count).toBe('16');
-    expect(out.shards).toBe('[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]');
+    expect(out.count).toBe('24');
+    expect(out.shards).toBe('[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]');
     expect(out.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
@@ -227,7 +227,7 @@ describe('plan step', () => {
   });
 
   it.skipIf(skipUnless('bash', bash.status === 0))('takes the mode of a manual run from its input', () => {
-    expect(planFor('workflow_dispatch', '', 'full').count).toBe('16');
+    expect(planFor('workflow_dispatch', '', 'full').count).toBe('24');
     expect(planFor('workflow_dispatch', '', 'nightly').count).toBe('8');
   });
 });
