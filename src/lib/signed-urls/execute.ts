@@ -41,6 +41,8 @@ import {
 
 export const SIGNED_URL_EXEC_TIMEOUT_MS = 60_000;
 const GRAPH_POLL_INTERVAL_MS = 120;
+const FAILURE_METADATA_WAIT_MS = 500;
+const FAILURE_METADATA_STEP_MS = 25;
 const CANCEL_SETTLE_STEP_MS = 50;
 const CANCEL_SETTLE_MAX_STEPS = 20;
 const MAX_SINGLEFLIGHT_INFLIGHT = 4096;
@@ -233,36 +235,87 @@ interface NodeTarget {
   queue: ReturnType<typeof getQueueForResourceClass>;
 }
 
+function hasFailureMetadata(
+  job: { failedCode?: string; failedStatus?: number; failedRefusalCode?: string } | undefined
+): boolean {
+  if (!job) return false;
+  return job.failedCode !== undefined || job.failedStatus !== undefined || job.failedRefusalCode !== undefined;
+}
+
+async function readQueueJobState(
+  job: { state?: string; getState?: () => string | Promise<string> } | undefined
+): Promise<string | undefined> {
+  if (!job) return undefined;
+  if (typeof job.getState === 'function') return Promise.resolve(job.getState());
+  return job.state;
+}
+
 async function resolveFailedGraphError(
   state: GraphExecutionState,
   nodeTargets: readonly NodeTarget[],
-  telemetryErrors: ReadonlyMap<string, RehydrateQueuedFailureInfo>
+  telemetryErrors: ReadonlyMap<string, RehydrateQueuedFailureInfo>,
+  signal?: AbortSignal
 ): Promise<Error> {
   const targetByNode = new Map(nodeTargets.map((t) => [t.nodeId, t]));
   const failedNode = Object.values(state.nodes).find((node) => node.status === 'failed');
-  if (failedNode) {
-    const target = targetByNode.get(failedNode.id);
-    const telemetry = target ? telemetryErrors.get(target.jobId) : undefined;
+  if (!failedNode) {
+    return new ConversionFailedError(state.failedReason || 'Signed URL conversion failed.');
+  }
+
+  const target = targetByNode.get(failedNode.id);
+  if (!target) {
+    return rehydrateQueuedJobFailure({
+      message: failedNode.error || state.failedReason || 'Signed URL conversion failed.',
+      failedCode: failedNode.errorCode ? 'ConversionFailedError' : undefined,
+      failedStatus: failedNode.errorCode ? 422 : undefined,
+      failedRefusalCode: failedNode.errorCode,
+    });
+  }
+
+  const deadline = Date.now() + FAILURE_METADATA_WAIT_MS;
+  let job = await target.queue.getJob(target.jobId).catch(() => undefined);
+  while (!signal?.aborted) {
+    const telemetry = telemetryErrors.get(target.jobId);
     if (telemetry) {
       return rehydrateQueuedJobFailure(telemetry);
     }
-    const job = target ? await target.queue.getJob(target.jobId).catch(() => undefined) : undefined;
-    if (job) {
-      return rehydrateQueuedJobFailure({
-        message: job.failedReason || failedNode.error || state.failedReason,
-        failedCode: job.failedCode,
-        failedStatus: job.failedStatus,
-        failedRefusalCode: job.failedRefusalCode,
-      });
+    const jobState = await readQueueJobState(job);
+    if (hasFailureMetadata(job) || jobState === 'failed' || Date.now() >= deadline) {
+      break;
     }
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, FAILURE_METADATA_STEP_MS);
+      t.unref?.();
+    });
+    job = await target.queue.getJob(target.jobId).catch(() => undefined);
+  }
+
+  const telemetryAfterWait = telemetryErrors.get(target.jobId);
+  if (telemetryAfterWait) {
+    return rehydrateQueuedJobFailure(telemetryAfterWait);
+  }
+  if (job && hasFailureMetadata(job)) {
     return rehydrateQueuedJobFailure({
-      message: failedNode.error || state.failedReason || 'Signed URL conversion failed.',
-      failedCode: 'ConversionFailedError',
-      failedStatus: 422,
-      failedRefusalCode: failedNode.errorCode || 'conversion_failed',
+      message: job.failedReason || failedNode.error || state.failedReason,
+      failedCode: job.failedCode,
+      failedStatus: job.failedStatus,
+      failedRefusalCode: job.failedRefusalCode,
     });
   }
-  return new ConversionFailedError(state.failedReason || 'Signed URL conversion failed.');
+  if (failedNode.errorCode) {
+    return rehydrateQueuedJobFailure({
+      message: job?.failedReason || failedNode.error || state.failedReason || 'Signed URL conversion failed.',
+      failedCode: 'ConversionFailedError',
+      failedStatus: 422,
+      failedRefusalCode: failedNode.errorCode,
+    });
+  }
+  return rehydrateQueuedJobFailure({
+    message: job?.failedReason || failedNode.error || state.failedReason,
+    failedCode: job?.failedCode,
+    failedStatus: job?.failedStatus,
+    failedRefusalCode: job?.failedRefusalCode,
+  });
 }
 
 async function cleanupSignedQueueGraph(params: {
@@ -270,19 +323,21 @@ async function cleanupSignedQueueGraph(params: {
   nodeTargets: readonly NodeTarget[];
   state?: GraphExecutionState;
   aborted: boolean;
-  pendingCancel?: Promise<unknown>;
+  startPromise?: Promise<unknown>;
+  pendingCancel?: Promise<boolean>;
 }): Promise<void> {
-  const { graphId, nodeTargets, state, aborted, pendingCancel } = params;
+  const { graphId, nodeTargets, state, aborted, startPromise, pendingCancel } = params;
+  await startPromise?.catch(() => undefined);
   if (aborted) {
-    await (
-      pendingCancel ??
-      graphScheduler.cancelGraph(graphId, 'Signed URL caller aborted or timed out').catch(() => undefined)
-    );
+    const cancelledEarlier = pendingCancel ? await pendingCancel.catch(() => false) : false;
+    if (!cancelledEarlier) {
+      await graphScheduler.cancelGraph(graphId, 'Signed URL caller aborted or timed out').catch(() => undefined);
+    }
     for (let step = 0; step < CANCEL_SETTLE_MAX_STEPS; step++) {
       const states = await Promise.all(
         nodeTargets.map(async (target) => {
           const job = await target.queue.getJob(target.jobId).catch(() => undefined);
-          return job && typeof job.getState === 'function' ? Promise.resolve(job.getState()) : job?.state;
+          return readQueueJobState(job);
         })
       );
       if (states.every((s) => s !== 'active')) break;
@@ -323,11 +378,11 @@ async function waitForSignedQueueGraphCompletion(params: {
   nodeTargets: readonly NodeTarget[];
   signal: AbortSignal;
   startGraph: () => Promise<unknown>;
-}): Promise<{ state: GraphExecutionState; aborted: boolean; pendingCancel?: Promise<unknown> }> {
+}): Promise<{ state: GraphExecutionState; aborted: boolean; pendingCancel?: Promise<boolean> }> {
   const { graphId, nodeTargets, signal, startGraph } = params;
   signal.throwIfAborted();
 
-  let pendingCancel: Promise<unknown> | undefined;
+  let pendingCancel: Promise<boolean> | undefined;
   let aborted = false;
 
   const state = await new Promise<GraphExecutionState>((resolve, reject) => {
@@ -381,7 +436,7 @@ async function waitForSignedQueueGraphCompletion(params: {
             return;
           }
           if (current.status === 'failed') {
-            finishReject(await resolveFailedGraphError(current, nodeTargets, telemetryErrors));
+            finishReject(await resolveFailedGraphError(current, nodeTargets, telemetryErrors, signal));
             return;
           }
           if (current.status === 'cancelled') {
@@ -416,7 +471,7 @@ async function waitForSignedQueueGraphCompletion(params: {
       aborted = true;
       pendingCancel = graphScheduler
         .cancelGraph(graphId, 'Signed URL caller aborted or timed out')
-        .catch(() => undefined);
+        .catch(() => false);
       finishReject(toAbortError(signal.reason));
     };
 
@@ -469,24 +524,37 @@ async function runSignedGraphViaQueue(params: {
 
   let terminalState: GraphExecutionState | undefined;
   let aborted = false;
-  let pendingCancel: Promise<unknown> | undefined;
+  let pendingCancel: Promise<boolean> | undefined;
+  let startPromise: Promise<void> | undefined;
+  let initAttempted = false;
 
   try {
-    const startGraph = async (): Promise<void> => {
-      const invokeInit = (resId: string | undefined) =>
-        graphScheduler.initGraph(graphId, sealed, {
-          ownerUserId: params.ownerUserId,
-          reservationId: resId,
-          transientSyncWait: true,
-        });
-      if (params.reserved) {
-        await params.reserved.handOff({
-          start: invokeInit,
-          recover: () => graphScheduler.recoverStart(graphId),
-        });
-        return;
-      }
-      await invokeInit(params.reservationId);
+    const startGraph = (): Promise<void> => {
+      startPromise = (async () => {
+        if (signal.aborted) {
+          throw toAbortError(signal.reason);
+        }
+        const invokeInit = async (resId: string | undefined) => {
+          if (signal.aborted) {
+            throw toAbortError(signal.reason);
+          }
+          initAttempted = true;
+          return graphScheduler.initGraph(graphId, sealed, {
+            ownerUserId: params.ownerUserId,
+            reservationId: resId,
+            transientSyncWait: true,
+          });
+        };
+        if (params.reserved) {
+          await params.reserved.handOff({
+            start: invokeInit,
+            recover: async () => (!initAttempted ? { status: 'not-started' } : graphScheduler.recoverStart(graphId)),
+          });
+          return;
+        }
+        await invokeInit(params.reservationId);
+      })();
+      return startPromise;
     };
 
     const completed = await waitForSignedQueueGraphCompletion({
@@ -514,12 +582,14 @@ async function runSignedGraphViaQueue(params: {
     }
     throw err;
   } finally {
+    await startPromise?.catch(() => undefined);
     const fallbackState = terminalState ?? (await graphScheduler.getGraphState(graphId).catch(() => undefined));
     await cleanupSignedQueueGraph({
       graphId,
       nodeTargets,
       state: fallbackState,
       aborted,
+      startPromise,
       pendingCancel,
     });
   }
@@ -644,8 +714,13 @@ export async function runSignedGraphSynchronously(params: {
   }
 }
 
+interface SingleflightOutcome {
+  cacheHit: boolean;
+  result: SignedUrlExecutionResult;
+}
+
 interface SingleflightEntry {
-  promise: Promise<SignedUrlExecutionResult>;
+  promise: Promise<SingleflightOutcome>;
   controller: AbortController;
   waiters: number;
   settled: boolean;
@@ -670,11 +745,11 @@ async function runWithRedisSingleflight(params: {
   cacheStorageKey: string;
   signal: AbortSignal;
   runLeader: (leaderSignal: AbortSignal) => Promise<SignedUrlExecutionResult>;
-}): Promise<SignedUrlExecutionResult> {
+}): Promise<SingleflightOutcome> {
   const { sfKeyHash, cacheStorageKey, signal, runLeader } = params;
   const redis = redisKeyStore.getRedisClient();
   if (!isReadySingleflightRedis(redis)) {
-    return runLeader(signal);
+    return { cacheHit: false, result: await runLeader(signal) };
   }
 
   const prefix = redisKeyStore.getPrefix?.() ?? 'easyconvert:';
@@ -690,11 +765,14 @@ async function runWithRedisSingleflight(params: {
     const cachedBeforeLock = await Promise.resolve(storageProvider.stat(cacheStorageKey)).catch(() => null);
     if (cachedBeforeLock) {
       return {
-        storageKey: cacheStorageKey,
-        etag: cachedBeforeLock.etag,
-        size: cachedBeforeLock.size,
-        mimeType: cachedBeforeLock.mimeType || 'application/octet-stream',
-        filename: cachedBeforeLock.filename || 'output.bin',
+        cacheHit: true,
+        result: {
+          storageKey: cacheStorageKey,
+          etag: cachedBeforeLock.etag,
+          size: cachedBeforeLock.size,
+          mimeType: cachedBeforeLock.mimeType || 'application/octet-stream',
+          filename: cachedBeforeLock.filename || 'output.bin',
+        },
       };
     }
 
@@ -708,14 +786,17 @@ async function runWithRedisSingleflight(params: {
         const cachedAfterLock = await Promise.resolve(storageProvider.stat(cacheStorageKey)).catch(() => null);
         if (cachedAfterLock) {
           return {
-            storageKey: cacheStorageKey,
-            etag: cachedAfterLock.etag,
-            size: cachedAfterLock.size,
-            mimeType: cachedAfterLock.mimeType || 'application/octet-stream',
-            filename: cachedAfterLock.filename || 'output.bin',
+            cacheHit: true,
+            result: {
+              storageKey: cacheStorageKey,
+              etag: cachedAfterLock.etag,
+              size: cachedAfterLock.size,
+              mimeType: cachedAfterLock.mimeType || 'application/octet-stream',
+              filename: cachedAfterLock.filename || 'output.bin',
+            },
           };
         }
-        return await runLeader(signal);
+        return { cacheHit: false, result: await runLeader(signal) };
       } finally {
         clearInterval(renewTimer);
         await redis.eval(RELEASE_REDIS_LOCK_LUA, 1, lockKey, token).catch(() => undefined);
@@ -731,30 +812,35 @@ async function runWithRedisSingleflight(params: {
   throw new JobTimeoutError(SIGNED_URL_EXEC_TIMEOUT_MS);
 }
 
+function releaseSingleflightWaiter(sfKeyHash: string, entry: SingleflightEntry, reason: unknown): void {
+  entry.waiters = Math.max(0, entry.waiters - 1);
+  if (entry.waiters === 0 && !entry.settled) {
+    if (inFlightCacheRuns.get(sfKeyHash) === entry) {
+      inFlightCacheRuns.delete(sfKeyHash);
+    }
+    entry.controller.abort(toAbortError(reason));
+  }
+}
+
 async function awaitSingleflightWithCallerAbort(
+  sfKeyHash: string,
   entry: SingleflightEntry,
   callerSignal?: AbortSignal
-): Promise<SignedUrlExecutionResult> {
+): Promise<SingleflightOutcome> {
   if (!callerSignal) {
     return entry.promise;
   }
   if (callerSignal.aborted) {
-    entry.waiters = Math.max(0, entry.waiters - 1);
-    if (entry.waiters === 0 && !entry.settled) {
-      entry.controller.abort(toAbortError(callerSignal.reason));
-    }
+    releaseSingleflightWaiter(sfKeyHash, entry, callerSignal.reason);
     throw toAbortError(callerSignal.reason);
   }
 
-  return new Promise<SignedUrlExecutionResult>((resolve, reject) => {
+  return new Promise<SingleflightOutcome>((resolve, reject) => {
     let done = false;
     const onCallerAbort = (): void => {
       if (done) return;
       done = true;
-      entry.waiters = Math.max(0, entry.waiters - 1);
-      if (entry.waiters === 0 && !entry.settled) {
-        entry.controller.abort(toAbortError(callerSignal.reason));
-      }
+      releaseSingleflightWaiter(sfKeyHash, entry, callerSignal.reason);
       reject(toAbortError(callerSignal.reason));
     };
     callerSignal.addEventListener('abort', onCallerAbort, { once: true });
@@ -798,10 +884,10 @@ export async function runSignedUrlSingleflight(params: {
     .digest('hex');
 
   const existing = inFlightCacheRuns.get(sfKeyHash);
-  if (existing) {
+  if (existing && !existing.settled && !existing.controller.signal.aborted) {
     existing.waiters += 1;
-    const result = await awaitSingleflightWithCallerAbort(existing, params.signal);
-    return { role: 'follower', result };
+    const outcome = await awaitSingleflightWithCallerAbort(sfKeyHash, existing, params.signal);
+    return { role: 'follower', result: outcome.result };
   }
 
   if (inFlightCacheRuns.size >= MAX_SINGLEFLIGHT_INFLIGHT) {
@@ -813,7 +899,7 @@ export async function runSignedUrlSingleflight(params: {
     waiters: 1,
     settled: false,
     controller,
-    promise: Promise.resolve() as unknown as Promise<SignedUrlExecutionResult>,
+    promise: Promise.resolve() as unknown as Promise<SingleflightOutcome>,
   };
 
   entry.promise = (async () => {
@@ -836,8 +922,8 @@ export async function runSignedUrlSingleflight(params: {
   entry.promise.catch(() => undefined);
   inFlightCacheRuns.set(sfKeyHash, entry);
 
-  const result = await awaitSingleflightWithCallerAbort(entry, params.signal);
-  return { role: 'leader', result };
+  const outcome = await awaitSingleflightWithCallerAbort(sfKeyHash, entry, params.signal);
+  return { role: outcome.cacheHit ? 'follower' : 'leader', result: outcome.result };
 }
 
 export function resetSignedUrlSingleflightForTests(): void {

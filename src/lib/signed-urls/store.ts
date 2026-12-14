@@ -338,8 +338,8 @@ export class SignedUrlStore {
     const iKey = baseItemKey(id);
     try {
       if (isClusterRedis(redis)) {
-        await redis.srem(uKey, id);
         const removed = await redis.del(iKey);
+        await redis.srem(uKey, id);
         return removed > 0;
       }
       const removed = await redis.eval(DELETE_BASE_LUA, 2, uKey, iKey, id);

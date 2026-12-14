@@ -40,7 +40,7 @@ import { typedFailureOf } from '@/lib/types';
 export const dynamic = 'force-dynamic';
 
 const SIGNED_RUN_BURST = { capacity: 60, refillRate: 10 };
-const ETAG_TOKEN_REGEX = /\*|(?:W\/)?"(?:\\.|[^"])*"/g;
+const MAX_IF_NONE_MATCH_BYTES = 4096;
 
 class SignedRunRefusalError extends Error {
   constructor(readonly buildResponse: (instanceUri: string) => NextResponse) {
@@ -76,17 +76,57 @@ function stripWeakTagPrefix(tag: string): string {
 
 /**
  * Evaluates RFC 9110 Section 13.1.2 weak `If-None-Match` comparison against the current `ETag`.
+ * Rejects oversized headers (> 4 KiB), malformed non-comma-separated lists (such as `"wrong"*`), and unclosed quotes in linear O(n) time.
  */
 export function matchesIfNoneMatch(headerValue: string | null, currentEtag: string): boolean {
-  if (!headerValue || !currentEtag) return false;
+  if (!headerValue || !currentEtag || headerValue.length > MAX_IF_NONE_MATCH_BYTES) {
+    return false;
+  }
   const trimmed = headerValue.trim();
   if (!trimmed) return false;
-  const tokens = trimmed.match(ETAG_TOKEN_REGEX);
-  if (!tokens) return false;
+  if (trimmed === '*') return true;
+
   const target = stripWeakTagPrefix(currentEtag.trim());
-  for (const token of tokens) {
-    if (token === '*') return true;
-    if (stripWeakTagPrefix(token) === target) return true;
+  if (!target.startsWith('"') || !target.endsWith('"')) return false;
+
+  let index = 0;
+  const len = trimmed.length;
+  while (index < len) {
+    while (index < len && (trimmed[index] === ' ' || trimmed[index] === '\t' || trimmed[index] === ',')) {
+      index++;
+    }
+    if (index >= len) break;
+
+    if (trimmed.startsWith('W/', index)) {
+      index += 2;
+    }
+    if (trimmed[index] !== '"') {
+      return false;
+    }
+    const start = index;
+    index++;
+    while (index < len && trimmed[index] !== '"') {
+      if (trimmed[index] === '\\') {
+        index += 2;
+      } else {
+        index++;
+      }
+    }
+    if (index >= len || trimmed[index] !== '"') {
+      return false;
+    }
+    index++;
+    const tag = trimmed.slice(start, index);
+
+    while (index < len && (trimmed[index] === ' ' || trimmed[index] === '\t')) {
+      index++;
+    }
+    if (index < len) {
+      if (trimmed[index] !== ',') return false;
+      index++;
+    }
+
+    if (tag === target) return true;
   }
   return false;
 }

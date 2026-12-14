@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { GET as listBases, POST as createBase } from '../src/app/api/v1/signed-urls/route';
 import { DELETE as deleteBase, GET as getBase } from '../src/app/api/v1/signed-urls/[id]/route';
-import { GET as runSignedUrl, HEAD as headSignedUrl } from '../src/app/api/v1/signed-urls/[id]/run/route';
+import {
+  GET as runSignedUrl,
+  HEAD as headSignedUrl,
+  matchesIfNoneMatch,
+} from '../src/app/api/v1/signed-urls/[id]/run/route';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
 import type { User } from '../src/lib/auth/types';
@@ -15,13 +19,14 @@ import { Worker } from '../src/lib/queue/bullmq-engine';
 import { processConversionJob, resourceQueues } from '../src/lib/queue/conversion-queue';
 import * as workerPresence from '../src/lib/queue/worker-presence';
 import { MAX_SIGNED_URL_BASES_PER_ACCOUNT, SignedUrlStore } from '../src/lib/signed-urls/store';
-import { resetSignedUrlSingleflightForTests } from '../src/lib/signed-urls/execute';
+import { resetSignedUrlSingleflightForTests, runSignedUrlSingleflight } from '../src/lib/signed-urls/execute';
 import { signSignedUrlParams } from '../src/lib/signed-urls/verify';
 import { streamZip } from '../src/lib/archive/streaming-zip';
 import { acquireSyncSlot } from '../src/lib/queue/concurrency-limit';
 import { getRetentionLedger } from '../src/lib/storage/retention-ledger';
 import { s3Storage } from '../src/lib/storage/s3-storage';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
+import { expectNoHang } from './helpers/timing';
 
 const ORIGIN = 'https://easyconvert.app';
 
@@ -791,5 +796,216 @@ describe('Signed URLs API (HMAC on-demand conversion + cache_key)', () => {
     } finally {
       await worker.close();
     }
+  });
+
+  it('parses If-None-Match in strict linear time without ReDoS and rejects malformed or oversized headers', async () => {
+    const redosProbe = '"\\' + '\\\\'.repeat(200) + 'x';
+    const redosMatched = await expectNoHang('If-None-Match ReDoS guard', () => matchesIfNoneMatch(redosProbe, '"abc"'));
+    expect(redosMatched).toBe(false);
+
+    expect(matchesIfNoneMatch('"wrong"*', '"abc"')).toBe(false);
+    expect(matchesIfNoneMatch('W/"other", *', '"abc"')).toBe(false);
+    expect(matchesIfNoneMatch('"' + 'a'.repeat(5000) + '"', '"abc"')).toBe(false);
+    expect(matchesIfNoneMatch('*', '"abc"')).toBe(true);
+    expect(matchesIfNoneMatch('"other", W/"abc"', '"abc"')).toBe(true);
+  });
+
+  it('evicts aborted singleflight entries immediately so subsequent callers succeed with 200 instead of inheriting 499', async () => {
+    const { json: baseJson } = await createTestBase(aliceHeaders, { name: 'SfEvict', maxCacheTtlSeconds: 120 });
+    const baseId = baseJson.signedUrl.id as string;
+    const secret = baseJson.signingSecret as string;
+    const job = {
+      tasks: {
+        src: { operation: 'import/raw', file: 'a,b\n7,8\n', filename: 'ev.csv' },
+        conv: { operation: 'convert', input: 'src', output_format: 'json' },
+        out: { operation: 'export/url', input: 'conv' },
+      },
+    };
+
+    const origProcess = nodeExecutor.processGraphNodeJob;
+    let firstRunSettled = false;
+    vi.spyOn(nodeExecutor, 'processGraphNodeJob').mockImplementation(async (jobArg, a, b, c, opts) => {
+      if (jobArg.data.graphNode?.op === 'convert' && !firstRunSettled) {
+        await new Promise((resolve) => setTimeout(resolve, 90));
+        firstRunSettled = true;
+      }
+      return origProcess(jobArg, a, b, c, opts);
+    });
+
+    const ctrl = new AbortController();
+    const baseReq = buildRunRequest(baseId, secret, job, { cacheKey: 'sf_evict_key' });
+    const p1 = runSignedUrl(new NextRequest(baseReq.url, { method: 'GET', signal: ctrl.signal }), {
+      params: Promise.resolve({ id: baseId }),
+    });
+
+    // Abort sole caller while run 1 is still busy (before 90ms settles), then fire caller 2 immediately at 25ms
+    setTimeout(() => ctrl.abort(), 15);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(firstRunSettled).toBe(false);
+
+    const p2 = runSignedUrl(buildRunRequest(baseId, secret, job, { cacheKey: 'sf_evict_key' }), {
+      params: Promise.resolve({ id: baseId }),
+    });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.status).toBe(499);
+    expect(r2.status).toBe(200);
+    expect(JSON.parse(await r2.text())).toEqual([{ a: '7', b: '8' }]);
+  });
+
+  it('prevents orphan queue graphs when caller aborts during handOff or initGraph and preserves 422 on delayed job metadata', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    vi.spyOn(workerPresence, 'hasLiveQueueWorker').mockResolvedValue(true);
+
+    const { json: baseJson } = await createTestBase(aliceHeaders, { name: 'QueueRaces', maxCacheTtlSeconds: 60 });
+    const baseId = baseJson.signedUrl.id as string;
+    const secret = baseJson.signingSecret as string;
+    const job = {
+      tasks: {
+        src: { operation: 'import/raw', file: 'k\n1\n', filename: 'race.csv' },
+        conv: { operation: 'convert', input: 'src', output_format: 'json' },
+        out: { operation: 'export/url', input: 'conv' },
+      },
+    };
+
+    const quotaBefore = (await redisKeyStore.getQuotaUsage(alice.id)).usedToday;
+
+    // 1. Abort while handOff awaits renewReservation -> initGraph must never run and quota rolls back
+    const origRenew = redisKeyStore.renewReservation.bind(redisKeyStore);
+    const renewSpy = vi.spyOn(redisKeyStore, 'renewReservation').mockImplementationOnce(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 45));
+      return origRenew(...args);
+    });
+    const initSpy = vi.spyOn(graphScheduler, 'initGraph');
+    const ctrlHandOff = new AbortController();
+    setTimeout(() => ctrlHandOff.abort(), 15);
+    const baseReq = buildRunRequest(baseId, secret, job);
+    const abortHandOffRes = await runSignedUrl(new NextRequest(baseReq.url, { method: 'GET', signal: ctrlHandOff.signal }), {
+      params: Promise.resolve({ id: baseId }),
+    });
+    expect(abortHandOffRes.status).toBe(499);
+    expect(initSpy).not.toHaveBeenCalled();
+    expect((await redisKeyStore.getQuotaUsage(alice.id)).usedToday).toBe(quotaBefore);
+    renewSpy.mockRestore();
+
+    // 2. Abort while initGraph is already in flight -> cleanup awaits init settlement and leaves no orphan graph
+    const origInit = graphScheduler.initGraph.bind(graphScheduler);
+    let startedGraphId = '';
+    initSpy.mockImplementationOnce(async (gid, sealed, meta) => {
+      startedGraphId = gid;
+      await new Promise((resolve) => setTimeout(resolve, 45));
+      return origInit(gid, sealed, meta);
+    });
+    const ctrlInit = new AbortController();
+    setTimeout(() => ctrlInit.abort(), 15);
+    const abortInitRes = await runSignedUrl(new NextRequest(baseReq.url, { method: 'GET', signal: ctrlInit.signal }), {
+      params: Promise.resolve({ id: baseId }),
+    });
+    expect(abortInitRes.status).toBe(499);
+    expect(startedGraphId).toMatch(/^su_exec_/);
+    expect(await graphScheduler.getGraphState(startedGraphId)).toBeUndefined();
+    expect((await redisKeyStore.getQuotaUsage(alice.id)).usedToday).toBe(quotaBefore);
+    initSpy.mockRestore();
+
+    // 3. Graph flips to failed before BullMQ job records failedStatus: 422 -> waits briefly and preserves 422 (not 500)
+    let seenJobId = '';
+    let getJobProbes = 0;
+    const origInit3 = graphScheduler.initGraph.bind(graphScheduler);
+    const initSpy3 = vi.spyOn(graphScheduler, 'initGraph').mockImplementationOnce(async (gid, sealed, meta) => {
+      const state = await origInit3(gid, sealed, meta);
+      const runnableNode = Object.values(state.nodes).find((n) => n.status === 'waiting')!;
+      seenJobId = `${gid}:${runnableNode.id}`;
+      // Flip graph state failed first without job failure metadata yet
+      setTimeout(() => {
+        void graphScheduler.onNodeFailed(gid, runnableNode.id, 'Invalid input', 'conversion_failed');
+      }, 20);
+      return state;
+    });
+    const origGetJob = resourceQueues.light.getJob.bind(resourceQueues.light);
+    const getJobSpy = vi.spyOn(resourceQueues.light, 'getJob').mockImplementation(async (jid) => {
+      if (jid === seenJobId) {
+        getJobProbes += 1;
+        if (getJobProbes <= 2) {
+          return { id: jid, state: 'active' } as never;
+        }
+        return {
+          id: jid,
+          state: 'failed',
+          failedReason: 'Invalid input CSV row',
+          failedCode: 'ConversionFailedError',
+          failedStatus: 422,
+          failedRefusalCode: 'conversion_failed',
+        } as never;
+      }
+      return origGetJob(jid);
+    });
+    try {
+      const failRes = await runSignedUrl(buildRunRequest(baseId, secret, job), {
+        params: Promise.resolve({ id: baseId }),
+      });
+      expect(failRes.status).toBe(422);
+      expect(getJobProbes).toBeGreaterThanOrEqual(3);
+      expect((await redisKeyStore.getQuotaUsage(alice.id)).usedToday).toBe(quotaBefore);
+    } finally {
+      initSpy3.mockRestore();
+      getJobSpy.mockRestore();
+    }
+  });
+
+  it('reports follower HIT when multi-replica Redis singleflight discovers cached output and deletes item before index in Cluster delete', async () => {
+    const { signedUrlCacheStorageKey } = await import('../src/lib/signed-urls/execute');
+    const cacheKey = 'redis_hit_after_lock';
+    const storageKey = signedUrlCacheStorageKey(alice.id, 'su_' + 'a'.repeat(32), cacheKey);
+    s3Storage.saveObject(storageKey, Buffer.from('cached'), 'text/plain', 'out.txt', 30_000);
+
+    const mockRedis = {
+      status: 'ready',
+      set: async () => 'OK',
+      eval: async () => 1,
+      get: async () => null,
+    };
+    const clientSpy = vi.spyOn(redisKeyStore, 'getRedisClient').mockReturnValue(mockRedis as never);
+    let leaderCalls = 0;
+    try {
+      const outcome = await runSignedUrlSingleflight({
+        ownerUserId: alice.id,
+        baseId: 'su_' + 'a'.repeat(32),
+        cacheKey,
+        cacheStorageKey: storageKey,
+        runLeader: async () => {
+          leaderCalls += 1;
+          throw new Error('must not run leader on cache hit');
+        },
+      });
+      expect(outcome.role).toBe('follower');
+      expect(leaderCalls).toBe(0);
+    } finally {
+      clientSpy.mockRestore();
+    }
+
+    // Cluster delete order: del(itemKey) runs before srem(userKey, id)
+    const ops: string[] = [];
+    const storeItem = JSON.stringify({
+      id: 'su_' + 'b'.repeat(32),
+      userId: 'user_cluster_1',
+      name: 'ClusterDel',
+      sealedSigningSecret: (await import('../src/lib/api-keys/secret-encryption')).encryptSecret('sec', `signed-url:user_cluster_1:su_${'b'.repeat(32)}`),
+      maxCacheTtlSeconds: 60,
+      createdAt: Date.now(),
+    });
+    const clusterRedis = {
+      isCluster: true,
+      get: async () => storeItem,
+      del: async () => {
+        ops.push('del');
+        return 1;
+      },
+      srem: async () => {
+        ops.push('srem');
+        return 1;
+      },
+    };
+    const clusterStore = new SignedUrlStore(clusterRedis as never);
+    expect(await clusterStore.delete('su_' + 'b'.repeat(32), 'user_cluster_1')).toBe(true);
+    expect(ops).toEqual(['del', 'srem']);
   });
 });

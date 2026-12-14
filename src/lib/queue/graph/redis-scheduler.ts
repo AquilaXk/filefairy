@@ -436,7 +436,9 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     const state = await this.getGraphState(graphId);
     if (!state) return RECOVERY_UNKNOWN;
     // A start that threw after it stored the graph may not have indexed it.
-    await this.indexGraph(graphId, state.ownerUserId, state.createdAt);
+    if (!state.transientSyncWait) {
+      await this.indexGraph(graphId, state.ownerUserId, state.createdAt);
+    }
     return queueReadyNodesOrCancel(state, this);
   }
 
