@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { LEGAL_DOCUMENTS } from '../src/lib/legal/documents';
 import {
   assertIcoBytes,
   captureAnchorDownload,
@@ -471,7 +472,7 @@ test.describe('Stubbed browser UI and conversion flows', () => {
     const password = 'StrongDashboardPass123!';
 
     const regRes = await page.request.post('/api/auth/register', {
-      data: { email, password, name: 'E2E Dash', acceptedTermsVersion: '2026-12-13' },
+      data: { email, password, name: 'E2E Dash', acceptedTermsVersion: LEGAL_DOCUMENTS.terms.version },
     });
     expect(regRes.status()).toBe(202);
     const loginRes = await page.request.post('/api/auth/login', {
