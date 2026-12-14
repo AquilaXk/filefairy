@@ -54,19 +54,21 @@ describe('the menu of more file sources', () => {
     const { host, toggle } = await mount();
     await open(host, toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    const [device, link] = items(host);
-    expect(items(host).map((item) => item.tabIndex)).toEqual([-1, -1]);
+    const [device, link, cloud] = items(host);
+    expect(items(host).map((item) => item.tabIndex)).toEqual([-1, -1, -1]);
 
     press('ArrowDown');
     await vi.waitFor(() => expect(document.activeElement).toBe(link));
     press('ArrowDown');
+    await vi.waitFor(() => expect(document.activeElement).toBe(cloud));
+    press('ArrowDown');
     await vi.waitFor(() => expect(document.activeElement).toBe(device));
     press('ArrowUp');
-    await vi.waitFor(() => expect(document.activeElement).toBe(link));
+    await vi.waitFor(() => expect(document.activeElement).toBe(cloud));
     press('Home');
     await vi.waitFor(() => expect(document.activeElement).toBe(device));
     press('End');
-    await vi.waitFor(() => expect(document.activeElement).toBe(link));
+    await vi.waitFor(() => expect(document.activeElement).toBe(cloud));
   });
 
   it('closes on Escape and returns focus to the button', async () => {
@@ -107,7 +109,7 @@ describe('the menu of more file sources', () => {
     await open(host, toggle);
     items(host)[0].dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(items(host)).toHaveLength(2);
+    expect(items(host)).toHaveLength(3);
     items(host)[1].click();
     await vi.waitFor(() => expect(document.querySelector('dialog[aria-labelledby=url-import-heading]')).not.toBeNull());
   });

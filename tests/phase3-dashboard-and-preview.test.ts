@@ -1496,6 +1496,12 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === '/api/auth/me') {
+          return jsonReply({
+            success: true,
+            user: { id: 'u-jb', name: 'JB', tier: 'paid' },
+          });
+        }
         if (url === '/api/v1/storage/credentials') {
           return jsonReply({
             credentials: [{ id: 'cred_s3_1', providerType: 's3', name: 'Prod S3' }],
@@ -1507,6 +1513,8 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
 
     const jbContainer = mountDom(createElement(JobBuilderPageView));
     await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
     });
