@@ -250,7 +250,7 @@ export async function isSandboxBufferAllowed(userId: string, buffer: Buffer): Pr
   if (!userId || !Buffer.isBuffer(buffer) || buffer.length > MAX_SANDBOX_FILE_BYTES) {
     return false;
   }
-  const md5 = crypto.createHash('md5').update(buffer).digest('hex');
+  const md5 = crypto.createHash('md5').update(buffer).digest('hex'); // NOSONAR S4790: sandbox fixture allowlist lookup alongside SHA-256, not a cryptographic security control
   const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
   return sandboxHashStore.isHashAllowed(userId, md5, sha256);
 }

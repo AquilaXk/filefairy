@@ -436,7 +436,8 @@ describe.skipIf(!REDIS_URL)('F-05, F-06, F-07, F-08: Real Redis distributed TUS,
 
       // Assembled object bytes match payload byte-for-byte
       const storedObj = await storageProvider.getObject(session.key);
-      expect(storedObj?.buffer).toEqual(payload);
+      expect(storedObj?.buffer.length).toBe(payload.length);
+      expect(storedObj?.buffer.equals(payload)).toBe(true);
 
       // Staged Redis bytes and distributed lock must be completely removed after finalization
       expect(await admin.exists(`tus:stage:${session.id}`)).toBe(0);
