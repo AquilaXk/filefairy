@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { isPublicApiCorsPath } from '../src/lib/api/v1-cors';
 
 /**
  * The packaging for the shared OCI host: the production compose file, the web image, the nginx site, the deploy workflow and
@@ -598,6 +599,77 @@ describe('nginx site file', () => {
       expect(block!.body, prefix).toContain('proxy_pass http://easyconvert_web;');
     }
     expect(blocks.find((candidate) => candidate.match === '^~ /api/queue/stats')?.body.trim()).toBe('return 404;');
+  });
+
+  it('aligns nginx edge CORS maps with isPublicApiCorsPath and attaches HSTS, CORS, and RFC 9457 problem JSON on edge 413/429/502/503/504 responses', () => {
+    const originMapMatch = /map \$uri \$easyconvert_v1_cors_origin \{([^}]*)\}/.exec(withoutComments);
+    const exposeMapMatch = /map \$uri \$easyconvert_v1_cors_expose \{([^}]*)\}/.exec(withoutComments);
+    expect(originMapMatch).toBeTruthy();
+    expect(exposeMapMatch).toBeTruthy();
+
+    const originRegexMatch = /"~([^"]+)"\s+"\*";/.exec(originMapMatch![1]);
+    const exposeRegexMatch = /"~([^"]+)"\s+"Retry-After, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset";/.exec(exposeMapMatch![1]);
+    expect(originRegexMatch).toBeTruthy();
+    expect(exposeRegexMatch).toBeTruthy();
+    expect(originRegexMatch![1]).toBe(exposeRegexMatch![1]);
+
+    const nginxCorsRegex = new RegExp(originRegexMatch![1]);
+    const paths = [
+      '/api/v1',
+      '/api/v1/convert',
+      '/api/v1/jobs/123',
+      '/api/v1/signed-urls/base-1/run',
+      '/api/formats',
+      '/api/storage/file/obj-1',
+      '/api/storage/file/nested/path',
+      '/api/keys',
+      '/api/keys/usage',
+      '/api/keys/key-1',
+      '/api/webhooks/dlq',
+      '/api/webhooks/dlq/entry-1',
+      '/api/v10',
+      '/api/formats/extra',
+      '/api/storage/file',
+      '/api/storage/files',
+      '/api/keystore',
+      '/api/webhooks/dlq2',
+      '/api/auth/login',
+      '/api/account',
+      '/api/billing/checkout',
+      '/api/convert',
+      '/api/health',
+      '/',
+    ];
+    for (const candidate of paths) {
+      expect(nginxCorsRegex.test(candidate), candidate).toBe(isPublicApiCorsPath(candidate));
+    }
+
+    const blocks = [...withoutComments.matchAll(/^\s*location ([^{]+)\{([^}]*)\}/gm)].map((match) => ({
+      match: match[1].trim(),
+      body: match[2],
+    }));
+
+    const expectedErrorLocations: Array<{ code: number; name: string; retryAfter?: string }> = [
+      { code: 413, name: '@easyconvert_payload_too_large' },
+      { code: 429, name: '@easyconvert_rate_limited', retryAfter: '1' },
+      { code: 502, name: '@easyconvert_bad_gateway', retryAfter: '5' },
+      { code: 503, name: '@easyconvert_service_unavailable', retryAfter: '5' },
+      { code: 504, name: '@easyconvert_gateway_timeout', retryAfter: '5' },
+    ];
+    for (const entry of expectedErrorLocations) {
+      expect(withoutComments).toMatch(new RegExp(`error_page ${entry.code} = ${entry.name};`));
+      const block = blocks.find((candidate) => candidate.match === entry.name);
+      expect(block, entry.name).toBeDefined();
+      expect(block!.body, entry.name).toContain('add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;');
+      expect(block!.body, entry.name).toContain('add_header Access-Control-Allow-Origin $easyconvert_v1_cors_origin always;');
+      expect(block!.body, entry.name).toContain('add_header Access-Control-Expose-Headers $easyconvert_v1_cors_expose always;');
+      expect(block!.body, entry.name).toContain('default_type application/problem+json;');
+      expect(block!.body, entry.name).toContain(`return ${entry.code} '`);
+      expect(block!.body, entry.name).not.toContain('Access-Control-Allow-Credentials');
+      if (entry.retryAfter) {
+        expect(block!.body, entry.name).toContain(`add_header Retry-After ${entry.retryAfter} always;`);
+      }
+    }
   });
 });
 

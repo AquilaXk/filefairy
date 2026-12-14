@@ -7,8 +7,8 @@ import { DELETE as deleteBase, GET as getBase } from '../src/app/api/v1/signed-u
 import {
   GET as runSignedUrl,
   HEAD as headSignedUrl,
-  matchesIfNoneMatch,
 } from '../src/app/api/v1/signed-urls/[id]/run/route';
+import { matchesIfNoneMatch } from '../src/lib/signed-urls/http-cache';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
 import type { User } from '../src/lib/auth/types';

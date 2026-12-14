@@ -628,6 +628,7 @@ Security
 577. [Disclose encrypted off-host Redis backup replication in OCI Object Storage Seoul and pin main branch in deploy test clones](#577-disclose-encrypted-off-host-redis-backup-replication-in-oci-object-storage-seoul-and-pin-main-branch-in-deploy-test-clones)
 578. [Dispatch metadata inspection to queue-only workers, align web-tool metadata prefill and writes, normalize local multipart ETags, and classify missing RAR volumes on archive inspect](#578-dispatch-metadata-inspection-to-queue-only-workers-align-web-tool-metadata-prefill-and-writes-normalize-local-multipart-etags-and-classify-missing-rar-volumes-on-archive-inspect)
 579. [Route signed URLs through queue-only workers with singleflight caching, complete signed-URL account erasure, and extend public OpenAPI CORS](#579-route-signed-urls-through-queue-only-workers-with-singleflight-caching-complete-signed-url-account-erasure-and-extend-public-openapi-cors)
+580. [Align nginx edge-error CORS maps with public OpenAPI routes and move signed-URL cache helpers out of Next.js route exports](#580-align-nginx-edge-error-cors-maps-with-public-openapi-routes-and-move-signed-url-cache-helpers-out-of-nextjs-route-exports)
 
 ---
 
@@ -16994,3 +16995,30 @@ Security
   - **Waiting for TTL expiry on `signed-url-cache/` keys after deletion**: Rejected because Redis retention and storage quota would hold deleted tenant artifacts and keys past erasure.
 - **Verified by**: `tests/signed-urls-api.test.ts`, `tests/erase-account.test.ts`, `tests/erase-account-completeness.test.ts`, `tests/b2b-p0-readiness.test.ts`, `tests/openapi-route-parity.test.ts`, `tests/sdk-openapi-normalization.test.ts`, `tests/job-deadline-enqueue-sites.test.ts`, `tests/archive-inspect-keys-and-queue-only.test.ts`, `tests/ci-parity-families.test.ts`, `tests/ci-test-shards.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run typecheck`, `npm run lint`, `npm run licenses:check`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts --check-base`, `npm run sdk:check`, and diff-scoped `jscpd`.
 - **Revisit when**: `deploy/oci/nginx-easyconvert.conf` updates are staged on the OCI host to extend `$is_v1_api` across nginx `error_page` responses.
+
+---
+
+## 580. Align nginx edge-error CORS maps with public OpenAPI routes and move signed-URL cache helpers out of Next.js route exports
+
+- **Status**: Implemented (follow-up to entry 579), decided 2026-12-14 (QA request: close nginx edge-error CORS gap for public OpenAPI routes, fix `next build` route export constraint, and verify Redis integration tests locally before release).
+- **Decision**:
+  1. **Nginx public API CORS maps and edge error locations (`deploy/oci/nginx-easyconvert.conf`)**:
+     - Expand `$easyconvert_v1_cors_origin` and `$easyconvert_v1_cors_expose` to `"~^/api/(?:v1(?:/|$)|formats$|storage/file/|keys(?:/|$)|webhooks/dlq(?:/|$))"` so nginx edge responses match `isPublicApiCorsPath()` in `src/lib/api/v1-cors.ts` exactly while leaving session and auth routes without wildcard CORS.
+     - Add `error_page` named locations `@easyconvert_payload_too_large` (`413`), `@easyconvert_bad_gateway` (`502`), `@easyconvert_service_unavailable` (`503`), and `@easyconvert_gateway_timeout` (`504`) alongside `@easyconvert_rate_limited` (`429`). Each named location preserves `$uri`, sets `Strict-Transport-Security`, attaches `Access-Control-Allow-Origin $easyconvert_v1_cors_origin always` and `Access-Control-Expose-Headers $easyconvert_v1_cors_expose always`, omits `Access-Control-Allow-Credentials`, and returns RFC 9457 `application/problem+json` (with `Retry-After 5` on `502`/`503`/`504`).
+  2. **Signed-URL cache helper module (`src/lib/signed-urls/http-cache.ts`, `src/app/api/v1/signed-urls/[id]/run/route.ts`)**:
+     - Move `computeSignedCacheControl` and `matchesIfNoneMatch` out of the Next.js App Router route file into `src/lib/signed-urls/http-cache.ts` so `route.ts` exports only `dynamic`, `GET`, and `HEAD`.
+- **Why**:
+  - Next.js App Router type generation rejects non-HTTP named exports in `route.ts`, which failed `next build` on commit `3aab3995`.
+  - Without nginx `error_page` handlers for `413` and `502`/`503`/`504` and without expanding `$easyconvert_v1_cors_origin`, browser API clients hitting nginx edge errors on the 9 non-`/api/v1/` public OpenAPI routes received opaque CORS failures instead of readable `application/problem+json` responses.
+  - Per `nginx/nginx` (BSD-2-Clause, `src/http/modules/ngx_http_headers_filter_module.c` and `src/http/ngx_http_core_module.c`), `add_header` omits headers whose evaluated variable is empty `""`, named `@location` redirects preserve `$uri`, and `proxy_intercept_errors` remains `off` so upstream Next.js JSON errors pass through untouched.
+  - Three-tier open-source candidate evaluation:
+    | Candidate | Stars | License | Commit | Role & Decision |
+    | --- | --- | --- | --- | --- |
+    | `nginx/nginx` (`ngx_http_map_module.c`, `ngx_http_headers_filter_module.c`) | 29600 | BSD-2-Clause | `master` | Existing host reverse proxy (Tier 2 reuse); extended in-repo `deploy/oci/nginx-easyconvert.conf` with native `map` and named `error_page` locations |
+- **Trade-offs**:
+  - `deploy/oci/nginx-easyconvert.conf` is a root-owned host manifest; every update requires running `sudo bash deploy/oci/deploy.sh stage <checkout>`, installing `/etc/nginx/sites-available/easyconvert`, and reloading nginx on `oci-a1-staging` before deploy.
+- **Alternatives rejected**:
+  - **Turning on `proxy_intercept_errors on`**: Rejected because it would replace detailed Next.js application `413`/`502`/`503` problem bodies with generic edge messages.
+  - **Adding `Access-Control-Allow-Origin: *` unconditionally at `server` level**: Rejected because cookie-authenticated session and auth routes must never emit wildcard CORS.
+- **Verified by**: `tests/oci-deploy.test.ts`, `tests/signed-urls-api.test.ts`, `tests/b2b-p0-readiness.test.ts`, `tests/edge-frontend-infra-adversarial.test.ts`, `tests/metrics-exposure.test.ts`, `tests/ci-parity-families.test.ts`, `tests/policy-decisions-numbering.test.ts`, local real-Redis runs (`tests/erase-account.test.ts`, `tests/erase-account-completeness.test.ts`, `tests/signed-urls-api.test.ts`, and `npm run test:redis`), `npm run typecheck`, `npm run lint`, `npm run build`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, `scripts/guard-code-smells.ts --check-base`, and diff-scoped `jscpd`.
+- **Revisit when**: Nginx adds dedicated edge rate limits for signed URLs, watched sources, BYOS, multipart, auth, and OG routes, or blue/green zero-downtime reloads replace single-port upstream switching.
