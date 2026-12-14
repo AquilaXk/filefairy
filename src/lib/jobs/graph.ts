@@ -23,10 +23,13 @@ import {
   MIN_MERGE_INPUTS,
   METADATA_WRITE_FORMATS,
   FIXED_OUTPUT_FORMATS,
+  LEGACY_TASK_OPERATIONS,
   canonicalGraphOperation,
   requestedTargetFormat,
   type GraphOperation,
 } from './graph-operations';
+
+export { LEGACY_TASK_OPERATIONS };
 import { storageImportFileName, storageNodeProblems } from './storage-node-validation';
 import { isInlineImportOp, validateInlineImportFields } from './inline-import';
 
@@ -1317,19 +1320,6 @@ const LEGACY_TARGET_REQUIRED: ReadonlySet<string> = new Set([
 ]);
 
 /** Operations `linearTasksToJobGraph` translates. */
-export const LEGACY_TASK_OPERATIONS: ReadonlySet<string> = new Set([
-  'convert',
-  'ocr',
-  'optimize',
-  'thumbnail',
-  'media.thumbnail',
-  'archive',
-  'archive/create',
-  'archive.create',
-  'metadata',
-  'export/url',
-]);
-
 /**
  * Rejects legacy tasks that would otherwise need an invented value: a destination URL, a target
  * format, or a different operation. Throws JobGraphValidationError listing every problem.

@@ -81,6 +81,12 @@ export class StorageAuthenticationError extends StorageAdapterError {
   }
 }
 
+/**
+ * Providers whose adapter has no network client yet. Registration and every import/export
+ * through them fail closed until a real client exists. Every provider currently has one.
+ */
+export const UNAVAILABLE_STORAGE_PROVIDERS: ReadonlySet<string> = new Set<string>();
+
 /** The provider has no working network client yet; refusing beats writing to a local stand-in. */
 export class StorageProviderUnavailableError extends StorageAdapterError {
   constructor(provider: string) {

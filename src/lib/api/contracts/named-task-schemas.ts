@@ -1,4 +1,4 @@
-import { NAMED_TASK_OPERATIONS } from '@/lib/jobs/named-tasks';
+import { NAMED_TASK_OPERATIONS } from '@/lib/jobs/graph-operations';
 import { EngineTraceProperties } from './result-properties';
 
 const TASK_NAME_RULE = 'A name starts with a lowercase letter and holds lowercase letters, digits, `-` and `_`, up to 64 characters.';

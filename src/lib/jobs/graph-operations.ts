@@ -352,6 +352,77 @@ export const FIXED_OUTPUT_FORMATS: Readonly<Partial<Record<GraphOperation, strin
   'pdf.split-pages': PDF_SPLIT_OUTPUT_FORMAT,
 };
 
+/** Operations accepted by the legacy linear pipeline-task adapter. */
+export const LEGACY_TASK_OPERATIONS: ReadonlySet<string> = new Set([
+  'convert',
+  'ocr',
+  'optimize',
+  'thumbnail',
+  'media.thumbnail',
+  'archive',
+  'archive/create',
+  'archive.create',
+  'metadata',
+  'export/url',
+]);
+
+/** The spelling of the operations whose graph name has a dot, as a named task names them. */
+export const NAMED_TASK_SLASH_OPERATIONS = {
+  'import/url': 'import.url',
+  'import/upload': 'import.upload',
+  'import/base64': 'import.base64',
+  'import/raw': 'import.raw',
+  'archive/create': 'archive.create',
+  'archive/extract': 'archive.extract',
+  'import/s3': 'import.s3',
+  'import/gcs': 'import.gcs',
+  'import/azure-blob': 'import.azure-blob',
+  'import/sftp': 'import.sftp',
+  'import/webdav': 'import.webdav',
+  'import/swift': 'import.swift',
+  'export/s3': 'export.s3',
+  'export/gcs': 'export.gcs',
+  'export/azure-blob': 'export.azure-blob',
+  'export/sftp': 'export.sftp',
+  'export/webdav': 'export.webdav',
+  'export/swift': 'export.swift',
+  'metadata/write': 'metadata.write',
+  'capture/website': 'capture.website',
+} as const satisfies Record<string, GraphOperation>;
+
+/** The graph operations a named task cannot name directly: its imports, archives and exports take the slash spelling. */
+export const NAMED_TASK_SLASH_ONLY: ReadonlySet<string> = new Set<GraphOperation>([
+  'import.url',
+  'import.upload',
+  'import.base64',
+  'import.raw',
+  'import.s3',
+  'import.gcs',
+  'import.azure-blob',
+  'import.sftp',
+  'import.webdav',
+  'import.swift',
+  'archive.create',
+  'archive.extract',
+  'metadata.write',
+  'capture.website',
+  'export.url',
+  'export.s3',
+  'export.gcs',
+  'export.azure-blob',
+  'export.sftp',
+  'export.webdav',
+  'export.swift',
+  'export.internal',
+]);
+
+/** Every `operation` a named task accepts. */
+export const NAMED_TASK_OPERATIONS: readonly string[] = [
+  ...Object.keys(NAMED_TASK_SLASH_OPERATIONS),
+  ...GRAPH_OPERATIONS.filter((op) => !NAMED_TASK_SLASH_ONLY.has(op)),
+  'export/url',
+];
+
 /** Returns the canonical operation for a canonical or legacy name, or undefined when unknown. */
 export function canonicalGraphOperation(raw: unknown): GraphOperation | undefined {
   if (typeof raw !== 'string') {

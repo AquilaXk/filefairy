@@ -1,6 +1,11 @@
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import type { ConversionOptions } from '@/lib/types';
-import { GRAPH_OPERATIONS, type GraphOperation } from './graph-operations';
+import {
+  NAMED_TASK_OPERATIONS,
+  NAMED_TASK_SLASH_ONLY,
+  NAMED_TASK_SLASH_OPERATIONS,
+  type GraphOperation,
+} from './graph-operations';
 import { isInlineImportOp, validateInlineImportFields } from './inline-import';
 import { isValidNodeId, maxGraphNodesForTier, type GraphValidationErrorDetail, type JobGraph, type TaskNode } from './graph';
 
@@ -11,62 +16,10 @@ import { isValidNodeId, maxGraphNodesForTier, type GraphValidationErrorDetail, t
  * slash spelling, so a name answers back as it was sent (`publicOperationName`).
  */
 
-/** The spelling of the operations whose graph name has a dot, as a task names them. */
-const SLASH_OPERATIONS = {
-  'import/url': 'import.url',
-  'import/upload': 'import.upload',
-  'import/base64': 'import.base64',
-  'import/raw': 'import.raw',
-  'archive/create': 'archive.create',
-  'archive/extract': 'archive.extract',
-  'import/s3': 'import.s3',
-  'import/gcs': 'import.gcs',
-  'import/azure-blob': 'import.azure-blob',
-  'import/sftp': 'import.sftp',
-  'import/webdav': 'import.webdav',
-  'import/swift': 'import.swift',
-  'export/s3': 'export.s3',
-  'export/gcs': 'export.gcs',
-  'export/azure-blob': 'export.azure-blob',
-  'export/sftp': 'export.sftp',
-  'export/webdav': 'export.webdav',
-  'export/swift': 'export.swift',
-  'metadata/write': 'metadata.write',
-  'capture/website': 'capture.website',
-} as const satisfies Record<string, GraphOperation>;
+const SLASH_OPERATIONS = NAMED_TASK_SLASH_OPERATIONS;
+const SLASH_ONLY = NAMED_TASK_SLASH_ONLY;
 
-/** The graph operations a task cannot name directly: its imports, archives and exports take the slash spelling. */
-const SLASH_ONLY: ReadonlySet<string> = new Set<GraphOperation>([
-  'import.url',
-  'import.upload',
-  'import.base64',
-  'import.raw',
-  'import.s3',
-  'import.gcs',
-  'import.azure-blob',
-  'import.sftp',
-  'import.webdav',
-  'import.swift',
-  'archive.create',
-  'archive.extract',
-  'metadata.write',
-  'capture.website',
-  'export.url',
-  'export.s3',
-  'export.gcs',
-  'export.azure-blob',
-  'export.sftp',
-  'export.webdav',
-  'export.swift',
-  'export.internal',
-]);
-
-/** Every `operation` a named task accepts. */
-export const NAMED_TASK_OPERATIONS: readonly string[] = [
-  ...Object.keys(SLASH_OPERATIONS),
-  ...GRAPH_OPERATIONS.filter((op) => !SLASH_ONLY.has(op)),
-  'export/url',
-];
+export { NAMED_TASK_OPERATIONS };
 
 /** The task `operation` of a graph operation: the spelling the caller sent it under. */
 export function publicOperationName(op: string): string {

@@ -13,6 +13,7 @@ import {
   StorageAuthenticationError,
   StorageInputError,
   StorageSsrfError,
+  UNAVAILABLE_STORAGE_PROVIDERS,
 } from './adapter-interface';
 import { GcsStorageAdapter, validateGcsAuthFields } from './gcs';
 import { AzureBlobStorageAdapter, resolveAzureBlobAuthFields } from './azure-blob';
@@ -37,12 +38,6 @@ import {
   isTrustedGcsOAuthEndpoint,
   parseCleanBaseEndpointUrl,
 } from './http-guard';
-
-/**
- * Providers whose adapter has no network client yet. Registration and every import/export
- * through them fail closed until a real client exists. Every provider currently has one.
- */
-export const UNAVAILABLE_STORAGE_PROVIDERS: ReadonlySet<string> = new Set<string>();
 
 const MAX_HTTP_ENDPOINT_URL_CHARS = 8192;
 const S3_REGION_PATTERN = /^[a-z0-9-]{1,64}$/;

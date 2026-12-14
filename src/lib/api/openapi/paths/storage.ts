@@ -7,7 +7,7 @@ import {
   requireScope,
 } from '../shared';
 import type { StorageProviderType } from '@/lib/storage/credentials-vault';
-import { UNAVAILABLE_STORAGE_PROVIDERS } from '@/lib/storage/adapters';
+import { UNAVAILABLE_STORAGE_PROVIDERS } from '@/lib/storage/adapters/adapter-interface';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import { MAX_STORAGE_CREDENTIALS_PER_ACCOUNT } from '@/lib/api/field-limits';
 

@@ -3,7 +3,6 @@ import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { PAGE_NAMESPACES, clientMessages, type ClientMessagesPage } from '../src/i18n/client-messages';
-import { parseSource } from './helpers/ts-source';
 import { testMessages } from './helpers/intl-messages';
 
 /**
@@ -26,12 +25,17 @@ const VIEWS: Record<Exclude<ClientMessagesPage, 'layout'>, string> = {
   notFound: 'src/components/pages/NotFoundPageView.tsx',
 };
 
+const resolvedImportCache = new Map<string, string | undefined>();
+
 function resolveImport(fromFile: string, specifier: string): string | undefined {
   let base: string;
   if (specifier.startsWith('@/')) base = path.join(ROOT, 'src', specifier.slice(2));
   else if (specifier.startsWith('.')) base = path.resolve(path.dirname(fromFile), specifier);
   else return undefined;
-  return ['.tsx', '.ts', '/index.tsx', '/index.ts'].map((ext) => base + ext).find((candidate) => fs.existsSync(candidate));
+  if (resolvedImportCache.has(base)) return resolvedImportCache.get(base);
+  const resolved = ['.tsx', '.ts', '/index.tsx', '/index.ts'].map((ext) => base + ext).find((candidate) => fs.existsSync(candidate));
+  resolvedImportCache.set(base, resolved);
+  return resolved;
 }
 
 function isClientModule(sf: ts.SourceFile): boolean {
@@ -54,26 +58,32 @@ const moduleSummaryCache = new Map<string, ModuleSummary>();
 function summarizeModule(file: string): ModuleSummary {
   const cached = moduleSummaryCache.get(file);
   if (cached) return cached;
-  const sf = parseSource(file);
+  const sourceText = fs.readFileSync(file, 'utf-8');
+  const scriptKind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, false, scriptKind);
   const imports: string[] = [];
   const namespaces: string[] = [];
-  const visit = (node: ts.Node) => {
+  for (const stmt of sf.statements) {
     if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-      !isTypeOnly(node) &&
-      node.moduleSpecifier &&
-      ts.isStringLiteral(node.moduleSpecifier)
+      (ts.isImportDeclaration(stmt) || ts.isExportDeclaration(stmt)) &&
+      !isTypeOnly(stmt) &&
+      stmt.moduleSpecifier &&
+      ts.isStringLiteral(stmt.moduleSpecifier)
     ) {
-      const target = resolveImport(file, node.moduleSpecifier.text);
+      const target = resolveImport(file, stmt.moduleSpecifier.text);
       if (target) imports.push(target);
     }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'useTranslations') {
-      const [namespace] = node.arguments;
-      if (namespace && ts.isStringLiteral(namespace)) namespaces.push(namespace.text.split('.')[0]);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
+  }
+  if (sourceText.includes('useTranslations')) {
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'useTranslations') {
+        const [namespace] = node.arguments;
+        if (namespace && ts.isStringLiteral(namespace)) namespaces.push(namespace.text.split('.')[0]);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
   const summary: ModuleSummary = { isClient: isClientModule(sf), imports, namespaces };
   moduleSummaryCache.set(file, summary);
   return summary;

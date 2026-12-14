@@ -1,4 +1,4 @@
-import { LEGACY_TASK_OPERATIONS } from '@/lib/jobs/graph';
+import { LEGACY_TASK_OPERATIONS } from '@/lib/jobs/graph-operations';
 
 /**
  * Pipeline task operations the API accepts: exactly the operations the legacy-task adapter
