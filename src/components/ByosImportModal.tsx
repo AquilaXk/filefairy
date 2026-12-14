@@ -54,12 +54,12 @@ function ByosObjectList({
                 <button
                   type="button"
                   onClick={() => onSelectKey(entry.key)}
-                  className={`w-full min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
+                  className={`w-full min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 text-left text-[13px] transition-colors cursor-pointer ${
                     active ? 'bg-accent-soft text-accent-ink font-semibold' : 'text-ink hover:bg-sunken'
                   }`}
                 >
                   <span className="font-mono truncate">{entry.key}</span>
-                  <span className="text-ink-3 tabular-nums shrink-0">{formatBytes(entry.size)}</span>
+                  <span className="text-xs text-ink-3 tabular-nums shrink-0">{formatBytes(entry.size)}</span>
                 </button>
               </li>
             );

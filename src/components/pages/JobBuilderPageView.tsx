@@ -47,10 +47,10 @@ function extractCreatedJobId(data: Record<string, unknown> | null): string | nul
 
 function PipelineConnector() {
   return (
-    <div aria-hidden="true" className="flex items-center pl-6 py-0.5">
-      <div className="flex flex-col items-center text-ink-3/70">
-        <span className="w-px h-2.5 bg-rule-strong/50" />
-        <ChevronDown className="w-3.5 h-3.5 -mt-1" />
+    <div aria-hidden="true" className="flex justify-center py-1">
+      <div className="flex flex-col items-center text-ink-3/80">
+        <span className="w-px h-3 bg-rule-strong/50" />
+        <ChevronDown className="w-3.5 h-3.5 -mt-1.5" />
       </div>
     </div>
   );
@@ -107,23 +107,25 @@ function JobBuilderPreviewSection({
         <div
           role="tablist"
           aria-label={t('tabsLabel')}
-          className="flex items-center overflow-x-auto border-b border-rule bg-surface px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="flex items-center overflow-x-auto border-b border-rule bg-surface px-1.5 sm:px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {OUTPUT_TABS.map((tab) => {
             const selected = activeTab === tab;
             return (
               <button
                 key={tab}
+                id={`jb-preview-tab-${tab}`}
                 ref={(el) => {
                   tabRefs.current[tab] = el;
                 }}
                 role="tab"
                 aria-selected={selected}
+                aria-controls="jb-preview-tabpanel"
                 tabIndex={selected ? 0 : -1}
                 type="button"
                 onClick={() => onSelectTab(tab)}
                 onKeyDown={(event) => onTabKeyDown(event, tab)}
-                className={`min-h-[44px] md:min-h-[40px] px-3 text-xs sm:text-[13px] border-b-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`min-h-[44px] md:min-h-[40px] px-2.5 sm:px-3 text-xs sm:text-[13px] border-b-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   selected ? 'border-accent text-accent-ink font-medium' : 'border-transparent text-ink-3 hover:text-ink'
                 }`}
               >
@@ -133,12 +135,22 @@ function JobBuilderPreviewSection({
           })}
         </div>
 
-        <pre
-          tabIndex={0}
-          className="p-4 bg-canvas/60 text-xs leading-6 font-mono text-ink overflow-x-auto max-h-[26rem] lg:max-h-[30rem]"
+        <div
+          id="jb-preview-tabpanel"
+          role="tabpanel"
+          aria-labelledby={`jb-preview-tab-${activeTab}`}
         >
-          <code>{previewText}</code>
-        </pre>
+          <pre
+            tabIndex={0}
+            className="bg-canvas/60 text-xs leading-6 font-mono text-ink overflow-x-auto max-h-[26rem] lg:max-h-[30rem]"
+          >
+            <code className="block w-max min-w-full p-4">{previewText}</code>
+          </pre>
+        </div>
+
+        <output aria-live="polite" className="sr-only">
+          {copiedKey === 'jb-snippet' ? t('copied') : ''}
+        </output>
 
         <div className="px-4 py-3 bg-sunken/60 border-t border-rule flex flex-wrap items-center justify-between gap-3">
           <span className="font-mono text-xs text-ink-3">application/json</span>
@@ -204,14 +216,18 @@ function JobBuilderPreviewSection({
 
 function JobBuilderTasksSection({
   tasks,
+  tag,
   savedCredentials,
+  onChangeTag,
   onAddTask,
   onUpdateTask,
   onMoveTask,
   onRemoveTask,
 }: Readonly<{
   tasks: readonly BuilderTaskItem[];
+  tag: string;
   savedCredentials: readonly SavedStorageCredentialOption[];
+  onChangeTag: (next: string) => void;
   onAddTask: () => void;
   onUpdateTask: (index: number, patch: Partial<BuilderTaskItem>) => void;
   onMoveTask: (index: number, delta: -1 | 1) => void;
@@ -227,14 +243,20 @@ function JobBuilderTasksSection({
             {tasks.length}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onAddTask}
-          className="min-h-[44px] md:min-h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xs border border-accent-edge bg-accent-soft text-accent-ink hover:bg-accent hover:text-on-accent text-sm font-medium transition-colors cursor-pointer shrink-0"
-        >
-          <Plus aria-hidden="true" className="w-4 h-4" />
-          <span>{t('addTask')}</span>
-        </button>
+      </div>
+
+      <div className="px-4 py-3 rounded-xs border border-rule bg-surface shadow-elev-1 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+        <label htmlFor="jb-job-tag" className="text-[13px] font-medium leading-snug text-ink sm:w-40 shrink-0">
+          {t('tagLabel')}
+        </label>
+        <input
+          id="jb-job-tag"
+          type="text"
+          value={tag}
+          onChange={(event) => onChangeTag(event.target.value)}
+          placeholder={t('tagPlaceholder')}
+          className="w-full flex-1 min-w-0 min-h-[44px] md:min-h-[38px] px-3 rounded-xs bg-canvas border border-rule-strong text-base md:text-sm text-ink focus:border-accent transition-colors"
+        />
       </div>
 
       <ol className="list-none m-0 p-0">
@@ -259,7 +281,7 @@ function JobBuilderTasksSection({
       <button
         type="button"
         onClick={onAddTask}
-        className="w-full min-h-[44px] md:min-h-[40px] rounded-xs border border-dashed border-rule-strong/60 bg-surface/50 text-sm font-medium text-ink-2 hover:text-accent-ink hover:border-accent-edge hover:bg-accent-soft/50 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+        className="w-full min-h-[44px] md:min-h-[40px] rounded-xs border border-dashed border-rule-strong/70 bg-surface text-sm font-medium text-ink-2 hover:text-accent-ink hover:border-accent-edge hover:bg-accent-soft/40 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
       >
         <Plus aria-hidden="true" className="w-4 h-4" />
         <span>{t('addTask')}</span>
@@ -455,30 +477,17 @@ export default function JobBuilderPageView() {
       <Header />
 
       <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-        <div className="border-b border-rule pb-6 mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="min-w-0 max-w-2xl">
-            <h1 className="text-2xl sm:text-3xl text-ink">{t('title')}</h1>
-            <p className="mt-1.5 text-sm sm:text-base text-ink-2">{t('lead')}</p>
-          </div>
-          <div className="w-full sm:w-64 shrink-0">
-            <label htmlFor="jb-job-tag" className="block text-[13px] font-medium leading-snug text-ink mb-1.5">
-              {t('tagLabel')}
-            </label>
-            <input
-              id="jb-job-tag"
-              type="text"
-              value={tag}
-              onChange={(event) => setTag(event.target.value)}
-              placeholder={t('tagPlaceholder')}
-              className="w-full min-h-[44px] md:min-h-[38px] px-3 rounded-xs bg-surface border border-rule-strong text-base md:text-sm text-ink focus:border-accent transition-colors"
-            />
-          </div>
+        <div className="border-b border-rule pb-6 mb-7">
+          <h1 className="text-2xl sm:text-3xl text-ink">{t('title')}</h1>
+          <p className="mt-1.5 text-sm sm:text-base text-ink-2 max-w-2xl">{t('lead')}</p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
           <JobBuilderTasksSection
             tasks={tasks}
+            tag={tag}
             savedCredentials={savedCredentials}
+            onChangeTag={setTag}
             onAddTask={addTask}
             onUpdateTask={updateTask}
             onMoveTask={moveTask}

@@ -24,6 +24,7 @@ const { default: NotFoundPageView } = await import('../src/components/pages/NotF
 const { default: Header } = await import('../src/components/Header');
 const { default: Footer } = await import('../src/components/Footer');
 const { default: ConversionQueue } = await import('../src/components/ConversionQueue');
+const { default: JobBuilderPageView } = await import('../src/components/pages/JobBuilderPageView');
 const { LegalDocument } = await import('../src/components/legal/LegalDocument');
 
 /**
@@ -57,6 +58,8 @@ const PAGES: PageCase[] = [
   { name: 'website capture /website-png-screenshot', locale: 'en', page: () => createElement(ConverterPageView, { parsed: parsedSlug('website-png-screenshot'), dailyLimit: ANONYMOUS_DAILY_CREDITS }) },
   { name: 'pricing', locale: 'en', page: () => createElement(PricingPageView, { anonymousDaily: ANONYMOUS_DAILY_CREDITS, billing: null }) },
   { name: 'pricing in Korean', locale: 'ko', page: () => createElement(PricingPageView, { anonymousDaily: ANONYMOUS_DAILY_CREDITS, billing: null }) },
+  { name: 'job builder', locale: 'en', page: () => createElement(JobBuilderPageView) },
+  { name: 'job builder in Korean', locale: 'ko', page: () => createElement(JobBuilderPageView) },
   { name: 'not found', locale: 'en', page: () => createElement(NotFoundPageView) },
   {
     name: 'terms',
@@ -128,7 +131,7 @@ async function audit({ locale, page }: Pick<PageCase, 'locale' | 'page'>): Promi
   document.body.append(host);
   root = createRoot(host);
   await act(async () => {
-    root?.render(createElement(NextIntlClientProvider, { locale, messages: testMessages(locale), timeZone: 'UTC', children: page() }));
+    root?.render(createElement(NextIntlClientProvider, { locale, messages: testMessages(locale), timeZone: 'UTC' }, page()));
   });
   const { violations } = await axe.run(document, {
     runOnly: { type: 'tag', values: WCAG_TAGS },
@@ -159,7 +162,7 @@ describe('keyboard and target-size guards that jsdom can see', () => {
     document.body.append(host);
     root = createRoot(host);
     await act(async () => {
-      root?.render(createElement(NextIntlClientProvider, { locale, messages: testMessages(locale), timeZone: 'UTC', children: page() }));
+      root?.render(createElement(NextIntlClientProvider, { locale, messages: testMessages(locale), timeZone: 'UTC' }, page()));
     });
   };
 
@@ -183,7 +186,7 @@ describe('keyboard and target-size guards that jsdom can see', () => {
     await mount('en', () => queue(converting, true));
     expect(document.activeElement).toBe(document.body);
     await act(async () => {
-      root?.render(createElement(NextIntlClientProvider, { locale: 'en', messages: testMessages('en'), timeZone: 'UTC', children: queue(done, false) }));
+      root?.render(createElement(NextIntlClientProvider, { locale: 'en', messages: testMessages('en'), timeZone: 'UTC' }, queue(done, false)));
     });
     expect(document.activeElement?.matches('a[download]')).toBe(true);
   });

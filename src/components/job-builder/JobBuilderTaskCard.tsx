@@ -17,14 +17,15 @@ const INPUT_CLASS =
   'w-full min-h-[44px] md:min-h-[38px] px-3 rounded-xs bg-canvas border border-rule-strong text-base md:text-sm font-normal text-ink focus:border-accent transition-colors';
 const MONO_INPUT_CLASS =
   'w-full min-h-[44px] md:min-h-[38px] px-3 rounded-xs bg-canvas border border-rule-strong text-base md:text-[13px] font-mono font-normal text-ink focus:border-accent transition-colors';
-const SELECT_CLASS = `${INPUT_CLASS} select-chevron pr-9 cursor-pointer`;
+const SELECT_CLASS =
+  'w-full min-h-[44px] md:min-h-[38px] pl-3 pr-10 rounded-xs bg-canvas border border-rule-strong text-base md:text-sm font-normal text-ink focus:border-accent transition-colors select-chevron cursor-pointer';
 const TEXTAREA_CLASS =
   'w-full p-3 rounded-xs bg-canvas border border-rule-strong font-mono text-base md:text-[13px] leading-relaxed text-ink focus:border-accent transition-colors';
 const HEADER_ICON_BTN_CLASS =
   'min-w-[44px] min-h-[44px] md:min-w-8 md:min-h-8 inline-flex items-center justify-center rounded-xs border border-rule bg-surface text-ink-2 hover:text-ink hover:border-rule-strong disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer';
 
 const GROUP_BADGE_CLASS: Readonly<Record<BuilderOperationGroup, string>> = {
-  import: 'bg-canvas text-ink-2 border-rule',
+  import: 'bg-surface text-ink-2 border-rule-strong/40',
   process: 'bg-accent-soft text-accent-ink border-accent-edge',
   export: 'bg-success-soft text-success border-success-edge',
 };
@@ -33,23 +34,23 @@ type TaskCardT = ReturnType<typeof useTranslations<'jobBuilder.taskCard'>>;
 
 function inputColumnSpan(spec: BuilderOperationSpec): string {
   if (spec.storageStyle) return 'sm:col-span-5';
-  if (spec.acceptsOutputFormat && spec.acceptsFilename) return 'sm:col-span-4';
-  if (spec.acceptsEntries) return 'sm:col-span-4';
+  if (spec.acceptsOutputFormat && spec.acceptsFilename) return 'sm:col-span-6 xl:col-span-4';
+  if (spec.acceptsEntries) return 'sm:col-span-5';
   if (spec.acceptsFilename) return 'sm:col-span-6';
   return 'sm:col-span-12';
 }
 
 function filenameColumnSpan(spec: BuilderOperationSpec): string {
-  if (spec.needsUpload) return 'sm:col-span-4';
+  if (spec.needsUpload) return 'sm:col-span-12 xl:col-span-4';
   if (spec.needsUrl && !spec.acceptsOutputFormat) return 'sm:col-span-5';
   if (spec.needsUrl && spec.acceptsOutputFormat) return 'sm:col-span-8';
-  if (spec.acceptsInput && spec.acceptsOutputFormat) return 'sm:col-span-5';
+  if (spec.acceptsInput && spec.acceptsOutputFormat) return 'sm:col-span-12 xl:col-span-5';
   if (spec.acceptsInput) return 'sm:col-span-6';
   return 'sm:col-span-12';
 }
 
 function outputFormatColumnSpan(spec: BuilderOperationSpec): string {
-  if (spec.acceptsInput && spec.acceptsFilename) return 'sm:col-span-3';
+  if (spec.acceptsInput && spec.acceptsFilename) return 'sm:col-span-6 xl:col-span-3';
   if (spec.needsUrl && spec.acceptsFilename) return 'sm:col-span-4';
   return 'sm:col-span-6';
 }
@@ -79,7 +80,7 @@ function StorageFields({
   const isImport = style === 'bucketImport' || style === 'pathImport';
 
   const prefixField = (
-    <div className={isImport ? 'sm:col-span-4' : 'sm:col-span-7'}>
+    <div className={isImport ? 'sm:col-span-6 xl:col-span-4' : 'sm:col-span-7'}>
       <label htmlFor={`${baseId}-prefix`} className={LABEL_CLASS}>
         {isBucket ? t('prefixLabel') : t('directoryLabel')}
       </label>
@@ -112,7 +113,7 @@ function StorageFields({
             <option value="">{t('savedCredentialCustom')}</option>
             {matching.map((cred) => (
               <option key={cred.id} value={cred.id}>
-                {cred.name ? `${cred.name} (${cred.id})` : cred.id}
+                {cred.name ? `${cred.name} (${cred.providerType})` : cred.id}
               </option>
             ))}
           </select>
@@ -146,7 +147,7 @@ function StorageFields({
   return (
     <>
       {credentialFields}
-      <div className="sm:col-span-4">
+      <div className="sm:col-span-6 xl:col-span-4">
         <label htmlFor={`${baseId}-object`} className={LABEL_CLASS}>
           {isBucket ? t('objectKeyLabel') : t('remotePathLabel')}
         </label>
@@ -162,7 +163,7 @@ function StorageFields({
         />
       </div>
       {prefixField}
-      <div className="sm:col-span-4">
+      <div className="sm:col-span-12 xl:col-span-4">
         <label htmlFor={`${baseId}-max-objects`} className={LABEL_CLASS}>
           {t('maxObjectsLabel')}
         </label>
@@ -199,7 +200,7 @@ function TaskCardOutputFields({
     <>
       {spec.needsUpload && (
         <>
-          <div className="sm:col-span-4">
+          <div className="sm:col-span-6 xl:col-span-4">
             <label htmlFor={`${baseId}-upload-id`} className={LABEL_CLASS}>
               {t('uploadIdLabel')}
             </label>
@@ -212,7 +213,7 @@ function TaskCardOutputFields({
               className={MONO_INPUT_CLASS}
             />
           </div>
-          <div className="sm:col-span-4">
+          <div className="sm:col-span-6 xl:col-span-4">
             <label htmlFor={`${baseId}-storage-key`} className={LABEL_CLASS}>
               {t('storageKeyLabel')}
             </label>
@@ -261,7 +262,7 @@ function TaskCardOutputFields({
       )}
 
       {spec.acceptsEntries && (
-        <div className="sm:col-span-8">
+        <div className="sm:col-span-7">
           <label htmlFor={`${baseId}-entries`} className={LABEL_CLASS}>
             {t('entriesLabel')}
           </label>
@@ -325,16 +326,16 @@ function TaskCardHeader({
 }>) {
   return (
     <div className="px-4 py-2.5 bg-sunken/60 border-b border-rule flex items-center justify-between gap-2">
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2 min-w-0 flex-1">
         <span className="inline-flex items-center px-2 py-0.5 rounded-xs bg-surface border border-rule text-xs font-semibold text-ink tabular-nums shrink-0">
           {t('stepNumber', { index: index + 1 })}
         </span>
         <span
-          className={`inline-flex items-center px-2 py-0.5 rounded-xs border text-[11px] font-medium shrink-0 ${GROUP_BADGE_CLASS[spec.group]}`}
+          className={`inline-block min-w-0 truncate px-2 py-0.5 rounded-xs border text-[11px] font-medium leading-4 ${GROUP_BADGE_CLASS[spec.group]}`}
         >
           {t(`groups.${spec.group}`)}
         </span>
-        <code className="hidden sm:inline font-mono text-xs text-ink-3 truncate">
+        <code className="hidden sm:inline font-mono text-xs text-ink-3 truncate shrink-0">
           {task.operation}
         </code>
       </div>

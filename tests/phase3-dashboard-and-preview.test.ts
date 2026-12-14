@@ -1491,7 +1491,7 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
     expect(saved).toEqual([{ metadata: { set: { Title: 'Custom Title', Author: 'Alice' } } }]);
   });
 
-  it('uses select-chevron, right chevron inset padding, rounded-xs controls, and single-row tabs in JobBuilderPageView and ByosImportModal', async () => {
+  it('uses select-chevron, right chevron inset padding, rounded-xs controls, WAI-ARIA tabpanel wiring, and single Add task button across JobBuilderPageView and ByosImportModal', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -1520,17 +1520,46 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
     expect(jbSelects.length).toBeGreaterThanOrEqual(4);
     for (const select of jbSelects) {
       expect(select.className).toContain('select-chevron');
-      expect(select.className).toContain('pr-9');
+      expect(select.className).toMatch(/\bpr-(?:9|10)\b/);
       expect(select.className).toContain('rounded-xs');
+      expect(select.className).toContain('text-base');
     }
+
+    const savedCredSelect = jbContainer.querySelector<HTMLSelectElement>('#jb-task-task-1-saved-cred')!;
+    expect(savedCredSelect).not.toBeNull();
+    expect([...savedCredSelect.options].map((opt) => opt.textContent)).toContain('Prod S3 (s3)');
+
+    const addTaskButtons = [...jbContainer.querySelectorAll<HTMLButtonElement>('button')].filter((b) =>
+      b.textContent?.includes('Add task')
+    );
+    expect(addTaskButtons).toHaveLength(1);
 
     const tabs = [...jbContainer.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     expect(tabs).toHaveLength(5);
     for (const tab of tabs) {
       expect(tab.className).toContain('whitespace-nowrap');
+      expect(tab.id).toMatch(/^jb-preview-tab-/);
+      expect(tab.getAttribute('aria-controls')).toBe('jb-preview-tabpanel');
     }
+    const tabpanel = jbContainer.querySelector<HTMLElement>('#jb-preview-tabpanel[role="tabpanel"]');
+    expect(tabpanel).not.toBeNull();
+    expect(tabpanel?.getAttribute('aria-labelledby')).toBe('jb-preview-tab-json');
+    expect(jbContainer.querySelector('output[aria-live="polite"]')).not.toBeNull();
     expect(jbContainer.textContent).toContain('POST');
     expect(jbContainer.textContent).toContain('/api/v1/jobs');
+
+    const { BUILDER_OPERATIONS } = await import('../src/components/job-builder/job-builder-snippets');
+    for (const spec of BUILDER_OPERATIONS) {
+      await act(async () => {
+        setControlValue(firstOpSelect, spec.id);
+      });
+      const stepSelects = [...jbContainer.querySelectorAll<HTMLSelectElement>('select')];
+      for (const select of stepSelects) {
+        expect(select.className, `Operation ${spec.id} select missing select-chevron`).toContain('select-chevron');
+        expect(select.className, `Operation ${spec.id} select missing inset right padding`).toMatch(/\bpr-(?:9|10)\b/);
+        expect(select.className, `Operation ${spec.id} select missing rounded-xs`).toContain('rounded-xs');
+      }
+    }
 
     act(() => {
       root?.unmount();
@@ -1549,7 +1578,7 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
     const byosSelect = byosContainer.querySelector<HTMLSelectElement>('#byos-cred-select')!;
     expect(byosSelect).not.toBeNull();
     expect(byosSelect.className).toContain('select-chevron');
-    expect(byosSelect.className).toContain('pr-9');
+    expect(byosSelect.className).toMatch(/\bpr-(?:9|10)\b/);
     expect(byosSelect.className).toContain('rounded-xs');
   });
 });
