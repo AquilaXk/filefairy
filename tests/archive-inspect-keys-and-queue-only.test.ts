@@ -43,6 +43,7 @@ import {
   type ConversionJobResult,
 } from '../src/lib/types';
 import { restoreIsolatedRetentionLedger } from './helpers/isolated-retention-ledger';
+import { buildStoredRar4 } from './helpers/rar4-stored';
 
 const ROUTE_URL = 'http://localhost:3000/api/v1/archives/inspect';
 const ONE_HOUR_MS = 3_600_000;
@@ -949,6 +950,70 @@ describe('P1-08: POST /api/v1/archives/inspect key authorization, object release
       } finally {
         workerStorage.stopGc();
       }
+    });
+
+    it('classifies multi-volume RAR first parts as 422 #missing-archive-volume via 7z CLI, queue-only worker, and pure-TS fallback', async () => {
+      const alice = await makeUser('rar_missing_vol');
+      const entries = [
+        { name: 'a.txt', data: Buffer.from('first file') },
+        { name: 'vols/big.txt', data: Buffer.alloc(4000, 0x41) },
+      ];
+      const rarOldFirst = buildStoredRar4(entries, { firstVolume: true });
+      const rarNewFirst = buildStoredRar4(entries, { firstVolume: true, newNumbering: true });
+
+      const postMultipart = (buf: Buffer, filename: string) => {
+        const form = new FormData();
+        form.append('file', new Blob([new Uint8Array(buf)], { type: 'application/vnd.rar' }), filename);
+        return inspectRoute(
+          new NextRequest(ROUTE_URL, {
+            method: 'POST',
+            headers: alice.headers,
+            body: form,
+          })
+        );
+      };
+
+      // 1. Direct inspection (uses 7z CLI when installed) for old numbering (.r00) and new numbering (.part2.rar).
+      const oldRes = await postMultipart(rarOldFirst, 'rarfile-rar3-old.rar');
+      expect(oldRes.status).toBe(422);
+      const oldProblem = (await oldRes.json()) as { type: string; title: string; detail: string };
+      expect(oldProblem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
+      expect(oldProblem.title).toBe('Missing Archive Volume');
+      expect(oldProblem.detail).toContain('rarfile-rar3-old.r00');
+
+      const newRes = await postMultipart(rarNewFirst, 'bundle.part1.rar');
+      expect(newRes.status).toBe(422);
+      const newProblem = (await newRes.json()) as { type: string; title: string; detail: string };
+      expect(newProblem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
+      expect(newProblem.detail).toContain('bundle.part2.rar');
+
+      // 2. Pure-TS RAR4 fallback when 7z is unavailable also throws MissingVolumeError -> 422 #missing-archive-volume.
+      vi.stubEnv('SEVEN_ZIP_PATH', '/nonexistent/7z-missing');
+      const fallbackRes = await postMultipart(rarOldFirst, 'rarfile-rar3-old.rar');
+      expect(fallbackRes.status).toBe(422);
+      const fallbackProblem = (await fallbackRes.json()) as { type: string; detail: string };
+      expect(fallbackProblem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
+      expect(fallbackProblem.detail).toContain('rarfile-rar3-old.r00');
+      vi.unstubAllEnvs();
+      vi.stubEnv('JOB_SECRET_SEAL_KEY', 'p108-archive-inspect-secret-seal-key-0001');
+
+      // 3. Queue-only worker dispatch preserves MissingVolumeError across Redis telemetry -> 422 #missing-archive-volume.
+      vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+      openWorkers.push(
+        new Worker<ConversionJobData, ConversionJobResult>(
+          [conversionQueue, ...Object.values(resourceQueues)],
+          processConversionJob,
+          { concurrency: 2 }
+        )
+      );
+      await workerPresence.registerLiveWorkerHeartbeat('test-rar-inspect-worker');
+
+      const queuedRes = await postMultipart(rarOldFirst, 'rarfile-rar3-old.rar');
+      expect(queuedRes.status).toBe(422);
+      const queuedProblem = (await queuedRes.json()) as { type: string; title: string; detail: string };
+      expect(queuedProblem.type).toBe(`${PROBLEM_TYPE_BASE}missing-archive-volume`);
+      expect(queuedProblem.title).toBe('Missing Archive Volume');
+      expect(queuedProblem.detail).toContain('rarfile-rar3-old.r00');
     });
   });
 });

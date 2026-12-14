@@ -30,6 +30,15 @@ import { userStore } from '../src/lib/auth/user-store';
 import { protectPdf } from '../src/lib/conversions/pdf-postprocess/protect';
 import { openPasswordOption, sealPasswordOption } from '../src/lib/queue/option-secrets';
 import { webToolResourceFormat } from '../src/lib/queue/wait-for-job';
+import { conversionQueue, processConversionJob, resourceQueues } from '../src/lib/queue/conversion-queue';
+import { Worker } from '../src/lib/queue/bullmq-engine';
+import * as workerPresence from '../src/lib/queue/worker-presence';
+import { getFfmpegPath } from '../src/lib/conversions/media';
+import { readMetadata } from '../src/lib/jobs/metadata/read';
+import { writeMetadata } from '../src/lib/jobs/metadata/write';
+import { extractPrefillMetadataFields, normalizeWebToolMetadataEdits } from '../src/lib/tools/web-tool-ops';
+import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
+import sharp from 'sharp';
 import { parseConverterSlug } from '../src/lib/slug-parser';
 import { credentialsVault, S3_DEV_ENDPOINT_ALLOWLIST_ENV, storageProvider } from '../src/lib/storage';
 import { startS3StubServer } from './helpers/s3-stub-server';
@@ -1059,4 +1068,262 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
       await stub.close();
     }
   });
+
+  it('dispatches /api/tools/edit-metadata/inspect via queue-only workers and round-trips JPEG+XMP, PDF, MP3, and MP4', async () => {
+    const ffmpegBin = getFfmpegPath();
+    if (!ffmpegBin) throw new Error('FFmpeg binary is required for edit-metadata inspect/round-trip tests.');
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'edit-meta-qa-'));
+    const openWorkers: Worker<ConversionJobData, ConversionJobResult>[] = [];
+    try {
+      // Build real media samples with embedded tags so ffprobe populates report.Media.
+      const mp3Path = path.join(tmpDir, 'sample.mp3');
+      const mp4Path = path.join(tmpDir, 'sample.mp4');
+      execFileSync(
+        ffmpegBin,
+        [
+          '-y',
+          '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.25',
+          '-c:a', 'libmp3lame', '-b:a', '64k',
+          '-id3v2_version', '3',
+          '-metadata', 'title=Night Track',
+          '-metadata', 'artist=Band One',
+          '-metadata', 'copyright=2026 Label',
+          '-metadata', 'comment=Studio Mix',
+          mp3Path,
+        ],
+        { stdio: 'pipe' }
+      );
+      execFileSync(
+        ffmpegBin,
+        [
+          '-y',
+          '-f', 'lavfi', '-i', 'color=c=navy:s=32x32:d=0.25',
+          '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.25',
+          '-c:v', 'libx264', '-c:a', 'aac', '-pix_fmt', 'yuv420p',
+          '-metadata', 'title=Clip Demo',
+          '-metadata', 'artist=Director A',
+          '-metadata', 'description=Opening Scene',
+          mp4Path,
+        ],
+        { stdio: 'pipe' }
+      );
+      const mp3Bytes = await fs.readFile(mp3Path);
+      const mp4Bytes = await fs.readFile(mp4Path);
+
+      // 1. Bug 1B: extractPrefillMetadataFields reads Media group and skips unwritable XMP/cross-format fields.
+      const jpegBase = await sharp({
+        create: { width: 16, height: 12, channels: 3, background: '#336699' },
+      })
+        .jpeg({ quality: 90 })
+        .toBuffer();
+      const jpegWithExifAndXmp = (
+        await writeMetadata(jpegBase, 'photo.jpg', {
+          Artist: 'Alice Photo',
+          Copyright: '2026 Studio',
+          ImageDescription: 'Coastal View',
+          'XMP:Title': 'Existing XMP Title',
+          'XMP:Creator': ['XMP Creator'],
+          'XMP:Subject': ['coast'],
+        })
+      ).buffer;
+      const jpegReport = await readMetadata(jpegWithExifAndXmp, 'photo.jpg');
+      expect(jpegReport.XMP).toMatchObject({ Title: 'Existing XMP Title', Creator: ['XMP Creator'] });
+      expect(extractPrefillMetadataFields(jpegReport)).toEqual({
+        Artist: 'Alice Photo',
+        Copyright: '2026 Studio',
+        Description: 'Coastal View',
+      });
+
+      // 2. Bug 1A: queue-only mode returns 503 when no live worker exists, and dispatches to worker when live.
+      vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+      workerPresence.resetLocalLiveWorkersForTests();
+      const noWorkerForm = new FormData();
+      noWorkerForm.append('file', new Blob([new Uint8Array(mp3Bytes)], { type: 'audio/mpeg' }), 'sample.mp3');
+      const noWorkerRes = await editMetadataInspectPost(
+        new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.231' },
+          body: noWorkerForm,
+        })
+      );
+      expect(noWorkerRes.status).toBe(503);
+
+      // Start one worker subscribed to all queues so both MP3 and MP4 metadata inspect jobs run on the worker.
+      const seenJobNames: string[] = [];
+      openWorkers.push(
+        new Worker<ConversionJobData, ConversionJobResult>(
+          [conversionQueue, ...Object.values(resourceQueues)],
+          async (job) => {
+            seenJobNames.push(job.name);
+            return processConversionJob(job);
+          },
+          { concurrency: 2 }
+        )
+      );
+      await workerPresence.registerLiveWorkerHeartbeat('test-edit-meta-worker');
+
+      const mp3InspectForm = new FormData();
+      mp3InspectForm.append('file', new Blob([new Uint8Array(mp3Bytes)], { type: 'audio/mpeg' }), 'sample.mp3');
+      const mp3InspectRes = await editMetadataInspectPost(
+        new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.232' },
+          body: mp3InspectForm,
+        })
+      );
+      expect(mp3InspectRes.status).toBe(200);
+      const mp3InspectJson = (await mp3InspectRes.json()) as { success: boolean; fields: Record<string, string> };
+      expect(mp3InspectJson).toEqual({
+        success: true,
+        fields: {
+          Title: 'Night Track',
+          Artist: 'Band One',
+          Copyright: '2026 Label',
+          Description: 'Studio Mix',
+        },
+      });
+      expect(seenJobNames).toContain('metadata-inspect-sync');
+
+      const mp4InspectForm = new FormData();
+      mp4InspectForm.append('file', new Blob([new Uint8Array(mp4Bytes)], { type: 'video/mp4' }), 'sample.mp4');
+      const mp4InspectRes = await editMetadataInspectPost(
+        new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.233' },
+          body: mp4InspectForm,
+        })
+      );
+      expect(mp4InspectRes.status).toBe(200);
+      const mp4InspectJson = (await mp4InspectRes.json()) as { success: boolean; fields: Record<string, string> };
+      expect(mp4InspectJson).toEqual({
+        success: true,
+        fields: {
+          Title: 'Clip Demo',
+          Artist: 'Director A',
+          Description: 'Opening Scene',
+        },
+      });
+
+      // 3. Bug 1C: Full inspect -> prefill -> submit round-trip for JPEG (with existing XMP), MP3, MP4, and PDF.
+      const jpgInspectForm = new FormData();
+      jpgInspectForm.append('file', new Blob([new Uint8Array(jpegWithExifAndXmp)], { type: 'image/jpeg' }), 'photo.jpg');
+      const jpgInspectRes = await editMetadataInspectPost(
+        new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.234' },
+          body: jpgInspectForm,
+        })
+      );
+      expect(jpgInspectRes.status).toBe(200);
+      const jpgPrefill = ((await jpgInspectRes.json()) as { fields: Record<string, string> }).fields;
+      expect(jpgPrefill).toEqual({ Artist: 'Alice Photo', Copyright: '2026 Studio', Description: 'Coastal View' });
+
+      const jpgSubmitForm = new FormData();
+      jpgSubmitForm.append('files', new Blob([new Uint8Array(jpegWithExifAndXmp)], { type: 'image/jpeg' }), 'photo.jpg');
+      jpgSubmitForm.append('options', JSON.stringify({ metadata: { set: { ...jpgPrefill, Description: 'Updated Coast' } } }));
+      const jpgSubmitRes = await editMetadataPost(
+        new NextRequest('http://localhost/api/tools/edit-metadata', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.235' },
+          body: jpgSubmitForm,
+        })
+      );
+      expect(jpgSubmitRes.status).toBe(200);
+      const updatedJpgBuf = Buffer.from(await jpgSubmitRes.arrayBuffer());
+      const updatedJpgReport = await readMetadata(updatedJpgBuf, 'photo.jpg');
+      expect(updatedJpgReport.EXIF).toMatchObject({
+        Artist: 'Alice Photo',
+        Copyright: '2026 Studio',
+        ImageDescription: 'Updated Coast',
+      });
+      // Existing XMP packet must remain intact.
+      expect(updatedJpgReport.XMP).toMatchObject({ Title: 'Existing XMP Title' });
+
+      // Cross-format web-tool alias normalization (Author on JPEG/MP3/MP4, Description on PDF).
+      const jpgAuthorOut = await runWebTool(
+        'edit-metadata',
+        [{ name: 'photo.jpg', buffer: jpegWithExifAndXmp }],
+        parseToolOptions('edit-metadata', JSON.stringify({ fields: { Author: 'New Photographer' } }))
+      );
+      expect(jpgAuthorOut.kind).toBe('file');
+      if (jpgAuthorOut.kind === 'file') {
+        expect((await readMetadata(jpgAuthorOut.buffer, 'photo.jpg')).EXIF).toMatchObject({ Artist: 'New Photographer' });
+      }
+
+      const pdfBytes = await createMinimalPdf('Metadata PDF');
+      const pdfDescOut = await runWebTool(
+        'edit-metadata',
+        [{ name: 'report.pdf', buffer: pdfBytes }],
+        parseToolOptions('edit-metadata', JSON.stringify({ fields: { Description: 'Executive Summary', Artist: 'Author A' } }))
+      );
+      expect(pdfDescOut.kind).toBe('file');
+      if (pdfDescOut.kind === 'file') {
+        expect((await readMetadata(pdfDescOut.buffer, 'report.pdf')).PDF).toMatchObject({
+          Subject: 'Executive Summary',
+          Author: 'Author A',
+        });
+      }
+
+      const mp3AuthorOut = await runWebTool(
+        'edit-metadata',
+        [{ name: 'sample.mp3', buffer: mp3Bytes }],
+        parseToolOptions('edit-metadata', JSON.stringify({ fields: { Author: 'New Band', Title: 'Track Two' } }))
+      );
+      expect(mp3AuthorOut.kind).toBe('file');
+      if (mp3AuthorOut.kind === 'file') {
+        expect((await readMetadata(mp3AuthorOut.buffer, 'sample.mp3')).Media).toMatchObject({
+          Artist: 'New Band',
+          Title: 'Track Two',
+        });
+      }
+
+      // Fail-closed contracts: explicit XMP:Description on XMP JPEG, conflicting Author+Artist, and unsupported PDF Copyright still 422.
+      expect(normalizeWebToolMetadataEdits('photo.jpg', { 'XMP:Description': 'Explicit' })).toEqual({
+        'XMP:Description': 'Explicit',
+      });
+      const xmpForm = new FormData();
+      xmpForm.append('files', new Blob([new Uint8Array(jpegWithExifAndXmp)], { type: 'image/jpeg' }), 'photo.jpg');
+      xmpForm.append('options', JSON.stringify({ metadata: { set: { 'XMP:Description': 'Overwrite' } } }));
+      const xmpRes = await editMetadataPost(
+        new NextRequest('http://localhost/api/tools/edit-metadata', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.236' },
+          body: xmpForm,
+        })
+      );
+      expect(xmpRes.status).toBe(422);
+
+      const conflictForm = new FormData();
+      conflictForm.append('files', new Blob([new Uint8Array(jpegWithExifAndXmp)], { type: 'image/jpeg' }), 'photo.jpg');
+      conflictForm.append('options', JSON.stringify({ metadata: { set: { Author: 'Alice', Artist: 'Bob' } } }));
+      const conflictRes = await editMetadataPost(
+        new NextRequest('http://localhost/api/tools/edit-metadata', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.237' },
+          body: conflictForm,
+        })
+      );
+      expect(conflictRes.status).toBe(422);
+
+      const pdfUnsupportedForm = new FormData();
+      pdfUnsupportedForm.append('files', new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' }), 'report.pdf');
+      pdfUnsupportedForm.append('options', JSON.stringify({ metadata: { set: { Copyright: '2026' } } }));
+      const pdfUnsupportedRes = await editMetadataPost(
+        new NextRequest('http://localhost/api/tools/edit-metadata', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.238' },
+          body: pdfUnsupportedForm,
+        })
+      );
+      expect(pdfUnsupportedRes.status).toBe(422);
+    } finally {
+      while (openWorkers.length > 0) {
+        await openWorkers.pop()!.close();
+      }
+      workerPresence.resetLocalLiveWorkersForTests();
+      vi.unstubAllEnvs();
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

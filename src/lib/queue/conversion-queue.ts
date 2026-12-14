@@ -297,6 +297,7 @@ export function attachJobCancellationListeners(
           ? (job.data.toolJob.cleanupUploadKeys ?? job.data.toolJob.storedRefs.map((ref) => ref.key))
           : []),
         ...(job.data?.archiveInspect?.cleanupUploadKeys ?? []),
+        ...(job.data?.metadataInspect?.cleanupUploadKeys ?? []),
       ];
       if (cleanupKeys.length > 0) {
         const { cleanupQueuedToolUploads } = await import('../tools/queued-tool-runner');

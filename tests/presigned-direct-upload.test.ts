@@ -1045,5 +1045,97 @@ describe('Presigned Direct Multipart Upload (WP-22)', () => {
       expect(verifyRes.valid).toBe(true);
       expect(verifyRes.accessKeyId).toBe(creds.accessKeyId);
     });
+
+    it('accepts unquoted ETags and still rejects mismatched, weak, or non-string ETags on /api/v1/uploads/direct/complete', async () => {
+      const auth = sessionHeaders(userA);
+      const payload = Buffer.from('%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n', 'latin1');
+
+      const startAndPutPart = async (filename: string) => {
+        const initRes = await directPostHandler(
+          new NextRequest(`${BASE_URL}/api/v1/uploads/direct`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...auth },
+            body: JSON.stringify({ filename, mimeType: 'application/pdf', totalSize: payload.length }),
+          })
+        );
+        expect(initRes.status).toBe(200);
+        const initData = (await initRes.json()) as {
+          uploadId: string;
+          parts: Array<{ partNumber: number; uploadUrl: string }>;
+        };
+        const putRes = await directPartPutHandler(
+          createStreamRequest(initData.parts[0]!.uploadUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(payload.length) },
+            body: new ReadableStream({
+              start(controller) {
+                controller.enqueue(payload);
+                controller.close();
+              },
+            }),
+          })
+        );
+        expect(putRes.status).toBe(200);
+        const rawEtag = putRes.headers.get('ETag') ?? '';
+        expect(rawEtag.startsWith('"') && rawEtag.endsWith('"')).toBe(true);
+        return { uploadId: initData.uploadId, quotedEtag: rawEtag, unquotedEtag: rawEtag.replace(/"/g, '') };
+      };
+
+      // 1. Unquoted ETag (standard S3 client behavior) succeeds with HTTP 200.
+      const unquotedSession = await startAndPutPart('unquoted-etag.pdf');
+      const unquotedComplete = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: JSON.stringify({
+            uploadId: unquotedSession.uploadId,
+            parts: [{ partNumber: 1, etag: unquotedSession.unquotedEtag }],
+          }),
+        })
+      );
+      expect(unquotedComplete.status).toBe(200);
+      const completedBody = (await unquotedComplete.json()) as { key: string; size: number };
+      expect(completedBody.size).toBe(payload.length);
+      expect(s3Storage.getObject(completedBody.key)?.buffer).toEqual(payload);
+      s3Storage.deleteObject(completedBody.key);
+
+      // 2. Weak ETag, empty quotes, mismatched ETag, and non-string ETag fail closed with HTTP 400.
+      const badSession = await startAndPutPart('bad-etag.pdf');
+      for (const badEtag of [
+        `W/${badSession.quotedEtag}`,
+        '""',
+        'deadbeef000000000000000000000000',
+        12345,
+      ] as unknown[]) {
+        const res = await directCompletePostHandler(
+          new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...auth },
+            body: JSON.stringify({
+              uploadId: badSession.uploadId,
+              parts: [{ partNumber: 1, etag: badEtag }],
+            }),
+          })
+        );
+        expect(res.status, `badEtag=${JSON.stringify(badEtag)}`).toBe(400);
+        const body = (await res.json()) as { detail?: string };
+        expect(body.detail).toMatch(/ETag mismatch/i);
+      }
+
+      // Same session still completes once a valid quoted ETag is sent.
+      const quotedComplete = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: JSON.stringify({
+            uploadId: badSession.uploadId,
+            parts: [{ partNumber: 1, etag: badSession.quotedEtag }],
+          }),
+        })
+      );
+      expect(quotedComplete.status).toBe(200);
+      const quotedBody = (await quotedComplete.json()) as { key: string };
+      s3Storage.deleteObject(quotedBody.key);
+    });
   });
 });

@@ -13,6 +13,7 @@ import type { IStorageBackend, StoredObject } from '../storage/types';
 import { storageProvider } from '../storage';
 import { scopeStorageObjects } from '../storage/scoped-storage';
 import { convertFile, inspectArchive } from '../conversions';
+import { readMetadata } from '../jobs/metadata/read';
 import { PayloadTooLargeForMemoryError, getMaxInMemoryBytes } from '../storage/errors';
 import { secureShredBuffer } from '../security/memory-shredder';
 import { resolveRetentionPolicy } from '../storage/result-retention';
@@ -212,33 +213,23 @@ async function logConversionDiagnostics(
   }
 }
 
-/**
- * Executes a queued archive inspection inside a Worker, scoping temporary storage reads
- * so staged objects are released deterministically on both success and failure.
- */
-export async function processQueuedArchiveInspection(
-  job: Job<ConversionJobData, ConversionJobResult>,
-  rootStorage: IStorageBackend = storageProvider
-): Promise<ConversionJobResult> {
-  const payload = job.data.archiveInspect!;
-  const cleanupKeys = payload.cleanupUploadKeys;
+async function runQueuedInspectionJob(params: {
+  job: Job<ConversionJobData, ConversionJobResult>;
+  rootStorage: IStorageBackend;
+  storageKey: string;
+  cleanupKeys: readonly string[] | undefined;
+  inspect: (stored: StoredObject) => Promise<{ filename: string; size: number; extra: Partial<ConversionJobResult> }>;
+}): Promise<ConversionJobResult> {
+  const { job, rootStorage, storageKey, cleanupKeys, inspect } = params;
   const startedAt = Date.now();
   const scope = scopeStorageObjects(rootStorage);
   try {
     job.signal?.throwIfAborted();
-    const stored = await scope.storage.getObject(payload.storageKey);
+    const stored = await scope.storage.getObject(storageKey);
     if (!stored) {
-      throw new Error(`Input storage object missing for key "${payload.storageKey}".`);
+      throw new Error(`Input storage object missing for key "${storageKey}".`);
     }
-    const archiveBuffer = stored.buffer;
-    const archiveSize = archiveBuffer.length;
-    const resolvedFilename = payload.filename ?? stored.filename;
-    const opened = openPasswordOption(payload.options ?? {}, job.id);
-    const inspection = await inspectArchive(archiveBuffer, {
-      filename: resolvedFilename,
-      password: opened.password,
-      signal: job.signal,
-    });
+    const result = await inspect(stored);
     job.signal?.throwIfAborted();
     await cleanupQueuedToolUploads(rootStorage, cleanupKeys);
     return {
@@ -246,11 +237,11 @@ export async function processQueuedArchiveInspection(
       status: 'completed',
       resultKey: '',
       downloadUrl: '',
-      filename: resolvedFilename ?? 'archive',
+      filename: result.filename,
       mimeType: 'application/json',
-      size: archiveSize,
+      size: result.size,
       durationMs: Date.now() - startedAt,
-      archiveInspection: inspection,
+      ...result.extra,
     };
   } catch (err: unknown) {
     if (Boolean(job.signal?.aborted || err instanceof JobCancelledError) || isFinalFailure(job, err)) {
@@ -260,6 +251,65 @@ export async function processQueuedArchiveInspection(
   } finally {
     await scope.releaseAll();
   }
+}
+
+/**
+ * Executes a queued archive inspection inside a Worker, scoping temporary storage reads
+ * so staged objects are released deterministically on both success and failure.
+ */
+export async function processQueuedArchiveInspection(
+  job: Job<ConversionJobData, ConversionJobResult>,
+  rootStorage: IStorageBackend = storageProvider
+): Promise<ConversionJobResult> {
+  const payload = job.data.archiveInspect!;
+  return runQueuedInspectionJob({
+    job,
+    rootStorage,
+    storageKey: payload.storageKey,
+    cleanupKeys: payload.cleanupUploadKeys,
+    inspect: async (stored) => {
+      const archiveBuffer = stored.buffer;
+      const resolvedFilename = payload.filename ?? stored.filename;
+      const opened = openPasswordOption(payload.options ?? {}, job.id);
+      const inspection = await inspectArchive(archiveBuffer, {
+        filename: resolvedFilename,
+        password: opened.password,
+        signal: job.signal,
+      });
+      return {
+        filename: resolvedFilename ?? 'archive',
+        size: archiveBuffer.length,
+        extra: { archiveInspection: inspection },
+      };
+    },
+  });
+}
+
+/**
+ * Executes a queued metadata inspection inside a Worker, scoping temporary storage reads
+ * so staged inputs are released and cleaned up deterministically on both success and failure.
+ */
+export async function processQueuedMetadataInspection(
+  job: Job<ConversionJobData, ConversionJobResult>,
+  rootStorage: IStorageBackend = storageProvider
+): Promise<ConversionJobResult> {
+  const payload = job.data.metadataInspect!;
+  return runQueuedInspectionJob({
+    job,
+    rootStorage,
+    storageKey: payload.storageKey,
+    cleanupKeys: payload.cleanupUploadKeys,
+    inspect: async (stored) => {
+      const inputBuffer = stored.buffer;
+      const resolvedFilename = payload.filename || stored.filename;
+      const report = await readMetadata(inputBuffer, resolvedFilename, job.signal);
+      return {
+        filename: resolvedFilename,
+        size: inputBuffer.length,
+        extra: { metadataReport: report },
+      };
+    },
+  });
 }
 
 function dispatchSpecializedNodeJob(
@@ -275,6 +325,9 @@ function dispatchSpecializedNodeJob(
   }
   if (job.data?.archiveInspect) {
     return processQueuedArchiveInspection(job, rootStorage);
+  }
+  if (job.data?.metadataInspect) {
+    return processQueuedMetadataInspection(job, rootStorage);
   }
   if (job.data?.captureJob) {
     return processQueuedCaptureJob(job, rootStorage);

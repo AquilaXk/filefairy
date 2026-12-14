@@ -42,7 +42,15 @@ const VALID_PACKAGING_SEGMENTS: ReadonlySet<string> = new Set(['ts', 'fmp4']);
 const VALID_PACKAGING_VIDEO_CODECS: ReadonlySet<string> = new Set(['h264', 'hevc', 'vp9', 'av1']);
 const VALID_PACKAGING_AUDIO_CODECS: ReadonlySet<string> = new Set(['aac', 'opus']);
 const EDITABLE_METADATA_KEYS = ['Title', 'Author', 'Subject', 'Keywords', 'Artist', 'Copyright', 'Description'] as const;
-const METADATA_READ_GROUPS = ['PDF', 'EXIF', 'XMP', 'PNG', 'ID3', 'QuickTime', 'Format'] as const;
+const IMAGE_METADATA_EXTS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff']);
+const MEDIA_METADATA_EXTS: ReadonlySet<string> = new Set(['mp4', 'mp3']);
+const PDF_PREFILL_KEYS = ['Title', 'Author', 'Subject', 'Keywords'] as const;
+const IMAGE_PREFILL_KEYS = ['Artist', 'Copyright', 'Description'] as const;
+const MEDIA_PREFILL_KEYS = ['Title', 'Artist', 'Copyright', 'Description'] as const;
+const PDF_READ_GROUPS = ['PDF'] as const;
+const IMAGE_READ_GROUPS = ['EXIF'] as const;
+const MEDIA_READ_GROUPS = ['Media', 'ID3', 'QuickTime', 'Format'] as const;
+const FALLBACK_READ_GROUPS = ['PDF', 'EXIF', 'Media', 'ID3', 'QuickTime', 'Format'] as const;
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const VALID_SUBFILTERS: ReadonlySet<string> = new Set(['adbe.pkcs7.detached', 'ETSI.CAdES.detached']);
@@ -418,6 +426,87 @@ export async function runRedactPdfTool(
   return { filename: `${base}-redacted.pdf`, mimeType: 'application/pdf', buffer: redacted };
 }
 
+function metadataValuesEqual(a: MetadataEditsMap[string], b: MetadataEditsMap[string]): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, idx) => item === b[idx]);
+  }
+  return a === b;
+}
+
+type ExistingKeyMatch =
+  | { found: true; value: MetadataEditsMap[string] }
+  | { found: false };
+
+function existingKeyMatch(
+  edits: MetadataEditsMap,
+  match: (key: string) => boolean
+): ExistingKeyMatch {
+  for (const [key, value] of Object.entries(edits)) {
+    if (match(key)) return { found: true, value };
+  }
+  return { found: false };
+}
+
+function unprefixedLowerKey(key: string): string {
+  const colon = key.indexOf(':');
+  return (colon < 0 ? key : key.slice(colon + 1)).trim().toLowerCase();
+}
+
+interface MetadataAliasRule {
+  targetKey: string;
+  matchCanonical: (key: string) => boolean;
+}
+
+function metadataAliasRuleOf(ext: string, key: string): MetadataAliasRule | undefined {
+  if (IMAGE_METADATA_EXTS.has(ext)) {
+    if (key === 'Description') {
+      return { targetKey: 'EXIF:ImageDescription', matchCanonical: (k) => k === 'ImageDescription' || k === 'EXIF:ImageDescription' };
+    }
+    if (key === 'Author') {
+      return { targetKey: 'EXIF:Artist', matchCanonical: (k) => k === 'Artist' || k === 'EXIF:Artist' };
+    }
+    return undefined;
+  }
+  if (ext === 'pdf') {
+    if (key === 'Description') {
+      return { targetKey: 'Subject', matchCanonical: (k) => k === 'Subject' || k === 'PDF:Subject' };
+    }
+    if (key === 'Artist') {
+      return { targetKey: 'Author', matchCanonical: (k) => k === 'Author' || k === 'PDF:Author' };
+    }
+    return undefined;
+  }
+  if (MEDIA_METADATA_EXTS.has(ext) && key.toLowerCase() === 'author') {
+    return { targetKey: 'Artist', matchCanonical: (k) => unprefixedLowerKey(k) === 'artist' };
+  }
+  return undefined;
+}
+
+/**
+ * Translates unprefixed web-tool form keys to the format-native writable fields so `/edit-metadata`
+ * round-trips cleanly across PDF, EXIF image containers (including files with existing XMP), and MP3/MP4.
+ * Explicit prefixed keys (`XMP:*`, `EXIF:*`, `PDF:*`, `ID3:*`) pass through unchanged.
+ */
+export function normalizeWebToolMetadataEdits(filename: string, edits: MetadataEditsMap): MetadataEditsMap {
+  const ext = path.extname(filename).replace(/^\./, '').toLowerCase();
+  const normalized: MetadataEditsMap = {};
+
+  for (const [key, value] of Object.entries(edits)) {
+    const rule = key.includes(':') ? undefined : metadataAliasRuleOf(ext, key);
+    if (rule) {
+      const existing = existingKeyMatch(edits, rule.matchCanonical);
+      if (!existing.found) {
+        normalized[rule.targetKey] = value;
+        continue;
+      }
+      if (metadataValuesEqual(existing.value, value)) continue;
+    }
+    normalized[key] = value;
+  }
+
+  return normalized;
+}
+
 export async function runEditMetadataTool(
   buffer: Buffer,
   filename: string,
@@ -426,7 +515,7 @@ export async function runEditMetadataTool(
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   const edits = options.metadata?.set;
   if (!edits || Object.keys(edits).length === 0) throw new Error('Metadata fields are required.');
-  const written = await writeMetadata(buffer, filename, edits, access);
+  const written = await writeMetadata(buffer, filename, normalizeWebToolMetadataEdits(filename, edits), access);
   return { filename: written.filename, mimeType: written.mimeType, buffer: written.buffer };
 }
 
@@ -593,19 +682,35 @@ export async function runVideoWatermarkTool(
   return { filename: `${base}-watermarked.${srcExt}`, mimeType, buffer: outBuf };
 }
 
-/** Extracts editable string metadata fields from a `MetadataReport` for `/edit-metadata` form prefill. */
+function prefillPlanOf(report: MetadataReport): { keys: readonly string[]; groups: readonly string[] } {
+  const rawExt = typeof report.File?.FileTypeExtension === 'string' ? report.File.FileTypeExtension.trim().toLowerCase() : '';
+  if (rawExt === 'pdf') return { keys: PDF_PREFILL_KEYS, groups: PDF_READ_GROUPS };
+  if (IMAGE_METADATA_EXTS.has(rawExt)) return { keys: IMAGE_PREFILL_KEYS, groups: IMAGE_READ_GROUPS };
+  if (MEDIA_METADATA_EXTS.has(rawExt)) return { keys: MEDIA_PREFILL_KEYS, groups: MEDIA_READ_GROUPS };
+  return { keys: EDITABLE_METADATA_KEYS, groups: FALLBACK_READ_GROUPS };
+}
+
+function prefillCandidateValue(groupName: string, group: Record<string, unknown>, fieldKey: string): unknown {
+  const lowerKey = fieldKey.toLowerCase();
+  if (fieldKey === 'Description') {
+    if (groupName === 'EXIF') return group.ImageDescription ?? group.Description ?? group.description;
+    return group.Description ?? group.description ?? group.ImageDescription ?? group.Comment ?? group.comment;
+  }
+  if (fieldKey === 'Author') {
+    return group.Author ?? group.author ?? (groupName === 'PDF' ? group.Creator : undefined);
+  }
+  return group[fieldKey] ?? group[lowerKey];
+}
+
+/** Extracts format-writable string metadata fields from a `MetadataReport` for `/edit-metadata` form prefill. */
 export function extractPrefillMetadataFields(report: MetadataReport): Record<string, string> {
   const fields: Record<string, string> = {};
-  for (const fieldKey of EDITABLE_METADATA_KEYS) {
-    const lowerKey = fieldKey.toLowerCase();
-    for (const groupName of METADATA_READ_GROUPS) {
+  const { keys, groups } = prefillPlanOf(report);
+  for (const fieldKey of keys) {
+    for (const groupName of groups) {
       const group = report[groupName];
       if (!group || typeof group !== 'object' || Array.isArray(group)) continue;
-      const rawValue =
-        group[fieldKey] ??
-        group[lowerKey] ??
-        (fieldKey === 'Description' ? group.ImageDescription ?? group.Comment : undefined) ??
-        (fieldKey === 'Author' ? group.Creator : undefined);
+      const rawValue = prefillCandidateValue(groupName, group, fieldKey);
       if (typeof rawValue === 'string' && rawValue.trim()) {
         fields[fieldKey] = rawValue.trim().slice(0, MAX_METADATA_VALUE_CHARS);
         break;

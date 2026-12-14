@@ -415,6 +415,7 @@ import type { QueuedCaptureJobPayload } from './capture-options';
 export type { TaskNode, JobGraph, TaskDependency, GraphFailurePolicy, GraphNode, NodeId, QueuedToolJobPayload, QueuedCaptureJobPayload };
 
 export interface QueuedArchiveInspectPayload { storageKey: string; filename?: string; cleanupUploadKeys?: string[]; options?: { password?: string }; }
+export interface QueuedMetadataInspectPayload { storageKey: string; filename: string; cleanupUploadKeys?: string[]; }
 
 export interface ConversionJobData {
   jobId: string;
@@ -440,6 +441,7 @@ export interface ConversionJobData {
   resourceClass?: ResourceClass;
   toolJob?: QueuedToolJobPayload;
   archiveInspect?: QueuedArchiveInspectPayload;
+  metadataInspect?: QueuedMetadataInspectPayload;
   captureJob?: QueuedCaptureJobPayload;
   transientSyncWait?: boolean;
   sandbox?: boolean;
@@ -474,6 +476,7 @@ export interface ConversionJobResult {
   optimizations?: Array<{ key: string; optimized: boolean; inputBytes: number; outputBytes: number }>;
   toolResult?: unknown;
   archiveInspection?: unknown;
+  metadataReport?: unknown;
 }
 
 export * from './conversion-errors';

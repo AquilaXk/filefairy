@@ -61,6 +61,19 @@ function nextPartName(archiveName: string): string | null {
 }
 
 /**
+ * The name the volume after this one has in a RAR set, from the archive's header bytes and the caller's filename.
+ */
+export function nextVolumeNameFromHeader(probe: Buffer, archiveName: string | undefined): string | null {
+  if (archiveName === undefined) return null;
+  const leaf = archiveName.split(/[\\/]/).pop() ?? '';
+  if (probe.subarray(0, RAR5_MARKER.length).equals(RAR5_MARKER)) return nextPartName(leaf);
+  if (probe.length < RAR_HEADER_PROBE_BYTES || !probe.subarray(0, RAR4_MARKER.length).equals(RAR4_MARKER)) return null;
+  if (probe[RAR4_MAIN_TYPE_OFFSET] !== RAR4_MAIN_HEADER_TYPE) return null;
+  if ((probe.readUInt16LE(RAR4_MAIN_FLAGS_OFFSET) & RAR4_NEW_NUMBERING_FLAG) !== 0) return nextPartName(leaf);
+  return RAR_EXTENSION.test(leaf) ? leaf.replace(RAR_EXTENSION, OLD_NUMBERING_FIRST_EXTENSION) : null;
+}
+
+/**
  * The name the volume after this one has in a RAR set, from the name the caller gave the archive and the numbering the
  * archive declares: a RAR 4.x main header says whether the set is numbered `.partN.rar` or `.rar`, `.r00`, ...; a RAR 5
  * set is numbered by its name alone. Null when the archive is not a RAR, or the numbering cannot be read from the name (a
@@ -68,13 +81,7 @@ function nextPartName(archiveName: string): string | null {
  */
 export function nextVolumeName(archivePath: string, archiveName: string | undefined): string | null {
   if (archiveName === undefined) return null;
-  const leaf = archiveName.split(/[\\/]/).pop() ?? '';
-  const probe = readHeaderProbe(archivePath);
-  if (probe.subarray(0, RAR5_MARKER.length).equals(RAR5_MARKER)) return nextPartName(leaf);
-  if (probe.length < RAR_HEADER_PROBE_BYTES || !probe.subarray(0, RAR4_MARKER.length).equals(RAR4_MARKER)) return null;
-  if (probe[RAR4_MAIN_TYPE_OFFSET] !== RAR4_MAIN_HEADER_TYPE) return null;
-  if ((probe.readUInt16LE(RAR4_MAIN_FLAGS_OFFSET) & RAR4_NEW_NUMBERING_FLAG) !== 0) return nextPartName(leaf);
-  return RAR_EXTENSION.test(leaf) ? leaf.replace(RAR_EXTENSION, OLD_NUMBERING_FIRST_EXTENSION) : null;
+  return nextVolumeNameFromHeader(readHeaderProbe(archivePath), archiveName);
 }
 
 const DISK_IMAGE_EXTENSIONS = new Set(['.img', '.dmg']);

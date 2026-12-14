@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { inspectArchive } from '../conversions';
 import { dispatchConversion } from '../conversions/dispatch';
+import { readMetadata, type MetadataReport } from '../jobs/metadata/read';
 import { getFormatByExtension } from '../registry';
 import { JOB_DEADLINE_AT, type JobDeadlined } from '../conversions/job-time';
 import { CONVERSION_REFUSAL_CODES, isCodeOf, type ConversionRefusalCode } from '../refusal-codes';
@@ -673,6 +674,89 @@ export async function dispatchSyncArchiveInspection(
       throw new ConversionFailedError('Worker completed archive inspection without returning archiveInspection.');
     }
     return completed.archiveInspection as ArchiveInspectResponse;
+  } finally {
+    await settleQueueOnlyCleanup({
+      targetQueue,
+      jobId,
+      inputKeys,
+      resultKeysToErase: [],
+      aborted: Boolean(params.signal?.aborted || pendingCancel) && enqueued,
+      pendingCancel,
+    });
+  }
+}
+
+export interface SyncMetadataInspectParams {
+  buffer: Buffer;
+  filename: string;
+  userId: string;
+  tier: string;
+  signal?: AbortSignal;
+  deadlineAt?: number;
+}
+
+/**
+ * Inspects file metadata in-process when allowed, or stages the input and dispatches a transient
+ * worker job when `WEB_EXECUTION_MODE=queue-only` so media probes (`ffprobe`) run on workers.
+ */
+export async function dispatchSyncMetadataInspection(
+  params: SyncMetadataInspectParams
+): Promise<MetadataReport> {
+  if (!isQueueOnlyWebMode()) {
+    return readMetadata(params.buffer, params.filename, params.signal);
+  }
+
+  await assertLiveQueueWorker({
+    signal: params.signal,
+    deadlineAt: params.deadlineAt,
+    detail: 'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only metadata inspections.',
+  });
+
+  params.signal?.throwIfAborted();
+  const jobId = `syncmeta_${crypto.randomUUID()}`;
+  const safeName = sanitizeNodeOutputFilename(params.filename, 'input.bin');
+  const tempInputKey = stagedInputKey(params.userId, `${jobId}_${safeName}`);
+  const sourceFormat = webToolResourceFormat('edit-metadata', params.filename);
+  const resourceClass = resolveResourceClass(sourceFormat, sourceFormat, params.buffer.length, {});
+  const targetQueue = getQueueForResourceClass(resourceClass);
+  const inputKeys: string[] = [];
+  let enqueued = false;
+  let pendingCancel: Promise<unknown> | undefined;
+  try {
+    await storageProvider.saveObject(tempInputKey, params.buffer, 'application/octet-stream', safeName);
+    inputKeys.push(tempInputKey);
+
+    await enqueueConversionJob(
+      targetQueue,
+      'metadata-inspect-sync',
+      {
+        jobId,
+        originalFilename: params.filename,
+        sourceFormat,
+        targetFormat: sourceFormat,
+        fileSize: params.buffer.length,
+        options: {},
+        userId: params.userId,
+        resourceClass,
+        transientSyncWait: true,
+        metadataInspect: {
+          storageKey: tempInputKey,
+          filename: params.filename,
+          cleanupUploadKeys: inputKeys,
+        },
+      },
+      { jobId, priority: tierToPriority(params.tier) },
+      { tier: params.tier, inputBytes: params.buffer.length, notAfter: params.deadlineAt }
+    );
+    enqueued = true;
+
+    const completed = await waitForQueuedJobResult(jobId, params.signal, targetQueue, (promise) => {
+      pendingCancel = promise;
+    });
+    if (!completed.metadataReport || typeof completed.metadataReport !== 'object') {
+      throw new ConversionFailedError('Worker completed metadata inspection without returning metadataReport.');
+    }
+    return completed.metadataReport as MetadataReport;
   } finally {
     await settleQueueOnlyCleanup({
       targetQueue,

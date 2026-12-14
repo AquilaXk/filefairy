@@ -15,6 +15,7 @@ import type {
 } from './types';
 import { StorageServiceError } from './adapters/adapter-interface';
 import { ObjectStat, StorageSigningSecretMissingError } from './errors';
+import { stripEtagQuotes } from './etag';
 import { lazySingleton } from './lazy-singleton';
 import {
   LOCAL_DIRECT_PART_PATH,
@@ -67,8 +68,10 @@ function partsToComplete(uploadId: string, stored: readonly StoredPart[], expect
     .map((listed) => {
       const part = byNumber.get(listed?.partNumber);
       if (!part) throw new Error(`Missing part number ${listed?.partNumber} in multipart upload session: ${uploadId}`);
-      if (listed.etag && listed.etag !== part.etag) {
-        throw new Error(`ETag mismatch for part number ${listed.partNumber}: expected ${listed.etag}, got ${part.etag}`);
+      if (listed.etag !== undefined && listed.etag !== '') {
+        if (typeof listed.etag !== 'string' || stripEtagQuotes(listed.etag) !== stripEtagQuotes(part.etag)) {
+          throw new Error(`ETag mismatch for part number ${listed.partNumber}: expected ${String(listed.etag)}, got ${part.etag}`);
+        }
       }
       return part;
     })

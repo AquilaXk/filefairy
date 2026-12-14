@@ -2,13 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { fileSizeLimitProblem, withinSingleRequest } from '@/lib/api/file-size-limit';
 import { isMultipartBody, readMultipartForm, releaseMultipartForm } from '@/lib/api/multipart-body';
-import { codedRefusal, createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { codedRefusal, createEngineUnavailableResponse, createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
+import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { deadlineErrorResponse, runUnderDeadline } from '@/lib/api/sync-deadline';
-import { readMetadata } from '@/lib/jobs/metadata/read';
 import { acquireSyncSlot, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
+import { dispatchSyncMetadataInspection } from '@/lib/queue/wait-for-job';
 import { extractPrefillMetadataFields } from '@/lib/tools/web-tool-ops';
 import { assertToolInput, WebToolRefusal } from '@/lib/tools/web-tools';
+import { EngineMissingError } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -68,7 +71,14 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
     assertToolInput('edit-metadata', [{ name: filename, buffer }]);
 
     const report = await runUnderDeadline(req, INSPECT_DEADLINE_MS, (limits) =>
-      readMetadata(buffer, filename, limits.signal)
+      dispatchSyncMetadataInspection({
+        buffer,
+        filename,
+        userId: caller.id,
+        tier: caller.tier,
+        signal: limits.signal,
+        deadlineAt: limits.deadlineAt,
+      })
     );
     const fields = extractPrefillMetadataFields(report);
     return withRateLimitHeaders(NextResponse.json({ success: true, fields }), auth.rateLimit);
@@ -78,6 +88,13 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
     }
     const deadlineProblem = deadlineErrorResponse(error, instanceUri);
     if (deadlineProblem) return withRateLimitHeaders(deadlineProblem, auth.rateLimit);
+    const storageProblem = storageErrorResponse(error, instanceUri);
+    if (storageProblem) return withRateLimitHeaders(storageProblem, auth.rateLimit);
+    const queueProblem = queueErrorResponse(error, instanceUri);
+    if (queueProblem) return withRateLimitHeaders(queueProblem, auth.rateLimit);
+    if (error instanceof EngineMissingError) {
+      return withRateLimitHeaders(createEngineUnavailableResponse(error, instanceUri), auth.rateLimit);
+    }
     console.error('[tools/edit-metadata/inspect]', error);
     return withRateLimitHeaders(
       createProblemDetailsResponse(500, 'Failed to read metadata from the file.', instanceUri, 'Internal Server Error'),

@@ -13,6 +13,7 @@ import {
   ConversionOptions,
   CorruptStreamError,
   DecompressionLimitError,
+  MissingVolumeError,
 } from '../types';
 import {
   UnsafeArchiveError,
@@ -40,6 +41,7 @@ import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { SEVEN_ZIP_LISTING_TIMEOUT_MS, archiveFailureStderr, isArchivePasswordError, isArchivePasswordFailure, sevenZipReadPasswordInput } from './archive-password';
 import { readSandboxOutputIfPresent } from '../security/sandbox-output';
 import { ARCHIVE_SECURITY_LIMITS, ZIP_PACKAGE_SOURCES, assertArchiveFileCount, extractZipArchive, get7zBinaryPath, gunzipStreamingWithLimits, unreadableArchiveSource, zipEntriesWithFolders } from './archive-common';
+import { multiVolumeMessage, nextVolumeName, nextVolumeNameFromHeader, printableEntryName } from './archive-refusal-reasons';
 import { readTarEntries } from './archive-tar';
 import { extract7zArchiveAsync } from './archive-sevenzip';
 
@@ -391,7 +393,102 @@ function inspectTarBuffer(buffer: Buffer, format = 'tar'): InspectionBody {
   };
 }
 
-async function inspectArchiveVia7zCli(buffer: Buffer, format: '7z' | 'rar', p7z: string, password?: string, signal?: AbortSignal): Promise<InspectionBody> {
+const MISSING_VOLUME_OUTPUT_PATTERN = /^ERROR\s*[=:]\s*Missing volume\s*:\s*(.+)$/m;
+const RAR4_FILE_FLAG_SPLIT_BEFORE = 0x0001;
+const RAR4_FILE_FLAG_SPLIT_AFTER = 0x0002;
+
+function missingVolumeErrorFromListing(
+  listed: ReadonlyArray<{ splitAfter?: boolean; splitBefore?: boolean }>,
+  nextVolume: () => string | null
+): MissingVolumeError | null {
+  let cached: string | null | undefined;
+  const resolveNext = (): string | null => {
+    if (cached === undefined) cached = nextVolume();
+    return cached;
+  };
+  const message = multiVolumeMessage(listed, resolveNext);
+  if (message === null) return null;
+  return new MissingVolumeError(resolveNext() ?? '', message);
+}
+
+function missingVolumeErrorFrom7zFailure(
+  err: unknown,
+  archivePath: string,
+  filename: string | undefined
+): MissingVolumeError | null {
+  const printed = (err as { stdout?: unknown } | null)?.stdout;
+  const stdoutText = typeof printed === 'string' || Buffer.isBuffer(printed) ? printed.toString() : '';
+  if (stdoutText.length > 0) {
+    try {
+      const listed = parse7zTechnicalListing(stripSevenZipPasswordPrompt(stdoutText));
+      const fromListing = missingVolumeErrorFromListing(listed, () => nextVolumeName(archivePath, filename));
+      if (fromListing !== null) return fromListing;
+    } catch {
+      // Malformed or non-entry stdout falls through to explicit Missing volume matching.
+    }
+  }
+  const stderrText = archiveFailureStderr(err);
+  const match = MISSING_VOLUME_OUTPUT_PATTERN.exec(stderrText) ?? MISSING_VOLUME_OUTPUT_PATTERN.exec(stdoutText);
+  if (!match) return null;
+  const expectedNext = nextVolumeName(archivePath, filename);
+  const reportedLeaf = printableEntryName(path.basename(match[1].trim()));
+  const missingName = expectedNext ?? (reportedLeaf && !/^archive\.r\d{2}$/i.test(reportedLeaf) ? reportedLeaf : '');
+  const detail = missingName
+    ? `Could not read the archive: it is part of a multi-volume set and the next volume, ${missingName}, is not part of the upload; upload all parts together as one archive.`
+    : 'Could not read the archive: it is part of a multi-volume set and the other parts are not part of the upload; upload all parts together as one archive.';
+  return new MissingVolumeError(missingName, detail);
+}
+
+function parse7zListingEntries(
+  listingText: string,
+  archivePath: string
+): { entries: ArchiveEntryMetadata[]; isEncrypted: boolean } {
+  const entries: ArchiveEntryMetadata[] = [];
+  const blocks = listingText.split(/\r?\n\r?\n/);
+  let isEncrypted = false;
+
+  for (const block of blocks) {
+    if (!block.includes('Path = ') || block.includes('Listing archive:')) continue;
+    const record: Record<string, string> = {};
+    for (const line of block.split(/\r?\n/)) {
+      const eq = line.indexOf(' = ');
+      if (eq !== -1) {
+        record[line.slice(0, eq).trim()] = line.slice(eq + 3).trim();
+      }
+    }
+    if (!record.Path || record.Path === archivePath) continue;
+
+    const uncompSize = record.Size ? parseInt(record.Size, 10) : 0;
+    const compSize = record['Packed Size'] ? parseInt(record['Packed Size'], 10) : undefined;
+    const isEnc = record.Encrypted === '+';
+    if (isEnc) isEncrypted = true;
+    const isDir = record.Folder === '+' || (record.Attributes && record.Attributes.includes('D')) || record.Path.endsWith('/');
+    const modTime = record.Modified || undefined;
+    const crcHex = record.CRC || undefined;
+
+    // The name stays verbatim so a traversal or absolute path is visible to the caller; it is flagged, not followed.
+    entries.push({
+      name: record.Path,
+      uncompressedSize: uncompSize,
+      compressedSize: compSize,
+      isEncrypted: isEnc,
+      isDirectory: Boolean(isDir),
+      modifiedAt: modTime,
+      crc32: crcHex ? crcHex.toLowerCase() : undefined,
+    });
+  }
+
+  return { entries, isEncrypted };
+}
+
+async function inspectArchiveVia7zCli(
+  buffer: Buffer,
+  format: '7z' | 'rar',
+  p7z: string,
+  password?: string,
+  signal?: AbortSignal,
+  filename?: string
+): Promise<InspectionBody> {
   const tmpDir = os.tmpdir();
   const token = crypto.randomBytes(8).toString('hex');
   const workDir = path.join(tmpDir, `easyconvert_${format}_inspect_${Date.now()}_${token}`);
@@ -422,6 +519,8 @@ async function inspectArchiveVia7zCli(buffer: Buffer, format: '7z' | 'rar', p7z:
       if (isArchivePasswordFailure(archiveFailureStderr(err))) {
         throw new ArchiveEncryptedHeaderError('Archive header is encrypted and requires a password to inspect entries.');
       }
+      const missingVolume = missingVolumeErrorFrom7zFailure(err, archivePath, filename);
+      if (missingVolume !== null) throw missingVolume;
       const errMsg = err instanceof Error ? err.message : String(err);
       recordEngineOutput('7-Zip', 'inspect', archiveFailureStderr(err) || errMsg);
       throw new ConversionFailedError(`Failed to inspect ${format} archive.`);
@@ -431,43 +530,11 @@ async function inspectArchiveVia7zCli(buffer: Buffer, format: '7z' | 'rar', p7z:
     // which protect this service from an unbounded listing, still refuse.
     const listingText = stripSevenZipPasswordPrompt(stdoutStr);
     const listed = parse7zTechnicalListing(listingText);
+    const missingVolume = missingVolumeErrorFromListing(listed, () => nextVolumeName(archivePath, filename));
+    if (missingVolume !== null) throw missingVolume;
     assertListingResourceCaps(listed, buffer.length, ARCHIVE_SECURITY_LIMITS);
 
-    const entries: ArchiveEntryMetadata[] = [];
-    const blocks = listingText.split(/\r?\n\r?\n/);
-    let isArchiveEncrypted = false;
-
-    for (const block of blocks) {
-      if (!block.includes('Path = ') || block.includes('Listing archive:')) continue;
-      const lines = block.split(/\r?\n/);
-      const record: Record<string, string> = {};
-      for (const line of lines) {
-        const eq = line.indexOf(' = ');
-        if (eq !== -1) {
-          record[line.slice(0, eq).trim()] = line.slice(eq + 3).trim();
-        }
-      }
-      if (!record.Path || record.Path === archivePath) continue;
-
-      const uncompSize = record.Size ? parseInt(record.Size, 10) : 0;
-      const compSize = record['Packed Size'] ? parseInt(record['Packed Size'], 10) : undefined;
-      const isEnc = record.Encrypted === '+';
-      if (isEnc) isArchiveEncrypted = true;
-      const isDir = record.Folder === '+' || (record.Attributes && record.Attributes.includes('D')) || record.Path.endsWith('/');
-      const modTime = record.Modified || undefined;
-      const crcHex = record.CRC || undefined;
-
-      // The name stays verbatim so a traversal or absolute path is visible to the caller; it is flagged, not followed.
-      entries.push({
-        name: record.Path,
-        uncompressedSize: uncompSize,
-        compressedSize: compSize,
-        isEncrypted: isEnc,
-        isDirectory: Boolean(isDir),
-        modifiedAt: modTime,
-        crc32: crcHex ? crcHex.toLowerCase() : undefined,
-      });
-    }
+    const { entries, isEncrypted: isArchiveEncrypted } = parse7zListingEntries(listingText, archivePath);
 
     // Both parsers read the same blocks, so they agree entry for entry; anything else is a listing we cannot trust.
     if (listed.length !== entries.length) {
@@ -498,13 +565,13 @@ async function inspectArchiveVia7zCli(buffer: Buffer, format: '7z' | 'rar', p7z:
   }
 }
 
-async function inspect7zBuffer(buffer: Buffer, password?: string, signal?: AbortSignal): Promise<InspectionBody> {
+async function inspect7zBuffer(buffer: Buffer, password?: string, signal?: AbortSignal, filename?: string): Promise<InspectionBody> {
   if (!isSevenZipArchive(buffer)) {
     throw new ConversionFailedError('Invalid 7z archive: signature mismatch.');
   }
   const p7z = get7zBinaryPath();
   if (p7z) {
-    return await inspectArchiveVia7zCli(buffer, '7z', p7z, password, signal);
+    return await inspectArchiveVia7zCli(buffer, '7z', p7z, password, signal, filename);
   }
 
   // Pure TS fallback for 7z inspection. With a password the in-process AES coder opens an encrypted header itself.
@@ -581,7 +648,7 @@ function readRar4MainHeaderEnd(buffer: Buffer): number {
   return offset + headSize;
 }
 
-async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: AbortSignal): Promise<InspectionBody> {
+async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: AbortSignal, filename?: string): Promise<InspectionBody> {
   if (!isRarArchive(buffer)) {
     throw new ConversionFailedError('Invalid RAR archive: signature mismatch.');
   }
@@ -599,12 +666,13 @@ async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: Abor
 
   const p7z = get7zBinaryPath();
   if (p7z) {
-    return await inspectArchiveVia7zCli(buffer, 'rar', p7z, password, signal);
+    return await inspectArchiveVia7zCli(buffer, 'rar', p7z, password, signal, filename);
   }
 
   // Pure TS fallback for RAR4 inspection
   let offset = readRar4MainHeaderEnd(buffer);
   const entries: ArchiveEntryMetadata[] = [];
+  const splitFlags: Array<{ splitAfter?: boolean; splitBefore?: boolean }> = [];
   let isArchiveEncrypted = false;
   let sawEndArc = false;
 
@@ -634,6 +702,10 @@ async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: Abor
         );
       }
       const { headFlags, packSize, unpSize, nameStart, nextOffset } = block;
+      splitFlags.push({
+        splitBefore: (headFlags & RAR4_FILE_FLAG_SPLIT_BEFORE) !== 0,
+        splitAfter: (headFlags & RAR4_FILE_FLAG_SPLIT_AFTER) !== 0,
+      });
       const fileCrc = buffer.readUInt32LE(offset + 16);
       const nameSize = buffer.readUInt16LE(offset + 26);
       const isEnc = (headFlags & 0x0004) !== 0;
@@ -659,6 +731,9 @@ async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: Abor
       offset = block.nextOffset;
     }
   }
+
+  const missingVolume = missingVolumeErrorFromListing(splitFlags, () => nextVolumeNameFromHeader(buffer, filename));
+  if (missingVolume !== null) throw missingVolume;
 
   if (entries.length === 0 && !sawEndArc) {
     throw new ConversionFailedError('Invalid RAR archive: missing end-of-archive header.');
@@ -744,8 +819,8 @@ async function inspectArchiveEntries(
   }
 
   if (isZipArchive(archiveBuffer)) return inspectZipBuffer(archiveBuffer);
-  if (isSevenZipArchive(archiveBuffer)) return await inspect7zBuffer(archiveBuffer, options.password, options.signal);
-  if (isRarArchive(archiveBuffer)) return await inspectRarBuffer(archiveBuffer, options.password, options.signal);
+  if (isSevenZipArchive(archiveBuffer)) return await inspect7zBuffer(archiveBuffer, options.password, options.signal, options.filename);
+  if (isRarArchive(archiveBuffer)) return await inspectRarBuffer(archiveBuffer, options.password, options.signal, options.filename);
 
   const compressedTar = await inspectCompressedTarArchive(archiveBuffer, options.signal);
   if (compressedTar !== null) return compressedTar;
@@ -764,8 +839,8 @@ async function inspectArchiveEntries(
 
   const hint = options.filename ? path.extname(options.filename).toLowerCase() : '';
   if (hint === '.zip') return inspectZipBuffer(archiveBuffer);
-  if (hint === '.7z') return await inspect7zBuffer(archiveBuffer, options.password, options.signal);
-  if (hint === '.rar') return await inspectRarBuffer(archiveBuffer, options.password, options.signal);
+  if (hint === '.7z') return await inspect7zBuffer(archiveBuffer, options.password, options.signal, options.filename);
+  if (hint === '.rar') return await inspectRarBuffer(archiveBuffer, options.password, options.signal, options.filename);
   if (hint === '.tar') return inspectTarBuffer(archiveBuffer, 'tar');
 
   throw new ConversionFailedError('Unsupported or unrecognized archive format for inspection.');
