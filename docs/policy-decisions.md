@@ -625,6 +625,7 @@ Security
 574. [Add zero-dependency official SDKs for Go, PHP, Java, Ruby, and .NET with method parity and upload/crypto bounds](#574-add-zero-dependency-official-sdks-for-go-php-java-ruby-and-net-with-method-parity-and-uploadcrypto-bounds)
 575. [Gate Job Builder credential fetches on viewer session, fail closed in archive inspection, parse HTTP URL pathnames in job graphs, and scale weekly regression shards to 24 with a 90-minute timeout](#575-gate-job-builder-credential-fetches-on-viewer-session-fail-closed-in-archive-inspection-parse-http-url-pathnames-in-job-graphs-and-scale-weekly-regression-shards-to-24-with-a-90-minute-timeout)
 576. [Allow full-clone origin/main tip to recover an orphaned GHCR main tag in deploy-oci promote](#576-allow-full-clone-originmain-tip-to-recover-an-orphaned-ghcr-main-tag-in-deploy-oci-promote)
+577. [Disclose encrypted off-host Redis backup replication in OCI Object Storage Seoul and pin main branch in deploy test clones](#577-disclose-encrypted-off-host-redis-backup-replication-in-oci-object-storage-seoul-and-pin-main-branch-in-deploy-test-clones)
 
 ---
 
@@ -16916,3 +16917,22 @@ Security
   - **Making `ci-commit-gate.sh is-behind` return `1` for any missing commit**: Rejected because shallow clones or un-fetched histories must remain fail-closed (`tests/ci-commit-gate.test.ts`).
 - **Verified by**: `tests/oci-deploy.test.ts`, `tests/ci-commit-gate.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-parity-families.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run typecheck`, `npm run lint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, and `scripts/guard-code-smells.ts --check-base`.
 - **Revisit when**: Registry promotion moves to an immutable release-manifest index independent of mutable `:main` tags.
+
+---
+
+## 577. Disclose encrypted off-host Redis backup replication in OCI Object Storage Seoul and pin main branch in deploy test clones
+
+- **Status**: Implemented (follow-up to entries 186, 326, and 576), decided 2026-12-14 (QA approval: enable encrypted off-host Redis backup replication in OCI Seoul `ap-seoul-1` and update privacy storage location notice).
+- **Decision**:
+  1. **Update privacy storage location notice (`docs/legal/privacy.{en,ko}.md`, `docs/legal/SOURCES.md`, `src/lib/legal/documents.ts`, `tests/legal-pages.test.ts`)**: Bump `LEGAL_TEXTS_VERSION` to `2026-12-14` and update section 3 and section 15 of the English and Korean privacy policies to disclose that Redis account and job record backups are kept on the same server and replicated as `AES-256-GCM` encrypted copies (`ECRDB01`) to private Oracle Cloud Infrastructure Object Storage in Seoul, Republic of Korea under the same 6-hour schedule and 7-day maximum retention. Uploaded files and converted results remain unbacked-up.
+  2. **Pin `main` as initial branch in `tests/oci-deploy.test.ts` orphaned-main clone helper**: Pass `--initial-branch=main` to `git init --bare` and `--branch main` to `git clone --depth=1` so Linux runners whose default Git branch is `master` check out `scripts/ci-commit-gate.sh` in the shallow clone test instead of failing with exit `127`.
+- **Why**:
+  - Entry 326 gated `REDIS_BACKUP_OFFHOST_ENABLED=true` on updating the privacy storage location notice so the policy does not claim backups are `"not copied elsewhere"`. Because the private bucket sits in Oracle Cloud Infrastructure Seoul (`ap-seoul-1`), the existing subprocessor table (Oracle Corporation, Seoul, Republic of Korea) already covers it with no cross-border transfer added.
+  - On Ubuntu 24.04 CI (`49230170438`), `git init --bare` defaulted `HEAD` to `refs/heads/master`, leaving the shallow clone test working tree empty and causing exit `127`.
+  - Three-tier open-source evaluation: Tier 1 (Korean PIPA / PIPC-G / GDPR legal text standards and existing `deploy/oci/redis-backup-offhost.mjs` SigV4 + `AES-256-GCM` envelope), Tier 2 (existing legal Markdown renderer and `tests/legal-*.test.ts`), Tier 3 (targeted text and test updates with zero new dependencies).
+- **Trade-offs**:
+  - Bumping `LEGAL_TEXTS_VERSION` to `2026-12-14` displays the new policy date immediately on `/privacy`, `/terms`, `/dpa`, and `/acceptable-use` once deployed.
+- **Alternatives rejected**:
+  - **Enabling `REDIS_BACKUP_OFFHOST_ENABLED=true` without updating `docs/legal/privacy.{en,ko}.md`**: Rejected because the published policy would contradict production storage behaviour.
+- **Verified by**: `tests/legal-pages.test.ts`, `tests/legal-values.test.ts`, `tests/legal-acceptance.test.ts`, `tests/legal-acceptance-ui.test.ts`, `tests/web-font-licenses.test.ts`, `tests/redis-backup.test.ts`, `tests/oci-deploy.test.ts`, `tests/ci-parity-families.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run typecheck`, `npm run lint`, `npm run guard:policy-decisions`, `npm run guard:anti-cheat`, and `scripts/guard-code-smells.ts --check-base`.
+- **Revisit when**: Off-host backup storage moves to a different cloud provider or region outside Seoul, Republic of Korea (requiring subprocessor and cross-border transfer disclosure).
