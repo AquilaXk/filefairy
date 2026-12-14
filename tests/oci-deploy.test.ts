@@ -988,7 +988,7 @@ esac
         return res.stdout.trim();
       };
 
-      git(sandbox, ['init', '--bare', remote]);
+      git(sandbox, ['init', '--bare', '--initial-branch=main', remote]);
       git(sandbox, ['clone', remote, work]);
       git(work, ['checkout', '-b', 'main']);
       mkdirSync(path.join(work, 'scripts'), { recursive: true });
@@ -1004,7 +1004,7 @@ esac
 
       const targetRepo = opts.shallow ? path.join(sandbox, 'shallow') : work;
       if (opts.shallow) {
-        git(sandbox, ['clone', '--depth=1', `file://${remote}`, targetRepo]);
+        git(sandbox, ['clone', '--depth=1', '--branch', 'main', `file://${remote}`, targetRepo]);
       }
 
       const githubSha = opts.behindOrigin ? firstSha : secondSha;

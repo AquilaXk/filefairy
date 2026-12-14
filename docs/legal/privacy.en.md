@@ -64,7 +64,7 @@ We do not ask for sensitive data or unique identification numbers. We do not sel
 | Edge server log | Up to 15 days. The log is rotated daily and 14 earlier files are kept. |
 | Browser error report | One line in the server log, kept as long as the server log: up to 15 days, rotated daily with 14 earlier files kept. |
 | Account, API keys and usage | Until the account is deleted, by you in the dashboard or at your request. An account whose email address is not confirmed within 30 days of its creation is deleted automatically, with its API keys, saved storage credentials, files and usage records. An account that holds a purchase is not deleted. |
-| Backup of the account and job records | A backup is made every 6 hours, kept on the same server and not copied elsewhere, and deleted at the latest 7 days after it was made. It holds the account, API key and job records as they were at that time. A job sent through the API with the file in the request body keeps that file in its record until the job ends, so a backup made while such a job runs keeps the file until the backup is deleted, at most 7 days. Uploaded files and converted results are not backed up. |
+| Backup of the account and job records | A backup is made every 6 hours, kept on the same server and in an encrypted off-host copy (AES-256-GCM) in Oracle Cloud Infrastructure Object Storage in Seoul, Republic of Korea, and deleted at the latest 7 days after it was made. It holds the account, API key and job records as they were at that time. A job sent through the API with the file in the request body keeps that file in its record until the job ends, so a backup made while such a job runs keeps the file until the backup is deleted, at most 7 days. Uploaded files and converted results are not backed up. |
 | Contact messages | Kept in the operator's mailbox. We delete them on request. |
 
 These periods are the settings in force on the date at the top of this page. When the disk of the server runs full, results can be deleted before their time.
@@ -157,4 +157,4 @@ If you need help with a privacy problem, you can also contact these Korean bodie
 
 ## 15. Changes to this policy
 
-The date at the top of this page is the version of this policy. We announce changes on this website before they take effect, and we keep earlier versions available. This version adds Paddle as the payment provider of the paid plans. It also adds the records of event credits (event ID, grants and use) to the data we process.
+The date at the top of this page is the version of this policy. We announce changes on this website before they take effect, and we keep earlier versions available. This version adds encrypted off-host backup replication (AES-256-GCM) in Oracle Cloud Infrastructure Object Storage in Seoul, Republic of Korea under the same 7-day retention period, alongside the Paddle payment provider and event credit records added in 2026-12-13.
