@@ -111,9 +111,15 @@ func SignURL(params SignURLParams) (*SignURLResult, error) {
 
 // VerifyWebhookSignature verifies Standard Webhooks (v1,<base64>) and legacy hex HMAC-SHA256 webhook signatures.
 func VerifyWebhookSignature(payload, signature string, timestamp int64, secret string, opts *VerifyWebhookOptions) bool {
+	if secret == "" {
+		return false
+	}
 	tolerance := int64(300)
 	deliveryID := ""
 	if opts != nil {
+		if opts.ToleranceSeconds < 0 {
+			return false
+		}
 		if opts.ToleranceSeconds > 0 {
 			tolerance = opts.ToleranceSeconds
 		}
@@ -124,11 +130,13 @@ func VerifyWebhookSignature(payload, signature string, timestamp int64, secret s
 		}
 	}
 	now := time.Now().Unix()
-	diff := now - timestamp
-	if diff < 0 {
-		diff = -diff
+	var diff uint64
+	if now >= timestamp {
+		diff = uint64(now) - uint64(timestamp)
+	} else {
+		diff = uint64(timestamp) - uint64(now)
 	}
-	if diff > tolerance {
+	if diff > uint64(tolerance) {
 		return false
 	}
 

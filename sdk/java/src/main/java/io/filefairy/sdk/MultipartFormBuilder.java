@@ -31,7 +31,7 @@ final class MultipartFormBuilder {
             return this;
         }
         writeAscii("--" + boundary + "\r\n");
-        writeAscii("Content-Disposition: form-data; name=\"" + sanitizeParam(name) + "\"\r\n\r\n");
+        writeUtf8("Content-Disposition: form-data; name=\"" + sanitizeParam(name) + "\"\r\n\r\n");
         writeUtf8(value);
         writeAscii("\r\n");
         return this;
@@ -41,7 +41,7 @@ final class MultipartFormBuilder {
         String safeFile = sanitizeParam(filename == null || filename.isEmpty() ? "upload.bin" : filename);
         String safeMime = sanitizeHeaderValue(contentType == null || contentType.isEmpty() ? "application/octet-stream" : contentType);
         writeAscii("--" + boundary + "\r\n");
-        writeAscii("Content-Disposition: form-data; name=\"" + sanitizeParam(name) + "\"; filename=\"" + safeFile + "\"\r\n");
+        writeUtf8("Content-Disposition: form-data; name=\"" + sanitizeParam(name) + "\"; filename=\"" + safeFile + "\"\r\n");
         writeAscii("Content-Type: " + safeMime + "\r\n\r\n");
         out.write(bytes, 0, bytes.length);
         writeAscii("\r\n");

@@ -90,12 +90,13 @@ public static class FileFairyCrypto
         long toleranceSeconds = 300,
         string? deliveryId = null)
     {
-        if (payload is null || signature is null || secret is null)
+        if (payload is null || signature is null || string.IsNullOrEmpty(secret) || toleranceSeconds < 0)
         {
             return false;
         }
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (Math.Abs(now - timestamp) > toleranceSeconds)
+        if ((now >= timestamp && (now - timestamp) > toleranceSeconds)
+            || (timestamp > now && (timestamp - now) > toleranceSeconds))
         {
             return false;
         }

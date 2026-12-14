@@ -86,7 +86,10 @@ public sealed partial class FileFairyClient
                 var rawOff = offVals.FirstOrDefault();
                 if (!string.IsNullOrEmpty(rawOff))
                 {
-                    nextOffset = int.Parse(rawOff, CultureInfo.InvariantCulture);
+                    if (!int.TryParse(rawOff.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out nextOffset))
+                    {
+                        throw new InvalidOperationException($"Invalid TUS Upload-Offset header: {rawOff}");
+                    }
                 }
             }
             if (nextOffset <= offset || nextOffset > data.Length)
@@ -182,11 +185,11 @@ public sealed partial class FileFairyClient
                 targetUrl = await PresignMultipartPartAsync(uploadId, storageKey, partNum, cancellationToken).ConfigureAwait(false);
             }
 
-            var start = (partNum - 1) * partSize;
-            var len = start < data.Length ? Math.Min(partSize, data.Length - start) : 0;
+            long start = (long)(partNum - 1) * partSize;
+            var len = start < data.Length ? (int)Math.Min(partSize, data.Length - start) : 0;
             using var putReq = new HttpRequestMessage(HttpMethod.Put, ResolveUri(targetUrl))
             {
-                Content = len > 0 ? new ByteArrayContent(data, start, len) : new ByteArrayContent(Array.Empty<byte>()),
+                Content = len > 0 ? new ByteArrayContent(data, (int)start, len) : new ByteArrayContent(Array.Empty<byte>()),
             };
             using var putRes = await SendWithTimeoutAsync(putReq, _timeout, cancellationToken).ConfigureAwait(false);
             if ((int)putRes.StatusCode >= 400)

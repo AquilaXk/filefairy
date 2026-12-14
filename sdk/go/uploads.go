@@ -128,6 +128,9 @@ func (c *Client) UploadTus(ctx context.Context, data []byte, opts *TusUploadOpti
 		}
 		nextOffset := end
 		if rawOff := resp.Header.Get("Upload-Offset"); rawOff != "" {
+			if !isASCIIDigits(rawOff) {
+				return nil, fmt.Errorf("filefairy: invalid TUS Upload-Offset header %q", rawOff)
+			}
 			parsedOff, convErr := strconv.Atoi(rawOff)
 			if convErr != nil {
 				return nil, fmt.Errorf("filefairy: invalid TUS Upload-Offset header %q", rawOff)
@@ -254,14 +257,14 @@ func (c *Client) UploadMultipart(ctx context.Context, data []byte, opts *Multipa
 			targetURL = presigned
 		}
 
-		start := (partNum - 1) * partSize
+		start := int64(partNum-1) * int64(partSize)
 		var chunk []byte
-		if start < len(data) {
-			end := start + partSize
-			if end > len(data) {
-				end = len(data)
+		if start < int64(len(data)) {
+			end := start + int64(partSize)
+			if end > int64(len(data)) {
+				end = int64(len(data))
 			}
-			chunk = data[start:end]
+			chunk = data[int(start):int(end)]
 		}
 		putURI, err := c.resolveURL(targetURL)
 		if err != nil {

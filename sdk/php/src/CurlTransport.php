@@ -86,9 +86,16 @@ final class CurlTransport implements TransportInterface
         float $timeoutSeconds,
         array &$respHeaders,
     ): void {
-        $headerLines = [];
+        $headerLines = ['Expect:'];
+        $hasContentType = false;
         foreach ($headers as $k => $v) {
+            if (strtolower($k) === 'content-type') {
+                $hasContentType = true;
+            }
             $headerLines[] = "{$k}: {$v}";
+        }
+        if ($body !== null && !$hasContentType) {
+            $headerLines[] = 'Content-Type:';
         }
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, strtoupper($method));
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headerLines);

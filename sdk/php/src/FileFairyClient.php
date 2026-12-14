@@ -24,6 +24,7 @@ final class FileFairyClient
     private const TERMINAL_JOB_STATUSES = ['completed', 'failed', 'cancelled'];
 
     private string $baseUrl;
+    private string $baseScheme;
     private string $baseOrigin;
     private string $authorization;
     private float $timeoutSeconds;
@@ -41,6 +42,8 @@ final class FileFairyClient
         }
         $this->baseUrl = rtrim(trim($baseUrl), '/');
         $this->baseOrigin = self::normalizeOrigin($this->baseUrl);
+        $scheme = parse_url($this->baseUrl, PHP_URL_SCHEME);
+        $this->baseScheme = is_string($scheme) ? strtolower($scheme) : 'https';
         $this->authorization = 'Bearer ' . $trimmedKey;
         $this->timeoutSeconds = $timeoutSeconds > 0 ? $timeoutSeconds : self::DEFAULT_TIMEOUT_SECONDS;
         $this->transport = $transport ?? new CurlTransport();
@@ -310,7 +313,15 @@ final class FileFairyClient
                 throw self::apiError($patchRes);
             }
             $nextOffsetHeader = $patchRes->getHeader('Upload-Offset');
-            $nextOffset = $nextOffsetHeader !== null ? (int) $nextOffsetHeader : ($offset + strlen($chunk));
+            if ($nextOffsetHeader !== null) {
+                $trimmedOffset = trim($nextOffsetHeader);
+                if (!preg_match('/^[0-9]+$/', $trimmedOffset)) {
+                    throw new RuntimeException("Invalid TUS Upload-Offset header: {$nextOffsetHeader}");
+                }
+                $nextOffset = (int) $trimmedOffset;
+            } else {
+                $nextOffset = $offset + strlen($chunk);
+            }
             if ($nextOffset <= $offset || $nextOffset > $totalSize) {
                 throw new RuntimeException("Invalid TUS Upload-Offset progression: {$nextOffset} from {$offset}");
             }
@@ -687,6 +698,9 @@ final class FileFairyClient
         int $toleranceSeconds = 300,
         ?string $deliveryId = null,
     ): bool {
+        if ($secret === '' || $toleranceSeconds < 0) {
+            return false;
+        }
         if (abs(time() - $timestamp) > $toleranceSeconds) {
             return false;
         }
@@ -816,11 +830,15 @@ final class FileFairyClient
 
     private function resolveUrl(string $pathOrUrl): string
     {
-        if (str_starts_with($pathOrUrl, 'http://') || str_starts_with($pathOrUrl, 'https://')) {
-            return $pathOrUrl;
+        $trimmed = trim($pathOrUrl);
+        if (preg_match('#^https?://#i', $trimmed) === 1) {
+            return $trimmed;
         }
-        $prefix = str_starts_with($pathOrUrl, '/') ? '' : '/';
-        return $this->baseUrl . $prefix . $pathOrUrl;
+        if (str_starts_with($trimmed, '//')) {
+            return $this->baseScheme . ':' . $trimmed;
+        }
+        $prefix = str_starts_with($trimmed, '/') ? '' : '/';
+        return $this->baseUrl . $prefix . $trimmed;
     }
 
     private static function normalizeOrigin(string $url): string
@@ -830,8 +848,11 @@ final class FileFairyClient
             throw new InvalidArgumentException("Invalid URL: {$url}");
         }
         $scheme = strtolower($parsed['scheme']);
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            throw new InvalidArgumentException("Invalid URL scheme: {$url}");
+        }
         $host = strtolower($parsed['host']);
-        $port = $parsed['port'] ?? ($scheme === 'https' ? 443 : ($scheme === 'http' ? 80 : -1));
+        $port = $parsed['port'] ?? ($scheme === 'https' ? 443 : 80);
         return "{$scheme}://{$host}:{$port}";
     }
 

@@ -267,3 +267,113 @@ func TestUploadsAndBounds(t *testing.T) {
 		t.Fatal("expected error when totalParts exceeds MaxMultipartParts")
 	}
 }
+
+func TestSecurityAndEdgeCaseRegressions(t *testing.T) {
+	// 1. WaitForJobServer must respect timeoutSeconds + 10s even when client timeout is shorter.
+	slowServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(map[string]any{"jobId": "job_slow_wait", "status": "completed"})
+	}))
+	defer slowServer.Close()
+	shortClient, err := NewClient("ec_live_go_wait", WithBaseURL(slowServer.URL), WithTimeout(60*time.Millisecond))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	res, err := shortClient.WaitForJobServer(context.Background(), "job_slow_wait", 2)
+	if err != nil || res["status"] != "completed" {
+		t.Fatalf("WaitForJobServer should exceed default client timeout: res=%+v err=%v", res, err)
+	}
+
+	// 2. Cross-origin 302 redirect (same host, different port) must strip Authorization.
+	redirectAuth := "UNSET"
+	foreignTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte("REDIRECTED-BYTES"))
+	}))
+	defer foreignTarget.Close()
+	redirAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/storage/file/redir" {
+			http.Redirect(w, r, foreignTarget.URL+"/file.bin", http.StatusFound)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
+			w.Header().Set("Location", "/api/v1/uploads/tus_bad_off")
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		if r.Method == http.MethodPatch && r.URL.Path == "/api/v1/uploads/tus_bad_off" {
+			w.Header().Set("Upload-Offset", "+4")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads/direct" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"uploadId":   "mp_large_ps",
+				"key":        "k",
+				"partSize":   1073741824,
+				"totalParts": 3,
+				"parts": []map[string]any{
+					{"partNumber": 1, "uploadUrl": foreignTarget.URL + "/p1"},
+					{"partNumber": 2, "uploadUrl": foreignTarget.URL + "/p2"},
+					{"partNumber": 3, "uploadUrl": foreignTarget.URL + "/p3"},
+				},
+			})
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads/direct/complete" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"storageKey": "k_done"})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer redirAPI.Close()
+
+	if _, err := NewClient("ec_live_k", WithBaseURL("ftp://bad.example")); err == nil {
+		t.Fatal("expected invalid scheme baseURL to fail")
+	}
+	c, err := NewClient("ec_live_go_redir", WithBaseURL(redirAPI.URL))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	got, err := c.Download(context.Background(), "/api/storage/file/redir")
+	if err != nil || string(got) != "REDIRECTED-BYTES" || redirectAuth != "" {
+		t.Fatalf("cross-origin redirect leaked Authorization or failed: got=%q auth=%q err=%v", got, redirectAuth, err)
+	}
+
+	// 3. Uppercase HTTP:// and protocol-relative // URLs must resolve as foreign origin.
+	upperURL := "HTTP" + strings.TrimPrefix(foreignTarget.URL, "http") + "/upper.bin"
+	redirectAuth = "UNSET"
+	got, err = c.Download(context.Background(), upperURL)
+	if err != nil || redirectAuth != "" {
+		t.Fatalf("uppercase HTTP:// download leaked Authorization: auth=%q err=%v", redirectAuth, err)
+	}
+	protoRel := "//" + strings.TrimPrefix(foreignTarget.URL, "http://") + "/rel.bin"
+	redirectAuth = "UNSET"
+	got, err = c.Download(context.Background(), protoRel)
+	if err != nil || redirectAuth != "" {
+		t.Fatalf("protocol-relative download leaked Authorization: auth=%q err=%v", redirectAuth, err)
+	}
+
+	// 4. Signed Upload-Offset (+4) must be rejected; large partSize must not overflow slice math.
+	if _, err := c.UploadTus(context.Background(), []byte("1234"), &TusUploadOptions{ChunkSize: 2}); err == nil {
+		t.Fatal("expected error for non-digit Upload-Offset +4")
+	}
+	mpOut, err := c.UploadMultipart(context.Background(), []byte("ABCD"), nil)
+	if err != nil || mpOut.StorageKey != "k_done" {
+		t.Fatalf("large partSize UploadMultipart failed: %+v err=%v", mpOut, err)
+	}
+
+	// 5. Negative ToleranceSeconds and empty secret must fail closed.
+	now := time.Now().Unix()
+	payload := `{"ok":true}`
+	secret := "whsec_neg"
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(strconv.FormatInt(now, 10) + "." + payload))
+	sig := hex.EncodeToString(mac.Sum(nil))
+	if VerifyWebhookSignature(payload, sig, now, secret, &VerifyWebhookOptions{ToleranceSeconds: -1}) {
+		t.Fatal("expected negative ToleranceSeconds to fail closed")
+	}
+	if VerifyWebhookSignature(payload, sig, now, "", nil) {
+		t.Fatal("expected empty secret to fail closed")
+	}
+}

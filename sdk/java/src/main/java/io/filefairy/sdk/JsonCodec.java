@@ -303,9 +303,16 @@ public final class JsonCodec {
                             if (pos + 4 > input.length()) {
                                 throw new IllegalArgumentException("Incomplete unicode escape");
                             }
-                            String hex = input.substring(pos, pos + 4);
+                            int codeUnit = 0;
+                            for (int h = 0; h < 4; h++) {
+                                int nibble = hexNibble(input.charAt(pos + h));
+                                if (nibble < 0) {
+                                    throw new IllegalArgumentException("Invalid unicode escape at index " + (pos + h));
+                                }
+                                codeUnit = (codeUnit << 4) | nibble;
+                            }
                             pos += 4;
-                            sb.append((char) Integer.parseInt(hex, 16));
+                            sb.append((char) codeUnit);
                             break;
                         default:
                             throw new IllegalArgumentException("Invalid escape character '\\" + esc + "'");
@@ -377,6 +384,19 @@ public final class JsonCodec {
                 }
             }
             return Double.parseDouble(token);
+        }
+
+        private static int hexNibble(char ch) {
+            if (ch >= '0' && ch <= '9') {
+                return ch - '0';
+            }
+            if (ch >= 'a' && ch <= 'f') {
+                return ch - 'a' + 10;
+            }
+            if (ch >= 'A' && ch <= 'F') {
+                return ch - 'A' + 10;
+            }
+            return -1;
         }
     }
 }

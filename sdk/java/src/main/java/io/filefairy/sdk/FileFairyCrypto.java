@@ -146,11 +146,12 @@ public final class FileFairyCrypto {
             String secret,
             long toleranceSeconds,
             String deliveryId) {
-        if (payload == null || signature == null || secret == null) {
+        if (payload == null || signature == null || secret == null || secret.isEmpty() || toleranceSeconds < 0) {
             return false;
         }
         long now = Instant.now().getEpochSecond();
-        if (Math.abs(now - timestamp) > toleranceSeconds) {
+        if ((now >= timestamp && (now - timestamp) > toleranceSeconds)
+                || (timestamp > now && (timestamp - now) > toleranceSeconds)) {
             return false;
         }
         String trimmedSig = signature.trim();
@@ -221,13 +222,16 @@ public final class FileFairyCrypto {
         query.append(encodeQueryValue(key)).append('=').append(encodeQueryValue(value));
     }
 
-    private static boolean isAsciiDigits(String value) {
+    static boolean isAsciiDigits(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             if (c < '0' || c > '9') {
                 return false;
             }
         }
-        return !value.isEmpty();
+        return true;
     }
 }

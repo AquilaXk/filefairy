@@ -55,6 +55,7 @@ public sealed partial class FileFairyClient : IDisposable
     };
 
     private readonly string _baseUrl;
+    private readonly string _baseScheme;
     private readonly string _baseOrigin;
     private readonly AuthenticationHeaderValue _authHeader;
     private readonly TimeSpan _timeout;
@@ -74,7 +75,14 @@ public sealed partial class FileFairyClient : IDisposable
         }
 
         _baseUrl = (baseUrl ?? DefaultBaseUrl).Trim().TrimEnd('/');
-        _baseOrigin = NormalizeOrigin(new Uri(_baseUrl, UriKind.Absolute));
+        var parsedBase = new Uri(_baseUrl, UriKind.Absolute);
+        var scheme = parsedBase.Scheme.ToLowerInvariant();
+        if ((scheme != "http" && scheme != "https") || string.IsNullOrEmpty(parsedBase.Host))
+        {
+            throw new ArgumentException($"Invalid baseUrl: {baseUrl}", nameof(baseUrl));
+        }
+        _baseScheme = scheme;
+        _baseOrigin = NormalizeOrigin(parsedBase);
         _authHeader = new AuthenticationHeaderValue("Bearer", trimmedKey);
         _timeout = timeout is { TotalMilliseconds: > 0 } ? timeout.Value : DefaultTimeout;
         if (httpClient is not null)
@@ -84,7 +92,10 @@ public sealed partial class FileFairyClient : IDisposable
         }
         else
         {
-            _httpClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            _httpClient = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }, disposeHandler: true)
+            {
+                Timeout = Timeout.InfiniteTimeSpan,
+            };
             _ownsHttpClient = true;
         }
     }
@@ -214,8 +225,8 @@ public sealed partial class FileFairyClient : IDisposable
             throw new ArgumentException("CreateGraphJobAsync requires either graph or tasks");
         }
         var payload = new Dictionary<string, object?>();
-        if (graph is not null) payload["graph"] = graph;
-        if (tasks is not null) payload["tasks"] = tasks;
+        if (graph is not null) payload["graph"] = graph is string graphJson ? ParseJsonObject(Encoding.UTF8.GetBytes(graphJson)) : graph;
+        if (tasks is not null) payload["tasks"] = tasks is string tasksJson ? ParseJsonObject(Encoding.UTF8.GetBytes(tasksJson)) : tasks;
         if (tag is not null) payload["tag"] = tag;
         if (webhookUrl is not null) payload["webhookUrl"] = webhookUrl;
         if (webhookSecret is not null) payload["webhookSecret"] = webhookSecret;
@@ -333,12 +344,26 @@ public sealed partial class FileFairyClient : IDisposable
         var res = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
         if ((int)res.StatusCode >= 400)
         {
-            var errBytes = await res.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
-            res.Dispose();
-            throw CreateApiException(res.StatusCode, errBytes);
+            try
+            {
+                var errBytes = await res.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
+                throw CreateApiException(res.StatusCode, errBytes);
+            }
+            finally
+            {
+                res.Dispose();
+            }
         }
-        var inner = await res.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        return new ResponseOwnedStream(res, inner);
+        try
+        {
+            var inner = await res.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            return new ResponseOwnedStream(res, inner);
+        }
+        catch
+        {
+            res.Dispose();
+            throw;
+        }
     }
 
     public Task<JsonElement> RotateWebhookSecretAsync(object payload, CancellationToken cancellationToken = default) =>
@@ -550,13 +575,18 @@ public sealed partial class FileFairyClient : IDisposable
 
     private Uri ResolveUri(string pathOrUrl)
     {
-        if (pathOrUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-            pathOrUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        var trimmed = pathOrUrl.Trim();
+        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
-            return new Uri(pathOrUrl, UriKind.Absolute);
+            return new Uri(trimmed, UriKind.Absolute);
         }
-        var prefix = pathOrUrl.StartsWith('/') ? string.Empty : "/";
-        return new Uri(_baseUrl + prefix + pathOrUrl, UriKind.Absolute);
+        if (trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            return new Uri($"{_baseScheme}:{trimmed}", UriKind.Absolute);
+        }
+        var prefix = trimmed.StartsWith('/') ? string.Empty : "/";
+        return new Uri(_baseUrl + prefix + trimmed, UriKind.Absolute);
     }
 
     private static string NormalizeOrigin(Uri uri)
@@ -649,7 +679,9 @@ public sealed partial class FileFairyClient : IDisposable
         public override long Position { get => _inner.Position; set => _inner.Position = value; }
         public override void Flush() => _inner.Flush();
         public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => _inner.ReadAsync(buffer, offset, count, cancellationToken);
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => _inner.ReadAsync(buffer, cancellationToken);
+        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken) => _inner.CopyToAsync(destination, bufferSize, cancellationToken);
         public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
         public override void SetLength(long value) => _inner.SetLength(value);
         public override void Write(byte[] buffer, int offset, int count) => _inner.Write(buffer, offset, count);

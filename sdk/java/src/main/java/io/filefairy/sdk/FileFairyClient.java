@@ -54,6 +54,11 @@ public final class FileFairyClient {
             rawBase = rawBase.substring(0, rawBase.length() - 1);
         }
         this.baseUri = URI.create(rawBase);
+        String scheme = this.baseUri.getScheme() == null ? "" : this.baseUri.getScheme().toLowerCase(Locale.ROOT);
+        if ((!"http".equals(scheme) && !"https".equals(scheme))
+                || this.baseUri.getHost() == null || this.baseUri.getHost().isEmpty()) {
+            throw new IllegalArgumentException("Invalid baseUrl: " + builder.baseUrl);
+        }
         this.baseOrigin = normalizeOrigin(this.baseUri);
         this.authorization = "Bearer " + key;
         this.timeout = builder.timeout != null ? builder.timeout : DEFAULT_TIMEOUT;
@@ -429,7 +434,7 @@ public final class FileFairyClient {
 
         int offset = 0;
         while (offset < data.length) {
-            int end = Math.min(offset + chunkSize, data.length);
+            int end = (int) Math.min((long) offset + chunkSize, (long) data.length);
             byte[] chunk = Arrays.copyOfRange(data, offset, end);
             URI patchUri = resolveUri(location);
             HttpRequest.Builder patchBuilder = HttpRequest.newBuilder(patchUri)
@@ -446,7 +451,16 @@ public final class FileFairyClient {
                 throw apiError(patchRes);
             }
             Optional<String> nextOffsetHeader = patchRes.headers().firstValue("Upload-Offset");
-            int nextOffset = nextOffsetHeader.map(Integer::parseInt).orElse(end);
+            int nextOffset;
+            if (nextOffsetHeader.isPresent()) {
+                String rawOff = nextOffsetHeader.get().trim();
+                if (!FileFairyCrypto.isAsciiDigits(rawOff)) {
+                    throw new IllegalStateException("Invalid TUS Upload-Offset header: " + nextOffsetHeader.get());
+                }
+                nextOffset = Integer.parseInt(rawOff);
+            } else {
+                nextOffset = end;
+            }
             if (nextOffset <= offset || nextOffset > data.length) {
                 throw new IllegalStateException("Invalid TUS Upload-Offset progression: " + nextOffset + " from " + offset);
             }
@@ -533,9 +547,14 @@ public final class FileFairyClient {
                 targetUrl = presignMultipartPart(uploadId, storageKey, partNum);
             }
 
-            int start = (partNum - 1) * partSize;
-            int end = Math.min(start + partSize, data.length);
-            byte[] chunk = start < data.length ? Arrays.copyOfRange(data, start, end) : new byte[0];
+            long start = (long) (partNum - 1) * (long) partSize;
+            byte[] chunk;
+            if (start < data.length) {
+                int end = (int) Math.min(start + partSize, (long) data.length);
+                chunk = Arrays.copyOfRange(data, (int) start, end);
+            } else {
+                chunk = new byte[0];
+            }
 
             URI putUri = resolveUri(targetUrl);
             HttpRequest putReq = HttpRequest.newBuilder(putUri)
@@ -783,11 +802,16 @@ public final class FileFairyClient {
     }
 
     private URI resolveUri(String pathOrUrl) {
-        if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
-            return URI.create(pathOrUrl);
+        String trimmed = pathOrUrl == null ? "" : pathOrUrl.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return URI.create(trimmed);
         }
-        String prefix = pathOrUrl.startsWith("/") ? "" : "/";
-        return URI.create(baseUri.toString() + prefix + pathOrUrl);
+        if (trimmed.startsWith("//")) {
+            return URI.create(baseUri.getScheme() + ":" + trimmed);
+        }
+        String prefix = trimmed.startsWith("/") ? "" : "/";
+        return URI.create(baseUri.toString() + prefix + trimmed);
     }
 
     private HttpResponse<byte[]> sendBytes(HttpRequest request) {

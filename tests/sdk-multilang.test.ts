@@ -33,9 +33,12 @@ interface StubRecorder {
   sameOriginDownloadAuths: Array<string | undefined>;
   foreignDownloadAuths: Array<string | undefined>;
   presignedPutAuths: Array<string | undefined>;
+  presignedPutContentTypes: Array<string | undefined>;
   presignedParts: number[];
   multipartChunks: string[];
   tusOffsets: number[];
+  uploadedConvertBodies: string[];
+  graphJobPayloads: Array<Record<string, unknown>>;
   seenPaths: string[];
   polls: Record<string, number>;
   waitServerCalls: number;
@@ -46,9 +49,12 @@ function createRecorder(): StubRecorder {
     sameOriginDownloadAuths: [],
     foreignDownloadAuths: [],
     presignedPutAuths: [],
+    presignedPutContentTypes: [],
     presignedParts: [],
     multipartChunks: [],
     tusOffsets: [],
+    uploadedConvertBodies: [],
+    graphJobPayloads: [],
     seenPaths: [],
     polls: {},
     waitServerCalls: 0,
@@ -71,6 +77,7 @@ function createApiRouter(rec: StubRecorder, getForeignOrigin: () => string): htt
       rec.seenPaths.push(`${method} ${url.pathname}`);
 
       if (method === 'POST' && url.pathname === '/api/v1/convert') {
+        rec.uploadedConvertBodies.push(rawBody.toString('utf8'));
         if (req.headers.prefer === 'respond-async') {
           return sendJson(res, 202, { jobId: 'job_202', statusUrl: '/api/v1/jobs/job_202' });
         }
@@ -94,6 +101,7 @@ function createApiRouter(rec: StubRecorder, getForeignOrigin: () => string): htt
           if (parsed.sourceUrl) {
             return sendJson(res, 202, { jobId: 'job_url_1', statusUrl: '/api/v1/jobs/job_url_1' });
           }
+          rec.graphJobPayloads.push(parsed);
           if (parsed.tasks) {
             return sendJson(res, 202, { jobId: 'job_tasks_1', statusUrl: '/api/v1/jobs/job_tasks_1' });
           }
@@ -162,7 +170,8 @@ function createApiRouter(rec: StubRecorder, getForeignOrigin: () => string): htt
       if (method === 'POST' && url.pathname === '/api/v1/uploads') {
         const meta = String(req.headers['upload-metadata'] ?? '');
         const isStuck = meta.includes(Buffer.from('stuck.bin').toString('base64'));
-        const id = isStuck ? 'tus_stuck' : 'tus_ok';
+        const isBadOffset = meta.includes(Buffer.from('bad-offset.bin').toString('base64'));
+        const id = isStuck ? 'tus_stuck' : isBadOffset ? 'tus_bad_offset' : 'tus_ok';
         res.writeHead(201, {
           Location: `/api/v1/uploads/${id}`,
           'Tus-Resumable': '1.0.0',
@@ -196,11 +205,33 @@ function createApiRouter(rec: StubRecorder, getForeignOrigin: () => string): htt
         return;
       }
 
-      // Direct multipart upload (valid paginated + expired presign + invalid bounds scenarios)
+      if (method === 'PATCH' && url.pathname === '/api/v1/uploads/tus_bad_offset') {
+        res.writeHead(204, {
+          'Tus-Resumable': '1.0.0',
+          'Upload-Offset': '+4',
+        });
+        res.end();
+        return;
+      }
+
+      // Direct multipart upload (valid paginated + expired presign + invalid bounds + huge partSize scenarios)
       if (method === 'POST' && url.pathname === '/api/v1/uploads/direct') {
         const parsed = JSON.parse(rawBody.toString('utf8')) as { filename?: string };
         if (parsed.filename === 'too-many.bin') {
           return sendJson(res, 200, { uploadId: 'mp_huge', key: 'k', partSize: 4, totalParts: 10_001, parts: [] });
+        }
+        if (parsed.filename === 'large-partsize.bin') {
+          return sendJson(res, 200, {
+            uploadId: 'mp_large_ps',
+            key: 'uploads/mp_large_ps/file.bin',
+            partSize: 1_073_741_824,
+            totalParts: 3,
+            parts: [
+              { partNumber: 1, uploadUrl: `${getForeignOrigin()}/mp-large/1` },
+              { partNumber: 2, uploadUrl: `${getForeignOrigin()}/mp-large/2` },
+              { partNumber: 3, uploadUrl: `${getForeignOrigin()}/mp-large/3` },
+            ],
+          });
         }
         if (parsed.filename === 'dup-part.bin') {
           return sendJson(res, 200, {
@@ -343,7 +374,10 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
         const body = Buffer.concat(chunks);
         if ((req.method ?? '').toUpperCase() === 'PUT') {
           rec.presignedPutAuths.push(req.headers.authorization);
-          rec.multipartChunks.push(body.toString('utf8'));
+          rec.presignedPutContentTypes.push(req.headers['content-type']);
+          if (!(req.url ?? '').startsWith('/mp-large/')) {
+            rec.multipartChunks.push(body.toString('utf8'));
+          }
           const partNum = (req.url ?? '').split('/').pop() ?? '1';
           res.writeHead(200, { ETag: `"etag-${partNum}"` });
           res.end();
@@ -501,17 +535,27 @@ public final class JavaSdkDriver {
 
         boolean blankRejected = false;
         try { FileFairyClient.builder("   ").build(); } catch (IllegalArgumentException e) { blankRejected = true; }
+        boolean badBaseRejected = false;
+        try { FileFairyClient.builder(apiKey).baseUrl("not-a-url").build(); } catch (IllegalArgumentException e) { badBaseRejected = true; }
 
         boolean deepJsonRejected = false;
         StringBuilder deep = new StringBuilder();
-        for (int i = 0; i < 70; i++) deep.append('[');
-        for (int i = 0; i < 70; i++) deep.append(']');
+        for (int i = 0; i < 66; i++) deep.append('[');
+        for (int i = 0; i < 66; i++) deep.append(']');
         try { JsonCodec.parse(deep.toString()); } catch (IllegalArgumentException e) { deepJsonRejected = true; }
+        StringBuilder okDepth = new StringBuilder();
+        for (int i = 0; i < 64; i++) okDepth.append('[');
+        for (int i = 0; i < 64; i++) okDepth.append(']');
+        boolean depth64Accepted = JsonCodec.parse(okDepth.toString()) instanceof List<?>;
+        boolean badUnicodeEscapeRejected = false;
+        try { JsonCodec.parse("{\\"a\\":\\"\\\\" + "u+001\\"}"); } catch (IllegalArgumentException e) { badUnicodeEscapeRejected = true; }
+        Map<String, Object> edgeJson = JsonCodec.parseObject("{\\"exp\\":1.5e-3,\\"emoji\\":\\"\\\\uD83D\\\\uDE00\\"}");
+        boolean jsonEdgeOk = Double.valueOf(0.0015d).equals(edgeJson.get("exp")) && "😀".equals(edgeJson.get("emoji"));
 
         FileFairyClient client = FileFairyClient.builder(apiKey).baseUrl(apiUrl).timeout(Duration.ofSeconds(10)).build();
 
         Map<String, Object> syncConv = client.convert(FileFairyClient.UploadParams
-            .of("a,b\\n1,2\\n".getBytes(StandardCharsets.UTF_8), "a.csv", "json")
+            .of("a,b\\n1,2\\n".getBytes(StandardCharsets.UTF_8), "한글.csv", "json")
             .options(Map.of("quality", 80))
             .idempotencyKey("idem-java-1"));
         Map<String, Object> asyncConv = client.convert(FileFairyClient.UploadParams
@@ -540,6 +584,7 @@ public final class JavaSdkDriver {
 
         byte[] sameBytes = client.download("/api/storage/file/same-origin.bin");
         byte[] foreignBytes = client.download(foreignUrl + "/file.bin");
+        byte[] upperForeignBytes = client.download("HTTP" + foreignUrl.substring(4) + "/upper.bin");
         String streamed;
         try (InputStream is = client.downloadStream(foreignUrl + "/stream.bin")) {
             streamed = new String(is.readAllBytes(), StandardCharsets.UTF_8);
@@ -549,8 +594,11 @@ public final class JavaSdkDriver {
         Map<String, Object> tus = client.uploadTus("123456789".getBytes(StandardCharsets.UTF_8), "한글.pdf", "application/pdf", 4);
         boolean tusStuckRejected = false;
         try { client.uploadTus("1234".getBytes(StandardCharsets.UTF_8), "stuck.bin", null, 2); } catch (IllegalStateException e) { tusStuckRejected = true; }
+        boolean tusBadOffsetRejected = false;
+        try { client.uploadTus("1234".getBytes(StandardCharsets.UTF_8), "bad-offset.bin", null, 2); } catch (IllegalStateException e) { tusBadOffsetRejected = true; }
 
         Map<String, Object> mp = client.uploadMultipart("AAAABBBBCC".getBytes(StandardCharsets.UTF_8), "large.bin", null, 4);
+        Map<String, Object> mpLargePs = client.uploadMultipart("ABCD".getBytes(StandardCharsets.UTF_8), "large-partsize.bin", null, 4);
         boolean mpHugeRejected = false;
         try { client.uploadMultipart("ABCD".getBytes(StandardCharsets.UTF_8), "too-many.bin", null, 4); } catch (IllegalStateException e) { mpHugeRejected = true; }
         boolean mpDupRejected = false;
@@ -615,10 +663,16 @@ public final class JavaSdkDriver {
         boolean whStdMissingId = FileFairyClient.verifyWebhookSignature(whPayload, stdSig, whNow, whSecret, 300, null);
         boolean whLegacyOk = FileFairyClient.verifyWebhookSignature(whPayload, legacySig, whNow, whSecret, 300, null);
         boolean whTampered = FileFairyClient.verifyWebhookSignature(whPayload + "!", legacySig, whNow, whSecret, 300, null);
+        boolean whEmptySecret = FileFairyClient.verifyWebhookSignature(whPayload, stdSig, whNow, "", 300, "msg_j1");
+        boolean whNegTol = FileFairyClient.verifyWebhookSignature(whPayload, stdSig, whNow, whSecret, -1, "msg_j1");
 
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("blankRejected", blankRejected);
+        summary.put("badBaseRejected", badBaseRejected);
         summary.put("deepJsonRejected", deepJsonRejected);
+        summary.put("depth64Accepted", depth64Accepted);
+        summary.put("badUnicodeEscapeRejected", badUnicodeEscapeRejected);
+        summary.put("jsonEdgeOk", jsonEdgeOk);
         summary.put("syncIdem", syncConv.get("idem"));
         summary.put("asyncStatus", asyncConv.get("status"));
         summary.put("rawBytes", new String(rawConv.getBytes(), StandardCharsets.UTF_8));
@@ -635,11 +689,14 @@ public final class JavaSdkDriver {
         summary.put("waitTimedOut", waitTimedOut);
         summary.put("sameBytes", new String(sameBytes, StandardCharsets.UTF_8));
         summary.put("foreignBytes", new String(foreignBytes, StandardCharsets.UTF_8));
+        summary.put("upperForeignBytes", new String(upperForeignBytes, StandardCharsets.UTF_8));
         summary.put("streamed", streamed);
         summary.put("rotatedSecret", rotated.get("secret"));
         summary.put("tusKey", tus.get("storageKey"));
         summary.put("tusStuckRejected", tusStuckRejected);
+        summary.put("tusBadOffsetRejected", tusBadOffsetRejected);
         summary.put("mpKey", mp.get("storageKey"));
+        summary.put("mpLargePsKey", mpLargePs.get("storageKey"));
         summary.put("mpHugeRejected", mpHugeRejected);
         summary.put("mpDupRejected", mpDupRejected);
         summary.put("mpGapRejected", mpGapRejected);
@@ -659,6 +716,8 @@ public final class JavaSdkDriver {
         summary.put("whStdMissingId", whStdMissingId);
         summary.put("whLegacyOk", whLegacyOk);
         summary.put("whTampered", whTampered);
+        summary.put("whEmptySecret", whEmptySecret);
+        summary.put("whNegTol", whNegTol);
         System.out.println(JsonCodec.stringify(summary));
     }
 }
@@ -688,7 +747,11 @@ public final class JavaSdkDriver {
         const parsed = JSON.parse(stdout) as Record<string, unknown>;
         expect(parsed).toMatchObject({
           blankRejected: true,
+          badBaseRejected: true,
           deepJsonRejected: true,
+          depth64Accepted: true,
+          badUnicodeEscapeRejected: true,
+          jsonEdgeOk: true,
           syncIdem: 'idem-java-1',
           asyncStatus: 'accepted',
           rawBytes: 'RAW-RESULT-BYTES',
@@ -705,11 +768,14 @@ public final class JavaSdkDriver {
           waitTimedOut: true,
           sameBytes: 'SAME-ORIGIN-DATA',
           foreignBytes: 'FOREIGN-ORIGIN-DATA',
+          upperForeignBytes: 'FOREIGN-ORIGIN-DATA',
           streamed: 'FOREIGN-ORIGIN-DATA',
           rotatedSecret: 'whsec_rotated_1',
           tusKey: 'uploads/tus_ok/doc.pdf',
           tusStuckRejected: true,
+          tusBadOffsetRejected: true,
           mpKey: 'uploads/mp_ok_1/final.bin',
+          mpLargePsKey: 'uploads/mp_ok_1/final.bin',
           mpHugeRejected: true,
           mpDupRejected: true,
           mpGapRejected: true,
@@ -727,11 +793,14 @@ public final class JavaSdkDriver {
           whStdMissingId: false,
           whLegacyOk: true,
           whTampered: false,
+          whEmptySecret: false,
+          whNegTol: false,
         });
 
+        expect(rec.uploadedConvertBodies[0]).toContain('filename="한글.csv"');
         expect(rec.sameOriginDownloadAuths).toEqual([`Bearer ${API_KEY}`]);
-        expect(rec.foreignDownloadAuths).toEqual([undefined, undefined]);
-        expect(rec.presignedPutAuths).toEqual([undefined, undefined, undefined]);
+        expect(rec.foreignDownloadAuths).toEqual([undefined, undefined, undefined]);
+        expect(rec.presignedPutAuths).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
         expect(rec.presignedParts).toEqual([2, 3]);
         expect(rec.multipartChunks).toEqual(['AAAA', 'BBBB', 'CC']);
         expect(rec.tusOffsets).toEqual([0, 4, 8]);
@@ -799,9 +868,15 @@ blank_rejected = begin
 rescue ArgumentError
   true
 end
+bad_base_rejected = begin
+  FileFairy::Client.new(api_key: api_key, base_url: "not-a-url")
+  false
+rescue ArgumentError
+  true
+end
 
 client = FileFairy::Client.new(api_key: api_key, base_url: api_url, timeout: 10.0)
-sync_conv = client.convert(file: "a,b\\n1,2\\n", filename: "a.csv", target_format: "json", options: { "quality" => 80 }, idempotency_key: "idem-rb-1")
+sync_conv = client.convert(file: "a,b\\n1,2\\n", filename: "한글.csv", target_format: "json", options: { "quality" => 80 }, idempotency_key: "idem-rb-1")
 async_conv = client.convert(file: "a", filename: "a.csv", target_format: "json", respond_async: true)
 raw_conv = client.convert(file: "a", filename: "a.csv", target_format: "json", raw: true)
 raw_async = client.convert(file: "a", filename: "a.csv", target_format: "json", raw: true, respond_async: true)
@@ -826,6 +901,7 @@ end
 
 same_bytes = client.download("/api/storage/file/same-origin.bin")
 foreign_bytes = client.download("#{foreign_url}/file.bin")
+upper_foreign_bytes = client.download("HTTP#{foreign_url[4..]}#{''}/upper.bin")
 stream_buf = +""
 client.download_stream("#{foreign_url}/stream.bin") { |chunk| stream_buf << chunk }
 
@@ -833,6 +909,12 @@ rotated = client.rotate_webhook_secret(api_key_id: "k1", grace_seconds: 3600)
 tus = client.upload_tus("123456789", filename: "한글.pdf", mime_type: "application/pdf", chunk_size: 4)
 tus_stuck_rejected = begin
   client.upload_tus("1234", filename: "stuck.bin", chunk_size: 2)
+  false
+rescue RuntimeError
+  true
+end
+tus_bad_offset_rejected = begin
+  client.upload_tus("1234", filename: "bad-offset.bin", chunk_size: 2)
   false
 rescue RuntimeError
   true
@@ -918,6 +1000,7 @@ end
 
 puts JSON.generate({
   blankRejected: blank_rejected,
+  badBaseRejected: bad_base_rejected,
   syncIdem: sync_conv["idem"],
   asyncStatus: async_conv["status"],
   rawBytes: raw_conv,
@@ -934,10 +1017,12 @@ puts JSON.generate({
   waitTimedOut: wait_timed_out,
   sameBytes: same_bytes,
   foreignBytes: foreign_bytes,
+  upperForeignBytes: upper_foreign_bytes,
   streamed: stream_buf,
   rotatedSecret: rotated["secret"],
   tusKey: tus["storageKey"],
   tusStuckRejected: tus_stuck_rejected,
+  tusBadOffsetRejected: tus_bad_offset_rejected,
   mpKey: mp["storageKey"],
   mpHugeRejected: mp_huge_rejected,
   mpDupRejected: mp_dup_rejected,
@@ -957,6 +1042,8 @@ puts JSON.generate({
   whStdMissingId: FileFairy::Client.verify_webhook_signature(wh_payload, std_sig, wh_now, wh_secret),
   whLegacyOk: FileFairy::Client.verify_webhook_signature(wh_payload, legacy_sig, wh_now, wh_secret),
   whTampered: FileFairy::Client.verify_webhook_signature("#{wh_payload}!", legacy_sig, wh_now, wh_secret),
+  whEmptySecret: FileFairy::Client.verify_webhook_signature(wh_payload, std_sig, wh_now, "", delivery_id: "msg_r1"),
+  whNegTol: FileFairy::Client.verify_webhook_signature(wh_payload, std_sig, wh_now, wh_secret, tolerance_seconds: -1, delivery_id: "msg_r1"),
 })
 `;
       const { stdout } = await execFileAsync('ruby', [
@@ -978,6 +1065,7 @@ puts JSON.generate({
       const parsed = JSON.parse(stdout) as Record<string, unknown>;
       expect(parsed).toMatchObject({
         blankRejected: true,
+        badBaseRejected: true,
         syncIdem: 'idem-rb-1',
         asyncStatus: 'accepted',
         rawBytes: 'RAW-RESULT-BYTES',
@@ -994,10 +1082,12 @@ puts JSON.generate({
         waitTimedOut: true,
         sameBytes: 'SAME-ORIGIN-DATA',
         foreignBytes: 'FOREIGN-ORIGIN-DATA',
+        upperForeignBytes: 'FOREIGN-ORIGIN-DATA',
         streamed: 'FOREIGN-ORIGIN-DATA',
         rotatedSecret: 'whsec_rotated_1',
         tusKey: 'uploads/tus_ok/doc.pdf',
         tusStuckRejected: true,
+        tusBadOffsetRejected: true,
         mpKey: 'uploads/mp_ok_1/final.bin',
         mpHugeRejected: true,
         mpDupRejected: true,
@@ -1015,10 +1105,13 @@ puts JSON.generate({
         whStdMissingId: false,
         whLegacyOk: true,
         whTampered: false,
+        whEmptySecret: false,
+        whNegTol: false,
       });
 
+      expect(rec.uploadedConvertBodies[0]).toContain('filename="한글.csv"');
       expect(rec.sameOriginDownloadAuths).toEqual([`Bearer ${API_KEY}`]);
-      expect(rec.foreignDownloadAuths).toEqual([undefined, undefined]);
+      expect(rec.foreignDownloadAuths).toEqual([undefined, undefined, undefined]);
       expect(rec.presignedPutAuths).toEqual([undefined, undefined, undefined]);
       expect(rec.presignedParts).toEqual([2, 3]);
       expect(rec.multipartChunks).toEqual(['AAAA', 'BBBB', 'CC']);
@@ -1050,18 +1143,21 @@ puts JSON.generate({
 
   // skip-ok: optional host toolchain. Runs whenever go is installed (including GitHub ubuntu-24.04 runners).
   describe.skipIf(!HAS_GO)('Go SDK live go test suite', () => {
-    it('passes go test ./... cleanly', async () => {
-      const { stdout } = await execFileAsync('go', ['test', '-v', './...'], { cwd: path.join(SDK_ROOT, 'go') });
+    it('passes go vet and go test ./... cleanly', async () => {
+      const goDir = path.join(SDK_ROOT, 'go');
+      await execFileAsync('go', ['vet', './...'], { cwd: goDir });
+      const { stdout } = await execFileAsync('go', ['test', '-v', './...'], { cwd: goDir });
       expect(stdout).toMatch(/--- PASS: TestClientLifecycleAndDownloadOriginIsolation/);
       expect(stdout).toMatch(/--- PASS: TestSignURLAndVerifyWebhookSignature/);
       expect(stdout).toMatch(/--- PASS: TestUploadsAndBounds/);
+      expect(stdout).toMatch(/--- PASS: TestSecurityAndEdgeCaseRegressions/);
       expect(stdout).toMatch(/\bok\s+github\.com\/AquilaXk\/easyconvert\/sdk\/go\b/);
     }, 60_000);
   });
 
   // skip-ok: optional host toolchain. Runs whenever php is installed (including GitHub ubuntu-24.04 runners).
   describe.skipIf(!HAS_PHP)('PHP SDK live test suite', () => {
-    it('passes php -l syntax checks and executes FileFairyClientTest.php', async () => {
+    it('passes php -l, FileFairyClientTest.php, and a live CurlTransport round-trip against stub HTTP servers', async () => {
       const phpSrc = path.join(SDK_ROOT, 'php', 'src');
       const phpFiles = fs.readdirSync(phpSrc).filter((f) => f.endsWith('.php')).sort();
       expect(phpFiles).toEqual([
@@ -1076,21 +1172,221 @@ puts JSON.generate({
         const { stdout } = await execFileAsync('php', ['-l', path.join(phpSrc, file)]);
         expect(stdout).toMatch(/No syntax errors detected/);
       }
-      const { stdout } = await execFileAsync('php', ['-d', 'zend.assertions=1', '-d', 'assert.exception=1', path.join(SDK_ROOT, 'php', 'tests', 'FileFairyClientTest.php')]);
-      expect(stdout.trim()).toBe('PHP_SDK_TESTS_OK');
+      const { stdout: unitOut } = await execFileAsync('php', ['-d', 'zend.assertions=1', '-d', 'assert.exception=1', path.join(SDK_ROOT, 'php', 'tests', 'FileFairyClientTest.php')]);
+      expect(unitOut.trim()).toBe('PHP_SDK_TESTS_OK');
+
+      rec = createRecorder();
+      const futureExp = Math.floor(Date.now() / 1000) + 600;
+      const phpDriver = `
+foreach (['ApiException', 'HttpResponse', 'TransportInterface', 'CurlTransport', 'MultipartForm', 'FileFairyClient'] as $cls) {
+  require_once $argv[1] . '/' . $cls . '.php';
+}
+$client = new FileFairy\\FileFairyClient($argv[4], $argv[2], 10.0);
+$conv = $client->convert(['file' => "a,b\\n1,2\\n", 'filename' => '한글.csv', 'targetFormat' => 'json', 'idempotencyKey' => 'idem-php-1']);
+$same = $client->download('/api/storage/file/same-origin.bin');
+$foreign = $client->download('HTTP' . substr($argv[3], 4) . '/upper.bin');
+$streamed = '';
+$client->downloadStream($argv[3] . '/stream.bin', static function (string $c) use (&$streamed): void { $streamed .= $c; });
+$tus = $client->uploadTus('123456789', '한글.pdf', 'application/pdf', 4);
+$mp = $client->uploadMultipart('AAAABBBBCC', 'large.bin', null, 4);
+$signed = FileFairy\\FileFairyClient::signUrl(
+  baseId: 'su_php_live',
+  secret: 'php-secret-xyz',
+  job: ['tasks' => ['src' => ['operation' => 'import/url', 'url' => 'https://example.org/a.png']]],
+  cacheKey: 'php:v1',
+  exp: (int) $argv[5],
+  inline: true,
+);
+echo json_encode([
+  'syncIdem' => $conv['idem'],
+  'sameBytes' => $same,
+  'foreignBytes' => $foreign,
+  'streamed' => $streamed,
+  'tusKey' => $tus['storageKey'] ?? null,
+  'mpKey' => $mp['storageKey'],
+  'signedUrl' => $signed['url'],
+], JSON_THROW_ON_ERROR);
+`;
+      const { stdout: liveOut } = await execFileAsync('php', ['-r', phpDriver, phpSrc, apiBaseUrl, foreignBaseUrl, API_KEY, String(futureExp)]);
+      const parsed = JSON.parse(liveOut) as Record<string, unknown>;
+      expect(parsed).toMatchObject({
+        syncIdem: 'idem-php-1',
+        sameBytes: 'SAME-ORIGIN-DATA',
+        foreignBytes: 'FOREIGN-ORIGIN-DATA',
+        streamed: 'FOREIGN-ORIGIN-DATA',
+        tusKey: 'uploads/tus_ok/doc.pdf',
+        mpKey: 'uploads/mp_ok_1/final.bin',
+      });
+      expect(rec.uploadedConvertBodies[0]).toContain('filename="한글.csv"');
+      expect(rec.sameOriginDownloadAuths).toEqual([`Bearer ${API_KEY}`]);
+      expect(rec.foreignDownloadAuths).toEqual([undefined, undefined]);
+      expect(rec.presignedPutAuths).toEqual([undefined, undefined, undefined]);
+      for (const ct of rec.presignedPutContentTypes) {
+        expect(ct ?? '').not.toContain('application/x-www-form-urlencoded');
+      }
+      const signedUrl = new URL(String(parsed.signedUrl));
+      expect(
+        verifySignedUrlSignature({
+          baseId: 'su_php_live',
+          signingSecret: 'php-secret-xyz',
+          rawJobParam: signedUrl.searchParams.get('job'),
+          signature: signedUrl.searchParams.get('s'),
+          cacheKey: signedUrl.searchParams.get('cache_key'),
+          exp: signedUrl.searchParams.get('exp'),
+        }).ok
+      ).toBe(true);
     }, 60_000);
   });
 
   // skip-ok: optional host toolchain. Runs whenever dotnet is installed (including GitHub ubuntu-24.04 runners).
-  describe.skipIf(!HAS_DOTNET)('.NET SDK live build check', () => {
-    it('builds FileFairy.Sdk.csproj cleanly with zero NuGet packages', async () => {
-      const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-dotnet-build-'));
+  describe.skipIf(!HAS_DOTNET)('.NET SDK live build and round-trip suite', () => {
+    it('builds FileFairy.Sdk.csproj with /warnaserror in an isolated scratch directory and executes a live round-trip', async () => {
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-dotnet-sdk-'));
       try {
-        const { stdout } = await execFileAsync('dotnet', ['build', path.join(SDK_ROOT, 'dotnet', 'FileFairy.Sdk.csproj'), '-o', outDir, '--nologo']);
-        expect(stdout).toMatch(/0 Error\(s\)/);
-        expect(fs.existsSync(path.join(outDir, 'FileFairy.Sdk.dll'))).toBe(true);
+        const sdkCopyDir = path.join(scratch, 'sdk');
+        const driverDir = path.join(scratch, 'driver');
+        fs.cpSync(path.join(SDK_ROOT, 'dotnet'), sdkCopyDir, { recursive: true });
+        fs.mkdirSync(driverDir, { recursive: true });
+
+        fs.writeFileSync(
+          path.join(driverDir, 'Driver.csproj'),
+          `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../sdk/FileFairy.Sdk.csproj" />
+  </ItemGroup>
+</Project>
+`,
+          'utf8',
+        );
+        fs.writeFileSync(
+          path.join(driverDir, 'Program.cs'),
+          `using System.Text;
+using System.Text.Json;
+using FileFairy.Sdk;
+
+var apiUrl = args[0];
+var foreignUrl = args[1];
+var apiKey = args[2];
+var futureExp = args[3];
+var whNow = long.Parse(args[4]);
+var whPayload = args[5];
+var whSecret = args[6];
+var stdSig = args[7];
+
+using var client = new FileFairyClient(apiKey, apiUrl, TimeSpan.FromSeconds(10));
+var conv = await client.ConvertAsync(new UploadParams { File = Encoding.UTF8.GetBytes("a,b\\n1,2\\n"), Filename = "한글.csv", TargetFormat = "json", IdempotencyKey = "idem-cs-1" });
+var graphFromJson = await client.CreateGraphJobAsync(graph: "{\\"nodes\\":{}}", tag: "cs-json");
+var same = Encoding.UTF8.GetString(await client.DownloadAsync("/api/storage/file/same-origin.bin"));
+var upperForeign = Encoding.UTF8.GetString(await client.DownloadAsync("HTTP" + foreignUrl[4..] + "/upper.bin"));
+string streamed;
+await using (var s = await client.DownloadStreamAsync(foreignUrl + "/stream.bin"))
+using (var ms = new MemoryStream())
+{
+    await s.CopyToAsync(ms);
+    streamed = Encoding.UTF8.GetString(ms.ToArray());
+}
+var tus = await client.UploadTusAsync(Encoding.UTF8.GetBytes("123456789"), "한글.pdf", "application/pdf", 4);
+var tusBadRejected = false;
+try { await client.UploadTusAsync(Encoding.UTF8.GetBytes("1234"), "bad-offset.bin", null, 2); } catch (InvalidOperationException) { tusBadRejected = true; }
+var mp = await client.UploadMultipartAsync(Encoding.UTF8.GetBytes("AAAABBBBCC"), "large.bin", null, 4);
+var mpLarge = await client.UploadMultipartAsync(Encoding.UTF8.GetBytes("ABCD"), "large-partsize.bin", null, 4);
+var signed = FileFairyClient.SignUrl(new SignUrlParams
+{
+    BaseId = "su_cs_live",
+    Secret = "cs-secret-xyz",
+    Job = new Dictionary<string, object> { ["tasks"] = new Dictionary<string, object> { ["src"] = new Dictionary<string, object> { ["operation"] = "import/url", ["url"] = "https://example.org/a.png" } } },
+    CacheKey = "cs:v1",
+    Exp = futureExp,
+    Inline = true,
+});
+Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object?>
+{
+    ["syncIdem"] = conv.GetProperty("idem").GetString(),
+    ["graphJobId"] = graphFromJson.JobId,
+    ["sameBytes"] = same,
+    ["foreignBytes"] = upperForeign,
+    ["streamed"] = streamed,
+    ["tusKey"] = tus.StorageKey,
+    ["tusBadRejected"] = tusBadRejected,
+    ["mpKey"] = mp.StorageKey,
+    ["mpLargeKey"] = mpLarge.StorageKey,
+    ["signedUrl"] = signed.Url,
+    ["whStdOk"] = FileFairyClient.VerifyWebhookSignature(whPayload, "v1,bad " + stdSig, whNow, whSecret, 300, "msg_cs_1"),
+    ["whEmptySecret"] = FileFairyClient.VerifyWebhookSignature(whPayload, stdSig, whNow, "", 300, "msg_cs_1"),
+    ["whNegTol"] = FileFairyClient.VerifyWebhookSignature(whPayload, stdSig, whNow, whSecret, -1, "msg_cs_1"),
+}));
+`,
+          'utf8',
+        );
+
+        rec = createRecorder();
+        const futureExp = Math.floor(Date.now() / 1000) + 600;
+        const webhookNow = Math.floor(Date.now() / 1000);
+        const webhookPayload = '{"event":"job.completed","jobId":"job_cs_1"}';
+        const webhookSecret = 'whsec_cs_test_123';
+        const stdSig = `v1,${crypto.createHmac('sha256', webhookSecret).update(`msg_cs_1.${webhookNow}.${webhookPayload}`).digest('base64')}`;
+
+        const { stdout: buildOut } = await execFileAsync('dotnet', [
+          'build',
+          path.join(sdkCopyDir, 'FileFairy.Sdk.csproj'),
+          '--nologo',
+          '/warnaserror',
+        ]);
+        expect(buildOut).toMatch(/0 Warning\(s\)/);
+        expect(buildOut).toMatch(/0 Error\(s\)/);
+
+        const { stdout: runOut } = await execFileAsync('dotnet', [
+          'run',
+          '--project',
+          path.join(driverDir, 'Driver.csproj'),
+          '--',
+          apiBaseUrl,
+          foreignBaseUrl,
+          API_KEY,
+          String(futureExp),
+          String(webhookNow),
+          webhookPayload,
+          webhookSecret,
+          stdSig,
+        ]);
+        const parsed = JSON.parse(runOut.trim()) as Record<string, unknown>;
+        expect(parsed).toMatchObject({
+          syncIdem: 'idem-cs-1',
+          graphJobId: 'job_graph_1',
+          sameBytes: 'SAME-ORIGIN-DATA',
+          foreignBytes: 'FOREIGN-ORIGIN-DATA',
+          streamed: 'FOREIGN-ORIGIN-DATA',
+          tusKey: 'uploads/tus_ok/doc.pdf',
+          tusBadRejected: true,
+          mpKey: 'uploads/mp_ok_1/final.bin',
+          mpLargeKey: 'uploads/mp_ok_1/final.bin',
+          whStdOk: true,
+          whEmptySecret: false,
+          whNegTol: false,
+        });
+        expect(rec.graphJobPayloads[0]?.graph).toEqual({ nodes: {} });
+        expect(rec.sameOriginDownloadAuths).toEqual([`Bearer ${API_KEY}`]);
+        expect(rec.foreignDownloadAuths).toEqual([undefined, undefined]);
+        expect(rec.presignedPutAuths).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+        const signedUrl = new URL(String(parsed.signedUrl));
+        expect(
+          verifySignedUrlSignature({
+            baseId: 'su_cs_live',
+            signingSecret: 'cs-secret-xyz',
+            rawJobParam: signedUrl.searchParams.get('job'),
+            signature: signedUrl.searchParams.get('s'),
+            cacheKey: signedUrl.searchParams.get('cache_key'),
+            exp: signedUrl.searchParams.get('exp'),
+          }).ok
+        ).toBe(true);
       } finally {
-        fs.rmSync(outDir, { recursive: true, force: true });
+        fs.rmSync(scratch, { recursive: true, force: true });
       }
     }, 60_000);
   });

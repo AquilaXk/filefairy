@@ -24,9 +24,14 @@ module FileFairy
 
       @base_url = base_url.to_s.strip.sub(%r{/+\z}, "")
       @base_uri = URI.parse(@base_url)
+      scheme = @base_uri.scheme.to_s.downcase
+      unless %w[http https].include?(scheme) && !@base_uri.host.to_s.empty?
+        raise ArgumentError, "Invalid base_url: #{base_url}"
+      end
+
       @base_origin = normalize_origin(@base_uri)
       @authorization = "Bearer #{key}"
-      @timeout = timeout.to_f
+      @timeout = timeout.to_f > 0 ? timeout.to_f : DEFAULT_TIMEOUT
     end
 
     def convert(file:, target_format: nil, filename: "upload.bin", content_type: "application/octet-stream",
@@ -218,7 +223,15 @@ module FileFairy
         p_status = patch_res.code.to_i
         raise_api_error(patch_res) if p_status != 204 && (p_status < 200 || p_status >= 300)
 
-        new_offset = patch_res["Upload-Offset"] ? patch_res["Upload-Offset"].to_i : (offset + chunk.bytesize)
+        raw_offset = patch_res["Upload-Offset"]
+        if raw_offset.nil?
+          new_offset = offset + chunk.bytesize
+        else
+          trimmed_off = raw_offset.to_s.strip
+          raise "Invalid TUS Upload-Offset header: #{raw_offset}" unless trimmed_off.match?(/\A[0-9]+\z/)
+
+          new_offset = trimmed_off.to_i
+        end
         if new_offset <= offset || new_offset > total_size
           raise "Invalid TUS Upload-Offset progression: #{new_offset} from #{offset}"
         end
@@ -518,11 +531,14 @@ module FileFairy
     end
 
     def resolve_uri(path_or_url)
-      if path_or_url.start_with?("http://", "https://")
-        URI.parse(path_or_url)
+      trimmed = path_or_url.to_s.strip
+      if trimmed.match?(/\Ahttps?:\/\//i)
+        URI.parse(trimmed)
+      elsif trimmed.start_with?("//")
+        URI.parse("#{@base_uri.scheme}:#{trimmed}")
       else
-        prefix = path_or_url.start_with?("/") ? "" : "/"
-        URI.parse("#{@base_url}#{prefix}#{path_or_url}")
+        prefix = trimmed.start_with?("/") ? "" : "/"
+        URI.parse("#{@base_url}#{prefix}#{trimmed}")
       end
     end
 
@@ -539,7 +555,7 @@ module FileFairy
     end
 
     def parse_json_object(body)
-      return {} if body.nil? || body.empty?
+      return {} if body.nil? || body.strip.empty?
 
       parsed = JSON.parse(body)
       raise "Expected JSON object response" unless parsed.is_a?(Hash)
@@ -548,7 +564,7 @@ module FileFairy
     end
 
     def try_parse_json_object(body)
-      return nil if body.nil? || body.empty?
+      return nil if body.nil? || body.strip.empty?
 
       parsed = JSON.parse(body)
       parsed.is_a?(Hash) ? parsed : nil

@@ -65,7 +65,8 @@ module FileFairy
     end
 
     def verify_webhook_signature(payload, signature, timestamp, secret, tolerance_seconds: 300, delivery_id: nil, webhook_id: nil)
-      return false if payload.nil? || signature.nil? || secret.nil?
+      return false if payload.nil? || signature.nil? || secret.nil? || secret.to_s.empty?
+      return false if tolerance_seconds.to_i < 0
       return false if (Time.now.to_i - timestamp.to_i).abs > tolerance_seconds.to_i
 
       resolved_id = delivery_id.nil? ? webhook_id : delivery_id

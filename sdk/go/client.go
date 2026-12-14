@@ -115,21 +115,37 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 	}
 	cleanBase := strings.TrimRight(strings.TrimSpace(cfg.baseURL), "/")
 	parsedBase, err := url.Parse(cleanBase)
-	if err != nil || parsedBase.Scheme == "" || parsedBase.Host == "" {
+	if err != nil || parsedBase == nil || parsedBase.Host == "" {
 		return nil, fmt.Errorf("filefairy: invalid base URL %q", cfg.baseURL)
 	}
+	scheme := strings.ToLower(parsedBase.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, fmt.Errorf("filefairy: invalid base URL %q", cfg.baseURL)
+	}
+	baseOrigin := normalizeOrigin(parsedBase)
 	timeout := cfg.timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
 	hc := cfg.httpClient
 	if hc == nil {
-		hc = &http.Client{Timeout: timeout}
+		hc = &http.Client{
+			Timeout: timeout,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return errors.New("stopped after 10 redirects")
+				}
+				if normalizeOrigin(req.URL) != baseOrigin {
+					req.Header.Del("Authorization")
+				}
+				return nil
+			},
+		}
 	}
 	return &Client{
 		baseURL:       cleanBase,
 		baseURI:       parsedBase,
-		baseOrigin:    normalizeOrigin(parsedBase),
+		baseOrigin:    baseOrigin,
 		authorization: "Bearer " + trimmedKey,
 		timeout:       timeout,
 		httpClient:    hc,
@@ -390,7 +406,7 @@ func (c *Client) WaitForJobServer(ctx context.Context, jobID string, timeoutSeco
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, reqTimeout)
 	defer cancel()
-	return c.jsonRequest(waitCtx, http.MethodGet, endpoint, nil, nil)
+	return c.jsonRequestWithClient(waitCtx, c.clientForTimeout(reqTimeout), http.MethodGet, endpoint, nil, nil)
 }
 
 // WaitForJob polls GetJob until a terminal status (completed, failed, cancelled) is reached.
@@ -581,6 +597,10 @@ func (c *Client) ListFormats(ctx context.Context, source, target string) (map[st
 }
 
 func (c *Client) jsonRequest(ctx context.Context, method, path string, body any, extraHeaders map[string]string) (map[string]any, error) {
+	return c.jsonRequestWithClient(ctx, c.httpClient, method, path, body, extraHeaders)
+}
+
+func (c *Client) jsonRequestWithClient(ctx context.Context, hc *http.Client, method, path string, body any, extraHeaders map[string]string) (map[string]any, error) {
 	headers := map[string]string{}
 	for k, v := range extraHeaders {
 		headers[k] = v
@@ -594,7 +614,7 @@ func (c *Client) jsonRequest(ctx context.Context, method, path string, body any,
 		headers["Content-Type"] = "application/json"
 		reader = bytes.NewReader(encoded)
 	}
-	status, rawResp, _, err := c.doAuthorized(ctx, method, path, headers, reader)
+	status, rawResp, _, err := c.doAuthorizedWithClient(ctx, hc, method, path, headers, reader)
 	if err != nil {
 		return nil, err
 	}
@@ -615,7 +635,20 @@ func (c *Client) deleteRequest(ctx context.Context, path string) error {
 	return nil
 }
 
+func (c *Client) clientForTimeout(reqTimeout time.Duration) *http.Client {
+	if c.httpClient.Timeout > 0 && reqTimeout > c.httpClient.Timeout {
+		hc := *c.httpClient
+		hc.Timeout = reqTimeout
+		return &hc
+	}
+	return c.httpClient
+}
+
 func (c *Client) doAuthorized(ctx context.Context, method, path string, headers map[string]string, body io.Reader) (int, []byte, http.Header, error) {
+	return c.doAuthorizedWithClient(ctx, c.httpClient, method, path, headers, body)
+}
+
+func (c *Client) doAuthorizedWithClient(ctx context.Context, hc *http.Client, method, path string, headers map[string]string, body io.Reader) (int, []byte, http.Header, error) {
 	target, err := c.resolveURL(path)
 	if err != nil {
 		return 0, nil, nil, err
@@ -628,7 +661,7 @@ func (c *Client) doAuthorized(ctx context.Context, method, path string, headers 
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -641,13 +674,18 @@ func (c *Client) doAuthorized(ctx context.Context, method, path string, headers 
 }
 
 func (c *Client) resolveURL(pathOrURL string) (*url.URL, error) {
-	if strings.HasPrefix(pathOrURL, "http://") || strings.HasPrefix(pathOrURL, "https://") {
-		return url.Parse(pathOrURL)
+	trimmed := strings.TrimSpace(pathOrURL)
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return url.Parse(trimmed)
 	}
-	if !strings.HasPrefix(pathOrURL, "/") {
-		pathOrURL = "/" + pathOrURL
+	if strings.HasPrefix(trimmed, "//") {
+		return url.Parse(c.baseURI.Scheme + ":" + trimmed)
 	}
-	return url.Parse(c.baseURL + pathOrURL)
+	if !strings.HasPrefix(trimmed, "/") {
+		trimmed = "/" + trimmed
+	}
+	return url.Parse(c.baseURL + trimmed)
 }
 
 func normalizeOrigin(u *url.URL) string {
