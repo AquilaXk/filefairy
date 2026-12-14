@@ -340,6 +340,10 @@
         "title": "Signierte URL ausführen",
         "lead": "Prüft die Abfragesignatur und startet eine Konvertierung oder Weiterleitung."
       },
+      "head-a-signed-url": {
+        "title": "Header einer signierten URL abrufen",
+        "lead": "Prüft die Abfragesignatur und gibt ETag-, Cache-Control- und Inhaltsheader ohne Antwortkörper zurück."
+      },
       "list-sandbox-hashes": {
         "title": "Sandbox-Hashes auflisten",
         "lead": "Listet MD5- und SHA-256-Hashes auf, die für Sandbox-Schlüssel freigegeben sind."

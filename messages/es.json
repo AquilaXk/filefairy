@@ -340,6 +340,10 @@
         "title": "Ejecutar una URL firmada",
         "lead": "Verifica la firma de consulta y ejecuta una conversión o redirección bajo demanda."
       },
+      "head-a-signed-url": {
+        "title": "Inspeccionar encabezados de una URL firmada",
+        "lead": "Verifica la firma de consulta y devuelve ETag, Cache-Control y encabezados de contenido sin cuerpo de respuesta."
+      },
       "list-sandbox-hashes": {
         "title": "Listar hashes sandbox",
         "lead": "Lista los hashes MD5 y SHA-256 permitidos para claves API sandbox."

@@ -340,6 +340,10 @@
         "title": "Exécuter une URL signée",
         "lead": "Vérifie la signature de requête et lance une conversion ou une redirection à la demande."
       },
+      "head-a-signed-url": {
+        "title": "Vérifier les en-têtes d'une URL signée",
+        "lead": "Vérifie la signature de requête et renvoie les en-têtes ETag, Cache-Control et de contenu sans corps de réponse."
+      },
       "list-sandbox-hashes": {
         "title": "Lister les empreintes sandbox",
         "lead": "Liste les empreintes MD5 et SHA-256 autorisées pour les clés API sandbox."

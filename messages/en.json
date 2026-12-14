@@ -340,6 +340,10 @@
         "title": "Run a signed URL",
         "lead": "Verifies the query signature and runs an on-demand conversion job or redirect."
       },
+      "head-a-signed-url": {
+        "title": "Inspect signed URL headers",
+        "lead": "Verifies the query signature and returns ETag, Cache-Control, and content headers without a response body."
+      },
       "list-sandbox-hashes": {
         "title": "List sandbox hashes",
         "lead": "Lists MD5 and SHA-256 hashes allowed for sandbox API key conversions."

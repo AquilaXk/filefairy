@@ -340,6 +340,10 @@
         "title": "서명된 URL 실행하기",
         "lead": "쿼리 서명을 검증해 온디맨드 변환을 실행하거나 결과로 이동합니다."
       },
+      "head-a-signed-url": {
+        "title": "서명된 URL 헤더 확인하기",
+        "lead": "쿼리 서명을 검증해 응답 본문 없이 ETag와 Cache-Control 헤더를 반환합니다."
+      },
       "list-sandbox-hashes": {
         "title": "Sandbox 해시 목록 보기",
         "lead": "Sandbox API 키 변환에 허용된 MD5와 SHA-256 해시 목록을 확인합니다."

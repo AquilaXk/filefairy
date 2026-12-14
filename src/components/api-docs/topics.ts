@@ -74,6 +74,7 @@ export const API_DOC_TOPICS = [
       { anchor: 'show-a-signed-url', method: 'get', path: '/api/v1/signed-urls/{id}' },
       { anchor: 'delete-a-signed-url', method: 'delete', path: '/api/v1/signed-urls/{id}' },
       { anchor: 'run-a-signed-url', method: 'get', path: '/api/v1/signed-urls/{id}/run' },
+      { anchor: 'head-a-signed-url', method: 'head', path: '/api/v1/signed-urls/{id}/run' },
     ],
   },
   {
