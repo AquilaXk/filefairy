@@ -28,7 +28,6 @@ One maintainer, one list. Add a line when work is found, delete it when it lands
 ## Approved backlog (QA 2026-11-12: every Later and Waiting item is approved)
 - Engine choice, second step (entries 267, 543, and 545): install a second engine version when a pair needs it.
 - Run the first event credit campaign on or after 2026-12-13 (terms version naming event credits takes effect).
-- Add official SDKs for Go, PHP, Java, Ruby, and .NET (`sdk/cli` subcommands for `presets`, `watched-sources`, `storage-credentials`, `sandbox-hashes`, `archives inspect`, and `ocr-languages` are now implemented).
 
 ## Deferred (QA 2026-12-14: Paddle billing deferred indefinitely)
 - Before Paddle billing goes on (entries 262 and 285): run one sandbox purchase of a package and one of a subscription end to end (account, the thirteen `PADDLE_` variables with the nine price ids, notification destination to `/api/billing/webhook` for subscription, transaction and adjustment events, CSP if one is added for `cdn.paddle.com` and checkout frames), then a refund of the package; check the webhook edge bucket (entry 277), whether an adjustment can arrive before its payment, whether the clock log stays silent, what the first hourly `[billing] reconcile` run reports against the sandbox lists, what `transaction.completed` carries in `details.totals.total` and `custom_data`, where `currentPeriodEnd` sits after a renewal and `subscriptions.update` of a switch (entry 285), and that `[billing] portal session failed` logs no authorization header or key.
