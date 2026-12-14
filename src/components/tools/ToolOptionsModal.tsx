@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslations } from '#intl';
 import { X } from 'lucide-react';
 import { useModalDialog } from '@/hooks/useModalDialog';
-import { defaultToolOptions, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
+import { defaultToolOptions, type MetadataEditsMap, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
 import { HELP_TEXT_CLASS, INPUT_CLASS, LABEL_CLASS, SECTION_HEADING_CLASS, SELECT_CLASS } from '../workbench/options/section-primitives';
 import {
   CreateThumbnailSection,
@@ -453,11 +453,42 @@ export default function ToolOptionsModal({ tool, toolName, initialOptions, onSav
   const tModal = useTranslations('options.modal');
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [options, setOptions] = useState<WebToolOptions>(initialOptions);
+  const touchedMetadataKeysRef = useRef<Set<string>>(new Set());
   useModalDialog(dialogRef, true, onClose);
   const Section = SECTIONS[tool];
 
+  const handleOptionsChange = (next: WebToolOptions) => {
+    if (tool === 'edit-metadata') {
+      const prevSet = options.metadata?.set ?? {};
+      const nextSet = next.metadata?.set ?? {};
+      const keys = new Set([...Object.keys(prevSet), ...Object.keys(nextSet)]);
+      for (const key of keys) {
+        if (prevSet[key] !== nextSet[key]) touchedMetadataKeysRef.current.add(key);
+      }
+    }
+    setOptions(next);
+  };
+
+  useEffect(() => {
+    if (tool !== 'edit-metadata') return;
+    const incoming = initialOptions.metadata?.set;
+    if (!incoming) return;
+    setOptions((current) => {
+      const currentSet = current.metadata?.set ?? {};
+      const merged: MetadataEditsMap = { ...currentSet };
+      let changed = false;
+      for (const [key, value] of Object.entries(incoming)) {
+        if (touchedMetadataKeysRef.current.has(key) || currentSet[key] !== undefined) continue;
+        merged[key] = value;
+        changed = true;
+      }
+      if (!changed) return current;
+      return { ...current, metadata: { ...current.metadata, set: merged } };
+    });
+  }, [tool, initialOptions]);
+
   return (
-    <dialog ref={dialogRef} aria-labelledby="tool-options-title" className="w-full max-w-lg rounded-xs p-0 bg-surface text-ink border border-rule shadow-elev-2">
+    <dialog ref={dialogRef} aria-labelledby="tool-options-title" className="w-[calc(100dvw-1.5rem)] max-w-lg rounded-xs p-0 bg-surface text-ink border border-rule shadow-elev-2">
       <div className="px-5 sm:px-6 py-4 border-b border-rule flex items-center justify-between gap-4">
         <h2 id="tool-options-title" className="text-lg font-semibold leading-snug text-ink">{t('label', { tool: toolName })}</h2>
         <button
@@ -468,11 +499,11 @@ export default function ToolOptionsModal({ tool, toolName, initialOptions, onSav
         </button>
       </div>
       <div className="px-5 sm:px-6 py-5 space-y-6 max-h-[70dvh] overflow-y-auto divide-y divide-rule [&>section:not(:first-child)]:pt-5">
-        {Section && <Section options={options} onChange={setOptions} t={t} />}
+        {Section && <Section options={options} onChange={handleOptionsChange} t={t} />}
       </div>
       <div className="px-5 sm:px-6 py-4 bg-sunken/50 border-t border-rule rounded-b-xs flex items-center justify-between gap-3">
         <button
-          type="button" onClick={() => setOptions(defaultToolOptions(tool))}
+          type="button" onClick={() => handleOptionsChange(defaultToolOptions(tool))}
           className="transition-colors min-h-[44px] px-4 rounded-xs border border-rule text-sm font-medium text-ink-2 hover:text-ink hover:border-accent cursor-pointer"
         >
           {tModal('reset')}

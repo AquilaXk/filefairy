@@ -117,7 +117,7 @@ export default function UrlImportModal({
     <dialog
       ref={dialogRef}
       aria-labelledby="url-import-heading"
-      className="w-[calc(100dvw-1.5rem)] max-w-3xl rounded-xs p-0 bg-surface text-ink border border-rule shadow-elev-2 overflow-hidden"
+      className="w-[calc(100dvw-1.5rem)] max-w-3xl rounded-xs p-0 bg-surface text-ink text-left border border-rule shadow-elev-2 overflow-hidden"
     >
       <div className="px-5 py-4 border-b border-rule flex items-center justify-between gap-3">
         <div className="min-w-0">

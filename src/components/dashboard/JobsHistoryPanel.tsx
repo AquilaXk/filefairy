@@ -228,7 +228,7 @@ export function JobsHistoryPanel({
             <tbody className="divide-y divide-rule">
               {files.map((file) => (
                 <tr key={file.id} className="hover:bg-sunken/50">
-                  <td className="py-3.5 pr-4 font-semibold text-ink break-all">
+                  <td className="py-3.5 pr-4 font-semibold text-ink min-w-[11rem] max-w-[18rem] break-words">
                     {file.fileName}
                   </td>
                   <td className="py-3.5 pr-4 whitespace-nowrap">

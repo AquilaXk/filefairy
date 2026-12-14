@@ -293,6 +293,8 @@ export default function ByosImportModal({
   const cancelInFlight = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    setListing(false);
+    setImporting(false);
   };
 
   const handleClose = () => {
@@ -333,7 +335,11 @@ export default function ByosImportModal({
       .catch(() => {
         if (!controller.signal.aborted) setCredState('error');
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -414,9 +420,9 @@ export default function ByosImportModal({
     <dialog
       ref={dialogRef}
       aria-labelledby="byos-import-heading"
-      className="w-[calc(100dvw-1.5rem)] max-w-3xl rounded-xs p-0 bg-surface text-ink text-left border border-rule shadow-elev-2 overflow-hidden"
+      className="w-[calc(100dvw-1.5rem)] max-w-3xl max-h-[calc(100dvh-2rem)] rounded-xs p-0 bg-surface text-ink text-left border border-rule shadow-elev-2 overflow-hidden open:flex open:flex-col"
     >
-      <div className="px-5 py-4 border-b border-rule flex items-center justify-between gap-3">
+      <div className="shrink-0 px-5 py-4 border-b border-rule flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 id="byos-import-heading" className="text-lg font-semibold leading-snug text-ink flex items-center gap-2">
             <Cloud aria-hidden="true" className="size-4 text-accent-ink shrink-0" />
@@ -434,7 +440,7 @@ export default function ByosImportModal({
         </button>
       </div>
 
-      <div className="p-5 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
         <ByosEmptyStates credState={credState} hasCredentials={credentials.length > 0} t={t} />
 
         {credState === 'ready' && credentials.length > 0 && (
@@ -451,9 +457,11 @@ export default function ByosImportModal({
             formatBytes={formatBytes}
             t={t}
             onSelectCred={(nextId) => {
+              cancelInFlight();
               setSelectedCredId(nextId);
               setEntries([]);
               setListedOnce(false);
+              setError(null);
             }}
             onChangePrefix={setPrefix}
             onChangeKey={setObjectKey}

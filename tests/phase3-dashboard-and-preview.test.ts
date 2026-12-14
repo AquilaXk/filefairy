@@ -92,12 +92,15 @@ function mountDom(element: ReactElement): HTMLDivElement {
   act(() => {
     root = createRoot(host!);
     root.render(
-      createElement(NextIntlClientProvider, {
-        locale: 'en',
-        messages: testMessages('en'),
-        timeZone: 'UTC',
-        children: element,
-      })
+      createElement(
+        NextIntlClientProvider,
+        {
+          locale: 'en',
+          messages: testMessages('en'),
+          timeZone: 'UTC',
+        },
+        element
+      )
     );
   });
   return host;
@@ -1344,5 +1347,147 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
       expect(latestRun?.options.metadata?.set).toEqual({ Title: 'Second Title' });
     });
     expect(latestRun!.options.metadata?.set?.Author).toBeUndefined();
+  });
+
+  it('clears listing spinner and aborts stale ByosImportModal list requests on credential switch or import', async () => {
+    let listAbortedCount = 0;
+    const pendingListResolvers: Array<(value: Response) => void> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/v1/storage/credentials') {
+          return jsonReply({
+            success: true,
+            credentials: [
+              { id: 'cred_s3_a', providerType: 's3', name: 'Bucket A' },
+              { id: 'cred_s3_b', providerType: 's3', name: 'Bucket B' },
+            ],
+          });
+        }
+        if (url === '/api/storage/byos/list') {
+          return new Promise<Response>((resolve, reject) => {
+            pendingListResolvers.push(resolve);
+            init?.signal?.addEventListener('abort', () => {
+              listAbortedCount += 1;
+              reject(new DOMException('Aborted', 'AbortError'));
+            });
+          });
+        }
+        if (url === '/api/storage/byos/import') {
+          return jsonReply({ detail: 'Not found' }, 404);
+        }
+        return jsonReply({}, 404);
+      })
+    );
+
+    const container = mountDom(
+      createElement(FileSourceButton, {
+        label: 'Select File',
+        variant: 'primary',
+        onPickDevice: vi.fn(),
+        onImportFile: vi.fn(),
+      })
+    );
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click();
+    });
+    const menuItems = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    await act(async () => {
+      menuItems[2]!.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.querySelector('#byos-cred-select')).not.toBeNull();
+    });
+
+    const getBrowseBtn = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.includes('List files') || b.textContent?.includes('Listing')
+      )!;
+
+    // 1. Start listing on Bucket A, then switch to Bucket B while still in flight
+    await act(async () => {
+      getBrowseBtn().click();
+    });
+    expect(getBrowseBtn().disabled).toBe(true);
+
+    const credSelect = container.querySelector<HTMLSelectElement>('#byos-cred-select')!;
+    await act(async () => {
+      setControlValue(credSelect, 'cred_s3_b');
+    });
+    expect(listAbortedCount).toBe(1);
+    expect(getBrowseBtn().disabled).toBe(false);
+    pendingListResolvers[0]?.(jsonReply({ success: true, provider: 's3', entries: [{ key: 'stale-from-a.pdf', size: 10 }] }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(container.textContent).not.toContain('stale-from-a.pdf');
+
+    // 2. Start listing on Bucket B, then submit Load File before listing resolves -> browse spinner must clear
+    const keyInput = container.querySelector<HTMLInputElement>('#byos-key-input')!;
+    await act(async () => {
+      setControlValue(keyInput, 'incoming/missing.pdf');
+    });
+    await act(async () => {
+      getBrowseBtn().click();
+    });
+    expect(getBrowseBtn().disabled).toBe(true);
+
+    const submitBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => {
+      submitBtn.click();
+    });
+    expect(listAbortedCount).toBe(2);
+    expect(getBrowseBtn().disabled).toBe(false);
+    expect(getBrowseBtn().textContent).toContain('List files');
+  });
+
+  it('merges late async edit-metadata prefill into untouched ToolOptionsModal fields without clobbering user edits', async () => {
+    const saved: WebToolOptions[] = [];
+    const renderModal = (initialOptions: WebToolOptions) =>
+      createElement(ToolOptionsModal, {
+        tool: 'edit-metadata',
+        toolName: 'Edit File Metadata',
+        initialOptions,
+        onSave: (next) => saved.push(next),
+        onClose: vi.fn(),
+      });
+
+    const container = mountDom(renderModal({}));
+    const titleInput = container.querySelector<HTMLInputElement>('#tool-meta-title')!;
+    const authorInput = container.querySelector<HTMLInputElement>('#tool-meta-author')!;
+    expect(titleInput.value).toBe('');
+    expect(authorInput.value).toBe('');
+
+    await act(async () => {
+      setControlValue(titleInput, 'Custom Title');
+    });
+    expect(titleInput.value).toBe('Custom Title');
+
+    await act(async () => {
+      root!.render(
+        createElement(
+          NextIntlClientProvider,
+          {
+            locale: 'en',
+            messages: testMessages('en'),
+            timeZone: 'UTC',
+          },
+          renderModal({ metadata: { set: { Title: 'File Title', Author: 'Alice' } } })
+        )
+      );
+    });
+
+    expect(container.querySelector<HTMLInputElement>('#tool-meta-title')!.value).toBe('Custom Title');
+    expect(container.querySelector<HTMLInputElement>('#tool-meta-author')!.value).toBe('Alice');
+
+    const applyBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Apply')
+    )!;
+    await act(async () => {
+      applyBtn.click();
+    });
+    expect(saved).toEqual([{ metadata: { set: { Title: 'Custom Title', Author: 'Alice' } } }]);
   });
 });
