@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -282,6 +282,85 @@ describe('WP-45: Archive Creation, Selective Extraction, Inspection, and Multi-V
         ArchiveEncryptedHeaderError
       );
     });
+
+    it('fails closed on corrupt ZIP, spoofed PNG-as-ZIP, and broken EOCD while allowing valid empty and truncated-LFH ZIPs', async () => {
+      const corrupt25 = Buffer.from('not a valid zip file!!!!!', 'ascii');
+      expect(corrupt25.length).toBe(25);
+      await expect(inspectArchive(corrupt25, { filename: 'corrupt.zip' })).rejects.toThrow(ConversionFailedError);
+
+      const pngBytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        'base64'
+      );
+      await expect(inspectArchive(pngBytes, { filename: 'photo.zip' })).rejects.toThrow(ConversionFailedError);
+
+      // Valid empty 22-byte ZIP (EOCD signature PK\x05\x06 + 18 zero bytes) must still succeed.
+      const emptyZip = Buffer.alloc(22);
+      emptyZip.writeUInt32LE(0x06054b50, 0);
+      const emptyInfo = await inspectArchive(emptyZip, { filename: 'empty.zip' });
+      expect(emptyInfo.format).toBe('zip');
+      expect(emptyInfo.totalEntries).toBe(0);
+      expect(emptyInfo.entries).toEqual([]);
+      expect(emptyInfo.extractable).toBe(true);
+
+      // Truncated ZIP without EOCD that carries a valid PK\x03\x04 local file header keeps salvage inspection.
+      const realZip = await createZipArchive([{ filename: 'salvage.txt', buffer: Buffer.from('hello') }]);
+      const eocdPos = realZip.buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      const truncated = realZip.buffer.subarray(0, eocdPos);
+      const truncatedInfo = await inspectArchive(truncated, { filename: 'truncated.zip' });
+      expect(truncatedInfo.format).toBe('zip');
+      expect(truncatedInfo.totalEntries).toBeGreaterThanOrEqual(1);
+      expect(truncatedInfo.entries.some((e) => e.name === 'salvage.txt')).toBe(true);
+
+      // Corrupt EOCD declaring entries whose central directory offset has no PK\x01\x02 records must fail closed.
+      const bogusEocd = Buffer.alloc(22);
+      bogusEocd.writeUInt32LE(0x06054b50, 0);
+      bogusEocd.writeUInt16LE(2, 8);
+      bogusEocd.writeUInt16LE(2, 10);
+      bogusEocd.writeUInt32LE(999, 16);
+      await expect(inspectArchive(bogusEocd, { filename: 'broken-cd.zip' })).rejects.toThrow(ConversionFailedError);
+    });
+
+    it('fails closed in pure-TS RAR and TAR inspection on corrupt, spoofed, and truncated inputs while accepting valid empty archives', async () => {
+      const pngBytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        'base64'
+      );
+      vi.stubEnv('P7ZIP_PATH', '/nonexistent/7z-binary-for-pure-ts-test');
+      try {
+        await expect(inspectArchive(Buffer.from('not a valid rar file!!!!!', 'ascii'), { filename: 'corrupt.rar' })).rejects.toThrow(
+          ConversionFailedError
+        );
+        await expect(inspectArchive(pngBytes, { filename: 'photo.rar' })).rejects.toThrow(ConversionFailedError);
+
+        const rar5Bytes = Buffer.concat([Buffer.from('Rar!\x1a\x07\x01\x00', 'latin1'), Buffer.alloc(24)]);
+        await expect(inspectArchive(rar5Bytes, { filename: 'modern.rar' })).rejects.toThrow(ConversionFailedError);
+
+        const badMainRar4 = Buffer.concat([Buffer.from('Rar!\x1a\x07\x00', 'latin1'), Buffer.alloc(20, 0xaa)]);
+        await expect(inspectArchive(badMainRar4, { filename: 'bad-main.rar' })).rejects.toThrow(ConversionFailedError);
+
+        const validMain = Buffer.alloc(13);
+        validMain.writeUInt8(0x73, 2);
+        validMain.writeUInt16LE(13, 5);
+        const trailingGarbageRar4 = Buffer.concat([Buffer.from('Rar!\x1a\x07\x00', 'latin1'), validMain, Buffer.from([0xde, 0xad, 0xbe])]);
+        await expect(inspectArchive(trailingGarbageRar4, { filename: 'trailing.rar' })).rejects.toThrow(ConversionFailedError);
+
+        const validEmptyRar = storedRar([]);
+        const emptyRarInfo = await inspectArchive(validEmptyRar, { filename: 'empty.rar' });
+        expect(emptyRarInfo.format).toBe('rar');
+        expect(emptyRarInfo.totalEntries).toBe(0);
+        expect(emptyRarInfo.extractable).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+
+      // TAR shorter than a single 512-byte block must fail closed even when all zeros.
+      await expect(inspectArchive(Buffer.alloc(25), { filename: 'tiny-zero.tar' })).rejects.toThrow(ConversionFailedError);
+      const validEmptyTar = await inspectArchive(Buffer.alloc(1024), { filename: 'empty.tar' });
+      expect(validEmptyTar.format).toBe('tar');
+      expect(validEmptyTar.totalEntries).toBe(0);
+      expect(validEmptyTar.extractable).toBe(true);
+    });
   });
 
   // ==========================================================================
@@ -362,6 +441,28 @@ describe('WP-45: Archive Creation, Selective Extraction, Inspection, and Multi-V
       const body = await res.json();
       expect(body.type).toBe('https://convert.aquilaxk.site/api-docs/errors#archive-encrypted-header');
       expect(body.title).toBe('Archive Header Encrypted');
+    });
+
+    it('rejects 25-byte corrupt ZIP and PNG-renamed-to-ZIP uploads with a non-200 error instead of HTTP 200', async () => {
+      const pngBytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        'base64'
+      );
+      for (const [name, payload] of [
+        ['corrupt.zip', Buffer.from('not a valid zip file!!!!!', 'ascii')],
+        ['fake.zip', pngBytes],
+      ] as const) {
+        const formData = new FormData();
+        formData.append('file', new Blob([new Uint8Array(payload)], { type: 'application/zip' }), name);
+        const req = new NextRequest('http://localhost:3000/api/v1/archives/inspect', {
+          method: 'POST',
+          headers: { Cookie: `easyconvert_session=${sessionToken}` },
+          body: formData,
+        });
+        const res = await inspectArchiveRoute(req);
+        expect(res.status, name).toBeGreaterThanOrEqual(400);
+        expect(res.status, name).toBeLessThan(500);
+      }
     });
 
     it('rejects unauthenticated requests with 401', async () => {

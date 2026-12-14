@@ -266,6 +266,9 @@ function inspectZipCentralDirectory(buffer: Buffer, eocdOffset: number): { entri
 
     pos += 46 + fnLen + extraLen + commentLen;
   }
+  if (declaredEntries > 0 && entries.length === 0) {
+    throw new ConversionFailedError('Invalid ZIP archive: central directory entries declared in EOCD could not be read.');
+  }
   return { entries, isEncrypted: isEncryptedArchive };
 }
 
@@ -307,6 +310,9 @@ function inspectZipBuffer(buffer: Buffer): InspectionBody {
   const eocdOffset = findZipEocdOffset(buffer);
   const { entries, isEncrypted } =
     eocdOffset !== -1 ? inspectZipCentralDirectory(buffer, eocdOffset) : inspectZipLocalHeaders(buffer);
+  if (eocdOffset === -1 && entries.length === 0) {
+    throw new ConversionFailedError('Invalid ZIP archive: no End of Central Directory or local file headers found.');
+  }
 
   let totalUncompressedBytes = 0;
   let totalCompressedBytes = 0;
@@ -326,6 +332,9 @@ function inspectZipBuffer(buffer: Buffer): InspectionBody {
 }
 
 function inspectTarBuffer(buffer: Buffer, format = 'tar'): InspectionBody {
+  if (buffer.length < 512) {
+    throw new ConversionFailedError('Invalid TAR archive: buffer too small');
+  }
   const entries: ArchiveEntryMetadata[] = [];
   let totalUncompressedBytes = 0;
 
@@ -507,25 +516,49 @@ async function inspect7zBuffer(buffer: Buffer, password?: string, signal?: Abort
   };
 }
 
+const RAR4_MARKER_BYTES = 7;
+const RAR4_MAIN_HEADER_MIN_BYTES = 13;
+
+function isRar4Buffer(buffer: Buffer): boolean {
+  return buffer.length >= RAR4_MARKER_BYTES && isRarArchive(buffer) && buffer[6] === 0x00;
+}
+
+function isRar5Buffer(buffer: Buffer): boolean {
+  return buffer.length >= 8 && isRarArchive(buffer) && buffer[6] === 0x01 && buffer[7] === 0x00;
+}
+
+function readRar4MainHeaderEnd(buffer: Buffer): number {
+  if (buffer.length < 14) {
+    throw new ConversionFailedError('Invalid RAR archive: buffer too small');
+  }
+  if (isRar5Buffer(buffer)) {
+    throw new ConversionFailedError('Unsupported RAR format: RAR5 inspection requires 7-Zip.');
+  }
+  if (!isRar4Buffer(buffer)) {
+    throw new ConversionFailedError('Invalid RAR archive: signature mismatch.');
+  }
+  const offset = RAR4_MARKER_BYTES;
+  const headType = buffer[offset + 2];
+  const headFlags = buffer.readUInt16LE(offset + 3);
+  const headSize = buffer.readUInt16LE(offset + 5);
+  if (headType !== 0x73 || headSize < RAR4_MAIN_HEADER_MIN_BYTES || offset + headSize > buffer.length) {
+    throw new ConversionFailedError('Invalid RAR archive: missing or truncated main archive header.');
+  }
+  if ((headFlags & 0x0080) !== 0) {
+    throw new ArchiveEncryptedHeaderError('Archive header is encrypted and requires a password to inspect entries.');
+  }
+  return offset + headSize;
+}
+
 async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: AbortSignal): Promise<InspectionBody> {
   // Fast byte-level inspection for RAR header encryption (MHD_PASSWORD flag)
-  if (buffer.length >= 14) {
-    const isRar4 =
-      buffer[0] === 0x52 &&
-      buffer[1] === 0x61 &&
-      buffer[2] === 0x72 &&
-      buffer[3] === 0x21 &&
-      buffer[4] === 0x1a &&
-      buffer[5] === 0x07 &&
-      buffer[6] === 0x00;
-    if (isRar4) {
-      const headType = buffer[9];
-      const headFlags = buffer.readUInt16LE(10);
-      if (headType === 0x73 && (headFlags & 0x0080) !== 0 && !password) {
-        throw new ArchiveEncryptedHeaderError(
-          'Archive header is encrypted and requires a password to inspect entries.'
-        );
-      }
+  if (buffer.length >= 14 && isRar4Buffer(buffer)) {
+    const headType = buffer[9];
+    const headFlags = buffer.readUInt16LE(10);
+    if (headType === 0x73 && (headFlags & 0x0080) !== 0 && !password) {
+      throw new ArchiveEncryptedHeaderError(
+        'Archive header is encrypted and requires a password to inspect entries.'
+      );
     }
   }
 
@@ -534,31 +567,22 @@ async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: Abor
     return await inspectArchiveVia7zCli(buffer, 'rar', p7z, password, signal);
   }
 
-  // Pure TS fallback for RAR inspection
-  if (buffer.length < 14) {
-    throw new ConversionFailedError('Invalid RAR archive: buffer too small');
-  }
-
-  let offset = 7;
-  if (offset + 7 <= buffer.length) {
-    const headType = buffer[offset + 2];
-    const headFlags = buffer.readUInt16LE(offset + 3);
-    const headSize = buffer.readUInt16LE(offset + 5);
-    if (headType === 0x73) {
-      if ((headFlags & 0x0080) !== 0) {
-        throw new ArchiveEncryptedHeaderError('Archive header is encrypted and requires a password to inspect entries.');
-      }
-      offset += headSize;
-    }
-  }
-
+  // Pure TS fallback for RAR4 inspection
+  let offset = readRar4MainHeaderEnd(buffer);
   const entries: ArchiveEntryMetadata[] = [];
   let isArchiveEncrypted = false;
+  let sawEndArc = false;
 
   while (offset + 7 <= buffer.length) {
     const block = readRar4BlockHeader(buffer, offset);
-    if (!block) break;
+    if (!block) {
+      if (entries.length === 0) {
+        throw new ConversionFailedError('Invalid RAR archive: malformed or truncated block header.');
+      }
+      break;
+    }
     if (block.headType === 0x7b) {
+      sawEndArc = true;
       break;
     }
 
@@ -593,6 +617,10 @@ async function inspectRarBuffer(buffer: Buffer, password?: string, signal?: Abor
       if (block.nextOffset <= offset) break;
       offset = block.nextOffset;
     }
+  }
+
+  if (entries.length === 0 && !sawEndArc && offset < buffer.length) {
+    throw new ConversionFailedError('Invalid RAR archive: truncated trailing block data.');
   }
 
   const totalUncompressedBytes = entries.reduce((acc, e) => acc + e.uncompressedSize, 0);
