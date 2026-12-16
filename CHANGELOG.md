@@ -42,4 +42,19 @@ The contents of the first production deploy (`v0.1.0`, a pre-release), summarise
 - Uploads are checked against their detected type, bounded by size, and limited to the session ids the store generated; playlist and reference media inputs are refused, and ffmpeg and ffprobe run in the sandbox.
 - Dependencies are patched for the open advisories, third-party notices ship with the image, and a private vulnerability reporting policy is published.
 
+## [0.11.0] - 2026-12-16
+
+### Added
+
+- Mutation tests covering the archive extraction safety helpers, raising the kill rate from 0/24 to 24/24.
+
+### Changed
+
+- TODO.md is now local-only and no longer tracked in the repository.
+
+### Fixed
+
+- Production review medium issues: anonymous health probes lightened and edge cache headers added to public API responses; the /api-docs/jobs page payload reduced from 2.97 MB to 1.21 MB; sitemap.xml split into an index and 8 chunk files; GET /api/formats now honors the category filter.
+
 [Unreleased]: https://github.com/AquilaXk/filefairy/commits/main
+[0.11.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.11.0
