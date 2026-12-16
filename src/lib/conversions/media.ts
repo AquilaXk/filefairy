@@ -50,6 +50,7 @@ import { readWavPcmInfo } from './wav-header';
 import { assertBmpHeaderWithinLimit, isBmp } from './bmp';
 import { InputPixelLimitError, assertEncodedImageWithinLimit, assertInputPixels } from './image-input-limits';
 import { readPictureFileHead } from './picture-file';
+import { getFormatByExtension } from '../registry';
 import {
   decodeAudioBuffer,
   decodeWav,
@@ -1251,34 +1252,7 @@ export function encodeWebmContainer(
 
 
 function getMimeTypeForMedia(ext: string): string {
-  const map: Record<string, string> = {
-    mp3: 'audio/mpeg',
-    wav: 'audio/wav',
-    aac: 'audio/aac',
-    flac: 'audio/flac',
-    ogg: 'audio/ogg',
-    wma: 'audio/x-ms-wma',
-    m4a: 'audio/mp4',
-    opus: 'audio/opus',
-    aiff: 'audio/x-aiff',
-    mp4: 'video/mp4',
-    webm: 'video/webm',
-    mkv: 'video/x-matroska',
-    avi: 'video/x-msvideo',
-    mov: 'video/quicktime',
-    wmv: 'video/x-ms-wmv',
-    flv: 'video/x-flv',
-    '3gp': 'video/3gpp',
-    gif: 'image/gif',
-    jpg: 'image/jpeg',
-    jpeg: 'image/jpeg',
-    png: 'image/png',
-    webp: 'image/webp',
-    srt: 'application/x-subrip',
-    vtt: 'text/vtt',
-    ass: 'text/x-ssa',
-  };
-  return map[ext.toLowerCase()] || 'application/octet-stream';
+  return getFormatByExtension(ext)?.mimeType ?? 'application/octet-stream';
 }
 
 export {

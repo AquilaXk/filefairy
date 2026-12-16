@@ -431,6 +431,21 @@ describe('audio-only argument construction', () => {
   });
 });
 
+describe('same-format media MIME types', () => {
+  oracleTest('keeps the target MIME type for same-format audio and video conversions', ['ffmpeg'], async () => {
+    const wav = toneAtRate(SAMPLE_RATE);
+    for (const [id, expected] of [['aif', 'audio/x-aiff'], ['aiff', 'audio/x-aiff'], ['ac3', 'audio/ac3']] as const) {
+      const source = await convertToFile(wav, 'wav', id);
+      const result = await convertMedia(fs.readFileSync(source), id, id, {}, 'same');
+      expect(result.mimeType, `${id} -> ${id}`).toBe(expected);
+      expect(result.filename).toBe(`same.${id}`);
+    }
+    const video = input('same-format.mpg', (file) => ffmpeg([...VIDEO_SOURCE, '-c:v', 'mpeg2video', file]));
+    const result = await convertMedia(fs.readFileSync(video), 'mpg', 'mpg', {}, 'same');
+    expect(result.mimeType).toBe('video/mpeg');
+  }, TEST_TIMEOUT_MS);
+});
+
 describe('audio-only conversions decoded with ffmpeg', () => {
   for (const id of IDS) {
     const expected = EXPECTED[id];
