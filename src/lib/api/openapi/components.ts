@@ -317,9 +317,9 @@ export const components = {
       required: ['success', 'count', 'categories', 'formats', 'engines', 'capture'],
       properties: {
         success: { type: 'boolean', const: true },
-        count: { type: 'integer', description: 'Number of formats.' },
+        count: { type: 'integer', description: 'Number of formats in `formats`.' },
         categories: { type: 'array', items: { type: 'object', required: ['id', 'label', 'count'], properties: { id: { type: 'string' }, label: { type: 'string' }, count: { type: 'integer' } } } },
-        formats: { type: 'array', items: { type: 'object', description: 'A format with the target formats it converts to.' } },
+        formats: { type: 'array', items: { type: 'object', description: 'A format with the target formats it converts to; narrowed to the requested `category` when set.' } },
         engines: { type: 'array', items: { $ref: '#/components/schemas/Engine' }, description: 'Every engine of this deployment with its installed version.' },
         capture: {
           type: 'object',

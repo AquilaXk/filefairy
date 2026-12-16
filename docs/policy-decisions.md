@@ -632,6 +632,7 @@ Security
 581. [Split the anonymous health probe from the detailed report and give public OpenAPI responses edge cache headers](#581-split-the-anonymous-health-probe-from-the-detailed-report-and-give-public-openapi-responses-edge-cache-headers)
 582. [Render nested API documentation field lists on demand to shrink the jobs page payload](#582-render-nested-api-documentation-field-lists-on-demand-to-shrink-the-jobs-page-payload)
 583. [Split sitemap.xml into an index with URL-count chunks and cache the files briefly](#583-split-sitemapxml-into-an-index-with-url-count-chunks-and-cache-the-files-briefly)
+584. [Add the category filter to GET /api/formats and document all query filters in OpenAPI](#584-add-the-category-filter-to-get-apiformats-and-document-all-query-filters-in-openapi)
 
 ---
 
@@ -17080,3 +17081,21 @@ Security
   - **Prerendering the sitemap at build time**: Rejected because entry 443 requires the runtime `CAPTURE_WEBSITE_ENABLED` kill-switch to drop capture URLs immediately.
 - **Verified by**: `tests/sitemap-index-split.test.ts`, `tests/seo-robots-sitemap.test.ts`, `tests/i18n-routing.test.ts`, `tests/built-statuses.test.ts`, `tests/page-csp.test.ts`, `tests/oci-deploy.test.ts`, `npm run typecheck`, and local `next build` + `next start` curl measurements of `/sitemap.xml`, `/sitemap/0.xml` and `/sitemap/7.xml`.
 - **Revisit when**: The public catalogue exceeds roughly 100k URLs and needs category-level indexes or multi-level sitemap indexing.
+
+---
+
+## 584. Add the category filter to GET /api/formats and document all query filters in OpenAPI
+
+- **Status**: Implemented, decided 2026-12-16 (QA request: fix four medium findings from the production review).
+- **Decision**:
+  1. **Category filter (`src/app/api/formats/route.ts`)**: Read the optional `category` query parameter, accept the registry's category ids case-insensitively (`image`, `document`, `archive`, `video`, `audio`, `subtitle`, `ebook`, `spreadsheet`, `presentation`, `data`, `vector`, `font`, `cad`), return only that category's formats in `formats` with `count` set to that list's length, and keep `categories` as the complete category list with totals. Apply the category to the sources the `pairs` loop iterates when `source` is omitted, while `source`/`target`/`engine` keep their existing pair selection; an unknown category answers HTTP 400 with the known ids in `categories` and no public cache header.
+  2. **OpenAPI and generated SDKs (`src/lib/api/openapi/paths/conversion.ts`, `src/lib/api/openapi/components.ts`, `sdk/typescript/src/generated`, `sdk/python/filefairy/_generated`)**: Declare `category` as a query parameter with the category enum next to `source`, `target` and `engine`, update the 400 description and the `FormatsResponse.count`/`formats` descriptions, and regenerate the TypeScript and Python SDK models and `get_formats` client parameters.
+- **Why**:
+  - The production review measured `GET /api/formats?category=image` returning `count: 311` (every format) because the handler ignored unknown query parameters while the public docs-site already advertised `category`. The existing `source`, `target` and `engine` filters already worked locally (`source=pdf&target=jpg` returned one pair, `target=jpg` returned 103 pairs, `engine=poppler` returned 376, and unknown values returned 400), so the regression suite now pins all four filters. `count: 50` for `category=image` matches the registry's image category count.
+- **Trade-offs**:
+  - The `category` filter narrows `formats` and `count` (and un-sourced pair iteration) but does not change the complete `categories` summary, so callers still see every category count alongside the filtered list. Case-insensitive input accepts `IMAGE` while OpenAPI documents the lowercase enum ids. The stale `search` mention in the docs-site quick reference remains outside this fix.
+- **Alternatives rejected**:
+  - **Silently ignoring unknown query parameters**: Rejected because the ignored `category` was the reported defect; invalid filters now fail closed with HTTP 400 like unknown `source`/`target`/`engine` values.
+  - **Returning an empty `formats` list for an unknown category**: Rejected because a misspelled category would look like an empty catalogue instead of a client error.
+- **Verified by**: `tests/formats-query-filters.test.ts`, `tests/engine-choice-api.test.ts`, `tests/api.test.ts`, `tests/security-ops-hardening.test.ts`, `tests/api-response-openapi-contract.test.ts`, `tests/api-docs-pages.test.ts`, `tests/openapi-route-parity.test.ts`, `npm run sdk:generate`, `npm run sdk:check`, `npm run typecheck`, and local `next build` + `next start` curl measurement of `GET /api/formats?category=image`.
+- **Revisit when**: The docs-site quick reference needs a `search` filter with its own pagination contract, or format categories become nested hierarchies.

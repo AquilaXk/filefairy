@@ -25,7 +25,7 @@ class FormatsResponse:
     """
     Attributes:
         success (bool):
-        count (int): Number of formats.
+        count (int): Number of formats in `formats`.
         categories (list[FormatsResponseCategoriesItem]):
         formats (list[FormatsResponseFormatsItem]):
         engines (list[Engine]): Every engine of this deployment with its installed version.

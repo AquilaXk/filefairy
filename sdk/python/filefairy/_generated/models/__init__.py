@@ -170,6 +170,7 @@ from .formats_response_capture import FormatsResponseCapture
 from .formats_response_capture_website import FormatsResponseCaptureWebsite
 from .formats_response_categories_item import FormatsResponseCategoriesItem
 from .formats_response_formats_item import FormatsResponseFormatsItem
+from .get_formats_category import GetFormatsCategory
 from .get_formats_engine import GetFormatsEngine
 from .get_preset_v1_response_200 import GetPresetV1Response200
 from .get_quota_usage_response_200 import GetQuotaUsageResponse200
@@ -534,6 +535,7 @@ __all__ = (
     "FormatsResponseCaptureWebsite",
     "FormatsResponseCategoriesItem",
     "FormatsResponseFormatsItem",
+    "GetFormatsCategory",
     "GetFormatsEngine",
     "GetPresetV1Response200",
     "GetQuotaUsageResponse200",

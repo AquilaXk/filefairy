@@ -7,6 +7,7 @@ import httpx2
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.formats_response import FormatsResponse
+from ...models.get_formats_category import GetFormatsCategory
 from ...models.get_formats_engine import GetFormatsEngine
 from ...models.problem_details import ProblemDetails
 from ...types import UNSET, Response, Unset
@@ -14,12 +15,19 @@ from ...types import UNSET, Response, Unset
 
 def _get_kwargs(
     *,
+    category: GetFormatsCategory | Unset = UNSET,
     source: str | Unset = UNSET,
     target: str | Unset = UNSET,
     engine: GetFormatsEngine | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
+
+    json_category: str | Unset = UNSET
+    if not isinstance(category, Unset):
+        json_category = category.value
+
+    params["category"] = json_category
 
     params["source"] = source
 
@@ -75,6 +83,7 @@ def _build_response(
 def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
+    category: GetFormatsCategory | Unset = UNSET,
     source: str | Unset = UNSET,
     target: str | Unset = UNSET,
     engine: GetFormatsEngine | Unset = UNSET,
@@ -82,15 +91,18 @@ def sync_detailed(
     """List Supported Formats and Engines
 
      Returns all supported file formats, categories, and conversion targets, and the engines of this
-    deployment with their installed versions and `default`/`latest` flags. With `source`, `target` or
-    `engine` it also lists, for each pair they select, the engines that convert it: the id to send as
-    `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and
-    default `version` to send as `options.engineVersion`, whether the engine is the default for the pair
-    (the one that runs when a request names none) and whether its program is installed. Only the engines
-    a pair really has are listed; a pair that one program or the in-process converter alone converts
-    lists that one.
+    deployment with their installed versions and `default`/`latest` flags. `category` narrows the
+    returned `formats` list and its `count` to one category, and when `source` is omitted, the pairs
+    iterate only that category's sources; `categories` keeps every category count. With `source`,
+    `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id
+    to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and
+    `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the
+    default for the pair (the one that runs when a request names none) and whether its program is
+    installed. Only the engines a pair really has are listed; a pair that one program or the in-process
+    converter alone converts lists that one.
 
     Args:
+        category (GetFormatsCategory | Unset):  Example: image.
         source (str | Unset):  Example: docx.
         target (str | Unset):  Example: pdf.
         engine (GetFormatsEngine | Unset):
@@ -104,6 +116,7 @@ def sync_detailed(
     """
 
     kwargs = _get_kwargs(
+        category=category,
         source=source,
         target=target,
         engine=engine,
@@ -119,6 +132,7 @@ def sync_detailed(
 def sync(
     *,
     client: AuthenticatedClient | Client,
+    category: GetFormatsCategory | Unset = UNSET,
     source: str | Unset = UNSET,
     target: str | Unset = UNSET,
     engine: GetFormatsEngine | Unset = UNSET,
@@ -126,15 +140,18 @@ def sync(
     """List Supported Formats and Engines
 
      Returns all supported file formats, categories, and conversion targets, and the engines of this
-    deployment with their installed versions and `default`/`latest` flags. With `source`, `target` or
-    `engine` it also lists, for each pair they select, the engines that convert it: the id to send as
-    `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and
-    default `version` to send as `options.engineVersion`, whether the engine is the default for the pair
-    (the one that runs when a request names none) and whether its program is installed. Only the engines
-    a pair really has are listed; a pair that one program or the in-process converter alone converts
-    lists that one.
+    deployment with their installed versions and `default`/`latest` flags. `category` narrows the
+    returned `formats` list and its `count` to one category, and when `source` is omitted, the pairs
+    iterate only that category's sources; `categories` keeps every category count. With `source`,
+    `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id
+    to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and
+    `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the
+    default for the pair (the one that runs when a request names none) and whether its program is
+    installed. Only the engines a pair really has are listed; a pair that one program or the in-process
+    converter alone converts lists that one.
 
     Args:
+        category (GetFormatsCategory | Unset):  Example: image.
         source (str | Unset):  Example: docx.
         target (str | Unset):  Example: pdf.
         engine (GetFormatsEngine | Unset):
@@ -149,6 +166,7 @@ def sync(
 
     return sync_detailed(
         client=client,
+        category=category,
         source=source,
         target=target,
         engine=engine,
@@ -158,6 +176,7 @@ def sync(
 async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
+    category: GetFormatsCategory | Unset = UNSET,
     source: str | Unset = UNSET,
     target: str | Unset = UNSET,
     engine: GetFormatsEngine | Unset = UNSET,
@@ -165,15 +184,18 @@ async def asyncio_detailed(
     """List Supported Formats and Engines
 
      Returns all supported file formats, categories, and conversion targets, and the engines of this
-    deployment with their installed versions and `default`/`latest` flags. With `source`, `target` or
-    `engine` it also lists, for each pair they select, the engines that convert it: the id to send as
-    `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and
-    default `version` to send as `options.engineVersion`, whether the engine is the default for the pair
-    (the one that runs when a request names none) and whether its program is installed. Only the engines
-    a pair really has are listed; a pair that one program or the in-process converter alone converts
-    lists that one.
+    deployment with their installed versions and `default`/`latest` flags. `category` narrows the
+    returned `formats` list and its `count` to one category, and when `source` is omitted, the pairs
+    iterate only that category's sources; `categories` keeps every category count. With `source`,
+    `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id
+    to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and
+    `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the
+    default for the pair (the one that runs when a request names none) and whether its program is
+    installed. Only the engines a pair really has are listed; a pair that one program or the in-process
+    converter alone converts lists that one.
 
     Args:
+        category (GetFormatsCategory | Unset):  Example: image.
         source (str | Unset):  Example: docx.
         target (str | Unset):  Example: pdf.
         engine (GetFormatsEngine | Unset):
@@ -187,6 +209,7 @@ async def asyncio_detailed(
     """
 
     kwargs = _get_kwargs(
+        category=category,
         source=source,
         target=target,
         engine=engine,
@@ -200,6 +223,7 @@ async def asyncio_detailed(
 async def asyncio(
     *,
     client: AuthenticatedClient | Client,
+    category: GetFormatsCategory | Unset = UNSET,
     source: str | Unset = UNSET,
     target: str | Unset = UNSET,
     engine: GetFormatsEngine | Unset = UNSET,
@@ -207,15 +231,18 @@ async def asyncio(
     """List Supported Formats and Engines
 
      Returns all supported file formats, categories, and conversion targets, and the engines of this
-    deployment with their installed versions and `default`/`latest` flags. With `source`, `target` or
-    `engine` it also lists, for each pair they select, the engines that convert it: the id to send as
-    `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and
-    default `version` to send as `options.engineVersion`, whether the engine is the default for the pair
-    (the one that runs when a request names none) and whether its program is installed. Only the engines
-    a pair really has are listed; a pair that one program or the in-process converter alone converts
-    lists that one.
+    deployment with their installed versions and `default`/`latest` flags. `category` narrows the
+    returned `formats` list and its `count` to one category, and when `source` is omitted, the pairs
+    iterate only that category's sources; `categories` keeps every category count. With `source`,
+    `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id
+    to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and
+    `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the
+    default for the pair (the one that runs when a request names none) and whether its program is
+    installed. Only the engines a pair really has are listed; a pair that one program or the in-process
+    converter alone converts lists that one.
 
     Args:
+        category (GetFormatsCategory | Unset):  Example: image.
         source (str | Unset):  Example: docx.
         target (str | Unset):  Example: pdf.
         engine (GetFormatsEngine | Unset):
@@ -231,6 +258,7 @@ async def asyncio(
     return (
         await asyncio_detailed(
             client=client,
+            category=category,
             source=source,
             target=target,
             engine=engine,

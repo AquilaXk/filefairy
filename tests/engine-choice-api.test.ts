@@ -720,7 +720,7 @@ describe('the OpenAPI document', () => {
     expect(problem).toContain('engine_not_offered');
     expect(problem).toContain('engine_version_unavailable');
     const formats = spec.paths['/api/formats'].get;
-    expect(formats.parameters.map((p: { name: string }) => p.name)).toEqual(['source', 'target', 'engine']);
+    expect(formats.parameters.map((p: { name: string }) => p.name)).toEqual(['category', 'source', 'target', 'engine']);
     expect(spec.components.schemas.Engine.properties.id.enum).toContain('libreoffice');
     expect(spec.components.schemas.EngineVersion).toMatchObject({
       type: 'object',

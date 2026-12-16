@@ -142,7 +142,7 @@ export interface paths {
         };
         /**
          * List Supported Formats and Engines
-         * @description Returns all supported file formats, categories, and conversion targets, and the engines of this deployment with their installed versions and `default`/`latest` flags. With `source`, `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the default for the pair (the one that runs when a request names none) and whether its program is installed. Only the engines a pair really has are listed; a pair that one program or the in-process converter alone converts lists that one.
+         * @description Returns all supported file formats, categories, and conversion targets, and the engines of this deployment with their installed versions and `default`/`latest` flags. `category` narrows the returned `formats` list and its `count` to one category, and when `source` is omitted, the pairs iterate only that category's sources; `categories` keeps every category count. With `source`, `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the default for the pair (the one that runs when a request names none) and whether its program is installed. Only the engines a pair really has are listed; a pair that one program or the in-process converter alone converts lists that one.
          */
         get: operations["getFormats"];
         put?: never;
@@ -2398,7 +2398,7 @@ export interface components {
         FormatsResponse: {
             /** @constant */
             success: true;
-            /** @description Number of formats. */
+            /** @description Number of formats in `formats`. */
             count: number;
             categories: {
                 id: string;
@@ -4102,6 +4102,8 @@ export interface operations {
     getFormats: {
         parameters: {
             query?: {
+                /** @description Format category id: keeps only formats of this category in `formats` and `count` (and the pairs considered when `source` is unset). */
+                category?: "image" | "document" | "archive" | "video" | "audio" | "subtitle" | "ebook" | "spreadsheet" | "presentation" | "data" | "vector" | "font" | "cad";
                 /** @description Source format extension: lists the engines of each target of this format. */
                 source?: string;
                 /** @description Target format extension: with `source`, one pair; alone, every source that converts to it. */
@@ -4124,7 +4126,7 @@ export interface operations {
                     "application/json": components["schemas"]["FormatsResponse"];
                 };
             };
-            /** @description A `source`, `target` or `engine` that names no format or engine (an unknown engine answers with the known ids in `engines`). */
+            /** @description A `category` that names no category (the answer lists the known ids in `categories`), or a `source`, `target` or `engine` that names no format or engine (an unknown engine answers with the known ids in `engines`). */
             400: {
                 headers: {
                     [name: string]: unknown;

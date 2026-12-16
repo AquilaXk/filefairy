@@ -35,6 +35,7 @@ import { SYNC_CONVERSION_MAX_BYTES } from '@/lib/api/file-size-limit';
 import { formatBytes } from '@/lib/format-bytes';
 import { ENGINE_UNAVAILABLE_PROBLEM_TYPE } from '@/lib/api/problem-details';
 import { ENGINE_IDS } from '@/lib/conversions/engine-ids';
+import { CATEGORY_ORDER } from '@/lib/registry';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 
 const ENGINE_UNAVAILABLE_DESCRIPTION = `The pair needs a native engine that is not installed on this deployment (problem type \`${ENGINE_UNAVAILABLE_PROBLEM_TYPE}\`; quota reservation rolled back).${PDFA_ENGINE_NOTE}`;
@@ -509,11 +510,13 @@ export const conversionPaths = {
       summary: 'List Supported Formats and Engines',
       description:
         'Returns all supported file formats, categories, and conversion targets, and the engines of this deployment with their installed versions and `default`/`latest` flags. ' +
+        '`category` narrows the returned `formats` list and its `count` to one category, and when `source` is omitted, the pairs iterate only that category\'s sources; `categories` keeps every category count. ' +
         'With `source`, `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the default for the pair (the one that runs when a request names none) and whether its program is installed. ' +
         'Only the engines a pair really has are listed; a pair that one program or the in-process converter alone converts lists that one.',
       operationId: 'getFormats',
       security: PUBLIC_ACCESS,
       parameters: [
+        { name: 'category', in: 'query', required: false, schema: { type: 'string', enum: [...CATEGORY_ORDER], example: 'image' }, description: 'Format category id: keeps only formats of this category in `formats` and `count` (and the pairs considered when `source` is unset).' },
         { name: 'source', in: 'query', required: false, schema: { type: 'string', example: 'docx' }, description: 'Source format extension: lists the engines of each target of this format.' },
         { name: 'target', in: 'query', required: false, schema: { type: 'string', example: 'pdf' }, description: 'Target format extension: with `source`, one pair; alone, every source that converts to it.' },
         { name: 'engine', in: 'query', required: false, schema: { type: 'string', enum: [...ENGINE_IDS] }, description: 'Keeps the pairs that list this engine.' },
@@ -523,7 +526,7 @@ export const conversionPaths = {
           description: 'Dictionary of supported format definitions, the engines of the deployment and, when asked, the engines of each selected pair.',
           content: { 'application/json': { schema: { $ref: '#/components/schemas/FormatsResponse' } } },
         },
-        '400': createProblemResponse('A `source`, `target` or `engine` that names no format or engine (an unknown engine answers with the known ids in `engines`).'),
+        '400': createProblemResponse('A `category` that names no category (the answer lists the known ids in `categories`), or a `source`, `target` or `engine` that names no format or engine (an unknown engine answers with the known ids in `engines`).'),
       },
     },
   },

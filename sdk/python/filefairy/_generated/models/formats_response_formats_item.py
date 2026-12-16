@@ -12,7 +12,7 @@ T = TypeVar("T", bound="FormatsResponseFormatsItem")
 
 @_attrs_define
 class FormatsResponseFormatsItem:
-    """A format with the target formats it converts to."""
+    """A format with the target formats it converts to; narrowed to the requested `category` when set."""
 
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
