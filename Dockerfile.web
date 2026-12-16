@@ -74,7 +74,7 @@ COPY package*.json ./
 # The date of the last Debian security refresh. The registry layer cache otherwise keeps the packages of the build that made it, so a
 # fixed package (an OpenSSL update the image scan reports as HIGH) reaches the image only when this date moves: raise it to the day of the
 # fix whenever the scan of the image fails on a Debian package that has a fixed version.
-ARG SECURITY_UPDATES=2026-12-08
+ARG SECURITY_UPDATES=2026-12-17
 RUN echo "security updates of ${SECURITY_UPDATES}" \
     && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
