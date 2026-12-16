@@ -231,6 +231,13 @@ describe('the private worker and web packages', () => {
     const licensing = read('docs/licensing.md');
     expect(licensing).toMatch(/images are private/i);
     expect(licensing).toMatch(/complete corresponding source/);
-    expect(read('TODO.md')).not.toMatch(/Decide how the source and relinking terms of GNU MP/);
+    const policy = read('docs/policy-decisions.md');
+    expect(policy).toMatch(/^## 389\. The worker and web images are private packages/m);
+    expect(policy).toMatch(
+      /The open TODO line about the source and relinking terms of GNU MP and the GPL-2\.0-or-later Haskell packages of pandoc is removed, since those terms bind a recipient of the program and there is none\./
+    );
+    expect(policy).toMatch(
+      /A private package that only our own jobs read keeps the programs inside our own service\./
+    );
   });
 });
