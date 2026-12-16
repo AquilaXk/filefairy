@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { assertWorkbookFitsXls } from '../src/lib/conversions/office/xls-limits';
+import { parseAllXlsxWorksheets } from '../src/lib/conversions/office';
 import { writeXlsx } from '../src/lib/conversions/xlsx-writer';
 import { ConversionFailedError, SheetLimitError } from '../src/lib/types';
 
@@ -96,5 +97,14 @@ describe('the .xls bounds of the sheets an office suite opens', () => {
     const failure = await assertWorkbookFitsXls(await bytes(zip)).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ConversionFailedError);
     expect((failure as Error).message).toBe(`The workbook lists a sheet at "${SHEET_PART}", which is not in the package, so it cannot be checked against the .xls bounds.`);
+  });
+
+  it('ignore a named sheet whose empty relationship id and implied part are absent', async () => {
+    const zip = await workbook(3);
+    const book = await zip.file('xl/workbook.xml')!.async('text');
+    zip.file('xl/workbook.xml', book.replace('</sheets>', '<sheet name="Module" sheetId="2" r:id=""/></sheets>'));
+    await expect(assertWorkbookFitsXls(await bytes(zip))).resolves.toBeUndefined();
+    const [sheet] = await parseAllXlsxWorksheets(await bytes(zip));
+    expect(sheet.name).toBe('Sheet1');
   });
 });

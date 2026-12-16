@@ -63,18 +63,20 @@ function withoutRepeatedDirectory(zip: ZipArchiveLike, directory: string, resolv
   return zip.file(fromRoot) === null ? resolved : fromRoot;
 }
 
-/** The relationship id of a `sheet`: `r:id`, or the attribute of that name under another prefix for the relationships namespace. */
+/** The relationship id of a `sheet`: `r:id`, or the attribute of that name under another prefix for the relationships namespace. An empty value names no relationship. */
 function relationshipIdOf(attrs: SafeXmlElement['attrs']): string | undefined {
-  if (attrs['r:id'] !== undefined) return attrs['r:id'];
+  const direct = attrs['r:id'];
+  if (direct !== undefined) return direct === '' ? undefined : direct;
   const other = Object.keys(attrs).find((key) => key.endsWith(':id') && key !== 'xml:id');
-  return other === undefined ? undefined : attrs[other];
+  const value = other === undefined ? undefined : attrs[other];
+  return value === '' ? undefined : value;
 }
 
 /**
  * The worksheets of an XLSX package as the reader finds them, which is where every other check of a workbook's sheets must look.
  * The workbook is the part the root relationships name as the office document (`xl/workbook.xml` when they name none), and each
  * `sheet` of it, in order, is at the part its relationship id names in the relationships of the workbook, resolved against the
- * workbook's directory, or at the part its position implies when it has none. A part is listed once, at its first sheet. When the
+ * workbook's directory, or at the part its position implies when it has none and that part is in the package. A part is listed once, at its first sheet. When the
  * workbook lists no named sheet, the `xl/worksheets/sheetN.xml` parts are taken in number order. A workbook with more than
  * `WORKBOOK_MAX_SHEETS` sheets is refused (413); a package without a worksheet is for the caller to refuse. The reader skips a sheet without a name, so that
  * its output is the same as before; the part of such a sheet that has a relationship is returned apart, for the checks that must
@@ -105,7 +107,9 @@ export async function discoverXlsxSheets(zip: ZipArchiveLike, readOptions: OpcRe
       const target = rId === undefined ? undefined : targets.get(rId)?.target;
       if (!name && target === undefined) continue;
       if (name) named += 1;
-      const path = target === undefined ? resolveZipPath(directory, `worksheets/sheet${named}.xml`) : withoutRepeatedDirectory(zip, directory, target);
+      const impliedPath = target === undefined;
+      const path = impliedPath ? resolveZipPath(directory, `worksheets/sheet${named}.xml`) : withoutRepeatedDirectory(zip, directory, target);
+      if (impliedPath && zip.file(path) === null) continue;
       if (listed.has(path)) continue;
       listed.add(path);
       if (name) sheets.push({ name, path });
