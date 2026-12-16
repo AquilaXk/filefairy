@@ -317,6 +317,11 @@ export interface RecognizedPage {
    * read the page.
    */
   tesseractQuality?: number | null;
+  /**
+   * Tesseract's chosen reading when the ONNX second reading replaced it in `result`, so callers that compare both engines of one
+   * page do not run Tesseract again; left out when `result` is Tesseract's own reading.
+   */
+  tesseractResult?: OcrResult;
   /** True when `preferOnnx` was requested for this page and the ONNX helper was unavailable or failed, so Tesseract read it instead. */
   onnxDeclined?: boolean;
   /** How the page was prepared for the reading that was kept. */
@@ -648,7 +653,7 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
     const tesseractQuality = tesseractPageQuality(plain);
     if (attempt.onnxSecondReading && plain.uncoveredRuledTable) {
       const onnxPage = await readSecondTimeWithOnnx(attempt.onnxSecondReading, plain.page, signal);
-      if (onnxPage) return { ...onnxPage, tesseractQuality };
+      if (onnxPage) return { ...onnxPage, tesseractQuality, tesseractResult: plain.page.result };
     }
     return { ...plain.page, tesseractQuality };
   }
@@ -681,7 +686,7 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
     (readingQuality(best.page.result) < OCR_ONNX_RESCUE_QUALITY || best.uncoveredRuledTable)
   ) {
     const onnxPage = await readSecondTimeWithOnnx(attempt.onnxSecondReading, best.page, signal);
-    if (onnxPage) return { ...onnxPage, tesseractQuality };
+    if (onnxPage) return { ...onnxPage, tesseractQuality, tesseractResult: best.page.result };
   }
   return { ...best.page, tesseractQuality };
 }

@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
 import { readManifest } from '../bench/realworld/manifest';
 import { recognizePage, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
@@ -100,11 +101,18 @@ function extractPageGroundTruth(xml: string, page: number): string[] {
   return cells;
 }
 
-function renderPageGray(pdfPath: string, page: number, dir: string, id: string): { png: Buffer; pgm: Buffer } {
-  const stem = path.join(dir, id);
-  execFileSync('pdftoppm', ['-r', '200', '-gray', '-png', '-singlefile', '-f', String(page), '-l', String(page), pdfPath, stem], { stdio: 'pipe' });
-  execFileSync('pdftoppm', ['-r', '200', '-gray', '-singlefile', '-f', String(page), '-l', String(page), pdfPath, stem], { stdio: 'pipe' });
-  return { png: fs.readFileSync(`${stem}.png`), pgm: fs.readFileSync(`${stem}.pgm`) };
+const execFileAsync = promisify(execFile);
+
+async function renderPageGray(pdfPath: string, page: number, dir: string, id: string): Promise<{ png: Buffer; pgm: Buffer }> {
+  const pngStem = path.join(dir, `${id}-png`);
+  const pgmStem = path.join(dir, `${id}-pgm`);
+  const range = ['-f', String(page), '-l', String(page), pdfPath];
+  // The PNG and the Netpbm image of one page are independent renders; running them together avoids blocking the event loop twice.
+  await Promise.all([
+    execFileAsync('pdftoppm', ['-r', '200', '-gray', '-png', '-singlefile', ...range, pngStem]),
+    execFileAsync('pdftoppm', ['-r', '200', '-gray', '-singlefile', ...range, pgmStem]),
+  ]);
+  return { png: fs.readFileSync(`${pngStem}.png`), pgm: fs.readFileSync(`${pgmStem}.pgm`) };
 }
 
 afterAll(async () => {
@@ -172,13 +180,16 @@ describe.skipIf(toolsMissing || engMissing)('real bordered-table OCR evaluation'
           expect(cells.length, `${page.id} cell count`).toBe(page.cellCount);
           const truth = cells.join('\n');
 
-          const { png, pgm } = renderPageGray(pdfPath, page.page, renderDir, page.id);
+          const { png, pgm } = await renderPageGray(pdfPath, page.page, renderDir, page.id);
           // Every page in the manifest must contain a real ruled table grid when no words cover it.
           expect(hasUncoveredRuledTableInk(pgm, []), `${page.id} has ruled table grid`).toBe(true);
 
-          const tess = await recognizePage(png, 'eng', { detectOrientation: false, enginePath: 'wasm' });
-          const recall = wordRecall(truth, tess.result.text);
-          const triggered = hasUncoveredRuledTableInk(pgm, tess.result.lineBlocks ?? []);
+          // The product call reads the page with Tesseract and, when the ruled-table trigger or the score asks for it, reads it
+          // again with ONNX. The Tesseract reading is kept on the page, so the Tesseract-only measurement does not run it twice.
+          const prod = await recognizePage(png, 'eng', { detectOrientation: false });
+          const tesseract = prod.tesseractResult ?? prod.result;
+          const recall = wordRecall(truth, tesseract.text);
+          const triggered = hasUncoveredRuledTableInk(pgm, tesseract.lineBlocks ?? []);
           tessRecallSum += recall;
 
           const isSevereDrop = recall < 0.75;
@@ -196,7 +207,6 @@ describe.skipIf(toolsMissing || engMissing)('real bordered-table OCR evaluation'
           ).toBe(page.expectRuledTrigger);
 
           if (onnxAvailable) {
-            const prod = await recognizePage(png, 'eng', { detectOrientation: false });
             const prodRecall = wordRecall(truth, prod.result.text);
             productRecallSum += prodRecall;
             if (isSevereDrop) productSevereRecallSum += prodRecall;

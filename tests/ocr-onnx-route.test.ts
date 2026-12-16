@@ -294,12 +294,16 @@ describe('choosing the ONNX recognizer for the rest of an English document', () 
     const blankRead = await recognizePage(blank, 'eng', { detectOrientation: false, rescue: allowing });
     expect(blankRead.enginePath).not.toBe('onnx');
     expect(blankRead.tesseractQuality).toBeNull();
+    expect(blankRead.tesseractResult).toBeUndefined();
 
     const grid = await ruledGridPage();
     const gridRescued = await recognizePage(grid, 'eng', { detectOrientation: false, rescue: allowing });
     expect(gridRescued.enginePath).toBe('onnx');
     expect(gridRescued.tesseractQuality).not.toBeNull();
     expect(gridRescued.tesseractQuality).toBeLessThan(0.6);
+    expect(gridRescued.tesseractResult).toBeDefined();
+    expect(gridRescued.tesseractResult).not.toBe(gridRescued.result);
+    expect(gridRescued.tesseractResult?.language).toBe('eng');
   });
 
   it('reads directly with ONNX when preferOnnx is set, and falls back quietly once without a duplicate rescue call', async () => {
