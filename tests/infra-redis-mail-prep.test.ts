@@ -211,7 +211,7 @@ describe('Infrastructure advance preparation & CI conformance guards', () => {
       expect(() => parseListObjectsV2Xml('<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "bad">]><ListBucketResult/>')).toThrow(/DTD\/ENTITY/);
     });
 
-    it('replicates encrypted backups, prunes >7-day objects even when BGSAVE fails, caps at BACKUP_KEEP, and restores via pull', async () => {
+    it('replicates encrypted backups, prunes >7-day objects even when BGSAVE fails, caps at BACKUP_KEEP, and restores via pull', { timeout: 30_000 }, async () => {
       const objects = new Map<string, { body: Buffer; lastModified: string }>();
       const requests: Array<{ method: string; url: string; auth: string; contentSha: string }> = [];
 

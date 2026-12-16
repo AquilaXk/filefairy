@@ -467,6 +467,25 @@ describe('the backup schedule and the retention promise', () => {
     for (const text of ['7 days', 'every 6 hours', 'within 2 days', 'BGREWRITEAOF', 'redis-backup.sh']) expect(entry, text).toContain(text);
   });
 
+  it('records that the privacy storage location notice covers the off-host bucket and keeps enabling opt-in through the host env secret', () => {
+    const privacyEn = read('docs/legal/privacy.en.md');
+    const privacyKo = read('docs/legal/privacy.ko.md');
+    const legalDocuments = read('src/lib/legal/documents.ts');
+    const allowlist = read('deploy/oci/env-allowlist.txt').split('\n');
+    const legalVersion = /LEGAL_TEXTS_VERSION = '(\d{4}-\d{2}-\d{2})'/.exec(legalDocuments)?.[1] ?? '';
+    expect(legalVersion >= '2026-12-08').toBe(true);
+    expect(privacyEn).toContain('encrypted off-host copy (AES-256-GCM) in Oracle Cloud Infrastructure Object Storage in Seoul, Republic of Korea');
+    expect(privacyEn).toContain('deleted at the latest 7 days after it was made');
+    expect(privacyKo).toContain('대한민국 서울 리전의 Oracle Cloud Infrastructure Object Storage에 암호화(AES-256-GCM)된 사본');
+    expect(privacyKo).toContain('만든 때부터 늦어도 7일 뒤 삭제');
+    expect(doc).toContain('The precondition of policy entry 326 is met');
+    expect(doc).toContain('With `REDIS_BACKUP_OFFHOST_ENABLED=true` in the `EASYCONVERT_ENV` secret');
+    expect(doc).toContain('Without the flag no off-host copy is written');
+    expect(doc).not.toContain('enable it only on or after');
+    expect(doc).not.toContain('off by default');
+    expect(allowlist).toContain('REDIS_BACKUP_OFFHOST_ENABLED');
+  });
+
   it('keeps no password in any file it adds', () => {
     for (const text of [script, timer, service, doc]) expect(text).not.toMatch(/(?:PASSWORD|SECRET|KEK|PEPPER)=[A-Za-z0-9+/]{12,}/);
   });
