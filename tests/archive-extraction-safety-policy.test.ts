@@ -426,19 +426,24 @@ describe('toArchiveFailure classification', () => {
     const listFailure = toArchiveFailure(failed, 'RAR archive', 'list', LIMITS, false, context);
     expect(listFailure).toBeInstanceOf(UnreadableArchiveError);
     expect(listFailure).not.toBeInstanceOf(UnopenableArchiveError);
-    expect((listFailure as Error).message).toContain('multi-volume set');
+    expect((listFailure as Error).message).toBe(
+      'Could not read the archive: it is the first part of a multi-volume set and the other parts are not part of the upload; upload all parts together as one archive.'
+    );
 
     const extractFailure = toArchiveFailure(failed, 'RAR archive', 'extract', LIMITS, false, context);
     expect(extractFailure).toBeInstanceOf(UnopenableArchiveError);
-    expect((extractFailure as Error).message).toContain('malformed or unsupported');
-    expect((extractFailure as Error).message).not.toContain('multi-volume set');
+    expect((extractFailure as Error).message).toBe(
+      'Could not read the archive: 7-Zip rejected the RAR archive as malformed or unsupported (exit code 2).'
+    );
   });
 
   it('reports a damaged entry from the tool stderr instead of a generic refusal', () => {
     const damaged = new SandboxedProcessError('7z failed', 2, 'ERROR: Data Error : broken.bin\n');
     const refusal = toArchiveFailure(damaged, LABEL, 'extract', LIMITS, false);
     expect(refusal).toBeInstanceOf(UnreadableArchiveError);
-    expect((refusal as Error).message).toContain("the data of 'broken.bin' is damaged");
+    expect((refusal as Error).message).toBe(
+      "Could not read the archive: the data of 'broken.bin' is damaged (7-Zip reports a data error)."
+    );
   });
 
   it('reports an unsupported method only for an entry named by the listing', () => {
@@ -447,13 +452,18 @@ describe('toArchiveFailure classification', () => {
 
     const unsupported = toArchiveFailure(failed, LABEL, 'extract', LIMITS, false, { archivePath: '/tmp/a.zip', listing });
     expect(unsupported).toBeInstanceOf(UnsupportedArchiveMethodError);
-    expect((unsupported as Error).message).toContain('BZIP3');
+    expect((unsupported as Error).message).toBe(
+      "Could not read the archive: the data of 'packed.bin' uses the compression method BZIP3, which this 7-Zip build does not decode."
+    );
 
     const unknownEntry = toArchiveFailure(failed, LABEL, 'extract', LIMITS, false, {
       archivePath: '/tmp/a.zip',
       listing: [makeEntry({ path: 'other.bin', sizeBytes: 10, method: 'BZIP3' })],
     });
     expect(unknownEntry).toBeInstanceOf(UnopenableArchiveError);
+    expect((unknownEntry as Error).message).toBe(
+      'Could not read the archive: 7-Zip rejected the ZIP archive as malformed or unsupported (exit code 2).'
+    );
   });
 });
 
