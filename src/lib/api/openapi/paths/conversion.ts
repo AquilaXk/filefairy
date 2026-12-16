@@ -467,8 +467,8 @@ export const conversionPaths = {
           name: 'timeout',
           in: 'query',
           required: false,
-          schema: { type: 'number', default: 30, minimum: 0.05, maximum: 120 },
-          description: 'Maximum seconds to wait for job completion (default 30, max 120).',
+          schema: { type: 'number', default: 30, minimum: 0.05, maximum: 90 },
+          description: 'Maximum seconds to wait for job completion (default 30, max 90).',
         },
       ],
       responses: {

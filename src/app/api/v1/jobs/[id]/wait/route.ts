@@ -4,33 +4,20 @@ import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { withQueueErrors } from '@/lib/api/queue-error-response';
 import { isTerminalJobStatus, readAuthorizedJobStatus } from '@/lib/api/job-status-view';
+import { conversionQueue } from '@/lib/queue/conversion-queue';
+import { createJobTelemetryWakeup } from '@/lib/queue/job-telemetry';
 
 export const dynamic = 'force-dynamic';
 
 const DEFAULT_WAIT_TIMEOUT_SECONDS = 30;
 const MIN_WAIT_TIMEOUT_SECONDS = 0.05;
-const MAX_WAIT_TIMEOUT_SECONDS = 120;
-const INITIAL_POLL_INTERVAL_MS = 50;
-const STEADY_POLL_INTERVAL_MS = 150;
-const FAST_POLL_WINDOW_MS = 500;
+/** Below the CDN's 100 s first-byte timeout, with headroom for edge and origin latency. */
+const MAX_WAIT_TIMEOUT_SECONDS = 90;
+/** Terminal telemetry wakes the waiter; this coarse poll only catches missed events and graph jobs. */
+const FALLBACK_POLL_INTERVAL_MS = 2_000;
 
 interface RouteContext {
   params: Promise<{ id: string }>;
-}
-
-function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 function parseTimeoutSeconds(raw: string | null): { ok: true; seconds: number } | { ok: false; detail: string } {
@@ -80,47 +67,46 @@ async function waitForJob(req: NextRequest, context: RouteContext): Promise<Next
   }
 
   const timeoutMs = Math.round(parsedTimeout.seconds * 1000);
-  const startedAt = Date.now();
-  const deadlineAt = startedAt + timeoutMs;
+  const deadlineAt = Date.now() + timeoutMs;
+  const wakeup = createJobTelemetryWakeup(conversionQueue, jobId);
 
-  let lastView = await readAuthorizedJobStatus(jobId, auth.user.id, instanceUri);
-  if (!lastView.ok) {
-    return withRateLimitHeaders(lastView.response, auth.rateLimit);
-  }
-  if (isTerminalJobStatus(lastView.status)) {
-    return withRateLimitHeaders(NextResponse.json(lastView.payload), auth.rateLimit);
-  }
-
-  while (!req.signal.aborted) {
-    const now = Date.now();
-    const remainingMs = deadlineAt - now;
-    if (remainingMs <= 0) break;
-
-    const stepMs = Math.min(
-      remainingMs,
-      now - startedAt < FAST_POLL_WINDOW_MS ? INITIAL_POLL_INTERVAL_MS : STEADY_POLL_INTERVAL_MS
-    );
-    await sleepAbortable(stepMs, req.signal);
-    if (req.signal.aborted) break;
-
-    lastView = await readAuthorizedJobStatus(jobId, auth.user.id, instanceUri);
+  try {
+    let lastView = await readAuthorizedJobStatus(jobId, auth.user.id, instanceUri);
     if (!lastView.ok) {
       return withRateLimitHeaders(lastView.response, auth.rateLimit);
     }
     if (isTerminalJobStatus(lastView.status)) {
       return withRateLimitHeaders(NextResponse.json(lastView.payload), auth.rateLimit);
     }
-  }
 
-  if (req.signal.aborted) {
+    while (!req.signal.aborted) {
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) break;
+
+      await wakeup.waitForChange(Math.min(remainingMs, FALLBACK_POLL_INTERVAL_MS), req.signal);
+      if (req.signal.aborted) break;
+
+      lastView = await readAuthorizedJobStatus(jobId, auth.user.id, instanceUri);
+      if (!lastView.ok) {
+        return withRateLimitHeaders(lastView.response, auth.rateLimit);
+      }
+      if (isTerminalJobStatus(lastView.status)) {
+        return withRateLimitHeaders(NextResponse.json(lastView.payload), auth.rateLimit);
+      }
+    }
+
+    if (req.signal.aborted) {
+      return withRateLimitHeaders(
+        createProblemDetailsResponse(499, 'Client aborted while waiting for job completion.', instanceUri, 'Client Closed Request'),
+        auth.rateLimit
+      );
+    }
+
     return withRateLimitHeaders(
-      createProblemDetailsResponse(499, 'Client aborted while waiting for job completion.', instanceUri, 'Client Closed Request'),
+      NextResponse.json({ ...lastView.payload, timedOut: true }, { status: 202 }),
       auth.rateLimit
     );
+  } finally {
+    wakeup.unsubscribe();
   }
-
-  return withRateLimitHeaders(
-    NextResponse.json({ ...lastView.payload, timedOut: true }, { status: 202 }),
-    auth.rateLimit
-  );
 }

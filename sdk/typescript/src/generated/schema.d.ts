@@ -4024,7 +4024,7 @@ export interface operations {
     waitForJobV1: {
         parameters: {
             query?: {
-                /** @description Maximum seconds to wait for job completion (default 30, max 120). */
+                /** @description Maximum seconds to wait for job completion (default 30, max 90). */
                 timeout?: number;
             };
             header?: never;

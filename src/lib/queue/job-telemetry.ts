@@ -33,6 +33,58 @@ export const TERMINAL_TELEMETRY_EVENTS: ReadonlySet<JobTelemetryEvent['event']> 
   'cancelled',
 ]);
 
+export interface JobTelemetryWakeup {
+  waitForChange(ms: number, signal: AbortSignal): Promise<void>;
+  unsubscribe(): void;
+}
+
+/**
+ * Wakes a waiter on the terminal telemetry events of `jobId`. Subscribe before reading the job state, so a terminal
+ * event emitted while that read is in flight still wakes the next wait.
+ */
+export function createJobTelemetryWakeup<T = unknown, R = unknown>(
+  queue: IQueueEngine<T, R>,
+  jobId: string
+): JobTelemetryWakeup {
+  let pendingWake = false;
+  let wake: (() => void) | null = null;
+  const notify = (): void => {
+    if (wake) {
+      const resolve = wake;
+      wake = null;
+      resolve();
+      return;
+    }
+    pendingWake = true;
+  };
+  const unsubscribe = subscribeToJobTelemetry(queue, jobId, (event) => {
+    if (TERMINAL_TELEMETRY_EVENTS.has(event.event)) notify();
+  });
+  const waitForChange = (ms: number, signal: AbortSignal): Promise<void> => {
+    if (signal.aborted) return Promise.resolve();
+    if (pendingWake) {
+      pendingWake = false;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        if (wake === finish) wake = null;
+        resolve();
+      };
+      timer = setTimeout(finish, ms);
+      wake = finish;
+      signal.addEventListener('abort', finish, { once: true });
+    });
+  };
+  return { waitForChange, unsubscribe };
+}
+
 /**
  * Subscribes to real-time job events for Server-Sent Events (SSE) telemetry.
  * Returns an unsubscription function.

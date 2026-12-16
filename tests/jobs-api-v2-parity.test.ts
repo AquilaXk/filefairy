@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import type { JobGraph } from '@/lib/queue/graph/types';
 import { POST as createJobHandler, GET as listJobsHandler } from '@/app/api/v1/jobs/route';
@@ -209,7 +209,7 @@ describe('Jobs API v2 parity', () => {
     );
     expect(foreignRes.status).toBe(404);
 
-    // Invalid timeout (>120) returns 400
+    // Invalid timeout (>90) returns 400
     const badTimeoutRes = await waitJobHandler(
       new NextRequest(`https://easyconvert.app/api/v1/jobs/${job.id}/wait?timeout=999`, {
         headers: { Authorization: `Bearer ${ownerKey.secretKey}` },
@@ -218,7 +218,8 @@ describe('Jobs API v2 parity', () => {
     );
     expect(badTimeoutRes.status).toBe(400);
 
-    // Bounded timeout returns 202 with timedOut: true while still waiting
+    // Bounded timeout returns 202 with timedOut: true while still waiting, without 150 ms status polling
+    const getJobSpy = vi.spyOn(conversionQueue, 'getJob');
     const timeoutRes = await waitJobHandler(
       new NextRequest(`https://easyconvert.app/api/v1/jobs/${job.id}/wait?timeout=0.08`, {
         headers: { Authorization: `Bearer ${ownerKey.secretKey}` },
@@ -229,6 +230,8 @@ describe('Jobs API v2 parity', () => {
     const timeoutBody = await timeoutRes.json();
     expect(timeoutBody.timedOut).toBe(true);
     expect(timeoutBody.status).toBe('waiting');
+    expect(getJobSpy.mock.calls.length).toBeLessThanOrEqual(2);
+    getJobSpy.mockRestore();
 
     // AbortSignal cancels wait immediately with 499
     const controller = new AbortController();
@@ -242,14 +245,18 @@ describe('Jobs API v2 parity', () => {
     );
     expect(abortRes.status).toBe(499);
 
-    // Transition to completed mid-wait returns 200 with terminal state
+    // Transition to completed mid-wait wakes the waiter and returns 200 with terminal state
     setTimeout(() => {
       job.state = 'completed';
       job.progress = 100;
       job.finishedOn = Date.now();
+      conversionQueue.emit(`telemetry:${job.id}`, {
+        event: 'completed',
+        data: { jobId: job.id, progress: 100, state: 'completed' },
+      });
     }, 40);
     const doneRes = await waitJobHandler(
-      new NextRequest(`https://easyconvert.app/api/v1/jobs/${job.id}/wait?timeout=2`, {
+      new NextRequest(`https://easyconvert.app/api/v1/jobs/${job.id}/wait?timeout=5`, {
         headers: { Authorization: `Bearer ${ownerKey.secretKey}` },
       }),
       { params: Promise.resolve({ id: job.id }) }
@@ -259,6 +266,156 @@ describe('Jobs API v2 parity', () => {
     expect(doneBody.status).toBe('completed');
     expect(doneBody.tag).toBe('wait-test');
   });
+
+  it('caps GET /api/v1/jobs/{id}/wait at 90 seconds below the edge timeout', async () => {
+    const { user, key } = await createTestUserWithKey({
+      userId: 'user_wait_cap',
+      tier: 'paid',
+      scopes: ['convert:read', 'convert:write'],
+    });
+    const job = await conversionQueue.add('convert', {
+      jobId: 'job_wait_cap',
+      userId: user.id,
+      originalFilename: 'cap.txt',
+      sourceFormat: 'txt',
+      targetFormat: 'md',
+      fileSize: 12,
+      options: {},
+    });
+    const headers = { Authorization: `Bearer ${key.secretKey}` };
+
+    const overCap = await waitJobHandler(
+      new NextRequest(`https://easyconvert.app/api/v1/jobs/${job.id}/wait?timeout=90.0001`, { headers }),
+      { params: Promise.resolve({ id: job.id }) }
+    );
+    expect(overCap.status).toBe(400);
+    expect((await overCap.json()).detail).toContain('between 0.05 and 90 seconds');
+
+    const oldCap = await waitJobHandler(
+      new NextRequest(`https://easyconvert.app/api/v1/jobs/${job.id}/wait?timeout=120`, { headers }),
+      { params: Promise.resolve({ id: job.id }) }
+    );
+    expect(oldCap.status).toBe(400);
+
+    job.state = 'completed';
+    job.progress = 100;
+    job.finishedOn = Date.now();
+    const atCap = await waitJobHandler(
+      new NextRequest(`https://easyconvert.app/api/v1/jobs/${job.id}/wait?timeout=90`, { headers }),
+      { params: Promise.resolve({ id: job.id }) }
+    );
+    expect(atCap.status).toBe(200);
+    expect((await atCap.json()).status).toBe('completed');
+  });
+
+  it('wakes GET /api/v1/jobs/{id}/wait on terminal telemetry and falls back to a coarse 2 s poll when telemetry is missed', async () => {
+    const { user, key } = await createTestUserWithKey({
+      userId: 'user_wait_wakeup',
+      tier: 'paid',
+      scopes: ['convert:read', 'convert:write'],
+    });
+    const job = await conversionQueue.add('convert', {
+      jobId: 'job_wait_wakeup',
+      userId: user.id,
+      originalFilename: 'wake.txt',
+      sourceFormat: 'txt',
+      targetFormat: 'md',
+      fileSize: 12,
+      options: {},
+    });
+    const fallbackJob = await conversionQueue.add('convert', {
+      jobId: 'job_wait_fallback',
+      userId: user.id,
+      originalFilename: 'fallback.txt',
+      sourceFormat: 'txt',
+      targetFormat: 'md',
+      fileSize: 12,
+      options: {},
+    });
+    const headers = { Authorization: `Bearer ${key.secretKey}` };
+    const baselineListeners = {
+      completed: conversionQueue.listenerCount('completed'),
+      failed: conversionQueue.listenerCount('failed'),
+      cancelled: conversionQueue.listenerCount('cancelled'),
+      progress: conversionQueue.listenerCount('progress'),
+    };
+    const settle = async (predicate: () => boolean): Promise<void> => {
+      for (let step = 0; step < 50 && !predicate(); step++) {
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    };
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const readSpy = vi.spyOn(conversionQueue, 'getJob');
+      let woke = false;
+      const wakePromise = waitJobHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${job.id}/wait?timeout=5`, { headers }),
+        { params: Promise.resolve({ id: job.id }) }
+      ).then((res) => {
+        woke = true;
+        return res;
+      });
+      await settle(() => readSpy.mock.calls.length >= 1 && conversionQueue.listenerCount(`telemetry:${job.id}`) === 1);
+      expect(readSpy).toHaveBeenCalledTimes(1);
+      expect(woke).toBe(false);
+
+      job.state = 'completed';
+      job.progress = 100;
+      job.finishedOn = Date.now();
+      conversionQueue.emit(`telemetry:${job.id}`, {
+        event: 'completed',
+        data: { jobId: job.id, progress: 100, state: 'completed' },
+      });
+      await settle(() => woke);
+      expect(woke).toBe(true);
+      const wakeRes = await wakePromise;
+      expect(wakeRes.status).toBe(200);
+      expect((await wakeRes.json()).status).toBe('completed');
+      expect(readSpy).toHaveBeenCalledTimes(2);
+      expect(conversionQueue.listenerCount(`telemetry:${job.id}`)).toBe(0);
+      expect(conversionQueue.listenerCount('completed')).toBe(baselineListeners.completed);
+      expect(conversionQueue.listenerCount('failed')).toBe(baselineListeners.failed);
+      expect(conversionQueue.listenerCount('cancelled')).toBe(baselineListeners.cancelled);
+      expect(conversionQueue.listenerCount('progress')).toBe(baselineListeners.progress);
+      readSpy.mockRestore();
+
+      const fallbackSpy = vi.spyOn(conversionQueue, 'getJob');
+      let fellBack = false;
+      const fallbackPromise = waitJobHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${fallbackJob.id}/wait?timeout=10`, { headers }),
+        { params: Promise.resolve({ id: fallbackJob.id }) }
+      ).then((res) => {
+        fellBack = true;
+        return res;
+      });
+      await settle(
+        () =>
+          fallbackSpy.mock.calls.length >= 1 &&
+          conversionQueue.listenerCount(`telemetry:${fallbackJob.id}`) === 1
+      );
+      expect(fallbackSpy).toHaveBeenCalledTimes(1);
+      fallbackJob.state = 'completed';
+      fallbackJob.progress = 100;
+      fallbackJob.finishedOn = Date.now();
+
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(fellBack).toBe(false);
+      expect(fallbackSpy).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await settle(() => fellBack);
+      expect(fellBack).toBe(true);
+      const fallbackRes = await fallbackPromise;
+      expect(fallbackRes.status).toBe(200);
+      expect((await fallbackRes.json()).status).toBe('completed');
+      expect(fallbackSpy).toHaveBeenCalledTimes(2);
+      expect(conversionQueue.listenerCount(`telemetry:${fallbackJob.id}`)).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  }, 15_000);
 
   it('supports DELETE /api/v1/jobs/{id} for terminal failed/cancelled/completed jobs and terminal graphs with strict ownership checks', async () => {
     const { user: owner, key: ownerKey } = await createTestUserWithKey({
