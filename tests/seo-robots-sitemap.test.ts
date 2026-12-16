@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import robots from '../src/app/robots';
-import sitemap, { dynamic as sitemapDynamic } from '../src/app/sitemap';
+import { dynamic as sitemapIndexDynamic } from '../src/app/sitemap.xml/route';
+import { dynamic as sitemapChunkDynamic } from '../src/app/sitemap/[id]/route';
+import { buildSitemapEntries } from '../src/lib/sitemap';
 
 describe('Open Beta crawlability: robots.txt and localized sitemap.xml', () => {
   afterEach(() => {
@@ -8,7 +10,8 @@ describe('Open Beta crawlability: robots.txt and localized sitemap.xml', () => {
   });
 
   it('renders sitemap.xml dynamically per request so runtime CAPTURE_WEBSITE_ENABLED kill-switch takes effect', () => {
-    expect(sitemapDynamic).toBe('force-dynamic');
+    expect(sitemapIndexDynamic).toBe('force-dynamic');
+    expect(sitemapChunkDynamic).toBe('force-dynamic');
   });
 
   it('allows public crawling, disallows API/account/dashboard/auth paths, and points to the public sitemap URL', () => {
@@ -34,7 +37,7 @@ describe('Open Beta crawlability: robots.txt and localized sitemap.xml', () => {
   it('lists every canonical public EN and KO page with bidirectional hreflang alternates and excludes private or disabled routes', () => {
     vi.stubEnv('APP_ORIGIN', 'https://convert.aquilaxk.site');
     vi.stubEnv('CAPTURE_WEBSITE_ENABLED', undefined as unknown as string);
-    const entries = sitemap();
+    const entries = buildSitemapEntries();
 
     expect(entries.length).toBeGreaterThan(6000);
     expect(entries.length).toBeLessThan(50000);
@@ -108,12 +111,12 @@ describe('Open Beta crawlability: robots.txt and localized sitemap.xml', () => {
     ];
 
     vi.stubEnv('CAPTURE_WEBSITE_ENABLED', '   ');
-    const blankUrls = new Set(sitemap().map((e) => e.url));
+    const blankUrls = new Set(buildSitemapEntries().map((e) => e.url));
     for (const url of captureUrls) expect(blankUrls.has(url), `blank ${url}`).toBe(true);
 
     for (const disabledValue of ['false', '0', 'on']) {
       vi.stubEnv('CAPTURE_WEBSITE_ENABLED', disabledValue);
-      const disabledUrls = new Set(sitemap().map((e) => e.url));
+      const disabledUrls = new Set(buildSitemapEntries().map((e) => e.url));
       expect(disabledUrls.has('https://convert.aquilaxk.site/pdf-to-jpg')).toBe(true);
       for (const url of captureUrls) {
         expect(disabledUrls.has(url), `${disabledValue} ${url}`).toBe(false);

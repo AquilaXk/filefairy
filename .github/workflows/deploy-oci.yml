@@ -483,9 +483,9 @@ jobs:
           temp_dir="$(readlink -f "$RUNNER_TEMP" 2>/dev/null || printf '%s' "$RUNNER_TEMP")"
           rm -f "$temp_dir/easyconvert.env" "$temp_dir/ghcr.token" "$RUNNER_TEMP/easyconvert.env" "$RUNNER_TEMP/ghcr.token"
 
-  # Pages are rendered per request (`no-store`, entry 370) and sitemap.xml renders per request with
-  # `public, max-age=0, must-revalidate` (entries 370 and 443), so the edge keeps only static files (`/_next/static`, icons,
-  # robots.txt) and revalidated sitemap.xml entries; a purge drops the ones a new release no longer serves. After a deploy or a rollback the whole zone's
+  # Pages are rendered per request (`no-store`, entry 370) and the sitemap index and its chunk files render per request with
+  # `public, max-age=0, s-maxage=300, stale-while-revalidate=600` (entries 370, 443 and 583), so the edge keeps static files
+  # (`/_next/static`, icons, robots.txt) and sitemap responses briefly; a purge drops the ones a new release no longer serves. After a deploy or a rollback the whole zone's
   # cache is purged. It is purged after a deploy that failed and rolled back too, since the new release served pages while it was checked; a
   # deploy that was cancelled or skipped served none. The job runs on a hosted runner, so the token never reaches the production host;
   # it can purge the cache of one zone and do nothing else (docs/policy-decisions.md, entry 278).

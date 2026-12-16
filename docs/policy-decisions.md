@@ -631,6 +631,7 @@ Security
 580. [Align nginx edge-error CORS maps with public OpenAPI routes and move signed-URL cache helpers out of Next.js route exports](#580-align-nginx-edge-error-cors-maps-with-public-openapi-routes-and-move-signed-url-cache-helpers-out-of-nextjs-route-exports)
 581. [Split the anonymous health probe from the detailed report and give public OpenAPI responses edge cache headers](#581-split-the-anonymous-health-probe-from-the-detailed-report-and-give-public-openapi-responses-edge-cache-headers)
 582. [Render nested API documentation field lists on demand to shrink the jobs page payload](#582-render-nested-api-documentation-field-lists-on-demand-to-shrink-the-jobs-page-payload)
+583. [Split sitemap.xml into an index with URL-count chunks and cache the files briefly](#583-split-sitemapxml-into-an-index-with-url-count-chunks-and-cache-the-files-briefly)
 
 ---
 
@@ -17061,3 +17062,21 @@ Security
   - **Fetching the jobs documentation from a separate client JSON endpoint after load**: Rejected because it would leave the initial server answer without the documented fields and complicate the existing server-rendered tests and crawlers.
 - **Verified by**: `tests/api-docs-payload-size.test.ts`, `tests/api-docs-pages.test.ts`, `tests/frontend-wcag-responsive.test.ts`, `tests/i18n-client-messages.test.ts`, `tests/error-inventory.test.ts`, `tests/site-review-copy.test.ts`, local `next build` + `next start` size and Flight payload comparisons, and `npm run typecheck`.
 - **Revisit when**: The documentation adds another large nested schema that dominates the client props, or the jobs page needs further splitting into per-operation routes.
+
+---
+
+## 583. Split sitemap.xml into an index with URL-count chunks and cache the files briefly
+
+- **Status**: Implemented, decided 2026-12-16 (QA request: fix four medium findings from the production review).
+- **Decision**:
+  1. **Sitemap library and routes (`src/lib/sitemap.ts`, `src/app/sitemap.xml/route.ts`, `src/app/sitemap/[id]/route.ts`, remove `src/app/sitemap.ts`)**: Keep the canonical path collection and localized hreflang alternates in `buildSitemapEntries()`, split the URL set into chunks of `SITEMAP_CHUNK_SIZE = 2000` entries (`/sitemap/0.xml` …), serve a `<sitemapindex>` at `/sitemap.xml` listing all chunks, and answer 404 for missing or malformed chunk names. `robots.txt` already points at `/sitemap.xml`, which is now the index. Both routes remain `force-dynamic` so the runtime `CAPTURE_WEBSITE_ENABLED` kill-switch still drops capture URLs, and send `Cache-Control: public, max-age=0, s-maxage=300, stale-while-revalidate=600`.
+  2. **Middleware matcher (`src/middleware.ts`)**: Exclude the `/sitemap/` prefix alongside `/sitemap.xml` so chunk routes answer directly without a locale rewrite; localized paths such as `/ko/sitemap.xml` still answer 404 through the locale middleware.
+- **Why**:
+  - The production review measured a single `/sitemap.xml` at 11,165,847 bytes with 15,770 URLs and 2.25 s TTFB. Each URL carries six localized alternate links, so the single file is large and was sent with `public, max-age=0, must-revalidate` without an edge lifetime. The index is 730 bytes locally, each chunk is about 1.2–1.45 MB, and the chunk response answers in under 10 ms locally (24 ms to 8 ms TTFB for the index before/after warm runs). The 300 s `s-maxage` lets Cloudflare reuse the index and chunks briefly while keeping the kill-switch bound short; Cloudflare compresses `application/xml` on the wire.
+- **Trade-offs**:
+  - Crawlers fetch the index plus eight chunk files instead of one file, and the new `/sitemap/[id]` route adds one dynamic server route to the build. `SITEMAP_CHUNK_SIZE` caps future growth at 2,000 URLs per file.
+- **Alternatives rejected**:
+  - **Splitting by category only**: Rejected because category sizes are uneven and a new pair can still push one file large; a fixed URL-count split bounds every file uniformly.
+  - **Prerendering the sitemap at build time**: Rejected because entry 443 requires the runtime `CAPTURE_WEBSITE_ENABLED` kill-switch to drop capture URLs immediately.
+- **Verified by**: `tests/sitemap-index-split.test.ts`, `tests/seo-robots-sitemap.test.ts`, `tests/i18n-routing.test.ts`, `tests/built-statuses.test.ts`, `tests/page-csp.test.ts`, `tests/oci-deploy.test.ts`, `npm run typecheck`, and local `next build` + `next start` curl measurements of `/sitemap.xml`, `/sitemap/0.xml` and `/sitemap/7.xml`.
+- **Revisit when**: The public catalogue exceeds roughly 100k URLs and needs category-level indexes or multi-level sitemap indexing.
