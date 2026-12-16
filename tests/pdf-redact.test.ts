@@ -20,7 +20,8 @@ function decompressPdfWithQpdf(workDir: string, name: string, pdf: Buffer): stri
   const outPath = path.join(workDir, `qdf-${name}`);
   fs.writeFileSync(inPath, pdf);
   execFileSync('qpdf', ['--qdf', '--object-streams=disable', inPath, outPath], { stdio: 'pipe' });
-  return fs.readFileSync(outPath, 'latin1');
+  // qpdf writes a random trailer /ID; its hex digits can contain short numeric PII tokens but are not document content.
+  return fs.readFileSync(outPath, 'latin1').replace(/^ {2}\/ID \[<[0-9a-fA-F]+><[0-9a-fA-F]+>\]\n/m, '');
 }
 
 function verifyQpdfCheck(workDir: string, name: string, pdf: Buffer): void {
