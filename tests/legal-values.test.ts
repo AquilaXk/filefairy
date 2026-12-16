@@ -73,6 +73,11 @@ describe('the numbers of the legal texts are the values in force', () => {
     expect(LEGAL_TEXTS.terms.en).toContain(`Without an account and on the free plan, you can use ${FREE_DAILY_CREDITS} credits on our servers per day.`);
     expect(LEGAL_TEXTS.terms.ko).toContain(`하루에 서버 변환 크레딧을 ${FREE_DAILY_CREDITS}개까지`);
   });
+
+  it('the terms state that a date-only event credit end date lasts until the end of that day in UTC', () => {
+    expect(LEGAL_TEXTS.terms.en).toContain('An end date given as a day lasts until the end of that day in UTC.');
+    expect(LEGAL_TEXTS.terms.ko).toContain('날짜로 정한 사용 기간은 협정 세계시(UTC)로 그 날짜가 끝날 때까지입니다.');
+  });
 });
 
 function clauses(markdown: string) {

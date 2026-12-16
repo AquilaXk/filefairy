@@ -114,9 +114,8 @@ describe('grant-event-credits, the operator tool that gives event credits', () =
     expect(await redisKeyStore.promoCampaign(id)).toMatchObject({ budget: 25, granted: 20, count: 2 });
   });
 
-  it('reads a date as the end of that day in Korea and refuses a time in the past, a bad date and a bad amount', async () => {
-    expect(parseExpiry('2031-12-31')).toBe(Date.parse('2031-12-31T14:59:59.999Z'));
-    expect(parseExpiry('2031-12-31')).toBe(Date.parse('2031-12-31T23:59:59.999+09:00'));
+  it('reads a date as the end of that day in UTC and refuses a time in the past, a bad date and a bad amount', async () => {
+    expect(parseExpiry('2031-12-31')).toBe(Date.parse('2031-12-31T23:59:59.999Z'));
     expect(parseExpiry('2031-12-31T14:59:59+09:00')).toBe(Date.parse('2031-12-31T05:59:59Z'));
     expect(parseExpiry('2031-12-31T14:59:59')).toBeUndefined();
     expect(parseExpiry('31/12/2031')).toBeUndefined();
@@ -137,9 +136,9 @@ describe('grant-event-credits, the operator tool that gives event credits', () =
     const id = campaign();
     const user = await account();
     expect(await run('--campaign', id, '--credits', '5', '--user', user.id, '--expires', '2031-12-31', '--apply')).toBe(0);
-    expect(output.join('\n')).toContain('expires 2031-12-31T14:59:59.999Z');
+    expect(output.join('\n')).toContain('expires 2031-12-31T23:59:59.999Z');
     const usage = await redisKeyStore.getQuotaUsage(user.id);
-    expect(usage).toMatchObject({ promoCredits: 5, promoExpiresAt: Date.parse('2031-12-31T23:59:59.999+09:00') });
+    expect(usage).toMatchObject({ promoCredits: 5, promoExpiresAt: Date.parse('2031-12-31T23:59:59.999Z') });
   });
 
   it('voids one account, then the whole campaign, and keeps what was spent; the campaign then takes no new account', async () => {
