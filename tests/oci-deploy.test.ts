@@ -3264,7 +3264,10 @@ describe('operations document and policy entry', () => {
     const changelog = read('CHANGELOG.md');
     expect(changelog).toContain('keepachangelog.com/en/1.1.0/');
     expect(changelog).toContain('semver.org/spec/v2.0.0.html');
-    const unreleased = changelog.slice(changelog.indexOf('## [Unreleased]'));
+    const unreleasedStart = changelog.indexOf('## [Unreleased]');
+    const unreleasedBody = changelog.slice(unreleasedStart + '## [Unreleased]'.length);
+    const nextSection = unreleasedBody.search(/^## \[/m);
+    const unreleased = changelog.slice(unreleasedStart, nextSection === -1 ? undefined : unreleasedStart + '## [Unreleased]'.length + nextSection);
     expect([...unreleased.matchAll(/^### (.+)$/gm)].map((match) => match[1])).toEqual(['Added', 'Changed', 'Fixed', 'Security']);
     // A release gets a short hand-written note, not a template (entry 190).
     expect(existsSync(path.join(ROOT, '.github', 'RELEASE_TEMPLATE.md'))).toBe(false);
