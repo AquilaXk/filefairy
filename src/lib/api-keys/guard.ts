@@ -16,8 +16,9 @@ import { extractClientIp } from './ip-utils';
 import { CLIENT_IP_CONFIG_RETRY_AFTER_SECONDS, ClientIpConfigError, ClientIpError, rateLimitKey } from '@/lib/security/client-ip';
 import { RATE_LIMITED_PROBLEM_TYPE, SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE } from '../api/problem-details';
 import { HTTP_SERVICE_UNAVAILABLE, HTTP_TOO_MANY_REQUESTS, QUOTA_EXCEEDED_PROBLEM_TYPE, SERVICE_UNAVAILABLE_PROBLEM_TYPE } from '../refusal-codes';
+import { extractApiKeySecret } from './extract-secret';
 
-export { extractClientIp };
+export { extractApiKeySecret, extractClientIp };
 
 export interface ApiAuthResult {
   authorized: boolean;
@@ -154,26 +155,6 @@ export function isScopeAllowed(grantedScopes?: string[], requiredScope?: string)
   }
 
   return false;
-}
-
-export function extractApiKeySecret(request: Request): string | null {
-  if (!request?.headers || typeof request.headers.get !== 'function') {
-    return null;
-  }
-  const customHeader = request.headers.get('x-api-key');
-  if (customHeader) {
-    return customHeader.trim();
-  }
-
-  const authHeader = request.headers.get('authorization');
-  if (authHeader?.startsWith('Bearer ')) {
-    const token = authHeader.substring(7).trim();
-    if (token.startsWith('ec_live_') || token.startsWith('ff_sandbox_')) {
-      return token;
-    }
-  }
-
-  return null;
 }
 
 function checkPreExpiryNotification(key: ApiKey): void {

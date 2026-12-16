@@ -36,15 +36,19 @@ export async function GET(req: NextRequest) {
   const paidPlansOnSale = isBillingConfigured();
   trackBrowserVisitBestEffort(req, user?.id);
 
+  const NO_STORE = { 'Cache-Control': 'private, no-store' };
   if (!user) {
     // A visitor without a session is an expected state, not an error: answering 200 keeps the browser console clean.
-    return NextResponse.json({ success: false, authenticated: false, user: null, paidPlansOnSale });
+    return NextResponse.json({ success: false, authenticated: false, user: null, paidPlansOnSale }, { headers: NO_STORE });
   }
 
-  return NextResponse.json({
-    success: true,
-    authenticated: true,
-    user,
-    paidPlansOnSale,
-  });
+  return NextResponse.json(
+    {
+      success: true,
+      authenticated: true,
+      user,
+      paidPlansOnSale,
+    },
+    { headers: NO_STORE }
+  );
 }

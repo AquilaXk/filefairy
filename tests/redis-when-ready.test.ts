@@ -241,7 +241,7 @@ describe('a store whose Redis is down', () => {
 describe('Redis clients without an offline queue', () => {
   /** Files that build such a client and wait for the connection on their own. */
   const OWN_CONNECTION_HANDLING = new Map<string, string>([
-    ['lib/health/probes.ts', 'connects and awaits the connection before its single ping'],
+    ['lib/health/required-probes.ts', 'connects and awaits the connection before its single ping'],
     ['lib/queue/bullmq-engine.ts', 'waits for its own handshake before an enqueue (waitForRedisReady) and fails closed with QueueUnavailableError'],
   ]);
 
