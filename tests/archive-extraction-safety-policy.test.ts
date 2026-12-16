@@ -1,23 +1,107 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   ARCHIVE_RATIO_FLOOR_BYTES,
+  MAX_ENTRY_FILTER_PATTERNS,
+  MAX_ENTRY_FILTER_TOTAL_BYTES,
   MAX_ENTRY_PATH_DEPTH,
   NativeRenameUnsupportedError,
+  UnopenableArchiveError,
+  UnreadableArchiveError,
   UnsafeArchiveError,
   acceptInternalHardLinks,
   archiveEntryNameError,
   assertCollisionPolicy,
+  assertEntryFilterSafe,
   assertExclusionExact,
   assertNoFileDirectoryConflict,
   assertSafeArchiveListing,
   exceedsArchiveRatio,
+  extractArchiveContained,
+  extractArchiveContainedSync,
   parse7zTechnicalListing,
+  toArchiveFailure,
   unpackedBytesCap,
   unpackedBytesCapError,
   type ArchiveExtractionLimits,
+  type ContainedExtractionRequest,
   type ListedArchiveEntry,
 } from '../src/lib/conversions/archive-extraction-safety';
-import { ArchiveEntryCollisionError } from '../src/lib/types';
+import {
+  ArchiveEntryCollisionError,
+  ArchivePasswordRequiredError,
+  ConversionFailedError,
+  InvalidArchivePasswordError,
+  UnsupportedArchiveMethodError,
+} from '../src/lib/types';
+import {
+  SandboxedBufferLimitError,
+  SandboxedProcessError,
+  type SandboxedExecutionOptions,
+} from '../src/lib/security/process-sandbox';
+
+type LaunchStandIn = (
+  binary: string,
+  args: string[],
+  options: SandboxedExecutionOptions | undefined
+) => Promise<{ stdout: Buffer }>;
+
+type SyncExecStandIn = (file: string, args: readonly string[], options: Record<string, unknown>) => Buffer;
+
+const sandboxHarness = vi.hoisted(() => ({
+  launchCalls: [] as Array<{ binary: string; args: string[]; options: SandboxedExecutionOptions | undefined }>,
+  launchImpl: null as LaunchStandIn | null,
+  resolveCalls: [] as Array<{ binary: string; args: string[]; options: unknown }>,
+  sanitizeCalls: [] as Array<{
+    customEnv: Record<string, string>;
+    networkIsolated: boolean;
+    workDir: string | null | undefined;
+  }>,
+  syncExecCalls: [] as Array<{ file: string; args: readonly string[]; options: Record<string, unknown> }>,
+  syncExecImpl: null as SyncExecStandIn | null,
+}));
+
+vi.mock('../src/lib/security/sandbox-launcher', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../src/lib/security/sandbox-launcher')>();
+  return {
+    ...original,
+    launchSandboxedBinary: vi.fn(async (binary: string, args: string[], options?: SandboxedExecutionOptions) => {
+      sandboxHarness.launchCalls.push({ binary, args: [...args], options });
+      if (sandboxHarness.launchImpl === null) throw new Error('launchSandboxedBinary stand-in is not configured');
+      return sandboxHarness.launchImpl(binary, args, options);
+    }),
+  };
+});
+
+vi.mock('../src/lib/security/process-sandbox', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../src/lib/security/process-sandbox')>();
+  return {
+    ...original,
+    resolveSandboxedCommand: vi.fn(
+      (
+        binaryPath: string,
+        args: string[],
+        options?: Parameters<typeof original.resolveSandboxedCommand>[2]
+      ) => {
+        sandboxHarness.resolveCalls.push({ binary: binaryPath, args: [...args], options });
+        return original.resolveSandboxedCommand(binaryPath, args, options);
+      }
+    ),
+    getSanitizedEnvironment: vi.fn(
+      (customEnv: Record<string, string> = {}, networkIsolated = true, workDir?: string | null) => {
+        sandboxHarness.sanitizeCalls.push({ customEnv, networkIsolated, workDir });
+        return original.getSanitizedEnvironment(customEnv, networkIsolated, workDir);
+      }
+    ),
+    execFileSyncConfined: vi.fn((file: string, args: readonly string[], options: Record<string, unknown>) => {
+      sandboxHarness.syncExecCalls.push({ file, args: [...args], options });
+      if (sandboxHarness.syncExecImpl === null) throw new Error('execFileSyncConfined stand-in is not configured');
+      return sandboxHarness.syncExecImpl(file, args, options);
+    }),
+  };
+});
 
 const LIMITS: ArchiveExtractionLimits = {
   MAX_FILES: 10,
@@ -232,5 +316,236 @@ describe('archive extraction safety pure-JS policy guards', () => {
     const full = [makeEntry({ path: 'a.txt' }), makeEntry({ path: 'l', linkKind: 'symlink' })];
     expect(() => assertExclusionExact(full, [makeEntry({ path: 'a.txt' })])).not.toThrow();
     expect(() => assertExclusionExact(full, [])).toThrow(UnsafeArchiveError);
+  });
+});
+
+describe('assertEntryFilterSafe boundaries', () => {
+  it('accepts no filters and exactly the pattern-count limit, and rejects one more', () => {
+    expect(() => assertEntryFilterSafe(undefined)).not.toThrow();
+    const atLimit = Array.from({ length: MAX_ENTRY_FILTER_PATTERNS }, () => 'a');
+    expect(() => assertEntryFilterSafe(atLimit)).not.toThrow();
+    expect(() => assertEntryFilterSafe([...atLimit, 'b'])).toThrow(UnsafeArchiveError);
+  });
+
+  it('rejects empty patterns and patterns carrying NUL or line breaks', () => {
+    for (const pattern of ['', 'bad\u0000pattern', 'bad\npattern', 'bad\rpattern']) {
+      let error: unknown;
+      try {
+        assertEntryFilterSafe([pattern]);
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error, `pattern ${JSON.stringify(pattern)} must be refused`).toBeInstanceOf(UnsafeArchiveError);
+      expect((error as UnsafeArchiveError).reason).toBe('invalid-entry-filter');
+    }
+  });
+
+  it('accepts exactly the total-byte limit and rejects one more byte', () => {
+    const atLimit = 'a'.repeat(MAX_ENTRY_FILTER_TOTAL_BYTES);
+    expect(() => assertEntryFilterSafe([atLimit])).not.toThrow();
+    expect(() => assertEntryFilterSafe([`${atLimit}a`])).toThrow(UnsafeArchiveError);
+  });
+});
+
+describe('toArchiveFailure classification', () => {
+  const LABEL = 'ZIP archive';
+
+  it('passes policy and collision errors through unchanged, including status-bearing conversion errors', () => {
+    const plain = new ConversionFailedError('policy refusal');
+    const required = new ArchivePasswordRequiredError('password required');
+    const collision = new ArchiveEntryCollisionError('dup.txt');
+
+    expect(toArchiveFailure(plain, LABEL, 'list', LIMITS, false)).toBe(plain);
+    expect(toArchiveFailure(required, LABEL, 'list', LIMITS, false)).toBe(required);
+    expect(toArchiveFailure(collision, LABEL, 'list', LIMITS, false)).toBe(collision);
+  });
+
+  it('returns an unknown error unchanged and treats only numeric statuses as process exits', () => {
+    const unknown = new Error('unexpected failure');
+    expect(toArchiveFailure(unknown, LABEL, 'list', LIMITS, false)).toBe(unknown);
+
+    const exited = Object.assign(new Error('7z exited'), { status: 7, stderr: 'ERROR: something failed\n', stdout: '' });
+    const refusal = toArchiveFailure(exited, LABEL, 'list', LIMITS, false);
+    expect(refusal).toBeInstanceOf(UnopenableArchiveError);
+    expect((refusal as Error).message).toContain('exit code 7');
+  });
+
+  it('maps buffer-limit failures to entry-count for listing and uncompressed-size for extraction', () => {
+    const listFailure = toArchiveFailure(new SandboxedBufferLimitError(1024), LABEL, 'list', LIMITS, false);
+    expect(listFailure).toBeInstanceOf(UnsafeArchiveError);
+    expect((listFailure as UnsafeArchiveError).reason).toBe('entry-count');
+
+    const extractFailure = toArchiveFailure(new SandboxedBufferLimitError(1024), LABEL, 'extract', LIMITS, false);
+    expect(extractFailure).toBeInstanceOf(UnsafeArchiveError);
+    expect((extractFailure as UnsafeArchiveError).reason).toBe('uncompressed-size');
+  });
+
+  it('maps process failures and recognizes ENOBUFS and SIGXFSZ as output-buffer limits', () => {
+    const processFailure = toArchiveFailure(new SandboxedProcessError('7z failed', 9, ''), LABEL, 'extract', LIMITS, false);
+    expect(processFailure).toBeInstanceOf(UnopenableArchiveError);
+    expect((processFailure as Error).message).toContain('exit code 9');
+
+    const enobufs = Object.assign(new Error('spawn ENOBUFS'), { code: 'ENOBUFS' });
+    const enobufsFailure = toArchiveFailure(enobufs, LABEL, 'list', LIMITS, false);
+    expect(enobufsFailure).toBeInstanceOf(UnsafeArchiveError);
+    expect((enobufsFailure as UnsafeArchiveError).reason).toBe('entry-count');
+
+    const sigxfsz = Object.assign(new Error('write failed'), { signal: 'SIGXFSZ' });
+    const sigxfszFailure = toArchiveFailure(sigxfsz, LABEL, 'extract', LIMITS, false);
+    expect(sigxfszFailure).toBeInstanceOf(UnsafeArchiveError);
+    expect((sigxfszFailure as UnsafeArchiveError).reason).toBe('uncompressed-size');
+  });
+
+  it('distinguishes invalid credentials from a required password and the password-prompt abort', () => {
+    const wrongPassword = new SandboxedProcessError('7z failed', 2, 'ERROR: Wrong password : secret.txt\n');
+    const invalid = toArchiveFailure(wrongPassword, LABEL, 'extract', LIMITS, true);
+    expect(invalid).toBeInstanceOf(InvalidArchivePasswordError);
+    expect((invalid as Error).message).toBe(`Invalid password for encrypted ${LABEL}.`);
+
+    const required = toArchiveFailure(wrongPassword, LABEL, 'extract', LIMITS, false);
+    expect(required).toBeInstanceOf(ArchivePasswordRequiredError);
+    expect((required as Error).message).toContain('password protected');
+
+    const promptAbort = new SandboxedProcessError('7z failed', 255, 'Break signaled\n');
+    const promptWithoutPassword = toArchiveFailure(promptAbort, LABEL, 'extract', LIMITS, false);
+    expect(promptWithoutPassword).toBeInstanceOf(ArchivePasswordRequiredError);
+
+    const promptWithPassword = toArchiveFailure(promptAbort, LABEL, 'extract', LIMITS, true);
+    expect(promptWithPassword).toBeInstanceOf(UnopenableArchiveError);
+
+    const genericFailure = new SandboxedProcessError('7z failed', 2, 'plain tool failure\n');
+    const genericWithoutPassword = toArchiveFailure(genericFailure, LABEL, 'extract', LIMITS, false);
+    expect(genericWithoutPassword).toBeInstanceOf(UnopenableArchiveError);
+  });
+
+  it('reports a missing later volume only for a listing failure', () => {
+    const printed = 'Path = part.bin\nSize = 10\nSplit After = +\n';
+    const failed = new SandboxedProcessError('7z failed', 2, '', null, printed);
+    const context = { archivePath: path.join(os.tmpdir(), 'set.part1.rar') };
+
+    const listFailure = toArchiveFailure(failed, 'RAR archive', 'list', LIMITS, false, context);
+    expect(listFailure).toBeInstanceOf(UnreadableArchiveError);
+    expect(listFailure).not.toBeInstanceOf(UnopenableArchiveError);
+    expect((listFailure as Error).message).toContain('multi-volume set');
+
+    const extractFailure = toArchiveFailure(failed, 'RAR archive', 'extract', LIMITS, false, context);
+    expect(extractFailure).toBeInstanceOf(UnopenableArchiveError);
+    expect((extractFailure as Error).message).toContain('malformed or unsupported');
+    expect((extractFailure as Error).message).not.toContain('multi-volume set');
+  });
+
+  it('reports a damaged entry from the tool stderr instead of a generic refusal', () => {
+    const damaged = new SandboxedProcessError('7z failed', 2, 'ERROR: Data Error : broken.bin\n');
+    const refusal = toArchiveFailure(damaged, LABEL, 'extract', LIMITS, false);
+    expect(refusal).toBeInstanceOf(UnreadableArchiveError);
+    expect((refusal as Error).message).toContain("the data of 'broken.bin' is damaged");
+  });
+
+  it('reports an unsupported method only for an entry named by the listing', () => {
+    const failed = new SandboxedProcessError('7z failed', 2, 'ERROR: Unsupported Method : packed.bin\n');
+    const listing = [makeEntry({ path: 'packed.bin', sizeBytes: 10, method: 'BZIP3' })];
+
+    const unsupported = toArchiveFailure(failed, LABEL, 'extract', LIMITS, false, { archivePath: '/tmp/a.zip', listing });
+    expect(unsupported).toBeInstanceOf(UnsupportedArchiveMethodError);
+    expect((unsupported as Error).message).toContain('BZIP3');
+
+    const unknownEntry = toArchiveFailure(failed, LABEL, 'extract', LIMITS, false, {
+      archivePath: '/tmp/a.zip',
+      listing: [makeEntry({ path: 'other.bin', sizeBytes: 10, method: 'BZIP3' })],
+    });
+    expect(unknownEntry).toBeInstanceOf(UnopenableArchiveError);
+  });
+});
+
+describe('archive extraction safety entry points against sandbox stand-ins', () => {
+  let workDir: string;
+
+  beforeEach(() => {
+    sandboxHarness.launchCalls.length = 0;
+    sandboxHarness.resolveCalls.length = 0;
+    sandboxHarness.sanitizeCalls.length = 0;
+    sandboxHarness.syncExecCalls.length = 0;
+    sandboxHarness.launchImpl = null;
+    sandboxHarness.syncExecImpl = null;
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-safety-mutation-'));
+  });
+
+  afterEach(() => {
+    sandboxHarness.launchImpl = null;
+    sandboxHarness.syncExecImpl = null;
+    fs.rmSync(workDir, { recursive: true, force: true });
+  });
+
+  function requestFor(archiveName: string): ContainedExtractionRequest {
+    const archivePath = path.join(workDir, archiveName);
+    const extractDir = path.join(workDir, 'out');
+    fs.writeFileSync(archivePath, 'x');
+    fs.mkdirSync(extractDir);
+    return {
+      p7zBin: '/usr/bin/7z',
+      archivePath,
+      extractDir,
+      cwd: workDir,
+      timeoutMs: 1000,
+      maxBuffer: 1024 * 1024,
+      limits: LIMITS,
+      label: 'ZIP archive',
+    };
+  }
+
+  it('names the payload of a dotfile wrapper from its basename, not an empty name', async () => {
+    const request = requestFor('.bin');
+    sandboxHarness.launchImpl = async (_binary, args) => {
+      if (args[0] === 'l') return { stdout: Buffer.from('Size = 42\nMethod = GZip\n') };
+      fs.writeFileSync(path.join(request.extractDir, '.bin~'), 'payload');
+      return { stdout: Buffer.alloc(0) };
+    };
+
+    const tree = await extractArchiveContained(request);
+    expect(tree.files.map((entry) => entry.relPath)).toEqual(['.bin~']);
+  });
+
+  it('isolates the async listing run and does not auto-start the sandbox helper', async () => {
+    const request = requestFor('archive.zip');
+    sandboxHarness.launchImpl = async (_binary, args) => {
+      if (args[0] === 'l') return { stdout: Buffer.from('Path = a.txt\nSize = 1\n') };
+      return { stdout: Buffer.alloc(0) };
+    };
+
+    const tree = await extractArchiveContained(request);
+    expect(tree.files).toEqual([]);
+    expect(sandboxHarness.launchCalls).toHaveLength(2);
+    expect(sandboxHarness.launchCalls[0].options).toMatchObject({
+      networkIsolated: true,
+      autoStart: false,
+      expectedOutputBytes: 4096,
+    });
+  });
+
+  it('isolates the sync listing command and passes a network-isolated environment', () => {
+    const request = requestFor('archive.zip');
+    sandboxHarness.syncExecImpl = (_file, args) =>
+      args[0] === 'l' ? Buffer.from('Path = a.txt\nSize = 1\n') : Buffer.alloc(0);
+
+    const tree = extractArchiveContainedSync(request);
+    expect(tree.files).toEqual([]);
+    expect(sandboxHarness.resolveCalls).toHaveLength(2);
+    expect(sandboxHarness.resolveCalls[0].options).toMatchObject({
+      networkIsolated: true,
+      workDir: request.cwd,
+      writeDirs: [request.extractDir],
+      readDirs: [request.archivePath],
+    });
+    expect(sandboxHarness.sanitizeCalls).toHaveLength(2);
+    expect(sandboxHarness.sanitizeCalls[0]).toEqual({
+      customEnv: {},
+      networkIsolated: true,
+      workDir: request.cwd,
+    });
+    expect(sandboxHarness.syncExecCalls[0].options.env).toMatchObject({
+      HTTP_PROXY: 'http://127.0.0.1:0',
+      HTTPS_PROXY: 'http://127.0.0.1:0',
+      ALL_PROXY: 'socks5://127.0.0.1:0',
+    });
   });
 });
