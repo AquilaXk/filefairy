@@ -47,6 +47,7 @@ dist/
 
 # Local workspace docs and scratch plans
 AGENTS.md
+TODO.md
 .agents/
 implementation_plan.md
 walkthrough.md

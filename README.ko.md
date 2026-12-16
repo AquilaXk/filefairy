@@ -216,7 +216,7 @@ npm run bench:quality      # 변환 품질 벤치마크
 - **운영.** [docs/operations/README.md](docs/operations/README.md), [docs/deploy-oci.md](docs/deploy-oci.md), [docs/slo.md](docs/slo.md)를 참고하십시오.
 - **정적 분석.** SonarCloud를 쓰며, 설정은 `sonar-project.properties`에 있습니다.
 
-관리자는 한 명입니다. 변경은 `main`에 바로 올리며 push마다 CI가 돕니다. 남은 일은 [TODO.md](TODO.md)에 있습니다. 배포할 때마다 릴리스에 태그를 달고 짧은 노트를 직접 씁니다([docs/deploy-oci.md](docs/deploy-oci.md)의 "Releases", [CHANGELOG.md](CHANGELOG.md) 참고).
+관리자는 한 명입니다. 변경은 `main`에 바로 올리며 push마다 CI가 돕니다. 남은 일은 저장소에 올리지 않는 로컬 `TODO.md`에서 관리합니다. 배포할 때마다 릴리스에 태그를 달고 짧은 노트를 직접 씁니다([docs/deploy-oci.md](docs/deploy-oci.md)의 "Releases", [CHANGELOG.md](CHANGELOG.md) 참고).
 
 ## 문서
 
@@ -230,7 +230,6 @@ npm run bench:quality      # 변환 품질 벤치마크
 - [라이선스 안내](docs/licensing.md)
 - [보안 정책](SECURITY.md)
 - [변경 이력](CHANGELOG.md)
-- [남은 일 (TODO)](TODO.md)
 
 ## 피드백
 

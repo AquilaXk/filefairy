@@ -216,7 +216,7 @@ npm run bench:quality      # conversion quality benchmark
 - **Operations.** [docs/operations/README.md](docs/operations/README.md), [docs/deploy-oci.md](docs/deploy-oci.md), and [docs/slo.md](docs/slo.md).
 - **Static analysis.** SonarCloud, configured in `sonar-project.properties`.
 
-One maintainer works on this project. Changes go straight to `main` and CI runs on every push. Remaining work is listed in [TODO.md](TODO.md). A release is tagged per deploy with a short hand-written note (see [docs/deploy-oci.md](docs/deploy-oci.md), "Releases", and [CHANGELOG.md](CHANGELOG.md)).
+One maintainer works on this project. Changes go straight to `main` and CI runs on every push. Remaining work is tracked in a local, untracked `TODO.md`. A release is tagged per deploy with a short hand-written note (see [docs/deploy-oci.md](docs/deploy-oci.md), "Releases", and [CHANGELOG.md](CHANGELOG.md)).
 
 ## Documentation
 
@@ -230,7 +230,6 @@ One maintainer works on this project. Changes go straight to `main` and CI runs 
 - [Licensing](docs/licensing.md)
 - [Security policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)
-- [Remaining work (TODO)](TODO.md)
 
 ## Feedback
 
