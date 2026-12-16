@@ -93,7 +93,7 @@ import { assertAnimatableOptions, assertPixelBudgetBeforeDecode, encodeBmp8Outpu
 import { writePalettePng } from './png-palette-quantizer';
 import { encodeAvif, PQ_AVIF_CICP } from './image-avif-pipeline';
 import { FIRST_QUARTER_TURN_ORIENTATION } from './image-orientation';
-import { buildOdgPackage } from './odg';
+import { buildOdgPackage, ODD_MIMETYPE } from './odg';
 import { RAW_CAMERA_FORMATS } from './raw-formats';
 import { demosaicAhdBayerCfa, demosaicAmazeBayerCfa } from './raw-demosaic';
 import { encode16BitPngAsync } from './png16';
@@ -1080,7 +1080,7 @@ async function encodeImageTarget(ctx: ImageEncodeContext): Promise<{ outputBuffe
       return { outputBuffer: await encodePostscriptTarget(ctx), mimeType: 'application/postscript' };
     case 'odd': {
       const { data: pngPicture, info } = await pipeline.png().toBuffer({ resolveWithObject: true });
-      return { outputBuffer: await buildOdgPackage(pngPicture, info.width, info.height), mimeType: 'application/vnd.oasis.opendocument.graphics' };
+      return { outputBuffer: await buildOdgPackage(pngPicture, info.width, info.height, 'odd'), mimeType: ODD_MIMETYPE };
     }
     case 'xps':
       return { outputBuffer: await encodeXpsTarget(pipeline, baseName), mimeType: 'application/oxps' };

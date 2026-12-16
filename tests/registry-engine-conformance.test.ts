@@ -1369,7 +1369,7 @@ describe('real camera RAW samples', () => {
   const EXR_MAGIC = Buffer.from([0x76, 0x2f, 0x31, 0x01]);
   const EXR_FIRST_ATTRIBUTE_OFFSET = 8;
   const EXR_BOX2I_BYTES = 16;
-  const ODG_MIMETYPE = 'application/vnd.oasis.opendocument.graphics';
+  const ODD_MIMETYPE = 'application/vnd.oasis.opendocument.graphics-template';
   const SHARP_FORMATS: Readonly<Record<string, string>> = { jpg: 'jpeg', png: 'png', tiff: 'tiff', webp: 'webp', avif: 'heif', gif: 'gif', ultrahdr: 'jpeg' };
   const JPEG_START = Buffer.from([0xff, 0xd8, 0xff]);
   const PDF_MAGIC = '%PDF-';
@@ -1536,7 +1536,7 @@ describe('real camera RAW samples', () => {
     }
     // odd: an OpenDocument graphics package whose page frame references the embedded picture.
     const zip = await JSZip.loadAsync(buffer);
-    expect(await zip.file('mimetype')?.async('string')).toBe(ODG_MIMETYPE);
+    expect(await zip.file('mimetype')?.async('string')).toBe(ODD_MIMETYPE);
     const content = await zip.file('content.xml')!.async('string');
     const href = /<draw:frame[^>]*>\s*<draw:image[^>]*xlink:href="([^"]+)"/.exec(content);
     expect(href).not.toBeNull();
@@ -1959,7 +1959,7 @@ describe('native-engine pairs route through the dispatcher', () => {
       expect(buffer.toString('latin1').split('\n')[0]).toBe(target === 'eps' ? '%!PS-Adobe-3.0 EPSF-3.0' : '%!PS-Adobe-3.0');
     } else if (target === 'odd') {
       const drawing = await JSZip.loadAsync(buffer);
-      expect(await drawing.file('mimetype')?.async('string')).toBe('application/vnd.oasis.opendocument.graphics');
+      expect(await drawing.file('mimetype')?.async('string')).toBe('application/vnd.oasis.opendocument.graphics-template');
       expect(drawing.file('content.xml')).not.toBeNull();
     } else if (target === 'emf') {
       expect({ record: buffer.readUInt32LE(0), signature: buffer.readUInt32LE(40) }).toEqual({ record: 1, signature: 0x464d4520 });

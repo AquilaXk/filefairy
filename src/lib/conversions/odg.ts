@@ -1,6 +1,7 @@
 import { ZipArchive } from '../archive/zip-archive';
 
 const ODG_MIMETYPE = 'application/vnd.oasis.opendocument.graphics';
+export const ODD_MIMETYPE = 'application/vnd.oasis.opendocument.graphics-template';
 const PICTURE_PATH = 'Pictures/image1.png';
 const PICTURE_MIMETYPE = 'image/png';
 const CSS_PIXELS_PER_INCH = 96;
@@ -35,18 +36,20 @@ function pageSizeCm(widthPx: number, heightPx: number): { width: string; height:
 
 /**
  * Builds an OpenDocument Drawing package with one page that holds the PNG picture as a full-page
- * frame (draw:frame + draw:image), stored under Pictures/ and listed in the manifest.
+ * frame (draw:frame + draw:image), stored under Pictures/ and listed in the manifest. The `odd` target
+ * writes the drawing template MIME type in the package entry and manifest root.
  */
-export async function buildOdgPackage(png: Buffer, widthPx: number, heightPx: number): Promise<Buffer> {
+export async function buildOdgPackage(png: Buffer, widthPx: number, heightPx: number, target: 'odg' | 'odd' = 'odg'): Promise<Buffer> {
+  const mimetype = target === 'odd' ? ODD_MIMETYPE : ODG_MIMETYPE;
   const size = pageSizeCm(widthPx, heightPx);
   const zip = new ZipArchive();
   const entry = { createFolders: false };
   // The mimetype entry comes first and is stored uncompressed, as the OpenDocument packaging rules require.
-  zip.file('mimetype', ODG_MIMETYPE, { ...entry, compression: 'STORE' });
+  zip.file('mimetype', mimetype, { ...entry, compression: 'STORE' });
   zip.file(
     'META-INF/manifest.xml',
     `${XML_DECLARATION}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">` +
-      `<manifest:file-entry manifest:full-path="/" manifest:version="1.2" manifest:media-type="${ODG_MIMETYPE}"/>` +
+      `<manifest:file-entry manifest:full-path="/" manifest:version="1.2" manifest:media-type="${mimetype}"/>` +
       '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>' +
       '<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>' +
       `<manifest:file-entry manifest:full-path="${PICTURE_PATH}" manifest:media-type="${PICTURE_MIMETYPE}"/>` +

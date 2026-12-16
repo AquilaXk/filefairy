@@ -113,10 +113,11 @@ describe.skipIf(skipUnless('python3', PYTHON !== null))('image -> odd embeds the
     const result = await convertFile(source, 'png', 'odd', {}, 'gradient.png');
     const { report, picture } = inspectOdg(result.buffer);
 
+    expect(result.mimeType).toBe('application/vnd.oasis.opendocument.graphics-template');
     expect(report.testzip).toBeNull();
     expect(report.first).toBe('mimetype');
     expect(report.firstStored).toBe(true);
-    expect(report.mimetype).toBe('application/vnd.oasis.opendocument.graphics');
+    expect(report.mimetype).toBe('application/vnd.oasis.opendocument.graphics-template');
     expect(report.manifest).toEqual(expect.arrayContaining(['/', 'content.xml', 'styles.xml', 'Pictures/image1.png']));
     expect(report.frames).toHaveLength(1);
     expect(report.frames[0].inManifest).toBe(true);

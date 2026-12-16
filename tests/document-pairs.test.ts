@@ -418,7 +418,7 @@ describe.skipIf(skipWithoutTools('pdftoppm', 'pdftops', 'pdftocairo', 'pdfinfo',
       const drawings = await pagePictures(result.buffer);
       expect(drawings).toHaveLength(pdfinfoPages(MULTIPAGE));
       const package0 = await JSZip.loadAsync(drawings[0]);
-      expect(await package0.file('mimetype')?.async('string')).toBe('application/vnd.oasis.opendocument.graphics');
+      expect(await package0.file('mimetype')?.async('string')).toBe('application/vnd.oasis.opendocument.graphics-template');
       const pictureName = Object.keys(package0.files).find((name) => /^Pictures\//.test(name) && !package0.files[name].dir);
       expect(pictureName).toBeDefined();
       const picture = Buffer.from(await package0.files[pictureName as string].async('uint8array'));

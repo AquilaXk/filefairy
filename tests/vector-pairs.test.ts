@@ -94,7 +94,7 @@ async function expectDrawnPicture(png: Buffer, label: string): Promise<void> {
 /** The package of an `odd` output: a graphics document whose page holds the picture, read as a ZIP and drawn by the office suite. */
 async function expectDrawingPackage(odd: Buffer, label: string): Promise<Buffer> {
   const archive = await JSZip.loadAsync(odd);
-  expect(await archive.file('mimetype')?.async('string'), `${label} mimetype`).toBe('application/vnd.oasis.opendocument.graphics');
+  expect(await archive.file('mimetype')?.async('string'), `${label} mimetype`).toBe('application/vnd.oasis.opendocument.graphics-template');
   const pictures = Object.keys(archive.files).filter((name) => name.startsWith('Pictures/'));
   expect(pictures.length, `${label} pictures`).toBeGreaterThan(0);
   return sofficeConvert(odd, 'out.odg', 'png', (output) => output.read());
