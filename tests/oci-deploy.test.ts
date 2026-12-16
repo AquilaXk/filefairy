@@ -601,6 +601,40 @@ describe('nginx site file', () => {
     expect(blocks.find((candidate) => candidate.match === '^~ /api/queue/stats')?.body.trim()).toBe('return 404;');
   });
 
+  it('applies dedicated rate and connection zones to signed-urls, watched-sources, byos, multipart, auth, and og while keeping the general API limit', () => {
+    const dedicated: Array<{ prefix: string; zone: string; rate: string; burst: number; connZone: string; conn: number }> = [
+      { prefix: '/api/v1/signed-urls/', zone: 'easyconvert_signed_urls', rate: '10r/s', burst: 30, connZone: 'easyconvert_signed_urls_conn', conn: 10 },
+      { prefix: '/api/v1/watched-sources/', zone: 'easyconvert_watched_sources', rate: '5r/s', burst: 15, connZone: 'easyconvert_watched_sources_conn', conn: 5 },
+      { prefix: '/api/storage/byos/', zone: 'easyconvert_byos', rate: '2r/s', burst: 10, connZone: 'easyconvert_byos_conn', conn: 4 },
+      { prefix: '/api/storage/multipart', zone: 'easyconvert_multipart', rate: '10r/s', burst: 30, connZone: 'easyconvert_multipart_conn', conn: 4 },
+      { prefix: '/api/auth/', zone: 'easyconvert_auth', rate: '5r/s', burst: 15, connZone: 'easyconvert_auth_conn', conn: 5 },
+      { prefix: '/api/og', zone: 'easyconvert_og', rate: '5r/s', burst: 20, connZone: 'easyconvert_og_conn', conn: 4 },
+    ];
+    const blocks = [...withoutComments.matchAll(/^\s*location ([^{]+)\{([^}]*)\}/gm)].map((match) => ({
+      match: match[1].trim(),
+      body: match[2],
+    }));
+    for (const entry of dedicated) {
+      expect(withoutComments, entry.zone).toMatch(
+        new RegExp(`limit_req_zone \\$binary_remote_addr zone=${entry.zone}:10m rate=${entry.rate};`)
+      );
+      expect(withoutComments, entry.connZone).toMatch(
+        new RegExp(`limit_conn_zone \\$binary_remote_addr zone=${entry.connZone}:10m;`)
+      );
+      const block = blocks.find((candidate) => candidate.match === `^~ ${entry.prefix}`);
+      expect(block, entry.prefix).toBeDefined();
+      expect(block!.body, entry.prefix).toContain(`limit_req zone=${entry.zone} burst=${entry.burst} nodelay;`);
+      expect(block!.body, entry.prefix).toContain('limit_req zone=easyconvert_api burst=60 nodelay;');
+      expect(block!.body, entry.prefix).toContain(`limit_conn ${entry.connZone} ${entry.conn};`);
+      expect(block!.body, entry.prefix).toContain('proxy_pass http://easyconvert_web;');
+    }
+    // Normal dashboard and conversion traffic stays on the general API zone, not one of the stricter path zones.
+    const root = blocks.find((candidate) => candidate.match === '/');
+    expect(root).toBeDefined();
+    expect(root!.body).toContain('limit_req zone=easyconvert_api burst=60 nodelay;');
+    expect(root!.body).toContain('limit_conn easyconvert_conn 30;');
+  });
+
   it('aligns nginx edge CORS maps with isPublicApiCorsPath and attaches HSTS, CORS, and RFC 9457 problem JSON on edge 413/429/502/503/504 responses', () => {
     const originMapMatch = /map \$uri \$easyconvert_v1_cors_origin \{([^}]*)\}/.exec(withoutComments);
     const exposeMapMatch = /map \$uri \$easyconvert_v1_cors_expose \{([^}]*)\}/.exec(withoutComments);

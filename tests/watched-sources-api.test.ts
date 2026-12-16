@@ -19,6 +19,10 @@ import { TERMS_VERSION } from '../src/lib/legal/documents';
 import { presetStore, PresetStoreUnavailableError } from '../src/lib/presets';
 import { graphScheduler } from '../src/lib/queue/graph';
 import * as nodeJobs from '../src/lib/queue/graph/node-jobs';
+import { processConversionJob, resourceQueues } from '../src/lib/queue/conversion-queue';
+import { Worker } from '../src/lib/queue/bullmq-engine';
+import * as workerPresence from '../src/lib/queue/worker-presence';
+import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 import * as leaderLock from '../src/lib/redis/leader-lock';
 import { resetLocalSweepLocksForTests } from '../src/lib/redis/leader-lock';
 import { S3StorageAdapter } from '../src/lib/storage/adapters/s3';
@@ -1231,6 +1235,81 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
     expect(err500Body.detail).toBe('Failed to poll watched source.');
     expect(JSON.stringify(err500Body)).not.toContain('secret internal boom');
     expect(consoleErrSpy).toHaveBeenCalled();
+  });
+
+  it('dispatches manual polls to a light-line worker in queue-only mode and fails closed without a live worker', async () => {
+    const owner = await createAccount('queue-poll');
+    const srcCred = await storeS3Cred(owner.user.id, 'queue-source-bucket');
+    const destCred = await storeS3Cred(owner.user.id, 'queue-dest-bucket');
+    const watch = await watchedSourceStore.create(owner.user.id, {
+      name: 'Queued Poll Watch',
+      enabled: true,
+      seedExisting: true,
+      source: { credentialId: srcCred, prefix: 'queue-in/' },
+      action: { targetFormat: 'json' },
+      destination: { credentialId: destCred, prefix: 'queue-out/' },
+      pollIntervalSeconds: 60,
+    });
+    vi.spyOn(S3StorageAdapter.prototype, 'listObjectsXml').mockResolvedValue(
+      buildS3ListXml([{ key: 'queue-in/a.csv', size: 10 }], false)
+    );
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    workerPresence.resetLocalLiveWorkersForTests();
+
+    const noWorkerRes = await v1WatchPoll(
+      jsonRequest(`/api/v1/watched-sources/${watch.id}/poll`, 'POST', owner.apiKey),
+      { params: Promise.resolve({ id: watch.id }) }
+    );
+    expect(noWorkerRes.status).toBe(503);
+
+    const seenJobNames: string[] = [];
+    const worker = new Worker<ConversionJobData, ConversionJobResult>(
+      [resourceQueues.light],
+      async (job) => {
+        if (job.name !== 'watched-source-poll') {
+          return {
+            jobId: job.id,
+            status: 'completed',
+            resultKey: '',
+            downloadUrl: '',
+            filename: 'other',
+            mimeType: 'application/json',
+            size: 0,
+            durationMs: 1,
+          };
+        }
+        seenJobNames.push(job.name);
+        return processConversionJob(job);
+      },
+      { concurrency: 1 }
+    );
+    try {
+      await workerPresence.registerLiveWorkerHeartbeat('test-watch-poll-worker');
+      const pollRes = await v1WatchPoll(
+        jsonRequest(`/api/v1/watched-sources/${watch.id}/poll`, 'POST', owner.apiKey),
+        { params: Promise.resolve({ id: watch.id }) }
+      );
+      expect(pollRes.status).toBe(200);
+      expect(await pollRes.json()).toEqual({
+        success: true,
+        polled: true,
+        seeded: true,
+        discovered: 1,
+        triggeredJobIds: [],
+        skipped: 1,
+      });
+      expect(seenJobNames).toEqual(['watched-source-poll']);
+      expect(seenJobNames.filter((name) => name === 'watched-source-poll')).toHaveLength(1);
+
+      const missingRes = await v1WatchPoll(
+        jsonRequest('/api/v1/watched-sources/ws_00000000000000000000000000000000/poll', 'POST', owner.apiKey),
+        { params: Promise.resolve({ id: 'ws_00000000000000000000000000000000' }) }
+      );
+      expect(missingRes.status).toBe(404);
+    } finally {
+      await worker.close();
+      workerPresence.resetLocalLiveWorkersForTests();
+    }
   });
 
   // skip-ok: mode selection. Executes live Redis Lua/ZSET scripts when REDIS_URL is set.

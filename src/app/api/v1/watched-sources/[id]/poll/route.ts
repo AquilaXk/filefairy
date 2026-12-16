@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { PresetStoreUnavailableError } from '@/lib/presets';
-import { pollWatchedSource, WatchedSourceStoreUnavailableError } from '@/lib/watched-sources';
+import { dispatchWatchedSourcePoll } from '@/lib/queue/wait-for-job';
+import { WatchedSourceStoreUnavailableError } from '@/lib/watched-sources';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +31,21 @@ export async function POST(
   }
 
   try {
-    const result = await pollWatchedSource(id, auth.user.id);
+    const outcome = await dispatchWatchedSourcePoll(id, auth.user.id, auth.user.tier, { signal: req.signal });
+    if (outcome.kind === 'unavailable') {
+      return withRateLimitHeaders(
+        createProblemDetailsResponse(503, outcome.detail, instanceUri, 'Service Unavailable'),
+        auth.rateLimit
+      );
+    }
+    if (outcome.kind === 'failed') {
+      console.error('[v1/watched-sources/[id]/poll] Queued watched-source poll failed.');
+      return withRateLimitHeaders(
+        createProblemDetailsResponse(500, 'Failed to poll watched source.', instanceUri, 'Internal Server Error'),
+        auth.rateLimit
+      );
+    }
+    const result = outcome.result;
     if (!result) {
       return withRateLimitHeaders(
         createProblemDetailsResponse(404, `Watched source "${id}" not found.`, instanceUri, 'Not Found'),
@@ -41,6 +57,8 @@ export async function POST(
     if (err instanceof WatchedSourceStoreUnavailableError || err instanceof PresetStoreUnavailableError) {
       return withRateLimitHeaders(createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable'), auth.rateLimit);
     }
+    const queueProblem = queueErrorResponse(err, instanceUri);
+    if (queueProblem) return withRateLimitHeaders(queueProblem, auth.rateLimit);
     console.error('[v1/watched-sources/[id]/poll]', err);
     return withRateLimitHeaders(
       createProblemDetailsResponse(500, 'Failed to poll watched source.', instanceUri, 'Internal Server Error'),

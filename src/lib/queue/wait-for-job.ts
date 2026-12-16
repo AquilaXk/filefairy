@@ -14,6 +14,7 @@ import type {
   ArchiveInspectResponse,
   ConversionJobData,
   ConversionJobResult,
+  QueuedWatchedSourcePollOutcome,
 } from '../types';
 import {
   ArchiveEncryptedHeaderError,
@@ -41,6 +42,7 @@ import { hasLiveQueueWorker, isQueueOnlyWebMode, waitForRecyclingWorker } from '
 import { stagedInputKey } from '../storage/key-namespace';
 import { toolResultStorageKeys, type StoredToolEntry, type StoredToolJobResult } from '../tools/tool-job-store';
 import type { WebTool } from '../tools/tool-names';
+import { pollWatchedSource } from '../watched-sources';
 import {
   runWebTool,
   WEB_TOOL_REFUSAL_CODES,
@@ -766,6 +768,76 @@ export async function dispatchSyncMetadataInspection(
       inputKeys,
       resultKeysToErase: [],
       aborted: Boolean(params.signal?.aborted || pendingCancel) && enqueued,
+      pendingCancel,
+    });
+  }
+}
+
+export interface DispatchWatchedSourcePollOptions {
+  signal?: AbortSignal;
+  deadlineAt?: number;
+}
+
+/**
+ * Runs one bounded watched-source poll locally in hybrid mode, or dispatches it to a light-line worker when
+ * `WEB_EXECUTION_MODE=queue-only` so the web process never lists customer storage or builds the graph.
+ */
+export async function dispatchWatchedSourcePoll(
+  watchedSourceId: string,
+  userId: string,
+  tier: string,
+  options: DispatchWatchedSourcePollOptions = {}
+): Promise<QueuedWatchedSourcePollOutcome> {
+  if (!isQueueOnlyWebMode()) {
+    return { kind: 'ok', result: await pollWatchedSource(watchedSourceId, userId) };
+  }
+
+  await assertLiveQueueWorker({
+    signal: options.signal,
+    deadlineAt: options.deadlineAt,
+    detail: 'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only watched-source polls.',
+  });
+  options.signal?.throwIfAborted();
+  const jobId = `syncwatch_${crypto.randomUUID()}`;
+  const resourceClass = 'light';
+  const targetQueue = getQueueForResourceClass(resourceClass);
+  let enqueued = false;
+  let pendingCancel: Promise<unknown> | undefined;
+  try {
+    await enqueueConversionJob(
+      targetQueue,
+      'watched-source-poll',
+      {
+        jobId,
+        originalFilename: 'watched-source',
+        sourceFormat: 'json',
+        targetFormat: 'json',
+        fileSize: 0,
+        options: {},
+        userId,
+        resourceClass,
+        transientSyncWait: true,
+        watchedSourcePoll: { watchedSourceId },
+      },
+      { jobId, priority: tierToPriority(tier) },
+      { tier, inputBytes: 0, notAfter: options.deadlineAt }
+    );
+    enqueued = true;
+
+    const completed = await waitForQueuedJobResult(jobId, options.signal, targetQueue, (promise) => {
+      pendingCancel = promise;
+    });
+    if (!completed.watchedSourcePoll) {
+      throw new ConversionFailedError('Worker completed watched-source poll without returning an outcome.');
+    }
+    return completed.watchedSourcePoll;
+  } finally {
+    await settleQueueOnlyCleanup({
+      targetQueue,
+      jobId,
+      inputKeys: [],
+      resultKeysToErase: [],
+      aborted: Boolean(options.signal?.aborted || pendingCancel) && enqueued,
       pendingCancel,
     });
   }

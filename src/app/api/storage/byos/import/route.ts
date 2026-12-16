@@ -5,7 +5,6 @@ import { readBoundedJson } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
-import { runUnderDeadline } from '@/lib/api/sync-deadline';
 import { maxFileBytes, planOfCaller, URL_IMPORT_MAX_BYTES } from '@/lib/plan-limits';
 import { acquireSyncSlot, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { createStorageAdapter, credentialsVault } from '@/lib/storage';
@@ -14,7 +13,7 @@ import {
   isSafeRemotePathSegment,
   MAX_BYOS_CREDENTIAL_ID_CHARS,
   MAX_BYOS_KEY_CHARS,
-  readBoundedNodeStream,
+  openBoundedNodeWebStream,
   safeLeafFilenameOf,
 } from '@/lib/storage/byos-browser-import';
 
@@ -68,6 +67,7 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
 
   const slot = await acquireSyncSlot(auth.user.id, auth.user.tier);
   if (!slot.granted) return withRateLimitHeaders(concurrencyLimitResponse(slot.limit, instanceUri), auth.rateLimit);
+  let streamHandedOff = false;
 
   try {
     const credentials = await credentialsVault.get(credentialId, auth.user.id);
@@ -87,12 +87,16 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
 
     const maxBytes = Math.min(URL_IMPORT_MAX_BYTES, maxFileBytes(planOfCaller(auth.user)));
     const adapter = createStorageAdapter(credentials);
-    const buffer = await runUnderDeadline(req, IMPORT_DEADLINE_MS, async (limits) => {
-      const stream = await adapter.downloadStream(key, { maxBytes });
-      return readBoundedNodeStream(stream, maxBytes, credentials.type, limits.signal);
+    const source = await adapter.downloadStream(key, { maxBytes });
+    const body = await openBoundedNodeWebStream(source, {
+      maxBytes,
+      provider: credentials.type,
+      signal: req.signal,
+      deadlineMs: IMPORT_DEADLINE_MS,
+      onDone: () => slot.release(),
     });
 
-    if (buffer.length === 0) {
+    if (!body) {
       return withRateLimitHeaders(
         createProblemDetailsResponse(400, 'The remote file is empty.', instanceUri, 'Bad Request'),
         auth.rateLimit
@@ -100,22 +104,21 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
     }
 
     const filename = safeLeafFilenameOf(key);
-    return withRateLimitHeaders(
-      new NextResponse(new Uint8Array(buffer), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          ...DOWNLOAD_SECURITY_HEADERS,
-          'Content-Disposition': attachmentContentDisposition(filename),
-          'Content-Length': buffer.length.toString(),
-          'X-Filename': encodeURIComponent(filename),
-        },
-      }),
-      auth.rateLimit
-    );
+    const response = new NextResponse(body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        ...DOWNLOAD_SECURITY_HEADERS,
+        'Content-Disposition': attachmentContentDisposition(filename),
+        'X-Filename': encodeURIComponent(filename),
+        'X-Accel-Buffering': 'no',
+      },
+    });
+    streamHandedOff = true;
+    return withRateLimitHeaders(response, auth.rateLimit);
   } catch (error: unknown) {
     return withRateLimitHeaders(byosErrorResponse(error, instanceUri), auth.rateLimit);
   } finally {
-    slot.release();
+    if (!streamHandedOff) slot.release();
   }
 });

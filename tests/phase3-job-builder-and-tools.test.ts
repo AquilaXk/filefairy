@@ -19,6 +19,7 @@ import {
 import { NAMED_TASK_OPERATIONS, namedTasksToJobGraph } from '../src/lib/jobs/named-tasks';
 import {
   isSafeRemotePathSegment,
+  openBoundedNodeWebStream,
   readBoundedNodeStream,
   safeLeafFilenameOf,
 } from '../src/lib/storage/byos-browser-import';
@@ -38,7 +39,7 @@ import { getFfmpegPath } from '../src/lib/conversions/media';
 import { readMetadata } from '../src/lib/jobs/metadata/read';
 import { writeMetadata } from '../src/lib/jobs/metadata/write';
 import { extractPrefillMetadataFields, normalizeWebToolMetadataEdits } from '../src/lib/tools/web-tool-ops';
-import { ConversionFailedError, EngineMissingError, type ConversionJobData, type ConversionJobResult } from '../src/lib/types';
+import { ConversionFailedError, EngineMissingError, JobTimeoutError, type ConversionJobData, type ConversionJobResult } from '../src/lib/types';
 import sharp from 'sharp';
 import { parseConverterSlug } from '../src/lib/slug-parser';
 import { credentialsVault, S3_DEV_ENDPOINT_ALLOWLIST_ENV, storageProvider } from '../src/lib/storage';
@@ -778,6 +779,38 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
     await expect(
       readBoundedNodeStream(Readable.from([Buffer.alloc(8, 1), Buffer.alloc(8, 2)]), 10, 's3')
     ).rejects.toBeInstanceOf(StorageSizeLimitError);
+
+    const emptyWebStream = await openBoundedNodeWebStream(Readable.from([]), { maxBytes: 10, provider: 's3' });
+    expect(emptyWebStream).toBeNull();
+    const webStream = await openBoundedNodeWebStream(
+      Readable.from([Buffer.from('abc'), Buffer.from('def')]),
+      { maxBytes: 10, provider: 's3' }
+    );
+    expect(webStream).not.toBeNull();
+    expect(Buffer.from(await new Response(webStream!).arrayBuffer()).toString('utf8')).toBe('abcdef');
+    await expect(
+      openBoundedNodeWebStream(Readable.from([Buffer.alloc(11, 1)]), { maxBytes: 10, provider: 's3' })
+    ).rejects.toBeInstanceOf(StorageSizeLimitError);
+    const overflowingWebStream = await openBoundedNodeWebStream(
+      Readable.from([Buffer.alloc(8, 1), Buffer.alloc(8, 2)]),
+      { maxBytes: 10, provider: 's3' }
+    );
+    await expect(new Response(overflowingWebStream!).arrayBuffer()).rejects.toBeInstanceOf(StorageSizeLimitError);
+    const stalledStream = new Readable({ read() {} });
+    await expect(
+      openBoundedNodeWebStream(stalledStream, { maxBytes: 10, provider: 's3', deadlineMs: 20 })
+    ).rejects.toBeInstanceOf(JobTimeoutError);
+    expect(stalledStream.destroyed).toBe(true);
+    const abortedStream = new Readable({ read() {} });
+    const abortController = new AbortController();
+    const opening = openBoundedNodeWebStream(abortedStream, {
+      maxBytes: 10,
+      provider: 's3',
+      signal: abortController.signal,
+    });
+    abortController.abort(new Error('deadline_hit'));
+    await expect(opening).rejects.toThrow('deadline_hit');
+    expect(abortedStream.destroyed).toBe(true);
 
     // Unauthenticated callers rejected with 401
     const unauthList = await byosListPost(

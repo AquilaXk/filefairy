@@ -30,6 +30,8 @@ import { assertConversionOptionsObject } from '../conversions/options-guard';
 import { cleanupQueuedToolUploads, processQueuedToolJob } from '../tools/queued-tool-runner';
 import { processQueuedCaptureJob } from '../capture/queued-capture-runner';
 import { openPasswordOption } from './option-secrets';
+import { PresetStoreUnavailableError } from '../presets';
+import { pollWatchedSource, WatchedSourceStoreUnavailableError } from '../watched-sources';
 import {
   assertSandboxBufferAllowed,
   MAX_SANDBOX_FILE_BYTES,
@@ -312,6 +314,54 @@ export async function processQueuedMetadataInspection(
   });
 }
 
+/** Runs one manual watched-source poll on a worker instead of the web process. */
+export async function processQueuedWatchedSourcePoll(
+  job: Job<ConversionJobData, ConversionJobResult>
+): Promise<ConversionJobResult> {
+  const payload = job.data.watchedSourcePoll!;
+  const startedAt = Date.now();
+  const base = {
+    jobId: job.id,
+    status: 'completed' as const,
+    resultKey: '',
+    downloadUrl: '',
+    filename: 'watched-source',
+    mimeType: 'application/json',
+    size: 0,
+  };
+  if (!job.data.userId) {
+    throw new Error('Watched source poll job is missing its owner.');
+  }
+  job.signal?.throwIfAborted();
+  try {
+    const result = await pollWatchedSource(payload.watchedSourceId, job.data.userId);
+    job.signal?.throwIfAborted();
+    return {
+      ...base,
+      durationMs: Date.now() - startedAt,
+      watchedSourcePoll: { kind: 'ok', result },
+    };
+  } catch (error: unknown) {
+    if (job.signal?.aborted || error instanceof JobCancelledError) throw error;
+    if (error instanceof WatchedSourceStoreUnavailableError || error instanceof PresetStoreUnavailableError) {
+      return {
+        ...base,
+        durationMs: Date.now() - startedAt,
+        watchedSourcePoll: { kind: 'unavailable', detail: error.message },
+      };
+    }
+    console.error(
+      '[WatchedSourcesPoller] Queued poll failed:',
+      error instanceof Error ? error.message : String(error)
+    );
+    return {
+      ...base,
+      durationMs: Date.now() - startedAt,
+      watchedSourcePoll: { kind: 'failed' },
+    };
+  }
+}
+
 function dispatchSpecializedNodeJob(
   job: Job<ConversionJobData, ConversionJobResult>,
   baseEngine: ConversionEnginePort,
@@ -328,6 +378,9 @@ function dispatchSpecializedNodeJob(
   }
   if (job.data?.metadataInspect) {
     return processQueuedMetadataInspection(job, rootStorage);
+  }
+  if (job.data?.watchedSourcePoll) {
+    return processQueuedWatchedSourcePoll(job);
   }
   if (job.data?.captureJob) {
     return processQueuedCaptureJob(job, rootStorage);

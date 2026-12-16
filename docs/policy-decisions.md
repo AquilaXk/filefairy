@@ -635,6 +635,8 @@ Security
 584. [Add the category filter to GET /api/formats and document all query filters in OpenAPI](#584-add-the-category-filter-to-get-apiformats-and-document-all-query-filters-in-openapi)
 585. [Return multi-page conversions to single-page targets as a ZIP of page files](#585-return-multi-page-conversions-to-single-page-targets-as-a-zip-of-page-files)
 586. [Apply the terms of service v2 draft and end date-only event credits at the end of the UTC day](#586-apply-the-terms-of-service-v2-draft-and-end-date-only-event-credits-at-the-end-of-the-utc-day)
+587. [Add dedicated nginx edge limits for six API path groups](#587-add-dedicated-nginx-edge-limits-for-six-api-path-groups)
+588. [Dispatch manual watched-source polls through queue-only workers and stream BYOS browser imports](#588-dispatch-manual-watched-source-polls-through-queue-only-workers-and-stream-byos-browser-imports)
 
 ---
 
@@ -17149,3 +17151,46 @@ Security
   - **Rewrite the v2 draft to match older terms or law-specific notice clauses**: rejected because sentence-level editing awaits the counsel review covered in the remaining checks.
 - **Verified by**: `tests/legal-pages.test.ts`, `tests/legal-values.test.ts`, `tests/legal-acceptance.test.ts`, `tests/legal-acceptance-ui.test.ts`, `tests/grant-event-credits.test.ts`, `tests/promo-credits.test.ts`, `tests/policy-decisions-numbering.test.ts`, `tests/redis-backup.test.ts`, `npm run check`, and `npx vitest run tests/ci-parity-families.test.ts --maxWorkers=2`. The numbering guard accepts entry 586.
 - **Revisit when**: counsel reviews the v2 draft; the service reintroduces advance notice, accepted-version promises or price-change notice; or an operator needs date-only event credit expiries in a zone other than UTC.
+
+---
+
+## 587. Add dedicated nginx edge limits for six API path groups
+
+- **Status**: Implemented, decided 2026-12-17 (QA request: complete `TODO.md` item 3; no push, deploy or host staging in this change).
+- **Decision**:
+  - **Dedicated edge limits (`deploy/oci/nginx-easyconvert.conf`)**: Add per-path `limit_req_zone` and `limit_conn_zone` entries keyed by `$binary_remote_addr` and matching `^~` locations, each keeping the general `easyconvert_api` zone (`20r/s`, `burst=60`) and adding its own zone and connection cap:
+    - `/api/v1/signed-urls/`: `10r/s`, `burst=30`, `limit_conn 10` (matches the route's 10 r/s signed-run refill and the conversion concurrency ceiling).
+    - `/api/v1/watched-sources/`: `5r/s`, `burst=15`, `limit_conn 5` (dashboard CRUD plus manual polls that list customer storage and can submit up to 10 graphs).
+    - `/api/storage/byos/`: `2r/s`, `burst=10`, `limit_conn 4` (customer-provider listing and streaming imports; each import holds a sync slot and provider connection).
+    - `/api/storage/multipart`: `10r/s`, `burst=30`, `limit_conn 4` (parts are up to 64 MiB and uploaded sequentially; the cap leaves headroom for retries and completion calls).
+    - `/api/auth/`: `5r/s`, `burst=15`, `limit_conn 5` (covers `/api/auth/me` page loads and sign-in flows while bounding credential attempts ahead of the application lockout).
+    - `/api/og`: `5r/s`, `burst=20`, `limit_conn 4` (cards are cached for a day and may be fetched by crawlers in bursts; rendering is CPU-bound).
+    All rejections keep the existing server-level `limit_req_status 429`, `limit_conn_status 429` and `error_page 429 = @easyconvert_rate_limited` Problem Details answer with `Retry-After: 1`.
+- **Why**:
+  - The six groups have distinct abuse and upstream-cost profiles that the shared `20r/s` API zone does not separate; dedicated edge buckets stop one route from consuming another's budget and reject excess with the same 429 envelope before requests reach Node.js.
+- **Trade-offs**:
+  - `deploy/oci/nginx-easyconvert.conf` is a staged root-owned host manifest; this change does not stage, install or reload nginx. Before the next deploy, the operator must stage the commit on the host with `sudo bash deploy/oci/deploy.sh stage <checkout>`, install the updated site file into `/etc/nginx/sites-available/easyconvert` and run `sudo nginx -t && sudo systemctl reload nginx` (or `restart` if a zone key changes; none does here).
+- **Alternatives rejected**:
+  - **Reusing only the shared `easyconvert_api` zone**: Rejected because a burst on one costly group (OG rendering, BYOS imports, auth) would spend the shared budget of unrelated dashboard and conversion traffic.
+- **Verified by**: `tests/oci-deploy.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run check`, and `npx vitest run tests/ci-parity-families.test.ts --maxWorkers=2`.
+- **Revisit when**: nginx adds per-user or per-route token buckets beyond IP edges, or blue/green zero-downtime reloads replace single-port upstream switching.
+
+---
+
+## 588. Dispatch manual watched-source polls through queue-only workers and stream BYOS browser imports
+
+- **Status**: Implemented, decided 2026-12-17 (QA request: complete `TODO.md` item 3; no push, deploy or host staging in this change).
+- **Decision**:
+  1. **Manual watched-source polling (`src/app/api/v1/watched-sources/[id]/poll/route.ts`, `src/lib/queue/wait-for-job.ts`, `src/lib/queue/node-processor.ts`, `src/lib/types.ts`)**: In `WEB_EXECUTION_MODE=queue-only`, `POST /api/v1/watched-sources/{id}/poll` dispatches a transient `watched-source-poll` job on the light queue and waits for the worker's bounded poll result instead of listing customer storage in the web process. The worker reuses `pollWatchedSource` with its per-source distributed lock and background poller, returns `not found`, store-unavailable and failure outcomes without leaking internal messages, and records no file history. Hybrid mode and unit tests keep calling the local poller.
+  2. **Streaming BYOS browser import (`src/lib/storage/byos-browser-import.ts`, `src/app/api/storage/byos/import/route.ts`)**: Replace the full-file `Buffer.concat` plus `Uint8Array` copy with a backpressured `ReadableStream` (`openBoundedNodeWebStream`) that reads one source chunk per pull, enforces the byte ceiling and `IMPORT_DEADLINE_MS`, destroys the source on cancel/abort/deadline, peeks the first chunk to keep the empty-file 400 answer, and holds the sync slot until the stream closes. The response drops the precomputed `Content-Length` and sends `X-Accel-Buffering: no`.
+- **Why**:
+  - Watched-source polling already runs in the worker container (`startWatchedSourcesPoller`), so the manual endpoint calling it in the web process was an outlier; handing it to the same worker code keeps web replicas stateless and avoids external storage listings and graph building on the 1.2 OCPU web budget.
+  - A BYOS import up to `URL_IMPORT_MAX_BYTES` (100 MiB) previously held the chunks, the concatenated `Buffer`, and a `Uint8Array` copy in the 5.5 GiB web container; streaming one chunk at a time removes that multiplication while preserving the existing URL, auth, scope, sync-slot and RFC 9457 error contract.
+- **Trade-offs**:
+  - Streaming BYOS imports no longer know `Content-Length` before reading, so the browser receives a chunked response; an error after the first bytes sent ends the response stream instead of replacing the 200 with a JSON 413/502 body (errors before the first chunk still map to 404/413/502/504/400).
+  - Queue-only manual polls require a live light-line worker; with none registered the route fails closed with 503 as other queue-only sync routes do.
+- **Alternatives rejected**:
+  - **Moving BYOS browser imports to the worker container**: Rejected because the worker has no public HTTP ingress, so the browser download would need an extra internal storage hop and polling handshake; streaming directly in the web route removes the RAM amplification with a much smaller change and no new storage lifecycle.
+  - **Dropping the sync slot when the BYOS response headers are sent**: Rejected because an open download still holds a provider connection and a user concurrency slot; the slot is now released when the stream ends or is cancelled.
+- **Verified by**: `tests/phase3-job-builder-and-tools.test.ts`, `tests/watched-sources-api.test.ts`, `tests/job-deadline-enqueue-sites.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run check`, and `npx vitest run tests/ci-parity-families.test.ts --maxWorkers=2`.
+- **Revisit when**: a live light-line worker cannot be assumed for manual polls, or browser import needs byte-range/resume support that requires `Content-Length`.

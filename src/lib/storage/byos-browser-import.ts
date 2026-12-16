@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { NextResponse } from 'next/server';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { deadlineErrorResponse } from '@/lib/api/sync-deadline';
+import { JobTimeoutError, RequestAbortedError } from '@/lib/types';
 import {
   StorageAdapterError,
   StorageAuthenticationError,
@@ -88,6 +89,170 @@ export async function readBoundedNodeStream(
   } finally {
     signal?.removeEventListener('abort', onAbort);
   }
+}
+
+export interface BoundedNodeWebStreamOptions {
+  maxBytes: number;
+  provider: string;
+  signal?: AbortSignal;
+  deadlineMs?: number;
+  onDone?: () => void;
+}
+
+function chunkBytes(raw: unknown): Uint8Array {
+  if (Buffer.isBuffer(raw)) return raw;
+  if (typeof raw === 'string') return Buffer.from(raw);
+  return Buffer.from(raw as Uint8Array);
+}
+
+function abortReasonOf(signal: AbortSignal | undefined): Error {
+  if (signal?.reason instanceof Error) return signal.reason;
+  return new RequestAbortedError();
+}
+
+/**
+ * Wraps a provider download as a pull-driven Web stream without buffering the whole file: one chunk is read per
+ * consumer pull, the byte ceiling and deadline are enforced across the stream, and cancellation, abort or a timeout
+ * destroys the source. The first chunk is read eagerly so an empty object still answers 400 before headers are sent;
+ * `null` means the source ended with no bytes. `onDone` runs once when the stream finishes, fails or is cancelled.
+ */
+export async function openBoundedNodeWebStream(
+  stream: NodeJS.ReadableStream,
+  options: BoundedNodeWebStreamOptions
+): Promise<ReadableStream<Uint8Array> | null> {
+  const { maxBytes, provider, signal, deadlineMs, onDone } = options;
+  const destroyable = stream as { destroy?: (error?: Error) => void };
+  const iterator = stream[Symbol.asyncIterator]();
+  let abortReason: Error | undefined;
+  let total = 0;
+  let finished = false;
+  let cleanedUp = false;
+  let deadlineTimer: NodeJS.Timeout | undefined;
+  let bodyController: ReadableStreamDefaultController<Uint8Array> | undefined;
+
+  const onAbort = (): void => {
+    const reason = abortReason ?? abortReasonOf(signal);
+    abortReason = reason;
+    destroyable.destroy?.(reason);
+    failStream(reason);
+  };
+
+  const cleanup = (): void => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (deadlineTimer) clearTimeout(deadlineTimer);
+    signal?.removeEventListener('abort', onAbort);
+    onDone?.();
+  };
+
+  function closeStream(): void {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    bodyController?.close();
+  }
+
+  function failStream(error: unknown): void {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    bodyController?.error(error);
+  }
+
+  if (signal?.aborted) {
+    abortReason = abortReasonOf(signal);
+    destroyable.destroy?.(abortReason);
+  } else {
+    signal?.addEventListener('abort', onAbort, { once: true });
+  }
+  if (deadlineMs !== undefined) {
+    deadlineTimer = setTimeout(() => {
+      if (abortReason) return;
+      abortReason = new JobTimeoutError(deadlineMs);
+      destroyable.destroy?.(abortReason);
+      failStream(abortReason);
+    }, deadlineMs);
+    deadlineTimer.unref?.();
+  }
+
+  const readChunk = async (): Promise<Uint8Array | null> => {
+    if (abortReason) throw abortReason;
+    let next: IteratorResult<unknown>;
+    try {
+      next = await iterator.next();
+    } catch (error) {
+      if (abortReason) throw abortReason;
+      throw error;
+    }
+    if (abortReason) throw abortReason;
+    if (next.done) return null;
+    const chunk = chunkBytes(next.value);
+    total += chunk.byteLength;
+    if (total > maxBytes) {
+      destroyable.destroy?.();
+      throw new StorageSizeLimitError(maxBytes, provider);
+    }
+    return chunk;
+  };
+
+  let pendingFirst: Uint8Array | null;
+  try {
+    pendingFirst = await readChunk();
+  } catch (error) {
+    finished = true;
+    cleanup();
+    destroyable.destroy?.();
+    throw error;
+  }
+  if (pendingFirst === null) {
+    closeStream();
+    return null;
+  }
+  if (abortReason) {
+    failStream(abortReason);
+    throw abortReason;
+  }
+
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        bodyController = controller;
+        if (abortReason) {
+          failStream(abortReason);
+          return;
+        }
+        try {
+          if (pendingFirst !== null) {
+            const chunk = pendingFirst;
+            pendingFirst = null;
+            controller.enqueue(chunk);
+            return;
+          }
+          const chunk = await readChunk();
+          if (chunk === null) {
+            closeStream();
+            return;
+          }
+          controller.enqueue(chunk);
+        } catch (error) {
+          failStream(error);
+        }
+      },
+      cancel(reason) {
+        if (!finished) {
+          finished = true;
+          cleanup();
+        }
+        destroyable.destroy?.(reason instanceof Error ? reason : undefined);
+        try {
+          void Promise.resolve(iterator.return?.()).catch(() => undefined);
+        } catch {
+          // The source iterator already ended.
+        }
+      },
+    },
+    { highWaterMark: 0 }
+  );
 }
 
 /** Maps customer storage adapter errors to clean RFC 9457 Problem Details responses without leaking secrets. */

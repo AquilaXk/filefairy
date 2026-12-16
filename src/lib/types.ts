@@ -1,4 +1,5 @@
 import type { PIPELINE_OPERATIONS } from './api/contracts/enums';
+import type { WatchedSourcePollResult } from './watched-sources/types';
 import type { VectorizeOptions } from './conversions/raster-vectorize-options';
 import type {
   AspectRatioOptions, AudioEncodingOptions, MediaPackagingOptions, MediaTrimOptions, SubtitleOptions, ThumbnailOptions, VideoEncodingOptions,
@@ -416,6 +417,11 @@ export type { TaskNode, JobGraph, TaskDependency, GraphFailurePolicy, GraphNode,
 
 export interface QueuedArchiveInspectPayload { storageKey: string; filename?: string; cleanupUploadKeys?: string[]; options?: { password?: string }; }
 export interface QueuedMetadataInspectPayload { storageKey: string; filename: string; cleanupUploadKeys?: string[]; }
+export interface QueuedWatchedSourcePollPayload { watchedSourceId: string; }
+export type QueuedWatchedSourcePollOutcome =
+  | { kind: 'ok'; result: WatchedSourcePollResult | null }
+  | { kind: 'unavailable'; detail: string }
+  | { kind: 'failed' };
 
 export interface ConversionJobData {
   jobId: string;
@@ -442,6 +448,7 @@ export interface ConversionJobData {
   toolJob?: QueuedToolJobPayload;
   archiveInspect?: QueuedArchiveInspectPayload;
   metadataInspect?: QueuedMetadataInspectPayload;
+  watchedSourcePoll?: QueuedWatchedSourcePollPayload;
   captureJob?: QueuedCaptureJobPayload;
   transientSyncWait?: boolean;
   sandbox?: boolean;
@@ -477,6 +484,7 @@ export interface ConversionJobResult {
   toolResult?: unknown;
   archiveInspection?: unknown;
   metadataReport?: unknown;
+  watchedSourcePoll?: QueuedWatchedSourcePollOutcome;
 }
 
 export * from './conversion-errors';
