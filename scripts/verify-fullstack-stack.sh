@@ -186,7 +186,7 @@ done
 [ "$web_ready" = true ] || fail_with_logs "web /api/health did not answer 200 within $ATTEMPTS attempts"
 
 terms_version="$(sed -n "s/^const LEGAL_TEXTS_VERSION = '\([^']*\)';/\1/p" "$ROOT/src/lib/legal/documents.ts" | head -n 1)"
-[ -n "$terms_version" ] || terms_version="2026-12-13"
+[ -n "$terms_version" ] || terms_version="2026-12-16"
 
 email="fullstack-verify-${SUFFIX}@example.test"
 account_password="$(secret)"

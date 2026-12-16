@@ -35,7 +35,7 @@ const FALLBACK_LOCALES: readonly ('es' | 'de' | 'fr')[] = ['es', 'de', 'fr'];
 const CASES = DOCUMENTS.flatMap((id) => LOCALES.map((locale) => [id, locale] as const));
 
 /** The version date as each language writes it, typed out from the requirement rather than from the formatter. */
-const VERSION_DATE: Record<'en' | 'ko', string> = { en: 'Effective December 14, 2026', ko: '시행일 2026년 12월 14일' };
+const VERSION_DATE: Record<'en' | 'ko', string> = { en: 'Effective December 16, 2026', ko: '시행일 2026년 12월 16일' };
 
 const TITLES: Record<LegalDocumentId, Record<'en' | 'ko', string>> = {
   terms: { en: 'Terms of Service', ko: '이용약관' },
@@ -58,7 +58,7 @@ describe('each legal page in each language', () => {
   it.each(CASES)('%s in %s names its version date above its title', (id, locale) => {
     const page = renderPage(id, locale);
     const [time] = select(page, 'time');
-    expect(attrOf(time, 'datetime')).toBe('2026-12-14');
+    expect(attrOf(time, 'datetime')).toBe('2026-12-16');
     expect(visibleText(time)).toBe(VERSION_DATE[locale]);
     expect(headings(page)[0]).toBe(TITLES[id][locale]);
   });
@@ -202,8 +202,24 @@ describe('the refund policy', () => {
 
   it.each(LOCALES)('states that payments are non-refundable except where the law requires, and that refunds go through Paddle, in %s', (locale) => {
     const text = visibleText(renderPage('terms', locale));
-    expect(text).toContain(locale === 'en' ? 'non-refundable, except where the law requires otherwise' : '환불하지 않습니다. 다만 청약철회권처럼 법령이 환불을 요구하는 경우는 예외입니다');
+    expect(text).toContain(locale === 'en' ? 'non-refundable, except where the law requires otherwise' : '환불하지 않습니다. 다만 법령이 환불을 요구하는 경우는 예외입니다');
     expect(text).toContain(locale === 'en' ? 'Refund requests go through Paddle' : '환불은 Paddle을 통해 요청하며');
+  });
+});
+
+describe('the terms follow the version 2 text', () => {
+  it.each(LOCALES)('show the latest change date at the top and omit the removed promises, in %s', (locale) => {
+    const text = visibleText(renderPage('terms', locale));
+    expect(text).toContain(locale === 'en' ? 'We may correct or change these terms at any time.' : '운영자는 이 약관을 언제든지 고치거나 바꿀 수 있습니다.');
+    expect(text).toContain(locale === 'en' ? 'When we change them, we indicate the change and its date at the top of this page.' : '약관을 바꾸면 이 페이지 맨 위에 변경 내용과 그 날짜를 표시합니다.');
+    expect(text).toContain(locale === 'en' ? 'The date at the top of this page is the date of the latest change.' : '이 페이지 맨 위의 날짜가 마지막 변경일입니다.');
+    expect(text).not.toMatch(/We announce the change and its effective date on this website|before for a change that is unfavourable|record the version of these terms|We can change the price of a package|at least 14 years old/);
+    expect(text).not.toMatch(/시행일 7일 전부터|불리한 변경은 30일 전부터|동의한 약관의 버전을 기록|충전과 구독의 가격을 바꿀 수 있습니다|만 14세 이상/);
+  });
+
+  it.each(LOCALES)('state that a date-only event credit end date lasts until the end of that day in UTC, in %s', (locale) => {
+    const text = visibleText(renderPage('terms', locale));
+    expect(text).toContain(locale === 'en' ? 'An end date given as a day lasts until the end of that day in UTC.' : '날짜로 정한 사용 기간은 협정 세계시(UTC)로 그 날짜가 끝날 때까지입니다.');
   });
 });
 
