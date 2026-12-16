@@ -633,6 +633,7 @@ Security
 582. [Render nested API documentation field lists on demand to shrink the jobs page payload](#582-render-nested-api-documentation-field-lists-on-demand-to-shrink-the-jobs-page-payload)
 583. [Split sitemap.xml into an index with URL-count chunks and cache the files briefly](#583-split-sitemapxml-into-an-index-with-url-count-chunks-and-cache-the-files-briefly)
 584. [Add the category filter to GET /api/formats and document all query filters in OpenAPI](#584-add-the-category-filter-to-get-apiformats-and-document-all-query-filters-in-openapi)
+585. [Return multi-page conversions to single-page targets as a ZIP of page files](#585-return-multi-page-conversions-to-single-page-targets-as-a-zip-of-page-files)
 
 ---
 
@@ -17099,3 +17100,25 @@ Security
   - **Returning an empty `formats` list for an unknown category**: Rejected because a misspelled category would look like an empty catalogue instead of a client error.
 - **Verified by**: `tests/formats-query-filters.test.ts`, `tests/engine-choice-api.test.ts`, `tests/api.test.ts`, `tests/security-ops-hardening.test.ts`, `tests/api-response-openapi-contract.test.ts`, `tests/api-docs-pages.test.ts`, `tests/openapi-route-parity.test.ts`, `npm run sdk:generate`, `npm run sdk:check`, `npm run typecheck`, and local `next build` + `next start` curl measurement of `GET /api/formats?category=image`.
 - **Revisit when**: The docs-site quick reference needs a `search` filter with its own pagination contract, or format categories become nested hierarchies.
+
+---
+
+## 585. Return multi-page conversions to single-page targets as a ZIP of page files
+
+- **Status**: Implemented, decided 2026-12-16 (QA request: determine whether ZIP results for multi-page outputs are intended behavior or a contract violation).
+- **Decision**:
+  - When a multi-page source is converted to a target that holds one page, the conversion keeps every selected page and returns one ZIP archive. Each entry is named `<name>-p001.<ext>`, `<name>-p002.<ext>`, and so on, in page order. The HTTP response has `Content-Type: application/zip` and the result file name ends in `.zip` (`src/lib/conversions/image-frame-output.ts`, `src/lib/conversions/image-frames.ts`, `src/lib/conversions/page-range.ts`, `src/lib/api/v1/convert-service.ts`).
+  - This applies to PDF, DjVu, XPS and OpenXPS, office documents and drawings, spreadsheets, presentations, multi-page TIFF/HEIF images, and CAD/vector sources that render multiple pages (for example STEP to OBJ page packages). The document, image, and CAD/vector renderers share this packaging rule.
+  - Multi-page document targets keep one file with every page: `pdf`, multi-page `tiff`, and `ps`. A request that names one page with `pages` or asks for one page with `multiPageOutput: "first"` returns one plain file with the requested target extension.
+- **Why**:
+  - Single-page formats such as JPG, PNG, BMP, GIF, WebP, PSD, SVG, EPS, and OBJ cannot hold several independent pages without losing content or inventing a nonstandard container. Returning one valid file per page in a ZIP preserves every page and keeps status, storage, job results, SDKs, and client downloads to one artifact per request.
+  - The full-production QA expected the requested target's MIME type and magic bytes on every response. It marked 72 multi-page results as failures because they were ZIP archives, not because pages were missing. Those archives are the intended output of the existing multi-page contract (policy entries 44, 183, and 185).
+- **Trade-offs**:
+  - A caller that expects a single-page target directly from a multi-page source must read `Content-Type` or the `.zip` file name and extract the archive, or select one page with `pages` or `multiPageOutput: "first"`.
+  - The archive adds ZIP headers and compression to multi-page image output, and a single page selected with `pages` is a plain file without that overhead.
+- **Alternatives rejected**:
+  - **Return only the first page when the target holds one page**: Rejected because it silently drops the remaining pages.
+  - **Concatenate pages into one file of the target format**: Rejected because the target formats do not define a multi-page structure and readers would reject or misread the result.
+  - **Return a multipart body or multiple file URLs**: Rejected because the conversion API contract returns one artifact per request, and the routes, storage records, job results, SDKs, and clients all carry one result buffer and one content type.
+- **Verified by**: `tests/document-pairs.test.ts`, `tests/presentation-pairs.test.ts`, `tests/vector-pairs.test.ts`, `tests/native-page-target-chains.test.ts`, `tests/document-page-images.test.ts`, `tests/spreadsheet-page-images.test.ts`, `tests/image-multipage-sources.test.ts`, `tests/image-pages-routes.test.ts`, `tests/no-tier-page-limit.test.ts`, `tests/page-range-bounds.test.ts`, `tests/pdf-pages-remaining-targets.test.ts`, and the 72 full-production QA pairs in `.scratch/qa-pairs-results.json` whose outputs are ZIP page bundles.
+- **Revisit when**: The public API adds a multi-file result contract, or a single-page target format gains an interoperable multi-page container that all clients read.
