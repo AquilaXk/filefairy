@@ -630,6 +630,7 @@ Security
 579. [Route signed URLs through queue-only workers with singleflight caching, complete signed-URL account erasure, and extend public OpenAPI CORS](#579-route-signed-urls-through-queue-only-workers-with-singleflight-caching-complete-signed-url-account-erasure-and-extend-public-openapi-cors)
 580. [Align nginx edge-error CORS maps with public OpenAPI routes and move signed-URL cache helpers out of Next.js route exports](#580-align-nginx-edge-error-cors-maps-with-public-openapi-routes-and-move-signed-url-cache-helpers-out-of-nextjs-route-exports)
 581. [Split the anonymous health probe from the detailed report and give public OpenAPI responses edge cache headers](#581-split-the-anonymous-health-probe-from-the-detailed-report-and-give-public-openapi-responses-edge-cache-headers)
+582. [Render nested API documentation field lists on demand to shrink the jobs page payload](#582-render-nested-api-documentation-field-lists-on-demand-to-shrink-the-jobs-page-payload)
 
 ---
 
@@ -17042,3 +17043,21 @@ Security
   - **Adding a public edge cache lifetime to every `/api/` route**: Rejected because authenticated, token-bearing and user-specific answers must stay out of shared caches; the new lifetime applies only to the public OpenAPI documents, while `/api/formats`, health and auth answers keep their explicit policies.
 - **Verified by**: `tests/response-cache-policy.test.ts`, `tests/health-live-probes.test.ts`, `tests/health-probes-redis-states.test.ts`, `tests/health-live-route.test.ts`, `tests/api-response-openapi-contract.test.ts`, `tests/redis-when-ready.test.ts`, `tests/engine-choice-api.test.ts`, `tests/security-ops-hardening.test.ts`, `npm run typecheck`, and local `next build` + `next start` curl comparisons for `/api/health`, `/`, `/api/formats` and `/api/openapi.json`.
 - **Revisit when**: The Cloudflare zone cache rule starts managing `/api/` paths, or the readiness probes move to a dedicated health service outside the Next.js server.
+
+---
+
+## 582. Render nested API documentation field lists on demand to shrink the jobs page payload
+
+- **Status**: Implemented, decided 2026-12-16 (QA request: fix four medium findings from the production review).
+- **Decision**:
+  - Move `src/components/api-docs/FieldList.tsx` behind a client boundary, pass the translated field labels from `OperationSection` and `IntroductionGuide` as small props, and render child lists deeper than two levels only when their `<details>` opens. The visible documentation content is unchanged; the jobs page still shows the node fields (`op`, `input`, `storageKey`, `url`, `targetFormat`, `options`) and every nested field remains available when expanded.
+  - Add `tests/api-docs-payload-size.test.ts` to bound the server markup of `/api-docs/jobs` and the smaller reference pages so a full inline schema expansion fails the suite.
+- **Why**:
+  - The production review measured `/api-docs/jobs` at 2,974,320 bytes (1.87 MB of RSC payload in one row, 1,127 `self.__next_f` chunks) because the jobs schemas expand repeated `ConversionOptions` and job-graph fields into the server component tree, and React serializes that whole tree into the Flight payload. Moving the field lists to a client leaf keeps the HTML stream while the Flight stream carries only the field data props and the client reference. Locally the response dropped from 2,974,341 to 1,206,798 bytes and the Flight payload from 1,784,675 to 306,375 bytes; deeper child fields render when opened, keeping the initial render smaller.
+- **Trade-offs**:
+  - Nested field details inside the third level and deeper require client JavaScript to appear after the user opens their `<details>`; the top two levels remain in the initial server markup. The field labels are passed as props instead of widening `PAGE_NAMESPACES.apiDocs` with the entire API docs message namespace.
+- **Alternatives rejected**:
+  - **Removing repeated schema expansions from the API documentation**: Rejected because the documented fields are the page's content and must stay available.
+  - **Fetching the jobs documentation from a separate client JSON endpoint after load**: Rejected because it would leave the initial server answer without the documented fields and complicate the existing server-rendered tests and crawlers.
+- **Verified by**: `tests/api-docs-payload-size.test.ts`, `tests/api-docs-pages.test.ts`, `tests/frontend-wcag-responsive.test.ts`, `tests/i18n-client-messages.test.ts`, `tests/error-inventory.test.ts`, `tests/site-review-copy.test.ts`, local `next build` + `next start` size and Flight payload comparisons, and `npm run typecheck`.
+- **Revisit when**: The documentation adds another large nested schema that dominates the client props, or the jobs page needs further splitting into per-operation routes.

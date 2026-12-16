@@ -13,7 +13,7 @@ import {
 import { problemDetailsFields } from './api-reference';
 import CodeBlock from './CodeBlock';
 import { DOC, richText } from './doc-text';
-import FieldList from './FieldList';
+import FieldList, { type FieldListLabels } from './FieldList';
 import { authenticationSample } from './guide-samples';
 
 const ERROR_STATUSES = ['400', '401', '403', '404', '409', '413', '415', '422', '429', '500', '503', '504'] as const;
@@ -41,6 +41,11 @@ export default function IntroductionGuide({ origin }: Readonly<{ origin: string 
     syncMax: formatBytesForDisplay(SYNC_CONVERSION_MAX_BYTES),
   };
   const p = (key: Parameters<typeof t.rich>[0]) => <p className={DOC.p}>{t.rich(key, values)}</p>;
+  const fieldLabels: FieldListLabels = {
+    in: { query: t('operation.in.query'), path: t('operation.in.path'), header: t('operation.in.header') },
+    required: t('operation.required'),
+    childProperties: t('operation.childProperties'),
+  };
 
   return (
     <>
@@ -83,7 +88,7 @@ export default function IntroductionGuide({ origin }: Readonly<{ origin: string 
 
       <h2 id="errors" className={DOC.h2}>{heading('errors')}</h2>
       {p('intro.errors1')}
-      <FieldList fields={errorFields} />
+      <FieldList fields={errorFields} labels={fieldLabels} />
       {p('intro.errors2')}
       <div className={DOC.tableWrap}>
         <table className="w-full border-collapse">
