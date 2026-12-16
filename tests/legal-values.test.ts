@@ -75,8 +75,10 @@ describe('the numbers of the legal texts are the values in force', () => {
   });
 
   it('the terms state that a date-only event credit end date lasts until the end of that day in UTC', () => {
-    expect(LEGAL_TEXTS.terms.en).toContain('An end date given as a day lasts until the end of that day in UTC.');
-    expect(LEGAL_TEXTS.terms.ko).toContain('날짜로 정한 사용 기간은 협정 세계시(UTC)로 그 날짜가 끝날 때까지입니다.');
+    const enLine = LEGAL_TEXTS.terms.en.split('\n').find((line) => line.startsWith('- An event can set an end date for its credits.'));
+    const koLine = LEGAL_TEXTS.terms.ko.split('\n').find((line) => line.startsWith('- 이벤트마다 사용 기간을 정할 수 있습니다.'));
+    expect(enLine).toBe('- An event can set an end date for its credits. Credits past their end date cannot be used. Credits without an end date stay while your account exists. An end date given as a day lasts until the end of that day in UTC. The end date is shown with the event announcement and on the usage page of your dashboard.');
+    expect(koLine).toBe('- 이벤트마다 사용 기간을 정할 수 있습니다. 사용 기간이 있으면 그 시각이 지난 크레딧은 쓸 수 없습니다. 사용 기간이 없으면 계정이 있는 동안 남습니다. 날짜로 정한 사용 기간은 협정 세계시(UTC)로 그 날짜가 끝날 때까지입니다. 사용 기간은 이벤트 안내와 대시보드의 사용량 화면에 표시합니다.');
   });
 });
 
