@@ -10,7 +10,8 @@ import { inlineText } from './text';
  * the original bytes) and notes; the structured text does not, because its readers show text as it is.
  */
 
-const MARKDOWN_SPECIAL = /([\\`*_[\]<>|])/g;
+const MARKDOWN_SPECIAL = /[\\`*_[\]<>|]/g;
+const MARKDOWN_WORD_CHAR = /[\p{L}\p{N}]/u;
 const LINE_START_MARKUP = /^(\s*)([#+\-]|\d+[.)])(\s|$)/;
 const LEADING_BLOCK_MARKER = /^(\s*)(#{1,6}\s|[-+]\s|\d+[.)]\s|>)/;
 const NEWLINE = /\n/g;
@@ -24,7 +25,14 @@ const HEADING_MARKER = '#';
 const MAX_MARKDOWN_HEADING = 6;
 
 function escapeMarkdown(text: string): string {
-  return text.replace(MARKDOWN_SPECIAL, '\\$1').replace(LINE_START_MARKUP, '$1\\$2$3');
+  return text
+    .replace(MARKDOWN_SPECIAL, (character, offset: number, whole: string) =>
+      character === '_' && offset > 0 && offset + 1 < whole.length &&
+      MARKDOWN_WORD_CHAR.test(whole[offset - 1]) && MARKDOWN_WORD_CHAR.test(whole[offset + 1])
+        ? character
+        : `\\${character}`
+    )
+    .replace(LINE_START_MARKUP, '$1\\$2$3');
 }
 
 interface Renderer {

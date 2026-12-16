@@ -356,6 +356,21 @@ describe('writers on models written by hand', () => {
     expect(documentToStructuredText(model).split('\n\n')[1]).toBe('Plain bold and *stars* <tag> | pipe');
   });
 
+  it('leaves underscores inside a word unescaped in Markdown and escapes boundary underscores', () => {
+    const underscored: DocumentModel = {
+      ...model,
+      sections: [
+        {
+          columns: 1,
+          blocks: [
+            { type: 'paragraph', runs: [run('QA_FULLTEST_MARKER_2026 snake_case_name _edge_ a_b_c')], rtl: false, align: 'left' },
+          ],
+        },
+      ],
+    };
+    expect(documentToMarkdown(underscored)).toBe('QA_FULLTEST_MARKER_2026 snake_case_name \\_edge\\_ a_b_c');
+  });
+
   it('writes HTML with nested lists and a spanning header cell', () => {
     const html = documentToHtml(model, 'T & <b>');
     expect(/<title>(.*?)<\/title>/.exec(html)?.[1]).toBe('T &amp; &lt;b&gt;');
