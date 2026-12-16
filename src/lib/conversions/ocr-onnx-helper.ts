@@ -619,9 +619,9 @@ class OnnxHelper {
     }
   }
 
-  /** Ends the helper by closing its input; it is killed if it does not go. */
+  /** Ends the helper by closing its input; it is killed if it does not go. A page it holds fails with a shutdown error, not as a lost helper. */
   stop(): void {
-    this.end(new HelperEnded('the OCR helper was stopped'));
+    this.end(new Error('The OCR helper was stopped.'));
     try {
       this.process.stdin?.end();
     } catch {
@@ -645,11 +645,14 @@ export interface OnnxOcrPoolOptions {
   pageTimeoutMs?: number;
 }
 
+const POOL_STOPPED = 'The ONNX OCR helper pool was shut down.';
+
 export class OnnxOcrPool {
   private readonly helpers = new Set<OnnxHelper>();
   private readonly slots: Semaphore;
   private readonly plan: OnnxHelperPlan;
   private retryAfter = 0;
+  private closed = false;
 
   constructor(private readonly options: OnnxOcrPoolOptions = {}) {
     this.plan = options.plan ?? onnxHelperPlan(availableCpus(), availableMemoryBytes());
@@ -666,6 +669,7 @@ export class OnnxOcrPool {
   }
 
   private async acquire(signal?: AbortSignal): Promise<OnnxHelper> {
+    if (this.closed) throw new Error(POOL_STOPPED);
     const maxPages = this.options.maxPagesPerHelper ?? ONNX_HELPER_MAX_PAGES;
     for (const helper of this.helpers) {
       if (!helper.busy && !helper.ended && helper.pages >= maxPages) helper.stop();
@@ -692,6 +696,7 @@ export class OnnxOcrPool {
       helper.busy = false;
       throw error;
     }
+    if (this.closed) throw new Error(POOL_STOPPED);
     if (!ready) {
       this.retryAfter = Date.now() + RESTART_BACKOFF_MS;
       const said = helper.stderrText;
@@ -705,9 +710,12 @@ export class OnnxOcrPool {
 
   /** Reads one prepared page with the next free helper. */
   async read(input: OnnxPageInput, options: { language: string; recognizer?: OnnxRecognizer; recoverSpaces?: boolean; signal?: AbortSignal }): Promise<OcrResult> {
+    if (this.closed) throw new Error(POOL_STOPPED);
     return this.slots.run(async () => {
+      if (this.closed) throw new Error(POOL_STOPPED);
       options.signal?.throwIfAborted();
       const helper = await this.acquire(options.signal);
+      if (this.closed) throw new Error(POOL_STOPPED);
       const reply = await helper.read(input, options.language, options.recognizer ?? 'kor', options.recoverSpaces !== false, this.options.pageTimeoutMs ?? ONNX_PAGE_TIMEOUT_MS, options.signal);
       if (reply.type === 'error') {
         if (reply.kind === 'unavailable') throw new OnnxOcrUnavailableError('helper-not-starting', `The ONNX OCR helper could not read: ${reply.message}`);
@@ -718,8 +726,9 @@ export class OnnxOcrPool {
     }, options.signal);
   }
 
-  /** Ends every helper. */
+  /** Ends every helper and closes the pool: pages in flight fail with a shutdown error and no helper is started again. */
   shutdown(): void {
+    this.closed = true;
     for (const helper of [...this.helpers]) helper.stop();
     this.helpers.clear();
   }

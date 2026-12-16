@@ -290,6 +290,22 @@ describe('the helper pool, with a stand-in helper program', () => {
     await vi.waitFor(() => expect(pool.size).toBe(0));
   });
 
+  it('rejects a page in flight with a shutdown error, not as a lost helper, and refuses pages after shutdown', async () => {
+    const pool = makePool('hang', { pageTimeoutMs: 10_000 });
+    const reading = pool.read(page(), { language: 'kor' });
+    await vi.waitFor(() => expect(pool.size).toBe(1));
+    const [helper] = (pool as unknown as { helpers: Set<{ waiting: unknown }> }).helpers;
+    await vi.waitFor(() => expect(helper.waiting).not.toBeNull(), { timeout: 10_000 });
+    pool.shutdown();
+    const error = await reading.catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(OnnxOcrFailedError);
+    expect(error).not.toBeInstanceOf(OnnxOcrUnavailableError);
+    expect((error as Error).message).toContain('stopped');
+    expect(pool.size).toBe(0);
+    await expect(pool.read(page(), { language: 'kor' })).rejects.toThrow(/shut down/);
+  });
+
   it('does not start when the signal is already aborted', async () => {
     const pool = makePool('ok');
     const controller = new AbortController();
