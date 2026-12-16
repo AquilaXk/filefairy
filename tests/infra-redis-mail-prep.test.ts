@@ -164,6 +164,26 @@ describe('Infrastructure advance preparation & CI conformance guards', () => {
   });
 
   describe('3. Opt-in encrypted, 7-day-pruned off-host Redis backup replication', () => {
+    it('runs the CLI when the release is reached through a symlinked current directory', () => {
+      const sandbox = makeTempDir('offhost-symlink-');
+      const release = path.join(sandbox, 'releases', 'release-a');
+      fs.mkdirSync(path.join(release, 'deploy', 'oci'), { recursive: true });
+      fs.copyFileSync(
+        path.join(ROOT, 'deploy', 'oci', 'redis-backup-offhost.mjs'),
+        path.join(release, 'deploy', 'oci', 'redis-backup-offhost.mjs')
+      );
+      fs.symlinkSync(release, path.join(sandbox, 'current'), 'dir');
+      const envFile = path.join(sandbox, '.env');
+      fs.writeFileSync(envFile, 'REDIS_BACKUP_OFFHOST_ENABLED=true\n');
+      const result = spawnSync(
+        process.execPath,
+        [path.join(sandbox, 'current', 'deploy', 'oci', 'redis-backup-offhost.mjs'), '--env-file', envFile, 'is-enabled'],
+        { encoding: 'utf-8' }
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe('true\n');
+    });
+
     it('seals and opens ECRDB01 AES-256-GCM envelopes and rejects tampering, wrong keys, and object-rename rollback attacks', () => {
       const rdbName = 'redis-20261210T061700Z.rdb';
       const digest = sha256(SAMPLE_RDB);

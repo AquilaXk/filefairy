@@ -599,7 +599,16 @@ async function runCli(argv) {
   throw new OffhostBackupError('usage: redis-backup-offhost.mjs [--env-file <path>] <push|prune-age|prune-count|pull|list>');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
   runCli(process.argv.slice(2)).catch((err) => {
     const msg = err instanceof OffhostBackupError ? err.message : (err instanceof Error ? err.message : 'unexpected off-host backup failure');
     process.stderr.write(`[redis-backup] ERROR: ${msg}\n`);

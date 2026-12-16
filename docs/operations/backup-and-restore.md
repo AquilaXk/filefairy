@@ -40,6 +40,8 @@ sudo /opt/easyconvert/bin/redis-backup.sh
 
 The last line is the first backup, by hand. It prints the path of the file. Install the script again with the second command whenever `deploy/oci/redis-backup.sh` changes; a deploy does not copy it.
 
+When the host is reinstalled or moved, the encrypted off-host copy needs Node.js 20 or later on the service's default `PATH` (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`). Check that `command -v node` resolves to the installed runtime and `node --version` prints `v20` or later; do not rely on a CI runner's bundled Node, which can disappear when the runner is upgraded or removed. The container fallback in `redis-backup.sh` does not work on the current host: Docker points container DNS at `169.254.169.254`, and the `easyconvert-block-imds` firewall rule drops those packets, so name lookup fails. Keep the host Node installation on the default `PATH` instead of relaxing that firewall rule.
+
 ### Check it (weekly, and after any incident)
 
 ```
@@ -57,6 +59,7 @@ With `REDIS_BACKUP_OFFHOST_ENABLED=true` in the `EASYCONVERT_ENV` secret (writte
 - Each `.rdb` is sealed locally before upload in an `ECRDB01` `AES-256-GCM` envelope (`HKDF-SHA256` with a random 32-byte salt, 12-byte nonce, encrypted 32-byte plaintext SHA-256 prefix, and `AAD` binding `redis-<UTC time>.rdb` and byte size) under `REDIS_BACKUP_ENCRYPTION_KEY` (at least 32 UTF-8 bytes) and uploaded via SigV4 HTTPS to `<REDIS_BACKUP_S3_PREFIX>/redis-<UTC time>.rdb.enc`.
 - On every run (even if `snapshot` fails), `offhost prune-age` deletes remote objects older than `BACKUP_MAX_AGE_DAYS` (7 days) first, and `offhost prune-count` caps kept objects at `BACKUP_KEEP` (28), preserving the 9 days 6 hours upper bound of policy entry 186.
 - None of the `REDIS_BACKUP_*` variables are passed into the `web` or `worker` container environments; only the host backup runner reads `$HOME_DIR/current/.env`.
+- The service runs `/opt/easyconvert/current/deploy/oci/redis-backup-offhost.mjs` with the `node` found on its default `PATH`. After a host rebuild or move, confirm `command -v node` and `node --version` (Node.js 20 or later) before relying on the upload. The container fallback is blocked by the `easyconvert-block-imds` firewall rule, which drops container DNS traffic to `169.254.169.254`; keep the firewall rule and install Node on the host instead.
 - To pull and verify an off-host backup into `$BK` before step 1 of [Restore](#restore):
   ```
   node /opt/easyconvert/current/deploy/oci/redis-backup-offhost.mjs --env-file /opt/easyconvert/current/.env list | tail -n 5
