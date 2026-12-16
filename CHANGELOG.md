@@ -42,6 +42,23 @@ The contents of the first production deploy (`v0.1.0`, a pre-release), summarise
 - Uploads are checked against their detected type, bounded by size, and limited to the session ids the store generated; playlist and reference media inputs are refused, and ffmpeg and ffprobe run in the sandbox.
 - Dependencies are patched for the open advisories, third-party notices ship with the image, and a private vulnerability reporting policy is published.
 
+## [0.11.1] - 2026-12-16
+
+### Fixed
+
+- ODD target Content-Type and the package `mimetype` entry now use the drawing template MIME type.
+- Same-format audio and video conversions now return the registry MIME type instead of `application/octet-stream`.
+- PDF to Markdown no longer escapes underscores inside words, so QA markers survive conversion.
+- XLSX to XLS no longer refuses workbooks whose second sheet has an empty relationship id and no package part.
+- The off-host Redis backup CLI no longer exits silently when the release is reached through a symlinked `current` directory; it now resolves the real path before deciding it is the main module.
+- The CHANGELOG headings test now counts only the Unreleased section, so future release sections no longer break it.
+
+### Changed
+
+- Multi-page conversions to single-page targets are recorded as the intended ZIP-of-pages policy (policy 585).
+- The Terms of Service now match the reference service's level: liability, termination, refunds and copyright are aligned, and event credit date-only expiries end at the end of the UTC day (policy 586).
+- The off-host Redis backup privacy gate is recorded as satisfied and the runbook documents the host Node requirement (policy 326).
+
 ## [0.11.0] - 2026-12-16
 
 ### Added
@@ -57,4 +74,5 @@ The contents of the first production deploy (`v0.1.0`, a pre-release), summarise
 - Production review medium issues: anonymous health probes lightened and edge cache headers added to public API responses; the /api-docs/jobs page payload reduced from 2.97 MB to 1.21 MB; sitemap.xml split into an index and 8 chunk files; GET /api/formats now honors the category filter.
 
 [Unreleased]: https://github.com/AquilaXk/filefairy/commits/main
+[0.11.1]: https://github.com/AquilaXk/filefairy/releases/tag/v0.11.1
 [0.11.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.11.0
