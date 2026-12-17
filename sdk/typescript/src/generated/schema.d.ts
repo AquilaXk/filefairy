@@ -98,7 +98,7 @@ export interface paths {
         };
         /**
          * Get Job Status and Details
-         * @description Polls status, real-time progress, logs, and artifacts of a specific conversion job. A job graph reports each node under `nodes` (with `engine` and `engineVersion` once every conversion of that node ran on one engine). A job submitted as named tasks reports each task under its name in `tasks`: its `status`, `engine` and `engineVersion` for a conversion task, for an `export/url` task without a `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did not complete its `error` (a `code` and a `message`; a task that did not run because a task it reads failed is `failed` with the code `dependency_failed` and the failed task in `error.task`). The job `status` is `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
+         * @description Polls status, real-time progress, logs, and artifacts of a specific conversion job. A job graph reports each node under `nodes` (with `engine` and `engineVersion` once every conversion of that node ran on one engine, and that node's own `warnings` when its conversions left something out); the graph-wide `warnings` combines its nodes' warnings, and a completed graph repeats them in `result.warnings`. A job submitted as named tasks reports each task under its name in `tasks`: its `status`, `engine`, `engineVersion` and `warnings` for a conversion task, for an `export/url` task without a `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did not complete its `error` (a `code` and a `message`; a task that did not run because a task it reads failed is `failed` with the code `dependency_failed` and the failed task in `error.task`). The job `status` is `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
          */
         get: operations["getJobStatusV1"];
         put?: never;
@@ -1646,6 +1646,8 @@ export interface components {
             engine?: string;
             /** @description Version of that engine as installed. Absent when the program reports none. */
             engineVersion?: string;
+            /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out. */
+            warnings?: string[];
             /** @description When a worker took the task, in epoch milliseconds. */
             startedAt?: number;
             /** @description When the task ended, in epoch milliseconds. */
@@ -1687,6 +1689,8 @@ export interface components {
             engine?: string;
             /** @description Version of that engine as installed. Absent when the program reports none. */
             engineVersion?: string;
+            /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out. */
+            warnings?: string[];
         };
         JobGraph: {
             /**
@@ -1965,7 +1969,7 @@ export interface components {
             };
             /** @description For a job submitted as named tasks that failed: the name of the task that failed it. */
             failedTask?: string;
-            /** @description Per-node execution state of a job graph keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine. */
+            /** @description Per-node execution state of a job graph keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine, and the node's own `warnings` when its conversions left something out. */
             nodes?: {
                 [key: string]: components["schemas"]["GraphNodeReport"];
             };
@@ -2102,7 +2106,7 @@ export interface components {
             };
             /** @description For a job submitted as named tasks that failed: the name of the task that failed it. */
             failedTask?: string;
-            /** @description Per-node execution state of a job graph keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine. */
+            /** @description Per-node execution state of a job graph keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine, and the node's own `warnings` when its conversions left something out. */
             nodes?: {
                 [key: string]: components["schemas"]["GraphNodeReport"];
             };
@@ -7388,7 +7392,9 @@ export interface operations {
                         /** @constant */
                         status: "completed";
                         error?: string;
-                        /** @description Per-node state keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine. */
+                        /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out. */
+                        warnings?: string[];
+                        /** @description Per-node state keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine, and the node's own `warnings` when its conversions left something out. */
                         nodes: {
                             [key: string]: components["schemas"]["GraphNodeReport"];
                         };
@@ -7466,7 +7472,9 @@ export interface operations {
                         /** @constant */
                         status: "failed";
                         error?: string;
-                        /** @description Per-node state keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine. */
+                        /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out. */
+                        warnings?: string[];
+                        /** @description Per-node state keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine, and the node's own `warnings` when its conversions left something out. */
                         nodes: {
                             [key: string]: components["schemas"]["GraphNodeReport"];
                         };

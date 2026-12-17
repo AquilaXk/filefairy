@@ -75,12 +75,14 @@ def sync_detailed(
 
      Polls status, real-time progress, logs, and artifacts of a specific conversion job. A job graph
     reports each node under `nodes` (with `engine` and `engineVersion` once every conversion of that
-    node ran on one engine). A job submitted as named tasks reports each task under its name in `tasks`:
-    its `status`, `engine` and `engineVersion` for a conversion task, for an `export/url` task without a
-    `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did not complete
-    its `error` (a `code` and a `message`; a task that did not run because a task it reads failed is
-    `failed` with the code `dependency_failed` and the failed task in `error.task`). The job `status` is
-    `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
+    node ran on one engine, and that node's own `warnings` when its conversions left something out); the
+    graph-wide `warnings` combines its nodes' warnings, and a completed graph repeats them in
+    `result.warnings`. A job submitted as named tasks reports each task under its name in `tasks`: its
+    `status`, `engine`, `engineVersion` and `warnings` for a conversion task, for an `export/url` task
+    without a `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did
+    not complete its `error` (a `code` and a `message`; a task that did not run because a task it reads
+    failed is `failed` with the code `dependency_failed` and the failed task in `error.task`). The job
+    `status` is `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
 
     Args:
         id (str):
@@ -113,12 +115,14 @@ def sync(
 
      Polls status, real-time progress, logs, and artifacts of a specific conversion job. A job graph
     reports each node under `nodes` (with `engine` and `engineVersion` once every conversion of that
-    node ran on one engine). A job submitted as named tasks reports each task under its name in `tasks`:
-    its `status`, `engine` and `engineVersion` for a conversion task, for an `export/url` task without a
-    `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did not complete
-    its `error` (a `code` and a `message`; a task that did not run because a task it reads failed is
-    `failed` with the code `dependency_failed` and the failed task in `error.task`). The job `status` is
-    `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
+    node ran on one engine, and that node's own `warnings` when its conversions left something out); the
+    graph-wide `warnings` combines its nodes' warnings, and a completed graph repeats them in
+    `result.warnings`. A job submitted as named tasks reports each task under its name in `tasks`: its
+    `status`, `engine`, `engineVersion` and `warnings` for a conversion task, for an `export/url` task
+    without a `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did
+    not complete its `error` (a `code` and a `message`; a task that did not run because a task it reads
+    failed is `failed` with the code `dependency_failed` and the failed task in `error.task`). The job
+    `status` is `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
 
     Args:
         id (str):
@@ -146,12 +150,14 @@ async def asyncio_detailed(
 
      Polls status, real-time progress, logs, and artifacts of a specific conversion job. A job graph
     reports each node under `nodes` (with `engine` and `engineVersion` once every conversion of that
-    node ran on one engine). A job submitted as named tasks reports each task under its name in `tasks`:
-    its `status`, `engine` and `engineVersion` for a conversion task, for an `export/url` task without a
-    `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did not complete
-    its `error` (a `code` and a `message`; a task that did not run because a task it reads failed is
-    `failed` with the code `dependency_failed` and the failed task in `error.task`). The job `status` is
-    `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
+    node ran on one engine, and that node's own `warnings` when its conversions left something out); the
+    graph-wide `warnings` combines its nodes' warnings, and a completed graph repeats them in
+    `result.warnings`. A job submitted as named tasks reports each task under its name in `tasks`: its
+    `status`, `engine`, `engineVersion` and `warnings` for a conversion task, for an `export/url` task
+    without a `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did
+    not complete its `error` (a `code` and a `message`; a task that did not run because a task it reads
+    failed is `failed` with the code `dependency_failed` and the failed task in `error.task`). The job
+    `status` is `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
 
     Args:
         id (str):
@@ -182,12 +188,14 @@ async def asyncio(
 
      Polls status, real-time progress, logs, and artifacts of a specific conversion job. A job graph
     reports each node under `nodes` (with `engine` and `engineVersion` once every conversion of that
-    node ran on one engine). A job submitted as named tasks reports each task under its name in `tasks`:
-    its `status`, `engine` and `engineVersion` for a conversion task, for an `export/url` task without a
-    `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did not complete
-    its `error` (a `code` and a `message`; a task that did not run because a task it reads failed is
-    `failed` with the code `dependency_failed` and the failed task in `error.task`). The job `status` is
-    `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
+    node ran on one engine, and that node's own `warnings` when its conversions left something out); the
+    graph-wide `warnings` combines its nodes' warnings, and a completed graph repeats them in
+    `result.warnings`. A job submitted as named tasks reports each task under its name in `tasks`: its
+    `status`, `engine`, `engineVersion` and `warnings` for a conversion task, for an `export/url` task
+    without a `url` the `result` with the `downloadUrl` of each file it kept, and for a task that did
+    not complete its `error` (a `code` and a `message`; a task that did not run because a task it reads
+    failed is `failed` with the code `dependency_failed` and the failed task in `error.task`). The job
+    `status` is `failed` when a task failed, and `failedTask` names it. Requires "convert:read" scope.
 
     Args:
         id (str):

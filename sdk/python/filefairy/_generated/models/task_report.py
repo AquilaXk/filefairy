@@ -32,6 +32,10 @@ class TaskReport:
         engine (str | Unset): Id of the engine that converted, as `GET /api/formats` lists it for the pair, for example
             `libreoffice`, `ffmpeg` or `easyconvert` (the in-process converter).
         engine_version (str | Unset): Version of that engine as installed. Absent when the program reports none.
+        warnings (list[str] | Unset): What the conversion left out of the document, one line each, for example an HTML
+            image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an
+            empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when
+            something was left out.
         started_at (float | Unset): When a worker took the task, in epoch milliseconds.
         finished_at (float | Unset): When the task ended, in epoch milliseconds.
         result (TaskReportResult | Unset): The files an `export/url` task without a `url` kept for download, or the
@@ -45,6 +49,7 @@ class TaskReport:
     input_: list[str] | Unset = UNSET
     engine: str | Unset = UNSET
     engine_version: str | Unset = UNSET
+    warnings: list[str] | Unset = UNSET
     started_at: float | Unset = UNSET
     finished_at: float | Unset = UNSET
     result: TaskReportResult | Unset = UNSET
@@ -63,6 +68,10 @@ class TaskReport:
         engine = self.engine
 
         engine_version = self.engine_version
+
+        warnings: list[str] | Unset = UNSET
+        if not isinstance(self.warnings, Unset):
+            warnings = self.warnings
 
         started_at = self.started_at
 
@@ -90,6 +99,8 @@ class TaskReport:
             field_dict["engine"] = engine
         if engine_version is not UNSET:
             field_dict["engineVersion"] = engine_version
+        if warnings is not UNSET:
+            field_dict["warnings"] = warnings
         if started_at is not UNSET:
             field_dict["startedAt"] = started_at
         if finished_at is not UNSET:
@@ -117,6 +128,8 @@ class TaskReport:
 
         engine_version = d.pop("engineVersion", UNSET)
 
+        warnings = cast(list[str], d.pop("warnings", UNSET))
+
         started_at = d.pop("startedAt", UNSET)
 
         finished_at = d.pop("finishedAt", UNSET)
@@ -141,6 +154,7 @@ class TaskReport:
             input_=input_,
             engine=engine,
             engine_version=engine_version,
+            warnings=warnings,
             started_at=started_at,
             finished_at=finished_at,
             result=result,

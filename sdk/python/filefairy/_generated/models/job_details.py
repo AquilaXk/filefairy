@@ -69,7 +69,8 @@ class JobDetails:
             job submitted as named tasks an object that reports each task under its name.
         failed_task (str | Unset): For a job submitted as named tasks that failed: the name of the task that failed it.
         nodes (JobDetailsNodes | Unset): Per-node execution state of a job graph keyed by node ID, including `engine`
-            and `engineVersion` when every conversion of the node ran on one engine.
+            and `engineVersion` when every conversion of the node ran on one engine, and the node's own `warnings` when its
+            conversions left something out.
         logs (list[str] | Unset): Execution logs.
     """
 

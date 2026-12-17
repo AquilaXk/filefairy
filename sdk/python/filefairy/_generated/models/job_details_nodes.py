@@ -17,7 +17,7 @@ T = TypeVar("T", bound="JobDetailsNodes")
 @_attrs_define
 class JobDetailsNodes:
     """Per-node execution state of a job graph keyed by node ID, including `engine` and `engineVersion` when every
-    conversion of the node ran on one engine.
+    conversion of the node ran on one engine, and the node's own `warnings` when its conversions left something out.
 
     """
 
