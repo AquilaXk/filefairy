@@ -22,7 +22,8 @@ import * as nodeJobs from '../src/lib/queue/graph/node-jobs';
 import { processConversionJob, resourceQueues } from '../src/lib/queue/conversion-queue';
 import { Worker } from '../src/lib/queue/bullmq-engine';
 import * as workerPresence from '../src/lib/queue/worker-presence';
-import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
+import { dispatchWatchedSourcePoll } from '../src/lib/queue/wait-for-job';
+import { ConversionFailedError, type ConversionJobData, type ConversionJobResult } from '../src/lib/types';
 import * as leaderLock from '../src/lib/redis/leader-lock';
 import { resetLocalSweepLocksForTests } from '../src/lib/redis/leader-lock';
 import { S3StorageAdapter } from '../src/lib/storage/adapters/s3';
@@ -1250,6 +1251,33 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
       destination: { credentialId: destCred, prefix: 'queue-out/' },
       pollIntervalSeconds: 60,
     });
+    const unavailableWatch = await watchedSourceStore.create(owner.user.id, {
+      name: 'Queued Poll Unavailable Watch',
+      enabled: true,
+      seedExisting: true,
+      source: { credentialId: srcCred, prefix: 'queue-unavailable-in/' },
+      action: { targetFormat: 'json' },
+      destination: { credentialId: destCred, prefix: 'queue-unavailable-out/' },
+      pollIntervalSeconds: 60,
+    });
+    const failedWatch = await watchedSourceStore.create(owner.user.id, {
+      name: 'Queued Poll Failed Watch',
+      enabled: true,
+      seedExisting: true,
+      source: { credentialId: srcCred, prefix: 'queue-failed-in/' },
+      action: { targetFormat: 'json' },
+      destination: { credentialId: destCred, prefix: 'queue-failed-out/' },
+      pollIntervalSeconds: 60,
+    });
+    const missingOutcomeWatch = await watchedSourceStore.create(owner.user.id, {
+      name: 'Queued Poll Missing Outcome Watch',
+      enabled: true,
+      seedExisting: true,
+      source: { credentialId: srcCred, prefix: 'queue-missing-outcome-in/' },
+      action: { targetFormat: 'json' },
+      destination: { credentialId: destCred, prefix: 'queue-missing-outcome-out/' },
+      pollIntervalSeconds: 60,
+    });
     vi.spyOn(S3StorageAdapter.prototype, 'listObjectsXml').mockResolvedValue(
       buildS3ListXml([{ key: 'queue-in/a.csv', size: 10 }], false)
     );
@@ -1279,6 +1307,29 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
           };
         }
         seenJobNames.push(job.name);
+        const watchedSourceId = job.data.watchedSourcePoll?.watchedSourceId;
+        const baseResult: ConversionJobResult = {
+          jobId: job.id,
+          status: 'completed',
+          resultKey: '',
+          downloadUrl: '',
+          filename: 'watched-source',
+          mimeType: 'application/json',
+          size: 0,
+          durationMs: 1,
+        };
+        if (watchedSourceId === unavailableWatch.id) {
+          return {
+            ...baseResult,
+            watchedSourcePoll: { kind: 'unavailable', detail: 'Watched source store is warming up.' },
+          };
+        }
+        if (watchedSourceId === failedWatch.id) {
+          return { ...baseResult, watchedSourcePoll: { kind: 'failed' } };
+        }
+        if (watchedSourceId === missingOutcomeWatch.id) {
+          return baseResult;
+        }
         return processConversionJob(job);
       },
       { concurrency: 1 }
@@ -1306,8 +1357,91 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
         { params: Promise.resolve({ id: 'ws_00000000000000000000000000000000' }) }
       );
       expect(missingRes.status).toBe(404);
+
+      const unavailableRes = await v1WatchPoll(
+        jsonRequest(`/api/v1/watched-sources/${unavailableWatch.id}/poll`, 'POST', owner.apiKey),
+        { params: Promise.resolve({ id: unavailableWatch.id }) }
+      );
+      expect(unavailableRes.status).toBe(503);
+      const unavailableBody = await unavailableRes.json();
+      expect(unavailableBody.detail).toBe('Watched source store is warming up.');
+      expect(unavailableBody.status).toBe(503);
+
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const failedRes = await v1WatchPoll(
+        jsonRequest(`/api/v1/watched-sources/${failedWatch.id}/poll`, 'POST', owner.apiKey),
+        { params: Promise.resolve({ id: failedWatch.id }) }
+      );
+      expect(failedRes.status).toBe(500);
+      const failedBody = await failedRes.json();
+      expect(failedBody.detail).toBe('Failed to poll watched source.');
+      expect(consoleError).toHaveBeenCalledWith(
+        '[v1/watched-sources/[id]/poll] Queued watched-source poll failed.'
+      );
+
+      const missingOutcomeRes = await v1WatchPoll(
+        jsonRequest(`/api/v1/watched-sources/${missingOutcomeWatch.id}/poll`, 'POST', owner.apiKey),
+        { params: Promise.resolve({ id: missingOutcomeWatch.id }) }
+      );
+      expect(missingOutcomeRes.status).toBe(500);
+      expect((await missingOutcomeRes.json()).detail).toBe('Failed to poll watched source.');
+      expect(consoleError).toHaveBeenCalledWith(
+        '[v1/watched-sources/[id]/poll]',
+        expect.any(ConversionFailedError)
+      );
+
+      expect(seenJobNames).toHaveLength(5);
+      expect(seenJobNames.every((name) => name === 'watched-source-poll')).toBe(true);
     } finally {
       await worker.close();
+      workerPresence.resetLocalLiveWorkersForTests();
+    }
+  });
+
+  it('rejects a queued manual poll with the caller abort reason and removes the cancelled job', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    workerPresence.resetLocalLiveWorkersForTests();
+    await workerPresence.registerLiveWorkerHeartbeat('test-watch-poll-abort-worker');
+    const origAdd = resourceQueues.light.add.bind(resourceQueues.light);
+    let jobId = '';
+    const addSpy = vi.spyOn(resourceQueues.light, 'add').mockImplementation(async (name, data, opts) => {
+      const job = await origAdd(name, data, opts);
+      jobId = job.id;
+      return job;
+    });
+    let listenerReady!: () => void;
+    const waitForListener = new Promise<void>((resolve) => {
+      listenerReady = resolve;
+    });
+    const onNewListener = (eventName: string | symbol) => {
+      if (typeof eventName === 'string' && eventName.startsWith('telemetry:syncwatch_')) {
+        resourceQueues.light.off('newListener', onNewListener);
+        listenerReady();
+      }
+    };
+    resourceQueues.light.on('newListener', onNewListener);
+    try {
+      const controller = new AbortController();
+      const dispatch = dispatchWatchedSourcePoll(
+        'ws_00000000000000000000000000000002',
+        'user_abort_poll',
+        'paid',
+        { signal: controller.signal }
+      );
+      const settled = dispatch.catch((error: unknown) => error);
+      await waitForListener;
+      expect(jobId.startsWith('syncwatch_')).toBe(true);
+      expect(await resourceQueues.light.getJob(jobId)).toBeDefined();
+
+      controller.abort(new Error('client closed during poll'));
+      const error = await settled;
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe('client closed during poll');
+      expect(addSpy).toHaveBeenCalledTimes(1);
+      expect(await resourceQueues.light.getJob(jobId)).toBeUndefined();
+    } finally {
+      resourceQueues.light.off('newListener', onNewListener);
+      addSpy.mockRestore();
       workerPresence.resetLocalLiveWorkersForTests();
     }
   });
