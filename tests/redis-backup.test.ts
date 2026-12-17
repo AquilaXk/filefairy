@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 /**
  * The Redis backup of the production host: deploy/oci/redis-backup.sh, its systemd units and the runbook that installs them. The
@@ -34,6 +35,7 @@ describe('redis-backup.sh against a stand-in for docker', { timeout: 30_000 }, (
   let log: string;
   let state: string;
   let rdbFile: string;
+  let metricsFile: string;
 
   const stub = (name: string, body: string): void => {
     const file = path.join(bin, name);
@@ -60,6 +62,7 @@ describe('redis-backup.sh against a stand-in for docker', { timeout: 30_000 }, (
         BACKUP_DIR: backups,
         BACKUP_MIN_FREE_MB: '0',
         BACKUP_POLL_SECONDS: '1',
+        BACKUP_METRICS_FILE: metricsFile,
         STUB_LOG: log,
         STUB_STATE: state,
         STUB_RDB: rdbFile,
@@ -83,6 +86,7 @@ describe('redis-backup.sh against a stand-in for docker', { timeout: 30_000 }, (
     log = path.join(sandbox, 'calls.log');
     state = path.join(sandbox, 'state');
     rdbFile = path.join(sandbox, 'dump.rdb');
+    metricsFile = path.join(sandbox, 'metrics', 'redis-backup.prom');
     mkdirSync(path.join(home, 'current'), { recursive: true });
     mkdirSync(bin);
     mkdirSync(backups, { mode: 0o700 });
@@ -357,6 +361,64 @@ esac`
   it('refuses an unknown action', () => {
     expect(run(['restore']).status).toBe(1);
   });
+
+  it('writes a world-readable Prometheus textfile with the run result and local success time atomically', () => {
+    const before = Math.floor(Date.now() / 1000);
+    const result = run();
+
+    expect(result.status, result.stderr).toBe(0);
+    const text = readFileSync(metricsFile, 'utf-8');
+    expect(text).toContain('# TYPE easyconvert_redis_backup_last_run_success gauge\n');
+    expect(text).toContain('easyconvert_redis_backup_last_run_success 1\n');
+    const match = /^easyconvert_redis_backup_last_success_timestamp_seconds\{target="local"\} (\d+)$/m.exec(text);
+    expect(match).not.toBeNull();
+    expect(Number(match![1])).toBeGreaterThanOrEqual(before);
+    expect(Number(match![1])).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 2);
+    expect(text).not.toContain('target="offhost"');
+    expect(statSync(metricsFile).mode & 0o777).toBe(0o644);
+    expect(statSync(path.dirname(metricsFile)).mode & 0o777).toBe(0o755);
+    expect(readdirSync(path.dirname(metricsFile))).toEqual(['redis-backup.prom']);
+  });
+
+  it('records the off-host success time only after the encrypted upload succeeds', () => {
+    writeFileSync(path.join(home, 'current', '.env'), `APP_URL=https://convert.example.test\nREDIS_PASSWORD=${PASSWORD}\nREDIS_BACKUP_OFFHOST_ENABLED=true\n`);
+    stub('node', 'echo "node $*" >> "$STUB_LOG"\nexit 0');
+
+    const ok = run();
+
+    expect(ok.status, ok.stderr).toBe(0);
+    const okText = readFileSync(metricsFile, 'utf-8');
+    expect(okText).toContain('easyconvert_redis_backup_last_run_success 1\n');
+    expect(okText).toMatch(/^easyconvert_redis_backup_last_success_timestamp_seconds\{target="local"\} \d+$/m);
+    expect(okText).toMatch(/^easyconvert_redis_backup_last_success_timestamp_seconds\{target="offhost"\} \d+$/m);
+    expect(calls().filter((line) => line.startsWith('node ')).some((line) => line.includes(' push '))).toBe(true);
+
+    stub('node', 'echo "node $*" >> "$STUB_LOG"\nfor a in "$@"; do [ "$a" = push ] && exit 1; done\nexit 0');
+    const uploadFailed = run();
+
+    expect(uploadFailed.status).toBe(1);
+    const failedText = readFileSync(metricsFile, 'utf-8');
+    expect(failedText).toContain('easyconvert_redis_backup_last_run_success 0\n');
+    expect(failedText).toMatch(/^easyconvert_redis_backup_last_success_timestamp_seconds\{target="local"\} \d+$/m);
+    expect(failedText).toMatch(/^easyconvert_redis_backup_last_success_timestamp_seconds\{target="offhost"\} \d+$/m);
+  });
+
+  it('records a failed run as 0 and keeps the previous success timestamps so the stale alert still measures the newest good copy', () => {
+    writeFileSync(path.join(home, 'current', '.env'), `APP_URL=https://convert.example.test\nREDIS_PASSWORD=${PASSWORD}\nREDIS_BACKUP_OFFHOST_ENABLED=true\n`);
+    stub('node', 'echo "node $*" >> "$STUB_LOG"\nexit 0');
+    expect(run().status).toBe(0);
+    const before = readFileSync(metricsFile, 'utf-8');
+    const localBefore = /target="local"\} (\d+)/.exec(before)?.[1];
+    const offhostBefore = /target="offhost"\} (\d+)/.exec(before)?.[1];
+
+    const failed = run([], { STUB_CHECK_FAIL: '1' });
+
+    expect(failed.status).toBe(1);
+    const after = readFileSync(metricsFile, 'utf-8');
+    expect(after).toContain('easyconvert_redis_backup_last_run_success 0\n');
+    expect(after).toContain(`easyconvert_redis_backup_last_success_timestamp_seconds{target="local"} ${localBefore}\n`);
+    expect(after).toContain(`easyconvert_redis_backup_last_success_timestamp_seconds{target="offhost"} ${offhostBefore}\n`);
+  });
 });
 
 describe('the backup schedule and the retention promise', () => {
@@ -443,7 +505,7 @@ describe('the backup schedule and the retention promise', () => {
       NoNewPrivileges: 'yes',
       PrivateTmp: 'yes',
       ProtectSystem: 'strict',
-      ReadWritePaths: '/var/lib/filefairy-data/easyconvert/redis-backups',
+      ReadWritePaths: '/var/lib/filefairy-data/easyconvert/redis-backups -/var/lib/filefairy-data/easyconvert/redis-backup-metrics',
     });
     const installSteps = doc
       .split('\n')
@@ -451,6 +513,7 @@ describe('the backup schedule and the retention promise', () => {
       .map((line) => line.trim());
     expect(installSteps).toEqual([
       'sudo install -d -o root -g root -m 0700 /var/lib/filefairy-data/easyconvert/redis-backups',
+      'sudo install -d -o root -g root -m 0755 /var/lib/filefairy-data/easyconvert/redis-backup-metrics',
       'sudo install -m 0755 deploy/oci/redis-backup.sh /opt/easyconvert/bin/redis-backup.sh',
       'sudo install -m 0644 deploy/oci/easyconvert-redis-backup.service deploy/oci/easyconvert-redis-backup.timer /etc/systemd/system/',
       'sudo systemctl daemon-reload',
@@ -458,6 +521,35 @@ describe('the backup schedule and the retention promise', () => {
       'sudo /opt/easyconvert/bin/redis-backup.sh',
     ]);
     expect(script).toContain(`BACKUP_DIR="\${BACKUP_DIR:-/var/lib/filefairy-data/easyconvert/redis-backups}"`);
+    expect(script).toContain(`BACKUP_METRICS_FILE="\${BACKUP_METRICS_FILE:-/var/lib/filefairy-data/easyconvert/redis-backup-metrics/redis-backup.prom}"`);
+  });
+
+  it('schedules the restore drill weekly in a workflow that builds the pinned 7.4.2 source and runs the drill script without production access', () => {
+    const workflowText = read('.github/workflows/restore-drill.yml');
+    const workflow = parse(workflowText) as {
+      on: { schedule: Array<{ cron: string }>; workflow_dispatch?: unknown };
+      permissions?: Record<string, string>;
+      concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
+      jobs: Record<string, { 'runs-on'?: string; 'timeout-minutes'?: number; steps: Array<{ name?: string; uses?: string; env?: Record<string, string>; run?: string }> }>;
+    };
+    expect(workflow.on.schedule.map((entry) => entry.cron)).toHaveLength(1);
+    expect(workflow.on).toHaveProperty('workflow_dispatch');
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    expect(workflow.concurrency).toEqual({ group: 'restore-drill', 'cancel-in-progress': false });
+    const drill = workflow.jobs.drill;
+    expect(drill['runs-on']).toBe('ubuntu-24.04');
+    expect(drill['timeout-minutes']).toBeLessThanOrEqual(30);
+    expect(drill.steps[0].uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
+    expect(workflowText).toMatch(/^\s+uses: actions\/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m);
+    const build = drill.steps.find((step) => step.name === 'Build Redis 7.4.2 from the pinned source archive');
+    expect(build?.env?.REDIS_SOURCE_SHA256).toBe('4ddebbf09061cbb589011786febdb34f29767dd7f89dbe712d2b68e808af6a1f');
+    expect(build?.run).toContain('sha256sum --check --strict');
+    expect(build?.run).toContain('https://download.redis.io/releases/redis-7.4.2.tar.gz');
+    const runDrill = drill.steps.find((step) => step.name === 'Run the restore drill');
+    expect(runDrill?.env?.REDIS_BIN_DIR).toBe('${{ runner.temp }}/redis-src/redis-7.4.2/src');
+    expect(runDrill?.run).toBe('bash deploy/oci/redis-restore-drill.sh "$RUNNER_TEMP/redis-restore-drill"');
+    expect(workflowText).not.toContain('secrets.');
+    expect(workflowText).not.toContain('EASYCONVERT_ENV');
   });
 
   it('is recorded as policy entry 186, which states the retention and the interaction with account deletion', () => {

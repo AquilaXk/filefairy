@@ -5,7 +5,7 @@ For whoever is on call. There is one maintainer (the operator) and QA, who decid
 | You see | Go to |
 | --- | --- |
 | The site is down, or the Uptime workflow failed | [incidents.md](incidents.md), then [Deploy and roll back](#deploy-and-roll-back) below |
-| An alert fired | [alerts.md](alerts.md): [error budget burn](alerts.md#alert-error-budget-burn), [queue age](alerts.md#alert-queue-age), [worker restarts](alerts.md#alert-worker-restarts) |
+| An alert fired | [alerts.md](alerts.md): [error budget burn](alerts.md#alert-error-budget-burn), [queue age](alerts.md#alert-queue-age), [worker restarts](alerts.md#alert-worker-restarts), [Redis backup failed](alerts.md#alert-redis-backup-failed), [off-host backup stale](alerts.md#alert-redis-backup-stale) |
 | Redis lost data, or must be restored | [backup-and-restore.md](backup-and-restore.md#restore) |
 | An account deletion request arrived | [backup-and-restore.md](backup-and-restore.md#account-deletion-and-backups) |
 

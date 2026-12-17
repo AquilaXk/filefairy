@@ -405,10 +405,45 @@ services:
       WORKER_QUEUES: gpu
       WORKER_CONCURRENCY: "3"
 
-  # Prometheus scraper and Alertmanager under `--profile monitoring` (enabled automatically by deploy.sh when ALERTMANAGER_WEBHOOK_URL
-  # is set in the env file). Neither publishes a host port (ports 9090 and 9093 on the host belong to the sibling service); Prometheus
-  # sits on the internal `backend` network only, scraping web:9464 and every worker container on 9465, while Alertmanager delivers
-  # paging alerts over `egress` using `/tmp/webhook_url` (mode 0600 on tmpfs so the webhook URL never appears in argv).
+  # Prometheus scraper, Alertmanager and the Redis backup textfile exporter under `--profile monitoring` (enabled automatically by
+  # deploy.sh when ALERTMANAGER_WEBHOOK_URL is set in the env file). None publishes a host port (ports 9090 and 9093 on the host belong
+  # to the sibling service); Prometheus sits on the internal `backend` network only, scraping web:9464, every worker container on 9465
+  # and the backup metrics on redis-backup-metrics:9100, while Alertmanager delivers paging alerts over `egress` using
+  # `/tmp/webhook_url` (mode 0600 on tmpfs so the webhook URL never appears in argv).
+  redis-backup-metrics:
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+    container_name: easyconvert-redis-backup-metrics
+    profiles:
+      - monitoring
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    oom_score_adj: 500
+    cpus: 0.05
+    cpu_shares: 256
+    mem_limit: 64m
+    memswap_limit: 64m
+    logging: *logging
+    networks:
+      - backend
+    command:
+      - --collector.disable-defaults
+      - --collector.textfile
+      - --collector.textfile.directory=/textfile
+    volumes:
+      - type: bind
+        source: /var/lib/filefairy-data/easyconvert/redis-backup-metrics
+        target: /textfile
+        read_only: true
+        bind:
+          create_host_path: false
+
   prometheus:
     image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     container_name: easyconvert-prometheus

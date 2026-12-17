@@ -11,8 +11,9 @@ One host, one Compose project named `easyconvert`, started only by the deploy wo
 | `web` | `ghcr.io/aquilaxk/easyconvert-web@sha256:...` (`webslim`) | `127.0.0.1:8090` | Stateless Next.js server and API (`WEB_EXECUTION_MODE=queue-only`, no native conversion engines, non-userns AppArmor `easyconvert-web` + default seccomp) |
 | `worker` | `ghcr.io/aquilaxk/easyconvert-worker@sha256:...` | none | Queue worker for every queue, 4 jobs at a time (`apparmor=easyconvert` + `seccomp-worker.json` for per-job `unshare -r -n` sandboxing) |
 | `redis` | `redis:7.4-alpine@sha256:...` | none | Queue, users, API keys, quotas. Password (in a 0600 file on the container's tmpfs, not in argv), internal network |
-| `prometheus` | `prom/prometheus:v3.16.0@sha256:...` | none | Optional (`--profile monitoring`, enabled when `ALERTMANAGER_WEBHOOK_URL` is set). Scrapes `web:9464` and `worker:9465` on the internal `backend` network and evaluates `deploy/oci/prometheus-alerts.yml` |
+| `prometheus` | `prom/prometheus:v3.16.0@sha256:...` | none | Optional (`--profile monitoring`, enabled when `ALERTMANAGER_WEBHOOK_URL` is set). Scrapes `web:9464`, `worker:9465` and `redis-backup-metrics:9100` on the internal `backend` network and evaluates `deploy/oci/prometheus-alerts.yml` |
 | `alertmanager` | `prom/alertmanager:v0.35.1@sha256:...` | none | Optional (`--profile monitoring`). Listens only on `127.0.0.1:9093` and its internal `backend` IP (never `egress`), and routes `severity=page` alerts to `ALERTMANAGER_WEBHOOK_URL` (written to a 0600 file on tmpfs, not in argv) |
+| `redis-backup-metrics` | `prom/node-exporter:v1.13.1@sha256:...` | none | Optional (`--profile monitoring`). Reads the Redis backup textfile metric from `/var/lib/filefairy-data/easyconvert/redis-backup-metrics` (read-only mount) on the internal `backend` network for `easyconvert-prometheus` |
 
 The host nginx terminates TLS for `convert.aquilaxk.site` and proxies to `127.0.0.1:8090`. The CDN in front of the origin is the only client the firewall lets reach port 443.
 
@@ -26,7 +27,7 @@ The host nginx terminates TLS for `convert.aquilaxk.site` and proxies to `127.0.
 | `deploy/oci/docker-user-firewall.sh` | Host `DOCKER-USER` iptables rules dropping OCI IMDS (`169.254.169.254/32`) and cross-bridge traffic to sibling services, and `INPUT` rules dropping new connections from containers to the host itself (entry 514) |
 | `deploy/oci/deploy.sh` | Deploy, rollback, reconcile, guard and sweep, run by the workflow (needs bash 4.4 or later; the host has 5.2) |
 | `deploy/oci/env-allowlist.txt` | The keys the env secret may carry |
-| `deploy/oci/prometheus.yml` | Internal Prometheus scrape and alerting config for `web:9464` and `worker:9465` |
+| `deploy/oci/prometheus.yml` | Internal Prometheus scrape and alerting config for `web:9464`, `worker:9465` and `redis-backup-metrics:9100` |
 | `deploy/oci/alertmanager.yml` | Alertmanager routing config for `deploy/oci/prometheus-alerts.yml` |
 | `.github/workflows/deploy-oci.yml` | Image build on main, the promotion of a build whose CI passed, and the manual deploy |
 | `CHANGELOG.md` | The changelog; each deploy gets a short hand-written release note ("Releases" below) |
@@ -88,7 +89,7 @@ Do these once per host, in this order. No step needs a secret value written in t
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Only if sign-in with Google is enabled |
 | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_PORT`, `MAIL_FROM` | Only if password reset and email verification are enabled: the host, the full account address, an application password, the port (587 by default) and the sender (the account by default) |
    | `EASYCONVERT_BUDGET_CPUS`, `EASYCONVERT_BUDGET_MEMORY_GB` | Optional budget, defaults 3.5 and 20 |
-   | `ALERTMANAGER_WEBHOOK_URL` | Optional. Webhook URL receiving paging alerts from `deploy/oci/prometheus-alerts.yml`; setting it enables `--profile monitoring` (`easyconvert-prometheus` + `easyconvert-alertmanager`) |
+   | `ALERTMANAGER_WEBHOOK_URL` | Optional. Webhook URL receiving paging alerts from `deploy/oci/prometheus-alerts.yml`; setting it enables `--profile monitoring` (`easyconvert-prometheus`, `easyconvert-alertmanager` and `easyconvert-redis-backup-metrics`). The backup metrics directory `/var/lib/filefairy-data/easyconvert/redis-backup-metrics` must exist (`0755`, root) before the profile starts |
    | `STORAGE_DRIVER`, `S3_*`, `OCI_*`, `REDIS_URL` | Left out at launch. See "Scaling later" |
 
    The workflow keeps only the keys listed in `deploy/oci/env-allowlist.txt`. The job log is public. A dropped line is named there by its line number and never by any of its text, because a line that looks like a key can be the tail of a secret that a line break split off (the padding of a base64 value is upper case and ends in `=`). The image variables are not on the list, so the secret cannot replace the digests that the deploy pins.

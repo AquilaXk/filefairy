@@ -690,9 +690,9 @@ describe('the runner image of every workflow job', () => {
       return Object.entries(workflow.jobs).map(([id, job]) => ({ where: `${file} ${id}`, job }));
     });
 
-  it('reads every job of every workflow file: 37 on a runner and 3 that call a reusable workflow', () => {
-    expect(jobs).toHaveLength(40);
-    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(37);
+  it('reads every job of every workflow file: 38 on a runner and 3 that call a reusable workflow', () => {
+    expect(jobs).toHaveLength(41);
+    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(38);
     expect(jobs.filter(({ job }) => job.uses !== undefined)).toHaveLength(3);
   });
 

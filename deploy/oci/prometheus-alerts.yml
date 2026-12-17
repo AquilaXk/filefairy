@@ -88,3 +88,27 @@ groups:
           summary: "EasyConvert daily authentication mail budget {{ $labels.level }} reached"
           description: "Daily authentication email volume crossed the {{ $labels.level }} threshold, so verification or password-reset emails are being shed until UTC midnight."
           runbook: docs/operations/alerts.md#alert-auth-mail-budget
+
+      - alert: EasyConvertRedisBackupFailed
+        expr: |
+          max(easyconvert_redis_backup_last_run_success{job="easyconvert-redis-backup"}) == 0
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "EasyConvert Redis backup run failed"
+          description: "The last redis-backup run failed (easyconvert_redis_backup_last_run_success is 0), so the local snapshot or its encrypted off-host upload did not complete. Seven days of failed runs make the age rule remove every backup."
+          runbook: docs/operations/alerts.md#alert-redis-backup-failed
+
+      - alert: EasyConvertRedisBackupStale
+        expr: |
+          time() - max(easyconvert_redis_backup_last_success_timestamp_seconds{job="easyconvert-redis-backup",target="offhost"}) > 25200
+          or
+          absent(easyconvert_redis_backup_last_success_timestamp_seconds{job="easyconvert-redis-backup",target="offhost"})
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "No successful EasyConvert off-host Redis backup in the last 7 hours"
+          description: "The newest successful encrypted off-host backup is older than 7 hours (the 6-hour schedule missed or failing) or its timestamp is missing, so there is no recent copy if the host fails."
+          runbook: docs/operations/alerts.md#alert-redis-backup-stale

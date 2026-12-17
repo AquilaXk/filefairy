@@ -27,16 +27,58 @@ BACKUP_MAX_AGE_DAYS="${BACKUP_MAX_AGE_DAYS:-7}"
 BACKUP_WAIT_SECONDS="${BACKUP_WAIT_SECONDS:-120}"
 BACKUP_POLL_SECONDS="${BACKUP_POLL_SECONDS:-1}"
 BACKUP_MIN_FREE_MB="${BACKUP_MIN_FREE_MB:-1024}"
+BACKUP_METRICS_FILE="${BACKUP_METRICS_FILE:-/var/lib/filefairy-data/easyconvert/redis-backup-metrics/redis-backup.prom}"
 REDIS_RDB_PATH="${REDIS_RDB_PATH:-/data/dump.rdb}"
 RDB_MAGIC='REDIS'
 
 PART_FILE=""
+METRICS_ARMED=0
+LOCAL_SUCCESS_TS=""
+OFFHOST_SUCCESS_TS=""
 
 log() { printf '[redis-backup] %s\n' "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
 
 cleanup() {
   [ -z "$PART_FILE" ] || rm -f -- "$PART_FILE"
+}
+
+# Keeps the previous success timestamps when a later run fails, so the stale alert still measures the age of the newest good copy.
+read_metric_value() { # read_metric_value <series-key>
+  local value
+  [ -f "$BACKUP_METRICS_FILE" ] || return 0
+  value="$(awk -v key="$1" '$1 == key { print $2; exit }' "$BACKUP_METRICS_FILE" 2>/dev/null || true)"
+  case "$value" in '' | *[!0-9]*) return 0 ;; *) printf '%s' "$value" ;; esac
+}
+
+write_metrics() { # write_metrics <exit-status>: atomic Prometheus textfile (read by the monitoring textfile collector)
+  local status="$1" dir tmp
+  dir="$(dirname "$BACKUP_METRICS_FILE")"
+  tmp="$dir/.$(basename "$BACKUP_METRICS_FILE").$$"
+  if ! mkdir -p -- "$dir" 2>/dev/null; then log "WARNING: cannot create $dir for backup metrics"; return 0; fi
+  chmod 0755 "$dir" 2>/dev/null || true
+  {
+    printf '# HELP easyconvert_redis_backup_last_run_success Whether the last redis-backup run exited 0 (1) or failed (0).\n'
+    printf '# TYPE easyconvert_redis_backup_last_run_success gauge\n'
+    if [ "$status" -eq 0 ]; then printf 'easyconvert_redis_backup_last_run_success 1\n'; else printf 'easyconvert_redis_backup_last_run_success 0\n'; fi
+    printf '# HELP easyconvert_redis_backup_last_success_timestamp_seconds Unix time of the last successful backup per target.\n'
+    printf '# TYPE easyconvert_redis_backup_last_success_timestamp_seconds gauge\n'
+    if [ -n "$LOCAL_SUCCESS_TS" ]; then
+      printf 'easyconvert_redis_backup_last_success_timestamp_seconds{target="local"} %s\n' "$LOCAL_SUCCESS_TS"
+    fi
+    if [ -n "$OFFHOST_SUCCESS_TS" ]; then
+      printf 'easyconvert_redis_backup_last_success_timestamp_seconds{target="offhost"} %s\n' "$OFFHOST_SUCCESS_TS"
+    fi
+  } > "$tmp" 2>/dev/null || { rm -f -- "$tmp"; log "WARNING: cannot write $BACKUP_METRICS_FILE"; return 0; }
+  chmod 0644 "$tmp" 2>/dev/null || true
+  mv -f -- "$tmp" "$BACKUP_METRICS_FILE" 2>/dev/null || { rm -f -- "$tmp"; log "WARNING: cannot replace $BACKUP_METRICS_FILE"; return 0; }
+}
+
+on_exit() {
+  local status=$?
+  cleanup
+  if [ "$METRICS_ARMED" -eq 1 ]; then write_metrics "$status"; fi
+  exit "$status"
 }
 
 is_count() { case "$1" in '' | *[!0-9]*) return 1 ;; *) return 0 ;; esac; }
@@ -221,7 +263,11 @@ snapshot() {
   mv -- "$PART_FILE" "$final"
   PART_FILE=""
   log "backup ok: $final, $size bytes, sha256 $copy_sum"
-  if offhost_enabled; then offhost push "$final" "$copy_sum"; fi
+  LOCAL_SUCCESS_TS="$(date -u +%s)"
+  if offhost_enabled; then
+    offhost push "$final" "$copy_sum"
+    OFFHOST_SUCCESS_TS="$(date -u +%s)"
+  fi
   printf '%s\n' "$final"
 }
 
@@ -240,9 +286,13 @@ main() {
 
   # One run at a time, by flock(1) on a lock file: the kernel drops the lock when the process ends, however it ends, so a killed run or
   # a reboot cannot leave a lock that blocks the later runs (and their pruning). The file itself stays and is empty.
-  trap cleanup EXIT
+  trap on_exit EXIT
   exec 9> "$BACKUP_DIR/.lock" || die "cannot open $BACKUP_DIR/.lock"
   flock -n 9 || die "another run holds $BACKUP_DIR/.lock"
+  # Only the run holding the lock records the last result, so a refused overlapping start cannot overwrite a live run's metrics.
+  METRICS_ARMED=1
+  LOCAL_SUCCESS_TS="$(read_metric_value 'easyconvert_redis_backup_last_success_timestamp_seconds{target="local"}')"
+  OFFHOST_SUCCESS_TS="$(read_metric_value 'easyconvert_redis_backup_last_success_timestamp_seconds{target="offhost"}')"
 
   # The age comes first and does not depend on the backup succeeding: a backup that cannot be taken must still not keep old copies.
   prune_by_age

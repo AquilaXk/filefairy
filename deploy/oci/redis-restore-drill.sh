@@ -137,7 +137,8 @@ log "loaded in $(($(now_ms) - t0)) ms: $(head -n 1 "$W/before.txt"), memory $(cl
 # --- 3: the backup, by the real script ----------------------------------------------------------------------------------------------
 t0="$(now_ms)"
 backup="$(PATH="$W/shim:$PATH" DRILL_PASSWORD="$PASSWORD" DRILL_SHIM="$W/shim" DRILL_BIN="$BIN" DRILL_DATA="$W/data" \
-  EASYCONVERT_HOME="$W/home" BACKUP_DIR="$W/backups" BACKUP_MIN_FREE_MB=0 bash "$HERE/redis-backup.sh")" || die "redis-backup.sh failed"
+  EASYCONVERT_HOME="$W/home" BACKUP_DIR="$W/backups" BACKUP_MIN_FREE_MB=0 BACKUP_METRICS_FILE="$W/metrics/redis-backup.prom" \
+  bash "$HERE/redis-backup.sh")" || die "redis-backup.sh failed"
 log "backup in $(($(now_ms) - t0)) ms: $(basename "$backup"), $(wc -c < "$backup" | tr -d ' ') bytes"
 grep -q "$PASSWORD" "$W/backups"/*.sha256 && die "the password is in a backup file's checksum file"
 

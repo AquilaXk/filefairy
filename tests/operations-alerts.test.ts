@@ -36,7 +36,7 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
   const group = doc.groups.find((entry) => entry.name === 'easyconvert');
   const rulesByName = new Map((group?.rules ?? []).map((rule) => [rule.alert, rule]));
 
-  it('defines the easyconvert rule group with the five paging alerts', () => {
+  it('defines the easyconvert rule group with the seven paging alerts', () => {
     expect(group).toBeDefined();
     expect(group?.rules.map((rule) => rule.alert)).toEqual([
       'EasyConvertErrorBudgetBurn',
@@ -44,6 +44,8 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
       'EasyConvertWorkerRestarts',
       'EasyConvertBillingUnmatched',
       'EasyConvertAuthMailBudgetReached',
+      'EasyConvertRedisBackupFailed',
+      'EasyConvertRedisBackupStale',
     ]);
     for (const rule of group?.rules ?? []) {
       expect(rule.labels).toEqual({ severity: 'page' });
@@ -136,8 +138,35 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
     );
   });
 
-  it('references only easyconvert_* metrics that are registered on the process metrics registry', async () => {
+  it('pages when a Redis backup run fails', () => {
+    const rule = rulesByName.get('EasyConvertRedisBackupFailed');
+    expect(rule).toBeDefined();
+    expect(rule?.for).toBe('0m');
+    expect(rule?.labels).toEqual({ severity: 'page' });
+    expect(rule?.annotations.runbook).toBe('docs/operations/alerts.md#alert-redis-backup-failed');
+    expect(normalizePromql(rule?.expr ?? '')).toBe(
+      'max(easyconvert_redis_backup_last_run_success{job="easyconvert-redis-backup"}) == 0'
+    );
+  });
+
+  it('pages when no successful encrypted off-host backup is younger than 7 hours or its metric is absent', () => {
+    const rule = rulesByName.get('EasyConvertRedisBackupStale');
+    expect(rule).toBeDefined();
+    expect(rule?.for).toBe('5m');
+    expect(rule?.labels).toEqual({ severity: 'page' });
+    expect(rule?.annotations.runbook).toBe('docs/operations/alerts.md#alert-redis-backup-stale');
+    expect(normalizePromql(rule?.expr ?? '')).toBe(
+      normalizePromql(`
+        time() - max(easyconvert_redis_backup_last_success_timestamp_seconds{job="easyconvert-redis-backup",target="offhost"}) > 25200
+        or
+        absent(easyconvert_redis_backup_last_success_timestamp_seconds{job="easyconvert-redis-backup",target="offhost"})
+      `)
+    );
+  });
+
+  it('references only easyconvert_* metrics that are registered on the process registry or emitted by the Redis backup script', async () => {
     const registered = new Set((await instruments().registry.getMetricsAsJSON()).map((metric) => metric.name));
+    const backupScript = read('deploy/oci/redis-backup.sh');
     const referenced = new Set<string>();
     for (const rule of group?.rules ?? []) {
       for (const match of rule.expr.matchAll(/\beasyconvert_[a-z0-9_]+\b/g)) {
@@ -150,9 +179,12 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
       'easyconvert_http_requests_total',
       'easyconvert_jobs_total',
       'easyconvert_queue_oldest_waiting_age_seconds',
+      'easyconvert_redis_backup_last_run_success',
+      'easyconvert_redis_backup_last_success_timestamp_seconds',
     ]);
     for (const metricName of referenced) {
-      expect(registered.has(metricName), metricName).toBe(true);
+      if (metricName.startsWith('easyconvert_redis_backup_')) expect(backupScript, metricName).toContain(metricName);
+      else expect(registered.has(metricName), metricName).toBe(true);
     }
     expect(registered.has('process_start_time_seconds')).toBe(true);
   });
@@ -198,6 +230,44 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
       port: 9465,
       names: expect.arrayContaining(['worker', 'worker-light', 'worker-cpu', 'worker-memory', 'worker-gpu']),
     });
+
+    const backupJob = promConfig.scrape_configs?.find((job) => job.job_name === 'easyconvert-redis-backup');
+    expect(backupJob?.metrics_path).toBe('/metrics');
+    expect(backupJob?.static_configs?.[0]?.targets).toEqual(['redis-backup-metrics:9100']);
+
+    const compose = parse(read('docker-compose.prod.yml'), { merge: true }) as {
+      services: Record<string, {
+        profiles?: string[];
+        image?: string;
+        read_only?: boolean;
+        cap_drop?: string[];
+        user?: string;
+        command?: string[];
+        networks?: string[];
+        volumes?: Array<{ type?: string; source?: string; target?: string; read_only?: boolean; bind?: { create_host_path?: boolean } }>;
+      }>;
+    };
+    const exporter = compose.services['redis-backup-metrics'];
+    expect(exporter.profiles).toEqual(['monitoring']);
+    expect(exporter.image).toMatch(/^prom\/node-exporter:v[0-9.]+@sha256:[0-9a-f]{64}$/);
+    expect(exporter.read_only).toBe(true);
+    expect(exporter.cap_drop).toEqual(['ALL']);
+    expect(exporter.user).toBe('65534:65534');
+    expect(exporter.networks).toEqual(['backend']);
+    expect(exporter.command).toEqual([
+      '--collector.disable-defaults',
+      '--collector.textfile',
+      '--collector.textfile.directory=/textfile',
+    ]);
+    expect(exporter.volumes).toEqual([
+      {
+        type: 'bind',
+        source: '/var/lib/filefairy-data/easyconvert/redis-backup-metrics',
+        target: '/textfile',
+        read_only: true,
+        bind: { create_host_path: false },
+      },
+    ]);
 
     const amConfig = parse(read('deploy/oci/alertmanager.yml')) as {
       route?: { receiver?: string; routes?: Array<{ matchers?: string[]; receiver?: string }> };

@@ -1,0 +1,44 @@
+name: Restore drill
+
+# Runs the Redis restore drill of deploy/oci/redis-restore-drill.sh every Monday at 03:23 UTC (off the busy top of the hour), and by
+# hand. The drill builds the 7.4.2 Redis release from its pinned source archive, takes a backup with the real deploy/oci/redis-backup.sh
+# against a throwaway loopback instance, destroys it, restores from the dump and compares the data before and after a restart. It uses
+# sample data only and never touches production or the off-host bucket.
+on:
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-drill
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Build Redis 7.4.2 from the pinned source archive
+        env:
+          REDIS_SOURCE_SHA256: 4ddebbf09061cbb589011786febdb34f29767dd7f89dbe712d2b68e808af6a1f
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/redis-src"
+          mkdir -p "$work"
+          curl --fail --silent --show-error --location --proto '=https' --max-time 120 \
+            https://download.redis.io/releases/redis-7.4.2.tar.gz -o "$work/redis-7.4.2.tar.gz"
+          echo "${REDIS_SOURCE_SHA256}  $work/redis-7.4.2.tar.gz" | sha256sum --check --strict
+          tar -xzf "$work/redis-7.4.2.tar.gz" -C "$work"
+          make -C "$work/redis-7.4.2" -j"$(nproc)" BUILD_TLS=no MALLOC=libc
+
+      - name: Run the restore drill
+        env:
+          REDIS_BIN_DIR: ${{ runner.temp }}/redis-src/redis-7.4.2/src
+          DRILL_KEYS: '50000'
+        run: bash deploy/oci/redis-restore-drill.sh "$RUNNER_TEMP/redis-restore-drill"

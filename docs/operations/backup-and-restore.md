@@ -25,12 +25,15 @@ The script (`deploy/oci/redis-backup.sh`) takes the snapshot as the Redis docume
 
 ### Install (once, on the host)
 
+The service writes a small Prometheus textfile metric file to `/var/lib/filefairy-data/easyconvert/redis-backup-metrics/redis-backup.prom` (mode 0644, directory 0755; it holds only timestamps and a 0/1 result, never data or secrets). The monitoring profile mounts that directory read-only into `easyconvert-redis-backup-metrics` (`prom/node-exporter` textfile collector), which Prometheus scrapes as `easyconvert-redis-backup`.
+
 **Precondition: the privacy wording has landed** (QA 2026-11-08, [entry 186](../policy-decisions.md#186-redis-is-backed-up-every-6-hours-to-the-hosts-data-volume-for-7-days-an-account-is-erased-within-2-days-and-the-status-of-the-service-is-the-uptime-workflows-public-run-history)): the privacy policy (sections 3 and 4), the terms (section 3) and the data processing terms (section 7) describe the record backups, from version 2026-11-08. The terms then in force promised 30 days' notice of a change unfavourable to users (terms section 9), and a backup that can hold an API job's file is one, so the timer was to be installed on or after 2026-12-08. QA approved installing it on 2026-12-04, before that date, and it was installed then. The 2026-12-16 terms of service (version 2) no longer promise advance notice of a change.
 
 From a checkout of this repository. Nothing here is installed by a deploy, and it was installed on the host on 2026-12-04. The unit runs as root: the script reads the release's `.env` (root, mode 0600, since deploys run through `sudo`) and talks to the Docker socket, which the deploy user may not use. The unit runs with `NoNewPrivileges`, a private `/tmp`, and a read-only file system except the backup directory (`ProtectSystem=strict`, `ReadWritePaths`); the directory must exist before the service starts, which the first command creates. That `docker compose exec` works under these settings is reasoned (it only connects to the Docker socket, which a read-only mount allows, and writes nothing) and was not tested on the host: after installing, run `sudo systemctl start easyconvert-redis-backup.service` and read `journalctl -u easyconvert-redis-backup.service`; if it fails on a read-only path, name the path in `ReadWritePaths`.
 
 ```
 sudo install -d -o root -g root -m 0700 /var/lib/filefairy-data/easyconvert/redis-backups
+sudo install -d -o root -g root -m 0755 /var/lib/filefairy-data/easyconvert/redis-backup-metrics
 sudo install -m 0755 deploy/oci/redis-backup.sh /opt/easyconvert/bin/redis-backup.sh
 sudo install -m 0644 deploy/oci/easyconvert-redis-backup.service deploy/oci/easyconvert-redis-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -50,7 +53,7 @@ journalctl -u easyconvert-redis-backup.service -n 20 --no-pager
 ls -l --time-style=long-iso /var/lib/filefairy-data/easyconvert/redis-backups/ | tail -n 6
 ```
 
-The newest `.rdb` must be less than 7 hours old. No alert watches this yet (alerts are phase 2 of #899); a failed run shows in `systemctl --failed`. If runs fail for 7 days, the age rule has removed every backup: fix the cause the same day.
+The newest `.rdb` must be less than 7 hours old. Two page alerts watch this when the monitoring profile is enabled: [`EasyConvertRedisBackupFailed`](alerts.md#alert-redis-backup-failed) when a run fails, and [`EasyConvertRedisBackupStale`](alerts.md#alert-redis-backup-stale) when no successful encrypted off-host backup is younger than 7 hours (or its metric is missing). A failed run also shows in `systemctl --failed`. If runs fail for 7 days, the age rule has removed every backup: fix the cause the same day.
 
 ### Encrypted off-host replication (opt-in via secret)
 
@@ -162,4 +165,4 @@ The drill (`deploy/oci/redis-restore-drill.sh`) starts a throwaway Redis with th
 | 2026-11-08 | the maintainer's Mac, rehearsal of the script and the steps | 8.10.2 | 55,052 keys, 3.5 MB dump | 1.8 s, of which 1 s is the poll interval | 0.42 s | all values, types and the expiry equal, also after a restart |
 | 2026-11-08 | the Linux test VM (Ubuntu 24.04 arm64), Redis built from the published 7.4.2 source (SHA-256 checked) | 7.4.2 | 50,000 sample accounts, 55,052 keys, 3.5 MB dump | 1.1 s | 0.35 s | all values, types and the expiry equal, also after a restart |
 
-The drill on the Linux test VM with Redis 7.4.2 (the version line of the stack) is the one that counts, and it passed on 2026-11-08 (row above). The steps that need Docker (the `docker run` commands above) are not exercised by the drill; the first real restore, or a rehearsal on a second host, is their test. The human time of a restore is the ten steps, which is longer than the machine time by a wide margin.
+The drill on the Linux test VM with Redis 7.4.2 (the version line of the stack) is the one that counts, and it passed on 2026-11-08 (row above). It runs every Monday at 03:23 UTC (and by hand) in `.github/workflows/restore-drill.yml`: the workflow downloads the 7.4.2 source archive checked against its pinned SHA-256, builds it, and runs `deploy/oci/redis-restore-drill.sh` with sample data only; it never touches production or the off-host bucket. The steps that need Docker (the `docker run` commands above) are not exercised by the drill; a pinned off-host restore (list, pull and decrypt one object into an empty directory and run the same drill steps) is a manual operator step. The first real restore, or a rehearsal on a second host, is the test of the Docker steps. The human time of a restore is the ten steps, which is longer than the machine time by a wide margin.

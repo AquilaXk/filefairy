@@ -1,6 +1,6 @@
 # Alert runbook
 
-One entry for each alert rule in [`deploy/oci/prometheus-alerts.yml`](../../deploy/oci/prometheus-alerts.yml) that [slo.md](../slo.md) names: the burn of the error budget ([`EasyConvertErrorBudgetBurn`](#alert-error-budget-burn)), the age of the queue ([`EasyConvertQueueAgeHigh`](#alert-queue-age)), the restarts of the worker ([`EasyConvertWorkerRestarts`](#alert-worker-restarts)), a subscription that no account holds ([`EasyConvertBillingUnmatched`](#alert-billing-unmatched)), and the daily authentication mail budget ([`EasyConvertAuthMailBudgetReached`](#alert-auth-mail-budget)). Each rule in `deploy/oci/prometheus-alerts.yml` links to the anchor of its entry below, and the entries are also what to follow when you see the same symptom by hand. The thresholds (how fast a burn, how many seconds of age, how many restarts) are set with the rules in `deploy/oci/prometheus-alerts.yml`, not here; every entry starts from "the alert fired" or "you saw this".
+One entry for each alert rule in [`deploy/oci/prometheus-alerts.yml`](../../deploy/oci/prometheus-alerts.yml) that [slo.md](../slo.md) names: the burn of the error budget ([`EasyConvertErrorBudgetBurn`](#alert-error-budget-burn)), the age of the queue ([`EasyConvertQueueAgeHigh`](#alert-queue-age)), the restarts of the worker ([`EasyConvertWorkerRestarts`](#alert-worker-restarts)), a subscription that no account holds ([`EasyConvertBillingUnmatched`](#alert-billing-unmatched)), the daily authentication mail budget ([`EasyConvertAuthMailBudgetReached`](#alert-auth-mail-budget)), a failed Redis backup run ([`EasyConvertRedisBackupFailed`](#alert-redis-backup-failed)), and no successful off-host Redis backup in the last 7 hours ([`EasyConvertRedisBackupStale`](#alert-redis-backup-stale)). Each rule in `deploy/oci/prometheus-alerts.yml` links to the anchor of its entry below, and the entries are also what to follow when you see the same symptom by hand. The thresholds (how fast a burn, how many seconds of age, how many restarts) are set with the rules in `deploy/oci/prometheus-alerts.yml`, not here; every entry starts from "the alert fired" or "you saw this".
 
 Commands use the shell function `C` of the [README](README.md#your-shell-on-the-host). Each entry ends with how to know it is over. For the incident levels and who is told, see [incidents.md](incidents.md).
 
@@ -125,3 +125,54 @@ Never edit the subscription keys in Redis by hand: the record, its index and the
 3. Account abuse check: if an offending test or abusive account is causing repeated sign-ups/resets, inspect and suspend it via `C exec -T worker node dist/set-account-suspension.js --user <id or email> --suspend --reason "auth mail flood" [--apply]`.
 
 **Over when.** Abuse traffic has stopped and the UTC day rolls over (mail budget resets at 00:00 UTC) so verification and password-reset flows succeed again.
+
+<a id="alert-redis-backup-failed"></a>
+## Alert: Redis backup run failed
+
+**Anchor for the alert:** `docs/operations/alerts.md#alert-redis-backup-failed`.
+
+**Means.** The last run of `easyconvert-redis-backup.service` exited non-zero (`easyconvert_redis_backup_last_run_success{job="easyconvert-redis-backup"}` is 0): the local `BGSAVE` snapshot, the checksum check, its pruning, or (when enabled) the encrypted off-host upload failed. Runs happen every 6 hours (00:17, 06:17, 12:17 and 18:17 UTC). The age rule still prunes every run, so 7 days of failures leave no local or remote backup. Level: SEV2; SEV1 when the newest backup is already close to 7 hours old or the failure repeats across runs.
+
+**Check.**
+
+1. Last run and error: `sudo journalctl -u easyconvert-redis-backup.service -n 40 --no-pager` and `systemctl status easyconvert-redis-backup.service --no-pager`.
+2. Local copies and timer: `systemctl list-timers easyconvert-redis-backup.timer` and `sudo ls -l --time-style=long-iso /var/lib/filefairy-data/easyconvert/redis-backups/ | tail -n 8`.
+3. Off-host copies (names only; never download or decrypt one unless restoring): `sudo node /opt/easyconvert/current/deploy/oci/redis-backup-offhost.mjs --env-file /opt/easyconvert/current/.env list | tail -n 8`.
+4. Is Node.js on the service PATH (`command -v node`, `node --version` v20 or later), is Docker/Redis healthy (`C ps`, `C logs --no-color --tail 50 redis`), and is the disk free (`df -h /var/lib/filefairy-data`)?
+
+**Do.**
+
+| Cause | Action |
+| --- | --- |
+| Redis unreachable or `BGSAVE` refused | [Redis checks](#redis-checks); a full or damaged Redis needs [Restore](backup-and-restore.md#restore) |
+| Less than 1 GiB free on `/var/lib/filefairy-data` | Free the disk; the age and count rules keep at most 28 copies of a 256 MB data set |
+| Off-host upload failed (network, expired bucket credentials, missing `REDIS_BACKUP_ENCRYPTION_KEY` or bucket env) | Fix the host env through QA and the `EASYCONVERT_ENV` secret, then run one backup by hand (`sudo /opt/easyconvert/bin/redis-backup.sh`); never print the key or credentials |
+| `node` missing on the service PATH after a host rebuild | Install Node.js 20 or later on `/usr/local/bin` (never relax the `easyconvert-block-imds` firewall rule) |
+
+**Over when.** The next run exits 0 (`sudo /opt/easyconvert/bin/redis-backup.sh` by hand if needed), `easyconvert_redis_backup_last_run_success` is 1, and the alert resolves in Alertmanager.
+
+<a id="alert-redis-backup-stale"></a>
+## Alert: off-host Redis backup stale
+
+**Anchor for the alert:** `docs/operations/alerts.md#alert-redis-backup-stale`.
+
+**Means.** No successful encrypted off-host backup is younger than 7 hours (`time() - max(easyconvert_redis_backup_last_success_timestamp_seconds{target="offhost"}) > 25200`), or the metric is absent (the backup metrics endpoint was not scraped, the backup script never wrote its metric file, or `REDIS_BACKUP_OFFHOST_ENABLED` is not true on the host). With the 6-hour schedule a healthy value is at most about 6 hours old; 7 hours allows one delayed run. Level: SEV1 once no new backup has succeeded for a day, SEV2 before then.
+
+**Check.**
+
+1. Timer state and recent journal: `systemctl list-timers easyconvert-redis-backup.timer`, `sudo journalctl -u easyconvert-redis-backup.service -n 40 --no-pager`.
+2. Off-host bucket listing through the host tool (keys only): `sudo node /opt/easyconvert/current/deploy/oci/redis-backup-offhost.mjs --env-file /opt/easyconvert/current/.env list | tail -n 8`; the newest key must be younger than 7 hours.
+3. Flag and key presence by name only (never print their values or read `.env`): `sudo grep -q '^REDIS_BACKUP_OFFHOST_ENABLED=true$' /opt/easyconvert/current/.env && echo true || echo false` and `sudo grep -q '^REDIS_BACKUP_ENCRYPTION_KEY=.' /opt/easyconvert/current/.env && echo key-present || echo key-missing`.
+4. Metrics sidecar and scrape: `C --profile monitoring ps`, then `C exec -T redis-backup-metrics wget -qO- http://127.0.0.1:9100/metrics | grep easyconvert_redis_backup` (or from host `curl` on the internal network) and check the Prometheus target `easyconvert-redis-backup` is up.
+5. Metric file: `sudo cat /var/lib/filefairy-data/easyconvert/redis-backup-metrics/redis-backup.prom` (it holds only timestamps and a 0/1 result).
+
+**Do.**
+
+| Cause | Action |
+| --- | --- |
+| Last run failed | [Redis backup run failed](#alert-redis-backup-failed) |
+| Flag or key not set on the host | Set it in `EASYCONVERT_ENV` (QA and deploy), stage manifests, run a backup by hand, and confirm a new `.rdb.enc` key appears in the listing |
+| Metrics sidecar or scrape missing | Enable the monitoring profile (`ALERTMANAGER_WEBHOOK_URL`) and stage the current manifests; confirm `redis-backup-metrics:9100` is scraped; the directory must exist and be mode 0755 with the metric file 0644 |
+| Timer disabled or unit missing | Follow the [install steps](backup-and-restore.md#install-once-on-the-host) and enable the timer |
+
+**Over when.** A successful backup has written a fresh encrypted object and a new timestamp within the last 7 hours, `easyconvert_redis_backup_last_success_timestamp_seconds{target="offhost"}` is younger than 7 hours, and the alert resolves.

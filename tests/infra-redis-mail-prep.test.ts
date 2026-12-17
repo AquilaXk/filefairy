@@ -351,6 +351,7 @@ esac`
           BACKUP_DIR: backups,
           BACKUP_MIN_FREE_MB: '0',
           BACKUP_POLL_SECONDS: '1',
+          BACKUP_METRICS_FILE: path.join(sandbox, 'metrics', 'redis-backup.prom'),
         });
         expect(offRes.status, offRes.stderr).toBe(0);
         expect(requests).toHaveLength(0);
@@ -393,6 +394,7 @@ esac`
           BACKUP_DIR: backups,
           BACKUP_MIN_FREE_MB: '0',
           BACKUP_POLL_SECONDS: '1',
+          BACKUP_METRICS_FILE: path.join(sandbox, 'metrics', 'redis-backup.prom'),
           FAIL_REDIS: '1',
         });
         expect(failedRun.status).toBe(1);
@@ -408,6 +410,7 @@ esac`
           BACKUP_MIN_FREE_MB: '0',
           BACKUP_POLL_SECONDS: '1',
           BACKUP_KEEP: '2',
+          BACKUP_METRICS_FILE: path.join(sandbox, 'metrics', 'redis-backup.prom'),
         });
         expect(okRun.status, okRun.stderr).toBe(0);
         const createdLocal = path.basename(okRun.stdout.trim());
@@ -482,6 +485,7 @@ exit 1
               BACKUP_MIN_FREE_MB: '0',
               BACKUP_POLL_SECONDS: '1',
               BACKUP_KEEP: '2',
+              BACKUP_METRICS_FILE: path.join(sandbox, 'metrics', 'redis-backup.prom'),
             } as unknown as NodeJS.ProcessEnv,
           });
           let stderr = '';

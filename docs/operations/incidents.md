@@ -1,6 +1,6 @@
 # Incident procedure
 
-An incident is anything that stops or damages the service for its users, or exposes their data. The operator is the one maintainer; QA is the owner who decides. There is no second person on call and no pager (alerts are phase 2 of #899), so the first alarm is the Uptime workflow's failure mail ([policy entry 173](../policy-decisions.md)), a user's mail to `support@aquilaxk.site`, or the operator noticing.
+An incident is anything that stops or damages the service for its users, or exposes their data. The operator is the one maintainer; QA is the owner who decides. There is no second person on call and no pager; when the monitoring profile is enabled the page alerts in [alerts.md](alerts.md) go to the `ALERTMANAGER_WEBHOOK_URL` webhook, and otherwise the first alarm is the Uptime workflow's failure mail ([policy entry 173](../policy-decisions.md)), a user's mail to `support@aquilaxk.site`, or the operator noticing.
 
 ## Severity
 

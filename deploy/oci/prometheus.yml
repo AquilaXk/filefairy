@@ -32,3 +32,9 @@ scrape_configs:
         type: A
         port: 9465
         refresh_interval: 15s
+
+  - job_name: easyconvert-redis-backup
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - redis-backup-metrics:9100
