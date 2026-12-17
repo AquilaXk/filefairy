@@ -5,11 +5,16 @@ import { afterAll, beforeAll } from 'vitest';
 import { FileRetentionLedger, setRetentionLedger } from '../../src/lib/storage/retention-ledger';
 
 /**
- * Gives every test file its own retention ledger. Several tests submit jobs on a fixed upload key, and a hold on it
- * that no job ended would otherwise stay in the ledger under `.easyconvert/storage` and count against the cap of
- * holds on one file in the next run, or in a test file that sweeps.
+ * Gives every test file its own retention ledger and storage directory. Several tests submit jobs on a fixed upload
+ * key, and a hold on it that no job ended would otherwise stay in the ledger under `.easyconvert/storage` and count
+ * against the cap of holds on one file in the next run, or in a test file that sweeps. Test files run in parallel
+ * processes, so sharing the default storage directory also lets a temporary file another file is writing appear in a
+ * test that asserts its own writes leave none behind.
  */
-const ledgerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-test-ledger-'));
+const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-test-store-'));
+const ledgerDir = path.join(baseDir, 'ledger');
+const storageDir = path.join(baseDir, 'storage');
+process.env.EASYCONVERT_STORAGE_DIR = storageDir;
 const isolatedLedger = new FileRetentionLedger(ledgerDir);
 setRetentionLedger(isolatedLedger);
 
@@ -35,5 +40,5 @@ beforeAll(async () => {
 
 afterAll(() => {
   setRetentionLedger(undefined);
-  fs.rmSync(ledgerDir, { recursive: true, force: true });
+  fs.rmSync(baseDir, { recursive: true, force: true });
 });
