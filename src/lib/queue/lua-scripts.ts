@@ -179,6 +179,72 @@ migrateWaitingListToZset(KEYS[2], KEYS[3], ARGV[1])
 return promoteDueDelayed(KEYS[1], KEYS[2], KEYS[3], queuePrefix, ARGV[1], ARGV[2], ARGV[3])
 `;
 
+// Per-tenant fairness of a pop (src/lib/queue/tenant-fairness.ts; the in-memory twin is Queue._popNextWaiting). Among the first
+// `window` waiting jobs, in score order, the job taken is the one that is first by (priority band, running jobs its owner already
+// has in this queue, score). A score holds its band as `floor(score / 1e12)`, so a better band is never passed over for a fairer
+// owner. An owner whose running jobs reached `tenantCap` (0: no cap) or that is in `blocked` is skipped, and its jobs stay waiting.
+// When no job of the first window may start, the scan goes on window by window up to `limit` entries and takes the first job that
+// may. A job without an owner is never skipped and counts as an owner with no running job. Entries that are no longer waiting are
+// removed on the way. Returns the job id (or nil), and how many stale entries it removed.
+const TENANT_FAIR_PICK_LUA_FUNCTIONS = `
+local function pickFairWaitingJob(waitingKey, jobPrefix, queuePrefix, window, limit, tenantCap, blocked)
+  local activeOf = {}
+  local stale = {}
+  local bestId, bestBand, bestActive
+  local offset = 0
+  local done = false
+  while not done and offset < limit do
+    local entries = redis.call('ZRANGE', waitingKey, offset, offset + window - 1, 'WITHSCORES')
+    for i = 1, #entries, 2 do
+      local id = entries[i]
+      local band = math.floor(tonumber(entries[i + 1]) / 1000000000000)
+      if bestId and band > bestBand then
+        done = true
+        break
+      end
+      local jobKey = jobPrefix .. id
+      if redis.call('HGET', jobKey, 'state') ~= 'waiting' then
+        stale[#stale + 1] = id
+      else
+        local tenant = redis.call('HGET', jobKey, 'userId')
+        if tenant == false then
+          local raw = redis.call('HGET', jobKey, 'data')
+          local okData, decoded = pcall(cjson.decode, (raw and raw ~= '') and raw or '{}')
+          tenant = (okData and type(decoded) == 'table' and type(decoded.userId) == 'string') and decoded.userId or ''
+        end
+        local active = 0
+        local eligible = true
+        if tenant ~= '' then
+          if blocked[tenant] then
+            eligible = false
+          else
+            active = activeOf[tenant]
+            if active == nil then
+              active = redis.call('ZCARD', queuePrefix .. ':by_state:' .. tenant .. ':active')
+              activeOf[tenant] = active
+            end
+            if tenantCap > 0 and active >= tenantCap then eligible = false end
+          end
+        end
+        if eligible and (not bestId or active < bestActive) then
+          bestId, bestBand, bestActive = id, band, active
+          if active == 0 then
+            done = true
+            break
+          end
+        end
+      end
+    end
+    if bestId or #entries < window * 2 then done = true end
+    offset = offset + window
+  end
+  for _, id in ipairs(stale) do
+    redis.call('ZREM', waitingKey, id)
+  end
+  return bestId, #stale
+end
+`;
+
 export const POP_NEXT_WAITING_JOB_LUA_SCRIPT = `
 -- KEYS[1]: waitingKey
 -- KEYS[2]: activeKey
@@ -189,32 +255,45 @@ export const POP_NEXT_WAITING_JOB_LUA_SCRIPT = `
 -- ARGV[2]: heartbeat TTL in milliseconds
 -- ARGV[3]: attempt token of the new attempt
 -- ARGV[4]: delayed promotion batch size (optional, defaults to 50)
--- ARGV[5]: eventsChannel (optional)
+-- ARGV[5]: eventsChannel (optional, may be empty)
+-- ARGV[6]: fairness window: waiting jobs looked at first (optional, defaults to 1: the head of the queue)
+-- ARGV[7]: most waiting jobs looked at when none of the first window may start (optional, defaults to the window)
+-- ARGV[8]: most running jobs of one owner in this queue, 0 for no cap (optional)
+-- ARGV[9..N]: owners the caller does not take a job of now (optional)
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
 ${WAITING_AND_DELAYED_LUA_HELPERS}
+${TENANT_FAIR_PICK_LUA_FUNCTIONS}
 local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':active')
 
 if KEYS[5] and KEYS[5] ~= '' then
   promoteDueDelayed(KEYS[5], KEYS[1], KEYS[3], queuePrefix, ARGV[1], ARGV[4], ARGV[5])
 end
 
+local window = math.max(1, tonumber(ARGV[6]) or 1)
+local limit = math.max(window, tonumber(ARGV[7]) or window)
+local tenantCap = tonumber(ARGV[8]) or 0
+local blocked = {}
+for i = 9, #ARGV do
+  blocked[ARGV[i]] = true
+end
+
 while true do
-  local ok, popped = pcall(redis.call, 'ZPOPMIN', KEYS[1])
+  local ok, jobId, staleCount = pcall(pickFairWaitingJob, KEYS[1], KEYS[3], queuePrefix, window, limit, tenantCap, blocked)
   if not ok then
     migrateWaitingListToZset(KEYS[1], KEYS[3], ARGV[1])
-    popped = redis.call('ZPOPMIN', KEYS[1])
+    jobId, staleCount = pickFairWaitingJob(KEYS[1], KEYS[3], queuePrefix, window, limit, tenantCap, blocked)
   end
-  if not popped or #popped == 0 then
-    return false
-  end
-  local jobId = popped[1]
-  local jobKey = KEYS[3] .. jobId
-  if redis.call('HGET', jobKey, 'state') == 'waiting' then
+  if jobId then
+    local jobKey = KEYS[3] .. jobId
+    redis.call('ZREM', KEYS[1], jobId)
     redis.call('SADD', KEYS[2], jobId)
     redis.call('HSET', jobKey, 'state', 'active', 'processedOn', ARGV[1], 'attemptToken', ARGV[3])
     redis.call('SET', KEYS[4] .. jobId, ARGV[1], 'PX', ARGV[2])
     syncByState(queuePrefix, jobKey, jobId, 'waiting', 'active')
     return redis.call('HGETALL', jobKey)
+  end
+  if staleCount == 0 then
+    return false
   end
 end
 `;

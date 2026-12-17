@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-FileFairy reads 201 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+FileFairy reads 203 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -323,6 +323,8 @@ Generate a secret with `openssl rand -hex 32`.
 | `SYNC_DEADLINE_MAX_MS` | integer, 1 to 2147483647 | `120000` | no | web, worker |
 | `CONVERSION_CONCURRENCY_FREE` | integer, 1 to 2147483647 | `5` | no | web, worker |
 | `CONVERSION_CONCURRENCY_PAID` | integer, 1 to 2147483647 | `25` | no | web, worker |
+| `QUEUE_TENANT_ACTIVE_LIMIT` | integer, 1 to 1024 | `2` | no | web, worker |
+| `WORKER_TENANT_SLOT_LIMIT` | integer, 1 to 1024 | WORKER_CONCURRENCY minus one (no limit for a worker with one slot) | no | web, worker |
 | `EASYCONVERT_XLS_MAX_GRID_CELLS` | integer, at least 1 | `4194304` | no | web, worker |
 | `EASYCONVERT_XLS_MAX_PDF_TEXT_CELLS` | integer, at least 1 | `500000` | no | web, worker |
 | `EASYCONVERT_XLS_MAX_CELL_TEXT_CHARS` | integer, at least 1 | `67108864` | no | web, worker |
@@ -353,6 +355,8 @@ Generate a secret with `openssl rand -hex 32`.
 - `SYNC_DEADLINE_MAX_MS`: Most wall-clock milliseconds a synchronous conversion request (`/api/convert`, `/api/v1/convert`, `/api/convert/batch`) may run, held below the job deadline of the tier. A request past it is stopped and answered with 504 and a pointer to the asynchronous API (`POST /api/v1/jobs`), which runs conversions up to the job deadline.
 - `CONVERSION_CONCURRENCY_FREE`: Most conversions an anonymous or free-tier caller may have in flight at once, queued and running together, counted on the server. A request that would exceed it is answered 429 (problem type `concurrency-limit`, with `Retry-After`) and takes no quota.
 - `CONVERSION_CONCURRENCY_PAID`: Most conversions a caller of a paid account may have in flight at once, queued and running together, counted on the server. A request that would exceed it is answered 429 (problem type `concurrency-limit`, with `Retry-After`) and takes no quota.
+- `QUEUE_TENANT_ACTIVE_LIMIT`: Most jobs of one account that the `cpu`, `memory` and `gpu` queues run at once, counted across every worker. A job over it stays queued (the request was admitted by the concurrency limit above) and starts when one of the account's jobs ends, while other accounts' jobs go first. The default queue and `light` have no cap. Set a high value (up to 1024) to turn the cap off, or raise it with the number of workers of a class.
+- `WORKER_TENANT_SLOT_LIMIT`: Most slots of one worker (`WORKER_CONCURRENCY`) that jobs of one account may hold at once, so a slot stays free for other accounts. A value at or above the concurrency turns it off.
 - `EASYCONVERT_XLS_MAX_GRID_CELLS`: Most cells (rows x columns of the used range) of a legacy XLS sheet that an HTML, ODS or XLSX conversion expands to a grid in memory; a larger sheet is refused with HTTP 413. CSV, TSV and JSON are written row by row and are not limited by it.
 - `EASYCONVERT_XLS_MAX_PDF_TEXT_CELLS`: Most cells holding text of a legacy XLS sheet that the in-process PDF writer lays out as a table (about 3 KB of memory per cell); a sheet with more is refused with HTTP 413. Blank cells are not counted.
 - `EASYCONVERT_XLS_MAX_CELL_TEXT_CHARS`: Most characters the cells of a legacy XLS sheet may expand to for an HTML, ODS, XLSX or PDF conversion, shared strings counted once per cell that uses them; a sheet over it is refused with HTTP 413 (protects against one long shared string used by many cells).

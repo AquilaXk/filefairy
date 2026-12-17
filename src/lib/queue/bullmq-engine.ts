@@ -50,6 +50,7 @@ import {
 } from './ended-jobs';
 import { failedTelemetryFieldsFromPayload } from './job-telemetry';
 import { evalQueueLua } from './eval-lua';
+import { TENANT_FAIR_SCAN_LIMIT, TENANT_FAIR_SCAN_WINDOW, tenantActiveLimitFor } from './tenant-fairness';
 import { QueueUnavailableError } from '../types';
 import {
   ATTEMPT_TOKEN_BYTES,
@@ -102,6 +103,7 @@ import {
   Queue,
   type DlqEntry,
   type IQueueEngine,
+  type PopOptions,
   type UserJobsOptions,
 } from './bullmq-in-memory';
 export {
@@ -116,6 +118,7 @@ export {
   type DlqEntry,
   type IQueueEngine,
   type IQueueWorker,
+  type PopOptions,
   type Processor,
   type UserJobsOptions,
   type WorkerOptions,
@@ -881,17 +884,18 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     this.removeAllListeners();
   }
 
-  async _popNextWaiting(): Promise<Job<T, R> | undefined> {
+  async _popNextWaiting(opts: PopOptions = {}): Promise<Job<T, R> | undefined> {
     if (this.redisClient && this.redisConnected) {
       try {
-        // Atomically promote due delayed jobs, pop the next waiting job, mark it active under a fresh attempt token,
-        // and start its heartbeat in one round trip.
+        // Atomically promote due delayed jobs, pick the next waiting job (the fairest owner's within its priority band), mark it
+        // active under a fresh attempt token, and start its heartbeat in one round trip.
         const now = Date.now();
         const attemptToken = this.nextAttemptToken();
         const popped = await evalQueueLua(
           this.redisClient, POP_NEXT_WAITING_JOB_LUA_SCRIPT, 5,
           this.waitingKey, this.activeKey, this.jobKeyPrefix, this.heartbeatKeyPrefix, this.delayedKey,
-          String(now), String(STALL_TIMEOUT_MS), attemptToken, '50'
+          String(now), String(STALL_TIMEOUT_MS), attemptToken, '50', '',
+          String(TENANT_FAIR_SCAN_WINDOW), String(TENANT_FAIR_SCAN_LIMIT), String(tenantActiveLimitFor(this.name)), ...(opts.blockedTenants ?? [])
         );
         if (!Array.isArray(popped) || popped.length === 0) {
           return undefined;
@@ -908,7 +912,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         return undefined;
       }
     }
-    return this.memoryFallback._popNextWaiting();
+    return this.memoryFallback._popNextWaiting(opts);
   }
 
   private readonly agedOut = new AgedEndedRemoval();

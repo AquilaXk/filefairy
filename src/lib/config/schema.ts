@@ -1198,6 +1198,18 @@ const SCHEMA_ENTRIES = [
   ),
   intLimit('CONVERSION_CONCURRENCY_FREE', concurrencyNote('an anonymous or free-tier caller'), INT32_MAX, PLAN_CONCURRENCY.free),
   intLimit('CONVERSION_CONCURRENCY_PAID', concurrencyNote('a caller of a paid account'), INT32_MAX, PLAN_CONCURRENCY.paid),
+  intLimit(
+    'QUEUE_TENANT_ACTIVE_LIMIT',
+    'Most jobs of one account that the `cpu`, `memory` and `gpu` queues run at once, counted across every worker. A job over it stays queued (the request was admitted by the concurrency limit above) and starts when one of the account\'s jobs ends, while other accounts\' jobs go first. The default queue and `light` have no cap. Set a high value (up to 1024) to turn the cap off, or raise it with the number of workers of a class.',
+    1024,
+    2
+  ),
+  computedIntLimit(
+    'WORKER_TENANT_SLOT_LIMIT',
+    'Most slots of one worker (`WORKER_CONCURRENCY`) that jobs of one account may hold at once, so a slot stays free for other accounts. A value at or above the concurrency turns it off.',
+    1024,
+    'WORKER_CONCURRENCY minus one (no limit for a worker with one slot)'
+  ),
   intSetting(
     'JOB_STUCK_RECYCLE_MS',
     'worker',

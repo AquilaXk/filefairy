@@ -67,6 +67,7 @@ export const REDIS_TEST_SUITES = [
   'tests/watched-sources-api.test.ts',
   'tests/presets-store-redis.test.ts',
   'tests/part-admission-redis.test.ts',
+  'tests/tenant-fair-queue-redis.test.ts',
 ];
 
 export const FILTERED_REDIS_TEST_SUITES = [

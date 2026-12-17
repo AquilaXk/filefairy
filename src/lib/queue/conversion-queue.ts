@@ -20,6 +20,7 @@ import { graphScheduler } from './graph/scheduler';
 import { recordJobCompleted, recordJobFailed } from '../metrics/recorders';
 import { withRedisLeaderLock } from '../redis/leader-lock';
 import { registerLiveWorkerHeartbeat, unregisterLiveWorkerHeartbeat } from './worker-presence';
+import { tenantSlotOptions } from './tenant-fairness';
 
 // 1. Initialize Conversion Queue (Pluggable In-Memory or Distributed Redis/BullMQ Engine)
 export const conversionQueue: IQueueEngine<ConversionJobData, ConversionJobResult> =
@@ -417,12 +418,12 @@ conversionQueue.getJobs = async (types) => {
 
 const origConversionQueuePopNextWaiting = conversionQueue._popNextWaiting?.bind(conversionQueue);
 conversionQueue._popOwnWaiting = origConversionQueuePopNextWaiting;
-conversionQueue._popNextWaiting = async () => {
-  const direct = await origConversionQueuePopNextWaiting?.();
+conversionQueue._popNextWaiting = async (opts) => {
+  const direct = await origConversionQueuePopNextWaiting?.(opts);
   if (direct) return direct;
   for (const q of Object.values(resourceQueues)) {
     if (q._popNextWaiting) {
-      const popped = await q._popNextWaiting();
+      const popped = await q._popNextWaiting(opts);
       if (popped) return popped;
     }
   }
@@ -666,6 +667,7 @@ export function startConversionWorker(
       concurrency,
       defaultTimeoutMs: legacyJobTimeoutMs,
       ...fastLaneReservationOptions(queuesToSubscribe, concurrency),
+      ...tenantSlotOptions(concurrency),
       ...opts,
     }
   );

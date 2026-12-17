@@ -6,6 +6,7 @@ import { refusalCodeOf, type ConversionRefusalCode } from '../refusal-codes';
 import { classifyJobFailure } from './job-failure';
 import { type DeadLetterMigration } from './dead-letters';
 import { ownerOf } from './stored-job';
+import { TENANT_FAIR_SCAN_LIMIT, TENANT_FAIR_SCAN_WINDOW, tenantActiveLimitFor } from './tenant-fairness';
 import { dropEndedData, finishedData, keepJobsOf, type KeepJobs } from './ended-jobs';
 import {
   ATTEMPT_TOKEN_BYTES,
@@ -187,9 +188,30 @@ export function getMonotonicPriorityTimestamp(): number {
 /** Calculates priority score `priorityRank * 1e12 + (timestamp % 1e12)` (priority 1 > 2 > default 1000, strict FIFO per rank). */
 export function calculateJobPriorityScore(priority?: number, timestamp?: number): number {
   const ts = typeof timestamp === 'number' ? timestamp : getMonotonicPriorityTimestamp();
+  return priorityRankOf(priority) * PRIORITY_SCORE_BAND + (ts % PRIORITY_SCORE_BAND);
+}
+
+/** The band of a job in the waiting order: its priority, clamped to `1..MAX_PRIORITY_RANK` (1000 when it has none). */
+export function priorityRankOf(priority?: number): number {
   const valid = typeof priority === 'number' && Number.isFinite(priority) && priority > 0;
-  const priorityRank = valid ? Math.max(1, Math.min(MAX_PRIORITY_RANK, Math.floor(priority))) : 1000;
-  return priorityRank * PRIORITY_SCORE_BAND + (ts % PRIORITY_SCORE_BAND);
+  return valid ? Math.max(1, Math.min(MAX_PRIORITY_RANK, Math.floor(priority))) : 1000;
+}
+
+/** What a pop leaves out. */
+export interface PopOptions {
+  /** Owners whose jobs this pop leaves waiting: the caller already gives them every slot it allows one owner. */
+  blockedTenants?: ReadonlySet<string>;
+}
+
+/** The state of one in-memory pick of a fair pop (`Queue.pickFairWaiting`). */
+interface FairScan {
+  readonly cap: number;
+  readonly blocked: ReadonlySet<string> | undefined;
+  running: Map<string, number> | undefined;
+  best: number;
+  bestBand: number;
+  bestActive: number;
+  readonly stale: number[];
 }
 
 /**
@@ -226,8 +248,8 @@ export interface IQueueEngine<T = unknown, R = unknown> extends EventEmitter {
   /** Removes the `processed` jobs of `userId` that are not active, their dead letters and, once none is left, their index; answers the ids of the jobs left (active, or not processed). */
   forgetUser?(userId: string, processed: ReadonlySet<string>): Promise<string[]>;
   close(): Promise<void>;
-  _popNextWaiting?(): Promise<Job<T, R> | undefined> | Job<T, R> | undefined;
-  _popOwnWaiting?(): Promise<Job<T, R> | undefined> | Job<T, R> | undefined;
+  _popNextWaiting?(opts?: PopOptions): Promise<Job<T, R> | undefined> | Job<T, R> | undefined;
+  _popOwnWaiting?(opts?: PopOptions): Promise<Job<T, R> | undefined> | Job<T, R> | undefined;
   /** Moves an active job back to waiting/delayed. Returns false when the job is no longer active. */
   _requeue?(job: Job<T, R>, delayMs?: number): Promise<boolean> | boolean;
   /** Records completion. Returns false when the job is no longer active (for example, it was cancelled). */
@@ -288,6 +310,8 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
   private jobs = new Map<string, Job<T, R>>();
   private waitingIds: string[] = [];
   private waitingHead = 0;
+  /** Ids of the jobs this queue handed out and has not seen end; a job that left `active` is dropped when it is next counted. */
+  private activeIds = new Set<string>();
   private delayedIds: string[] = [];
   private delayTimers = new Map<string, NodeJS.Timeout>();
   private userJobs = new Map<string, string[]>();
@@ -473,23 +497,97 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
     return oldest;
   }
 
-  // Internal worker queue interface
-  _popNextWaiting(): Job<T, R> | undefined {
-    while (this.waitingHead < this.waitingIds.length) {
-      const id = this.waitingIds[this.waitingHead++];
-      if (this.waitingHead === this.waitingIds.length) {
-        this.waitingIds.length = 0;
-        this.waitingHead = 0;
-      } else if (this.waitingHead >= 64 && this.waitingHead * 2 >= this.waitingIds.length) {
-        this.waitingIds = this.waitingIds.slice(this.waitingHead);
-        this.waitingHead = 0;
-      }
-      const job = this.jobs.get(id);
-      if (job && job.state === 'waiting') {
+  /**
+   * Takes the next job to run, as the Redis engine does (`POP_NEXT_WAITING_JOB_LUA_SCRIPT`): among the first `TENANT_FAIR_SCAN_WINDOW`
+   * waiting jobs, the first by (priority band, running jobs its owner has in this queue, arrival), skipping the owners at the cap of
+   * this queue (`tenantActiveLimitFor`) and the owners of `opts.blockedTenants`. The job leaves the queue as `active`.
+   */
+  _popNextWaiting(opts: PopOptions = {}): Job<T, R> | undefined {
+    for (;;) {
+      const found = this.pickFairWaiting(opts.blockedTenants);
+      const removals = found.index === -1 ? found.stale : [...found.stale, found.index];
+      const pickedId = found.index === -1 ? undefined : this.waitingIds[found.index];
+      removals.sort((a, b) => b - a);
+      for (const index of removals) this.removeWaitingAt(index);
+      const job = pickedId === undefined ? undefined : this.jobs.get(pickedId);
+      if (job) {
+        job.state = 'active';
+        this.activeIds.add(job.id);
         return job;
       }
+      if (found.stale.length === 0) return undefined;
     }
-    return undefined;
+  }
+
+  /** Running jobs per owner in this queue: the twin of the `by_state:<owner>:active` indexes of the Redis engine. */
+  private activeJobsByOwner(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const id of this.activeIds) {
+      const job = this.jobs.get(id);
+      if (job?.state !== 'active') {
+        this.activeIds.delete(id);
+        continue;
+      }
+      const owner = ownerOf(job.data);
+      if (owner) counts.set(owner, (counts.get(owner) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  /** The index in `waitingIds` of the job to take (-1 when none may start now), and the indices of entries that are no longer waiting. */
+  private pickFairWaiting(blocked: ReadonlySet<string> | undefined): { index: number; stale: number[] } {
+    const scan: FairScan = { cap: tenantActiveLimitFor(this.name), blocked, running: undefined, best: -1, bestBand: 0, bestActive: 0, stale: [] };
+    const hardEnd = Math.min(this.waitingIds.length, this.waitingHead + TENANT_FAIR_SCAN_LIMIT);
+    // The first window decides by fairness; the scan goes on window by window only while no job of the windows so far may start.
+    for (let start = this.waitingHead; start < hardEnd; start += TENANT_FAIR_SCAN_WINDOW) {
+      const settled = this.scanFairWindow(start, Math.min(hardEnd, start + TENANT_FAIR_SCAN_WINDOW), scan);
+      if (settled || scan.best !== -1) break;
+    }
+    return { index: scan.best, stale: scan.stale };
+  }
+
+  /** Scans the entries `from..to` of the waiting list into `scan`; true when no later entry can beat the best one. */
+  private scanFairWindow(from: number, to: number, scan: FairScan): boolean {
+    for (let i = from; i < to; i++) {
+      const job = this.jobs.get(this.waitingIds[i]);
+      if (job?.state !== 'waiting') {
+        scan.stale.push(i);
+        continue;
+      }
+      const band = priorityRankOf(job.opts.priority);
+      if (scan.best !== -1 && band > scan.bestBand) return true;
+      const owner = ownerOf(job.data);
+      let active = 0;
+      if (owner) {
+        if (scan.blocked?.has(owner)) continue;
+        scan.running ??= this.activeJobsByOwner();
+        active = scan.running.get(owner) ?? 0;
+        if (scan.cap > 0 && active >= scan.cap) continue;
+      }
+      if (scan.best === -1 || active < scan.bestActive) {
+        scan.best = i;
+        scan.bestBand = band;
+        scan.bestActive = active;
+        if (active === 0) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Removes the entry at `index` of the waiting list (`index` >= `waitingHead`); the head moves on without copying. */
+  private removeWaitingAt(index: number): void {
+    if (index !== this.waitingHead) {
+      this.waitingIds.splice(index, 1);
+      return;
+    }
+    this.waitingHead++;
+    if (this.waitingHead === this.waitingIds.length) {
+      this.waitingIds.length = 0;
+      this.waitingHead = 0;
+    } else if (this.waitingHead >= 64 && this.waitingHead * 2 >= this.waitingIds.length) {
+      this.waitingIds = this.waitingIds.slice(this.waitingHead);
+      this.waitingHead = 0;
+    }
   }
 
   _requeue(job: Job<T, R>, delayMs: number = 0): boolean {
@@ -658,6 +756,11 @@ export interface WorkerOptions<T = unknown, R = unknown> {
   /** Queue names sharing a capped sub-pool (`maxHeavyConcurrency`) so fast queues keep at least one open slot. */
   heavyQueueNames?: ReadonlySet<string>;
   maxHeavyConcurrency?: number;
+  /**
+   * Most slots of this worker that jobs of one owner may hold at once. A pop leaves the jobs of an owner at the limit waiting, so
+   * a worker with more slots than the limit always has a slot for another owner. Unset: no limit.
+   */
+  maxTenantConcurrency?: number;
 }
 
 export const DEFAULT_STUCK_PROCESSOR_MS = 30_000;
@@ -683,6 +786,9 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
   private heavyActiveCount: number = 0;
   private readonly heavyQueueNames?: ReadonlySet<string>;
   private readonly maxHeavyConcurrency: number;
+  private readonly maxTenantConcurrency?: number;
+  /** Slots of this worker held per owner. */
+  private readonly tenantActive = new Map<string, number>();
   private isRunning: boolean = true;
   private pollingTimer?: NodeJS.Timeout;
   private stalledSweepTimer?: NodeJS.Timeout;
@@ -712,6 +818,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
     this.concurrency = opts.concurrency || 5;
     this.heavyQueueNames = opts.heavyQueueNames;
     this.maxHeavyConcurrency = opts.maxHeavyConcurrency ?? this.concurrency;
+    this.maxTenantConcurrency = opts.maxTenantConcurrency;
     this.defaultTimeoutMs = opts.defaultTimeoutMs;
     this.stuckProcessorMs = opts.stuckProcessorMs ?? DEFAULT_STUCK_PROCESSOR_MS;
 
@@ -748,10 +855,35 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
   private hasPendingCheck: boolean = false;
   private nextQueueCursor: number = 0;
 
+  /** The owners that hold `maxTenantConcurrency` slots of this worker: the next pop leaves their jobs waiting. */
+  private tenantsAtLimit(): ReadonlySet<string> | undefined {
+    const limit = this.maxTenantConcurrency;
+    if (limit === undefined) return undefined;
+    let blocked: Set<string> | undefined;
+    for (const [tenant, held] of this.tenantActive) {
+      if (held >= limit) (blocked ??= new Set()).add(tenant);
+    }
+    return blocked;
+  }
+
+  /** Counts a slot of this worker for the owner of `job`; the returned function gives it back. */
+  private holdTenantSlot(job: Job<T, R>): () => void {
+    const tenant = ownerOf(job.data);
+    if (!tenant) return () => undefined;
+    this.tenantActive.set(tenant, (this.tenantActive.get(tenant) ?? 0) + 1);
+    return () => {
+      const left = (this.tenantActive.get(tenant) ?? 1) - 1;
+      if (left > 0) this.tenantActive.set(tenant, left);
+      else this.tenantActive.delete(tenant);
+    };
+  }
+
   private async popNextEligibleJob(): Promise<{ job: Job<T, R>; queue: IQueueEngine<T, R>; isHeavy: boolean } | undefined> {
     const len = this.queues.length;
     const useOwnPop = len > 1;
     const start = useOwnPop ? this.nextQueueCursor % len : 0;
+    const blockedTenants = this.tenantsAtLimit();
+    const popOptions: PopOptions | undefined = blockedTenants ? { blockedTenants } : undefined;
     for (let offset = 0; offset < len; offset++) {
       const idx = (start + offset) % len;
       const q = this.queues[idx];
@@ -760,7 +892,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
       const pop = useOwnPop && q._popOwnWaiting ? q._popOwnWaiting.bind(q) : q._popNextWaiting?.bind(q);
       if (!pop) continue;
       try {
-        const job = await pop();
+        const job = await pop(popOptions);
         if (job) {
           if (useOwnPop) this.nextQueueCursor = (idx + 1) % len;
           return { job, queue: q, isHeavy };
@@ -790,6 +922,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
           this.activeCount++;
           if (picked.isHeavy) this.heavyActiveCount++;
           const { job: running, queue: sourceQueue, isHeavy } = picked;
+          const releaseTenantSlot = this.holdTenantSlot(running);
           void this.executeJob(running, sourceQueue)
             .catch((err) => {
               console.error(`[Worker:${this.name}] Unhandled executeJob error:`, err);
@@ -799,6 +932,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
               await this.unsettledProcessors.get(running);
               this.activeCount--;
               if (isHeavy) this.heavyActiveCount--;
+              releaseTenantSlot();
               void this.checkAndProcess();
             });
         }

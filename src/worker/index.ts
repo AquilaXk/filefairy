@@ -18,6 +18,7 @@ import {
 } from '../lib/queue/conversion-queue';
 import { Worker, Job, IQueueEngine, JobCancelledError } from '../lib/queue/bullmq-engine';
 import { legacyJobTimeoutMs } from '../lib/queue/enqueue';
+import { tenantSlotOptions } from '../lib/queue/tenant-fairness';
 import type { ConversionJobData, ConversionJobResult, ResourceClass } from '../lib/types';
 import { storageProvider as ociStorage } from '../lib/storage';
 import { startBillingReconcile, stopBillingReconcile } from '../lib/billing/reconcile';
@@ -309,6 +310,7 @@ export const ociWorker = new Worker<ConversionJobData, ConversionJobResult>(
     defaultTimeoutMs: legacyJobTimeoutMs,
     stuckProcessorMs: workerConfig.JOB_STUCK_RECYCLE_MS,
     ...fastLaneReservationOptions(subscribedQueues, config.concurrency),
+    ...tenantSlotOptions(config.concurrency),
   }
 );
 
