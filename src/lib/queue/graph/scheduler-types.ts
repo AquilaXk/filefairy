@@ -65,6 +65,10 @@ export interface GraphMetadata {
   namedTasks?: boolean;
   /** Optional caller-defined tag for filtering and correlation. */
   tag?: string;
+  /** The request id of the submission, for charge attribution. */
+  requestId?: string;
+  /** The API key that submitted the graph, when an API key authenticated it. */
+  apiKeyId?: string;
   /** True when the graph runs under a sandbox (`ff_sandbox_...`) API key. */
   sandbox?: boolean;
   /** True for ephemeral synchronous waiters (such as signed URL runs) whose outputs must not enter file history. */
@@ -92,6 +96,8 @@ export interface GraphExecutionState {
   tasks?: unknown[];
   namedTasks?: boolean;
   tag?: string;
+  requestId?: string;
+  apiKeyId?: string;
   sandbox?: boolean;
   transientSyncWait?: boolean;
   createdAt: number;

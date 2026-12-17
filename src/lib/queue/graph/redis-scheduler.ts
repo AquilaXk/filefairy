@@ -178,6 +178,8 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       tasks: meta.tasks ? JSON.stringify(maskTaskRecords(meta.tasks)) : '',
       namedTasks: meta.namedTasks ? '1' : '',
       tag: meta.tag || '',
+      requestId: meta.requestId || '',
+      apiKeyId: meta.apiKeyId || '',
       sandbox: meta.sandbox ? '1' : '',
       transientSyncWait: meta.transientSyncWait ? '1' : '',
       inputKeys: JSON.stringify(graphInputKeys(graph.nodes)),

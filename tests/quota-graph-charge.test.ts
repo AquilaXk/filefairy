@@ -7,7 +7,7 @@ import { QueueUnavailableError } from '../src/lib/types';
 import { InMemoryGraphScheduler } from '../src/lib/queue/graph/in-memory-scheduler';
 import { finishGraph } from '../src/lib/queue/graph/graph-end';
 import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
-import { RedisKeyStore } from '../src/lib/api-keys/redis-key-store';
+import { RedisKeyStore, redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { allConversionQueues } from '../src/lib/queue/conversion-queue';
 import { storageProvider } from '../src/lib/storage';
 import { s3Storage } from '../src/lib/storage/s3-storage';
@@ -194,6 +194,61 @@ describe('the end of a graph, in this process', () => {
       expect(logged.mock.calls.filter(([line]) => String(line).includes(graphId))).toHaveLength(1);
     } finally {
       logged.mockRestore();
+      removed.mockRestore();
+    }
+  });
+
+  it('settles a graph with its attribution, formats, processing time and surcharge in the charge note', async () => {
+    const settled = vi.spyOn(redisKeyStore, 'settleQuota').mockResolvedValue({ success: true, difference: 0 });
+    const removed = vi.spyOn(storageProvider, 'deleteByPrefix').mockResolvedValue(undefined as never);
+    const now = Date.parse('2026-12-17T00:00:00.000Z');
+    vi.useFakeTimers({ toFake: ['Date'], now });
+    try {
+      const scheduler = new InMemoryGraphScheduler();
+      const graphId = `graph_note_${Date.now()}`;
+      await scheduler.initGraph(
+        graphId,
+        sealGraph(graphId, {
+          failurePolicy: 'fail_fast',
+          nodes: {
+            up: { op: 'import.upload', storageKey: 'uploads/graph-note/in.csv' },
+            conv: { op: 'convert', input: 'up', targetFormat: 'json' },
+          },
+        }),
+        {
+          ownerUserId: 'user_graph_note',
+          reservationId: 'res_note',
+          requestId: 'req_note',
+          apiKeyId: 'key_note',
+          sourceFormat: 'csv',
+          targetFormat: 'json',
+        }
+      );
+
+      await scheduler.onNodeStarted(graphId, 'up');
+      await scheduler.onNodeCompleted(graphId, 'up', ['uploads/graph-note/in.csv'], 0);
+      vi.setSystemTime(now + 1000);
+      await scheduler.onNodeStarted(graphId, 'conv');
+      vi.setSystemTime(now + 1000 + 125_000);
+      await scheduler.onNodeCompleted(graphId, 'conv', [`intermediate/${graphId}/conv/0/in.json`], 4);
+
+      expect((await scheduler.getGraphState(graphId))?.requestId).toBe('req_note');
+      expect((await scheduler.getGraphState(graphId))?.apiKeyId).toBe('key_note');
+      expect(settled).toHaveBeenCalledWith('res_note', 4, {
+        note: {
+          kind: 'graph',
+          from: 'csv',
+          to: 'json',
+          base: 2,
+          surcharge: 2,
+          processingMs: 125_000,
+          requestId: 'req_note',
+          apiKeyId: 'key_note',
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+      settled.mockRestore();
       removed.mockRestore();
     }
   });

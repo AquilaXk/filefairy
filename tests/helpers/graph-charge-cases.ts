@@ -142,8 +142,8 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
   async function apiAccount() {
     const user = userStore.sanitizeUser(await userStore.createUser({ emailVerified: true, email: `graph-charge-${crypto.randomBytes(6).toString('hex')}@quota.test`, name: 'Graph charge', tier: 'free' }));
     track(user.id);
-    const { secretKey } = await redisKeyStore.generateApiKey(user.id, 'graph charge key', { scopes: ['convert:write'] });
-    return { userId: user.id, authorization: `Bearer ${secretKey}` };
+    const { key, secretKey } = await redisKeyStore.generateApiKey(user.id, 'graph charge key', { scopes: ['convert:write'] });
+    return { userId: user.id, authorization: `Bearer ${secretKey}`, keyId: key.id };
   }
 
   /**
@@ -696,6 +696,65 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
       })
     );
   }
+
+  it('settles an API-submitted graph with its request id and API key in the charge history and billing log', async () => {
+    const account = await apiAccount();
+    startWorker();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const submitted = await submitGraph(account.authorization, importConvertExport());
+      expect(submitted.status, await submitted.clone().text()).toBe(202);
+      const { jobId } = (await submitted.json()) as { jobId: string };
+
+      const state = await vi.waitFor(
+        async () => {
+          const current = await graphScheduler.getGraphState(jobId);
+          if (!current) throw new Error('the graph state is missing');
+          expect(current.status).toBe('completed');
+          return current;
+        },
+        { timeout: GRAPH_TIMEOUT_MS, interval: 100 }
+      );
+      expect(state.requestId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(state.apiKeyId).toBe(account.keyId);
+
+      const chargedLines = () =>
+        info.mock.calls
+          .map(([line]) => String(line))
+          .filter((line) => line.startsWith('[billing] charged '));
+      await vi.waitFor(
+        async () => {
+          const history = await redisKeyStore.chargeHistory(account.userId);
+          expect(history).toHaveLength(1);
+          expect(history[0]).toMatchObject({
+            kind: 'graph',
+            from: 'csv',
+            to: 'json',
+            base: 1,
+            apiKeyId: account.keyId,
+            requestId: state.requestId,
+            credits: 1,
+            processingMs: expect.any(Number),
+          });
+          const lines = chargedLines();
+          expect(lines).toHaveLength(1);
+          expect(JSON.parse(lines[0]!.slice('[billing] charged '.length))).toMatchObject({
+            requestId: state.requestId,
+            ownerUserId: account.userId,
+            apiKeyId: account.keyId,
+            amount: 1,
+            source: 'csv',
+            target: 'json',
+            kind: 'graph',
+          });
+        },
+        { timeout: 5_000, interval: 50 }
+      );
+      expect(await redisKeyStore.getQuotaUsage(account.userId)).toMatchObject({ usedToday: 1 });
+    } finally {
+      info.mockRestore();
+    }
+  }, GRAPH_TIMEOUT_MS + 10_000);
 
   it('answers 202 and runs a graph whose first node could not be queued after its state was stored, once its outbox drains', async () => {
     const account = await apiAccount();

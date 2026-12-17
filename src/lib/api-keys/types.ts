@@ -112,13 +112,15 @@ export interface QuotaUsage {
 
 /** What a charge was for: the conversion's formats, its class cost and the credits added for processing time. */
 export interface ChargeNote {
-  /** The source and target format ids; absent for a graph, which charges many conversions together. */
+  /** The source and target format ids; for a graph, the submission pair when known. */
   from?: string;
   to?: string;
   /** Credits of the conversion's class. */
   base: number;
   /** Credits added for the minutes of processing beyond the first. */
   surcharge?: number;
+  /** How long the charged work ran, in milliseconds, when the charge records it (graph settlements). */
+  processingMs?: number;
   /** `graph` for the credits a job graph was charged in all, `batch` for a batch of files. */
   kind?: 'graph' | 'batch';
   /** The API key that submitted the charged conversion, when an API key authenticated it. */

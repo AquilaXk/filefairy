@@ -91,6 +91,8 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
       tasks: maskTaskRecords(meta.tasks),
       ...(meta.namedTasks ? { namedTasks: true } : {}),
       ...(meta.tag ? { tag: meta.tag } : {}),
+      ...(meta.requestId ? { requestId: meta.requestId } : {}),
+      ...(meta.apiKeyId ? { apiKeyId: meta.apiKeyId } : {}),
       ...(meta.sandbox ? { sandbox: true } : {}),
       ...(meta.transientSyncWait ? { transientSyncWait: true } : {}),
       createdAt,

@@ -1,7 +1,10 @@
 import { redisKeyStore } from '../../api-keys/redis-key-store';
+import type { ChargeNote } from '../../api-keys/types';
+import { minuteSurcharge } from '../../billing/credits';
+import { EXPORT_OPERATIONS, SOURCE_OPERATIONS, STORAGE_IMPORT_OPERATIONS } from '../../jobs/graph-operations';
 import { webhookDispatcher } from '../../api-keys/webhook-dispatcher';
 import { storageProvider } from '../../storage';
-import { recordGraphOutputsInHistory } from './graph-history';
+import { formatOfFilename, recordGraphOutputsInHistory } from './graph-history';
 import { releaseInputHolds } from './input-cleanup';
 import type { GraphExecutionState } from './scheduler-types';
 import { namedJobFields } from '../../jobs/named-task-report';
@@ -52,15 +55,94 @@ export interface EndedGraph {
 /** How often the state of an ended graph is read before the end goes on without it. */
 const ENDED_STATE_READS = 2;
 
+/** The format named by a file name or URL path, when it has an extension. */
+function extensionOf(name: string | undefined): string | undefined {
+  if (!name) return undefined;
+  const path = name.split('?')[0].split('#')[0];
+  const filename = path.split('/').pop() ?? '';
+  const format = formatOfFilename(filename);
+  return format && format !== filename ? format : undefined;
+}
+
+/** The one format among `formats`, or undefined when none is known or several differ (a graph charges many conversions). */
+function singleFormat(formats: readonly (string | undefined)[]): string | undefined {
+  const known = [...new Set(formats.filter((format): format is string => Boolean(format)))];
+  return known.length === 1 ? known[0] : undefined;
+}
+
+/** The source format of a graph: the submission's when named, else the one format its imports read. */
+function graphSourceFormat(state: GraphExecutionState): string | undefined {
+  if (state.sourceFormat) return state.sourceFormat;
+  return singleFormat(
+    Object.entries(state.graph.nodes).map(([nodeId, node]) => {
+      const firstOutput = state.nodes[nodeId]?.outputs?.[0];
+      if (node.op === 'capture.website') return 'html';
+      if (node.op === 'import.upload') return extensionOf(node.storageKey || firstOutput);
+      if (node.op === 'import.url') return extensionOf(firstOutput) ?? extensionOf(node.url);
+      if (node.op === 'import.base64' || node.op === 'import.raw') {
+        return extensionOf(node.filename ?? firstOutput) ?? node.inputFormat?.toLowerCase();
+      }
+      if (STORAGE_IMPORT_OPERATIONS.has(node.op)) return extensionOf(firstOutput);
+      return undefined;
+    })
+  );
+}
+
+/** The target format of a graph: the submission's when named, else the one format its nodes convert to. */
+function graphTargetFormat(state: GraphExecutionState): string | undefined {
+  if (state.targetFormat) return state.targetFormat;
+  return singleFormat(
+    Object.values(state.graph.nodes).map((node) => ('targetFormat' in node && typeof node.targetFormat === 'string' ? node.targetFormat.toLowerCase() : undefined))
+  );
+}
+
+/**
+ * The note of a graph's charge: the graph's formats and attribution when the state is known, and the processing time and
+ * minute surcharge of its completed nodes, with the surcharge split out of the settled units so base plus surcharge stays
+ * the credits the graph was charged.
+ */
+function graphChargeNote(state: GraphExecutionState | undefined, units: number): ChargeNote {
+  if (!state) return { kind: 'graph', base: units };
+  let processingMs = 0;
+  let surcharge = 0;
+  for (const node of Object.values(state.nodes)) {
+    if (node.status !== 'completed' || node.startedAt === undefined || node.finishedAt === undefined || node.finishedAt <= node.startedAt) continue;
+    const durationMs = node.finishedAt - node.startedAt;
+    processingMs += durationMs;
+    if (node.outputs.length > 0 && !SOURCE_OPERATIONS.has(node.op) && !EXPORT_OPERATIONS.has(node.op)) surcharge += minuteSurcharge(durationMs);
+  }
+  const chargedSurcharge = Math.min(surcharge, units);
+  const from = graphSourceFormat(state);
+  const to = graphTargetFormat(state);
+  return {
+    kind: 'graph',
+    ...(from === undefined ? {} : { from }),
+    ...(to === undefined ? {} : { to }),
+    base: units - chargedSurcharge,
+    ...(chargedSurcharge > 0 ? { surcharge: chargedSurcharge } : {}),
+    processingMs,
+    ...(state.requestId === undefined ? {} : { requestId: state.requestId }),
+    ...(state.apiKeyId === undefined ? {} : { apiKeyId: state.apiKeyId }),
+  };
+}
+
 /**
  * Ends the reservation of graph `graphId`: settled or given back as `end` says. It never throws, and a reservation the key
  * store did not end is logged with the graph and the reservation, since nothing tries it again.
  */
-async function endGraphReservation(graphId: string, reservationId: string | undefined, end: ReservationEnd): Promise<void> {
+async function endGraphReservation(
+  graphId: string,
+  reservationId: string | undefined,
+  end: ReservationEnd,
+  state: GraphExecutionState | undefined
+): Promise<void> {
   if (!reservationId) return;
   const action = end.kind === 'rollback' ? 'given back' : `settled to ${end.units} units`;
   try {
-    const ended = end.kind === 'rollback' ? await redisKeyStore.rollbackQuota(reservationId) : (await redisKeyStore.settleQuota(reservationId, end.units, { note: { kind: 'graph', base: end.units } })).success;
+    const ended =
+      end.kind === 'rollback'
+        ? await redisKeyStore.rollbackQuota(reservationId)
+        : (await redisKeyStore.settleQuota(reservationId, end.units, { note: graphChargeNote(state, end.units) })).success;
     if (!ended) console.error(`[GraphScheduler] Reservation ${reservationId} of graph ${graphId} was not ${action}: the key store holds no such reservation.`);
   } catch (err) {
     console.error(`[GraphScheduler] Reservation ${reservationId} of graph ${graphId} could not be ${action}:`, err);
@@ -121,11 +203,11 @@ async function readEndedState(graph: EndedGraph): Promise<GraphExecutionState | 
 
 /**
  * The end of `graph`, run once by the one call that recorded it (the Lua transition in Redis, `recordEnd` in the process).
- * The reservation is ended first, so no later step can leave it open; then the state is read once (`readEndedState`) and
- * handed to `between` (cancelling the other node jobs, draining the outbox); then, for a completed graph, its final outputs are
- * put in the history of its owner's files; then the webhook is told, when the state was
- * read, the holds on the input files and the intermediate files are removed, which needs no state, and the state is set to
- * expire without its webhook secret (`forget`). A failure of
+ * The state is read once (`readEndedState`), its notes go into the charge of the reservation, which is ended before any later
+ * step can leave it open, and the state is handed to `between` (cancelling the other node jobs, draining the outbox); then,
+ * for a completed graph, its final outputs are put in the history of its owner's files; then the webhook is told, when the
+ * state was read, the holds on the input files and the intermediate files are removed, which needs no state, and the state
+ * is set to expire without its webhook secret (`forget`). A failure of
  * `between` is logged and never stops what follows, and nothing here throws. Answers what `between` returned, or undefined
  * when it failed.
  */
@@ -134,8 +216,9 @@ export async function finishGraph<T>(
   end: GraphEnd,
   between?: (state: GraphExecutionState | undefined) => Promise<T>
 ): Promise<T | undefined> {
-  await endGraphReservation(graph.graphId, graph.reservationId, end.reservation);
+  // The state is read once, and its attribution and timings go into the charge note; its failure never stops the settle.
   const state = await readEndedState(graph);
+  await endGraphReservation(graph.graphId, graph.reservationId, end.reservation, state);
   const result = between && (await orLogged(graph.graphId, 'a step between its settle and its announcement failed', () => between(state)));
   if (state && end.outcome.status === 'completed' && !state.transientSyncWait) {
     await orLogged(graph.graphId, 'its outputs could not be recorded in the file history', () => recordGraphOutputsInHistory(state));

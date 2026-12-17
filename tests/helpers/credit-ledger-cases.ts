@@ -184,12 +184,51 @@ export function itKeepsCredits(controls: CreditCaseControls): void {
     expect(await usage()).toMatchObject({ usedToday: 0, packageCredits: 10 });
   });
 
-  it('settles a graph to the credits its nodes charged, more than it reserved when the account holds them', async () => {
+  it('settles a graph to the credits its nodes charged, with its request and key attribution in the history and log', async () => {
     await grant(20);
     const id = await reserve(3);
-    expect(await store().settleQuota(id, DAY + 12, { note: { kind: 'graph', base: DAY + 12 } })).toEqual({ success: true, difference: DAY + 9 });
-    expect(await usage()).toMatchObject({ usedToday: DAY, packageCredits: 8 });
-    expect(await store().recentCharges(owner)).toEqual([expect.objectContaining({ kind: 'graph', credits: DAY + 12, fromPackage: 12 })]);
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const note = {
+        kind: 'graph' as const,
+        from: 'csv',
+        to: 'json',
+        base: DAY + 11,
+        surcharge: 1,
+        processingMs: 61_000,
+        apiKeyId: 'key_graph',
+        requestId: 'req_graph',
+      };
+      expect(await store().settleQuota(id, DAY + 12, { note })).toEqual({ success: true, difference: DAY + 9 });
+      expect(await usage()).toMatchObject({ usedToday: DAY, packageCredits: 8 });
+      const expected = expect.objectContaining({
+        kind: 'graph',
+        from: 'csv',
+        to: 'json',
+        base: DAY + 11,
+        surcharge: 1,
+        processingMs: 61_000,
+        apiKeyId: 'key_graph',
+        requestId: 'req_graph',
+        credits: DAY + 12,
+        fromPackage: 12,
+      });
+      expect(await store().recentCharges(owner)).toEqual([expected]);
+      expect(await store().chargeHistory(owner)).toEqual([expected]);
+      const lines = info.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[billing] charged '));
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0]!.slice('[billing] charged '.length))).toMatchObject({
+        requestId: 'req_graph',
+        ownerUserId: owner,
+        apiKeyId: 'key_graph',
+        amount: DAY + 12,
+        source: 'csv',
+        target: 'json',
+        kind: 'graph',
+      });
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it('adds the credits of a payment once for each transaction id, and a second payment adds its own', async () => {

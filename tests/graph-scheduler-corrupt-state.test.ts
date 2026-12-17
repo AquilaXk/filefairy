@@ -85,6 +85,14 @@ describe('parseGraphMeta', () => {
     expect(meta.sourceFormat).toBeUndefined();
     expect(meta.targetFormat).toBeUndefined();
     expect(meta.tasks).toBeUndefined();
+    expect(meta.requestId).toBeUndefined();
+    expect(meta.apiKeyId).toBeUndefined();
+  });
+
+  it('reads the request id and API key of a graph when recorded', () => {
+    const meta = parseGraphMeta(GRAPH_ID, { ...validGraphHash(), requestId: 'req_graph', apiKeyId: 'key_graph' });
+    expect(meta.requestId).toBe('req_graph');
+    expect(meta.apiKeyId).toBe('key_graph');
   });
 
   it.each(['graph', 'status', 'policy', 'createdAt', 'totalNodes', 'completedNodes', 'failedNodes', 'graphId', 'owner', 'reservationId', 'webhookUrl', 'webhookSecret', 'originalFilename', 'sourceStorageKey'])(

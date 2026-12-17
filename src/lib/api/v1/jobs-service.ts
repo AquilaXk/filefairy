@@ -124,6 +124,8 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
               tasks: submission.tasks,
               namedTasks: submission.namedTasks,
               tag: submission.tag,
+              requestId: submission.requestId,
+              apiKeyId: submission.apiKeyId,
             }),
           recover: () => graphScheduler.recoverStart(graphId),
         })
