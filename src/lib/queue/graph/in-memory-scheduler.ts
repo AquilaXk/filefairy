@@ -1,3 +1,4 @@
+import { publicConversionWarnings } from '../../api/conversion-warnings';
 import type { NodeId } from './types';
 import { getNodeAllDependencies, getNodeInputs } from './validate-graph';
 import {
@@ -8,7 +9,7 @@ import {
   type GraphNodeState,
   type GraphStatus,
   type IGraphScheduler,
-  type NodeCompletionEngine,
+  type NodeCompletionMetadata,
   type NodeCompletionResult,
   type NodeExecutionStatus,
   type NodeFailureResult,
@@ -160,7 +161,7 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     nodeId: NodeId,
     outputs: string[],
     actualUnits: number = 1,
-    engineInfo?: NodeCompletionEngine
+    metadata?: NodeCompletionMetadata
   ): Promise<NodeCompletionResult> {
     const data = this.graphs.get(graphId);
     if (!data || data.state.status !== 'running') {
@@ -184,11 +185,13 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     nodeState.status = 'completed';
     nodeState.finishedAt = Date.now();
     nodeState.outputs = [...outputs];
-    const normalizedEngine = normalizeNodeCompletionEngine(engineInfo);
+    const normalizedEngine = normalizeNodeCompletionEngine(metadata);
     if (normalizedEngine) {
       nodeState.engine = normalizedEngine.engine;
       if (normalizedEngine.engineVersion) nodeState.engineVersion = normalizedEngine.engineVersion;
     }
+    const warnings = publicConversionWarnings(metadata?.warnings);
+    if (warnings.length > 0) nodeState.warnings = warnings;
     data.state.completedNodes++;
     data.accumulatedUnits += actualUnits;
 

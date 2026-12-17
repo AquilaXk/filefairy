@@ -9,7 +9,7 @@ import {
   type GraphMetadata,
   type GraphStatus,
   type IGraphScheduler,
-  type NodeCompletionEngine,
+  type NodeCompletionMetadata,
   type NodeCompletionResult,
   type NodeFailureResult,
   type SealedJobGraph,
@@ -30,6 +30,7 @@ import { assertSealedFor, cancelGraphNodeJob, cancelGraphNodeJobOrLog, enqueueGr
 import { graphInputKeys } from './input-cleanup';
 import { maskTaskRecords } from './sealed-nodes';
 import { maskServerText } from '../../security/server-paths';
+import { publicConversionWarnings } from '../../api/conversion-warnings';
 import { sealWebhookSecret } from '../../security/sealed-webhook-secret';
 import { DEFAULT_QUEUE_KEY_PREFIX } from '../bullmq-engine';
 import { evalQueueLua, isNoScriptError } from '../eval-lua';
@@ -327,12 +328,13 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     nodeId: NodeId,
     outputs: string[],
     actualUnits: number = 1,
-    engineInfo?: NodeCompletionEngine
+    metadata?: NodeCompletionMetadata
   ): Promise<NodeCompletionResult> {
     const k = this.graphKeys(graphId);
-    const normalizedEngine = normalizeNodeCompletionEngine(engineInfo);
+    const normalizedEngine = normalizeNodeCompletionEngine(metadata);
     const engine = normalizedEngine?.engine ?? '';
     const engineVersion = normalizedEngine?.engineVersion ?? '';
+    const warnings = publicConversionWarnings(metadata?.warnings);
     const raw = (await evalQueueLua(
       this.redisClient,
       NODE_COMPLETED_LUA_SCRIPT,
@@ -348,7 +350,8 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       String(Date.now()),
       String(actualUnits),
       engine,
-      engineVersion
+      engineVersion,
+      warnings.length > 0 ? JSON.stringify(warnings) : ''
     )) as [number, string, string, string, string?, string?];
 
     const graphCompleted = Number(raw[0]) === 1 && raw[1] === 'completed';

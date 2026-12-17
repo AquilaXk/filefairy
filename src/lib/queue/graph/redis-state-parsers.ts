@@ -327,6 +327,14 @@ function optionalTimestamp(graphId: string, nodeId: string, value: unknown, fiel
   return value;
 }
 
+/** A node's warnings field: an optional list of strings, never a malformed value. */
+function parseNodeWarnings(graphId: string, nodeId: string, value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (Array.isArray(value) && value.every((warning) => typeof warning === 'string')) return value as string[];
+  if (isEmptyObject(value)) return [];
+  throw corrupt(graphId, `node "${nodeId}" field "warnings" is not a list of strings`);
+}
+
 /** Validates one node's JSON document; `nodeId` is the hash field it was stored under. */
 export function parseNodeState(graphId: string, nodeId: string, text: string | undefined): GraphNodeState {
   if (typeof text !== 'string' || text === '') {
@@ -368,6 +376,7 @@ export function parseNodeState(graphId: string, nodeId: string, text: string | u
   if (parsed.errorCode !== undefined && typeof parsed.errorCode !== 'string') {
     throw corrupt(graphId, `node "${nodeId}" field "errorCode" is not a string`);
   }
+  const warnings = parseNodeWarnings(graphId, nodeId, parsed.warnings);
 
   return {
     id: nodeId,
@@ -376,6 +385,7 @@ export function parseNodeState(graphId: string, nodeId: string, text: string | u
     outputs,
     ...(parsed.engine !== undefined ? { engine: parsed.engine } : {}),
     ...(parsed.engineVersion !== undefined ? { engineVersion: parsed.engineVersion } : {}),
+    ...(warnings !== undefined && warnings.length > 0 ? { warnings } : {}),
     error: parsed.error,
     ...(parsed.errorCode !== undefined ? { errorCode: parsed.errorCode } : {}),
     startedAt: optionalTimestamp(graphId, nodeId, parsed.startedAt, 'startedAt'),

@@ -36,6 +36,7 @@ import { isConversionOptionsObject } from '@/lib/conversions/options-guard';
 import { legacyOptionsProblem } from '@/lib/api/legacy-request-validation';
 import { boundedJsonFieldProblem, parseBoundedJsonField } from '@/lib/api/json-body-bounds';
 import { isMultipartBody, readMultipartForm, releaseMultipartForm } from '@/lib/api/multipart-body';
+import { conversionWarningsFields } from '@/lib/api/conversion-warnings';
 
 export const dynamic = 'force-dynamic';
 
@@ -327,7 +328,7 @@ interface PlannedFile {
 }
 
 type FileConversionResult =
-  | { status: 'success'; filename: string; buffer: Buffer; durationMs: number }
+  | { status: 'success'; filename: string; buffer: Buffer; durationMs: number; warnings: string[]; emptyOutput: boolean }
   | { status: 'failed'; filename: string; error: string };
 
 const BATCH_CONCURRENCY = 4;
@@ -401,11 +402,14 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
             userId: caller.id,
             tier: caller.tier,
           });
+          const warnings = conversionWarningsFields(result).warnings ?? [];
           results[idx] = {
             status: 'success',
             filename: result.filename,
             buffer: result.buffer,
             durationMs: Date.now() - startedAt,
+            warnings,
+            emptyOutput: warnings.includes('emptyOutput'),
           };
         } catch (itemErr: unknown) {
           if (onErrorPolicy === 'fail') {
@@ -458,6 +462,7 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
 
   const convertedFiles: { filename: string; buffer: Buffer }[] = [];
   const failures: { filename: string; error: string }[] = [];
+  const warningEntries: { filename: string; warnings: string[]; emptyOutput: boolean }[] = [];
   const usedNames = new Set<string>();
   const processingMs: number[] = [];
   const successfulPlanned: PlannedFile[] = [];
@@ -477,6 +482,7 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
       usedNames.add(finalName);
 
       convertedFiles.push({ filename: finalName, buffer: res.buffer });
+      warningEntries.push({ filename: finalName, warnings: res.warnings, emptyOutput: res.emptyOutput });
       successfulPlanned.push(planned[i]);
       processingMs.push(res.durationMs);
     } else {
@@ -489,6 +495,13 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
       { success: false, error: 'No files were successfully converted in batch.', failures },
       { status: 400 }
     );
+  }
+
+  if (warningEntries.some((entry) => entry.warnings.length > 0)) {
+    convertedFiles.push({
+      filename: '_warnings.json',
+      buffer: Buffer.from(JSON.stringify(warningEntries, null, 2)),
+    });
   }
 
   if (failures.length > 0) {

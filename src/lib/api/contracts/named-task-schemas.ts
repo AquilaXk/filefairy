@@ -1,5 +1,5 @@
 import { NAMED_TASK_OPERATIONS } from '@/lib/jobs/graph-operations';
-import { EngineTraceProperties } from './result-properties';
+import { ConversionWarningsProperties, EngineTraceProperties } from './result-properties';
 
 const TASK_NAME_RULE = 'A name starts with a lowercase letter and holds lowercase letters, digits, `-` and `_`, up to 64 characters.';
 
@@ -143,6 +143,7 @@ export const TaskReportSchema = {
     input: { type: 'array', items: { type: 'string' }, description: 'The names of the tasks it reads.' },
     engine: EngineTraceProperties.engine,
     engineVersion: EngineTraceProperties.engineVersion,
+    ...ConversionWarningsProperties,
     startedAt: { type: 'number', description: 'When a worker took the task, in epoch milliseconds.' },
     finishedAt: { type: 'number', description: 'When the task ended, in epoch milliseconds.' },
     result: {
@@ -204,5 +205,6 @@ export const GraphNodeReportSchema = {
     },
     engine: EngineTraceProperties.engine,
     engineVersion: EngineTraceProperties.engineVersion,
+    ...ConversionWarningsProperties,
   },
 } as const;

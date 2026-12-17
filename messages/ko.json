@@ -1992,7 +1992,14 @@
       "unsupportedFormat": "{format} 형식은 변환을 지원하지 않습니다.",
       "unsupportedFile": "지원하지 않는 파일 형식입니다.",
       "show": "미리보기",
-      "showLabel": "{name} 미리보기"
+      "showLabel": "{name} 미리보기",
+      "warningsHeading": "변환 참고 사항",
+      "emptyOutputWarning": "원본 문서가 비어 있어 결과 파일에도 내용이 없습니다.",
+      "imageLeftOutWarning": "일부 이미지를 불러오지 못해 결과에서 제외했습니다.",
+      "glyphLeftOutWarning": "일부 글자가 결과에서 제외되었습니다.",
+      "tableTextLeftOutWarning": "표 밖의 일부 텍스트가 결과에서 제외되었습니다.",
+      "textLeftOutWarning": "일부 텍스트가 결과에서 제외되었습니다.",
+      "contentLeftOutWarning": "일부 내용이 결과에서 제외되었습니다."
     },
     "preview": {
       "title": "미리보기",

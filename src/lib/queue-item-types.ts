@@ -27,4 +27,6 @@ export interface ConversionQueueItem {
   edgeProcessed?: boolean;
   edgeTier?: string;
   unchanged?: boolean; // the result is the input itself: compressing did not make it smaller
+  /** What the server's conversion left out, as its `X-Conversion-Warnings` header reports; absent when nothing was. */
+  warnings?: string[];
 }

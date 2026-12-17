@@ -12,6 +12,7 @@ import { ConversionFailedError, ConversionOptions, ConversionQueueItem } from '.
 import { serverRefusal } from '../../conversion-failure';
 import { sanitizeDownloadLeafFilename } from '../../download-filename';
 import { resolveConversionTier, TierResolution, EdgeCapabilities } from '../tier-router';
+import { CONVERSION_WARNINGS_HEADER, parseConversionWarningsHeader } from '../../api/conversion-warnings';
 
 /**
  * Custom error thrown when client-edge execution is strictly mandated but unavailable.
@@ -66,6 +67,7 @@ export interface CloudConversionResult {
   url: string;
   size: number;
   filename?: string;
+  warnings?: string[];
 }
 
 const MIME_ZIP = 'application/zip';
@@ -122,12 +124,14 @@ export async function executeServerlessCloudFallback(
       ? `${baseName}.zip`
       : undefined;
   const filename = headerFilename ?? inferredZipName;
+  const warnings = parseConversionWarningsHeader(res.headers?.get?.(CONVERSION_WARNINGS_HEADER));
 
   return {
     blob,
     url,
     size: blob.size,
     ...(filename ? { filename } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 

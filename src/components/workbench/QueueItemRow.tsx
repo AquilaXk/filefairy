@@ -8,6 +8,7 @@ import { ConversionQueueItem } from '@/lib/types';
 import { getAvailableTargetFormats, getFormatByExtension } from '@/lib/registry';
 import { resolveCompletedDownloadFilename } from '@/lib/download-filename';
 import { maxFileBytes } from '@/lib/plan-limits';
+import { conversionWarningMessageKey } from '@/lib/api/conversion-warnings';
 import { useDownloadHref } from '@/hooks/useDownloadHref';
 import { useViewerPlan } from '@/hooks/useViewerPlan';
 import { useFileTooLargeMessage, useFormatBytes } from '../i18n/format';
@@ -75,6 +76,21 @@ function RowError({
         {message}
       </p>
       {ranAndFailed && <QuotaExhaustedActions failure={failure} />}
+    </div>
+  );
+}
+
+/** What a completed conversion left out, under its row: shown only when the server reported something. */
+function RowWarnings({ warnings }: Readonly<{ warnings: readonly string[] }>) {
+  const t = useTranslations('queue.row');
+  return (
+    <div className="col-span-full border-t border-rule pt-3 min-w-0">
+      <p className="text-xs font-semibold text-ink-2">{t('warningsHeading')}</p>
+      <ul className="mt-1 list-disc pl-4 space-y-0.5 text-xs text-ink-3">
+        {warnings.map((warning) => (
+          <li key={warning}>{t(conversionWarningMessageKey(warning))}</li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -256,6 +272,7 @@ export default function QueueItemRow({
       </button>
 
       {rowError && <RowError message={rowError} ranAndFailed={!isBlocked} failure={item.error} />}
+      {item.status === 'completed' && item.warnings && item.warnings.length > 0 && <RowWarnings warnings={item.warnings} />}
     </div>
   );
 }

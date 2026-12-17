@@ -1992,7 +1992,14 @@
       "unsupportedFormat": "Les fichiers {format} ne sont pas pris en charge pour la conversion.",
       "unsupportedFile": "Ce type de fichier n'est pas pris en charge pour la conversion.",
       "show": "Aperçu",
-      "showLabel": "Afficher l'aperçu de {name}"
+      "showLabel": "Afficher l'aperçu de {name}",
+      "warningsHeading": "Remarques sur la conversion",
+      "emptyOutputWarning": "Le document source est vide, le résultat ne contient donc aucun contenu.",
+      "imageLeftOutWarning": "Certaines images n'ont pas pu être chargées et ont été omises du résultat.",
+      "glyphLeftOutWarning": "Certains caractères ont été omis du résultat.",
+      "tableTextLeftOutWarning": "Certains textes en dehors des tableaux ont été omis du résultat.",
+      "textLeftOutWarning": "Certains textes ont été omis du résultat.",
+      "contentLeftOutWarning": "Certains contenus ont été omis du résultat."
     },
     "preview": {
       "title": "Aperçu",

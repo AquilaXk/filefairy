@@ -8,6 +8,7 @@ import { formatOfFilename, recordGraphOutputsInHistory } from './graph-history';
 import { releaseInputHolds } from './input-cleanup';
 import type { GraphExecutionState } from './scheduler-types';
 import { namedJobFields } from '../../jobs/named-task-report';
+import { graphJobWarnings } from './graph-result';
 
 /** How a graph ended: completed, failed for a reason, or cancelled. */
 export type GraphOutcome = { status: 'completed' } | { status: 'failed'; error: string } | { status: 'cancelled' };
@@ -174,11 +175,13 @@ async function notifyWebhook(state: GraphExecutionState, outcome: GraphOutcome):
   const { graphId, nodes, webhookUrl, webhookSecret } = state;
   if (!webhookUrl || !webhookSecret) return;
   const owner = { ownerUserId: state.ownerUserId, ownerKeyId: state.webhookKeyId };
+  const warnings = graphJobWarnings(state);
+  const warningFields = warnings.length > 0 ? { warnings } : {};
   if (outcome.status === 'completed') {
-    const payload = { jobId: graphId, status: 'completed', graphId, nodes, ...(state.namedTasks ? namedJobFields(state) : {}) };
+    const payload = { jobId: graphId, status: 'completed', graphId, nodes, ...warningFields, ...(state.namedTasks ? namedJobFields(state) : {}) };
     await logUndelivered(state, 'graph.completed', webhookDispatcher.enqueueDelivery(webhookUrl, 'graph.completed', payload, webhookSecret, owner));
   } else if (outcome.status === 'failed') {
-    const payload = { jobId: graphId, status: 'failed', error: outcome.error, graphId, nodes, ...(state.namedTasks ? namedJobFields(state) : {}) };
+    const payload = { jobId: graphId, status: 'failed', error: outcome.error, graphId, nodes, ...warningFields, ...(state.namedTasks ? namedJobFields(state) : {}) };
     await logUndelivered(state, 'graph.failed', webhookDispatcher.enqueueDelivery(webhookUrl, 'graph.failed', payload, webhookSecret, owner));
   }
 }

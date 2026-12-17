@@ -520,7 +520,7 @@ function failInvalidItemOptions(current: ConversionQueueItem, ctx: QueueMutation
   ctx.updateQueue((prev) =>
     prev.map((i) =>
       i.id === current.id
-        ? { ...i, status: 'error', error: undefined, progress: 0, resultUrl: undefined, resultFilename: undefined }
+        ? { ...i, status: 'error', error: undefined, progress: 0, resultUrl: undefined, resultFilename: undefined, warnings: undefined }
         : i
     )
   );
@@ -540,13 +540,14 @@ export function createConversionRunners(ctx: QueueMutationContext) {
     ctx.abortersRef.current.set(id, aborter);
     ctx.syncInFlight();
     ctx.revokeBlobUrl(current.resultUrl);
-    ctx.updateQueue((prev) => prev.map((i) => (i.id === id ? { ...i, status: 'converting', progress: undefined, error: undefined, resultUrl: undefined, resultFilename: undefined } : i)));
+    ctx.updateQueue((prev) => prev.map((i) => (i.id === id ? { ...i, status: 'converting', progress: undefined, error: undefined, resultUrl: undefined, resultFilename: undefined, warnings: undefined } : i)));
     const isFresh = () => ctx.mountedRef.current && ctx.generationRef.current.get(id) === gen && ctx.queueRef.current.some((i) => i.id === id);
     const setStage = (status: 'uploading' | 'converting') => {
       if (isFresh()) ctx.updateQueue((prev) => prev.map((i) => (i.id === id && isRunning(i) ? { ...i, status, progress: undefined } : i)));
     };
     try {
       let resolvedFilename: string | undefined;
+      let resolvedWarnings: string[] | undefined;
       await executeItemConversion(current, {
         onProgress: (progress) => {
           if (isFresh()) ctx.updateQueue((prev) => prev.map((i) => (i.id === id && isRunning(i) ? { ...i, progress } : i)));
@@ -555,13 +556,27 @@ export function createConversionRunners(ctx: QueueMutationContext) {
         onOutputFilename: (filename) => {
           if (isFresh()) resolvedFilename = filename;
         },
+        onWarnings: (warnings) => {
+          if (isFresh()) resolvedWarnings = warnings;
+        },
         onSuccess: (resultUrl, resultSize, edgeProcessed, edgeTier, _fallback, unchanged) => {
           if (!isFresh()) { ctx.revokeBlobUrl(resultUrl); return; }
           if (resultUrl.startsWith('blob:')) ctx.blobUrlsRef.current.add(resultUrl);
           ctx.updateQueue((prev) =>
             prev.map((i) =>
               i.id === id
-                ? { ...i, status: 'completed', progress: 100, resultUrl, resultSize, resultFilename: resolvedFilename, edgeProcessed, edgeTier, unchanged }
+                ? {
+                    ...i,
+                    status: 'completed',
+                    progress: 100,
+                    resultUrl,
+                    resultSize,
+                    resultFilename: resolvedFilename,
+                    edgeProcessed,
+                    edgeTier,
+                    unchanged,
+                    ...(resolvedWarnings && resolvedWarnings.length > 0 ? { warnings: resolvedWarnings } : {}),
+                  }
                 : i
             )
           );

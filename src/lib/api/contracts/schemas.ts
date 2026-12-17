@@ -1307,7 +1307,7 @@ export const JobResourceSchema = {
     },
     nodes: {
       type: 'object',
-      description: 'Per-node execution state of a job graph keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine.',
+      description: 'Per-node execution state of a job graph keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine, and the node\'s own `warnings` when its conversions left something out.',
       additionalProperties: { $ref: 'https://easyconvert.local/schemas/graph-node-report.json' },
     },
     logs: {

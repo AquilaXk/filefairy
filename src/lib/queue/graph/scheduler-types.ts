@@ -24,6 +24,8 @@ export interface GraphNodeState {
   engine?: string;
   /** Installed version of that engine; absent when the program reports none. */
   engineVersion?: string;
+  /** What the node's conversions left out, one line each; absent when nothing was. */
+  warnings?: string[];
   error?: string;
   /** The refusal code of the failure that ended the node (`refusalCodeOf`), when it names one; set with `error`. */
   errorCode?: string;
@@ -35,6 +37,11 @@ export interface GraphNodeState {
 export interface NodeCompletionEngine {
   engine?: string;
   engineVersion?: string;
+}
+
+/** What a completed node records beside its outputs: its engine identity and its conversion warnings. */
+export interface NodeCompletionMetadata extends NodeCompletionEngine {
+  warnings?: string[];
 }
 
 /** Normalizes optional per-node engine metadata, dropping empty/whitespace-only values and orphan versions without an engine. */
@@ -147,7 +154,7 @@ export interface IGraphScheduler {
     nodeId: NodeId,
     outputs: string[],
     actualUnits?: number,
-    engineInfo?: NodeCompletionEngine
+    metadata?: NodeCompletionMetadata
   ): Promise<NodeCompletionResult>;
   /** `errorCode` is the refusal code of the failure, when it names one; the node and its job report it. */
   onNodeFailed(graphId: string, nodeId: NodeId, error: string, errorCode?: string): Promise<NodeFailureResult>;

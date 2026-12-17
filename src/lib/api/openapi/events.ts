@@ -100,9 +100,10 @@ const graphResultSchema = (status: string) => ({
     graphId: { type: 'string' },
     status: { type: 'string', const: status },
     error: { type: 'string' },
+    ...ConversionWarningsProperties,
     nodes: {
       type: 'object',
-      description: 'Per-node state keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine.',
+      description: 'Per-node state keyed by node ID, including `engine` and `engineVersion` when every conversion of the node ran on one engine, and the node\'s own `warnings` when its conversions left something out.',
       additionalProperties: { $ref: '#/components/schemas/GraphNodeReport' },
     },
     tasks: {

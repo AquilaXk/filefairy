@@ -47,6 +47,8 @@ export interface ConvertItemCallbacks {
   onStage?: (stage: ResumableStage) => void;
   /** Called before `onSuccess` when the server provides a concrete download filename (e.g. `.zip` for multi-page PDF to image). */
   onOutputFilename?: (filename: string) => void;
+  /** Called before `onSuccess` when the server reports what the conversion left out. */
+  onWarnings?: (warnings: string[]) => void;
   onSuccess: (
     resultUrl: string,
     resultSize: number,
@@ -660,6 +662,11 @@ function answerOfCompression(
   return { url: URL.createObjectURL(item.file), size: item.file.size, unchanged: true, filename };
 }
 
+/** Hands the server's conversion warnings to the caller before the result callback. */
+function reportCloudWarnings(callbacks: ConvertItemCallbacks, warnings: string[] | undefined): void {
+  if (warnings && warnings.length > 0) callbacks.onWarnings?.(warnings);
+}
+
 /**
  * Universal client conversion executor.
  * Handles client-side Edge fast-path (in the browser, with no upload) with automatic fallback
@@ -725,6 +732,7 @@ export async function executeItemConversion(
     if (answer.filename) {
       callbacks.onOutputFilename?.(answer.filename);
     }
+    reportCloudWarnings(callbacks, cloudRes.warnings);
     callbacks.onSuccess(answer.url, answer.size, false, inParts ? CLOUD_PARTS_TIER_NAME : CLOUD_TIER_NAME, escalation, answer.unchanged);
   } catch (err: unknown) {
     if (signal?.aborted) return;

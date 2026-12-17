@@ -6,6 +6,7 @@ import {
   type NodeExecutionStatus,
 } from '@/lib/queue/graph/scheduler-types';
 import { maskServerText } from '@/lib/security/server-paths';
+import { publicConversionWarnings } from '@/lib/api/conversion-warnings';
 import { STORAGE_EXPORT_OPERATIONS } from './graph-operations';
 import { exportDestination, exportedFileNames } from './storage-export-names';
 import { publicOperationName } from './named-tasks';
@@ -30,6 +31,8 @@ export interface TaskReport {
   engine?: string;
   /** Installed version of that engine; absent when the program reports none. */
   engineVersion?: string;
+  /** What the task's conversions left out, one line each; absent when nothing was. */
+  warnings?: string[];
   startedAt?: number;
   finishedAt?: number;
   /** The files an export task keeps for download (`downloadUrl`), or wrote to the customer's store (`destination`). */
@@ -127,6 +130,8 @@ export function namedTaskReports(state: GraphExecutionState): Record<string, Tas
       report.engine = engine.engine;
       if (engine.engineVersion) report.engineVersion = engine.engineVersion;
     }
+    const warnings = publicConversionWarnings(node.warnings);
+    if (warnings.length > 0) report.warnings = warnings;
     if (node.startedAt !== undefined) report.startedAt = node.startedAt;
     if (node.finishedAt !== undefined) report.finishedAt = node.finishedAt;
     if (node.status === 'completed' && graphNode.op === 'export.internal') report.result = keptFiles(state, node, graphNode);

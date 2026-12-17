@@ -1992,7 +1992,14 @@
       "unsupportedFormat": "{format} files are not supported for conversion.",
       "unsupportedFile": "This file type is not supported for conversion.",
       "show": "Show",
-      "showLabel": "Show preview for {name}"
+      "showLabel": "Show preview for {name}",
+      "warningsHeading": "Conversion notes",
+      "emptyOutputWarning": "The source document is empty, so the output contains no content.",
+      "imageLeftOutWarning": "Some images couldn't be loaded and were left out of the result.",
+      "glyphLeftOutWarning": "Some characters were left out of the result.",
+      "tableTextLeftOutWarning": "Some text outside the tables was left out of the result.",
+      "textLeftOutWarning": "Some text was left out of the result.",
+      "contentLeftOutWarning": "Some content was left out of the result."
     },
     "preview": {
       "title": "Preview",

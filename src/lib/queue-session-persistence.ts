@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { sanitizeDownloadLeafFilename } from './download-filename';
+import { publicConversionWarnings } from './api/conversion-warnings';
 import type { ConversionQueueItem } from './types';
 
 const STORAGE_KEY_PREFIX = 'easyconvert:completed-results:';
@@ -17,6 +18,7 @@ interface PersistedResultEntry {
   resultSize?: number;
   resultFilename?: string;
   unchanged?: boolean;
+  warnings?: string[];
   savedAt: number;
 }
 
@@ -80,6 +82,7 @@ export function persistCompletedServerQueue(items: readonly ConversionQueueItem[
         resultSize: item.resultSize,
         resultFilename: item.resultFilename,
         unchanged: item.unchanged,
+        ...(item.warnings && item.warnings.length > 0 ? { warnings: item.warnings } : {}),
         savedAt: previous.get(item.id) ?? now,
       }));
     if (saved.length === 0) {
@@ -114,6 +117,7 @@ export function restoreCompletedServerQueue(scope: string, now = Date.now()): Co
     }
     return valid.map((entry) => {
       const cleanResultFilename = sanitizeDownloadLeafFilename(entry.resultFilename);
+      const warnings = publicConversionWarnings(entry.warnings);
       return {
         id: entry.id,
         file: new File([], entry.name),
@@ -128,6 +132,7 @@ export function restoreCompletedServerQueue(scope: string, now = Date.now()): Co
         resultSize: entry.resultSize,
         ...(cleanResultFilename ? { resultFilename: cleanResultFilename } : {}),
         unchanged: entry.unchanged,
+        ...(warnings.length > 0 ? { warnings } : {}),
       };
     });
   } catch {

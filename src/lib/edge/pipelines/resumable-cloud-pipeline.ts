@@ -11,6 +11,7 @@ import { sanitizeDownloadLeafFilename } from '../../download-filename';
 import { PART_IN_FLIGHT_PROBLEM_TYPE, PART_IN_FLIGHT_STATUS } from '../../part-in-flight';
 import { UPLOAD_PART_MAX_BYTES } from '../../plan-limits';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
+import { publicConversionWarnings } from '@/lib/api/conversion-warnings';
 
 const MULTIPART_URL = '/api/storage/multipart';
 const JOBS_URL = '/api/queue/jobs';
@@ -86,6 +87,7 @@ export interface ResumableConversionResult {
   url: string;
   size: number;
   filename?: string;
+  warnings?: string[];
 }
 
 interface PartReceipt {
@@ -423,10 +425,12 @@ async function waitForResult(jobId: string, call: CallState, hooks: ResumableHoo
         rawName = result.fileName;
       }
       const filename = sanitizeDownloadLeafFilename(rawName);
+      const warnings = publicConversionWarnings(result.warnings);
       return {
         url: readString(result, 'downloadUrl', 'The conversion'),
         size: typeof result.size === 'number' ? result.size : 0,
         ...(filename ? { filename } : {}),
+        ...(warnings.length > 0 ? { warnings } : {}),
       };
     }
     if (call.stage.kind === 'finished') {

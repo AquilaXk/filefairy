@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import { NextRequest } from 'next/server';
 import { POST as convertRoute } from '../src/app/api/convert/route';
+import { POST as batchConvertPost } from '../src/app/api/convert/batch/route';
 import { POST as v1ConvertPost } from '../src/app/api/v1/convert/route';
 import { POST as v1JobsPost } from '../src/app/api/v1/jobs/route';
 import { GET as getV1JobRoute } from '../src/app/api/v1/jobs/[id]/route';
@@ -17,6 +18,7 @@ import {
   MAX_CONVERSION_WARNING_CHARS,
   conversionWarningsFields,
   conversionWarningsHeaders,
+  parseConversionWarningsHeader,
 } from '../src/lib/api/conversion-warnings';
 import { overrideImageFetchRules } from '../src/lib/conversions/html-image-fetch';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
@@ -73,6 +75,22 @@ function webFormRequest(buffer: Buffer, filename: string, targetFormat: string):
   form.append('file', new File([new Uint8Array(buffer)], filename));
   form.append('targetFormat', targetFormat);
   return new NextRequest(`${BASE_URL}/api/convert`, { method: 'POST', body: form });
+}
+
+function batchFormRequest(files: Array<{ buffer: Buffer; filename: string }>): FormData {
+  const form = new FormData();
+  for (const file of files) {
+    form.append('files', new Blob([new Uint8Array(file.buffer)]), file.filename);
+  }
+  form.append('targetFormats', JSON.stringify({ default: 'csv' }));
+  return form;
+}
+
+async function batchWarningsOf(res: Response): Promise<Array<{ filename: string; warnings: string[]; emptyOutput: boolean }>> {
+  const zip = await JSZip.loadAsync(Buffer.from(await res.arrayBuffer()));
+  const entry = zip.file('_warnings.json');
+  expect(entry).not.toBeNull();
+  return JSON.parse(await entry!.async('string')) as Array<{ filename: string; warnings: string[]; emptyOutput: boolean }>;
 }
 
 function emptyDocx(): Promise<Buffer> {
@@ -150,6 +168,42 @@ describe('POST /api/convert reports conversion warnings', () => {
   });
 });
 
+describe('POST /api/convert/batch reports conversion warnings per file in the ZIP', () => {
+  it('lists emptyOutput and an empty list for a file without warnings in _warnings.json', async () => {
+    const empty = await workbookWithRows();
+    const cells = await workbookWithRows([['Region', 'Units'], ['North', '12']]);
+    const res = await batchConvertPost(
+      new NextRequest(`${BASE_URL}/api/convert/batch`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${secretKey}` },
+        body: batchFormRequest([
+          { buffer: empty, filename: 'empty.xlsx' },
+          { buffer: cells, filename: 'cells.xlsx' },
+        ]),
+      })
+    );
+    expect(res.status).toBe(HTTP_OK);
+    expect(await batchWarningsOf(res)).toEqual([
+      { filename: 'empty.csv', warnings: EMPTY_OUTPUT_WARNINGS, emptyOutput: true },
+      { filename: 'cells.csv', warnings: [], emptyOutput: false },
+    ]);
+  });
+
+  it('leaves _warnings.json out when no file has warnings', async () => {
+    const cells = await workbookWithRows([['Region', 'Units'], ['North', '12']]);
+    const res = await batchConvertPost(
+      new NextRequest(`${BASE_URL}/api/convert/batch`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${secretKey}` },
+        body: batchFormRequest([{ buffer: cells, filename: 'cells.xlsx' }]),
+      })
+    );
+    expect(res.status).toBe(HTTP_OK);
+    const zip = await JSZip.loadAsync(Buffer.from(await res.arrayBuffer()));
+    expect(zip.file('_warnings.json')).toBeNull();
+  });
+});
+
 describe('GET /api/v1/jobs/{id} reports conversion warnings', () => {
   it('carries the list in the job view and in its result', async () => {
     const worker = new Worker(conversionQueue, processConversionJob, { concurrency: 1 });
@@ -180,6 +234,55 @@ describe('GET /api/v1/jobs/{id} reports conversion warnings', () => {
     expect(body.status).toBe('completed');
     expect(body.warnings).toEqual(EXPECTED_WARNINGS);
     expect(body.result.warnings).toEqual(EXPECTED_WARNINGS);
+  });
+});
+
+describe('GET /api/v1/jobs/{id} reports graph conversion warnings by node and for the graph', () => {
+  it('carries node warnings under nodes and the combined list on the graph and its result', async () => {
+    const input = await workbookWithRows();
+    const res = await v1JobsPost(
+      new NextRequest(`${BASE_URL}/api/v1/jobs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secretKey}` },
+        body: JSON.stringify({
+          graph: {
+            failurePolicy: 'fail_fast',
+            nodes: {
+              src: { op: 'import.base64', file: input.toString('base64'), filename: 'empty.xlsx' },
+              conv: { op: 'convert', input: 'src', targetFormat: 'csv' },
+              out: { op: 'export.internal', input: 'conv' },
+            },
+          },
+        }),
+      })
+    );
+    expect(res.status).toBe(202);
+    const { jobId } = await res.json();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const worker = new Worker(allConversionQueues as never, processConversionJob, { concurrency: 1 });
+    attachJobLifecycleListeners(worker);
+    try {
+      await vi.waitFor(async () => {
+        const view = await getV1JobRoute(
+          new NextRequest(`${BASE_URL}/api/v1/jobs/${jobId}`, { headers: { Authorization: `Bearer ${secretKey}` } }),
+          { params: Promise.resolve({ id: jobId }) }
+        );
+        expect((await view.json()).status).toBe('completed');
+      }, { timeout: 20_000, interval: 100 });
+    } finally {
+      await worker.close();
+      info.mockRestore();
+    }
+    const view = await getV1JobRoute(
+      new NextRequest(`${BASE_URL}/api/v1/jobs/${jobId}`, { headers: { Authorization: `Bearer ${secretKey}` } }),
+      { params: Promise.resolve({ id: jobId }) }
+    );
+    const body = await view.json();
+    expect(body.status).toBe('completed');
+    expect(body.warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
+    expect(body.nodes.conv.warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
+    expect(body.nodes.src).not.toHaveProperty('warnings');
+    expect(body.result.warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
   });
 });
 
@@ -228,6 +331,13 @@ describe('conversionWarningsFields', () => {
     expect(value.length).toBeLessThanOrEqual(2048);
     expect(value).toMatch(/^[\x20-\x7e]+$/);
     expect(value.split(',').every((entry) => entry.length === MAX_CONVERSION_WARNING_CHARS)).toBe(true);
+  });
+
+  it('parses a header of percent-encoded entries, skipping malformed ones and duplicates', () => {
+    expect(parseConversionWarningsHeader(`${encodeURIComponent('Left out "é", 1')},ok,ok`)).toEqual(['Left out "é", 1', 'ok']);
+    expect(parseConversionWarningsHeader('%E0%A4%A,ok')).toEqual(['ok']);
+    expect(parseConversionWarningsHeader(null)).toEqual([]);
+    expect(parseConversionWarningsHeader('')).toEqual([]);
   });
 });
 

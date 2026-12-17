@@ -1992,7 +1992,14 @@
       "unsupportedFormat": "Los archivos {format} no son compatibles para la conversión.",
       "unsupportedFile": "Este tipo de archivo no es compatible para la conversión.",
       "show": "Ver",
-      "showLabel": "Ver vista previa de {name}"
+      "showLabel": "Ver vista previa de {name}",
+      "warningsHeading": "Notas de conversión",
+      "emptyOutputWarning": "El documento de origen está vacío, por lo que el resultado no contiene contenido.",
+      "imageLeftOutWarning": "Algunas imágenes no se pudieron cargar y se omitieron del resultado.",
+      "glyphLeftOutWarning": "Algunos caracteres se omitieron del resultado.",
+      "tableTextLeftOutWarning": "Se omitió parte del texto fuera de las tablas del resultado.",
+      "textLeftOutWarning": "Se omitió parte del texto del resultado.",
+      "contentLeftOutWarning": "Se omitió parte del contenido del resultado."
     },
     "preview": {
       "title": "Vista previa",

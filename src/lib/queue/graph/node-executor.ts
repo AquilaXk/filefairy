@@ -11,7 +11,8 @@ import type { IStorageBackend, StoredObject } from '../../storage/types';
 import type { ConversionEnginePort, EngineResult, VfsPayload } from '../engine-port';
 import { dispatchEngine } from '../dispatch-engine';
 import { graphScheduler } from './scheduler';
-import { normalizeNodeCompletionEngine } from './scheduler-types';
+import { normalizeNodeCompletionEngine, type NodeCompletionMetadata } from './scheduler-types';
+import { conversionWarningsFields, publicConversionWarnings } from '../../api/conversion-warnings';
 import { isFinalFailure } from '../job-failure';
 import { assertSafeCustomHeaders } from '../../security/http-headers';
 import { assertPublicOutboundUrl, safeFetch } from '../../security/safe-fetch';
@@ -222,6 +223,7 @@ interface NodeContext {
   engine: ConversionEnginePort;
   attemptSignal: AbortSignal;
   fileDurations?: number[];
+  warnings: string[];
 }
 
 function resolveNodeInputPayload(stored: StoredObject, engineName: string): Buffer | VfsPayload {
@@ -384,11 +386,11 @@ async function runThumbnailNode(
 }
 
 /** A capture.website node: the page of its (sealed) url drawn as the target format. */
-async function runCaptureNode(context: NodeContext, node: GraphNode & { op: 'capture.website' }, job: Pick<Job<ConversionJobData, ConversionJobResult>, 'log'>): Promise<string[]> {
+async function runCaptureNode(context: NodeContext, node: GraphNode & { op: 'capture.website' }): Promise<string[]> {
   const { url } = openUrlNodeSecrets(node, graphNodeJobId(context.graphId, context.nodeId));
   const { timeoutMs, ...capture } = node.options?.capture ?? {};
   const result = await captureWebsite({ url, format: node.targetFormat, options: capture, timeoutMs, signal: context.attemptSignal });
-  for (const warning of result.warnings) await job.log(`Node "${context.nodeId}" ${warning}`);
+  context.warnings.push(...result.warnings);
   const outFilename = resolveNodeFilename(node.filename, result.filename, node.targetFormat);
   return [
     await saveIntermediateNodeOutput(
@@ -615,12 +617,13 @@ function recordingConversions(engine: ConversionEnginePort): ConversionEnginePor
 
 /**
  * What a node's result adds to the common fields: the engine and version the node ran on, when every conversion of it ran on the same (a node
- * over inputs of different formats can use several, and then names none), and what its optimisers did.
+ * over inputs of different formats can use several, and then names none), what its optimisers did, and what its conversions left out.
  */
 function nodeResultExtras(
   conversions: readonly EngineResult[],
-  optimizations: NonNullable<ConversionJobResult['optimizations']>
-): Pick<ConversionJobResult, 'engine' | 'engineVersion' | 'optimizations'> {
+  optimizations: NonNullable<ConversionJobResult['optimizations']>,
+  extraWarnings: readonly string[] = []
+): Pick<ConversionJobResult, 'engine' | 'engineVersion' | 'optimizations' | 'warnings'> {
   const first = normalizeNodeCompletionEngine(conversions[0]);
   const uniform =
     first !== undefined &&
@@ -628,9 +631,14 @@ function nodeResultExtras(
       const normalized = normalizeNodeCompletionEngine(c);
       return normalized?.engine === first.engine && normalized?.engineVersion === first.engineVersion;
     });
+  const warnings = publicConversionWarnings([
+    ...conversions.flatMap((conversion) => conversionWarningsFields(conversion).warnings ?? []),
+    ...extraWarnings,
+  ]);
   return {
     ...(uniform ? first : {}),
     ...(optimizations.length > 0 ? { optimizations } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 
@@ -643,12 +651,16 @@ async function finishNodeCompletion(params: {
   primaryOutput: { mimeType: string; size: number };
   durationMs: number;
   actualUnits: number;
-  extras: Pick<ConversionJobResult, 'engine' | 'engineVersion' | 'optimizations'>;
+  extras: Pick<ConversionJobResult, 'engine' | 'engineVersion' | 'optimizations' | 'warnings'>;
 }): Promise<ConversionJobResult> {
-  const engineArgs = params.extras.engine
-    ? [{ engine: params.extras.engine, ...(params.extras.engineVersion ? { engineVersion: params.extras.engineVersion } : {}) }]
-    : [];
-  await graphScheduler.onNodeCompleted(params.graphId, params.nodeId, params.outputs, params.actualUnits, ...engineArgs);
+  const metadata: NodeCompletionMetadata = {
+    ...(params.extras.engine
+      ? { engine: params.extras.engine, ...(params.extras.engineVersion ? { engineVersion: params.extras.engineVersion } : {}) }
+      : {}),
+    ...(params.extras.warnings && params.extras.warnings.length > 0 ? { warnings: params.extras.warnings } : {}),
+  };
+  const metadataArgs = Object.keys(metadata).length > 0 ? [metadata] : [];
+  await graphScheduler.onNodeCompleted(params.graphId, params.nodeId, params.outputs, params.actualUnits, ...metadataArgs);
   return {
     jobId: params.jobId,
     status: 'completed',
@@ -1051,7 +1063,7 @@ async function dispatchGraphNodeOperation(params: {
       }
       const runner = NODE_RUNNERS[(node as { op: string }).op];
       if (runner === undefined) throw new Error(`Unsupported graph node operation: ${(node as { op: string }).op}`);
-      return runner({ graphId, nodeId, inputArtifacts, storage, engine, attemptSignal }, node, job);
+      return runner(nodeContext, node, job);
     }
   }
 }
@@ -1077,13 +1089,14 @@ export async function processGraphNodeJob(
     const effectiveStorage: IStorageBackend = scope.storage;
     const optimizations: NonNullable<ConversionJobResult['optimizations']> = [];
     const fileDurations: number[] = [];
+    const nodeWarnings: string[] = [];
     const effectiveEngine = recordingConversions(deadlineBoundEngine(engine || dispatchEngine, job));
     await job.log(`Executing graph node "${nodeId}" (op: ${node.op}) in graph ${graphId}`);
     await job.updateProgress(10);
     attemptSignal.throwIfAborted();
     const inputArtifacts = await resolveInputArtifacts(graphId, node, job.data.inputArtifacts);
     await holdUnitsForInputs(graphId, nodeId, node, inputArtifacts.length, runtimeOptions?.reservationId);
-    const nodeContext: NodeContext = { graphId, nodeId, inputArtifacts, storage: effectiveStorage, engine: effectiveEngine, attemptSignal };
+    const nodeContext: NodeContext = { graphId, nodeId, inputArtifacts, storage: effectiveStorage, engine: effectiveEngine, attemptSignal, warnings: nodeWarnings };
     const opRuntime: NodeOpRuntime = {
       ...nodeContext,
       fileDurations,
@@ -1121,7 +1134,8 @@ export async function processGraphNodeJob(
       runtimeOptions.collector.push(...outputs);
     }
     const actualUnits = await nodeCharge(node, inputArtifacts, { outputs: outputs.length, optimizations }, durationMs, effectiveStorage, fileDurations);
-    const extras = nodeResultExtras(effectiveEngine.conversions, optimizations);
+    const extras = nodeResultExtras(effectiveEngine.conversions, optimizations, nodeWarnings);
+    for (const warning of extras.warnings ?? []) await job.log(`Node "${nodeId}" ${warning}`);
     if (runtimeOptions?.skipScheduler) {
       return {
         jobId: job.id,

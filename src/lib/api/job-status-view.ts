@@ -3,14 +3,14 @@ import { conversionQueue } from '@/lib/queue/conversion-queue';
 import { graphScheduler, type GraphExecutionState } from '@/lib/queue/graph';
 import { normalizeNodeCompletionEngine } from '@/lib/queue/graph/scheduler-types';
 import { graphProgress } from '@/lib/queue/graph/graph-progress';
-import { graphJobResult } from '@/lib/queue/graph/graph-result';
+import { graphJobResult, graphJobWarnings } from '@/lib/queue/graph/graph-result';
 import { namedJobFields } from '@/lib/jobs/named-task-report';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { publicJobFailedReason } from '@/lib/api/typed-failure-response';
 import { redactForOutput } from '@/lib/security/redact';
 import { maskServerText } from '@/lib/security/server-paths';
 import { engineTraceFields } from '@/lib/api/engine-trace';
-import { conversionWarningsFields } from '@/lib/api/conversion-warnings';
+import { conversionWarningsFields, publicConversionWarnings } from '@/lib/api/conversion-warnings';
 import { droppedStreamsFields } from '@/lib/api/dropped-streams';
 import type { ConversionJobResult } from '@/lib/types';
 import { resultAvailability } from '@/lib/storage/retention-service';
@@ -56,6 +56,7 @@ function formatGraphNodesStatus(graphState: GraphExecutionState | null | undefin
   return Object.fromEntries(
     Object.entries(graphState.nodes).map(([nid, ns]) => {
       const normalizedEngine = normalizeNodeCompletionEngine(ns);
+      const warnings = publicConversionWarnings(ns.warnings);
       return [
         nid,
         {
@@ -63,10 +64,19 @@ function formatGraphNodesStatus(graphState: GraphExecutionState | null | undefin
           outputs: ns.outputs || [],
           error: maskedText(ns.error),
           ...(normalizedEngine ? engineTraceFields(normalizedEngine) : {}),
+          ...(warnings.length > 0 ? { warnings } : {}),
         },
       ];
     })
   );
+}
+
+/** The warnings of a job result joined with those of its graph, when it has graph state. */
+function combinedJobWarnings(result: ConversionJobResult | undefined, graphState: GraphExecutionState | undefined): string[] {
+  return publicConversionWarnings([
+    ...(conversionWarningsFields(result ?? {}).warnings ?? []),
+    ...(graphState ? graphJobWarnings(graphState) : []),
+  ]);
 }
 
 async function buildStandaloneGraphPayload(
@@ -74,6 +84,7 @@ async function buildStandaloneGraphPayload(
   state: GraphExecutionState,
   nodesResponse: ReturnType<typeof formatGraphNodesStatus>
 ): Promise<Record<string, unknown>> {
+  const warnings = graphJobWarnings(state);
   return {
     success: true,
     jobId,
@@ -86,6 +97,7 @@ async function buildStandaloneGraphPayload(
     createdAt: state.createdAt,
     finishedOn: state.finishedAt,
     failedReason: maskedText(state.failedReason),
+    ...(warnings.length > 0 ? { warnings } : {}),
     // A job submitted as named tasks reports each task by its name where a pipeline job echoes its submitted stages.
     ...(state.namedTasks ? namedJobFields(state) : { tasks: redactForOutput(state.tasks), result: await graphJobResult(state) }),
     graph: redactForOutput(state.graph),
@@ -132,6 +144,7 @@ export async function readAuthorizedJobStatus(
   const resolvedStatus = graphState ? graphState.status : job.state;
   const tag = graphState?.tag ?? job.data?.tag;
   const retVal = job.returnvalue ?? {};
+  const combinedWarnings = combinedJobWarnings(job.returnvalue, graphState);
   const payload: Record<string, unknown> = {
     success: true,
     jobId: job.id,
@@ -158,7 +171,7 @@ export async function readAuthorizedJobStatus(
     failedStatus: job.failedStatus,
     ...engineTraceFields(retVal),
     ...droppedStreamsFields(retVal),
-    ...conversionWarningsFields(retVal),
+    ...conversionWarningsFields({ warnings: combinedWarnings }),
     result: publicResult(job.returnvalue),
     retention: job.returnvalue?.resultKey ? await resultAvailability(job.returnvalue.resultKey) : undefined,
     tasks: redactForOutput(job.data?.tasks),
