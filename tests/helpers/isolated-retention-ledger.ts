@@ -11,6 +11,7 @@ import { FileRetentionLedger, setRetentionLedger } from '../../src/lib/storage/r
  * processes, so sharing the default storage directory also lets a temporary file another file is writing appear in a
  * test that asserts its own writes leave none behind.
  */
+const previousStorageDir = process.env.EASYCONVERT_STORAGE_DIR;
 const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-test-store-'));
 const ledgerDir = path.join(baseDir, 'ledger');
 const storageDir = path.join(baseDir, 'storage');
@@ -40,5 +41,9 @@ beforeAll(async () => {
 
 afterAll(() => {
   setRetentionLedger(undefined);
-  fs.rmSync(baseDir, { recursive: true, force: true });
+  if (previousStorageDir === undefined) delete process.env.EASYCONVERT_STORAGE_DIR;
+  else process.env.EASYCONVERT_STORAGE_DIR = previousStorageDir;
+  // The storage directory stays: an asynchronous read started by a test can still open a file in it after the test
+  // and its hooks finished (for example a read stream destroyed before its open completed), so removing it here makes
+  // that open fail with ENOENT. Each file has a directory of its own, and the OS temporary directory cleans it up.
 });
