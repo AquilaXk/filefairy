@@ -270,6 +270,89 @@ export function itKeepsCredits(controls: CreditCaseControls): void {
     expect(await store().revokePackage(owner, { transactionId: 'txn_unknown', adjustmentId: 'adj_x', amount: '1', full: true })).toEqual({ status: 'unknown-transaction' });
   });
 
+  it('pins the partial-refund formula at zero, floor rounding, amount equal to paid and an amount above paid', async () => {
+    await grant(1000, 'txn_edges', '333');
+    const part = (adjustmentId: string, amount: string) => store().revokePackage(owner, { transactionId: 'txn_edges', adjustmentId, amount, full: false });
+
+    // Zero amount records the adjustment without taking anything.
+    expect(await part('adj_zero', '0')).toEqual({ status: 'revoked', revoked: 0, unrecovered: 0, deferred: 0 });
+    expect(await store().packageBalance(owner)).toBe(1000);
+    expect(await store().packageDebt(owner)).toBe(0);
+    expect(await part('adj_zero', '0')).toEqual({ status: 'duplicate' });
+
+    // floor(1000 * 1 / 333) = 3, not 4.
+    expect(await part('adj_floor', '1')).toEqual({ status: 'revoked', revoked: 3, unrecovered: 0, deferred: 0 });
+    expect(await store().packageBalance(owner)).toBe(997);
+
+    // amount == paid takes back the remaining share (the whole payment here), capped at what is left.
+    expect(await part('adj_equal', '333')).toEqual({ status: 'revoked', revoked: 997, unrecovered: 0, deferred: 0 });
+    expect(await store().packageBalance(owner)).toBe(0);
+    expect(await part('adj_after_full', '333')).toEqual({ status: 'revoked', revoked: 0, unrecovered: 0, deferred: 0 });
+  });
+
+  it('caps a partial refund above what was paid at the payment\'s remaining credits', async () => {
+    await grant(500, 'txn_over', '100');
+    const part = (adjustmentId: string, amount: string) => store().revokePackage(owner, { transactionId: 'txn_over', adjustmentId, amount, full: false });
+
+    // floor(500 * 250 / 100) = 1250, capped at the 500 credits of the payment.
+    expect(await part('adj_over', '250')).toEqual({ status: 'revoked', revoked: 500, unrecovered: 0, deferred: 0 });
+    expect(await store().packageBalance(owner)).toBe(0);
+    expect(await part('adj_more', '1')).toEqual({ status: 'revoked', revoked: 0, unrecovered: 0, deferred: 0 });
+  });
+
+  it('treats a payment with no paid total as a zero denominator for partial refunds while a full refund still takes what is left', async () => {
+    await grant(500, 'txn_nopaid', '');
+
+    expect(await store().revokePackage(owner, { transactionId: 'txn_nopaid', adjustmentId: 'adj_partial', amount: '100', full: false })).toEqual({
+      status: 'revoked',
+      revoked: 0,
+      unrecovered: 0,
+      deferred: 0,
+    });
+    expect(await store().packageBalance(owner)).toBe(500);
+    expect(await store().revokePackage(owner, { transactionId: 'txn_nopaid', adjustmentId: 'adj_full', amount: '100', full: true })).toEqual({
+      status: 'revoked',
+      revoked: 500,
+      unrecovered: 0,
+      deferred: 0,
+    });
+    expect(await store().packageBalance(owner)).toBe(0);
+  });
+
+  it('books the spent share of a partial refund to debt and recovers that debt from the next package grants', async () => {
+    await grant(1000, 'txn_partial_debt', '1000');
+    await store().commitQuota(await reserve(DAY + 600));
+    expect(await store().packageBalance(owner)).toBe(400);
+
+    expect(await store().revokePackage(owner, { transactionId: 'txn_partial_debt', adjustmentId: 'adj_debt', amount: '700', full: false })).toEqual({
+      status: 'revoked',
+      revoked: 400,
+      unrecovered: 300,
+      deferred: 0,
+    });
+    expect(await store().packageBalance(owner)).toBe(0);
+    expect(await store().packageDebt(owner)).toBe(300);
+
+    expect(await grant(100, 'txn_recover_1', '100')).toBe('granted');
+    expect(await store().packageBalance(owner)).toBe(0);
+    expect(await store().packageDebt(owner)).toBe(200);
+    expect(await grant(300, 'txn_recover_2', '300')).toBe('granted');
+    expect(await store().packageBalance(owner)).toBe(100);
+    expect(await store().packageDebt(owner)).toBe(0);
+  });
+
+  it('uses the whole payment total and all package credits for the partial share, including tax or non-package items mixed into one payment', async () => {
+    await grant(1000, 'txn_mixed', '1199');
+    // Current documented ratio: floor(1000 * 599 / 1199) = 499, with no per-item tax or currency split.
+    expect(await store().revokePackage(owner, { transactionId: 'txn_mixed', adjustmentId: 'adj_mixed', amount: '599', full: false })).toEqual({
+      status: 'revoked',
+      revoked: 499,
+      unrecovered: 0,
+      deferred: 0,
+    });
+    expect(await store().packageBalance(owner)).toBe(501);
+  });
+
   it('carries spent refunded credits forward as debt against subsequent package grants and commutes across webhook order', async () => {
     await grant(1000, 'txn_1', '2000');
     await store().commitQuota(await reserve(DAY + 600));

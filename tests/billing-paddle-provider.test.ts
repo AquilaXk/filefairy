@@ -88,6 +88,14 @@ describe('verifyWebhook', () => {
     const text = 'not json';
     await expect(provider.verifyWebhook(text, sign(text, WEBHOOK_SECRET, SECONDS(NOW)))).rejects.toMatchObject(INVALID);
   });
+
+  it('accepts the same signed payload sent twice inside the window: no payload replay cache exists at the verifier', async () => {
+    const header = sign(body, WEBHOOK_SECRET, SECONDS(NOW));
+    await expect(provider.verifyWebhook(body, header)).resolves.toMatchObject({ id: 'evt_01fixture' });
+    await expect(provider.verifyWebhook(body, header)).resolves.toMatchObject({ id: 'evt_01fixture' });
+    vi.setSystemTime(NOW + 6000);
+    await expect(provider.verifyWebhook(body, header)).rejects.toMatchObject(INVALID);
+  });
 });
 
 describe('mapEventToSubscription', () => {
@@ -212,6 +220,15 @@ describe('mapEventToPackagePurchase', () => {
       items: [{ priceId: 'pri_package_500_fixture' }, { priceId: 'pri_package_2500_fixture', quantity: 2 }, { priceId: 'pri_subscription_1000_fixture' }, { priceId: 'pri_someone_else' }],
     });
     expect(result?.credits).toBe(500 + 2 * 2500);
+  });
+
+  it('keeps the whole payment total as paid when package and non-package items are mixed', async () => {
+    const result = await purchase({
+      customData,
+      total: '1199',
+      items: [{ priceId: 'pri_package_500_fixture' }, { priceId: 'pri_subscription_1000_fixture' }, { priceId: 'pri_package_2500_fixture', quantity: 2 }],
+    });
+    expect(result).toMatchObject({ credits: 5500, paid: '1199', currency: 'USD' });
   });
 
   it('takes no account from custom data it did not sign', async () => {
@@ -642,6 +659,18 @@ describe('parseMoney and ISO 4217 minor-unit currency conversion', () => {
     expect(convertAmountFromLowestUnit('0', 'USD')).toBe(0);
     expect(convertAmountFromLowestUnit('1250', 'EUR')).toBe(12.5);
     expect(convertAmountFromLowestUnit('50', 'gbp')).toBe(0.5);
+  });
+
+  it('pins every ISO 4217 minor-unit-0 currency and keeps 2-decimal currencies divided by 100', async () => {
+    const { convertAmountFromLowestUnit } = await import('../src/lib/billing/parse-money');
+    const zeroDecimal = ['BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'];
+    for (const currency of zeroDecimal) {
+      expect(convertAmountFromLowestUnit('1234', currency), currency).toBe(1234);
+      expect(convertAmountFromLowestUnit('1234', currency.toLowerCase()), currency.toLowerCase()).toBe(1234);
+    }
+    for (const currency of ['USD', 'EUR', 'GBP']) {
+      expect(convertAmountFromLowestUnit('1234', currency), currency).toBe(12.34);
+    }
   });
 
   it('formats 0-decimal and 2-decimal currencies via Intl.NumberFormat with navigator fallback', async () => {

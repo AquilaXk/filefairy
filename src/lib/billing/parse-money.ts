@@ -3,8 +3,10 @@
  * (docs/policy-decisions.md, entry 285).
  */
 
-/** ISO 4217 currencies whose minor unit is 1 (no decimal subdivisions). */
-const ZERO_DECIMAL_CURRENCIES: ReadonlySet<string> = new Set(['JPY', 'KRW', 'VND', 'CLP']);
+/** ISO 4217 currencies with minor unit 0 (no decimal subdivisions); UYI is the standard's fund code with minor unit 0. */
+const ZERO_DECIMAL_CURRENCIES: ReadonlySet<string> = new Set([
+  'BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
+]);
 const DEFAULT_MINOR_UNIT_DIVISOR = 100;
 const FALLBACK_LOCALE = 'en-US';
 

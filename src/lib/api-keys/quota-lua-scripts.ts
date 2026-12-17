@@ -531,6 +531,8 @@ return {1, tonumber(redis.call('GET', KEYS[1]) or '0')}
  * payment's credits are never taken back twice and never push the spendable balance below zero. Any portion of `want` not currently
  * sitting in `pool` (whether held by an in-flight reservation or already spent) is booked to `debt`: returning held units pay `debt`
  * first via `returnToPool`, and any remainder stays as account debt deducted automatically from subsequent package grants.
+ * The partial share uses the payment's whole `paid` total and all package credits of the payment: tax, discounts, a refund in another
+ * currency and non-package items mixed into the same payment are not separated without a live provider's per-item shape.
  */
 export const REVOKE_PACKAGE_LUA_SCRIPT = `
 -- KEYS[1]: the package balance  KEYS[2]: the account's payments  KEYS[3]: the adjustments already applied (a hash of adjustment id to credits revoked)

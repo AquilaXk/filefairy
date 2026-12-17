@@ -35,7 +35,17 @@ describe('entitlementOf', () => {
     const currentPeriodEnd = NOW + DAY;
     expect(entitlementOf(record({ status: 'past_due', currentPeriodEnd }), NOW)).toEqual({ tier: 'paid', until: currentPeriodEnd });
     expect(entitlementOf(record({ status: 'past_due', currentPeriodEnd: NOW - 1 }), NOW)).toEqual({ tier: 'free' });
+    expect(entitlementOf(record({ status: 'past_due', currentPeriodEnd: NOW }), NOW)).toEqual({ tier: 'free' });
     expect(entitlementOf(record({ status: 'past_due', currentPeriodEnd: undefined }), NOW)).toEqual({ tier: 'free' });
+  });
+
+  it('keeps a trialing plan until its scheduled cancellation and drops an active plan at the exact cancelAt boundary', () => {
+    const cancelAt = NOW + 2 * DAY;
+    expect(entitlementOf(record({ status: 'trialing', currentPeriodEnd: NOW + DAY }), NOW)).toEqual({ tier: 'paid' });
+    expect(entitlementOf(record({ status: 'trialing', cancelAt }), NOW)).toEqual({ tier: 'paid', until: cancelAt });
+    expect(entitlementOf(record({ status: 'trialing', cancelAt }), cancelAt)).toEqual({ tier: 'free' });
+    expect(entitlementOf(record({ status: 'active', cancelAt }), cancelAt - 1)).toEqual({ tier: 'paid', until: cancelAt });
+    expect(entitlementOf(record({ status: 'active', cancelAt }), cancelAt)).toEqual({ tier: 'free' });
   });
 
   it('gives free to a canceled or paused subscription', () => {

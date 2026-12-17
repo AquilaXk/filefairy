@@ -24,7 +24,7 @@ import { keyStore } from '../src/lib/api-keys/key-store';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import { createSessionToken, getSessionFromToken } from '../src/lib/auth/session';
-import { getBillingProvider } from '../src/lib/billing';
+import { getBillingProvider, isBillingConfigured } from '../src/lib/billing';
 import { subscriptionStore } from '../src/lib/billing/subscription-store';
 import { FREE_DAILY_CREDITS, PLAN_MAX_FILE_BYTES, maxFileBytes, planOfCaller } from '../src/lib/plan-limits';
 import { reading, resetMetrics } from './helpers/metrics-readings';
@@ -151,6 +151,32 @@ describe('while billing is not configured', () => {
   });
 });
 
+describe('when a price id is missing or duplicated', () => {
+  const broken: [string, Record<string, string>][] = [
+    ['missing package price', { PADDLE_PRICE_ID_PACKAGE_500: '' }],
+    ['missing subscription price', { PADDLE_PRICE_ID_SUBSCRIPTION_10000: '' }],
+    ['duplicated package price', { PADDLE_PRICE_ID_PACKAGE_1000: BILLING_ENV.PADDLE_PRICE_ID_PACKAGE_500 }],
+    ['duplicated subscription price', { PADDLE_PRICE_ID_SUBSCRIPTION_1000: BILLING_ENV.PADDLE_PRICE_ID_PACKAGE_500 }],
+  ];
+
+  it.each(broken)('%s turns billing off and refuses every billing route with 503', async (_label, overrides) => {
+    configure(true);
+    for (const [name, value] of Object.entries(overrides)) vi.stubEnv(name, value);
+    expect(isBillingConfigured()).toBe(false);
+    expect(await json(await billingStatus(request('/api/billing/status')))).toEqual({ success: true, enabled: false });
+    const calls = [
+      () => startCheckout(post('/api/billing/checkout', undefined, { kind: 'package', credits: 1000 })),
+      () => openPortal(post('/api/billing/portal')),
+      () => webhook(eventBody()),
+    ];
+    for (const call of calls) {
+      const res = await call();
+      expect(res.status).toBe(503);
+      expect(await json(res)).toMatchObject({ success: false, code: 'billing_unavailable' });
+    }
+  });
+});
+
 describe('the status route with billing configured', () => {
   beforeEach(() => configure(true));
 
@@ -253,6 +279,16 @@ describe('the checkout route', () => {
     subscriptionUpdate.mockRejectedValueOnce(new Error('network down'));
     const failed = await startCheckout(post('/api/billing/checkout', await cookieOf(user), { kind: 'subscription', credits: 2500 }));
     expect({ status: failed.status, code: (await json(failed)).code }).toEqual({ status: 502, code: 'billing_provider_failed' });
+  });
+
+  it('refuses a subscription plan change with 403 billing_hold before asking the provider', async () => {
+    const user = await account();
+    const cookie = await cookieOf(user);
+    await seedSubscription(user.id);
+    await redisKeyStore.setBillingHold(user.id, 'chargeback:adj_hold');
+    const res = await startCheckout(post('/api/billing/checkout', cookie, { kind: 'subscription', credits: 2500 }));
+    expect({ status: res.status, code: (await json(res)).code }).toEqual({ status: 403, code: 'billing_hold' });
+    expect(subscriptionUpdate).not.toHaveBeenCalled();
   });
 });
 
@@ -570,6 +606,41 @@ describe('the webhook route and package payments', () => {
     expect({ status: blockedPkg.status, code: (await json(blockedPkg)).code }).toEqual({ status: 403, code: 'billing_hold' });
     const blockedSub = await startCheckout(post('/api/billing/checkout', cookie, { kind: 'subscription', credits: 1000 }));
     expect({ status: blockedSub.status, code: (await json(blockedSub)).code }).toEqual({ status: 403, code: 'billing_hold' });
+  });
+
+  it('ignores adjustment events that are reversed, credit or a chargeback warning/reverse and leaves the balance alone', async () => {
+    const user = await account();
+    await webhook(purchase({ customData: await checkoutOf(user, 500), items: [{ priceId: 'pri_package_500_fixture' }] }));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const ignored: [string, Parameters<typeof adjustmentEventBody>[0]][] = [
+      ['pending', { status: 'pending_approval' }],
+      ['rejected', { status: 'rejected' }],
+      ['reversed', { status: 'reversed' }],
+      ['credit', { action: 'credit' }],
+      ['chargeback-reverse', { action: 'chargeback_reverse' }],
+      ['chargeback-warning', { action: 'chargeback_warning' }],
+    ];
+    for (const [label, options] of ignored) {
+      const res = await webhook(refund({ adjustmentId: label, eventId: label, ...options }));
+      expect({ label, result: (await json(res)).result }).toEqual({ label, result: 'ignored' });
+    }
+    expect(await balance(user.id)).toBe(500);
+    expect(await redisKeyStore.hasBillingHold(user.id)).toBe(false);
+  });
+
+  it('applies a chargeback adjustment once across duplicate deliveries and keeps the checkout hold', async () => {
+    const user = await account();
+    await webhook(purchase({ customData: await checkoutOf(user, 500), items: [{ priceId: 'pri_package_500_fixture' }] }));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const body = refund({ adjustmentId: 'cb_replay', action: 'chargeback' });
+    const header = sign(body, WEBHOOK_SECRET, seconds(NOW));
+    expect((await json(await webhook(body, header))).result).toBe('applied');
+    expect((await json(await webhook(body, header))).result).toBe('duplicate');
+    expect((await json(await webhook(refund({ adjustmentId: 'cb_replay', eventId: 'cb_replay_second', action: 'chargeback' })))).result).toBe('duplicate');
+    expect(await balance(user.id)).toBe(0);
+    expect(await redisKeyStore.hasBillingHold(user.id)).toBe(true);
+    const blocked = await startCheckout(post('/api/billing/checkout', await cookieOf(user), { kind: 'package', credits: 500 }));
+    expect({ status: blocked.status, code: (await json(blocked)).code }).toEqual({ status: 403, code: 'billing_hold' });
   });
 
   it('deducts spent refunded package credits from the next package purchase automatically', async () => {
