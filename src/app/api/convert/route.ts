@@ -169,6 +169,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
   }
 
   const caller = auth.user;
+  trace.apiKeyId = auth.apiKey?.id;
   const unit = await reserveConversionUnit(caller);
   if (!unit.reserved) return refusedUnitResponse(req, unit.refusal, instanceUri);
   return withReservedUnit(unit.reservationId, (reserved) => convertFile(req, caller, reserved, instanceUri, startTime, trace));
@@ -337,7 +338,7 @@ async function convertFile(req: NextRequest, caller: User, unit: ReservedUnit, i
         ...conversionWarningsHeaders(result),
       },
     });
-    await unit.commit({ from: detectedDef.id, to: targetId, base, processingMs: Date.now() - conversionStartedAt });
+    await unit.commit({ from: detectedDef.id, to: targetId, base, processingMs: Date.now() - conversionStartedAt, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
     return answer;
   } catch (error: unknown) {
     trace.cause = error;

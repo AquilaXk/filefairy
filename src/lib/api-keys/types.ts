@@ -121,6 +121,10 @@ export interface ChargeNote {
   surcharge?: number;
   /** `graph` for the credits a job graph was charged in all, `batch` for a batch of files. */
   kind?: 'graph' | 'batch';
+  /** The API key that submitted the charged conversion, when an API key authenticated it. */
+  apiKeyId?: string;
+  /** The request id of the charged conversion, from its route trace. */
+  requestId?: string;
 }
 
 /** One charge in the list of recent charges of an account. */

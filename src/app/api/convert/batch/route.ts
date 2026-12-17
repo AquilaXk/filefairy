@@ -213,6 +213,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
         authErrorHeaders(auth)
       );
     }
+    trace.apiKeyId = auth.apiKey?.id;
 
     if (!isMultipartBody(req)) {
       return createProblemDetailsResponse(415, 'Content-Type must be multipart/form-data.', instanceUri, 'Unsupported Media Type');
@@ -269,6 +270,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
         planned,
         defaultOptions,
         unit: reserved,
+        trace,
         onErrorPolicy: onError,
         onRunningWork: (work) => {
           running = work.catch(() => undefined);
@@ -341,6 +343,7 @@ interface ConvertPlannedContext {
   planned: PlannedFile[];
   defaultOptions: ConversionOptions;
   unit: ReservedUnit;
+  trace: ConversionTrace;
   onErrorPolicy: 'fail' | 'continue';
   onRunningWork?: (work: Promise<unknown>) => void;
 }
@@ -351,7 +354,7 @@ interface ConvertPlannedContext {
  * planned, so it reserved nothing.
  */
 async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse> {
-  const { req, caller, planned, defaultOptions, unit, onErrorPolicy, onRunningWork } = ctx;
+  const { req, caller, planned, defaultOptions, unit, trace, onErrorPolicy, onRunningWork } = ctx;
   // One deadline for the whole batch: the files' deadlines added up, never above the maximum of the tier.
   const batchDeadlineMs = syncDeadlineMs(Math.min(
     planned.reduce(
@@ -498,7 +501,7 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
   const zipResult = await createZipArchive(convertedFiles, defaultOptions, 'filefairy_batch.zip');
 
   // Charge credits only for successfully converted files (refunding unused held units on partial failures)
-  const batchCharge = { kind: 'batch' as const, base: plannedCredits(successfulPlanned), processingMs };
+  const batchCharge = { kind: 'batch' as const, base: plannedCredits(successfulPlanned), processingMs, apiKeyId: trace.apiKeyId, requestId: trace.requestId };
   if (failures.length > 0) {
     await unit.settle(batchCharge);
   } else {

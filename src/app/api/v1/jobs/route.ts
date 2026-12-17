@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
 import { validateApiAccess, authErrorHeaders, withReservedUnit } from '@/lib/api-keys/guard';
@@ -137,6 +138,8 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       webhookSecret: resolvedWebhook.webhookSecret,
       webhookKeyId: resolvedWebhook.webhookKeyId,
       tag: payload.tag,
+      requestId: randomUUID(),
+      apiKeyId: auth.apiKey?.id,
     };
 
     return reply(await withReservedUnit(admitted.reservationId, (reserved) => queueReservedJob(submission, reserved)));

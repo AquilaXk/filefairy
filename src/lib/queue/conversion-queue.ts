@@ -110,6 +110,8 @@ export function attachJobLifecycleListeners(
               to: isToolJob ? undefined : job.data.targetFormat,
               base: isToolJob || isCaptureJob ? 1 : baseCredits(job.data.sourceFormat, job.data.targetFormat),
               processingMs: result.durationMs,
+              apiKeyId: job.data.apiKeyId,
+              requestId: job.data.requestId,
             })
           );
         } catch (err) {

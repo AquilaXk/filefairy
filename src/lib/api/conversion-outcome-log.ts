@@ -24,6 +24,8 @@ import { authStoreUnavailableRefusal } from './problem-details';
 /** What a route learned about a request by the time it answered; the route fills it in as it reads the request. */
 export interface ConversionTrace {
   readonly requestId: string;
+  /** The API key of the request, when an API key authenticated it; recorded on its charge and success line. */
+  apiKeyId?: string;
   source?: string;
   target?: string;
   bytes?: number;

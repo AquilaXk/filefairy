@@ -435,6 +435,10 @@ export interface ConversionJobData {
   webhookUrl?: string;
   webhookSecret?: string;
   webhookKeyId?: string; // the API key whose webhook this job inherited, so its rotated secrets sign the delivery
+  /** The API key that submitted the job, recorded on its charge for auditing. */
+  apiKeyId?: string;
+  /** The request id of the submission, recorded on its charge for auditing. */
+  requestId?: string;
   userId?: string;
   tag?: string;
   reservationId?: string;

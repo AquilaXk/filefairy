@@ -637,6 +637,7 @@ Security
 586. [Apply the terms of service v2 draft and end date-only event credits at the end of the UTC day](#586-apply-the-terms-of-service-v2-draft-and-end-date-only-event-credits-at-the-end-of-the-utc-day)
 587. [Add dedicated nginx edge limits for six API path groups](#587-add-dedicated-nginx-edge-limits-for-six-api-path-groups)
 588. [Dispatch manual watched-source polls through queue-only workers and stream BYOS browser imports](#588-dispatch-manual-watched-source-polls-through-queue-only-workers-and-stream-byos-browser-imports)
+589. [Keep an append-only credit charge history and log charged conversion requests](#589-keep-an-append-only-credit-charge-history-and-log-charged-conversion-requests)
 
 ---
 
@@ -17194,3 +17195,25 @@ Security
   - **Dropping the sync slot when the BYOS response headers are sent**: Rejected because an open download still holds a provider connection and a user concurrency slot; the slot is now released when the stream ends or is cancelled.
 - **Verified by**: `tests/phase3-job-builder-and-tools.test.ts`, `tests/watched-sources-api.test.ts`, `tests/job-deadline-enqueue-sites.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run check`, and `npx vitest run tests/ci-parity-families.test.ts --maxWorkers=2`.
 - **Revisit when**: a live light-line worker cannot be assumed for manual polls, or browser import needs byte-range/resume support that requires `Content-Length`.
+
+---
+
+## 589. Keep an append-only credit charge history and log charged conversion requests
+
+- **Status**: Implemented, decided 2026-12-17 (QA request: keep the credit ledger history and record successful charged conversion requests for later reconciliation; no push, deploy, host change or secret change in this change).
+- **Decision**:
+  1. **Append-only charge history (`src/lib/api-keys/quota-lua-scripts.ts`, `src/lib/api-keys/reservation-ledger.ts`, `src/lib/api-keys/redis-key-store.ts`, `src/lib/api-keys/types.ts`)**: The settle script no longer trims `credits:{owner}:log` to the newest 50 entries; every charged commit or settle appends its entry with the charge note, total credits, package/promo shares, `at`, and any `apiKeyId` and `requestId` the route recorded. In-process and Redis ledgers keep the same history. `recentCharges` still returns the newest 50 for the dashboard, and `chargeHistory(owner, limit?)` reads the full history newest-first; account erasure deletes it with the other package and charge keys.
+  2. **Request and key attribution (`src/lib/api/conversion-outcome-log.ts`, conversion routes, `src/lib/queue/conversion-queue.ts`, `src/lib/api-keys/conversion-charge.ts`)**: The conversion routes put their trace `requestId` and API key id into charges, queued jobs carry both to the worker's commit, and batch and tool charges do the same. Session and anonymous charges still record their owner and request id with no API key id.
+  3. **Charged conversion success line (`src/lib/api-keys/charge-request-log.ts`, `src/lib/api-keys/redis-key-store.ts`)**: After a reservation commits or settles successfully with a positive amount, one structured line `[billing] charged {...}` records `requestId`, `ownerUserId`, `apiKeyId`, `amount`, `source`, `target` and `kind` when present. Refusals, failures, rollbacks and zero-credit settles write no line, and no file name, options, address or document content is included. The amount is the class cost plus surcharge less any uncharged shortfall. The edge proxy log stays limited to 4xx/5xx responses, so no nginx manifest change or staging is needed.
+- **Why**:
+  - Trimming to 50 entries discarded the per-call evidence of earlier charges once a busy account ran more conversions, leaving unexplained balance changes impossible to attribute. Keeping every entry with its request id and API key id lets each later mismatch be matched to a conversion request.
+  - Logging only charged successful conversions keeps the success line tied to money and small enough that volume stays proportional to billed work, not to all successful requests. The same fields appear in the ledger entry and the server log, so one request can be followed across both.
+- **Trade-offs**:
+  - **Retention and capacity**: the history is kept for the life of the account with no automatic time or count trim. Each entry is a small JSON line (about a few hundred bytes); an account with 10,000 charged conversions holds a few megabytes, and a high-volume day is bounded by that account's own activity. Account erasure removes the history. This relies on Redis `noeviction` and the existing backup and memory monitoring; if an account's history becomes material, a later policy can bound it by age or count with an exported archive.
+  - The success line adds one server log line for each charged conversion and one pair of ids in the charge entry; clients see the same charge list as before because the extra fields are additive and `recentCharges` still returns at most 50 entries.
+- **Alternatives rejected**:
+  - **Keep the 50-entry trim and add only a separate log line**: rejected because the ledger and the log could still drift, and a charge without its ledger entry could not be reconciled after 50 conversions.
+  - **Log every 2xx conversion request**: rejected because downloads, status polls and free/sandbox request paths would flood the server log without adding billing evidence; only a successful positive charge writes the line.
+  - **Turn on 2xx logging in the edge proxy**: rejected because it requires staging and reloading the host manifest and logs full request paths for every success; the application already knows the charge and the ids needed for reconciliation.
+- **Verified by**: `tests/convert-outcome-log.test.ts`, `tests/credit-ledger.test.ts`, `tests/credit-ledger-redis.test.ts`, `tests/credit-ledger-cluster-slots.test.ts`, `tests/conversion-warnings-api.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run check`, and `npx vitest run tests/ci-parity-families.test.ts --maxWorkers=2`.
+- **Revisit when**: Redis memory pressure from the retained charge history becomes measurable, or operators need an export or paginated audit API beyond the dashboard's newest 50 charges.

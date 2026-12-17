@@ -16,7 +16,7 @@
  * script is given: `pool` the package balance, `plist` a sorted set of the reservations that hold package units scored by the time
  * their lease ends, `pholds` a hash of those units, `debt` the package credits that a refund found held by a reservation and that are
  * taken back when those units return (see the revoke script). Then `extensions`, a hash of what each extension of one reservation
- * holds, and `log`, the list of recent charges; a script on the window alone is given the first eleven (the window's four, the
+ * holds, and `log`, the append-only list of charges; a script on the window alone is given the first eleven (the window's four, the
  * owner's package keys and the owner's promotional keys: `promo`, a hash of campaign id to the JSON of the grant, `qlist`, a sorted
  * set of the reservations that hold promotional units scored by the time their lease ends, and `qholds`, a hash of those units).
  * Promotional grants are spent in burn-down order (priority, the earlier expiry with none last, the earlier creation, the id: the
@@ -271,7 +271,7 @@ return 1
  * surcharge of a conversion that ran long): from the window's headroom under the limit the reservation was made under first, then from the
  * promotional grants, then from the package balance, and what none covers is not charged and is reported, since the work is done and the credits
  * are not there. A refund of units goes to the package first, then to the grants drawn last, the sources that were drawn last. ARGV[5] is a JSON object of what the charge was for, or '':
- * it joins the list of recent charges with the credits charged in all and the time. A count that is gone is not made again. The
+ * it joins the append-only list of charges with the credits charged in all and the time; the list is never trimmed. A count that is gone is not made again. The
  * extensions of the reservation end with it.
  */
 export const SETTLE_TO_QUOTA_LUA_SCRIPT = `
@@ -340,8 +340,8 @@ if ARGV[4] ~= '' and newWindow + newPromo + newPackage > 0 then
   entry.fromPackage = newPackage
   if newPromo > 0 then entry.fromPromo = newPromo end
   if short > 0 then entry.uncharged = short end
+  -- Append-only charge history: never trimmed here; the API reads the newest entries and account erasure deletes the key.
   redis.call('LPUSH', log, cjson.encode(entry))
-  redis.call('LTRIM', log, 0, 49)
 end
 return {1, newWindow + newPromo + newPackage - held_total, short}
 `;

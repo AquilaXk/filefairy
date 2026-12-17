@@ -64,6 +64,7 @@ import {
 } from './reservation-ledger';
 import type { PromoGrant, PromoGrantOutcome, PromoVoidOutcome } from './promo-grants';
 import { recordConversionFromReservation } from '../metrics/daily-activity';
+import { logChargedConversion } from './charge-request-log';
 
 const MAX_ACTIVE_KEY_SYNC_ATTEMPTS = 16;
 
@@ -376,9 +377,14 @@ export class RedisKeyStore extends KeyStore {
     return this.ledger().promoCampaignOwners(campaignId, cursor);
   }
 
-  /** The newest charges of an account, newest first. */
+  /** The newest charges of an account, newest first, at most RECENT_CHARGES. */
   public async recentCharges(userId: string): Promise<ChargeEntry[]> {
     return this.ledger().recentCharges(userId);
+  }
+
+  /** The append-only charge history of an account, newest first, optionally bounded to `limit` entries. */
+  public async chargeHistory(userId: string, limit?: number): Promise<ChargeEntry[]> {
+    return this.ledger().chargeHistory(userId, limit);
   }
 
   /**
@@ -541,6 +547,7 @@ export class RedisKeyStore extends KeyStore {
     this.warnUncharged(reservationId, committed);
     const succeeded = committed?.success === true;
     if (succeeded) {
+      this.logCharge(reservationId, committed, charge);
       void recordConversionFromReservation(reservationId, {
         client: this.redisClient,
         keyPrefix: this.keyPrefix,
@@ -554,6 +561,12 @@ export class RedisKeyStore extends KeyStore {
     if (settlement && settlement.uncharged > 0) {
       console.warn(`[RedisKeyStore] Reservation ${reservationId} owed ${settlement.uncharged} credits more than the account had left; they were not charged`);
     }
+  }
+
+  /** Writes the success line of a charge that ended its reservation; the owner comes from the reservation id. */
+  private logCharge(reservationId: string, settlement: Settlement, charge: ChargeOptions | undefined): void {
+    const owner = parseReservationId(reservationId)?.userId;
+    if (owner && charge?.note) logChargedConversion(owner, charge.note, settlement.uncharged);
   }
 
   /**
@@ -572,6 +585,7 @@ export class RedisKeyStore extends KeyStore {
     this.warnUncharged(reservationId, settled);
     const extraUnits = Math.max(0, Number.isFinite(charge?.extra) ? Math.floor(charge?.extra ?? 0) : 0);
     if (settled?.success === true && (safeUnits > 0 || extraUnits > 0)) {
+      this.logCharge(reservationId, settled, charge);
       void recordConversionFromReservation(reservationId, {
         client: this.redisClient,
         keyPrefix: this.keyPrefix,

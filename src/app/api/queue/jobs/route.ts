@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
@@ -95,6 +96,8 @@ interface JobRequest {
   inputBufferBase64?: string;
   inlineFile?: File;
   fileSize: number;
+  requestId?: string;
+  apiKeyId?: string;
 }
 
 type ParsedJobRequest = { request: JobRequest } | { refusal: Response };
@@ -146,7 +149,7 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
   // are scoped to the caller, an account or the address bucket of an anonymous caller. When the answer cannot be recorded
   // the lock stays: a repeat gets 409 until it ends, since running the request again would queue a second job.
   try {
-    return await respondOnce(req, user.id, instanceUri, () => startJob(req, user, instanceUri), { afterFailedRecord: 'keep-lock' });
+    return await respondOnce(req, user.id, instanceUri, () => startJob(req, user, instanceUri, auth.apiKey?.id), { afterFailedRecord: 'keep-lock' });
   } finally {
     await releaseMultipartForm(req);
   }
@@ -169,7 +172,7 @@ function queueJobErrorResponse(error: unknown, instanceUri: string): Response {
 }
 
 /** Validates concurrency, inputs, formats, size limits, and spoofing before reserving quota or persisting uploads. */
-async function startJob(req: NextRequest, user: User, instanceUri: string): Promise<Response> {
+async function startJob(req: NextRequest, user: User, instanceUri: string, apiKeyId?: string): Promise<Response> {
   let spilledKey: string | undefined;
   try {
     // At most five conversions in flight (queued plus running) for an anonymous or free caller.
@@ -179,6 +182,8 @@ async function startJob(req: NextRequest, user: User, instanceUri: string): Prom
     const parsed = await readJobRequest(req, instanceUri);
     if ('refusal' in parsed) return parsed.refusal;
     const request = parsed.request;
+    request.requestId ??= randomUUID();
+    request.apiKeyId = apiKeyId;
 
     const prepared = await prepareJobInput(user, request, instanceUri);
     if ('refusal' in prepared) return prepared.refusal;
@@ -402,6 +407,8 @@ async function enqueuePreparedJob(
       fileSize: routedBytes,
       storageKey,
       options: cleanOptions,
+      requestId: request.requestId,
+      apiKeyId: request.apiKeyId,
       userId: user.id,
       resourceClass: resClass,
     },

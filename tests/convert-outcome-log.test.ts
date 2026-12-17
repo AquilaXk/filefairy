@@ -59,6 +59,16 @@ function pdfForm(target: string, options?: Record<string, unknown>, fileName = `
 
 type ConsoleSpy = { mock: { calls: unknown[][] }; mockRestore(): void; mockImplementationOnce(implementation: () => void): unknown };
 
+interface ChargedLine {
+  requestId: string | null;
+  ownerUserId: string;
+  apiKeyId: string | null;
+  amount: number;
+  source?: string;
+  target?: string;
+  kind?: string;
+}
+
 /** The outcome lines `spy` received under `prefix`, parsed. */
 function outcomesOf(spy: ConsoleSpy, prefix: string): { raw: string; outcome: LoggedOutcome }[] {
   return spy.mock.calls
@@ -67,20 +77,31 @@ function outcomesOf(spy: ConsoleSpy, prefix: string): { raw: string; outcome: Lo
     .map((raw) => ({ raw, outcome: JSON.parse(raw.slice(prefix.length)) as LoggedOutcome }));
 }
 
+/** The charged conversion lines `spy` received, parsed. */
+function chargedLinesOf(spy: ConsoleSpy): ChargedLine[] {
+  return spy.mock.calls
+    .map((call) => String(call[0]))
+    .filter((line) => line.startsWith('[billing] charged '))
+    .map((line) => JSON.parse(line.slice('[billing] charged '.length)) as ChargedLine);
+}
+
 let warn: ConsoleSpy;
 let error: ConsoleSpy;
+let info: ConsoleSpy;
 
 beforeEach(() => {
   vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
   redisKeyStore.resetStore();
   warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
   warn.mockRestore();
   error.mockRestore();
+  info.mockRestore();
 });
 
 describe('POST /api/convert', () => {
@@ -96,6 +117,7 @@ describe('POST /api/convert', () => {
     expect(outcome.requestId).toMatch(/^[0-9a-f-]{36}$/);
     expect(raw).not.toContain(PRIVATE_NAME);
     expect(raw).not.toContain(PASSWORD);
+    expect(chargedLinesOf(info)).toHaveLength(0);
   });
 
   it('logs a failure of the server as the one error line, with the class of its error and a message free of the name and the password', async () => {
@@ -106,6 +128,7 @@ describe('POST /api/convert', () => {
     expect(res.status).toBe(500);
     expect(error.mock.calls).toHaveLength(1);
     expect(warn.mock.calls).toHaveLength(0);
+    expect(chargedLinesOf(info)).toHaveLength(0);
     const [line] = outcomesOf(error, '[convert] failure ');
     expect(line.outcome).toMatchObject({ status: 500, source: 'pdf', target: 'docx', bytes: PDF.length });
     expect(line.outcome.error).toMatchObject({ class: 'RangeError', message: 'Invalid length while reading [redacted] opened with [redacted]' });
@@ -210,12 +233,17 @@ describe('POST /api/convert', () => {
     expect(line.outcome.target).toBe(target);
   });
 
-  it('logs nothing for a conversion that succeeds', async () => {
-    const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx') }));
+  it('logs one charged line with the request id, owner and amount for a conversion that succeeds, without refusal lines', async () => {
+    const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx', { password: PASSWORD }) }));
 
     expect(res.status).toBe(200);
     expect(outcomesOf(warn, '[convert] ')).toHaveLength(0);
     expect(outcomesOf(error, '[convert] ')).toHaveLength(0);
+    const charged = chargedLinesOf(info);
+    expect(charged).toHaveLength(1);
+    expect(charged[0]).toMatchObject({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), ownerUserId: expect.any(String), apiKeyId: null, amount: 4, source: 'pdf', target: 'docx' });
+    expect(JSON.stringify(charged[0])).not.toContain(PRIVATE_NAME);
+    expect(JSON.stringify(charged[0])).not.toContain(PASSWORD);
   });
 });
 
@@ -270,9 +298,31 @@ describe('POST /api/v1/convert', () => {
 
     expect(res.status).toBe(500);
     expect(error.mock.calls).toHaveLength(1);
+    expect(chargedLinesOf(info)).toHaveLength(0);
     const [line] = outcomesOf(error, '[v1/convert] failure ');
     expect(line.outcome).toMatchObject({ status: 500, error: { class: 'RangeError', message: 'Invalid length in [redacted]' } });
     expect(JSON.stringify(error.mock.calls)).not.toContain(PRIVATE_NAME);
+  });
+
+  it('logs the API key, request id and amount of a charged v1 conversion and records them on the charge', async () => {
+    const user = await userStore.createUser({
+      name: 'Outcome Charged Tester',
+      email: `charged_${Date.now()}_${Math.random().toString(36).slice(2)}@easyconvert.local`,
+      tier: 'paid',
+    });
+    const { key, secretKey } = await redisKeyStore.generateApiKey(user.id, 'Charged Key', { scopes: ['convert:write'] });
+
+    const res = await v1ConvertRoute(
+      new NextRequest('http://localhost/api/v1/convert', { method: 'POST', headers: { Authorization: `Bearer ${secretKey}` }, body: pdfForm('docx') })
+    );
+
+    expect(res.status).toBe(200);
+    const charged = chargedLinesOf(info);
+    expect(charged).toHaveLength(1);
+    expect(charged[0]).toMatchObject({ ownerUserId: user.id, apiKeyId: key.id, amount: 4, source: 'pdf', target: 'docx' });
+    expect(charged[0].requestId).toMatch(/^[0-9a-f-]{36}$/);
+    const [charge] = await redisKeyStore.recentCharges(user.id);
+    expect(charge).toMatchObject({ apiKeyId: key.id, requestId: charged[0].requestId, credits: 4 });
   });
 });
 

@@ -49,6 +49,8 @@ export interface ReservedSubmission {
   webhookSecret?: string;
   webhookKeyId?: string;
   tag?: string;
+  requestId?: string;
+  apiKeyId?: string;
 }
 
 function storeRequestInput(buffer: Buffer, file: { name: string; type: string; size: number }, ownerUserId: string): Promise<string> {
@@ -169,6 +171,8 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
         webhookUrl: submission.webhookUrl,
         webhookSecret: submission.webhookSecret,
         webhookKeyId: submission.webhookKeyId,
+        requestId: submission.requestId,
+        apiKeyId: submission.apiKeyId,
         userId: user.id,
         resourceClass: resClass,
         sandbox: submission.sandbox,

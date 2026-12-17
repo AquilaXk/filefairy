@@ -19,6 +19,7 @@ import {
   conversionWarningsHeaders,
 } from '../src/lib/api/conversion-warnings';
 import { overrideImageFetchRules } from '../src/lib/conversions/html-image-fetch';
+import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 import { craftDocx } from './helpers/docx-craft';
 import { withMissingBinary } from './helpers/native-tools';
 
@@ -78,7 +79,7 @@ function emptyDocx(): Promise<Buffer> {
   return craftDocx({ body: '<w:p/>' });
 }
 
-function waitForCompleted(worker: Worker, work: () => Promise<unknown>): Promise<unknown> {
+function waitForCompleted(worker: Worker<ConversionJobData, ConversionJobResult>, work: () => Promise<unknown>): Promise<unknown> {
   const done = new Promise<void>((resolve) => {
     worker.on('completed', () => resolve());
     worker.on('failed', () => resolve());
@@ -90,6 +91,7 @@ function waitForCompleted(worker: Worker, work: () => Promise<unknown>): Promise
 }
 
 let secretKey: string;
+let apiKeyId: string;
 let userId: string;
 let restoreFetchEnvironment: (() => void) | undefined;
 
@@ -105,8 +107,9 @@ beforeEach(async () => {
     tier: 'paid',
   });
   userId = user.id;
-  const key = await redisKeyStore.generateApiKey(user.id, 'Warnings Key', { scopes: ['convert:write', 'convert:read'] });
-  secretKey = key.secretKey;
+  const created = await redisKeyStore.generateApiKey(user.id, 'Warnings Key', { scopes: ['convert:write', 'convert:read'] });
+  secretKey = created.secretKey;
+  apiKeyId = created.key.id;
 });
 
 function v1Request(page: string, headers: Record<string, string> = {}): NextRequest {
@@ -264,7 +267,7 @@ describe('empty documents report the emptyOutput warning on every conversion sur
     expect(raw.headers.get(CONVERSION_WARNINGS_HEADER)).toBeNull();
   });
 
-  it('carries the worker return warnings through /api/v1/jobs to the job view and its result', async () => {
+  it('carries the worker return warnings through /api/v1/jobs to the job view, its result and its charge', async () => {
     const input = await workbookWithRows();
     const res = await v1JobsPost(
       new NextRequest(`${BASE_URL}/api/v1/jobs`, {
@@ -275,14 +278,35 @@ describe('empty documents report the emptyOutput warning on every conversion sur
     );
     expect(res.status).toBe(202);
     const { jobId } = await res.json();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     const worker = new Worker(allConversionQueues as never, processConversionJob, { concurrency: 1 });
     attachJobLifecycleListeners(worker);
-    await vi.waitFor(async () => {
-      const job = await conversionQueue.getJob(jobId).catch(() => undefined);
-      const finished = job ?? (await Promise.all(allConversionQueues.map((queue) => queue.getJob(jobId)))).find(Boolean);
-      expect(finished?.returnvalue?.warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
-    }, { timeout: 15_000, interval: 50 });
-    await worker.close();
+    try {
+      await vi.waitFor(async () => {
+        const job = await conversionQueue.getJob(jobId).catch(() => undefined);
+        const finished = job ?? (await Promise.all(allConversionQueues.map((queue) => queue.getJob(jobId)))).find(Boolean);
+        expect(finished?.returnvalue?.warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
+      }, { timeout: 15_000, interval: 50 });
+      await vi.waitFor(async () => {
+        const charges = await redisKeyStore.recentCharges(userId);
+        expect(charges[0]).toMatchObject({ apiKeyId, requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), credits: 1, from: 'xlsx', to: 'csv' });
+        const charged = info.mock.calls
+          .map((call) => String(call[0]))
+          .find((line) => line.startsWith('[billing] charged '));
+        expect(charged).toBeDefined();
+        expect(JSON.parse(charged!.slice('[billing] charged '.length))).toMatchObject({
+          requestId: charges[0].requestId,
+          ownerUserId: userId,
+          apiKeyId,
+          amount: 1,
+          source: 'xlsx',
+          target: 'csv',
+        });
+      }, { timeout: 5_000, interval: 50 });
+    } finally {
+      await worker.close();
+      info.mockRestore();
+    }
     const view = await getV1JobRoute(
       new NextRequest(`${BASE_URL}/api/v1/jobs/${jobId}`, { headers: { Authorization: `Bearer ${secretKey}` } }),
       { params: Promise.resolve({ id: jobId }) }
@@ -291,6 +315,7 @@ describe('empty documents report the emptyOutput warning on every conversion sur
     expect(body.status).toBe('completed');
     expect(body.warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
     expect(body.result.warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
+    expect((body.logs ?? []).some((line: string) => line.includes('Warning: emptyOutput'))).toBe(true);
   });
 
   it('includes warnings in the job.completed webhook payload returned by the worker', async () => {

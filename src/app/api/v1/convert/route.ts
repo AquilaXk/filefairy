@@ -126,6 +126,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
   if (!auth.authorized || !auth.user) {
     return convertAuthRefusal(auth, instanceUri);
   }
+  trace.apiKeyId = auth.apiKey?.id;
 
   // At most five conversions in flight (queued plus running) for an anonymous or free caller. The slot is held until
   // the request ends; an asynchronous handoff stays counted through the job it queues.

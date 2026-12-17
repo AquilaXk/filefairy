@@ -151,8 +151,10 @@ export interface ReservationLedger {
   grantPackage(owner: string, grant: PackageGrant): Promise<PackageGrantOutcome>;
   /** Takes back the unused credits of a refunded package payment: all that is left of it for a full refund, else the share of it that `amount` is of what was paid, once for each adjustment id. */
   revokePackage(owner: string, refund: PackageRefundRequest): Promise<PackageRevokeOutcome>;
-  /** The newest charges of `owner`, newest first. */
+  /** The newest charges of `owner`, newest first, at most RECENT_CHARGES. */
   recentCharges(owner: string): Promise<ChargeEntry[]>;
+  /** The append-only charge history of `owner`, newest first, optionally bounded to `limit` entries. */
+  chargeHistory(owner: string, limit?: number): Promise<ChargeEntry[]>;
   /** Remembers which account a package payment belongs to, so that a refund event, which names only the payment, finds it. */
   rememberTransactionOwner(transactionId: string, owner: string): Promise<void>;
   /** The account a package payment was credited to, or null. */
@@ -239,7 +241,7 @@ function grantFromStored(stored: StoredGrant): PromoGrant {
 /** The status the budget script answered for a grant, by its number. */
 const PROMO_BUDGET_REFUSAL: Readonly<Record<string, PromoGrantOutcome>> = { '-1': 'campaign-voided', '-2': 'budget-exhausted' };
 
-/** How many recent charges an owner keeps; the settle script trims its list to this. */
+/** How many recent charges the dashboard reads; the ledger keeps the full append-only history beyond this. */
 export const RECENT_CHARGES = 50;
 
 /** The ledger every web and worker instance shares: one Lua script per step (quota-lua-scripts.ts). */
@@ -385,7 +387,13 @@ export class RedisReservationLedger implements ReservationLedger {
   }
 
   async recentCharges(owner: string): Promise<ChargeEntry[]> {
-    const raws = await this.redis.lrange(this.logKey(owner), 0, RECENT_CHARGES - 1);
+    return this.chargeHistory(owner, RECENT_CHARGES);
+  }
+
+  async chargeHistory(owner: string, limit?: number): Promise<ChargeEntry[]> {
+    const stop = limit === undefined ? -1 : Math.max(0, limit - 1);
+    if (limit !== undefined && limit <= 0) return [];
+    const raws = await this.redis.lrange(this.logKey(owner), 0, stop);
     return raws.map((raw) => JSON.parse(raw) as ChargeEntry);
   }
 
@@ -700,7 +708,6 @@ export class MemoryReservationLedger implements ReservationLedger {
     if (charge.note && window + promo + packed > 0) {
       const held = this.packages.get(reservation.owner) ?? this.newPackages(reservation.owner);
       held.charges.unshift({ ...charge.note, at: Date.now(), credits: window + promo + packed, fromPackage: packed, ...(promo > 0 ? { fromPromo: promo } : {}), ...(uncharged > 0 ? { uncharged } : {}) });
-      held.charges.length = Math.min(held.charges.length, RECENT_CHARGES);
     }
     this.persist();
     return { success: true, difference: window + promo + packed - heldTotal, uncharged };
@@ -841,7 +848,12 @@ export class MemoryReservationLedger implements ReservationLedger {
   }
 
   async recentCharges(owner: string): Promise<ChargeEntry[]> {
-    return [...(this.packages.get(owner)?.charges ?? [])];
+    return this.chargeHistory(owner, RECENT_CHARGES);
+  }
+
+  async chargeHistory(owner: string, limit?: number): Promise<ChargeEntry[]> {
+    const charges = [...(this.packages.get(owner)?.charges ?? [])];
+    return limit === undefined ? charges : charges.slice(0, Math.max(0, limit));
   }
 
   async rememberTransactionOwner(transactionId: string, owner: string): Promise<void> {

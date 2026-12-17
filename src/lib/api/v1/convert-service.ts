@@ -107,6 +107,8 @@ export async function queueReservedConversion(c: ReservedConversion, unit: Reser
       webhookUrl: c.webhookUrl,
       webhookSecret: c.webhookSecret,
       webhookKeyId: c.webhookKeyId,
+      apiKeyId: trace.apiKeyId,
+      requestId: trace.requestId,
       userId: user.id,
       resourceClass: resClass,
       sandbox: c.sandbox,
@@ -224,6 +226,6 @@ export async function executeSyncConversion(
     rateLimitHeaders,
   });
   // Phase 2: Commit reserved quota unit upon SUCCESSFUL conversion; `reply` answers whatever the idempotency store does.
-  await unit.commit({ from: sourceDef.id, to: targetDef.id, base: baseCredits(sourceDef.id, targetDef.id), processingMs });
+  await unit.commit({ from: sourceDef.id, to: targetDef.id, base: baseCredits(sourceDef.id, targetDef.id), processingMs, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
   return reply(answer);
 }

@@ -348,10 +348,10 @@ export function itKeepsCredits(controls: CreditCaseControls): void {
     });
   });
 
-  it('keeps the newest charges of an account, at most the limit, newest first', async () => {
+  it('keeps the newest charges of an account, at most the limit, newest first, while the charge history keeps every entry', async () => {
     for (let n = 1; n <= RECENT_CHARGES + 3; n++) {
       const id = await reserve(1);
-      await store().commitQuota(id, { note: { from: 'png', to: 'jpg', base: n } });
+      await store().commitQuota(id, { note: { from: 'png', to: 'jpg', base: n, apiKeyId: 'key_history', requestId: `req_${n}` } });
       await store().rollbackQuota(id);
       vi.setSystemTime(Date.now() + 1000);
       if (n % DAY === 0) vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
@@ -360,6 +360,13 @@ export function itKeepsCredits(controls: CreditCaseControls): void {
     expect(charges).toHaveLength(RECENT_CHARGES);
     expect(charges[0]).toMatchObject({ base: RECENT_CHARGES + 3 });
     expect(charges.at(-1)).toMatchObject({ base: 4 });
+
+    const history = await store().chargeHistory(owner);
+    expect(history).toHaveLength(RECENT_CHARGES + 3);
+    expect(history[0]).toMatchObject({ base: RECENT_CHARGES + 3, apiKeyId: 'key_history', requestId: `req_${RECENT_CHARGES + 3}`, credits: 1 });
+    expect(history.at(-1)).toMatchObject({ base: 1, apiKeyId: 'key_history', requestId: 'req_1', credits: 1 });
+    expect(history.every((entry) => typeof entry.at === 'number')).toBe(true);
+    expect(await store().chargeHistory(owner, 2)).toEqual(history.slice(0, 2));
   });
 
   it('forgets the balance, the payments and the charges of an account when its usage is forgotten', async () => {
@@ -369,6 +376,7 @@ export function itKeepsCredits(controls: CreditCaseControls): void {
     await store().forgetUsage(owner);
     expect(await store().packageBalance(owner)).toBe(0);
     expect(await store().recentCharges(owner)).toEqual([]);
+    expect(await store().chargeHistory(owner)).toEqual([]);
     expect(await store().packageTransactionOwner('txn_a')).toBeNull();
     // The payment can be credited again: its record went with the account.
     expect(await grant(100, 'txn_a')).toBe('granted');

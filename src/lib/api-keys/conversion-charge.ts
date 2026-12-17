@@ -16,6 +16,10 @@ export interface ConversionCharge {
   processingMs?: number | readonly number[];
   /** `batch` for the charge of a batch of files, which the note then names as such. */
   kind?: 'batch';
+  /** The API key that submitted the charged conversion, when an API key authenticated it. */
+  apiKeyId?: string;
+  /** The request id of the charged conversion. */
+  requestId?: string;
 }
 
 /** The surcharge and the note the ledger charges at the end of a reservation. */
@@ -30,6 +34,8 @@ export function chargeOptionsOf(charge: ConversionCharge): ChargeOptions {
       base: charge.base,
       ...(surcharge > 0 ? { surcharge } : {}),
       ...(charge.kind === undefined ? {} : { kind: charge.kind }),
+      ...(charge.apiKeyId === undefined ? {} : { apiKeyId: charge.apiKeyId }),
+      ...(charge.requestId === undefined ? {} : { requestId: charge.requestId }),
     },
   };
 }
