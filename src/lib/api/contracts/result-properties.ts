@@ -30,7 +30,7 @@ export const ConversionWarningsProperties = {
     type: 'array',
     maxItems: MAX_CONVERSION_WARNINGS,
     description:
-      'What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. The conversion succeeded. Present only when something was left out.',
+      'What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out.',
     items: { type: 'string', maxLength: MAX_CONVERSION_WARNING_CHARS },
   },
 } as const;

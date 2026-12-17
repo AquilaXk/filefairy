@@ -46,8 +46,9 @@ class ConversionResponse:
             subtitles burned into the picture are not listed. An audio stream with no decodable packet is listed only when
             the file has a picture to convert; a conversion to an audio target is refused instead.
         warnings (list[str] | Unset): What the conversion left out of the document, one line each, for example an HTML
-            image that could not be loaded: it is omitted unless the request sets `requireResources`. The conversion
-            succeeded. Present only when something was left out.
+            image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an
+            empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when
+            something was left out.
         source_frame_count (int | Unset): Frames or pages the source image holds; present only for multi-frame sources.
         frame_used (int | Unset): 1-based frame or page a single-image output was taken from; present only when one was
             chosen.

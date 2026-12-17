@@ -1,11 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import JSZip from 'jszip';
 import { NextRequest } from 'next/server';
 import { POST as convertRoute } from '../src/app/api/convert/route';
 import { POST as v1ConvertPost } from '../src/app/api/v1/convert/route';
+import { POST as v1JobsPost } from '../src/app/api/v1/jobs/route';
 import { GET as getV1JobRoute } from '../src/app/api/v1/jobs/[id]/route';
 import { GET as getOpenApiSpec } from '../src/app/api/openapi.json/route';
 import { Worker } from '../src/lib/queue/bullmq-engine';
-import { conversionQueue, processConversionJob } from '../src/lib/queue/conversion-queue';
+import { allConversionQueues, attachJobLifecycleListeners, conversionQueue, processConversionJob } from '../src/lib/queue/conversion-queue';
+import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
 import {
@@ -16,6 +19,7 @@ import {
   conversionWarningsHeaders,
 } from '../src/lib/api/conversion-warnings';
 import { overrideImageFetchRules } from '../src/lib/conversions/html-image-fetch';
+import { craftDocx } from './helpers/docx-craft';
 import { withMissingBinary } from './helpers/native-tools';
 
 /**
@@ -32,6 +36,58 @@ const EXPECTED_WARNINGS = [
   'Left out the image "Images/EIC012-1.GIF": only absolute http and https images are loaded.',
   'Left out the image "https://example.com/logo.png": the host could not be resolved.',
 ];
+
+const SHEET_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PACKAGE_REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const TYPES_NS = 'http://schemas.openxmlformats.org/package/2006/content-types';
+const SHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
+const EMPTY_OUTPUT_WARNINGS = ['emptyOutput'];
+
+/** A workbook whose sheet data is empty, written from ECMA-376, with one option for a cell of content. */
+async function workbookWithRows(rows: string[][] = []): Promise<Buffer> {
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', `<?xml version="1.0"?><Types xmlns="${TYPES_NS}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${SHEET_TYPE}"/></Types>`);
+  zip.file('_rels/.rels', `<?xml version="1.0"?><Relationships xmlns="${PACKAGE_REL_NS}"><Relationship Id="rId1" Type="${REL_NS}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  zip.file('xl/workbook.xml', `<?xml version="1.0"?><workbook xmlns="${SHEET_NS}" xmlns:r="${REL_NS}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`);
+  zip.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0"?><Relationships xmlns="${PACKAGE_REL_NS}"><Relationship Id="rId1" Type="${REL_NS}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`);
+  const body = rows.map((row, r) => `<row r="${r + 1}">${row.map((text, c) => `<c r="${'ABC'[c]}${r + 1}" t="inlineStr"><is><t>${text}</t></is></c>`).join('')}</row>`).join('');
+  zip.file('xl/worksheets/sheet1.xml', `<?xml version="1.0"?><worksheet xmlns="${SHEET_NS}"><sheetData>${body}</sheetData></worksheet>`);
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+function v1EmptyForm(buffer: Buffer, filename: string, targetFormat: string): FormData {
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(buffer)]), filename);
+  form.append('targetFormat', targetFormat);
+  return form;
+}
+
+function v1FormRequest(form: FormData, headers: Record<string, string> = {}): NextRequest {
+  return new NextRequest(`${BASE_URL}/api/v1/convert`, { method: 'POST', headers: { Authorization: `Bearer ${secretKey}`, ...headers }, body: form });
+}
+
+function webFormRequest(buffer: Buffer, filename: string, targetFormat: string): NextRequest {
+  const form = new FormData();
+  form.append('file', new File([new Uint8Array(buffer)], filename));
+  form.append('targetFormat', targetFormat);
+  return new NextRequest(`${BASE_URL}/api/convert`, { method: 'POST', body: form });
+}
+
+function emptyDocx(): Promise<Buffer> {
+  return craftDocx({ body: '<w:p/>' });
+}
+
+function waitForCompleted(worker: Worker, work: () => Promise<unknown>): Promise<unknown> {
+  const done = new Promise<void>((resolve) => {
+    worker.on('completed', () => resolve());
+    worker.on('failed', () => resolve());
+  });
+  return work().then(async (value) => {
+    await done;
+    return value;
+  });
+}
 
 let secretKey: string;
 let userId: string;
@@ -130,6 +186,20 @@ describe('conversionWarningsFields', () => {
     expect(conversionWarningsFields({ warnings: ['b'] })).toEqual({ warnings: ['b'] });
   });
 
+  it('promotes metadata.emptyOutput to a single warning, including beside other warnings and at the cap', () => {
+    expect(conversionWarningsFields({ metadata: { emptyOutput: true } })).toEqual({ warnings: EMPTY_OUTPUT_WARNINGS });
+    expect(conversionWarningsFields({ metadata: { emptyOutput: false } })).toEqual({});
+    expect(conversionWarningsFields({ metadata: { emptyOutput: 'true' } })).toEqual({});
+    expect(conversionWarningsFields({ metadata: { warnings: ['a'], emptyOutput: true } })).toEqual({ warnings: ['emptyOutput', 'a'] });
+    expect(conversionWarningsFields({ metadata: { warnings: ['a', 'emptyOutput'], emptyOutput: true } })).toEqual({ warnings: ['emptyOutput', 'a'] });
+    const many = Array.from({ length: MAX_CONVERSION_WARNINGS }, (_, i) => `w${i}`);
+    const fields = conversionWarningsFields({ warnings: many, metadata: { emptyOutput: true } });
+    expect(fields.warnings).toHaveLength(MAX_CONVERSION_WARNINGS);
+    expect(fields.warnings?.[0]).toBe('emptyOutput');
+    expect(fields.warnings?.at(-1)).toBe(`w${MAX_CONVERSION_WARNINGS - 2}`);
+    expect(conversionWarningsHeaders({ metadata: { emptyOutput: true } })).toEqual({ [CONVERSION_WARNINGS_HEADER]: 'emptyOutput' });
+  });
+
   it('sends nothing for an empty or malformed value', () => {
     expect(conversionWarningsFields({})).toEqual({});
     expect(conversionWarningsFields({ metadata: { warnings: [] } })).toEqual({});
@@ -158,6 +228,106 @@ describe('conversionWarningsFields', () => {
   });
 });
 
+describe('empty documents report the emptyOutput warning on every conversion surface', () => {
+  it('reports an empty xlsx to csv in the v1 JSON, the v1 raw header and the web header', async () => {
+    const input = await workbookWithRows();
+    const json = await v1ConvertPost(v1FormRequest(v1EmptyForm(input, 'empty.xlsx', 'csv')));
+    expect(json.status).toBe(HTTP_OK);
+    expect((await json.json()).warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
+
+    const raw = await v1ConvertPost(v1FormRequest(v1EmptyForm(input, 'empty.xlsx', 'csv'), { Accept: 'application/octet-stream' }));
+    expect(raw.status).toBe(HTTP_OK);
+    expect(raw.headers.get(CONVERSION_WARNINGS_HEADER)).toBe('emptyOutput');
+
+    const web = await convertRoute(webFormRequest(input, 'empty.xlsx', 'csv'));
+    expect(web.status).toBe(HTTP_OK);
+    expect(web.headers.get(CONVERSION_WARNINGS_HEADER)).toBe('emptyOutput');
+  });
+
+  it('reports an empty docx to txt on the v1 and web routes', async () => {
+    const input = await emptyDocx();
+    const json = await v1ConvertPost(v1FormRequest(v1EmptyForm(input, 'empty.docx', 'txt')));
+    expect(json.status).toBe(HTTP_OK);
+    expect((await json.json()).warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
+    const web = await convertRoute(webFormRequest(input, 'empty.docx', 'txt'));
+    expect(web.status).toBe(HTTP_OK);
+    expect(web.headers.get(CONVERSION_WARNINGS_HEADER)).toBe('emptyOutput');
+  });
+
+  it('sends no warnings for a workbook with content', async () => {
+    const input = await workbookWithRows([['Region', 'Units'], ['North', '12']]);
+    const json = await v1ConvertPost(v1FormRequest(v1EmptyForm(input, 'cells.xlsx', 'csv')));
+    expect(json.status).toBe(HTTP_OK);
+    const body = await json.json();
+    expect(body).not.toHaveProperty('warnings');
+    const raw = await v1ConvertPost(v1FormRequest(v1EmptyForm(input, 'cells.xlsx', 'csv'), { Accept: 'application/octet-stream' }));
+    expect(raw.headers.get(CONVERSION_WARNINGS_HEADER)).toBeNull();
+  });
+
+  it('carries the worker return warnings through /api/v1/jobs to the job view and its result', async () => {
+    const input = await workbookWithRows();
+    const res = await v1JobsPost(
+      new NextRequest(`${BASE_URL}/api/v1/jobs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secretKey}` },
+        body: JSON.stringify({ filename: 'empty.xlsx', targetFormat: 'csv', inputBufferBase64: input.toString('base64') }),
+      })
+    );
+    expect(res.status).toBe(202);
+    const { jobId } = await res.json();
+    const worker = new Worker(allConversionQueues as never, processConversionJob, { concurrency: 1 });
+    attachJobLifecycleListeners(worker);
+    await vi.waitFor(async () => {
+      const job = await conversionQueue.getJob(jobId).catch(() => undefined);
+      const finished = job ?? (await Promise.all(allConversionQueues.map((queue) => queue.getJob(jobId)))).find(Boolean);
+      expect(finished?.returnvalue?.warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
+    }, { timeout: 15_000, interval: 50 });
+    await worker.close();
+    const view = await getV1JobRoute(
+      new NextRequest(`${BASE_URL}/api/v1/jobs/${jobId}`, { headers: { Authorization: `Bearer ${secretKey}` } }),
+      { params: Promise.resolve({ id: jobId }) }
+    );
+    const body = await view.json();
+    expect(body.status).toBe('completed');
+    expect(body.warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
+    expect(body.result.warnings).toEqual(EMPTY_OUTPUT_WARNINGS);
+  });
+
+  it('includes warnings in the job.completed webhook payload returned by the worker', async () => {
+    const input = await workbookWithRows();
+    const worker = new Worker(conversionQueue, processConversionJob, { concurrency: 1 });
+    attachJobLifecycleListeners(worker);
+    const delivered = vi.spyOn(webhookDispatcher, 'enqueueDelivery').mockResolvedValue({ id: 'wh_empty_output' } as never);
+    try {
+      await waitForCompleted(worker, () =>
+        conversionQueue.add('convert', {
+          jobId: '',
+          originalFilename: 'empty.xlsx',
+          sourceFormat: 'xlsx',
+          targetFormat: 'csv',
+          fileSize: input.length,
+          options: {},
+          inputBufferBase64: input.toString('base64'),
+          userId,
+          webhookUrl: 'https://hooks.example.com/job',
+          webhookSecret: 'whsec_empty_output',
+        })
+      );
+      await vi.waitFor(() => expect(delivered).toHaveBeenCalled());
+      expect(delivered).toHaveBeenCalledWith(
+        'https://hooks.example.com/job',
+        'job.completed',
+        expect.objectContaining({ warnings: EMPTY_OUTPUT_WARNINGS }),
+        'whsec_empty_output',
+        expect.objectContaining({ ownerUserId: userId })
+      );
+    } finally {
+      delivered.mockRestore();
+      await worker.close();
+    }
+  });
+});
+
 describe('OpenAPI document', () => {
   it('documents warnings on the convert response, the job view, its result and the header', async () => {
     const spec = await (await getOpenApiSpec()).json();
@@ -165,6 +335,8 @@ describe('OpenAPI document', () => {
     expect(response.type).toBe('array');
     expect(response.maxItems).toBe(MAX_CONVERSION_WARNINGS);
     expect(response.items).toMatchObject({ type: 'string', maxLength: MAX_CONVERSION_WARNING_CHARS });
+    expect(response.description).toContain('emptyOutput');
+    expect(spec.paths['/api/v1/convert'].post.responses['200'].headers[CONVERSION_WARNINGS_HEADER].description).toContain('emptyOutput');
     const job = spec.components.schemas.JobResource.properties;
     expect(job.warnings.type).toBe('array');
     expect(job.result.properties.warnings.type).toBe('array');

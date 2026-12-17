@@ -1913,7 +1913,7 @@ export interface components {
                  */
                 reason: "container_unsupported" | "stream_type_unsupported" | "additional_video_track" | "undecodable";
             }[];
-            /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. The conversion succeeded. Present only when something was left out. */
+            /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out. */
             warnings?: string[];
             /** @description Job execution result metadata. */
             result?: {
@@ -1952,7 +1952,7 @@ export interface components {
                      */
                     reason: "container_unsupported" | "stream_type_unsupported" | "additional_video_track" | "undecodable";
                 }[];
-                /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. The conversion succeeded. Present only when something was left out. */
+                /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out. */
                 warnings?: string[];
                 /** @description Frames or pages the source image holds; present only for multi-frame sources. */
                 sourceFrameCount?: number;
@@ -2050,7 +2050,7 @@ export interface components {
                  */
                 reason: "container_unsupported" | "stream_type_unsupported" | "additional_video_track" | "undecodable";
             }[];
-            /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. The conversion succeeded. Present only when something was left out. */
+            /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out. */
             warnings?: string[];
             /** @description Job execution result metadata. */
             result?: {
@@ -2089,7 +2089,7 @@ export interface components {
                      */
                     reason: "container_unsupported" | "stream_type_unsupported" | "additional_video_track" | "undecodable";
                 }[];
-                /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. The conversion succeeded. Present only when something was left out. */
+                /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out. */
                 warnings?: string[];
                 /** @description Frames or pages the source image holds; present only for multi-frame sources. */
                 sourceFrameCount?: number;
@@ -2150,7 +2150,7 @@ export interface components {
                  */
                 reason: "container_unsupported" | "stream_type_unsupported" | "additional_video_track" | "undecodable";
             }[];
-            /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. The conversion succeeded. Present only when something was left out. */
+            /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out. */
             warnings?: string[];
             /** @description Frames or pages the source image holds; present only for multi-frame sources. */
             sourceFrameCount?: number;
@@ -3277,7 +3277,7 @@ export interface operations {
                     "X-Fallback-Reason"?: string;
                     /** @description Streams of the input the output lacks, as comma-separated `kind[#index]:reason` entries, for example `subtitle#3:container_unsupported,chapters:container_unsupported`. Sent only when something was left out; the JSON response lists the same streams as `droppedStreams`. */
                     "X-Dropped-Streams"?: string;
-                    /** @description What the conversion left out of the document, as comma-separated percent-encoded lines, for example an HTML image that is not embedded. Sent only when something was left out; the JSON response lists the same lines as `warnings`. */
+                    /** @description What the conversion left out of the document, as comma-separated percent-encoded lines, for example an HTML image that is not embedded. A conversion of an empty document to a text target includes the line `emptyOutput`. Sent only when something was left out; the JSON response lists the same lines as `warnings`. */
                     "X-Conversion-Warnings"?: string;
                     [name: string]: unknown;
                 };
@@ -7248,7 +7248,7 @@ export interface operations {
                              */
                             reason: "container_unsupported" | "stream_type_unsupported" | "additional_video_track" | "undecodable";
                         }[];
-                        /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. The conversion succeeded. Present only when something was left out. */
+                        /** @description What the conversion left out of the document, one line each, for example an HTML image that could not be loaded: it is omitted unless the request sets `requireResources`. A conversion of an empty document to a text target includes the line `emptyOutput`. The conversion succeeded. Present only when something was left out. */
                         warnings?: string[];
                         /** @description Frames or pages of a multi-frame source image. */
                         sourceFrameCount?: number;

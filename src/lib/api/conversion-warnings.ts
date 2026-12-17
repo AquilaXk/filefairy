@@ -40,7 +40,9 @@ export function publicConversionWarnings(value: unknown): string[] {
 /** JSON field listing what a conversion left out; absent when it left nothing out. */
 export function conversionWarningsFields(result: ConversionWarningsSource): { warnings?: string[] } {
   const lines = publicConversionWarnings(result.warnings ?? result.metadata?.warnings);
-  return lines.length > 0 ? { warnings: lines } : {};
+  if (result.metadata?.emptyOutput !== true) return lines.length > 0 ? { warnings: lines } : {};
+  // A blank document is a successful conversion with an empty output. Keep its single line in front so the cap cannot drop it.
+  return { warnings: ['emptyOutput', ...lines.filter((line) => line !== 'emptyOutput')].slice(0, MAX_CONVERSION_WARNINGS) };
 }
 
 /**

@@ -202,11 +202,9 @@ async function logConversionDiagnostics(
       return;
     }
   }
-  const warnings = finalResult.metadata?.warnings;
-  if (Array.isArray(warnings)) {
-    for (const warning of warnings) {
-      if (typeof warning === 'string' && !(await logIfAlive(`[${engineName}] Warning: ${warning}`))) return;
-    }
+  const warnings = conversionWarningsFields(finalResult).warnings ?? [];
+  for (const warning of warnings) {
+    if (!(await logIfAlive(`[${engineName}] Warning: ${warning}`))) return;
   }
   if (finalResult.fallbackChain && finalResult.fallbackChain.length > 0) {
     for (const step of finalResult.fallbackChain) {

@@ -64,7 +64,7 @@ export const DROPPED_STREAMS_RESPONSE_HEADERS = {
 export const CONVERSION_WARNINGS_RESPONSE_HEADERS = {
   [CONVERSION_WARNINGS_HEADER]: {
     description:
-      'What the conversion left out of the document, as comma-separated percent-encoded lines, for example an HTML image that is not embedded. Sent only when something was left out; the JSON response lists the same lines as `warnings`.',
+      'What the conversion left out of the document, as comma-separated percent-encoded lines, for example an HTML image that is not embedded. A conversion of an empty document to a text target includes the line `emptyOutput`. Sent only when something was left out; the JSON response lists the same lines as `warnings`.',
     schema: { type: 'string' },
   },
 } as const;
