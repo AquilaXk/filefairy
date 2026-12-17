@@ -6,6 +6,14 @@ import { refusalCodeOf, type ConversionRefusalCode } from '../refusal-codes';
 import { classifyJobFailure } from './job-failure';
 import { type DeadLetterMigration } from './dead-letters';
 import { ownerOf } from './stored-job';
+import {
+  buildAddedJobCreatedRecord,
+  buildJobWebhookRecord,
+  drainMemoryWebhookOutbox,
+  markJobWebhookOutboxRecorded,
+  recordMemoryWebhookOutbox,
+  type WebhookJobSourceData,
+} from '../api-keys/webhook-outbox';
 import { TENANT_FAIR_SCAN_LIMIT, TENANT_FAIR_SCAN_WINDOW, tenantActiveLimitFor } from './tenant-fairness';
 import { dropEndedData, finishedData, keepJobsOf, type KeepJobs } from './ended-jobs';
 import {
@@ -53,6 +61,9 @@ export class Job<T = unknown, R = unknown> {
    * heartbeat, and progress writes are accepted only while the job hash still holds this token.
    */
   _attemptToken?: string;
+
+  /** @internal Lifecycle webhook events whose outbox record the queue already stored. */
+  _webhookOutboxEvents?: Set<string>;
 
   private emitter: EventEmitter;
   private onUpdateHook?: (job: Job<T, R>) => Promise<void> | void;
@@ -256,6 +267,7 @@ export interface IQueueEngine<T = unknown, R = unknown> extends EventEmitter {
   _onJobCompleted?(job: Job<T, R>, result: R): Promise<boolean> | boolean;
   /** Records final failure. Returns false when the job is no longer active (for example, it was cancelled). */
   _onJobFailed?(job: Job<T, R>, err: unknown): Promise<boolean> | boolean;
+  /** Stores one webhook event durably in the queue's outbox and drains it, without failing on a delivery outage. */
   /** Supervises an attempt the worker just started (heartbeat, remote cancel). Returns a stop function. */
   _monitorActiveJob?(job: Job<T, R>): () => void;
   /**
@@ -347,7 +359,8 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
     this.waitingHead = 0;
   }
 
-  async add(name: string, data: T, opts: JobOptions = {}): Promise<Job<T, R>> {
+  async add(name: string, data: T, options: JobOptions = {}): Promise<Job<T, R>> {
+    const { recordCreatedWebhook, ...opts } = options;
     const id = opts.jobId || generateJobId();
     const existing = this.jobs.get(id);
     if (existing) {
@@ -381,6 +394,19 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
     } else {
       this.insertWaitingId(id);
       this.emit('waiting', job);
+    }
+
+    if (recordCreatedWebhook) {
+      const record = buildAddedJobCreatedRecord({
+        jobId: id,
+        data: (data ?? {}) as WebhookJobSourceData & { transientSyncWait?: boolean },
+        status: job.state,
+        createdAt: timestamp,
+      });
+      if (record) {
+        recordMemoryWebhookOutbox(record);
+        await drainMemoryWebhookOutbox();
+      }
     }
 
     return job;
@@ -617,12 +643,39 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
     return true;
   }
 
-  _onJobCompleted(job: Job<T, R>, _result: R): boolean {
-    return this.finishJob(job, 'completed', job.opts?.removeOnComplete);
+  _onJobCompleted(job: Job<T, R>, result: R): boolean {
+    const finished = this.finishJob(job, 'completed', job.opts?.removeOnComplete);
+    if (finished) {
+      this.recordLifecycleWebhook(job, 'job.completed', (result ?? {}) as Record<string, unknown>);
+    }
+    return finished;
   }
 
   _onJobFailed(job: Job<T, R>, _err: unknown): boolean {
-    return this.finishJob(job, 'failed', job.opts?.removeOnFail);
+    const finished = this.finishJob(job, 'failed', job.opts?.removeOnFail);
+    if (finished) {
+      const data = job.data as { originalFilename?: string } | undefined;
+      this.recordLifecycleWebhook(job, 'job.failed', {
+        jobId: job.id,
+        error: job.failedReason,
+        originalFilename: data?.originalFilename,
+      });
+    }
+    return finished;
+  }
+
+  private recordLifecycleWebhook(job: Job<T, R>, event: 'job.completed' | 'job.failed', payload: Record<string, unknown>): void {
+    const record = buildJobWebhookRecord({
+      event,
+      jobId: String(job.id),
+      data: (job.data ?? {}) as WebhookJobSourceData,
+      payload,
+      createdAt: job.finishedOn ?? Date.now(),
+    });
+    if (!record) return;
+    recordMemoryWebhookOutbox(record);
+    markJobWebhookOutboxRecorded(job, event);
+    void drainMemoryWebhookOutbox();
   }
 
   private finishJob(job: Job<T, R>, state: 'completed' | 'failed', keepOpt: boolean | number | KeepJobs | undefined): boolean {

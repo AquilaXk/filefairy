@@ -18,6 +18,7 @@ export const INIT_GRAPH_LUA_SCRIPT = `
 -- ARGV[4]: createdAt timestamp ms
 -- ARGV[5]: milliseconds a graph that never ends is kept: every key of the graph expires then unless the end of the graph
 --          (FORGET_ENDED_GRAPH_LUA_SCRIPT) sets the shorter retention of an ended graph first
+-- ARGV[6]: JSON webhook outbox record of the job.created event ('' when none); stored in <graphKey>:webhook_outbox in the same call
 
 if redis.call('EXISTS', KEYS[1]) == 1 then
   return redis.error_reply('Graph already exists: ' .. ARGV[1])
@@ -25,10 +26,18 @@ end
 
 local nodes = cjson.decode(ARGV[3])
 local fields = cjson.decode(ARGV[2])
+-- Decoded before the first write, so an unreadable record refuses the init instead of storing the graph without its event.
+local createdRecord = nil
+if ARGV[6] ~= '' then
+  createdRecord = cjson.decode(ARGV[6])
+end
 for k, v in pairs(fields) do
   redis.call('HSET', KEYS[1], k, tostring(v))
 end
 redis.call('HSET', KEYS[1], 'graphId', ARGV[1], 'status', 'running', 'completedNodes', '0', 'failedNodes', '0', 'remainingNodes', tostring(#nodes))
+if createdRecord and createdRecord.id then
+  redis.call('HSET', KEYS[1] .. ':webhook_outbox', createdRecord.id, ARGV[6])
+end
 
 local ready = {}
 for _, n in ipairs(nodes) do
@@ -71,6 +80,45 @@ redis.call('HSET', KEYS[2], ARGV[1], cjson.encode(state))
 return 1
 `;
 
+/** Shared outbox write: stores a graph webhook marker in the same script that ends the graph. */
+const GRAPH_WEBHOOK_OUTBOX_LUA = `
+local function recordGraphWebhook(graphKey, event, nowMs)
+  local url = redis.call('HGET', graphKey, 'webhookUrl')
+  local secret = redis.call('HGET', graphKey, 'webhookSecret')
+  if not url or url == '' or not secret or secret == '' then
+    return 0
+  end
+  local gid = redis.call('HGET', graphKey, 'graphId')
+  if not gid or gid == '' then
+    return 0
+  end
+  local owner = redis.call('HGET', graphKey, 'owner') or ''
+  local keyId = redis.call('HGET', graphKey, 'webhookKeyId') or ''
+  local record = {
+    id = 'outbox:graph:' .. gid .. ':' .. event,
+    deliveryId = 'wh_' .. tostring(nowMs) .. '_graph_' .. event,
+    event = event,
+    targetUrl = url,
+    sealedSecret = secret,
+    secretBinding = gid,
+    source = 'graph',
+    sourceId = gid,
+    sourceKey = graphKey,
+    createdAt = tonumber(nowMs),
+    attempts = 0,
+    nextAttemptAt = 0
+  }
+  if owner ~= '' then
+    record.ownerUserId = owner
+  end
+  if keyId ~= '' then
+    record.ownerKeyId = keyId
+  end
+  redis.call('HSET', graphKey .. ':webhook_outbox', record.id, cjson.encode(record))
+  return 1
+end
+`;
+
 /** Shared tail: marks the graph completed when no node can still run. */
 const COMPLETE_WHEN_ALL_TERMINAL = `
 local function allTerminal(nodesKey)
@@ -92,6 +140,7 @@ export const NODE_COMPLETED_LUA_SCRIPT = `
 -- ARGV[5]: engine id ('' for none)  ARGV[6]: engine version ('' for none)  ARGV[7]: warnings JSON array ('' for none)
 -- Returns { applied(0|1), graphStatus, readyNodeIds JSON, accumulatedUnits, reservationId, inputKeys JSON }
 ${COMPLETE_WHEN_ALL_TERMINAL}
+${GRAPH_WEBHOOK_OUTBOX_LUA}
 local graphStatus = redis.call('HGET', KEYS[1], 'status')
 if graphStatus ~= 'running' then
   return { 0, graphStatus or 'missing', '[]', '0' }
@@ -150,6 +199,7 @@ end
 if terminal then
   status = 'completed'
   redis.call('HSET', KEYS[1], 'status', status, 'finishedOn', ARGV[3])
+  recordGraphWebhook(KEYS[1], 'graph.completed', ARGV[3])
 end
 return { 1, status, cjson.encode(ready), tostring(units), redis.call('HGET', KEYS[1], 'reservationId') or '', redis.call('HGET', KEYS[1], 'inputKeys') or '[]' }
 `;
@@ -159,6 +209,7 @@ export const NODE_FAILED_LUA_SCRIPT = `
 -- ARGV[1]: nodeId  ARGV[2]: error message  ARGV[3]: finishedAt ms  ARGV[4]: refusal code of the failure ('' for none)
 -- Returns { applied(0|1), graphStatus, cancelledNodeIds JSON, skippedNodeIds JSON, accumulatedUnits, reservationId, inputKeys JSON }
 ${COMPLETE_WHEN_ALL_TERMINAL}
+${GRAPH_WEBHOOK_OUTBOX_LUA}
 local graphStatus = redis.call('HGET', KEYS[1], 'status')
 if graphStatus ~= 'running' then
   return { 0, graphStatus or 'missing', '[]', '[]' }
@@ -183,6 +234,7 @@ redis.call('HINCRBY', KEYS[1], 'failedNodes', 1)
 
 if (redis.call('HGET', KEYS[1], 'policy') or 'fail_fast') == 'fail_fast' then
   redis.call('HSET', KEYS[1], 'status', 'failed', 'failedReason', ARGV[2], 'finishedOn', ARGV[3], 'remainingNodes', '0')
+  recordGraphWebhook(KEYS[1], 'graph.failed', ARGV[3])
   local cancelled = {}
   local exported = false
   local all = redis.call('HGETALL', KEYS[3])
@@ -236,6 +288,7 @@ end
 if terminal then
   status = 'completed'
   redis.call('HSET', KEYS[1], 'status', status, 'finishedOn', ARGV[3])
+  recordGraphWebhook(KEYS[1], 'graph.completed', ARGV[3])
 end
 return { 1, status, '[]', cjson.encode(skipped), redis.call('HGET', KEYS[1], 'accumulatedUnits') or '0', redis.call('HGET', KEYS[1], 'reservationId') or '', redis.call('HGET', KEYS[1], 'inputKeys') or '[]' }
 `;

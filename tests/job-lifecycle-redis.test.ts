@@ -13,6 +13,7 @@ import {
   COMPLETION_COMMIT_MAX_ATTEMPTS,
 } from '../src/lib/queue/bullmq-engine';
 import { COMPLETE_JOB_LUA_SCRIPT } from '../src/lib/queue/lua-scripts';
+import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
 import { luaScriptSha1 } from '../src/lib/queue/eval-lua';
 import {
   processConversionJob,
@@ -445,10 +446,23 @@ describe.skipIf(!REDIS_URL)('Job lifecycle safety on a real Redis server', () =>
     });
 
     it('runs the stalled sweep from the worker and emits failed for exhausted jobs', async () => {
-      const deadWorkerSide = connect('stalled-worker');
-      const job = await deadWorkerSide.add('convert', { payload: 'orphaned' }, { attempts: 1 });
+      const deadWorkerSide = connect<Record<string, unknown>>('stalled-worker');
+      const job = await deadWorkerSide.add(
+        'convert',
+        {
+          payload: 'orphaned',
+          originalFilename: 'orphaned.csv',
+          userId: 'user_stalled_outbox',
+          webhookUrl: 'https://hooks.example.com/stalled',
+          webhookSecret: 'whsec_stalled',
+          webhookKeyId: 'key_stalled',
+        },
+        { attempts: 1 }
+      );
       await deadWorkerSide._popNextWaiting();
       await admin.del(keyOf('stalled-worker', `heartbeat:${job.id}`));
+      // The delivery queue is down, so the job.failed webhook stays in the outbox the sweep script wrote.
+      const enqueue = vi.spyOn(webhookDispatcher, 'enqueueDelivery').mockRejectedValue(new Error('webhook queue down'));
 
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
       const liveWorkerSide = connect('stalled-worker');
@@ -461,6 +475,21 @@ describe.skipIf(!REDIS_URL)('Job lifecycle safety on a real Redis server', () =>
       expect(failedJob.id).toBe(job.id);
       expect(failedJob.state).toBe('failed');
       expect(err.message).toBe(STALLED_REASON);
+
+      const outbox = await admin.hgetall(`${keyOf('stalled-worker', `job:${job.id}`)}:webhook_outbox`);
+      expect(Object.values(outbox).map((raw) => JSON.parse(raw))).toEqual([
+        expect.objectContaining({
+          event: 'job.failed',
+          sourceId: job.id,
+          targetUrl: 'https://hooks.example.com/stalled',
+          ownerUserId: 'user_stalled_outbox',
+          ownerKeyId: 'key_stalled',
+          payload: { jobId: job.id, error: STALLED_REASON, originalFilename: 'orphaned.csv' },
+          attempts: 1,
+        }),
+      ]);
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(enqueue.mock.calls[0][1]).toBe('job.failed');
 
       await worker.close();
     });

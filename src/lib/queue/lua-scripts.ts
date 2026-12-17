@@ -70,13 +70,20 @@ export const ADD_JOB_LUA_SCRIPT = `
 -- ARGV[6]: userId (empty string if none)
 -- ARGV[7]: eventsChannel ({queue}:events)
 -- ARGV[8]: jobEventsChannel ({queue}:job:{id}:events)
--- ARGV[9..N]: flat key-value pairs for HSET
+-- ARGV[9]: JSON webhook outbox record of the job.created event ('' when none); stored in the same call as the job
+-- ARGV[10..N]: flat key-value pairs for HSET
 
 if redis.call('EXISTS', KEYS[1]) == 1 then
   return { 0, redis.call('HGETALL', KEYS[1]) }
 end
 
-for i = 9, #ARGV, 64 do
+-- Decoded before the first write, so a record that cannot be read refuses the add instead of storing the job without its event.
+local outboxRecord = nil
+if ARGV[9] ~= '' then
+  outboxRecord = cjson.decode(ARGV[9])
+end
+
+for i = 10, #ARGV, 64 do
   local last = math.min(#ARGV, i + 63)
   if (last - i + 1) % 2 == 1 then
     last = last - 1
@@ -84,6 +91,10 @@ for i = 9, #ARGV, 64 do
   if last >= i then
     redis.call('HSET', KEYS[1], unpack(ARGV, i, last))
   end
+end
+
+if outboxRecord and outboxRecord.id then
+  redis.call('HSET', KEYS[1] .. ':webhook_outbox', outboxRecord.id, ARGV[9])
 end
 
 if ARGV[2] == '1' then
@@ -403,6 +414,7 @@ export const COMPLETE_JOB_LUA_SCRIPT = `
 -- ARGV[4]: attemptsMade
 -- ARGV[5]: '1' to delete the job hash (removeOnComplete)
 -- ARGV[6]: attempt token of the caller
+-- ARGV[7]: JSON webhook outbox record for the completion ('' when none)
 -- Returns 1 after moving the job from active to completed, or 0 when it is no longer active
 -- or another attempt owns it. A retry by the attempt that already completed the job also
 -- returns 1, so a commit whose reply was lost is not reported as refused.
@@ -418,6 +430,12 @@ end
 local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':active')
 redis.call('SREM', KEYS[2], ARGV[1])
 redis.call('DEL', KEYS[4])
+if ARGV[7] and ARGV[7] ~= '' then
+  local outboxRecord = cjson.decode(ARGV[7])
+  if outboxRecord and outboxRecord.id then
+    redis.call('HSET', KEYS[1] .. ':webhook_outbox', outboxRecord.id, ARGV[7])
+  end
+end
 if ARGV[5] == '1' then
   syncByState(queuePrefix, KEYS[1], ARGV[1], 'active', nil)
   redis.call('ZREM', KEYS[3] .. ':by_time', ARGV[1])
@@ -446,6 +464,7 @@ export const FAIL_JOB_LUA_SCRIPT = `
 -- ARGV[8]: error class of a typed failure, or '' for an untyped one
 -- ARGV[9]: HTTP status of a typed failure, or ''
 -- ARGV[10]: refusal code of the failure's error class, or '' (absent from a caller older than the field)
+-- ARGV[11]: JSON webhook outbox record for the failure ('' when none)
 -- Returns 1 after moving the job from active to failed, or 0 when it is no longer active
 -- or another attempt owns it.
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
@@ -455,6 +474,12 @@ end
 local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':active')
 redis.call('SREM', KEYS[2], ARGV[1])
 redis.call('DEL', KEYS[4])
+if ARGV[11] and ARGV[11] ~= '' then
+  local outboxRecord = cjson.decode(ARGV[11])
+  if outboxRecord and outboxRecord.id then
+    redis.call('HSET', KEYS[1] .. ':webhook_outbox', outboxRecord.id, ARGV[11])
+  end
+end
 if ARGV[6] == '1' then
   syncByState(queuePrefix, KEYS[1], ARGV[1], 'active', nil)
   redis.call('ZREM', KEYS[3] .. ':by_time', ARGV[1])
@@ -553,7 +578,41 @@ export const RECOVER_STALLED_JOBS_LUA_SCRIPT = `
 -- Active jobs without a live heartbeat lost their worker. The stalled attempt counts as made:
 -- the job returns to waiting while attempts remain, otherwise it fails.
 -- Returns { requeued ids, failed ids }.
+-- A job that fails here is recorded for its webhook in the same call: the job.failed record goes to <jobKey>:webhook_outbox,
+-- the hash the completion and failure scripts write, so a sweeper that dies right after this call leaves the event to the relay.
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
+local function stringOrNil(value)
+  if type(value) == 'string' then return value end
+  return nil
+end
+
+-- The JSON outbox record of the job.failed webhook of a stalled job, or nil when its data names no webhook URL. The payload
+-- holds the raw fields; the relay masks it before delivery. The secret in the data is already sealed for the job id.
+local function stalledFailureRecord(jobKey, jobId, reason, finishedOn)
+  local rawData = redis.call('HGET', jobKey, 'data')
+  if not rawData or not string.find(rawData, '"webhookUrl"', 1, true) then return nil end
+  local ok, data = pcall(cjson.decode, rawData)
+  if not ok or type(data) ~= 'table' then return nil end
+  local targetUrl = stringOrNil(data.webhookUrl)
+  if not targetUrl or targetUrl == '' then return nil end
+  local createdAt = tonumber(finishedOn) or 0
+  return cjson.encode({
+    id = 'outbox:job:' .. jobId .. ':job.failed',
+    deliveryId = 'wh_' .. finishedOn .. '_' .. jobId,
+    event = 'job.failed',
+    targetUrl = targetUrl,
+    payload = { jobId = jobId, error = reason, originalFilename = stringOrNil(data.originalFilename) },
+    sealedSecret = stringOrNil(data.webhookSecret) or '',
+    secretBinding = jobId,
+    ownerUserId = stringOrNil(data.userId),
+    ownerKeyId = stringOrNil(data.webhookKeyId),
+    source = 'job',
+    sourceId = jobId,
+    createdAt = createdAt,
+    attempts = 0,
+    nextAttemptAt = 0
+  })
+end
 local queuePrefix = queuePrefixFromSuffixKey(KEYS[1], ':active')
 local requeued = {}
 local failed = {}
@@ -604,6 +663,10 @@ for _, jobId in ipairs(activeIds) do
         redis.call('SADD', KEYS[3], jobId)
         redis.call('ZADD', KEYS[3] .. ':by_time', tonumber(ARGV[1]) or 0, jobId)
         syncByState(queuePrefix, jobKey, jobId, 'active', 'failed')
+        local outboxRecord = stalledFailureRecord(jobKey, jobId, ARGV[2], ARGV[1])
+        if outboxRecord then
+          redis.call('HSET', jobKey .. ':webhook_outbox', 'outbox:job:' .. jobId .. ':job.failed', outboxRecord)
+        end
         table.insert(failed, jobId)
       end
     end

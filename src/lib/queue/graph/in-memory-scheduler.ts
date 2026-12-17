@@ -21,6 +21,7 @@ import { graphInputKeys } from './input-cleanup';
 import { maskTaskRecords } from './sealed-nodes';
 import { SOURCE_OPERATIONS } from '../../jobs/graph-operations';
 import { maskServerText } from '../../security/server-paths';
+import { emitJobCreatedWebhook } from '../../api-keys/webhook-outbox';
 import { finishGraph, type EndedGraph, type GraphEnd } from './graph-end';
 
 /** Node states from which a node can still complete or fail. */
@@ -108,7 +109,6 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     await this.queueReadyNodes(graphId);
     if (meta.reservationId) await leaseToHandedOffWork(meta.reservationId);
     if (meta.webhookUrl) {
-      const { emitJobCreatedWebhook } = await import('../../api-keys/webhook-dispatcher');
       await emitJobCreatedWebhook({
         jobId: graphId,
         graphId,

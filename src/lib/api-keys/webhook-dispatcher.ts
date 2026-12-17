@@ -20,6 +20,9 @@ import {
   type IQueueEngine,
   type Job,
 } from '../queue/bullmq-engine';
+import { MISSING_WEBHOOK_SECRET_REASON, setWebhookOutboxHandler } from './webhook-outbox';
+
+export { MISSING_WEBHOOK_SECRET_REASON };
 
 /**
  * How long a dead letter is kept after its delivery failed: 30 days, within the 2 to 90 days for which webhook delivery
@@ -31,9 +34,6 @@ export const WEBHOOK_DLQ_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 function isDlqEntryExpired(entry: WebhookDlqEntry, now: number): boolean {
   return !(entry.failedAt > now - WEBHOOK_DLQ_RETENTION_MS);
 }
-
-/** DLQ reason for events that were not sent because no signing secret is configured. */
-export const MISSING_WEBHOOK_SECRET_REASON = 'missing_webhook_secret';
 
 export type WebhookEvent =
   | 'conversion.completed'
@@ -1316,6 +1316,29 @@ export class WebhookDispatcher {
 
 export const webhookDispatcher = new WebhookDispatcher();
 
+setWebhookOutboxHandler({
+  enqueue: (record, secret) =>
+    webhookDispatcher.enqueueDelivery(record.targetUrl, record.event, record.payload ?? {}, secret, {
+      ownerUserId: record.ownerUserId,
+      ownerKeyId: record.ownerKeyId,
+    }),
+  deadLetter: (record, secret, errorMessage, retryCount) =>
+    webhookDispatcher.saveToDlq({
+      id: `dlq_${record.deliveryId}`,
+      originalDeliveryId: record.deliveryId,
+      targetUrl: record.targetUrl,
+      event: record.event,
+      payload: record.payload ?? {},
+      secret,
+      failedAt: Date.now(),
+      errorMessage,
+      retryCount,
+      status: 'failed',
+      ownerUserId: record.ownerUserId,
+      ownerKeyId: record.ownerKeyId,
+    }),
+});
+
 export function verifySignatureWithDualSecrets(
   bodyString: string,
   signatureHeader: string,
@@ -1377,68 +1400,4 @@ export function verifyStandardSignatureWithDualSecrets(
     secondarySecret,
     toleranceSeconds
   );
-}
-
-export interface JobCreatedWebhookParams {
-  jobId: string;
-  status: string;
-  sourceFormat?: string;
-  targetFormat?: string;
-  originalFilename?: string;
-  createdAt: number;
-  graphId?: string;
-  tag?: string;
-  webhookUrl?: string;
-  webhookSecret?: string;
-  ownerUserId?: string;
-  ownerKeyId?: string;
-}
-
-/**
- * Enqueues a `job.created` webhook delivery once an async or graph job is persisted.
- * Records a DLQ entry when a webhook URL is set without a signing secret, and logs queue failures without rejecting.
- */
-export async function emitJobCreatedWebhook(params: JobCreatedWebhookParams): Promise<void> {
-  if (!params.webhookUrl) return;
-  const payload: Record<string, unknown> = {
-    jobId: params.jobId,
-    status: params.status,
-    createdAt: params.createdAt,
-    ...(params.sourceFormat ? { sourceFormat: params.sourceFormat } : {}),
-    ...(params.targetFormat ? { targetFormat: params.targetFormat } : {}),
-    ...(params.originalFilename ? { originalFilename: params.originalFilename } : {}),
-    ...(params.graphId ? { graphId: params.graphId } : {}),
-    ...(params.tag ? { tag: params.tag } : {}),
-  };
-  if (!params.webhookSecret) {
-    console.warn(`[WebhookDispatcher] Skipping job.created webhook for job ${params.jobId}: missing webhookSecret`);
-    const deliveryId = `wh_missing_secret_${params.jobId}_${Date.now()}`;
-    await webhookDispatcher
-      .saveToDlq({
-        id: `dlq_${deliveryId}`,
-        originalDeliveryId: deliveryId,
-        targetUrl: params.webhookUrl,
-        event: 'job.created',
-        payload,
-        secret: '',
-        failedAt: Date.now(),
-        errorMessage: MISSING_WEBHOOK_SECRET_REASON,
-        retryCount: 0,
-        status: 'failed',
-        ownerUserId: params.ownerUserId,
-      })
-      .catch(() => {});
-    return;
-  }
-  try {
-    await webhookDispatcher.enqueueDelivery(
-      params.webhookUrl,
-      'job.created',
-      payload,
-      params.webhookSecret,
-      { ownerUserId: params.ownerUserId, ownerKeyId: params.ownerKeyId }
-    );
-  } catch (err) {
-    console.error(`[WebhookDispatcher] Failed to enqueue job.created webhook for job ${params.jobId}:`, err);
-  }
 }

@@ -33,6 +33,7 @@ export const REDIS_TEST_SUITES = [
   'tests/auth-token-store-redis.test.ts',
   'tests/mail-budget-redis.test.ts',
   'tests/webhook-rotated-secret-jobs.test.ts',
+  'tests/webhook-outbox-redis.test.ts',
   'tests/account-file-history-redis.test.ts',
   'tests/graph-user-index-redis.test.ts',
   'tests/graph-ended-node-jobs-redis.test.ts',

@@ -2,13 +2,16 @@ import { redisKeyStore } from '../../api-keys/redis-key-store';
 import type { ChargeNote } from '../../api-keys/types';
 import { minuteSurcharge } from '../../billing/credits';
 import { EXPORT_OPERATIONS, SOURCE_OPERATIONS, STORAGE_IMPORT_OPERATIONS } from '../../jobs/graph-operations';
-import { webhookDispatcher } from '../../api-keys/webhook-dispatcher';
+import {
+  buildGraphWebhookRecord,
+  drainMemoryWebhookOutbox,
+  recordMemoryWebhookOutbox,
+} from '../../api-keys/webhook-outbox';
 import { storageProvider } from '../../storage';
 import { formatOfFilename, recordGraphOutputsInHistory } from './graph-history';
 import { releaseInputHolds } from './input-cleanup';
 import type { GraphExecutionState } from './scheduler-types';
-import { namedJobFields } from '../../jobs/named-task-report';
-import { graphJobWarnings } from './graph-result';
+import { graphWebhookPayload } from './graph-webhook';
 
 /** How a graph ended: completed, failed for a reason, or cancelled. */
 export type GraphOutcome = { status: 'completed' } | { status: 'failed'; error: string } | { status: 'cancelled' };
@@ -51,6 +54,8 @@ export interface EndedGraph {
   readState: () => Promise<GraphExecutionState | undefined>;
   /** Empties the webhook secret of the state and lets the state go `endedJobRetentionMs` after now, as its node jobs go. */
   forget: () => Promise<void>;
+  /** Records the end webhook in the scheduler's durable outbox and drains it; the memory outbox is used when absent. */
+  recordWebhook?: (state: GraphExecutionState, outcome: GraphOutcome) => Promise<void>;
 }
 
 /** How often the state of an ended graph is read before the end goes on without it. */
@@ -160,30 +165,26 @@ async function orLogged<T>(graphId: string, failure: string, step: () => Promise
   }
 }
 
-/** Enqueues one delivery of a graph's webhook and logs if the queue could not accept it. */
-async function logUndelivered(state: GraphExecutionState, event: string, delivery: Promise<unknown>): Promise<void> {
-  const failed = `[GraphScheduler] The ${event} webhook of graph ${state.graphId} (reservation ${state.reservationId ?? 'none'}) could not be enqueued`;
-  try {
-    await delivery;
-  } catch (err) {
-    console.error(`${failed}:`, err);
-  }
-}
-
-/** Tells the graph's webhook that it completed or failed; a cancel was asked for by the owner, so it is not announced. */
+/** Records the graph end webhook in the memory outbox and drains it; a cancel was asked for by the owner, so it is not announced. */
 async function notifyWebhook(state: GraphExecutionState, outcome: GraphOutcome): Promise<void> {
-  const { graphId, nodes, webhookUrl, webhookSecret } = state;
+  if (outcome.status === 'cancelled') return;
+  const { webhookUrl, webhookSecret } = state;
   if (!webhookUrl || !webhookSecret) return;
-  const owner = { ownerUserId: state.ownerUserId, ownerKeyId: state.webhookKeyId };
-  const warnings = graphJobWarnings(state);
-  const warningFields = warnings.length > 0 ? { warnings } : {};
-  if (outcome.status === 'completed') {
-    const payload = { jobId: graphId, status: 'completed', graphId, nodes, ...warningFields, ...(state.namedTasks ? namedJobFields(state) : {}) };
-    await logUndelivered(state, 'graph.completed', webhookDispatcher.enqueueDelivery(webhookUrl, 'graph.completed', payload, webhookSecret, owner));
-  } else if (outcome.status === 'failed') {
-    const payload = { jobId: graphId, status: 'failed', error: outcome.error, graphId, nodes, ...warningFields, ...(state.namedTasks ? namedJobFields(state) : {}) };
-    await logUndelivered(state, 'graph.failed', webhookDispatcher.enqueueDelivery(webhookUrl, 'graph.failed', payload, webhookSecret, owner));
-  }
+  const payload = graphWebhookPayload(state, outcome);
+  if (!payload) return;
+  const record = buildGraphWebhookRecord({
+    graphId: state.graphId,
+    event: outcome.status === 'completed' ? 'graph.completed' : 'graph.failed',
+    targetUrl: webhookUrl,
+    payload,
+    secret: webhookSecret,
+    ownerUserId: state.ownerUserId,
+    ownerKeyId: state.webhookKeyId,
+    createdAt: state.finishedAt ?? Date.now(),
+  });
+  if (!record) return;
+  recordMemoryWebhookOutbox(record);
+  await drainMemoryWebhookOutbox();
 }
 
 /**
@@ -226,7 +227,10 @@ export async function finishGraph<T>(
   if (state && end.outcome.status === 'completed' && !state.transientSyncWait) {
     await orLogged(graph.graphId, 'its outputs could not be recorded in the file history', () => recordGraphOutputsInHistory(state));
   }
-  if (state) await notifyWebhook(state, end.outcome);
+  if (state) {
+    const recordEndWebhook = graph.recordWebhook ?? notifyWebhook;
+    await orLogged(graph.graphId, 'its webhook could not be recorded in the outbox', () => recordEndWebhook(state, end.outcome));
+  }
   const purgeUnpaidResults = end.outcome.status !== 'completed' && end.reservation.kind === 'rollback';
   await removeGraphFiles(graph.graphId, graph.inputKeys, purgeUnpaidResults);
   await orLogged(graph.graphId, 'its state could not be set to expire', graph.forget);

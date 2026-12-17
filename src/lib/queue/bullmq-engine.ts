@@ -50,6 +50,15 @@ import {
 } from './ended-jobs';
 import { failedTelemetryFieldsFromPayload } from './job-telemetry';
 import { evalQueueLua } from './eval-lua';
+import {
+  buildAddedJobCreatedRecord,
+  buildJobWebhookRecord,
+  drainRedisWebhookOutbox,
+  jobWebhookOutboxKey,
+  markJobWebhookOutboxRecorded,
+  type WebhookJobSourceData,
+  type WebhookOutboxRecord,
+} from '../api-keys/webhook-outbox';
 import { TENANT_FAIR_SCAN_LIMIT, TENANT_FAIR_SCAN_WINDOW, tenantActiveLimitFor } from './tenant-fairness';
 import { QueueUnavailableError } from '../types';
 import {
@@ -123,6 +132,18 @@ export {
   type UserJobsOptions,
   type WorkerOptions,
 } from './bullmq-in-memory';
+/** What `DistributedBullMQAdapter.add` works out before it stores a job: ids, clocks, the queue score and the outbox request. */
+interface AddPlan {
+  id: string;
+  userId: string;
+  userJobsKey: string;
+  now: number;
+  isDelayed: boolean;
+  delayUntil: number;
+  priorityScore: number;
+  recordCreatedWebhook: boolean;
+}
+
 export interface RedisConnectionOptions {
   host?: string;
   port?: number;
@@ -540,95 +561,134 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     return job;
   }
 
-  async add(name: string, data: T, opts: JobOptions = {}): Promise<Job<T, R>> {
-    if (this.redisClient) {
-      await this.assertRedisConnected();
-      const redis = this.redisClient;
-      const id = opts.jobId || generateJobId();
-      const rawUserId = (data as { transientSyncWait?: unknown; userId?: unknown })?.userId; const userId = !(data as { transientSyncWait?: unknown })?.transientSyncWait && rawUserId ? String(rawUserId) : '';
-      const userJobsKey = userId ? this.getUserJobsKey(userId) : '';
-      const now = getMonotonicPriorityTimestamp();
-      const isDelayed = Boolean(opts.delay && opts.delay > 0);
+  async add(name: string, data: T, options: JobOptions = {}): Promise<Job<T, R>> {
+    // The flag asks for the job.created record; it is not part of the stored job.
+    const { recordCreatedWebhook, ...opts } = options;
+    if (!this.redisClient) {
+      return this.memoryFallback.add(name, data, options);
+    }
+    await this.assertRedisConnected();
+    const id = opts.jobId || generateJobId();
+    const rawUserId = (data as { transientSyncWait?: unknown; userId?: unknown })?.userId; const userId = !(data as { transientSyncWait?: unknown })?.transientSyncWait && rawUserId ? String(rawUserId) : '';
+    const now = getMonotonicPriorityTimestamp();
+    const isDelayed = Boolean(opts.delay && opts.delay > 0);
+    const plan: AddPlan = {
+      id,
+      userId,
+      userJobsKey: userId ? this.getUserJobsKey(userId) : '',
+      now,
+      isDelayed,
       // The delay counts from the wall clock. `now` is the priority clock, which runs ahead of it after a burst of adds and
       // would push the due time out by the same amount.
-      const delayUntil = isDelayed ? Date.now() + opts.delay! : 0;
-      const priorityScore = calculateJobPriorityScore(opts.priority, now);
+      delayUntil: isDelayed ? Date.now() + opts.delay! : 0,
+      priorityScore: calculateJobPriorityScore(opts.priority, now),
+      recordCreatedWebhook: Boolean(recordCreatedWebhook),
+    };
+    return typeof this.redisClient.eval === 'function'
+      ? this.addWithScript(this.redisClient, name, data, opts, plan)
+      : this.addWithPlainCommands(this.redisClient, name, data, opts, plan);
+  }
 
-      if (typeof this.redisClient.eval === 'function') {
-        const jobInstance = new Job<T, R>(id, name, data, opts, this, this.persistenceHooks);
-        const hash = this.jobToHash(jobInstance);
-        const flatHash: string[] = [];
-        for (const [k, v] of Object.entries(hash)) {
-          flatHash.push(k, v);
-        }
-
-        const res = (await this.redisOp(() =>
-          evalQueueLua(
-            redis,
-            ADD_JOB_LUA_SCRIPT,
-            4,
-            this.getJobKey(id),
-            this.waitingKey,
-            this.delayedKey,
-            userJobsKey || `${this.keyPrefix}{${this.name}}:user_jobs:none`,
-            id,
-            isDelayed ? '1' : '0',
-            String(delayUntil),
-            String(priorityScore),
-            String(now),
-            userId,
-            this.eventsChannel,
-            this.getJobEventsChannel(id),
-            ...flatHash
-          )
-        )) as [number, string[]?];
-
-        if (Array.isArray(res) && res[0] === 0 && res[1]) {
-          return this.hashToJob(flatHashToRecord(res[1]));
-        }
-
-        const job = this.hashToJob(hash);
-        if (!isDelayed) {
-          this.emit('waiting', job);
-        }
-        return job;
-      } else {
-        // Fallback for mock Redis without eval
-        if (opts.jobId) {
-          try {
-            const existingRaw = await this.redisClient.hgetall(this.getJobKey(id));
-            if (existingRaw && Object.keys(existingRaw).length > 0) {
-              return this.hashToJob(existingRaw);
-            }
-          } catch {}
-        }
-
-        const job = new Job<T, R>(id, name, data, opts, this, this.persistenceHooks);
-        const hash = this.jobToHash(job);
-        await this.redisOp(() => redis.hset(this.getJobKey(id), hash));
-
-        if (isDelayed) {
-          if (typeof redis.zadd === 'function') {
-            await this.redisOp(() => redis.zadd(this.delayedKey, delayUntil, id));
-          }
-        } else {
-          if (typeof redis.zadd === 'function') {
-            await this.redisOp(() => redis.zadd(this.waitingKey, priorityScore, id));
-          } else if (typeof redis.rpush === 'function') {
-            await this.redisOp(() => redis.rpush(this.waitingKey, id));
-          }
-          await this.publishEvent({ event: 'waiting', jobId: id });
-        }
-
-        if (userId && typeof redis.zadd === 'function') {
-          await this.redisOp(() => redis.zadd(userJobsKey, now, id));
-        }
-
-        this.emit('waiting', job);
-        return job;
-      }
+  /** Stores a job and its job.created outbox record in one `ADD_JOB_LUA_SCRIPT` call. */
+  private async addWithScript(redis: Redis, name: string, data: T, opts: JobOptions, plan: AddPlan): Promise<Job<T, R>> {
+    const { id } = plan;
+    const jobInstance = new Job<T, R>(id, name, data, opts, this, this.persistenceHooks);
+    const hash = this.jobToHash(jobInstance);
+    const flatHash: string[] = [];
+    for (const [k, v] of Object.entries(hash)) {
+      flatHash.push(k, v);
     }
-    return this.memoryFallback.add(name, data, opts);
+    const createdRecord = plan.recordCreatedWebhook ? this.createdWebhookRecord(jobInstance, plan.isDelayed) : null;
+
+    const res = (await this.redisOp(() =>
+      evalQueueLua(
+        redis,
+        ADD_JOB_LUA_SCRIPT,
+        4,
+        this.getJobKey(id),
+        this.waitingKey,
+        this.delayedKey,
+        plan.userJobsKey || `${this.keyPrefix}{${this.name}}:user_jobs:none`,
+        id,
+        plan.isDelayed ? '1' : '0',
+        String(plan.delayUntil),
+        String(plan.priorityScore),
+        String(plan.now),
+        plan.userId,
+        this.eventsChannel,
+        this.getJobEventsChannel(id),
+        createdRecord ? JSON.stringify(createdRecord) : '',
+        ...flatHash
+      )
+    )) as [number, string[]?];
+
+    if (Array.isArray(res) && res[0] === 0 && res[1]) {
+      return this.hashToJob(flatHashToRecord(res[1]));
+    }
+
+    const job = this.hashToJob(hash);
+    if (!plan.isDelayed) {
+      this.emit('waiting', job);
+    }
+    if (createdRecord) {
+      await drainRedisWebhookOutbox(redis, jobWebhookOutboxKey(this.getJobKey(id)));
+    }
+    return job;
+  }
+
+  /** Fallback for a mock Redis without `eval`: the same writes as separate commands (not atomic). */
+  private async addWithPlainCommands(redis: Redis, name: string, data: T, opts: JobOptions, plan: AddPlan): Promise<Job<T, R>> {
+    const { id } = plan;
+    if (opts.jobId) {
+      try {
+        const existingRaw = await redis.hgetall(this.getJobKey(id));
+        if (existingRaw && Object.keys(existingRaw).length > 0) {
+          return this.hashToJob(existingRaw);
+        }
+      } catch {}
+    }
+
+    const job = new Job<T, R>(id, name, data, opts, this, this.persistenceHooks);
+    const hash = this.jobToHash(job);
+    await this.redisOp(() => redis.hset(this.getJobKey(id), hash));
+    const createdRecord = plan.recordCreatedWebhook ? this.createdWebhookRecord(job, plan.isDelayed) : null;
+    const outboxKey = jobWebhookOutboxKey(this.getJobKey(id));
+    if (createdRecord) {
+      await this.redisOp(() => redis.hset(outboxKey, createdRecord.id, JSON.stringify(createdRecord)));
+    }
+
+    if (plan.isDelayed) {
+      if (typeof redis.zadd === 'function') {
+        await this.redisOp(() => redis.zadd(this.delayedKey, plan.delayUntil, id));
+      }
+    } else {
+      if (typeof redis.zadd === 'function') {
+        await this.redisOp(() => redis.zadd(this.waitingKey, plan.priorityScore, id));
+      } else if (typeof redis.rpush === 'function') {
+        await this.redisOp(() => redis.rpush(this.waitingKey, id));
+      }
+      await this.publishEvent({ event: 'waiting', jobId: id });
+    }
+
+    if (plan.userId && typeof redis.zadd === 'function') {
+      await this.redisOp(() => redis.zadd(plan.userJobsKey, plan.now, id));
+    }
+
+    this.emit('waiting', job);
+    if (createdRecord) {
+      await drainRedisWebhookOutbox(redis, outboxKey);
+    }
+    return job;
+  }
+
+  /** The job.created outbox record of a job being added, built from its stored data (its secret is sealed for the job id). */
+  private createdWebhookRecord(job: Job<T, R>, isDelayed: boolean): WebhookOutboxRecord | null {
+    return buildAddedJobCreatedRecord({
+      jobId: job.id,
+      data: (job.data ?? {}) as WebhookJobSourceData & { transientSyncWait?: boolean },
+      status: isDelayed ? 'delayed' : 'waiting',
+      createdAt: job.timestamp,
+    });
   }
 
   async getJob(id: string): Promise<Job<T, R> | undefined> {
@@ -982,11 +1042,37 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     }
   }
 
+  private completionWebhookRecord(job: Job<T, R>, result: R): WebhookOutboxRecord | undefined {
+    return buildJobWebhookRecord({
+      event: 'job.completed',
+      jobId: String(job.id),
+      data: (job.data ?? {}) as WebhookJobSourceData,
+      payload: (result ?? {}) as Record<string, unknown>,
+      createdAt: job.finishedOn ?? Date.now(),
+    }) ?? undefined;
+  }
+
+  private failureWebhookRecord(job: Job<T, R>): WebhookOutboxRecord | undefined {
+    const data = job.data as WebhookJobSourceData | undefined;
+    return buildJobWebhookRecord({
+      event: 'job.failed',
+      jobId: String(job.id),
+      data: (data ?? {}) as WebhookJobSourceData,
+      payload: {
+        jobId: job.id,
+        error: job.failedReason,
+        originalFilename: data?.originalFilename,
+      },
+      createdAt: job.finishedOn ?? Date.now(),
+    }) ?? undefined;
+  }
+
   async _onJobCompleted(job: Job<T, R>, result: R): Promise<boolean> {
     const client = this.redisClient;
     if (!client || !this.redisConnected) {
       return this.memoryFallback._onJobCompleted(job, result);
     }
+    const webhookRecord = this.completionWebhookRecord(job, result);
     const finishedOn = String(job.finishedOn || Date.now());
     const returnValue = result === undefined ? '' : JSON.stringify(result);
     const keep = keepJobsOf(job.opts?.removeOnComplete);
@@ -1004,13 +1090,18 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         const committed = await evalQueueLua(
           client, COMPLETE_JOB_LUA_SCRIPT, 4,
           this.getJobKey(job.id), this.activeKey, this.completedKey, this.getHeartbeatKey(job.id),
-          job.id, finishedOn, returnValue, String(job.attemptsMade), keep.count === 0 ? '1' : '0', job._attemptToken ?? ''
+          job.id, finishedOn, returnValue, String(job.attemptsMade), keep.count === 0 ? '1' : '0', job._attemptToken ?? '',
+          webhookRecord ? JSON.stringify(webhookRecord) : ''
         );
         if (Number(committed) !== 1) {
           console.warn(
             `[DistributedBullMQAdapter:${this.name}] Discarded completion of job ${job.id}: this attempt no longer owns it.`
           );
           return false;
+        }
+        if (webhookRecord) {
+          markJobWebhookOutboxRecorded(job, 'job.completed');
+          await drainRedisWebhookOutbox(client, jobWebhookOutboxKey(this.getJobKey(job.id)));
         }
         await this.publishEvent({ event: 'completed', jobId: job.id, result });
         await this.keepEndedJobs(job, 'completed', keep);
@@ -1031,6 +1122,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     if (!this.redisClient || !this.redisConnected) {
       return this.memoryFallback._onJobFailed(job, err);
     }
+    const webhookRecord = this.failureWebhookRecord(job);
     const keep = keepJobsOf(job.opts?.removeOnFail);
     try {
       const committed = await evalQueueLua(
@@ -1038,13 +1130,18 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         this.getJobKey(job.id), this.activeKey, this.failedKey, this.getHeartbeatKey(job.id),
         job.id, String(job.finishedOn || Date.now()), job.failedReason ?? '', JSON.stringify(job.stacktrace || []),
         String(job.attemptsMade), keep.count === 0 ? '1' : '0', job._attemptToken ?? '',
-        job.failedCode ?? '', String(job.failedStatus ?? ''), job.failedRefusalCode ?? ''
+        job.failedCode ?? '', String(job.failedStatus ?? ''), job.failedRefusalCode ?? '',
+        webhookRecord ? JSON.stringify(webhookRecord) : ''
       );
       if (Number(committed) !== 1) {
         console.warn(
           `[DistributedBullMQAdapter:${this.name}] Discarded failure of job ${job.id}: it is no longer active.`
         );
         return false;
+      }
+      if (webhookRecord) {
+        markJobWebhookOutboxRecorded(job, 'job.failed');
+        await drainRedisWebhookOutbox(this.redisClient, jobWebhookOutboxKey(this.getJobKey(job.id)));
       }
       await this.publishEvent({ event: 'failed', jobId: job.id, error: job.failedReason, failedCode: job.failedCode, failedStatus: job.failedStatus, failedRefusalCode: job.failedRefusalCode });
       await this.keepEndedJobs(job, 'failed', keep);
@@ -1133,6 +1230,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     }
 
     const failedJobs: Job<T, R>[] = [];
+    const outboxKeys: string[] = [];
     if (failedIds.length > 0) {
       const resolvedJobs = this.redisClient
         ? (await readJobHashes(this.redisClient, failedIds.map((id) => this.getJobKey(id)))).map((hash) =>
@@ -1146,10 +1244,19 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
           console.error(`[DistributedBullMQAdapter:${this.name}] Stalled job ${jobId} vanished before DLQ transfer.`);
           continue;
         }
+        // The sweep script stored the job.failed webhook record in the same call that failed the job.
+        const webhookData = job.data as WebhookJobSourceData | undefined;
+        if (typeof webhookData?.webhookUrl === 'string' && webhookData.webhookUrl !== '') {
+          markJobWebhookOutboxRecorded(job, 'job.failed');
+          outboxKeys.push(jobWebhookOutboxKey(this.getJobKey(jobId)));
+        }
         await this.moveToDlq(job, STALLED_JOB_FAILURE_REASON);
         await this.keepEndedJobs(job, 'failed', keepJobsOf(job.opts?.removeOnFail));
         failedJobs.push(job);
         await this.publishEvent({ event: 'failed', jobId: job.id, error: STALLED_JOB_FAILURE_REASON });
+      }
+      for (const outboxKey of outboxKeys) {
+        await drainRedisWebhookOutbox(client, outboxKey);
       }
     }
     if (failedJobs.length > 0) {

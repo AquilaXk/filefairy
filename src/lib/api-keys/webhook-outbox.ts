@@ -1,0 +1,615 @@
+import crypto from 'node:crypto';
+import type Redis from 'ioredis';
+import { scanClusterSafe } from '../redis/cluster-ops';
+import { redactForOutput, redactText } from '../security/redact';
+import { openWebhookSecretOrLog, sealWebhookSecret } from '../security/sealed-webhook-secret';
+import type { GraphExecutionState } from '../queue/graph/scheduler-types';
+import type { WebhookEvent } from './webhook-dispatcher';
+
+/** Suffix appended to the key of the job or graph a webhook belongs to; both keys stay in the source's cluster slot. */
+export const WEBHOOK_OUTBOX_SUFFIX = ':webhook_outbox';
+/** The reason a dead letter carries when no signing secret could be opened. */
+export const MISSING_WEBHOOK_SECRET_REASON = 'missing_webhook_secret';
+/** Attempts at moving an outbox event into the delivery queue before it goes to the dead letters. */
+export const WEBHOOK_OUTBOX_MAX_ATTEMPTS = 6;
+/** Waits before the retries of an outbox event that could not be queued; the last entry is used for later tries. */
+export const WEBHOOK_OUTBOX_RETRY_SCHEDULE_MS = [30_000, 120_000, 600_000, 3_600_000, 21_600_000, 86_400_000] as const;
+/** How often a process drains the outbox records other processes wrote before a crash. */
+export const WEBHOOK_OUTBOX_SWEEP_INTERVAL_MS = 30_000;
+
+export type WebhookOutboxSource = 'job' | 'graph';
+
+export interface WebhookOutboxRecord {
+  id: string;
+  deliveryId: string;
+  event: WebhookEvent;
+  targetUrl: string;
+  payload?: Record<string, unknown>;
+  /** The signing secret sealed for `secretBinding`, or empty when none could be stored. */
+  sealedSecret: string;
+  secretBinding?: string;
+  ownerUserId?: string;
+  ownerKeyId?: string;
+  source: WebhookOutboxSource;
+  sourceId: string;
+  /** The Redis key of the graph, when its payload still has to be built from the stored graph state. */
+  sourceKey?: string;
+  createdAt: number;
+  attempts: number;
+  nextAttemptAt: number;
+  lastError?: string;
+}
+
+export interface WebhookJobSourceData {
+  webhookUrl?: string;
+  webhookSecret?: string;
+  userId?: string;
+  webhookKeyId?: string;
+  originalFilename?: string;
+  sourceFormat?: string;
+  targetFormat?: string;
+  tag?: string;
+  graphId?: string;
+}
+
+export interface JobCreatedWebhookParams {
+  jobId: string;
+  status: string;
+  sourceFormat?: string;
+  targetFormat?: string;
+  originalFilename?: string;
+  createdAt: number;
+  graphId?: string;
+  tag?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
+  ownerUserId?: string;
+  ownerKeyId?: string;
+}
+
+export interface WebhookOutboxJobMarker {
+  _webhookOutboxEvents?: Set<string>;
+}
+
+export function jobWebhookOutboxKey(jobKey: string): string {
+  return `${jobKey}${WEBHOOK_OUTBOX_SUFFIX}`;
+}
+
+export function graphWebhookOutboxKey(graphKey: string): string {
+  return `${graphKey}${WEBHOOK_OUTBOX_SUFFIX}`;
+}
+
+function newDeliveryId(): string {
+  return `wh_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+interface CreateOutboxRecordInput {
+  id: string;
+  event: WebhookEvent;
+  targetUrl: string;
+  payload: Record<string, unknown>;
+  sealedSecret: string;
+  secretBinding: string;
+  ownerUserId?: string;
+  ownerKeyId?: string;
+  source: WebhookOutboxSource;
+  sourceId: string;
+  sourceKey?: string;
+  createdAt?: number;
+  deliveryId?: string;
+}
+
+function createOutboxRecord(input: CreateOutboxRecordInput): WebhookOutboxRecord {
+  return {
+    id: input.id,
+    deliveryId: input.deliveryId ?? newDeliveryId(),
+    event: input.event,
+    targetUrl: input.targetUrl,
+    payload: redactForOutput(input.payload) as Record<string, unknown>,
+    sealedSecret: input.sealedSecret,
+    secretBinding: input.secretBinding,
+    ...(input.ownerUserId !== undefined ? { ownerUserId: input.ownerUserId } : {}),
+    ...(input.ownerKeyId !== undefined ? { ownerKeyId: input.ownerKeyId } : {}),
+    source: input.source,
+    sourceId: input.sourceId,
+    ...(input.sourceKey ? { sourceKey: input.sourceKey } : {}),
+    createdAt: input.createdAt ?? Date.now(),
+    attempts: 0,
+    nextAttemptAt: 0,
+  };
+}
+
+export function jobCreatedWebhookPayload(params: JobCreatedWebhookParams): Record<string, unknown> {
+  return {
+    jobId: params.jobId,
+    status: params.status,
+    createdAt: params.createdAt,
+    ...(params.sourceFormat ? { sourceFormat: params.sourceFormat } : {}),
+    ...(params.targetFormat ? { targetFormat: params.targetFormat } : {}),
+    ...(params.originalFilename ? { originalFilename: params.originalFilename } : {}),
+    ...(params.graphId ? { graphId: params.graphId } : {}),
+    ...(params.tag ? { tag: params.tag } : {}),
+  };
+}
+
+/** Builds the outbox record of a `job.created` or graph-start webhook, or null when the job names no webhook URL. */
+export function buildJobCreatedWebhookRecord(params: JobCreatedWebhookParams): WebhookOutboxRecord | null {
+  if (!params.webhookUrl) return null;
+  const source: WebhookOutboxSource = params.graphId ? 'graph' : 'job';
+  const id = `outbox:${source}:${params.jobId}:job.created`;
+  return createOutboxRecord({
+    id,
+    event: 'job.created',
+    targetUrl: params.webhookUrl,
+    payload: jobCreatedWebhookPayload(params),
+    sealedSecret: params.webhookSecret ? (sealWebhookSecret(params.webhookSecret, id) as string) : '',
+    secretBinding: id,
+    ownerUserId: params.ownerUserId,
+    ownerKeyId: params.ownerKeyId,
+    source,
+    sourceId: params.jobId,
+    createdAt: params.createdAt,
+  });
+}
+
+/**
+ * Builds the `job.created` record that the queue stores in the same atomic step that adds the job, from the job data as stored
+ * (its webhook secret is already sealed for the job id). Returns null for a job without a webhook URL and for a sync-wait job.
+ */
+export function buildAddedJobCreatedRecord(params: {
+  jobId: string;
+  data: WebhookJobSourceData & { transientSyncWait?: boolean };
+  status: string;
+  createdAt: number;
+}): WebhookOutboxRecord | null {
+  const { data, jobId } = params;
+  if (!data.webhookUrl || data.transientSyncWait) return null;
+  return createOutboxRecord({
+    id: `outbox:job:${jobId}:job.created`,
+    event: 'job.created',
+    targetUrl: data.webhookUrl,
+    payload: jobCreatedWebhookPayload({
+      jobId,
+      status: params.status,
+      createdAt: params.createdAt,
+      sourceFormat: data.sourceFormat,
+      targetFormat: data.targetFormat,
+      originalFilename: data.originalFilename,
+      tag: data.tag,
+    }),
+    sealedSecret: data.webhookSecret ?? '',
+    secretBinding: jobId,
+    ownerUserId: data.userId,
+    ownerKeyId: data.webhookKeyId,
+    source: 'job',
+    sourceId: jobId,
+    createdAt: params.createdAt,
+  });
+}
+
+/** Builds the outbox record of a job's completed or failed webhook from the sealed secret its job record holds. */
+export function buildJobWebhookRecord(params: {
+  event: 'job.completed' | 'job.failed';
+  jobId: string;
+  data: WebhookJobSourceData;
+  payload: Record<string, unknown>;
+  createdAt?: number;
+}): WebhookOutboxRecord | null {
+  const { data } = params;
+  if (!data.webhookUrl) return null;
+  const id = `outbox:job:${params.jobId}:${params.event}`;
+  return createOutboxRecord({
+    id,
+    event: params.event,
+    targetUrl: data.webhookUrl,
+    payload: params.payload,
+    sealedSecret: data.webhookSecret ?? '',
+    secretBinding: params.jobId,
+    ownerUserId: data.userId,
+    ownerKeyId: data.webhookKeyId,
+    source: 'job',
+    sourceId: params.jobId,
+    createdAt: params.createdAt,
+  });
+}
+
+/** Builds the outbox record of a graph event from the state the scheduler read, sealing the secret for the record id. */
+export function buildGraphWebhookRecord(params: {
+  graphId: string;
+  event: 'job.created' | 'graph.completed' | 'graph.failed';
+  targetUrl?: string;
+  payload: Record<string, unknown>;
+  secret?: string;
+  ownerUserId?: string;
+  ownerKeyId?: string;
+  createdAt?: number;
+  sourceKey?: string;
+}): WebhookOutboxRecord | null {
+  if (!params.targetUrl) return null;
+  if (params.event !== 'job.created' && !params.secret) return null;
+  const id = `outbox:graph:${params.graphId}:${params.event}`;
+  return createOutboxRecord({
+    id,
+    event: params.event,
+    targetUrl: params.targetUrl,
+    payload: params.payload,
+    sealedSecret: params.secret ? (sealWebhookSecret(params.secret, id) as string) : '',
+    secretBinding: id,
+    ownerUserId: params.ownerUserId,
+    ownerKeyId: params.ownerKeyId,
+    source: 'graph',
+    sourceId: params.graphId,
+    sourceKey: params.sourceKey,
+    createdAt: params.createdAt,
+  });
+}
+
+export function markJobWebhookOutboxRecorded(job: WebhookOutboxJobMarker, event: string): void {
+  job._webhookOutboxEvents ??= new Set();
+  job._webhookOutboxEvents.add(event);
+}
+
+export function hasJobWebhookOutboxRecorded(job: WebhookOutboxJobMarker, event: string): boolean {
+  return job._webhookOutboxEvents?.has(event) ?? false;
+}
+
+const memoryRecords = new Map<string, WebhookOutboxRecord>();
+let memoryDrainChain: Promise<void> | null = null;
+const redisDrainChains = new Map<string, Promise<void>>();
+
+export function recordMemoryWebhookOutbox(record: WebhookOutboxRecord): void {
+  if (!memoryRecords.has(record.id)) memoryRecords.set(record.id, record);
+}
+
+/** The memory outbox records that have not been queued or dead-lettered yet, oldest first. */
+export function readPendingMemoryWebhookOutbox(): WebhookOutboxRecord[] {
+  return [...memoryRecords.values()].map((record) => ({ ...record })).sort(compareOutboxRecords);
+}
+
+interface OutboxStoreOps {
+  update(record: WebhookOutboxRecord): Promise<void>;
+  remove(id: string): Promise<void>;
+  readGraphState?: (sourceKey: string) => Promise<{ graph: Record<string, string>; nodes: Record<string, string> }>;
+}
+
+interface DrainOptions {
+  force?: boolean;
+  now?: number;
+}
+
+function compareOutboxRecords(a: WebhookOutboxRecord, b: WebhookOutboxRecord): number {
+  return a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+}
+
+function retryDelayMs(attempts: number): number {
+  const index = Math.min(Math.max(0, attempts - 1), WEBHOOK_OUTBOX_RETRY_SCHEDULE_MS.length - 1);
+  return WEBHOOK_OUTBOX_RETRY_SCHEDULE_MS[index];
+}
+
+function errorText(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
+
+interface OutboxDeliveryHandler {
+  enqueue(record: WebhookOutboxRecord, secret: string): Promise<unknown>;
+  deadLetter(record: WebhookOutboxRecord, secret: string, errorMessage: string, retryCount: number): Promise<unknown>;
+}
+
+let outboxHandler: OutboxDeliveryHandler | null = null;
+
+export function setWebhookOutboxHandler(handler: OutboxDeliveryHandler): void {
+  outboxHandler = handler;
+}
+
+async function getOutboxHandler(): Promise<OutboxDeliveryHandler> {
+  if (outboxHandler) return outboxHandler;
+  const { webhookDispatcher } = await import('./webhook-dispatcher');
+  outboxHandler = {
+    enqueue: (record, secret) =>
+      webhookDispatcher.enqueueDelivery(record.targetUrl, record.event, record.payload ?? {}, secret, {
+        ownerUserId: record.ownerUserId,
+        ownerKeyId: record.ownerKeyId,
+      }),
+    deadLetter: (record, secret, errorMessage, retryCount) =>
+      webhookDispatcher.saveToDlq({
+        id: `dlq_${record.deliveryId}`,
+        originalDeliveryId: record.deliveryId,
+        targetUrl: record.targetUrl,
+        event: record.event,
+        payload: record.payload ?? {},
+        secret,
+        failedAt: Date.now(),
+        errorMessage,
+        retryCount,
+        status: 'failed',
+        ownerUserId: record.ownerUserId,
+        ownerKeyId: record.ownerKeyId,
+      }),
+  };
+  return outboxHandler;
+}
+
+function logMissingWebhookSecret(record: WebhookOutboxRecord): void {
+  if (record.source === 'job') {
+    console.warn(`[ConversionQueue] Skipping webhook dispatch for job ${record.sourceId}: missing webhookSecret`);
+    return;
+  }
+  console.warn(`[WebhookDispatcher] Skipping ${record.event} webhook for graph ${record.sourceId}: missing webhookSecret`);
+}
+
+function openRecordSecret(record: WebhookOutboxRecord): string | undefined {
+  if (!record.sealedSecret) return undefined;
+  const opened = openWebhookSecretOrLog(
+    record.sealedSecret,
+    record.secretBinding ?? record.id,
+    `${record.source} ${record.sourceId}`
+  );
+  return opened || undefined;
+}
+
+async function materializeGraphRecord(
+  record: WebhookOutboxRecord,
+  readGraphState: OutboxStoreOps['readGraphState']
+): Promise<WebhookOutboxRecord> {
+  if (!readGraphState || !record.sourceKey) {
+    throw new Error(`Outbox record ${record.id} has no payload`);
+  }
+  const [raw, parsers, payloadModule] = await Promise.all([
+    readGraphState(record.sourceKey),
+    import('../queue/graph/redis-state-parsers'),
+    import('../queue/graph/graph-webhook'),
+  ]);
+  if (!raw || Object.keys(raw.graph).length === 0) {
+    throw new Error(`Graph state for ${record.sourceId} is gone before its webhook was built`);
+  }
+  const meta = parsers.parseGraphMeta(record.sourceId, raw.graph);
+  const nodes = parsers.parseNodeStates(record.sourceId, raw.nodes, meta.totalNodes);
+  const state: GraphExecutionState = { ...meta, nodes };
+  const outcome = record.event === 'graph.failed'
+    ? { status: 'failed' as const, error: state.failedReason ?? '' }
+    : { status: 'completed' as const };
+  const payload = payloadModule.graphWebhookPayload(state, outcome);
+  if (!payload) throw new Error(`No webhook payload for graph ${record.sourceId}`);
+  return { ...record, payload: redactForOutput(payload) as Record<string, unknown> };
+}
+
+async function sendToDeadLetter(
+  record: WebhookOutboxRecord,
+  secret: string,
+  errorMessage: string,
+  retryCount: number,
+  ops: OutboxStoreOps
+): Promise<void> {
+  try {
+    const handler = await getOutboxHandler();
+    await handler.deadLetter(record, secret, errorMessage, retryCount);
+  } catch (err) {
+    console.error(`[WebhookOutbox] Could not move the ${record.event} webhook of ${record.sourceId} to the dead letters:`, err);
+    await ops.update({ ...record, attempts: retryCount, nextAttemptAt: Date.now() + retryDelayMs(Math.max(1, retryCount)) }).catch(() => undefined);
+    return;
+  }
+  try {
+    await ops.remove(record.id);
+  } catch (err) {
+    console.error(`[WebhookOutbox] Could not remove dead-lettered outbox record ${record.id}:`, err);
+  }
+}
+
+async function failOutboxAttempt(
+  record: WebhookOutboxRecord,
+  secret: string,
+  err: unknown,
+  ops: OutboxStoreOps,
+  options: DrainOptions
+): Promise<void> {
+  const message = errorText(err);
+  const attempts = (record.attempts ?? 0) + 1;
+  if (attempts >= WEBHOOK_OUTBOX_MAX_ATTEMPTS) {
+    await sendToDeadLetter(record, secret, message, attempts, ops);
+    return;
+  }
+  const now = options.now ?? Date.now();
+  await ops.update({
+    ...record,
+    attempts,
+    nextAttemptAt: now + retryDelayMs(attempts),
+    lastError: redactText(message),
+  }).catch((updateErr: unknown) => {
+    console.error(`[WebhookOutbox] Could not record the retry of outbox record ${record.id}:`, updateErr);
+  });
+}
+
+async function processOutboxRecord(
+  initial: WebhookOutboxRecord,
+  ops: OutboxStoreOps,
+  options: DrainOptions
+): Promise<void> {
+  let record = initial;
+  if (!record.payload) {
+    try {
+      record = await materializeGraphRecord(record, ops.readGraphState);
+      await ops.update(record);
+    } catch (err) {
+      await failOutboxAttempt(record, '', err, ops, options);
+      return;
+    }
+  }
+  // A record a Lua script wrote (stalled sweep) carries the raw fields of the job; masking is idempotent for the others.
+  record = { ...record, payload: redactForOutput(record.payload ?? {}) as Record<string, unknown> };
+  const secret = openRecordSecret(record);
+  if (!secret) {
+    logMissingWebhookSecret(record);
+    await sendToDeadLetter(record, '', MISSING_WEBHOOK_SECRET_REASON, record.attempts ?? 0, ops);
+    return;
+  }
+  try {
+    const handler = await getOutboxHandler();
+    await handler.enqueue(record, secret);
+  } catch (err) {
+    await failOutboxAttempt(record, secret, err, ops, options);
+    return;
+  }
+  try {
+    await ops.remove(record.id);
+  } catch (err) {
+    console.error(`[WebhookOutbox] Could not remove the queued outbox record ${record.id}:`, err);
+  }
+}
+
+async function drainMemoryOnce(options: DrainOptions): Promise<void> {
+  const now = options.now ?? Date.now();
+  const due = [...memoryRecords.values()]
+    .filter((record) => options.force || record.nextAttemptAt <= now)
+    .sort(compareOutboxRecords);
+  const ops: OutboxStoreOps = {
+    update: async (record) => {
+      memoryRecords.set(record.id, record);
+    },
+    remove: async (id) => {
+      memoryRecords.delete(id);
+    },
+  };
+  for (const record of due) {
+    if (!memoryRecords.has(record.id)) continue;
+    await processOutboxRecord(record, ops, options);
+  }
+}
+
+/** Drains the records of this process's fallback store (in-memory queue, direct scheduler tests). */
+export function drainMemoryWebhookOutbox(options: DrainOptions = {}): Promise<void> {
+  const run = memoryDrainChain
+    ? memoryDrainChain.then(() => drainMemoryOnce(options), () => drainMemoryOnce(options))
+    : drainMemoryOnce(options);
+  let tracked: Promise<void>;
+  tracked = run.finally(() => {
+    if (memoryDrainChain === tracked) memoryDrainChain = null;
+  }).catch(() => undefined);
+  memoryDrainChain = tracked;
+  return tracked;
+}
+
+function parseOutboxRecord(raw: string): WebhookOutboxRecord | undefined {
+  try {
+    const parsed = JSON.parse(raw) as Partial<WebhookOutboxRecord> | null;
+    if (
+      !parsed ||
+      typeof parsed.id !== 'string' ||
+      typeof parsed.event !== 'string' ||
+      typeof parsed.targetUrl !== 'string' ||
+      typeof parsed.sealedSecret !== 'string'
+    ) {
+      return undefined;
+    }
+    return parsed as WebhookOutboxRecord;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function writeRedisWebhookOutboxRecord(
+  client: Redis,
+  outboxKey: string,
+  record: WebhookOutboxRecord
+): Promise<void> {
+  await client.hset(outboxKey, record.id, JSON.stringify(record));
+}
+
+async function drainRedisOnce(client: Redis, outboxKey: string, options: DrainOptions): Promise<void> {
+  let raw: Record<string, string>;
+  try {
+    raw = await client.hgetall(outboxKey);
+  } catch (err) {
+    console.error(`[WebhookOutbox] Could not read the outbox ${outboxKey}:`, err);
+    return;
+  }
+  const records = Object.values(raw)
+    .map(parseOutboxRecord)
+    .filter((record): record is WebhookOutboxRecord => record !== undefined)
+    .filter((record) => options.force || (record.nextAttemptAt ?? 0) <= (options.now ?? Date.now()))
+    .sort(compareOutboxRecords);
+  if (records.length === 0) return;
+  const ops: OutboxStoreOps = {
+    update: async (record) => {
+      await client.hset(outboxKey, record.id, JSON.stringify(record));
+    },
+    remove: async (id) => {
+      await client.hdel(outboxKey, id);
+      if (typeof client.hlen === 'function') {
+        const remaining = await client.hlen(outboxKey);
+        if (Number(remaining) === 0 && typeof client.del === 'function') await client.del(outboxKey);
+      }
+    },
+    readGraphState: async (sourceKey) => {
+      const [graph, nodes] = await Promise.all([client.hgetall(sourceKey), client.hgetall(`${sourceKey}:nodes`)]);
+      return { graph, nodes };
+    },
+  };
+  for (const record of records) {
+    await processOutboxRecord(record, ops, options);
+  }
+}
+
+/** Drains the outbox records stored next to one queue job or graph, retrying and dead-lettering failures. */
+export function drainRedisWebhookOutbox(client: Redis, outboxKey: string, options: DrainOptions = {}): Promise<void> {
+  const previous = redisDrainChains.get(outboxKey);
+  const run = previous
+    ? previous.then(() => drainRedisOnce(client, outboxKey, options), () => drainRedisOnce(client, outboxKey, options))
+    : drainRedisOnce(client, outboxKey, options);
+  let tracked: Promise<void>;
+  tracked = run.finally(() => {
+    if (redisDrainChains.get(outboxKey) === tracked) redisDrainChains.delete(outboxKey);
+  }).catch(() => undefined);
+  redisDrainChains.set(outboxKey, tracked);
+  return tracked;
+}
+
+/** Drains every outbox key in the Redis database; the relay uses it after a restart and between live events. */
+export async function drainAllWebhookOutbox(client: Redis, options: DrainOptions = {}): Promise<void> {
+  for await (const keys of scanClusterSafe(client, `*${WEBHOOK_OUTBOX_SUFFIX}`, 500)) {
+    for (const key of keys) {
+      await drainRedisWebhookOutbox(client, key, options);
+    }
+  }
+}
+
+/** Writes a `job.created` record to the memory outbox and drains it (in-process queue and scheduler; Redis stores it atomically). */
+export async function emitJobCreatedWebhook(params: JobCreatedWebhookParams): Promise<void> {
+  const record = buildJobCreatedWebhookRecord(params);
+  if (!record) return;
+  try {
+    recordMemoryWebhookOutbox(record);
+    await drainMemoryWebhookOutbox();
+  } catch (err) {
+    console.error(`[WebhookDispatcher] Failed to enqueue job.created webhook for job ${params.jobId}:`, err);
+  }
+}
+
+let outboxRelayTimer: NodeJS.Timeout | null = null;
+let outboxRelayRunning = false;
+
+/** Starts the periodic relay that drains memory and Redis outbox records, including those a dead process left. */
+export function startWebhookOutboxRelay(redisClient: () => Redis | null, intervalMs: number = WEBHOOK_OUTBOX_SWEEP_INTERVAL_MS): void {
+  if (outboxRelayTimer) return;
+  const run = (): void => {
+    if (outboxRelayRunning) return;
+    outboxRelayRunning = true;
+    void (async () => {
+      await drainMemoryWebhookOutbox();
+      const client = redisClient();
+      if (client) await drainAllWebhookOutbox(client);
+    })()
+      .catch((err: unknown) => console.error('[WebhookOutbox] The relay failed:', err))
+      .finally(() => {
+        outboxRelayRunning = false;
+      });
+  };
+  run();
+  outboxRelayTimer = setInterval(run, intervalMs);
+  outboxRelayTimer.unref?.();
+}
+
+export function stopWebhookOutboxRelay(): void {
+  if (outboxRelayTimer) clearInterval(outboxRelayTimer);
+  outboxRelayTimer = null;
+}

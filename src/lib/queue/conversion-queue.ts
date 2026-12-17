@@ -6,14 +6,23 @@ import { redisKeyStore } from '../api-keys/redis-key-store';
 import { leaseToHandedOffWork } from '../api-keys/hand-off';
 import { chargeOptionsOf } from '../api-keys/conversion-charge';
 import { baseCredits } from '../billing/credits';
-import { MISSING_WEBHOOK_SECRET_REASON, webhookDispatcher } from '../api-keys/webhook-dispatcher';
+import { webhookDispatcher } from '../api-keys/webhook-dispatcher';
+import {
+  buildJobWebhookRecord,
+  drainMemoryWebhookOutbox,
+  hasJobWebhookOutboxRecorded,
+  markJobWebhookOutboxRecorded,
+  recordMemoryWebhookOutbox,
+  startWebhookOutboxRelay,
+  stopWebhookOutboxRelay,
+  type WebhookJobSourceData,
+} from '../api-keys/webhook-outbox';
 import { processNodeJob } from './node-processor';
 import { recordJobResultInHistory } from './job-history';
 import { isFinalFailure } from './job-failure';
 import { publicErrorFailureMessage } from '../api/typed-failure-response';
 import { refusalCodeList } from '../refusal-codes';
 import { dispatchEngine } from './dispatch-engine';
-import { openWebhookSecretOrLog } from '../security/sealed-webhook-secret';
 import { resolveResourceClass } from './resource-class';
 import { endedJobRetentionMs, legacyJobTimeoutMs } from './enqueue';
 import { graphScheduler } from './graph/scheduler';
@@ -123,43 +132,23 @@ export function attachJobLifecycleListeners(
         }
       }
 
-      // Asynchronous Webhook Notification
-      if (job.data?.webhookUrl) {
-        const webhookSecret = openWebhookSecretOrLog(job.data.webhookSecret, String(job.id), `job ${job.id}`);
-        if (!webhookSecret) {
-          console.warn(
-            `[ConversionQueue] Skipping webhook dispatch for job ${job.id}: missing webhookSecret`
-          );
-          const deliveryId = `wh_missing_secret_${job.id}_${Date.now()}`;
-          await webhookDispatcher
-            .saveToDlq({
-              id: `dlq_${deliveryId}`,
-              originalDeliveryId: deliveryId,
-              targetUrl: job.data.webhookUrl,
-              event: 'job.completed',
-              payload: result as unknown as Record<string, unknown>,
-              secret: '',
-              failedAt: Date.now(),
-              errorMessage: MISSING_WEBHOOK_SECRET_REASON,
-              retryCount: 0,
-              status: 'failed',
-              ownerUserId: job.data.userId,
-            })
-            .catch(() => {});
-        } else {
-          try {
-            await webhookDispatcher.enqueueDelivery(
-              job.data.webhookUrl,
-              'job.completed',
-              result,
-              webhookSecret,
-              { ownerUserId: job.data.userId, ownerKeyId: job.data.webhookKeyId }
-            );
-          } catch (err) {
-            console.error(`[ConversionQueue] Failed to enqueue completed webhook for job ${job.id}:`, err);
-          }
+      // The queue recorded the completed webhook beside the result; fake workers and stalled-job
+      // paths that bypassed the queue record it here and drain the outbox.
+      if (!hasJobWebhookOutboxRecorded(job, 'job.completed')) {
+        const payload = (result ?? {}) as unknown as Record<string, unknown>;
+        const record = buildJobWebhookRecord({
+          event: 'job.completed',
+          jobId: String(job.id),
+          data: (job.data ?? {}) as WebhookJobSourceData,
+          payload,
+          createdAt: job.finishedOn ?? Date.now(),
+        });
+        if (record) {
+          recordMemoryWebhookOutbox(record);
+          markJobWebhookOutboxRecorded(job, 'job.completed');
         }
       }
+      await drainMemoryWebhookOutbox();
     }
   );
 
@@ -197,51 +186,25 @@ export function attachJobLifecycleListeners(
         }
       }
 
-      // Asynchronous Webhook Failure Notification
-      if (job.data?.webhookUrl) {
-        const webhookSecret = openWebhookSecretOrLog(job.data.webhookSecret, String(job.id), `job ${job.id}`);
-        if (!webhookSecret) {
-          console.warn(
-            `[ConversionQueue] Skipping webhook dispatch for job ${job.id}: missing webhookSecret`
-          );
-          const deliveryId = `wh_missing_secret_${job.id}_${Date.now()}`;
-          await webhookDispatcher
-            .saveToDlq({
-              id: `dlq_${deliveryId}`,
-              originalDeliveryId: deliveryId,
-              targetUrl: job.data.webhookUrl,
-              event: 'job.failed',
-              payload: {
-                jobId: job.id,
-                error: job.failedReason,
-                originalFilename: job.data.originalFilename,
-              },
-              secret: '',
-              failedAt: Date.now(),
-              errorMessage: MISSING_WEBHOOK_SECRET_REASON,
-              retryCount: 0,
-              status: 'failed',
-              ownerUserId: job.data.userId,
-            })
-            .catch(() => {});
-        } else {
-          try {
-            await webhookDispatcher.enqueueDelivery(
-              job.data.webhookUrl,
-              'job.failed',
-              {
-                jobId: job.id,
-                error: job.failedReason,
-                originalFilename: job.data.originalFilename,
-              },
-              webhookSecret,
-              { ownerUserId: job.data.userId, ownerKeyId: job.data.webhookKeyId }
-            );
-          } catch (dispatchErr) {
-            console.error(`[ConversionQueue] Failed to enqueue failed webhook for job ${job.id}:`, dispatchErr);
-          }
+      if (!hasJobWebhookOutboxRecorded(job, 'job.failed')) {
+        const data = (job.data ?? {}) as WebhookJobSourceData;
+        const record = buildJobWebhookRecord({
+          event: 'job.failed',
+          jobId: String(job.id),
+          data,
+          payload: {
+            jobId: job.id,
+            error: job.failedReason,
+            originalFilename: data.originalFilename,
+          },
+          createdAt: job.finishedOn ?? Date.now(),
+        });
+        if (record) {
+          recordMemoryWebhookOutbox(record);
+          markJobWebhookOutboxRecorded(job, 'job.failed');
         }
       }
+      await drainMemoryWebhookOutbox();
     }
   );
 }
@@ -610,11 +573,13 @@ export function startEndedRecordSweep(): void {
   run();
   endedRecordSweepTimer = setInterval(run, ENDED_RECORD_SWEEP_INTERVAL_MS);
   endedRecordSweepTimer.unref();
+  startWebhookOutboxRelay(() => redisKeyStore.getRedisClient());
 }
 
 export function stopEndedRecordSweep(): void {
   if (endedRecordSweepTimer) clearInterval(endedRecordSweepTimer);
   endedRecordSweepTimer = null;
+  stopWebhookOutboxRelay();
 }
 
 // 2. Worker Lifecycle Management (Producer/Consumer Decoupled)

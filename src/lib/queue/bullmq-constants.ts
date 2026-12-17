@@ -30,6 +30,12 @@ export interface JobOptions {
    * positive. A job therefore never runs longer than its deadline across attempts.
    */
   deadlineAt?: number;
+  /**
+   * Record the `job.created` webhook of the job in the same atomic step that stores it, so a process that dies after the
+   * job is stored still leaves the event to the outbox relay. Not stored with the job. Redis mode writes the record in
+   * `ADD_JOB_LUA_SCRIPT`; the in-process queue writes it to the memory outbox. The job data supplies the target and the sealed secret.
+   */
+  recordCreatedWebhook?: boolean;
 }
 
 export type JobState = 'waiting' | 'active' | 'completed' | 'failed' | 'delayed' | 'cancelled';

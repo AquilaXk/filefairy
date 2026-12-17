@@ -46,7 +46,15 @@ import {
   parseStoredList,
 } from './redis-state-parsers';
 import { leaseToHandedOffWork, RECOVERY_UNKNOWN, type Recovery } from '../../api-keys/hand-off';
+import {
+  buildGraphWebhookRecord,
+  buildJobCreatedWebhookRecord,
+  drainRedisWebhookOutbox,
+  graphWebhookOutboxKey,
+  writeRedisWebhookOutboxRecord,
+} from '../../api-keys/webhook-outbox';
 import { SOURCE_OPERATIONS } from '../../jobs/graph-operations';
+import { graphWebhookPayload } from './graph-webhook';
 
 export interface RedisGraphSchedulerOptions {
   redisClient: Redis;
@@ -189,6 +197,23 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       graph: JSON.stringify(graph),
     };
 
+    const createdRecord = meta.webhookUrl
+      ? buildJobCreatedWebhookRecord({
+          jobId: graphId,
+          graphId,
+          status: 'running',
+          sourceFormat: meta.sourceFormat,
+          targetFormat: meta.targetFormat,
+          originalFilename: meta.originalFilename,
+          createdAt,
+          tag: meta.tag,
+          webhookUrl: meta.webhookUrl,
+          webhookSecret: meta.webhookSecret,
+          ownerUserId: meta.ownerUserId,
+          ownerKeyId: meta.webhookKeyId,
+        })
+      : null;
+
     await evalQueueLua(
       this.redisClient,
       INIT_GRAPH_LUA_SCRIPT,
@@ -203,7 +228,8 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       JSON.stringify(fields),
       JSON.stringify(nodes),
       String(createdAt),
-      String(endedJobRetentionMs() + JOB_DEADLINE_CEILING_MS)
+      String(endedJobRetentionMs() + JOB_DEADLINE_CEILING_MS),
+      createdRecord ? JSON.stringify(createdRecord) : ''
     );
     if (!meta.transientSyncWait) {
       await this.indexGraph(graphId, meta.ownerUserId, createdAt);
@@ -215,23 +241,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     }
     // Renewed after the last step, so a start that throws leaves the reservation on the provisional lease.
     if (meta.reservationId) await leaseToHandedOffWork(meta.reservationId);
-    if (meta.webhookUrl) {
-      const { emitJobCreatedWebhook } = await import('../../api-keys/webhook-dispatcher');
-      await emitJobCreatedWebhook({
-        jobId: graphId,
-        graphId,
-        status: state.status,
-        sourceFormat: meta.sourceFormat,
-        targetFormat: meta.targetFormat,
-        originalFilename: meta.originalFilename,
-        createdAt,
-        tag: meta.tag,
-        webhookUrl: meta.webhookUrl,
-        webhookSecret: meta.webhookSecret,
-        ownerUserId: meta.ownerUserId,
-        ownerKeyId: meta.webhookKeyId,
-      });
-    }
+    if (createdRecord) await drainRedisWebhookOutbox(this.redisClient, graphWebhookOutboxKey(k.graph));
     return state;
   }
 
@@ -377,7 +387,35 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       inputKeys: endedInputKeys(graphId, inputKeys),
       readState: () => this.getGraphState(graphId),
       forget: () => this.forgetEndedGraph(graphId),
+      recordWebhook: (state, outcome) => this.recordGraphEndWebhook(state, outcome),
     };
+  }
+
+  /** Writes the end webhook next to the ended graph state and drains it; the Lua transition left a marker if this never runs. */
+  private async recordGraphEndWebhook(
+    state: GraphExecutionState,
+    outcome: { status: 'completed' } | { status: 'failed'; error: string } | { status: 'cancelled' }
+  ): Promise<void> {
+    if (outcome.status === 'cancelled') return;
+    if (!state.webhookUrl || !state.webhookSecret) return;
+    const payload = graphWebhookPayload(state, outcome);
+    if (!payload) return;
+    const graphKey = this.graphKeys(state.graphId).graph;
+    const record = buildGraphWebhookRecord({
+      graphId: state.graphId,
+      event: outcome.status === 'completed' ? 'graph.completed' : 'graph.failed',
+      targetUrl: state.webhookUrl,
+      payload,
+      secret: state.webhookSecret,
+      ownerUserId: state.ownerUserId,
+      ownerKeyId: state.webhookKeyId,
+      createdAt: state.finishedAt ?? Date.now(),
+      sourceKey: graphKey,
+    });
+    if (!record) return;
+    const outboxKey = graphWebhookOutboxKey(graphKey);
+    await writeRedisWebhookOutboxRecord(this.redisClient, outboxKey, record);
+    await drainRedisWebhookOutbox(this.redisClient, outboxKey);
   }
 
   /** Empties the webhook secret of the ended graph `graphId` and sets every key of it to expire `endedJobRetentionMs` from now. */

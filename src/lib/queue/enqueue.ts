@@ -104,29 +104,14 @@ export async function handOffConversionJob(
 ): Promise<Job<ConversionJobData, ConversionJobResult>> {
   const jobId = opts.jobId ?? generateJobId();
   const job = preparedConversionJob(data, { ...opts, jobId }, owner);
-  const created = await withInputHeld(data.storageKey, jobId, () =>
+  return withInputHeld(data.storageKey, jobId, () =>
     unit.handOff({
-      start: (reservationId) => queue.add('convert', { ...job.data, reservationId }, job.opts),
+      // The queue stores the job.created webhook record in the step that stores the job.
+      start: (reservationId) =>
+        queue.add('convert', { ...job.data, reservationId }, { ...job.opts, recordCreatedWebhook: true }),
       recover: async () => foundOrUnknown(await queue.getJob(jobId)),
     })
   );
-  if (!data.transientSyncWait && data.webhookUrl) {
-    const { emitJobCreatedWebhook } = await import('../api-keys/webhook-dispatcher');
-    await emitJobCreatedWebhook({
-      jobId: created.id,
-      status: created.state || 'waiting',
-      sourceFormat: data.sourceFormat,
-      targetFormat: data.targetFormat,
-      originalFilename: data.originalFilename,
-      createdAt: created.timestamp,
-      tag: data.tag,
-      webhookUrl: data.webhookUrl,
-      webhookSecret: data.webhookSecret,
-      ownerUserId: data.userId,
-      ownerKeyId: data.webhookKeyId,
-    });
-  }
-  return created;
 }
 
 /** Byte length of a base64 payload without decoding it. */
