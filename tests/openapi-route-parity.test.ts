@@ -174,20 +174,66 @@ describe('OpenAPI route parity', () => {
 
   it('lists every webhook event the platform dispatches, with signature headers', async () => {
     const spec = await loadSpec();
-    // Event names passed to dispatch() in src/lib, collected from the source text.
+    // Event names are collected from the places that create a dispatchable webhook:
+    // direct dispatch()/enqueueDelivery() calls, outbox record builders, and the graph/stalled Lua records.
     const dispatched = new Set<string>();
     const srcRoot = path.resolve(__dirname, '../src/lib');
+    const outboxFile = path.join(srcRoot, 'api-keys/webhook-outbox.ts');
+    const collectSourceEvents = (file: string) => {
+      const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf-8'), ts.ScriptTarget.Latest, true);
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          (node.expression.name.text === 'dispatch' || node.expression.name.text === 'enqueueDelivery') &&
+          node.arguments[1] &&
+          ts.isStringLiteral(node.arguments[1])
+        ) {
+          dispatched.add(node.arguments[1].text);
+        } else if (
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          (node.expression.text === 'buildJobWebhookRecord' ||
+            node.expression.text === 'buildAddedJobCreatedRecord' ||
+            (file === outboxFile && node.expression.text === 'createOutboxRecord')) &&
+          node.arguments[0] &&
+          ts.isObjectLiteralExpression(node.arguments[0])
+        ) {
+          for (const prop of node.arguments[0].properties) {
+            if (
+              ts.isPropertyAssignment(prop) &&
+              ts.isIdentifier(prop.name) &&
+              prop.name.text === 'event' &&
+              ts.isStringLiteral(prop.initializer)
+            ) {
+              dispatched.add(prop.initializer.text);
+            }
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    };
     const walk = (dir: string) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) walk(full);
-        else if (entry.name.endsWith('.ts')) {
-          const text = fs.readFileSync(full, 'utf-8');
-          for (const m of text.matchAll(/(?:\.dispatch|\.enqueueDelivery)\(\s*[\w.]+,\s*'([a-z_]+\.[a-z_]+)'/g)) dispatched.add(m[1]);
-        }
+        else if (entry.name.endsWith('.ts')) collectSourceEvents(full);
       }
     };
     walk(srcRoot);
+
+    // Graph Lua scripts pass the event literal to recordGraphWebhook when the graph ends.
+    const graphLua = fs.readFileSync(path.join(srcRoot, 'queue/graph/lua-scripts.ts'), 'utf-8');
+    for (const m of graphLua.matchAll(/recordGraphWebhook\(\s*KEYS\[\d+\]\s*,\s*'([a-z_]+\.[a-z_]+)'/g)) {
+      dispatched.add(m[1]);
+    }
+
+    // The stalled-job sweep builds its job.failed outbox record with a literal event field.
+    const queueLua = fs.readFileSync(path.join(srcRoot, 'queue/lua-scripts.ts'), 'utf-8');
+    const stalledRecord = queueLua.match(/local function stalledFailureRecord[\s\S]*?\bevent\s*=\s*'([a-z_]+\.[a-z_]+)'/);
+    if (stalledRecord) dispatched.add(stalledRecord[1]);
+
     expect([...dispatched].sort()).toEqual([
       'graph.completed',
       'graph.failed',
