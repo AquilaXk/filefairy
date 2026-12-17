@@ -549,7 +549,9 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       const userJobsKey = userId ? this.getUserJobsKey(userId) : '';
       const now = getMonotonicPriorityTimestamp();
       const isDelayed = Boolean(opts.delay && opts.delay > 0);
-      const delayUntil = isDelayed ? now + opts.delay! : 0;
+      // The delay counts from the wall clock. `now` is the priority clock, which runs ahead of it after a burst of adds and
+      // would push the due time out by the same amount.
+      const delayUntil = isDelayed ? Date.now() + opts.delay! : 0;
       const priorityScore = calculateJobPriorityScore(opts.priority, now);
 
       if (typeof this.redisClient.eval === 'function') {

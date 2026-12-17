@@ -13,7 +13,6 @@ import {
   decodeAudioBuffer,
   encodeOggContainer,
   detectFfmpegEnvironment,
-  getUnrarBinaryPath,
   ARCHIVE_SECURITY_LIMITS,
   write7zVarint,
   read7zVarint,
@@ -31,6 +30,11 @@ function storedRar(files: { filename: string; buffer: Buffer }[]): Buffer {
 /** Real engine, CLI or large-input work: the 5 s default fails on a loaded CI shard without any regression; 60 s only stops a hang. */
 const ENGINE_TEST_TIMEOUT_MS = 60_000;
 vi.setConfig({ testTimeout: ENGINE_TEST_TIMEOUT_MS });
+
+// No unrar for this file, whatever the host has installed: the RAR refusal below must not depend on it.
+vi.hoisted(() => {
+  process.env.UNRAR_PATH = '';
+});
 
 const MIN_ROUNDTRIP_SNR_DB = 25;
 
@@ -172,7 +176,8 @@ describe('Phase 1: Authentic Archive Decompression & Media Codec Fidelity (#107)
       expect(extracted[1].buffer.toString('utf-8')).toBe('Uncompressed stored RAR test file 2');
     });
 
-    it('fails closed when encountering compressed RAR archives without native unrar binary', () => {
+    /** A RAR 4.x archive whose one file claims compression method 0x33 over ten random bytes: nothing can decode it. */
+    function syntheticCompressedRar(): Buffer {
       // Build a synthetic RAR file header with compression method 0x33 (Normal compression)
       const filename = 'compressed.txt';
       const filenameBuf = Buffer.from(filename, 'utf-8');
@@ -202,12 +207,25 @@ describe('Phase 1: Authentic Archive Decompression & Media Codec Fidelity (#107)
       filenameBuf.copy(fileHead, 32);
 
       const rawCompressedPayload = crypto.randomBytes(10);
-      const syntheticRar = Buffer.concat([marker, mainHead, fileHead, rawCompressedPayload]);
+      return Buffer.concat([marker, mainHead, fileHead, rawCompressedPayload]);
+    }
 
-      // If native unrar is not installed, must fail closed instead of silently slicing raw payload!
-      if (!getUnrarBinaryPath()) {
-        expect(() => extractRarArchive(syntheticRar)).toThrow(/Unsupported RAR compression method|unrar binary is required/i);
+    it('fails closed with the missing-decoder refusal when no unrar and no 7-Zip is available', () => {
+      // A P7ZIP_PATH naming no file is authoritative: no 7-Zip, whatever the host has installed.
+      vi.stubEnv('P7ZIP_PATH', '/nonexistent/easyconvert-no-7z');
+      try {
+        expect(() => extractRarArchive(syntheticCompressedRar())).toThrow(/Unsupported RAR compression method \(0x33\): unrar binary is required/);
+      } finally {
+        vi.unstubAllEnvs();
       }
+    });
+
+    it('fails closed on the host 7-Zip, with the refusal or the 7-Zip rejection, instead of slicing the raw payload', () => {
+      // The distributions' 7-Zip has no RAR decoder and the program answers with the refusal naming unrar; a 7-Zip with the
+      // decoders (the upstream build, Homebrew's) reads the bogus stream and rejects it as malformed. Both refuse the archive.
+      expect(() => extractRarArchive(syntheticCompressedRar())).toThrow(
+        /Unsupported RAR compression method \(0x33\): unrar binary is required|7-Zip rejected the RAR archive as malformed or unsupported/
+      );
     });
 
     it('fails closed on corrupt RAR buffer signatures and truncated headers', () => {

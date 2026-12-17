@@ -75,6 +75,10 @@ export const FILTERED_REDIS_TEST_SUITES = [
     file: 'tests/phase-1-queue-sandbox-lifecycle.test.ts',
     pattern: 'pops waiting jobs|schedules delayed jobs|records and lists dead letters',
   },
+  {
+    file: 'tests/queue-engine-hardening.test.ts',
+    pattern: '2\\. Real Redis Priority ZSET',
+  },
 ];
 
 export const ALL_REGISTERED_REDIS_SUITES = [

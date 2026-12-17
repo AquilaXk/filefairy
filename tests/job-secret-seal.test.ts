@@ -72,6 +72,19 @@ function oracleOpen(blob: string, jobId: string, secret: string): string {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 }
 
+/**
+ * A failed GCM tag check surfaces under two spellings depending on the OpenSSL the runtime links:
+ * OpenSSL 3 leaves the error queue empty and Node falls back to "Unsupported state or unable to
+ * authenticate data"; OpenSSL 4 reports a provider error (code ERR_OSSL_BAD_DECRYPT, "bad decrypt").
+ * Both mean the tag did not verify, so the assertion accepts exactly those two and nothing else
+ * (a malformed-tag or bad-length error would still fail the test).
+ */
+const GCM_AUTH_FAILURE = /unable to authenticate data|bad decrypt/;
+
+function expectGcmAuthFailure(fn: () => unknown): void {
+  expect(fn).toThrow(GCM_AUTH_FAILURE);
+}
+
 function flipLastBase64Byte(part: string): string {
   const raw = Buffer.from(part, 'base64');
   raw[raw.length - 1] ^= 0x01;
@@ -147,12 +160,12 @@ describe('sealJobSecret', () => {
 
   it('does not open under a different job id (AAD binding)', () => {
     const blob = sealJobSecret(SECRET_URL, JOB_ID);
-    expect(() => oracleOpen(blob, 'g_abc123:export_target', KEK)).toThrow(/unable to authenticate data/);
+    expectGcmAuthFailure(() => oracleOpen(blob, 'g_abc123:export_target', KEK));
   });
 
   it('does not open under a different key', () => {
     const blob = sealJobSecret(SECRET_URL, JOB_ID);
-    expect(() => oracleOpen(blob, JOB_ID, OTHER_KEK)).toThrow(/unable to authenticate data/);
+    expectGcmAuthFailure(() => oracleOpen(blob, JOB_ID, OTHER_KEK));
   });
 
   it('refuses a plaintext above the size limit', () => {

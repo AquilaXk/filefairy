@@ -3,6 +3,7 @@ import Redis from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RedisIdempotencyStore } from '../src/lib/api/idempotency';
 import { DistributedBullMQAdapter } from '../src/lib/queue/bullmq-engine';
+import { getMonotonicPriorityTimestamp } from '../src/lib/queue/bullmq-in-memory';
 import { forgetUserJobs, keepNewestEnded, removeStoredJob, scanEndedBefore, type QueueKeySpace } from '../src/lib/queue/ended-jobs';
 import { ensureQueueLuaLoaded } from '../src/lib/queue/eval-lua';
 import { POP_NEXT_WAITING_JOB_LUA_SCRIPT, REMOVE_JOB_DEAD_LETTERS_LUA_SCRIPT, REMOVE_JOB_LUA_SCRIPT } from '../src/lib/queue/lua-scripts';
@@ -399,7 +400,9 @@ describe.skipIf(!REDIS_URL)('the Redis query paths on a real Redis server', () =
         expect(rawHash.userId).toBe('u_fast');
         expect(rawHash.isGraphNode).toBe('1');
 
-        await new Promise((r) => setTimeout(r, 25));
+        // Wait for the job's own due time, not for a guessed span: the pop must find it due on the first try.
+        const dueAt = Number(await admin.zscore(`${prefix}{q1}:delayed`, delayed.id));
+        for (let left = dueAt - Date.now(); left > 0; left = dueAt - Date.now()) await new Promise((r) => setTimeout(r, left));
 
         const trips = countTrips();
         const popped = await adapter._popNextWaiting();
@@ -430,6 +433,22 @@ describe.skipIf(!REDIS_URL)('the Redis query paths on a real Redis server', () =
 
         const agedScan = await scanEndedBefore(client, keys, `${prefix}{q1}:completed`, Date.now() + 1000, 10, false);
         expect(agedScan.removed).toEqual([delayed.id]);
+      } finally {
+        await adapter.close();
+      }
+    });
+
+    it('counts a delay from the wall clock even when the priority clock runs ahead of it', async () => {
+      const client = new Redis(REDIS_URL as string, { maxRetriesPerRequest: 1 });
+      const adapter = new DistributedBullMQAdapter<{ tag: string }, string>('q_skew', { redisClient: client, keyPrefix: prefix });
+      try {
+        // A burst of timestamps in one millisecond pushes the priority clock far ahead of Date.now().
+        for (let n = 0; n < 5_000; n += 1) getMonotonicPriorityTimestamp();
+        const delayed = await adapter.add('convert', { tag: 'late' }, { delay: 15 });
+        const returnedAt = Date.now();
+        const dueAt = Number(await admin.zscore(`${prefix}{q_skew}:delayed`, delayed.id));
+        // The due time was taken before add returned, so it cannot lie more than the delay past the moment add returned.
+        expect(dueAt).toBeLessThanOrEqual(returnedAt + 15);
       } finally {
         await adapter.close();
       }

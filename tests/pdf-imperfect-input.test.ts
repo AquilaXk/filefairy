@@ -305,8 +305,19 @@ describe.skipIf(toolsMissing)('stream extents and Flate data the references read
 /** Streams, and the bytes of white space their lengths all end in (halfway in): checked without a bound, the lookahead would skip 3,000 x 1 MiB. */
 const RUN_STREAMS = 3000;
 const RUN_BYTES = 2 * MIB;
-/** Hang guard only: with the lookahead bounded, indexing the file takes milliseconds. */
+/**
+ * Hang guard only: with the lookahead bounded, indexing the file takes milliseconds. It is spent in CPU time of this process,
+ * not wall time: these calls are synchronous and CPU-bound, so a loaded runner that deschedules the process (21,999 ms of wall
+ * time were seen where the call took a fraction of that) must not fail a run, while a scan that does hang burns CPU for as long.
+ */
 const RUN_HANG_GUARD_MS = 20_000;
+const MICROS_PER_MS = 1000;
+
+/** The user and system CPU time this process has spent since `since`, in milliseconds. */
+function cpuMsSince(since: NodeJS.CpuUsage): number {
+  const spent = process.cpuUsage(since);
+  return (spent.user + spent.system) / MICROS_PER_MS;
+}
 /** Streams of the NUL-run file, the bytes of data each holds, and the streams of the small file whose content is read back (the guard and the reader each decode every stream). */
 const NUL_STREAMS = 40;
 const NUL_STREAM_BYTES = 4 * MIB;
@@ -342,17 +353,17 @@ describe('stream length checks on hostile input', () => {
   for (const later of [false, true]) {
     it(`reads, in milliseconds, a file whose ${later ? 'later' : 'direct'} /Length values all end in one long run of white space`, async () => {
       const bytes = lengthsIntoOneWhiteRun(later);
-      const started = Date.now();
+      const started = process.cpuUsage();
       expect(() => decodedStreams(bytes)).not.toThrow();
-      expect(Date.now() - started).toBeLessThan(RUN_HANG_GUARD_MS);
+      expect(cpuMsSince(started)).toBeLessThan(RUN_HANG_GUARD_MS);
     });
   }
 
   it('passes the guard, in milliseconds, for a file whose wrong /Length is followed by megabytes of NUL bytes in every one of its streams', () => {
     const bytes = wrongLengthsBeforeNulRuns(NUL_STREAMS);
-    const started = Date.now();
+    const started = process.cpuUsage();
     expect(() => assertPdfStreamsWithinLimits(bytes)).not.toThrow();
-    expect(Date.now() - started).toBeLessThan(RUN_HANG_GUARD_MS);
+    expect(cpuMsSince(started)).toBeLessThan(RUN_HANG_GUARD_MS);
   });
 
   it('reads the whole data of a stream whose wrong /Length is followed by megabytes of NUL bytes, as it was read before the lookahead was bounded', () => {

@@ -18,7 +18,7 @@ import {
 } from '@/lib/queue/lua-scripts';
 import { conversionQueue } from '@/lib/queue/conversion-queue';
 
-const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
+const REDIS_URL = process.env.REDIS_URL ?? '';
 
 describe('Phase 3-A: Queue Engine Hardening (Priority ZSET, Atomic Lua Add, Pub/Sub, User Index)', () => {
   describe('1. In-Memory Priority Scheduling and FIFO Ties', () => {
@@ -126,7 +126,8 @@ describe('Phase 3-A: Queue Engine Hardening (Priority ZSET, Atomic Lua Add, Pub/
     });
   });
 
-  describe('2. Real Redis Priority ZSET & Atomic Lua Operations', () => {
+  // skip-ok: mode selection. The shards run without REDIS_URL; the Redis-mode CI step (npm run test:redis) sets it and runs this part.
+  describe.skipIf(!REDIS_URL)('2. Real Redis Priority ZSET & Atomic Lua Operations', () => {
     let keyPrefix: string;
     let admin: Redis;
     const adapters: DistributedBullMQAdapter<any, any>[] = [];
