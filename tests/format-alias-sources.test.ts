@@ -74,11 +74,16 @@ function toolsMissing(tools: readonly ExternalOracleTool[]): boolean {
 }
 
 /**
- * The bytes of an output that two conversions of one input must share. A PDF carries a random document id and an EPUB a random
+ * The bytes of an output that two conversions of one input must share. A PDF carries a random document id and the wall-clock time it was written, and an EPUB a random
  * book id (a UUID in its package and navigation files); those, and nothing else, are masked.
  */
 async function comparable(target: string, output: Buffer): Promise<string> {
-  if (target === 'pdf') return output.toString('latin1').replace(/\/ID \[<[0-9a-f]+> <[0-9a-f]+>\]/, '/ID [<masked> <masked>]');
+  if (target === 'pdf') {
+    return output
+      .toString('latin1')
+      .replace(/\/ID \[<[0-9a-f]+> <[0-9a-f]+>\]/, '/ID [<masked> <masked>]')
+      .replace(/\(D:\d{14}[^)]*\)/g, '(D:masked)');
+  }
   if (target === '7z') {
     const body = await inspectArchive(output, { filename: 'sample.7z' });
     return body.entries.map((entry) => `${entry.name}:${entry.uncompressedSize}:${entry.crc32 ?? ''}`).sort().join('\n');
