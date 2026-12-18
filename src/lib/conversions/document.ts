@@ -2,7 +2,7 @@ import { remainingJobMs } from './job-time';
 import { reportConversionWarning } from './conversion-warnings';
 import { skippedOcrWarning } from './pdf-ocr-refusal';
 import { ConversionOptions, ConversionResult, ConversionFailedError, UnsupportedTargetError, EngineUnavailableError } from '../types';
-import { buildOpenXpsPackage } from './openxps';
+import { OXPS_MIMETYPE, XPS_MIMETYPE, buildOpenXpsPackage } from './openxps';
 import { unconvertibleOfficeTarget } from './native-engine-pairs';
 import { removeHtmlOpenings, replaceHtmlElements } from './html-markdown-tags';
 import {
@@ -763,7 +763,7 @@ async function renderDocumentXpsTarget(textContent: string, baseName: string, tg
   const buffer = await buildOpenXpsPackage([{ title: baseName, lines }], baseName);
   return {
     buffer,
-    mimeType: 'application/oxps',
+    mimeType: tgt === 'xps' ? XPS_MIMETYPE : OXPS_MIMETYPE,
     filename: `${baseName}.${tgt}`,
     size: buffer.length,
   };

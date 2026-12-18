@@ -206,7 +206,7 @@ describe('Phase 4, 5, 6 Enterprise Advancements', () => {
       const part2 = Buffer.from('PARTS2_GHIJKLMNOPQRSTUV');
       const totalSize = part1.length + part2.length;
 
-      const init = await s3Storage.initiateMultipartUpload(filename, 'application/step', totalSize);
+      const init = await s3Storage.initiateMultipartUpload(filename, 'model/step', totalSize);
       expect(init.uploadId).toBeDefined();
 
       const p1 = await s3Storage.uploadPart(init.uploadId, 1, part1);

@@ -15,6 +15,11 @@ import {
   type XpsTextRun,
 } from './xps-text-layout';
 
+/** Media type of the Microsoft XPS target (IANA vendor tree). */
+export const XPS_MIMETYPE = 'application/vnd.ms-xpsdocument';
+/** Media type of the OpenXPS target (IANA standards tree, ECMA-388). */
+export const OXPS_MIMETYPE = 'application/oxps';
+
 export interface XpsPageElement {
   text?: string;
   x?: number;

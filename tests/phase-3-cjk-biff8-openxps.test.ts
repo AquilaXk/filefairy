@@ -213,7 +213,7 @@ describe('Phase 3: OpenXPS / ECMA-388 Compliant OPC Package Structure', () => {
     const textBuf = Buffer.from('Chapter 1\nIntroduction to High-Fidelity OpenXPS Engine\nSection 1.1', 'utf-8');
     const result = await convertFile(textBuf, 'txt', 'xps', {}, 'spec-document.txt');
 
-    expect(result.mimeType).toBe('application/oxps');
+    expect(result.mimeType).toBe('application/vnd.ms-xpsdocument');
     expect(result.filename).toBe('spec-document.xps');
 
     const zip = await JSZip.loadAsync(result.buffer);
@@ -254,7 +254,7 @@ describe('Phase 3: OpenXPS / ECMA-388 Compliant OPC Package Structure', () => {
     const pngBuf = Buffer.from(pngBase64, 'base64');
 
     const result = await convertFile(pngBuf, 'png', 'xps', {}, 'photo.png');
-    expect(result.mimeType).toBe('application/oxps');
+    expect(result.mimeType).toBe('application/vnd.ms-xpsdocument');
 
     const zip = await JSZip.loadAsync(result.buffer);
 

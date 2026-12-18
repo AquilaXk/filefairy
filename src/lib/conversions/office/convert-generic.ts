@@ -2,7 +2,7 @@ import { ConversionFailedError, ConversionOptions, ConversionResult, PayloadLimi
 import { unparseDelimited } from '../delimited-codec';
 import { writeXlsx } from '../xlsx-writer';
 import { assertReadableAsText } from './text-source-guard';
-import { buildOpenXpsPackage } from '../openxps';
+import { XPS_MIMETYPE, buildOpenXpsPackage } from '../openxps';
 import { decodeXmlBytes, openPackage, readPackageEntry, resolvePackagePath, startsWithBytes } from '../package-access';
 import { InflateBudget } from '../bounded-inflate';
 import { EPUB_MAX_CHAPTER_BYTES, EPUB_MAX_SPINE_ITEMS, EPUB_MAX_TEXT_CHARS, EPUB_TEXT_MEDIA_TYPES } from '../epub-reader';
@@ -104,7 +104,7 @@ export async function convertGenericDocumentSource(
   if (tgt === 'xps') {
     const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
     const buffer = await buildOpenXpsPackage([{ title: baseName, lines }], baseName);
-    return { buffer, mimeType: 'application/oxps', filename: `${baseName}.xps`, size: buffer.length };
+    return { buffer, mimeType: XPS_MIMETYPE, filename: `${baseName}.xps`, size: buffer.length };
   }
   if (['png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(tgt)) {
     const rendered = await renderTextToRaster(text, tgt, baseName);

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { convertCadWithOcct, convertMeshToIgesWithOcct, type IndexedMesh } from '../src/lib/conversions/cad-occt';
 import { convertVectorCad } from '../src/lib/conversions/vector-cad';
+import { FORMAT_REGISTRY } from '../src/lib/registry';
 import JSZip from 'jszip';
 import { igesFile } from './helpers/iges-builder';
 import { CpuTaskTimeoutError, EngineMissingError, EngineUnavailableError, UnprocessableCadInputError } from '../src/lib/types';
@@ -239,6 +240,7 @@ describe('what the wrapper asks the converter for', () => {
         const result = await convertVectorCad(STEP_BYTES, 'step', target, {}, 'part.step');
         expect(result.filename, target).toBe(`part.${target}`);
         expect(result.mimeType, target).toBe(mimeType);
+        expect(result.mimeType, target).toBe(FORMAT_REGISTRY[target].mimeType);
         expect(result.size).toBe(result.buffer.length);
       }
     });

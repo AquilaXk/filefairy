@@ -3,7 +3,7 @@ import { officeReadingFormat } from './office-suite-sources';
 import { calibreEngineUnavailable, isCalibreEbookTarget, isCalibreOnlyPair } from '../calibre-ebook-targets';
 import { loadFontCoverageIndex } from '../pdf-fonts';
 import { OOXML_VARIANT_FAMILY, ooxmlVariantToPlainFormat } from '../ooxml-variants';
-import { buildOpenXpsPackage } from '../openxps';
+import { OXPS_MIMETYPE, XPS_MIMETYPE, buildOpenXpsPackage } from '../openxps';
 import { convertHwp } from '../hwp';
 import { extractPrintReplicaPdf } from './print-replica';
 import { DOCX_MAX_ANCHORED_SHAPES, documentToDocx } from '../document-model/docx';
@@ -208,7 +208,7 @@ async function convertToXps(inputBuffer: Buffer, src: string, tgt: string, optio
   const textContent = await extractTextContentForOffice(inputBuffer, src, options, baseName);
   const lines = textContent.split(/\r?\n/).filter((l) => l.trim().length > 0);
   const buffer = await buildOpenXpsPackage([{ title: baseName, lines }], baseName);
-  return officeResult(buffer, 'application/oxps', baseName, tgt);
+  return officeResult(buffer, tgt === 'xps' ? XPS_MIMETYPE : OXPS_MIMETYPE, baseName, tgt);
 }
 
 async function convertToText(inputBuffer: Buffer, src: string, _tgt: string, options: ConversionOptions, baseName: string): Promise<ConversionResult> {
@@ -251,7 +251,7 @@ export async function convertOffice(
       const text = (await convertOffice(inputBuffer, ooxmlFamily, textTarget, options, originalFilename)).buffer.toString('utf-8');
       const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
       const buffer = await buildOpenXpsPackage([{ title: baseName, lines }], baseName);
-      return { buffer, mimeType: 'application/oxps', filename: `${baseName}.${tgt}`, size: buffer.length };
+      return { buffer, mimeType: tgt === 'xps' ? XPS_MIMETYPE : OXPS_MIMETYPE, filename: `${baseName}.${tgt}`, size: buffer.length };
     }
     return convertOffice(inputBuffer, ooxmlFamily, tgt, options, originalFilename);
   }

@@ -4,7 +4,7 @@ import { ConversionFailedError, ConversionOptions, ConversionResult, CorruptStre
 import { assertNotHwp3 } from './hwp-version';
 import { InflateBudget, inflateBounded } from './bounded-inflate';
 import { encodeBmp } from './image';
-import { buildOpenXpsPackage } from './openxps';
+import { XPS_MIMETYPE, buildOpenXpsPackage } from './openxps';
 import { renderHwpToSvg } from './hwp-render';
 import { buildCfbfContainer } from './cfbf-writer';
 import { isCfbfContainer, parseCfbf, type CfbfContainer } from './cfbf-reader';
@@ -533,7 +533,7 @@ export async function convertHwpDocument(
     const xpsBuffer = await generateXpsFromHwp(doc, baseName);
     return {
       buffer: xpsBuffer,
-      mimeType: 'application/oxps',
+      mimeType: XPS_MIMETYPE,
       filename: `${baseName}.xps`,
       size: xpsBuffer.length,
     };

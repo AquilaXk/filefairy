@@ -38,7 +38,7 @@ import { encodeSrgb } from './hdr-tonemap';
 import { decodeLinearBt709 } from './sdr-linear';
 import { readStillCicp } from './still-cicp';
 import { pipelineForBitmapTarget, pipelineForIconTarget, pipelineFromBitmap, pipelineFromIcon } from './bitmap-pipeline';
-import { buildOpenXpsPackage, withPngDensity96 } from './openxps';
+import { XPS_MIMETYPE, buildOpenXpsPackage, withPngDensity96 } from './openxps';
 import { HDR_FLOAT_PIXEL_BUDGET, InputPixelLimitError, QUANTIZER_PIXEL_BUDGET, assertEncodedImageWithinLimit, assertInputPixels, assertPixelBudget, asInputPixelLimitError, openInputImage, openLimitedSharp, resizedDimensions, rethrowInputPixelLimit } from './image-input-limits';
 import {
   applyIec61966SrgbGamma,
@@ -1083,7 +1083,7 @@ async function encodeImageTarget(ctx: ImageEncodeContext): Promise<{ outputBuffe
       return { outputBuffer: await buildOdgPackage(pngPicture, info.width, info.height, 'odd'), mimeType: ODD_MIMETYPE };
     }
     case 'xps':
-      return { outputBuffer: await encodeXpsTarget(pipeline, baseName), mimeType: 'application/oxps' };
+      return { outputBuffer: await encodeXpsTarget(pipeline, baseName), mimeType: XPS_MIMETYPE };
     default:
       throw new UnsupportedTargetError(`Unsupported image target format: ${targetFormat}`);
   }

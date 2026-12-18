@@ -230,7 +230,7 @@ describe('HWP 5.0 OLE CFBF Container & Record Parser', () => {
     expect(resDoc.buffer.toString('utf-8')).toContain('{\\rtf1');
 
     const resXps = await convertFile(hwpBuffer, 'hwp', 'xps', {}, 'fixed.hwp');
-    expect(resXps.mimeType).toBe('application/oxps');
+    expect(resXps.mimeType).toBe('application/vnd.ms-xpsdocument');
     expect(resXps.filename).toBe('fixed.xps');
     const zip = await JSZip.loadAsync(resXps.buffer);
     expect(zip.file('[Content_Types].xml')).not.toBeNull();

@@ -129,7 +129,7 @@ describe('Office Open XML variants are read like their plain formats', () => {
     for (const [format, mainType] of word) {
       const result = await convertFile(await wordVariant(mainType, format === 'docm'), format, 'xps', {}, `letter.${format}`);
       expect(result.filename).toBe('letter.xps');
-      expect(result.mimeType).toBe('application/oxps');
+      expect(result.mimeType).toBe('application/vnd.ms-xpsdocument');
       const xps = await readXps(result.buffer);
       expect(xps.pages.length).toBeGreaterThan(0);
       const lines = xps.pages.flatMap((page) => page.glyphs.map((glyph) => glyph.text));
