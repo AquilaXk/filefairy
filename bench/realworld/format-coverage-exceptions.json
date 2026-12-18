@@ -520,6 +520,13 @@
       "searched": [
         "file lists of the Open Preservation Foundation format corpus, LibreOffice core, Apache Tika, Gnumeric, file(1) and pandoc at pinned commits"
       ]
+    },
+    "rz": {
+      "reason": "No rzip (.rz) file is published; no test suite searched holds an archive. The reader is covered by self-generated fixtures under tests/fixtures/archive-sources, which are not real-world corpus samples.",
+      "searched": [
+        "file lists of Commons Compress, Tika, libarchive, KDE Ark and KArchive at pinned commits",
+        "GNU FTP archive (hello, gzip, lzip) listings"
+      ]
     }
   }
 }
