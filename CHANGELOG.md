@@ -73,6 +73,36 @@ The contents of the first production deploy (`v0.1.0`, a pre-release), summarise
 
 - Production review medium issues: anonymous health probes lightened and edge cache headers added to public API responses; the /api-docs/jobs page payload reduced from 2.97 MB to 1.21 MB; sitemap.xml split into an index and 8 chunk files; GET /api/formats now honors the category filter.
 
+## [0.12.0] - 2026-12-18
+
+### Added
+
+- Per-tenant queue fairness: waiting jobs are ordered by priority band, the owner's running jobs, and arrival, with caps on active jobs per tenant and on worker slots per tenant.
+- Webhook outbox: job and graph events are recorded atomically with the job or graph state and delivered through one relay with sealed secrets and durable retries, so no event is lost when a process dies between recording and delivery.
+- Off-host backup alerting: the backup script records success and freshness metrics, two alert rules page on backup failure and on the latest off-host backup being older than seven hours, and a weekly restore drill runs on a schedule.
+- Conversion warnings now surface in batch ZIPs, web result rows, and graph results, and empty-output results are reported as warnings.
+- Credit charge history is now append-only, and charged conversions are logged with their request, owner, and API key.
+
+### Changed
+
+- The job wait endpoint is capped at 90 seconds and wakes from conversion telemetry instead of polling.
+- Nginx edge rate and connection limits now cover signed URLs, watched sources, BYOS, multipart uploads, auth, and Open Graph routes; manual watched-source polls run on the worker, and BYOS browser imports stream without double-buffering in web memory.
+- Billing handles zero-decimal currencies correctly (17 ISO 4217 minor-unit-0 currencies), and payment verification is pinned by tests.
+- The web UI shows conversion warnings as short localized sentences instead of raw engine messages.
+
+### Fixed
+
+- Graph settlements are attributed to their request and API key.
+- Recurring CI and test failures fixed at their root causes, including a delayed-pop deadline defect, platform-dependent assertion messages, and timing assertions.
+- Retention test storage is isolated per test file, and the test storage directory is no longer deleted while async file handles are open.
+- The OCR table test reuses the product Tesseract reading, and shutdown reads fail as shutdown errors instead of helper-lost errors.
+- The PDF redaction leak scan no longer trips on the random trailer ID.
+
+### Security
+
+- Debian security packages refreshed in the image builds.
+
 [Unreleased]: https://github.com/AquilaXk/filefairy/commits/main
+[0.12.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.12.0
 [0.11.1]: https://github.com/AquilaXk/filefairy/releases/tag/v0.11.1
 [0.11.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.11.0
