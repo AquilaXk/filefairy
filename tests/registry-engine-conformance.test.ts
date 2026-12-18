@@ -1675,7 +1675,7 @@ describe('native-engine pairs route through the dispatcher', () => {
   const PDF_MAGIC = Buffer.from('%PDF-', 'latin1');
   const IMAGE_TARGETS = new Set(['jpg', 'png']);
   /** Text and markup sources: their Word 97 and RTF files are the office suite's, and their page images are drawn by Poppler from their PDF. */
-  const DOCUMENT_TEXT_SOURCES = new Set(['txt', 'md', 'html', 'htm', 'rst']);
+  const DOCUMENT_TEXT_SOURCES = new Set(['txt', 'md', 'markdown', 'html', 'htm', 'rst']);
   /** A CSV table's page images are likewise the pages of the PDF the in-process engine writes of it, drawn by Poppler. */
   const TABLE_PICTURE_SOURCE = 'csv';
   /**
@@ -1779,6 +1779,7 @@ describe('native-engine pairs route through the dispatcher', () => {
   const DOCUMENT_TEXT_SEEDS: Readonly<Record<string, string>> = {
     txt: `${OFFICE_DOC_TEXT}\n`,
     md: `# Probe heading\n\n${OFFICE_DOC_TEXT}\n`,
+    markdown: `# Probe heading\n\n${OFFICE_DOC_TEXT}\n`,
     html: `<!DOCTYPE html><html><head><title>Probe</title></head><body><h1>Probe heading</h1><p>${OFFICE_DOC_TEXT}</p></body></html>`,
     htm: `<!DOCTYPE html><html><head><title>Probe</title></head><body><h1>Probe heading</h1><p>${OFFICE_DOC_TEXT}</p></body></html>`,
     rst: `Probe heading\n=============\n\n${OFFICE_DOC_TEXT}\n`,

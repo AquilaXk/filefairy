@@ -206,7 +206,7 @@ describe('the third-party notices of the pandoc program', () => {
         .join('\n');
     expect(textOf('aeson 2.3.2.0')).toMatch(/Copyright/);
     expect(textOf('lua 2.3.4')).toContain('Copyright © 1994-2023 Lua.org, PUC-Rio.');
-    expect(textOf('libyaml 0.1.2')).toContain('Copyright (c) 2006-2016 Kirill Simonov');
+    expect(textOf('yamlet 1.0.0.1')).toContain('Copyright (c) 2026, Andrzej Rybczak');
     expect(textOf('digest 0.0.2.1')).toContain('Copyright 2017, The CRC32C Authors.');
     expect(textOf('texmath 0.13.3.5')).toContain('GNU GENERAL PUBLIC LICENSE');
     expect(textOf('unicode-data 0.9.0')).toContain('Apache License');

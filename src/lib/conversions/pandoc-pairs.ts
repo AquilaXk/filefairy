@@ -1,4 +1,5 @@
 import { EngineUnavailableError } from '../types';
+import { engineSourceFormat } from '../format-aliases';
 
 /**
  * The pairs that only pandoc converts (docs/policy-decisions.md, "Markdown, plain text and HTML to LaTeX and reStructuredText"): the
@@ -23,12 +24,12 @@ const PANDOC_PAIRS: ReadonlySet<string> = new Set(['md->rst', 'md->tex', 'html->
 export const PANDOC_ENGINE_NAME = 'pandoc';
 
 export function isPandocPair(source: string, target: string): boolean {
-  return PANDOC_PAIRS.has(`${source.toLowerCase()}->${target.toLowerCase()}`);
+  return PANDOC_PAIRS.has(`${engineSourceFormat(source.toLowerCase())}->${target.toLowerCase()}`);
 }
 
 /** The reader pandoc is told for a source: pandoc reads a `.txt` file as Markdown, as it does when it takes the format from the file name (here without citations, see `MARKDOWN_READER`). */
 export function pandocReader(source: string): string {
-  return PANDOC_READERS[source.toLowerCase()];
+  return PANDOC_READERS[engineSourceFormat(source.toLowerCase())];
 }
 
 export function pandocWriter(target: string): string {

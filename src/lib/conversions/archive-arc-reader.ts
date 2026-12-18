@@ -165,11 +165,22 @@ function isPrintableName(bytes: Buffer): boolean {
   return bytes[0] !== 0;
 }
 
+/** True when the bytes before `end` are all zero: the optional padding an ARC file may carry ahead of its first header. */
+function isZeroPadding(buffer: Buffer, end: number): boolean {
+  for (let i = 0; i < end; i++) {
+    if (buffer[i] !== 0) return false;
+  }
+  return true;
+}
+
 /** True when the buffer starts with a plausible ARC header (after optional zero padding). */
 export function isArcArchive(buffer: Buffer): boolean {
   if (buffer.length < 2) return false;
   const magic = findMagic(buffer, 0);
   if (magic === -1) return false;
+  // The end-of-archive marker (0x1a 0x00) alone must not claim a file that only happens to hold those two bytes in its head:
+  // the first header follows zero padding only, so an RZ stream or another format whose bytes include 0x1a stays its own kind.
+  if (!isZeroPadding(buffer, magic)) return false;
   if (magic >= buffer.length - 1) return false;
   const method = buffer[magic + 1];
   if (method === 0) return true;
