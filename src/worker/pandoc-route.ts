@@ -16,8 +16,9 @@ import type { WorkerConversionResult, WorkerEngineOptions, WorkerVfsPayload } fr
  * Markdown, plain text and HTML to LaTeX, and Markdown to reStructuredText, written by pandoc 3.1.11 (GPL-2.0-or-later, the pinned
  * release program run unmodified as a separate sandboxed process; nothing of pandoc is copied or linked). The reference converts the
  * same pairs with the same version; its formats list gives no option for HTML or plain text and the Markdown flavour only for Markdown,
- * so the program runs with its defaults: `--from markdown` for Markdown and plain text (pandoc reads a `.txt` file as Markdown), `--from
- * html`, `--to latex` or `--to rst`, a fragment and not a standalone document (pandoc makes a LaTeX file standalone only when told to).
+ * so the program runs with its defaults: `--from markdown-citations` for Markdown and plain text (pandoc reads a `.txt` file as Markdown; the
+ * citations extension is off because its reader takes exponential time on a run of links, see `pandocReader`), `--from html`, `--to latex`
+ * or `--to rst`, a fragment and not a standalone document (pandoc makes a LaTeX file standalone only when told to).
  *
  * `--sandbox` makes pandoc read no file and fetch nothing but the input it is handed (an `include`, an image or a `\input` is not followed
  * and a resource is never downloaded). The program runs with no network, a configuration, home and temporary directory of the job (so no
@@ -27,7 +28,10 @@ import type { WorkerConversionResult, WorkerEngineOptions, WorkerVfsPayload } fr
  */
 
 const TEMP_PREFIX = 'easyconvert-pandoc-';
-const DEFAULT_TIMEOUT_MS = 120_000;
+/** The time of a run is `BASE_TIMEOUT_MS` and `PER_MIB_TIMEOUT_MS` for every MiB of source, up to `MAX_DEFAULT_TIMEOUT_MS` (see `pandocTimeoutMs`). */
+const BASE_TIMEOUT_MS = 20_000;
+const PER_MIB_TIMEOUT_MS = 20_000;
+const MAX_DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;
 /** The Haskell runtime of the release program starts and converts a long book within 1 GiB of address space (measured); the limit is generous. */
 const MEMORY_LIMIT_MB = 2048;
@@ -71,6 +75,16 @@ function toPandocError(err: unknown, request: PandocRequest, limitMs: number): u
   return err;
 }
 
+/**
+ * The time pandoc gets for a source of `sourceBytes`: 20 s and 20 s for every MiB, at most 120 s. A document converts in well under a second
+ * for each 100 KiB and a 5 MiB one in about 10 s (measured on a loaded machine, at most 4.4 s for a MiB of dense text), so the allowance is
+ * several times what a real document needs, while a short source built to make the reader slow (a few hundred bytes of nested brackets) no
+ * longer holds a slot for two minutes.
+ */
+export function pandocTimeoutMs(sourceBytes: number): number {
+  return Math.min(MAX_DEFAULT_TIMEOUT_MS, BASE_TIMEOUT_MS + Math.ceil((sourceBytes / (1024 * 1024)) * PER_MIB_TIMEOUT_MS));
+}
+
 /** Decodes the source the way the other text routes do and writes it as UTF-8 in the job directory. */
 function stageSource(input: Buffer | WorkerVfsPayload, src: string, dir: string): string {
   const bytes = readRawInputBuffer(input);
@@ -107,7 +121,7 @@ export async function convertWithPandoc(request: PandocRequest, program: string 
   return withSandboxDir(TEMP_PREFIX, async (dir) => {
     const sourcePath = stageSource(input, src, dir);
     const outputPath = path.join(dir, `${OUTPUT_NAME}.${tgt}`);
-    const limitMs = Math.min(stageTimeoutMs(options, DEFAULT_TIMEOUT_MS), MAX_TIMEOUT_MS);
+    const limitMs = Math.min(stageTimeoutMs(options, pandocTimeoutMs(fs.statSync(sourcePath).size)), MAX_TIMEOUT_MS);
     const limits: LaunchedExecutionOptions = {
       timeoutMs: limitMs,
       maxBuffer: MAX_STDERR_BYTES,

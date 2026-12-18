@@ -13,7 +13,7 @@ import { FORMAT_REGISTRY } from '../src/lib/registry';
 import { assertNotSpoofedFile } from '../src/lib/security/file-guard';
 import { ConversionFailedError, CpuTaskTimeoutError, EngineUnavailableError, InvalidConversionOutputError, PayloadLimitError } from '../src/lib/types';
 import { enginesForPair } from '../src/worker/engine-registry';
-import { convertWithPandoc, type PandocRequest } from '../src/worker/pandoc-route';
+import { convertWithPandoc, pandocTimeoutMs, type PandocRequest } from '../src/worker/pandoc-route';
 import { getOracleToolPath } from './helpers/differential-oracle';
 import { withMissingBinary } from './helpers/native-tools';
 import { requireRealworldSample } from './helpers/realworld-sample';
@@ -143,6 +143,26 @@ describe('the pairs pandoc converts', () => {
   });
 });
 
+describe('the time pandoc gets for a source', () => {
+  const MIB = 1024 * 1024;
+
+  it('is 20 s for a source of a few bytes and grows by 20 s for every MiB', () => {
+    expect(pandocTimeoutMs(0)).toBe(20_000);
+    expect(pandocTimeoutMs(500)).toBe(20_010);
+    expect(pandocTimeoutMs(MIB)).toBe(40_000);
+    expect(pandocTimeoutMs(2.5 * MIB)).toBe(70_000);
+  });
+
+  it('never passes the 120 s of the other native programs, whatever the size', () => {
+    expect(pandocTimeoutMs(5 * MIB)).toBe(120_000);
+    expect(pandocTimeoutMs(32 * MIB)).toBe(120_000);
+  });
+
+  it('leaves a real document, at the slowest rate measured (4.4 s for a MiB), at least four times its time', () => {
+    for (const size of [10_000, 100_000, MIB, 4 * MIB]) expect(pandocTimeoutMs(size)).toBeGreaterThanOrEqual(4 * 4_400 * (size / MIB));
+  });
+});
+
 describe('the pandoc route against a stand-in program', () => {
   runWithoutFileConfinement();
   let workDir: string;
@@ -178,9 +198,9 @@ ${behavior}
   const WRITES_TEXT = `fs.writeFileSync(output, '\\\\section{Title}\\n');`;
 
   it.each([
-    ['md', 'tex', 'markdown', 'latex'],
-    ['md', 'rst', 'markdown', 'rst'],
-    ['txt', 'tex', 'markdown', 'latex'],
+    ['md', 'tex', 'markdown-citations', 'latex'],
+    ['md', 'rst', 'markdown-citations', 'rst'],
+    ['txt', 'tex', 'markdown-citations', 'latex'],
     ['html', 'tex', 'html', 'latex'],
   ])('starts pandoc for .%s to .%s as --from %s --to %s with --sandbox and the source as a file of the job', async (src, tgt, reader, writer) => {
     const result = await convertWithPandoc(request(src, tgt), fakePandoc(WRITES_TEXT), NOT_SPOOFED);
@@ -343,5 +363,29 @@ describe.skipIf(pandocMissing)('the real pandoc on real files', () => {
     expect((failure as Error).message).toMatch(/^File spoofing rejected/);
     const latin1 = await convert(Buffer.from('Caf\xe9 au lait.\n', 'latin1'), 'txt', 'tex', 'cafe.txt');
     expect(readLatex(latin1)).toEqual(expect.arrayContaining(['au', 'lait']));
+  }, REAL_TIMEOUT_MS);
+
+  describe('a run of links, which the citations extension of the Markdown reader turned into exponential time', () => {
+    /** With the extension on, 18 of these links took pandoc 3.1.11 more than 25 s and every two more links made it four times longer; 40 links end in a fraction of a second without it. */
+    const LINKS = 40;
+    const linkRun = (tail: string): Buffer => Buffer.from(`${Array.from({ length: LINKS }, (_, i) => `[a_${i}*](http://x.example/${i})`).join(', ')}${tail}\n`, 'utf-8');
+    const PANDOC_HANG_GUARD_MS = 20_000;
+
+    it.each([
+      ['md', 'tex', ''],
+      ['md', 'rst', ''],
+      ['txt', 'tex', ''],
+      ['md', 'tex', ' mail@example.com'],
+    ])('ends .%s to .%s before the time limit of the run (tail %j)', async (src, tgt, tail) => {
+      // The limit is pandoc's own: a run that outlasts it ends in a CpuTaskTimeoutError, which fails the test.
+      const result = await convertWithPandoc({ input: linkRun(tail), src, tgt, options: { timeoutMs: PANDOC_HANG_GUARD_MS }, originalFilename: `links.${src}` }, pandocBinary as string, NOT_SPOOFED);
+      expect(result.buffer.toString('utf-8').split('http://x.example/').length - 1).toBe(LINKS);
+      fs.rmSync(result.filePath as string, { force: true });
+    }, REAL_TIMEOUT_MS);
+  });
+
+  it('keeps the text of a citation as text, with a non-breaking space after the page abbreviation', async () => {
+    const tex = await convert(Buffer.from('As [@doe2020, p. 3] and @smith04 say.\n', 'utf-8'), 'md', 'tex', 'cite.md');
+    expect(tex).toBe('As {[}@doe2020, p.~3{]} and @smith04 say.\n');
   }, REAL_TIMEOUT_MS);
 });

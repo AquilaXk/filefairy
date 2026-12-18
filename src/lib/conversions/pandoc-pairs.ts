@@ -6,7 +6,15 @@ import { EngineUnavailableError } from '../types';
  * release program unmodified in the process sandbox; a worker without it answers with an unavailable engine and never writes a file of
  * its own.
  */
-const PANDOC_READERS: Readonly<Record<string, string>> = { md: 'markdown', txt: 'markdown', html: 'html' };
+/**
+ * Markdown and plain text are read as `markdown` with the `citations` extension off. pandoc 3.1.11 reads a run of links such as
+ * `[a_1*](u), [a_2*](u), ...` in time that grows about fourfold with every two links (a source of 400 bytes outlasts the time limit of the
+ * worker), and the extension is where it grows: the reader tries a citation at every bracket. The extension is off for every source, whatever
+ * it holds (a check for an `@` first would not hold, since the growth does not need one). A `[@key]` then stays text, as in any reader
+ * without citations.
+ */
+const MARKDOWN_READER = 'markdown-citations';
+const PANDOC_READERS: Readonly<Record<string, string>> = { md: MARKDOWN_READER, txt: MARKDOWN_READER, html: 'html' };
 const PANDOC_WRITERS: Readonly<Record<string, string>> = { tex: 'latex', rst: 'rst' };
 /** The pairs the reference lists: there is no HTML or plain text to reStructuredText pair. */
 const PANDOC_PAIRS: ReadonlySet<string> = new Set(['md->rst', 'md->tex', 'html->tex', 'txt->tex']);
@@ -18,7 +26,7 @@ export function isPandocPair(source: string, target: string): boolean {
   return PANDOC_PAIRS.has(`${source.toLowerCase()}->${target.toLowerCase()}`);
 }
 
-/** The reader pandoc is told for a source: pandoc reads a `.txt` file as Markdown, as it does when it takes the format from the file name. */
+/** The reader pandoc is told for a source: pandoc reads a `.txt` file as Markdown, as it does when it takes the format from the file name (here without citations, see `MARKDOWN_READER`). */
 export function pandocReader(source: string): string {
   return PANDOC_READERS[source.toLowerCase()];
 }
