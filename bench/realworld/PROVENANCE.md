@@ -127,6 +127,7 @@ manifest's `sources` array holds the same statements.
 | `r74n-icons` | The favicon of the R74n website repository, an sK1 drawing, at a pinned commit | A licence file exists and GitHub maps no single identifier to it. Fetched by digest for testing only, not redistributed | 1: sk1 |
 | `mmmv-notes-logo` | The development version of the mmmv notes logo, an sK1 drawing, at a pinned commit | A licence file exists and GitHub maps no single identifier to it. Fetched by digest for testing only, not redistributed | 1: sk1 |
 | `super-converter-corpus` | A small sK1 drawing written by a third-party converter, not by the sK1 editor, at a pinned commit | MIT for the repository. Also committed as `tests/fixtures/sketch/third-party-superconv.sk1` | 1: sk1 |
+| `alz-testdata` | Sample ALZ archives (store, ALZ-framed bzip2, raw DEFLATE) written by archive programs across versions and options, at a pinned commit | CC0 1.0 Universal (`tests/data/README.md` of the repository). Also committed as `tests/fixtures/alz/store.alz`, `bzip2.alz` and `deflate_pure.alz` | 3: alz 3 |
 
 ## Regression corpus
 

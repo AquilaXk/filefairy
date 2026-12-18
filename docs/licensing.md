@@ -232,6 +232,11 @@ Certain format conversions require specialized external command-line utilities. 
 - **Role**: decodes CCITT Group 3 (ITU-T T.4 1D/2D) and Group 4 (ITU-T T.6) pictures of a DWF sheet (`src/lib/conversions/ccitt-fax-decoder.ts`, `src/lib/conversions/cad-dwf-images.ts`, entry 552 of `docs/policy-decisions.md`).
 - **Implementation**: Written cleanly from ITU-T Recommendations T.4 (Tables 2, 3, and 4) and T.6 (clause 2.2) with flat prefix-lookup tables and fail-closed row/column bounds. No third-party source code is incorporated, so `NOTICE` carries no entry for it.
 
+### 2.45 ALZ reader ported from unalz (MIT)
+- **Role**: reads ALZ archives in process for extraction and inspection (`src/lib/conversions/archive-alz-reader.ts`; `src/lib/conversions/archive.ts`, `archive-inspect.ts`). It covers stored, raw DEFLATE and ALZ-framed bzip2 entries, CP949 and UTF-8 names, ZipCrypto encryption and the refusal of split volumes and unsupported compression methods.
+- **Source**: `alkegi/unalz`, commit `30b4ad40c5452c686df69b3b45554de3073e57a1` (version 0.2.1, MIT, Copyright (c) 2026 Sungjoon Moon). The container layouts, header search and ZipCrypto check are ported to TypeScript; the ALZ-framed bzip2 block reassembly uses the repository's own bzip2 decoder with a boundary probe, and raw DEFLATE uses `node:zlib`. The port adds the repository's fail-closed validation, resource limits, collision policy and typed errors. The CC0 1.0 test archives of that project are committed under `tests/fixtures/alz/` with their provenance.
+- **Compliance**: MIT asks for the copyright notice and licence text in copies or substantial portions: the full MIT text and copyright line are in the header of `src/lib/conversions/archive-alz-reader.ts`, `NOTICE` names the file, and the ALZ test data are dedicated to the public domain under CC0 1.0.
+
 ---
 
 ## 3. LGPL Relinking & On-Premises Container Images

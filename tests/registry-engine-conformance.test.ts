@@ -22,6 +22,7 @@ import { OracleToolMissingError, getOracleToolPath } from './helpers/differentia
 import { withMissingBinary } from './helpers/native-tools';
 import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
 import { buildStoredRar4 } from './helpers/rar4-stored';
+import { buildStoredAlz } from './helpers/alz-archive';
 import { buildRawPsb } from './helpers/image-format-builders';
 import { simpleRocketBook } from './helpers/rocketbook-builder';
 import { compressLzw } from './helpers/unix-compress';
@@ -542,6 +543,7 @@ const EXTRA_PROBES: Readonly<Record<string, () => Buffer | Promise<Buffer>>> = {
   woff2: () => wrapFontSeed('woff2'),
   eot: () => wrapFontSeed('eot'),
   rar: () => buildStoredRar4([{ name: 'probe.txt', data: PLAIN_TEXT }]),
+  alz: () => buildStoredAlz([{ name: 'probe.txt', data: PLAIN_TEXT }]),
   // LHA is LZH under its other name. The ISO, CAB, ARJ, RPM, DEB, CPIO, DMG, IMG, LZMA and Z sources are
   // seeded by the same-extension files in fixtures/archive-sources, all written by tools other than 7-Zip.
   lha: () => readFileSync(path.join(FIXTURE_ROOT, 'archive-sources', 'probe.lzh')),
@@ -953,9 +955,9 @@ function isTranscoderPair(category: string, target: string): boolean {
   return MEDIA_CATEGORIES.has(category) && FORMAT_REGISTRY[target].category !== 'archive';
 }
 
-// The list holds every pair of the three archive sources that no engine reads (ace, alz, arc):
+// The list holds every pair of the two archive sources that no engine reads (ace, arc):
 // the registry advertises them, the converter refuses them with a typed error instead of wrapping the file, and no tool of
-// the CI image can write a sample to prove a route. The reader of DWF (entry 524) and the one of Sketch and sK1 (entry 523) removed the pairs of
+// the CI image can write a sample to prove a route. The ALZ and RZ readers, the reader of DWF (entry 524) and the one of Sketch and sK1 (entry 523) removed the pairs of
 // their sources from the list; a source with no reader would be listed again, refused with its typed reason.
 const INCONCLUSIVE_ALLOWLIST: readonly string[] = JSON.parse(
   readFileSync(path.resolve(__dirname, 'registry-engine-conformance.inconclusive.json'), 'utf-8')

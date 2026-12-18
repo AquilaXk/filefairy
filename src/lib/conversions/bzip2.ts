@@ -1193,6 +1193,42 @@ export function decompressBzip2(input: Buffer, maxOutputBytes = BZIP2_DEFAULT_MA
 }
 
 /**
+ * Decodes the first block of a standard bzip2 stream and returns the bytes it produced, even when the block's CRC does
+ * not match: a caller that probes a block layout of another container supplies a fake CRC. A stream whose block cannot
+ * be completed returns no bytes. Output past `maxOutputBytes` still throws a DecompressionLimitError.
+ */
+export function decodeBzip2BlockProbe(input: Buffer, maxOutputBytes: number): Buffer {
+  if (input.length < BZ_HEADER_MIN_BYTES) return Buffer.alloc(0);
+  try {
+    const reader = new BitReader(input, 0);
+    const sig: number[] = [];
+    for (let i = 0; i < BZ_SIGNATURE.length; i++) sig.push(reader.readBits(BYTE_BITS));
+    if (!matchesMagic(sig, BZ_SIGNATURE)) return Buffer.alloc(0);
+    const level = reader.readBits(BYTE_BITS) - BZ_DIGIT_ZERO;
+    if (level < BZ_MIN_LEVEL || level > BZ_MAX_LEVEL) return Buffer.alloc(0);
+    const maxBlock = level * BZ_BLOCK_UNIT;
+    const magic: number[] = [];
+    for (let i = 0; i < BZ_BLOCK_MAGIC.length; i++) magic.push(reader.readBits(BYTE_BITS));
+    if (!matchesMagic(magic, BZ_BLOCK_MAGIC)) return Buffer.alloc(0);
+    const sink = new OutputSink(
+      maxOutputBytes,
+      Math.min(input.length * OUTPUT_EXPECTED_EXPANSION, OUTPUT_INITIAL_CAPACITY_MAX)
+    );
+    const room = Math.min(maxBlock, symbolsForOutput(sink.maxBytes));
+    const tt = new Uint32Array(room);
+    try {
+      decodeBlock(reader, tt, maxBlock, sink);
+    } catch (error) {
+      if (error instanceof DecompressionLimitError) throw error;
+    }
+    return sink.result();
+  } catch (error) {
+    if (error instanceof DecompressionLimitError) throw error;
+    return Buffer.alloc(0);
+  }
+}
+
+/**
  * What `decompressBzip2Async` decodes on the calling thread before it hands a stream to a pool thread. A block of a repeating pattern
  * costs 6 to 9 ms of inverse BWT for each 900,000 bytes of output whatever its size in the stream (measured: 35 blocks of 69 bytes,
  * 31.5 MB, 119 ms), so 4 MiB of output is at most about 40 ms, under `EVENT_LOOP_BLOCK_BUDGET_MS`. A listing of an ordinary archive

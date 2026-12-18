@@ -407,7 +407,6 @@ export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinitio
     description: 'ALZip proprietary compressed archive file format.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
-    available: false,
   },
   arc: {
     id: 'arc',

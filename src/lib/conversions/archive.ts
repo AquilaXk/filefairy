@@ -93,6 +93,7 @@ import {
   prepareEncryptedArchiveInput,
 } from './archive-sevenzip';
 import { repairZipArchive } from './archive-inspect';
+import { extractAlzArchive, isAlzArchive, readAlzArchive } from './archive-alz-reader';
 
 export {
   ARCHIVE_SECURITY_LIMITS,
@@ -526,7 +527,7 @@ function isPassThroughFailure(err: unknown, signal: AbortSignal | undefined): bo
 }
 
 const ARCHIVE_CONTAINER_FORMATS = new Set([
-  'zip', 'tar', 'gz', 'tgz', 'tar.gz', 'bz2', 'tar.bz2', 'tbz', 'tbz2',
+  'zip', 'alz', 'tar', 'gz', 'tgz', 'tar.gz', 'bz2', 'tar.bz2', 'tbz', 'tbz2',
   '7z', 'tar.7z', 'rar', 'zst', 'zstd', 'tar.zst', 'xz', 'txz', 'tar.xz',
   ...ZIP_PACKAGE_SOURCES, 'tar.bz',
 ]);
@@ -534,6 +535,14 @@ const ARCHIVE_CONTAINER_FORMATS = new Set([
 function isValidEmptyArchive(format: string, buffer: Buffer): boolean {
   if (format === 'zip') return buffer.length >= 22 && buffer[0] === 0x50 && buffer[1] === 0x4b;
   if (format === 'tar') return buffer.length >= 512 && buffer.subarray(0, 512).every((b) => b === 0);
+  if (format === 'alz') {
+    if (!isAlzArchive(buffer)) return false;
+    try {
+      return readAlzArchive(buffer).entries.length === 0;
+    } catch {
+      return false;
+    }
+  }
   return false;
 }
 
@@ -632,6 +641,20 @@ async function extractSourceArchiveEntries(
     } catch (err) {
       if (isTypedArchiveFailure(err)) throw err;
       throw new ConversionFailedError(`Failed to extract ZIP archive '${effectiveFilename}': ${errorMessageOf(err)}`);
+    }
+  }
+  if (src === 'alz') {
+    try {
+      const files = await extractAlzArchive(effectiveBuffer, {
+        password: options.password,
+        entries: options.entries,
+        collisionPolicy: options.collisionPolicy,
+        signal: options.signal,
+      });
+      return { files, skippedLinks };
+    } catch (err) {
+      if (isPassThroughFailure(err, options.signal)) throw err;
+      throw new ConversionFailedError(`Failed to extract ALZ archive '${effectiveFilename}': ${errorMessageOf(err)}`);
     }
   }
   if (src === 'tar') {

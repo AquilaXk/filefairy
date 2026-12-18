@@ -23,13 +23,6 @@
         "GitHub code search (indexes text files only) and web search for sample archives"
       ]
     },
-    "alz": {
-      "reason": "ALZip archives are written only by the proprietary ALZip program and no test suite or sample collection holding one was found.",
-      "searched": [
-        "file lists of Commons Compress, Tika, libarchive, KDE Ark and KArchive, libmspack and the Open Preservation Foundation format corpus at pinned commits: no .alz file",
-        "GitHub code search: the .alz files it returns are mind-map and group-theory data, not ALZip archives (no ALZ signature)"
-      ]
-    },
     "arc": {
       "reason": "No SEA ARC archive is published. The only .arc files in the test suites are web-crawl containers of the Internet Archive (Tika testARC.arc), a different format that the registry does not mean.",
       "searched": [
