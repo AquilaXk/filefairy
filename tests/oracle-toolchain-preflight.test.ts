@@ -57,6 +57,7 @@ const ORACLE_BINARIES: { name: string; tool: ExternalOracleTool }[] = [
   { name: 'inkscape', tool: 'inkscape' },
   { name: 'libredwg (dwg2dxf)', tool: 'dwg2dxf' },
   { name: 'libredwg (dxf2dwg)', tool: 'dxf2dwg' },
+  { name: 'cadkit', tool: 'cadkit' },
   { name: 'vtracer', tool: 'vtracer' },
   { name: 'fontforge-nox (fontforge)', tool: 'fontforge' },
   { name: 'veraPDF', tool: 'verapdf' },

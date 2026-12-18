@@ -36,11 +36,11 @@
   English | <a href="README.ko.md">한국어</a>
 </p>
 
-FileFairy converts files across **332 file formats** and **3,124 conversion pairs** in **13 categories**. Production runs at <https://convert.aquilaxk.site>.
+FileFairy converts files across **333 file formats** and **3,137 conversion pairs** in **13 categories**. Production runs at <https://convert.aquilaxk.site>.
 
 ## Highlights
 
-- **332 Formats Across 13 Categories** (`3,124` source-to-target pairs), one API. Images (including camera RAW), documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data files, vector graphics, fonts, and CAD and 3D. See the [format matrix](#supported-format-matrix-13-categories).
+- **333 Formats Across 13 Categories** (`3,137` source-to-target pairs), one API. Images (including camera RAW), documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data files, vector graphics, fonts, and CAD and 3D. See the [format matrix](#supported-format-matrix-13-categories).
 - **Sandboxed engines.** LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, and veraPDF run as external tools inside a per-job sandbox. Some formats use in-process TypeScript engines: HWP 5.0 (OLE2 CFBF), BZip2, TrueType/OpenType font tables, B-spline and Bézier path flattening, and Oklab and NeuQuant palette quantization.
 - **Searchable OCR.** Scanned input becomes a PDF with a searchable text layer.
 - **PDF/A output.** Every PDF/A result is validated with veraPDF against the requested level.
@@ -69,7 +69,7 @@ FileFairy reads and writes the formats below. The `GET /api/formats` endpoint li
 | **Data & Tables** (`data`) | 11 | CSV, JSON, JSONL, NDJSON, PARQUET, TAB, TOML, TSV, XML, YAML, YML |
 | **Vector** (`vector`) | 10 | CDR, CGM, EMF, PS, SK, SK1, SVG, SVGZ, VSD, WMF |
 | **Fonts** (`font`) | 10 | BIN, DFONT, EOT, OTF, PFA, PFB, SVG, TTF, WOFF, WOFF2 |
-| **CAD & 3D** (`cad`) | 12 | DWF, DWFX, DWG, DWS, DWT, DXF, IGES, IGS, OBJ, STEP, STL, STP |
+| **CAD & 3D** (`cad`) | 13 | DGN, DWF, DWFX, DWG, DWS, DWT, DXF, IGES, IGS, OBJ, STEP, STL, STP |
 <!-- registry-stats:end -->
 
 Regenerate `docs/generated/registry-stats.json` and the table above after changing `src/lib/registry.ts`:
@@ -188,7 +188,7 @@ filefairy/
 │   │   ├── conversions/     # Conversion engines and dispatchers
 │   │   ├── queue/           # Redis queue (bullmq-engine.ts, conversion-queue.ts)
 │   │   ├── storage/         # Local, S3, and OCI storage backends
-│   │   ├── registry.ts      # 332 canonical format definitions & options
+│   │   ├── registry.ts      # 333 canonical format definitions & options
 │   │   └── slug-parser.ts   # [source]-to-[target] route parser
 │   └── worker/              # Queue worker entry point
 ├── sdk/                     # TypeScript, Python, and CLI (filefairy-cli) clients

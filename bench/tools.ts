@@ -46,6 +46,7 @@ const CANDIDATES: Readonly<Record<string, readonly string[]>> = {
   gs: ['gs'],
   dwg2dxf: ['dwg2dxf'],
   dxf2dwg: ['dxf2dwg'],
+  cadkit: ['cadkit'],
   vtracer: ['vtracer'],
 };
 
@@ -88,6 +89,7 @@ const VERSION_ARGS: Readonly<Record<string, readonly string[]>> = {
   gs: ['--version'],
   dwg2dxf: ['--version'],
   dxf2dwg: ['--version'],
+  cadkit: ['--version'],
   vtracer: ['--version'],
   pdftoppm: ['-v'],
   qpdf: ['--version'],

@@ -299,6 +299,17 @@ export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinitio
     description: 'Autodesk AutoCAD binary 2D and 3D computer-aided design format.',
     targetFormats: ['dxf', 'dwg', 'pdf', 'svg', 'png', 'zip', 'jpg', 'bmp', 'gif', 'tiff', 'eps', 'wmf', 'cgm'],
   },
+  dgn: {
+    id: 'dgn',
+    name: 'MicroStation Design File (DGN)',
+    extension: 'dgn',
+    mimeType: 'image/vnd.dgn',
+    category: 'cad',
+    description: 'MicroStation binary 2D and 3D computer-aided design format.',
+    targetFormats: ['dxf', 'dwg', 'pdf', 'svg', 'png', 'zip', 'jpg', 'bmp', 'gif', 'tiff', 'eps', 'wmf', 'cgm'],
+    optionsSchema: {},
+    available: true,
+  },
   dxf: {
     id: 'dxf',
     name: 'Drawing Exchange Format (DXF)',

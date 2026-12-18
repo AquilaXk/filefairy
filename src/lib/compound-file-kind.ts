@@ -136,6 +136,8 @@ const NAME_KINDS: readonly (readonly [string, readonly Kind[]])[] = [
   // Tika consults CompObj to tell StarDraw from StarImpress; the class ID does that here, and a file without one is taken for either.
   ['STARDRAWDOCUMENT3', ['sda', 'sdd']],
   ['NATIVECONTENT_MAIN', ['qpw']],
+  // DGN V8 is a compound file whose root holds the `Dgn~H` file header stream; the DGN V7 reader accepts the same file.
+  ['DGN~H', ['dgn']],
 ];
 
 export type CompoundFileRoot =
@@ -477,6 +479,7 @@ const NON_WORKS_CFBF_STREAMS: ReadonlySet<string> = new Set([
   'QUILL',
   '__PROPERTIES_VERSION1.0',
   'PERFECTOFFICE_MAIN',
+  'DGN~H',
 ]);
 
 export function isNonOfficeCompoundFile(buf: Uint8Array): boolean {

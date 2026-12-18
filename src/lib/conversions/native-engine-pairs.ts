@@ -20,7 +20,7 @@ const NATIVE_ENGINE_ONLY_PAIRS: ReadonlySet<string> = new Set([
   // A CSV table's page images: Poppler draws the pages of the PDF the in-process engine writes of it.
   'csv->jpg', 'csv->png',
   // A DXF or DWG drawing written as WMF or CGM: Poppler draws the page of the PDF the in-process engine writes of it (entries 466 and 468).
-  'dwg->cgm', 'dwg->wmf', 'dxf->cgm', 'dxf->wmf',
+  'dwg->cgm', 'dwg->wmf', 'dgn->cgm', 'dgn->wmf', 'dxf->cgm', 'dxf->wmf',
   // A PDF and a presentation written as EMF or WMF: Poppler draws the page as SVG for the in-process writer, and the office suite writes the pages it refuses (entry 454).
   // Presentations written as PostScript pictures (Poppler draws the suite's PDF) or as Markdown (the PDF text reader reads the suite's PDF).
   'dps->eps', 'dps->md',

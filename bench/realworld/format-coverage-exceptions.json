@@ -516,6 +516,14 @@
         "file lists of the Open Preservation Foundation format corpus, LibreOffice core, Apache Tika, Gnumeric, file(1) and pandoc at pinned commits"
       ]
     },
+    "dgn": {
+      "reason": "Only two DGN fixtures with a verified digest and a reusable licence are registered in the pinning corpus: the GDAL V7 fixture smalltest.dgn and the GDAL V8 fixture test_dgnv8.dgn (MIT). Other public DGN files found in the search (vendor support attachments and private drawing sets) carry no reusable redistribution licence or no public digest, so the corpus has two samples rather than the three the rule asks for.",
+      "searched": [
+        "GDAL autotest DGN directories dgn/ and dgnv8/ at commit 18e7cceb: two usable fixtures (smalltest.dgn, test_dgnv8.dgn), both registered; the larger public candidates were vendor support attachments with no reusable redistribution licence",
+        "DGN reader test suites and public sample lists at pinned commits: the same two GDAL fixtures, and no other standalone sample with an explicit MIT/Apache/BSD licence",
+        "public code hosting and format corpus listings for standalone .dgn samples with an explicit reusable licence"
+      ]
+    },
     "dws": {
       "reason": "No public AutoCAD drawing standards (.dws) file with a usable licence was found. A .dws drawing is a DWG container, so the DWG samples and the pinned DWT bytes declared as .dws verify the path, but no real .dws sample is published.",
       "searched": [

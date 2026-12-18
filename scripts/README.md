@@ -72,7 +72,7 @@ Bundled into `dist/` by `npm run build:worker` for production operator execution
 
 Used by `Dockerfile.worker` and local Linux environments to build or install pinned native tools:
 
-- `install-avifenc.sh`, `install-cjpegli.sh`, `install-djvulibre.sh`, `install-ffmpeg.sh`, `install-ghostxps.sh`, `install-libraw-he.sh`, `install-libredwg.sh`, `install-onnx-layout-model.sh`, `install-onnx-ocr-models.sh`, `install-oxipng.sh`, `install-pandoc.sh`, `install-quantizr-pixels.sh`, `install-verapdf.sh`, `install-vmaf.sh`, `install-vtracer-pixels.sh`, `install-vtracer.sh`.
+- `install-avifenc.sh`, `install-cadkit.sh`, `install-cjpegli.sh`, `install-djvulibre.sh`, `install-ffmpeg.sh`, `install-ghostxps.sh`, `install-libraw-he.sh`, `install-libredwg.sh`, `install-onnx-layout-model.sh`, `install-onnx-ocr-models.sh`, `install-oxipng.sh`, `install-pandoc.sh`, `install-quantizr-pixels.sh`, `install-verapdf.sh`, `install-vmaf.sh`, `install-vtracer-pixels.sh`, `install-vtracer.sh`.
 
 ## Helper directories
 

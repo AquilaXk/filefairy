@@ -84,6 +84,10 @@
       "title": "CAD test drawings of an open-source geospatial library (MIT style licence)",
       "terms": "https://github.com/OSGeo/gdal/blob/c8b4c45fca87d3e6fbf80e7a7898b8a661ad0edc/LICENSE.TXT"
     },
+    "gdal-dgn-test-data": {
+      "title": "DGN test drawings of an open-source geospatial library (MIT style licence)",
+      "terms": "https://github.com/OSGeo/gdal/blob/18e7cceb43a0dd58be474c9fdd5384baa3cde7c9/LICENSE.TXT"
+    },
     "resvg-tests": {
       "title": "SVG rendering tests of the resvg project, each with the reference picture of the suite (licensed under Apache-2.0 or MIT)",
       "terms": "https://github.com/linebender/resvg/blob/77b12f4951a7b75d759c42e8c9497cff7c839c3c/LICENSE-MIT"
@@ -3579,6 +3583,42 @@
       },
       "bytes": 324911,
       "sha256": "af6634bdea3b9cb6e3ae8886fc9619517b46c09deab3e06740cc41cf8ce31169"
+    },
+    {
+      "id": "dgn-gdal-smalltest.dgn",
+      "family": "cad",
+      "class": "dgn-v7",
+      "set": "gdal-dgn-test-data",
+      "description": "Small DGN V7 design file with points, lines, text, circles and fills",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/OSGeo/gdal/18e7cceb43a0dd58be474c9fdd5384baa3cde7c9/autotest/ogr/data/dgn/smalltest.dgn"
+      },
+      "licence": "MIT",
+      "meta": {
+        "format": "dgn",
+        "version": "V7"
+      },
+      "bytes": 10752,
+      "sha256": "9d9faddb67216f9d56fc9a1027adc1a927c8c13529dfd3416b771b4dc4e9a284"
+    },
+    {
+      "id": "dgn-gdal-test_dgnv8.dgn",
+      "family": "cad",
+      "class": "dgn-v8",
+      "set": "gdal-dgn-test-data",
+      "description": "DGN V8 compound-file design file with model and element pages",
+      "origin": {
+        "kind": "file",
+        "url": "https://raw.githubusercontent.com/OSGeo/gdal/18e7cceb43a0dd58be474c9fdd5384baa3cde7c9/autotest/ogr/data/dgnv8/test_dgnv8.dgn"
+      },
+      "licence": "MIT",
+      "meta": {
+        "format": "dgn",
+        "version": "V8"
+      },
+      "bytes": 27648,
+      "sha256": "8f32f87ce4b16881aa64f5cb9f75c98851833f96fef37ca0ad31aa6bb18d1df0"
     },
     {
       "id": "vec-path-M-C-S.svg",

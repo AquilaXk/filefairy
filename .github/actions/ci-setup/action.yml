@@ -1,6 +1,6 @@
 name: CI setup
 description: >-
-  Installs the conversion and oracle CLI tools, the Python format oracles, veraPDF and the DWG reader, fetches the
+  Installs the conversion and oracle CLI tools, the Python format oracles, veraPDF and the DWG and DGN readers, fetches the
   RAW samples, and, for a job that asks for it, starts the S3 test server. Shared by every CI job that runs test
   suites. The .deb files of the package install, the veraPDF install and the S3 test server image are cached, and
   the independent parts of the setup run at once, each under a time limit (see install-tools.sh).
@@ -104,6 +104,18 @@ runs:
       with:
         path: /opt/libredwg
         key: libredwg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-libredwg.sh') }}
+
+    # The DGN reader is built from the commit pinned in scripts/install-cadkit.sh, so its hash is the key.
+    - name: Prepare the DGN reader directory
+      shell: bash
+      run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/cadkit
+
+    - name: Restore the cached DGN reader build
+      id: cadkit-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /opt/cadkit
+        key: cadkit-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-cadkit.sh') }}
 
     # The Nikon High Efficiency decoder is built from the LibRaw commit pinned in scripts/install-libraw-he.sh, so its hash is the key.
     - name: Prepare the Nikon High Efficiency decoder directory
@@ -220,6 +232,7 @@ runs:
         APT_CACHE_HIT: ${{ steps.apt-cache.outputs.cache-hit }}
         VERAPDF_CACHE_HIT: ${{ steps.verapdf-cache.outputs.cache-hit }}
         LIBREDWG_CACHE_HIT: ${{ steps.libredwg-cache.outputs.cache-hit }}
+        CADKIT_CACHE_HIT: ${{ steps.cadkit-cache.outputs.cache-hit }}
         LIBRAW_HE_CACHE_HIT: ${{ steps.libraw-he-cache.outputs.cache-hit }}
         GHOSTXPS_CACHE_HIT: ${{ steps.ghostxps-cache.outputs.cache-hit }}
         AVIFENC_CACHE_HIT: ${{ steps.avifenc-cache.outputs.cache-hit }}

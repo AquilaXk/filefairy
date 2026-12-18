@@ -634,7 +634,7 @@ const PAGE_IMAGE_SOURCES: ReadonlySet<string> = new Set([...MARKUP_SOURCES, 'csv
  * The drawings written as WMF or CGM from the page of their PDF (entries 466 and 468): the SVG a DXF is drawn as holds text and round line
  * caps that the metafile writers refuse, while Poppler's page of the drawing's PDF holds the text as outlines.
  */
-const DRAWING_PAGE_SOURCES: ReadonlySet<string> = new Set(['dxf', 'dwg', 'dwf', 'dwfx', 'dws', 'dwt']);
+const DRAWING_PAGE_SOURCES: ReadonlySet<string> = new Set(['dxf', 'dwg', 'dgn', 'dwf', 'dwfx', 'dws', 'dwt']);
 const DRAWING_PAGE_TARGETS: ReadonlySet<string> = new Set(['wmf', 'cgm']);
 
 /** Whether the pair is a text, markup or delimited source written as page images, or a drawing written as WMF or CGM (`convertMarkupPageImages`). */

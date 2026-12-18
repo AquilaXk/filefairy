@@ -23,6 +23,7 @@ vi.mock('../src/lib/security/process-sandbox', async (importOriginal) => {
 });
 
 import { convertDwgToDxf } from '../src/lib/conversions/cad-dwg';
+import { convertDgnToDxf } from '../src/lib/conversions/cad-dgn';
 import { convertCadWithOcct } from '../src/lib/conversions/cad-occt';
 import { type1FileToOpenType } from '../src/lib/conversions/font-fontforge';
 import { renderMidiToWav } from '../src/lib/conversions/midi-render';
@@ -40,7 +41,7 @@ beforeAll(() => {
   plantLink.target = path.join(root, 'secret');
   fs.writeFileSync(plantLink.target, SECRET_TEXT);
   // A path each reader accepts as its program, and as the sound font of the MIDI renderer: the stand-in never starts either.
-  for (const name of ['DWG2DXF_PATH', 'CAD_CONVERT_PATH', 'FONTFORGE_PATH', 'FLUIDSYNTH_PATH', 'MIDI_SOUNDFONT_PATH']) process.env[name] = plantLink.target;
+  for (const name of ['DWG2DXF_PATH', 'CADKIT_PATH', 'CAD_CONVERT_PATH', 'FONTFORGE_PATH', 'FLUIDSYNTH_PATH', 'MIDI_SOUNDFONT_PATH']) process.env[name] = plantLink.target;
 });
 
 afterEach(() => {
@@ -48,7 +49,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
-  for (const name of ['DWG2DXF_PATH', 'CAD_CONVERT_PATH', 'FONTFORGE_PATH', 'FLUIDSYNTH_PATH', 'MIDI_SOUNDFONT_PATH']) {
+  for (const name of ['DWG2DXF_PATH', 'CADKIT_PATH', 'CAD_CONVERT_PATH', 'FONTFORGE_PATH', 'FLUIDSYNTH_PATH', 'MIDI_SOUNDFONT_PATH']) {
     if (environment[name] === undefined) delete process.env[name];
     else process.env[name] = environment[name];
   }
@@ -64,6 +65,13 @@ describe('the output of a sandboxed program that is a link to a file of the host
     const dwg = Buffer.concat([Buffer.from('AC1032'), Buffer.alloc(200)]);
 
     await expect(convertDwgToDxf(dwg)).rejects.toMatchObject(REFUSED_LINK);
+  });
+
+  it('is refused by the DGN reader', async () => {
+    plantLink.outputOf = last;
+    const dgn = Buffer.concat([Buffer.from([0x08, 0x09, 0xfe, 0x02]), Buffer.alloc(200)]);
+
+    await expect(convertDgnToDxf(dgn)).rejects.toMatchObject(REFUSED_LINK);
   });
 
   it('is refused by the CAD kernel wrapper', async () => {

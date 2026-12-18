@@ -3199,6 +3199,7 @@
     "bin": "In MacBinary kodierte klassische Macintosh-Konturschrift.",
     "dfont": "Apple-Mac-OS-X-Schriftcontainer im Datenzweig.",
     "dwg": "Binäres 2D- und 3D-CAD-Format von Autodesk AutoCAD.",
+    "dgn": "Binäres 2D- und 3D-CAD-Format von MicroStation (DGN).",
     "dxf": "ASCII-Austauschformat für AutoCAD-Vektorzeichnungen.",
     "step": "Standard für den Austausch von Produktmodelldaten (ISO 10303-21).",
     "stp": "ISO-Standard STEP für den Austausch von 3D-CAD-Volumenmodellen.",

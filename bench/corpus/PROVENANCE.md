@@ -246,6 +246,7 @@ by a third party).
 | `ezdxf-examples` | example drawings of the ezdxf library, MIT | MIT License (pinned commit `7c64bce5`) |
 | `libredwg-test-data` | test drawings of an open-source DWG library, saved by AutoCAD in several releases; GPL-3.0-or-later like the library, fetched for reading only and never redistributed | GPL-3.0-or-later (pinned commit `a3d51f13`, read-only test fetch) |
 | `gdal-cad-test-data` | CAD test drawings of an open-source geospatial library, MIT style licence | MIT-style licence (pinned commit `c8b4c45f`) |
+| `gdal-dgn-test-data` | DGN test drawings of an open-source geospatial library, MIT style licence | MIT-style licence (pinned commit `18e7cceb`) |
 | `resvg-tests` | SVG rendering tests with the reference picture of each, Apache-2.0 or MIT | Apache-2.0 or MIT (pinned commit `77b12f49`) |
 | `gutenberg` | public-domain books as EPUB and Kindle files | https://www.gutenberg.org/policy/permission.html |
 | `idpf-epub3-samples` | EPUB 3 sample publications, CC BY-SA 3.0 unless the sample table of the project says otherwise | CC BY-SA 3.0 unless stated otherwise per sample (pinned commit `7651e200`) |
@@ -368,8 +369,12 @@ by a third party).
 | `dwg-gdal-circles-2000.dwg` | dwg-classic | three circles, AutoCAD 2000; `gdal-cad-test-data`; `MIT` |
 | `dwg-gdal-ellipse-2000.dwg` | dwg-classic | one ellipse, AutoCAD 2000; `gdal-cad-test-data`; `MIT` |
 | `dwg-gdal-attribs-2013.dwg` | dwg-modern | blocks with attributes and the proxy entities of an add-on application, AutoCAD 2013; `gdal-cad-test-data`; `MIT` |
+| `dgn-gdal-smalltest.dgn` | dgn-v7 | DGN V7 design file with points, lines, text, circles and fills; `gdal-dgn-test-data`; `MIT` |
+| `dgn-gdal-test_dgnv8.dgn` | dgn-v8 | DGN V8 compound-file design file with model and element pages; `gdal-dgn-test-data`; `MIT` |
 
 The DWG samples are read by the pinned open-source reader (`dwg2dxf`, an unmodified separate program), and the benchmark judges the drawing step against the DXF the reader writes (`bench/families/cad.ts`). The single-entity drawings that `tests/cad-dwg-reader.test.ts` converts (one line, arc and circle saved as AutoCAD 2000, 2004, 2007, 2010, 2013 and 2018, with the AutoCAD property dump beside each) are pinned in `tests/fixtures/dwg/entity-pins.json` with the same set, licence, size and SHA-256, and fetched into the same cache; their coordinates in the test are the values of those dumps.
+
+The DGN samples (the V7 and V8 fixtures of the GDAL autotest data, `MIT`) are read by the pinned DGN reader (`cadkit`, an unmodified separate program) that the product also runs, and the benchmark judges the drawing step against the DXF the reader writes (`bench/families/cad.ts`).
 
 ### Vector (`vector`)
 

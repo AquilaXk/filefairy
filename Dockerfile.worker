@@ -87,7 +87,22 @@ COPY scripts/install-libredwg.sh /tmp/install-libredwg.sh
 RUN /tmp/install-libredwg.sh /opt/libredwg
 
 # ==============================================================================
-# Stage 3a: Pinned LibRaw snapshot for Nikon High Efficiency NEF (dcraw_emu)
+# Stage 3a: Pinned DGN reader (cadkit)
+# ==============================================================================
+# DGN V7 and V8 input. cadkit is MIT OR Apache-2.0 (this image uses the MIT option); the program is built here from one pinned
+# commit of its repository with the pinned Rust toolchain (each toolchain archive checked against a SHA-256) and the
+# checksums of its Cargo.lock, as a separate program that the worker runs sandboxed; nothing links it into the application.
+# The stage fails the build if the program does not start.
+FROM ${NODE_IMAGE} AS cadkit
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils git gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-cadkit.sh /tmp/install-cadkit.sh
+RUN bash /tmp/install-cadkit.sh /opt/cadkit
+
+# ==============================================================================
+# Stage 3a': Pinned LibRaw snapshot for Nikon High Efficiency NEF (dcraw_emu)
 # ==============================================================================
 # Nikon NEF files with High Efficiency (HE, HE*) compression, which no released LibRaw reads (0.22.3 and earlier; Debian 13 packages
 # 0.21.4). LibRaw is LGPL-2.1 or CDDL-1.0 at the user's choice, and the decoder, `src/decoders/nikonhe.cpp`, is in the development
@@ -545,6 +560,12 @@ COPY --from=libredwg /opt/libredwg/bin/dxf2dwg /usr/local/bin/dxf2dwg
 COPY --from=libredwg /opt/libredwg/share/doc/libredwg /usr/share/doc/libredwg
 RUN dwg2dxf --version && dxf2dwg --version
 
+# DGN reader (pinned commit built in the cadkit stage). Its licence text goes to /usr/share/doc/cadkit/copyright, which the notices step
+# below collects into /licenses with the system packages; SOURCE, NOTICE, LICENSE-APACHE and PROVENANCE.md are copied beside it.
+COPY --from=cadkit /opt/cadkit/bin/cadkit /usr/local/bin/cadkit
+COPY --from=cadkit /opt/cadkit/share/doc/cadkit /usr/share/doc/cadkit
+RUN cadkit --version
+
 # Pinned LibRaw snapshot for Nikon High Efficiency NEF files (built in the librawhe stage), installed beside the distribution's LibRaw as
 # `dcraw_emu_he`; the worker runs it for those NEF files and for a camera file the distribution's LibRaw does not recognise. Its licence texts go to /usr/share/doc/libraw-he/copyright, which the notices step
 # below collects into /licenses with the system packages; the SOURCE file names the commit it was built from.
@@ -884,6 +905,7 @@ RUN mkdir -p /licenses \
     && if [ "$copied" -eq 0 ]; then echo "no copyright files found under /usr/share/doc" >&2; exit 1; fi
 COPY THIRD_PARTY_NOTICES.md /licenses/
 RUN cp /usr/share/doc/libredwg/SOURCE /licenses/libredwg.SOURCE
+RUN cd /usr/share/doc/cadkit && for f in SOURCE NOTICE LICENSE-APACHE PROVENANCE.md; do cp "$f" "/licenses/cadkit.$f" || exit 1; done
 RUN cp /usr/share/doc/libraw-he/SOURCE /licenses/libraw-he.SOURCE
 RUN cp /usr/share/doc/ghostxps/SOURCE /licenses/ghostxps.SOURCE
 RUN cp /usr/share/doc/vtracer/SOURCE /licenses/vtracer.SOURCE

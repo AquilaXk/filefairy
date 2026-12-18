@@ -2799,6 +2799,7 @@
     "bin": "MacBinary로 인코딩한 구형 Macintosh 외곽선 글꼴입니다.",
     "dfont": "Apple Mac OS X의 데이터 포크 글꼴 컨테이너입니다.",
     "dwg": "Autodesk AutoCAD의 바이너리 2D·3D 설계 형식입니다.",
+    "dgn": "MicroStation의 DGN 설계 파일 형식입니다.",
     "dxf": "AutoCAD의 ASCII 벡터 도면 교환 형식입니다.",
     "step": "제품 모델 데이터 교환 표준(ISO 10303-21)입니다.",
     "stp": "ISO 표준 STEP 3D CAD 솔리드 모델 형상 교환 형식입니다.",

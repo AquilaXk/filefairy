@@ -259,6 +259,30 @@ export function isClearTextCgm(head: Uint8Array): boolean {
 /** Container signatures that the registry reads in more than one place. */
 export const CFBF_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
+/**
+ * DGN V7 design files open with the element stream identifier `08 09 FE 02`. DGN V8 files are compound files
+ * ([MS-CFB]) whose root holds the `Dgn~H` header stream; the root is read as the other compound-file kinds are, so a
+ * compound file of another kind (Word, Excel, Visio) is not taken for a DGN.
+ */
+export const DGN_V7_MAGIC: readonly number[] = [0x08, 0x09, 0xfe, 0x02];
+
+/** Whether the bytes open with the V7 design file identifier. */
+export function isDgnV7(buf: Uint8Array): boolean {
+  return startsWithBytes(buf, DGN_V7_MAGIC);
+}
+
+/** Whether the bytes are a V8 compound file whose root storage names the `Dgn~H` stream. */
+export function isDgnV8(buf: Uint8Array): boolean {
+  if (!startsWithBytes(buf, CFBF_MAGIC)) return false;
+  const verdict = compoundFileVerdict('dgn', buf);
+  return verdict === 'match' || (verdict === 'unreadable' && buf.length === HEADER_WINDOW_BYTES);
+}
+
+/** Whether the bytes are a DGN design file of either generation. */
+export function isDgn(buf: Uint8Array): boolean {
+  return isDgnV7(buf) || isDgnV8(buf);
+}
+
 /** AAC in ADTS frames behind an ID3v2 tag. */
 export function sniffAacContainer(buf: Uint8Array): 'audio/aac' | undefined {
   return id3v2Payload(buf) === 'adts' ? 'audio/aac' : undefined;
@@ -322,6 +346,7 @@ const FIXED_SIGNATURES: readonly { mime: string; prefix: readonly number[] }[] =
   { mime: 'audio/flac', prefix: [0x66, 0x4c, 0x61, 0x43] },
   { mime: 'audio/ogg', prefix: [0x4f, 0x67, 0x67, 0x53] },
   { mime: 'application/vnd.apache.parquet', prefix: [0x50, 0x41, 0x52, 0x31] },
+  { mime: 'image/vnd.dgn', prefix: DGN_V7_MAGIC },
   { mime: 'application/postscript', prefix: [0x25, 0x21, 0x50, 0x53] },
   ...PRE_OLE2_WORD_SIGNATURES.map((prefix) => ({ mime: 'application/msword', prefix })),
   {
@@ -878,6 +903,7 @@ const OWN_SIGNATURE_CHECKS: Readonly<Record<string, (buf: Uint8Array) => boolean
   cgm: isCgm,
   sk: isSketchDrawing,
   sk1: isSketchDrawing,
+  dgn: isDgn,
   vsd: isVisio,
   cdr: isCorelDraw,
   lwp: isLotusWordPro,

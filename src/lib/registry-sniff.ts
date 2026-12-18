@@ -189,9 +189,9 @@ const ZIP_EXTENSIONS: ReadonlySet<string> = new Set([
   'sxw', 'sxi', 'sxd', 'xps', 'oxps', 'dwfx', 'pages', 'numbers', 'ibooks', 'war', 'ear', 'et', 'wps', 'dps',
 ]);
 // OLE2 compound files: Office 97-2003 documents and templates, Hangul 5.0, Outlook messages, Visio 2003,
-// Publisher, and the Kingsoft binary formats.
+// Publisher, DGN V8, and the Kingsoft binary formats.
 const CFBF_EXTENSIONS: ReadonlySet<string> = new Set([
-  'doc', 'dot', 'xls', 'xlt', 'ppt', 'pot', 'pps', 'hwp', 'cfbf', 'msg', 'vsd', 'pub', 'et', 'wps', 'dps',
+  'doc', 'dot', 'xls', 'xlt', 'ppt', 'pot', 'pps', 'hwp', 'cfbf', 'msg', 'vsd', 'pub', 'et', 'wps', 'dps', 'dgn',
   ...COMPOUND_FILE_ONLY_EXTENSIONS,
 ]);
 const PDF_EXTENSIONS: ReadonlySet<string> = new Set(['pdf', 'ai']);

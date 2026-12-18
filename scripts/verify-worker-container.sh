@@ -525,6 +525,17 @@ else
   fi
 fi
 
+# --- 9b. cadkit -----------------------------------------------------------------------------------------
+# DGN input is read by `cadkit`, built from its pinned commit in the cadkit stage and run as a separate sandboxed process. The
+# program must start under the sandbox's address-space limit and report its version; a missing or broken program fails here.
+if ! command -v cadkit >/dev/null 2>&1; then
+  fail "cadkit is not installed (the cadkit stage): DGN files cannot be read"
+elif ! cadkit_version="$(sandboxed cadkit --version 2>&1)" || [ -z "$cadkit_version" ]; then
+  fail "cadkit did not start inside the sandbox: $(printf '%s' "${cadkit_version:-}" | head -c 300)"
+else
+  pass "cadkit starts inside the sandbox ($(printf '%s' "$cadkit_version" | head -n 1))"
+fi
+
 # --- 10. pid-init --------------------------------------------------------------------------------------
 # Every sandboxed program is started as `unshare -r -n -- pid-init -- <program>`, which puts it in a PID namespace of its own (PID 2, with pid-init's
 # init as PID 1), so it can neither see nor signal the other runs of the worker. Without pid-init, or where the profile does not let `clone` make a PID

@@ -3199,6 +3199,7 @@
     "bin": "Police classique Macintosh encodée en MacBinary.",
     "dfont": "Conteneur de police sur branche de données Apple Mac OS X.",
     "dwg": "Format binaire de CAO 2D et 3D Autodesk AutoCAD.",
+    "dgn": "Format binaire de CAO 2D et 3D de MicroStation (DGN).",
     "dxf": "Format ASCII d'échange de dessins vectoriels AutoCAD.",
     "step": "Norme d'échange de modèles de produits ISO 10303-21.",
     "stp": "Échange normalisé ISO STEP de géométrie solide CAO 3D.",

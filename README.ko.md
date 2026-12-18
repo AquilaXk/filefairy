@@ -36,11 +36,11 @@
   <a href="README.md">English</a> | 한국어
 </p>
 
-**13개 카테고리**, **332개 포맷**, **3,124개 변환 쌍**을 지원합니다. 운영 중인 서비스는 <https://convert.aquilaxk.site>에서 쓸 수 있습니다.
+**13개 카테고리**, **333개 포맷**, **3,137개 변환 쌍**을 지원합니다. 운영 중인 서비스는 <https://convert.aquilaxk.site>에서 쓸 수 있습니다.
 
 ## 주요 기능
 
-- **13개 카테고리 332개 포맷 지원**. 하나의 API로 이미지(카메라 RAW 포함), 문서, 압축 파일, 영상, 오디오, 자막, 전자책, 스프레드시트, 프레젠테이션, 데이터 파일, 벡터 그래픽, 폰트, CAD·3D 사이의 `3,124`개 변환 쌍을 지원합니다. 전체 목록은 [지원 포맷 매트릭스](#지원-포맷-매트릭스-13개-카테고리)에 있습니다.
+- **13개 카테고리 333개 포맷 지원**. 하나의 API로 이미지(카메라 RAW 포함), 문서, 압축 파일, 영상, 오디오, 자막, 전자책, 스프레드시트, 프레젠테이션, 데이터 파일, 벡터 그래픽, 폰트, CAD·3D 사이의 `3,137`개 변환 쌍을 지원합니다. 전체 목록은 [지원 포맷 매트릭스](#지원-포맷-매트릭스-13개-카테고리)에 있습니다.
 - **샌드박스 엔진.** LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, veraPDF는 작업마다 격리된 샌드박스에서 외부 도구로 실행합니다. 일부 포맷은 프로세스 안의 TypeScript 엔진이 처리합니다. HWP 5.0(OLE2 CFBF), BZip2, TrueType/OpenType 폰트 테이블, B-스플라인·베지에 경로 평탄화, Oklab·NeuQuant 팔레트 양자화가 여기에 속합니다.
 - **검색 가능한 OCR.** 스캔한 입력을 텍스트 레이어가 있는 PDF로 바꿉니다.
 - **PDF/A 출력.** 모든 PDF/A 결과를 요청한 수준에 맞춰 veraPDF로 검증합니다.
@@ -69,7 +69,7 @@
 | **Data & Tables** (`data`) | 11 | CSV, JSON, JSONL, NDJSON, PARQUET, TAB, TOML, TSV, XML, YAML, YML |
 | **Vector** (`vector`) | 10 | CDR, CGM, EMF, PS, SK, SK1, SVG, SVGZ, VSD, WMF |
 | **Fonts** (`font`) | 10 | BIN, DFONT, EOT, OTF, PFA, PFB, SVG, TTF, WOFF, WOFF2 |
-| **CAD & 3D** (`cad`) | 12 | DWF, DWFX, DWG, DWS, DWT, DXF, IGES, IGS, OBJ, STEP, STL, STP |
+| **CAD & 3D** (`cad`) | 13 | DGN, DWF, DWFX, DWG, DWS, DWT, DXF, IGES, IGS, OBJ, STEP, STL, STP |
 <!-- registry-stats:end -->
 
 `src/lib/registry.ts`를 수정한 뒤에는 아래 명령으로 `docs/generated/registry-stats.json`과 위 표를 다시 만듭니다.
@@ -188,7 +188,7 @@ filefairy/
 │   │   ├── conversions/     # 변환 엔진과 디스패처
 │   │   ├── queue/           # Redis 큐 (bullmq-engine.ts, conversion-queue.ts)
 │   │   ├── storage/         # 로컬, S3, OCI 스토리지 백엔드
-│   │   ├── registry.ts      # 332개 표준 포맷 정의 및 옵션 스키마
+│   │   ├── registry.ts      # 333개 표준 포맷 정의 및 옵션 스키마
 │   │   └── slug-parser.ts   # [source]-to-[target] 라우트 파서
 │   └── worker/              # 큐 워커 진입점
 ├── sdk/                     # TypeScript, Python, CLI(filefairy-cli) 클라이언트

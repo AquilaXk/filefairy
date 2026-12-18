@@ -39,6 +39,7 @@ import { convertDwfSource } from './cad-dwf';
 import { dxfDrawingToSvg, dxfSvgDeclaredSize, parseDxfDrawing, renderDxfDrawingToPdf } from './cad-dxf';
 import { decodeDxfBytes } from './cad-dxf-text';
 import { convertDwgToDxf } from './cad-dwg';
+import { convertDgnToDxf } from './cad-dgn';
 import { convertDwgToDwg, convertDwgToDxfAs, convertDxfToDwg } from './cad-dwg-writer';
 import { vectorizeRaster } from './raster-vectorize';
 import { isVectorizePair } from './raster-vectorize-options';
@@ -348,6 +349,11 @@ export async function convertVectorCad(
   // 5. DWG Source (DWS and DWT are DWG containers too)
   if (src === 'dwg' || src === 'dws' || src === 'dwt') {
     return convertDwgSource(inputBuffer, tgt, options, baseName);
+  }
+
+  // 5a. DGN Source: the pinned DGN reader writes a DXF (see cad-dgn.ts), and the DXF path draws or writes it.
+  if (src === 'dgn') {
+    return convertDgnSource(inputBuffer, tgt, options, baseName);
   }
 
   // 5b. DWF Source: the sheets of the file are drawn from its own geometry (cad-dwf.ts); WMF and CGM are written from the PDF of the sheet by the worker's page route.
@@ -731,6 +737,23 @@ async function convertDwgSource(
   }
 
   const dxfBuf = await convertDwgToDxf(inputBuffer, options);
+  return convertDxfSource(dxfBuf, tgt, options, baseName);
+}
+
+/**
+ * Converts a DGN: the pinned reader (an unmodified separate program, see cad-dgn.ts) writes a DXF, and the DXF path draws it or
+ * writes it as a DWG of the release `autocadVersion` names (AutoCAD 2000 by default).
+ */
+async function convertDgnSource(
+  inputBuffer: Buffer,
+  tgt: string,
+  options: ConversionOptions,
+  baseName: string
+): Promise<ConversionResult> {
+  const dxfBuf = await convertDgnToDxf(inputBuffer, options);
+  if (tgt === 'dxf') {
+    return { buffer: dxfBuf, mimeType: 'image/vnd.dxf', filename: `${baseName}.dxf`, size: dxfBuf.length };
+  }
   return convertDxfSource(dxfBuf, tgt, options, baseName);
 }
 

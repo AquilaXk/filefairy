@@ -8,6 +8,7 @@
 #   epubcheck the EPUB validator, from its release archive checked against a pinned SHA-256
 #   calibre   the ebook converter the ebook benchmark compares against and the writer of the MOBI, AZW3, PDB, LRF and OEB tests, from its release archive checked against a pinned SHA-256
 #   libredwg the DWG reader and writer (dwg2dxf, dxf2dwg), built from its release archive checked against a pinned SHA-256, or the cached build
+#   cadkit   the DGN reader, built from the commit pinned in scripts/install-cadkit.sh with the pinned Rust toolchain, or the cached build
 #   libraw   the Nikon High Efficiency NEF decoder (a separate dcraw_emu), built from the LibRaw commit pinned in scripts/install-libraw-he.sh, or the cached build
 #   ghostxps the XPS renderer (gxps), built from the GhostPDL release archive checked against a pinned SHA-256, or the cached build when its digest still matches
 #   vtracer  the raster to SVG tracers: the project's release program checked against a pinned SHA-256 (scripts/install-vtracer.sh), and the
@@ -30,7 +31,7 @@
 # passed, long before the job timeout. Each part logs to its own file; the logs are printed in groups afterwards, a
 # failed or stopped part is printed in full outside a group, and a cancelled job prints them as well.
 #
-# Environment: ACTION_PATH, APT_DEBS, PIP_WHEELS (the directory of the cached wheels), APT_CACHE_HIT, VERAPDF_CACHE_HIT, LIBREDWG_CACHE_HIT, LIBRAW_HE_CACHE_HIT, GHOSTXPS_CACHE_HIT, DJVULIBRE_CACHE_HIT, LIBREOFFICE_SUITE and LIBREOFFICE_CACHE_HIT (true or false) and S3_TEST_SERVER (true or false). With
+# Environment: ACTION_PATH, APT_DEBS, PIP_WHEELS (the directory of the cached wheels), APT_CACHE_HIT, VERAPDF_CACHE_HIT, LIBREDWG_CACHE_HIT, CADKIT_CACHE_HIT, LIBRAW_HE_CACHE_HIT, GHOSTXPS_CACHE_HIT, DJVULIBRE_CACHE_HIT, LIBREOFFICE_SUITE and LIBREOFFICE_CACHE_HIT (true or false) and S3_TEST_SERVER (true or false). With
 # S3_TEST_SERVER=true also S3_IMAGE_CACHE_DIR and the STORAGE_TEST_S3_* variables of the job.
 #
 # Sourcing the file defines the functions and runs nothing, which is how the tests exercise the limits.
@@ -75,6 +76,7 @@ declare -A task_limit_seconds=(
   [epubcheck]=120
   [calibre]=240
   [libredwg]=300
+  [cadkit]=480
   [libraw]=300
   [ghostxps]=300
   [vtracer]=300
@@ -101,6 +103,8 @@ configure() {
   export verapdf_dir=/opt/verapdf
   export libredwg_cache_hit="${LIBREDWG_CACHE_HIT:-false}"
   export libredwg_dir=/opt/libredwg
+  export cadkit_cache_hit="${CADKIT_CACHE_HIT:-false}"
+  export cadkit_dir=/opt/cadkit
   export libraw_he_cache_hit="${LIBRAW_HE_CACHE_HIT:-false}"
   export libraw_he_dir=/opt/libraw-he
   export ghostxps_cache_hit="${GHOSTXPS_CACHE_HIT:-false}"
@@ -148,7 +152,7 @@ configure() {
 
 # The tasks of this job; the S3 test server only when the job runs tests that read it.
 select_tasks() {
-  tasks=(apt pip verapdf epubcheck calibre libredwg libraw ghostxps vtracer oxipng pandoc vmaf quantizr avifenc onnxocr raw)
+  tasks=(apt pip verapdf epubcheck calibre libredwg cadkit libraw ghostxps vtracer oxipng pandoc vmaf quantizr avifenc onnxocr raw)
   if [ "$libreoffice_suite" = true ]; then
     tasks+=(libreoffice)
   fi
@@ -299,6 +303,17 @@ task_libredwg() {
     dxf2dwg --version
   else
     sudo scripts/install-libredwg.sh "$libredwg_dir"
+  fi
+}
+
+# DGN input is read by `cadkit` (MIT OR Apache-2.0, this repository uses the MIT option, a separate program), built from the commit pinned in
+# scripts/install-cadkit.sh with the pinned Rust toolchain and the crate checksums of its Cargo.lock. The build is cached by the hash of that script.
+task_cadkit() {
+  if [ "$cadkit_cache_hit" = true ] && [ -x "$cadkit_dir/bin/cadkit" ]; then
+    sudo ln -sf "$cadkit_dir/bin/cadkit" /usr/local/bin/cadkit
+    cadkit --version
+  else
+    sudo bash "$action_path/../../../scripts/install-cadkit.sh" "$cadkit_dir"
   fi
 }
 
@@ -502,7 +517,7 @@ task_s3() {
 
 # Each task runs in a `bash -c` of its own under `timeout`, which signals the whole process group of the task when
 # the limit passes and kills what is left after the grace period. The task functions are exported for that shell.
-export -f task_pip task_apt task_djvulibre task_verapdf task_epubcheck task_calibre task_libredwg task_libraw task_ghostxps task_vtracer task_oxipng task_pandoc task_vmaf task_quantizr task_avifenc task_cjpegli task_onnxocr task_libreoffice task_raw task_s3 s3_pull_image s3_obtain_image s3_wait_live s3_sign s3_check_signatures
+export -f task_pip task_apt task_djvulibre task_verapdf task_epubcheck task_calibre task_libredwg task_cadkit task_libraw task_ghostxps task_vtracer task_oxipng task_pandoc task_vmaf task_quantizr task_avifenc task_cjpegli task_onnxocr task_libreoffice task_raw task_s3 s3_pull_image s3_obtain_image s3_wait_live s3_sign s3_check_signatures
 
 # Runs one task and ends its log with what happened to it and how long it took.
 run_bounded() {

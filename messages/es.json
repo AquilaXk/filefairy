@@ -3199,6 +3199,7 @@
     "bin": "Fuente clásica de Macintosh codificada en MacBinary.",
     "dfont": "Contenedor de fuentes en bifurcación de datos para Apple Mac OS X.",
     "dwg": "Formato binario de diseño asistido 2D y 3D Autodesk AutoCAD.",
+    "dgn": "Formato binario de diseño asistido 2D y 3D de MicroStation (DGN).",
     "dxf": "Formato ASCII de intercambio de planos vectoriales AutoCAD.",
     "step": "Estándar de intercambio de modelos de producto ISO 10303-21.",
     "stp": "Intercambio de geometría sólida CAD 3D según estándar ISO STEP.",

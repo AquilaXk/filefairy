@@ -167,8 +167,8 @@ export function forEachPair(dxf: Buffer, visit: (code: number, value: string) =>
  * SECTION / ENDSEC records, an ENTITIES section, and the EOF record last. A reader that failed half way, or a file that is
  * no DXF, stops here and never reaches the DXF path.
  */
-export function assertDxfDocument(dxf: Buffer): DxfFacts {
-  const fail = (why: string): UnprocessableCadInputError => new UnprocessableCadInputError(`The DWG reader wrote no usable drawing: ${why}.`);
+export function assertDxfDocument(dxf: Buffer, readerLabel = 'DWG reader'): DxfFacts {
+  const fail = (why: string): UnprocessableCadInputError => new UnprocessableCadInputError(`The ${readerLabel} wrote no usable drawing: ${why}.`);
   if (dxf.length === 0) throw fail('its output is empty');
   if (dxf.indexOf(0) >= 0) throw fail('its output holds NUL bytes, which an ASCII DXF does not');
   let section: string | null = null;

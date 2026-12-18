@@ -29,6 +29,7 @@ const CAD_FORMATS: ReadonlySet<string> = new Set([
   'igs',
   'dxf',
   'dwg',
+  'dgn',
   'brep',
   'stl',
   'obj',

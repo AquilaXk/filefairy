@@ -12,6 +12,7 @@ const ROOT = path.resolve(__dirname, '..');
 const READERS = [
   'src/lib/capture/website-capture.ts',
   'src/lib/conversions/archive.ts',
+  'src/lib/conversions/cad-dgn.ts',
   'src/lib/conversions/cad-dwg.ts',
   'src/lib/conversions/cad-occt.ts',
   'src/lib/conversions/avif-cli.ts',

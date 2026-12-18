@@ -24,6 +24,7 @@ export const BINARY_PATHS: Record<string, string[]> = {
   ddjvu: [...(process.env.DDJVU_PATH ? [process.env.DDJVU_PATH] : []), '/usr/local/bin/ddjvu', '/usr/bin/ddjvu', '/opt/homebrew/bin/ddjvu'],
   ebookConvert: [...(process.env.EBOOK_CONVERT_PATH ? [process.env.EBOOK_CONVERT_PATH] : []), '/usr/bin/ebook-convert', '/usr/local/bin/ebook-convert', '/opt/homebrew/bin/ebook-convert'],
   pandoc: [...(process.env.PANDOC_PATH ? [process.env.PANDOC_PATH] : []), '/usr/local/bin/pandoc', '/usr/bin/pandoc', '/opt/homebrew/bin/pandoc'],
+  cadkit: [...(process.env.CADKIT_PATH ? [process.env.CADKIT_PATH] : []), '/usr/local/bin/cadkit', '/usr/bin/cadkit', '/opt/homebrew/bin/cadkit'],
   tesseract: [...(process.env.TESSERACT_PATH ? [process.env.TESSERACT_PATH] : []), '/usr/bin/tesseract', '/usr/local/bin/tesseract', '/opt/homebrew/bin/tesseract'],
 };
 
@@ -72,13 +73,14 @@ export function resolveBinary(candidates: string[], envOverride?: string): strin
 /** Native CLIs a health check can ask about, keyed as in BINARY_PATHS. */
 export type NativeBinaryName =
   | 'soffice' | 'ffmpeg' | 'ffprobe' | 'p7zip' | 'pdftoppm' | 'pdftotext' | 'tesseract'
-  | 'ps2pdf' | 'gxps' | 'ddjvu' | 'rsvgConvert' | 'dcrawEmu' | 'dcrawEmuHe' | 'ebookConvert' | 'pandoc';
+  | 'ps2pdf' | 'gxps' | 'ddjvu' | 'rsvgConvert' | 'dcrawEmu' | 'dcrawEmuHe' | 'ebookConvert' | 'pandoc' | 'cadkit';
 
 /** The environment variable that overrides each native CLI's location. */
 const NATIVE_BINARY_ENV_VARS: Readonly<Record<NativeBinaryName, string>> = {
   soffice: 'SOFFICE_PATH', ffmpeg: 'FFMPEG_PATH', ffprobe: 'FFPROBE_PATH', p7zip: 'P7ZIP_PATH', pdftoppm: 'PDFTOPPM_PATH',
   pdftotext: 'PDFTOTEXT_PATH', tesseract: 'TESSERACT_PATH', ps2pdf: 'PS2PDF_PATH', gxps: 'GXPS_PATH', ddjvu: 'DDJVU_PATH',
   rsvgConvert: 'RSVG_CONVERT_PATH', dcrawEmu: 'DCRAW_EMU_PATH', dcrawEmuHe: 'DCRAW_EMU_HE_PATH', ebookConvert: 'EBOOK_CONVERT_PATH', pandoc: 'PANDOC_PATH',
+  cadkit: 'CADKIT_PATH',
 };
 
 /**

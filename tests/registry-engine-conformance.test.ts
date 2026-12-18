@@ -42,6 +42,7 @@ import { loadConformanceDurations, partOfKey, planConformanceParts } from '../sc
 import { buildPptBinary } from './helpers/ppt-binary-builder';
 import { ensureSample } from '../bench/corpora';
 import { pinnedDwgSample } from './helpers/dwg-samples';
+import { pinnedDgnSample } from './helpers/dgn-samples';
 import { isOfficeSuiteOnlySource, officeReadingFormat } from '../src/lib/conversions/office/office-suite-sources';
 import { countSubtitleCues, isSubtitleFormat, type SubtitleFormat } from '../src/lib/subtitle-structure';
 import { realworldSampleBytes } from './helpers/realworld-sample';
@@ -583,6 +584,8 @@ const EXTRA_PROBES: Readonly<Record<string, () => Buffer | Promise<Buffer>>> = {
   // A DWG is read by the DWG reader, which refuses everything that is not a DWG of a release it decodes, so the probe is a real
   // drawing: three circles, AutoCAD 2000, a pinned sample of an open-source test set (fetched by digest, never committed).
   dwg: async () => readFileSync(await ensureSample(pinnedDwgSample('dwg-gdal-circles-2000.dwg'))),
+  // A DGN probe is a real design file of each generation read by the pinned DGN reader; the V8 file is a compound file with the Dgn~H stream.
+  dgn: async () => readFileSync(await ensureSample(pinnedDgnSample('dgn-gdal-test_dgnv8.dgn'))),
   // Independently authored binary/XML probes from public specs for WBMP, PDF/A, OpenXML/Flat-ODF aliases, and legacy worksheets.
   wbmp: () => Buffer.from([0x00, 0x00, 0x02, 0x02, 0xc0, 0x80]),
   pdfa: () => readFileSync(path.join(FIXTURE_ROOT, 'sample.pdf')),
@@ -779,6 +782,7 @@ const NATIVE_ENGINE_PAIRS: Readonly<Record<string, readonly string[]>> = {
   dwf: ['cgm', 'wmf'],
   dwfx: ['cgm', 'wmf'],
   dwg: ['cgm', 'wmf'],
+  dgn: ['cgm', 'wmf'],
   dws: ['cgm', 'wmf'],
   dwt: ['cgm', 'wmf'],
   dxf: ['cgm', 'wmf'],
@@ -1678,7 +1682,7 @@ describe('native-engine pairs route through the dispatcher', () => {
    * A DXF or DWG drawing written as WMF or CGM from the page of the PDF the in-process engine writes of it (entries 466 and 468): Poppler draws
    * the page, after `dwg2dxf` for a DWG. tests/cad-wmf-real-samples.test.ts and tests/cad-cgm-real-samples.test.ts convert real drawings and read them back.
    */
-  const DRAWING_SOURCES = new Set(['dxf', 'dwg', 'dwf', 'dwfx', 'dws', 'dwt']);
+  const DRAWING_SOURCES = new Set(['dxf', 'dwg', 'dgn', 'dwf', 'dwfx', 'dws', 'dwt']);
   /** Targets of a PDF that the office suite writes from the DOCX or PPTX the in-process converter writes of it. */
   const BRIDGED_PDF_TARGETS = new Set(['doc', 'ppt', 'xls']);
   /** Page targets beyond jpg and png: the encoded rasters, PostScript, EPS and DXF are written from the rendered PDF pages. */
@@ -1738,6 +1742,7 @@ describe('native-engine pairs route through the dispatcher', () => {
     if (XPS_SOURCES.has(source)) return { envVar: 'GXPS_PATH', engineName: 'gxps' };
     if (DJVU_SOURCES.has(source)) return { envVar: 'DDJVU_PATH', engineName: 'ddjvu' };
     if (source === 'dwg' || source === 'dws' || source === 'dwt') return { envVar: 'DWG2DXF_PATH', engineName: 'dwg2dxf' };
+    if (source === 'dgn') return { envVar: 'CADKIT_PATH', engineName: 'cadkit' };
     if (DRAWING_SOURCES.has(source)) return { envVar: 'PDFTOCAIRO_PATH', engineName: 'pdftocairo' };
     // The pictures of a text, Markdown, reStructuredText or HTML document are the pages of its PDF, drawn by Poppler; the office suite writes its Word 97 and RTF files.
     if (DOCUMENT_TEXT_SOURCES.has(source) || source === TABLE_PICTURE_SOURCE) return IMAGE_TARGETS.has(target) ? { envVar: 'PDFTOPPM_PATH', engineName: 'pdftoppm' } : { envVar: 'SOFFICE_PATH', engineName: 'soffice' };
@@ -1870,6 +1875,7 @@ describe('native-engine pairs route through the dispatcher', () => {
     if (source === 'dwf') return EXTRA_PROBES.dwf();
     if (source === 'dwfx') return EXTRA_PROBES.dwfx();
     if (source === 'dwg' || source === 'dws' || source === 'dwt') return Buffer.concat([Buffer.from('AC1015', 'latin1'), Buffer.alloc(OLE_SECTOR_BYTES)]);
+    if (source === 'dgn') return Buffer.concat([Buffer.from([0x08, 0x09, 0xfe, 0x02]), Buffer.alloc(OLE_SECTOR_BYTES)]);
     return Buffer.concat([OLE_SIGNATURE, Buffer.alloc(OLE_SECTOR_BYTES - OLE_SIGNATURE.length)]);
   }
 

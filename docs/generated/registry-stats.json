@@ -1,7 +1,7 @@
 {
-  "formatCount": 332,
+  "formatCount": 333,
   "categoryCount": 13,
-  "pairCount": 3124,
+  "pairCount": 3137,
   "categories": [
     {
       "id": "image",
@@ -753,8 +753,9 @@
     {
       "id": "cad",
       "label": "CAD & 3D",
-      "count": 12,
+      "count": 13,
       "formats": [
+        "dgn",
         "dwf",
         "dwfx",
         "dwg",
@@ -769,6 +770,7 @@
         "stp"
       ],
       "extensions": [
+        "dgn",
         "dwf",
         "dwfx",
         "dwg",

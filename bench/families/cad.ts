@@ -25,7 +25,8 @@ import { readRaster, renderPdfPage, renderSvg } from '../vector-raster';
  * - `plate-basic.dxf` uses only LINE, ARC, CIRCLE, LWPOLYLINE and TEXT.
  * - `plate-full.dxf` adds what drawings from the field contain: ELLIPSE, SPLINE, POLYLINE, INSERT of a block and MTEXT.
  * - DWG drawings (public samples of AutoCAD releases R13 to 2018, `meta.format` "dwg") go through the pinned open-source reader
- *   (`dwg2dxf`, an unmodified separate program) that the product also runs. The truth and the reference both start from the DXF
+ *   (`dwg2dxf`, an unmodified separate program) that the product also runs, and DGN samples (`meta.format` "dgn", V7 and V8) through
+ *   the pinned DGN reader (`cadkit`). The truth and the reference both start from the DXF
  *   that reader writes: ezdxf reads the strokes of that DXF, and the office suite draws that DXF, so the row measures the drawing
  *   step against the reference and not the reader against itself. What the reader reads from the DWG is checked against the values
  *   AutoCAD reports for the same entities in tests/cad-dwg-reader.test.ts. The timing of the reference includes the reader.
@@ -54,9 +55,13 @@ const EPS_RENDER_DPI = 300;
 const RENDER_WIDTH_PX = 2400;
 const INK_SPECS: readonly MetricSpec[] = [SPEC.inkRecall, SPEC.inkPrecision, SPEC.extentError];
 const parseInk = numberRecord(['precision', 'recall', 'extentError', 'wordF1']);
-/** The pinned reader of DWG drawings. */
-const DWG_READER = 'dwg2dxf';
-const isDwgSample = (sample: RemoteSample | null): boolean => sample !== null && sample.meta.format === 'dwg';
+/** The pinned readers of the drawings that are not DXF, by the format their sample declares. */
+const DRAWING_READER: Readonly<Record<string, string>> = { dwg: 'dwg2dxf', dgn: 'cadkit' };
+const drawingFormat = (sample: RemoteSample | null): string => (sample === null ? 'dxf' : String(sample.meta.format ?? 'dxf'));
+const nativeDrawingFormat = (sample: RemoteSample | null): string | null => {
+  const format = drawingFormat(sample);
+  return Object.hasOwn(DRAWING_READER, format) ? format : null;
+};
 
 /** A drawing the family measures: a generated plate (the name is the file stem) or a public sample (the name is its id). */
 interface Subject {
@@ -132,12 +137,13 @@ const textlessSpecs = (target: Target): MetricSpec[] => QUALITY_SPECS(target).fi
 const LEADING_COMMENTS = /^(?:\s*999\r?\n[^\n]*\n)+/;
 
 /**
- * Writes the DXF of a DWG with the pinned reader (`dwg2dxf`), run as the product runs it: an unmodified separate program.
- * The comment pair the reader starts the file with is dropped from this copy, which the truth and the office suite read: the DXF
+ * Writes the DXF of a DWG or DGN with its pinned reader, run as the product runs it: an unmodified separate program.
+ * The comment pair the DWG reader starts the file with is dropped from this copy, which the truth and the office suite read: the DXF
  * reference allows it, but the office suite takes a file that does not start with a section for text and imports no drawing.
  */
-function readDwg(reader: string, dwgFile: string, dxfFile: string): void {
-  runTool(reader, ['-y', '-o', dxfFile, dwgFile]);
+function readDrawing(format: string, reader: string, sourceFile: string, dxfFile: string): void {
+  if (format === 'dwg') runTool(reader, ['-y', '-o', dxfFile, sourceFile]);
+  else runTool(reader, ['convert', sourceFile, dxfFile]);
   fs.writeFileSync(dxfFile, fs.readFileSync(dxfFile, 'latin1').replace(LEADING_COMMENTS, ''), 'latin1');
 }
 
@@ -146,17 +152,19 @@ async function runDrawing(ctx: FamilyContext, subject: Subject, target: Target, 
   // A speed-only run times a few public samples; the others have only quality rows, which it does not measure.
   if (sample && !ctx.quality && !speedSample('cad', sample.id)) return [];
   const caseName = caseOf(subject, target);
-  const dwg = isDwgSample(sample);
-  const tools = ['ffmpeg', 'rsvg-convert', 'pdftoppm', 'pdftotext', REFERENCE, ...(target === 'eps' ? ['gs'] : []), ...(sample ? ['python3', EZDXF_PSEUDO_TOOL] : []), ...(dwg ? [DWG_READER] : [])];
+  const sourceFormat = drawingFormat(sample);
+  const nativeFormat = nativeDrawingFormat(sample);
+  const readerTool = nativeFormat === null ? null : DRAWING_READER[nativeFormat];
+  const tools = ['ffmpeg', 'rsvg-convert', 'pdftoppm', 'pdftotext', REFERENCE, ...(target === 'eps' ? ['gs'] : []), ...(sample ? ['python3', EZDXF_PSEUDO_TOOL] : []), ...(readerTool === null ? [] : [readerTool])];
   const plan = ctx.plan(tools, caseName);
   if (!plan.ok) return skippedGroup('cad', caseName, specsOf(target), REFERENCE, plan);
   const { ffmpeg, pdftoppm, pdftotext, soffice } = plan.paths;
-  const reader = plan.paths[DWG_READER];
+  const reader = readerTool === null ? null : plan.paths[readerTool];
   const rsvg = plan.paths['rsvg-convert'];
   const dxfName = `cad/${subject.name}.dxf`;
-  /** The drawing the product converts: the DXF of a plate or a DXF sample, the DWG of a DWG sample. */
+  /** The drawing the product converts: the DXF of a plate or a DXF sample, the DWG or DGN of its sample. */
   let sourceFile: string;
-  /** The DXF the truth and the reference start from: the file itself, or what the pinned reader wrote from the DWG. */
+  /** The DXF the truth and the reference start from: the file itself, or what the pinned reader wrote from the DWG or DGN. */
   let dxfFile: string;
   let truth: CadTruth;
   if (sample === null) {
@@ -169,8 +177,8 @@ async function runDrawing(ctx: FamilyContext, subject: Subject, target: Target, 
     // The office suite takes the format from the extension, so it reads the drawing under its own name.
     sourceFile = ctx.scratch(sample.id);
     fs.copyFileSync(cached, sourceFile);
-    dxfFile = dwg ? ctx.scratch(sample.id.replace(/\.dwg$/i, '.dxf')) : sourceFile;
-    if (dwg) readDwg(reader, sourceFile, dxfFile);
+    dxfFile = nativeFormat === null ? sourceFile : ctx.scratch(`${sample.id}.dxf`);
+    if (nativeFormat !== null && reader !== null) readDrawing(nativeFormat, reader, sourceFile, dxfFile);
     truth = await shared.server().call<CadTruth>('cad.truth', { file: dxfFile });
   }
   ctx.log(`cad ${caseName}`);
@@ -179,10 +187,10 @@ async function runDrawing(ctx: FamilyContext, subject: Subject, target: Target, 
   const rows: BenchRow[] = [];
   const hasText = truth.words.length > 0;
 
-  const ours = async (): Promise<Buffer> => (await convertWithProject(input, dwg ? 'dwg' : 'dxf', target, {}, sample ? sample.id : `${subject.name}.dxf`)).buffer;
-  // The reference of a DWG reads it with the same pinned reader first, and the timing counts that step on both sides.
+  const ours = async (): Promise<Buffer> => (await convertWithProject(input, sourceFormat, target, {}, sample ? sample.id : `${subject.name}.dxf`)).buffer;
+  // The reference of a DWG or DGN reads it with the same pinned reader first, and the timing counts that step on both sides.
   const reference = (outDir: string): string => {
-    if (dwg) readDwg(reader, sourceFile, dxfFile);
+    if (nativeFormat !== null && reader !== null) readDrawing(nativeFormat, reader, sourceFile, dxfFile);
     return sofficeConvert(soffice, profile, dxfFile, target, outDir);
   };
   const measure = (file: string): Measured => {
