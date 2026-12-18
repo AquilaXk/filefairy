@@ -52,7 +52,7 @@ const HEIF_STRUCTURAL_BRANDS = new Set(['mif1', 'mif2', 'mif3', 'msf1']);
 const AVC_IMAGE_BRANDS = new Set(['avci', 'avcs']);
 /** File extensions that an AV1 image or a HEIF image may carry. */
 const AVIF_EXTENSIONS = new Set(['avif']);
-const HEIF_EXTENSIONS = new Set(['heic', 'heif']);
+const HEIF_EXTENSIONS = new Set(['heic', 'heif', 'hif']);
 
 /** Reads the major and compatible brands of the `ftyp` box at the start of the buffer, bounded by the box, the buffer and the scan limit. */
 function readFtypBrands(buf: Buffer): { major: string; compatible: string[] } {
@@ -196,7 +196,7 @@ const CFBF_EXTENSIONS: ReadonlySet<string> = new Set([
 ]);
 const PDF_EXTENSIONS: ReadonlySet<string> = new Set(['pdf', 'ai']);
 const PNG_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'apng']);
-const JPEG_EXTENSIONS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'jpe', 'jfif', 'raw', 'ultrahdr']);
+const JPEG_EXTENSIONS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'jpe', 'jif', 'jfif', 'raw', 'ultrahdr']);
 const GIF_EXTENSIONS: ReadonlySet<string> = new Set(['gif']);
 const TIFF_EXTENSIONS: ReadonlySet<string> = new Set(['tif', 'tiff', 'dng', 'cr2', 'nef', 'arw', '3fr', 'dcr', 'erf', 'mos', 'pef', 'kdc', 'iiq']);
 const WEBP_EXTENSIONS: ReadonlySet<string> = new Set(['webp']);
@@ -205,22 +205,22 @@ const MP3_EXTENSIONS: ReadonlySet<string> = new Set(['mp3']);
 const AAC_EXTENSIONS: ReadonlySet<string> = new Set(['aac', 'adts', 'm4a']);
 // Names of a raw AAC file: it may also be an M4A file, or open with an ID3v2 tag so large (cover art) that its frames lie past the header window.
 const ADTS_FILE_EXTENSIONS: ReadonlySet<string> = new Set(['aac', 'adts']);
-const WAV_EXTENSIONS: ReadonlySet<string> = new Set(['wav']);
+const WAV_EXTENSIONS: ReadonlySet<string> = new Set(['wav', 'wave']);
 const FLAC_EXTENSIONS: ReadonlySet<string> = new Set(['flac']);
 const OGG_EXTENSIONS: ReadonlySet<string> = new Set(['ogg', 'oga', 'ogv', 'opus', 'spx']);
-const MP4_EXTENSIONS: ReadonlySet<string> = new Set(['mp4', 'm4a', 'm4b', 'm4v', 'mov', '3gp', '3gpp', '3g2', 'f4v', 'cr3']);
+const MP4_EXTENSIONS: ReadonlySet<string> = new Set(['mp4', 'm4a', 'm4b', 'm4v', 'mov', 'qt', '3gp', '3gpp', '3g2', 'f4v', 'cr3']);
 const MKV_EXTENSIONS: ReadonlySet<string> = new Set(['mkv', 'mk3d', 'mka', 'mks']);
 const WEBM_EXTENSIONS: ReadonlySet<string> = new Set(['webm', 'weba']);
 // DivX and Xvid files are AVI (RIFF "AVI ") files whose video stream uses that MPEG-4 codec.
 const AVI_EXTENSIONS: ReadonlySet<string> = new Set(['avi', 'divx', 'xvid']);
 const SEVEN_ZIP_EXTENSIONS: ReadonlySet<string> = new Set(['7z', 'cb7']);
 const BZIP_EXTENSIONS: ReadonlySet<string> = new Set(['bz2', 'bz', 'tbz', 'tbz2', 'tar.bz2', 'tar.bz']);
-const ZSTD_EXTENSIONS: ReadonlySet<string> = new Set(['zst', 'zstd', 'tar.zst']);
+const ZSTD_EXTENSIONS: ReadonlySet<string> = new Set(['zst', 'zstd', 'tar.zst', 'tzst']);
 const RAR_EXTENSIONS: ReadonlySet<string> = new Set(['rar', 'cbr']);
 
 const STRICT_SNIFFED_ONLY_EXTENSIONS: ReadonlySet<string> = new Set([
   ...PNG_EXTENSIONS, ...GIF_EXTENSIONS, ...WEBP_EXTENSIONS, ...BMP_EXTENSIONS, ...AVIF_EXTENSIONS, ...HEIF_EXTENSIONS,
-  ...TIFF_EXTENSIONS, 'jpg', 'jpeg', 'jpe', 'jfif', 'ultrahdr', 'ai', 'parquet', 'woff', 'woff2', 'otf', 'ttf',
+  ...TIFF_EXTENSIONS, 'jpg', 'jpeg', 'jpe', 'jif', 'jfif', 'ultrahdr', 'ai', 'parquet', 'woff', 'woff2', 'otf', 'ttf',
   ...ZIP_EXTENSIONS, ...CFBF_EXTENSIONS, ...SEVEN_ZIP_EXTENSIONS, ...GZIP_EXTENSIONS, ...BZIP_EXTENSIONS, ...ZSTD_EXTENSIONS,
   ...RAR_EXTENSIONS, ...WAV_EXTENSIONS, ...FLAC_EXTENSIONS, ...OGG_EXTENSIONS,
   ...MP3_EXTENSIONS, ...MKV_EXTENSIONS, ...WEBM_EXTENSIONS,

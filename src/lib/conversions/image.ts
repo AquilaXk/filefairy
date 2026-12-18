@@ -1325,7 +1325,7 @@ async function jpegPassthroughPdf(
   return { buffer: pdf, mimeType: 'application/pdf', filename: `${baseName}.pdf`, size: pdf.length };
 }
 
-const JPEG_SOURCE_FORMATS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'jpe', 'jfif']);
+const JPEG_SOURCE_FORMATS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'jpe', 'jif', 'jfif']);
 
 async function convertImageToPdf(
   inputBuffer: Buffer,

@@ -80,6 +80,18 @@ const SIGNATURES: Readonly<Record<string, Buffer>> = {
   txt: Buffer.from('plain text\n', 'utf8'),
   m2ts: Buffer.from([0x00, 0x00, 0x00, 0x00, 0x47, 0x40, 0x00, 0x10]),
   jp2: Buffer.from([0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20, 0x0d, 0x0a, 0x87, 0x0a]),
+  'tar.zst': Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00]),
+  // A level 0 LHA header: header size, checksum, then the method `-lh5-`.
+  lha: Buffer.concat([Buffer.from([0x20, 0x00]), Buffer.from('-lh5-', 'latin1'), Buffer.alloc(8)]),
+  // An ISO base media file opens with its `ftyp` box: a HEIC major brand, and the QuickTime brand `qt  `.
+  heif: Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypheic', 'latin1'), Buffer.from([0, 0, 0, 0]), Buffer.from('mif1heic', 'latin1')]),
+  mov: Buffer.concat([Buffer.from([0, 0, 0, 0x14]), Buffer.from('ftypqt  ', 'latin1'), Buffer.from([0, 0, 0, 0]), Buffer.from('qt  ', 'latin1')]),
+  // The header of an uncompressed true-colour TGA: no id, no colour map, image type 2, then the 2x2 size and 24 bits.
+  tga: Buffer.from([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 24, 0]),
+  wav: Buffer.concat([Buffer.from('RIFF', 'latin1'), Buffer.from([0x24, 0, 0, 0]), Buffer.from('WAVEfmt ', 'latin1')]),
+  md: Buffer.from('# Title\n\nA paragraph of *Markdown*.\n', 'utf8'),
+  // The LZMA-alone header: properties byte for the default lc/lp/pb, the 8 MiB dictionary and the uncompressed size.
+  lzma: Buffer.from([0x5d, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
 };
 
 describe('extension aliases', () => {

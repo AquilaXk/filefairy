@@ -348,7 +348,7 @@ let resolvedZipPath: string | null = null;
 export const ZIP_PACKAGE_SOURCES: ReadonlySet<string> = new Set(['jar', 'war', 'ear']);
 /** Archive sources only the native 7-Zip engine reads. */
 const NATIVE_SEVEN_ZIP_SOURCES: ReadonlySet<string> = new Set([
-  'arj', 'cab', 'cpio', 'deb', 'dmg', 'img', 'iso', 'lha', 'lzma', 'rpm', 'tar.z', 'tz', 'z',
+  'arj', 'cab', 'cpio', 'deb', 'dmg', 'img', 'iso', 'lha', 'lzh', 'lzma', 'rpm', 'tar.z', 'taz', 'tlz', 'tz', 'z',
 ]);
 
 export function unreadableArchiveSource(src: string): ConversionFailedError {

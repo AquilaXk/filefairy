@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import pkg from '../../package.json';
 import { FORMAT_REGISTRY } from '../lib/registry';
+import { engineSourceFormat } from '../lib/format-aliases';
 import { SandboxedProcessError } from '../lib/security/process-sandbox';
 import { launchSandboxedBinary } from '../lib/security/sandbox-launcher';
 import { isCalibreOnlyPair } from '../lib/conversions/calibre-ebook-targets';
@@ -50,7 +51,7 @@ export interface PairEngine {
 }
 
 /** Sources of the media engine that the in-process converter also decodes, and the targets it writes without FFmpeg (WAV and FLAC). */
-const PURE_MEDIA_SOURCES: ReadonlySet<string> = new Set(['wav', 'aiff', 'aif', 'flac']);
+const PURE_MEDIA_SOURCES: ReadonlySet<string> = new Set(['wav', 'wave', 'aiff', 'aif', 'flac']);
 const PURE_MEDIA_TARGETS: ReadonlySet<string> = new Set(['wav', 'flac']);
 const SIGMA_RAW_SOURCE = 'x3f';
 const PDF_TARGET = 'pdf';
@@ -151,9 +152,10 @@ function converterRunsFirst(src: string, tgt: string, program: EngineId | undefi
 
 /** The engines of a pair, the default first. Empty for a source or target the registry does not know. */
 export function enginesForPair(source: string, target: string): PairEngine[] {
-  const src = source.toLowerCase();
+  const declared = source.toLowerCase();
   const tgt = target.toLowerCase();
-  if (!FORMAT_REGISTRY[src]?.targetFormats.includes(tgt)) return [];
+  if (!FORMAT_REGISTRY[declared]?.targetFormats.includes(tgt)) return [];
+  const src = engineSourceFormat(declared);
   const program = programOf(src, tgt);
   const converter = program === undefined || converterConverts(src, tgt, program);
   const ids: EngineId[] = [];
@@ -167,7 +169,7 @@ export function enginesForPair(source: string, target: string): PairEngine[] {
 
 /** The programs the media engine and the in-process converter share: a result of a media pair that the converter returned was written by FFmpeg unless FFmpeg was off. */
 export function engineOfResult(source: string, target: string, engineUsed: string | undefined, ffmpegRanInProcess: boolean): EngineId {
-  const src = source.toLowerCase();
+  const src = engineSourceFormat(source.toLowerCase());
   const tgt = target.toLowerCase();
   const program = programOf(src, tgt);
   if (engineUsed === 'native-calibre') return 'calibre';

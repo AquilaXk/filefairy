@@ -177,8 +177,8 @@ function toPackagingFailure(err: unknown, targetFormat: string): unknown {
   return err;
 }
 
-/** 7-Zip opens a Z stream by its `.z` name; it does not know `.tz`, the registry name of a tar compressed with compress. */
-const SEVEN_ZIP_INPUT_EXTENSION: ReadonlyMap<string, string> = new Map([['tz', 'z']]);
+/** 7-Zip opens a Z stream by its `.z` name; it does not know `.tz`, the registry name of a tar compressed with compress, and it reads `.tlz` under the `.lzma` stream name. */
+const SEVEN_ZIP_INPUT_EXTENSION: ReadonlyMap<string, string> = new Map([['tz', 'z'], ['taz', 'z'], ['tlz', 'lzma']]);
 
 /**
  * The result of a streamed conversion. The dispatcher keeps an output on disk only for a payload that already lives on

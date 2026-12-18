@@ -424,7 +424,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     targetFormats: ['pdf', 'pptx', 'zip'],
   },
 
-  // 7. IMAGE (47 formats)
+  // 7. IMAGE (52 formats)
   png: {
     id: 'png',
     name: 'PNG Image',
@@ -462,6 +462,15 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     mimeType: 'image/jpeg',
     category: 'image',
     description: 'JPEG image stored with the alternative .jpe file extension.',
+    targetFormats: ['png', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'jpg', 'odd', 'ps', 'psd', 'tiff'],
+  },
+  jif: {
+    id: 'jif',
+    name: 'JIF Image',
+    extension: 'jif',
+    mimeType: 'image/jpeg',
+    category: 'image',
+    description: 'JPEG image stored with the alternative .jif file extension.',
     targetFormats: ['png', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'jpg', 'odd', 'ps', 'psd', 'tiff'],
   },
   webp: {
@@ -571,6 +580,16 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'High Efficiency Image File Format standardized by MPEG.',
     targetFormats: ['jpg', 'png', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff', 'svg'],
+    optionsSchema: { background: true, quality: true, ocrEnabled: true, ocrLanguage: true },
+  },
+  hif: {
+    id: 'hif',
+    name: 'HIF Image',
+    extension: 'hif',
+    mimeType: 'image/heif',
+    category: 'image',
+    description: 'HEIF image stored with the alternative .hif file extension.',
+    targetFormats: ['jpg', 'png', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff'],
     optionsSchema: { background: true, quality: true, ocrEnabled: true, ocrLanguage: true },
   },
   jxl: {
@@ -747,6 +766,33 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Truevision Advanced Raster Graphics Adapter image format.',
     targetFormats: ['png', 'jpg', 'webp', 'bmp', 'zip', 'pdf', 'avif', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff', 'svg'],
+  },
+  icb: {
+    id: 'icb',
+    name: 'Truevision ICB',
+    extension: 'icb',
+    mimeType: 'image/x-tga',
+    category: 'image',
+    description: 'Truevision TGA image stored with the alternative .icb file extension.',
+    targetFormats: ['png', 'jpg', 'webp', 'bmp', 'zip', 'pdf', 'avif', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff'],
+  },
+  vda: {
+    id: 'vda',
+    name: 'Truevision VDA',
+    extension: 'vda',
+    mimeType: 'image/x-tga',
+    category: 'image',
+    description: 'Truevision TGA image stored with the alternative .vda file extension.',
+    targetFormats: ['png', 'jpg', 'webp', 'bmp', 'zip', 'pdf', 'avif', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff'],
+  },
+  vst: {
+    id: 'vst',
+    name: 'Truevision VST',
+    extension: 'vst',
+    mimeType: 'image/x-tga',
+    category: 'image',
+    description: 'Truevision TGA image stored with the alternative .vst file extension.',
+    targetFormats: ['png', 'jpg', 'webp', 'bmp', 'zip', 'pdf', 'avif', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff'],
   },
   pcx: {
     id: 'pcx',

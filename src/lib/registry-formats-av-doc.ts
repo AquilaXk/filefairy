@@ -1,7 +1,7 @@
 import type { FormatDefinition } from './types';
 
 export const AV_DOC_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
-  // 1. AUDIO (24 formats)
+  // 1. AUDIO (25 formats)
   mp3: {
     id: 'mp3',
     name: 'MP3 Audio',
@@ -19,6 +19,16 @@ export const AV_DOC_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
     mimeType: 'audio/wav',
     category: 'audio',
     description: 'Waveform Audio File Format - Uncompressed studio-grade PCM linear audio.',
+    targetFormats: ['wav', 'mp3', 'aac', 'ogg', 'flac', 'm4a', 'wma', 'opus', 'mp4', 'webm', 'mkv', 'avi', 'zip', 'aiff'],
+    optionsSchema: { audioBitrate: true, audioChannels: true, audioSampleRate: true, audioVolume: true },
+  },
+  wave: {
+    id: 'wave',
+    name: 'WAVE Audio',
+    extension: 'wave',
+    mimeType: 'audio/wav',
+    category: 'audio',
+    description: 'Waveform Audio File Format stored with the alternative .wave file extension.',
     targetFormats: ['wav', 'mp3', 'aac', 'ogg', 'flac', 'm4a', 'wma', 'opus', 'mp4', 'webm', 'mkv', 'avi', 'zip', 'aiff'],
     optionsSchema: { audioBitrate: true, audioChannels: true, audioSampleRate: true, audioVolume: true },
   },
@@ -233,7 +243,7 @@ export const AV_DOC_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
     targetFormats: ['wav', 'mp3', 'ogg', 'zip'],
   },
 
-  // 2. VIDEO (30 formats)
+  // 2. VIDEO (32 formats)
   mp4: {
     id: 'mp4',
     name: 'MP4 Video',
@@ -281,6 +291,16 @@ export const AV_DOC_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
     mimeType: 'video/quicktime',
     category: 'video',
     description: 'Apple QuickTime movie architecture container.',
+    targetFormats: ['mp4', 'webm', 'mkv', 'avi', 'mp3', 'wav', 'gif', 'zip', 'aac', 'aiff', 'flac', 'm4a', 'wma', 'webp', 'flv', 'mov', 'wmv'],
+    optionsSchema: { videoResolution: true, videoCodec: true, videoFps: true },
+  },
+  qt: {
+    id: 'qt',
+    name: 'QuickTime QT',
+    extension: 'qt',
+    mimeType: 'video/quicktime',
+    category: 'video',
+    description: 'Apple QuickTime movie stored with the alternative .qt file extension.',
     targetFormats: ['mp4', 'webm', 'mkv', 'avi', 'mp3', 'wav', 'gif', 'zip', 'aac', 'aiff', 'flac', 'm4a', 'wma', 'webp', 'flv', 'mov', 'wmv'],
     optionsSchema: { videoResolution: true, videoCodec: true, videoFps: true },
   },
@@ -446,6 +466,15 @@ export const AV_DOC_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
     description: 'MPEG digital video broadcast format.',
     targetFormats: ['mp4', 'webm', 'mkv', 'avi', 'zip', 'aac', 'aiff', 'flac', 'm4a', 'mp3', 'wav', 'wma', 'gif', 'webp', 'flv', 'mov', 'mpeg', 'wmv'],
   },
+  mpe: {
+    id: 'mpe',
+    name: 'MPEG MPE',
+    extension: 'mpe',
+    mimeType: 'video/mpeg',
+    category: 'video',
+    description: 'MPEG video stored with the alternative .mpe file extension.',
+    targetFormats: ['mp4', 'webm', 'mkv', 'avi', 'zip', 'aac', 'aiff', 'flac', 'm4a', 'mp3', 'wav', 'wma', 'gif', 'webp', 'flv', 'mov', 'mpg', 'wmv'],
+  },
   m2v: {
     id: 'm2v',
     name: 'MPEG-2 Video',
@@ -501,7 +530,7 @@ export const AV_DOC_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
     targetFormats: ['gif', 'mp4', 'png', 'zip'],
   },
 
-  // 3. DOCUMENT & OFFICE (35 formats)
+  // 3. DOCUMENT & OFFICE (36 formats)
   pdf: {
     id: 'pdf',
     name: 'PDF Document',
@@ -620,6 +649,16 @@ export const AV_DOC_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
     mimeType: 'text/markdown',
     category: 'document',
     description: 'Lightweight markup language with plain-text formatting syntax.',
+    targetFormats: ['html', 'pdf', 'docx', 'txt', 'epub', 'pptx', 'odp', 'odt', 'zip', 'md', 'hwp', 'hwpx', 'doc', 'jpg', 'png', 'rtf', 'rst', 'tex'],
+    optionsSchema: { orientation: true },
+  },
+  markdown: {
+    id: 'markdown',
+    name: 'Markdown',
+    extension: 'markdown',
+    mimeType: 'text/markdown',
+    category: 'document',
+    description: 'Markdown text stored with the alternative .markdown file extension.',
     targetFormats: ['html', 'pdf', 'docx', 'txt', 'epub', 'pptx', 'odp', 'odt', 'zip', 'md', 'hwp', 'hwpx', 'doc', 'jpg', 'png', 'rtf', 'rst', 'tex'],
     optionsSchema: { orientation: true },
   },

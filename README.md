@@ -36,11 +36,11 @@
   English | <a href="README.ko.md">한국어</a>
 </p>
 
-FileFairy converts files across **319 file formats** and **2,964 conversion pairs** in **13 categories**. Production runs at <https://convert.aquilaxk.site>.
+FileFairy converts files across **332 file formats** and **3,124 conversion pairs** in **13 categories**. Production runs at <https://convert.aquilaxk.site>.
 
 ## Highlights
 
-- **319 Formats Across 13 Categories** (`2,964` source-to-target pairs), one API. Images (including camera RAW), documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data files, vector graphics, fonts, and CAD and 3D. See the [format matrix](#supported-format-matrix-13-categories).
+- **332 Formats Across 13 Categories** (`3,124` source-to-target pairs), one API. Images (including camera RAW), documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data files, vector graphics, fonts, and CAD and 3D. See the [format matrix](#supported-format-matrix-13-categories).
 - **Sandboxed engines.** LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, and veraPDF run as external tools inside a per-job sandbox. Some formats use in-process TypeScript engines: HWP 5.0 (OLE2 CFBF), BZip2, TrueType/OpenType font tables, B-spline and Bézier path flattening, and Oklab and NeuQuant palette quantization.
 - **Searchable OCR.** Scanned input becomes a PDF with a searchable text layer.
 - **PDF/A output.** Every PDF/A result is validated with veraPDF against the requested level.
@@ -57,11 +57,11 @@ FileFairy reads and writes the formats below. The `GET /api/formats` endpoint li
 <!-- registry-stats:start -->
 | Category | Format Count | Supported Extensions |
 | :--- | ---: | :--- |
-| **Images** (`image`) | 55 | 3FR, AI, ARW, AVIF, BMP, CR2, CR3, CRW, CUR, DCR, DDS, DNG, EPS, ERF, EXR, GIF, HEIC, HEIF, ICNS, ICO, IIQ, J2K, JFIF, JP2, JPE, JPEG, JPF, JPG, JXL, KDC, MOS, MRW, NEF, ORF, PBM, PCD, PCX, PEF, PGM, PNG, PNM, PPM, PSB, PSD, RAF, RAW, RW2, TGA, TIF, TIFF, WBMP, WEBP, X3F, XCF |
-| **Documents** (`document`) | 43 | ABW, DJVU, DOC, DOCM, DOCX, DOT, DOTX, EML, FODT, HOCR, HTM, HTML, HWP, HWPX, LATEX, LOG, LWP, MAN, MD, MSG, ODD, ODG, ODT, OTT, OXPS, PAGES, PDB, PDF, PDFA, PUB, RST, RTF, SDW, SXW, TEX, TEXT, TXT, WPD, WPS, XHTML, XML, XPS, ZABW |
-| **Archives** (`archive`) | 44 | 7Z, ACE, ALZ, ARC, ARJ, BZ, BZ2, CAB, CPIO, DEB, DMG, EAR, GZ, IMG, ISO, JAR, LHA, LZ, LZMA, LZO, RAR, RPM, RZ, TAR, TAR.7Z, TAR.BZ, TAR.BZ2, TAR.GZ, TAR.LZO, TAR.XZ, TAR.Z, TAR.ZST, TBZ, TBZ2, TGZ, TXZ, TZ, TZO, WAR, XZ, Z, ZIP, ZST, ZSTD |
-| **Video** (`video`) | 37 | 3G2, 3GP, 3GPP, ASF, AV1, AVI, CAVS, DIVX, DV, DVR, F4V, FLV, H264, H265, HEVC, M2TS, M2V, M4V, MKV, MOD, MOV, MP4, MPEG, MPG, MTS, MXF, OGV, RM, RMVB, SWF, TS, VOB, WEBM, WEBP, WMV, WTV, XVID |
-| **Audio** (`audio`) | 29 | AAC, AC3, AIF, AIFC, AIFF, ALAC, AMR, APE, AU, CAF, DSS, DTS, FLAC, M4A, M4B, MID, MIDI, MKA, MP3, MPC, OGA, OGG, OPUS, RA, SPX, VOC, WAV, WEBA, WMA |
+| **Images** (`image`) | 60 | 3FR, AI, ARW, AVIF, BMP, CR2, CR3, CRW, CUR, DCR, DDS, DNG, EPS, ERF, EXR, GIF, HEIC, HEIF, HIF, ICB, ICNS, ICO, IIQ, J2K, JFIF, JIF, JP2, JPE, JPEG, JPF, JPG, JXL, KDC, MOS, MRW, NEF, ORF, PBM, PCD, PCX, PEF, PGM, PNG, PNM, PPM, PSB, PSD, RAF, RAW, RW2, TGA, TIF, TIFF, VDA, VST, WBMP, WEBP, X3F, XCF |
+| **Documents** (`document`) | 44 | ABW, DJVU, DOC, DOCM, DOCX, DOT, DOTX, EML, FODT, HOCR, HTM, HTML, HWP, HWPX, LATEX, LOG, LWP, MAN, MARKDOWN, MD, MSG, ODD, ODG, ODT, OTT, OXPS, PAGES, PDB, PDF, PDFA, PUB, RST, RTF, SDW, SXW, TEX, TEXT, TXT, WPD, WPS, XHTML, XML, XPS, ZABW |
+| **Archives** (`archive`) | 48 | 7Z, ACE, ALZ, ARC, ARJ, BZ, BZ2, CAB, CPIO, DEB, DMG, EAR, GZ, IMG, ISO, JAR, LHA, LZ, LZH, LZMA, LZO, RAR, RPM, RZ, TAR, TAR.7Z, TAR.BZ, TAR.BZ2, TAR.GZ, TAR.LZO, TAR.XZ, TAR.Z, TAR.ZST, TAZ, TBZ, TBZ2, TGZ, TLZ, TXZ, TZ, TZO, TZST, WAR, XZ, Z, ZIP, ZST, ZSTD |
+| **Video** (`video`) | 39 | 3G2, 3GP, 3GPP, ASF, AV1, AVI, CAVS, DIVX, DV, DVR, F4V, FLV, H264, H265, HEVC, M2TS, M2V, M4V, MKV, MOD, MOV, MP4, MPE, MPEG, MPG, MTS, MXF, OGV, QT, RM, RMVB, SWF, TS, VOB, WEBM, WEBP, WMV, WTV, XVID |
+| **Audio** (`audio`) | 30 | AAC, AC3, AIF, AIFC, AIFF, ALAC, AMR, APE, AU, CAF, DSS, DTS, FLAC, M4A, M4B, MID, MIDI, MKA, MP3, MPC, OGA, OGG, OPUS, RA, SPX, VOC, WAV, WAVE, WEBA, WMA |
 | **Subtitles** (`subtitle`) | 5 | ASS, SRT, SSA, SUB, VTT |
 | **Ebooks** (`ebook`) | 24 | AZW, AZW3, AZW4, CB7, CBC, CBR, CBT, CBZ, CHM, DJV, EPUB, FB2, HTMLZ, IBOOKS, LIT, LRF, MOBI, OEB, PML, PRC, RB, SNB, TCR, TXTZ |
 | **Spreadsheets** (`spreadsheet`) | 21 | 123, DBF, DIF, ET, FODS, NUMBERS, ODS, OTS, PRN, QPW, SDC, SLK, WK1, WK3, WK4, WKS, XLS, XLSM, XLSX, XLT, XLTX |
@@ -188,7 +188,7 @@ filefairy/
 │   │   ├── conversions/     # Conversion engines and dispatchers
 │   │   ├── queue/           # Redis queue (bullmq-engine.ts, conversion-queue.ts)
 │   │   ├── storage/         # Local, S3, and OCI storage backends
-│   │   ├── registry.ts      # 319 canonical format definitions & options
+│   │   ├── registry.ts      # 332 canonical format definitions & options
 │   │   └── slug-parser.ts   # [source]-to-[target] route parser
 │   └── worker/              # Queue worker entry point
 ├── sdk/                     # TypeScript, Python, and CLI (filefairy-cli) clients

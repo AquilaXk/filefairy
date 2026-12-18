@@ -530,7 +530,7 @@ function isPassThroughFailure(err: unknown, signal: AbortSignal | undefined): bo
 
 const ARCHIVE_CONTAINER_FORMATS = new Set([
   'zip', 'alz', 'arc', 'ace', 'tar', 'gz', 'tgz', 'tar.gz', 'bz2', 'tar.bz2', 'tbz', 'tbz2',
-  '7z', 'tar.7z', 'rar', 'zst', 'zstd', 'tar.zst', 'xz', 'txz', 'tar.xz',
+  '7z', 'tar.7z', 'rar', 'zst', 'zstd', 'tar.zst', 'tzst', 'xz', 'txz', 'tar.xz',
   ...ZIP_PACKAGE_SOURCES, 'tar.bz',
 ]);
 
@@ -616,7 +616,7 @@ async function extractCompressedStreamSource(
       throw new ConversionFailedError(`Failed to decompress ${label} archive '${effectiveFilename}': ${errorMessageOf(err)}`);
     }
   }
-  if (src === 'zst' || src === 'zstd' || src === 'tar.zst') {
+  if (src === 'zst' || src === 'zstd' || src === 'tar.zst' || src === 'tzst') {
     let uncompressed: Buffer;
     try {
       uncompressed = await decodeZstdArchivePayload(effectiveBuffer, options.zstdDict, options.signal);
@@ -625,7 +625,7 @@ async function extractCompressedStreamSource(
       throw new ConversionFailedError(`Failed to decompress zstd archive: ${errorMessageOf(err)}`);
     }
     assertDecompressedWithinLimits(uncompressed.length, effectiveBuffer.length, true);
-    return unpackTarOrSingleFile(uncompressed, src === 'tar.zst', baseName, options);
+    return unpackTarOrSingleFile(uncompressed, src === 'tar.zst' || src === 'tzst', baseName, options);
   }
   if (src === 'tar.xz' || src === 'txz' || src === 'xz') {
     try {

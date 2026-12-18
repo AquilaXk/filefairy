@@ -454,6 +454,11 @@ const EXTRA_PROBES: Readonly<Record<string, () => Buffer | Promise<Buffer>>> = {
   // libheif's encoder, JPEG 2000 written by OpenJPEG's, the Netpbm, TGA, PCX and DDS ones written from the format documents);
   // a GIMP project has no writer here, so a real file of the real-world corpus (fetched by digest) is the probe.
   heif: () => readFileSync(path.join(FIXTURE_ROOT, 'images', 'heic-quarter-turn.heic')),
+  hif: () => readFileSync(path.join(FIXTURE_ROOT, 'images', 'heic-quarter-turn.heic')),
+  // ICB, VDA and VST are TGA files under the names of the Truevision boards.
+  icb: () => readFileSync(path.join(FIXTURE_ROOT, 'images', 'probe.tga')),
+  vda: () => readFileSync(path.join(FIXTURE_ROOT, 'images', 'probe.tga')),
+  vst: () => readFileSync(path.join(FIXTURE_ROOT, 'images', 'probe.tga')),
   xcf: () => realworldSampleBytes('cc-logo.xcf'),
   cur: cursorFromPngSeed,
   yaml: () => YAML_MAPPING_TEXT,
@@ -530,11 +535,13 @@ const EXTRA_PROBES: Readonly<Record<string, () => Buffer | Promise<Buffer>>> = {
   ear: () => ZIP_SEED,
   'tar.z': () => compressLzw(SMALL_TAR_SEED),
   tz: () => compressLzw(SMALL_TAR_SEED),
+  taz: () => compressLzw(SMALL_TAR_SEED),
   bz: () => requireDerived('tar.bz2'),
   bz2: () => requireDerived('tar.bz2'),
   tbz: () => requireDerived('tar.bz2'),
   tbz2: () => requireDerived('tar.bz2'),
   zstd: () => requireDerived('zst'),
+  tzst: () => requireDerived('zst'),
   xz: () => compressXz(PLAIN_TEXT),
   txz: () => compressXz(TAR_SEED),
   'tar.xz': () => compressXz(TAR_SEED),
@@ -560,6 +567,9 @@ const EXTRA_PROBES: Readonly<Record<string, () => Buffer | Promise<Buffer>>> = {
   // LHA is LZH under its other name. The ISO, CAB, ARJ, RPM, DEB, CPIO, DMG, IMG, LZMA and Z sources are
   // seeded by the same-extension files in fixtures/archive-sources, all written by tools other than 7-Zip.
   lha: () => readFileSync(path.join(FIXTURE_ROOT, 'archive-sources', 'probe.lzh')),
+  lzh: () => readFileSync(path.join(FIXTURE_ROOT, 'archive-sources', 'probe.lzh')),
+  // TLZ is an LZMA stream under its short tarball name.
+  tlz: () => readFileSync(path.join(FIXTURE_ROOT, 'archive-sources', 'long.txt.lzma')),
   // lzip and lzop files are seeded by their extensions (lz, lzo); the tarball names are the lzop file of a tar.
   'tar.lzo': () => readFileSync(path.join(FIXTURE_ROOT, 'archive-sources', 'tree.tar.lzo')),
   tzo: () => readFileSync(path.join(FIXTURE_ROOT, 'archive-sources', 'tree.tar.lzo')),
@@ -800,6 +810,7 @@ const NATIVE_ENGINE_PAIRS: Readonly<Record<string, readonly string[]>> = {
   key: ['html', 'jpg', 'pdf', 'png', 'ppt', 'pptx'],
   lrf: ['azw3', 'mobi', 'oeb', 'pdb'],
   md: ['doc', 'jpg', 'png', 'rst', 'rtf', 'tex'],
+  markdown: ['doc', 'jpg', 'png', 'rst', 'rtf', 'tex'],
   mobi: ['azw3', 'lrf', 'oeb', 'pdb'],
   ndjson: ['xls'],
   djv: ['avif', 'bmp', 'eps', 'gif', 'ico', 'jpg', 'pdf', 'png', 'ps', 'psd', 'svg', 'tiff', 'webp'],
@@ -1066,6 +1077,9 @@ const SAMPLE_ARGS_BY_SOURCE: Readonly<Record<string, readonly string[]>> = {
   swf: ['-f', 'swf', '-c:a', 'libmp3lame', '-ar', '44100'],
   mod: ['-f', 'mpeg'],
   dvr: ['-f', 'mpeg'],
+  mpe: ['-f', 'mpeg'],
+  qt: ['-f', 'mov'],
+  wave: ['-f', 'wav'],
 };
 
 let cachedEncoderNames: Set<string> | null = null;

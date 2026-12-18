@@ -14,7 +14,7 @@ export const ARCHIVE_EXTRACT_FORMATS: ReadonlySet<string> = new Set([
   'bz2', 'bzip2', 'tbz2', 'tar.bz2', 'xz', 'txz', 'tar.xz',
   'iso', 'deb', 'rpm', 'cab', 'wim', 'arj', 'cpio', 'lzh', 'zstd', 'zst',
   // Sources the in-process archive engine leaves to this engine (NATIVE_SEVEN_ZIP_SOURCES in archive.ts).
-  'dmg', 'img', 'lha', 'lzma', 'z', 'tar.z', 'tz',
+  'dmg', 'img', 'lha', 'lzma', 'z', 'tar.z', 'taz', 'tlz', 'tz',
 ]);
 
 export const ARCHIVE_TARGET_FORMATS: ReadonlySet<string> = new Set([
@@ -68,7 +68,7 @@ export const isSvgRouteSource = (src: string): boolean => src === SVG_SOURCE || 
 export const OFFICE_NATIVE_RESAVE_FORMATS: ReadonlySet<string> = new Set(['odd']);
 /** A presentation LibreOffice can only read: its HTML is the text of the PDF it renders. */
 export const PRESENTATION_HTML_SOURCES: ReadonlySet<string> = new Set(['key']);
-export const MEDIA_FORMATS: ReadonlySet<string> = new Set(['mp4', 'mkv', 'avi', 'mov', 'webm', 'mp3', 'wav', 'aac', 'ogg', 'opus', 'flac', 'm4a', 'wma']);
+export const MEDIA_FORMATS: ReadonlySet<string> = new Set(['mp4', 'mkv', 'avi', 'mov', 'qt', 'webm', 'mp3', 'wav', 'wave', 'aac', 'ogg', 'opus', 'flac', 'm4a', 'wma']);
 
 export const ILLUSTRATOR_FORMAT = 'ai';
 export const PDF_SOURCE_FORMAT = 'pdf';

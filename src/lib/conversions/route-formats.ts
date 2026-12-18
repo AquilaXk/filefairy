@@ -11,8 +11,8 @@ const ARCHIVE_ROUTE_TARGETS: ReadonlySet<string> = new Set(['zip', 'tar', 'gz', 
 
 /** Archive sources of the engine beyond the registry's archive category. */
 const ARCHIVE_ROUTE_SOURCES: ReadonlySet<string> = new Set([
-  'ace', 'alz', 'arc', 'arj', 'bz', 'bz2', 'cab', 'cpio', 'deb', 'dmg', 'img', 'iso', 'jar', 'lha', 'lz', 'lzma', 'lzo', 'rpm',
-  'rz', 'tar.7z', 'tar.bz', 'tar.bz2', 'tar.gz', 'tar.lzo', 'tar.xz', 'tar.z', 'tbz', 'tbz2', 'tz', 'tzo', 'z',
+  'ace', 'alz', 'arc', 'arj', 'bz', 'bz2', 'cab', 'cpio', 'deb', 'dmg', 'img', 'iso', 'jar', 'lha', 'lz', 'lzh', 'lzma', 'lzo', 'rpm',
+  'rz', 'tar.7z', 'tar.bz', 'tar.bz2', 'tar.gz', 'tar.lzo', 'tar.xz', 'tar.z', 'taz', 'tbz', 'tbz2', 'tlz', 'tz', 'tzo', 'z',
 ]);
 
 /** Whether the archive engine converts this pair: an archive source, a source it reads, or a target it writes. */

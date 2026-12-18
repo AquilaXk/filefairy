@@ -30,7 +30,7 @@ const COMPRESSED_STREAM_FORMATS = new Set([
   'gz', 'gzip', 'tgz', 'tar.gz',
   'bz2', 'bzip2', 'tbz2', 'tar.bz2',
   'xz', 'txz', 'tar.xz',
-  'lzma', 'z', 'tar.z', 'tz',
+  'lzma', 'z', 'tar.z', 'taz', 'tlz', 'tz',
 ]);
 
 export interface SourceExtraction {

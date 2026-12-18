@@ -6,6 +6,7 @@ export const FORMAT_NAME_ALIASES: Readonly<Record<string, string>> = {
   jpeg: 'jpg',
   jfif: 'jpg',
   jpe: 'jpg',
+  jif: 'jpg',
   tif: 'tiff',
   htm: 'html',
   text: 'txt',
@@ -22,11 +23,37 @@ export const FORMAT_NAME_ALIASES: Readonly<Record<string, string>> = {
   'tar.bz2': 'tbz2',
   'tar.bz': 'tbz2',
   tbz: 'tbz2',
+  qt: 'mov',
+  mpe: 'mpg',
+  wave: 'wav',
+  markdown: 'md',
+  lzh: 'lha',
+  taz: 'tar.z',
+  tlz: 'lzma',
+  tzst: 'tar.zst',
+  hif: 'heif',
+  icb: 'tga',
+  vda: 'tga',
+  vst: 'tga',
 };
 
 /** The format a registry id names, with an alias resolved to the format it stands for. */
 export function canonicalFormat(id: string): string {
   return Object.hasOwn(FORMAT_NAME_ALIASES, id) ? FORMAT_NAME_ALIASES[id] : id;
+}
+
+/**
+ * Aliases whose files every converter reads as the format they stand for, so the converters name one format once: a `.markdown`
+ * file is Markdown, whatever route (document renderer, text-to-PDF route, office suite) takes it. The other aliases are named
+ * in the tables of the converters that read them.
+ */
+const ENGINE_SOURCE_FORMATS: Readonly<Record<string, string>> = {
+  markdown: 'md',
+};
+
+/** The format the converters read a source of registry id `id` as: the id itself, except for an alias that stands wholly for another format. */
+export function engineSourceFormat(id: string): string {
+  return Object.hasOwn(ENGINE_SOURCE_FORMATS, id) ? ENGINE_SOURCE_FORMATS[id] : id;
 }
 
 export function isSameFormat(id: string, other: string): boolean {

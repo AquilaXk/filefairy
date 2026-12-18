@@ -4,6 +4,7 @@ import { constants as bufferConstants } from 'node:buffer';
 import fs from 'node:fs';
 import { FORMAT_REGISTRY } from '../registry';
 import { normalizeFormat } from '../type-guards';
+import { engineSourceFormat } from '../format-aliases';
 import {
   ComplexScriptRequiresNativeEngineError,
   CpuTaskTimeoutError,
@@ -195,9 +196,11 @@ export async function dispatchConversion(
   originalFilename = 'file'
 ): Promise<WorkerConversionResult> {
   assertConversionOptionsObject(options, targetFormat);
-  const src = normalizeFormat(sourceFormat);
+  const declaredSrc = normalizeFormat(sourceFormat);
   const tgt = normalizeFormat(targetFormat);
-  assertAdvertised(src, tgt, options);
+  assertAdvertised(declaredSrc, tgt, options);
+  // The pair is checked under the name the request gave; the engines read the format that name stands for.
+  const src = engineSourceFormat(declaredSrc);
   if (tgt === PDF_FORMAT) {
     assertPdfPostProcessOptions(options);
   }

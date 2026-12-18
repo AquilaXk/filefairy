@@ -41,6 +41,7 @@ const PROTOCOL_WHITELIST = 'file';
 export const MEDIA_INPUT_DEMUXERS: Readonly<Record<string, readonly string[]>> = {
   mp3: ['mp3'],
   wav: ['wav'],
+  wave: ['wav'],
   aac: ['aac'],
   flac: ['flac'],
   ogg: ['ogg'],
@@ -56,6 +57,7 @@ export const MEDIA_INPUT_DEMUXERS: Readonly<Record<string, readonly string[]>> =
   m4b: ['mov'],
   mp4: ['mov'],
   mov: ['mov'],
+  qt: ['mov'],
   '3gp': ['mov'],
   '3gpp': ['mov'],
   '3g2': ['mov'],
@@ -92,6 +94,7 @@ export const MEDIA_INPUT_DEMUXERS: Readonly<Record<string, readonly string[]>> =
   mod: ['mpeg'],
   mpg: ['mpeg', 'mpegvideo', 'mpegts'],
   mpeg: ['mpeg', 'mpegvideo', 'mpegts'],
+  mpe: ['mpeg', 'mpegvideo', 'mpegts'],
   m2v: ['mpegvideo'],
   h264: ['h264'],
   h265: ['hevc'],

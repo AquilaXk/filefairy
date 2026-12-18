@@ -3,6 +3,8 @@ import './wasm-import-wrappers';
 import { ConversionOptions, ConversionResult, ConversionFailedError, UnsupportedOptionError, UnsupportedTargetError, type FormatDefinition } from '../types';
 import { assertNotSubtitlePair } from './subtitle';
 import { isArchiveRoutePair, isMediaRoutePair } from './route-formats';
+import { engineSourceFormat } from '../format-aliases';
+import { normalizeFormat } from '../type-guards';
 import { FORMAT_REGISTRY, sniffMimeTypeFromMagicBytes, isFormatCompatibleWithMagicBytes } from '../registry';
 import { assertNotSpoofedFile } from '../security/file-guard';
 import {
@@ -369,7 +371,7 @@ export async function convertFile(
   originalFilename: string
 ): Promise<ConversionResult> {
   assertNotSubtitlePair(sourceFormat, targetFormat);
-  assertNotPandocPair(sourceFormat, targetFormat);
+  assertNotPandocPair(engineSourceFormat(normalizeFormat(sourceFormat)), targetFormat);
   return await withConversionWarnings(() => convertFileInScope(inputBuffer, sourceFormat, targetFormat, options, originalFilename));
 }
 
@@ -465,7 +467,9 @@ async function convertFileInScope(
   options: ConversionOptions,
   originalFilename: string
 ): Promise<ConversionResult> {
-  const src = sourceFormat.toLowerCase().replace(/^\./, '').trim();
+  const declaredSrc = sourceFormat.toLowerCase().replace(/^\./, '').trim();
+  // The pair is checked under the name the request gave; the converters below read the format that name stands for.
+  const src = engineSourceFormat(declaredSrc);
   const tgt = targetFormat.toLowerCase().replace(/^\./, '').trim();
   assertConversionOptionsObject(options, tgt);
 
@@ -473,7 +477,7 @@ async function convertFileInScope(
     throw new ConversionFailedError('Conversion payload is empty. File buffer has 0 bytes.');
   }
 
-  const srcDef = FORMAT_REGISTRY[src];
+  const srcDef = FORMAT_REGISTRY[declaredSrc];
   if (!srcDef) {
     throw new UnsupportedTargetError(`Unsupported source format: "${sourceFormat}". Please check available formats.`);
   }
@@ -481,7 +485,7 @@ async function convertFileInScope(
   // Verify that the requested conversion is allowed in registry
   if (!srcDef.targetFormats.includes(tgt)) {
     throw new UnsupportedTargetError(
-      `Cannot convert from ${srcDef.name} (.${src}) to target format .${tgt}. Available targets: ${srcDef.targetFormats.join(
+      `Cannot convert from ${srcDef.name} (.${declaredSrc}) to target format .${tgt}. Available targets: ${srcDef.targetFormats.join(
         ', '
       )}`
     );

@@ -371,9 +371,9 @@ describe('Redesign & Free Static Architecture Verification', () => {
   });
 
   it.each(['en', 'ko'] as const)(
-    'verifies each of the 15 pairs of two names of one format reads as the page of its source in the title, meta, cards and lists (%s)',
+    'verifies each of the 20 pairs of two names of one format reads as the page of its source in the title, meta, cards and lists (%s)',
     (locale) => {
-      expect(aliasPairSlugs).toHaveLength(15);
+      expect(aliasPairSlugs).toHaveLength(20);
       for (const slug of aliasPairSlugs) {
         const formatSlug = `${slug.split('-to-')[0]}-converter`;
         const [alias, format] = [slug, formatSlug].map((name) => renderSlug(name, locale));
@@ -403,7 +403,7 @@ describe('Redesign & Free Static Architecture Verification', () => {
     };
     expect(selfPairs('pdf-converter', 'pdf', [])).toEqual([]);
     expect(selfPairs('mp3-converter', 'mp3', [])).toEqual([]);
-    expect(selfPairs('jpg-converter', 'jpg', ['jpeg', 'jfif', 'jpe'])).toEqual([]);
+    expect(selfPairs('jpg-converter', 'jpg', ['jpeg', 'jfif', 'jpe', 'jif'])).toEqual([]);
     expect(selfPairs('jpeg-converter', 'jpeg', ['jpg'])).toEqual([]);
   });
 

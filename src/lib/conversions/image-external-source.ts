@@ -29,6 +29,10 @@ const MAGICK_BY_FORMAT: ReadonlyMap<string, MagickSource> = new Map<string, Magi
   // Photoshop Large Document: the PSD coder reads version 2 of the header too, and the policy of the decoders names only PSD.
   ['psb', { coder: 'psd', label: 'PSB', result: { kind: 'first' } }],
   ['tga', { coder: 'tga', label: 'TGA', result: { kind: 'first' } }],
+  // ICB, VDA and VST are the TGA format under the names of the Truevision graphics boards.
+  ['icb', { coder: 'tga', label: 'ICB', result: { kind: 'first' } }],
+  ['vda', { coder: 'tga', label: 'VDA', result: { kind: 'first' } }],
+  ['vst', { coder: 'tga', label: 'VST', result: { kind: 'first' } }],
   ['pcx', { coder: 'pcx', label: 'PCX', result: { kind: 'first' } }],
   ['dds', { coder: 'dds', label: 'DDS', result: { kind: 'first' } }],
   ['pcd', { coder: 'pcd', label: 'PCD', result: { kind: 'default' } }],
@@ -38,9 +42,10 @@ const MAGICK_BY_FORMAT: ReadonlyMap<string, MagickSource> = new Map<string, Magi
   ['pnm', { coder: 'pnm', label: 'PNM', result: { kind: 'first' } }],
   ['heic', { coder: 'heic', label: 'HEIC', result: { kind: 'first' } }],
   ['heif', { coder: 'heic', label: 'HEIF', result: { kind: 'first' } }],
+  ['hif', { coder: 'heic', label: 'HIF', result: { kind: 'first' } }],
 ]);
 const OPENJPEG_FORMATS: ReadonlySet<string> = new Set(['jp2', 'j2k', 'jpf']);
-const HEIF_FORMATS: ReadonlySet<string> = new Set(['heic', 'heif']);
+const HEIF_FORMATS: ReadonlySet<string> = new Set(['heic', 'heif', 'hif']);
 const TIFF_FORMATS: ReadonlySet<string> = new Set(['tif', 'tiff']);
 const OLD_STYLE_JPEG_TIFF: MagickSource = { coder: 'tiff', label: 'TIFF', result: { kind: 'pages' }, tolerateWarnings: true };
 

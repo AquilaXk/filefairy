@@ -1,5 +1,6 @@
 import { EngineUnavailableError, UnsupportedTargetError } from '../types';
 import { normalizeFormat } from '../type-guards';
+import { engineSourceFormat } from '../format-aliases';
 import { isCalibreOnlyPair } from './calibre-ebook-targets';
 import { isPandocPair } from './pandoc-pairs';
 
@@ -64,7 +65,9 @@ const NATIVE_ENGINE_ONLY_PAIRS: ReadonlySet<string> = new Set([
 
 /** Whether a pair can only be converted by a native engine: the pairs listed above, every pair that ends in a format only calibre writes, and every pair of a book only calibre reads, and the text pairs pandoc writes (LaTeX and reStructuredText). */
 export function requiresNativeEngine(sourceFormat: string, targetFormat: string): boolean {
-  return NATIVE_ENGINE_ONLY_PAIRS.has(`${normalizeFormat(sourceFormat)}->${normalizeFormat(targetFormat)}`) || isCalibreOnlyPair(normalizeFormat(sourceFormat), normalizeFormat(targetFormat)) || isPandocPair(normalizeFormat(sourceFormat), normalizeFormat(targetFormat));
+  const source = engineSourceFormat(normalizeFormat(sourceFormat));
+  const target = normalizeFormat(targetFormat);
+  return NATIVE_ENGINE_ONLY_PAIRS.has(`${source}->${target}`) || isCalibreOnlyPair(source, target) || isPandocPair(source, target);
 }
 
 /**

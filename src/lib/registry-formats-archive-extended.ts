@@ -1,7 +1,7 @@
 import type { FormatDefinition } from './types';
 
 export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
-  // 8. ARCHIVE (18 formats)
+  // 8. ARCHIVE (19 formats)
   zip: {
     id: 'zip',
     name: 'ZIP Archive',
@@ -76,6 +76,16 @@ export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinitio
     mimeType: 'application/x-zstd-compressed-tar',
     category: 'archive',
     description: 'Tarball compressed using Zstandard algorithm.',
+    targetFormats: ['zip', 'tar', 'gz', 'tgz', '7z', 'tar.bz2', 'tar.gz', 'zst'],
+    optionsSchema: { compressionLevel: true },
+  },
+  tzst: {
+    id: 'tzst',
+    name: 'Zstandard Compressed TAR (TZST)',
+    extension: 'tzst',
+    mimeType: 'application/x-zstd-compressed-tar',
+    category: 'archive',
+    description: 'Tarball compressed using Zstandard, stored with the short .tzst file extension.',
     targetFormats: ['zip', 'tar', 'gz', 'tgz', '7z', 'tar.bz2', 'tar.gz', 'zst'],
     optionsSchema: { compressionLevel: true },
   },
@@ -366,7 +376,7 @@ export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinitio
     targetFormats: ['ttf', 'woff', 'woff2', 'zip'],
   },
 
-  // 11. EXPANDED UNIVERSAL FORMAT MATRIX (66 formats)
+  // 11. EXPANDED UNIVERSAL FORMAT MATRIX (69 formats)
   'tar.bz2': {
     id: 'tar.bz2',
     name: 'Bzip2 Compressed Tarball',
@@ -467,6 +477,16 @@ export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinitio
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
   },
+  lzh: {
+    id: 'lzh',
+    name: 'LZH Compressed Archive',
+    extension: 'lzh',
+    mimeType: 'application/x-lzh-compressed',
+    category: 'archive',
+    description: 'Lempel-Ziv and Haruyasu compressed archive stored with the .lzh file extension.',
+    targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
+    optionsSchema: {compressionLevel:true},
+  },
   lz: {
     id: 'lz',
     name: 'Lzip Compressed File',
@@ -484,6 +504,16 @@ export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinitio
     mimeType: 'application/x-lzma',
     category: 'archive',
     description: 'Lempel-Ziv-Markov chain algorithm compressed archive.',
+    targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
+    optionsSchema: {compressionLevel:true},
+  },
+  tlz: {
+    id: 'tlz',
+    name: 'TLZ Compressed Archive',
+    extension: 'tlz',
+    mimeType: 'application/x-lzma',
+    category: 'archive',
+    description: 'LZMA-compressed tarball stored with the short .tlz file extension.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
   },
@@ -554,6 +584,16 @@ export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinitio
     mimeType: 'application/x-compress',
     category: 'archive',
     description: 'UNIX compress compressed tarball archive.',
+    targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
+    optionsSchema: {compressionLevel:true},
+  },
+  taz: {
+    id: 'taz',
+    name: 'TAZ Compressed Archive',
+    extension: 'taz',
+    mimeType: 'application/x-compress',
+    category: 'archive',
+    description: 'UNIX compress compressed tarball stored with the short .taz file extension.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
   },
