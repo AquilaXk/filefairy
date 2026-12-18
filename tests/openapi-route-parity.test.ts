@@ -179,8 +179,19 @@ describe('OpenAPI route parity', () => {
     const dispatched = new Set<string>();
     const srcRoot = path.resolve(__dirname, '../src/lib');
     const outboxFile = path.join(srcRoot, 'api-keys/webhook-outbox.ts');
-    const collectSourceEvents = (file: string) => {
-      const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf-8'), ts.ScriptTarget.Latest, true);
+    // An AST match needs one of these identifiers in the source text. Escaped identifiers
+    // (`\u0064ispatch`) hide the literal spelling, so files using any escape are parsed too.
+    const WEBHOOK_CALL_MARKERS = [
+      'dispatch',
+      'enqueueDelivery',
+      'buildJobWebhookRecord',
+      'buildAddedJobCreatedRecord',
+      'createOutboxRecord',
+    ];
+    const maybeDispatchesWebhook = (text: string) =>
+      text.includes('\\u') || WEBHOOK_CALL_MARKERS.some((marker) => text.includes(marker));
+    const collectSourceEvents = (file: string, text: string) => {
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
       const visit = (node: ts.Node) => {
         if (
           ts.isCallExpression(node) &&
@@ -218,7 +229,10 @@ describe('OpenAPI route parity', () => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) walk(full);
-        else if (entry.name.endsWith('.ts')) collectSourceEvents(full);
+        else if (entry.name.endsWith('.ts')) {
+          const text = fs.readFileSync(full, 'utf-8');
+          if (maybeDispatchesWebhook(text)) collectSourceEvents(full, text);
+        }
       }
     };
     walk(srcRoot);
