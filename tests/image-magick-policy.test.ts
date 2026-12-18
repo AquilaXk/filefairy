@@ -50,10 +50,10 @@ describe.skipIf(needsMagick)('the ImageMagick policy of the decoders', () => {
     expect(at('Delegate None *')).toBeGreaterThanOrEqual(0);
     expect(at('Path None @*')).toBeGreaterThanOrEqual(0);
     expect(at('Coder None *')).toBeGreaterThanOrEqual(0);
-    expect(rules).toContain('Coder Read {PSD,XCF,TGA,PCX,DDS,PNM,PBM,PGM,PPM,PAM,HEIC,HEIF}');
+    expect(rules).toContain('Coder Read {PSD,XCF,TGA,PCX,DDS,PCD,PNM,PBM,PGM,PPM,PAM,HEIC,HEIF}');
     expect(rules).toContain('Coder Read Write {TIFF,PNG,INFO}');
     // A later rule overrides an earlier one, so the denial comes first.
-    expect(at('Coder None *')).toBeLessThan(at('Coder Read {PSD,XCF,TGA,PCX,DDS,PNM,PBM,PGM,PPM,PAM,HEIC,HEIF}'));
+    expect(at('Coder None *')).toBeLessThan(at('Coder Read {PSD,XCF,TGA,PCX,DDS,PCD,PNM,PBM,PGM,PPM,PAM,HEIC,HEIF}'));
     expect(at('Coder None *')).toBeLessThan(at('Coder Read Write {TIFF,PNG,INFO}'));
   });
 

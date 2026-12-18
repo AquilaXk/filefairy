@@ -50,7 +50,7 @@ describe('verify-imagemagick-policy', () => {
   let count = 0;
 
   const rule = (domain: string, rights: string, pattern: string): string => `  Policy: ${domain}\n    rights: ${rights} \n    pattern: ${pattern}\n`;
-  const ours = `Path: ${POLICY_DIR}/policy.xml\n${rule('Delegate', 'None', '*')}${rule('Coder', 'None', '*')}${rule('Coder', 'Read', '{PSD,XCF}')}${rule('Coder', 'Read Write', '{TIFF,PNG,INFO}')}\n`;
+  const ours = `Path: ${POLICY_DIR}/policy.xml\n${rule('Delegate', 'None', '*')}${rule('Coder', 'None', '*')}${rule('Coder', 'Read', '{PSD,XCF,PCD}')}${rule('Coder', 'Read Write', '{TIFF,PNG,INFO}')}\n`;
   const builtIn = 'Path: [built-in]\n  Policy: Undefined\n    rights: None \n';
 
   /** Runs the script against a stand-in `magick` that prints `listing` for `-list policy`. */

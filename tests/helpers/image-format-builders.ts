@@ -6,6 +6,7 @@
  * - ZSoft PCX version 5 (run-length 8-bit planes with a 256-colour palette, 1-bit planes)
  * - Netpbm P1 to P6 (netpbm.sourceforge.net/doc/pbm.html, pgm.html, ppm.html)
  * - Microsoft DDS (DirectDraw Surface programming guide: DDS_HEADER, DDS_PIXELFORMAT, DXT1 blocks)
+ * - Kodak Photo CD Image Pac (PCD_IPI mark at sector 1, base resolution 768x512 4:2:0 YCC at sector 96)
  */
 
 export interface RgbaPixel {
@@ -13,6 +14,12 @@ export interface RgbaPixel {
   g: number;
   b: number;
   a: number;
+}
+
+export interface YccPixel {
+  y: number;
+  cb: number;
+  cr: number;
 }
 
 const TGA_HEADER_BYTES = 18;
@@ -210,4 +217,29 @@ export function buildRawPsb(width: number, height: number, pixels: ReadonlyArray
   const rawCompression = Buffer.alloc(2);
   const planes = (['r', 'g', 'b'] as const).map((channel) => Buffer.from(pixels.map((pixel) => pixel[channel])));
   return Buffer.concat([header, sections, rawCompression, ...planes]);
+}
+
+const PCD_WIDTH = 768;
+const PCD_HEIGHT = 512;
+/** Byte offset of the base-resolution tile: 3 header sectors plus the 192x128 and 384x256 tiles with their paddings. */
+const PCD_BASE_OFFSET = 96 * 0x800;
+
+/**
+ * A Kodak Photo CD Image Pac holding only the base resolution (768x512) of one picture. Each row pair stores the two full luma
+ * rows and one half-width chroma row for each of Cb and Cr (4:2:0); the chroma of a 2x2 block is that of its top-left pixel.
+ */
+export function buildPcd(pixels: readonly YccPixel[]): Buffer {
+  if (pixels.length !== PCD_WIDTH * PCD_HEIGHT) throw new Error(`PCD base image holds ${PCD_WIDTH * PCD_HEIGHT} pixels`);
+  const header = Buffer.alloc(3 * 0x800);
+  header.write('PCD_IPI', 0x800, 'latin1');
+  header[0x800 + 7] = 0x06;
+  const tile = Buffer.alloc(PCD_WIDTH * PCD_HEIGHT * 3 / 2);
+  let offset = 0;
+  for (let y = 0; y < PCD_HEIGHT; y += 2) {
+    for (let x = 0; x < PCD_WIDTH; x += 1) tile[offset++] = pixels[y * PCD_WIDTH + x].y;
+    for (let x = 0; x < PCD_WIDTH; x += 1) tile[offset++] = pixels[(y + 1) * PCD_WIDTH + x].y;
+    for (let x = 0; x < PCD_WIDTH; x += 2) tile[offset++] = pixels[y * PCD_WIDTH + x].cb;
+    for (let x = 0; x < PCD_WIDTH; x += 2) tile[offset++] = pixels[y * PCD_WIDTH + x].cr;
+  }
+  return Buffer.concat([header, Buffer.alloc(PCD_BASE_OFFSET - header.length), tile]);
 }

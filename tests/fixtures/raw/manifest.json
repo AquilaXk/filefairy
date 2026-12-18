@@ -56,6 +56,20 @@
     "bytes": 9958994
   },
   {
+    "format": "iiq",
+    "filename": "CF028662.IIQ",
+    "url": "https://raw.pixls.us/download/data/Phase%20One/P25%2B/CF028662.IIQ",
+    "sha256": "b0391cb29ebb0773ef53553572df2abffc9093b37d919aeab76d15e72751569d",
+    "bytes": 16337405
+  },
+  {
+    "format": "kdc",
+    "filename": "RAW_KODAK_DC50.KDC",
+    "url": "https://raw.pixls.us/download/data/Kodak/DC50/RAW_KODAK_DC50.KDC",
+    "sha256": "37e290dbd0053f00e508d02a6b3a2a990432dad1eb74c40a52ca899f0f225ecc",
+    "bytes": 92675
+  },
+  {
     "format": "mos",
     "filename": "Leaf - Aptus 22 - 16bit (4:3).mos",
     "url": "https://raw.pixls.us/getfile.php/3196/nice/Leaf - Aptus 22 - 16bit (4:3).mos",

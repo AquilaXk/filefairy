@@ -23,7 +23,7 @@ import { withMissingBinary } from './helpers/native-tools';
 import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
 import { buildStoredRar4 } from './helpers/rar4-stored';
 import { buildStoredAlz } from './helpers/alz-archive';
-import { buildRawPsb } from './helpers/image-format-builders';
+import { buildPcd, buildRawPsb } from './helpers/image-format-builders';
 import { simpleRocketBook } from './helpers/rocketbook-builder';
 import { compressLzw } from './helpers/unix-compress';
 import { readPiFrame, readX3fContainer } from './helpers/raw-container-oracle';
@@ -300,7 +300,7 @@ const STRICT_MODE = process.env.ORACLE_STRICT_MODE === '1';
 /** Strict mode keeps the RAW checks enabled so that missing samples fail instead of skipping. */
 const RAW_CHECKS_ENABLED = STRICT_MODE || RAW_SAMPLES_MISSING.length === 0;
 /** Hand-authored from the camera families the registry advertises; the manifest must cover exactly these. */
-const RAW_SOURCES = ['3fr', 'arw', 'cr2', 'cr3', 'crw', 'dcr', 'dng', 'erf', 'mos', 'mrw', 'nef', 'orf', 'pef', 'raf', 'raw', 'rw2', 'x3f'];
+const RAW_SOURCES = ['3fr', 'arw', 'cr2', 'cr3', 'crw', 'dcr', 'dng', 'erf', 'iiq', 'kdc', 'mos', 'mrw', 'nef', 'orf', 'pef', 'raf', 'raw', 'rw2', 'x3f'];
 const RAW_SOURCE_SET: ReadonlySet<string> = new Set(RAW_SOURCES);
 /**
  * Camera files LibRaw's distribution build cannot open (a Raspberry Pi frame, Sigma Foveon X3F) are decoded
@@ -466,6 +466,10 @@ const EXTRA_PROBES: Readonly<Record<string, () => Buffer | Promise<Buffer>>> = {
   cbt: () => createTarArchive(COMIC_PROBE_PAGES).buffer,
   // A Photoshop Large Document is read by the PSD coder of ImageMagick, which refuses a PNG under its name.
   psb: () => buildRawPsb(2, 2, [{ r: 255, g: 0, b: 0 }, { r: 0, g: 255, b: 0 }, { r: 0, g: 0, b: 255 }, { r: 255, g: 255, b: 0 }]),
+  // JPF is a JP2 box structure (the extended Part 2 profile), so the JP2 probe is a valid file of it too.
+  jpf: () => readFileSync(path.join(FIXTURE_ROOT, 'images', 'probe.jp2')),
+  // A Photo CD Image Pac has no fixture: the base resolution is 768x512 YCC, built from the format layout.
+  pcd: () => buildPcd(Array.from({ length: 768 * 512 }, () => ({ y: 128, cb: 128, cr: 128 }))),
   prc: buildProbeMobi,
   // E-book sources are read by their container layout, so each probe is a hand-built container with real content:
   // a MOBI (the probe of AZW and AZW3 too) whose text record holds HTML, an OEB package that carries its text, a Print Replica book around a pdf-lib PDF, a collection of one comic

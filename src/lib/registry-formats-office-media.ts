@@ -424,7 +424,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     targetFormats: ['pdf', 'pptx', 'zip'],
   },
 
-  // 7. IMAGE (42 formats)
+  // 7. IMAGE (47 formats)
   png: {
     id: 'png',
     name: 'PNG Image',
@@ -454,6 +454,15 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     description: 'Joint Photographic Experts Group standard image format.',
     targetFormats: ['png', 'webp', 'avif', 'tiff', 'gif', 'bmp', 'ico', 'pdf', 'zip', 'eps', 'jpg', 'odd', 'ps', 'psd', 'xps', 'hocr', 'alto', 'svg'],
     optionsSchema: { quality: true, fit: true, background: true, stripMetadata: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+  },
+  jpe: {
+    id: 'jpe',
+    name: 'JPE Image',
+    extension: 'jpe',
+    mimeType: 'image/jpeg',
+    category: 'image',
+    description: 'JPEG image stored with the alternative .jpe file extension.',
+    targetFormats: ['png', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'jpg', 'odd', 'ps', 'psd', 'tiff'],
   },
   webp: {
     id: 'webp',
@@ -649,6 +658,24 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     description: 'Adobe open standard digital negative RAW archival format.',
     targetFormats: ['jpg', 'png', 'tiff', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'webp', 'exr', 'ultrahdr'],
   },
+  kdc: {
+    id: 'kdc',
+    name: 'Kodak Digital Camera RAW (KDC)',
+    extension: 'kdc',
+    mimeType: 'image/x-kodak-kdc',
+    category: 'image',
+    description: 'Kodak EasyShare and DC series digital camera RAW image.',
+    targetFormats: ['jpg', 'png', 'tiff', 'zip', 'pdf', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'webp'],
+  },
+  iiq: {
+    id: 'iiq',
+    name: 'Phase One RAW (IIQ)',
+    extension: 'iiq',
+    mimeType: 'image/x-phaseone-iiq',
+    category: 'image',
+    description: 'Phase One and Leaf digital camera back RAW image.',
+    targetFormats: ['jpg', 'png', 'tiff', 'zip', 'pdf', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'webp'],
+  },
   orf: {
     id: 'orf',
     name: 'Olympus RAW (ORF)',
@@ -729,6 +756,15 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'ZSoft PC Paintbrush historical PCX raster graphic.',
     targetFormats: ['png', 'jpg', 'bmp', 'zip'],
+  },
+  pcd: {
+    id: 'pcd',
+    name: 'Kodak Photo CD (PCD)',
+    extension: 'pcd',
+    mimeType: 'image/x-photo-cd',
+    category: 'image',
+    description: 'Kodak Photo CD image pac holding YCC pictures at several resolutions.',
+    targetFormats: ['png', 'jpg', 'webp', 'bmp', 'zip', 'pdf', 'avif', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff'],
   },
   pnm: {
     id: 'pnm',
@@ -821,6 +857,15 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Raw JPEG 2000 code stream image.',
     targetFormats: ['png', 'jpg', 'webp', 'zip'],
+  },
+  jpf: {
+    id: 'jpf',
+    name: 'JPEG 2000 Extended (JPF)',
+    extension: 'jpf',
+    mimeType: 'image/jpx',
+    category: 'image',
+    description: 'JPEG 2000 Part 2 (JPX) extended image format.',
+    targetFormats: ['png', 'jpg', 'webp', 'pdf', 'zip'],
   },
   dds: {
     id: 'dds',

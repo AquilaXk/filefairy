@@ -80,7 +80,7 @@ const MAGIC_PROBE_BYTES = 16;
 
 /** Extensions of formats whose payload is already entropy-coded: deflating them costs time and gains nothing. */
 const PRECOMPRESSED_EXTENSIONS: ReadonlySet<string> = new Set([
-  'jpg', 'jpeg', 'jpe', 'jfif', 'png', 'apng', 'webp', 'avif', 'heic', 'heif', 'gif', 'jp2', 'j2k', 'jxl',
+  'jpg', 'jpeg', 'jpe', 'jfif', 'png', 'apng', 'webp', 'avif', 'heic', 'heif', 'gif', 'jp2', 'j2k', 'jpf', 'jxl',
   'mp4', 'm4v', 'm4a', 'mov', 'mkv', 'webm', 'avi', 'mpg', 'mpeg', 'ogv', '3gp', 'flv',
   'mp3', 'aac', 'opus', 'ogg', 'oga', 'flac', 'wma', 'wmv',
   'zip', 'jar', 'war', 'apk', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'epub',

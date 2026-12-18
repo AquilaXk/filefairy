@@ -25,6 +25,6 @@
 
   <!-- Coders: none, then the ones the route names. The size probe writes INFO and the result is a PNG or a TIFF -->
   <policy domain="coder" rights="none" pattern="*"/>
-  <policy domain="coder" rights="read" pattern="{PSD,XCF,TGA,PCX,DDS,PNM,PBM,PGM,PPM,PAM,HEIC,HEIF}"/>
+  <policy domain="coder" rights="read" pattern="{PSD,XCF,TGA,PCX,DDS,PCD,PNM,PBM,PGM,PPM,PAM,HEIC,HEIF}"/>
   <policy domain="coder" rights="read | write" pattern="{TIFF,PNG,INFO}"/>
 </policymap>

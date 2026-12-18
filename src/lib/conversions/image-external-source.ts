@@ -31,6 +31,7 @@ const MAGICK_BY_FORMAT: ReadonlyMap<string, MagickSource> = new Map<string, Magi
   ['tga', { coder: 'tga', label: 'TGA', result: { kind: 'first' } }],
   ['pcx', { coder: 'pcx', label: 'PCX', result: { kind: 'first' } }],
   ['dds', { coder: 'dds', label: 'DDS', result: { kind: 'first' } }],
+  ['pcd', { coder: 'pcd', label: 'PCD', result: { kind: 'default' } }],
   ['pbm', { coder: 'pnm', label: 'PBM', result: { kind: 'first' } }],
   ['pgm', { coder: 'pnm', label: 'PGM', result: { kind: 'first' } }],
   ['ppm', { coder: 'pnm', label: 'PPM', result: { kind: 'first' } }],
@@ -38,7 +39,7 @@ const MAGICK_BY_FORMAT: ReadonlyMap<string, MagickSource> = new Map<string, Magi
   ['heic', { coder: 'heic', label: 'HEIC', result: { kind: 'first' } }],
   ['heif', { coder: 'heic', label: 'HEIF', result: { kind: 'first' } }],
 ]);
-const OPENJPEG_FORMATS: ReadonlySet<string> = new Set(['jp2', 'j2k']);
+const OPENJPEG_FORMATS: ReadonlySet<string> = new Set(['jp2', 'j2k', 'jpf']);
 const HEIF_FORMATS: ReadonlySet<string> = new Set(['heic', 'heif']);
 const TIFF_FORMATS: ReadonlySet<string> = new Set(['tif', 'tiff']);
 const OLD_STYLE_JPEG_TIFF: MagickSource = { coder: 'tiff', label: 'TIFF', result: { kind: 'pages' }, tolerateWarnings: true };

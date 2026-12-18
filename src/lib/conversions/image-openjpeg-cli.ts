@@ -15,10 +15,11 @@ import {
 import { assertInputPixels } from './image-input-limits';
 
 /**
- * JPEG 2000 (ITU-T T.800, ISO/IEC 15444-1) pictures, JP2 files and bare codestreams, decoded by OpenJPEG's
- * `opj_decompress` and handed on as a lossless PNG. It is run as an unmodified separate program under the process
- * sandbox with no network, on a file in a private directory. OpenJPEG takes the kind of file from the file name, so the
- * name is chosen here from the signature of the bytes, never from the name the upload had.
+ * JPEG 2000 (ITU-T T.800, ISO/IEC 15444-1) pictures, JP2 files, the JPX extended files of ISO/IEC 15444-2 (.jpf,
+ * limited to the Part 1 codestreams OpenJPEG reads) and bare codestreams, decoded by OpenJPEG's `opj_decompress` and
+ * handed on as a lossless PNG. It is run as an unmodified separate program under the process sandbox with no network, on
+ * a file in a private directory. OpenJPEG takes the kind of file from the file name, so the name is chosen here from the
+ * signature of the bytes, never from the name the upload had.
  */
 
 /** Environment variable that names the executable; a value is authoritative, so a path that is not an executable file means "not installed". */

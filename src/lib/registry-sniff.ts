@@ -198,7 +198,7 @@ const PDF_EXTENSIONS: ReadonlySet<string> = new Set(['pdf', 'ai']);
 const PNG_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'apng']);
 const JPEG_EXTENSIONS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'jpe', 'jfif', 'raw', 'ultrahdr']);
 const GIF_EXTENSIONS: ReadonlySet<string> = new Set(['gif']);
-const TIFF_EXTENSIONS: ReadonlySet<string> = new Set(['tif', 'tiff', 'dng', 'cr2', 'nef', 'arw', '3fr', 'dcr', 'erf', 'mos', 'pef']);
+const TIFF_EXTENSIONS: ReadonlySet<string> = new Set(['tif', 'tiff', 'dng', 'cr2', 'nef', 'arw', '3fr', 'dcr', 'erf', 'mos', 'pef', 'kdc', 'iiq']);
 const WEBP_EXTENSIONS: ReadonlySet<string> = new Set(['webp']);
 const BMP_EXTENSIONS: ReadonlySet<string> = new Set(['bmp', 'dib']);
 const MP3_EXTENSIONS: ReadonlySet<string> = new Set(['mp3']);
@@ -250,7 +250,8 @@ const CFBF_SNIFFED_MIMES: ReadonlySet<string> = new Set([
 ]);
 const DIRECT_MIME_EXTENSIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   'application/pdf': PDF_EXTENSIONS, 'image/png': PNG_EXTENSIONS, 'image/jpeg': JPEG_EXTENSIONS,
-  'image/gif': GIF_EXTENSIONS, 'image/tiff': TIFF_EXTENSIONS, 'image/webp': WEBP_EXTENSIONS,
+  'image/gif': GIF_EXTENSIONS, 'image/tiff': TIFF_EXTENSIONS,
+  'image/webp': WEBP_EXTENSIONS,
   'image/bmp': BMP_EXTENSIONS, 'audio/aac': AAC_EXTENSIONS, 'audio/wav': WAV_EXTENSIONS,
   'audio/flac': FLAC_EXTENSIONS, 'audio/ogg': OGG_EXTENSIONS, 'video/mp4': MP4_EXTENSIONS,
   'image/avif': AVIF_EXTENSIONS, 'image/heic': HEIF_EXTENSIONS, 'image/heif': HEIF_EXTENSIONS,

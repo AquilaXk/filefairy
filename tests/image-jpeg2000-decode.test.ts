@@ -97,6 +97,12 @@ describe.skipIf(needsOpenJpeg)('JPEG 2000 pictures with known pixels', () => {
     const decoded = await decodeRgba((await dispatchConversion(codestream, 'jp2', 'png', {}, 'misnamed.jp2')).buffer);
     expect(decoded.data).toEqual(rgbaBytes(gradient));
   });
+
+  it('decodes a JPF (the JPX extended profile on the JP2 box structure) to the pixels that were encoded', async () => {
+    const decoded = await decodeRgba((await dispatchConversion(encodeJpeg2000(gradientNetpbm, 'jp2'), 'jpf', 'png', {}, 'p.jpf')).buffer);
+    expect([decoded.width, decoded.height]).toEqual([WIDTH, HEIGHT]);
+    expect(decoded.data).toEqual(rgbaBytes(gradient));
+  });
 });
 
 describe.skipIf(needsOpenJpeg)('real JPEG 2000 files', () => {

@@ -19,7 +19,7 @@ import { assertInputPixels, InputPixelLimitError, maxInputPixels } from './image
 
 /**
  * Pictures that the image library has no loader for, decoded by ImageMagick's own coders (PSD, XCF, TGA, PCX, DDS,
- * the PNM family, HEIC and HEIF through libheif, and old-style JPEG TIFF through libtiff) and handed on as a lossless
+ * PCD, the PNM family, HEIC and HEIF through libheif, and old-style JPEG TIFF through libtiff) and handed on as a lossless
  * PNG, or as a TIFF when the file holds several pages. ImageMagick is run as an unmodified separate program under the
  * process sandbox with no network, on a file in a private directory. The coder is named on the command line, so the
  * format is never guessed from the content (no script, URL or delegate coder can be reached), and a warning counts
@@ -42,6 +42,8 @@ const MAGICK_EXECUTABLE_NAMES = ['magick', 'magick-im7.q16', 'convert', 'convert
 export type MagickResult =
   /** The first picture, as a PNG: the merged image of a layered file. */
   | { kind: 'first' }
+  /** The coder's default picture, as a PNG: PCD picks the base resolution (768x512) unless a scene is selected. */
+  | { kind: 'default' }
   /** Every picture as a page of one TIFF. */
   | { kind: 'pages' }
   /**
@@ -146,6 +148,7 @@ function checkedPixels(sizes: readonly SceneSize[], result: MagickResult): numbe
 function inputSpecifier(source: MagickSource): string {
   return `${source.coder}:${DECODER_INPUT_NAME}${source.result.kind === 'first' ? FIRST_SCENE : ''}`;
 }
+
 
 function warningPolicy(source: MagickSource): string[] {
   return source.tolerateWarnings === true ? [] : [STRICT_READ];

@@ -36,11 +36,11 @@
   <a href="README.md">English</a> | 한국어
 </p>
 
-**13개 카테고리**, **311개 포맷**, **2,865개 변환 쌍**을 지원합니다. 운영 중인 서비스는 <https://convert.aquilaxk.site>에서 쓸 수 있습니다.
+**13개 카테고리**, **316개 포맷**, **2,926개 변환 쌍**을 지원합니다. 운영 중인 서비스는 <https://convert.aquilaxk.site>에서 쓸 수 있습니다.
 
 ## 주요 기능
 
-- **13개 카테고리 311개 포맷 지원**. 하나의 API로 이미지(카메라 RAW 포함), 문서, 압축 파일, 영상, 오디오, 자막, 전자책, 스프레드시트, 프레젠테이션, 데이터 파일, 벡터 그래픽, 폰트, CAD·3D 사이의 `2,865`개 변환 쌍을 지원합니다. 전체 목록은 [지원 포맷 매트릭스](#지원-포맷-매트릭스-13개-카테고리)에 있습니다.
+- **13개 카테고리 316개 포맷 지원**. 하나의 API로 이미지(카메라 RAW 포함), 문서, 압축 파일, 영상, 오디오, 자막, 전자책, 스프레드시트, 프레젠테이션, 데이터 파일, 벡터 그래픽, 폰트, CAD·3D 사이의 `2,926`개 변환 쌍을 지원합니다. 전체 목록은 [지원 포맷 매트릭스](#지원-포맷-매트릭스-13개-카테고리)에 있습니다.
 - **샌드박스 엔진.** LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, veraPDF는 작업마다 격리된 샌드박스에서 외부 도구로 실행합니다. 일부 포맷은 프로세스 안의 TypeScript 엔진이 처리합니다. HWP 5.0(OLE2 CFBF), BZip2, TrueType/OpenType 폰트 테이블, B-스플라인·베지에 경로 평탄화, Oklab·NeuQuant 팔레트 양자화가 여기에 속합니다.
 - **검색 가능한 OCR.** 스캔한 입력을 텍스트 레이어가 있는 PDF로 바꿉니다.
 - **PDF/A 출력.** 모든 PDF/A 결과를 요청한 수준에 맞춰 veraPDF로 검증합니다.
@@ -57,7 +57,7 @@
 <!-- registry-stats:start -->
 | Category | Format Count | Supported Extensions |
 | :--- | ---: | :--- |
-| **Images** (`image`) | 50 | 3FR, AI, ARW, AVIF, BMP, CR2, CR3, CRW, CUR, DCR, DDS, DNG, EPS, ERF, EXR, GIF, HEIC, HEIF, ICNS, ICO, J2K, JFIF, JP2, JPEG, JPG, JXL, MOS, MRW, NEF, ORF, PBM, PCX, PEF, PGM, PNG, PNM, PPM, PSB, PSD, RAF, RAW, RW2, TGA, TIF, TIFF, WBMP, WEBP, X3F, XCF |
+| **Images** (`image`) | 55 | 3FR, AI, ARW, AVIF, BMP, CR2, CR3, CRW, CUR, DCR, DDS, DNG, EPS, ERF, EXR, GIF, HEIC, HEIF, ICNS, ICO, IIQ, J2K, JFIF, JP2, JPE, JPEG, JPF, JPG, JXL, KDC, MOS, MRW, NEF, ORF, PBM, PCD, PCX, PEF, PGM, PNG, PNM, PPM, PSB, PSD, RAF, RAW, RW2, TGA, TIF, TIFF, WBMP, WEBP, X3F, XCF |
 | **Documents** (`document`) | 43 | ABW, DJVU, DOC, DOCM, DOCX, DOT, DOTX, EML, FODT, HOCR, HTM, HTML, HWP, HWPX, LATEX, LOG, LWP, MAN, MD, MSG, ODD, ODG, ODT, OTT, OXPS, PAGES, PDB, PDF, PDFA, PUB, RST, RTF, SDW, SXW, TEX, TEXT, TXT, WPD, WPS, XHTML, XML, XPS, ZABW |
 | **Archives** (`archive`) | 44 | 7Z, ACE, ALZ, ARC, ARJ, BZ, BZ2, CAB, CPIO, DEB, DMG, EAR, GZ, IMG, ISO, JAR, LHA, LZ, LZMA, LZO, RAR, RPM, RZ, TAR, TAR.7Z, TAR.BZ, TAR.BZ2, TAR.GZ, TAR.LZO, TAR.XZ, TAR.Z, TAR.ZST, TBZ, TBZ2, TGZ, TXZ, TZ, TZO, WAR, XZ, Z, ZIP, ZST, ZSTD |
 | **Video** (`video`) | 37 | 3G2, 3GP, 3GPP, ASF, AV1, AVI, CAVS, DIVX, DV, DVR, F4V, FLV, H264, H265, HEVC, M2TS, M2V, M4V, MKV, MOD, MOV, MP4, MPEG, MPG, MTS, MXF, OGV, RM, RMVB, SWF, TS, VOB, WEBM, WEBP, WMV, WTV, XVID |
@@ -188,7 +188,7 @@ filefairy/
 │   │   ├── conversions/     # 변환 엔진과 디스패처
 │   │   ├── queue/           # Redis 큐 (bullmq-engine.ts, conversion-queue.ts)
 │   │   ├── storage/         # 로컬, S3, OCI 스토리지 백엔드
-│   │   ├── registry.ts      # 311개 표준 포맷 정의 및 옵션 스키마
+│   │   ├── registry.ts      # 316개 표준 포맷 정의 및 옵션 스키마
 │   │   └── slug-parser.ts   # [source]-to-[target] 라우트 파서
 │   └── worker/              # 큐 워커 진입점
 ├── sdk/                     # TypeScript, Python, CLI(filefairy-cli) 클라이언트

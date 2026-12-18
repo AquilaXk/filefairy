@@ -5,6 +5,7 @@
 export const FORMAT_NAME_ALIASES: Readonly<Record<string, string>> = {
   jpeg: 'jpg',
   jfif: 'jpg',
+  jpe: 'jpg',
   tif: 'tiff',
   htm: 'html',
   text: 'txt',

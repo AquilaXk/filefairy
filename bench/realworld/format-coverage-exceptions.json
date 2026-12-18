@@ -527,6 +527,28 @@
         "file lists of Commons Compress, Tika, libarchive, KDE Ark and KArchive at pinned commits",
         "GNU FTP archive (hello, gzip, lzip) listings"
       ]
+    },
+    "kdc": {
+      "reason": "One Kodak .kdc file is in the camera-RAW fixtures (DC50, 92 KB, CC0); the fixture keeps one sample per RAW format, and no other public manifest searched pins a .kdc file. Other CC0 files on raw.pixls.us are 843 KB to 25 MB.",
+      "searched": [
+        "raw.pixls.us Kodak directory listing (DC50, DC120, EasyShare Z981 and Z990, P712, P880, Z1015 IS)",
+        "tests/fixtures/raw manifests"
+      ]
+    },
+    "iiq": {
+      "reason": "One Phase One .iiq file is in the camera-RAW fixtures (P25+, 16 MB, CC0); the fixture keeps one sample per RAW format, and no other public manifest searched pins a .iiq file. Other CC0 files on raw.pixls.us are 21 to 72 MB.",
+      "searched": [
+        "raw.pixls.us Phase One directory listing (H 25, IQ3, IQ4, IQ140 to IQ180, P20+ to P65+, iXM and iXU backs)",
+        "tests/fixtures/raw manifests"
+      ]
+    },
+    "pcd": {
+      "reason": "No public Kodak Photo CD (.pcd) sample with a usable licence was found; the format belongs to Kodak's discontinued Photo CD service and the sample sets searched ship no .pcd file. The decoder is covered by a structure generated from the ImageMagick coder in the tests, which is not a real-world corpus sample.",
+      "searched": [
+        "raw.pixls.us camera directory listings (no Photo CD files)",
+        "Wikimedia Commons file search for PCD files (no hits)",
+        "ImageMagick tests directory at the current revision (no .pcd file)"
+      ]
     }
   }
 }

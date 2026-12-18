@@ -25,6 +25,8 @@ export const MIN_REAL_SAMPLES = 3;
  */
 export const FORMAT_ALIASES: Readonly<Record<string, string>> = {
   jfif: 'jpg',
+  jpe: 'jpg',
+  jpf: 'jp2',
   djv: 'djvu',
   tbz: 'tar.bz2',
   tbz2: 'tar.bz2',

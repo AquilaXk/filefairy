@@ -397,7 +397,7 @@ const MICROVM_CATEGORY_LIMITS: ReadonlyArray<{
     category: 'raw',
     label: 'RAW camera image',
     limitLabel: '35MB',
-    formats: new Set(['cr2', 'cr3', 'nef', 'arw', 'dng', 'raf', 'rw2', 'orf', 'pef', 'raw', 'sr2', 'srf', 'kdc', 'mrw', 'x3f', 'erf']),
+    formats: new Set(['cr2', 'cr3', 'nef', 'arw', 'dng', 'raf', 'rw2', 'orf', 'pef', 'raw', 'sr2', 'srf', 'kdc', 'iiq', 'mrw', 'x3f', 'erf']),
     limit: MICROVM_PAYLOAD_BUDGETS.RAW_MAX_BYTES,
   },
   {

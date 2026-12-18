@@ -20,12 +20,12 @@ describe('GET /api/formats query filters', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('public, max-age=60, s-maxage=300, stale-while-revalidate=600');
     const body = await res.json();
-    expect(body.count).toBe(50);
-    expect(body.formats).toHaveLength(50);
+    expect(body.count).toBe(55);
+    expect(body.formats).toHaveLength(55);
     expect(body.formats.every((format: { category: string }) => format.category === 'image')).toBe(true);
     expect(body.formats.map((format: { id: string }) => format.id)).toEqual(getFormatsByCategory('image').map((format) => format.id));
     expect(body.categories).toEqual(CATEGORIES);
-    expect(body.categories.find((category: { id: string }) => category.id === 'image').count).toBe(50);
+    expect(body.categories.find((category: { id: string }) => category.id === 'image').count).toBe(55);
     expect(body).not.toHaveProperty('pairs');
   });
 
@@ -71,8 +71,8 @@ describe('GET /api/formats query filters', () => {
     ).toBe(true);
 
     const combined = await (await get('?category=image&source=png&target=jpg')).json();
-    expect(combined.count).toBe(50);
-    expect(combined.formats).toHaveLength(50);
+    expect(combined.count).toBe(55);
+    expect(combined.formats).toHaveLength(55);
     expect(combined.pairs).toHaveLength(1);
     expect(combined.pairs[0]).toMatchObject({ source: 'png', target: 'jpg' });
 

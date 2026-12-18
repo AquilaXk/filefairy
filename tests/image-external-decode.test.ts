@@ -8,7 +8,7 @@ import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { MAX_INPUT_PIXELS_ENV } from '../src/lib/conversions/image-input-limit-config';
 import { findMagick, findMagickPolicyDirectory, MAGICK_PATH_ENV, MAGICK_POLICY_DIR_ENV } from '../src/lib/conversions/image-magick-cli';
 import { encodePsd } from '../src/lib/conversions/psd-writer';
-import { buildRawPsb, buildDdsArgb, buildDdsDxt1, buildPcx, buildPnm, buildRleTga, buildTga, dxt1Palette, type RgbaPixel } from './helpers/image-format-builders';
+import { buildRawPsb, buildDdsArgb, buildDdsDxt1, buildPcd, buildPcx, buildPnm, buildRleTga, buildTga, dxt1Palette, type RgbaPixel } from './helpers/image-format-builders';
 import { decodeRgba, maxSampleDifference, rgbaBytes, sixteenBitSamples } from './helpers/image-pixels';
 import { requireRealworldSample } from './helpers/realworld-sample';
 import { skipUnless } from './helpers/strict-skip';
@@ -149,6 +149,27 @@ describe.skipIf(needsMagick)('legacy raster formats with known pixels', () => {
     const palette = dxt1Palette(color0, color1);
     const decoded = await decodeRgba(await toPng(buildDdsDxt1(color0, color1, indices), 'dds'));
     expect(maxSampleDifference(decoded, { width: 4, height: 4, data: rgbaBytes(indices.map((index) => palette[index])) })).toBeLessThanOrEqual(1);
+  });
+
+  // The base resolution of a Kodak Photo CD Image Pac is 768x512 in 4:2:0 YCC; the expected sRGB values are what ImageMagick's
+  // YCC colours transform gives for the chosen triplets (the Picture CD profile is not the plain JPEG YCbCr matrix).
+  it('decodes the base resolution of a Photo CD to the colours of its luma and chroma', async () => {
+    const pcd = (y: number, cb: number, cr: number): Buffer =>
+      buildPcd(Array.from({ length: 768 * 512 }, () => ({ y, cb, cr })));
+    const pixelAt = (decoded: Awaited<ReturnType<typeof decodeRgba>>, x: number, y: number): number[] => {
+      const i = (y * decoded.width + x) * 4;
+      return [decoded.data[i], decoded.data[i + 1], decoded.data[i + 2], decoded.data[i + 3]];
+    };
+    const expectNear = (actual: readonly number[], expected: readonly number[]): void => {
+      expect(actual.every((value, index) => Math.abs(value - expected[index]) <= 6), `${actual} vs ${expected}`).toBe(true);
+    };
+    const grey = await decodeRgba(await toPng(pcd(200, 128, 128), 'pcd'));
+    expect([grey.width, grey.height]).toEqual([768, 512]);
+    for (const [x, y] of [[0, 0], [767, 511], [384, 256]] as const) expectNear(pixelAt(grey, x, y), [188, 216, 155, 255]);
+    const blueish = await decodeRgba(await toPng(pcd(128, 200, 128), 'pcd'));
+    expectNear(pixelAt(blueish, 10, 10), [116, 121, 200, 255]);
+    const reddish = await decodeRgba(await toPng(pcd(128, 128, 200), 'pcd'));
+    expectNear(pixelAt(reddish, 10, 10), [213, 94, 82, 255]);
   });
 });
 
