@@ -173,6 +173,7 @@ describe('the signature check of an alias', () => {
 
 describe('a real file read under the name of an alias converts as it does under its own name', () => {
   describe.each(CASES)('$alias is $canonical', ({ alias, canonical, sample, targets, tools, needsMagick: usesMagick, sampleTolerance }) => {
+    // skip-ok: toolsMissing and needsMagick are built with skipUnless, so strict mode throws instead of skipping
     const skipped = toolsMissing(tools) || (usesMagick === true && needsMagick);
 
     it.skipIf(skipped).for([...targets])('to %s gives the output of the canonical name', { timeout: ENGINE_TIMEOUT_MS }, async (target, ctx) => {
