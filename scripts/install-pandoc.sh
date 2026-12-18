@@ -10,23 +10,24 @@
 # package list of packages.lock (read from the release programs) and checked here by digest before anything is downloaded.
 #
 # Bump PANDOC_VERSION, PANDOC_COMMIT (the commit the tag names), the digests and the notices together: regenerate the notices for the new
-# release programs, and run tests/pandoc-pairs.test.ts with the new program before moving the pin. The version is the reference converter's (3.1.11), so that the output of a pair is the one the reference writes.
+# release programs, and run tests/pandoc-pairs.test.ts with the new program before moving the pin. The version is the reference converter's default (3.14), so that the output of a pair is the one the reference writes.
 #
 # Usage: install-pandoc.sh [install-dir]   (default /opt/pandoc; linux x86_64 or aarch64; needs curl, tar and sha256sum)
-# Installs <install-dir>/bin/pandoc (the release program is about 160 MB; `pandoc-lua` and `pandoc-server` of the archive are links to it and
+# Installs <install-dir>/bin/pandoc (the release program is about 180 MB; `pandoc-lua` and `pandoc-server` of the archive are links to it and
 # are not installed), the licence text and the copyright notice of the program and the libraries linked into it at
 # <install-dir>/share/doc/pandoc/copyright and COPYRIGHT, the licences of the packages and libraries linked into it as THIRD-PARTY-NOTICES, and a SOURCE note beside them, and links the program into /usr/local/bin when it is
 # run as root and the directory is not /usr/local.
 set -euo pipefail
 
-PANDOC_VERSION="3.1.11"
-PANDOC_COMMIT="c3038dcd54152c4e18e49db31676b79ee7cc29b2"
-PANDOC_SHA256_AARCH64="d7737918fa30377783df0c7f6b7e6bdbbea9607c9c2f0b5ee6e473647a3194a5"
-PANDOC_SHA256_X86_64="c573fc25bc0880879bfff9a929a2a9c6834a6c5e4d7d1669fb23eddeaef37937"
-PANDOC_LICENSE_SHA256="e7ea3adeab955103a837b692ca0017cb3abbed0d3dccbfa499d6b2b825d698c3"
-PANDOC_COPYRIGHT_SHA256="d08e01a4da8ec37b4645a1708483d8845731b5760b411d12736c648de8ccdc21"
-PANDOC_NOTICES_SHA256="fa163fe5f4a7bb550827fc1d1019946654ef0d247197480183e54274d34d79d3"
-# The release archive is about 34 MB. curl refuses a download whose announced size is larger, and fetch stops reading at the bound
+PANDOC_VERSION="3.14"
+PANDOC_COMMIT="3dde36a9ddd68b8677397d9c59c891d9b8763b89"
+PANDOC_SHA256_AARCH64="c692f3d78a415741bbbac4cdbbbe26fa7edca1f43d2301b982fbf4009cc8cf7f"
+PANDOC_SHA256_X86_64="c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8"
+PANDOC_LICENSE_SHA256="3ebfbf9235b049d384cdba5a66a1a3434bb544391e720b76faa8e1b3ee61a4e5"
+PANDOC_COPYRIGHT_SHA256="842e33ef01625e93f85bebb8bac83aa570186b7aa77a09971257cc29f8f60740"
+# To be set from scripts/pandoc-notices/THIRD-PARTY-NOTICES once it is regenerated for the 3.14 release programs.
+PANDOC_NOTICES_SHA256="b8164999ff9549a0b14b0c7f21da5a58cbd67637baf6522f40fdcd153c64b5f0"
+# The release archive is about 39 MB (36.6 MB for x86_64). curl refuses a download whose announced size is larger, and fetch stops reading at the bound
 # plus one byte whatever the server announces, so that nothing larger than the bound is written before its digest is checked.
 MAX_DOWNLOAD_BYTES=$((64 * 1024 * 1024))
 INSTALL_DIR="${1:-/opt/pandoc}"

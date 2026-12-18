@@ -58,7 +58,7 @@ describe('the pandoc stage of the worker image', () => {
 
 describe('the install script of pandoc', () => {
   it('pins the release, both architectures, the licence text and the copyright notice by SHA-256, from the tagged commit and not a branch', () => {
-    expect(pin('PANDOC_VERSION')).toBe('3.1.11');
+    expect(pin('PANDOC_VERSION')).toBe('3.14');
     expect(pin('PANDOC_COMMIT')).toMatch(/^[0-9a-f]{40}$/);
     for (const name of ['PANDOC_SHA256_AARCH64', 'PANDOC_SHA256_X86_64', 'PANDOC_LICENSE_SHA256', 'PANDOC_COPYRIGHT_SHA256']) expect(pin(name), name).toMatch(SHA256);
     expect(INSTALL).toContain('raw.githubusercontent.com/jgm/pandoc/${PANDOC_COMMIT}');

@@ -366,7 +366,7 @@ task_oxipng() {
 
 # Markdown, plain text and HTML to LaTeX and Markdown to reStructuredText are written by pandoc (GPL-2.0-or-later, a separate program): the
 # release program pinned by SHA-256 with its licence files in scripts/install-pandoc.sh, which checks every digest before the program runs. The
-# archive (34 MB) is kept in $RELEASE_DOWNLOADS (cached by the action) and checked again on every use.
+# archive (39 MB) is kept in $RELEASE_DOWNLOADS (cached by the action) and checked again on every use.
 task_pandoc() {
   mkdir -p "$RELEASE_DOWNLOADS"
   sudo PANDOC_DOWNLOADS="$RELEASE_DOWNLOADS" scripts/install-pandoc.sh /opt/pandoc

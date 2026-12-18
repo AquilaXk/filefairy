@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { convertFile } from '../src/lib/conversions';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { requiresNativeEngine } from '../src/lib/conversions/native-engine-pairs';
-import { isPandocPair } from '../src/lib/conversions/pandoc-pairs';
+import { isPandocPair, withDeferredFootnoteMacros } from '../src/lib/conversions/pandoc-pairs';
 import { FORMAT_REGISTRY } from '../src/lib/registry';
 import { assertNotSpoofedFile } from '../src/lib/security/file-guard';
 import { ConversionFailedError, CpuTaskTimeoutError, EngineUnavailableError, InvalidConversionOutputError, PayloadLimitError } from '../src/lib/types';
@@ -21,9 +21,10 @@ import { skipUnless } from './helpers/strict-skip';
 import { runWithoutFileConfinement } from './helpers/unconfined-files';
 
 /**
- * Markdown, plain text and HTML to LaTeX, and Markdown to reStructuredText, written by pandoc 3.1.11 (docs/policy-decisions.md, "Markdown, plain
+ * Markdown, plain text and HTML to LaTeX, and Markdown to reStructuredText, written by pandoc 3.14 (docs/policy-decisions.md, "Markdown, plain
  * text and HTML to LaTeX and reStructuredText"): the registry and the engine table, the answer of a worker without the program, the route against
- * stand-in programs (arguments, environment, limits, refusals), and the real program on real files. The oracles are not pandoc: the words of the
+ * stand-in programs (arguments, environment, limits, refusals, the definitions of the delayed footnote macros of 3.14), and the real program on
+ * real files. The oracles are not pandoc: the words of the
  * source come from markdown-it (Markdown), parse5 (HTML) or the text itself, and the output is read by a reader written here from the two
  * formats' layout (LaTeX: braces and environments balance, the words of the commands are dropped; reStructuredText: every adornment is one
  * character as long as its title).
@@ -296,6 +297,54 @@ ${behavior}
     expect(failure).not.toBeInstanceOf(EngineUnavailableError);
     expect((failure as Error).message).toMatch(/^File spoofing rejected for file "book\.md"/);
   });
+
+  describe('the delayed footnote macros that pandoc 3.14 writes for a note inside a table, a caption or a definition-list item', () => {
+    const DEFERRED = 'A note in a table.\\pandocfootnotemark{1}\n';
+    const TEXT = '\\pandocfootnotetext{1}{The note.}\n';
+    const GUARD = '\\protected\\def\\pandocfootnotemark#1';
+
+    it('puts the definitions of the default template before a LaTeX fragment that uses them, once', () => {
+      const tex = `${DEFERRED}${TEXT}`;
+      const repaired = withDeferredFootnoteMacros(tex);
+      expect(repaired.startsWith('\\makeatletter\n')).toBe(true);
+      expect(repaired.indexOf(GUARD)).toBeGreaterThan(-1);
+      expect(repaired.endsWith(`\n${tex}`)).toBe(true);
+      expect(repaired.match(/\\ifdefined\\pandocfootnotetext\\else/g)).toHaveLength(1);
+      expect(withDeferredFootnoteMacros(repaired)).toBe(repaired);
+    });
+
+    it('leaves LaTeX without the macros, and a document that defines them itself, as written', () => {
+      const plain = '\\section{Title}\\label{title}\n\\footnote{A note.}\n';
+      expect(withDeferredFootnoteMacros(plain)).toBe(plain);
+      const defined = `${GUARD}{\\footnotemark{}}\n\\pandocfootnotemark{1}\n`;
+      expect(withDeferredFootnoteMacros(defined)).toBe(defined);
+    });
+
+    it('adds the definitions to the LaTeX file pandoc wrote, and leaves reStructuredText and plain LaTeX alone', async () => {
+      const tex = await convertWithPandoc(request('md', 'tex'), fakePandoc(`fs.writeFileSync(output, ${JSON.stringify(`${DEFERRED}${TEXT}`)});`), NOT_SPOOFED);
+      const written = tex.buffer.toString('utf-8');
+      expect(written.startsWith('\\makeatletter\n')).toBe(true);
+      expect(written.endsWith(`\n${DEFERRED}${TEXT}`)).toBe(true);
+      fs.rmSync(tex.filePath as string, { force: true });
+
+      const plainTex = await convertWithPandoc(request('md', 'tex'), fakePandoc(WRITES_TEXT), NOT_SPOOFED);
+      expect(plainTex.buffer.toString('utf-8')).toBe('\\section{Title}\n');
+      fs.rmSync(plainTex.filePath as string, { force: true });
+
+      const rst = await convertWithPandoc(request('md', 'rst'), fakePandoc(`fs.writeFileSync(output, 'A note \\\\pandocfootnotemark{1}\\n');`), NOT_SPOOFED);
+      expect(rst.buffer.toString('utf-8')).toBe('A note \\pandocfootnotemark{1}\n');
+      fs.rmSync(rst.filePath as string, { force: true });
+    });
+
+    it('finds the macro across a chunk boundary of a large LaTeX output', async () => {
+      const padding = 'x'.repeat(64 * 1024 - 8);
+      const tex = await convertWithPandoc(request('md', 'tex'), fakePandoc(`fs.writeFileSync(output, ${JSON.stringify(`${padding}\\pandocfootnotemark{1}\n`)});`), NOT_SPOOFED);
+      const written = tex.buffer.toString('utf-8');
+      expect(written.startsWith('\\makeatletter\n')).toBe(true);
+      expect(written.endsWith(`\n${padding}\\pandocfootnotemark{1}\n`)).toBe(true);
+      fs.rmSync(tex.filePath as string, { force: true });
+    });
+  });
 });
 
 describe.skipIf(pandocMissing)('the real pandoc on real files', () => {
@@ -387,5 +436,15 @@ describe.skipIf(pandocMissing)('the real pandoc on real files', () => {
   it('keeps the text of a citation as text, with a non-breaking space after the page abbreviation', async () => {
     const tex = await convert(Buffer.from('As [@doe2020, p. 3] and @smith04 say.\n', 'utf-8'), 'md', 'tex', 'cite.md');
     expect(tex).toBe('As {[}@doe2020, p.~3{]} and @smith04 say.\n');
+  }, REAL_TIMEOUT_MS);
+
+  it('defines the delayed footnote macros before a footnote in a table, so that a fragment compiles in a document of the user', async () => {
+    const note = Buffer.from('| A | B |\n|---|---|\n| note[^1] | x |\n\n[^1]: In a table.\n', 'utf-8');
+    const tex = await convert(note, 'md', 'tex', 'note.md');
+    expect(tex.startsWith('\\makeatletter\n')).toBe(true);
+    expect(tex).toContain('\\protected\\def\\pandocfootnotemark#1');
+    expect(tex).toMatch(/\\pandocfootnotemark\{1\}/);
+    expect(tex).toMatch(/\\pandocfootnotetext\{1\}\{/);
+    expect(readLatex(tex)).toEqual(expect.arrayContaining(['note', 'in', 'table']));
   }, REAL_TIMEOUT_MS);
 });

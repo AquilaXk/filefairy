@@ -1,10 +1,10 @@
-pandoc 3.1.11: third-party notices
+pandoc 3.14: third-party notices
 
 The pandoc program (GPL-2.0-or-later, John MacFarlane and contributors; its licence text and copyright notice are installed beside this
 file) is one statically linked executable that holds the code of the Haskell packages below and of some C libraries. It is built from
-commit c3038dcd54152c4e18e49db31676b79ee7cc29b2 with GHC 9.6.3 in an Alpine container
+commit 3dde36a9ddd68b8677397d9c59c891d9b8763b89 with GHC 9.10.3 in an Alpine container
 (`make debpkg`), by a cabal plan that the repository does not freeze, so the packages are the ones
-whose unit ids the release programs carry (187 packages; 4 more libraries of GHC and 28 packages that a listed package
+whose unit ids the release programs carry (200 packages; 4 more libraries of GHC and 30 packages that a listed package
 requires unconditionally and that leave no unit id, which are named too because the list may then name a package whose code the linker
 dropped). Each text below is copied unmodified from the Hackage source archive of the packages named above it, checked against the SHA-256
 in scripts/pandoc-notices/packages.lock. The pandoc packages themselves (pandoc, pandoc-cli, pandoc-lua-engine, pandoc-server) are the
@@ -14,231 +14,312 @@ The Lua interpreter (the lua package, Lua 5.4.4) and libyaml (the libyaml packag
 their texts. The bundled C code of crypton (argon2, blake2, decaf, ed25519, p256, curve25519 and others) keeps its licence in the headers of
 its source files, in the archive named above (BSD-3-Clause, MIT, CC0-1.0, Apache-2.0 or public domain), not in a separate file.
 
-Haskell packages (219):
+Haskell packages (234):
+Glob 0.10.2 (BSD3)
+JuicyPixels 3.3.9 (BSD3)
 OneTuple 0.4.1.1 (BSD3)
-QuickCheck 2.14.3 (BSD3)
-aeson 2.1.2.1 (BSD3)
-aeson-pretty 0.8.10 (BSD3)
+QuickCheck 2.18.0.0 (BSD3)
+aeson 2.3.2.0 (BSD-3-Clause)
+aeson-pretty 0.8.11 (BSD3)
 ansi-terminal 1.0 (BSD3)
+ansi-terminal-types 1.1.3 (BSD3)
 appar 0.1.8 (BSD3)
-array 0.5.5.0 (BSD3)
-asn1-encoding 0.9.6 (BSD3)
-asn1-parse 0.9.5 (BSD3)
-asn1-types 0.3.4 (BSD3)
-assoc 1.1 (BSD3)
-async 2.2.5 (BSD3)
+array 0.5.8.0 (BSD3)
+asciidoc 0.1.1.1 (BSD-3-Clause)
+assoc 1.1.1 (BSD-3-Clause)
+async 2.2.6 (BSD3)
 attoparsec 0.14.4 (BSD3)
-auto-update 0.1.6 (MIT)
-base 4.18.1.0 (BSD-3-Clause)
+auto-update 0.2.8 (MIT)
+base 4.20.2.0 (BSD-3-Clause)
 base-compat 0.13.1 (MIT)
 base-compat-batteries 0.13.1 (MIT)
-base-orphans 0.9.1 (MIT)
+base-orphans 0.9.4 (MIT)
+base16 2.0 (BSD-3-Clause)
 base16-bytestring 1.0.2.0 (BSD3)
+base64 2.1 (BSD3)
 base64-bytestring 1.2.1.0 (BSD3)
-basement 0.0.16 (BSD3)
-bifunctors 5.6.1 (BSD3)
-binary 0.8.9.1 (BSD-3-Clause)
+bifunctors 5.6.3 (BSD3)
+binary 0.8.9.3 (BSD-3-Clause)
 bitvec 1.1.5.0 (BSD3)
-blaze-builder 0.4.2.3 (BSD3)
-blaze-html 0.9.1.2 (BSD3)
+blaze-builder 0.4.4.1 (BSD3)
+blaze-html 0.9.2.0 (BSD3)
 blaze-markup 0.8.3.0 (BSD3)
 boring 0.2.1 (BSD3)
 bsb-http-chunked 0.0.0.4 (BSD3)
-byteorder 1.0.4 (BSD3)
-bytestring 0.11.5.2 (BSD3)
-case-insensitive 1.2.1.0 (BSD3)
-cassava 0.5.3.0 (BSD3)
+bytestring 0.12.2.0 (BSD-3-Clause)
+case-insensitive 1.2.2.0 (BSD-3-Clause)
+cassava 0.5.4.1 (BSD3)
+cborg 0.2.10.0 (BSD3)
 cereal 0.5.8.3 (BSD3)
-citeproc 0.8.1 (BSD-2-Clause)
-colour 2.3.6 (MIT)
-commonmark 0.2.4.1 (BSD-3-Clause)
-commonmark-extensions 0.2.5.1 (BSD3)
-commonmark-pandoc 0.2.2 (BSD3)
+character-ps 0.1 (BSD-3-Clause)
+citeproc 0.14.2 (BSD-2-Clause)
+colour 2.3.7 (MIT)
+commonmark 0.3.2 (BSD-3-Clause)
+commonmark-extensions 0.2.8 (BSD3)
+commonmark-pandoc 0.3.0.2 (BSD3)
 comonad 5.0.8 (BSD3)
-conduit 1.3.5 (MIT)
-conduit-extra 1.3.6 (MIT)
-constraints 0.14 (BSD-2-Clause)
-containers 0.6.7 (BSD3)
-cookie 0.4.6 (MIT)
-crypton 0.34 (BSD3)
-crypton-connection 0.3.1 (BSD3)
-crypton-x509 1.7.6 (BSD3)
-crypton-x509-store 1.6.9 (BSD3)
-crypton-x509-system 1.6.7 (BSD3)
-crypton-x509-validation 1.6.12 (BSD3)
+conduit 1.3.6.1 (MIT)
+conduit-extra 1.3.8 (MIT)
+constraints 0.14.4 (BSD-2-Clause)
+containers 0.7 (BSD3)
+cookie 0.5.1 (MIT)
+cryptohash-md5 0.11.101.0 (BSD3)
+crypton 2.2.6 (BSD-3-Clause AND MIT AND ISC)
+crypton-asn1-encoding 0.10.0 (BSD3)
+crypton-asn1-parse 0.10.0 (BSD3)
+crypton-asn1-types 0.4.1 (BSD3)
+crypton-connection 0.4.6 (BSD3)
+crypton-pem 0.3.0 (BSD3)
+crypton-socks 0.6.2 (BSD3)
+crypton-x509 1.10.1 (BSD3)
+crypton-x509-store 1.10.0 (BSD3)
+crypton-x509-system 1.10.0 (BSD3)
+crypton-x509-validation 1.10.1 (BSD3)
 data-default 0.7.1.1 (BSD3)
 data-default-class 0.1.2.0 (BSD3)
-data-fix 0.3.2 (BSD3)
-dec 0.0.5 (BSD3)
-deepseq 1.4.8.1 (BSD3)
-digest 0.0.2.0 (BSD-2-Clause)
-digits 0.3.1 (BSD3)
-directory 1.3.8.1 (BSD-3-Clause)
+data-fix 0.3.4 (BSD-3-Clause)
+dec 0.0.6 (BSD3)
+deepseq 1.5.0.0 (BSD3)
+digest 0.0.2.1 (BSD-2-Clause)
+directory 1.3.8.5 (BSD-3-Clause)
+djot 0.1.4.3 (MIT)
 dlist 1.0 (BSD3)
-doclayout 0.4.0.1 (BSD3)
-doctemplates 0.11 (BSD3)
-emojis 0.1.3 (BSD3)
-exceptions 0.10.7 (BSD3)
+doclayout 0.6 (BSD3)
+doctemplates 0.11.1 (BSD3)
+ech-config 0.0.2 (BSD3)
+emojis 0.1.6 (BSD3)
+erf 2.0.0.0 (BSD3)
+exceptions 0.10.9 (BSD3)
 file-embed 0.0.15.0 (BSD2)
-filepath 1.4.100.4 (BSD-3-Clause)
+filepath 1.5.4.0 (BSD-3-Clause)
 generically 0.1.1 (BSD3)
+generics-sop 0.5.1.4 (BSD3)
 ghc-bignum 1.3 (BSD3)
-ghc-boot-th 9.6.3 (BSD3)
-ghc-prim 0.10.0 (BSD-3-Clause)
-gridtables 0.1.0.0 (MIT)
+ghc-boot-th 9.10.3 (BSD3)
+ghc-prim 0.13.0 (BSD-3-Clause)
+gridtables 0.1.1.1 (MIT)
 haddock-library 1.11.0 (BSD-2-Clause)
-hashable 1.4.3.0 (BSD3)
-haskell-lexer 1.1.1 (MIT)
-hourglass 0.2.12 (BSD3)
-hslua 2.3.0 (MIT)
-hslua-aeson 2.3.0.1 (MIT)
-hslua-classes 2.3.0 (MIT)
-hslua-cli 1.4.1 (MIT)
-hslua-core 2.3.1 (MIT)
-hslua-list 1.1.1 (MIT)
-hslua-marshalling 2.3.0 (MIT)
-hslua-module-doclayout 1.1.0 (MIT)
-hslua-module-path 1.1.0 (MIT)
-hslua-module-system 1.1.0.1 (MIT)
-hslua-module-text 1.1.0.1 (MIT)
-hslua-module-version 1.1.0 (MIT)
-hslua-module-zip 1.1.0 (MIT)
-hslua-objectorientation 2.3.0 (MIT)
-hslua-packaging 2.3.0 (MIT)
-hslua-repl 0.1.1 (MIT)
-hslua-typing 0.1.0 (MIT)
-http-api-data 0.6 (BSD3)
-http-client 0.7.15 (MIT)
-http-client-tls 0.3.6.3 (MIT)
-http-date 0.0.11 (BSD3)
+half 0.3.4 (BSD3)
+hashable 1.5.1.0 (BSD-3-Clause)
+hpke 0.4.0 (BSD3)
+hslua 2.5.0 (MIT)
+hslua-aeson 2.3.2.1 (MIT)
+hslua-classes 2.3.2 (MIT)
+hslua-cli 1.4.4 (MIT)
+hslua-core 2.3.2.1 (MIT)
+hslua-list 1.1.4 (MIT)
+hslua-marshalling 2.3.2 (MIT)
+hslua-module-doclayout 1.2.1.1 (MIT)
+hslua-module-path 1.2.0 (MIT)
+hslua-module-system 1.3.0 (MIT)
+hslua-module-text 1.2.0 (MIT)
+hslua-module-version 1.2.0.1 (MIT)
+hslua-module-zip 1.2.1 (MIT)
+hslua-objectorientation 2.5.0 (MIT)
+hslua-packaging 2.4.1 (MIT)
+hslua-repl 0.1.2 (MIT)
+hslua-typing 0.2.0 (MIT)
+http-api-data 0.7 (BSD3)
+http-client 0.7.19 (MIT)
+http-client-tls 0.4.0 (MIT)
+http-date 0.0.13 (BSD3)
 http-media 0.8.1.1 (MIT)
-http-types 0.12.4 (BSD-3-Clause)
-http2 5.0.0 (BSD3)
-indexed-traversable 0.1.3 (BSD2)
-indexed-traversable-instances 0.1.1.2 (BSD2)
-integer-conversion 0.1.0.1 (BSD-3-Clause)
+http-semantics 0.4.2 (BSD-3-Clause)
+http-types 0.12.6 (BSD-3-Clause)
+http2 5.4.13 (BSD3)
+indexed-traversable 0.1.5 (BSD2)
+indexed-traversable-instances 0.1.2.1 (BSD2)
+integer-conversion 0.1.1 (BSD-3-Clause)
 integer-gmp 1.1 (BSD3)
-integer-logarithms 1.0.3.1 (MIT)
-iproute 1.7.12 (BSD3)
+integer-logarithms 1.0.5 (MIT)
+iproute 1.8.0 (BSD-3-Clause)
 ipynb 0.2 (BSD3)
 isocline 1.0.9 (MIT)
 jira-wiki-markup 1.5.1 (MIT)
-libyaml 0.1.2 (BSD3)
-lpeg 1.1.0 (MIT)
-lua 2.3.1 (MIT)
-memory 0.18.0 (BSD3)
-mime-types 0.1.2.0 (MIT)
+lpeg 1.1.0.1 (MIT)
+lua 2.3.4 (MIT)
+mime-types 0.1.2.2 (MIT)
 mmorph 1.2.0 (BSD3)
 monad-control 1.0.3.1 (BSD3)
-mono-traversable 1.0.15.3 (MIT)
+mono-traversable 1.0.21.0 (MIT)
 mtl 2.3.1 (BSD-3-Clause)
-network 3.1.4.0 (BSD3)
-network-byte-order 0.1.7 (BSD3)
-network-control 0.0.2 (BSD-3-Clause)
+network 3.2.12.0 (BSD3)
+network-byte-order 0.1.9 (BSD3)
+network-control 0.1.7 (BSD-3-Clause)
 network-uri 2.6.4.2 (BSD3)
 old-locale 1.0.0.7 (BSD3)
 old-time 1.1.0.4 (BSD3)
 optparse-applicative 0.18.1.0 (BSD3)
-ordered-containers 0.2.3 (BSD3)
-pandoc-lua-marshal 0.2.2 (MIT)
-pandoc-types 1.23.1 (BSD-3-Clause)
-parsec 3.1.16.1 (BSD2)
-pem 0.2.4 (BSD3)
+ordered-containers 0.2.5 (BSD3)
+os-string 2.0.7 (BSD-3-Clause)
+pandoc-lua-marshal 0.3.3 (MIT)
+pandoc-types 1.23.1.2 (BSD-3-Clause)
+parsec 3.1.18.0 (BSD2)
 pretty 1.1.3.6 (BSD3)
-pretty-show 1.10 (MIT)
-prettyprinter 1.7.1 (BSD2)
+prettyprinter 1.7.2 (BSD2)
 prettyprinter-ansi-terminal 1.1.3 (BSD2)
-primitive 0.8.0.0 (BSD3)
-process 1.6.17.0 (BSD3)
-psqueues 0.2.8.0 (BSD3)
-random 1.2.1.1 (BSD3)
-recv 0.1.0 (BSD3)
-regex-base 0.94.0.2 (BSD3)
-regex-tdfa 1.3.2.2 (BSD3)
+primitive 0.9.1.0 (BSD3)
+process 1.6.26.1 (BSD-3-Clause)
+psqueues 0.2.8.3 (BSD3)
+quote-quot 0.2.2.0 (BSD-3-Clause)
+ram 0.22.1 (BSD-3-Clause)
+random 1.3.1 (BSD3)
+recv 0.1.3 (BSD3)
+regex-base 0.94.0.3 (BSD3)
+regex-tdfa 1.3.2.7 (BSD3)
 resourcet 1.3.0 (BSD3)
-safe 0.3.19 (BSD3)
-safe-exceptions 0.1.7.4 (MIT)
-scientific 0.3.7.0 (BSD3)
-semialign 1.3 (BSD3)
-servant 0.20.1 (BSD-3-Clause)
-servant-server 0.20 (BSD-3-Clause)
-simple-sendfile 0.2.32 (BSD3)
-singleton-bool 0.1.7 (BSD3)
-skylighting 0.14.1 (GPL-2)
-skylighting-core 0.14.1 (BSD3)
+safe 0.3.21 (BSD3)
+scientific 0.3.10.0 (BSD3)
+semialign 1.4 (BSD3)
+serialise 0.2.6.1 (BSD3)
+servant 0.20.3.0 (BSD-3-Clause)
+servant-server 0.20.3.0 (BSD-3-Clause)
+simple-sendfile 0.2.33 (BSD3)
+singleton-bool 0.1.8 (BSD-3-Clause)
+skylighting 0.15.0.1 (GPL-2)
+skylighting-core 0.15.0.1 (BSD3)
 skylighting-format-ansi 0.1 (BSD3)
-skylighting-format-blaze-html 0.1.1.1 (BSD3)
+skylighting-format-blaze-html 0.1.2.2 (BSD3)
 skylighting-format-context 0.1.0.2 (BSD3)
 skylighting-format-latex 0.1 (BSD3)
-socks 0.6.1 (BSD3)
-some 1.0.6 (BSD3)
+skylighting-format-typst 0.1 (BSD3)
+some 1.1 (BSD-3-Clause)
 sop-core 0.5.0.2 (BSD3)
-split 0.2.4 (BSD3)
-splitmix 0.1.0.5 (BSD3)
-stm 2.5.1.0 (BSD3)
-streaming-commons 0.2.2.6 (MIT)
-strict 0.5 (BSD3)
-string-conversions 0.4.0.1 (BSD3)
-syb 0.7.2.4 (BSD3)
-tagged 0.8.8 (BSD3)
+split 0.2.5.1 (BSD3)
+splitmix 0.1.3.2 (BSD-3-Clause)
+stm 2.5.3.1 (BSD3)
+streaming-commons 0.2.3.1 (MIT)
+strict 0.5.1 (BSD3)
+syb 0.7.4 (BSD3)
+tagged 0.8.11 (BSD3)
 tagsoup 0.14.8 (BSD3)
-template-haskell 2.20.0.0 (BSD3)
+template-haskell 2.23.0.0 (BSD3)
+template-haskell-lift 0.1.0.0 (BSD-2-Clause)
 temporary 1.3 (BSD3)
-texmath 0.12.8.6 (GPL-2)
-text 2.0.2 (BSD-2-Clause)
+texmath 0.13.3.5 (GPL-2)
+text 2.1.3 (BSD-2-Clause)
+text-builder-core 0.1.1.3 (MIT)
+text-builder-linear 0.1.4 (BSD-3-Clause)
 text-conversions 0.3.1.1 (ISC)
-text-iso8601 0.1 (BSD3)
-text-short 0.1.5 (BSD3)
-th-abstraction 0.5.0.0 (ISC)
+text-iso8601 0.1.1.2 (BSD3)
+text-short 0.1.6.1 (BSD3)
+th-abstraction 0.7.2.0 (ISC)
 th-compat 0.1.4 (BSD3)
 th-lift 0.8.4 (BSD3)
 th-lift-instances 0.1.20 (BSD3)
-these 1.2 (BSD3)
+these 1.2.1 (BSD3)
 time 1.12.2 (BSD-2-Clause)
-time-compat 1.9.6.1 (BSD3)
-time-manager 0.0.1 (MIT)
-tls 1.9.0 (BSD3)
-toml-parser 1.3.1.1 (ISC)
-transformers 0.6.1.0 (BSD3)
-transformers-base 0.4.6 (BSD3)
+time-compat 1.9.9 (BSD3)
+time-hourglass 0.3.0 (BSD3)
+time-manager 0.5.2 (MIT)
+tls 2.5.1 (BSD3)
+toml-parser 2.0.2.0 (ISC)
+transformers 0.6.1.1 (BSD3)
+transformers-base 0.4.6.1 (BSD3)
 transformers-compat 0.7.2 (BSD3)
 type-equality 1 (BSD3)
-typst 0.5 (BSD-3-Clause)
-typst-symbols 0.1.5 (MIT)
-unicode-collation 0.1.3.5 (BSD-2-Clause)
-unicode-data 0.4.0.1 (Apache-2.0)
+typst 0.12.1 (BSD-3-Clause)
+typst-symbols 0.3 (MIT)
+unicode-collation 0.1.3.7 (BSD-2-Clause)
+unicode-data 0.9.0 (Apache-2.0)
 unicode-transforms 0.4.0.1 (BSD-3-Clause)
 uniplate 1.6.13 (BSD3)
-unix 2.8.1.0 (BSD3)
+unix 2.8.7.0 (BSD3)
 unix-compat 0.7.1 (BSD3)
-unix-time 0.4.11 (BSD3)
-unliftio 0.2.25.0 (MIT)
+unix-time 0.6.0 (BSD3)
 unliftio-core 0.2.1.0 (MIT)
-unordered-containers 0.2.19.1 (BSD3)
+unordered-containers 0.2.21 (BSD3)
 utf8-string 1.0.2 (BSD3)
-uuid-types 1.0.5.1 (BSD3)
-vault 0.3.1.5 (BSD3)
-vector 0.13.1.0 (BSD3)
-vector-algorithms 0.9.0.1 (BSD3)
-vector-stream 0.1.0.0 (BSD3)
-wai 3.2.4 (MIT)
+uuid-types 1.0.6.1 (BSD3)
+vault 0.3.2.0 (BSD-3-Clause)
+vector 0.13.2.0 (BSD-3-Clause)
+vector-algorithms 0.9.1.0 (BSD3)
+vector-stream 0.1.0.1 (BSD3)
+wai 3.2.5 (MIT)
 wai-app-static 3.1.8 (MIT)
 wai-cors 0.2.7 (MIT)
-wai-extra 3.1.13.0 (MIT)
-warp 3.3.31 (MIT)
-witherable 0.4.2 (BSD-3-Clause)
-word8 0.1.3 (BSD3)
+wai-extra 3.1.18 (MIT)
+warp 3.4.21 (MIT)
+witherable 0.5 (BSD-3-Clause)
+word8 0.1.4 (BSD-3-Clause)
 xml 1.3.14 (BSD3)
-xml-conduit 1.9.1.3 (MIT)
+xml-conduit 1.10.1.0 (MIT)
 xml-types 0.3.8 (MIT)
-yaml 0.11.11.2 (BSD3)
-zip-archive 0.4.3 (BSD3)
-zlib 0.6.3.0 (BSD3)
+yamlet 1.0.0.1 (BSD-3-Clause)
+yamlet-aeson 1.0.0.1 (BSD-3-Clause)
+zip-archive 0.5 (BSD3)
+zlib 0.7.1.1 (BSD3)
 
 Other code linked into the programs, with the texts that follow the package texts: GHC and its runtime system, musl libc, GNU MP, zlib,
 libffi and the GCC runtime library. The versions of the Alpine packages are not recorded in the programs but for zlib (1.2.13) and GCC (12.2.1);
 the texts are those of the upstream release that matches, and do not differ between the Alpine releases that carry the programs' versions.
 GNU MP is offered under the LGPL-3.0-or-later or the GPL-2.0-or-later, and the GCC runtime library carries the GCC Runtime Library Exception.
+
+================================================================================
+Shipped by: Glob 0.10.2 (LICENSE.txt)
+================================================================================
+The code in Glob is released under the license below. Copyrights to parts of
+the code are held by whoever wrote the code in question: see CREDITS.txt for a
+list of authors.
+
+Copyright (c) 2008-2018 <authors>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * Neither the name of the project nor the names of its contributors may be
+      used to endorse or promote products derived from this software without
+      specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR IMPLIED
+WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO
+EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: JuicyPixels 3.3.9 (LICENSE)
+================================================================================
+Copyright (c)2011, Vincent Berthoux
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * Neither the name of Vincent Berthoux nor the names of other
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 Shipped by: OneTuple 0.4.1.1 (LICENSE)
@@ -279,7 +360,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================================
-Shipped by: QuickCheck 2.14.3 (LICENSE)
+Shipped by: QuickCheck 2.18.0.0 (LICENSE)
 ================================================================================
 (The following is the 3-clause BSD license.)
 
@@ -312,9 +393,9 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: aeson 2.1.2.1 (LICENSE)
+Shipped by: aeson 2.3.2.0 (LICENSE)
 ================================================================================
-Copyright (c) 2011, MailRank, Inc. 2014-2021 Aeson project contributors
+Copyright (c) 2011, MailRank, Inc. 2014-2026 Aeson project contributors
 
 All rights reserved.
 
@@ -346,7 +427,7 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: aeson-pretty 0.8.10 (LICENSE)
+Shipped by: aeson-pretty 0.8.11 (LICENSE)
 ================================================================================
 Copyright (c)2011, Falko Peters
 
@@ -406,7 +487,36 @@ IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISI
 OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: appar 0.1.8 (LICENSE), http-date 0.0.11 (LICENSE), iproute 1.7.12 (LICENSE), simple-sendfile 0.2.32 (LICENSE), unix-time 0.4.11 (LICENSE)
+Shipped by: ansi-terminal-types 1.1.3 (LICENSE)
+================================================================================
+Copyright (c) 2008, Maximilian Bolingbroke
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+* Neither the name of Maximilian Bolingbroke nor the names of other contributors
+  may be used to endorse or promote products derived from this software without
+  specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: appar 0.1.8 (LICENSE), http-date 0.0.13 (LICENSE), iproute 1.8.0 (LICENSE), simple-sendfile 0.2.33 (LICENSE), unix-time 0.6.0 (LICENSE)
 ================================================================================
 Copyright (c) 2009, IIJ Innovation Institute Inc.
 All rights reserved.
@@ -439,7 +549,7 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: array 0.5.5.0 (LICENSE)
+Shipped by: array 0.5.8.0 (LICENSE)
 ================================================================================
 This library (libraries/base) is derived from code from several
 sources: 
@@ -527,38 +637,67 @@ the following license:
 
 
 ================================================================================
-Shipped by: asn1-encoding 0.9.6 (LICENSE), asn1-parse 0.9.5 (LICENSE), asn1-types 0.3.4 (LICENSE), crypton-x509 1.7.6 (LICENSE), crypton-x509-store 1.6.9 (LICENSE), crypton-x509-system 1.6.7 (LICENSE), crypton-x509-validation 1.6.12 (LICENSE)
+Shipped by: asciidoc 0.1.1.1 (LICENSE)
 ================================================================================
-Copyright (c) 2010-2013 Vincent Hanquez <vincent@snarc.org>
-
-All rights reserved.
+Copyright (c) 2025, John MacFarlane
 
 Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-1. Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
-3. Neither the name of the author nor the names of his contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
+modification, are permitted provided that the following conditions are met:
 
-THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-SUCH DAMAGE.
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * Neither the name of the copyright holder nor the names of its
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--
+
+The asciidoc content of the test cases in `test/asciidoctor`
+comes from https://github.com/asciidoctor/asciidoctor-doctest.
+It is governed by this license:
+
+The MIT License
+
+Copyright 2014-present Jakub Jirutka <jakub@jirutka.cz> and the Asciidoctor Project.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ================================================================================
-Shipped by: assoc 1.1 (LICENSE), boring 0.2.1 (LICENSE), splitmix 0.1.0.5 (LICENSE)
+Shipped by: assoc 1.1.1 (LICENSE), boring 0.2.1 (LICENSE), splitmix 0.1.3.2 (LICENSE)
 ================================================================================
 Copyright (c) 2017, Oleg Grenrus
 
@@ -592,7 +731,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: async 2.2.5 (LICENSE)
+Shipped by: async 2.2.6 (LICENSE)
 ================================================================================
 Copyright (c) 2012, Simon Marlow
 
@@ -626,7 +765,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: attoparsec 0.14.4 (LICENSE), binary 0.8.9.1 (LICENSE)
+Shipped by: attoparsec 0.14.4 (LICENSE), binary 0.8.9.3 (LICENSE)
 ================================================================================
 Copyright (c) Lennart Kolmodin
 
@@ -660,7 +799,7 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: auto-update 0.1.6 (LICENSE)
+Shipped by: auto-update 0.2.8 (LICENSE)
 ================================================================================
 Copyright (c) 2014 Michael Snoyman
 
@@ -684,7 +823,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: base 4.18.1.0 (LICENSE)
+Shipped by: base 4.20.2.0 (LICENSE)
 ================================================================================
 This library (libraries/base) is derived from code from several
 sources: 
@@ -794,7 +933,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-Shipped by: base-orphans 0.9.1 (LICENSE)
+Shipped by: base-orphans 0.9.4 (LICENSE)
 ================================================================================
 Copyright (c) 2015-2017 Simon Hengel <sol@typeful.net>, João Cristóvão <jmacristovao@gmail.com>, Ryan Scott <ryan.gl.scott@gmail.com>
 
@@ -816,6 +955,40 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+================================================================================
+Shipped by: base16 2.0 (LICENSE)
+================================================================================
+Copyright (c) 2020-2026, Emily Pillmore
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * Neither the name of Emily Pillmore nor the names of other
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 Shipped by: base16-bytestring 1.0.2.0 (LICENSE)
@@ -852,6 +1025,40 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
+Shipped by: base64 2.1 (LICENSE)
+================================================================================
+Copyright (c) 2019-2026, Emily Pillmore
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * Neither the name of Emily Pillmore nor the names of other
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
 Shipped by: base64-bytestring 1.2.1.0 (LICENSE)
 ================================================================================
 Copyright (c) 2010 Bryan O'Sullivan <bos@serpentine.com>
@@ -886,39 +1093,7 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: basement 0.0.16 (LICENSE)
-================================================================================
-Copyright (c) 2015-2017 Vincent Hanquez <vincent@snarc.org>
-Copyright (c) 2017-2019 Foundation Maintainers
-
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-1. Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
-3. Neither the name of the author nor the names of his contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS AS IS'' AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-SUCH DAMAGE.
-
-================================================================================
-Shipped by: bifunctors 5.6.1 (LICENSE)
+Shipped by: bifunctors 5.6.3 (LICENSE)
 ================================================================================
 Copyright 2008-2016 Edward Kmett
 
@@ -982,7 +1157,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: blaze-builder 0.4.2.3 (LICENSE), bsb-http-chunked 0.0.0.4 (LICENSE)
+Shipped by: blaze-builder 0.4.4.1 (LICENSE), bsb-http-chunked 0.0.0.4 (LICENSE)
 ================================================================================
 Copyright Jasper Van der Jeugt 2010, Simon Meier 2010 & 2011
 
@@ -1016,7 +1191,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: blaze-html 0.9.1.2 (LICENSE), blaze-markup 0.8.3.0 (LICENSE)
+Shipped by: blaze-html 0.9.2.0 (LICENSE), blaze-markup 0.8.3.0 (LICENSE)
 ================================================================================
 Copyright Jasper Van der Jeugt 2010
 
@@ -1050,41 +1225,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: byteorder 1.0.4 (LICENSE)
-================================================================================
-Copyright 2009, Antoine Latter
-
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-    * Redistributions of source code must retain the above copyright
-      notice, this list of conditions and the following disclaimer.
-
-    * Redistributions in binary form must reproduce the above
-      copyright notice, this list of conditions and the following
-      disclaimer in the documentation and/or other materials provided
-      with the distribution.
-
-    * Neither the name of the author nor the names of other
-      contributors may be used to endorse or promote products derived
-      from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-================================================================================
-Shipped by: bytestring 0.11.5.2 (LICENSE)
+Shipped by: bytestring 0.12.2.0 (LICENSE)
 ================================================================================
 Copyright (c) Don Stewart 2005-2009
           (c) Duncan Coutts 2006-2015
@@ -1119,7 +1260,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 
 ================================================================================
-Shipped by: case-insensitive 1.2.1.0 (LICENSE)
+Shipped by: case-insensitive 1.2.2.0 (LICENSE)
 ================================================================================
 Copyright (c) 2011-2013 Bas van Dijk
 
@@ -1154,7 +1295,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: cassava 0.5.3.0 (LICENSE)
+Shipped by: cassava 0.5.4.1 (LICENSE)
 ================================================================================
 Copyright (c)2012, Johan Tibell
 
@@ -1172,6 +1313,43 @@ modification, are permitted provided that the following conditions are met:
       with the distribution.
 
     * Neither the name of Johan Tibell nor the names of other
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: cborg 0.2.10.0 (LICENSE.txt)
+================================================================================
+Copyright (c) 2015-2017 Duncan Coutts,
+              2015-2017 Well-Typed LLP,
+              2015 IRIS Connect Ltd.
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * Neither the name of Duncan Coutts nor the names of other
       contributors may be used to endorse or promote products derived
       from this software without specific prior written permission.
 
@@ -1222,7 +1400,41 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: citeproc 0.8.1 (LICENSE)
+Shipped by: character-ps 0.1 (LICENSE), integer-conversion 0.1.1 (LICENSE)
+================================================================================
+Copyright (c) 2023, Oleg Grenrus
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * Neither the name of Oleg Grenrus nor the names of other
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: citeproc 0.14.2 (LICENSE)
 ================================================================================
 BSD 2-Clause License
 
@@ -1251,7 +1463,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: colour 2.3.6 (LICENSE)
+Shipped by: colour 2.3.7 (LICENSE)
 ================================================================================
 Copyright (c) 2008, 2009
 Russell O'Connor
@@ -1275,7 +1487,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-Shipped by: commonmark 0.2.4.1 (LICENSE), commonmark-extensions 0.2.5.1 (LICENSE), commonmark-pandoc 0.2.2 (LICENSE)
+Shipped by: commonmark 0.3.2 (LICENSE), commonmark-extensions 0.2.8 (LICENSE), commonmark-pandoc 0.3.0.2 (LICENSE)
 ================================================================================
 Copyright Author name here (c) 2018
 
@@ -1340,7 +1552,7 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: conduit 1.3.5 (LICENSE), conduit-extra 1.3.6 (LICENSE), mime-types 0.1.2.0 (LICENSE), time-manager 0.0.1 (LICENSE), wai 3.2.4 (LICENSE), wai-app-static 3.1.8 (LICENSE), wai-extra 3.1.13.0 (LICENSE), warp 3.3.31 (LICENSE)
+Shipped by: conduit 1.3.6.1 (LICENSE), conduit-extra 1.3.8 (LICENSE), mime-types 0.1.2.2 (LICENSE), time-manager 0.5.2 (LICENSE), wai 3.2.5 (LICENSE), wai-app-static 3.1.8 (LICENSE), wai-extra 3.1.18 (LICENSE), warp 3.4.21 (LICENSE)
 ================================================================================
 Copyright (c) 2012 Michael Snoyman, http://www.yesodweb.com/
 
@@ -1364,7 +1576,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: constraints 0.14 (LICENSE)
+Shipped by: constraints 0.14.4 (LICENSE)
 ================================================================================
 Copyright 2011-2015 Edward Kmett
 
@@ -1394,7 +1606,7 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: containers 0.6.7 (LICENSE), mtl 2.3.1 (LICENSE), psqueues 0.2.8.0 (LICENSE), transformers 0.6.1.0 (LICENSE)
+Shipped by: containers 0.7 (LICENSE), mtl 2.3.1 (LICENSE), psqueues 0.2.8.3 (LICENSE), transformers 0.6.1.1 (LICENSE)
 ================================================================================
 The Glasgow Haskell Compiler License
 
@@ -1429,7 +1641,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 
 ================================================================================
-Shipped by: cookie 0.4.6 (LICENSE)
+Shipped by: cookie 0.5.1 (LICENSE)
 ================================================================================
 Copyright (c) 2010 Michael Snoyman, http://www.yesodweb.com/
 
@@ -1453,9 +1665,42 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: crypton 0.34 (LICENSE)
+Shipped by: cryptohash-md5 0.11.101.0 (LICENSE)
+================================================================================
+Copyright (c) 2010-2014 Vincent Hanquez <vincent@snarc.org>
+              2016      Herbert Valerio Riedel <hvr@gnu.org>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the author nor the names of his contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+================================================================================
+Shipped by: crypton 2.2.6 (LICENSE)
 ================================================================================
 Copyright (c) 2006-2015 Vincent Hanquez <vincent@snarc.org>
+Copyright (c) 2023-2026 Kazu Yamamoto <kazu@iij.ad.jp>
 
 All rights reserved.
 
@@ -1485,9 +1730,133 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 
 ================================================================================
-Shipped by: crypton-connection 0.3.1 (LICENSE)
+Shipped by: crypton-asn1-encoding 0.10.0 (LICENSE), crypton-asn1-parse 0.10.0 (LICENSE), crypton-asn1-types 0.4.1 (LICENSE)
+================================================================================
+Copyright (c) 2010-2013 Vincent Hanquez <vincent@snarc.org>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the author nor the names of his contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+================================================================================
+Shipped by: crypton-connection 0.4.6 (LICENSE)
 ================================================================================
 Copyright (c) 2012-2019 Vincent Hanquez <vincent@snarc.org>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the author nor the names of his contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+================================================================================
+Shipped by: crypton-pem 0.3.0 (LICENSE)
+================================================================================
+Copyright (c) 2010-2018 Vincent Hanquez <vincent@snarc.org>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the author nor the names of his contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+================================================================================
+Shipped by: crypton-socks 0.6.2 (LICENSE)
+================================================================================
+Copyright (c) 2010-2019 Vincent Hanquez <vincent@snarc.org>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the author nor the names of his contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+================================================================================
+Shipped by: crypton-x509 1.10.1 (LICENSE), crypton-x509-store 1.10.0 (LICENSE), crypton-x509-system 1.10.0 (LICENSE), crypton-x509-validation 1.10.1 (LICENSE)
+================================================================================
+Copyright (c) 2010-2013 Vincent Hanquez <vincent@snarc.org>
 
 All rights reserved.
 
@@ -1546,7 +1915,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: data-fix 0.3.2 (LICENSE)
+Shipped by: data-fix 0.3.4 (LICENSE)
 ================================================================================
 Copyright Anton Kholomiov 2010
 
@@ -1580,7 +1949,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: dec 0.0.5 (LICENSE)
+Shipped by: dec 0.0.6 (LICENSE)
 ================================================================================
 Copyright (c) 2019, Oleg Grenrus
 
@@ -1614,7 +1983,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: deepseq 1.4.8.1 (LICENSE)
+Shipped by: deepseq 1.5.0.0 (LICENSE)
 ================================================================================
 This library (deepseq) is derived from code from the GHC project which
 is largely (c) The University of Glasgow, and distributable under a
@@ -1657,7 +2026,7 @@ DAMAGE.
 -----------------------------------------------------------------------------
 
 ================================================================================
-Shipped by: digest 0.0.2.0 (LICENSE)
+Shipped by: digest 0.0.2.1 (LICENSE)
 ================================================================================
 Copyright (c) 2008-2009, Eugene Kirpichov
 All rights reserved.
@@ -1684,7 +2053,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: digest 0.0.2.0 (external/crc32c/LICENSE)
+Shipped by: digest 0.0.2.1 (external/crc32c/LICENSE)
 ================================================================================
 Copyright 2017, The CRC32C Authors.
 
@@ -1716,22 +2085,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: digits 0.3.1 (LICENSE)
-================================================================================
-Copyright (c) 2009-2016, Henry Bucklow, Charlie Harvey
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
-
-    * Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
-    * Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
-    * Neither the name of the N-Sim Ltd. nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-
-================================================================================
-Shipped by: directory 1.3.8.1 (LICENSE), old-locale 1.0.0.7 (LICENSE), old-time 1.1.0.4 (LICENSE), random 1.2.1.1 (LICENSE)
+Shipped by: directory 1.3.8.5 (LICENSE), old-locale 1.0.0.7 (LICENSE), old-time 1.1.0.4 (LICENSE), random 1.3.1 (LICENSE)
 ================================================================================
 This library (libraries/base) is derived from code from two
 sources: 
@@ -1798,6 +2152,30 @@ Haskell 98", is distributed under the following license:
 -----------------------------------------------------------------------------
 
 ================================================================================
+Shipped by: djot 0.1.4.3 (LICENSE), typst-symbols 0.3 (LICENSE)
+================================================================================
+Copyright (c) 2023 John MacFarlane
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+================================================================================
 Shipped by: dlist 1.0 (license.md)
 ================================================================================
 Copyright © 2006-2009 Don Stewart, 2013-2020 Sean Leather, contributors
@@ -1830,7 +2208,7 @@ TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: doclayout 0.4.0.1 (LICENSE)
+Shipped by: doclayout 0.6 (LICENSE)
 ================================================================================
 Copyright John MacFarlane (c) 2016-2019
 
@@ -1864,7 +2242,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: doctemplates 0.11 (LICENSE)
+Shipped by: doctemplates 0.11.1 (LICENSE)
 ================================================================================
 Copyright John MacFarlane (c) 2009-2019
 
@@ -1898,7 +2276,40 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: emojis 0.1.3 (LICENSE)
+Shipped by: ech-config 0.0.2 (LICENSE), hpke 0.4.0 (LICENSE)
+================================================================================
+Copyright (c) 2025, IIJ Innovation Institute Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+  * Neither the name of the copyright holders nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: emojis 0.1.6 (LICENSE)
 ================================================================================
 Copyright John MacFarlane (c) 2019
 
@@ -1959,7 +2370,37 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: exceptions 0.10.7 (LICENSE)
+Shipped by: erf 2.0.0.0 (BSD-3-Clause (declared in erf.cabal; no licence file ships))
+================================================================================
+BSD 3-Clause License
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: exceptions 0.10.9 (LICENSE)
 ================================================================================
 Copyright 2013-2015 Edward Kmett
 Copyright 2012 Google Inc.
@@ -1994,7 +2435,7 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: file-embed 0.0.15.0 (LICENSE), libyaml 0.1.2 (LICENSE), yaml 0.11.11.2 (LICENSE)
+Shipped by: file-embed 0.0.15.0 (LICENSE)
 ================================================================================
 The following license covers this documentation, and the source code, except
 where otherwise indicated.
@@ -2023,7 +2464,7 @@ OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
 ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: filepath 1.4.100.4 (LICENSE)
+Shipped by: filepath 1.5.4.0 (LICENSE), os-string 2.0.7 (LICENSE)
 ================================================================================
 Copyright Neil Mitchell 2005-2020.
 All rights reserved.
@@ -2089,6 +2530,37 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
+Shipped by: generics-sop 0.5.1.4 (LICENSE), sop-core 0.5.0.2 (LICENSE)
+================================================================================
+Copyright (c) 2014-2015, Well-Typed LLP, Edsko de Vries, Andres Löh
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
 Shipped by: ghc-bignum 1.3 (LICENSE)
 ================================================================================
 The Glasgow Haskell Compiler License
@@ -2124,7 +2596,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 
 ================================================================================
-Shipped by: ghc-boot-th 9.6.3 (LICENSE)
+Shipped by: ghc-boot-th 9.10.3 (LICENSE)
 ================================================================================
 The Glasgow Haskell Compiler License
 
@@ -2159,7 +2631,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 
 ================================================================================
-Shipped by: ghc-prim 0.10.0 (LICENSE)
+Shipped by: ghc-prim 0.13.0 (LICENSE)
 ================================================================================
 This library (libraries/ghc-prim) is derived from code from several
 sources: 
@@ -2225,11 +2697,11 @@ Haskell 98", is distributed under the following license:
 
 
 ================================================================================
-Shipped by: gridtables 0.1.0.0 (LICENSE)
+Shipped by: gridtables 0.1.1.1 (LICENSE)
 ================================================================================
 MIT License
 
-Copyright © 2022 RStudio, PBC
+Copyright © 2022-2023 Posit Software, PBC
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -2280,7 +2752,37 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: hashable 1.4.3.0 (LICENSE)
+Shipped by: half 0.3.4 (LICENSE)
+================================================================================
+Copyright 2014 Edward Kmett
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: hashable 1.5.1.0 (LICENSE)
 ================================================================================
 Copyright Milan Straka 2010
 
@@ -2314,55 +2816,12 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: haskell-lexer 1.1.1 (LICENSE)
+Shipped by: hslua 2.5.0 (LICENSE), hslua-classes 2.3.2 (LICENSE), hslua-cli 1.4.4 (LICENSE), hslua-core 2.3.2.1 (LICENSE), hslua-marshalling 2.3.2 (LICENSE), hslua-module-version 1.2.0.1 (LICENSE), hslua-objectorientation 2.5.0 (LICENSE)
 ================================================================================
-Copyright (c) 2008 Thomas Hallgren
-Copyright (c) 2008 Iavor S. Diatchki
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-================================================================================
-Shipped by: hourglass 0.2.12 (LICENSE)
-================================================================================
-Copyright (c) 2014 Vincent Hanquez <vincent@snarc.org>
-
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-1. Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
-3. Neither the name of the author nor the names of his contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS AS IS'' AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-SUCH DAMAGE.
-
-================================================================================
-Shipped by: hslua 2.3.0 (LICENSE), hslua-classes 2.3.0 (LICENSE), hslua-cli 1.4.1 (LICENSE), hslua-core 2.3.1 (LICENSE), hslua-marshalling 2.3.0 (LICENSE), hslua-module-version 1.1.0 (LICENSE), hslua-objectorientation 2.3.0 (LICENSE), lua 2.3.1 (LICENSE)
-================================================================================
-Copyright © 1994-2022 Lua.org, PUC-Rio.
+Copyright © 1994-2023 Lua.org, PUC-Rio.
 Copyright © 2007-2012 Gracjan Polak
 Copyright © 2012-2015 Ömer Sinan Ağacan
-Copyright © 2016-2023 Albert Krewinkel
+Copyright © 2016-2026 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the
@@ -2384,9 +2843,9 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: hslua-aeson 2.3.0.1 (LICENSE)
+Shipped by: hslua-aeson 2.3.2.1 (LICENSE)
 ================================================================================
-Copyright © 2017–2023 Albert Krewinkel
+Copyright © 2017–2024 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -2407,9 +2866,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-Shipped by: hslua-list 1.1.1 (LICENSE)
+Shipped by: hslua-list 1.1.4 (LICENSE)
 ================================================================================
-Copyright © 2021-2023 Albert Krewinkel
+Copyright © 2021-2024 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the
@@ -2431,11 +2890,11 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: hslua-module-doclayout 1.1.0 (LICENSE)
+Shipped by: hslua-module-doclayout 1.2.1.1 (LICENSE)
 ================================================================================
 MIT License
 
-Copyright (c) 2020-2022 Albert Krewinkel
+Copyright (c) 2020-2026 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -2456,11 +2915,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Shipped by: hslua-module-path 1.1.0 (LICENSE), hslua-module-zip 1.1.0 (LICENSE)
+Shipped by: hslua-module-path 1.2.0 (LICENSE), hslua-module-zip 1.2.1 (LICENSE)
 ================================================================================
 MIT License
 
-Copyright © 2020-2023 Albert Krewinkel
+Copyright © 2020-2026 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -2481,9 +2940,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Shipped by: hslua-module-system 1.1.0.1 (LICENSE)
+Shipped by: hslua-module-system 1.3.0 (LICENSE)
 ================================================================================
-Copyright (c) 2019-2023 Albert Krewinkel
+Copyright (c) 2019-2026 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -2505,9 +2964,9 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: hslua-module-text 1.1.0.1 (LICENSE)
+Shipped by: hslua-module-text 1.2.0 (LICENSE)
 ================================================================================
-Copyright (c) 2017-2023 Albert Krewinkel
+Copyright (c) 2017-2026 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -2529,9 +2988,9 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: hslua-packaging 2.3.0 (LICENSE)
+Shipped by: hslua-packaging 2.4.1 (LICENSE)
 ================================================================================
-Copyright © 2019-2023 Albert Krewinkel
+Copyright © 2019-2026 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the
@@ -2553,9 +3012,9 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: hslua-repl 0.1.1 (LICENSE)
+Shipped by: hslua-repl 0.1.2 (LICENSE)
 ================================================================================
-Copyright © 2023 Albert Krewinkel
+Copyright © 2023-2024 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the
@@ -2577,9 +3036,9 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: hslua-typing 0.1.0 (LICENSE)
+Shipped by: hslua-typing 0.2.0 (LICENSE)
 ================================================================================
-Copyright © 2023 Albert Krewinkel
+Copyright © 2023-2026 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -2600,7 +3059,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-Shipped by: http-api-data 0.6 (LICENSE)
+Shipped by: http-api-data 0.7 (LICENSE)
 ================================================================================
 The following license covers this documentation, and the source code, except
 where otherwise indicated.
@@ -2629,7 +3088,7 @@ OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
 ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: http-client 0.7.15 (LICENSE), http-client-tls 0.3.6.3 (LICENSE)
+Shipped by: http-client 0.7.19 (LICENSE), http-client-tls 0.4.0 (LICENSE)
 ================================================================================
 The MIT License (MIT)
 
@@ -2677,7 +3136,40 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: http-types 0.12.4 (LICENSE)
+Shipped by: http-semantics 0.4.2 (LICENSE)
+================================================================================
+Copyright (c) 2024, IIJ Innovation Institute Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+  * Neither the name of the copyright holders nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: http-types 0.12.6 (LICENSE)
 ================================================================================
 Copyright (c) 2011, Aristid Breitkreuz
 Copyright (c) 2011, Michael Snoyman
@@ -2712,7 +3204,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: http2 5.0.0 (LICENSE)
+Shipped by: http2 5.4.13 (LICENSE)
 ================================================================================
 Copyright (c) 2013, IIJ Innovation Institute Inc.
 All rights reserved.
@@ -2745,7 +3237,7 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: indexed-traversable 0.1.3 (LICENSE), indexed-traversable-instances 0.1.1.2 (LICENSE)
+Shipped by: indexed-traversable 0.1.5 (LICENSE), indexed-traversable-instances 0.1.2.1 (LICENSE)
 ================================================================================
 Copyright 2012-2016 Edward Kmett
 
@@ -2773,40 +3265,6 @@ HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
 STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
 ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
-
-================================================================================
-Shipped by: integer-conversion 0.1.0.1 (LICENSE)
-================================================================================
-Copyright (c) 2023, Oleg Grenrus
-
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-    * Redistributions of source code must retain the above copyright
-      notice, this list of conditions and the following disclaimer.
-
-    * Redistributions in binary form must reproduce the above
-      copyright notice, this list of conditions and the following
-      disclaimer in the documentation and/or other materials provided
-      with the distribution.
-
-    * Neither the name of Oleg Grenrus nor the names of other
-      contributors may be used to endorse or promote products derived
-      from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 Shipped by: integer-gmp 1.1 (LICENSE)
@@ -2843,7 +3301,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: integer-logarithms 1.0.3.1 (LICENSE)
+Shipped by: integer-logarithms 1.0.5 (LICENSE)
 ================================================================================
 Copyright (c) 2011 Daniel Fischer, 2017 Oleg Grenrus
 
@@ -2983,34 +3441,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Shipped by: libyaml 0.1.2 (libyaml_src/LICENSE)
+Shipped by: lpeg 1.1.0.1 (LICENSE)
 ================================================================================
-Copyright (c) 2017-2019 Ingy döt Net
-Copyright (c) 2006-2016 Kirill Simonov
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-================================================================================
-Shipped by: lpeg 1.1.0 (LICENSE)
-================================================================================
-Copyright © 2007-2019 Lua.org, PUC-Rio.
-Copyright © 2021-2023 Albert Krewinkel
+Copyright © 2007-2023 Lua.org, PUC-Rio.
+Copyright © 2021-2026 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the
@@ -3032,37 +3466,31 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: memory 0.18.0 (LICENSE)
+Shipped by: lua 2.3.4 (LICENSE)
 ================================================================================
-Copyright (c) 2015-2018 Vincent Hanquez <vincent@snarc.org>
-Copyright (c) 2017-2018 Nicolas Di Prima <nicolas@primetype.co.uk>
+Copyright © 1994-2023 Lua.org, PUC-Rio.
+Copyright © 2007-2012 Gracjan Polak
+Copyright © 2012-2015 Ömer Sinan Ağacan
+Copyright © 2016-2024 Albert Krewinkel
 
-All rights reserved.
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
 
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
 
-1. Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
-3. Neither the name of the author nor the names of his contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS AS IS'' AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-SUCH DAMAGE.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 Shipped by: mmorph 1.2.0 (LICENSE)
@@ -3127,7 +3555,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: mono-traversable 1.0.15.3 (LICENSE)
+Shipped by: mono-traversable 1.0.21.0 (LICENSE)
 ================================================================================
 Copyright (c) 2013 Michael Snoyman, http://www.fpcomplete.com/
 
@@ -3151,7 +3579,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: network 3.1.4.0 (LICENSE), network-uri 2.6.4.2 (LICENSE)
+Shipped by: network 3.2.12.0 (LICENSE), network-uri 2.6.4.2 (LICENSE)
 ================================================================================
 Copyright (c) 2002-2010, The University Court of the University of Glasgow.
 Copyright (c) 2007-2010, Johan Tibell
@@ -3184,7 +3612,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 
 ================================================================================
-Shipped by: network-byte-order 0.1.7 (LICENSE)
+Shipped by: network-byte-order 0.1.9 (LICENSE)
 ================================================================================
 Copyright (c) 2017, Kazu Yamamoto
 
@@ -3218,7 +3646,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: network-control 0.0.2 (LICENSE)
+Shipped by: network-control 0.1.7 (LICENSE)
 ================================================================================
 Copyright (c) 2023, IIJ Innovation Institute Inc.
 All rights reserved.
@@ -3285,7 +3713,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: ordered-containers 0.2.3 (LICENSE)
+Shipped by: ordered-containers 0.2.5 (LICENSE)
 ================================================================================
 Copyright (c) 2016, Daniel Wagner
 
@@ -3319,11 +3747,11 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: pandoc-lua-marshal 0.2.2 (LICENSE)
+Shipped by: pandoc-lua-marshal 0.3.3 (LICENSE)
 ================================================================================
 MIT License
 
-Copyright (c) 2021 Albert Krewinkel
+Copyright (c) 2021-2026 Albert Krewinkel
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -3344,7 +3772,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Shipped by: pandoc-types 1.23.1 (LICENSE)
+Shipped by: pandoc-types 1.23.1.2 (LICENSE)
 ================================================================================
 Copyright (c) 2006-2023, John MacFarlane
 
@@ -3378,7 +3806,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: parsec 3.1.16.1 (LICENSE)
+Shipped by: parsec 3.1.18.0 (LICENSE)
 ================================================================================
 Copyright 1999-2000, Daan Leijen; 2007, Paolo Martini. All rights reserved.
 
@@ -3401,37 +3829,6 @@ or profits; or business interruption) however caused and on any theory of
 liability, whether in contract, strict liability, or tort (including
 negligence or otherwise) arising in any way out of the use of this software,
 even if advised of the possibility of such damage.
-
-================================================================================
-Shipped by: pem 0.2.4 (LICENSE)
-================================================================================
-Copyright (c) 2010-2018 Vincent Hanquez <vincent@snarc.org>
-
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-1. Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
-3. Neither the name of the author nor the names of his contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-SUCH DAMAGE.
 
 ================================================================================
 Shipped by: pretty 1.1.3.6 (LICENSE)
@@ -3477,30 +3874,7 @@ DAMAGE.
 -----------------------------------------------------------------------------
 
 ================================================================================
-Shipped by: pretty-show 1.10 (LICENSE)
-================================================================================
-Copyright (c) 2008 Iavor S. Diatchki
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-================================================================================
-Shipped by: prettyprinter 1.7.1 (LICENSE.md), prettyprinter-ansi-terminal 1.1.3 (LICENSE.md)
+Shipped by: prettyprinter 1.7.2 (LICENSE.md), prettyprinter-ansi-terminal 1.1.3 (LICENSE.md)
 ================================================================================
 Copyright 2008, Daan Leijen and Max Bolingbroke, 2016 David Luposchainsky. All
 rights reserved.
@@ -3527,7 +3901,7 @@ in any way out of the use of this software, even if advised of the possibility
 of such damage.
 
 ================================================================================
-Shipped by: primitive 0.8.0.0 (LICENSE)
+Shipped by: primitive 0.9.1.0 (LICENSE)
 ================================================================================
 Copyright (c) 2008-2009, Roman Leshchinskiy
 All rights reserved.
@@ -3561,7 +3935,7 @@ DAMAGE.
 
 
 ================================================================================
-Shipped by: process 1.6.17.0 (LICENSE)
+Shipped by: process 1.6.26.1 (LICENSE)
 ================================================================================
 This library (libraries/process) is derived from code from two
 sources: 
@@ -3628,7 +4002,74 @@ Haskell 98", is distributed under the following license:
 -----------------------------------------------------------------------------
 
 ================================================================================
-Shipped by: recv 0.1.0 (LICENSE)
+Shipped by: quote-quot 0.2.2.0 (LICENSE)
+================================================================================
+Copyright Andrew Lelechenko (c) 2020-2022
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * Neither the name of Andrew Lelechenko nor the names of other
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: ram 0.22.1 (LICENSE)
+================================================================================
+Copyright (c) 2015-2018 Vincent Hanquez <vincent@snarc.org>
+Copyright (c) 2017-2018 Nicolas Di Prima <nicolas@primetype.co.uk>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the author nor the names of his contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+================================================================================
+Shipped by: recv 0.1.3 (LICENSE)
 ================================================================================
 Copyright (c) 2022, Internet Initiative Japan Inc.
 All rights reserved.
@@ -3661,7 +4102,7 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: regex-base 0.94.0.2 (LICENSE)
+Shipped by: regex-base 0.94.0.3 (LICENSE)
 ================================================================================
 Copyright (c) 2007, Christopher Kuklewicz
 All rights reserved.
@@ -3676,9 +4117,9 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: regex-tdfa 1.3.2.2 (LICENSE)
+Shipped by: regex-tdfa 1.3.2.7 (LICENSE)
 ================================================================================
-This modile is under this "3 clause" BSD license:
+This module is under this "3 clause" BSD license:
 
 Copyright (c) 2007-2009, Christopher Kuklewicz
 All rights reserved.
@@ -3726,9 +4167,9 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: safe 0.3.19 (LICENSE)
+Shipped by: safe 0.3.21 (LICENSE)
 ================================================================================
-Copyright Neil Mitchell 2007-2020.
+Copyright Neil Mitchell 2007-2024.
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
@@ -3760,31 +4201,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: safe-exceptions 0.1.7.4 (LICENSE)
-================================================================================
-Copyright (c) 2016 FP Complete
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-================================================================================
-Shipped by: scientific 0.3.7.0 (LICENSE)
+Shipped by: scientific 0.3.10.0 (LICENSE)
 ================================================================================
 Copyright (c) 2013, Bas van Dijk
 
@@ -3818,7 +4235,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: semialign 1.3 (LICENSE), these 1.2 (LICENSE)
+Shipped by: semialign 1.4 (LICENSE), these 1.2.1 (LICENSE)
 ================================================================================
 Copyright (c) 2012, C. McCann, 2015-2019 Oleg Grenrus
 
@@ -3852,7 +4269,41 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: servant 0.20.1 (LICENSE), servant-server 0.20 (LICENSE)
+Shipped by: serialise 0.2.6.1 (LICENSE.txt)
+================================================================================
+Copyright (c) 2017, Duncan Coutts
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * Neither the name of Duncan Coutts nor the names of other
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: servant 0.20.3.0 (LICENSE), servant-server 0.20.3.0 (LICENSE)
 ================================================================================
 Copyright (c) 2014-2016, Zalora South East Asia Pte Ltd, 2016-2018 Servant Contributors
 
@@ -3886,7 +4337,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: singleton-bool 0.1.7 (LICENSE)
+Shipped by: singleton-bool 0.1.8 (LICENSE)
 ================================================================================
 Copyright (c) 2016, Oleg Grenrus
 
@@ -3920,7 +4371,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: skylighting 0.14.1 (LICENSE)
+Shipped by: skylighting 0.15.0.1 (LICENSE)
 ================================================================================
              GNU GENERAL PUBLIC LICENSE
                 Version 2, June 1991
@@ -4263,7 +4714,7 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 
 ================================================================================
-Shipped by: skylighting-core 0.14.1 (LICENSE), skylighting-format-ansi 0.1 (LICENSE), skylighting-format-blaze-html 0.1.1.1 (LICENSE), skylighting-format-latex 0.1 (LICENSE)
+Shipped by: skylighting-core 0.15.0.1 (LICENSE), skylighting-format-ansi 0.1 (LICENSE), skylighting-format-blaze-html 0.1.2.2 (LICENSE), skylighting-format-latex 0.1 (LICENSE), skylighting-format-typst 0.1 (LICENSE)
 ================================================================================
 Copyright (c) 2016-2018, John MacFarlane.
 All rights reserved.
@@ -4331,38 +4782,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: socks 0.6.1 (LICENSE)
-================================================================================
-Copyright (c) 2010-2019 Vincent Hanquez <vincent@snarc.org>
-
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-1. Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
-3. Neither the name of the author nor the names of his contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-SUCH DAMAGE.
-
-================================================================================
-Shipped by: some 1.0.6 (LICENSE)
+Shipped by: some 1.1 (LICENSE)
 ================================================================================
 Copyright (c) 2019 Oleg Grenrus, James Cook
 
@@ -4396,38 +4816,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: sop-core 0.5.0.2 (LICENSE)
-================================================================================
-Copyright (c) 2014-2015, Well-Typed LLP, Edsko de Vries, Andres Löh
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice,
-   this list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-================================================================================
-Shipped by: split 0.2.4 (LICENSE)
+Shipped by: split 0.2.5.1 (LICENSE)
 ================================================================================
 Copyright (c) 2008 Brent Yorgey, Louis Wasserman
 
@@ -4458,7 +4847,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 
 ================================================================================
-Shipped by: stm 2.5.1.0 (LICENSE), unix 2.8.1.0 (LICENSE)
+Shipped by: stm 2.5.3.1 (LICENSE), unix 2.8.7.0 (LICENSE)
 ================================================================================
 The Glasgow Haskell Compiler License
 
@@ -4493,7 +4882,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 
 ================================================================================
-Shipped by: streaming-commons 0.2.2.6 (LICENSE)
+Shipped by: streaming-commons 0.2.3.1 (LICENSE)
 ================================================================================
 The MIT License (MIT)
 
@@ -4518,7 +4907,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Shipped by: strict 0.5 (LICENSE)
+Shipped by: strict 0.5.1 (LICENSE)
 ================================================================================
 Copyright (c) Roman Leshchinskiy 2006-2007
 
@@ -4548,41 +4937,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 
 ================================================================================
-Shipped by: string-conversions 0.4.0.1 (LICENSE)
-================================================================================
-Copyright (c) 2012, Sönke Hahn
-
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-    * Redistributions of source code must retain the above copyright
-      notice, this list of conditions and the following disclaimer.
-
-    * Redistributions in binary form must reproduce the above
-      copyright notice, this list of conditions and the following
-      disclaimer in the documentation and/or other materials provided
-      with the distribution.
-
-    * Neither the name of Sönke Hahn nor the names of other
-      contributors may be used to endorse or promote products derived
-      from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-================================================================================
-Shipped by: syb 0.7.2.4 (LICENSE)
+Shipped by: syb 0.7.4 (LICENSE)
 ================================================================================
 This library (libraries/syb) is derived from code from several
 sources: 
@@ -4669,7 +5024,7 @@ the following license:
 -----------------------------------------------------------------------------
 
 ================================================================================
-Shipped by: tagged 0.8.8 (LICENSE)
+Shipped by: tagged 0.8.11 (LICENSE)
 ================================================================================
 Copyright (c) 2009-2015 Edward Kmett
 All rights reserved.
@@ -4737,7 +5092,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: template-haskell 2.20.0.0 (LICENSE)
+Shipped by: template-haskell 2.23.0.0 (LICENSE)
 ================================================================================
 
 The Glasgow Haskell Compiler License
@@ -4774,6 +5129,36 @@ DAMAGE.
 
 
 ================================================================================
+Shipped by: template-haskell-lift 0.1.0.0 (LICENSE)
+================================================================================
+Copyright (c) 2025, template-haskell-lift contributors
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the
+   distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
 Shipped by: temporary 1.3 (LICENSE)
 ================================================================================
 Copyright
@@ -4805,7 +5190,7 @@ IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISI
 OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: texmath 0.12.8.6 (LICENSE)
+Shipped by: texmath 0.13.3.5 (LICENSE)
 ================================================================================
             GNU GENERAL PUBLIC LICENSE
                Version 2, June 1991
@@ -5149,7 +5534,7 @@ library.  If this is what you want to do, use the GNU Library General
 Public License instead of this License.
 
 ================================================================================
-Shipped by: text 2.0.2 (LICENSE)
+Shipped by: text 2.1.3 (LICENSE)
 ================================================================================
 Copyright (c) 2008-2009, Tom Harper
 All rights reserved.
@@ -5165,6 +5550,66 @@ are met:
       copyright notice, this list of conditions and the following
       disclaimer in the documentation and/or other materials provided
       with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: text-builder-core 0.1.1.3 (LICENSE)
+================================================================================
+Copyright (c) 2022, Nikita Volkov
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+================================================================================
+Shipped by: text-builder-linear 0.1.4 (LICENSE)
+================================================================================
+Copyright Andrew Lelechenko (c) 2022
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * Neither the name of Andrew Lelechenko nor the names of other
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
 "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
@@ -5196,7 +5641,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ================================================================================
-Shipped by: text-iso8601 0.1 (LICENSE)
+Shipped by: text-iso8601 0.1.1.2 (LICENSE)
 ================================================================================
 Copyright (c) 2023 Oleg Grenrus
 
@@ -5230,7 +5675,7 @@ ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: text-short 0.1.5 (LICENSE)
+Shipped by: text-short 0.1.6.1 (LICENSE)
 ================================================================================
 Copyright (c) 2017, Herbert Valerio Riedel
 
@@ -5264,7 +5709,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: th-abstraction 0.5.0.0 (LICENSE)
+Shipped by: th-abstraction 0.7.2.0 (LICENSE)
 ================================================================================
 Copyright (c) 2017-2020 Eric Mertens
 
@@ -5748,7 +6193,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: time-compat 1.9.6.1 (LICENSE)
+Shipped by: time-compat 1.9.9 (LICENSE)
 ================================================================================
 Copyright (c) 2019 time contibutors, Oleg Grenrus
 
@@ -5782,7 +6227,38 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: tls 1.9.0 (LICENSE)
+Shipped by: time-hourglass 0.3.0 (LICENSE)
+================================================================================
+Copyright (c) 2014 Vincent Hanquez <vincent@snarc.org>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the author nor the names of his contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+================================================================================
+Shipped by: tls 2.5.1 (LICENSE)
 ================================================================================
 Copyright (c) 2010-2015 Vincent Hanquez <vincent@snarc.org>
 
@@ -5813,7 +6289,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 
 ================================================================================
-Shipped by: toml-parser 1.3.1.1 (LICENSE)
+Shipped by: toml-parser 2.0.2.0 (LICENSE)
 ================================================================================
 Copyright (c) 2023 Eric Mertens
 
@@ -5830,7 +6306,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ================================================================================
-Shipped by: transformers-base 0.4.6 (LICENSE)
+Shipped by: transformers-base 0.4.6.1 (LICENSE)
 ================================================================================
 Copyright (c) 2011, Mikhail Vorozhtsov, Bas van Dijk
 All rights reserved.
@@ -5929,7 +6405,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: typst 0.5 (LICENSE)
+Shipped by: typst 0.12.1 (LICENSE)
 ================================================================================
 Copyright (c) 2023, John MacFarlane
 
@@ -5963,31 +6439,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: typst-symbols 0.1.5 (LICENSE)
-================================================================================
-Copyright (c) 2023 John MacFarlane
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be included
-in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-================================================================================
-Shipped by: unicode-collation 0.1.3.5 (LICENSE)
+Shipped by: unicode-collation 0.1.3.7 (LICENSE)
 ================================================================================
 BSD 2-Clause License
 
@@ -6040,7 +6492,7 @@ https://dev.perl.org/licenses/artistic.html
 
 
 ================================================================================
-Shipped by: unicode-data 0.4.0.1 (LICENSE)
+Shipped by: unicode-data 0.9.0 (LICENSE)
 ================================================================================
 
                                  Apache License
@@ -6293,7 +6745,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: unicode-data 0.4.0.1 (NOTICE)
+Shipped by: unicode-data 0.9.0 (NOTICE)
 ================================================================================
 unicode-data
 Copyright 2020 Composewell Technologies and Contributors
@@ -6406,7 +6858,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: unliftio 0.2.25.0 (LICENSE), unliftio-core 0.2.1.0 (LICENSE)
+Shipped by: unliftio-core 0.2.1.0 (LICENSE)
 ================================================================================
 Copyright (c) 2017 FP Complete
 
@@ -6430,7 +6882,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: unordered-containers 0.2.19.1 (LICENSE)
+Shipped by: unordered-containers 0.2.21 (LICENSE)
 ================================================================================
 Copyright (c) 2010, Johan Tibell
 
@@ -6492,7 +6944,7 @@ Shipped by: utf8-string 1.0.2 (LICENSE)
 * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: uuid-types 1.0.5.1 (LICENSE)
+Shipped by: uuid-types 1.0.6.1 (LICENSE)
 ================================================================================
 Copyright (c) 2008, Antoine Latter
 
@@ -6524,7 +6976,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: vault 0.3.1.5 (LICENSE)
+Shipped by: vault 0.3.2.0 (LICENSE)
 ================================================================================
 Copyright (c)2011, Heinrich Apfelmus
 
@@ -6558,7 +7010,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: vector 0.13.1.0 (LICENSE), vector-stream 0.1.0.0 (LICENSE)
+Shipped by: vector 0.13.2.0 (LICENSE), vector-stream 0.1.0.1 (LICENSE)
 ================================================================================
 Copyright (c) 2008-2012, Roman Leshchinskiy
               2020-2022, Alexey Kuleshevich
@@ -6594,7 +7046,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 
 ================================================================================
-Shipped by: vector-algorithms 0.9.0.1 (LICENSE)
+Shipped by: vector-algorithms 0.9.1.0 (LICENSE)
 ================================================================================
 Copyright (c) 2015 Dan Doel
 Copyright (c) 2015 Tim Baumann
@@ -6689,7 +7141,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: witherable 0.4.2 (LICENSE)
+Shipped by: witherable 0.5 (LICENSE)
 ================================================================================
 Copyright (c) 2014, Fumiaki Kinoshita
 
@@ -6723,7 +7175,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: word8 0.1.3 (LICENSE)
+Shipped by: word8 0.1.4 (LICENSE)
 ================================================================================
 Copyright (c) 2012, IIJ Innovation Institute Inc.
 All rights reserved.
@@ -6791,7 +7243,7 @@ POSSIBILITY OF SUCH DAMAGE.
 ~                          
 
 ================================================================================
-Shipped by: xml-conduit 1.9.1.3 (LICENSE)
+Shipped by: xml-conduit 1.10.1.0 (LICENSE)
 ================================================================================
 Copyright 2010, Suite Solutions. All rights reserved.
 
@@ -6841,7 +7293,41 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Shipped by: zip-archive 0.4.3 (LICENSE)
+Shipped by: yamlet 1.0.0.1 (LICENSE), yamlet-aeson 1.0.0.1 (LICENSE)
+================================================================================
+Copyright (c) 2026, Andrzej Rybczak
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * Neither the name of Andrzej Rybczak nor the names of other
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Shipped by: zip-archive 0.5 (LICENSE)
 ================================================================================
 zip-archive - Haskell library
 Copyright (c) 2008-2012, John MacFarlane (jgm@berkeley.edu)
@@ -6875,7 +7361,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Shipped by: zlib 0.6.3.0 (LICENSE)
+Shipped by: zlib 0.7.1.1 (LICENSE)
 ================================================================================
 Copyright (c) 2006-2016, Duncan Coutts
 All rights reserved.
@@ -6903,7 +7389,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-GHC 9.6.3 (BSD-3-Clause), the compiler and the runtime system its programs carry: LICENSE at tag ghc-9.6.3-release
+GHC 9.10.3 (BSD-3-Clause), the compiler and the runtime system its programs carry: LICENSE at tag ghc-9.10.3-release
 ================================================================================
 The Glasgow Haskell Compiler License
 
@@ -7762,13 +8248,13 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-zlib 1.2.13 (Zlib), linked statically (the programs carry "inflate 1.2.13"): LICENSE
+zlib 1.3.2 (Zlib), linked statically (the programs carry "inflate 1.3.2"): LICENSE
 ================================================================================
 LICENSE
 ----------------------------------------
 Copyright notice:
 
- (C) 1995-2022 Jean-loup Gailly and Mark Adler
+ (C) 1995-2026 Jean-loup Gailly and Mark Adler
 
   This software is provided 'as-is', without any express or implied
   warranty.  In no event will the authors be held liable for any damages
@@ -7815,7 +8301,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-GCC runtime library (GPL-3.0-or-later WITH GCC-exception-3.1), libgcc of GCC 12.2.1: COPYING3 at tag releases/gcc-12.2.0
+GCC runtime library (GPL-3.0-or-later WITH GCC-exception-3.1), libgcc of GCC 15.2.0: COPYING3 at tag releases/gcc-15.2.0
 ================================================================================
                     GNU GENERAL PUBLIC LICENSE
                        Version 3, 29 June 2007
@@ -8493,7 +8979,7 @@ Public License instead of this License.  But first, please read
 <http://www.gnu.org/philosophy/why-not-lgpl.html>.
 
 ================================================================================
-GCC runtime library exception 3.1: COPYING.RUNTIME at tag releases/gcc-12.2.0
+GCC runtime library exception 3.1: COPYING.RUNTIME at tag releases/gcc-15.2.0
 ================================================================================
 GCC RUNTIME LIBRARY EXCEPTION
 

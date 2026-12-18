@@ -1,19 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { pandocEngineUnavailable, pandocReader, pandocWriter } from '../lib/conversions/pandoc-pairs';
+import { pandocEngineUnavailable, pandocReader, pandocWriter, withDeferredFootnoteMacros } from '../lib/conversions/pandoc-pairs';
 import { stageTimeoutMs } from '../lib/conversions/job-time';
 import { safeOutputStem } from '../lib/conversions/page-range';
 import { sourceBytesAsText } from '../lib/conversions/office/text-source';
 import { endOfRun, recordEngineOutput } from '../lib/engine-output';
 import { launchSandboxedBinary, type LaunchedExecutionOptions } from '../lib/security/sandbox-launcher';
-import { OUTPUT_READ_FLAGS, sandboxOutputSize } from '../lib/security/sandbox-output';
+import { OUTPUT_READ_FLAGS, readSandboxOutput, sandboxOutputSize, writeSandboxOutput } from '../lib/security/sandbox-output';
 import { ConversionFailedError, CpuTaskTimeoutError, InvalidConversionOutputError, PayloadLimitError } from '../lib/types';
 import { rethrowSandboxUnavailable, SandboxedBufferLimitError, SandboxedMemoryLimitError, SandboxedProcessError, SandboxedTimeoutError } from './sandbox';
 import { createConversionResult, handOffOutput, readRawInputBuffer, withSandboxDir } from './worker-output';
 import type { WorkerConversionResult, WorkerEngineOptions, WorkerVfsPayload } from './worker-types';
 
 /**
- * Markdown, plain text and HTML to LaTeX, and Markdown to reStructuredText, written by pandoc 3.1.11 (GPL-2.0-or-later, the pinned
+ * Markdown, plain text and HTML to LaTeX, and Markdown to reStructuredText, written by pandoc 3.14 (GPL-2.0-or-later, the pinned
  * release program run unmodified as a separate sandboxed process; nothing of pandoc is copied or linked). The reference converts the
  * same pairs with the same version; its formats list gives no option for HTML or plain text and the Markdown flavour only for Markdown,
  * so the program runs with its defaults: `--from markdown-citations` for Markdown and plain text (pandoc reads a `.txt` file as Markdown; the
@@ -108,6 +108,46 @@ function assertTextOutput(outputPath: string, src: string, tgt: string): void {
   if (head.includes(0)) throw new InvalidConversionOutputError(src, tgt);
 }
 
+const DEFERRED_FOOTNOTE_MARKER = '\\pandocfootnote';
+const DEFERRED_FOOTNOTE_SCAN_CHUNK = 64 * 1024;
+
+/** Whether the regular file at `outputPath` holds the bytes of `needle`, read in chunks with the flags of `assertTextOutput`. */
+function outputContains(outputPath: string, needle: string, size: number): boolean {
+  const wanted = Buffer.from(needle, 'latin1');
+  const window = Buffer.alloc(DEFERRED_FOOTNOTE_SCAN_CHUNK);
+  const descriptor = fs.openSync(outputPath, OUTPUT_READ_FLAGS);
+  try {
+    let carry = 0;
+    let position = 0;
+    while (position < size) {
+      const read = fs.readSync(descriptor, window, carry, DEFERRED_FOOTNOTE_SCAN_CHUNK - carry, position);
+      if (read === 0) break;
+      position += read;
+      const filled = carry + read;
+      if (window.subarray(0, filled).includes(wanted)) return true;
+      carry = Math.min(wanted.length - 1, filled);
+      window.copy(window, 0, filled - carry, filled);
+    }
+    return false;
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+/**
+ * pandoc 3.14 writes a footnote inside a table, a caption or a definition-list item with `\pandocfootnotemark` and `\pandocfootnotetext`,
+ * whose definitions its default template puts in the preamble. The output is a fragment, so the definition block is put before it when the
+ * file uses the macros (see `withDeferredFootnoteMacros`); output without them, and every other target, is left as pandoc wrote it.
+ */
+function ensureDeferredFootnoteMacros(outputPath: string, tgt: string): void {
+  if (tgt !== 'tex') return;
+  const size = sandboxOutputSize(outputPath);
+  if (size === null || !outputContains(outputPath, DEFERRED_FOOTNOTE_MARKER, size)) return;
+  const written = readSandboxOutput(outputPath).toString('utf-8');
+  const withDefinitions = withDeferredFootnoteMacros(written);
+  if (withDefinitions !== written) writeSandboxOutput(outputPath, withDefinitions);
+}
+
 /**
  * Writes the source as LaTeX or reStructuredText with pandoc. The declared source format is checked against its bytes first (`assertNotSpoofed`).
  * `program` is the pandoc the worker found, or null when it is not installed: the pair then fails with an unavailable engine, before the source is
@@ -141,6 +181,7 @@ export async function convertWithPandoc(request: PandocRequest, program: string 
       throw toPandocError(err, request, limitMs);
     }
     assertTextOutput(outputPath, src, tgt);
+    ensureDeferredFootnoteMacros(outputPath, tgt);
     const persistedPath = await handOffOutput(outputPath, tgt, options, Buffer.isBuffer(input) ? undefined : input);
     return createConversionResult(persistedPath, tgt, safeOutputStem(originalFilename), 'native-pandoc', Date.now() - startTime);
   });

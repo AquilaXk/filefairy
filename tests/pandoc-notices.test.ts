@@ -50,16 +50,16 @@ function blocks(): Array<{ heading: string; text: string }> {
 
 describe('the package list of the pandoc program', () => {
   it('names each package once, in order, with a digest and an origin, and not the pandoc packages themselves', () => {
-    expect(lock.length).toBe(219);
-    expect(lock.filter((entry) => entry.origin === 'binary')).toHaveLength(187);
-    expect(lock.filter((entry) => entry.origin === 'plan')).toHaveLength(28);
+    expect(lock.length).toBe(234);
+    expect(lock.filter((entry) => entry.origin === 'binary')).toHaveLength(200);
+    expect(lock.filter((entry) => entry.origin === 'plan')).toHaveLength(30);
     expect(lock.filter((entry) => entry.origin === 'ghc').map((entry) => entry.name)).toEqual(['base', 'ghc-bignum', 'ghc-prim', 'template-haskell']);
     expect(lock.filter((entry) => /^pandoc(-|$)/.test(entry.name) && entry.name !== 'pandoc-types' && entry.name !== 'pandoc-lua-marshal')).toEqual([]);
   });
 
   it('contains the packages the release programs are known to link', () => {
     const names = new Set(lock.map((entry) => `${entry.name} ${entry.version}`));
-    for (const known of ['aeson 2.1.2.1', 'citeproc 0.8.1', 'commonmark 0.2.4.1', 'lua 2.3.1', 'lpeg 1.1.0', 'texmath 0.12.8.6', 'skylighting 0.14.1', 'zlib 0.6.3.0', 'integer-gmp 1.1', 'text 2.0.2', 'tls 1.9.0', 'warp 3.3.31', 'xml 1.3.14']) {
+    for (const known of ['aeson 2.3.2.0', 'citeproc 0.14.2', 'commonmark 0.3.2', 'lua 2.3.4', 'lpeg 1.1.0.1', 'texmath 0.13.3.5', 'skylighting 0.15.0.1', 'zlib 0.7.1.1', 'integer-gmp 1.1', 'text 2.1.3', 'tls 2.5.1', 'warp 3.4.21', 'xml 1.3.14']) {
       expect(names.has(known), known).toBe(true);
     }
     expect(lock.find((entry) => entry.name === 'text-conversions')?.origin).toBe('plan');
@@ -79,7 +79,7 @@ describe('the package list of the pandoc program', () => {
 
   it('is fetched from Hackage by package and version', () => {
     expect(archiveUrl({ name: 'aeson', version: '2.1.2.1' })).toBe('https://hackage.haskell.org/package/aeson-2.1.2.1/aeson-2.1.2.1.tar.gz');
-    expect(fs.readFileSync(LOCK_FILE, 'utf8')).toMatch(/^# The Haskell packages statically linked into the pinned pandoc 3\.1\.11 release programs/);
+    expect(fs.readFileSync(LOCK_FILE, 'utf8')).toMatch(/^# The Haskell packages statically linked into the pinned pandoc 3\.14 release programs/);
   });
 });
 
@@ -89,6 +89,11 @@ describe('reading the unit ids of a release program', () => {
   it('finds the packages with a hashed unit id and the libraries of GHC with a plain one, once each', () => {
     const program = Buffer.from(`\0aeson-2.1.2.1-${hash}:Data.Aeson\0hslua-module-text-1.1.0.1-${hash}\0aeson-2.1.2.1-${hash}\0text-2.0.2\0integer-gmp-1.1\0not-a-package-1.0\0copyleft-next-0.3.0\0`, 'latin1');
     expect(binaryPackages(program)).toEqual(['aeson 2.1.2.1', 'hslua-module-text 1.1.0.1', 'integer-gmp 1.1', 'text 2.0.2']);
+  });
+
+  it('finds a package whose name starts with a capital letter, and the in-place unit ids of a GHC build, without the amd64 program', () => {
+    const program = Buffer.from(`\0QuickCheck-2.18.0.0-${hash}\0JuicyPixels-3.3.9-${hash}:Codec.Picture\0text-2.1.3-inplace\0os-string-2.0.7-inplace:System.OsString\0pandoc-3.14-inplace\0array-0.5.8.0-inplace\0`, 'latin1');
+    expect(binaryPackages(program)).toEqual(['JuicyPixels 3.3.9', 'QuickCheck 2.18.0.0', 'array 0.5.8.0', 'os-string 2.0.7', 'text 2.1.3']);
   });
 
   it('does not take a longer name for the library of GHC it ends with, or a prefix of a hash for the whole', () => {
@@ -180,7 +185,7 @@ describe('reading the licence texts of a Hackage source archive', () => {
 describe('the third-party notices of the pandoc program', () => {
   it('name every package of the list, in its order, and carry the program commit the list belongs to', () => {
     expect(listedPackages()).toEqual(lock.map((entry) => `${entry.name} ${entry.version}`));
-    expect(noticesText).toContain(`commit ${PANDOC_COMMIT} with GHC 9.6.3`);
+    expect(noticesText).toContain(`commit ${PANDOC_COMMIT} with GHC 9.10.3`);
     expect(PANDOC_COMMIT).toBe(pin('PANDOC_COMMIT'));
   });
 
@@ -199,26 +204,26 @@ describe('the third-party notices of the pandoc program', () => {
         .filter(({ heading }) => heading.startsWith('Shipped by: ') && heading.includes(`${name} (`))
         .map(({ text }) => text)
         .join('\n');
-    expect(textOf('aeson 2.1.2.1')).toMatch(/Copyright/);
-    expect(textOf('lua 2.3.1')).toContain('Copyright © 1994-2022 Lua.org, PUC-Rio.');
+    expect(textOf('aeson 2.3.2.0')).toMatch(/Copyright/);
+    expect(textOf('lua 2.3.4')).toContain('Copyright © 1994-2023 Lua.org, PUC-Rio.');
     expect(textOf('libyaml 0.1.2')).toContain('Copyright (c) 2006-2016 Kirill Simonov');
-    expect(textOf('digest 0.0.2.0')).toContain('Copyright 2017, The CRC32C Authors.');
-    expect(textOf('texmath 0.12.8.6')).toContain('GNU GENERAL PUBLIC LICENSE');
-    expect(textOf('unicode-data 0.4.0.1')).toContain('Apache License');
+    expect(textOf('digest 0.0.2.1')).toContain('Copyright 2017, The CRC32C Authors.');
+    expect(textOf('texmath 0.13.3.5')).toContain('GNU GENERAL PUBLIC LICENSE');
+    expect(textOf('unicode-data 0.9.0')).toContain('Apache License');
   });
 
   it('carry the licences of GHC and its runtime, musl libc, GNU MP, zlib, libffi and the GCC runtime library, each from a pinned source', () => {
     expect(TOOLCHAIN_TEXTS.map(({ source }) => source.sha256)).toHaveLength(7);
     for (const { source } of TOOLCHAIN_TEXTS) expect(source.sha256).toMatch(/^[0-9a-f]{64}$/);
     const headings = blocks().map(({ heading }) => heading);
-    for (const start of ['GHC 9.6.3 ', 'musl libc ', 'GNU MP ', 'zlib 1.2.13 ', 'libffi ', 'GCC runtime library ', 'GCC runtime library exception ']) {
+    for (const start of ['GHC 9.10.3 ', 'musl libc ', 'GNU MP ', 'zlib 1.3.2 ', 'libffi ', 'GCC runtime library ', 'GCC runtime library exception ']) {
       expect(headings.some((heading) => heading.startsWith(start)), start).toBe(true);
     }
     expect(noticesText).toContain('The Glasgow Haskell Compiler License');
     expect(noticesText).toContain('musl as a whole is licensed under the following standard MIT license:');
     expect(noticesText).toContain('The GNU MP Library is free software');
     expect(noticesText).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
-    expect(noticesText).toContain('(C) 1995-2022 Jean-loup Gailly and Mark Adler');
+    expect(noticesText).toContain('(C) 1995-2026 Jean-loup Gailly and Mark Adler');
     expect(noticesText).toContain('libffi - Copyright (c)');
     expect(noticesText).toContain('GCC RUNTIME LIBRARY EXCEPTION');
   });

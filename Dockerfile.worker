@@ -193,8 +193,8 @@ RUN /tmp/install-oxipng.sh /opt/oxipng
 # ==============================================================================
 # The four pairs md to tex and rst, html to tex and txt to tex (entry 310). pandoc is GPL-2.0-or-later; the program is the project's own
 # statically linked release for this architecture, pinned by SHA-256 in scripts/install-pandoc.sh and used unmodified, as a separate sandboxed
-# process; nothing links it into the application and no code of it is copied. Debian ships a pandoc package of the same version that depends
-# on shared libraries and a data package; the pinned release is the program the reference runs. The image grows by about 160 MB: the program is
+# process; nothing links it into the application and no code of it is copied. Debian ships a pandoc package that depends
+# on shared libraries and a data package; the pinned release is the program the reference runs. The image grows by about 180 MB: the program is
 # one statically linked file. It carries its licence text, its copyright notice (which lists the libraries linked into it), the licence texts of
 # the Haskell packages and C libraries linked into it (scripts/pandoc-notices, checked by digest in the install script) and a note that
 # names the archive and its digest. Without it the four pairs answer 503.

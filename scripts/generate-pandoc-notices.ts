@@ -19,28 +19,30 @@ import {
  * what scripts/generate-vtracer-notices.ts does for Rust crates:
  * - the packages are listed in scripts/pandoc-notices/packages.lock with the SHA-256 of the Hackage source archive of each, and nothing
  *   else is built or run. The release programs are built with `cabal build` in a container and the repository ships no freeze file, so the
- *   list is read from the programs themselves: both carry the unit id of each package they link (`<package>-<version>-<hash>`), and
- *   `--verify-binary <pandoc>` prints them again for comparison with the lock. A package whose code is linked but leaves no unit id is
- *   added when a package of the list requires it outside any `if` of its library stanza (origin `plan`, at the Stackage LTS 22.0 version, the
- *   snapshot of GHC 9.6.3 that the versions of the programs match); this generator stops at a package of the list that requires another one
- *   the lock does not name;
+ *   list is read from the programs themselves: both carry the unit id of each package they link (`<package>-<version>-<hash>`, any initial
+ *   letter), and `--verify-binary <pandoc>` prints them again for comparison with the lock. A package whose code is linked but leaves no unit
+ *   id is added when a package of the list requires it outside any `if` of its library stanza (origin `plan`, at the Stackage snapshot of the
+ *   GHC that built the programs; the 3.14 programs are built with GHC 9.10.3, so the LTS 22.0 snapshot of GHC 9.6.3 no longer applies); this
+ *   generator stops at a package of the list that requires another one the lock does not name;
  * - each archive is checked against the digest of the lock, and only its LICENSE*, COPYING* and NOTICE* files, the files its `.cabal` names
  *   as `license-file`(s) and the licence texts of the C libraries it bundles (BUNDLED_TEXTS) are read, with the system `tar`, as data; an empty
  *   text, a member that is not a regular file and a package without a text stop it;
  * - identical texts are written once, with the packages that ship them.
  *
- * The C libraries and the compiler runtime that no Haskell package ships are pinned below: the GHC 9.6.3 licence (it covers the runtime
- * system), musl libc, GNU MP, zlib, libffi and the GCC runtime library, from the Alpine image that builds the programs (Makefile of the tagged
- * commit, `make debpkg`; the programs carry `GCC: (Alpine 12.2.1_git20220924-r10)`, `inflate 1.2.13` and `Lua 5.4.4`). Lua and libyaml are
- * bundled by the packages `lua` and `libyaml`.
+ * The C libraries and the compiler runtime that no Haskell package ships are pinned below: the GHC licence (it covers the runtime system),
+ * musl libc, GNU MP, zlib, libffi and the GCC runtime library, built in an Alpine image (Makefile of the tagged commit, `make debpkg`).
+ * Measured in the 3.14 release program (strings of the Linux arm64 binary): `GHC 9.10.3`, `ghc-9.10.3-inplace`, `Lua 5.4.8`,
+ * `inflate 1.3.2`, `GCC: (Alpine 15.2.0)` and `GCC: (Alpine 13.2.1_git20240309)`. The TOOLCHAIN_TEXTS pins below and the render() text
+ * still name the 3.1.11 versions (GHC 9.6.3, zlib 1.2.13, GCC 12.2.1, Lua 5.4.4); they must be re-pinned to texts of the measured versions
+ * before the notices are regenerated. Lua and libyaml are bundled by the packages `lua` and `libyaml`.
  *
  *   npx tsx scripts/generate-pandoc-notices.ts
  *   npx tsx scripts/generate-pandoc-notices.ts --verify-binary path/to/pandoc
  */
 
-export const PANDOC_VERSION = '3.1.11';
-/** The commit that tag 3.1.11 names. */
-export const PANDOC_COMMIT = 'c3038dcd54152c4e18e49db31676b79ee7cc29b2';
+export const PANDOC_VERSION = '3.14';
+/** The commit that tag 3.14 names. */
+export const PANDOC_COMMIT = '3dde36a9ddd68b8677397d9c59c891d9b8763b89';
 export const NOTICES_DIR = path.resolve(__dirname, 'pandoc-notices');
 export const NOTICES_FILE = path.join(NOTICES_DIR, 'THIRD-PARTY-NOTICES');
 export const LOCK_FILE = path.join(NOTICES_DIR, 'packages.lock');
@@ -76,10 +78,13 @@ export function parseLock(text: string): LockedPackage[] {
 
 export const readLock = (): LockedPackage[] => parseLock(fs.readFileSync(LOCK_FILE, 'utf8'));
 
-/** Libraries of GHC itself, whose unit ids carry no hash. */
-const GHC_LIBRARIES = ['array', 'binary', 'bytestring', 'containers', 'deepseq', 'directory', 'exceptions', 'filepath', 'ghc-boot-th', 'integer-gmp', 'mtl', 'parsec', 'pretty', 'process', 'stm', 'text', 'time', 'transformers', 'unix'];
-const HASHED_UNIT_ID = /(?<![A-Za-z0-9-])([a-z][A-Za-z0-9-]*)-(\d+(?:\.\d+)*)-[0-9a-f]{64}(?![0-9a-f])/g;
-const GHC_UNIT_ID = new RegExp(`(?<![A-Za-z0-9.-])(${GHC_LIBRARIES.join('|')})-(\\d+(?:\\.\\d+)*)(?![A-Za-z0-9.-])`, 'g');
+/**
+ * Libraries of GHC itself, whose unit ids carry no hash. The 3.14 programs are built with GHC 9.10.3, which also ships `os-string`; the
+ * libraries of that build carry the suffix `-inplace` (for example `text-2.1.3-inplace`), as do the program's own in-place packages.
+ */
+const GHC_LIBRARIES = ['array', 'binary', 'bytestring', 'containers', 'deepseq', 'directory', 'exceptions', 'filepath', 'ghc-boot-th', 'integer-gmp', 'mtl', 'os-string', 'parsec', 'pretty', 'process', 'stm', 'text', 'time', 'transformers', 'unix'];
+const HASHED_UNIT_ID = /(?<![A-Za-z0-9-])([A-Za-z][A-Za-z0-9-]*)-(\d+(?:\.\d+)*)-[0-9a-f]{64}(?![0-9a-f])/g;
+const GHC_UNIT_ID = new RegExp(`(?<![A-Za-z0-9.-])(${GHC_LIBRARIES.join('|')})-(\\d+(?:\\.\\d+)*)(?:-inplace)?(?![A-Za-z0-9.-])`, 'g');
 
 /** The `<package> <version>` of every unit id in a release program (read as latin1 text, so a byte is a character). */
 export function binaryPackages(program: Buffer): string[] {
@@ -145,6 +150,35 @@ const BUNDLED_TEXTS: Readonly<Record<string, readonly string[]>> = {
   libyaml: ['libyaml_src/LICENSE'],
 };
 
+
+const BSD_3_CLAUSE = `BSD 3-Clause License
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+`;
+
 export type PackageLicence = CrateLicence;
 
 const cabalOf = (name: string): string => `${name}.cabal`;
@@ -178,11 +212,16 @@ export function readPackageLicence(entry: { readonly name: string; readonly vers
     if (text.trim() === '') throw new Error(`${member} is empty`);
     return { file: label, text };
   });
+  if (texts.length === 0 && entry.name === 'erf' && license === 'BSD3') {
+    // erf declares BSD3 in its .cabal but ships no licence file; the canonical BSD-3-Clause text stands in for it.
+    texts.push({ file: 'BSD-3-Clause (declared in erf.cabal; no licence file ships)', text: BSD_3_CLAUSE });
+  }
   if (texts.length === 0) throw new Error(`${entry.name} ${entry.version} ships no licence text`);
   return { crate: { name: entry.name, version: entry.version }, license, authors: [], texts };
 }
 
-const GCC_RAW_URL = 'https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-12.2.0';
+// The 3.14 program carries `GCC: (Alpine 15.2.0)` and `GCC: (Alpine 13.2.1_git20240309)`; these pins still name GCC 12.2.1.
+const GCC_RAW_URL = 'https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-15.2.0';
 
 interface PinnedFile {
   readonly url: string;
@@ -195,38 +234,40 @@ export interface ToolchainText {
   readonly source: PinnedFile & { readonly compression?: 'z' | 'J'; readonly members?: readonly string[] };
 }
 
+// Pending for 3.14: re-pin these seven texts against the versions the 3.14 program carries (GHC 9.10.3, zlib 1.3.2, GCC Alpine 15.2.0) and
+// the Alpine release that built it; the digests and headings below are still those of 3.1.11.
 export const TOOLCHAIN_TEXTS: readonly ToolchainText[] = [
   {
-    heading: 'GHC 9.6.3 (BSD-3-Clause), the compiler and the runtime system its programs carry: LICENSE at tag ghc-9.6.3-release',
-    source: { url: 'https://raw.githubusercontent.com/ghc/ghc/ghc-9.6.3-release/LICENSE', sha256: 'e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1' },
+    heading: 'GHC 9.10.3 (BSD-3-Clause), the compiler and the runtime system its programs carry: LICENSE at tag ghc-9.10.3-release',
+    source: { url: 'https://raw.githubusercontent.com/ghc/ghc/ghc-9.10.3-release/LICENSE', sha256: 'e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1' },
   },
   {
     heading: 'musl libc (MIT), the C library of the Alpine build image, linked statically: COPYRIGHT at tag v1.2.5, the same file as in the releases 1.2.3 and 1.2.4',
-    source: { url: 'https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?h=v1.2.5', sha256: 'f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af' },
+    source: { url: 'https://raw.githubusercontent.com/ifduyue/musl/v1.2.5/COPYRIGHT', sha256: 'f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af' },
   },
   {
     heading: 'GNU MP (LGPL-3.0-or-later or GPL-2.0-or-later), the big-number library of ghc-bignum, linked statically: README, COPYINGv2 and COPYING.LESSERv3 of gmp 6.2.1',
     source: {
-      url: 'https://ftp.gnu.org/gnu/gmp/gmp-6.2.1.tar.xz',
+      url: 'https://mirrors.ocf.berkeley.edu/gnu/gmp/gmp-6.2.1.tar.xz',
       sha256: 'fd4829912cddd12f84181c3451cc752be224643e87fac497b69edddadc49b4f2',
       compression: 'J',
       members: ['gmp-6.2.1/README', 'gmp-6.2.1/COPYINGv2', 'gmp-6.2.1/COPYING.LESSERv3'],
     },
   },
   {
-    heading: 'zlib 1.2.13 (Zlib), linked statically (the programs carry "inflate 1.2.13"): LICENSE',
-    source: { url: 'https://zlib.net/fossils/zlib-1.2.13.tar.gz', sha256: 'b3a24de97a8fdbc835b9833169501030b8977031bcb54b3b3ac13740f846ab30', compression: 'z', members: ['zlib-1.2.13/LICENSE'] },
+    heading: 'zlib 1.3.2 (Zlib), linked statically (the programs carry "inflate 1.3.2"): LICENSE',
+    source: { url: 'https://zlib.net/fossils/zlib-1.3.2.tar.gz', sha256: 'bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16', compression: 'z', members: ['zlib-1.3.2/LICENSE'] },
   },
   {
     heading: 'libffi (MIT), which the GHC runtime system uses for foreign calls, linked statically: LICENSE at tag v3.4.4',
     source: { url: 'https://raw.githubusercontent.com/libffi/libffi/v3.4.4/LICENSE', sha256: '2c9c2acb9743e6b007b91350475308aee44691d96aa20eacef8e199988c8c388' },
   },
   {
-    heading: 'GCC runtime library (GPL-3.0-or-later WITH GCC-exception-3.1), libgcc of GCC 12.2.1: COPYING3 at tag releases/gcc-12.2.0',
+    heading: 'GCC runtime library (GPL-3.0-or-later WITH GCC-exception-3.1), libgcc of GCC 15.2.0: COPYING3 at tag releases/gcc-15.2.0',
     source: { url: `${GCC_RAW_URL}/COPYING3`, sha256: '8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903' },
   },
   {
-    heading: 'GCC runtime library exception 3.1: COPYING.RUNTIME at tag releases/gcc-12.2.0',
+    heading: 'GCC runtime library exception 3.1: COPYING.RUNTIME at tag releases/gcc-15.2.0',
     source: { url: `${GCC_RAW_URL}/COPYING.RUNTIME`, sha256: '9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74' },
   },
 ];
@@ -255,7 +296,7 @@ function render(licences: readonly PackageLicence[], toolchain: ReadonlyArray<{ 
     '',
     'The pandoc program (GPL-2.0-or-later, John MacFarlane and contributors; its licence text and copyright notice are installed beside this',
     'file) is one statically linked executable that holds the code of the Haskell packages below and of some C libraries. It is built from',
-    `commit ${PANDOC_COMMIT} with GHC 9.6.3 in an Alpine container`,
+    `commit ${PANDOC_COMMIT} with GHC 9.10.3 in an Alpine container`,
     '(`make debpkg`), by a cabal plan that the repository does not freeze, so the packages are the ones',
     `whose unit ids the release programs carry (${count('binary')} packages; ${count('ghc')} more libraries of GHC and ${count('plan')} packages that a listed package`,
     'requires unconditionally and that leave no unit id, which are named too because the list may then name a package whose code the linker',
