@@ -417,7 +417,6 @@ export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinitio
     description: 'Standard lossless data compression and archive format by SEA.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
-    available: false,
   },
   arj: {
     id: 'arj',

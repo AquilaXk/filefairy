@@ -3,10 +3,5 @@
   "ace->tar",
   "ace->tar.bz2",
   "ace->tar.gz",
-  "ace->zip",
-  "arc->7z",
-  "arc->tar",
-  "arc->tar.bz2",
-  "arc->tar.gz",
-  "arc->zip"
+  "ace->zip"
 ]

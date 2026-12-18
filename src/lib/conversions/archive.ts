@@ -94,6 +94,7 @@ import {
 } from './archive-sevenzip';
 import { repairZipArchive } from './archive-inspect';
 import { extractAlzArchive, isAlzArchive, readAlzArchive } from './archive-alz-reader';
+import { extractArcArchive, isArcArchive, readArcArchive } from './archive-arc-reader';
 
 export {
   ARCHIVE_SECURITY_LIMITS,
@@ -527,7 +528,7 @@ function isPassThroughFailure(err: unknown, signal: AbortSignal | undefined): bo
 }
 
 const ARCHIVE_CONTAINER_FORMATS = new Set([
-  'zip', 'alz', 'tar', 'gz', 'tgz', 'tar.gz', 'bz2', 'tar.bz2', 'tbz', 'tbz2',
+  'zip', 'alz', 'arc', 'tar', 'gz', 'tgz', 'tar.gz', 'bz2', 'tar.bz2', 'tbz', 'tbz2',
   '7z', 'tar.7z', 'rar', 'zst', 'zstd', 'tar.zst', 'xz', 'txz', 'tar.xz',
   ...ZIP_PACKAGE_SOURCES, 'tar.bz',
 ]);
@@ -539,6 +540,14 @@ function isValidEmptyArchive(format: string, buffer: Buffer): boolean {
     if (!isAlzArchive(buffer)) return false;
     try {
       return readAlzArchive(buffer).entries.length === 0;
+    } catch {
+      return false;
+    }
+  }
+  if (format === 'arc') {
+    if (!isArcArchive(buffer)) return false;
+    try {
+      return readArcArchive(buffer).entries.length === 0;
     } catch {
       return false;
     }
@@ -655,6 +664,20 @@ async function extractSourceArchiveEntries(
     } catch (err) {
       if (isPassThroughFailure(err, options.signal)) throw err;
       throw new ConversionFailedError(`Failed to extract ALZ archive '${effectiveFilename}': ${errorMessageOf(err)}`);
+    }
+  }
+  if (src === 'arc') {
+    try {
+      const files = await extractArcArchive(effectiveBuffer, {
+        password: options.password,
+        entries: options.entries,
+        collisionPolicy: options.collisionPolicy,
+        signal: options.signal,
+      });
+      return { files, skippedLinks };
+    } catch (err) {
+      if (isPassThroughFailure(err, options.signal)) throw err;
+      throw new ConversionFailedError(`Failed to extract ARC archive '${effectiveFilename}': ${errorMessageOf(err)}`);
     }
   }
   if (src === 'tar') {

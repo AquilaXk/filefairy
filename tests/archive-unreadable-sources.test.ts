@@ -37,7 +37,7 @@ describe('archive sources the in-process engine cannot read', () => {
     expect((failure as Error).message).toBe(`Engine '7-Zip' is unavailable: reading .${format} archives needs the native 7-Zip engine`);
   });
 
-  it.each(['ace', 'arc'])('.%s has no reader on any engine and is refused', async (format) => {
+  it.each(['ace'])('.%s has no reader on any engine and is refused', async (format) => {
     const failure = await convertFile(Buffer.from('anything at all'), format, 'zip', {}, `sample.${format}`).catch((err: unknown) => err);
     expect(failure).toBeInstanceOf(ConversionFailedError);
     expect(failure).not.toBeInstanceOf(EngineMissingError);

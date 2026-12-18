@@ -34,6 +34,7 @@ import { RAR4_FILE_FLAG_UNICODE, decodeRar4FileName, readRar4BlockHeader } from 
 import { createZipBuffer, ZIP_DEFAULT_LEVEL } from './zip-writer';
 import { readZipCentralDirectoryLocation, trySalvageZipLocalHeader } from './archive-zip-reader';
 import { isAlzArchive, readAlzArchive } from './archive-alz-reader';
+import { isArcArchive, readArcArchive } from './archive-arc-reader';
 import { safeCanonicalArchivePath } from './archive-entry-path';
 import { ZSTD_MAGIC_LE } from './zstd';
 import { decompressZstdNative } from './zstd-native';
@@ -360,7 +361,7 @@ function inspectZipBuffer(buffer: Buffer): InspectionBody {
   };
 }
 
-function alzModifiedAt(dosDateTime: number): string | undefined {
+function dosDateTimeToIso(dosDateTime: number): string | undefined {
   const year = 1980 + ((dosDateTime >>> 25) & 0x7f);
   const month = (dosDateTime >>> 21) & 0x0f;
   const day = (dosDateTime >>> 16) & 0x1f;
@@ -380,7 +381,7 @@ function inspectAlzBuffer(buffer: Buffer): InspectionBody {
     compressedSize: entry.compressedSize,
     isEncrypted: entry.isEncrypted,
     isDirectory: entry.isDirectory,
-    modifiedAt: alzModifiedAt(entry.dosDateTime),
+    modifiedAt: dosDateTimeToIso(entry.dosDateTime),
     crc32: entry.crc.toString(16).padStart(8, '0'),
   }));
   let totalUncompressedBytes = 0;
@@ -391,6 +392,33 @@ function inspectAlzBuffer(buffer: Buffer): InspectionBody {
   }
   return {
     format: 'alz',
+    totalEntries: entries.length,
+    totalUncompressedBytes,
+    totalCompressedBytes,
+    isEncrypted: archive.isEncrypted,
+    entries,
+  };
+}
+
+function inspectArcBuffer(buffer: Buffer): InspectionBody {
+  const archive = readArcArchive(buffer, { MAX_FILES: ARCHIVE_SECURITY_LIMITS.MAX_FILES });
+  const entries: ArchiveEntryMetadata[] = archive.entries.map((entry) => ({
+    name: entry.name,
+    uncompressedSize: entry.uncompressedSize,
+    compressedSize: entry.compressedSize,
+    isEncrypted: false,
+    isDirectory: entry.isDirectory,
+    modifiedAt: dosDateTimeToIso(entry.dosDateTime),
+    crc32: entry.crc.toString(16).padStart(4, '0'),
+  }));
+  let totalUncompressedBytes = 0;
+  let totalCompressedBytes = 0;
+  for (const entry of entries) {
+    totalUncompressedBytes += entry.uncompressedSize;
+    totalCompressedBytes += entry.compressedSize ?? 0;
+  }
+  return {
+    format: 'arc',
     totalEntries: entries.length,
     totalUncompressedBytes,
     totalCompressedBytes,
@@ -926,6 +954,7 @@ async function inspectArchiveEntries(
 
   if (isZipArchive(archiveBuffer)) return inspectZipBuffer(archiveBuffer);
   if (isAlzArchive(archiveBuffer)) return inspectAlzBuffer(archiveBuffer);
+  if (isArcArchive(archiveBuffer)) return inspectArcBuffer(archiveBuffer);
   if (isSevenZipArchive(archiveBuffer)) return await inspect7zBuffer(archiveBuffer, options.password, options.signal, options.filename);
   if (isRarArchive(archiveBuffer)) return await inspectRarBuffer(archiveBuffer, options.password, options.signal, options.filename);
 
@@ -947,6 +976,7 @@ async function inspectArchiveEntries(
   const hint = options.filename ? path.extname(options.filename).toLowerCase() : '';
   if (hint === '.zip') return inspectZipBuffer(archiveBuffer);
   if (hint === '.alz') return inspectAlzBuffer(archiveBuffer);
+  if (hint === '.arc') return inspectArcBuffer(archiveBuffer);
   if (hint === '.7z') return await inspect7zBuffer(archiveBuffer, options.password, options.signal, options.filename);
   if (hint === '.rar') return await inspectRarBuffer(archiveBuffer, options.password, options.signal, options.filename);
   if (hint === '.tar') return inspectTarBuffer(archiveBuffer, 'tar');

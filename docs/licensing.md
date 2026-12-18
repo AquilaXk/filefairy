@@ -237,6 +237,11 @@ Certain format conversions require specialized external command-line utilities. 
 - **Source**: `alkegi/unalz`, commit `30b4ad40c5452c686df69b3b45554de3073e57a1` (version 0.2.1, MIT, Copyright (c) 2026 Sungjoon Moon). The container layouts, header search and ZipCrypto check are ported to TypeScript; the ALZ-framed bzip2 block reassembly uses the repository's own bzip2 decoder with a boundary probe, and raw DEFLATE uses `node:zlib`. The port adds the repository's fail-closed validation, resource limits, collision policy and typed errors. The CC0 1.0 test archives of that project are committed under `tests/fixtures/alz/` with their provenance.
 - **Compliance**: MIT asks for the copyright notice and licence text in copies or substantial portions: the full MIT text and copyright line are in the header of `src/lib/conversions/archive-alz-reader.ts`, `NOTICE` names the file, and the ALZ test data are dedicated to the public domain under CC0 1.0.
 
+### 2.46 ARC reader adapted from unarc-rs (MIT OR Apache-2.0)
+- **Role**: reads SEA ARC archives in process for extraction and inspection (`src/lib/conversions/archive-arc-reader.ts`; `src/lib/conversions/archive.ts`, `archive-inspect.ts`). It covers the 29-byte and old 25-byte headers, stored entries, RLE90, squeezed trees, crunched and squashed LZW, repeated-XOR passwords, CRC-16 and the refusal of unsupported methods.
+- **Source**: `mkrueger/unarc-rs`, commit `02e19cc3` (version 0.8.1), Copyright (c) Mike Krüger, licensed under MIT OR Apache-2.0; this repository uses the MIT option. The RLE90, squeezed, crunched and LZW codec handling is adapted to TypeScript; the container parsing, CRC-16 check, fail-closed validation, resource limits, collision policy and typed errors follow this repository's readers. The real test archives are committed under `tests/fixtures/arc/` with their provenance.
+- **Compliance**: the full MIT text and copyright line are in the header of `src/lib/conversions/archive-arc-reader.ts`, `NOTICE` names the file, and the test archives are documented in `tests/fixtures/arc/README.md` and `bench/realworld/PROVENANCE.md`.
+
 ---
 
 ## 3. LGPL Relinking & On-Premises Container Images
