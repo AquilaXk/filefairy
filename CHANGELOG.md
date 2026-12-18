@@ -2,6 +2,25 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.13.0] - 2026-12-19
+
+### Added
+
+- Archive readers for ACE, ALZ, ARC and RZ sources, so every archive format the catalog lists can now be opened and converted; each reader runs under the same listing, size and ratio limits as the other archive readers, with typed errors for split volumes and unsupported methods.
+- Image sources JPE, KDC, IIQ, JPF and PCD, and CAD sources DWFX, DWS, DWT and DGN (the DGN reader runs sandboxed with input, decompression and object limits). The registry now holds 333 formats.
+- Extension aliases for common alternate spellings (jif, qt, mpe, wave, markdown, lzh, taz, tlz, tzst, hif, icb, vda, vst), accepted wherever a format extension is named.
+- Same-format rewrap for SWF, DV, MXF and VOB sources.
+
+### Changed
+
+- The Markdown, plain text and HTML to LaTeX and Markdown to reStructuredText pairs now run pandoc 3.14, the reference converter's default engine version, with the delayed-footnote macro definitions carried in fragments that use them so table and caption footnotes compile in user documents.
+- Registry MIME declarations for STEP, IGES and XPS now match the engine output (`model/step`, `model/iges`, `application/vnd.ms-xpsdocument`).
+
+### Fixed
+
+- Markdown sources with citation-shaped text no longer stall the pandoc reader: the citations extension is off and the engine time cap scales with input size.
+- A flaky webhook event parity test now parses only candidate files, cutting its run time by most of an order of magnitude.
+
 ## [Unreleased]
 
 The contents of the first production deploy (`v0.1.0`, a pre-release), summarised by area from the merged pull requests since the repository began.
