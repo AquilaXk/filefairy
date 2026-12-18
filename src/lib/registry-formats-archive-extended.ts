@@ -509,7 +509,6 @@ export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinitio
     description: 'Long-distance redundancy compression archive file.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
-    available: false,
   },
   'tar.7z': {
     id: 'tar.7z',

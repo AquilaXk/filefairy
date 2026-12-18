@@ -522,7 +522,7 @@ describe('GET /api/formats with engines', () => {
   });
 
   it('marks readerless formats as available: false in both the catalogue and pair listings', async () => {
-    const readerless = ['ace', 'alz', 'arc', 'rz'];
+    const readerless = ['ace', 'alz', 'arc'];
     const catalogue = await (await get()).json();
     for (const id of readerless) {
       const def = catalogue.formats.find((f: { id: string }) => f.id === id);

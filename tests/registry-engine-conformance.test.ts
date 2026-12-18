@@ -953,7 +953,7 @@ function isTranscoderPair(category: string, target: string): boolean {
   return MEDIA_CATEGORIES.has(category) && FORMAT_REGISTRY[target].category !== 'archive';
 }
 
-// The list holds every pair of the four archive sources that no engine reads (ace, alz, arc, rz):
+// The list holds every pair of the three archive sources that no engine reads (ace, alz, arc):
 // the registry advertises them, the converter refuses them with a typed error instead of wrapping the file, and no tool of
 // the CI image can write a sample to prove a route. The reader of DWF (entry 524) and the one of Sketch and sK1 (entry 523) removed the pairs of
 // their sources from the list; a source with no reader would be listed again, refused with its typed reason.

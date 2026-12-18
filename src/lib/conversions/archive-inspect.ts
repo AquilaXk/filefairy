@@ -891,7 +891,7 @@ async function inspectArchiveEntries(
   const compressedTar = await inspectCompressedTarArchive(archiveBuffer, options.signal);
   if (compressedTar !== null) return compressedTar;
 
-  // 5. lzip and lzop, which 7-Zip does not open: a tar is listed by its members, any other payload is the one file it holds
+  // 5. lzip, lzop and RZ, which 7-Zip does not open: a tar is listed by its members, any other payload is the one file it holds
   const lzSource = sniffLzSource(archiveBuffer);
   if (lzSource !== null) return inspectLzSource(archiveBuffer, lzSource, options.filename, ARCHIVE_SECURITY_LIMITS, inspectTarBuffer);
 

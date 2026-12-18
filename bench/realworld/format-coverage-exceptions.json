@@ -64,13 +64,6 @@
         "GNU FTP archive (hello, gzip, lzip) and tukaani.org lzma release listings"
       ]
     },
-    "rz": {
-      "reason": "No rzip (.rz) file is published; no test suite searched holds an archive.",
-      "searched": [
-        "file lists of Commons Compress, Tika, libarchive, KDE Ark and KArchive at pinned commits",
-        "GNU FTP archive (hello, gzip, lzip) listings"
-      ]
-    },
     "tar.7z": {
       "reason": "No tar archive compressed with 7-Zip is published under this name; 7z archives that wrap a tar are counted as 7z.",
       "searched": [

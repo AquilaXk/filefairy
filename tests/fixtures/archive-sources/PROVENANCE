@@ -88,6 +88,20 @@ zeros-20mib.cab            gcab 1.6 (MSZIP)                              python3
                                                                          gcab -c -z zeros-20mib.cab zeros-20mib.bin   (20 MiB of zero bytes in 35,916 bytes: 584:1, a file the
                                                                          ratio rule must not refuse; cabextract -l lists the one 20,971,520-byte member)
 
+RZ files for tests/archive-rz-sources.test.ts and the conformance probe, written by the format's reference compressor
+(version 2.1, built from the official 2.1 source tarball, SHA-256
+4bb96f4d58ccf16749ed3f836957ce97dbcff3e3ee5fd50266229a48f89815b7) from payloads the test regenerates itself:
+
+File                       Tool and options                                Payload (defined in tests/archive-rz-sources.test.ts)
+-------------------------  ----------------------------------------------  ---------------------------------------------------------------
+probe.rz                   -6 -k                                           plain three-line probe text, 65 bytes (single raw chunk)
+match.rz                   -6 -k                                           41-byte line repeated five times, 205 bytes (a real match record)
+structured.rz              -6 -k                                           200,000 bytes of paired fresh and repeated 81-byte lines (bzip2
+                                                                           control and literal blocks, many match records)
+multiblock.rz              -1 -k                                           250,000 bytes over two symbols from a fixed seed (three bzip2
+                                                                           literal blocks; the control block sits between literal blocks)
+sample.tar.rz              -6 -k                                           tests/fixtures/sample.tar (3,072 bytes; a tar payload)
+
 Listing keys seen with `7z l -slt -ba` (7-Zip 23.01 and p7zip 16.02) that were not in the whitelist before this change:
   Metadata Changed   UDF images, HFS+ volumes (also inside the DMG)
 All other keys (including p7zip 16.02's `User` and `Group` for ext4 and DEB) were already allowed.

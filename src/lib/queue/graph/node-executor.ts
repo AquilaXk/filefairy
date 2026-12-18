@@ -1413,7 +1413,7 @@ export async function extractGraphArchiveEntries(
   if (isWrapperSource(ext)) {
     const unpacked = unpackWrapperSource(ext, archiveBuffer, effectiveLimits);
     if (unpacked.isTar) return extractTarArchive(unpacked.payload, resolvedOptions);
-    const stem = path.basename(effectiveFilename).replace(/\.(?:bz2|bz|lz|lzo)$/i, '') || 'decompressed.bin';
+    const stem = path.basename(effectiveFilename).replace(/\.(?:bz2|bz|lz|lzo|rz)$/i, '') || 'decompressed.bin';
     return [{ filename: stem, buffer: unpacked.payload }];
   }
   if (XZ_EXTS.has(ext)) {
