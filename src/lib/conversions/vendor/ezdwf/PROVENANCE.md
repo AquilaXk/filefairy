@@ -5,7 +5,7 @@
 - Licence: MIT, Copyright (c) 2026 neka-nat (the text is in `LICENSE` next to this file; every file header names it).
 - What it is: a translation of the Rust parser to TypeScript, function by function. It is not a byte copy: Rust types become TypeScript types, the crates it calls (`zip`, `quick-xml`, `flate2`, `ttf-parser`) are replaced by the repository's own ZIP reader, SAX parser, `node:zlib` and SFNT/glyf readers, and `Arc` snapshots are shared objects. The control flow, record layouts, limits and error messages follow the source.
 - The Autodesk DWF/W2D specification and the behaviour of the open readers of the format were used to check what the Rust code does; no source of `flyfish-dev/dwf-viewer` (AGPL-3.0) was read.
-- The `samples/` of the source repository are not used and not copied: its `samples/README.md` and `manifest.json` list third-party downloads whose redistribution terms the author could not confirm (`local-download-only`). The samples this repository tests with are pinned by URL and SHA-256 in `bench/dwf/manifest.json`.
+- The `samples/` of the source repository are not used and not copied: its `samples/README.md` and `manifest.json` list third-party downloads whose redistribution terms the author could not confirm (`local-download-only`). The samples this repository tests with are pinned by URL and SHA-256 in `bench/realworld/manifest.json`.
 
 ## Files
 

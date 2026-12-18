@@ -443,6 +443,11 @@ const EXTRA_PROBES: Readonly<Record<string, () => Buffer | Promise<Buffer>>> = {
   jsonl: () => NDJSON_TEXT,
   // A DWF stream of release 0.55 written from the W2D record layouts (a line, a circle and a text): the reader of entry 524 draws it.
   dwf: () => Buffer.from("(DWF V00.55)(Line 0 0 1000 500)(Circle 500 250 200)(Text 100 100 'probe')", 'latin1'),
+  // A DWFx package is a ZIP/XPS document: the probe is the real pinned drawing of the real-world corpus.
+  dwfx: async () => realworldSampleBytes('aspose-cad-tyrannosaurus.dwfx'),
+  // DWS and DWT are DWG containers: like a DWG, they start with a release code the reader decodes.
+  dws: async () => readFileSync(await ensureSample(pinnedDwgSample('dwg-gdal-circles-2000.dwg'))),
+  dwt: async () => readFileSync(await ensureSample(pinnedDwgSample('dwg-gdal-circles-2000.dwg'))),
   // The pictures that command-line decoders read (docs/policy-decisions.md, section 38) are judged by their format, not by their name:
   // a PNG under their name is refused, so each needs a file of its own. The small ones are in fixtures/images (a HEIC written by
   // libheif's encoder, JPEG 2000 written by OpenJPEG's, the Netpbm, TGA, PCX and DDS ones written from the format documents);
@@ -760,7 +765,10 @@ const NATIVE_ENGINE_PAIRS: Readonly<Record<string, readonly string[]>> = {
   ai: ['dxf', 'emf', 'svg', 'wmf'],
   csv: ['jpg', 'png', 'xls'],
   dwf: ['cgm', 'wmf'],
+  dwfx: ['cgm', 'wmf'],
   dwg: ['cgm', 'wmf'],
+  dws: ['cgm', 'wmf'],
+  dwt: ['cgm', 'wmf'],
   dxf: ['cgm', 'wmf'],
   azw: ['azw3', 'lrf', 'mobi', 'oeb', 'pdb'],
   azw3: ['lrf', 'mobi', 'oeb', 'pdb'],
@@ -1653,7 +1661,7 @@ describe('native-engine pairs route through the dispatcher', () => {
    * A DXF or DWG drawing written as WMF or CGM from the page of the PDF the in-process engine writes of it (entries 466 and 468): Poppler draws
    * the page, after `dwg2dxf` for a DWG. tests/cad-wmf-real-samples.test.ts and tests/cad-cgm-real-samples.test.ts convert real drawings and read them back.
    */
-  const DRAWING_SOURCES = new Set(['dxf', 'dwg', 'dwf']);
+  const DRAWING_SOURCES = new Set(['dxf', 'dwg', 'dwf', 'dwfx', 'dws', 'dwt']);
   /** Targets of a PDF that the office suite writes from the DOCX or PPTX the in-process converter writes of it. */
   const BRIDGED_PDF_TARGETS = new Set(['doc', 'ppt', 'xls']);
   /** Page targets beyond jpg and png: the encoded rasters, PostScript, EPS and DXF are written from the rendered PDF pages. */
@@ -1712,7 +1720,7 @@ describe('native-engine pairs route through the dispatcher', () => {
     if (POSTSCRIPT_SOURCES.has(source)) return { envVar: 'PS2PDF_PATH', engineName: 'ps2pdf' };
     if (XPS_SOURCES.has(source)) return { envVar: 'GXPS_PATH', engineName: 'gxps' };
     if (DJVU_SOURCES.has(source)) return { envVar: 'DDJVU_PATH', engineName: 'ddjvu' };
-    if (source === 'dwg') return { envVar: 'DWG2DXF_PATH', engineName: 'dwg2dxf' };
+    if (source === 'dwg' || source === 'dws' || source === 'dwt') return { envVar: 'DWG2DXF_PATH', engineName: 'dwg2dxf' };
     if (DRAWING_SOURCES.has(source)) return { envVar: 'PDFTOCAIRO_PATH', engineName: 'pdftocairo' };
     // The pictures of a text, Markdown, reStructuredText or HTML document are the pages of its PDF, drawn by Poppler; the office suite writes its Word 97 and RTF files.
     if (DOCUMENT_TEXT_SOURCES.has(source) || source === TABLE_PICTURE_SOURCE) return IMAGE_TARGETS.has(target) ? { envVar: 'PDFTOPPM_PATH', engineName: 'pdftoppm' } : { envVar: 'SOFFICE_PATH', engineName: 'soffice' };
@@ -1843,7 +1851,8 @@ describe('native-engine pairs route through the dispatcher', () => {
     if (DJVU_SOURCES.has(source)) return singlePage(64, 64);
     if (source === 'dxf') return DXF_SEED;
     if (source === 'dwf') return EXTRA_PROBES.dwf();
-    if (source === 'dwg') return Buffer.concat([Buffer.from('AC1015', 'latin1'), Buffer.alloc(OLE_SECTOR_BYTES)]);
+    if (source === 'dwfx') return EXTRA_PROBES.dwfx();
+    if (source === 'dwg' || source === 'dws' || source === 'dwt') return Buffer.concat([Buffer.from('AC1015', 'latin1'), Buffer.alloc(OLE_SECTOR_BYTES)]);
     return Buffer.concat([OLE_SIGNATURE, Buffer.alloc(OLE_SECTOR_BYTES - OLE_SIGNATURE.length)]);
   }
 

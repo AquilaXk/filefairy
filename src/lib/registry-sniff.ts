@@ -186,7 +186,7 @@ const ZIP_EXTENSIONS: ReadonlySet<string> = new Set([
   'zip', 'docx', 'xlsx', 'pptx', 'epub', 'odt', 'ods', 'odp', 'hwpx',
   'dotx', 'xltx', 'potx', 'cbz', 'cbc', 'htmlz', 'txtz', 'jar', 'odg', 'odd', 'key',
   'docm', 'dotm', 'xlsm', 'xltm', 'pptm', 'potm', 'ppsx', 'ppsm', 'ott', 'ots', 'otp',
-  'sxw', 'sxi', 'sxd', 'xps', 'oxps', 'pages', 'numbers', 'ibooks', 'war', 'ear', 'et', 'wps', 'dps',
+  'sxw', 'sxi', 'sxd', 'xps', 'oxps', 'dwfx', 'pages', 'numbers', 'ibooks', 'war', 'ear', 'et', 'wps', 'dps',
 ]);
 // OLE2 compound files: Office 97-2003 documents and templates, Hangul 5.0, Outlook messages, Visio 2003,
 // Publisher, and the Kingsoft binary formats.

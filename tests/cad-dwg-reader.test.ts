@@ -21,6 +21,7 @@ import {
 } from '../src/lib/types';
 import { getOracleToolPath } from './helpers/differential-oracle';
 import { ENTITY_SAMPLE_RELEASES, requireDwgSample } from './helpers/dwg-samples';
+import { requireRealworldSample } from './helpers/realworld-sample';
 import { skipUnless } from './helpers/strict-skip';
 import { runWithoutFileConfinement } from './helpers/unconfined-files';
 
@@ -43,6 +44,7 @@ const python = resolve('python3');
 const hasEzdxf = resolve(EZDXF_PSEUDO_TOOL) !== null;
 const dwg2dxf = getOracleToolPath('dwg2dxf');
 const haveReader = !skipUnless('dwg2dxf, python3 and ezdxf', dwg2dxf !== null && python !== null && hasEzdxf);
+const missingDwg2dxf = skipUnless('dwg2dxf', dwg2dxf !== null);
 
 /** AutoCAD's own values for the entities of the samples (VLA property dump: StartPoint, EndPoint, Center, Radius, StartAngle, EndAngle). */
 const AUTOCAD = {
@@ -448,5 +450,38 @@ describe.skipIf(!haveReader)('what the reader leaves out is reported', () => {
     const dwg = await requireDwgSample(ctx, 'dwg-gdal-circles-2000.dwg');
     const out = await convertFile(dwg, 'dwg', 'svg', {}, 'circles.dwg');
     expect(((out.metadata?.warnings ?? []) as string[]).filter((line) => /proxy/i.test(line))).toEqual([]);
+  });
+});
+
+describe.skipIf(missingDwg2dxf)('DWS and DWT are DWG containers read through the same reader', () => {
+  it('reads a real AutoCAD template (DWT) to DXF, SVG, PDF and PNG', async (ctx) => {
+    const { bytes } = await requireRealworldSample(ctx, 'autocad-mcp-iso-a3-mech.dwt');
+    const dxf = await convertFile(bytes, 'dwt', 'dxf', {}, 'template.dwt');
+    expect(dxf.mimeType).toBe('image/vnd.dxf');
+    const lines = dxf.buffer.toString('utf-8').trimEnd().split(/\r?\n/).map((line) => line.trim());
+    expect(lines.slice(-2)).toEqual(['0', 'EOF']);
+    const svg = await convertFile(bytes, 'dwt', 'svg', {}, 'template.dwt');
+    expect(svg.mimeType).toBe('image/svg+xml');
+    expect(svg.buffer.toString('utf-8')).toContain('<svg');
+    const pdf = await convertFile(bytes, 'dwt', 'pdf', {}, 'template.dwt');
+    expect(pdf.mimeType).toBe('application/pdf');
+    expect(pdf.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    const png = await convertFile(bytes, 'dwt', 'png', {}, 'template.dwt');
+    expect(png.mimeType).toBe('image/png');
+    expect(png.buffer.subarray(0, 8).toString('latin1')).toBe('\x89PNG\r\n\x1a\n');
+  });
+
+  it('reads the same drawing bytes declared as a drawing standards file (DWS)', async (ctx) => {
+    const { bytes } = await requireRealworldSample(ctx, 'autocad-mcp-iso-a3-mech.dwt');
+    const dxf = await convertFile(bytes, 'dws', 'dxf', {}, 'standards.dws');
+    expect(dxf.mimeType).toBe('image/vnd.dxf');
+    const lines = dxf.buffer.toString('utf-8').trimEnd().split(/\r?\n/).map((line) => line.trim());
+    expect(lines.slice(-2)).toEqual(['0', 'EOF']);
+    const svg = await convertFile(bytes, 'dws', 'svg', {}, 'standards.dws');
+    expect(svg.mimeType).toBe('image/svg+xml');
+    expect(svg.buffer.toString('utf-8')).toContain('<svg');
+    const pdf = await convertFile(bytes, 'dws', 'pdf', {}, 'standards.dws');
+    expect(pdf.mimeType).toBe('application/pdf');
+    expect(pdf.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   });
 });

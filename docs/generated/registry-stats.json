@@ -1,7 +1,7 @@
 {
-  "formatCount": 316,
+  "formatCount": 319,
   "categoryCount": 13,
-  "pairCount": 2926,
+  "pairCount": 2964,
   "categories": [
     {
       "id": "image",
@@ -727,10 +727,13 @@
     {
       "id": "cad",
       "label": "CAD & 3D",
-      "count": 9,
+      "count": 12,
       "formats": [
         "dwf",
+        "dwfx",
         "dwg",
+        "dws",
+        "dwt",
         "dxf",
         "iges",
         "igs",
@@ -741,7 +744,10 @@
       ],
       "extensions": [
         "dwf",
+        "dwfx",
         "dwg",
+        "dws",
+        "dwt",
         "dxf",
         "iges",
         "igs",

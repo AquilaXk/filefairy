@@ -514,6 +514,14 @@
         "file lists of the Open Preservation Foundation format corpus, LibreOffice core, Apache Tika, Gnumeric, file(1) and pandoc at pinned commits"
       ]
     },
+    "dws": {
+      "reason": "No public AutoCAD drawing standards (.dws) file with a usable licence was found. A .dws drawing is a DWG container, so the DWG samples and the pinned DWT bytes declared as .dws verify the path, but no real .dws sample is published.",
+      "searched": [
+        "Sourcegraph code search for file paths ending .dws across public GitHub repositories: only Delphi DWScript scripts and unrelated source files, no AutoCAD drawing standards",
+        "GitHub code search for .dws samples (unauthenticated code search does not index binary file names)",
+        "aspose-cad example repositories (DWF, DWFx and DWT files only, no .dws)"
+      ]
+    },
     "rz": {
       "reason": "No rzip (.rz) file is published; no test suite searched holds an archive. The reader is covered by self-generated fixtures under tests/fixtures/archive-sources, which are not real-world corpus samples.",
       "searched": [

@@ -345,13 +345,13 @@ export async function convertVectorCad(
     return convertDxfSource(inputBuffer, tgt, options, baseName);
   }
 
-  // 5. DWG Source
-  if (src === 'dwg') {
+  // 5. DWG Source (DWS and DWT are DWG containers too)
+  if (src === 'dwg' || src === 'dws' || src === 'dwt') {
     return convertDwgSource(inputBuffer, tgt, options, baseName);
   }
 
   // 5b. DWF Source: the sheets of the file are drawn from its own geometry (cad-dwf.ts); WMF and CGM are written from the PDF of the sheet by the worker's page route.
-  if (src === 'dwf') {
+  if (src === 'dwf' || src === 'dwfx') {
     return convertDwfSource(inputBuffer, tgt, options, baseName, (svg, written, name) =>
       convertSvgSource(svg, tgt, options, name.replace(/\.[^.]+$/, ''), { ...written, pngCompressionLevel: DXF_PNG_COMPRESSION_LEVEL })
     );

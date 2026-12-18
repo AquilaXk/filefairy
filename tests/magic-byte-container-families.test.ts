@@ -100,7 +100,7 @@ describe('CorelDRAW files', () => {
  * a comic book archive is a renamed RAR or 7z file.
  */
 const ZIP_PACKAGE_EXTENSIONS = [
-  'docm', 'xlsm', 'pptm', 'ppsx', 'ott', 'ots', 'otp', 'sxw', 'sxi', 'sxd', 'xps', 'oxps', 'pages', 'numbers', 'ibooks', 'war', 'ear', 'et', 'cbc',
+  'docm', 'xlsm', 'pptm', 'ppsx', 'ott', 'ots', 'otp', 'sxw', 'sxi', 'sxd', 'xps', 'oxps', 'dwfx', 'pages', 'numbers', 'ibooks', 'war', 'ear', 'et', 'cbc',
 ];
 // A Visio file (.vsd) is a compound file too, but its directory must name the VisioDocument stream: tests/office-source-signatures.test.ts.
 const COMPOUND_FILE_EXTENSIONS = ['dot', 'xlt', 'pot', 'pps', 'msg', 'pub', 'et', 'wps', 'dps'];

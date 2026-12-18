@@ -1,5 +1,5 @@
 {
- "note": "Entity counts per type, sheet names and the first TEXT strings of each sheet as the Python package ezdwf 0.0.16 reports them, run on the Lima VM with ezdwf.read(file).sheets and Sheet.stats()['by_type']. The ids are those of bench/realworld/manifest.json and bench/dwf/manifest.json. The reader of this repository is a translation of the same parser, so the table checks the translation, sheet by sheet; the renders are compared with ezdwf's SVG writer, which is a different renderer (tests/cad-dwf.test.ts).",
+ "note": "Entity counts per type, sheet names and the first TEXT strings of each sheet as the Python package ezdwf 0.0.16 reports them, run on the Lima VM with ezdwf.read(file).sheets and Sheet.stats()['by_type']. The ids are those of bench/realworld/manifest.json. The reader of this repository is a translation of the same parser, so the table checks the translation, sheet by sheet; the renders are compared with ezdwf's SVG writer, which is a different renderer (tests/cad-dwf.test.ts).",
  "ezdwf": "0.0.16",
  "files": {
   "aspose-cad-for-layers-test.dwf": [

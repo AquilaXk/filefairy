@@ -19,8 +19,8 @@ import { getOracleToolPath } from './helpers/differential-oracle';
 import { skipUnless } from './helpers/strict-skip';
 
 /**
- * Entry 524: the DWF reader. Each real file is pinned by URL and SHA-256 in bench/realworld/manifest.json (the DWF files) and
- * bench/dwf/manifest.json (the DWFx files), and the table tests/fixtures/dwf/ezdwf-counts.json holds what the Python package ezdwf reports of it
+ * Entry 524: the DWF reader. Each real file is pinned by URL and SHA-256 in bench/realworld/manifest.json (the DWF and DWFx
+ * files), and the table tests/fixtures/dwf/ezdwf-counts.json holds what the Python package ezdwf reports of it
  * (entities by type, the sheet names, the first texts); the reader here is a translation of the same parser, so the table checks the translation
  * sheet by sheet. The pictures are checked by the text and the geometry they hold, read by tools that are not the writers.
  */
@@ -259,8 +259,30 @@ describe('the registry', () => {
     const dwf = getFormatByExtension('dwf');
     expect(dwf?.available).toBe(true);
     expect([...(dwf?.targetFormats ?? [])].sort()).toEqual(['bmp', 'cgm', 'dwg', 'dxf', 'eps', 'gif', 'jpg', 'pdf', 'png', 'svg', 'tiff', 'wmf']);
-    expect(getFormatByExtension('dwfx')).toBeUndefined();
   });
+
+  it('offers the same twelve targets for a DWFx file', async (ctx) => {
+    const dwfx = getFormatByExtension('dwfx');
+    expect(dwfx?.available).toBe(true);
+    expect([...(dwfx?.targetFormats ?? [])].sort()).toEqual(['bmp', 'cgm', 'dwg', 'dxf', 'eps', 'gif', 'jpg', 'pdf', 'png', 'svg', 'tiff', 'wmf']);
+    const { bytes } = await requireRealworldSample(ctx, 'aspose-cad-tyrannosaurus.dwfx');
+    const svg = await convertFile(bytes, 'dwfx', 'svg', {}, 'a.dwfx');
+    expect(svg.mimeType).toBe('image/svg+xml');
+    expect(svg.buffer.toString('utf-8')).toContain('<svg');
+    const pdf = await convertFile(bytes, 'dwfx', 'pdf', {}, 'a.dwfx');
+    expect(pdf.mimeType).toBe('application/pdf');
+    expect(pdf.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    const dxf = await convertFile(bytes, 'dwfx', 'dxf', {}, 'a.dwfx');
+    expect(dxf.mimeType).toBe('image/vnd.dxf');
+    expect(dxf.buffer.toString('utf-8')).toContain('0\nEOF');
+    const png = await convertFile(bytes, 'dwfx', 'png', {}, 'a.dwfx');
+    expect(png.mimeType).toBe('image/png');
+    expect(png.buffer.subarray(0, 8).toString('latin1')).toBe('\x89PNG\r\n\x1a\n');
+    const house = await requireRealworldSample(ctx, 'flyfish-file-viewer-house.dwfx');
+    const houseSvg = await convertFile(house.bytes, 'dwfx', 'svg', {}, 'house.dwfx');
+    expect(houseSvg.mimeType).toBe('image/svg+xml');
+    expect(houseSvg.buffer.toString('utf-8')).toContain('<svg');
+  }, TIMEOUT_MS);
 });
 
 describe('files that are not drawings, are damaged or are hostile', () => {
