@@ -396,7 +396,6 @@ export const ARCHIVE_EXTENDED_FORMAT_DEFINITIONS: Record<string, FormatDefinitio
     description: 'WinAce compressed data archive container.',
     targetFormats: ['7z', 'tar', 'tar.bz2', 'tar.gz', 'zip'],
     optionsSchema: {compressionLevel:true},
-    available: false,
   },
   alz: {
     id: 'alz',

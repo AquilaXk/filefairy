@@ -35,6 +35,7 @@ import { createZipBuffer, ZIP_DEFAULT_LEVEL } from './zip-writer';
 import { readZipCentralDirectoryLocation, trySalvageZipLocalHeader } from './archive-zip-reader';
 import { isAlzArchive, readAlzArchive } from './archive-alz-reader';
 import { isArcArchive, readArcArchive } from './archive-arc-reader';
+import { isAceArchive, readAceArchive } from './archive-ace-reader';
 import { safeCanonicalArchivePath } from './archive-entry-path';
 import { ZSTD_MAGIC_LE } from './zstd';
 import { decompressZstdNative } from './zstd-native';
@@ -419,6 +420,33 @@ function inspectArcBuffer(buffer: Buffer): InspectionBody {
   }
   return {
     format: 'arc',
+    totalEntries: entries.length,
+    totalUncompressedBytes,
+    totalCompressedBytes,
+    isEncrypted: archive.isEncrypted,
+    entries,
+  };
+}
+
+function inspectAceBuffer(buffer: Buffer): InspectionBody {
+  const archive = readAceArchive(buffer, { MAX_FILES: ARCHIVE_SECURITY_LIMITS.MAX_FILES });
+  const entries: ArchiveEntryMetadata[] = archive.entries.map((entry) => ({
+    name: entry.name,
+    uncompressedSize: entry.uncompressedSize,
+    compressedSize: entry.compressedSize,
+    isEncrypted: entry.isEncrypted,
+    isDirectory: entry.isDirectory,
+    modifiedAt: dosDateTimeToIso(entry.dosDateTime),
+    crc32: entry.crc.toString(16).padStart(8, '0'),
+  }));
+  let totalUncompressedBytes = 0;
+  let totalCompressedBytes = 0;
+  for (const entry of entries) {
+    totalUncompressedBytes += entry.uncompressedSize;
+    totalCompressedBytes += entry.compressedSize ?? 0;
+  }
+  return {
+    format: 'ace',
     totalEntries: entries.length,
     totalUncompressedBytes,
     totalCompressedBytes,
@@ -955,6 +983,7 @@ async function inspectArchiveEntries(
   if (isZipArchive(archiveBuffer)) return inspectZipBuffer(archiveBuffer);
   if (isAlzArchive(archiveBuffer)) return inspectAlzBuffer(archiveBuffer);
   if (isArcArchive(archiveBuffer)) return inspectArcBuffer(archiveBuffer);
+  if (isAceArchive(archiveBuffer)) return inspectAceBuffer(archiveBuffer);
   if (isSevenZipArchive(archiveBuffer)) return await inspect7zBuffer(archiveBuffer, options.password, options.signal, options.filename);
   if (isRarArchive(archiveBuffer)) return await inspectRarBuffer(archiveBuffer, options.password, options.signal, options.filename);
 
@@ -977,6 +1006,7 @@ async function inspectArchiveEntries(
   if (hint === '.zip') return inspectZipBuffer(archiveBuffer);
   if (hint === '.alz') return inspectAlzBuffer(archiveBuffer);
   if (hint === '.arc') return inspectArcBuffer(archiveBuffer);
+  if (hint === '.ace') return inspectAceBuffer(archiveBuffer);
   if (hint === '.7z') return await inspect7zBuffer(archiveBuffer, options.password, options.signal, options.filename);
   if (hint === '.rar') return await inspectRarBuffer(archiveBuffer, options.password, options.signal, options.filename);
   if (hint === '.tar') return inspectTarBuffer(archiveBuffer, 'tar');

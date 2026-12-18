@@ -16,9 +16,11 @@
       ]
     },
     "ace": {
-      "reason": "No public ACE (WinACE) archive was found. The one open reader, acefile, ships no archives and no open writer exists, so no project publishes test archives.",
+      "reason": "Only two usable public ACE archives were found: license1.ace and license2.ace in the Apache-2.0 test suite of unarc-rs (both hold the Apache License text), fewer than the three samples the rule needs; they are committed under tests/fixtures/ace for the reader tests. The unace test suite has ACE v1/v2 samples but its Public UnAce Licence is not a usable redistribution licence, and the acefile test data holds only one CP437 filename sample and one registration-blocked sample.",
       "searched": [
-        "acefile repository (its tests ship no archives)",
+        "unarc-rs crates/unarc-rs/tests/ace at pinned commit: two Apache-2.0 ACE archives (license1.ace, license2.ace), same member, fewer than three",
+        "unace tests.ace.v1 and v2 at pinned commit: LZ77 and blocked samples, including encrypted passwd.ace and passwd2.ace, under the Public UnAce Licence (not usable)",
+        "acefile-testdata repository: one CP437 filename archive and one registration-blocked archive, with a permissive-but-unspecified statement and no writer",
         "file lists of Commons Compress, Tika, libarchive, KDE Ark and KArchive, libmspack, rarfile, py7zr, lhasa and the Open Preservation Foundation format corpus at pinned commits: no .ace file",
         "GitHub code search (indexes text files only) and web search for sample archives"
       ]

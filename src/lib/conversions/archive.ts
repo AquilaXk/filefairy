@@ -95,6 +95,7 @@ import {
 import { repairZipArchive } from './archive-inspect';
 import { extractAlzArchive, isAlzArchive, readAlzArchive } from './archive-alz-reader';
 import { extractArcArchive, isArcArchive, readArcArchive } from './archive-arc-reader';
+import { extractAceArchive, isAceArchive, readAceArchive } from './archive-ace-reader';
 
 export {
   ARCHIVE_SECURITY_LIMITS,
@@ -528,7 +529,7 @@ function isPassThroughFailure(err: unknown, signal: AbortSignal | undefined): bo
 }
 
 const ARCHIVE_CONTAINER_FORMATS = new Set([
-  'zip', 'alz', 'arc', 'tar', 'gz', 'tgz', 'tar.gz', 'bz2', 'tar.bz2', 'tbz', 'tbz2',
+  'zip', 'alz', 'arc', 'ace', 'tar', 'gz', 'tgz', 'tar.gz', 'bz2', 'tar.bz2', 'tbz', 'tbz2',
   '7z', 'tar.7z', 'rar', 'zst', 'zstd', 'tar.zst', 'xz', 'txz', 'tar.xz',
   ...ZIP_PACKAGE_SOURCES, 'tar.bz',
 ]);
@@ -548,6 +549,14 @@ function isValidEmptyArchive(format: string, buffer: Buffer): boolean {
     if (!isArcArchive(buffer)) return false;
     try {
       return readArcArchive(buffer).entries.length === 0;
+    } catch {
+      return false;
+    }
+  }
+  if (format === 'ace') {
+    if (!isAceArchive(buffer)) return false;
+    try {
+      return readAceArchive(buffer).entries.length === 0;
     } catch {
       return false;
     }
@@ -678,6 +687,20 @@ async function extractSourceArchiveEntries(
     } catch (err) {
       if (isPassThroughFailure(err, options.signal)) throw err;
       throw new ConversionFailedError(`Failed to extract ARC archive '${effectiveFilename}': ${errorMessageOf(err)}`);
+    }
+  }
+  if (src === 'ace') {
+    try {
+      const files = await extractAceArchive(effectiveBuffer, {
+        password: options.password,
+        entries: options.entries,
+        collisionPolicy: options.collisionPolicy,
+        signal: options.signal,
+      });
+      return { files, skippedLinks };
+    } catch (err) {
+      if (isPassThroughFailure(err, options.signal)) throw err;
+      throw new ConversionFailedError(`Failed to extract ACE archive '${effectiveFilename}': ${errorMessageOf(err)}`);
     }
   }
   if (src === 'tar') {

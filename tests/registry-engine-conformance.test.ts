@@ -24,6 +24,7 @@ import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
 import { buildStoredRar4 } from './helpers/rar4-stored';
 import { buildStoredAlz } from './helpers/alz-archive';
 import { buildArcArchive } from './helpers/arc-archive';
+import { buildStoredAce } from './helpers/ace-archive';
 import { buildPcd, buildRawPsb } from './helpers/image-format-builders';
 import { simpleRocketBook } from './helpers/rocketbook-builder';
 import { compressLzw } from './helpers/unix-compress';
@@ -555,6 +556,7 @@ const EXTRA_PROBES: Readonly<Record<string, () => Buffer | Promise<Buffer>>> = {
   rar: () => buildStoredRar4([{ name: 'probe.txt', data: PLAIN_TEXT }]),
   alz: () => buildStoredAlz([{ name: 'probe.txt', data: PLAIN_TEXT }]),
   arc: () => buildArcArchive([{ name: 'probe.txt', data: PLAIN_TEXT }]),
+  ace: () => buildStoredAce([{ name: 'probe.txt', data: PLAIN_TEXT }]),
   // LHA is LZH under its other name. The ISO, CAB, ARJ, RPM, DEB, CPIO, DMG, IMG, LZMA and Z sources are
   // seeded by the same-extension files in fixtures/archive-sources, all written by tools other than 7-Zip.
   lha: () => readFileSync(path.join(FIXTURE_ROOT, 'archive-sources', 'probe.lzh')),
@@ -969,7 +971,8 @@ function isTranscoderPair(category: string, target: string): boolean {
   return MEDIA_CATEGORIES.has(category) && FORMAT_REGISTRY[target].category !== 'archive';
 }
 
-// The list holds the pairs of the archive source that no engine reads (ace):
+// The list holds the pairs of archive sources that no engine reads; it is empty
+// now that every registered archive source has a reader.
 // the registry advertises them, the converter refuses them with a typed error instead of wrapping the file, and no tool of
 // the CI image can write a sample to prove a route. The ALZ and RZ readers, the reader of DWF (entry 524) and the one of Sketch and sK1 (entry 523) removed the pairs of
 // their sources from the list; a source with no reader would be listed again, refused with its typed reason.

@@ -79,10 +79,10 @@ describe('Universal Engine Conversion Coverage', () => {
     expect(zipFiles.length).toBeGreaterThan(0);
     expect(zipFiles[0].buffer.toString('utf-8')).toBe('Archive test content for universal conversion');
 
-    // ace has no reader on any engine: a ZIP under an .ace name is refused, never packed into the target as a file
+    // ace is read in process: a ZIP under an .ace name is refused as not an ACE archive, never packed into the target as a file
     const aceFailure = await convertFile(textData, 'ace', 'zip', {}, 'test.ace').catch((err: unknown) => err);
-    expect(aceFailure).toBeInstanceOf(ConversionFailedError);
-    expect((aceFailure as Error).message).toBe('Cannot read .ace archives: no engine reads this format.');
+    expect(aceFailure).toBeInstanceOf(CorruptStreamError);
+    expect((aceFailure as Error).message).toBe('Invalid ACE archive: not an ACE archive');
     // and the magic-byte gate names the mislabelling
     await expect(convertFile(textData, 'ace', 'zip', { validateMagicBytes: true }, 'test.ace')).rejects.toBeInstanceOf(FileExtensionSpoofError);
   });
