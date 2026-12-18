@@ -42,6 +42,18 @@ function factsOf(bytes: Uint8Array, extension: string): Facts {
   });
 }
 
+/** Frames a player reads from the first video stream; a copied stream whose packets FFmpeg dropped reads as zero. */
+function videoFrameCount(bytes: Uint8Array, extension: string): number {
+  return withMediaFile(bytes, extension, (file) => {
+    const probed = spawnSync(
+      ffprobe(),
+      ['-v', 'error', '-select_streams', 'v:0', '-count_frames', '-show_entries', 'stream=nb_read_frames', '-of', 'default=nw=1:nk=1', file],
+      { encoding: 'utf-8', timeout: TIMEOUT_MS }
+    );
+    return Number(probed.stdout.trim());
+  });
+}
+
 /**
  * ffmpeg's exit status for decoding the first seconds of every stream. The corpus files are pieces cut out of longer files
  * and their own streams report decode warnings, so the status is the oracle, not the silence of stderr.
@@ -90,6 +102,72 @@ describe.skipIf(skip)('a same-format conversion writes the container again', () 
     const output = await rewrap(source, 'mod');
     expectRewritten(factsOf(output, 'mpg'), 'mpeg', ['mpeg2video', 'mp2']);
     expectSameLength(factsOf(source, 'mpg'), factsOf(output, 'mpg'));
+  }, TIMEOUT_MS);
+
+  it('swf: keeps its FLV1 picture and MP3 sound when the demuxer marks no keyframe', async () => {
+    requireEncoders('flv', 'libmp3lame');
+    const source = runFfmpeg(
+      [
+        ...testPatternInput({ width: 160, height: 120, fps: 10, seconds: 0.6 }),
+        ...sineInput(44100, 0.6),
+        '-c:v', 'flv1', '-q:v', '2', '-c:a', 'libmp3lame', '-ar', '44100', '-b:a', '64k', '-f', 'swf',
+      ],
+      'swf'
+    );
+    const output = await rewrap(source, 'swf');
+    expectRewritten(factsOf(output, 'swf'), 'swf', ['mp3', 'flv1']);
+    const frames = videoFrameCount(source, 'swf');
+    expect(frames).toBeGreaterThan(0);
+    expect(videoFrameCount(output, 'swf')).toBe(frames);
+    expect(withMediaFile(output, 'swf', (file) => decodeStatus(file))).toBe(0);
+  }, TIMEOUT_MS);
+
+  it('dv: a DV file keeps its DV picture and PCM sound', async () => {
+    requireEncoders('dvvideo', 'pcm_s16le');
+    const source = runFfmpeg(
+      [
+        ...testPatternInput({ width: 720, height: 576, fps: 25, seconds: 0.4 }),
+        ...sineInput(48000, 0.4),
+        '-ac', '2', '-c:v', 'dvvideo', '-pix_fmt', 'yuv420p', '-c:a', 'pcm_s16le', '-f', 'dv',
+      ],
+      'dv'
+    );
+    const output = await rewrap(source, 'dv');
+    expectRewritten(factsOf(output, 'dv'), 'dv', ['dvvideo', 'pcm_s16le']);
+    expectSameLength(factsOf(source, 'dv'), factsOf(output, 'dv'));
+    expect(withMediaFile(output, 'dv', (file) => decodeStatus(file))).toBe(0);
+  }, TIMEOUT_MS);
+
+  it('mxf: an MXF file keeps its MPEG-2 picture and PCM sound', async () => {
+    requireEncoders('mpeg2video', 'pcm_s16le');
+    const source = runFfmpeg(
+      [
+        ...testPatternInput({ width: 720, height: 576, fps: 25, seconds: 0.4 }),
+        ...sineInput(48000, 0.4),
+        '-c:v', 'mpeg2video', '-b:v', '2M', '-c:a', 'pcm_s16le', '-ar', '48000', '-f', 'mxf',
+      ],
+      'mxf'
+    );
+    const output = await rewrap(source, 'mxf');
+    expectRewritten(factsOf(output, 'mxf'), 'mxf', ['mpeg2video', 'pcm_s16le']);
+    expectSameLength(factsOf(source, 'mxf'), factsOf(output, 'mxf'));
+    expect(withMediaFile(output, 'mxf', (file) => decodeStatus(file))).toBe(0);
+  }, TIMEOUT_MS);
+
+  it('vob: writes a VOB with the VOB muxer and keeps its MPEG-2 picture and MP2 sound', async () => {
+    requireEncoders('mpeg2video', 'mp2');
+    const source = runFfmpeg(
+      [
+        ...testPatternInput({ width: 320, height: 240, fps: 25, seconds: 0.4 }),
+        ...sineInput(44100, 0.4),
+        '-c:v', 'mpeg2video', '-c:a', 'mp2', '-f', 'vob',
+      ],
+      'vob'
+    );
+    const output = await rewrap(source, 'vob');
+    expectRewritten(factsOf(output, 'vob'), 'mpeg', ['mpeg2video', 'mp2']);
+    expectSameLength(factsOf(source, 'vob'), factsOf(output, 'vob'));
+    expect(withMediaFile(output, 'vob', (file) => decodeStatus(file))).toBe(0);
   }, TIMEOUT_MS);
 
   it.for([
@@ -160,6 +238,42 @@ describe('which streams a rewrap copies', () => {
     expect(rewrapContainerFor('cavs', 'cavs', { trim: { start: 1 } })).toEqual({ muxer: 'cavsvideo', videoOnly: true });
     expect(rewrapContainerFor('cavs', 'cavs', { videoResolution: '720p' })).toBeUndefined();
     expect(rewrapContainerFor('mp4', 'cavs', {})).toBeUndefined();
+  });
+
+  it('copies SWF FLV1 picture and MP3 sound with the initial non-keyframes kept, and writes other streams it can carry', () => {
+    const container = rewrapContainerFor('swf', 'swf', {});
+    expect(container).toBeDefined();
+    expect(container!.muxer).toBe('swf');
+    expect(rewrapStreamArgs(container!, [stream('video', 'flv1'), stream('audio', 'mp3')])).toEqual([
+      '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy', '-c:a', 'copy', '-copyinkf',
+    ]);
+    expect(rewrapStreamArgs(container!, [stream('video', 'rawvideo'), stream('audio', 'pcm_s16le')])).toEqual([
+      '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'flv1', '-c:a', 'libmp3lame', '-b:a', '192k', '-ar', '44100', '-copyinkf',
+    ]);
+  });
+
+  it('writes the DV, MXF and VOB containers with the codecs their muxers carry', () => {
+    const dv = rewrapContainerFor('dv', 'dv', {})!;
+    expect(dv.muxer).toBe('dv');
+    expect(rewrapStreamArgs(dv, [stream('video', 'dvvideo'), stream('audio', 'pcm_s16le')])).toEqual([
+      '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy', '-c:a', 'copy',
+    ]);
+    expect(rewrapStreamArgs(dv, [stream('video', 'dvvideo'), stream('audio', 'aac')])).toEqual([
+      '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy', '-c:a', 'pcm_s16le',
+    ]);
+    const mxf = rewrapContainerFor('mxf', 'mxf', {})!;
+    expect(mxf).toEqual({ muxer: 'mxf' });
+    expect(rewrapStreamArgs(mxf, [stream('video', 'mpeg2video'), stream('audio', 'pcm_s16le')])).toEqual([
+      '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy', '-c:a', 'copy',
+    ]);
+    const vob = rewrapContainerFor('vob', 'vob', {})!;
+    expect(vob.muxer).toBe('vob');
+    expect(rewrapStreamArgs(vob, [stream('video', 'mpeg2video'), stream('audio', 'mp2')])).toEqual([
+      '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy', '-c:a', 'copy',
+    ]);
+    expect(rewrapStreamArgs(vob, [stream('video', 'mpeg2video'), stream('audio', 'aac')])).toEqual([
+      '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy', '-c:a', 'mp2', '-b:a', '192k',
+    ]);
   });
 
   it('applies only to the same format and to a request that keeps the streams', () => {

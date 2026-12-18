@@ -24,6 +24,8 @@ interface RewrapContainer {
   /** Encoder arguments for a stream the muxer cannot carry as it is. */
   audioFallback?: readonly string[];
   videoFallback?: readonly string[];
+  /** FFmpeg drops packets before the first keyframe on stream copy; set when the demuxer marks none (SWF FLV1). */
+  copyInitialNonKeyframes?: boolean;
 }
 
 /** The mov family muxers tag only these audio codecs; others (QCELP, EVRC) are written as AAC. */
@@ -52,10 +54,14 @@ const REWRAP_CONTAINERS: ReadonlyMap<string, RewrapContainer> = new Map<string, 
   ['3gpp', { muxer: '3gp', ...MOBILE_CONTAINER }],
   // A Windows Media Center recording is an ASF file.
   ['dvr', { muxer: 'asf' }],
+  // The DV muxer writes its PCM sound only; a stream of another codec is written as 16-bit PCM.
+  ['dv', { muxer: 'dv', carriedAudio: new Set(['pcm_s16le']), audioFallback: ['-c:a', 'pcm_s16le'] }],
   // A camcorder MOD file is an MPEG program stream.
   ['mod', MPEG_PROGRAM_STREAM],
   ['mpeg', MPEG_PROGRAM_STREAM],
   ['mpg', MPEG_PROGRAM_STREAM],
+  // An MXF file carries the picture and sound of its own container; the muxer writes the same codecs again.
+  ['mxf', { muxer: 'mxf' }],
   ['ogv', { muxer: 'ogv', carriedAudio: new Set(['vorbis', 'opus', 'flac', 'speex']), audioFallback: ['-c:a', 'libvorbis', '-q:a', '4'] }],
   // The RealMedia muxer writes both extensions. It copies no stream of a RealMedia file in a form the file can be read from again: RealVideo 1.0 and
   // 2.0 packets come out with timestamps one millisecond apart (a 19 s picture of 77 frames ends at 0.077 s) and SIPR frames are written without
@@ -64,6 +70,22 @@ const REWRAP_CONTAINERS: ReadonlyMap<string, RewrapContainer> = new Map<string, 
   // of the same file gives, with the sound's length kept (an AAC track in RealMedia has no length at all).
   ['rm', { ...REALMEDIA_REENCODED, videoFallback: ['-c:v', 'rv10'] }],
   ['rmvb', { ...REALMEDIA_REENCODED, videoFallback: ['-c:v', 'rv20'] }],
+  // The SWF muxer writes MP3 sound at 44.1, 22.05 or 11.025 kHz and the picture codecs it declares (FLV1, Flash Video,
+  // VP6, PNG, MJPEG). Its demuxer marks no FLV1 packet as a keyframe, so a plain copy writes no picture frame unless the
+  // initial non-keyframes are kept.
+  [
+    'swf',
+    {
+      muxer: 'swf',
+      carriedAudio: new Set(['mp3']),
+      audioFallback: ['-c:a', 'libmp3lame', '-b:a', '192k', '-ar', '44100'],
+      carriedVideo: new Set(['flv1', 'flashsv', 'vp6f', 'vp6a', 'mjpeg', 'png']),
+      videoFallback: ['-c:v', 'flv1'],
+      copyInitialNonKeyframes: true,
+    },
+  ],
+  // The VOB muxer carries the codecs of the MPEG program stream family.
+  ['vob', { ...MPEG_PROGRAM_STREAM, muxer: 'vob' }],
   // A Windows Media Center recording: the picture and the sound are copied (the muxer takes the MPEG-2 video and MP2, AC-3 or E-AC-3 sound those
   // recordings hold); a transcode wrote AAC sound that the file cannot be decoded from.
   ['wtv', { muxer: 'wtv' }],
@@ -94,11 +116,12 @@ function codecArgs(stream: InputStream | undefined, carried: ReadonlySet<string>
 export function rewrapStreamArgs(container: RewrapContainer, streams: readonly InputStream[]): string[] {
   const video = streams.find((stream) => stream.type === 'video' && !stream.attachedPicture);
   const videoArgs = codecArgs(video, container.carriedVideo, container.videoFallback, ['-c:v', 'copy']);
-  if (container.videoOnly) return ['-map', '0:v:0', ...videoArgs];
+  const copyArgs = container.copyInitialNonKeyframes ? ['-copyinkf'] : [];
+  if (container.videoOnly) return ['-map', '0:v:0', ...videoArgs, ...copyArgs];
   const audio = streams.find((stream) => stream.type === 'audio');
   const audioArgs = codecArgs(audio, container.carriedAudio, container.audioFallback, ['-c:a', 'copy']);
   if (container.audioOnly) return ['-map', '0:a:0', ...audioArgs];
-  return ['-map', '0:v:0?', '-map', '0:a:0?', ...videoArgs, ...audioArgs];
+  return ['-map', '0:v:0?', '-map', '0:a:0?', ...videoArgs, ...audioArgs, ...copyArgs];
 }
 
 /** What a rewrap reads of the argument build: the request and the three argument lists it fills. */

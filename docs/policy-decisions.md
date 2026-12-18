@@ -641,6 +641,7 @@ Security
 590. [Carry conversion warnings into batch ZIPs, web result rows and job graphs](#590-carry-conversion-warnings-into-batch-zips-web-result-rows-and-job-graphs)
 591. [Serve queued jobs fairly per account: fewest running jobs first within a priority band, a cap in the heavy queues, and a free slot in every worker](#591-serve-queued-jobs-fairly-per-account-fewest-running-jobs-first-within-a-priority-band-a-cap-in-the-heavy-queues-and-a-free-slot-in-every-worker)
 592. [Record webhook events in a job or graph outbox and deliver them through one relay](#592-record-webhook-events-in-a-job-or-graph-outbox-and-deliver-them-through-one-relay)
+593. [Extend same-format rewrap to SWF, DV, MXF and VOB containers](#593-extend-same-format-rewrap-to-swf-dv-mxf-and-vob-containers)
 
 ---
 
@@ -17300,3 +17301,24 @@ Security
   - **Move every webhook event to the relay synchronously before returning the job**: rejected because it would make job completion and API responses wait on the webhook queue; the atomic record plus immediate drain keeps the fast path while the periodic relay closes the crash recovery path.
 - **Verified by**: `tests/webhook-outbox.test.ts`, `tests/webhook-outbox-redis.test.ts` (`REDIS_URL` set; real `SIGKILL` of a child process after the completion, the add and the stalled sweep script), `tests/webhook-*` dispatcher, DLQ, rolling-secret and rotation suites, `tests/job-created-webhook.test.ts`, `tests/job-lifecycle-redis.test.ts`, `tests/job-failure-redis.test.ts`, `tests/graph-scheduler.test.ts`, `tests/quota-graph-charge.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, and `npm run check`.
 - **Revisit when**: outbox volume makes the periodic scan costly, a queue refuses enqueue for longer than the retry schedule, or the relay's full key scan must be replaced by a source index.
+
+---
+
+## 593. Extend same-format rewrap to SWF, DV, MXF and VOB containers
+
+- **Status**: Implemented, decided 2026-12-18 (QA request: v0.12.0 sample recheck found swf -> swf and other same-format container stream refusals; no push or deploy in this change).
+- **Decision**:
+  - **Same-format table (`src/lib/conversions/media-ffmpeg-rewrap.ts`)**: Add `swf`, `dv`, `mxf` and `vob` to `REWRAP_CONTAINERS` with their muxers named explicitly (`swf`, `dv`, `mxf`, `vob`). SWF copies FLV1, Flash Video, VP6, PNG and MJPEG pictures and MP3 sound, writes other sound as MP3 at 44.1 kHz and other pictures as FLV1, and passes `-copyinkf` because the SWF demuxer marks no FLV1 packet as a keyframe. DV copies its PCM sound and writes other sound as 16-bit PCM. MXF copies the picture and sound of its own container. VOB applies the MPEG program stream audio rules with the VOB muxer. A request that asks for another sound or picture still takes the transcode path.
+  - **CAVS unchanged**: the existing `cavs` entry copies the raw CAVS video stream into the `cavsvideo` muxer. The MPEG-2 and MP2 substitute file is refused by that muxer because it accepts only the `cavs` codec, and the build has no AVS encoder.
+- **Why**:
+  - These four same-format pairs fell through to the transcode path, which writes AAC audio for every target outside the core video container set. Their muxers refuse AAC (SWF takes MP3 only, DV takes 16-bit PCM only, MXF refuses AAC through its PCM bitstream filter, VOB takes MPEG audio, PCM, AC-3 or DTS). For VOB the `.vob` extension also did not name the VOB muxer explicitly. Rewrapping avoids a second lossy generation and selects the muxer by name.
+  - The SWF demuxer marks no FLV1 packet as a keyframe, so FFmpeg stream copy drops every initial non-keyframe and writes no picture unless `-copyinkf` is passed. The regression test reads the copied video frame count back from the output.
+- **Trade-offs**:
+  - A stream the SWF or DV muxer cannot carry is written with the codec the muxer carries (MP3 at 44.1 kHz, FLV1 or 16-bit PCM), so those unusual inputs are re-encoded once. Requests with re-encoding options still take the earlier transcode path.
+  - A real CAVS sample remains unverified until one is available; the substitute MPEG-PS file stays rejected, which is expected because it does not contain a CAVS video stream.
+- **Alternatives rejected**:
+  - **Special-casing the transcode audio codec per target container**: does not fix the SWF keyframe drop, re-encodes same-format streams that can be copied, and keeps these same-format pairs on the lossy transcode path.
+  - **Re-encoding SWF FLV1 and MP3 instead of copying**: costs a second lossy generation for a file that the same container can carry unchanged.
+  - **Adding a CAVS encoder or accepting MPEG-2 video in a `.cavs` file**: no AVS encoder is available, and a raw `.cavs` file holds only the CAVS video elementary stream.
+- **Verified by**: `tests/media-same-format-rewrap.test.ts` (generated SWF, DV, MXF and VOB pairs; SWF frame count preserved; real sample pairs; per-muxer stream arguments), `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, and `npm run check`.
+- **Revisit when**: a real CAVS sample or AVS encoder becomes available, or the SWF demuxer starts marking FLV1 keyframes so `-copyinkf` is no longer needed.
