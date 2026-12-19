@@ -6,7 +6,7 @@
 #   pip      the Python format oracles
 #   verapdf  the PDF/A validator, from the cached install when the cache was restored
 #   epubcheck the EPUB validator, from its release archive checked against a pinned SHA-256
-#   calibre   the ebook converter the ebook benchmark compares against and the writer of the MOBI, AZW3, PDB, LRF and OEB tests, from its release archive checked against a pinned SHA-256
+#   calibre   the ebook converter the ebook benchmark compares against and the writer of the MOBI, AZW3, PDB, LRF and OEB tests, from its release archive kept in $RELEASE_DOWNLOADS (cached by the action) and checked against a pinned SHA-256 on every use
 #   libredwg the DWG reader and writer (dwg2dxf, dxf2dwg), built from its release archive checked against a pinned SHA-256, or the cached build
 #   cadkit   the DGN reader, built from the commit pinned in scripts/install-cadkit.sh with the pinned Rust toolchain, or the cached build
 #   libraw   the Nikon High Efficiency NEF decoder (a separate dcraw_emu), built from the LibRaw commit pinned in scripts/install-libraw-he.sh, or the cached build
@@ -57,6 +57,13 @@ EPUBCHECK_VERSION=5.2.1
 EPUBCHECK_SHA256=0532f6291faa2bb729dd253f958868a2a57dbd2c32f881a97c7c980c5940309e
 CALIBRE_VERSION=9.15.0
 CALIBRE_SHA256=3f5301c0aa51e5fb2d5f6dcd04024ba4e86501ab328ce5d9d6760efccb887990
+# The calibre archive is about 195 MB (194,998,300 bytes at 9.15.0). A cold fetch gets a bounded budget below its 420 s limit
+# so a stalled mirror is retried instead of holding the runner to the limit; a restored archive is verified and skips the fetch.
+CALIBRE_MAX_DOWNLOAD_BYTES=$((256 * 1024 * 1024))
+CALIBRE_FETCH_BUDGET_SECONDS=300
+CALIBRE_ATTEMPT_MAX_TIME_SECONDS=150
+CALIBRE_FETCH_ATTEMPTS=3
+CALIBRE_RETRY_BACKOFF_SECONDS=10
 # LIBREOFFICE_VERSION, LIBREOFFICE_URL and LIBREOFFICE_SHA256: the pin of the office suite, in a file of its own because it is also the key of the cache of the install.
 # shellcheck source=libreoffice-suite.env
 source "$(dirname "${BASH_SOURCE[0]}")/libreoffice-suite.env"
@@ -66,15 +73,16 @@ set +a
 # package install the slowest part; a limit is two to three times what a part can need, and the longest one, s3,
 # covers its counted worst case (315 s: 165 pull, 30 start, 100 wait, 20 signature checks). The DjVu renderer builds
 # only when its cache misses, after the other parts: its cold task took 120 to 157 s on the x64 runners, so 300 s is about
-# twice the slowest. The job timeout is 15 minutes, so the step, at most 360 s and then 300 s, never leaves a job less
-# than four.
+# twice the slowest. calibre shares apt's 420 s: a cold fetch may spend up to 300 s on the 195 MB archive and then extract it;
+# with the cached archive the fetch is skipped and only verification and unpacking remain. The job timeout is 15 minutes, so
+# the step, at most 420 s and then 300 s, never leaves a job less than three.
 declare -A task_limit_seconds=(
   [apt]=420
   [djvulibre]=300
   [pip]=180
   [verapdf]=240
   [epubcheck]=120
-  [calibre]=240
+  [calibre]=420
   [libredwg]=300
   [cadkit]=480
   [libraw]=300
@@ -245,13 +253,50 @@ task_epubcheck() {
 # its own Python and Qt, so the system Python packages that the oracles install cannot shadow its libraries; it is checked
 # before anything in it runs.
 task_calibre() {
-  local archive dir
-  archive="$(mktemp --suffix=.txz)"
+  local archive dir attempt status started remaining attempt_max
   dir=/opt/calibre
-  curl -fsSL --proto =https --proto-redir =https --retry 3 -o "$archive" "https://download.calibre-ebook.com/$CALIBRE_VERSION/calibre-$CALIBRE_VERSION-x86_64.txz" || return 1
-  echo "$CALIBRE_SHA256  $archive" | sha256sum -c - || return 1
+  mkdir -p "$RELEASE_DOWNLOADS"
+  archive="$RELEASE_DOWNLOADS/calibre-$CALIBRE_VERSION-x86_64.txz"
+  if ! echo "$CALIBRE_SHA256  $archive" | sha256sum -c --status - 2> /dev/null; then
+    rm -f "$archive"
+    started=$SECONDS
+    status=1
+    for ((attempt = 1; attempt <= CALIBRE_FETCH_ATTEMPTS; attempt++)); do
+      remaining=$((CALIBRE_FETCH_BUDGET_SECONDS - (SECONDS - started)))
+      if [ "$remaining" -le 0 ]; then
+        echo "task calibre: fetch budget of ${CALIBRE_FETCH_BUDGET_SECONDS}s exhausted before attempt $attempt" >&2
+        break
+      fi
+      attempt_max=$CALIBRE_ATTEMPT_MAX_TIME_SECONDS
+      if [ "$remaining" -lt "$attempt_max" ]; then
+        attempt_max=$remaining
+      fi
+      rm -f "$archive.partial"
+      status=0
+      curl -fsSL --proto =https --proto-redir =https --tlsv1.2 \
+        --max-filesize "$CALIBRE_MAX_DOWNLOAD_BYTES" --connect-timeout 15 --max-time "$attempt_max" \
+        --speed-limit 10240 --speed-time 20 \
+        -o "$archive.partial" "https://download.calibre-ebook.com/$CALIBRE_VERSION/calibre-$CALIBRE_VERSION-x86_64.txz" || status=$?
+      if [ "$status" -eq 0 ]; then
+        mv "$archive.partial" "$archive"
+        break
+      fi
+      rm -f "$archive.partial"
+      if [ "$status" -eq 63 ]; then
+        echo "task calibre: calibre-$CALIBRE_VERSION-x86_64.txz exceeds $CALIBRE_MAX_DOWNLOAD_BYTES bytes (curl status 63)" >&2
+        return 1
+      fi
+      if [ "$attempt" -lt "$CALIBRE_FETCH_ATTEMPTS" ]; then
+        sleep "$CALIBRE_RETRY_BACKOFF_SECONDS"
+      fi
+    done
+    if [ "$status" -ne 0 ]; then
+      echo "task calibre: failed to download calibre-$CALIBRE_VERSION-x86_64.txz after $CALIBRE_FETCH_ATTEMPTS attempts (status $status)" >&2
+      return 1
+    fi
+  fi
+  echo "$CALIBRE_SHA256  $archive" | sha256sum -c - || { rm -f "$archive"; return 1; }
   sudo rm -rf "$dir" && sudo mkdir -p "$dir" && sudo tar -xJf "$archive" -C "$dir" || return 1
-  rm -f "$archive"
   sudo ln -sf "$dir/ebook-convert" /usr/local/bin/ebook-convert
   ebook-convert --version
 }
