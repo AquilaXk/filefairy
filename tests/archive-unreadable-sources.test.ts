@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import { convertFile } from '../src/lib/conversions';
 import { extractZipArchive } from '../src/lib/conversions/archive';
 import { ConversionFailedError, EngineMissingError } from '../src/lib/types';
+import { FORMAT_REGISTRY } from '../src/lib/registry';
 import { oracleTest } from './helpers/oracle-test';
 import { requireOracleTool } from './helpers/differential-oracle';
 
@@ -37,11 +38,20 @@ describe('archive sources the in-process engine cannot read', () => {
     expect((failure as Error).message).toBe(`Engine '7-Zip' is unavailable: reading .${format} archives needs the native 7-Zip engine`);
   });
 
-  it.each([] as string[])('.%s has no reader on any engine and is refused', async (format) => {
-    const failure = await convertFile(Buffer.from('anything at all'), format, 'zip', {}, `sample.${format}`).catch((err: unknown) => err);
-    expect(failure).toBeInstanceOf(ConversionFailedError);
-    expect(failure).not.toBeInstanceOf(EngineMissingError);
-    expect((failure as Error).message).toBe(`Cannot read .${format} archives: no engine reads this format.`);
+  it('every registered archive format has a reader, so none is refused as unreadable', async () => {
+    const archiveFormats = Object.entries(FORMAT_REGISTRY)
+      .filter(([, definition]) => definition.category === 'archive')
+      .map(([id]) => id);
+    expect(archiveFormats.length).toBeGreaterThan(0);
+    for (const format of archiveFormats) {
+      const failure = await convertFile(Buffer.from('anything at all'), format, 'zip', {}, `sample.${format}`).then(
+        () => null,
+        (err: unknown) => err
+      );
+      if (failure === null) continue;
+      expect(failure, format).toBeInstanceOf(ConversionFailedError);
+      expect((failure as Error).message, format).not.toBe(`Cannot read .${format} archives: no engine reads this format.`);
+    }
   });
 
   it('still packs a file that is not an archive into the target archive', async () => {
