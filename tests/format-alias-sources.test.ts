@@ -88,6 +88,11 @@ async function comparable(target: string, output: Buffer): Promise<string> {
     const body = await inspectArchive(output, { filename: 'sample.7z' });
     return body.entries.map((entry) => `${entry.name}:${entry.uncompressedSize}:${entry.crc32 ?? ''}`).sort().join('\n');
   }
+  if (target === 'tar.gz' || target === 'tgz' || target === 'gz') {
+    // A gzip header carries the wall-clock time it was written; compare the payload.
+    const { gunzipSync } = await import('node:zlib');
+    return gunzipSync(output).toString('base64');
+  }
   if (target !== 'epub' && target !== 'zip') return output.toString('base64');
   const zip = await JSZip.loadAsync(output);
   const entries = await Promise.all(
