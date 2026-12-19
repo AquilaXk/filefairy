@@ -22,6 +22,9 @@ This directory contains build tools, CI guards, native-engine installers, fixtur
 - `third-party-notices.mjs`: Generates and checks `THIRD_PARTY_NOTICES.md` (`npm run licenses:generate`, `npm run licenses:check`).
 - `generate-oxipng-notices.ts`, `generate-pandoc-notices.ts`, `generate-vtracer-notices.ts`: Notice generators for compiled Rust/Haskell native binaries.
 - `ci-commit-gate.sh`: Local pre-push CI verification script.
+- `ci-local-check.sh`: Local pre-push gate for CI changes (`npm run ci:local-check`): changed-path selection, workflow/action static checks, and isolated setup checks; `--all` forces all checks and `--live` probes the pinned download endpoint.
+- `ci-workflow-check.mjs`: Static workflow/action YAML validator (parse errors, triggers, permissions, runner labels, job timeouts, pinned actions, and local `uses` targets).
+- `ci-setup-isolated-check.sh`: Runs `ci-setup/install-tools.sh` in an isolated directory: task limits, calibre fetch budgets, bounded curl options, and stub-binaries scenarios for cache hits, retries, size limits, digest mismatches and budget capping.
 - `ci-conformance-parts.mjs`: Partitions conformance suites across CI jobs.
 - `ci-merge-lcov.mjs`: Merges shard LCOV coverage reports and enforces thresholds.
 - `ci-parity-base-gate.mjs`, `ci-parity-families.mjs`, `ci-parity-policy.mjs`: Maps changed files to conversion families and enforces benchmark parity gates.

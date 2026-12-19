@@ -206,10 +206,13 @@ filefairy/
 
 ```bash
 npm test                   # Vitest (single-file: npm test -- tests/<file>.test.ts)
-npm run check              # typecheck + lint + guard:anti-cheat + guard:code-smells
+npm run check              # typecheck + lint + guard:anti-cheat + guard:code-smells + CI local check
+npm run ci:local-check     # CI workflow/action static checks and isolated setup check (changed paths only)
 npm run guard:code-smells  # no new code smell in src
 npm run bench:quality      # conversion quality benchmark
 ```
+
+- **CI local gate.** `npm run ci:local-check` validates workflow/action YAML and runs `.github/actions/ci-setup/install-tools.sh` in a container (or a bash 4 host fallback) for task limits, download bounds, retries and digest checks. `--changed` runs it only when `.github/`, `scripts/ci-*` or `scripts/install-*` changed; `--all` forces it, and `--live` also probes the pinned download endpoint. `npm run check` includes the changed-path check, so a round that touches CI files must pass it before push.
 
 - **Code smell ratchet.** `npm run guard:code-smells` runs ESLint over `src/**/*.{ts,tsx}` with `complexity` 30, `max-depth` 5, `max-lines-per-function` 250, `max-params` 6, `max-lines` 1500, `no-nested-ternary`, and `no-explicit-any`. Inline `eslint-disable` comments are ignored. Existing violations are in `.github/code-smell-baseline.json`, keyed by file, rule, and function name. The baseline only shrinks: fix a `NEW` or `GREW` line, and run `npm run guard:code-smells -- --update` to commit a smaller baseline.
 - **Policy decisions.** Output defaults, limits, engines, and the quality gate are recorded with their rationale in [docs/policy-decisions.md](docs/policy-decisions.md). Update it in the commit that changes a policy.

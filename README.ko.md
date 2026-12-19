@@ -206,10 +206,13 @@ filefairy/
 
 ```bash
 npm test                   # Vitest (단일 파일: npm test -- tests/<file>.test.ts)
-npm run check              # typecheck + lint + guard:anti-cheat + guard:code-smells
+npm run check              # typecheck + lint + guard:anti-cheat + guard:code-smells + CI 로컬 검사
+npm run ci:local-check     # CI 워크플로/액션 정적 검사와 격리된 설치 검사 (변경 파일 기준)
 npm run guard:code-smells  # src에 새 코드 스멜이 없는지 검사
 npm run bench:quality      # 변환 품질 벤치마크
 ```
+
+- **CI 로컬 게이트.** `npm run ci:local-check`는 워크플로/액션 YAML을 정적으로 검사하고 `.github/actions/ci-setup/install-tools.sh`를 컨테이너(또는 bash 4+ 호스트 대체 경로)에서 실행해 작업 한도, 다운로드 한도, 재시도, 다이제스트 검사를 확인합니다. `--changed`는 `.github/`, `scripts/ci-*`, `scripts/install-*`가 바뀐 경우에만 돌고, `--all`은 강제 실행, `--live`는 고정된 다운로드 주소도 확인합니다. `npm run check`에 변경 파일 기준 검사가 포함되므로 CI 파일을 바꾼 라운드는 push 전에 통과해야 합니다.
 
 - **코드 스멜 래칫.** `npm run guard:code-smells`는 `src/**/*.{ts,tsx}`에 ESLint 규칙 `complexity` 30, `max-depth` 5, `max-lines-per-function` 250, `max-params` 6, `max-lines` 1500, `no-nested-ternary`, `no-explicit-any`를 적용합니다. 인라인 `eslint-disable` 주석은 무시합니다. 기존 위반은 파일, 규칙, 함수 이름을 키로 `.github/code-smell-baseline.json`에 기록합니다. 기준선은 줄어들기만 합니다. `NEW`나 `GREW` 줄은 코드를 고쳐서 없애고, 스멜을 지웠다면 `npm run guard:code-smells -- --update`로 줄어든 기준선을 커밋합니다.
 - **정책 결정.** 출력 기본값, 한도, 엔진, 품질 게이트는 근거와 함께 [docs/policy-decisions.md](docs/policy-decisions.md)에 기록합니다. 정책을 바꾸는 커밋에서 이 문서도 함께 고칩니다.
