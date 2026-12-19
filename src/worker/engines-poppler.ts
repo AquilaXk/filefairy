@@ -30,7 +30,7 @@ import { createConversionResult, getMimeType, handOffOutput, preserveOutput, res
 import { DIRECT_RENDER_BATCH_PAGES, POPPLER_MAX_FILE_SIZE, POPPLER_MEMORY_LIMIT_MB, assertPdfBmpOutputWithinLimit, assertRasterOutputWithinLimit, ppmBatchPages, renderPngBatch, renderScratchPngBatch, resolvePdfRasterDpi, runBounded, runPdfinfo, runPdftoppm, selectsPages, splitIntoBatches, withPageRenderLanes, type PageBatch } from './poppler-ppm';
 import { buildPdftotextArgs, popplerTextPages } from './poppler-text';
 import { PDF_PASSWORD_REJECTED_MESSAGE, toPopplerDamageSignal, toPopplerOutputLimitError, toPopplerPasswordError, withDecryptedPdf } from './pdf-decrypt';
-import type { WorkerConversionResult, WorkerEngineOptions, WorkerVfsPayload } from './worker-types';
+import { KNOWN_PDF_PAGE_COUNT, type WorkerConversionResult, type WorkerEngineOptions, type WorkerVfsPayload } from './worker-types';
 import { BINARY_PATHS, resolveBinary, validateFormat } from './engines-binary';
 
 const PNG_FORMAT = 'png';
@@ -348,7 +348,11 @@ export async function executePopplerRender(params: PopplerRenderParams): Promise
               // An early run that fails is reported where the render would have reported it, below.
               early?.done.catch(() => undefined);
               try {
-                const pageCount = await countPagesOfReadablePdf(readablePath, tempDir, timeout, watchSignal, pdfBytes);
+                const knownPageCount = readablePath === inputPath ? options[KNOWN_PDF_PAGE_COUNT] : undefined;
+                const pageCount =
+                  typeof knownPageCount === 'number' && Number.isInteger(knownPageCount) && knownPageCount > 0
+                    ? knownPageCount
+                    : await countPagesOfReadablePdf(readablePath, tempDir, timeout, watchSignal, pdfBytes);
                 requestedIntervals = resolveRequestedPages(options, pageCount, !singleFile);
               } catch (err) {
                 await early?.done.catch(() => undefined);

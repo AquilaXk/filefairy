@@ -24,7 +24,6 @@ import { MAX_OUTPUT_NAME_CHARS } from './cad-output-name';
 import { readSandboxOutputIfPresent } from '../security/sandbox-output';
 import { stageTimeoutMs, type JobDeadlined } from './job-time';
 import { resolveBinaryPath } from './pdf-postprocess/utils';
-import { createDeflatedZipBuffer } from './zip-writer';
 
 /**
  * STEP and IGES input and output. The in-process engine has no B-rep kernel: `cad-convert` (native/cad-convert, our own
@@ -67,7 +66,6 @@ const DEFAULT_OUTPUT_STEM = 'output';
 const UNSAFE_NAME_CHARS = /[^A-Za-z0-9._-]/g;
 const MESH_HEADER_BYTES = 8;
 const SHELL_NOT_EXECUTABLE = 126;
-const ZIP_MIME = 'application/zip';
 const OUTPUT_TOO_LARGE = 'The model is larger than the CAD converter may write.';
 const SHELL_NOT_FOUND = 127;
 /** The error line of a program that ran out of memory: `memory` is its code. */
@@ -79,7 +77,7 @@ const EXPANSION_ERROR_LINE = /^cad-convert: error: expansion:[ \t]*(.*)$/m;
  * kind of refusal. The answer names the code and never the message, which can quote a number or what the kernel said; `failed` is
  * the kernel's own text and is not in the list.
  */
-const OWN_ERROR_CODES: ReadonlySet<string> = new Set(['unreadable', 'no-shapes', 'no-surfaces', 'too-large', 'expansion', 'unit', 'material', 'transfer', 'write']);
+const OWN_ERROR_CODES: ReadonlySet<string> = new Set(['unreadable', 'no-shapes', 'no-surfaces', 'too-large', 'expansion', 'unit', 'transfer', 'write']);
 const ERROR_CODE = /^cad-convert: error: ([a-z-]+):/m;
 
 /** ` (unreadable)`: the code the program gave its refusal, or nothing when it gave none of its own. */
@@ -94,16 +92,14 @@ const DEFAULT_OUTPUT_UNIT = 'mm';
 
 export type OcctConverterOptions = Pick<ConversionOptions, 'signal' | 'timeoutMs' | 'outputUnit'> &
   JobDeadlined & {
-    /** The name an OBJ and its material file are written under (the OBJ names the material file in its `mtllib` line); the file name of the request. */
+    /** The file name of the request, used to name the program's output file inside its scratch directory. */
     outputName?: string;
   };
 
-/** What the program wrote: one model file, or for an OBJ with colours a ZIP of the OBJ and its MTL file. */
+/** What the program wrote: one model file. */
 export interface OcctOutput {
   buffer: Buffer;
   mimeType: string;
-  /** True when the buffer is the ZIP of an OBJ and its MTL file, which the caller names `.zip` instead of by the target. */
-  archive: boolean;
 }
 
 export const OCCT_MAX_INPUT_BYTES = 256 * 1024 * 1024;
@@ -186,7 +182,7 @@ function meshFile(mesh: IndexedMesh): Buffer {
   return file;
 }
 
-/** The name the files of an OBJ are written under: the request's file name with everything a material file name should not hold replaced. */
+/** The name the output file is written under inside the scratch directory: the request's file name with unsafe characters replaced. */
 function outputStem(name: string | undefined): string {
   const safe = (name ?? DEFAULT_OUTPUT_STEM).replace(UNSAFE_NAME_CHARS, '_').replace(/^\.+/, '_').slice(0, MAX_OUTPUT_NAME_CHARS);
   return safe === '' ? DEFAULT_OUTPUT_STEM : safe;
@@ -203,8 +199,8 @@ interface KernelJob {
   options: OcctConverterOptions;
 }
 
-/** Runs the program in its sandbox and returns the model file it wrote and, for an OBJ with colours, the MTL file beside it. */
-async function runKernel(job: KernelJob): Promise<{ model: Buffer; materials: Buffer | null; stem: string }> {
+/** Runs the program in its sandbox and returns the model file it wrote. */
+async function runKernel(job: KernelJob): Promise<{ model: Buffer }> {
   const binary = programBinary();
   const timeoutMs = stageTimeoutMs(job.options, PROGRAM_DEFAULT_TIMEOUT_MS);
   const stem = job.to === 'obj' ? outputStem(job.options.outputName) : DEFAULT_OUTPUT_STEM;
@@ -212,7 +208,6 @@ async function runKernel(job: KernelJob): Promise<{ model: Buffer; materials: Bu
   try {
     const inputPath = path.join(sandboxDir, `input.${job.inputExtension}`);
     const outputPath = path.join(sandboxDir, `${stem}.${job.outputExtension}`);
-    const materialsPath = path.join(sandboxDir, `${stem}.mtl`);
     fs.writeFileSync(inputPath, job.input, { mode: 0o600 });
     try {
       await launchSandboxedBinary(binary, ['--from', job.from, '--to', job.to, '--unit', job.unit, inputPath, outputPath], {
@@ -235,8 +230,7 @@ async function runKernel(job: KernelJob): Promise<{ model: Buffer; materials: Bu
       if (size >= PROGRAM_MAX_OUTPUT_BYTES) throw new UnprocessableCadInputError(OUTPUT_TOO_LARGE);
     });
     if (model === null) throw new UnprocessableCadInputError('The CAD converter wrote no model from this file.');
-    const materials = job.to === 'obj' ? readSandboxOutputIfPresent(materialsPath) : null;
-    return { model, materials, stem };
+    return { model };
   } finally {
     cleanupWorkerSandboxDir(sandboxDir);
   }
@@ -251,12 +245,11 @@ function validOutputUnit(options: OcctConverterOptions): string {
 }
 
 /**
- * Converts a STEP or IGES file to STEP, IGES, binary STL or OBJ. An OBJ of a model that has colours comes as a ZIP of the OBJ and
- * the MTL file that holds them, as the kernel's OBJ writer writes the two files; one without colours is the OBJ alone. Fails with
- * a typed 422 for a file the kernel cannot read, an IGES file whose Terminate line disagrees with its records (checked before
- * the program runs, see cad-iges-preflight.ts), a model with nothing to write and a program that crashes or runs out of memory,
- * a typed timeout when it overruns its time, and an engine-unavailable error (503, retried on another worker) when the program is
- * missing. Never returns an estimate: a failed conversion is an error.
+ * Converts a STEP or IGES file to STEP, IGES, binary STL or OBJ. Every target is one plain file: an OBJ is geometry only, with
+ * no material library. Fails with a typed 422 for a file the kernel cannot read, an IGES file whose Terminate line disagrees
+ * with its records (checked before the program runs, see cad-iges-preflight.ts), a model with nothing to write and a program
+ * that crashes or runs out of memory, a typed timeout when it overruns its time, and an engine-unavailable error (503, retried
+ * on another worker) when the program is missing. Never returns an estimate: a failed conversion is an error.
  */
 export async function convertCadWithOcct(input: Buffer, sourceFormat: string, targetFormat: string, options: OcctConverterOptions = {}): Promise<OcctOutput> {
   const from = READABLE_SOURCES[sourceFormat];
@@ -269,13 +262,8 @@ export async function convertCadWithOcct(input: Buffer, sourceFormat: string, ta
   }
   const unit = validOutputUnit(options);
   const kernelInput = from === 'iges' ? prepareIgesForKernel(input) : input;
-  const { model, materials, stem } = await runKernel({ from, to, input: kernelInput, inputExtension: sourceFormat, outputExtension: targetFormat, unit, options });
-  if (materials === null) return { buffer: model, mimeType: OCCT_CONVERTER_MIME[to], archive: false };
-  const buffer = await createDeflatedZipBuffer([
-    { name: `${stem}.obj`, data: model },
-    { name: `${stem}.mtl`, data: materials },
-  ]);
-  return { buffer, mimeType: ZIP_MIME, archive: true };
+  const { model } = await runKernel({ from, to, input: kernelInput, inputExtension: sourceFormat, outputExtension: targetFormat, unit, options });
+  return { buffer: model, mimeType: OCCT_CONVERTER_MIME[to] };
 }
 
 /** Refuses a mesh whose vertices or face indices the program's input form cannot carry, so the file it reads is the mesh and not its wrapped numbers. */
@@ -310,5 +298,5 @@ export async function convertMeshToIgesWithOcct(mesh: IndexedMesh, options: Occt
   }
   assertMeshFitsProgram(mesh);
   const { model } = await runKernel({ from: 'mesh', to: 'iges', input: meshFile(mesh), inputExtension: 'mesh', outputExtension: 'iges', unit, options });
-  return { buffer: model, mimeType: OCCT_CONVERTER_MIME.iges, archive: false };
+  return { buffer: model, mimeType: OCCT_CONVERTER_MIME.iges };
 }

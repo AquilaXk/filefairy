@@ -152,6 +152,60 @@ describe('the interchange file of a format only the office suite reads', () => {
   });
 });
 
+describe('the Markdown of a presentation whose rendered pages hold no text', () => {
+  function textFallbackStandIns(): { deps: OfficeSuiteRouteDeps; calls: Calls } {
+    const calls: Calls = { written: [], converted: [], discarded: [] };
+    const deps: OfficeSuiteRouteDeps = {
+      async writeWithOfficeSuite(input, src, target, options, originalFilename) {
+        calls.written.push({ input, src, target, options, originalFilename });
+        return result({ buffer: Buffer.from('pdf bytes'), filePath: '/tmp/deck.pdf', engineUsed: 'native-soffice' });
+      },
+      async convert(input, src, target, options, originalFilename) {
+        calls.converted.push({ input, src, target, options, originalFilename });
+        if (src === 'pdf' && target === 'md') return result({ buffer: Buffer.alloc(0), mimeType: 'text/markdown', filename: 'deck.md', filePath: '/out/deck.md' });
+        if (src === 'pptx' && target === 'txt') return result({ buffer: Buffer.from('--- Slide 1 ---\nSlide words\n'), mimeType: 'text/plain', filename: 'deck.txt', filePath: '/tmp/deck.txt' });
+        if (src === 'txt' && target === 'md') return result({ buffer: Buffer.from('--- Slide 1 ---\nSlide words\n'), mimeType: 'text/markdown', filename: 'deck.md', filePath: '/out/deck.md' });
+        throw new Error(`unexpected conversion ${src} -> ${target}`);
+      },
+      discardOutput(filePath, input, options) {
+        calls.discarded.push({ filePath, input, options });
+      },
+    };
+    return { deps, calls };
+  }
+
+  it('falls back to the slide text of the source when the rendered PDF has no words, and keeps the requested output path on it', async () => {
+    const { deps, calls } = textFallbackStandIns();
+    const input: WorkerVfsPayload = { inputPath: '/in/deck.pptx', outputPath: '/out/deck.md' };
+    const answer = await convertThroughInterchange(deps, request({ input, src: 'pptx', tgt: 'md', originalFilename: 'deck.pptx' }), 'pdf');
+    expect(answer.buffer.toString('utf-8')).toBe('--- Slide 1 ---\nSlide words\n');
+    expect(answer.mimeType).toBe('text/markdown');
+    expect(calls.converted.map((call) => `${call.src}->${call.target}`)).toEqual(['pdf->md', 'pptx->txt', 'txt->md']);
+    expect(calls.converted[1].input).toEqual({ inputPath: '/in/deck.pptx', outputPath: undefined });
+    expect(calls.converted[2].input).toEqual({ inputBuffer: Buffer.from('--- Slide 1 ---\nSlide words\n'), outputPath: '/out/deck.md' });
+    expect(calls.discarded.map((call) => call.filePath)).toEqual(['/out/deck.md', '/tmp/deck.txt', '/tmp/deck.pdf']);
+  });
+
+  it('keeps the typed refusal when the source has no slide text to fall back to', async () => {
+    const calls: Calls = { written: [], converted: [], discarded: [] };
+    const deps: OfficeSuiteRouteDeps = {
+      async writeWithOfficeSuite(input, src, target, options, originalFilename) {
+        calls.written.push({ input, src, target, options, originalFilename });
+        return result({ buffer: Buffer.from('pdf bytes'), filePath: '/tmp/deck.pdf' });
+      },
+      async convert(input, src, target, options, originalFilename) {
+        calls.converted.push({ input, src, target, options, originalFilename });
+        if (src === 'pdf' && target === 'md') return result({ buffer: Buffer.alloc(0), mimeType: 'text/markdown', filename: 'deck.md' });
+        throw new Error('the presentation reader refused the package');
+      },
+      discardOutput() {},
+    };
+    await expect(convertThroughInterchange(deps, request({ src: 'pptx', tgt: 'md', originalFilename: 'deck.pptx' }), 'pdf')).rejects.toMatchObject({
+      message: 'The rendered pages hold no text, so there is nothing to write as Markdown.',
+    });
+  });
+});
+
 /** The signature every OLE2 compound file starts with (MS-CFB section 2.2): the container of Word, Excel and PowerPoint 97-2003 files. */
 const OLE2_SIGNATURE = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 /** The start of a Word 5.0 for Macintosh file (a Word binary that is not an OLE2 compound file). */

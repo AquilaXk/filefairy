@@ -607,11 +607,43 @@ export async function convertThroughInterchange(deps: OfficeSuiteRouteDeps, requ
     const result = await deps.convert(next, interchange, tgt, { ...options, inProcessFallback: undefined }, originalFilename);
     if (interchange === PDF_INTERCHANGE && tgt === MARKDOWN_TARGET && result.buffer.toString('utf-8').trim() === '') {
       deps.discardOutput(result.filePath, input, options);
+      const fallback = await presentationMarkdownFromSlideText(deps, request);
+      if (fallback !== undefined) return fallback;
       throw new ConversionFailedError('The rendered pages hold no text, so there is nothing to write as Markdown.');
     }
     return result;
   } finally {
     deps.discardOutput(written.filePath, input, options);
+  }
+}
+
+/**
+ * The Markdown of a presentation whose rendered pages carry no text: the slide text the in-process presentation reader
+ * extracts, written through the plain text converter (one `--- Slide N ---` marker for each slide, as the text export of
+ * the same source). The rendered pages stay the primary route; this answers a deck the suite printed without a text layer
+ * and gives a deck of blank slides a file with its slide markers instead of a refusal.
+ */
+async function presentationMarkdownFromSlideText(deps: OfficeSuiteRouteDeps, request: OfficeSuiteRequest): Promise<WorkerConversionResult | undefined> {
+  const { input, src, options, originalFilename } = request;
+  const requestedOutput = Buffer.isBuffer(input) ? undefined : input.outputPath;
+  const source: Buffer | WorkerVfsPayload = Buffer.isBuffer(input) ? input : { ...input, outputPath: undefined };
+  let text: WorkerConversionResult;
+  try {
+    text = await deps.convert(source, src, 'txt', { ...options, outputPath: undefined, libreOfficeFilter: undefined, inProcessFallback: undefined } as WorkerEngineOptions, originalFilename);
+  } catch {
+    options.signal?.throwIfAborted();
+    return undefined;
+  }
+  try {
+    const next: Buffer | WorkerVfsPayload = Buffer.isBuffer(input) ? text.buffer : { inputBuffer: text.buffer, outputPath: requestedOutput };
+    const markdown = await deps.convert(next, 'txt', MARKDOWN_TARGET, { ...options, inProcessFallback: undefined }, originalFilename);
+    if (markdown.buffer.toString('utf-8').trim() === '') {
+      deps.discardOutput(markdown.filePath, input, options);
+      return undefined;
+    }
+    return markdown;
+  } finally {
+    deps.discardOutput(text.filePath, input, options);
   }
 }
 

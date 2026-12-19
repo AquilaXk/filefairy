@@ -1,4 +1,5 @@
 import { ConversionFailedError, ConversionOptions, ConversionResult, UnsupportedTargetError } from '../../types';
+import { OcrWorkLimitError } from '../ocr-work-budget';
 import { readEpubModel } from '../source-model';
 import { documentToDocx } from '../document-model/docx';
 import { decodeXmlBytes } from '../package-access';
@@ -275,6 +276,35 @@ export const COMIC_SOURCES: ReadonlySet<string> = new Set<ComicSource>(['cbz', '
 const COMIC_TARGETS: ReadonlySet<string> = new Set(['pdf', 'epub', 'txt', 'rtf']);
 
 /**
+ * The refusal of a comic's text target in the words of the source: the pages are pictures, so OCR that finds no
+ * lettering or outruns its budget names the comic and the target, never the PDF the pages were bound into.
+ */
+function comicTextFailure(err: unknown, format: string, tgt: string): never {
+  const source = format.toLowerCase();
+  if (err instanceof OcrWorkLimitError) {
+    throw new OcrWorkLimitError(`OCR needs more time to read the lettering of this .${source} comic than the job allows. Convert a shorter comic archive.`);
+  }
+  if (
+    err instanceof ConversionFailedError &&
+    /^PDF OCR failed: (?:Optical character recognition failed to detect readable text|no text was recognised|no page could be rendered)/i.test(err.message)
+  ) {
+    throw new ConversionFailedError(
+      `No lettering was recognised on the pages of this .${source} comic, so there is nothing to write as .${tgt}. The pages are pictures without readable text.`
+    );
+  }
+  throw err;
+}
+
+/** Delivers the bound pages of a comic to its text targets, with OCR failures named for the comic source. */
+async function viaPdfOfComic(pdf: Buffer, tgt: string, options: ConversionOptions, baseName: string, format: string): Promise<ConversionResult> {
+  try {
+    return await viaPdf(pdf, tgt, options, baseName);
+  } catch (err) {
+    comicTextFailure(err, format, tgt);
+  }
+}
+
+/**
  * Comic Book Zip (CBZ), RAR (CBR), 7z (CB7) and TAR (CBT) sources: an archive of page images in natural name order. The PDF binds the
  * pages, one image per page, and the EPUB (which the Palm, Kindle, Sony and Open eBook writers read) is an image book with the
  * first page as its cover. A comic has no text layer, so the text and RTF targets read the lettering of the bound pages with
@@ -293,13 +323,14 @@ export async function convertComicSource(
   const pages = await readComicPages(inputBuffer, src as ComicSource);
   if (tgt === 'epub') return comicPagesToEpub(pages, format, baseName, options);
   const pdf = await bindComicPagesToPdf(pages, format, baseName);
-  return viaPdf(pdf.buffer, tgt, options, baseName);
+  return viaPdfOfComic(pdf.buffer, tgt, options, baseName, format);
 }
 
 /**
- * Comic Book Collection (CBC) source: every volume's pages, volume after volume, bound like a CBZ. A comic has no
- * text layer, so the text and e-book targets read the lettering of the bound pages with OCR and answer with a typed
- * error when none is recognised.
+ * Comic Book Collection (CBC) source: every volume's pages, volume after volume, bound like a CBZ. The EPUB (and the
+ * book calibre reads for the Palm, Kindle, Sony and Open eBook targets) is an image book, one picture per page as for
+ * a CBZ; the text and RTF targets read the lettering of the bound pages with OCR and answer with a typed error when
+ * none is recognised.
  */
 export async function convertCbcSource(
   inputBuffer: Buffer,
@@ -307,6 +338,8 @@ export async function convertCbcSource(
   options: ConversionOptions,
   baseName: string
 ): Promise<ConversionResult> {
-  const pdf = await bindComicPagesToPdf(await readCbcPages(inputBuffer), 'CBC', baseName);
-  return viaPdf(pdf.buffer, tgt, options, baseName);
+  const pages = await readCbcPages(inputBuffer);
+  if (tgt === 'epub') return comicPagesToEpub(pages, 'CBC', baseName, options);
+  const pdf = await bindComicPagesToPdf(pages, 'CBC', baseName);
+  return viaPdfOfComic(pdf.buffer, tgt, options, baseName, 'CBC');
 }

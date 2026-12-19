@@ -1,8 +1,8 @@
 /**
  * Whether a converted output is a readable file of the target type. A page-oriented target (an image, SVG, EPS, DXF, EMF or WMF) of a
  * document with several pages is delivered as a ZIP of one file per page, declared as `application/zip`; that archive is
- * accepted when it is a well-formed ZIP whose entries are all readable files of the target type. An OBJ of a model that has colours
- * is delivered as a ZIP of the OBJ and the MTL file its `mtllib` line names, declared as `application/zip` too; see objArchiveProblem.
+ * accepted when it is a well-formed ZIP whose entries are all readable files of the target type. An OBJ is one plain file; a ZIP
+ * of an OBJ and the MTL file its `mtllib` line names, declared as `application/zip`, is also accepted; see objArchiveProblem.
  * An OEB book is calibre's OEB folder delivered as one ZIP, declared as `application/zip` as well; see oebArchiveProblem.
  */
 import fs from 'node:fs';
@@ -88,8 +88,8 @@ function readableObj(buffer: Buffer): ObjModel {
 }
 
 /**
- * Why a plain OBJ is refused for the material lines it holds: convertCadWithOcct returns a bare OBJ only when the model has no colour, and then
- * neither writer puts `mtllib` or `usemtl` in it.
+ * Why a plain OBJ is refused for the material lines it holds: the converter writes OBJ geometry only, and the pure engine puts neither
+ * `mtllib` nor `usemtl` in it.
  */
 function plainObjMaterialProblem(reading: ObjScan): string | null {
   if (reading.mtllib !== null) return `obj names material file ${shown(reading.mtllib)}, which comes only in a ZIP with the OBJ`;
@@ -117,9 +117,9 @@ function objMaterialProblem(reading: ObjScan, materialFile: string, materials: R
 }
 
 /**
- * An OBJ with colours is delivered as a ZIP of the OBJ and its MTL file (convertCadWithOcct returns a ZIP only then), so that `mtllib` resolves and
- * the model does not load as a flat grey mesh. The archive is flat and holds exactly one OBJ and one MTL file and nothing else, not even a folder, the OBJ is
- * readable, the MTL holds only statements the writer emits, and the two agree on the materials (see objMaterialProblem).
+ * A ZIP an OBJ is delivered in holds the OBJ and its MTL file together, so that `mtllib` resolves and the model does not load as a flat grey
+ * mesh. The archive is flat and holds exactly one OBJ and one MTL file and nothing else, not even a folder, the OBJ is readable, the MTL holds
+ * only statements the writer emits, and the two agree on the materials (see objMaterialProblem).
  */
 async function objArchiveProblem(buffer: Buffer): Promise<string | null> {
   const archive = await archiveEntries(buffer, 'obj archive');

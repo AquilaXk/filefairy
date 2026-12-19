@@ -224,7 +224,9 @@ describe.each(['cbz', 'cbr'] as const)('%s comic archives', (source) => {
     for (const target of ['txt', 'rtf'] as const) {
       const run = convertFile(input, source, target, {}, `blank.${source}`);
       await expect(run).rejects.toBeInstanceOf(ConversionFailedError);
-      await expect(run).rejects.toThrow(/PDF OCR failed: Optical character recognition failed to detect readable text/);
+      await expect(run).rejects.toThrow(
+        new RegExp(`No lettering was recognised on the pages of this \\.${source} comic, so there is nothing to write as \\.${target}\\.`)
+      );
     }
     // The image book of the same pages is still a book of pictures.
     expect((await bookPictureWidths((await convertFile(input, source, 'epub', {}, `blank.${source}`)).buffer)).widths).toEqual([600]);
@@ -290,7 +292,7 @@ describe('what calibre is given for the added sources', () => {
     fs.rmSync(result.filePath as string, { force: true });
   });
 
-  it('gives calibre the EPUB the project writes from an FB2 book, and from a comic archive an image book', async () => {
+  it('gives calibre the EPUB the project writes from an FB2 book, and from comic archives an image book', async () => {
     const { program, kept } = keepingProgram();
     const fb2 = await convertWithCalibre(deps, { input: book('book.fb2'), src: 'fb2', tgt: 'azw3', options: {}, originalFilename: 'book.fb2' }, program);
     expect(wordF1(truth, await textOfEpub(keptFile(kept, 'epub')))).toBeGreaterThan(MIN_WORD_F1);
@@ -299,6 +301,13 @@ describe('what calibre is given for the added sources', () => {
     // The stand-in writes a MOBI, so the LRF signature check ends the run; what calibre was given is what is read.
     expect(comic).toBeUndefined();
     expect((await bookPictureWidths(keptFile(kept, 'epub'))).widths).toEqual([400, 500]);
+    const volume = await cbz({ 'p1.png': await comicPage('THREE', 600) });
+    const collection = new JSZip();
+    collection.file('comics.txt', 'v.cbz:Volume\n');
+    collection.file('v.cbz', volume);
+    const cbc = await convertWithCalibre(deps, { input: await collection.generateAsync({ type: 'nodebuffer' }), src: 'cbc', tgt: 'lrf', options: {}, originalFilename: 'series.cbc' }, program).catch(() => undefined);
+    expect(cbc).toBeUndefined();
+    expect((await bookPictureWidths(keptFile(kept, 'epub'))).widths).toEqual([600]);
   }, NATIVE_TIMEOUT_MS);
 
   /** A package whose content documents link to, style from and show a file of the host, and whose manifest may name another one outside the package. */

@@ -22,13 +22,13 @@ import { createDeflatedZipBuffer } from '../src/lib/conversions/zip-writer';
 import { sandboxLauncherState, startSandboxLauncher, stopSandboxLauncher } from '../src/lib/security/sandbox-launcher';
 import { ConversionFailedError } from '../src/lib/types';
 import { haveCadConverter } from './helpers/cad-kernel';
-import { mtlMaterials, objFiles, objMaterialAreas } from './helpers/cad-obj-output';
+import { mtlMaterials, objMaterialAreas } from './helpers/cad-obj-output';
 import { requireRealworldSample } from './helpers/realworld-sample';
 
 /**
- * The real-world gate's verdict on an OBJ output: a plain OBJ, and the ZIP of an OBJ and its MTL file that a CAD conversion
- * delivers for a model with colours (the shape convertCadWithOcct returns). The gate judges by the OBJ and MTL formats and the
- * statements their writers emit; the ZIPs here come from the writer's own function and from JSZip, an independent writer.
+ * The real-world gate's verdict on an OBJ output: a plain OBJ, and the ZIP of an OBJ and its MTL file that the gate also accepts
+ * when a caller declares one. The gate judges by the OBJ and MTL formats and the statements their writers emit; the ZIPs here
+ * come from the repository's own ZIP writer and from JSZip, an independent writer.
  */
 
 const ZIP_MIME = 'application/zip';
@@ -548,7 +548,7 @@ describe('a page archive', () => {
 });
 
 describe('an OBJ delivered as a ZIP', () => {
-  it('is accepted when createDeflatedZipBuffer, the writer convertCadWithOcct builds its archive with, wrote it', async () => {
+  it('is accepted when createDeflatedZipBuffer, the repository ZIP writer, wrote it', async () => {
     const archive = await createDeflatedZipBuffer([
       { name: 'part.obj', data: Buffer.from(OBJ.toString().replace('x.mtl', 'part.mtl')) },
       { name: 'part.mtl', data: MTL },
@@ -731,24 +731,24 @@ describe('an OEB book delivered as a ZIP', () => {
   });
 });
 
-describe.skipIf(!haveCadConverter)('the archive convertCadWithOcct returns for a coloured real model', () => {
+describe.skipIf(!haveCadConverter)('the plain OBJ convertCadWithOcct returns for a coloured real model', () => {
   for (const id of ['cq-red_cube_blue_cylinder.step', 'pyocc-testfile.igs']) {
-    it(`passes the gate: ${id}`, { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
+    it(`passes the gate as one plain file: ${id}`, { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
       const { bytes, format } = await requireRealworldSample(ctx, id);
       const result = await convertCadWithOcct(bytes, format, 'obj');
-      expect(result.mimeType).toBe(ZIP_MIME);
+      expect(result.mimeType).toBe('model/obj');
+      expect(result.buffer.subarray(0, 2).toString('latin1')).not.toBe('PK');
+      expect(result.buffer.toString('utf-8')).not.toMatch(/^(mtllib|usemtl) /m);
       expect(await check(result.buffer, { mimeType: result.mimeType })).toBeNull();
     });
   }
 });
 
-describe.skipIf(!haveCadConverter)('the archive convertCadWithOcct returns for a long outputName', () => {
-  it('passes the gate with the stem cut to MAX_OUTPUT_NAME_CHARS', { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
+describe.skipIf(!haveCadConverter)('the plain OBJ convertCadWithOcct returns for a long outputName', () => {
+  it('still converts to one plain OBJ when the request name is longer than MAX_OUTPUT_NAME_CHARS', { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
     const { bytes, format } = await requireRealworldSample(ctx, 'cq-red_cube_blue_cylinder.step');
-    const result = await convertCadWithOcct(bytes, format, 'obj', { outputName: 'n'.repeat(200) });
-    expect(result.mimeType).toBe(ZIP_MIME);
-    const names = (await objFiles(result)).names;
-    expect(names).toEqual([`${'n'.repeat(MAX_OUTPUT_NAME_CHARS)}.mtl`, `${'n'.repeat(MAX_OUTPUT_NAME_CHARS)}.obj`]);
+    const result = await convertCadWithOcct(bytes, format, 'obj', { outputName: `${'n'.repeat(MAX_OUTPUT_NAME_CHARS)}${'x'.repeat(200)}` });
+    expect(result.mimeType).toBe('model/obj');
     expect(await check(result.buffer, { mimeType: result.mimeType })).toBeNull();
   });
 });

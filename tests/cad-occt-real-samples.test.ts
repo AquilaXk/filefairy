@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { convertVectorCad } from '../src/lib/conversions/vector-cad';
-import { mtlMaterials, objFiles, objMaterialAreas } from './helpers/cad-obj-output';
 import { haveCadOracles } from './helpers/cad-kernel';
 import { getOracleToolPath } from './helpers/differential-oracle';
 import { igesDeclaredUnitName, igesEntityCounts, igesFirstSurfaceControlPoints, igesLengthUnitFlag } from './helpers/iges-entities';
@@ -106,9 +105,9 @@ describe.skipIf(!haveTools)('STEP and IGES samples through cad-convert', () => {
         const { bytes, format } = await requireRealworldSample(ctx, id);
         const expected = await truth(id, bytes, format);
         const result = await convertVectorCad(bytes, format, 'obj', {}, id);
-        // A model with colours comes as the ZIP of the OBJ and its MTL file (the colour tests below), the others as the OBJ alone.
-        expect(['model/obj', 'application/zip']).toContain(result.mimeType);
-        const facts = meshFacts((await objFiles(result)).obj, 'obj');
+        expect(result.mimeType).toBe('model/obj');
+        expect(result.filename.endsWith('.obj')).toBe(true);
+        const facts = meshFacts(result.buffer, 'obj');
         expectArea(facts.area, expected.area);
         expectBox(facts, expected);
         expectOutwardWhenClosed(facts);
@@ -206,92 +205,68 @@ describe.skipIf(!haveTools)('the red cube and blue cylinder', () => {
   });
 });
 
-describe.skipIf(!haveTools)('colours in OBJ', () => {
+describe.skipIf(!haveTools)('OBJ of a model with colours', () => {
   const ID = 'cq-red_cube_blue_cylinder.step';
   const STEM = 'cq-red_cube_blue_cylinder';
-  // The colours are the COLOUR_RGB of the STEP file itself, read from its text; the parts are the cube (6 x 10 x 10) and the cylinder.
-  const RED = [0.8666666746, 0.3215686381, 0.1568627506];
-  const BLUE = [0.2313725501, 0.380392164, 0.7058823705];
+  // The parts are the cube (6 x 10 x 10) and the cylinder (2 pi r h + 2 pi r^2); the colours stay in STEP and IGES.
   const CUBE_AREA = 6 * 10 * 10;
   const CYLINDER_AREA = 2 * Math.PI * 5 * 10 + 2 * Math.PI * 5 * 5;
+  const MODEL_AREA = CUBE_AREA + CYLINDER_AREA;
 
-  function expectColour(actual: readonly number[] | undefined, expected: readonly number[], tolerance: number): void {
-    expect(actual).toBeDefined();
-    for (let channel = 0; channel < 3; channel++) expect(Math.abs((actual as readonly number[])[channel] - expected[channel])).toBeLessThanOrEqual(tolerance);
-  }
-
-  /** The material whose faces cover `area`, and its colour. */
-  function colourOfPartWithArea(files: { obj: Buffer; mtl: Buffer | null }, area: number): readonly number[] | undefined {
-    const colours = mtlMaterials(files.mtl as Buffer);
-    const material = [...objMaterialAreas(files.obj)].find(([, covered]) => Math.abs(covered / area - 1) < 0.01);
-    return material === undefined ? undefined : (colours.get(material[0]) ?? undefined);
-  }
-
-  it('comes with the colours of the STEP file in an MTL file, each on the faces of its own part', { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
-    const { bytes } = await requireRealworldSample(ctx, ID);
-    const text = bytes.toString('latin1');
-    expect(text).toContain('0.866666674600000, 0.321568638100000, 0.156862750600000');
-    expect(text).toContain('0.231372550100000, 0.380392164000000, 0.705882370500000');
-
-    const result = await convertVectorCad(bytes, 'step', 'obj', {}, ID);
-    expect(result.mimeType).toBe('application/zip');
-    expect(result.filename).toBe(`${STEM}.zip`);
-    const files = await objFiles(result);
-    expect(files.names).toEqual([`${STEM}.mtl`, `${STEM}.obj`]);
-    expect(files.obj.toString('utf-8')).toMatch(new RegExp(`^mtllib ${STEM}\\.mtl$`, 'm'));
-    expectColour(colourOfPartWithArea(files, CUBE_AREA), RED, 1e-5);
-    expectColour(colourOfPartWithArea(files, CYLINDER_AREA), BLUE, 1e-5);
-  });
-
-  it('keeps the colours when the model went through IGES first, which stores them as percentages', { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
-    const { bytes } = await requireRealworldSample(ctx, ID);
-    const iges = (await convertVectorCad(bytes, 'step', 'iges', {}, ID)).buffer;
-    const files = await objFiles(await convertVectorCad(iges, 'iges', 'obj', {}, 'part.iges'));
-    expect(files.mtl).not.toBeNull();
-    expectColour(colourOfPartWithArea(files, CUBE_AREA), RED, 0.01);
-    // The IGES file the kernel writes colours the two end faces of the cylinder and not its side, so the blue covers 2 pi r^2, not the part.
-    expectColour(colourOfPartWithArea(files, 2 * Math.PI * 5 * 5), BLUE, 0.01);
-  });
-
-  it('is an OBJ alone, with no material file and no material, when the model holds no colour', { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
-    const { bytes, format } = await requireRealworldSample(ctx, 'occt-hammer.iges');
-    const result = await convertVectorCad(bytes, format, 'obj', {}, 'hammer.iges');
+  function expectPlainObj(result: { mimeType: string; filename: string; buffer: Buffer }, filename: string): void {
     expect(result.mimeType).toBe('model/obj');
-    expect(result.filename).toBe('hammer.obj');
+    expect(result.filename).toBe(filename);
+    expect(result.buffer.subarray(0, 2).toString('latin1')).not.toBe('PK');
     const text = result.buffer.toString('utf-8');
     expect(text).not.toMatch(/^(mtllib|usemtl) /m);
+    expect(text).toMatch(/^v /m);
+    expect(text).toMatch(/^f /m);
+  }
+
+  it('is one plain OBJ file with no ZIP and no material library, keeping the geometry of both parts', { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
+    const { bytes } = await requireRealworldSample(ctx, ID);
+    const result = await convertVectorCad(bytes, 'step', 'obj', {}, ID);
+    expectPlainObj(result, `${STEM}.obj`);
+    const facts = meshFacts(result.buffer, 'obj');
+    expect(Math.abs(facts.area / MODEL_AREA - 1)).toBeLessThan(0.01);
   });
 
-  it('names the OBJ and its MTL file by the file name of the request, safe to read back, and the unit option scales the OBJ and not the colours', { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
+  it('is still one plain OBJ after the model went through IGES', { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
+    const { bytes } = await requireRealworldSample(ctx, ID);
+    const iges = (await convertVectorCad(bytes, 'step', 'iges', {}, ID)).buffer;
+    const result = await convertVectorCad(iges, 'iges', 'obj', {}, 'part.iges');
+    expectPlainObj(result, 'part.obj');
+    const facts = meshFacts(result.buffer, 'obj');
+    expect(Math.abs(facts.area / MODEL_AREA - 1)).toBeLessThan(0.01);
+  });
+
+  it('is one plain OBJ when the model holds no colour either', { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
+    const { bytes, format } = await requireRealworldSample(ctx, 'occt-hammer.iges');
+    const result = await convertVectorCad(bytes, format, 'obj', {}, 'hammer.iges');
+    expectPlainObj(result, 'hammer.obj');
+    expect(result.buffer.toString('utf-8')).not.toMatch(/^(mtllib|usemtl) /m);
+  });
+
+  it('names the plain OBJ by the file name of the request and scales its geometry with the unit option', { timeout: CONVERSION_TIMEOUT_MS }, async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, ID);
     const result = await convertVectorCad(bytes, 'step', 'obj', { outputUnit: 'cm' }, 'Müller part (1).step');
-    expect(result.filename).toBe('Müller part (1).zip');
-    const files = await objFiles(result);
-    expect(files.names).toEqual(['M_ller_part__1_.mtl', 'M_ller_part__1_.obj']);
-    expect(files.obj.toString('utf-8')).toMatch(/^mtllib M_ller_part__1_\.mtl$/m);
-    expectColour(colourOfPartWithArea(files, CUBE_AREA * 0.01), RED, 1e-5);
+    expectPlainObj(result, 'Müller part (1).obj');
+    const facts = meshFacts(result.buffer, 'obj');
+    expect(Math.abs(facts.area / (MODEL_AREA * 0.01) - 1)).toBeLessThan(0.01);
   });
 
-  it('is consistent for every sample: each material an OBJ uses is defined in the MTL file its mtllib line names', { timeout: CONVERSION_TIMEOUT_MS * 2 }, async (ctx) => {
-    let withColours = 0;
+  it('is one plain OBJ for every sample, with no zip and no material lines', { timeout: CONVERSION_TIMEOUT_MS * 2 }, async (ctx) => {
     for (const id of SAMPLES) {
       const { bytes, format } = await requireRealworldSample(ctx, id);
-      const files = await objFiles(await convertVectorCad(bytes, format, 'obj', {}, id));
-      const obj = files.obj.toString('utf-8');
-      const used = new Set([...obj.matchAll(/^usemtl (.+)$/gm)].map((match) => match[1]));
-      if (files.mtl === null) {
-        expect(obj, id).not.toMatch(/^mtllib /m);
-        expect(used.size, id).toBe(0);
-        continue;
-      }
-      withColours++;
-      const library = /^mtllib (.+)$/m.exec(obj)?.[1];
-      expect(files.names, id).toContain(library);
-      const defined = new Set(mtlMaterials(files.mtl).keys());
-      expect(used.size, id).toBeGreaterThan(0);
-      for (const material of used) expect(defined.has(material), `${id}: ${material}`).toBe(true);
+      const result = await convertVectorCad(bytes, format, 'obj', {}, id);
+      expect(result.mimeType, id).toBe('model/obj');
+      expect(result.filename, id).toMatch(/\.obj$/);
+      expect(result.buffer.subarray(0, 2).toString('latin1'), id).not.toBe('PK');
+      const obj = result.buffer.toString('utf-8');
+      expect(obj, id).not.toMatch(/^(mtllib|usemtl) /m);
+      expect(obj, id).toMatch(/^v /m);
+      expect(obj, id).toMatch(/^f /m);
     }
-    expect(withColours).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -311,7 +286,7 @@ describe.skipIf(!haveTools)('the outputUnit option', () => {
       const { bytes } = await requireRealworldSample(ctx, ID);
       for (const target of ['stl', 'obj'] as const) {
         const result = await convertVectorCad(bytes, 'step', target, { outputUnit: unit }, ID);
-        const facts = meshFacts(target === 'obj' ? (await objFiles(result)).obj : result.buffer, target);
+        const facts = meshFacts(result.buffer, target);
         expect(Math.abs(facts.area / (CUBE_AND_CYLINDER_AREA_MM2 * perMillimetre ** 2) - 1), `${target} area`).toBeLessThan(0.002);
         for (let axis = 0; axis < 3; axis++) {
           expect(facts.min[axis], `${target} min[${axis}]`).toBeCloseTo(FILE_BOX_MM.min[axis] * perMillimetre, 5);

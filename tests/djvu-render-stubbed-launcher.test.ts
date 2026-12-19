@@ -22,6 +22,7 @@ import { EngineUnavailableError } from '../src/lib/types';
 import { chunk, singlePage } from './helpers/djvu-builder';
 import { recordDigests, stampedBinDir } from './helpers/djvulibre-build';
 import { withBinaryAt } from './helpers/native-tools';
+import { KNOWN_PDF_PAGE_COUNT } from '../src/worker/worker-types';
 
 /**
  * The time limits and the verdicts of the DjVu chain (src/worker/djvu-render.ts), driven with a stand-in for the launcher of
@@ -413,6 +414,29 @@ describe('the page count of the PDF', () => {
     given({ sizes: [PAGES[2]], drawMs: SHORT_JOB_MS - PDF_PAGE_COUNT_FLOOR_MS });
     await convert('pdf', { timeoutMs: SHORT_JOB_MS });
     expect(countPdfPages).toHaveBeenCalledOnce();
+  });
+
+  it('is handed to the PDF tools for a page target, so they do not count the drawn PDF again', async () => {
+    const pages = [PAGES[0], PAGES[1]];
+    given({ sizes: pages }, pages.length);
+    countPdfPages.mockReset();
+    countPdfPages.mockImplementation(async () => pages.length);
+    let handed: DjvuJob['options'] | undefined;
+    await convertDjvu({
+      input: singlePage(64, 64),
+      src: 'djvu',
+      tgt: 'svg',
+      options: { timeoutMs: LONG_JOB_MS },
+      originalFilename: 'stubbed.djvu',
+      interpreter: path.join(dir, 'ddjvu'),
+      convertPdfPages: async (_pdf, _tgt, pageOptions) => {
+        handed = pageOptions;
+        return null;
+      },
+      countPdfPages,
+    });
+    expect(countPdfPages).toHaveBeenCalledOnce();
+    expect(handed?.[KNOWN_PDF_PAGE_COUNT]).toBe(pages.length);
   });
 });
 

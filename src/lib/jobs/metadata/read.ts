@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import sharp from 'sharp';
 import { PDFDict, PDFHexString, PDFName, PDFString, type PDFDocument } from 'pdf-lib';
 import { inspectPdfEncryption } from '../../conversions/pdf-encryption';
@@ -293,6 +294,36 @@ function streamEntry(stream: ProbedStream): Record<string, string | number | boo
   return entry;
 }
 
+/**
+ * Duration of a SWF movie from its own header (frame count over frame rate). FFmpeg's SWF demuxer states no container
+ * duration and no stream duration, so the header is the only source. CWS bodies are zlib streams; ZWS bodies use LZMA
+ * and are left unread.
+ */
+export function swfDurationSec(buf: Buffer): number | undefined {
+  if (buf.length < 12) return undefined;
+  const signature = buf.toString('latin1', 0, 3);
+  if (signature !== 'FWS' && signature !== 'CWS') return undefined;
+  let body: Buffer;
+  if (signature === 'FWS') {
+    body = buf.subarray(8);
+  } else {
+    try {
+      body = zlib.inflateSync(buf.subarray(8), { maxOutputLength: 1024 * 1024 });
+    } catch {
+      return undefined;
+    }
+  }
+  if (body.length < 3) return undefined;
+  const rectBits = 5 + 4 * (body[0] >> 3);
+  const offset = Math.ceil(rectBits / 8);
+  if (body.length < offset + 4) return undefined;
+  const frameRate = body.readUInt16LE(offset) / 256;
+  const frameCount = body.readUInt16LE(offset + 2);
+  if (!Number.isFinite(frameRate) || frameRate <= 0 || frameCount <= 0) return undefined;
+  const duration = frameCount / frameRate;
+  return Number.isFinite(duration) && duration > 0 ? duration : undefined;
+}
+
 async function readMedia(buf: Buffer, ext: string, report: MetadataReport, signal?: AbortSignal): Promise<void> {
   // ffprobe opens a file, so the bytes wait in a directory of this run alone for the length of the probe.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easyconvert_metadata_'));
@@ -309,8 +340,11 @@ async function readMedia(buf: Buffer, ext: string, report: MetadataReport, signa
     const media: MetadataGroup = {};
     const format = parsed.format ?? {};
     put(media, 'Format', typeof format.format_name === 'string' ? format.format_name : undefined);
-    const duration = Number(format.duration);
-    put(media, 'Duration', Number.isFinite(duration) ? Number(duration.toFixed(3)) : undefined);
+    const formatDuration = Number(format.duration);
+    let duration: number | undefined;
+    if (Number.isFinite(formatDuration) && formatDuration > 0) duration = formatDuration;
+    else if (ext === 'swf') duration = swfDurationSec(buf);
+    put(media, 'Duration', duration !== undefined ? Number(duration.toFixed(3)) : undefined);
     const bitRate = Number(format.bit_rate);
     put(media, 'BitRate', Number.isFinite(bitRate) ? bitRate : undefined);
     const streams = (parsed.streams ?? []).slice(0, MAX_STREAMS);

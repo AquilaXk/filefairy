@@ -23,6 +23,8 @@ import {
   runBounded,
   splitIntoBatches,
 } from '../src/worker/poppler-ppm';
+import { convertPdfPagesWithNativeTools } from '../src/worker/engines';
+import { KNOWN_PDF_PAGE_COUNT } from '../src/worker/worker-types';
 import { requireOracleTool } from './helpers/differential-oracle';
 import { decodeRgba } from './helpers/imagemagick';
 import { oracleTest } from './helpers/oracle-test';
@@ -111,6 +113,24 @@ async function withShimScript<T>(body: string[], run: (dir: string) => Promise<T
   } finally {
     if (previous === undefined) delete process.env.PDFTOPPM_PATH;
     else process.env.PDFTOPPM_PATH = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Runs `run` with `PDFINFO_PATH` naming a shim that logs its arguments and then runs the real pdfinfo. */
+async function withPdfinfoShim<T>(run: (calls: () => string[]) => Promise<T>): Promise<T> {
+  const real = requireOracleTool('pdfinfo');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pdfinfo-shim-'));
+  const log = path.join(dir, 'calls.log');
+  const shim = path.join(dir, 'pdfinfo');
+  fs.writeFileSync(shim, ['#!/bin/sh', `echo "$*" >> '${log}'`, `exec '${real}' "$@"`, ''].join('\n'), { mode: 0o755 });
+  const previous = process.env.PDFINFO_PATH;
+  process.env.PDFINFO_PATH = shim;
+  try {
+    return await run(() => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []));
+  } finally {
+    if (previous === undefined) delete process.env.PDFINFO_PATH;
+    else process.env.PDFINFO_PATH = previous;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -503,6 +523,23 @@ describe('pages drawn side by side', () => {
         fs.rmSync(dir, { recursive: true, force: true });
       }
       expect(observed().mostAtOnce).toBe(Math.min(pageRenderProcesses(), Math.ceil(PAGES / DIRECT_RENDER_BATCH_PAGES)));
+    });
+  }, NATIVE_TIMEOUT_MS);
+});
+
+describe('a PDF whose pages the chain already counted', () => {
+  oracleTest('is not counted again by pdfinfo when the page count is handed over', ['pdftocairo', 'pdfinfo'], async () => {
+    const pdf = await drawing([[200, 150]]);
+    await withPdfinfoShim(async (calls) => {
+      const counted = await convertPdfPagesWithNativeTools(pdf, 'svg', {}, 'drawing.pdf');
+      expect(counted?.buffer.toString('utf-8')).toContain('<svg');
+      expect(calls()).toHaveLength(1);
+      const handed = await convertPdfPagesWithNativeTools(pdf, 'svg', { [KNOWN_PDF_PAGE_COUNT]: 1 }, 'drawing.pdf');
+      expect(handed?.buffer.toString('utf-8')).toContain('<svg');
+      expect(calls()).toHaveLength(1);
+      await expect(convertPdfPagesWithNativeTools(pdf, 'svg', { [KNOWN_PDF_PAGE_COUNT]: 1, page: 2 }, 'drawing.pdf')).rejects.toThrow(
+        new InvalidPageRangeError('Page number 2 is out of bounds (1-1)')
+      );
     });
   }, NATIVE_TIMEOUT_MS);
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,6 +10,7 @@ import { isCalibreEbookTarget } from '../src/lib/conversions/calibre-ebook-targe
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { isFormatCompatibleWithMagicBytes } from '../src/lib/registry';
 import { ConversionFailedError, InvalidPageRangeError } from '../src/lib/types';
+import { OCR_PAGE_BUDGET_ENV } from '../src/lib/conversions/ocr-work-budget';
 import { EncryptedOfficeDocumentError } from '../src/lib/conversions/office/legacy-office-errors';
 import { textOfCalibreTarget } from './helpers/calibre-books';
 import { oracleTest } from './helpers/oracle-test';
@@ -196,6 +197,29 @@ function pdfImageWidths(pdf: Buffer): number[] {
   }
 }
 
+/** Pixel widths of the pictures of an EPUB image book in spine order. */
+async function epubImageWidths(epub: Buffer): Promise<number[]> {
+  const zip = await JSZip.loadAsync(epub);
+  const opfPath = /full-path="([^"]+)"/.exec((await zip.file('META-INF/container.xml')?.async('string')) ?? '')?.[1] as string;
+  const opf = (await zip.file(opfPath)?.async('string')) ?? '';
+  const base = path.posix.dirname(opfPath);
+  const manifest = new Map<string, string>();
+  for (const item of opf.matchAll(/<item\b[^>]*>/g)) {
+    const id = /\bid="([^"]+)"/.exec(item[0])?.[1];
+    const href = /\bhref="([^"]+)"/.exec(item[0])?.[1];
+    if (id && href) manifest.set(id, href);
+  }
+  const widths: number[] = [];
+  for (const itemref of opf.matchAll(/<itemref\b[^>]*\bidref="([^"]+)"/g)) {
+    const html = (await zip.file(path.posix.join(base, manifest.get(itemref[1]) as string))?.async('string')) ?? '';
+    for (const image of html.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)) {
+      const bytes = await zip.file(path.posix.join(base, decodeURIComponent(image[1])))?.async('nodebuffer');
+      widths.push((await sharp(bytes as Buffer).metadata()).width as number);
+    }
+  }
+  return widths;
+}
+
 describe('CBC comic collections', () => {
   async function collection(listing: string | null, volumes: Record<string, Buffer>): Promise<Buffer> {
     const zip = new JSZip();
@@ -212,6 +236,19 @@ describe('CBC comic collections', () => {
     expect(result.filename).toBe('series.pdf');
     expect(pdfInfoPages(result.buffer)).toBe(4);
     expect(pdfImageWidths(result.buffer)).toEqual([510, 520, 410, 420]);
+  }, NATIVE_TIMEOUT_MS);
+
+  it('cbc -> epub is an image book of every volume in listing order, the first page as its cover', async () => {
+    const a = await cbz({ 'p1.png': await comicPage('ALPHA', 410), 'p2.png': await comicPage('ALPHA', 420) });
+    const b = await cbz({ 'p1.png': await comicPage('BRAVO', 510), 'p2.png': await comicPage('BRAVO', 520) });
+    const book = await collection('b.cbz:Second volume\na.cbz:First volume\n', { 'a.cbz': a, 'b.cbz': b });
+    const result = await convertFile(book, 'cbc', 'epub', {}, 'series.cbc');
+    expect(result.filename).toBe('series.epub');
+    expect(result.mimeType).toBe('application/epub+zip');
+    expect(await epubImageWidths(result.buffer)).toEqual([510, 520, 410, 420]);
+    const zip = await JSZip.loadAsync(result.buffer);
+    const opfPath = /full-path="([^"]+)"/.exec((await zip.file('META-INF/container.xml')!.async('string')))?.[1] as string;
+    expect(await zip.file(opfPath)!.async('string')).toMatch(/properties="[^"]*cover-image/);
   }, NATIVE_TIMEOUT_MS);
 
   oracleTest('without a listing the volumes and pages follow natural name order', ['pdfimages'], async () => {
@@ -246,13 +283,28 @@ describe('CBC comic collections', () => {
     expect(text.indexOf('WORLD')).toBeGreaterThan(text.indexOf('HELLO'));
   }, OCR_TIMEOUT_MS);
 
-  oracleTest('pages with no lettering give the PDF converter\'s typed error for the text targets, like any scanned PDF', ['tesseract'], async () => {
+  oracleTest('pages with no lettering give a comic-named typed error for the text targets, while epub is an image book', ['tesseract'], async () => {
     const blank = await sharp({ create: { width: 600, height: 400, channels: 3, background: 'white' } }).png().toBuffer();
     const book = await collection(null, { 'v.cbz': await cbz({ 'p.png': blank }) });
-    for (const target of ['txt', 'epub'] as const) {
+    for (const target of ['txt', 'rtf'] as const) {
       const run = convertFile(book, 'cbc', target, {}, 'blank.cbc');
       await expect(run).rejects.toBeInstanceOf(ConversionFailedError);
-      await expect(run).rejects.toThrow(/PDF OCR failed: Optical character recognition failed to detect readable text/);
+      await expect(run).rejects.toThrow(
+        new RegExp(`No lettering was recognised on the pages of this \\.cbc comic, so there is nothing to write as \\.${target}\\.`)
+      );
+    }
+    expect(await epubImageWidths((await convertFile(book, 'cbc', 'epub', {}, 'blank.cbc')).buffer)).toEqual([600]);
+  }, OCR_TIMEOUT_MS);
+
+  oracleTest('an OCR budget refusal for a text target names the comic and the target, not the bound PDF', ['tesseract'], async () => {
+    const book = await collection(null, { 'v.cbz': await cbz({ 'p.png': await comicPage('HELLO', 700) }) });
+    vi.stubEnv(OCR_PAGE_BUDGET_ENV, '1');
+    try {
+      const run = convertFile(book, 'cbc', 'txt', {}, 'slow.cbc');
+      await expect(run).rejects.toThrow(/OCR needs more time to read the lettering of this \.cbc comic than the job allows\. Convert a shorter comic archive\./);
+      await expect(run).rejects.toMatchObject({ name: 'OcrWorkLimitError', status: 413 });
+    } finally {
+      vi.unstubAllEnvs();
     }
   }, OCR_TIMEOUT_MS);
 

@@ -346,6 +346,18 @@ describe('Phase 3: SOTA Infrastructure — Sandboxing, Zstandard, Parquet & Vari
       expect(tarZstResult.filename).toBe('sample.tar.zst');
     });
 
+    it('reports the zst media type for a tzst to zst conversion of a multi-entry archive', async () => {
+      const zip = new JSZip();
+      zip.file('one.txt', 'one');
+      zip.file('two.txt', 'two');
+      const zipBytes = await zip.generateAsync({ type: 'nodebuffer' });
+      const tzst = await convertArchive(zipBytes, 'zip', 'tar.zst', {}, 'bundle.zip');
+      const result = await convertArchive(tzst.buffer, 'tzst', 'zst', {}, 'bundle.tzst');
+      expect(result.filename).toBe('bundle.tar.zst');
+      expect(result.mimeType).toBe('application/zstd');
+      expect(decompressZstd(result.buffer).subarray(257, 262).toString('latin1')).toBe('ustar');
+    });
+
     it('rejects corrupted zst archives fail-closed in convertArchive', async () => {
       const corruptZst = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x01, 0x02]);
       const failure = await convertArchive(corruptZst, 'zst', 'zip', {}, 'corrupted.zst').catch((err: unknown) => err);

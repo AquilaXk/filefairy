@@ -1,4 +1,5 @@
 import type { ConversionOptions } from '../types';
+import { isSameFormat } from '../format-aliases';
 import { resolveOutputDuration } from './media-ffmpeg-container-args';
 import { probeInputStreams, resolveFfprobeBinary, type InputStream } from './media-ffprobe';
 import { mediaInputArgs, type MediaInput } from './media-process';
@@ -103,7 +104,7 @@ const REENCODE_OPTIONS = [
 
 /** The container to write when the pair is a same-format rewrap of one of these containers, else undefined. */
 export function rewrapContainerFor(source: string, target: string, options: ConversionOptions): RewrapContainer | undefined {
-  if (source !== target || REENCODE_OPTIONS.some((name) => options[name] !== undefined)) return undefined;
+  if (!isSameFormat(source, target) || REENCODE_OPTIONS.some((name) => options[name] !== undefined)) return undefined;
   return REWRAP_CONTAINERS.get(target);
 }
 

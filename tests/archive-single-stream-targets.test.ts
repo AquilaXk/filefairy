@@ -315,7 +315,7 @@ describe('an archive of several entries to a single-stream target, in-process en
       expect(decoded.status).toBe(0);
       expect(filesUnder(untar(decoded.stdout, 'inproc-zst'))).toEqual(expectedHashes(FILES));
       expect(result.filename).toBe('several.tar.zst');
-      expect(result.mimeType).toBe('application/x-zstd-compressed-tar');
+      expect(result.mimeType).toBe('application/zstd');
     },
     TEST_TIMEOUT_MS
   );

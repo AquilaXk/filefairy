@@ -648,9 +648,20 @@ function assertTomlRepresentable(value: DataValue, path: string): void {
   }
 }
 
+/** How a value that cannot be the root of a TOML document is named in the refusal. */
+function tomlRootKind(value: DataValue): string {
+  if (Array.isArray(value)) return 'array';
+  if (value === null) return 'null value';
+  if (typeof value === 'bigint') return 'integer';
+  return typeof value;
+}
+
 function writeTomlText(value: DataValue): string {
   if (!isDataObject(value)) {
-    throw new DataRepresentationError('A TOML document is a table; the input must be a JSON object or YAML mapping.');
+    throw new DataRepresentationError(
+      `A TOML document is a table; a top-level ${tomlRootKind(value)} cannot be its root. ` +
+        'Wrap the value in an object (for example {"value": ...}), or convert to JSON, YAML, XML or CSV instead.'
+    );
   }
   assertTomlRepresentable(value, '');
   const ordered = withOrderedKeysView(value) as Record<string, unknown>;

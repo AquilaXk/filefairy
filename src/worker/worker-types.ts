@@ -2,6 +2,13 @@ import type { ConversionOptions, ConversionResult } from '../lib/types';
 
 /** What a worker conversion takes and returns. Kept apart from the engines so the modules they call can name them. */
 
+/**
+ * Server-only key of the options of a page chain: the pages of the PDF an earlier stage of the same conversion drew and counted
+ * from the file, so the PDF tools need not count it again. A symbol, so it cannot come out of request JSON; the request schema
+ * has no such field.
+ */
+export const KNOWN_PDF_PAGE_COUNT = Symbol.for('easyconvert.knownPdfPageCount');
+
 export interface WorkerVfsPayload {
   inputPath?: string;
   outputPath?: string;
@@ -52,6 +59,8 @@ export interface WorkerEngineOptions extends ConversionOptions {
   officeImportFilter?: string;
   /** Sealed signing credential blob set exclusively by queue sealing (`sealPasswordOption`). Server-only. */
   sealedSignCredentials?: string;
+  /** The pages of the PDF an earlier stage of this conversion drew and counted from the file. Server-only. */
+  [KNOWN_PDF_PAGE_COUNT]?: number;
 }
 
 export interface WorkerConversionResult extends ConversionResult {

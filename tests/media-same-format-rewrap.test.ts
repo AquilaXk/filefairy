@@ -104,6 +104,21 @@ describe.skipIf(skip)('a same-format conversion writes the container again', () 
     expectSameLength(factsOf(source, 'mpg'), factsOf(output, 'mpg'));
   }, TIMEOUT_MS);
 
+  it('mpe: the alias spelling of mpg rewraps the MPEG program stream instead of transcoding to an incompatible codec', async () => {
+    requireEncoders('mpeg2video', 'mp2');
+    const source = runFfmpeg(
+      [
+        ...testPatternInput({ width: 320, height: 240, fps: 25, seconds: 1 }),
+        ...sineInput(44100, 1),
+        '-c:v', 'mpeg2video', '-c:a', 'mp2', '-f', 'mpeg',
+      ],
+      'mpe'
+    );
+    const output = await convertFile(source, 'mpe', 'mpg', {}, 'sample.mpe');
+    expectRewritten(factsOf(output.buffer, 'mpg'), 'mpeg', ['mpeg2video', 'mp2']);
+    expect(withMediaFile(output.buffer, 'mpg', (file) => decodeStatus(file))).toBe(0);
+  }, TIMEOUT_MS);
+
   it('swf: keeps its FLV1 picture and MP3 sound when the demuxer marks no keyframe', async () => {
     requireEncoders('flv', 'libmp3lame');
     const source = runFfmpeg(
@@ -281,6 +296,12 @@ describe('which streams a rewrap copies', () => {
     expect(rewrapContainerFor('3gpp', '3gpp', { audioBitrate: '64k' })).toBeUndefined();
     expect(rewrapContainerFor('3gpp', '3gpp', { trim: { start: 1 } })).toBeDefined();
     expect(rewrapContainerFor('mp4', 'mp4', {})).toBeUndefined();
+  });
+
+  it('treats alias spellings of one container as the same format', () => {
+    expect(rewrapContainerFor('mpe', 'mpg', {})).toEqual({ muxer: 'mpeg', carriedAudio: new Set(['mp1', 'mp2', 'mp3', 'pcm_dvd', 'pcm_s16be', 'ac3', 'dts']), audioFallback: ['-c:a', 'mp2', '-b:a', '192k'] });
+    expect(rewrapContainerFor('mpeg', 'mpg', {})).toBeDefined();
+    expect(rewrapContainerFor('mpg', 'mpeg', {})).toBeDefined();
   });
 });
 

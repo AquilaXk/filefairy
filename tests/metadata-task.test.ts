@@ -13,7 +13,7 @@ import { PdfStructureError } from '@/lib/conversions/pdf-values';
 import { processGraphNodeJob } from '@/lib/queue/graph/node-executor';
 import { graphNodeCharge, graphNodeReservedUnits } from '@/lib/jobs/graph-operations';
 import { MetadataFieldError, MetadataWriteUnsupportedError } from '@/lib/jobs/metadata/errors';
-import { readMetadata, pdfDateToExif, isoDateToExif } from '@/lib/jobs/metadata/read';
+import { readMetadata, pdfDateToExif, isoDateToExif, swfDurationSec } from '@/lib/jobs/metadata/read';
 import { writeMetadata } from '@/lib/jobs/metadata/write';
 import { readEmbeddedBlocks } from '@/lib/jobs/metadata/image-blocks';
 import { s3Storage } from '@/lib/storage/s3-storage';
@@ -174,6 +174,47 @@ describe('reading metadata', () => {
         { Index: 1, Type: 'audio', Codec: 'aac', ChannelCount: 2, SampleRate: 48000, Language: 'eng', Title: 'Main' },
       ]);
     });
+  });
+});
+
+describe('SWF duration without a container duration', () => {
+  const body = (() => {
+    const bytes = Buffer.alloc(12);
+    bytes[0] = 13 << 3;
+    bytes.writeUInt16LE(10 * 256, 8);
+    bytes.writeUInt16LE(15, 10);
+    return bytes;
+  })();
+  const header = (signature: string, payload: Buffer): Buffer => {
+    const file = Buffer.alloc(8);
+    file.write(signature, 0, 'latin1');
+    file[3] = 6;
+    file.writeUInt32LE(8 + payload.length, 4);
+    return Buffer.concat([file, payload]);
+  };
+  let dir = '';
+  beforeAll(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'easyconvert-metadata-swf-'));
+    const report = JSON.stringify({ format: { format_name: 'swf' }, streams: [] });
+    const ffprobe = path.join(dir, 'ffprobe');
+    writeFileSync(ffprobe, `#!/bin/sh\ncase "$*" in *-show_format*) cat <<'JSON'\n${report}\nJSON\n;; *) echo "ffprobe version stand-in";; esac\n`);
+    chmodSync(ffprobe, SPY_MODE);
+    vi.stubEnv('FFPROBE_PATH', ffprobe);
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('reads frame count and frame rate from uncompressed and zlib-compressed headers', () => {
+    expect(swfDurationSec(header('FWS', body))).toBe(1.5);
+    expect(swfDurationSec(header('CWS', zlib.deflateSync(body)))).toBe(1.5);
+    expect(swfDurationSec(Buffer.from('not an swf file'))).toBeUndefined();
+  });
+
+  it('reports the duration of an SWF file whose probe states none', async () => {
+    const report = await readMetadata(header('FWS', body), 'movie.swf');
+    expect(report.Media).toEqual({ Format: 'swf', StreamCount: 0, Duration: 1.5 });
   });
 });
 

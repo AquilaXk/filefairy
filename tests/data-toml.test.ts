@@ -391,6 +391,25 @@ describe('TOML output', () => {
     expect(tooBig.message).toMatch(/64-bit/);
   });
 
+  it('names the top-level JSON or YAML value it cannot write as a TOML table and suggests the ways out', async () => {
+    const cases = [
+      ['json', '[1, 2]', 'array'],
+      ['json', '42', 'number'],
+      ['json', '"text"', 'string'],
+      ['json', 'true', 'boolean'],
+      ['json', 'null', 'null value'],
+      ['yaml', 'just text\n', 'string'],
+      ['yaml', '- a\n- b\n', 'array'],
+    ] as const;
+    for (const [src, input, kind] of cases) {
+      const err = await rejection(convertFile(Buffer.from(input), src, 'toml', {}, `v.${src}`));
+      expect(err).toBeInstanceOf(DataRepresentationError);
+      expect(err.message).toBe(
+        `A TOML document is a table; a top-level ${kind} cannot be its root. Wrap the value in an object (for example {"value": ...}), or convert to JSON, YAML, XML or CSV instead.`
+      );
+    }
+  });
+
   it('serializes Date instances as RFC 3339 timestamps and rejects out-of-range BigInts or invalid Dates directly in stringifyToml10', async () => {
     const { parseToml10, stringifyToml10 } = await import('../src/lib/toml/codec');
     const serialized = stringifyToml10({ created: new Date('2026-01-02T03:04:05.678Z'), count: 9223372036854775807n });

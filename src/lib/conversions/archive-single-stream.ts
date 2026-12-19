@@ -16,7 +16,7 @@ const STREAM_TARBALL: ReadonlyMap<string, { format: string; mimeType: string }> 
       [['gz', 'gzip'], 'tar.gz', 'application/gzip'],
       [['bz2', 'bz', 'bzip2'], 'tar.bz2', 'application/x-bzip-compressed-tar'],
       [['xz'], 'tar.xz', 'application/x-xz-compressed-tar'],
-      [['zst', 'zstd'], 'tar.zst', 'application/x-zstd-compressed-tar'],
+      [['zst', 'zstd'], 'tar.zst', 'application/zstd'],
     ] as const
   ).flatMap(([targets, format, mimeType]) => targets.map((target) => [target, { format, mimeType }] as const))
 );

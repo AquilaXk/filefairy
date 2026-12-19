@@ -3,8 +3,8 @@
 //   cad-convert --from step|iges|mesh --to step|iges|stl|obj [--unit mm|cm|m|in] <input> <output>
 //
 // STEP and IGES are written from the B-rep, not from a mesh, with the colours and names that the document model (XDE)
-// carries. STL and OBJ are meshed from the B-rep; the OBJ carries the XDE colours as materials in an MTL file next to it (the OBJ names
-// the file in an `mtllib` line) that the kernel's OBJ material map writes, and has none when the model holds no colour. `--from mesh` reads the indexed triangle list that the worker writes for an STL or
+// carries. STL and OBJ are meshed from the B-rep and are geometry only: an OBJ is one plain file, with no material library
+// beside it. `--from mesh` reads the indexed triangle list that the worker writes for an STL or
 // OBJ source (see readMesh) and builds a B-rep of planar faces from it, which the kernel's writers then write. Every output is in millimetres: the readers convert the file's length
 // unit to millimetres, the STEP and IGES writers are told to write millimetres, and STL and OBJ (which have no unit that
 // slicers and viewers read) hold millimetre coordinates. --unit asks for another length unit (centimetre, metre, inch) in
@@ -41,14 +41,12 @@
 #include <Poly_Triangulation.hxx>
 #include <Precision.hxx>
 #include <RWMesh_FaceIterator.hxx>
-#include <RWObj_ObjMaterialMap.hxx>
 #include <STEPCAFControl_Reader.hxx>
 #include <STEPCAFControl_Writer.hxx>
 #include <STEPControl_Controller.hxx>
 #include <STEPControl_StepModelType.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_OutOfMemory.hxx>
-#include <TCollection_AsciiString.hxx>
 #include <TCollection_HAsciiString.hxx>
 #include <TColStd_SequenceOfAsciiString.hxx>
 #include <TDF_Label.hxx>
@@ -73,14 +71,12 @@
 #include <gp_Trsf.hxx>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iostream>
-#include <memory>
 #include <new>
 #include <string>
 #include <unordered_map>
@@ -553,38 +549,18 @@ struct VertexKeyHash {
   }
 };
 
-// One triangle of the OBJ: its corners as indices of the shared vertex list, and the material of its face (-1 for a face with no colour).
+// One triangle of the OBJ: its corners as indices of the shared vertex list.
 struct ObjTriangle {
   std::uint32_t corner[3];
-  int material;
 };
 
-// The path of the material file beside an OBJ: the OBJ's name with its extension replaced (as the kernel's OBJ writer names it, RWObj_CafWriter.cxx:160).
-// Whether a material name can stand in a `usemtl` line and a `newmtl` line as one word: a newline or a blank in it would end the line or split the name.
-bool isSafeMaterialName(const std::string& name) {
-  return !name.empty() && std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isalnum(c) || c == '.' || c == '_' || c == '-'; });
-}
-
-std::string materialPathOf(const std::string& objPath) {
-  const std::size_t dot = objPath.find_last_of('.');
-  const std::size_t slash = objPath.find_last_of('/');
-  const std::size_t stem = (dot == std::string::npos || (slash != std::string::npos && dot < slash)) ? objPath.size() : dot;
-  return objPath.substr(0, stem) + ".mtl";
-}
-
-// Wavefront OBJ from the document model, with the colours of its faces as materials. The faces are visited as the kernel's own OBJ writer
-// visits them (RWObj_CafWriter.cxx, Perform and writeShape): the leaf nodes of the document with their placements and styles, and for
-// every face the style it ends up with (RWMesh_FaceIterator), a material named and defined in the MTL file by the kernel's material map
-// (RWObj_ObjMaterialMap, as RWObj_CafWriter.cxx:301-310 does). The body is not the kernel's: its writer repeats the vertices of every
-// face and writes normals and texture coordinates, which makes the vertices of neighbouring faces unequal for a reader (an OBJ of a closed
-// solid no longer reads as closed); here vertices are shared, there are no normals, and the faces of one material come together after
-// the faces with none, because OBJ has no way to end a material. A model with no colour has no MTL file and no `mtllib` line.
+// Wavefront OBJ from the document model, geometry only: one plain file with no material library. The leaf nodes of the document with
+// their placements are visited as the kernel's own OBJ writer visits them (RWObj_CafWriter.cxx, Perform and writeShape, through
+// RWMesh_FaceIterator). The body is not the kernel's: its writer repeats the vertices of every face and writes normals and texture
+// coordinates, which makes the vertices of neighbouring faces unequal for a reader (an OBJ of a closed solid no longer reads as
+// closed); here vertices are shared and there are no normals, materials or texture coordinates. Colours and names survive in STEP and
+// IGES only.
 void writeObj(const Handle(TDocStd_Document)& doc, const std::string& path, const OutputUnit& unit) {
-  const std::string materialPath = materialPathOf(path);
-  const std::string materialName = materialPath.substr(materialPath.find_last_of('/') == std::string::npos ? 0 : materialPath.find_last_of('/') + 1);
-  std::unique_ptr<RWObj_ObjMaterialMap> materials;
-  std::vector<std::string> materialNames;
-  std::unordered_map<std::string, int> materialIndex;
   std::unordered_map<VertexKey, std::uint32_t, VertexKeyHash> index;
   std::vector<VertexKey> vertices;
   std::vector<ObjTriangle> triangles;
@@ -599,21 +575,12 @@ void writeObj(const Handle(TDocStd_Document)& doc, const std::string& path, cons
     const XCAFPrs_DocumentNode& node = explorer.Current();
     for (RWMesh_FaceIterator face(node.RefLabel, node.Location, true, node.Style); face.More(); face.Next()) {
       if (face.IsEmptyMesh()) continue;
-      int material = -1;
-      if (face.HasFaceColor()) {
-        if (!materials) materials = std::make_unique<RWObj_ObjMaterialMap>(TCollection_AsciiString(materialPath.c_str()));
-        const std::string name = materials->AddMaterial(face.FaceStyle()).ToCString();
-        if (!isSafeMaterialName(name)) fail(kExitFailed, "material", "a material name holds a character outside letters, digits, '.', '_' and '-'");
-        const auto found = materialIndex.emplace(name, static_cast<int>(materialNames.size()));
-        if (found.second) materialNames.push_back(name);
-        material = found.first->second;
-      }
       for (Standard_Integer i = face.ElemLower(); i <= face.ElemUpper(); ++i) {
         if (triangles.size() >= kMaxOutputTriangles) {
           fail(kExitFailed, "expansion", "the meshed model exceeds " + std::to_string(kMaxOutputTriangles) + " output triangles");
         }
         const Poly_Triangle triangle = face.TriangleOriented(i);
-        ObjTriangle entry{{0, 0, 0}, material};
+        ObjTriangle entry{{0, 0, 0}};
         for (int k = 0; k < 3; ++k) {
           float coords[3];
           scaleVertexCoords(face.NodeTransformed(triangle(k + 1)), unit, coords);
@@ -626,25 +593,17 @@ void writeObj(const Handle(TDocStd_Document)& doc, const std::string& path, cons
       }
     }
   }
-  materials.reset();  // closes the MTL file
   if (triangles.empty()) fail(kExitNothing, "no-surfaces", "the model has faces, but none could be meshed");
-  std::stable_sort(triangles.begin(), triangles.end(), [](const ObjTriangle& a, const ObjTriangle& b) { return a.material < b.material; });
 
   std::ofstream out(path);
   if (!out) fail(kExitFailed, "write", "the OBJ file cannot be opened for writing");
   out << "# Wavefront OBJ, coordinates in " << unit.label << "\n";
-  if (!materialNames.empty()) out << "mtllib " << materialName << "\n";
   char line[128];
   for (const VertexKey& v : vertices) {
     std::snprintf(line, sizeof line, "v %.9g %.9g %.9g\n", v.x, v.y, v.z);
     out << line;
   }
-  int active = -1;
   for (const ObjTriangle& triangle : triangles) {
-    if (triangle.material != active) {
-      active = triangle.material;
-      out << "usemtl " << materialNames[static_cast<std::size_t>(active)] << '\n';
-    }
     out << "f " << triangle.corner[0] << ' ' << triangle.corner[1] << ' ' << triangle.corner[2] << '\n';
   }
   out.flush();

@@ -13,7 +13,7 @@ import { ConversionFailedError, CpuTaskTimeoutError, EngineUnavailableError, Inv
 import { readSandboxOutput, sandboxOutputSize } from '../lib/security/sandbox-output';
 import { SandboxedBufferLimitError, SandboxedMemoryLimitError, SandboxedProcessError, SandboxedTimeoutError, type SandboxedExecutionResult } from './sandbox';
 import { createConversionResult, drawnPdfTooLargeError, handOffOutput, MAX_DRAWN_PDF_BYTES_FOR_IMAGES, readRawInputBuffer, withSandboxDir } from './worker-output';
-import type { WorkerConversionResult, WorkerEngineOptions } from './worker-types';
+import { KNOWN_PDF_PAGE_COUNT, type WorkerConversionResult, type WorkerEngineOptions } from './worker-types';
 import type { XpsJob } from './xps-render';
 
 /**
@@ -512,7 +512,7 @@ export async function convertDjvu(job: DjvuJob): Promise<WorkerConversionResult 
   const bytes = readRawInputBuffer(input);
   const startTime = Date.now();
   checkDjvuContainer(bytes);
-  const draw = async (tempDir: string): Promise<string> => {
+  const draw = async (tempDir: string): Promise<{ pdfPath: string; pageCount: number }> => {
     const programs = programsOf(job);
     const inputPath = path.join(tempDir, INPUT_FILE);
     fs.writeFileSync(inputPath, bytes, { mode: 0o600 });
@@ -525,16 +525,19 @@ export async function convertDjvu(job: DjvuJob): Promise<WorkerConversionResult 
       return { plan, pdfPath: await drawPdf(run, plan, Date.now() - reportsStartedAt) };
     });
     await checkDrawnPdf(run, plan, pdfPath);
-    return pdfPath;
+    return { pdfPath, pageCount: plan.pageCount };
   };
 
   if (tgt === PDF_TARGET) {
     return withSandboxDir(TEMP_PREFIX, async (tempDir) => {
-      const pdfPath = await draw(tempDir);
+      const { pdfPath } = await draw(tempDir);
       const persistedPath = await handOffOutput(pdfPath, PDF_TARGET, options, Buffer.isBuffer(input) ? undefined : input);
       return createConversionResult(persistedPath, PDF_TARGET, safeOutputStem(job.originalFilename), 'native-djvu', Date.now() - startTime);
     });
   }
-  const pdf = await withSandboxDir(TEMP_PREFIX, async (tempDir) => readSandboxOutput(await draw(tempDir)));
-  return job.convertPdfPages(pdf, tgt, withoutPageSelection(options), originalFilename);
+  const { pdf, pageCount } = await withSandboxDir(TEMP_PREFIX, async (tempDir) => {
+    const drawn = await draw(tempDir);
+    return { pdf: readSandboxOutput(drawn.pdfPath), pageCount: drawn.pageCount };
+  });
+  return job.convertPdfPages(pdf, tgt, { ...withoutPageSelection(options), [KNOWN_PDF_PAGE_COUNT]: pageCount }, originalFilename);
 }

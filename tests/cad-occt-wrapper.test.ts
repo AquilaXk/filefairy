@@ -5,7 +5,6 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { convertCadWithOcct, convertMeshToIgesWithOcct, type IndexedMesh } from '../src/lib/conversions/cad-occt';
 import { convertVectorCad } from '../src/lib/conversions/vector-cad';
 import { FORMAT_REGISTRY } from '../src/lib/registry';
-import JSZip from 'jszip';
 import { igesFile } from './helpers/iges-builder';
 import { CpuTaskTimeoutError, EngineMissingError, EngineUnavailableError, UnprocessableCadInputError } from '../src/lib/types';
 import { runWithoutFileConfinement } from './helpers/unconfined-files';
@@ -305,30 +304,31 @@ describe('an IGES file or a mesh that is refused before the program starts', () 
   });
 });
 
-describe('an OBJ with colours comes as the ZIP of the OBJ and its material file', () => {
-  /** A stand-in that writes an OBJ naming its material file, and the MTL beside it, as the real program does for a model with colours. */
-  const withColours = (): string =>
-    standIn(`stem="\${8%.obj}"\nprintf 'mtllib %s\\nv 0 0 0\\nv 1 0 0\\nv 0 1 0\\nusemtl mat_1\\nf 1 2 3\\n' "$(basename "$stem").mtl" > "$8"\nprintf 'newmtl mat_1\\nKd 1 0 0\\n' > "$stem.mtl"`);
+describe('an OBJ is one plain file, even when a material library is written beside it', () => {
+  /** A stand-in that writes a plain OBJ named after the request and a sidecar MTL beside it, which the wrapper must not package. */
+  const withSidecar = (): string =>
+    standIn(`printf '# %s\\nv 0 0 0\\nv 1 0 0\\nv 0 1 0\\nf 1 2 3\\n' "$(basename "$8")" > "$8"\nprintf 'newmtl mat_1\\nKd 1 0 0\\n' > "\${8%.obj}.mtl"`);
 
-  it('names the ZIP by the request and both files by the request name with unsafe characters replaced', async () => {
-    await withProgram(withColours(), async () => {
+  it('names the OBJ by the request, keeps the request name safe in the scratch directory, and returns no archive', async () => {
+    await withProgram(withSidecar(), async () => {
       const result = await convertVectorCad(STEP_BYTES, 'step', 'obj', {}, 'Müller part (1).step');
-      expect(result.mimeType).toBe('application/zip');
-      expect(result.filename).toBe('Müller part (1).zip');
+      expect(result.mimeType).toBe('model/obj');
+      expect(result.filename).toBe('Müller part (1).obj');
       expect(result.size).toBe(result.buffer.length);
-      const zip = await JSZip.loadAsync(result.buffer);
-      expect(Object.keys(zip.files).sort()).toEqual(['M_ller_part__1_.mtl', 'M_ller_part__1_.obj']);
-      expect(await zip.files['M_ller_part__1_.obj'].async('string')).toContain('mtllib M_ller_part__1_.mtl\n');
-      expect(await zip.files['M_ller_part__1_.mtl'].async('string')).toContain('Kd 1 0 0');
+      const text = result.buffer.toString('utf-8');
+      expect(text).toContain('# M_ller_part__1_.obj\n');
+      expect(text).not.toMatch(/^(mtllib|usemtl) /m);
+      expect(text).not.toMatch(/^PK/);
     });
   });
 
   it('keeps a hostile request name inside the scratch directory', async () => {
-    await withProgram(withColours(), async () => {
+    await withProgram(withSidecar(), async () => {
       const result = await convertVectorCad(STEP_BYTES, 'step', 'obj', {}, '../../etc/passwd\u0000.step');
-      const zip = await JSZip.loadAsync(result.buffer);
-      for (const name of Object.keys(zip.files)) expect(name).toMatch(/^[A-Za-z0-9._-]+$/);
-      expect(Object.keys(zip.files).every((name) => !name.includes('/'))).toBe(true);
+      const text = result.buffer.toString('utf-8');
+      const firstLine = text.split('\n')[0];
+      expect(firstLine).toMatch(/^# [A-Za-z0-9._-]+\.obj$/);
+      expect(firstLine).not.toContain('/');
     });
   });
 });

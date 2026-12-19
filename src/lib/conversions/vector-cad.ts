@@ -777,7 +777,7 @@ async function convertOcctSource(inputBuffer: Buffer, src: string, tgt: string, 
     return { buffer, mimeType: 'image/vnd.dxf', filename: `${baseName}.dxf`, size: buffer.length };
   }
   const output = await convertCadWithOcct(inputBuffer, src, tgt, { ...options, outputName: baseName });
-  return { buffer: output.buffer, mimeType: output.mimeType, filename: `${baseName}.${output.archive ? 'zip' : tgt}`, size: output.buffer.length };
+  return { buffer: output.buffer, mimeType: output.mimeType, filename: `${baseName}.${tgt}`, size: output.buffer.length };
 }
 
 /** Writes an STL or OBJ mesh as IGES through the Open CASCADE program (see cad-occt.ts); a mesh with nothing to write is refused. */
