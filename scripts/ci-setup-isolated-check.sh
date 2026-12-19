@@ -224,7 +224,7 @@ for needle in \
   "--max-time $CALIBRE_ATTEMPT_MAX_TIME_SECONDS" \
   '--speed-limit 10240' \
   '--speed-time 20' \
-  "https://download.calibre-ebook.com/$CALIBRE_VERSION/calibre-$CALIBRE_VERSION-x86_64.txz"; do
+  "https://github.com/kovidgoyal/calibre/releases/download/v$CALIBRE_VERSION/calibre-$CALIBRE_VERSION-x86_64.txz"; do
   grep -Fq -- "$needle" "$CASE_LOG" || fail "cold fetch curl call is missing '$needle': $(cat "$CASE_LOG")"
 done
 grep -Fq 'tar -xJf' "$CASE_LOG" || fail "cold fetch case: extraction was not invoked"

@@ -270,8 +270,10 @@ describe('the committed package list and scripts', () => {
     const script = readFileSync(path.join(ACTION_DIR, 'install-tools.sh'), 'utf-8');
     expect(script).toMatch(/^CALIBRE_VERSION=\d+\.\d+\.\d+$/m);
     expect(script).toMatch(/^CALIBRE_SHA256=[0-9a-f]{64}$/m);
+    expect(script).toMatch(/^CALIBRE_URL="https:\/\/github\.com\/kovidgoyal\/calibre\/releases\/download\/v\$CALIBRE_VERSION\/calibre-\$CALIBRE_VERSION-x86_64\.txz"$/m);
     const task = script.slice(script.indexOf('task_calibre() {'), script.indexOf('task_raw() {'));
     expect(task).toContain('curl -fsSL --proto =https --proto-redir =https');
+    expect(task).toContain('"$CALIBRE_URL"');
     expect(task.indexOf('sha256sum -c -')).toBeGreaterThan(-1);
     expect(task.indexOf('sha256sum -c -')).toBeLessThan(task.indexOf('tar -xJf "$archive"'));
     expect(task).toContain('ebook-convert --version');

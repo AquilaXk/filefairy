@@ -28,7 +28,7 @@ import { withMissingBinary } from './helpers/native-tools';
  * Palm database reader of the tests, and LRF by `lrf2lrs`.
  *
  * SNB books (entry 465) are the fourth container: the calibre of the image (8.5.0) reads none until the image build applies upstream's fix
- * for the entry names (scripts/calibre-patches), and the CI calibre (9.15.0) has it. The real files are the two calibre-written books of the
+ * for the entry names (scripts/calibre-patches), and the CI calibre (9.21.0) has it. The real files are the two calibre-written books of the
  * format corpus; a book that links to files of the host is read as the CHM above is.
  */
 

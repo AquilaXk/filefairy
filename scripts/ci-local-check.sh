@@ -178,7 +178,7 @@ run_live_probe() {
   [ -n "$version" ] || fail "could not read CALIBRE_VERSION from install-tools.sh"
   [[ "$max_factor" =~ ^[0-9]+$ ]] || fail "could not read CALIBRE_MAX_DOWNLOAD_BYTES from install-tools.sh"
   max_bytes=$(( max_factor * 1024 * 1024 ))
-  url="https://download.calibre-ebook.com/$version/calibre-$version-x86_64.txz"
+  url="https://github.com/kovidgoyal/calibre/releases/download/v$version/calibre-$version-x86_64.txz"
 
   local probe_dir headers body meta status size total code
   probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/ci-local-live.XXXXXX")"

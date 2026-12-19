@@ -83,7 +83,7 @@ runs:
         key: verapdf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-verapdf.sh') }}
 
     # The calibre, EPUB validator and vtracer release archives and the ONNX OCR models, kept as downloaded and checked against their pinned SHA-256 on every
-    # use, so a slow or failed release download (calibre is about 195 MB) does not stop the jobs. The pins are in
+    # use, so a slow or failed release download (calibre is about 250 MB) does not stop the jobs. The pins are in
     # install-tools.sh, scripts/install-vtracer.sh, scripts/install-oxipng.sh, scripts/install-pandoc.sh, scripts/install-vmaf.sh and scripts/install-onnx-ocr-models.sh, so their hashes are the key.
     - name: Restore the cached release downloads
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

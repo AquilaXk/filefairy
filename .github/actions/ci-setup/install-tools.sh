@@ -55,10 +55,13 @@ S3_SIGV4_CURL_TIMEOUT_SECONDS=10
 S3_LOCAL_IMAGE_TAG=easyconvert-s3-test-server:pinned
 EPUBCHECK_VERSION=5.2.1
 EPUBCHECK_SHA256=0532f6291faa2bb729dd253f958868a2a57dbd2c32f881a97c7c980c5940309e
-CALIBRE_VERSION=9.15.0
-CALIBRE_SHA256=3f5301c0aa51e5fb2d5f6dcd04024ba4e86501ab328ce5d9d6760efccb887990
-# The calibre archive is about 195 MB (194,998,300 bytes at 9.15.0). A cold fetch gets a bounded budget below its 420 s limit
-# so a stalled mirror is retried instead of holding the runner to the limit; a restored archive is verified and skips the fetch.
+CALIBRE_VERSION=9.21.0
+CALIBRE_SHA256=170e9d92f522a9fa0f9d4f66598d0431ebf5fed81c4874131117d132f2d470de
+# The calibre archive is about 250 MB (249,736,356 bytes at 9.21.0). The upstream release asset on GitHub is served by its CDN,
+# where it arrives in seconds; download.calibre-ebook.com is one slow origin (about 0.2 MB/s on the runners, so a cold fetch
+# timed out at roughly 60 MB of the 195 MB archive of 9.15.0), which is why the pinned archive moved to the release asset.
+# A cold fetch still gets a bounded budget below its 420 s limit so a stalled connection is retried; a restored archive is verified and skips the fetch.
+CALIBRE_URL="https://github.com/kovidgoyal/calibre/releases/download/v$CALIBRE_VERSION/calibre-$CALIBRE_VERSION-x86_64.txz"
 CALIBRE_MAX_DOWNLOAD_BYTES=$((256 * 1024 * 1024))
 CALIBRE_FETCH_BUDGET_SECONDS=300
 CALIBRE_ATTEMPT_MAX_TIME_SECONDS=150
@@ -73,7 +76,7 @@ set +a
 # package install the slowest part; a limit is two to three times what a part can need, and the longest one, s3,
 # covers its counted worst case (315 s: 165 pull, 30 start, 100 wait, 20 signature checks). The DjVu renderer builds
 # only when its cache misses, after the other parts: its cold task took 120 to 157 s on the x64 runners, so 300 s is about
-# twice the slowest. calibre shares apt's 420 s: a cold fetch may spend up to 300 s on the 195 MB archive and then extract it;
+# twice the slowest. calibre shares apt's 420 s: a cold fetch may spend up to 300 s on the 250 MB archive and then extract it;
 # with the cached archive the fetch is skipped and only verification and unpacking remain. The job timeout is 15 minutes, so
 # the step, at most 420 s and then 300 s, never leaves a job less than three.
 declare -A task_limit_seconds=(
@@ -276,7 +279,7 @@ task_calibre() {
       curl -fsSL --proto =https --proto-redir =https --tlsv1.2 \
         --max-filesize "$CALIBRE_MAX_DOWNLOAD_BYTES" --connect-timeout 15 --max-time "$attempt_max" \
         --speed-limit 10240 --speed-time 20 \
-        -o "$archive.partial" "https://download.calibre-ebook.com/$CALIBRE_VERSION/calibre-$CALIBRE_VERSION-x86_64.txz" || status=$?
+        -o "$archive.partial" "$CALIBRE_URL" || status=$?
       if [ "$status" -eq 0 ]; then
         mv "$archive.partial" "$archive"
         break
