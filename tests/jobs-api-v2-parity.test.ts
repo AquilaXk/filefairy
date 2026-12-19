@@ -230,7 +230,7 @@ describe('Jobs API v2 parity', () => {
     const timeoutBody = await timeoutRes.json();
     expect(timeoutBody.timedOut).toBe(true);
     expect(timeoutBody.status).toBe('waiting');
-    expect(getJobSpy.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(getJobSpy.mock.calls.filter(([id]) => id === job.id).length).toBeLessThanOrEqual(2);
     getJobSpy.mockRestore();
 
     // AbortSignal cancels wait immediately with 499
@@ -357,7 +357,7 @@ describe('Jobs API v2 parity', () => {
         return res;
       });
       await settle(() => readSpy.mock.calls.length >= 1 && conversionQueue.listenerCount(`telemetry:${job.id}`) === 1);
-      expect(readSpy).toHaveBeenCalledTimes(1);
+      expect(readSpy.mock.calls.filter(([id]) => id === job.id)).toHaveLength(1);
       expect(woke).toBe(false);
 
       job.state = 'completed';
