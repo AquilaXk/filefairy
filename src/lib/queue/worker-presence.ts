@@ -41,9 +41,39 @@ const MAX_ENGINE_HASH_SCAN = 256;
 const PRUNE_ENGINE_HASH_THRESHOLD = 32;
 const MAX_ENGINE_VERSION_LENGTH = 64;
 const VALID_VERSION_PATTERN = /^[\x21-\x7e]{1,64}$/;
+const LIVE_WORKER_ENGINES_CACHE_TTL_MS = 5_000;
+const LIVE_QUEUE_WORKER_POSITIVE_CACHE_TTL_MS = 2_500;
 const localLiveWorkers = new Set<string>();
 const localLiveWorkerEngines = new Map<string, StoredWorkerEngines>();
 let localWorkerRecyclingUntil = 0;
+
+interface LiveWorkerEnginesCacheEntry {
+  redis: unknown;
+  key: string;
+  staleMs: number;
+  cachedAt: number;
+  engines: ReadonlyMap<EngineId, WorkerEngineEntry>;
+}
+
+interface LiveQueueWorkerCacheEntry {
+  redis: unknown;
+  key: string;
+  staleMs: number;
+  cachedAt: number;
+}
+
+let liveWorkerEnginesCache: LiveWorkerEnginesCacheEntry | null = null;
+let liveQueueWorkerPositiveCache: LiveQueueWorkerCacheEntry | null = null;
+
+function cloneWorkerEngineMap(
+  source: ReadonlyMap<EngineId, WorkerEngineEntry>
+): Map<EngineId, WorkerEngineEntry> {
+  const copy = new Map<EngineId, WorkerEngineEntry>();
+  for (const [id, entry] of source.entries()) {
+    copy.set(id, { ...entry });
+  }
+  return copy;
+}
 
 export const CURRENT_WORKER_INSTANCE_ID = `${os.hostname()}:${process.pid}`;
 
@@ -139,6 +169,7 @@ export async function publishLiveWorkerEngines(
     if (entry.updatedAt < minUpdatedAt) localLiveWorkerEngines.delete(id);
   }
   localLiveWorkerEngines.set(workerId, snapshot);
+  liveWorkerEnginesCache = null;
 
   const redis = redisKeyStore.getRedisClient();
   if (!redis || typeof (redis as { hset?: unknown }).hset !== 'function') return;
@@ -185,12 +216,25 @@ export async function publishLiveWorkerEngines(
 }
 
 export async function getLiveWorkerEngines(now: number = Date.now()): Promise<Map<EngineId, WorkerEngineEntry> | null> {
-  const minUpdatedAt = now - workerStaleWindowMs();
-  const snapshots: Array<[workerId: string, snapshot: StoredWorkerEngines]> = [];
+  const staleMs = workerStaleWindowMs();
+  const minUpdatedAt = now - staleMs;
   const redis = redisKeyStore.getRedisClient();
+  const key = liveWorkerEnginesKey();
+
+  if (
+    liveWorkerEnginesCache !== null &&
+    liveWorkerEnginesCache.redis === redis &&
+    liveWorkerEnginesCache.key === key &&
+    liveWorkerEnginesCache.staleMs === staleMs &&
+    now >= liveWorkerEnginesCache.cachedAt &&
+    now - liveWorkerEnginesCache.cachedAt < Math.min(LIVE_WORKER_ENGINES_CACHE_TTL_MS, Math.floor(staleMs / 2))
+  ) {
+    return cloneWorkerEngineMap(liveWorkerEnginesCache.engines);
+  }
+
+  const snapshots: Array<[workerId: string, snapshot: StoredWorkerEngines]> = [];
 
   if (redis && typeof (redis as { hgetall?: unknown }).hgetall === 'function') {
-    const key = liveWorkerEnginesKey();
     try {
       const rawMap = await redis.hgetall(key);
       const staleIds: string[] = [];
@@ -214,7 +258,10 @@ export async function getLiveWorkerEngines(now: number = Date.now()): Promise<Ma
     }
   }
 
-  if (snapshots.length === 0) return null;
+  if (snapshots.length === 0) {
+    liveWorkerEnginesCache = null;
+    return null;
+  }
 
   const merged = new Map<EngineId, WorkerEngineEntry>();
   for (const id of ENGINE_IDS) {
@@ -232,7 +279,14 @@ export async function getLiveWorkerEngines(now: number = Date.now()): Promise<Ma
       }
     }
   }
-  return merged;
+  liveWorkerEnginesCache = {
+    redis,
+    key,
+    staleMs,
+    cachedAt: now,
+    engines: merged,
+  };
+  return cloneWorkerEngineMap(merged);
 }
 
 export async function registerLiveWorkerHeartbeat(
@@ -294,6 +348,7 @@ export async function markWorkerRecycling(
     Math.min(Number.isFinite(ttlMs) ? Math.trunc(ttlMs) : DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS, MAX_RECYCLE_MARKER_TTL_MS)
   );
   localWorkerRecyclingUntil = Math.max(localWorkerRecyclingUntil, now + boundedTtlMs);
+  liveQueueWorkerPositiveCache = null;
   const redis = redisKeyStore.getRedisClient();
   if (!redis || typeof (redis as { set?: unknown }).set !== 'function') return;
   try {
@@ -378,6 +433,8 @@ export async function unregisterLiveWorkerHeartbeat(
 ): Promise<void> {
   localLiveWorkers.delete(workerId);
   localLiveWorkerEngines.delete(workerId);
+  liveWorkerEnginesCache = null;
+  liveQueueWorkerPositiveCache = null;
   const redis = redisKeyStore.getRedisClient();
   if (!redis) return;
   try {
@@ -413,13 +470,34 @@ export async function hasLiveQueueWorker(now: number = Date.now()): Promise<bool
   }
   const redis = redisKeyStore.getRedisClient();
   if (!redis || typeof (redis as { zcount?: unknown }).zcount !== 'function') {
+    liveQueueWorkerPositiveCache = null;
     return false;
   }
-  const minScore = now - workerStaleWindowMs();
+  const staleMs = workerStaleWindowMs();
+  const key = liveWorkersKey();
+  const cacheTtlMs = Math.min(LIVE_QUEUE_WORKER_POSITIVE_CACHE_TTL_MS, Math.floor(staleMs / 2));
+  if (
+    liveQueueWorkerPositiveCache !== null &&
+    liveQueueWorkerPositiveCache.redis === redis &&
+    liveQueueWorkerPositiveCache.key === key &&
+    liveQueueWorkerPositiveCache.staleMs === staleMs &&
+    now >= liveQueueWorkerPositiveCache.cachedAt &&
+    now - liveQueueWorkerPositiveCache.cachedAt < cacheTtlMs
+  ) {
+    return true;
+  }
+  const minScore = now - staleMs;
   try {
-    const count = await redis.zcount(liveWorkersKey(), String(minScore), '+inf');
-    return Number(count) > 0;
+    const count = await redis.zcount(key, String(minScore), '+inf');
+    const live = Number(count) > 0;
+    if (live) {
+      liveQueueWorkerPositiveCache = { redis, key, staleMs, cachedAt: now };
+    } else {
+      liveQueueWorkerPositiveCache = null;
+    }
+    return live;
   } catch (error: unknown) {
+    liveQueueWorkerPositiveCache = null;
     throw new QueueUnavailableError(
       'worker-presence',
       error instanceof Error ? error.message : 'Redis worker presence check failed'
@@ -431,4 +509,6 @@ export function resetLocalLiveWorkersForTests(): void {
   localLiveWorkers.clear();
   localLiveWorkerEngines.clear();
   localWorkerRecyclingUntil = 0;
+  liveWorkerEnginesCache = null;
+  liveQueueWorkerPositiveCache = null;
 }

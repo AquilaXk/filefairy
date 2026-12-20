@@ -85,31 +85,58 @@ export function createJobTelemetryWakeup<T = unknown, R = unknown>(
   return { waitForChange, unsubscribe };
 }
 
-/**
- * Subscribes to real-time job events for Server-Sent Events (SSE) telemetry.
- * Returns an unsubscription function.
- */
-export function subscribeToJobTelemetry<T = unknown, R = unknown>(
-  queue: IQueueEngine<T, R>,
-  jobId: string,
-  onEvent: (event: JobTelemetryEvent) => void
-): () => void {
-  const onProgress = (job: Job<T, R>, progress: number) => {
-    if (job.id === jobId) {
-      onEvent({ event: 'progress', data: { jobId, progress, state: job.state } });
-    }
-  };
-  const onCompleted = (job: Job<T, R>, result: unknown) => {
-    if (job.id === jobId) {
-      onEvent({ event: 'completed', data: { jobId, progress: 100, state: 'completed', result } });
-    }
-  };
-  const onFailed = (job: Job<T, R>) => {
-    if (job.id === jobId) {
-      onEvent({
+type TelemetryListener = (event: JobTelemetryEvent) => void;
+
+interface QueueTelemetryRouter {
+  readonly byJobId: Map<string, Set<TelemetryListener>>;
+  readonly telemetryHandlers: Map<string, (e: JobTelemetryEvent) => void>;
+  attached: boolean;
+  readonly onProgress: (job: Job<unknown, unknown>, progress: number) => void;
+  readonly onCompleted: (job: Job<unknown, unknown>, result: unknown) => void;
+  readonly onFailed: (job: Job<unknown, unknown>) => void;
+  readonly onCancelled: (job: Job<unknown, unknown>) => void;
+}
+
+const queueTelemetryRouters = new WeakMap<object, QueueTelemetryRouter>();
+
+function dispatchJobEvent(router: QueueTelemetryRouter, jobId: string | undefined, event: JobTelemetryEvent): void {
+  if (!jobId) return;
+  const listeners = router.byJobId.get(jobId);
+  if (!listeners || listeners.size === 0) return;
+  // Snapshot so callbacks that unsubscribe synchronously during delivery never skip siblings.
+  for (const listener of [...listeners]) {
+    listener(event);
+  }
+}
+
+function getOrCreateTelemetryRouter(queue: IQueueEngine<unknown, unknown>): QueueTelemetryRouter {
+  let router = queueTelemetryRouters.get(queue);
+  if (router) return router;
+
+  router = {
+    byJobId: new Map(),
+    telemetryHandlers: new Map(),
+    attached: false,
+    onProgress: (job, progress) => {
+      if (!job?.id) return;
+      dispatchJobEvent(router!, job.id, {
+        event: 'progress',
+        data: { jobId: job.id, progress, state: job.state },
+      });
+    },
+    onCompleted: (job, result) => {
+      if (!job?.id) return;
+      dispatchJobEvent(router!, job.id, {
+        event: 'completed',
+        data: { jobId: job.id, progress: 100, state: 'completed', result },
+      });
+    },
+    onFailed: (job) => {
+      if (!job?.id) return;
+      dispatchJobEvent(router!, job.id, {
         event: 'failed',
         data: {
-          jobId,
+          jobId: job.id,
           state: 'failed',
           error: job.failedReason,
           failedCode: job.failedCode,
@@ -117,29 +144,80 @@ export function subscribeToJobTelemetry<T = unknown, R = unknown>(
           failedRefusalCode: job.failedRefusalCode,
         },
       });
-    }
+    },
+    onCancelled: (job) => {
+      if (!job?.id) return;
+      dispatchJobEvent(router!, job.id, {
+        event: 'cancelled',
+        data: { jobId: job.id, state: 'cancelled', error: job.failedReason },
+      });
+    },
   };
-  const onCancelled = (job: Job<T, R>) => {
-    if (job.id === jobId) {
-      onEvent({ event: 'cancelled', data: { jobId, state: 'cancelled', error: job.failedReason } });
-    }
-  };
+  queueTelemetryRouters.set(queue, router);
+  return router;
+}
 
-  const onTelemetry = (e: JobTelemetryEvent) => {
-    onEvent(e);
-  };
+function attachQueueGlobalListeners(queue: IQueueEngine<unknown, unknown>, router: QueueTelemetryRouter): void {
+  if (router.attached) return;
+  queue.on('progress', router.onProgress);
+  queue.on('completed', router.onCompleted);
+  queue.on('failed', router.onFailed);
+  queue.on('cancelled', router.onCancelled);
+  router.attached = true;
+}
 
-  queue.on('progress', onProgress);
-  queue.on('completed', onCompleted);
-  queue.on('failed', onFailed);
-  queue.on('cancelled', onCancelled);
-  queue.on?.(`telemetry:${jobId}`, onTelemetry);
+function detachQueueGlobalListeners(queue: IQueueEngine<unknown, unknown>, router: QueueTelemetryRouter): void {
+  if (!router.attached) return;
+  queue.off('progress', router.onProgress);
+  queue.off('completed', router.onCompleted);
+  queue.off('failed', router.onFailed);
+  queue.off('cancelled', router.onCancelled);
+  router.attached = false;
+}
 
+/**
+ * Subscribes to real-time job events for Server-Sent Events (SSE) telemetry.
+ * Multiplexes queue-wide listeners through one O(1) `jobId` routing table per queue instance.
+ * Returns an idempotent unsubscription function.
+ */
+export function subscribeToJobTelemetry<T = unknown, R = unknown>(
+  queue: IQueueEngine<T, R>,
+  jobId: string,
+  onEvent: (event: JobTelemetryEvent) => void
+): () => void {
+  const genericQueue = queue as unknown as IQueueEngine<unknown, unknown>;
+  const router = getOrCreateTelemetryRouter(genericQueue);
+  attachQueueGlobalListeners(genericQueue, router);
+
+  let listeners = router.byJobId.get(jobId);
+  if (!listeners) {
+    listeners = new Set();
+    router.byJobId.set(jobId, listeners);
+    const onTelemetry = (e: JobTelemetryEvent) => {
+      dispatchJobEvent(router, jobId, e);
+    };
+    router.telemetryHandlers.set(jobId, onTelemetry);
+    genericQueue.on?.(`telemetry:${jobId}`, onTelemetry);
+  }
+  listeners.add(onEvent);
+
+  let unsubscribed = false;
   return () => {
-    queue.off('progress', onProgress);
-    queue.off('completed', onCompleted);
-    queue.off('failed', onFailed);
-    queue.off('cancelled', onCancelled);
-    queue.off?.(`telemetry:${jobId}`, onTelemetry);
+    if (unsubscribed) return;
+    unsubscribed = true;
+    const current = router.byJobId.get(jobId);
+    if (!current) return;
+    current.delete(onEvent);
+    if (current.size === 0) {
+      router.byJobId.delete(jobId);
+      const onTelemetry = router.telemetryHandlers.get(jobId);
+      if (onTelemetry) {
+        router.telemetryHandlers.delete(jobId);
+        genericQueue.off?.(`telemetry:${jobId}`, onTelemetry);
+      }
+    }
+    if (router.byJobId.size === 0) {
+      detachQueueGlobalListeners(genericQueue, router);
+    }
   };
 }

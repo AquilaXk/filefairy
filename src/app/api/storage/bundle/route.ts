@@ -5,6 +5,7 @@ import { storageProvider as s3Storage } from '@/lib/storage';
 import { resolveObjectOwnership } from '@/lib/api-keys/owner-access';
 import { authErrorHeaders, extractApiKeySecret, extractClientIp, validateApiAccess, type ApiAuthResult } from '@/lib/api-keys/guard';
 import { anonymousUserId, isAnonymousUserId } from '@/lib/auth/anonymous-identity';
+import { sessionTokenFromCookieHeader } from '@/lib/auth/session-cookie';
 import type { User, UserTier } from '@/lib/auth/types';
 import { CLIENT_IP_CONFIG_RETRY_AFTER_SECONDS, ClientIpError, rateLimitKey } from '@/lib/security/client-ip';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
@@ -226,13 +227,17 @@ function authFailureResponse(auth: ApiAuthResult, defaultError: string, defaultS
 async function authenticateBundleCaller(
   req: NextRequest
 ): Promise<{ auth: ApiAuthResult; user: User } | { response: NextResponse }> {
-  const callerAuth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: STORAGE_DOWNLOAD_SCOPE });
   const hasExplicitCredential = hasExplicitAuthCredential(req);
-  if ((hasExplicitCredential || callerAuth.user || callerAuth.status === 503) && !callerAuth.authorized) {
-    return { response: authFailureResponse(callerAuth, 'Unauthorized', 401) };
-  }
-  if (callerAuth.user) {
-    return { auth: callerAuth, user: callerAuth.user };
+  const hasSessionCookie = Boolean(sessionTokenFromCookieHeader(req.headers.get('cookie')));
+
+  if (hasExplicitCredential || hasSessionCookie) {
+    const callerAuth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: STORAGE_DOWNLOAD_SCOPE });
+    if ((hasExplicitCredential || callerAuth.user || callerAuth.status === 503) && !callerAuth.authorized) {
+      return { response: authFailureResponse(callerAuth, 'Unauthorized', 401) };
+    }
+    if (callerAuth.user) {
+      return { auth: callerAuth, user: callerAuth.user };
+    }
   }
 
   const anonAuth = await validateApiAccess(req, { requiredUnits: 0, allowAnonymous: true });

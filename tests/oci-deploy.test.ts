@@ -518,8 +518,13 @@ describe('nginx site file', () => {
   });
 
   it('names every http-level object with the easyconvert_ prefix, so that it cannot collide with the other site', () => {
-    const names = [...withoutComments.matchAll(/^(?:limit_req_zone .*zone=|limit_conn_zone .*zone=|log_format |upstream |map \$\w+ \$)(\w+)/gm)].map((match) => match[1]);
-    expect(names.length).toBeGreaterThanOrEqual(7);
+    const names = [
+      ...withoutComments.matchAll(
+        /^(?:limit_req_zone .*zone=|limit_conn_zone .*zone=|proxy_cache_path .*keys_zone=|log_format |upstream |map \$\w+ \$)(\w+)/gm
+      ),
+    ].map((match) => match[1]);
+    expect(names.length).toBeGreaterThanOrEqual(8);
+    expect(names).toContain('easyconvert_public_cache');
     for (const name of names) expect(name).toMatch(/^easyconvert_/);
   });
 
@@ -539,11 +544,54 @@ describe('nginx site file', () => {
     expect(withoutComments).toMatch(/proxy_set_header X-Forwarded-Host \$host;/);
   });
 
-  it('proxies only to the loopback port of the web service and streams bodies without spooling to disk', () => {
+  it('proxies only to the loopback port of the web service, buffers pages in memory, caches public endpoints with query args, and disables buffering on upload/streaming/SSE routes', () => {
     const upstreams = [...withoutComments.matchAll(/server (\S+);/g)].map((match) => match[1]);
     expect(upstreams.filter((target) => !/^127\.0\.0\.1:8090$|^convert\.aquilaxk\.site$/.test(target))).toEqual([]);
-    expect(withoutComments).toMatch(/proxy_request_buffering off;/);
-    expect(withoutComments).toMatch(/proxy_buffering off;/);
+
+    const appServer = withoutComments.split(/^server \{$/m).find((block) => block.includes('server_name convert.aquilaxk.site;'))!;
+    const serverLevelDirectives = appServer.replace(/^\s*location\s+[^{]+\{[^}]*\}/gm, '');
+    expect(serverLevelDirectives).toContain('proxy_buffering on;');
+    expect(serverLevelDirectives).not.toContain('proxy_buffering off;');
+    expect(serverLevelDirectives).not.toContain('proxy_request_buffering off;');
+
+    const blocks = [...withoutComments.matchAll(/^\s*location ([^{]+)\{([^}]*)\}/gm)].map((match) => ({
+      match: match[1].trim(),
+      body: match[2],
+    }));
+
+    for (const streamingMatch of [
+      '^~ /api/convert',
+      '^~ /api/v1/convert',
+      '^~ /api/v1/jobs',
+      '^~ /api/queue/jobs',
+      '^~ /api/tools/',
+      '^~ /api/storage/bundle',
+      '^~ /api/storage/file/',
+      '^~ /api/v1/archives/inspect',
+      '^~ /api/v1/uploads',
+      '^~ /api/v1/signed-urls/',
+      '^~ /api/storage/byos/',
+      '^~ /api/storage/multipart',
+    ]) {
+      const block = blocks.find((candidate) => candidate.match === streamingMatch);
+      expect(block, streamingMatch).toBeDefined();
+      expect(block!.body, streamingMatch).toContain('proxy_request_buffering off;');
+      expect(block!.body, streamingMatch).toContain('proxy_buffering off;');
+    }
+
+    for (const cachedMatch of ['= /api/formats', '= /sitemap.xml', '^~ /sitemap/']) {
+      const block = blocks.find((candidate) => candidate.match === cachedMatch);
+      expect(block, cachedMatch).toBeDefined();
+      expect(block!.body, cachedMatch).toContain('proxy_buffering on;');
+      expect(block!.body, cachedMatch).toContain('proxy_cache easyconvert_public_cache;');
+      expect(block!.body, cachedMatch).toContain('proxy_cache_key "$scheme$host$uri$is_args$args";');
+      expect(block!.body, cachedMatch).toContain('proxy_pass http://easyconvert_web;');
+    }
+
+    const rootBlock = blocks.find((candidate) => candidate.match === '/');
+    expect(rootBlock).toBeDefined();
+    expect(rootBlock!.body).not.toContain('proxy_buffering off;');
+    expect(rootBlock!.body).not.toContain('proxy_cache ');
   });
 
   it('limits request rates, waits longer than a synchronous conversion may take and writes a JSON edge log', () => {

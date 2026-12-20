@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { builtinModules } from 'node:module';
@@ -56,16 +57,198 @@ const EXCLUDED_DIRS = new Set([
 
 const SUPPORTED_EXTENSIONS = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 
+type AntiCheatGateKey = 'g1' | 'g1b' | 'g2' | 'g2c' | 'g3' | 'g4' | 'g56' | 'g7';
+
+interface FileGateCacheEntry {
+  hash: string;
+  gates: Partial<Record<AntiCheatGateKey, Violation[]>>;
+  g2cDeps?: Array<[string, string | null]>;
+}
+
+interface DiskScanCachePayload {
+  version: number;
+  configHash: string;
+  entries: Record<string, FileGateCacheEntry>;
+}
+
 interface GuardScanCache {
   dirs: Map<string, string[]>;
   files: Map<string, string>;
+  hashes: Map<string, string | null>;
   sourceFiles: Map<string, ts.SourceFile>;
+  skipSources: Map<string, ts.SourceFile | null>;
+  diskCacheEnabled: boolean;
+  diskCachePath?: string;
+  diskConfigHash: string;
+  diskEntries: Map<string, FileGateCacheEntry>;
+  nextDiskEntries: Map<string, FileGateCacheEntry>;
+  diskCacheDirty: boolean;
+  g2cActiveDeps: Set<string> | null;
 }
 
+const ANTI_CHEAT_CACHE_VERSION = 1;
 let activeScanCache: GuardScanCache | null = null;
 
-function createScanCache(): GuardScanCache {
-  return { dirs: new Map(), files: new Map(), sourceFiles: new Map() };
+function sha256Text(text: string): string {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+function computeGuardConfigHash(): string {
+  const hash = crypto.createHash('sha256');
+  hash.update(String(ANTI_CHEAT_CACHE_VERSION));
+  hash.update('\0');
+  hash.update(ts.version);
+  hash.update('\0');
+  try {
+    hash.update(fs.readFileSync(__filename, 'utf-8'));
+  } catch {
+    hash.update(__filename);
+  }
+  hash.update('\0');
+  try {
+    hash.update(fs.readFileSync(STRICT_SKIP_HELPERS_PATH, 'utf-8'));
+  } catch {
+    hash.update('missing-strict-skip');
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
+function resolveDiskCachePath(options: { targetDir?: string; cachePath?: string; useCache?: boolean }): string | undefined {
+  if (options.useCache === false) return undefined;
+  if (options.cachePath) return options.cachePath;
+  if (options.targetDir) return undefined;
+  if (process.env.GUARD_ANTI_CHEAT_NO_CACHE === '1' || process.env.CI === 'true') return undefined;
+  const nmDir = path.join(ROOT_DIR, 'node_modules');
+  if (!fs.existsSync(nmDir)) return undefined;
+  const resolvedRoot = fs.realpathSync(ROOT_DIR);
+  const rootHash = sha256Text(resolvedRoot).slice(0, 8);
+  const configHash = computeGuardConfigHash();
+  return path.join(nmDir, '.cache', 'guard-anti-cheat', `cache-${rootHash}-${configHash}.json`);
+}
+
+function loadDiskCacheEntries(cachePath: string | undefined, configHash: string): Map<string, FileGateCacheEntry> {
+  const entries = new Map<string, FileGateCacheEntry>();
+  if (!cachePath || !fs.existsSync(cachePath)) return entries;
+  try {
+    const raw = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as Partial<DiskScanCachePayload>;
+    if (raw.version !== ANTI_CHEAT_CACHE_VERSION || raw.configHash !== configHash || !raw.entries || typeof raw.entries !== 'object') {
+      return entries;
+    }
+    for (const [key, entry] of Object.entries(raw.entries)) {
+      if (entry && typeof entry.hash === 'string' && entry.gates && typeof entry.gates === 'object') {
+        entries.set(key, entry);
+      }
+    }
+  } catch {
+    // Corrupted or partial cache file: ignore and rebuild cleanly.
+  }
+  return entries;
+}
+
+function saveDiskCache(cache: GuardScanCache): void {
+  if (!cache.diskCacheEnabled || !cache.diskCachePath) return;
+  if (!cache.diskCacheDirty && cache.nextDiskEntries.size === cache.diskEntries.size) return;
+  try {
+    fs.mkdirSync(path.dirname(cache.diskCachePath), { recursive: true });
+    const entries: Record<string, FileGateCacheEntry> = {};
+    for (const [key, entry] of cache.nextDiskEntries.entries()) {
+      entries[key] = entry;
+    }
+    const payload: DiskScanCachePayload = {
+      version: ANTI_CHEAT_CACHE_VERSION,
+      configHash: cache.diskConfigHash,
+      entries,
+    };
+    const tmpPath = `${cache.diskCachePath}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf-8');
+    fs.renameSync(tmpPath, cache.diskCachePath);
+  } catch {
+    // Non-fatal in read-only environments.
+  }
+}
+
+function createScanCache(options: { targetDir?: string; cachePath?: string; useCache?: boolean } = {}): GuardScanCache {
+  const diskConfigHash = computeGuardConfigHash();
+  const diskCachePath = resolveDiskCachePath(options);
+  const diskCacheEnabled = Boolean(diskCachePath);
+  const diskEntries = loadDiskCacheEntries(diskCachePath, diskConfigHash);
+  return {
+    dirs: new Map(),
+    files: new Map(),
+    hashes: new Map(),
+    sourceFiles: new Map(),
+    skipSources: new Map(),
+    diskCacheEnabled,
+    diskCachePath,
+    diskConfigHash,
+    diskEntries,
+    nextDiskEntries: new Map(),
+    diskCacheDirty: false,
+    g2cActiveDeps: null,
+  };
+}
+
+function fileContentHash(filePath: string): string | null {
+  const cache = activeScanCache;
+  if (cache) {
+    const hit = cache.hashes.get(filePath);
+    if (hit !== undefined) return hit;
+  }
+  if (!fs.existsSync(filePath)) {
+    cache?.hashes.set(filePath, null);
+    return null;
+  }
+  const content = readCachedFile(filePath);
+  const digest = sha256Text(content);
+  cache?.hashes.set(filePath, digest);
+  return digest;
+}
+
+function getCachedGateViolations(filePath: string, gate: AntiCheatGateKey): Violation[] | undefined {
+  const cache = activeScanCache;
+  if (!cache?.diskCacheEnabled) return undefined;
+  const relKey = path.relative(ROOT_DIR, filePath);
+  const entry = cache.diskEntries.get(relKey);
+  if (!entry) return undefined;
+  const cachedViolations = entry.gates[gate];
+  if (cachedViolations === undefined) return undefined;
+  const currentHash = fileContentHash(filePath);
+  if (currentHash === null || entry.hash !== currentHash) return undefined;
+  if (gate === 'g2c' && entry.g2cDeps) {
+    for (const [depRel, depHash] of entry.g2cDeps) {
+      if (fileContentHash(path.resolve(ROOT_DIR, depRel)) !== depHash) {
+        return undefined;
+      }
+    }
+  }
+  const next = cache.nextDiskEntries.get(relKey) ?? { hash: currentHash, gates: {} };
+  next.gates[gate] = cachedViolations;
+  if (gate === 'g2c' && entry.g2cDeps) {
+    next.g2cDeps = entry.g2cDeps;
+  }
+  cache.nextDiskEntries.set(relKey, next);
+  return cachedViolations;
+}
+
+function setCachedGateViolations(
+  filePath: string,
+  gate: AntiCheatGateKey,
+  violations: Violation[],
+  g2cDeps?: Array<[string, string | null]>
+): void {
+  const cache = activeScanCache;
+  if (!cache?.diskCacheEnabled) return;
+  const currentHash = fileContentHash(filePath);
+  if (currentHash === null) return;
+  const relKey = path.relative(ROOT_DIR, filePath);
+  const next = cache.nextDiskEntries.get(relKey) ?? { hash: currentHash, gates: {} };
+  next.hash = currentHash;
+  next.gates[gate] = violations;
+  if (g2cDeps !== undefined) {
+    next.g2cDeps = g2cDeps;
+  }
+  cache.nextDiskEntries.set(relKey, next);
+  cache.diskCacheDirty = true;
 }
 
 function readCachedFile(filePath: string): string {
@@ -223,13 +406,19 @@ function checkCircularMocking(targetDir?: string): Violation[] {
   ];
 
   for (const file of oracleFiles) {
+    const cached = getCachedGateViolations(file, 'g1');
+    if (cached !== undefined) {
+      violations.push(...cached);
+      continue;
+    }
+    const fileViolations: Violation[] = [];
     const content = readCachedFile(file);
     for (const pattern of circularPatterns) {
       pattern.regex.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = pattern.regex.exec(content)) !== null) {
         const { line, snippet } = getLineAndSnippet(content, match.index, match[0].length);
-        violations.push({
+        fileViolations.push({
           file: path.relative(ROOT_DIR, file),
           line,
           rule: 'ANTI-CIRCULAR-MOCKING',
@@ -238,6 +427,8 @@ function checkCircularMocking(targetDir?: string): Violation[] {
         });
       }
     }
+    setCachedGateViolations(file, 'g1', fileViolations);
+    violations.push(...fileViolations);
   }
 
   // G1b AST: Circular mocking warning in tests (inverse pairs feeding into each other)
@@ -245,6 +436,12 @@ function checkCircularMocking(targetDir?: string): Violation[] {
     .filter((f) => !f.endsWith('guard-anti-cheat-rules.test.ts'));
 
   for (const file of testFiles) {
+    const cached = getCachedGateViolations(file, 'g1b');
+    if (cached !== undefined) {
+      violations.push(...cached);
+      continue;
+    }
+    const fileViolations: Violation[] = [];
     const sf = parseCachedSourceFile(file);
 
     function checkG1b(node: ts.Node) {
@@ -269,7 +466,7 @@ function checkCircularMocking(targetDir?: string): Violation[] {
           const hasOracle = calls.some((c) => /^(?:verify|assert)[A-Z0-9]/.test(c.name) || c.name.includes('Oracle'));
           if (!hasOracle) {
             const { line, snippet } = getNodeSnippet(sf, node);
-            violations.push({
+            fileViolations.push({
               file: path.relative(ROOT_DIR, file),
               line,
               rule: 'G1b-CIRCULAR-MOCKING-WARNING',
@@ -284,6 +481,8 @@ function checkCircularMocking(targetDir?: string): Violation[] {
       ts.forEachChild(node, checkG1b);
     }
     checkG1b(sf);
+    setCachedGateViolations(file, 'g1b', fileViolations);
+    violations.push(...fileViolations);
   }
 
   return violations;
@@ -313,13 +512,19 @@ function checkSilentPassBypasses(targetDir?: string): Violation[] {
   ];
 
   for (const file of testFiles) {
+    const cached = getCachedGateViolations(file, 'g2');
+    if (cached !== undefined) {
+      violations.push(...cached);
+      continue;
+    }
+    const fileViolations: Violation[] = [];
     const content = readCachedFile(file);
     for (const pattern of bypassPatterns) {
       pattern.regex.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = pattern.regex.exec(content)) !== null) {
         const { line, snippet } = getLineAndSnippet(content, match.index, match[0].length);
-        violations.push({
+        fileViolations.push({
           file: path.relative(ROOT_DIR, file),
           line,
           rule: 'ANTI-SILENT-PASS',
@@ -381,7 +586,7 @@ function checkSilentPassBypasses(targetDir?: string): Violation[] {
 
           if (hasAssertionOrVerification) {
             const { line, snippet } = getNodeSnippet(sf, node);
-            violations.push({
+            fileViolations.push({
               file: path.relative(ROOT_DIR, file),
               line,
               rule: 'G2b-POSITIVE-GUARD-SKIP',
@@ -395,6 +600,8 @@ function checkSilentPassBypasses(targetDir?: string): Violation[] {
       ts.forEachChild(node, checkG2b);
     }
     checkG2b(sf);
+    setCachedGateViolations(file, 'g2', fileViolations);
+    violations.push(...fileViolations);
   }
 
   return violations;
@@ -434,13 +641,19 @@ function checkProductionCheats(targetDir?: string): Violation[] {
   ];
 
   for (const file of srcFiles) {
+    const cached = getCachedGateViolations(file, 'g3');
+    if (cached !== undefined) {
+      violations.push(...cached);
+      continue;
+    }
+    const fileViolations: Violation[] = [];
     const content = readCachedFile(file);
     for (const pattern of cheatPatterns) {
       pattern.regex.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = pattern.regex.exec(content)) !== null) {
         const { line, snippet } = getLineAndSnippet(content, match.index, match[0].length);
-        violations.push({
+        fileViolations.push({
           file: path.relative(ROOT_DIR, file),
           line,
           rule: 'ANTI-PRODUCTION-CHEAT',
@@ -470,7 +683,7 @@ function checkProductionCheats(targetDir?: string): Violation[] {
                 const arg1 = n.arguments[1];
                 if (ts.isNumericLiteral(arg0) && arg0.text === '0' && ts.isNumericLiteral(arg1)) {
                   const { line, snippet } = getNodeSnippet(sf, n);
-                  violations.push({
+                  fileViolations.push({
                     file: path.relative(ROOT_DIR, file),
                     line,
                     rule: 'G3b-TRUNCATION',
@@ -509,7 +722,7 @@ function checkProductionCheats(targetDir?: string): Violation[] {
 
             if (refCount === 0) {
               const { line, snippet } = getNodeSnippet(sf, p0);
-              violations.push({
+              fileViolations.push({
                 file: path.relative(ROOT_DIR, file),
                 line,
                 rule: 'G3c-IGNORED-INPUT',
@@ -540,6 +753,8 @@ function checkProductionCheats(targetDir?: string): Violation[] {
       }
       inspectAST(sf);
     }
+    setCachedGateViolations(file, 'g3', fileViolations);
+    violations.push(...fileViolations);
   }
 
   return violations;
@@ -577,13 +792,19 @@ function checkHollowAssertions(targetDir?: string): Violation[] {
   ];
 
   for (const file of testFiles) {
+    const cached = getCachedGateViolations(file, 'g4');
+    if (cached !== undefined) {
+      violations.push(...cached);
+      continue;
+    }
+    const fileViolations: Violation[] = [];
     const content = readCachedFile(file);
     for (const pattern of hollowPatterns) {
       pattern.regex.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = pattern.regex.exec(content)) !== null) {
         const { line, snippet } = getLineAndSnippet(content, match.index, match[0].length);
-        violations.push({
+        fileViolations.push({
           file: path.relative(ROOT_DIR, file),
           line,
           rule: 'ANTI-HOLLOW-ASSERTION',
@@ -657,7 +878,7 @@ function checkHollowAssertions(targetDir?: string): Violation[] {
             findExpectCalls(fnArg);
             if (totalAssertions > 0 && totalAssertions === weakAssertions) {
               const { line, snippet } = getNodeSnippet(sf, node);
-              violations.push({
+              fileViolations.push({
                 file: path.relative(ROOT_DIR, file),
                 line,
                 rule: 'G4b-WEAK-ONLY-ASSERTIONS',
@@ -672,7 +893,9 @@ function checkHollowAssertions(targetDir?: string): Violation[] {
       ts.forEachChild(node, checkG4b);
     }
     checkG4b(sf);
-    violations.push(...checkHollowNullChecks(sf, file));
+    fileViolations.push(...checkHollowNullChecks(sf, file));
+    setCachedGateViolations(file, 'g4', fileViolations);
+    violations.push(...fileViolations);
   }
 
   return violations;
@@ -844,22 +1067,23 @@ function getStrictSkipHelperNames(): ReadonlySet<string> {
   return names;
 }
 
-const skipSourceCache = new Map<string, ts.SourceFile | null>();
-
 function loadSkipSource(file: string): ts.SourceFile | null {
-  const cached = skipSourceCache.get(file);
+  const skipSources = activeScanCache?.skipSources;
+  const cached = skipSources?.get(file);
   if (cached !== undefined) return cached;
   const isFile = fs.existsSync(file) && fs.statSync(file).isFile();
   const loaded = isFile ? parseCachedSourceFile(file) : null;
-  skipSourceCache.set(file, loaded);
+  skipSources?.set(file, loaded);
   return loaded;
 }
 
 function resolveRelativeModule(fromFile: string, specifier: string): string | null {
   if (!specifier.startsWith('.')) return null;
   const base = path.resolve(path.dirname(fromFile), specifier);
+  const activeDeps = activeScanCache?.g2cActiveDeps;
   for (const suffix of RESOLVABLE_SUFFIXES) {
     const candidate = `${base}${suffix}`;
+    activeDeps?.add(candidate);
     if (fs.existsSync(candidate)) return candidate;
   }
   return null;
@@ -1049,35 +1273,55 @@ function checkSkipsFailUnderStrictMode(targetDir?: string): Violation[] {
   for (const file of testFiles) {
     const relative = path.relative(ROOT_DIR, file).split(path.sep).join('/');
     if (SKIP_GATE_EXEMPT_FILES.has(relative)) continue;
-    const content = readCachedFile(file);
-    const sf = parseCachedSourceFile(file, content);
-    const report = (node: ts.Node, message: string): void => {
-      const { line, snippet } = getNodeSnippet(sf, node);
-      violations.push({ file: path.relative(ROOT_DIR, file), line, rule: 'G2c-SKIP-SILENT-UNDER-STRICT', snippet, message });
-    };
-    const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-        const method = node.expression.name.text;
-        const receiver = node.expression.expression.getText(sf);
-        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-        if ((method === 'skipIf' || method === 'runIf') && node.arguments.length > 0) {
-          const condition = node.arguments[0];
-          const safe = method === 'skipIf' ? analysis.neverTrue(condition, sf) : analysis.neverFalse(condition, sf);
-          if (!safe && !hasSkipOkMarker(content, line) && !conditionIsExplainedAtDeclaration(condition, sf, content)) {
-            report(node, `${method}(${condition.getText(sf)}) skips silently under ORACLE_STRICT_MODE=1. ${G2C_ADVICE}`);
-          }
-        } else if (method === 'skip' && TEST_API_RECEIVERS.has(receiver) && !hasSkipOkMarker(content, line)) {
-          report(node, `${receiver}.skip() is a permanently skipped test. Delete it, or explain it with a "skip-ok: <reason>" comment.`);
-        } else if (method === 'skip' && TEST_CONTEXT_RECEIVERS.has(receiver)) {
-          const safe = node.arguments.length > 0 ? analysis.neverTrue(node.arguments[0], sf) : analysis.skipIsUnreachableUnderStrict(node, sf);
-          if (!safe && !hasSkipOkMarker(content, line)) {
-            report(node, `${node.getText(sf)} skips silently under ORACLE_STRICT_MODE=1. Throw when strict before skipping (or use oracleTest), or: ${G2C_ADVICE}`);
+    const cached = getCachedGateViolations(file, 'g2c');
+    if (cached !== undefined) {
+      violations.push(...cached);
+      continue;
+    }
+    const fileViolations: Violation[] = [];
+    const deps = new Set<string>();
+    if (activeScanCache) activeScanCache.g2cActiveDeps = deps;
+    try {
+      const content = readCachedFile(file);
+      const sf = parseCachedSourceFile(file, content);
+      const report = (node: ts.Node, message: string): void => {
+        const { line, snippet } = getNodeSnippet(sf, node);
+        fileViolations.push({ file: path.relative(ROOT_DIR, file), line, rule: 'G2c-SKIP-SILENT-UNDER-STRICT', snippet, message });
+      };
+      const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+          const method = node.expression.name.text;
+          const receiver = node.expression.expression.getText(sf);
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+          if ((method === 'skipIf' || method === 'runIf') && node.arguments.length > 0) {
+            const condition = node.arguments[0];
+            const safe = method === 'skipIf' ? analysis.neverTrue(condition, sf) : analysis.neverFalse(condition, sf);
+            if (!safe && !hasSkipOkMarker(content, line) && !conditionIsExplainedAtDeclaration(condition, sf, content)) {
+              report(node, `${method}(${condition.getText(sf)}) skips silently under ORACLE_STRICT_MODE=1. ${G2C_ADVICE}`);
+            }
+          } else if (method === 'skip' && TEST_API_RECEIVERS.has(receiver) && !hasSkipOkMarker(content, line)) {
+            report(node, `${receiver}.skip() is a permanently skipped test. Delete it, or explain it with a "skip-ok: <reason>" comment.`);
+          } else if (method === 'skip' && TEST_CONTEXT_RECEIVERS.has(receiver)) {
+            const safe = node.arguments.length > 0 ? analysis.neverTrue(node.arguments[0], sf) : analysis.skipIsUnreachableUnderStrict(node, sf);
+            if (!safe && !hasSkipOkMarker(content, line)) {
+              report(node, `${node.getText(sf)} skips silently under ORACLE_STRICT_MODE=1. Throw when strict before skipping (or use oracleTest), or: ${G2C_ADVICE}`);
+            }
           }
         }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(sf);
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    } finally {
+      if (activeScanCache) activeScanCache.g2cActiveDeps = null;
+    }
+    const g2cDeps: Array<[string, string | null]> | undefined =
+      deps.size > 0
+        ? [...deps]
+            .sort((a, b) => a.localeCompare(b))
+            .map((depPath) => [path.relative(ROOT_DIR, depPath), fileContentHash(depPath)])
+        : undefined;
+    setCachedGateViolations(file, 'g2c', fileViolations, g2cDeps);
+    violations.push(...fileViolations);
   }
   return violations;
 }
@@ -1161,6 +1405,12 @@ function checkAbsoluteTimeBounds(targetDir?: string): Violation[] {
     (f) => f.endsWith('.test.ts') && !f.endsWith(PERF_TEST_SUFFIX) && !f.endsWith('guard-anti-cheat-rules.test.ts')
   );
   for (const file of testFiles) {
+    const cached = getCachedGateViolations(file, 'g7');
+    if (cached !== undefined) {
+      violations.push(...cached);
+      continue;
+    }
+    const fileViolations: Violation[] = [];
     const relFile = path.relative(ROOT_DIR, file);
     const sf = parseCachedSourceFile(file);
     const visit = (node: ts.Node): void => {
@@ -1168,7 +1418,7 @@ function checkAbsoluteTimeBounds(targetDir?: string): Violation[] {
         const assertion = upperBoundAssertion(node);
         if (assertion && isMeasuredTime(assertion.received, sf) && !isHangGuardBound(assertion.received, assertion.bound, sf)) {
           const { line, snippet } = getNodeSnippet(sf, node);
-          violations.push({
+          fileViolations.push({
             file: relFile,
             line,
             rule: 'G7-ABSOLUTE-TIME-BOUND',
@@ -1184,7 +1434,7 @@ function checkAbsoluteTimeBounds(targetDir?: string): Violation[] {
         const value = Number(node.initializer.text.replace(/_/g, ''));
         if (value < HANG_GUARD_FLOOR_MS) {
           const { line, snippet } = getNodeSnippet(sf, node);
-          violations.push({
+          fileViolations.push({
             file: relFile,
             line,
             rule: 'G7b-HANG-GUARD-FLOOR',
@@ -1197,6 +1447,8 @@ function checkAbsoluteTimeBounds(targetDir?: string): Violation[] {
       ts.forEachChild(node, visit);
     };
     visit(sf);
+    setCachedGateViolations(file, 'g7', fileViolations);
+    violations.push(...fileViolations);
   }
   return violations;
 }
@@ -1596,7 +1848,7 @@ function urlPositionExpressions(node: ts.CallExpression | ts.NewExpression, reso
 /** One program over the automation files so identifiers resolve through real scopes; no lib or module resolution. */
 function createAutomationChecker(files: string[]): { program: ts.Program; checker: ts.TypeChecker } | undefined {
   if (files.length === 0) return undefined;
-  const program = ts.createProgram(files, {
+  const compilerOptions: ts.CompilerOptions = {
     allowJs: true,
     noLib: true,
     noResolve: true,
@@ -1606,7 +1858,20 @@ function createAutomationChecker(files: string[]): { program: ts.Program; checke
     jsx: ts.JsxEmit.Preserve,
     // Each file is its own module so same-named top-level constants in different files never merge.
     moduleDetection: ts.ModuleDetectionKind.Force,
-  });
+  };
+  const host = ts.createCompilerHost(compilerOptions);
+  const originalReadFile = host.readFile.bind(host);
+  host.readFile = (fileName: string): string | undefined => {
+    const cached = activeScanCache?.files.get(fileName);
+    if (cached !== undefined) return cached;
+    return originalReadFile(fileName);
+  };
+  host.getSourceFile = (fileName: string, languageVersionOrOptions: ts.ScriptTarget | ts.CreateSourceFileOptions): ts.SourceFile | undefined => {
+    const text = host.readFile(fileName);
+    if (text === undefined) return undefined;
+    return ts.createSourceFile(fileName, text, languageVersionOrOptions, true);
+  };
+  const program = ts.createProgram(files, compilerOptions, host);
   return { program, checker: program.getTypeChecker() };
 }
 
@@ -1621,9 +1886,26 @@ function checkGovernance(targetDir?: string): Violation[] {
     return rel[0] === 'scripts' || rel[0] === 'tests' || Boolean(targetDir);
   };
 
-  const automationProgram = createAutomationChecker(files.filter(isAutomationFile));
+  const cachedByFile = new Map<string, Violation[]>();
+  const uncachedAutomationFiles: string[] = [];
+  for (const file of files) {
+    const cached = getCachedGateViolations(file, 'g56');
+    if (cached !== undefined) {
+      cachedByFile.set(file, cached);
+    } else if (isAutomationFile(file)) {
+      uncachedAutomationFiles.push(file);
+    }
+  }
+
+  const automationProgram = createAutomationChecker(uncachedAutomationFiles);
 
   for (const file of files) {
+    const cached = cachedByFile.get(file);
+    if (cached !== undefined) {
+      violations.push(...cached);
+      continue;
+    }
+    const fileViolations: Violation[] = [];
     const relFile = path.relative(ROOT_DIR, file);
     const automation = isAutomationFile(file);
     const programFile = automation ? automationProgram?.program.getSourceFile(file) : undefined;
@@ -1646,7 +1928,7 @@ function checkGovernance(targetDir?: string): Violation[] {
       }
       if (specifier && NODE_BUILTINS.has(specifier)) {
         const { line, snippet } = getNodeSnippet(sourceFile, node);
-        violations.push({
+        fileViolations.push({
           file: relFile,
           line,
           rule: 'G6-NODE-PREFIX',
@@ -1663,7 +1945,7 @@ function checkGovernance(targetDir?: string): Violation[] {
           const host = target.hostOnly ? optionHost(value) : externalUrlHost(value);
           if (host === undefined || isLocalHost(host)) continue;
           const { line, snippet } = getNodeSnippet(sourceFile, node);
-          violations.push({
+          fileViolations.push({
             file: relFile,
             line,
             rule: 'G5-EXTERNAL-NAVIGATION',
@@ -1677,6 +1959,8 @@ function checkGovernance(targetDir?: string): Violation[] {
       ts.forEachChild(node, visit);
     };
     visit(sourceFile);
+    setCachedGateViolations(file, 'g56', fileViolations);
+    violations.push(...fileViolations);
   }
   return violations;
 }
@@ -1689,9 +1973,12 @@ export function runAntiCheatGuard(options: {
   baselinePath?: string;
   updateBaseline?: boolean;
   strict?: boolean;
+  cachePath?: string;
+  useCache?: boolean;
 } = {}): { violations: Violation[]; success: boolean } {
   const previousCache = activeScanCache;
-  activeScanCache = createScanCache();
+  const currentCache = createScanCache(options);
+  activeScanCache = currentCache;
   let allViolations: Violation[];
   try {
     allViolations = [
@@ -1703,6 +1990,7 @@ export function runAntiCheatGuard(options: {
       ...checkGovernance(options.targetDir),
       ...checkAbsoluteTimeBounds(options.targetDir),
     ];
+    saveDiskCache(currentCache);
   } finally {
     activeScanCache = previousCache;
   }

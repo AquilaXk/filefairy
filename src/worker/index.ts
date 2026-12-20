@@ -37,6 +37,7 @@ import {
 import {
   describeEngines,
   probeEngineVersionsAtStartup,
+  type EngineDescription,
   type StartupEngineProbeOptions,
   type StartupEngineProbeReport,
 } from './engine-registry';
@@ -89,6 +90,9 @@ export function resetWorkerLifecycleState(): void {
   activeJobs.clear();
   processedJobsCount = 0;
   isDraining = false;
+  cachedWorkerEngines = null;
+  cachedWorkerEnginesAt = 0;
+  enginePublishInFlight = false;
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
@@ -141,12 +145,29 @@ export function writeHeartbeatSync(
   }
 }
 
+/** How often heartbeat ticks re-scan native binaries; between ticks the cached startup/last inventory is republished. */
+export const ENGINE_DESCRIBE_REFRESH_INTERVAL_MS = 5 * 60 * 1_000;
 let enginePublishInFlight = false;
+let cachedWorkerEngines: readonly EngineDescription[] | null = null;
+let cachedWorkerEnginesAt = 0;
 
-function refreshPublishedWorkerEngines(): void {
+function refreshPublishedWorkerEngines(now: number = Date.now()): void {
   if (isDraining || enginePublishInFlight || !redisKeyStore.getRedisClient()) return;
   enginePublishInFlight = true;
-  void describeEngines()
+  const hasFreshCache =
+    cachedWorkerEngines !== null &&
+    now >= cachedWorkerEnginesAt &&
+    now - cachedWorkerEnginesAt < ENGINE_DESCRIBE_REFRESH_INTERVAL_MS;
+  const resolveEngines = hasFreshCache
+    ? Promise.resolve(cachedWorkerEngines!)
+    : describeEngines().then((engines) => {
+        if (engines.length > 0) {
+          cachedWorkerEngines = engines;
+          cachedWorkerEnginesAt = now;
+        }
+        return engines;
+      });
+  void resolveEngines
     .then((engines) => (!isDraining && engines.length > 0 ? publishLiveWorkerEngines(engines) : undefined))
     .catch(() => undefined)
     .finally(() => {
@@ -162,6 +183,10 @@ export function startWorkerEngineVersionProbe(
   options?: StartupEngineProbeOptions
 ): Promise<StartupEngineProbeReport> {
   return probeEngineVersionsAtStartup(options).then(async (report) => {
+    if (report.engines.length > 0) {
+      cachedWorkerEngines = report.engines;
+      cachedWorkerEnginesAt = Date.now();
+    }
     if (!isDraining && report.engines.length > 0 && redisKeyStore.getRedisClient()) {
       await publishLiveWorkerEngines(report.engines).catch(() => undefined);
     }

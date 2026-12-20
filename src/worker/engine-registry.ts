@@ -291,10 +291,8 @@ export function isEngineInstalled(id: EngineId): boolean {
   return programPath(id) !== null;
 }
 
-/** The installed version of an engine, read once from the program (its binary path, size and modification time key the answer) and kept; undefined when it is not installed or prints none. */
-export async function installedEngineVersion(id: EngineId): Promise<string | undefined> {
+async function installedEngineVersionForBinary(id: EngineId, binary: string | null): Promise<string | undefined> {
   if (id === BUILT_IN_ENGINE) return BUILT_IN_VERSION;
-  const binary = programPath(id);
   if (binary === null) return undefined;
   if (id === 'libraw') {
     const key = `${id}|${binary}`;
@@ -331,6 +329,12 @@ export async function installedEngineVersion(id: EngineId): Promise<string | und
       settled.pending = undefined;
     });
   return settled.pending;
+}
+
+/** The installed version of an engine, read once from the program (its binary path, size and modification time key the answer) and kept; undefined when it is not installed or prints none. */
+export async function installedEngineVersion(id: EngineId): Promise<string | undefined> {
+  if (id === BUILT_IN_ENGINE) return BUILT_IN_VERSION;
+  return installedEngineVersionForBinary(id, programPath(id));
 }
 
 /** Forgets what the probes read (tests that point a program at another file). */
@@ -370,14 +374,20 @@ export interface EngineDescription {
 /** Every engine with its installed version, in the order of `ENGINE_IDS`. */
 export async function describeEngines(): Promise<EngineDescription[]> {
   return Promise.all(ENGINE_IDS.map(async (id) => {
-    const initiallyInstalled = isEngineInstalled(id);
-    const probedVersion = initiallyInstalled ? await installedEngineVersion(id) : undefined;
-    const installed = initiallyInstalled && isEngineInstalled(id);
-    const version = installed ? probedVersion : undefined;
+    const binary = programPath(id);
+    if (binary === null) {
+      return {
+        id,
+        name: ENGINE_NAMES[id],
+        installed: false,
+        versions: [],
+      };
+    }
+    const version = await installedEngineVersionForBinary(id, binary);
     return {
       id,
       name: ENGINE_NAMES[id],
-      installed,
+      installed: true,
       ...(version === undefined ? {} : { version }),
       versions: buildEngineVersions(version),
     };

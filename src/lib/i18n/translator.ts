@@ -102,6 +102,63 @@ function toEpochMs(value: Date | number): number {
   return value instanceof Date ? value.getTime() : value;
 }
 
+const MAX_INTL_FORMATTER_CACHE_SIZE = 256;
+
+const numberFormatCache = new Map<string, Intl.NumberFormat>();
+const dateTimeFormatCache = new Map<string, Intl.DateTimeFormat>();
+const relativeTimeFormatCache = new Map<string, Intl.RelativeTimeFormat>();
+const listFormatCache = new Map<string, Intl.ListFormat>();
+
+function canonicalFormatterKey(locale: string, options?: object): string {
+  if (!options) return locale;
+  const entries = Object.entries(options)
+    .filter(([, value]) => value !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  if (entries.length === 0) return locale;
+  let key = locale;
+  for (const [prop, value] of entries) {
+    const serialized = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
+    key += `\0${prop}=${serialized}`;
+  }
+  return key;
+}
+
+function getCachedIntlFormatter<T>(cache: Map<string, T>, key: string, create: () => T): T {
+  const existing = cache.get(key);
+  if (existing !== undefined) {
+    cache.delete(key);
+    cache.set(key, existing);
+    return existing;
+  }
+  const created = create();
+  if (cache.size >= MAX_INTL_FORMATTER_CACHE_SIZE) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, created);
+  return created;
+}
+
+function getNumberFormat(locale: string, options?: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const key = canonicalFormatterKey(locale, options);
+  return getCachedIntlFormatter(numberFormatCache, key, () => new Intl.NumberFormat(locale, options));
+}
+
+function getDateTimeFormat(locale: string, options?: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = canonicalFormatterKey(locale, options);
+  return getCachedIntlFormatter(dateTimeFormatCache, key, () => new Intl.DateTimeFormat(locale, options));
+}
+
+function getRelativeTimeFormat(locale: string, options?: Intl.RelativeTimeFormatOptions): Intl.RelativeTimeFormat {
+  const key = canonicalFormatterKey(locale, options);
+  return getCachedIntlFormatter(relativeTimeFormatCache, key, () => new Intl.RelativeTimeFormat(locale, options));
+}
+
+function getListFormat(locale: string, options?: Intl.ListFormatOptions): Intl.ListFormat {
+  const key = canonicalFormatterKey(locale, options);
+  return getCachedIntlFormatter(listFormatCache, key, () => new Intl.ListFormat(locale, options));
+}
+
 export interface CreateFormatterOptions {
   locale: string;
   timeZone?: string;
@@ -111,14 +168,14 @@ export interface CreateFormatterOptions {
 export function createFormatter({ locale, timeZone, now: defaultNow }: CreateFormatterOptions): Formatter {
   return {
     number(value, options) {
-      return new Intl.NumberFormat(locale, options).format(value);
+      return getNumberFormat(locale, options).format(value);
     },
     dateTime(value, options) {
-      const mergedOptions: Intl.DateTimeFormatOptions =
+      const mergedOptions: Intl.DateTimeFormatOptions | undefined =
         timeZone !== undefined && options?.timeZone === undefined
           ? { timeZone, ...options }
-          : { ...options };
-      return new Intl.DateTimeFormat(locale, mergedOptions).format(value);
+          : options;
+      return getDateTimeFormat(locale, mergedOptions).format(value);
     },
     relativeTime(date, options?: RelativeTimeFormatOptions) {
       const { now: optionNow, unit: requestedUnit, ...intlOptions } = options ?? {};
@@ -140,10 +197,10 @@ export function createFormatter({ locale, timeZone, now: defaultNow }: CreateFor
       }
 
       const rounded = Math.round(diffSeconds / unitSeconds);
-      return new Intl.RelativeTimeFormat(locale, intlOptions).format(rounded, unit);
+      return getRelativeTimeFormat(locale, intlOptions).format(rounded, unit);
     },
     list(value, options) {
-      return new Intl.ListFormat(locale, options).format(value);
+      return getListFormat(locale, options).format(value);
     },
   };
 }

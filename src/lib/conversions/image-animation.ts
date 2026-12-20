@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { ConversionFailedError } from '../types';
+import { availableCpus } from '../workers/available-cpus';
 import { encodeGif as encodeGifFrame } from './gif-writer';
 import { libraryWritesColours, quantizeGifPicture } from './image-gif-colours';
 
@@ -89,6 +90,8 @@ const NETSCAPE_ID_OFFSET = 3;
 const NETSCAPE_SUBBLOCK_OFFSET = 14;
 const NETSCAPE_LOOP_OFFSET = 16;
 const NETSCAPE_SUBBLOCK_LENGTH = 3;
+const GIF_FRAME_ENCODE_MAX_CONCURRENCY = 4;
+const GIF_FRAME_INFLIGHT_BYTES_BUDGET = 32 * 1024 * 1024;
 
 interface ParsedGifFrame {
   descriptor: Buffer;
@@ -184,25 +187,90 @@ function assertFrameSize(frame: RawFrame, source: FrameSource, index: number): v
 }
 
 /** One frame as a single-frame GIF with at most `options.colours` colours: the image library writes the counts that are its bit depths, a quantizer reduces the frame to any other. */
-async function encodeGifFrameWithColours(frame: RawFrame, options: AnimationEncodeOptions): Promise<Buffer> {
+async function encodeGifFrameWithColours(
+  frame: RawFrame,
+  options: AnimationEncodeOptions,
+  ownsBuffer = false
+): Promise<Buffer> {
   if (libraryWritesColours(options.colours)) {
     return sharp(frame.data, { raw: { width: frame.width, height: frame.height, channels: RGBA_CHANNELS } })
       .gif({ colours: options.colours, dither: options.dither })
       .toBuffer();
   }
   // The caller may read the frame again, and the quantizer overwrites the pixels it is given.
-  return encodeGifFrame(await quantizeGifPicture(Buffer.from(frame.data), frame.width, frame.height, { colours: options.colours, dither: options.dither > 0 }));
+  const pixels = ownsBuffer ? frame.data : Buffer.from(frame.data);
+  return encodeGifFrame(
+    await quantizeGifPicture(pixels, frame.width, frame.height, { colours: options.colours, dither: options.dither > 0 })
+  );
+}
+
+function gifFrameEncodeConcurrency(source: FrameSource): number {
+  const frameBytes = Math.max(1, source.width * source.height * RGBA_CHANNELS);
+  const byMemory = Math.floor(GIF_FRAME_INFLIGHT_BYTES_BUDGET / frameBytes);
+  return Math.max(1, Math.min(GIF_FRAME_ENCODE_MAX_CONCURRENCY, availableCpus(), source.frameCount, byMemory));
+}
+
+async function encodeGifFrames(
+  source: FrameSource,
+  options: AnimationEncodeOptions
+): Promise<{ parsed: ParsedGifFrame[]; anyTransparency: boolean }> {
+  const concurrency = gifFrameEncodeConcurrency(source);
+  const parsed = new Array<ParsedGifFrame>(source.frameCount);
+  let anyTransparency = false;
+
+  if (concurrency <= 1) {
+    for (let index = 0; index < source.frameCount; index += 1) {
+      const frame = await source.frame(index);
+      assertFrameSize(frame, source, index);
+      anyTransparency = anyTransparency || hasTransparentPixel(frame.data);
+      parsed[index] = parseSingleFrameGif(await encodeGifFrameWithColours(frame, options));
+    }
+    return { parsed, anyTransparency };
+  }
+
+  // Pull frames strictly in order (some sources like APNG reuse one compositor canvas) while encoding up to
+  // `concurrency` snapshotted copies in parallel within the in-flight byte budget.
+  const inFlight = new Set<Promise<void>>();
+  const failure: { hasError: boolean; value?: unknown } = { hasError: false };
+  try {
+    for (let index = 0; index < source.frameCount; index += 1) {
+      while (!failure.hasError && inFlight.size >= concurrency) {
+        await Promise.race(inFlight);
+      }
+      if (failure.hasError) break;
+      const frame = await source.frame(index);
+      assertFrameSize(frame, source, index);
+      if (!anyTransparency && hasTransparentPixel(frame.data)) anyTransparency = true;
+      const ownedFrame: RawFrame = {
+        width: frame.width,
+        height: frame.height,
+        data: Buffer.from(frame.data),
+      };
+      const frameIndex = index;
+      const task = encodeGifFrameWithColours(ownedFrame, options, true)
+        .then((encoded) => {
+          parsed[frameIndex] = parseSingleFrameGif(encoded);
+        })
+        .catch((error: unknown) => {
+          if (!failure.hasError) {
+            failure.hasError = true;
+            failure.value = error;
+          }
+        })
+        .finally(() => {
+          inFlight.delete(task);
+        });
+      inFlight.add(task);
+    }
+  } finally {
+    await Promise.all(inFlight);
+  }
+  if (failure.hasError) throw failure.value;
+  return { parsed, anyTransparency };
 }
 
 async function encodeGif(source: FrameSource, options: AnimationEncodeOptions): Promise<Buffer> {
-  const parsed: ParsedGifFrame[] = [];
-  let anyTransparency = false;
-  for (let index = 0; index < source.frameCount; index += 1) {
-    const frame = await source.frame(index);
-    assertFrameSize(frame, source, index);
-    anyTransparency = anyTransparency || hasTransparentPixel(frame.data);
-    parsed.push(parseSingleFrameGif(await encodeGifFrameWithColours(frame, options)));
-  }
+  const { parsed, anyTransparency } = await encodeGifFrames(source, options);
   const header = Buffer.alloc(GIF_HEADER_BYTES + GIF_LSD_BYTES);
   header.write(GIF_SIGNATURE, 0, 'latin1');
   header.writeUInt16LE(source.width, GIF_HEADER_BYTES);

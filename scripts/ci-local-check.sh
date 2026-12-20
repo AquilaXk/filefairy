@@ -44,7 +44,7 @@ now_seconds() {
   if command -v perl > /dev/null 2>&1; then
     perl -MTime::HiRes=time -e 'printf "%.3f", time'
   else
-    date +%S
+    date +%s
   fi
 }
 
