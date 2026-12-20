@@ -855,13 +855,14 @@ describe('deploy workflow', () => {
     const runs = steps.map((step) => step.run ?? '').join('\n');
     expect(runs).not.toMatch(/\bssh\b|\bscp\b|docker system prune|docker image prune|docker volume prune|\bdocker\b/);
     expect(steps.some((step) => step.uses?.startsWith('docker/login-action@'))).toBe(false);
+    expect(runs).toContain('exec sudo -n /opt/easyconvert/bin/deploy.sh stage "$GITHUB_WORKSPACE"');
     expect(runs).toContain('deploy/oci/deploy.sh check-staged "$GITHUB_WORKSPACE"');
     expect(runs).toContain('exec sudo -n /opt/easyconvert/bin/deploy.sh deploy "$IMAGE_REF"');
     expect(runs).toContain('exec sudo -n /opt/easyconvert/bin/deploy.sh rollback');
     const sudoSteps = steps.filter((step) => /\bsudo\b/.test(step.run ?? ''));
-    expect(sudoSteps).toHaveLength(2);
+    expect(sudoSteps).toHaveLength(3);
     for (const step of sudoSteps) {
-      expect(step.run).toMatch(/^exec sudo -n \/opt\/easyconvert\/bin\/deploy\.sh (deploy "\$IMAGE_REF"|rollback)$/);
+      expect(step.run).toMatch(/^exec sudo -n \/opt\/easyconvert\/bin\/deploy\.sh (stage "\$GITHUB_WORKSPACE"|deploy "\$IMAGE_REF"|rollback)$/);
       expect(step.env?.SOURCE_DIR).toBeUndefined();
     }
     const tokenStep = steps.find((step) => step.env?.GHCR_TOKEN === '${{ secrets.GITHUB_TOKEN }}');
@@ -872,6 +873,47 @@ describe('deploy workflow', () => {
     expect(steps.at(-1)?.if).toBe('always()');
     expect(steps.at(-1)?.run).toContain('ghcr.token');
     expect(steps.at(-1)?.run).toContain('easyconvert.env');
+  });
+
+  it('auto-syncs host stage from the checkout before check-staged and deploy/rollback, excluding .env and secrets on both paths', () => {
+    const steps = workflow.jobs.deploy.steps;
+    const checkoutIdx = steps.findIndex((step) => step.uses?.startsWith('actions/checkout@'));
+    const stageIdx = steps.findIndex((step) => step.run === 'exec sudo -n /opt/easyconvert/bin/deploy.sh stage "$GITHUB_WORKSPACE"');
+    const checkStagedIdx = steps.findIndex((step) => step.run === 'bash deploy/oci/deploy.sh check-staged "$GITHUB_WORKSPACE"');
+    const filterEnvIdx = steps.findIndex((step) => step.env?.EASYCONVERT_ENV === '${{ secrets.EASYCONVERT_ENV }}');
+    const tokenStageIdx = steps.findIndex((step) => step.env?.GHCR_TOKEN === '${{ secrets.GITHUB_TOKEN }}');
+    const deployIdx = steps.findIndex((step) => step.run === 'exec sudo -n /opt/easyconvert/bin/deploy.sh deploy "$IMAGE_REF"');
+    const rollbackIdx = steps.findIndex((step) => step.run === 'exec sudo -n /opt/easyconvert/bin/deploy.sh rollback');
+
+    expect(checkoutIdx).toBeGreaterThanOrEqual(0);
+    expect(stageIdx).toBeGreaterThan(checkoutIdx);
+    expect(checkStagedIdx).toBeGreaterThan(stageIdx);
+    expect(filterEnvIdx).toBeGreaterThan(checkStagedIdx);
+    expect(tokenStageIdx).toBeGreaterThan(checkStagedIdx);
+    expect(deployIdx).toBeGreaterThan(tokenStageIdx);
+    expect(rollbackIdx).toBeGreaterThan(checkStagedIdx);
+
+    // Both deploy and rollback share the exact same checkout -> stage -> check-staged path.
+    expect(steps[checkoutIdx].if).toBeUndefined();
+    expect(steps[stageIdx].if).toBeUndefined();
+    expect(steps[checkStagedIdx].if).toBeUndefined();
+    expect(steps[rollbackIdx].if).toBe("inputs.action == 'rollback'");
+
+    // Neither stage nor check-staged touches .env or any secret.
+    for (const idx of [stageIdx, checkStagedIdx]) {
+      const serialized = JSON.stringify(steps[idx]);
+      expect(serialized).not.toMatch(/secrets\.|\.env\b|ENV_FILE|GHCR_TOKEN/);
+    }
+
+    // Sudoers permits stage * and deploy.sh manifest lists exclude .env/secret files.
+    const sudoers = read('deploy/oci/easyconvert-deploy.sudoers');
+    expect(sudoers).toContain('/opt/easyconvert/bin/deploy.sh stage *');
+    const scriptText = read('deploy/oci/deploy.sh');
+    const manifestBlocks = scriptText.match(/(?:BIN_MANIFEST_SPECS|SOURCE_DATA_MANIFESTS|SOURCE_FILE_MANIFESTS)=\([\s\S]*?\)/g) ?? [];
+    expect(manifestBlocks).toHaveLength(3);
+    for (const block of manifestBlocks) {
+      expect(block).not.toMatch(/\.env|secret|token|\.key\b/i);
+    }
   });
 
   it('pushes the web image only after the worker image and then the web image started with the production container flags', () => {
@@ -2817,6 +2859,8 @@ elif [ -n "\${STUB_USER_OWNED_PATH:-}" ] && [ "$lookup" = "$STUB_USER_OWNED_PATH
   owner="1000:1000"
 elif [ -n "\${STUB_USER_OWNED_PATH_2:-}" ] && [ "$lookup" = "$STUB_USER_OWNED_PATH_2" ]; then
   owner="1000:1000"
+elif [ -n "\${STUB_USER_OWNED_PREFIX:-}" ] && [[ "$lookup" = "$STUB_USER_OWNED_PREFIX" || "$lookup" = "$STUB_USER_OWNED_PREFIX"/* ]]; then
+  owner="1000:1000"
 fi
 perm_for() {
   case "$lookup" in
@@ -3240,10 +3284,10 @@ esac`
       expect(nonRootStage.status).toBe(1);
       expect(nonRootStage.stderr).toContain('stage must be run as root');
 
-      // Runner user (SUDO_USER=easyconvert-deploy) is refused even with uid 0.
-      const runnerStage = runSudo(['stage', ROOT], { EASYCONVERT_HOME: stageHome }, { scriptPath: SCRIPT });
-      expect(runnerStage.status).toBe(1);
-      expect(runnerStage.stderr).toContain('easyconvert-deploy is not permitted to stage root-owned manifests');
+      // Runner user (SUDO_USER=easyconvert-deploy) cannot invoke stage from an untrusted script path.
+      const untrustedRunnerStage = runSudo(['stage', ROOT], { EASYCONVERT_HOME: stageHome }, { scriptPath: SCRIPT });
+      expect(untrustedRunnerStage.status).toBe(1);
+      expect(untrustedRunnerStage.stderr).toContain('must be a directory');
 
       // Interactive root operator (SUDO_USER=ubuntu) succeeds while preserving existing current/previous links.
       const operatorStage = runSudo(['stage', ROOT], { EASYCONVERT_HOME: stageHome, SUDO_USER: 'ubuntu' }, { scriptPath: SCRIPT });
@@ -3265,6 +3309,49 @@ esac`
       expect(checkDrifted.status).toBe(1);
       expect(checkDrifted.stderr).toContain(`staged manifest drift: ${stagedCompose}`);
       expect(checkDrifted.stderr).toContain('sudo bash deploy/oci/deploy.sh stage');
+
+      // Runner user (SUDO_USER=easyconvert-deploy) via /opt/easyconvert/bin/deploy.sh auto-syncs drifted manifests
+      // from a canonical user-owned checkout while excluding .env and preserving existing releases.
+      const runnerCheckout = path.join(realSandbox, 'runner-checkout');
+      stageSourceTree(runnerCheckout);
+      copyFileSync(SCRIPT, path.join(runnerCheckout, 'deploy', 'oci', 'deploy.sh'));
+      copyFileSync(path.join(ROOT, 'deploy', 'oci', 'env-allowlist.txt'), path.join(runnerCheckout, 'deploy', 'oci', 'env-allowlist.txt'));
+      writeFileSync(path.join(runnerCheckout, '.env'), 'SECRET_SHOULD_NOT_STAGE=1\n');
+      const existingReleaseEnv = path.join(sudoHome, 'releases', '20261202T000000Z-curr', '.env');
+      mkdirSync(path.dirname(existingReleaseEnv), { recursive: true, mode: 0o755 });
+      copyFileSync(path.join(ROOT, 'docker-compose.prod.yml'), path.join(path.dirname(existingReleaseEnv), 'docker-compose.prod.yml'));
+      chmodSync(path.join(path.dirname(existingReleaseEnv), 'docker-compose.prod.yml'), 0o644);
+      writeFileSync(existingReleaseEnv, 'EXISTING_SECRET=keep\n');
+      chmodSync(existingReleaseEnv, 0o600);
+      symlinkSync(path.dirname(existingReleaseEnv), path.join(sudoHome, 'current'));
+      const sudoStagedCompose = path.join(sudoHome, 'source', 'docker-compose.prod.yml');
+      writeFileSync(sudoStagedCompose, `${readFileSync(sudoStagedCompose, 'utf-8')}\n# drifted\n`);
+
+      // Runner stage rejects untrusted script path, root-owned checkout files, dot segments, and symlinked checkouts.
+      const runnerWrongScript = runSudo(['stage', runnerCheckout], { STUB_USER_OWNED_PREFIX: runnerCheckout }, { scriptPath: SCRIPT });
+      expect(runnerWrongScript.status).toBe(1);
+      expect(runnerWrongScript.stderr).toContain('under sudo, deploy.sh must be executed from');
+      const runnerRootOwnedCheckout = runSudo(['stage', runnerCheckout]);
+      expect(runnerRootOwnedCheckout.status).toBe(1);
+      expect(runnerRootOwnedCheckout.stderr).toContain('must be owned by the invoking user (uid 1000, found uid 0)');
+      const runnerDotSegment = runSudo(['stage', `${runnerCheckout}/../runner-checkout`], { STUB_USER_OWNED_PREFIX: runnerCheckout });
+      expect(runnerDotSegment.status).toBe(1);
+      expect(runnerDotSegment.stderr).toContain('must not contain dot segments');
+      const symlinkCheckout = path.join(realSandbox, 'runner-checkout-link');
+      symlinkSync(runnerCheckout, symlinkCheckout);
+      const runnerSymlinkCheckout = runSudo(['stage', symlinkCheckout], { STUB_USER_OWNED_PREFIX: runnerCheckout });
+      expect(runnerSymlinkCheckout.status).toBe(1);
+      expect(runnerSymlinkCheckout.stderr).toContain('must be a canonical non-symlink directory under sudo');
+
+      // Runner stage succeeds from canonical user-owned checkout and heals drift; check-staged passes immediately after.
+      const runnerStageOk = runSudo(['stage', runnerCheckout], { STUB_USER_OWNED_PREFIX: runnerCheckout });
+      expect(runnerStageOk.status, runnerStageOk.stderr).toBe(0);
+      expect(existsSync(path.join(sudoHome, 'source', '.env'))).toBe(false);
+      expect(existsSync(path.join(sudoHome, 'bin', '.env'))).toBe(false);
+      expect(readFileSync(existingReleaseEnv, 'utf-8')).toBe('EXISTING_SECRET=keep\n');
+      expect(statSync(existingReleaseEnv).mode & 0o777).toBe(0o600);
+      const runnerCheckOk = run(['check-staged', runnerCheckout], { env: { EASYCONVERT_HOME: sudoHome } });
+      expect(runnerCheckOk.status, runnerCheckOk.stderr).toBe(0);
 
       // Symlinking a staged script also fails check-staged.
       copyFileSync(path.join(ROOT, 'docker-compose.prod.yml'), stagedCompose);

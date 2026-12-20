@@ -13,15 +13,17 @@ name: Deploy to the OCI host
 #   gate     workflow_dispatch on main: finds the commit the chosen image was built from (its revision label) and requires a successful
 #            `verify` for it, or for a later commit with the same image contents, so a test-only fix of a red build counts.
 #   deploy   workflow_dispatch on main, in the environment easyconvert-production, on the runner whose only label is
-#            easyconvert-production: checks out that same commit and verifies that the root-staged deploy script, compose file,
-#            seccomp profile and AppArmor profiles under /opt/easyconvert match the release checkout (`check-staged`). The runner
+#            easyconvert-production: checks out that same commit, synchronizes the root-staged deploy script, compose file,
+#            seccomp profile and AppArmor profiles under /opt/easyconvert from the checkout (`stage`, excluding .env and
+#            secrets), and verifies they match (`check-staged`) for both deploy and rollback. The runner
 #            user (`easyconvert-deploy`) has no docker group membership and invokes `sudo -n /opt/easyconvert/bin/deploy.sh`
 #            (`deploy/oci/easyconvert-deploy.sudoers`) with canonical mode 0600 `ENV_FILE` and ephemeral `GHCR_TOKEN_FILE`.
 #            `deploy.sh` logs in to ghcr.io in a root-owned temporary `DOCKER_CONFIG`, pulls and pins both digests, logs out and
 #            removes that config immediately, starts the stack, checks health and one conversion, and rolls back on failure.
 #            The runner is separate from the one of the other service on this host and touches only /opt/easyconvert. The job log
 #            is public: it names digests and line numbers, never a secret value. The steps `exec sudo -n` deploy.sh, so the
-#            runner's cancel signals reach it without a wrapper shell holding them back. A rollback needs no image and checks out main.
+#            runner's cancel signals reach it without a wrapper shell holding them back. A rollback needs no image, checks out
+#            main, and follows the same stage -> check-staged -> rollback path.
 #
 # Both packages are private (docs/policy-decisions.md, entry 389). Hosted jobs (`build`, `promote`, `gate`) log in to ghcr.io with
 # docker/login-action and the token of the run (`packages: read`, or `write` where it pushes). The self-hosted `deploy` job passes
@@ -413,19 +415,22 @@ jobs:
       packages: read
 
     steps:
-      # The commit the images were built from, so `check-staged` verifies that the root-staged deploy script, compose file,
-      # seccomp profile and AppArmor profiles under /opt/easyconvert match the release the image was built with. Empty for a
-      # rollback, which checks out main and invokes `/opt/easyconvert/bin/deploy.sh rollback` via sudo.
+      # The commit the images were built from, so `stage` and `check-staged` synchronize and verify the root-staged deploy script,
+      # compose file, seccomp profile and AppArmor profiles under /opt/easyconvert from the release the image was built with.
+      # Empty for a rollback, which checks out main and runs the same stage -> check-staged -> rollback path.
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ needs.gate.outputs.commit }}
 
-      # The unprivileged runner user has no docker group membership and cannot supply SOURCE_DIR to sudo deploy.sh.
-      # Fail closed before touching secrets or Docker if the root-staged manifests under /opt/easyconvert/{bin,source}
-      # differ from the commit the gate approved.
+      # Synchronize root-owned deploy scripts and host manifests under /opt/easyconvert/{bin,source} from the checked-out commit
+      # (excluding .env and secrets) before checking and executing deploy or rollback, preventing host stage drift.
+      - name: Sync staged host manifests from the checkout
+        run: exec sudo -n /opt/easyconvert/bin/deploy.sh stage "$GITHUB_WORKSPACE"
+
+      # Fail-closed safety net: verify before touching secrets or Docker that the root-staged manifests under
+      # /opt/easyconvert/{bin,source} match the checked-out commit for both deploy and rollback.
       - name: Verify staged host manifests match the checkout
-        if: inputs.action == 'deploy'
         run: bash deploy/oci/deploy.sh check-staged "$GITHUB_WORKSPACE"
 
       # The one secret is a KEY=VALUE file. Only the keys of /opt/easyconvert/bin/env-allowlist.txt are kept (a dropped line is
