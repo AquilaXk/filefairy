@@ -6,6 +6,7 @@ import { useTranslations } from '#intl';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { useProblemWording } from '@/components/i18n/error-wording';
+import { warnBrowserFailure } from '@/lib/browser-failure';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useViewerAccount } from '@/hooks/useViewerPlan';
 import { Link } from '@/i18n/navigation';
@@ -460,9 +461,12 @@ export default function JobBuilderPageView() {
               setRunState({ phase: 'polling', jobId, status: jobStatus, downloadUrls: downloads });
             }
           })
-          .catch(() => undefined);
+          .catch((error) => {
+            warnBrowserFailure('Polling job builder status failed', error);
+          });
       }, 1000);
-    } catch {
+    } catch (error) {
+      warnBrowserFailure('Submitting job builder run failed', error);
       setRunState({ phase: 'failed', downloadUrls: [], error: t('run.networkError') });
     }
   };

@@ -22,16 +22,20 @@ T = TypeVar("T", bound="CreateDirectUploadV1Response200")
 class CreateDirectUploadV1Response200:
     """
     Attributes:
+        success (bool | Unset):
         upload_id (str | Unset):
         key (str | Unset):
+        storage_key (str | Unset): Storage key that will hold the assembled upload.
         part_size (int | Unset):
         total_parts (int | Unset):
         expires_at (float | Unset):
         parts (list[CreateDirectUploadV1Response200PartsItem] | Unset):
     """
 
+    success: bool | Unset = UNSET
     upload_id: str | Unset = UNSET
     key: str | Unset = UNSET
+    storage_key: str | Unset = UNSET
     part_size: int | Unset = UNSET
     total_parts: int | Unset = UNSET
     expires_at: float | Unset = UNSET
@@ -39,9 +43,13 @@ class CreateDirectUploadV1Response200:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        success = self.success
+
         upload_id = self.upload_id
 
         key = self.key
+
+        storage_key = self.storage_key
 
         part_size = self.part_size
 
@@ -59,10 +67,14 @@ class CreateDirectUploadV1Response200:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if success is not UNSET:
+            field_dict["success"] = success
         if upload_id is not UNSET:
             field_dict["uploadId"] = upload_id
         if key is not UNSET:
             field_dict["key"] = key
+        if storage_key is not UNSET:
+            field_dict["storageKey"] = storage_key
         if part_size is not UNSET:
             field_dict["partSize"] = part_size
         if total_parts is not UNSET:
@@ -81,9 +93,13 @@ class CreateDirectUploadV1Response200:
         )
 
         d = dict(src_dict)
+        success = d.pop("success", UNSET)
+
         upload_id = d.pop("uploadId", UNSET)
 
         key = d.pop("key", UNSET)
+
+        storage_key = d.pop("storageKey", UNSET)
 
         part_size = d.pop("partSize", UNSET)
 
@@ -103,8 +119,10 @@ class CreateDirectUploadV1Response200:
                 parts.append(parts_item)
 
         create_direct_upload_v1_response_200 = cls(
+            success=success,
             upload_id=upload_id,
             key=key,
+            storage_key=storage_key,
             part_size=part_size,
             total_parts=total_parts,
             expires_at=expires_at,

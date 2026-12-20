@@ -5,6 +5,7 @@
  * Usage:
  *   node scripts/build-bundles.mjs --group worker
  *   node scripts/build-bundles.mjs --group web
+ *   node scripts/build-bundles.mjs --group web --watch
  *   node scripts/build-bundles.mjs pdf-text-worker cpu-worker
  *   node scripts/build-bundles.mjs --list
  */
@@ -118,6 +119,7 @@ function resolveTargets(argv) {
   const selected = new Set();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    if (arg === '--watch') continue;
     if (arg === '--list') {
       for (const [name, spec] of Object.entries(BUNDLE_MANIFEST)) {
         console.log(`${name} [${spec.groups.join(', ')}] -> ${spec.outfile}`);
@@ -169,17 +171,67 @@ export async function buildBundles(targetNames) {
   );
 }
 
+export async function watchBundles(targetNames) {
+  fs.mkdirSync(path.join(REPO_ROOT, 'dist'), { recursive: true });
+  const contexts = await Promise.all(
+    targetNames.map(async (name) => {
+      const spec = BUNDLE_MANIFEST[name];
+      const plugins = spec.metafile
+        ? [
+            {
+              name: 'write-metafile',
+              setup(build) {
+                build.onEnd((result) => {
+                  if (result.metafile) {
+                    fs.writeFileSync(path.join(REPO_ROOT, spec.metafile), JSON.stringify(result.metafile), 'utf-8');
+                  }
+                });
+              },
+            },
+          ]
+        : [];
+      const ctx = await esbuild.context({
+        entryPoints: [path.join(REPO_ROOT, spec.entry)],
+        bundle: true,
+        platform: 'node',
+        target: 'node24',
+        outfile: path.join(REPO_ROOT, spec.outfile),
+        packages: 'external',
+        metafile: Boolean(spec.metafile),
+        plugins,
+      });
+      await ctx.watch();
+      return ctx;
+    })
+  );
+  console.log(`[build-bundles] Watching ${targetNames.length} bundle(s)...`);
+  const shutdown = async () => {
+    await Promise.all(contexts.map((ctx) => ctx.dispose()));
+    process.exit(0);
+  };
+  process.once('SIGINT', () => void shutdown());
+  process.once('SIGTERM', () => void shutdown());
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const targets = resolveTargets(process.argv.slice(2));
-  const startedAt = Date.now();
-  buildBundles(targets).then(
-    () => {
-      console.log(`[build-bundles] Built ${targets.length} bundle(s) in ${Date.now() - startedAt}ms.`);
-    },
-    (error) => {
+  const argv = process.argv.slice(2);
+  const targets = resolveTargets(argv);
+  if (argv.includes('--watch')) {
+    watchBundles(targets).catch((error) => {
       console.error(error instanceof Error ? error.message : String(error));
       process.exit(1);
-    }
-  );
+    });
+  } else {
+    const startedAt = Date.now();
+    buildBundles(targets).then(
+      () => {
+        console.log(`[build-bundles] Built ${targets.length} bundle(s) in ${Date.now() - startedAt}ms.`);
+      },
+      (error) => {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exit(1);
+      }
+    );
+  }
 }

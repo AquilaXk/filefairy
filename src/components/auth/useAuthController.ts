@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from '#intl';
 import { useRouter } from '@/i18n/navigation';
+import { warnBrowserFailure } from '@/lib/browser-failure';
 import { applySessionChange, type SessionUser } from '@/lib/viewer-plan';
 import { TERMS_VERSION } from '@/lib/legal/documents';
 import { assertNever } from '@/lib/type-guards';
@@ -119,7 +120,8 @@ export function useAuthController() {
         phase: 'error',
         message: data.code ? authErrorWording(data, res.status) : t('messages.googleFailed'),
       });
-    } catch {
+    } catch (error) {
+      warnBrowserFailure('Starting Google OAuth failed', error);
       setSubmission({ phase: 'error', message: t('messages.googleNetwork') });
     }
   };
@@ -174,7 +176,8 @@ export function useAuthController() {
         router.push('/dashboard');
         router.refresh();
       }, 500);
-    } catch {
+    } catch (error) {
+      warnBrowserFailure('Authentication submission failed', error);
       setSubmission({ phase: 'error', message: t('messages.connection') });
     }
   };

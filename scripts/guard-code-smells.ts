@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { SMELL_RULES as SHARED_SMELL_RULES, VENDORED_CODE_PATTERNS } from './lib/smell-rules.mjs';
 
 /** The slice of the ESLint API used here; `@types/eslint` is not a dependency. */
 interface LintMessage {
@@ -46,18 +47,7 @@ export interface SmellEntry {
   reason?: string;
 }
 
-export const SMELL_RULES: Record<string, unknown> = {
-  complexity: ['error', 30],
-  'max-depth': ['error', 5],
-  'max-lines-per-function': ['error', { max: 250, skipBlankLines: true, skipComments: true }],
-  'max-params': ['error', 6],
-  'no-nested-ternary': 'error',
-  '@typescript-eslint/no-explicit-any': 'error',
-  'max-lines': ['error', { max: 1500 }],
-};
-
-/** Code copied unmodified from another project (PROVENANCE.md next to it): the upstream's structure is not ours to ratchet. */
-const VENDORED_CODE_PATTERNS = ['src/**/vendor/**'];
+export const SMELL_RULES: Record<string, unknown> = SHARED_SMELL_RULES;
 
 const BASELINE_RELATIVE_PATH = path.join('.github', 'code-smell-baseline.json');
 const MODULE_LEVEL = '<module>';

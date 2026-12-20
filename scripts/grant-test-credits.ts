@@ -1,3 +1,4 @@
+import '../src/lib/config/load-local-env';
 import crypto from 'node:crypto';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { parseOperatorCliArgs } from '../src/lib/auth/operator-cli-args';

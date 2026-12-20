@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { dashboardRefusal as refusal, notFoundRefusal, resolveDashboardCaller } from '@/lib/api/dashboard-refusal';
+import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { deleteAccountApiKey } from '@/lib/api-keys/account-keys';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { ALL_API_KEY_SCOPES, ApiKeyConflictError, ApiKeyScope, ApiKeyUpdateOptions } from '@/lib/api-keys/types';
@@ -21,13 +22,16 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
   const { id: keyId } = await context.params;
 
   if (!(await deleteAccountApiKey(user.id, keyId))) {
-    return notFoundRefusal('API key not found or not owned by the current user.');
+    return withRateLimitHeaders(notFoundRefusal('API key not found or not owned by the current user.'), caller.rateLimit);
   }
 
-  return NextResponse.json({
-    success: true,
-    message: 'API key successfully deleted.',
-  });
+  return withRateLimitHeaders(
+    NextResponse.json({
+      success: true,
+      message: 'API key successfully deleted.',
+    }),
+    caller.rateLimit
+  );
 }
 
 function parseWebhookUpdates(
@@ -98,29 +102,31 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const updates: ApiKeyUpdateOptions = {};
 
+  const reply = (res: NextResponse) => withRateLimitHeaders(res, caller.rateLimit);
+
   if (body.name !== undefined) {
     if (typeof body.name !== 'string' || !body.name.trim()) {
-      return refusal(400, 'invalid_key_settings', 'name must be a non-empty string.');
+      return reply(refusal(400, 'invalid_key_settings', 'name must be a non-empty string.'));
     }
     updates.name = body.name.trim();
     if (updates.name.length > MAX_KEY_NAME_LENGTH) {
-      return refusal(400, 'invalid_key_settings', `name must be at most ${MAX_KEY_NAME_LENGTH} characters long.`);
+      return reply(refusal(400, 'invalid_key_settings', `name must be at most ${MAX_KEY_NAME_LENGTH} characters long.`));
     }
   }
 
   const accessError = parseAccessUpdates(body, updates);
   if (accessError) {
-    return refusal(400, 'invalid_key_settings', accessError);
+    return reply(refusal(400, 'invalid_key_settings', accessError));
   }
 
   const webhookError = parseWebhookUpdates(body, updates);
   if (webhookError) {
-    return refusal(400, 'invalid_key_settings', webhookError);
+    return reply(refusal(400, 'invalid_key_settings', webhookError));
   }
 
   if (body.expiresAt !== undefined) {
     if (typeof body.expiresAt !== 'number' || !Number.isFinite(body.expiresAt) || body.expiresAt <= Date.now()) {
-      return refusal(400, 'invalid_key_settings', 'expiresAt must be a timestamp in the future.');
+      return reply(refusal(400, 'invalid_key_settings', 'expiresAt must be a timestamp in the future.'));
     }
     updates.expiresAt = body.expiresAt;
   }
@@ -130,22 +136,24 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     updatedKey = await redisKeyStore.updateApiKey(user.id, keyId, updates);
   } catch (err: unknown) {
     if (err instanceof InvalidWebhookConfigError) {
-      return refusal(400, 'invalid_key_settings', err.message);
+      return reply(refusal(400, 'invalid_key_settings', err.message));
     }
     if (err instanceof ApiKeyConflictError) {
-      return refusal(409, undefined, err.message);
+      return reply(refusal(409, undefined, err.message));
     }
     throw err;
   }
   if (!updatedKey) {
-    return notFoundRefusal('API key not found, inactive, or not owned by the current user.');
+    return reply(notFoundRefusal('API key not found, inactive, or not owned by the current user.'));
   }
   // A cleared address leaves no rotated secret behind to sign for the next address set on the key.
   if (updates.webhookUrl === '') await getWebhookSecretStore().deleteSecretRecord(user.id, keyId);
 
-  return NextResponse.json({
-    success: true,
-    key: toPublicApiKey(updatedKey),
-    message: 'API key successfully updated.',
-  });
+  return reply(
+    NextResponse.json({
+      success: true,
+      key: toPublicApiKey(updatedKey),
+      message: 'API key successfully updated.',
+    })
+  );
 }

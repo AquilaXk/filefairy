@@ -110,11 +110,26 @@ if [ ! -e "$WT_NM" ] && [ ! -L "$WT_NM" ]; then
 fi
 
 if [ "$SKIP_BUNDLES" -eq 0 ]; then
-  REQUIRED_BUNDLES=(
-    "dist/cpu-worker.js"
-    "dist/raw-decode-worker.js"
-    "dist/sandbox-launcher-child.js"
-  )
+  REQUIRED_BUNDLES=()
+  if command -v node > /dev/null 2>&1 && [ -f "$WORKTREE_ROOT/scripts/build-bundles.mjs" ]; then
+    while IFS= read -r bundle_path; do
+      [ -n "$bundle_path" ] && REQUIRED_BUNDLES+=("$bundle_path")
+    done < <(
+      cd "$WORKTREE_ROOT" &&
+        node -e "import('./scripts/build-bundles.mjs').then(({ BUNDLE_MANIFEST }) => { for (const spec of Object.values(BUNDLE_MANIFEST)) { if (spec.groups.includes('web')) console.log(spec.outfile); } })" 2> /dev/null || true
+    )
+  fi
+  if [ "${#REQUIRED_BUNDLES[@]}" -eq 0 ]; then
+    REQUIRED_BUNDLES=(
+      "dist/raw-decode-worker.js"
+      "dist/pdf-text-worker.js"
+      "dist/cpu-worker.js"
+      "dist/html-image-fetch-child.js"
+      "dist/sandbox-launcher-child.js"
+      "dist/ocr-onnx-child.js"
+      "dist/ocr-layout-onnx-child.js"
+    )
+  fi
   MISSING_BUNDLES=0
   for bundle in "${REQUIRED_BUNDLES[@]}"; do
     if [ ! -f "$WORKTREE_ROOT/$bundle" ]; then
@@ -131,6 +146,6 @@ if [ "$SKIP_BUNDLES" -eq 0 ]; then
     printf 'worktree-setup: building dist/ bundles in %s...\n' "$WORKTREE_ROOT"
     (cd "$WORKTREE_ROOT" && node "$WORKTREE_ROOT/scripts/build-bundles.mjs")
   else
-    printf 'worktree-setup: dist/ bundles already present\n'
+    printf 'worktree-setup: dist/ bundles already present (%d verified)\n' "${#REQUIRED_BUNDLES[@]}"
   fi
 fi

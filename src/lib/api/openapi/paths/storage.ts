@@ -143,7 +143,7 @@ export const storagePaths = {
             'Provider-specific credentials; `type` must equal `providerType`. `s3` takes `bucket`, `accessKeyId`, `secretAccessKey`, and optional `region`, `sessionToken`, `endpoint` (HTTPS, public host), and `forcePathStyle` (defaults to true with a custom `endpoint`); requests are signed with AWS Signature Version 4. `gcs` takes `bucket` and either service-account JSON (`serviceAccountKeyJson`) or `projectId`, `clientEmail`, `privateKey`, with optional `endpoint` (`storage.googleapis.com` for OAuth credentials). `azure-blob` takes `storageAccount`, `containerName`, and `accountKey`, `sasToken`, or `connectionString`, with optional `customEndpoint`. `sftp` takes `host`, `username`, `privateKey` (optional `port`, `passphrase`, `hostKey`, `basePath`). `webdav` takes public HTTPS `url` and optional `username`, `password`, `basePath`. `swift` takes `container` and either `storageUrl` + `authToken` or Keystone v3 `authUrl`, `username`, `password` (optional `projectName`, `projectId`, `userDomainName`, `projectDomainName`, `region`).',
         },
         name: { type: 'string' },
-        ttlSeconds: { type: 'integer', minimum: 1 },
+        ttlSeconds: { type: 'integer', minimum: 60, maximum: 7776000, description: 'Optional credential lifetime in seconds (60 seconds to 90 days).' },
       }, ['providerType', 'credentials']),
       responses: {
         '201': createJsonResponse('Credentials stored.', {
@@ -160,6 +160,7 @@ export const storagePaths = {
           ['storage_credential_limit_reached']
         ),
         '500': createProblemResponse('Credentials could not be stored.'),
+        '503': createProblemResponse('Credentials store temporarily unavailable.'),
       },
     },
     get: {
@@ -174,6 +175,7 @@ export const storagePaths = {
         }),
         '401': createProblemResponse('Authentication required.'),
         '500': createProblemResponse('Credentials could not be listed.'),
+        '503': createProblemResponse('Credentials store temporarily unavailable.'),
       },
     },
   },

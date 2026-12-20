@@ -184,18 +184,69 @@ async function listJobs(req: NextRequest) {
       auth.rateLimit
     );
   }
-  const parsedLimit = parseInt(searchParams.get('limit') || '50', 10);
-  const limit = Number.isFinite(parsedLimit) ? Math.min(100, Math.max(1, parsedLimit)) : 50;
+  const rawLimit = searchParams.get('limit');
+  let limit = 50;
+  if (rawLimit !== null) {
+    const parsedLimit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
+    if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+      return withRateLimitHeaders(
+        createProblemDetailsResponse(
+          400,
+          'Invalid "limit" parameter: must be an integer between 1 and 100.',
+          instanceUri,
+          'Bad Request',
+          undefined,
+          undefined,
+          [{ name: 'limit', reason: 'Must be an integer between 1 and 100.' }],
+          { code: 'invalid_limit' }
+        ),
+        auth.rateLimit
+      );
+    }
+    limit = parsedLimit;
+  }
 
   const validStates: JobStatus[] = ['waiting', 'active', 'completed', 'failed', 'delayed', 'cancelled'];
-  const requestedStates = statusParam
-    ? (statusParam.split(',').map((s) => s.trim()) as JobStatus[]).filter((s) => validStates.includes(s))
-    : validStates;
+  const validStateSet = new Set<string>(validStates);
+  let requestedStates: JobStatus[] = validStates;
+  if (statusParam !== null) {
+    const tokens = statusParam.split(',').map((s) => s.trim());
+    const invalidTokens: string[] = [];
+    const mapped = new Set<JobStatus>();
+    for (const token of tokens) {
+      if (!token) {
+        invalidTokens.push('(empty)');
+      } else if (token === 'running') {
+        mapped.add('active');
+      } else if (validStateSet.has(token)) {
+        mapped.add(token as JobStatus);
+      } else {
+        invalidTokens.push(token);
+      }
+    }
+    if (invalidTokens.length > 0 || mapped.size === 0) {
+      const allowed = [...validStates, 'running'].join(', ');
+      return withRateLimitHeaders(
+        createProblemDetailsResponse(
+          400,
+          `Invalid "status" parameter (${invalidTokens.join(', ')}). Allowed values: ${allowed}.`,
+          instanceUri,
+          'Bad Request',
+          undefined,
+          undefined,
+          [{ name: 'status', reason: `Allowed values: ${allowed}.` }],
+          { code: 'invalid_status' }
+        ),
+        auth.rateLimit
+      );
+    }
+    requestedStates = [...mapped];
+  }
 
   // Query indexed jobs and graphs strictly belonging to the authenticated user (Tenant Boundary Isolation)
   const page = await listVisibleWorkPage(
     auth.user.id,
-    requestedStates.length > 0 ? requestedStates : validStates,
+    requestedStates,
     limit,
     { tag: parsedTag.tag, cursor: cursor ?? undefined }
   );

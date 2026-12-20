@@ -16,6 +16,7 @@ T = TypeVar("T", bound="CompleteDirectUploadV1Response200")
 class CompleteDirectUploadV1Response200:
     """
     Attributes:
+        success (bool | Unset):
         location (str | Unset):
         key (str | Unset):
         size (int | Unset):
@@ -23,6 +24,7 @@ class CompleteDirectUploadV1Response200:
         storage_key (str | Unset): Use as `storageKey` in job requests.
     """
 
+    success: bool | Unset = UNSET
     location: str | Unset = UNSET
     key: str | Unset = UNSET
     size: int | Unset = UNSET
@@ -31,6 +33,8 @@ class CompleteDirectUploadV1Response200:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        success = self.success
+
         location = self.location
 
         key = self.key
@@ -44,6 +48,8 @@ class CompleteDirectUploadV1Response200:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if success is not UNSET:
+            field_dict["success"] = success
         if location is not UNSET:
             field_dict["location"] = location
         if key is not UNSET:
@@ -60,6 +66,8 @@ class CompleteDirectUploadV1Response200:
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         d = dict(src_dict)
+        success = d.pop("success", UNSET)
+
         location = d.pop("location", UNSET)
 
         key = d.pop("key", UNSET)
@@ -71,6 +79,7 @@ class CompleteDirectUploadV1Response200:
         storage_key = d.pop("storageKey", UNSET)
 
         complete_direct_upload_v1_response_200 = cls(
+            success=success,
             location=location,
             key=key,
             size=size,

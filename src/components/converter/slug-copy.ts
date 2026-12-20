@@ -54,7 +54,9 @@ function nameOf(t: SlugCopyTranslator, name: SlugName): string {
 /** What a format page converts: "videos" for a category, "TTF fonts" for a format, by the noun of its family. */
 function formatPageFiles(t: SlugCopyTranslator, name: SlugName): string {
   if (name.kind === 'category') return t(`files.category.${name.id}`);
-  return t(`files.kind.${FORMAT_REGISTRY[name.id].category}`, { name: name.display });
+  const def = FORMAT_REGISTRY[name.id];
+  if (!def) return name.display;
+  return t(`files.kind.${def.category}`, { name: name.display });
 }
 
 /**

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { notFoundRefusal, resolveDashboardCaller } from '@/lib/api/dashboard-refusal';
+import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { webhookDispatcher } from '@/lib/api-keys/webhook-dispatcher';
 import { toPublicDlqEntry } from '@/lib/api-keys/public-views';
 
@@ -16,13 +17,16 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
   const entry = await webhookDispatcher.getDlqEntry(id, caller.user.id);
   if (!entry) {
-    return notFoundRefusal(`DLQ entry "${id}" not found.`);
+    return withRateLimitHeaders(notFoundRefusal(`DLQ entry "${id}" not found.`), caller.rateLimit);
   }
 
-  return NextResponse.json({
-    success: true,
-    entry: toPublicDlqEntry(entry),
-  });
+  return withRateLimitHeaders(
+    NextResponse.json({
+      success: true,
+      entry: toPublicDlqEntry(entry),
+    }),
+    caller.rateLimit
+  );
 }
 
 export async function DELETE(req: NextRequest, context: RouteContext) {
@@ -32,11 +36,14 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
 
   const deleted = await webhookDispatcher.deleteDlqEntry(id, caller.user.id);
   if (!deleted) {
-    return notFoundRefusal(`DLQ entry "${id}" not found.`);
+    return withRateLimitHeaders(notFoundRefusal(`DLQ entry "${id}" not found.`), caller.rateLimit);
   }
 
-  return NextResponse.json({
-    success: true,
-    message: `DLQ entry "${id}" removed successfully.`,
-  });
+  return withRateLimitHeaders(
+    NextResponse.json({
+      success: true,
+      message: `DLQ entry "${id}" removed successfully.`,
+    }),
+    caller.rateLimit
+  );
 }

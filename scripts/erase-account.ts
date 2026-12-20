@@ -1,3 +1,4 @@
+import '../src/lib/config/load-local-env';
 import { isEntitlingStatus } from '../src/lib/billing/entitlement';
 import { parseOperatorCliArgs } from '../src/lib/auth/operator-cli-args';
 import {

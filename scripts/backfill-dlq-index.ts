@@ -1,3 +1,4 @@
+import '../src/lib/config/load-local-env';
 import { allConversionQueues } from '../src/lib/queue/conversion-queue';
 
 /**

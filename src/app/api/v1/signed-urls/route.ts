@@ -7,7 +7,10 @@ import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
 import { respondOnce } from '@/lib/api/with-idempotency';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
+import { readExplicitConfigVar } from '@/lib/config';
+import { getAppOrigin } from '@/lib/auth/oauth';
 import {
+  MAX_SIGNED_URL_BASES_PER_ACCOUNT,
   SignedUrlBaseLimitError,
   SignedUrlStoreError,
   signedUrlStore,
@@ -17,6 +20,20 @@ import { validateCreateSignedUrlBaseInput } from '@/lib/signed-urls/verify';
 export const dynamic = 'force-dynamic';
 
 const SIGNED_URL_LIMIT_TYPE = `${PROBLEM_TYPE_BASE}signed-url-limit`;
+
+function resolveSignedUrlOrigin(req: NextRequest): string {
+  const configured =
+    readExplicitConfigVar('APP_ORIGIN') ??
+    readExplicitConfigVar('NEXT_PUBLIC_APP_URL') ??
+    readExplicitConfigVar('APP_URL');
+  if (configured) {
+    return configured.replace(/\/$/, '');
+  }
+  if (req.nextUrl?.origin && req.nextUrl.origin !== 'null') {
+    return req.nextUrl.origin;
+  }
+  return getAppOrigin();
+}
 
 function handleSignedUrlStoreError(err: unknown, instanceUri: string): NextResponse {
   if (err instanceof SignedUrlBaseLimitError) {
@@ -57,7 +74,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const signedUrls = await signedUrlStore.list(auth.user.id);
-    return withRateLimitHeaders(NextResponse.json({ success: true, signedUrls }), auth.rateLimit);
+    return withRateLimitHeaders(
+      NextResponse.json({ success: true, signedUrls, maxBases: MAX_SIGNED_URL_BASES_PER_ACCOUNT }),
+      auth.rateLimit
+    );
   } catch (err) {
     return withRateLimitHeaders(handleSignedUrlStoreError(err, instanceUri), auth.rateLimit);
   }
@@ -117,7 +137,7 @@ export async function POST(req: NextRequest) {
     async () => {
       try {
         const { base, signingSecret } = await signedUrlStore.create(userId, validation.data);
-        const origin = req.nextUrl?.origin && req.nextUrl.origin !== 'null' ? req.nextUrl.origin : 'https://convert.aquilaxk.site';
+        const origin = resolveSignedUrlOrigin(req);
         const baseUrl = `${origin}/api/v1/signed-urls/${base.id}/run`;
         return NextResponse.json(
           {
@@ -125,6 +145,7 @@ export async function POST(req: NextRequest) {
             signedUrl: base,
             signingSecret,
             baseUrl,
+            warning: 'Please copy your signingSecret now. It will not be shown again.',
           },
           { status: 201 }
         );

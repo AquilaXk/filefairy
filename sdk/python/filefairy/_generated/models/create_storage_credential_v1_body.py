@@ -38,7 +38,7 @@ class CreateStorageCredentialV1Body:
             `authToken` or Keystone v3 `authUrl`, `username`, `password` (optional `projectName`, `projectId`,
             `userDomainName`, `projectDomainName`, `region`).
         name (str | Unset):
-        ttl_seconds (int | Unset):
+        ttl_seconds (int | Unset): Optional credential lifetime in seconds (60 seconds to 90 days).
     """
 
     provider_type: CreateStorageCredentialV1BodyProviderType

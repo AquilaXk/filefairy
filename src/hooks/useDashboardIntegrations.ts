@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from '#intl';
 import { warnBrowserFailure } from '@/lib/browser-failure';
+import { fetchJsonSafe, reportClientFetchError } from '@/lib/client-fetch';
 import type { SandboxHashEntry } from '@/lib/api-keys/sandbox-hashes';
 import type { CreateSignedUrlBaseInput, PublicSignedUrlBase } from '@/lib/signed-urls/store';
 import type {
@@ -82,48 +83,52 @@ export function useDashboardIntegrations(
 
   const reads = useReadSequence();
   const loadedOnceRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   const fetchAll = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     const isLatest = reads.begin();
     setLoading(true);
     try {
       const [credsRes, urlsRes, hashesRes] = await Promise.all([
-        fetch('/api/v1/storage/credentials'),
-        fetch('/api/v1/signed-urls'),
-        fetch('/api/v1/sandbox/hashes'),
-      ]);
-      const [credsData, urlsData, hashesData] = await Promise.all([
-        credsRes.json().catch(() => null) as Promise<Record<string, unknown> | null>,
-        urlsRes.json().catch(() => null) as Promise<Record<string, unknown> | null>,
-        hashesRes.json().catch(() => null) as Promise<Record<string, unknown> | null>,
+        fetchJsonSafe<Record<string, unknown>>('/api/v1/storage/credentials', { signal: controller.signal }),
+        fetchJsonSafe<Record<string, unknown>>('/api/v1/signed-urls', { signal: controller.signal }),
+        fetchJsonSafe<Record<string, unknown>>('/api/v1/sandbox/hashes', { signal: controller.signal }),
       ]);
       if (!isLatest()) return;
 
-      if (credsRes.ok && Array.isArray(credsData?.credentials)) {
-        setCredentials(credsData.credentials as CredentialSummary[]);
+      if (credsRes.ok && Array.isArray(credsRes.data?.credentials)) {
+        setCredentials(credsRes.data.credentials as CredentialSummary[]);
       } else if (!credsRes.ok) {
-        onReportError(readWording(credsData, credsRes.status, t('load')));
+        onReportError(readWording(credsRes.data, credsRes.status, t('load')));
       }
-      if (urlsRes.ok && Array.isArray(urlsData?.signedUrls)) {
-        setSignedUrls(urlsData.signedUrls as PublicSignedUrlBase[]);
+      if (urlsRes.ok && Array.isArray(urlsRes.data?.signedUrls)) {
+        setSignedUrls(urlsRes.data.signedUrls as PublicSignedUrlBase[]);
       } else if (!urlsRes.ok) {
-        onReportError(readWording(urlsData, urlsRes.status, t('load')));
+        onReportError(readWording(urlsRes.data, urlsRes.status, t('load')));
       }
-      if (hashesRes.ok && Array.isArray(hashesData?.hashes)) {
-        setSandboxHashes(hashesData.hashes as SandboxHashEntry[]);
-        if (typeof hashesData.maxEntries === 'number') {
-          setMaxSandboxHashes(hashesData.maxEntries);
+      if (hashesRes.ok && Array.isArray(hashesRes.data?.hashes)) {
+        setSandboxHashes(hashesRes.data.hashes as SandboxHashEntry[]);
+        if (typeof hashesRes.data.maxEntries === 'number') {
+          setMaxSandboxHashes(hashesRes.data.maxEntries);
         }
       } else if (!hashesRes.ok) {
-        onReportError(readWording(hashesData, hashesRes.status, t('load')));
+        onReportError(readWording(hashesRes.data, hashesRes.status, t('load')));
       }
     } catch (error) {
-      warnBrowserFailure('Reading integration resources failed', error);
-      if (isLatest()) onReportError(t('loadNetwork'));
+      if (reportClientFetchError('Reading integration resources failed', error) && isLatest()) {
+        onReportError(t('loadNetwork'));
+      }
     } finally {
       if (isLatest()) setLoading(false);
     }
   }, [onReportError, readWording, reads, t]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
 
   const fetchAllRef = useRef(fetchAll);
   fetchAllRef.current = fetchAll;

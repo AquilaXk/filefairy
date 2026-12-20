@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { notFoundRefusal, resolveDashboardCaller } from '@/lib/api/dashboard-refusal';
+import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { storageProvider } from '@/lib/storage';
@@ -17,9 +18,11 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
   if ('refused' in caller) return caller.refused;
   const { id: fileId } = await context.params;
 
+  const reply = (res: NextResponse) => withRateLimitHeaders(res, caller.rateLimit);
+
   const record = await redisKeyStore.findUserFile(caller.user.id, fileId);
   if (!record) {
-    return notFoundRefusal('File record not found or not owned by user.');
+    return reply(notFoundRefusal('File record not found or not owned by user.'));
   }
 
   // The stored file goes first: a store that fails leaves the record, so the request can be sent again.
@@ -29,7 +32,7 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
   // A job's record is made under the job id, so its result is the one under `results/<record id>/`; a final output of a graph is
   // recorded under its own id and names the graph, so its key is the one under `results/<graphId>/`. Any other key is not deleted.
   if (stored?.namespace === 'job-result' && stored.jobId !== (record.graphId ?? record.id)) {
-    return notFoundRefusal('File record not found or not owned by user.');
+    return reply(notFoundRefusal('File record not found or not owned by user.'));
   }
   const ownsStored = stored?.namespace === 'job-result' || (stored?.namespace === 'user-conversion' && stored.userId === caller.user.id);
   if (record.storageKey && ownsStored) {
@@ -37,16 +40,18 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
       await eraseOwnedFile(storageProvider, record.storageKey);
     } catch (error: unknown) {
       const problem = storageErrorResponse(error, req.nextUrl?.pathname ?? '/api/account/files');
-      if (problem) return problem;
+      if (problem) return reply(problem);
       throw error;
     }
   }
   if (!(await redisKeyStore.deleteUserFile(caller.user.id, fileId))) {
-    return notFoundRefusal('File record not found or not owned by user.');
+    return reply(notFoundRefusal('File record not found or not owned by user.'));
   }
 
-  return NextResponse.json({
-    success: true,
-    message: 'File removed.',
-  });
+  return reply(
+    NextResponse.json({
+      success: true,
+      message: 'File removed.',
+    })
+  );
 }

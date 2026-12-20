@@ -167,8 +167,26 @@ esac
 EOF
 chmod 755 "$STUB_BIN/sudo" "$STUB_BIN/ebook-convert" "$STUB_BIN/sleep" "$STUB_BIN/curl"
 
+if ! command -v sha256sum > /dev/null 2>&1 && command -v shasum > /dev/null 2>&1; then
+  cat > "$STUB_BIN/sha256sum" <<'EOF'
+#!/usr/bin/env bash
+exec shasum -a 256 "$@"
+EOF
+  chmod 755 "$STUB_BIN/sha256sum"
+fi
+
+sha256_stdin() {
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  elif command -v shasum > /dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  else
+    fail "neither sha256sum nor shasum is available"
+  fi
+}
+
 FAKE_BYTES="fake-calibre-archive-for-local-check"
-FAKE_SHA="$(printf '%s' "$FAKE_BYTES" | sha256sum | awk '{print $1}')"
+FAKE_SHA="$(printf '%s' "$FAKE_BYTES" | sha256_stdin)"
 [[ "$FAKE_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "could not compute a test SHA-256"
 
 run_calibre_case() {

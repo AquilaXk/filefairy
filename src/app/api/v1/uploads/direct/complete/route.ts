@@ -67,6 +67,7 @@ function isNoSuchUploadError(error: unknown): boolean {
 function directCompleteJsonResponse(completedObject: { location: string; key: string; size: number; etag: string }): NextResponse {
   return NextResponse.json(
     {
+      success: true,
       location: completedObject.location,
       key: completedObject.key,
       size: completedObject.size,
@@ -122,7 +123,11 @@ async function postDirectCompleteAuthorized(req: NextRequest, instanceUri: strin
       400,
       'Missing or invalid "uploadId" in complete payload.',
       instanceUri,
-      'Bad Request'
+      'Bad Request',
+      undefined,
+      undefined,
+      [{ name: 'uploadId', reason: 'Must be a non-empty string.' }],
+      { code: 'invalid_upload_id' }
     );
   }
 
@@ -131,7 +136,11 @@ async function postDirectCompleteAuthorized(req: NextRequest, instanceUri: strin
       400,
       'Missing or invalid "parts" array in complete payload.',
       instanceUri,
-      'Bad Request'
+      'Bad Request',
+      undefined,
+      undefined,
+      [{ name: 'parts', reason: 'Must be a non-empty array of uploaded parts.' }],
+      { code: 'invalid_parts' }
     );
   }
 

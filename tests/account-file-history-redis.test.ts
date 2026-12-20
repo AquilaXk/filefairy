@@ -175,4 +175,70 @@ describe.skipIf(!REDIS_URL)('the history of converted files in Redis', () => {
     expect(ttl).toBeLessThanOrEqual(1501);
     expect((await processStore().listUserFiles(userId)).map((entry) => entry.id)).toEqual([record.id]);
   });
+
+  it('paginates via createdAt ZSET and prunes both ZSETs on cap eviction and delete', async () => {
+    const history = new RedisUserFileHistory(admin, keyPrefix, 4);
+    const now = Date.now();
+    for (let n = 1; n <= 5; n++) {
+      await history.record(
+        {
+          ...file(userId, `p${n}.json`, { id: `p${n}` }),
+          id: `p${n}`,
+          createdAt: now + n * 10,
+          expiresAt: now + 60_000 + n * 10,
+        },
+        now
+      );
+    }
+
+    // Cap = 4 evicted p1 from both expiry and createdAt sets
+    expect(await admin.zcard(`${keyPrefix}user_files:{${userId}}`)).toBe(4);
+    expect(await admin.zcard(`${keyPrefix}user_files_created:{${userId}}`)).toBe(4);
+
+    const page1 = await history.list(userId, now, { limit: 2, offset: 0 });
+    const page2 = await history.list(userId, now, { limit: 2, offset: 2 });
+    const page3 = await history.list(userId, now, { limit: 2, offset: 4 });
+    expect(page1.map((e) => e.id)).toEqual(['p5', 'p4']);
+    expect(page2.map((e) => e.id)).toEqual(['p3', 'p2']);
+    expect(page3).toEqual([]);
+
+    expect(await history.remove(userId, 'p4')).toBe(true);
+    expect(await admin.zcard(`${keyPrefix}user_files_created:{${userId}}`)).toBe(3);
+    expect((await history.list(userId, now, { limit: 10, offset: 0 })).map((e) => e.id)).toEqual(['p5', 'p3', 'p2']);
+  });
+
+  it('does not drop legacy records when createdAt index is partially populated and backfills it', async () => {
+    const history = new RedisUserFileHistory(admin, keyPrefix, 50);
+    const now = Date.now();
+
+    // Simulate 3 legacy records written before user_files_created existed
+    for (let n = 1; n <= 3; n++) {
+      const legacy = {
+        ...file(userId, `legacy-${n}.json`, { id: `legacy_${n}` }),
+        id: `legacy_${n}`,
+        createdAt: now + n * 10,
+        expiresAt: now + 60_000 + n * 10,
+      };
+      await admin.set(`${keyPrefix}user_file:{${userId}}:${legacy.id}`, JSON.stringify(legacy), 'PX', 60_000);
+      await admin.zadd(`${keyPrefix}user_files:{${userId}}`, String(legacy.expiresAt), legacy.id);
+    }
+
+    // Now write 1 new record so createdAt index has 1 entry while expiry index has 4
+    await history.record(
+      {
+        ...file(userId, 'new-4.json', { id: 'new_4' }),
+        id: 'new_4',
+        createdAt: now + 40,
+        expiresAt: now + 60_040,
+      },
+      now
+    );
+    expect(await admin.zcard(`${keyPrefix}user_files_created:{${userId}}`)).toBe(1);
+    expect(await admin.zcard(`${keyPrefix}user_files:{${userId}}`)).toBe(4);
+
+    // Paginated list must return all 4 files (not just new_4) and backfill createdAt index
+    const listed = await history.list(userId, now, { limit: 10, offset: 0 });
+    expect(listed.map((e) => e.id)).toEqual(['new_4', 'legacy_3', 'legacy_2', 'legacy_1']);
+    expect(await admin.zcard(`${keyPrefix}user_files_created:{${userId}}`)).toBe(4);
+  });
 });

@@ -1,3 +1,4 @@
+import '../src/lib/config/load-local-env';
 import { parseOperatorCliArgs } from '../src/lib/auth/operator-cli-args';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import { cancelSingleGraphJob, cancelSingleQueueJob } from '../src/lib/queue/cancel-work';

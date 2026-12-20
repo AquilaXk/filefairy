@@ -6,6 +6,7 @@ import httpx2
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.create_upload_v1_action import CreateUploadV1Action
 from ...models.problem_details import ProblemDetails
 from ...types import UNSET, File, Response, Unset
 
@@ -13,6 +14,7 @@ from ...types import UNSET, File, Response, Unset
 def _get_kwargs(
     *,
     body: File | Unset = UNSET,
+    action: CreateUploadV1Action | Unset = UNSET,
     tus_resumable: str | Unset = UNSET,
     upload_length: int,
     upload_metadata: str | Unset = UNSET,
@@ -30,9 +32,20 @@ def _get_kwargs(
     if not isinstance(upload_checksum, Unset):
         headers["Upload-Checksum"] = upload_checksum
 
+    params: dict[str, Any] = {}
+
+    json_action: str | Unset = UNSET
+    if not isinstance(action, Unset):
+        json_action = action.value
+
+    params["action"] = json_action
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/uploads",
+        "params": params,
     }
 
     if not isinstance(body, Unset):
@@ -104,6 +117,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient,
     body: File | Unset = UNSET,
+    action: CreateUploadV1Action | Unset = UNSET,
     tus_resumable: str | Unset = UNSET,
     upload_length: int,
     upload_metadata: str | Unset = UNSET,
@@ -118,6 +132,7 @@ def sync_detailed(
     beyond the initial 100 URLs, `complete`, `abort`).
 
     Args:
+        action (CreateUploadV1Action | Unset):
         tus_resumable (str | Unset):
         upload_length (int):
         upload_metadata (str | Unset):
@@ -135,6 +150,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         body=body,
+        action=action,
         tus_resumable=tus_resumable,
         upload_length=upload_length,
         upload_metadata=upload_metadata,
@@ -152,6 +168,7 @@ def sync(
     *,
     client: AuthenticatedClient,
     body: File | Unset = UNSET,
+    action: CreateUploadV1Action | Unset = UNSET,
     tus_resumable: str | Unset = UNSET,
     upload_length: int,
     upload_metadata: str | Unset = UNSET,
@@ -166,6 +183,7 @@ def sync(
     beyond the initial 100 URLs, `complete`, `abort`).
 
     Args:
+        action (CreateUploadV1Action | Unset):
         tus_resumable (str | Unset):
         upload_length (int):
         upload_metadata (str | Unset):
@@ -184,6 +202,7 @@ def sync(
     return sync_detailed(
         client=client,
         body=body,
+        action=action,
         tus_resumable=tus_resumable,
         upload_length=upload_length,
         upload_metadata=upload_metadata,
@@ -195,6 +214,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
     body: File | Unset = UNSET,
+    action: CreateUploadV1Action | Unset = UNSET,
     tus_resumable: str | Unset = UNSET,
     upload_length: int,
     upload_metadata: str | Unset = UNSET,
@@ -209,6 +229,7 @@ async def asyncio_detailed(
     beyond the initial 100 URLs, `complete`, `abort`).
 
     Args:
+        action (CreateUploadV1Action | Unset):
         tus_resumable (str | Unset):
         upload_length (int):
         upload_metadata (str | Unset):
@@ -226,6 +247,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         body=body,
+        action=action,
         tus_resumable=tus_resumable,
         upload_length=upload_length,
         upload_metadata=upload_metadata,
@@ -241,6 +263,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient,
     body: File | Unset = UNSET,
+    action: CreateUploadV1Action | Unset = UNSET,
     tus_resumable: str | Unset = UNSET,
     upload_length: int,
     upload_metadata: str | Unset = UNSET,
@@ -255,6 +278,7 @@ async def asyncio(
     beyond the initial 100 URLs, `complete`, `abort`).
 
     Args:
+        action (CreateUploadV1Action | Unset):
         tus_resumable (str | Unset):
         upload_length (int):
         upload_metadata (str | Unset):
@@ -274,6 +298,7 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             body=body,
+            action=action,
             tus_resumable=tus_resumable,
             upload_length=upload_length,
             upload_metadata=upload_metadata,

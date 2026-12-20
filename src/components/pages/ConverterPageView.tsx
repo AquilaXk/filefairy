@@ -117,23 +117,32 @@ function ConversionPageView({ parsed, dailyLimit }: Readonly<{ parsed: ParsedSlu
   const fixedTarget = parsed.targetFormat && parsed.targetFormat.toLowerCase() !== 'any' ? parsed.targetFormat.toLowerCase() : undefined;
   const queueTarget = queue[0]?.targetFormat || fixedTarget;
 
-  if (parsed.isInfoPage) {
-    return <ConverterInfoPage parsed={parsed} copy={copy} totalFormatCount={totalFormatCount} dailyLimit={dailyLimit} />;
-  }
-
   const srcKey = parsed.sourceFormat.toLowerCase();
   const tgtKey = parsed.targetFormat.toLowerCase();
   const isPair = parsed.copy.kind !== 'format' && tgtKey !== 'any' && tgtKey !== srcKey;
   const isCategorySlug = parsed.copy.kind === 'format' && parsed.copy.name.kind === 'category';
+  const targetForReverse = tgtKey !== 'any' ? tgtKey : srcKey;
 
   const sourceFormatRegistry = FORMAT_REGISTRY[srcKey];
-  const convertFromTargets = otherFormats(sourceFormatRegistry.targetFormats, [srcKey]);
-
-  const targetForReverse = tgtKey !== 'any' ? tgtKey : srcKey;
-  const convertToSources = otherFormats(
-    Object.keys(FORMAT_REGISTRY).filter((key) => offersConversion(key, targetForReverse)),
-    [targetForReverse]
+  const convertFromTargets = React.useMemo(
+    () => (parsed.isInfoPage || !sourceFormatRegistry ? [] : otherFormats(sourceFormatRegistry.targetFormats, [srcKey])),
+    [parsed.isInfoPage, sourceFormatRegistry, srcKey]
   );
+
+  const convertToSources = React.useMemo(
+    () =>
+      parsed.isInfoPage
+        ? []
+        : otherFormats(
+            Object.keys(FORMAT_REGISTRY).filter((key) => offersConversion(key, targetForReverse)),
+            [targetForReverse]
+          ),
+    [parsed.isInfoPage, targetForReverse]
+  );
+
+  if (parsed.isInfoPage) {
+    return <ConverterInfoPage parsed={parsed} copy={copy} totalFormatCount={totalFormatCount} dailyLimit={dailyLimit} />;
+  }
 
   // A converter page shows its title alone (QA 2026-11-08: visitors found the "converts X to Y, also to Z" sentence noise); the
   // sentence stays the page's meta description. Tool pages keep theirs, since it says what the tool does with the files.

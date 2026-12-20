@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from '#intl';
 import { warnBrowserFailure } from '@/lib/browser-failure';
+import { fetchJsonSafe, reportClientFetchError } from '@/lib/client-fetch';
 import { useDashboardErrorWording } from '@/components/i18n/error-wording';
 import { useReadSequence } from '@/components/dashboard/useReadSequence';
 
@@ -30,28 +31,36 @@ export function useDashboardJobs(
   const [cancellingJobIds, setCancellingJobIds] = useState<string[]>([]);
   const reads = useReadSequence();
   const loadedOnceRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   const fetchJobs = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     const isLatest = reads.begin();
     setJobsLoading(true);
     try {
-      const res = await fetch('/api/v1/jobs?limit=20');
-      const data: unknown = await res.json().catch(() => null);
+      const { ok, status, data } = await fetchJsonSafe('/api/v1/jobs?limit=20', { signal: controller.signal });
       if (!isLatest()) return;
-      if (!res.ok) {
-        onReportError(readWording(data, res.status, t('loadJobs')));
+      if (!ok) {
+        onReportError(readWording(data, status, t('loadJobs')));
         return;
       }
       if (data && typeof data === 'object' && 'jobs' in data && Array.isArray(data.jobs)) {
         setJobs(data.jobs as DashboardJobItem[]);
       }
     } catch (error) {
-      warnBrowserFailure('Reading account jobs failed', error);
-      if (isLatest()) onReportError(t('loadJobsNetwork'));
+      if (reportClientFetchError('Reading account jobs failed', error) && isLatest()) {
+        onReportError(t('loadJobsNetwork'));
+      }
     } finally {
       if (isLatest()) setJobsLoading(false);
     }
   }, [onReportError, readWording, reads, t]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
 
   const fetchJobsRef = useRef(fetchJobs);
   fetchJobsRef.current = fetchJobs;

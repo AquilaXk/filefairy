@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { dashboardRefusal as refusal, notFoundRefusal, resolveDashboardCaller } from '@/lib/api/dashboard-refusal';
+import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { respondOnce } from '@/lib/api/with-idempotency';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { ApiKeyConflictError } from '@/lib/api-keys/types';
@@ -30,12 +31,19 @@ export async function POST(req: NextRequest, context: RouteContext) {
       body.gracePeriodSeconds < 0 ||
       body.gracePeriodSeconds > MAX_GRACE_PERIOD_SECONDS
     ) {
-      return refusal(400, 'invalid_grace_period', `gracePeriodSeconds must be a finite number between 0 and ${MAX_GRACE_PERIOD_SECONDS} seconds (7 days).`);
+      return withRateLimitHeaders(
+        refusal(
+          400,
+          'invalid_grace_period',
+          `gracePeriodSeconds must be a finite number between 0 and ${MAX_GRACE_PERIOD_SECONDS} seconds (7 days).`
+        ),
+        caller.rateLimit
+      );
     }
     gracePeriodSeconds = Math.floor(body.gracePeriodSeconds);
   }
 
-  return respondOnce(
+  const response = await respondOnce(
     req,
     user.id,
     instanceUri,
@@ -64,4 +72,5 @@ export async function POST(req: NextRequest, context: RouteContext) {
     },
     { parsedBody: { keyId, gracePeriodSeconds }, afterFailedRecord: 'keep-lock' }
   );
+  return withRateLimitHeaders(response, caller.rateLimit);
 }

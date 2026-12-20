@@ -73,13 +73,20 @@ export const uploadPaths = {
       operationId: 'createUploadV1',
       security: requireScope('convert:write'),
       parameters: [
+        {
+          name: 'action',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', enum: ['initiate', 'presign', 'part', 'complete', 'abort'] },
+          description: 'Optional multipart action selector. Omit for tus 1.0.0 resumable upload creation.',
+        },
         tusResumableHeader,
         {
           name: 'Upload-Length',
           in: 'header',
           required: true,
-          schema: { type: 'integer', minimum: 0 },
-          description: 'Total upload size in bytes; deferred length is not supported.',
+          schema: { type: 'integer', minimum: 1 },
+          description: 'Total upload size in bytes (>= 1); deferred length is not supported.',
         },
         {
           name: 'Upload-Metadata',
@@ -203,14 +210,16 @@ export const uploadPaths = {
       security: requireScope('convert:write'),
       requestBody: jsonBody({
         filename: { type: 'string' },
-        totalSize: { type: 'integer', minimum: 0, description: 'Total size in bytes (at most 10 GiB).' },
+        totalSize: { type: 'integer', minimum: 1, description: 'Total size in bytes (>= 1, at most 10 GiB).' },
         mimeType: { type: 'string', default: 'application/octet-stream' },
         partSize: { type: 'integer', description: 'Requested part size in bytes: at least 5 MiB unless the file fits in one part (every part but the last must reach it), and at most 10,000 parts are allowed.' },
       }, ['filename', 'totalSize']),
       responses: {
         '200': createJsonResponse('Upload created with initial presigned part URLs (at most 100 parts).', {
+          success: { type: 'boolean' },
           uploadId: { type: 'string' },
           key: { type: 'string' },
+          storageKey: { type: 'string', description: 'Storage key that will hold the assembled upload.' },
           partSize: { type: 'integer' },
           totalParts: { type: 'integer' },
           expiresAt: { type: 'number' },
@@ -284,6 +293,7 @@ export const uploadPaths = {
       }, ['uploadId', 'parts']),
       responses: {
         '200': createJsonResponse('Upload assembled.', {
+          success: { type: 'boolean' },
           location: { type: 'string' },
           key: { type: 'string' },
           size: { type: 'integer' },

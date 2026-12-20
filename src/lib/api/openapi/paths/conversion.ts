@@ -52,6 +52,22 @@ export const conversionPaths = {
         'Inspects archive structure, entry metadata, and encryption status without extracting uncompressed contents. Supports ZIP, 7z, TAR, RAR, lzip, lzop, and compressed TAR variants.',
       operationId: 'inspectArchiveV1',
       security: requireScope('convert:write'),
+      parameters: [
+        {
+          name: 'X-Archive-Filename',
+          in: 'header',
+          required: false,
+          schema: { type: 'string' },
+          description: 'Optional filename hint when sending raw binary `application/octet-stream`.',
+        },
+        {
+          name: 'X-Archive-Password',
+          in: 'header',
+          required: false,
+          schema: { type: 'string' },
+          description: 'Optional archive password when sending raw binary `application/octet-stream`.',
+        },
+      ],
       requestBody: {
         required: true,
         content: {
@@ -92,6 +108,13 @@ export const conversionPaths = {
               },
             },
           },
+          'application/octet-stream': {
+            schema: {
+              type: 'string',
+              format: 'binary',
+              description: 'Raw archive bytes; provide optional `X-Archive-Filename` and `X-Archive-Password` headers.',
+            },
+          },
         },
       },
       responses: {
@@ -111,7 +134,10 @@ export const conversionPaths = {
         '411': createProblemResponse(LENGTH_REQUIRED_DESCRIPTION),
         '413': createProblemResponse(STORED_PAYLOAD_LIMIT_DESCRIPTION),
         '422': createProblemResponse('Unprocessable Entity: Header encrypted, missing volume, or invalid archive.'),
+        '429': createProblemResponse('Too Many Requests: synchronous concurrency or rate limit exceeded.'),
         '500': createProblemResponse('Internal server error.'),
+        '503': createProblemResponse('Service Unavailable: required archive engine or storage backend unavailable.'),
+        '504': createProblemResponse('Gateway Timeout: archive inspection exceeded its execution time limit.'),
       },
     },
   },
@@ -343,7 +369,7 @@ export const conversionPaths = {
           in: 'query',
           required: false,
           schema: { type: 'string', example: 'waiting,active,completed' },
-          description: 'Filter by job states (comma-separated).',
+          description: 'Filter by comma-separated job states (`waiting`, `active`, `running`, `completed`, `failed`, `delayed`, `cancelled`; `running` aliases `active`). Unknown values return 400.',
         },
         {
           name: 'tag',

@@ -801,7 +801,7 @@ export class KeyStore {
     return file;
   }
 
-  public async listUserFiles(userId: string): Promise<UserConversionFile[]> {
+  public async listUserFiles(userId: string, options?: { limit?: number; offset?: number }): Promise<UserConversionFile[]> {
     this.ensureInitialized();
     const now = Date.now();
     const result: UserConversionFile[] = [];
@@ -823,7 +823,13 @@ export class KeyStore {
       this.persist();
     }
 
-    return result.sort((a, b) => b.createdAt - a.createdAt);
+    result.sort((a, b) => b.createdAt - a.createdAt);
+    const offset = options?.offset !== undefined ? Math.max(0, Math.floor(options.offset)) : 0;
+    if (options?.limit !== undefined) {
+      const limit = Math.max(0, Math.floor(options.limit));
+      return result.slice(offset, offset + limit);
+    }
+    return offset > 0 ? result.slice(offset) : result;
   }
 
   /** The record of the file `fileId` when it is `userId`'s own, else undefined. */

@@ -120,14 +120,38 @@ function parseConvertCallerOptions(
       ok: false,
       parsed:
         parsed.kind === 'invalid_json'
-          ? { facts, problem: createProblemDetailsResponse(400, 'Invalid JSON string provided in "options" field.', instanceUri, 'Bad Request', undefined, headers) }
+          ? {
+              facts,
+              problem: createProblemDetailsResponse(
+                400,
+                'Invalid JSON string provided in "options" field.',
+                instanceUri,
+                'Bad Request',
+                undefined,
+                headers,
+                [{ name: 'options', reason: 'Must be a valid JSON object string.' }],
+                { code: 'malformed_input' }
+              ),
+            }
           : { facts, problem: boundedJsonFieldProblem('options', parsed.kind, instanceUri, headers) },
     };
   }
   if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
     return {
       ok: false,
-      parsed: { facts, problem: createProblemDetailsResponse(400, 'The "options" field must be a valid JSON object.', instanceUri, 'Bad Request', undefined, headers) },
+      parsed: {
+        facts,
+        problem: createProblemDetailsResponse(
+          400,
+          'The "options" field must be a valid JSON object.',
+          instanceUri,
+          'Bad Request',
+          undefined,
+          headers,
+          [{ name: 'options', reason: 'Must be a JSON object.' }],
+          { code: 'malformed_input' }
+        ),
+      },
     };
   }
   return { ok: true, options: parsed.value as ConversionOptions };
@@ -142,30 +166,39 @@ export async function parseConvertFormData(
   textFields: readonly string[]
 ): Promise<ParsedConvertForm> {
   const facts: RequestFacts = {};
-  const badRequest = (detail: string): ParsedConvertForm => ({
+  const badRequest = (detail: string, code: string, fieldName: string): ParsedConvertForm => ({
     facts,
-    problem: createProblemDetailsResponse(400, detail, instanceUri, 'Bad Request', undefined, headers),
+    problem: createProblemDetailsResponse(
+      400,
+      detail,
+      instanceUri,
+      'Bad Request',
+      undefined,
+      headers,
+      [{ name: fieldName, reason: detail }],
+      { code }
+    ),
   });
   const file = formData.get('file');
 
   if (!file || typeof file === 'string' || !(file instanceof Blob)) {
-    return badRequest('Missing required "file" or invalid file binary in multipart request.');
+    return badRequest('Missing required "file" or invalid file binary in multipart request.', 'malformed_input', 'file');
   }
 
   facts.bytes = file.size;
   if (file.size === 0) {
-    return badRequest('File payload is empty (0 bytes).');
+    return badRequest('File payload is empty (0 bytes).', 'malformed_input', 'file');
   }
 
   const sentAsFile = fileSentAsText(formData, textFields);
-  if (sentAsFile) return badRequest(`The "${sentAsFile}" field must be text, not a file.`);
+  if (sentAsFile) return badRequest(`The "${sentAsFile}" field must be text, not a file.`, 'malformed_input', sentAsFile);
 
   const presetStep = await resolveConvertFormPreset(formData, userId, instanceUri, headers, facts);
   if (!presetStep.ok) return presetStep.parsed;
   const { targetFormat, presetOptions, presetSourceFormat } = presetStep;
 
   if (!targetFormat) {
-    return badRequest('Missing required "targetFormat" parameter.');
+    return badRequest('Missing required "targetFormat" parameter.', 'malformed_input', 'targetFormat');
   }
 
   const sourceFormatParam = formData.get('sourceFormat');
@@ -178,12 +211,12 @@ export async function parseConvertFormData(
   }
 
   if (!sourceDef) {
-    return badRequest(`Could not identify source format for file "${safeFilename}".`);
+    return badRequest(`Could not identify source format for file "${safeFilename}".`, 'unsupported_input', 'sourceFormat');
   }
   facts.source = sourceDef.id;
 
   if (presetSourceFormat && sourceDef.id !== presetSourceFormat) {
-    return badRequest(`Source format "${sourceDef.id}" does not match preset source format "${presetSourceFormat}".`);
+    return badRequest(`Source format "${sourceDef.id}" does not match preset source format "${presetSourceFormat}".`, 'malformed_input', 'sourceFormat');
   }
 
   const callerOptsStep = parseConvertCallerOptions(formData, instanceUri, headers, facts);
@@ -194,13 +227,15 @@ export async function parseConvertFormData(
   const tgt = targetFormat.toLowerCase().replace(/^\./, '').trim();
   const targetDef = getFormatByExtension(tgt) ?? resolveTaskDrivenTargetDef(tgt, options);
   if (!targetDef) {
-    return badRequest(`Unsupported target format "${targetFormat}".`);
+    return badRequest(`Unsupported target format "${targetFormat}".`, 'unsupported_pair', 'targetFormat');
   }
   facts.target = targetDef.id;
 
   if (!sourceDef.targetFormats.includes(tgt) && !canConvertPair(sourceDef.id, targetDef.id, options)) {
     return badRequest(
-      `Conversion from ${sourceDef.id.toUpperCase()} to ${targetDef.id.toUpperCase()} is not currently supported.${unsupportedPairGuidance(sourceDef, targetDef.id)}`
+      `Conversion from ${sourceDef.id.toUpperCase()} to ${targetDef.id.toUpperCase()} is not currently supported.${unsupportedPairGuidance(sourceDef, targetDef.id)}`,
+      'unsupported_pair',
+      'targetFormat'
     );
   }
 

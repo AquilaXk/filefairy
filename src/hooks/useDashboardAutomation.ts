@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from '#intl';
 import { warnBrowserFailure } from '@/lib/browser-failure';
+import { fetchJsonSafe, reportClientFetchError } from '@/lib/client-fetch';
 import type { PresetCreateInput, PresetRecord } from '@/lib/presets/types';
 import type { CredentialSummary } from '@/lib/storage/credentials-vault';
 import type {
@@ -37,42 +38,46 @@ export function useDashboardAutomation(
   const [pollFeedback, setPollFeedback] = useState<PollFeedback | null>(null);
   const reads = useReadSequence();
   const loadedOnceRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   const fetchAll = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     const isLatest = reads.begin();
     setLoading(true);
     try {
       const [presetsRes, watchesRes, credsRes] = await Promise.all([
-        fetch('/api/v1/presets'),
-        fetch('/api/v1/watched-sources'),
-        fetch('/api/v1/storage/credentials'),
-      ]);
-      const [presetsData, watchesData, credsData] = await Promise.all([
-        presetsRes.json().catch(() => null) as Promise<Record<string, unknown> | null>,
-        watchesRes.json().catch(() => null) as Promise<Record<string, unknown> | null>,
-        credsRes.json().catch(() => null) as Promise<Record<string, unknown> | null>,
+        fetchJsonSafe<Record<string, unknown>>('/api/v1/presets', { signal: controller.signal }),
+        fetchJsonSafe<Record<string, unknown>>('/api/v1/watched-sources', { signal: controller.signal }),
+        fetchJsonSafe<Record<string, unknown>>('/api/v1/storage/credentials', { signal: controller.signal }),
       ]);
       if (!isLatest()) return;
-      if (presetsRes.ok && Array.isArray(presetsData?.presets)) {
-        setPresets(presetsData.presets as PresetRecord[]);
+      if (presetsRes.ok && Array.isArray(presetsRes.data?.presets)) {
+        setPresets(presetsRes.data.presets as PresetRecord[]);
       } else if (!presetsRes.ok) {
-        onReportError(readWording(presetsData, presetsRes.status, t('load')));
+        onReportError(readWording(presetsRes.data, presetsRes.status, t('load')));
       }
-      if (watchesRes.ok && Array.isArray(watchesData?.watchedSources)) {
-        setWatchedSources(watchesData.watchedSources as PublicWatchedSourceRecord[]);
+      if (watchesRes.ok && Array.isArray(watchesRes.data?.watchedSources)) {
+        setWatchedSources(watchesRes.data.watchedSources as PublicWatchedSourceRecord[]);
       } else if (!watchesRes.ok) {
-        onReportError(readWording(watchesData, watchesRes.status, t('load')));
+        onReportError(readWording(watchesRes.data, watchesRes.status, t('load')));
       }
-      if (credsRes.ok && Array.isArray(credsData?.credentials)) {
-        setCredentials(credsData.credentials as CredentialSummary[]);
+      if (credsRes.ok && Array.isArray(credsRes.data?.credentials)) {
+        setCredentials(credsRes.data.credentials as CredentialSummary[]);
       }
     } catch (error) {
-      warnBrowserFailure('Reading automation settings failed', error);
-      if (isLatest()) onReportError(t('loadNetwork'));
+      if (reportClientFetchError('Reading automation settings failed', error) && isLatest()) {
+        onReportError(t('loadNetwork'));
+      }
     } finally {
       if (isLatest()) setLoading(false);
     }
   }, [onReportError, readWording, reads, t]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
 
   const fetchAllRef = useRef(fetchAll);
   fetchAllRef.current = fetchAll;

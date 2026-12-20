@@ -1,10 +1,11 @@
 import type { NextRequest, NextResponse } from 'next/server';
 import { authErrorHeaders, extractApiKeySecret, validateApiAccess } from '@/lib/api-keys/guard';
-import type { ApiKeyScope } from '@/lib/api-keys/types';
+import type { ApiKeyScope, QuotaUsage } from '@/lib/api-keys/types';
 import { readSessionOrRefusal } from '@/lib/auth/session-refusal';
 import type { User } from '@/lib/auth/types';
 import type { DashboardRefusalCode } from '@/lib/refusal-codes';
 import { codedRefusal, createProblemDetailsResponse, SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE } from './problem-details';
+import { withRateLimitHeaders } from './rate-limit';
 
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_FORBIDDEN = 403;
@@ -36,7 +37,7 @@ export interface DashboardAccess {
 export async function resolveDashboardCaller(
   req: NextRequest,
   { action, adminKey = false, scope, allowSandbox = false }: DashboardAccess
-): Promise<{ user: User } | { refused: NextResponse }> {
+): Promise<{ user: User; rateLimit?: QuotaUsage } | { refused: NextResponse }> {
   const session = extractApiKeySecret(req) ? { user: null } : await readSessionOrRefusal(req);
   if ('refused' in session) return { refused: session.refused };
   if (session.user) return { user: session.user };
@@ -46,22 +47,35 @@ export async function resolveDashboardCaller(
     const error = auth.error ?? `Unauthorized: sign in or use a valid API key to ${action}.`;
     if (auth.problemType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE) {
       return {
-        refused: createProblemDetailsResponse(
-          HTTP_FORBIDDEN,
-          error,
-          req.nextUrl?.pathname || '/api',
-          'Forbidden',
-          auth.problemType,
-          authErrorHeaders(auth),
-          undefined,
-          { code: auth.code ?? 'sandbox_route_not_allowed' }
+        refused: withRateLimitHeaders(
+          createProblemDetailsResponse(
+            HTTP_FORBIDDEN,
+            error,
+            req.nextUrl?.pathname || '/api',
+            'Forbidden',
+            auth.problemType,
+            authErrorHeaders(auth),
+            undefined,
+            { code: auth.code ?? 'sandbox_route_not_allowed' }
+          ),
+          auth.rateLimit
         ),
       };
     }
-    return { refused: codedRefusal(auth.status ?? HTTP_UNAUTHORIZED, undefined, error, {}, authErrorHeaders(auth)) };
+    return {
+      refused: withRateLimitHeaders(
+        codedRefusal(auth.status ?? HTTP_UNAUTHORIZED, undefined, error, {}, authErrorHeaders(auth)),
+        auth.rateLimit
+      ),
+    };
   }
   if (adminKey && auth.apiKey && !auth.apiKey.scopes?.includes('*')) {
-    return { refused: dashboardRefusal(HTTP_FORBIDDEN, 'admin_scope_required', `Forbidden: API key lacks admin wildcard (*) scope to ${action}.`) };
+    return {
+      refused: withRateLimitHeaders(
+        dashboardRefusal(HTTP_FORBIDDEN, 'admin_scope_required', `Forbidden: API key lacks admin wildcard (*) scope to ${action}.`),
+        auth.rateLimit
+      ),
+    };
   }
-  return { user: auth.user };
+  return { user: auth.user, rateLimit: auth.rateLimit };
 }

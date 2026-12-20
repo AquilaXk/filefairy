@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { dashboardRefusal as refusal, resolveDashboardCaller } from '@/lib/api/dashboard-refusal';
+import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { serverFault } from '@/lib/api/problem-details';
 import { respondOnce } from '@/lib/api/with-idempotency';
 import type { DashboardRefusalCode } from '@/lib/refusal-codes';
@@ -22,10 +23,13 @@ export async function GET(req: NextRequest) {
   if ('refused' in auth) return auth.refused;
 
   const keys = await listAccountApiKeys(auth.user.id);
-  return NextResponse.json({
-    success: true,
-    keys: keys.map(toPublicApiKey),
-  });
+  return withRateLimitHeaders(
+    NextResponse.json({
+      success: true,
+      keys: keys.map(toPublicApiKey),
+    }),
+    auth.rateLimit
+  );
 }
 
 interface ParsedKeyPayload {
@@ -85,7 +89,10 @@ function parseKeyCreationPayload(body: Record<string, unknown> | null | undefine
   const { webhookUrl, webhookSecret } = resolvedWebhook;
 
   let expiresAt: number | undefined;
-  if (typeof payload.expiresAt === 'number' && Number.isFinite(payload.expiresAt)) {
+  if (payload.expiresAt !== undefined) {
+    if (typeof payload.expiresAt !== 'number' || !Number.isFinite(payload.expiresAt)) {
+      return { keyName, error: 'expiresAt must be a finite Unix timestamp in milliseconds.' };
+    }
     if (payload.expiresAt <= Date.now()) {
       return { keyName, error: 'expiresAt must be a timestamp in the future.' };
     }
@@ -113,7 +120,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json().catch(() => ({}));
-    return await respondOnce(
+    const response = await respondOnce(
       req,
       auth.user.id,
       instanceUri,
@@ -143,11 +150,15 @@ export async function POST(req: NextRequest) {
       },
       { parsedBody: body, afterFailedRecord: 'keep-lock' }
     );
+    return withRateLimitHeaders(response, auth.rateLimit);
   } catch (err: unknown) {
     if (err instanceof ApiKeyLimitError) {
-      return refusal(HTTP_CONFLICT, 'key_limit_reached', KEY_LIMIT_MESSAGE);
+      return withRateLimitHeaders(refusal(HTTP_CONFLICT, 'key_limit_reached', KEY_LIMIT_MESSAGE), auth.rateLimit);
     }
-    return serverFault<DashboardRefusalCode>('keys', err, 'Failed to generate API key.', 'key_create_failed');
+    return withRateLimitHeaders(
+      serverFault<DashboardRefusalCode>('keys', err, 'Failed to generate API key.', 'key_create_failed'),
+      auth.rateLimit
+    );
   }
 }
 

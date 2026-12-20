@@ -10,14 +10,21 @@ from ...models.archive_inspect_response import ArchiveInspectResponse
 from ...models.inspect_archive_v1_files_body import InspectArchiveV1FilesBody
 from ...models.inspect_archive_v1_json_body import InspectArchiveV1JsonBody
 from ...models.problem_details import ProblemDetails
-from ...types import UNSET, Response
+from ...types import UNSET, File, Response, Unset
 
 
 def _get_kwargs(
     *,
-    body: InspectArchiveV1FilesBody | InspectArchiveV1JsonBody | Unset = UNSET,
+    body: InspectArchiveV1FilesBody | InspectArchiveV1JsonBody | File | Unset = UNSET,
+    x_archive_filename: str | Unset = UNSET,
+    x_archive_password: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+    if not isinstance(x_archive_filename, Unset):
+        headers["X-Archive-Filename"] = x_archive_filename
+
+    if not isinstance(x_archive_password, Unset):
+        headers["X-Archive-Password"] = x_archive_password
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -31,6 +38,9 @@ def _get_kwargs(
         _kwargs["json"] = body.to_dict()
 
         headers["Content-Type"] = "application/json"
+    if isinstance(body, File):
+        _kwargs["content"] = body.payload
+        headers["Content-Type"] = "application/octet-stream"
 
     _kwargs["headers"] = headers
     return _kwargs
@@ -74,10 +84,25 @@ def _parse_response(
 
         return response_422
 
+    if response.status_code == 429:
+        response_429 = ProblemDetails.from_dict(response.json())
+
+        return response_429
+
     if response.status_code == 500:
         response_500 = ProblemDetails.from_dict(response.json())
 
         return response_500
+
+    if response.status_code == 503:
+        response_503 = ProblemDetails.from_dict(response.json())
+
+        return response_503
+
+    if response.status_code == 504:
+        response_504 = ProblemDetails.from_dict(response.json())
+
+        return response_504
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -99,7 +124,9 @@ def _build_response(
 def sync_detailed(
     *,
     client: AuthenticatedClient,
-    body: InspectArchiveV1FilesBody | InspectArchiveV1JsonBody | Unset = UNSET,
+    body: InspectArchiveV1FilesBody | InspectArchiveV1JsonBody | File | Unset = UNSET,
+    x_archive_filename: str | Unset = UNSET,
+    x_archive_password: str | Unset = UNSET,
 ) -> Response[ArchiveInspectResponse | ProblemDetails]:
     """Inspect Archive Metadata
 
@@ -107,8 +134,12 @@ def sync_detailed(
     contents. Supports ZIP, 7z, TAR, RAR, lzip, lzop, and compressed TAR variants.
 
     Args:
+        x_archive_filename (str | Unset):
+        x_archive_password (str | Unset):
         body (InspectArchiveV1FilesBody):
         body (InspectArchiveV1JsonBody):
+        body (File): Raw archive bytes; provide optional `X-Archive-Filename` and `X-Archive-
+            Password` headers.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -120,6 +151,8 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         body=body,
+        x_archive_filename=x_archive_filename,
+        x_archive_password=x_archive_password,
     )
 
     response = client.get_httpx_client().request(
@@ -132,7 +165,9 @@ def sync_detailed(
 def sync(
     *,
     client: AuthenticatedClient,
-    body: InspectArchiveV1FilesBody | InspectArchiveV1JsonBody | Unset = UNSET,
+    body: InspectArchiveV1FilesBody | InspectArchiveV1JsonBody | File | Unset = UNSET,
+    x_archive_filename: str | Unset = UNSET,
+    x_archive_password: str | Unset = UNSET,
 ) -> ArchiveInspectResponse | ProblemDetails | None:
     """Inspect Archive Metadata
 
@@ -140,8 +175,12 @@ def sync(
     contents. Supports ZIP, 7z, TAR, RAR, lzip, lzop, and compressed TAR variants.
 
     Args:
+        x_archive_filename (str | Unset):
+        x_archive_password (str | Unset):
         body (InspectArchiveV1FilesBody):
         body (InspectArchiveV1JsonBody):
+        body (File): Raw archive bytes; provide optional `X-Archive-Filename` and `X-Archive-
+            Password` headers.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -154,13 +193,17 @@ def sync(
     return sync_detailed(
         client=client,
         body=body,
+        x_archive_filename=x_archive_filename,
+        x_archive_password=x_archive_password,
     ).parsed
 
 
 async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
-    body: InspectArchiveV1FilesBody | InspectArchiveV1JsonBody | Unset = UNSET,
+    body: InspectArchiveV1FilesBody | InspectArchiveV1JsonBody | File | Unset = UNSET,
+    x_archive_filename: str | Unset = UNSET,
+    x_archive_password: str | Unset = UNSET,
 ) -> Response[ArchiveInspectResponse | ProblemDetails]:
     """Inspect Archive Metadata
 
@@ -168,8 +211,12 @@ async def asyncio_detailed(
     contents. Supports ZIP, 7z, TAR, RAR, lzip, lzop, and compressed TAR variants.
 
     Args:
+        x_archive_filename (str | Unset):
+        x_archive_password (str | Unset):
         body (InspectArchiveV1FilesBody):
         body (InspectArchiveV1JsonBody):
+        body (File): Raw archive bytes; provide optional `X-Archive-Filename` and `X-Archive-
+            Password` headers.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -181,6 +228,8 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         body=body,
+        x_archive_filename=x_archive_filename,
+        x_archive_password=x_archive_password,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -191,7 +240,9 @@ async def asyncio_detailed(
 async def asyncio(
     *,
     client: AuthenticatedClient,
-    body: InspectArchiveV1FilesBody | InspectArchiveV1JsonBody | Unset = UNSET,
+    body: InspectArchiveV1FilesBody | InspectArchiveV1JsonBody | File | Unset = UNSET,
+    x_archive_filename: str | Unset = UNSET,
+    x_archive_password: str | Unset = UNSET,
 ) -> ArchiveInspectResponse | ProblemDetails | None:
     """Inspect Archive Metadata
 
@@ -199,8 +250,12 @@ async def asyncio(
     contents. Supports ZIP, 7z, TAR, RAR, lzip, lzop, and compressed TAR variants.
 
     Args:
+        x_archive_filename (str | Unset):
+        x_archive_password (str | Unset):
         body (InspectArchiveV1FilesBody):
         body (InspectArchiveV1JsonBody):
+        body (File): Raw archive bytes; provide optional `X-Archive-Filename` and `X-Archive-
+            Password` headers.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -214,5 +269,7 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             body=body,
+            x_archive_filename=x_archive_filename,
+            x_archive_password=x_archive_password,
         )
     ).parsed

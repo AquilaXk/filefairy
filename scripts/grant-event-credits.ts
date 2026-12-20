@@ -1,3 +1,4 @@
+import '../src/lib/config/load-local-env';
 import fs from 'node:fs';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { PROMO_LIMITS, promoRequestRefusal, type PromoGrant } from '../src/lib/api-keys/promo-grants';

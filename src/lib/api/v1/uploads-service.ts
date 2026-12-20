@@ -157,13 +157,20 @@ async function openRemoteUpload(
       storageProvider.generatePresignedUploadPartUrl!(remoteSession.key, remoteSession.uploadId, idx + 1, PART_URL_TTL_SECONDS)
     )
   );
+  const parts = remoteUrls.map((p, idx) => ({
+    partNumber: idx + 1,
+    uploadUrl: p.url,
+    expiresAt: p.expiresAt,
+  }));
   return NextResponse.json({
     success: true,
     uploadId: remoteSession.uploadId,
     key: remoteSession.key,
+    storageKey: remoteSession.key,
     partSize: remoteSession.partSize,
     totalParts: remoteSession.totalParts,
     expiresAt: remoteSession.expiresAt,
+    parts,
     presignedUrls: remoteUrls,
   });
 }
@@ -194,13 +201,21 @@ async function openLocalUpload(
     )
   );
 
+  const parts = presignedUrls.map((p, idx) => ({
+    partNumber: idx + 1,
+    uploadUrl: p.url,
+    expiresAt: p.expiresAt,
+  }));
+
   return NextResponse.json({
     success: true,
     uploadId: session.uploadId,
     key: session.key,
+    storageKey: session.key,
     partSize: chosenPartSize,
     totalParts,
     expiresAt: session.expiresAt,
+    parts,
     presignedUrls,
   });
 }
@@ -318,6 +333,7 @@ async function completeRemoteUpload(body: CompleteUploadBody, instanceUri: strin
     success: true,
     location: `/api/storage/file/${encodeURIComponent(completed.key)}`,
     key: completed.key,
+    storageKey: completed.key,
     size: stored.size,
     etag: completed.etag,
   });
@@ -346,6 +362,7 @@ async function completeLocalUpload(body: CompleteUploadBody, instanceUri: string
     success: true,
     location: `/api/storage/file/${encodeURIComponent(completedObject.key)}`,
     key: completedObject.key,
+    storageKey: completedObject.key,
     size: completedObject.size,
     etag: completedObject.etag,
   });

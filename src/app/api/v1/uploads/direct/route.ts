@@ -70,23 +70,78 @@ function validateDirectUploadBody(
   const { filename, mimeType = 'application/octet-stream', totalSize } = body;
 
   if (!filename || typeof filename !== 'string' || filename.trim().length === 0) {
-    return { response: createProblemDetailsResponse(400, 'Missing or invalid "filename" in initiation payload.', instanceUri, 'Bad Request') };
+    return {
+      response: createProblemDetailsResponse(
+        400,
+        'Missing or invalid "filename" in initiation payload.',
+        instanceUri,
+        'Bad Request',
+        undefined,
+        undefined,
+        [{ name: 'filename', reason: 'Must be a non-empty string.' }],
+        { code: 'invalid_filename' }
+      ),
+    };
   }
   if (typeof mimeType !== 'string' || mimeType.trim().length === 0) {
-    return { response: createProblemDetailsResponse(400, 'Invalid "mimeType" in initiation payload.', instanceUri, 'Bad Request') };
+    return {
+      response: createProblemDetailsResponse(
+        400,
+        'Invalid "mimeType" in initiation payload.',
+        instanceUri,
+        'Bad Request',
+        undefined,
+        undefined,
+        [{ name: 'mimeType', reason: 'Must be a non-empty string.' }],
+        { code: 'invalid_mime_type' }
+      ),
+    };
   }
   if (typeof totalSize !== 'number' || !Number.isSafeInteger(totalSize) || totalSize < 1) {
-    return { response: createProblemDetailsResponse(400, 'Missing or invalid "totalSize" in initiation payload.', instanceUri, 'Bad Request') };
+    return {
+      response: createProblemDetailsResponse(
+        400,
+        'Missing or invalid "totalSize" in initiation payload.',
+        instanceUri,
+        'Bad Request',
+        undefined,
+        undefined,
+        [{ name: 'totalSize', reason: 'Must be a positive safe integer (>= 1).' }],
+        { code: 'invalid_total_size' }
+      ),
+    };
   }
 
   const tooLarge = fileSizeLimitProblem(user, totalSize, instanceUri);
   if (tooLarge) return { response: tooLarge };
 
   if (body.partSize !== undefined && (typeof body.partSize !== 'number' || !Number.isSafeInteger(body.partSize) || body.partSize < 1)) {
-    return { response: createProblemDetailsResponse(400, 'Invalid "partSize" in initiation payload.', instanceUri, 'Bad Request') };
+    return {
+      response: createProblemDetailsResponse(
+        400,
+        'Invalid "partSize" in initiation payload.',
+        instanceUri,
+        'Bad Request',
+        undefined,
+        undefined,
+        [{ name: 'partSize', reason: 'Must be a positive safe integer.' }],
+        { code: 'invalid_part_size' }
+      ),
+    };
   }
   if (body.partSize !== undefined && body.partSize < MIN_PART_SIZE && totalSize > body.partSize) {
-    return { response: createProblemDetailsResponse(400, PART_SIZE_TOO_SMALL, instanceUri, 'Bad Request') };
+    return {
+      response: createProblemDetailsResponse(
+        400,
+        PART_SIZE_TOO_SMALL,
+        instanceUri,
+        'Bad Request',
+        undefined,
+        undefined,
+        [{ name: 'partSize', reason: PART_SIZE_TOO_SMALL }],
+        { code: 'invalid_part_size' }
+      ),
+    };
   }
 
   const chosenPartSize = computeChosenPartSize(totalSize, body.partSize);
@@ -97,7 +152,11 @@ function validateDirectUploadBody(
         400,
         `Calculated parts count ${totalParts} exceeds limit of ${MAX_PARTS_COUNT}. Please increase partSize.`,
         instanceUri,
-        'Bad Request'
+        'Bad Request',
+        undefined,
+        undefined,
+        [{ name: 'partSize', reason: `Calculated parts count exceeds ${MAX_PARTS_COUNT}.` }],
+        { code: 'part_count_exceeded' }
       ),
     };
   }
@@ -110,10 +169,21 @@ async function postDirectUploadAuthorized(req: NextRequest, instanceUri: string,
   try {
     rawBody = await req.json();
   } catch {
-    return createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri, 'Bad Request');
+    return createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri, 'Bad Request', undefined, undefined, undefined, {
+      code: 'invalid_json',
+    });
   }
   if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
-    return createProblemDetailsResponse(400, 'Expected a JSON object request body.', instanceUri, 'Bad Request');
+    return createProblemDetailsResponse(
+      400,
+      'Expected a JSON object request body.',
+      instanceUri,
+      'Bad Request',
+      undefined,
+      undefined,
+      undefined,
+      { code: 'invalid_json' }
+    );
   }
 
   return respondOnce(
@@ -199,8 +269,10 @@ async function initiateDirectUploadSession(
 
   return NextResponse.json(
     {
+      success: true,
       uploadId: session.uploadId,
       key: session.key,
+      storageKey: session.key,
       partSize: chosenPartSize,
       totalParts,
       expiresAt: session.expiresAt,

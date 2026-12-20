@@ -147,6 +147,7 @@ from .create_storage_credential_v1_response_409 import (
 from .create_storage_credential_v1_response_409_code import (
     CreateStorageCredentialV1Response409Code,
 )
+from .create_upload_v1_action import CreateUploadV1Action
 from .create_watched_source_v1_response_201 import CreateWatchedSourceV1Response201
 from .css_media_type_of_capture import CssMediaTypeOfCapture
 from .delete_sandbox_hash_v1_response_200 import DeleteSandboxHashV1Response200
@@ -512,6 +513,7 @@ __all__ = (
     "CreateStorageCredentialV1Response201",
     "CreateStorageCredentialV1Response409",
     "CreateStorageCredentialV1Response409Code",
+    "CreateUploadV1Action",
     "CreateWatchedSourceV1Response201",
     "CssMediaTypeOfCapture",
     "DeleteSandboxHashV1Response200",

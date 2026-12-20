@@ -69,8 +69,8 @@ const SIGNED_RUN_OUTPUT_HEADERS = {
 } as const;
 
 const SIGNED_RUN_ERROR_RESPONSES = {
-  '400': createProblemResponse('Malformed signed URL parameters.'),
-  '403': createProblemResponse('Invalid or expired HMAC signature, or blocked import URL.'),
+  '400': createProblemResponse('Malformed signed URL parameters or blocked outbound import URL (`code: "ssrf_blocked"`).'),
+  '403': createProblemResponse('Invalid or expired HMAC signature, suspended owner account, or disallowed operation.'),
   '404': createProblemResponse('Signed URL base not found.'),
   '422': createProblemResponse('Signed job failed graph validation or contains disallowed operations.'),
   '429': createProblemResponse('Owner quota or burst rate limit exceeded.'),
@@ -122,6 +122,7 @@ export const signedUrlPaths = {
         '401': createProblemResponse('Authentication required.'),
         '403': createProblemResponse('Missing "convert:write" scope.'),
         '409': createProblemResponse('Signed URL base limit per account reached.'),
+        '413': createProblemResponse('Request body exceeds size limit.'),
         '503': createProblemResponse('Signed URL store temporarily unavailable.'),
       },
     },

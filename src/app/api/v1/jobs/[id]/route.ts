@@ -103,6 +103,7 @@ async function deleteTerminalQueueJob(
     status: 'deleted',
     cancelled: false,
     deleted: true,
+    quotaRollback: false,
     message: `Terminal job in state "${state}" was deleted.`,
   });
 }
@@ -133,6 +134,7 @@ async function deleteTerminalGraphJob(
     status: 'deleted',
     cancelled: false,
     deleted: true,
+    quotaRollback: false,
     message: `Terminal job in state "${state.status}" was deleted.`,
   });
 }
@@ -188,6 +190,7 @@ async function cancelOrDeleteJobAuthorized(jobId: string, userId: string, instan
     status: 'cancelled',
     cancelled: true,
     deleted: false,
+    quotaRollback: true,
     message: 'Job was successfully cancelled and quota reservation was refunded.',
   });
 }
@@ -222,6 +225,7 @@ async function cancelOrDeleteGraphJob(jobId: string, userId: string, instanceUri
     status: 'cancelled',
     cancelled: true,
     deleted: false,
+    quotaRollback: true,
     message: 'Job was successfully cancelled and quota reservation was refunded.',
   });
 }

@@ -1,3 +1,4 @@
+import '../src/lib/config/load-local-env';
 import { parseOperatorCliArgs } from '../src/lib/auth/operator-cli-args';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import type { UserRecord, UserTier } from '../src/lib/auth/types';

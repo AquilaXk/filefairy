@@ -59,10 +59,21 @@ async function postCredentialsAuthorized(req: NextRequest, instanceUri: string, 
   try {
     rawBody = await req.json();
   } catch {
-    return createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri);
+    return createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri, 'Bad Request', undefined, undefined, undefined, {
+      code: 'invalid_json',
+    });
   }
   if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
-    return createProblemDetailsResponse(400, 'Expected a JSON object request body.', instanceUri);
+    return createProblemDetailsResponse(
+      400,
+      'Expected a JSON object request body.',
+      instanceUri,
+      'Bad Request',
+      undefined,
+      undefined,
+      undefined,
+      { code: 'invalid_json' }
+    );
   }
   const body = rawBody as {
     providerType: StorageProviderType;
@@ -71,20 +82,23 @@ async function postCredentialsAuthorized(req: NextRequest, instanceUri: string, 
     ttlSeconds?: number;
   };
 
+  const invalidField = (field: string, detail: string, code: string) =>
+    createProblemDetailsResponse(400, detail, instanceUri, 'Bad Request', undefined, undefined, [{ name: field, reason: detail }], { code });
+
   const { providerType, credentials, name, ttlSeconds } = body;
   if (!providerType || !credentials) {
-    return createProblemDetailsResponse(
-      400,
+    return invalidField(
+      !providerType ? 'providerType' : 'credentials',
       'Missing "providerType" or "credentials" in payload.',
-      instanceUri
+      'missing_required_fields'
     );
   }
 
   if (typeof providerType !== 'string' || typeof credentials !== 'object' || Array.isArray(credentials)) {
-    return createProblemDetailsResponse(
-      400,
+    return invalidField(
+      typeof providerType !== 'string' ? 'providerType' : 'credentials',
       'Invalid "providerType" or "credentials" in payload.',
-      instanceUri
+      'invalid_field_type'
     );
   }
 
@@ -92,26 +106,26 @@ async function postCredentialsAuthorized(req: NextRequest, instanceUri: string, 
     ttlSeconds !== undefined &&
     (typeof ttlSeconds !== 'number' || !Number.isInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 90 * 86400)
   ) {
-    return createProblemDetailsResponse(
-      400,
+    return invalidField(
+      'ttlSeconds',
       'Invalid "ttlSeconds": must be an integer between 60 and 7776000 (90 days).',
-      instanceUri
+      'invalid_ttl'
     );
   }
 
   if (name !== undefined && (typeof name !== 'string' || name.length > MAX_STORAGE_CREDENTIAL_NAME_LENGTH)) {
-    return createProblemDetailsResponse(
-      400,
+    return invalidField(
+      'name',
       `Invalid "name": must be a string of at most ${MAX_STORAGE_CREDENTIAL_NAME_LENGTH} characters.`,
-      instanceUri
+      'invalid_name'
     );
   }
 
   if (Buffer.byteLength(JSON.stringify(credentials)) > MAX_STORAGE_CREDENTIAL_JSON_BYTES) {
-    return createProblemDetailsResponse(
-      400,
+    return invalidField(
+      'credentials',
       `Invalid "credentials": at most ${MAX_STORAGE_CREDENTIAL_JSON_BYTES} bytes as JSON.`,
-      instanceUri
+      'credentials_too_large'
     );
   }
 
@@ -121,20 +135,16 @@ async function postCredentialsAuthorized(req: NextRequest, instanceUri: string, 
   }
 
   if (!isStorageProviderType(providerType)) {
-    return createProblemDetailsResponse(
-      400,
-      'Unsupported storage providerType.',
-      instanceUri
-    );
+    return invalidField('providerType', 'Unsupported storage providerType.', 'unsupported_provider');
   }
 
   const rawCredType = (credentials as { type?: unknown }).type;
   if (rawCredType !== providerType) {
     const actualType = typeof rawCredType === 'string' ? rawCredType.slice(0, 64) : typeof rawCredType;
-    return createProblemDetailsResponse(
-      400,
+    return invalidField(
+      'credentials.type',
       `Mismatch between providerType "${providerType}" and credentials.type "${actualType}".`,
-      instanceUri
+      'provider_type_mismatch'
     );
   }
 

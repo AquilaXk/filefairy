@@ -1,3 +1,4 @@
+import { hasConfiguredRedis } from '../redis/client-factory';
 import { ConfigurationError, loadConfig } from './index';
 
 /** Exit status of a process that refuses to start because its configuration is invalid. */
@@ -15,5 +16,11 @@ export function verifyWebConfiguration(): void {
     if (!(error instanceof ConfigurationError)) throw error;
     console.error(`[config] ${error.message}`);
     process.exit(INVALID_CONFIGURATION_EXIT_CODE);
+  }
+  if (process.env.NODE_ENV === 'development' && !hasConfiguredRedis(process.env)) {
+    console.info(
+      '[config] Redis is not configured (REDIS_URL / REDIS_HOST unset): running in local in-memory mode. ' +
+        'Set REDIS_HOST=127.0.0.1 in .env.local to share queues with `docker compose up` workers.'
+    );
   }
 }

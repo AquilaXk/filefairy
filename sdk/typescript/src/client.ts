@@ -118,6 +118,7 @@ function* iterMultipartPartNumbers(
 }
 
 const RETRYABLE_HTTP_STATUSES = new Set([409, 429, 502, 503, 504]);
+const RETRYABLE_NO_CONFLICT_STATUSES = new Set([429, 502, 503, 504]);
 const DEFAULT_RETRY_BASE_DELAY_MS = 250;
 const MAX_RETRY_DELAY_MS = 30_000;
 
@@ -265,12 +266,15 @@ export class FileFairyClient {
   }
 
   private async fetchRequestWithRetry(request: Request): Promise<Response> {
-    const canRetry = this.maxRetries > 0 && (request.method === 'GET' || request.headers.has('Idempotency-Key'));
+    const isDelete = request.method === 'DELETE';
+    const canRetry =
+      this.maxRetries > 0 && (request.method === 'GET' || isDelete || request.headers.has('Idempotency-Key'));
+    const retryStatuses = isDelete ? RETRYABLE_NO_CONFLICT_STATUSES : RETRYABLE_HTTP_STATUSES;
     for (let attempt = 0; ; attempt++) {
       const attemptReq = canRetry && attempt < this.maxRetries ? request.clone() : request;
       try {
         const res = this.recordReplayHeader(await this.fetchImpl(attemptReq, { signal: AbortSignal.timeout(this.timeoutMs) }));
-        if (!canRetry || res.ok || !RETRYABLE_HTTP_STATUSES.has(res.status) || attempt >= this.maxRetries) {
+        if (!canRetry || res.ok || !retryStatuses.has(res.status) || attempt >= this.maxRetries) {
           return res;
         }
         await res.body?.cancel?.().catch(() => undefined);
@@ -285,14 +289,15 @@ export class FileFairyClient {
   private async fetchWithRetry(
     url: URL,
     init: Omit<RequestInit, 'signal'>,
-    options: { retryable?: boolean; timeoutMs?: number } = {},
+    options: { retryable?: boolean; timeoutMs?: number; retryStatuses?: ReadonlySet<number> } = {},
   ): Promise<Response> {
     const canRetry = Boolean(options.retryable && this.maxRetries > 0);
     const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    const retryStatuses = options.retryStatuses ?? RETRYABLE_HTTP_STATUSES;
     for (let attempt = 0; ; attempt++) {
       try {
         const res = this.recordReplayHeader(await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }));
-        if (!canRetry || res.ok || !RETRYABLE_HTTP_STATUSES.has(res.status) || attempt >= this.maxRetries) {
+        if (!canRetry || res.ok || !retryStatuses.has(res.status) || attempt >= this.maxRetries) {
           return res;
         }
         await res.body?.cancel?.().catch(() => undefined);
@@ -394,11 +399,14 @@ export class FileFairyClient {
       url.searchParams.set('timeout', String(options.timeoutSeconds));
     }
     const requestTimeoutMs = Math.max(this.timeoutMs, ((options.timeoutSeconds ?? 30) + 10) * 1000);
-    const res = await this.fetchImpl(url, {
-      method: 'GET',
-      headers: { Authorization: this.authorization },
-      signal: AbortSignal.timeout(requestTimeoutMs),
-    });
+    const res = await this.fetchWithRetry(
+      url,
+      {
+        method: 'GET',
+        headers: { Authorization: this.authorization },
+      },
+      { retryable: true, timeoutMs: requestTimeoutMs },
+    );
     if (!res.ok) {
       const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(res.status, problem);
@@ -438,10 +446,13 @@ export class FileFairyClient {
 
   private async fetchDownloadResponse(downloadUrl: string): Promise<Response> {
     const url = new URL(downloadUrl, this.baseUrl);
-    const response = await this.fetchImpl(url, {
-      headers: url.origin === this.baseOrigin ? { Authorization: this.authorization } : {},
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+    const response = await this.fetchWithRetry(
+      url,
+      {
+        headers: url.origin === this.baseOrigin ? { Authorization: this.authorization } : {},
+      },
+      { retryable: true },
+    );
     if (!response.ok) {
       const problem = (await response.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(response.status, problem);
@@ -522,22 +533,28 @@ export class FileFairyClient {
       metadataParts.push(`filetype ${toB64(options.mimeType || file.type)}`);
     }
 
-    const initRes = await this.fetchImpl(new URL('/api/v1/uploads', this.baseUrl), {
-      method: 'POST',
-      headers: {
-        Authorization: this.authorization,
-        'Tus-Resumable': '1.0.0',
-        'Upload-Length': String(totalSize),
-        'Upload-Metadata': metadataParts.join(','),
+    const initRes = await this.fetchWithRetry(
+      new URL('/api/v1/uploads', this.baseUrl),
+      {
+        method: 'POST',
+        headers: {
+          Authorization: this.authorization,
+          'Tus-Resumable': '1.0.0',
+          'Upload-Length': String(totalSize),
+          'Upload-Metadata': metadataParts.join(','),
+        },
       },
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+      { retryable: false },
+    );
     if (!initRes.ok && initRes.status !== 201) {
       const problem = (await initRes.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(initRes.status, problem);
     }
     const location = initRes.headers.get('Location') || '';
-    const uploadId = location.split('/').pop() || '';
+    if (!location) {
+      throw new Error('TUS upload initialization response missing Location header');
+    }
+    const uploadId = location.replace(/\/+$/, '').split('/').pop() || '';
     let storageKey = extractTusStorageKey(initRes.headers);
 
     const chunkSize = options.chunkSize ?? 5 * 1024 * 1024;
@@ -546,23 +563,36 @@ export class FileFairyClient {
       const end = Math.min(offset + chunkSize, totalSize);
       const chunk = file.slice(offset, end);
       const patchUrl = new URL(location, this.baseUrl);
-      const patchRes = await this.fetchImpl(patchUrl, {
-        method: 'PATCH',
-        headers: {
-          Authorization: this.authorization,
-          'Tus-Resumable': '1.0.0',
-          'Upload-Offset': String(offset),
-          'Content-Type': 'application/offset+octet-stream',
+      const patchRes = await this.fetchWithRetry(
+        patchUrl,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: this.authorization,
+            'Tus-Resumable': '1.0.0',
+            'Upload-Offset': String(offset),
+            'Content-Type': 'application/offset+octet-stream',
+          },
+          body: chunk,
         },
-        body: chunk,
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
+        { retryable: true, retryStatuses: RETRYABLE_NO_CONFLICT_STATUSES },
+      );
       if (!patchRes.ok && patchRes.status !== 204) {
         const problem = (await patchRes.json().catch(() => undefined)) as ProblemDetails | undefined;
         throw new FileFairyApiError(patchRes.status, problem);
       }
-      const newOffset = patchRes.headers.get('Upload-Offset');
-      offset = newOffset ? parseInt(newOffset, 10) : end;
+      const newOffsetHeader = patchRes.headers.get('Upload-Offset');
+      const trimmedOffset = newOffsetHeader?.trim();
+      const nextOffset =
+        trimmedOffset !== undefined && trimmedOffset !== ''
+          ? (/^\d+$/.test(trimmedOffset) ? Number(trimmedOffset) : Number.NaN)
+          : end;
+      if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset || nextOffset > totalSize) {
+        throw new Error(
+          `Invalid TUS Upload-Offset progression: expected (${offset}, ${totalSize}], received ${JSON.stringify(newOffsetHeader)}`,
+        );
+      }
+      offset = nextOffset;
       const patchStorageKey = extractTusStorageKey(patchRes.headers);
       if (patchStorageKey) {
         storageKey = patchStorageKey;
@@ -572,19 +602,22 @@ export class FileFairyClient {
   }
 
   private async presignMultipartPart(uploadId: string, key: string | undefined, partNumber: number): Promise<string> {
-    const presignRes = await this.fetchImpl(new URL('/api/v1/uploads?action=presign', this.baseUrl), {
-      method: 'POST',
-      headers: {
-        Authorization: this.authorization,
-        'Content-Type': 'application/json',
+    const presignRes = await this.fetchWithRetry(
+      new URL('/api/v1/uploads?action=presign', this.baseUrl),
+      {
+        method: 'POST',
+        headers: {
+          Authorization: this.authorization,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          uploadId,
+          ...(key ? { key } : {}),
+          partNumber,
+        }),
       },
-      body: JSON.stringify({
-        uploadId,
-        ...(key ? { key } : {}),
-        partNumber,
-      }),
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+      { retryable: true, retryStatuses: RETRYABLE_NO_CONFLICT_STATUSES },
+    );
     if (!presignRes.ok) {
       const problem = (await presignRes.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(presignRes.status, problem);
@@ -679,14 +712,17 @@ export class FileFairyClient {
       const start = (partNumber - 1) * partSize;
       const end = Math.min(start + partSize, file.size);
       const chunk = file.slice(start, end);
-      const putRes = await this.fetchImpl(new URL(targetUrl, this.baseUrl), {
-        method: 'PUT',
-        headers: {
-          'Content-Length': String(chunk.size),
+      const putRes = await this.fetchWithRetry(
+        new URL(targetUrl, this.baseUrl),
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Length': String(chunk.size),
+          },
+          body: chunk,
         },
-        body: chunk,
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
+        { retryable: true, retryStatuses: RETRYABLE_NO_CONFLICT_STATUSES },
+      );
       if (!putRes.ok) {
         throw new FileFairyApiError(putRes.status, undefined);
       }
@@ -740,26 +776,32 @@ export class FileFairyClient {
       const formData = new FormData();
       formData.append('file', params.file, params.filename ?? (params.file instanceof File ? params.file.name : 'archive.zip'));
       if (params.password) formData.append('password', params.password);
-      res = await this.fetchImpl(new URL('/api/v1/archives/inspect', this.baseUrl), {
-        method: 'POST',
-        headers: { Authorization: this.authorization },
-        body: formData,
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-    } else if (params.storageKey) {
-      res = await this.fetchImpl(new URL('/api/v1/archives/inspect', this.baseUrl), {
-        method: 'POST',
-        headers: {
-          Authorization: this.authorization,
-          'Content-Type': 'application/json',
+      res = await this.fetchWithRetry(
+        new URL('/api/v1/archives/inspect', this.baseUrl),
+        {
+          method: 'POST',
+          headers: { Authorization: this.authorization },
+          body: formData,
         },
-        body: JSON.stringify({
-          storageKey: params.storageKey,
-          filename: params.filename,
-          password: params.password,
-        }),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
+        { retryable: true, retryStatuses: RETRYABLE_NO_CONFLICT_STATUSES },
+      );
+    } else if (params.storageKey) {
+      res = await this.fetchWithRetry(
+        new URL('/api/v1/archives/inspect', this.baseUrl),
+        {
+          method: 'POST',
+          headers: {
+            Authorization: this.authorization,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            storageKey: params.storageKey,
+            filename: params.filename,
+            password: params.password,
+          }),
+        },
+        { retryable: true, retryStatuses: RETRYABLE_NO_CONFLICT_STATUSES },
+      );
     } else {
       throw new Error('inspectArchive requires either file or storageKey');
     }
@@ -790,29 +832,14 @@ export class FileFairyClient {
 
   /** Lists registered storage credentials (references only). */
   async listCredentials(): Promise<{ credentials: Array<Record<string, unknown>> }> {
-    const res = await this.fetchImpl(new URL('/api/v1/storage/credentials', this.baseUrl), {
-      method: 'GET',
-      headers: { Authorization: this.authorization },
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
-    if (!res.ok) {
-      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
-      throw new FileFairyApiError(res.status, problem);
-    }
-    return (await res.json()) as { credentials: Array<Record<string, unknown>> };
+    return (await this.jsonRequest('GET', '/api/v1/storage/credentials')) as {
+      credentials: Array<Record<string, unknown>>;
+    };
   }
 
   /** Deletes registered storage credentials by reference. */
   async deleteCredential(id: string): Promise<void> {
-    const res = await this.fetchImpl(new URL(`/api/v1/storage/credentials/${encodeURIComponent(id)}`, this.baseUrl), {
-      method: 'DELETE',
-      headers: { Authorization: this.authorization },
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
-    if (!res.ok) {
-      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
-      throw new FileFairyApiError(res.status, problem);
-    }
+    return this.deleteRequest(`/api/v1/storage/credentials/${encodeURIComponent(id)}`);
   }
 
   /** Creates a reusable conversion or tasks preset. */
@@ -838,15 +865,7 @@ export class FileFairyClient {
 
   /** Deletes a preset by identifier. */
   async deletePreset(id: string): Promise<void> {
-    const res = await this.fetchImpl(new URL(`/api/v1/presets/${encodeURIComponent(id)}`, this.baseUrl), {
-      method: 'DELETE',
-      headers: { Authorization: this.authorization },
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
-    if (!res.ok) {
-      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
-      throw new FileFairyApiError(res.status, problem);
-    }
+    return this.deleteRequest(`/api/v1/presets/${encodeURIComponent(id)}`);
   }
 
   /** Creates a watched storage source. */
@@ -872,15 +891,7 @@ export class FileFairyClient {
 
   /** Deletes a watched storage source by identifier. */
   async deleteWatchedSource(id: string): Promise<void> {
-    const res = await this.fetchImpl(new URL(`/api/v1/watched-sources/${encodeURIComponent(id)}`, this.baseUrl), {
-      method: 'DELETE',
-      headers: { Authorization: this.authorization },
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
-    if (!res.ok) {
-      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
-      throw new FileFairyApiError(res.status, problem);
-    }
+    return this.deleteRequest(`/api/v1/watched-sources/${encodeURIComponent(id)}`);
   }
 
   /** Triggers one bounded immediate poll for a watched source. */
@@ -933,11 +944,14 @@ export class FileFairyClient {
   }
 
   private async deleteRequest(path: string): Promise<void> {
-    const res = await this.fetchImpl(new URL(path, this.baseUrl), {
-      method: 'DELETE',
-      headers: { Authorization: this.authorization },
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+    const res = await this.fetchWithRetry(
+      new URL(path, this.baseUrl),
+      {
+        method: 'DELETE',
+        headers: { Authorization: this.authorization },
+      },
+      { retryable: true, retryStatuses: RETRYABLE_NO_CONFLICT_STATUSES },
+    );
     if (!res.ok) {
       const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(res.status, problem);
@@ -1016,6 +1030,8 @@ export class FileFairyClient {
    * Verifies incoming HMAC-SHA256 webhook signature.
    * Supports Standard Webhooks (`v1,<base64>` space-separated signatures with `{deliveryId}.{timestamp}.{payload}`)
    * and legacy (`sha256=<hex>` or `<hex>` over `{timestamp}.{payload}`).
+   * Note: FileFairy computes HMAC-SHA256 using the raw UTF-8 bytes of `secret` verbatim (including any `whsec_` prefix,
+   * without base64-decoding it).
    */
   static async verifyWebhookSignature(
     payload: string,

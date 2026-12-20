@@ -48,6 +48,7 @@ _MAX_MULTIPART_PARTS = 10_000
 _PRESIGN_EXPIRY_LEEWAY_MS = 10_000
 _EXPIRY_SECONDS_THRESHOLD = 1_000_000_000_000
 _RETRYABLE_STATUS_CODES = frozenset({409, 429, 502, 503, 504})
+_RETRYABLE_NO_CONFLICT_STATUS_CODES = frozenset({429, 502, 503, 504})
 _DEFAULT_RETRY_BASE_DELAY_SECONDS = 0.25
 _MAX_RETRY_DELAY_SECONDS = 30.0
 
@@ -252,14 +253,20 @@ class FileFairyClient:
             return explicit.strip()
         return str(uuid.uuid4()) if self.auto_idempotency_key else None
 
-    def _run_detailed_with_retry(self, call_fn: Callable[[], Response[Any]], *, retryable: bool) -> Response[Any]:
+    def _run_detailed_with_retry(
+        self,
+        call_fn: Callable[[], Response[Any]],
+        *,
+        retryable: bool,
+        retry_statuses: frozenset[int] = _RETRYABLE_STATUS_CODES,
+    ) -> Response[Any]:
         retries = self.max_retries if retryable else 0
         for attempt in range(retries + 1):
             try:
                 response = call_fn()
                 self.last_idempotent_replayed = _is_replayed_headers(getattr(response, "headers", None))
                 status = int(response.status_code)
-                if status < HTTP_ERROR_FLOOR or status not in _RETRYABLE_STATUS_CODES or attempt >= retries:
+                if status < HTTP_ERROR_FLOOR or status not in retry_statuses or attempt >= retries:
                     return response
                 headers = getattr(response, "headers", None)
                 retry_after = headers.get("retry-after") if headers is not None else None
@@ -279,13 +286,14 @@ class FileFairyClient:
         call_fn: Callable[[], httpx2.Response],
         *,
         retryable: bool,
+        retry_statuses: frozenset[int] = _RETRYABLE_STATUS_CODES,
     ) -> httpx2.Response:
         retries = self.max_retries if retryable else 0
         for attempt in range(retries + 1):
             try:
                 res = call_fn()
                 self.last_idempotent_replayed = _is_replayed_headers(getattr(res, "headers", None))
-                if res.status_code < HTTP_ERROR_FLOOR or res.status_code not in _RETRYABLE_STATUS_CODES or attempt >= retries:
+                if res.status_code < HTTP_ERROR_FLOOR or res.status_code not in retry_statuses or attempt >= retries:
                     return res
                 delay = _parse_retry_after_seconds(res.headers.get("retry-after"), attempt, self.retry_base_delay)
                 if delay > 0:
@@ -399,7 +407,12 @@ class FileFairyClient:
         return _checked(self._run_detailed_with_retry(_invoke, retryable=bool(resolved_key)))
 
     def get_job(self, job_id: str) -> JobDetails:
-        return _checked(get_job_status_v1.sync_detailed(job_id, client=self.generated))
+        return _checked(
+            self._run_detailed_with_retry(
+                lambda: get_job_status_v1.sync_detailed(job_id, client=self.generated),
+                retryable=True,
+            )
+        )
 
     def list_jobs(
         self,
@@ -411,18 +424,27 @@ class FileFairyClient:
     ) -> ListJobsV1Response200:
         """Lists asynchronous conversion jobs and graphs of the authenticated user."""
         return _checked(
-            list_jobs_v1.sync_detailed(
-                client=self.generated,
-                status=status if status is not None else UNSET,
-                tag=tag if tag is not None else UNSET,
-                cursor=cursor if cursor is not None else UNSET,
-                limit=limit if limit is not None else UNSET,
+            self._run_detailed_with_retry(
+                lambda: list_jobs_v1.sync_detailed(
+                    client=self.generated,
+                    status=status if status is not None else UNSET,
+                    tag=tag if tag is not None else UNSET,
+                    cursor=cursor if cursor is not None else UNSET,
+                    limit=limit if limit is not None else UNSET,
+                ),
+                retryable=True,
             )
         )
 
     def cancel_job(self, job_id: str) -> CancelJobV1Response200:
         """Cancels a waiting, delayed, or active conversion job and rolls back reserved quota units."""
-        return _checked(cancel_job_v1.sync_detailed(job_id, client=self.generated))
+        return _checked(
+            self._run_detailed_with_retry(
+                lambda: cancel_job_v1.sync_detailed(job_id, client=self.generated),
+                retryable=True,
+                retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+            )
+        )
 
     def rotate_webhook_secret(
         self,
@@ -473,10 +495,13 @@ class FileFairyClient:
         if timeout_seconds is not None:
             params["timeout"] = timeout_seconds
         req_timeout = max(DEFAULT_TIMEOUT_SECONDS, float(timeout_seconds or 30.0) + 10.0)
-        res = client.get(
-            f"/api/v1/jobs/{quote(job_id, safe='')}/wait",
-            params=params,
-            timeout=httpx2.Timeout(req_timeout),
+        res = self._request_with_retry(
+            lambda: client.get(
+                f"/api/v1/jobs/{quote(job_id, safe='')}/wait",
+                params=params,
+                timeout=httpx2.Timeout(req_timeout),
+            ),
+            retryable=True,
         )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
@@ -498,10 +523,11 @@ class FileFairyClient:
         the origin of the base URL: a link to another origin is fetched without it."""
         client = self.generated.get_httpx_client()
         url = client.base_url.join(download_url)
-        if _origin(url) == _origin(client.base_url):
-            response = client.get(url)
-        else:
-            response = httpx2.get(url, timeout=client.timeout)
+        same_origin = _origin(url) == _origin(client.base_url)
+        response = self._request_with_retry(
+            lambda: client.get(url) if same_origin else httpx2.get(url, timeout=client.timeout),
+            retryable=True,
+        )
         if response.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(response.status_code, None)
         return response.content
@@ -510,15 +536,35 @@ class FileFairyClient:
         """Streams the bytes of a finished conversion from ``download_url`` in bounded chunks."""
         client = self.generated.get_httpx_client()
         url = client.base_url.join(download_url)
-        stream_ctx = (
-            client.stream("GET", url)
-            if _origin(url) == _origin(client.base_url)
-            else httpx2.stream("GET", url, timeout=client.timeout)
-        )
-        with stream_ctx as response:
-            if response.status_code >= HTTP_ERROR_FLOOR:
-                raise FileFairyApiError(response.status_code, None)
-            yield from response.iter_bytes(chunk_size=chunk_size)
+        same_origin = _origin(url) == _origin(client.base_url)
+        for attempt in range(self.max_retries + 1):
+            stream_ctx = (
+                client.stream("GET", url)
+                if same_origin
+                else httpx2.stream("GET", url, timeout=client.timeout)
+            )
+            yielded_any = False
+            try:
+                with stream_ctx as response:
+                    if response.status_code >= HTTP_ERROR_FLOOR:
+                        if response.status_code in _RETRYABLE_NO_CONFLICT_STATUS_CODES and attempt < self.max_retries:
+                            delay = _parse_retry_after_seconds(
+                                response.headers.get("retry-after"), attempt, self.retry_base_delay
+                            )
+                            if delay > 0:
+                                time.sleep(delay)
+                            continue
+                        raise FileFairyApiError(response.status_code, None)
+                    for chunk in response.iter_bytes(chunk_size=chunk_size):
+                        yielded_any = True
+                        yield chunk
+                    return
+            except (httpx2.TransportError, OSError):
+                if yielded_any or attempt >= self.max_retries:
+                    raise
+                delay = _parse_retry_after_seconds(None, attempt, self.retry_base_delay)
+                if delay > 0:
+                    time.sleep(delay)
 
     def create_graph_job(
         self,
@@ -604,6 +650,8 @@ class FileFairyClient:
             raise FileFairyApiError(init_res.status_code, _problem(init_res))
 
         location = init_res.headers.get("Location", "")
+        if not location:
+            raise ValueError("TUS upload initialization response missing Location header")
         upload_id = location.rstrip("/").split("/")[-1]
         storage_key = _extract_tus_storage_key(init_res.headers)
 
@@ -613,19 +661,34 @@ class FileFairyClient:
             chunk = _read_exact_slice(file, start_pos, offset, to_read)
             if not chunk:
                 break
-            patch_res = client.patch(
-                location,
-                headers={
-                    "Tus-Resumable": "1.0.0",
-                    "Upload-Offset": str(offset),
-                    "Content-Type": "application/offset+octet-stream",
-                },
-                content=chunk,
+            patch_res = self._request_with_retry(
+                lambda c=chunk, off=offset: client.patch(
+                    location,
+                    headers={
+                        "Tus-Resumable": "1.0.0",
+                        "Upload-Offset": str(off),
+                        "Content-Type": "application/offset+octet-stream",
+                    },
+                    content=c,
+                ),
+                retryable=True,
+                retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
             )
             if patch_res.status_code != 204:
                 raise FileFairyApiError(patch_res.status_code, _problem(patch_res))
-            new_offset = patch_res.headers.get("Upload-Offset")
-            offset = int(new_offset) if new_offset else (offset + len(chunk))
+            new_offset_header = patch_res.headers.get("Upload-Offset")
+            if new_offset_header is not None and new_offset_header.strip() != "":
+                raw_off = new_offset_header.strip()
+                if not raw_off.isascii() or not raw_off.isdigit():
+                    raise ValueError(f"Invalid TUS Upload-Offset header: {new_offset_header!r}")
+                next_offset = int(raw_off)
+            else:
+                next_offset = offset + len(chunk)
+            if next_offset <= offset or next_offset > total_size:
+                raise ValueError(
+                    f"Invalid TUS Upload-Offset progression: expected ({offset}, {total_size}], got {next_offset}"
+                )
+            offset = next_offset
             patch_key = _extract_tus_storage_key(patch_res.headers)
             if patch_key:
                 storage_key = patch_key
@@ -642,7 +705,11 @@ class FileFairyClient:
         payload: dict[str, Any] = {"uploadId": upload_id, "partNumber": part_number}
         if key:
             payload["key"] = key
-        presign_res = client.post("/api/v1/uploads?action=presign", json=payload)
+        presign_res = self._request_with_retry(
+            lambda: client.post("/api/v1/uploads?action=presign", json=payload),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
         if presign_res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(presign_res.status_code, _problem(presign_res))
         presign_data = presign_res.json()
@@ -728,11 +795,15 @@ class FileFairyClient:
             start = (p_num - 1) * part_size_actual
             part_len = max(0, min(part_size_actual, total_size - start))
             chunk = _read_exact_slice(file, start_pos, start, part_len)
-            put_res = httpx2.put(
-                target_url,
-                content=chunk,
-                headers={"Content-Length": str(len(chunk))},
-                timeout=client.timeout,
+            put_res = self._request_with_retry(
+                lambda u=target_url, c=chunk: httpx2.put(
+                    u,
+                    content=c,
+                    headers={"Content-Length": str(len(c))},
+                    timeout=client.timeout,
+                ),
+                retryable=True,
+                retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
             )
             if put_res.status_code >= HTTP_ERROR_FLOOR:
                 raise FileFairyApiError(put_res.status_code, None)
@@ -773,16 +844,27 @@ class FileFairyClient:
         """Inspects archive structure and encryption without unpacking."""
         client = self.generated.get_httpx_client()
         if file is not None:
-            files_dict: dict[str, Any] = {"file": _as_file(file, filename)}
             data_dict: dict[str, Any] = {}
             if password:
                 data_dict["password"] = password
-            res = client.post("/api/v1/archives/inspect", files=files_dict, data=data_dict)
+            if isinstance(file, (bytes, bytearray)):
+                raw_bytes = bytes(file)
+                res = self._request_with_retry(
+                    lambda: client.post("/api/v1/archives/inspect", files={"file": _as_file(raw_bytes, filename)}, data=data_dict),
+                    retryable=True,
+                    retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+                )
+            else:
+                res = client.post("/api/v1/archives/inspect", files={"file": _as_file(file, filename)}, data=data_dict)
         elif storage_key:
             payload: dict[str, Any] = {"storageKey": storage_key, "filename": filename}
             if password:
                 payload["password"] = password
-            res = client.post("/api/v1/archives/inspect", json=payload)
+            res = self._request_with_retry(
+                lambda: client.post("/api/v1/archives/inspect", json=payload),
+                retryable=True,
+                retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+            )
         else:
             raise ValueError("inspect_archive requires either file or storage_key")
 
@@ -819,7 +901,7 @@ class FileFairyClient:
     def list_credentials(self) -> dict[str, Any]:
         """Lists registered storage credentials (references only)."""
         client = self.generated.get_httpx_client()
-        res = client.get("/api/v1/storage/credentials")
+        res = self._request_with_retry(lambda: client.get("/api/v1/storage/credentials"), retryable=True)
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -827,7 +909,11 @@ class FileFairyClient:
     def delete_credential(self, credential_id: str) -> None:
         """Deletes registered storage credentials by reference."""
         client = self.generated.get_httpx_client()
-        res = client.delete(f"/api/v1/storage/credentials/{credential_id}")
+        res = self._request_with_retry(
+            lambda: client.delete(f"/api/v1/storage/credentials/{quote(credential_id, safe='')}"),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
 
@@ -847,7 +933,7 @@ class FileFairyClient:
     def list_presets(self) -> dict[str, Any]:
         """Lists presets owned by the caller."""
         client = self.generated.get_httpx_client()
-        res = client.get("/api/v1/presets")
+        res = self._request_with_retry(lambda: client.get("/api/v1/presets"), retryable=True)
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -855,7 +941,7 @@ class FileFairyClient:
     def get_preset(self, preset_id: str) -> dict[str, Any]:
         """Fetches a preset by identifier."""
         client = self.generated.get_httpx_client()
-        res = client.get(f"/api/v1/presets/{preset_id}")
+        res = self._request_with_retry(lambda: client.get(f"/api/v1/presets/{quote(preset_id, safe='')}"), retryable=True)
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -863,7 +949,7 @@ class FileFairyClient:
     def update_preset(self, preset_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         """Updates a saved preset by identifier."""
         client = self.generated.get_httpx_client()
-        res = client.patch(f"/api/v1/presets/{preset_id}", json=dict(payload))
+        res = client.patch(f"/api/v1/presets/{quote(preset_id, safe='')}", json=dict(payload))
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -871,7 +957,11 @@ class FileFairyClient:
     def delete_preset(self, preset_id: str) -> None:
         """Deletes a preset by identifier."""
         client = self.generated.get_httpx_client()
-        res = client.delete(f"/api/v1/presets/{preset_id}")
+        res = self._request_with_retry(
+            lambda: client.delete(f"/api/v1/presets/{quote(preset_id, safe='')}"),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
 
@@ -891,7 +981,7 @@ class FileFairyClient:
     def list_watched_sources(self) -> dict[str, Any]:
         """Lists watched storage sources owned by the caller."""
         client = self.generated.get_httpx_client()
-        res = client.get("/api/v1/watched-sources")
+        res = self._request_with_retry(lambda: client.get("/api/v1/watched-sources"), retryable=True)
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -899,7 +989,10 @@ class FileFairyClient:
     def get_watched_source(self, watch_id: str) -> dict[str, Any]:
         """Fetches a watched storage source by identifier."""
         client = self.generated.get_httpx_client()
-        res = client.get(f"/api/v1/watched-sources/{watch_id}")
+        res = self._request_with_retry(
+            lambda: client.get(f"/api/v1/watched-sources/{quote(watch_id, safe='')}"),
+            retryable=True,
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -907,7 +1000,7 @@ class FileFairyClient:
     def update_watched_source(self, watch_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         """Updates a watched storage source by identifier."""
         client = self.generated.get_httpx_client()
-        res = client.patch(f"/api/v1/watched-sources/{watch_id}", json=dict(payload))
+        res = client.patch(f"/api/v1/watched-sources/{quote(watch_id, safe='')}", json=dict(payload))
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -915,14 +1008,18 @@ class FileFairyClient:
     def delete_watched_source(self, watch_id: str) -> None:
         """Deletes a watched storage source by identifier."""
         client = self.generated.get_httpx_client()
-        res = client.delete(f"/api/v1/watched-sources/{watch_id}")
+        res = self._request_with_retry(
+            lambda: client.delete(f"/api/v1/watched-sources/{quote(watch_id, safe='')}"),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
 
     def poll_watched_source(self, watch_id: str) -> dict[str, Any]:
         """Triggers one bounded immediate poll for a watched source."""
         client = self.generated.get_httpx_client()
-        res = client.post(f"/api/v1/watched-sources/{watch_id}/poll")
+        res = client.post(f"/api/v1/watched-sources/{quote(watch_id, safe='')}/poll")
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -930,7 +1027,7 @@ class FileFairyClient:
     def list_signed_urls(self) -> dict[str, Any]:
         """Lists signed URL bases owned by the caller."""
         client = self.generated.get_httpx_client()
-        res = client.get("/api/v1/signed-urls")
+        res = self._request_with_retry(lambda: client.get("/api/v1/signed-urls"), retryable=True)
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -951,14 +1048,18 @@ class FileFairyClient:
     def delete_signed_url(self, signed_url_id: str) -> None:
         """Deletes a signed URL base by identifier."""
         client = self.generated.get_httpx_client()
-        res = client.delete(f"/api/v1/signed-urls/{quote(signed_url_id, safe='')}")
+        res = self._request_with_retry(
+            lambda: client.delete(f"/api/v1/signed-urls/{quote(signed_url_id, safe='')}"),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
 
     def list_sandbox_hashes(self) -> dict[str, Any]:
         """Lists registered sandbox test file hashes for the authenticated account."""
         client = self.generated.get_httpx_client()
-        res = client.get("/api/v1/sandbox/hashes")
+        res = self._request_with_retry(lambda: client.get("/api/v1/sandbox/hashes"), retryable=True)
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -988,14 +1089,18 @@ class FileFairyClient:
     def delete_sandbox_hash(self, file_hash: str) -> None:
         """Deletes a registered sandbox test file hash."""
         client = self.generated.get_httpx_client()
-        res = client.delete(f"/api/v1/sandbox/hashes/{quote(file_hash, safe='')}")
+        res = self._request_with_retry(
+            lambda: client.delete(f"/api/v1/sandbox/hashes/{quote(file_hash, safe='')}"),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
 
     def list_ocr_languages(self) -> dict[str, Any]:
         """Lists installed OCR language packs and script metadata."""
         client = self.generated.get_httpx_client()
-        res = client.get("/api/v1/ocr/languages")
+        res = self._request_with_retry(lambda: client.get("/api/v1/ocr/languages"), retryable=True)
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -1055,7 +1160,11 @@ class FileFairyClient:
         *,
         webhook_id: str | None = None,
     ) -> bool:
-        """Verifies Standard Webhooks (``v1,<base64>``) and legacy hex HMAC-SHA256 webhook signatures."""
+        """Verifies Standard Webhooks (``v1,<base64>``) and legacy hex HMAC-SHA256 webhook signatures.
+
+        FileFairy computes HMAC-SHA256 using the raw UTF-8 bytes of ``secret`` verbatim (including any
+        ``whsec_`` prefix as-is, without base64 decoding).
+        """
         if abs(int(time.time()) - timestamp) > tolerance_seconds:
             return False
 

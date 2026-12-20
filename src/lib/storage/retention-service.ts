@@ -728,12 +728,20 @@ export function setDiskProbe(probe: DiskProbe | undefined, admissionProbe: DiskP
   futilePass = undefined;
 }
 
+const EVICTION_EXCLUDED_RESCAN_EVERY = 8;
+const EVICTION_RESCAN_LOW_MARGIN_PERCENT = 2;
+
 /** How full the disks of `storage` are; undefined for an object store, which has no fixed size. */
-function diskProbesFor(storage: SweptStorage): DiskProbes | undefined {
+function diskProbesFor(storage: SweptStorage, storageProbeOptions?: { excludedRescanEvery?: number; excludedRescanNearPercent?: number }): DiskProbes | undefined {
   if (storage.kind !== 'local') return undefined;
   const storageDir = resolveLocalStorageDir();
   const inFlight = [path.join(storageDir, LOCAL_PARTS_SUBDIR), path.join(storageDir, LOCAL_STAGING_SUBDIR)];
-  return diskProbeOverride ?? { storage: diskUsageProbe([storageDir], inFlight), admission: diskUsageProbe([storageDir, os.tmpdir()]) };
+  return (
+    diskProbeOverride ?? {
+      storage: diskUsageProbe([storageDir], inFlight, storageProbeOptions),
+      admission: diskUsageProbe([storageDir, os.tmpdir()]),
+    }
+  );
 }
 
 /**
@@ -747,10 +755,13 @@ function diskProbesFor(storage: SweptStorage): DiskProbes | undefined {
  * deletion for FUTILE_PAUSE_MS, unless the use moved by then. Returns how many were deleted.
  */
 export async function evictForCapacity(storage: SweptStorage, now: number = Date.now()): Promise<number> {
-  const probe = diskProbesFor(storage)?.storage;
+  const capacity = resolveCapacityPolicy();
+  const probe = diskProbesFor(storage, {
+    excludedRescanEvery: EVICTION_EXCLUDED_RESCAN_EVERY,
+    excludedRescanNearPercent: capacity.lowPercent + EVICTION_RESCAN_LOW_MARGIN_PERCENT,
+  })?.storage;
   if (!probe) return 0;
   const measure = (): Promise<number | undefined> => bounded('Measuring the disk', probe);
-  const capacity = resolveCapacityPolicy();
   const startUsed = await measure();
   if (startUsed === undefined) return 0;
   if (startUsed <= capacity.highPercent) {

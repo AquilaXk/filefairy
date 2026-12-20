@@ -1350,12 +1350,22 @@ export class RedisKeyStore extends KeyStore {
   }
 
   /** The records of Redis and those this process holds (a record written while Redis did not answer, or kept in `user-files.json` before the history moved), newest first. */
-  public override async listUserFiles(userId: string): Promise<UserConversionFile[]> {
+  public override async listUserFiles(userId: string, options?: { limit?: number; offset?: number }): Promise<UserConversionFile[]> {
+    const offset = options?.offset !== undefined ? Math.max(0, Math.floor(options.offset)) : 0;
+    const limit = options?.limit !== undefined ? Math.max(0, Math.floor(options.limit)) : undefined;
+    if (limit === 0) return [];
     const local = await super.listUserFiles(userId);
-    const shared = (await this.fileHistory()?.list(userId)) ?? [];
+    // When no local fallback records exist, delegate offset/limit directly to Redis so only the requested page is MGET'd.
+    if (local.length === 0) {
+      return (await this.fileHistory()?.list(userId, Date.now(), options)) ?? [];
+    }
+    const fetchWindow = limit !== undefined ? { limit: offset + limit, offset: 0 } : undefined;
+    const shared = (await this.fileHistory()?.list(userId, Date.now(), fetchWindow)) ?? [];
     // One id can be in both (kept here during an outage, recorded again into Redis): the record of Redis stands for it.
     const sharedIds = new Set(shared.map((file) => file.id));
-    return [...shared, ...local.filter((file) => !sharedIds.has(file.id))].sort((a, b) => b.createdAt - a.createdAt);
+    const merged = [...shared, ...local.filter((file) => !sharedIds.has(file.id))].sort((a, b) => b.createdAt - a.createdAt);
+    if (limit !== undefined) return merged.slice(offset, offset + limit);
+    return offset > 0 ? merged.slice(offset) : merged;
   }
 
   public override async findUserFile(userId: string, fileId: string): Promise<UserConversionFile | undefined> {

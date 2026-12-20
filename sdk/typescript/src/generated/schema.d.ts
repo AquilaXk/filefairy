@@ -3120,7 +3120,12 @@ export interface operations {
     inspectArchiveV1: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional filename hint when sending raw binary `application/octet-stream`. */
+                "X-Archive-Filename"?: string;
+                /** @description Optional archive password when sending raw binary `application/octet-stream`. */
+                "X-Archive-Password"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -3143,6 +3148,7 @@ export interface operations {
                     /** @description Optional password for encrypted headers. */
                     password?: string;
                 };
+                "application/octet-stream": string;
             };
         };
         responses: {
@@ -3215,8 +3221,38 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Too Many Requests: synchronous concurrency or rate limit exceeded. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Internal server error. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: required archive engine or storage backend unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Gateway Timeout: archive inspection exceeded its execution time limit. */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3615,7 +3651,7 @@ export interface operations {
     listJobsV1: {
         parameters: {
             query?: {
-                /** @description Filter by job states (comma-separated). */
+                /** @description Filter by comma-separated job states (`waiting`, `active`, `running`, `completed`, `failed`, `delayed`, `cancelled`; `running` aliases `active`). Unknown values return 400. */
                 status?: string;
                 /** @description Filter by exact caller-defined job tag. */
                 tag?: string;
@@ -4913,11 +4949,14 @@ export interface operations {
     };
     createUploadV1: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional multipart action selector. Omit for tus 1.0.0 resumable upload creation. */
+                action?: "initiate" | "presign" | "part" | "complete" | "abort";
+            };
             header: {
                 /** @description Protocol version; any other value returns 412. */
                 "Tus-Resumable"?: string;
-                /** @description Total upload size in bytes; deferred length is not supported. */
+                /** @description Total upload size in bytes (>= 1); deferred length is not supported. */
                 "Upload-Length": number;
                 /** @description Comma-separated `key base64value` pairs, e.g. `filename`, `filetype`. */
                 "Upload-Metadata"?: string;
@@ -5272,7 +5311,7 @@ export interface operations {
             content: {
                 "application/json": {
                     filename: string;
-                    /** @description Total size in bytes (at most 10 GiB). */
+                    /** @description Total size in bytes (>= 1, at most 10 GiB). */
                     totalSize: number;
                     /** @default application/octet-stream */
                     mimeType?: string;
@@ -5289,8 +5328,11 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        success?: boolean;
                         uploadId?: string;
                         key?: string;
+                        /** @description Storage key that will hold the assembled upload. */
+                        storageKey?: string;
                         partSize?: number;
                         totalParts?: number;
                         expiresAt?: number;
@@ -5435,6 +5477,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        success?: boolean;
                         location?: string;
                         key?: string;
                         size?: number;
@@ -5674,6 +5717,16 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Credentials store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     createStorageCredentialV1: {
@@ -5696,6 +5749,7 @@ export interface operations {
                         [key: string]: unknown;
                     };
                     name?: string;
+                    /** @description Optional credential lifetime in seconds (60 seconds to 90 days). */
                     ttlSeconds?: number;
                 };
             };
@@ -5772,6 +5826,16 @@ export interface operations {
             };
             /** @description Credentials could not be stored. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Credentials store temporarily unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5947,6 +6011,16 @@ export interface operations {
             };
             /** @description Signed URL base limit per account reached. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Request body exceeds size limit. */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6153,7 +6227,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Malformed signed URL parameters. */
+            /** @description Malformed signed URL parameters or blocked outbound import URL (`code: "ssrf_blocked"`). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6163,7 +6237,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Invalid or expired HMAC signature, or blocked import URL. */
+            /** @description Invalid or expired HMAC signature, suspended owner account, or disallowed operation. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6277,7 +6351,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Malformed signed URL parameters. */
+            /** @description Malformed signed URL parameters or blocked outbound import URL (`code: "ssrf_blocked"`). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6287,7 +6361,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Invalid or expired HMAC signature, or blocked import URL. */
+            /** @description Invalid or expired HMAC signature, suspended owner account, or disallowed operation. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7127,7 +7201,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
@@ -7199,7 +7273,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
@@ -7304,7 +7378,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
@@ -7370,7 +7444,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
@@ -7450,7 +7524,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
@@ -7530,7 +7604,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated

@@ -1,3 +1,4 @@
+import '../src/lib/config/load-local-env';
 import type Redis from 'ioredis';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { dayWindow } from '../src/lib/api-keys/quota-window';

@@ -80,8 +80,11 @@ async function deviceOf(directory: string): Promise<number | undefined> {
   }
 }
 
+/** Maximum concurrent `lstat` calls when measuring excluded directories under a local storage root. */
+const LSTAT_CONCURRENCY = 32;
+
 /** The bytes the files under `directory` take on disk; 0 while it does not exist. Files removed during the walk count as none. */
-async function allocatedBytesUnder(directory: string): Promise<number> {
+export async function allocatedBytesUnder(directory: string): Promise<number> {
   let entries: fs.Dirent[];
   try {
     entries = await fs.promises.readdir(directory, { recursive: true, withFileTypes: true });
@@ -89,13 +92,48 @@ async function allocatedBytesUnder(directory: string): Promise<number> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
     throw error;
   }
-  let bytes = 0;
+  const filePaths: string[] = [];
   for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const stat = await fs.promises.lstat(path.join(entry.parentPath, entry.name)).catch(() => undefined);
-    if (stat) bytes += stat.blocks * STAT_BLOCK_BYTES;
+    if (entry.isFile()) filePaths.push(path.join(entry.parentPath, entry.name));
   }
+  if (filePaths.length === 0) return 0;
+
+  let bytes = 0;
+  let cursor = 0;
+  const workerCount = Math.min(LSTAT_CONCURRENCY, filePaths.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const index = cursor++;
+        if (index >= filePaths.length) return;
+        const stat = await fs.promises.lstat(filePaths[index]).catch(() => undefined);
+        if (stat) bytes += stat.blocks * STAT_BLOCK_BYTES;
+      }
+    })
+  );
   return bytes;
+}
+
+export interface DiskUsageProbeOptions {
+  /**
+   * Reuse the measured byte total of `excludedDirectories` for up to this many probe calls within a single
+   * probe instance (e.g. one `evictForCapacity` pass) while still executing `statfs` on every call. Defaults to 1.
+   */
+  readonly excludedRescanEvery?: number;
+  /**
+   * When reusing cached excluded bytes, force a fresh excluded-directory scan if the estimated disk usage falls
+   * to or below this percent so the pass never stops early on stale excluded-directory bytes.
+   */
+  readonly excludedRescanNearPercent?: number;
+}
+
+async function measureExcludedByDevice(excludedDirectories: readonly string[]): Promise<Map<number, number>> {
+  const excludedByDevice = new Map<number, number>();
+  for (const directory of excludedDirectories) {
+    const device = await deviceOf(directory);
+    if (device !== undefined) excludedByDevice.set(device, (excludedByDevice.get(device) ?? 0) + (await allocatedBytesUnder(directory)));
+  }
+  return excludedByDevice;
 }
 
 /**
@@ -104,7 +142,17 @@ async function allocatedBytesUnder(directory: string): Promise<number> {
  * them is measured once. The bytes under `excludedDirectories` (the parts of open uploads and the directories of
  * running jobs, which deleting results cannot free) are left out of the file system that holds them.
  */
-export function diskUsageProbe(directories: readonly string[], excludedDirectories: readonly string[] = []): DiskProbe {
+export function diskUsageProbe(
+  directories: readonly string[],
+  excludedDirectories: readonly string[] = [],
+  options: DiskUsageProbeOptions = {}
+): DiskProbe {
+  const rawEvery = options.excludedRescanEvery;
+  const rescanEvery = rawEvery !== undefined && Number.isFinite(rawEvery) ? Math.max(1, Math.floor(rawEvery)) : 1;
+  const rescanNearPercent = options.excludedRescanNearPercent;
+  let callsSinceExcludedScan = rescanEvery;
+  let cachedExcluded: Map<number, number> | undefined;
+
   return async () => {
     const byDevice = new Map<number, string>();
     for (const directory of directories) {
@@ -112,15 +160,34 @@ export function diskUsageProbe(directories: readonly string[], excludedDirectori
       if (device !== undefined && !byDevice.has(device)) byDevice.set(device, directory);
     }
     if (byDevice.size === 0) return undefined;
-    const excludedByDevice = new Map<number, number>();
-    for (const directory of excludedDirectories) {
-      const device = await deviceOf(directory);
-      if (device !== undefined) excludedByDevice.set(device, (excludedByDevice.get(device) ?? 0) + (await allocatedBytesUnder(directory)));
+
+    let scannedFresh = false;
+    let excludedSnapshot = cachedExcluded;
+    if (excludedDirectories.length === 0) {
+      excludedSnapshot = new Map();
+      cachedExcluded = excludedSnapshot;
+      scannedFresh = true;
+    } else if (!excludedSnapshot || callsSinceExcludedScan >= rescanEvery) {
+      excludedSnapshot = await measureExcludedByDevice(excludedDirectories);
+      cachedExcluded = excludedSnapshot;
+      callsSinceExcludedScan = 0;
+      scannedFresh = true;
     }
-    const uses = await Promise.all(
-      [...byDevice].map(async ([device, directory]) => usedPercent(await fs.promises.statfs(directory), excludedByDevice.get(device)))
+    callsSinceExcludedScan++;
+
+    const stats = await Promise.all(
+      [...byDevice].map(async ([device, directory]) => ({ device, fsStats: await fs.promises.statfs(directory) }))
     );
-    return Math.max(...uses);
+    const currentExcluded = excludedSnapshot;
+    let maxUse = Math.max(...stats.map(({ device, fsStats }) => usedPercent(fsStats, currentExcluded.get(device))));
+
+    if (!scannedFresh && rescanNearPercent !== undefined && maxUse <= rescanNearPercent) {
+      const refreshedExcluded = await measureExcludedByDevice(excludedDirectories);
+      cachedExcluded = refreshedExcluded;
+      callsSinceExcludedScan = 1;
+      maxUse = Math.max(...stats.map(({ device, fsStats }) => usedPercent(fsStats, refreshedExcluded.get(device))));
+    }
+    return maxUse;
   };
 }
 
