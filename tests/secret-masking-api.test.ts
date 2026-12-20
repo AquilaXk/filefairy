@@ -113,7 +113,7 @@ describe('job API responses', () => {
   });
 
   it('masks task records of a linear submission', async () => {
-    s3Storage.saveObject(`uploads/${user.id}/mask.csv`, Buffer.from('a,b\n1,2\n'), 'text/csv', 'mask.csv');
+    await s3Storage.saveObject(`uploads/${user.id}/mask.csv`, Buffer.from('a,b\n1,2\n'), 'text/csv', 'mask.csv');
     const tasks = [
       { name: 'to-json', operation: 'convert', targetFormat: 'json' },
       { name: 'upload', operation: 'export/url', url: `https://deploy:${PASSWORD}@dav.example.org/out/result.json?sig=${SIGNATURE}` },

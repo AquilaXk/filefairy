@@ -343,9 +343,9 @@ describe('JobGraph Scheduler: Atomic DAG Orchestration', () => {
       const intermediateKey2 = `intermediate/${graphId}/step2/out2.tmp`;
       const permanentResultKey = `results/${graphId}/final.pdf`;
 
-      s3Storage.saveObject(intermediateKey1, Buffer.from('temp-data-1'), 'text/plain', 'out1.tmp');
-      s3Storage.saveObject(intermediateKey2, Buffer.from('temp-data-2'), 'text/plain', 'out2.tmp');
-      s3Storage.saveObject(permanentResultKey, Buffer.from('permanent-pdf'), 'application/pdf', 'final.pdf');
+      await s3Storage.saveObject(intermediateKey1, Buffer.from('temp-data-1'), 'text/plain', 'out1.tmp');
+      await s3Storage.saveObject(intermediateKey2, Buffer.from('temp-data-2'), 'text/plain', 'out2.tmp');
+      await s3Storage.saveObject(permanentResultKey, Buffer.from('permanent-pdf'), 'application/pdf', 'final.pdf');
 
       expect(s3Storage.getObject(intermediateKey1)).toBeDefined();
       expect(s3Storage.getObject(intermediateKey2)).toBeDefined();
@@ -435,7 +435,7 @@ describe('JobGraph Scheduler: Atomic DAG Orchestration', () => {
 
     it('creates a graph-based conversion job via POST /api/v1/jobs returning 202 with nodes', async () => {
       const { uid, key } = await createTestApiKey('paid');
-      s3Storage.saveObject('uploads/input.txt', Buffer.from('hello world'), 'text/plain', 'input.txt');
+      await s3Storage.saveObject('uploads/input.txt', Buffer.from('hello world'), 'text/plain', 'input.txt');
       const testGraph: JobGraph = {
         failurePolicy: 'fail_fast',
         nodes: {

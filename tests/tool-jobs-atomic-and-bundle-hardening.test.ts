@@ -578,6 +578,7 @@ describe('P1-09: atomic tool job transitions and request/bundle hardening', () =
       {
         const abortAc = new AbortController();
         const savedKeys: string[] = [];
+        let completedSaves = 0;
         const entries = Array.from({ length: 40 }, (_, idx) => ({
           name: `entry_${idx}.txt`,
           size: 5,
@@ -586,8 +587,9 @@ describe('P1-09: atomic tool job transitions and request/bundle hardening', () =
         }));
         const saveSpy = vi.spyOn(retentionMod, 'saveRetainedResult').mockImplementation(async (storage, key, buf, mime, name) => {
           savedKeys.push(key);
-          storage.saveObject(key, buf, mime, name);
-          if (savedKeys.length === 3) abortAc.abort(new Error('aborted mid-batch'));
+          await storage.saveObject(key, buf, mime, name);
+          completedSaves += 1;
+          if (completedSaves === 3) abortAc.abort(new Error('aborted mid-batch'));
         });
         try {
           await expect(

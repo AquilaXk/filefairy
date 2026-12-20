@@ -40,14 +40,30 @@ const PUBLIC_STATIC_PATHS = [
 ] as const;
 
 const PUBLIC_STATIC_PATH_SET: ReadonlySet<string> = new Set(PUBLIC_STATIC_PATHS);
+const MAX_CACHED_SITEMAP_BUNDLES = 4;
+
+interface CachedSitemapBundle {
+  readonly origin: string;
+  readonly canonicalPaths: readonly string[];
+  readonly entryCount: number;
+  readonly chunkCount: number;
+  readonly indexXml: string;
+  readonly chunkXmls: Array<string | undefined>;
+}
+
+const canonicalPathsCache: Partial<Record<'0' | '1', readonly string[]>> = {};
+const sitemapBundleCache = new Map<string, CachedSitemapBundle>();
 
 function routePriority(pathname: string): number {
   if (pathname === '/') return 1.0;
   return PUBLIC_STATIC_PATH_SET.has(pathname) ? 0.8 : 0.7;
 }
 
-function collectCanonicalPublicPaths(): string[] {
-  const captureEnabled = websiteCaptureEnabled();
+function collectCanonicalPublicPaths(captureEnabled: boolean): readonly string[] {
+  const key = captureEnabled ? '1' : '0';
+  const cached = canonicalPathsCache[key];
+  if (cached) return cached;
+
   const paths = new Set<string>(PUBLIC_STATIC_PATHS);
 
   const candidates: string[] = [
@@ -79,20 +95,32 @@ function collectCanonicalPublicPaths(): string[] {
     paths.add(parsed.canonicalPath);
   }
 
-  return [...paths];
+  const resolved = [...paths];
+  canonicalPathsCache[key] = resolved;
+  return resolved;
 }
 
 export function getSitemapOrigin(): string {
   return siteMetadataBase()?.origin ?? PUBLIC_DEFAULT_ORIGIN;
 }
 
-/** Every public URL with its localized hreflang alternates, rendered per request from the runtime capture flag. */
-export function buildSitemapEntries(): MetadataRoute.Sitemap {
-  const origin = getSitemapOrigin();
-  const canonicalPaths = collectCanonicalPublicPaths();
+function buildSitemapEntryRange(
+  origin: string,
+  canonicalPaths: readonly string[],
+  startEntry: number,
+  endEntry: number
+): MetadataRoute.Sitemap {
+  const localeCount = routing.locales.length;
+  const clampedStart = Math.max(0, startEntry);
+  const clampedEnd = Math.min(canonicalPaths.length * localeCount, endEntry);
+  if (clampedStart >= clampedEnd) return [];
+
+  const firstPathIndex = Math.floor(clampedStart / localeCount);
+  const lastPathIndex = Math.floor((clampedEnd - 1) / localeCount);
   const entries: MetadataRoute.Sitemap = [];
 
-  for (const pathname of canonicalPaths) {
+  for (let pathIndex = firstPathIndex; pathIndex <= lastPathIndex; pathIndex += 1) {
+    const pathname = canonicalPaths[pathIndex];
     const urlsByLocale = routing.locales.map((locale) => [
       locale,
       `${origin}${getPathname({ locale, href: pathname })}`,
@@ -104,12 +132,79 @@ export function buildSitemapEntries(): MetadataRoute.Sitemap {
     };
     const priority = routePriority(pathname);
 
-    for (const [, url] of urlsByLocale) {
-      entries.push({ url, changeFrequency: 'weekly', priority, alternates: { languages } });
+    const baseIndex = pathIndex * localeCount;
+    for (let localeIndex = 0; localeIndex < localeCount; localeIndex += 1) {
+      const globalIndex = baseIndex + localeIndex;
+      if (globalIndex < clampedStart || globalIndex >= clampedEnd) continue;
+      entries.push({
+        url: urlsByLocale[localeIndex][1],
+        changeFrequency: 'weekly',
+        priority,
+        alternates: { languages },
+      });
     }
   }
 
   return entries;
+}
+
+function getSitemapBundle(): CachedSitemapBundle {
+  const origin = getSitemapOrigin();
+  const captureEnabled = websiteCaptureEnabled();
+  const cacheKey = `${origin}\0${captureEnabled ? '1' : '0'}`;
+  const existing = sitemapBundleCache.get(cacheKey);
+  if (existing) {
+    sitemapBundleCache.delete(cacheKey);
+    sitemapBundleCache.set(cacheKey, existing);
+    return existing;
+  }
+
+  const canonicalPaths = collectCanonicalPublicPaths(captureEnabled);
+  const entryCount = canonicalPaths.length * routing.locales.length;
+  const chunkCount = sitemapChunkCount(entryCount);
+  const bundle: CachedSitemapBundle = {
+    origin,
+    canonicalPaths,
+    entryCount,
+    chunkCount,
+    indexXml: renderSitemapIndex(origin, chunkCount),
+    chunkXmls: new Array<string | undefined>(chunkCount),
+  };
+
+  if (sitemapBundleCache.size >= MAX_CACHED_SITEMAP_BUNDLES) {
+    const oldestKey = sitemapBundleCache.keys().next().value;
+    if (oldestKey !== undefined) sitemapBundleCache.delete(oldestKey);
+  }
+  sitemapBundleCache.set(cacheKey, bundle);
+  return bundle;
+}
+
+/** Returns the memoized `<sitemapindex>` XML for the current origin and runtime capture flag without materializing URL entries. */
+export function getSitemapIndexXml(): string {
+  return getSitemapBundle().indexXml;
+}
+
+/** Returns the memoized `<urlset>` XML for `chunkIndex`, or `null` when out of range; builds only the requested chunk lazily. */
+export function getSitemapChunkXml(chunkIndex: number): string | null {
+  const bundle = getSitemapBundle();
+  if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= bundle.chunkCount) {
+    return null;
+  }
+  let xml = bundle.chunkXmls[chunkIndex];
+  if (xml === undefined) {
+    const start = chunkIndex * SITEMAP_CHUNK_SIZE;
+    const slice = buildSitemapEntryRange(bundle.origin, bundle.canonicalPaths, start, start + SITEMAP_CHUNK_SIZE);
+    xml = renderSitemapUrlSet(slice);
+    bundle.chunkXmls[chunkIndex] = xml;
+  }
+  return xml;
+}
+
+/** Every public URL with its localized hreflang alternates, rendered per request from the runtime capture flag. */
+export function buildSitemapEntries(): MetadataRoute.Sitemap {
+  const origin = getSitemapOrigin();
+  const canonicalPaths = collectCanonicalPublicPaths(websiteCaptureEnabled());
+  return buildSitemapEntryRange(origin, canonicalPaths, 0, canonicalPaths.length * routing.locales.length);
 }
 
 export function sitemapChunkCount(entryCount: number): number {
@@ -125,32 +220,33 @@ export function sitemapChunkEntries(
 }
 
 export function renderSitemapIndex(origin: string, chunkCount: number): string {
-  let content = `${XML_DECLARATION}<sitemapindex xmlns="${SITEMAP_NAMESPACE}">\n`;
+  const parts: string[] = [`${XML_DECLARATION}<sitemapindex xmlns="${SITEMAP_NAMESPACE}">\n`];
   for (let index = 0; index < chunkCount; index += 1) {
-    content += `<sitemap>\n<loc>${origin}/sitemap/${index}.xml</loc>\n</sitemap>\n`;
+    parts.push(`<sitemap>\n<loc>${origin}/sitemap/${index}.xml</loc>\n</sitemap>\n`);
   }
-  content += '</sitemapindex>\n';
-  return content;
+  parts.push('</sitemapindex>\n');
+  return parts.join('');
 }
 
 export function renderSitemapUrlSet(entries: MetadataRoute.Sitemap): string {
   const hasAlternates = entries.some((item) => Object.keys(item.alternates?.languages ?? {}).length > 0);
-  let content = `${XML_DECLARATION}<urlset xmlns="${SITEMAP_NAMESPACE}"`;
-  content += hasAlternates ? ` xmlns:xhtml="${XHTML_NAMESPACE}">\n` : '>\n';
+  const parts: string[] = [
+    `${XML_DECLARATION}<urlset xmlns="${SITEMAP_NAMESPACE}"`,
+    hasAlternates ? ` xmlns:xhtml="${XHTML_NAMESPACE}">\n` : '>\n',
+  ];
   for (const item of entries) {
-    content += '<url>\n';
-    content += `<loc>${item.url}</loc>\n`;
+    parts.push('<url>\n', `<loc>${item.url}</loc>\n`);
     for (const [language, href] of Object.entries(item.alternates?.languages ?? {})) {
-      content += `<xhtml:link rel="alternate" hreflang="${language}" href="${href}" />\n`;
+      parts.push(`<xhtml:link rel="alternate" hreflang="${language}" href="${href}" />\n`);
     }
     if (item.changeFrequency) {
-      content += `<changefreq>${item.changeFrequency}</changefreq>\n`;
+      parts.push(`<changefreq>${item.changeFrequency}</changefreq>\n`);
     }
     if (typeof item.priority === 'number') {
-      content += `<priority>${item.priority}</priority>\n`;
+      parts.push(`<priority>${item.priority}</priority>\n`);
     }
-    content += '</url>\n';
+    parts.push('</url>\n');
   }
-  content += '</urlset>\n';
-  return content;
+  parts.push('</urlset>\n');
+  return parts.join('');
 }

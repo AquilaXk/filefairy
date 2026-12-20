@@ -54,7 +54,7 @@ describe('Phase 2: Storage Backend & Container Worker Integration (#109)', () =>
       // A one-minute TTL: a slow runner reads the object well inside it, and the clock is moved
       // past it instead of the test sleeping through a few milliseconds (it failed on CI at 50 ms).
       const ttlMs = 60_000;
-      s3Storage.saveObject(testKey, testPayload, 'application/octet-stream', 'test.bin', ttlMs);
+      await s3Storage.saveObject(testKey, testPayload, 'application/octet-stream', 'test.bin', ttlMs);
 
       const immediate = s3Storage.getObject(testKey);
       expect(immediate).toBeDefined();

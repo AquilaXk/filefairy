@@ -318,10 +318,10 @@ describe.skipIf(toolsMissing)('PDF page operations on encrypted input', () => {
 describe.skipIf(toolsMissing)('PDF page operation graph nodes', () => {
   let counter = 0;
 
-  function seed(buffer: Buffer): string {
+  async function seed(buffer: Buffer): Promise<string> {
     counter += 1;
     const key = `tests/pdf-page-ops/${Date.now()}_${counter}.pdf`;
-    s3Storage.saveObject(key, buffer, 'application/pdf', 'book.pdf', 60 * 60 * 1000);
+    await s3Storage.saveObject(key, buffer, 'application/pdf', 'book.pdf', 60 * 60 * 1000);
     return key;
   }
 
@@ -352,7 +352,7 @@ describe.skipIf(toolsMissing)('PDF page operation graph nodes', () => {
   }
 
   it('pdf.extract-pages and pdf.delete-pages select pages from options.pages', async () => {
-    const key = seed(await plainPdf([...PAGE_TEXTS]));
+    const key = await seed(await plainPdf([...PAGE_TEXTS]));
     const extracted = await runNode({ op: 'pdf.extract-pages', options: { pages: '5,1' } }, key);
     expect(pageTexts(extracted.buffer)).toEqual([PAGE_TEXTS[4], PAGE_TEXTS[0]]);
     expect(extracted.filename).toBe('book.pdf');
@@ -361,7 +361,7 @@ describe.skipIf(toolsMissing)('PDF page operation graph nodes', () => {
   });
 
   it('pdf.reorder-pages and pdf.rotate-pages take their nested options', async () => {
-    const key = seed(await plainPdf([...PAGE_TEXTS]));
+    const key = await seed(await plainPdf([...PAGE_TEXTS]));
     const reordered = await runNode({ op: 'pdf.reorder-pages', options: { reorder: { order: '2,1,3-5' } } }, key);
     expect(pageTexts(reordered.buffer).slice(0, 2)).toEqual([PAGE_TEXTS[1], PAGE_TEXTS[0]]);
     const rotated = await runNode({ op: 'pdf.rotate-pages', options: { rotate: { rotation: 270, pages: '3' } } }, key);
@@ -369,7 +369,7 @@ describe.skipIf(toolsMissing)('PDF page operation graph nodes', () => {
   });
 
   it('pdf.split-pages stores one ZIP of PDFs named after the input', async () => {
-    const key = seed(await plainPdf([...PAGE_TEXTS]));
+    const key = await seed(await plainPdf([...PAGE_TEXTS]));
     const split = await runNode({ op: 'pdf.split-pages', options: { split: { everyNPages: 3 } } }, key);
     expect(split.filename).toBe('book-split.zip');
     const archive = await JSZip.loadAsync(split.buffer);
@@ -378,7 +378,7 @@ describe.skipIf(toolsMissing)('PDF page operation graph nodes', () => {
   });
 
   it('a page-selecting node without options.pages fails with a message that names the option', async () => {
-    const key = seed(await plainPdf([...PAGE_TEXTS]));
+    const key = await seed(await plainPdf([...PAGE_TEXTS]));
     vi.spyOn(graphScheduler, 'onNodeFailed').mockResolvedValue(undefined as never);
     try {
       await expect(runNode({ op: 'pdf.extract-pages', options: {} }, key)).rejects.toThrow(/options\.pages/);

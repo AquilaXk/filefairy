@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
 /**
@@ -7,6 +7,7 @@ import fs from 'node:fs';
  */
 
 const PS_TIMEOUT_MS = 1000;
+const PS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 /**
  * Hard cap on processes traversed per sandboxed run. Exceeding this indicates a fork bomb or
  * runaway process tree; callers treat a null/Infinity result as exceeding the memory limit (fail-closed).
@@ -15,6 +16,47 @@ export const MAX_TREE_PIDS = 4096;
 const KIB_PER_MIB = 1024;
 const BYTES_PER_KIB = 1024;
 const BYTES_PER_MIB = KIB_PER_MIB * BYTES_PER_KIB;
+
+const MEMORY_PRESSURE_RATIO = 0.75;
+const LINUX_POLL_MIN_MS = 50;
+const LINUX_POLL_INITIAL_MS = 100;
+const NON_LINUX_POLL_MIN_MS = 100;
+const NON_LINUX_POLL_INITIAL_MS = 150;
+const POLL_MAX_MS = 250;
+const POLL_STEP_MS = 50;
+
+/** Initial adaptive memory poll interval (ms) for the current platform. */
+export function initialMemoryPollDelayMs(platform: NodeJS.Platform = process.platform): number {
+  return platform === 'linux' ? LINUX_POLL_INITIAL_MS : NON_LINUX_POLL_INITIAL_MS;
+}
+
+/**
+ * Adaptive polling interval (ms) for sandbox process-tree memory checks: tightens to the minimum
+ * interval once resident memory reaches 75% of `limitMb`, and backs off up to 250ms while well below.
+ */
+export function nextMemoryPollDelayMs(
+  memoryMb: number | null,
+  limitMb: number,
+  currentDelayMs: number,
+  platform: NodeJS.Platform = process.platform
+): number {
+  const minMs = platform === 'linux' ? LINUX_POLL_MIN_MS : NON_LINUX_POLL_MIN_MS;
+  const baseMs = initialMemoryPollDelayMs(platform);
+  if (memoryMb !== null && limitMb > 0 && memoryMb >= limitMb * MEMORY_PRESSURE_RATIO) {
+    return minMs;
+  }
+  return Math.min(POLL_MAX_MS, Math.max(baseMs, currentDelayMs + POLL_STEP_MS));
+}
+
+function parseChildPidList(raw: string): number[] {
+  const children: number[] = [];
+  for (const token of raw.trim().split(/\s+/)) {
+    if (!token) continue;
+    const childPid = Number(token);
+    if (Number.isInteger(childPid) && childPid > 0) children.push(childPid);
+  }
+  return children;
+}
 
 /**
  * Collects `rootPid` and all reachable descendant PIDs via breadth-first traversal with cycle
@@ -42,6 +84,34 @@ export function descendantPids(
   return order;
 }
 
+/** Async BFS variant of `descendantPids` that resolves each tree level concurrently. */
+export async function descendantPidsAsync(
+  rootPid: number,
+  childrenOf: (pid: number) => Promise<readonly number[]>,
+  maxPids = MAX_TREE_PIDS
+): Promise<number[] | null> {
+  const visited = new Set<number>([rootPid]);
+  const order: number[] = [rootPid];
+  if (visited.size > maxPids) return null;
+
+  let frontier: number[] = [rootPid];
+  while (frontier.length > 0) {
+    const childLists = await Promise.all(frontier.map((pid) => childrenOf(pid)));
+    const nextFrontier: number[] = [];
+    for (const list of childLists) {
+      for (const child of list) {
+        if (visited.has(child)) continue;
+        visited.add(child);
+        if (visited.size > maxPids) return null;
+        order.push(child);
+        nextFrontier.push(child);
+      }
+    }
+    frontier = nextFrontier;
+  }
+  return order;
+}
+
 /** Reads direct child PIDs of `pid` on Linux from `/proc/<pid>/task/<tid>/children`. */
 function readLinuxChildren(pid: number): number[] {
   let taskIds: string[];
@@ -58,11 +128,25 @@ function readLinuxChildren(pid: number): number[] {
     } catch {
       continue;
     }
-    for (const token of raw.trim().split(/\s+/)) {
-      if (!token) continue;
-      const childPid = Number(token);
-      if (Number.isInteger(childPid) && childPid > 0) children.push(childPid);
-    }
+    children.push(...parseChildPidList(raw));
+  }
+  return children;
+}
+
+/** Async non-blocking variant of `readLinuxChildren` using `fs.promises`. */
+async function readLinuxChildrenAsync(pid: number): Promise<number[]> {
+  let taskIds: string[];
+  try {
+    taskIds = await fs.promises.readdir(`/proc/${pid}/task`);
+  } catch {
+    return [];
+  }
+  const rawLists = await Promise.all(
+    taskIds.map((tid) => fs.promises.readFile(`/proc/${pid}/task/${tid}/children`, 'utf-8').catch(() => ''))
+  );
+  const children: number[] = [];
+  for (const raw of rawLists) {
+    if (raw) children.push(...parseChildPidList(raw));
   }
   return children;
 }
@@ -75,21 +159,7 @@ function sumResidentMb(pids: readonly number[], residentMb: (pid: number) => num
   return total;
 }
 
-/** Computes process-tree RSS in MB via `ps` on non-Linux hosts; returns null if `ps` fails or PID is absent. */
-function psTreeMb(pid: number, maxPids: number): number | null {
-  const psBin = fs.existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps';
-  let output: string;
-  try {
-    output = execFileSync(psBin, ['-axo', 'pid=,ppid=,rss='], {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: PS_TIMEOUT_MS,
-      env: { PATH: '/bin:/usr/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' } as NodeJS.ProcessEnv,
-    });
-  } catch {
-    return null;
-  }
-
+function parsePsTreeOutput(output: string, pid: number, maxPids: number): number | null {
   const byParent = new Map<number, number[]>();
   const rssKbByPid = new Map<number, number>();
   for (const rawLine of output.split('\n')) {
@@ -113,6 +183,54 @@ function psTreeMb(pid: number, maxPids: number): number | null {
   let totalKb = 0;
   for (const id of tree) totalKb += rssKbByPid.get(id) ?? 0;
   return totalKb / KIB_PER_MIB;
+}
+
+let cachedPsBin: string | undefined;
+function resolvePsBin(): string {
+  if (cachedPsBin === undefined) {
+    cachedPsBin = fs.existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps';
+  }
+  return cachedPsBin;
+}
+
+/** Computes process-tree RSS in MB via `ps` on non-Linux hosts; returns null if `ps` fails or PID is absent. */
+function psTreeMb(pid: number, maxPids: number): number | null {
+  let output: string;
+  try {
+    output = execFileSync(resolvePsBin(), ['-axo', 'pid=,ppid=,rss='], {
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: PS_TIMEOUT_MS,
+      maxBuffer: PS_MAX_BUFFER_BYTES,
+      env: { PATH: '/bin:/usr/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' } as NodeJS.ProcessEnv,
+    });
+  } catch {
+    return null;
+  }
+  return parsePsTreeOutput(output, pid, maxPids);
+}
+
+/** Non-blocking async variant of `psTreeMb` using `child_process.execFile`. */
+function psTreeMbAsync(pid: number, maxPids: number): Promise<number | null> {
+  return new Promise((resolve) => {
+    execFile(
+      resolvePsBin(),
+      ['-axo', 'pid=,ppid=,rss='],
+      {
+        encoding: 'utf-8',
+        timeout: PS_TIMEOUT_MS,
+        maxBuffer: PS_MAX_BUFFER_BYTES,
+        env: { PATH: '/bin:/usr/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' } as NodeJS.ProcessEnv,
+      },
+      (err, stdout) => {
+        if (err || typeof stdout !== 'string') {
+          resolve(null);
+          return;
+        }
+        resolve(parsePsTreeOutput(stdout, pid, maxPids));
+      }
+    );
+  });
 }
 
 /**
@@ -176,6 +294,16 @@ export function readProcessPssMb(pid: number): number | null {
   }
 }
 
+/** Async non-blocking variant of `readProcessPssMb`. */
+export async function readProcessPssMbAsync(pid: number): Promise<number | null> {
+  try {
+    const { pss } = parseSmapsRollup(await fs.promises.readFile(`/proc/${pid}/smaps_rollup`, 'utf-8'));
+    return Number.isFinite(pss) ? pss / BYTES_PER_MIB : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Sums proportional memory in MB across `pids`, falling back to each PID's RSS when PSS cannot be read. */
 function sumProportionalMb(
   pids: readonly number[],
@@ -204,4 +332,137 @@ export function getProcessTreeMemoryMb(
   if (tree === null) return Number.POSITIVE_INFINITY;
   const resident = sumResidentMb(tree, residentMb);
   return resident === null || resident <= limitMb ? resident : sumProportionalMb(tree, residentMb, proportionalMb);
+}
+
+/** Non-blocking async variant of `getProcessTreeMemoryMb` so periodic polling never stalls the event loop. */
+export async function getProcessTreeMemoryMbAsync(
+  pid: number,
+  residentMbAsync: (pid: number) => Promise<number | null>,
+  limitMb: number,
+  maxPids = MAX_TREE_PIDS,
+  proportionalMbAsync: (pid: number) => Promise<number | null> = readProcessPssMbAsync
+): Promise<number | null> {
+  if (process.platform !== 'linux') return psTreeMbAsync(pid, maxPids);
+  const tree = await descendantPidsAsync(pid, readLinuxChildrenAsync, maxPids);
+  if (tree === null) return Number.POSITIVE_INFINITY;
+  const residentValues = await Promise.all(tree.map((id) => residentMbAsync(id)));
+  if (residentValues[0] === null) return null;
+  let residentTotal = 0;
+  for (const val of residentValues) residentTotal += val ?? 0;
+  if (residentTotal <= limitMb) return residentTotal;
+  const pssValues = await Promise.all(tree.map((id) => proportionalMbAsync(id)));
+  let total = 0;
+  for (let i = 0; i < tree.length; i += 1) {
+    total += pssValues[i] ?? residentValues[i] ?? 0;
+  }
+  return total;
+}
+
+/** Non-blocking async resident set size (RSS) read in MB for a single process. */
+export async function getProcessRssMbAsync(pid: number): Promise<number | null> {
+  try {
+    if (process.platform === 'linux') {
+      const raw = await fs.promises.readFile(`/proc/${pid}/statm`, 'utf-8');
+      const parts = raw.trim().split(/\s+/);
+      const residentPages = parseInt(parts[1], 10);
+      return !isNaN(residentPages) ? (residentPages * 4096) / (1024 * 1024) : null;
+    }
+    return await new Promise<number | null>((resolve) => {
+      execFile(
+        resolvePsBin(),
+        ['-o', 'rss=', '-p', String(pid)],
+        {
+          encoding: 'utf-8',
+          timeout: PS_TIMEOUT_MS,
+          env: { PATH: '/bin:/usr/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' } as NodeJS.ProcessEnv,
+        },
+        (err, stdout) => {
+          if (err || typeof stdout !== 'string') {
+            resolve(null);
+            return;
+          }
+          const rssKb = parseInt(stdout.trim(), 10);
+          resolve(!isNaN(rssKb) ? rssKb / KIB_PER_MIB : null);
+        }
+      );
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Non-blocking async walk through `levels` wrapper processes to locate the watched child PID on Linux. */
+export async function memoryWatchPidAsync(pid: number, levels: number): Promise<number> {
+  if (levels === 0 || process.platform !== 'linux') return pid;
+  let current = pid;
+  for (let level = 0; level < levels; level += 1) {
+    try {
+      const raw = await fs.promises.readFile(`/proc/${current}/task/${current}/children`, 'utf-8');
+      const [child] = raw.trim().split(/\s+/);
+      const childPid = Number(child);
+      if (!Number.isInteger(childPid) || childPid <= 0) return current;
+      current = childPid;
+    } catch {
+      return current;
+    }
+  }
+  return current;
+}
+
+/**
+ * Starts a non-overlapping, adaptive async memory watch for a sandboxed process tree.
+ * Returns a stop function that cancels pending timers and ignores late async replies.
+ */
+export function startAdaptiveMemoryWatch(params: {
+  rootPid: () => number | undefined;
+  levelsAboveProgram: number;
+  limitMb: number;
+  isSettled: () => boolean;
+  onExceeded: () => void;
+}): () => void {
+  let stopped = false;
+  let delayMs = initialMemoryPollDelayMs();
+  let timer: NodeJS.Timeout | null = null;
+
+  const scheduleNext = (nextDelayMs: number): void => {
+    if (stopped || params.isSettled()) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void pollOnce();
+    }, nextDelayMs);
+    timer.unref?.();
+  };
+
+  const pollOnce = async (): Promise<void> => {
+    try {
+      if (stopped || params.isSettled()) return;
+      const pid = params.rootPid();
+      if (!pid) return;
+      const targetPid = await memoryWatchPidAsync(pid, params.levelsAboveProgram);
+      if (stopped || params.isSettled()) return;
+      const memoryMb = await getProcessTreeMemoryMbAsync(targetPid, getProcessRssMbAsync, params.limitMb);
+      if (stopped || params.isSettled()) return;
+      if (memoryMb !== null && memoryMb > params.limitMb) {
+        params.onExceeded();
+        return;
+      }
+      delayMs = nextMemoryPollDelayMs(memoryMb, params.limitMb, delayMs);
+      scheduleNext(delayMs);
+    } catch {
+      if (!stopped && !params.isSettled()) {
+        delayMs = nextMemoryPollDelayMs(null, params.limitMb, delayMs);
+        scheduleNext(delayMs);
+      }
+    }
+  };
+
+  scheduleNext(delayMs);
+
+  return () => {
+    stopped = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
 }

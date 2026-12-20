@@ -401,7 +401,7 @@ describe('WP-41: PDF Watermark, AES-256 Protect Encryption, and PDF/A Support', 
 
       // Save input artifact in storage
       const inputKey = `intermediate/${graphId}/init/source.pdf`;
-      s3Storage.saveObject(inputKey, samplePdf, 'application/pdf', 'source.pdf');
+      await s3Storage.saveObject(inputKey, samplePdf, 'application/pdf', 'source.pdf');
 
       // 1. Execute watermark node
       const watermarkJob: any = {
@@ -497,7 +497,7 @@ describe('WP-41: PDF Watermark, AES-256 Protect Encryption, and PDF/A Support', 
       const tarBytes = Buffer.concat([header, dataBlock, Buffer.alloc(1024, 0)]);
       const tarGzBytes = zlib.gzipSync(tarBytes);
       const inputKey = `intermediate/${graphId}/init/bundle.tar.gz`;
-      s3Storage.saveObject(inputKey, tarGzBytes, 'application/gzip', 'bundle.tar.gz');
+      await s3Storage.saveObject(inputKey, tarGzBytes, 'application/gzip', 'bundle.tar.gz');
 
       const extractJob: any = {
         signal: new AbortController().signal,

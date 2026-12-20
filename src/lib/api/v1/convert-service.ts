@@ -13,8 +13,9 @@ import { conversionDeadlineMs, syncDeadlineMs } from '@/lib/queue/job-deadline';
 import { runUnderDeadline } from '@/lib/api/sync-deadline';
 import { dispatchSyncRouteConversion } from '@/lib/queue/wait-for-job';
 import { assertNotSpoofedFile } from '@/lib/security/file-guard';
+import { wantsRawResponse } from '@/lib/api/idempotency';
 import { storageProvider } from '@/lib/storage';
-import { saveRetainedResult } from '@/lib/storage/retention-service';
+import { eraseOwnedFile, saveRetainedResult } from '@/lib/storage/retention-service';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { describeStorageError } from '@/lib/api/storage-error-response';
 import { pipeStreamToStorageMultipart } from '@/lib/streaming/large-payload-streamer';
@@ -175,6 +176,8 @@ export async function executeSyncConversion(
       inputBytes: inputBuffer.length,
     })
   );
+  const baseName = safeFilename.replace(/\.[^/.]+$/, '');
+  const defaultExtension = targetDef.extension || targetDef.id;
   const conversionStartedAt = Date.now();
   const conversionResult = await runUnderDeadline(req, deadlineMs, (limits) =>
     dispatchSyncRouteConversion({
@@ -185,47 +188,68 @@ export async function executeSyncConversion(
       originalFilename: safeFilename,
       userId: user.id,
       tier: user.tier,
+      retainOutput: {
+        baseName,
+        defaultExtension,
+        needBuffer: wantsRawResponse(req) ? 'always' : 'within-data-uri',
+      },
     })
   );
 
   const durationMs = Date.now() - startTime;
   const processingMs = Date.now() - conversionStartedAt;
   const outputBuffer = conversionResult.buffer;
+  const outputSize = conversionResult.size;
+
+  // Multi-page results (one image per page) come back as a ZIP whatever the requested target is.
+  const outExtension = conversionResult.mimeType === ZIP_MIME_TYPE ? 'zip' : defaultExtension;
+  // The name is the caller's: one path leaf, so that it cannot place the stored result outside its own key prefix.
+  const outFileName = sanitizeNodeOutputFilename(`${baseName}.${outExtension}`, `output.${outExtension}`);
 
   // Store the result before the quota unit is committed: a storage outage fails the request and
   // rolls the reservation back, so the user is not charged for a result they cannot download.
-  const baseName = safeFilename.replace(/\.[^/.]+$/, '');
-  // Multi-page results (one image per page) come back as a ZIP whatever the requested target is.
-  const outExtension = conversionResult.mimeType === ZIP_MIME_TYPE ? 'zip' : targetDef.extension || targetDef.id;
-  // The name is the caller's: one path leaf, so that it cannot place the stored result outside its own key prefix.
-  const outFileName = sanitizeNodeOutputFilename(`${baseName}.${outExtension}`, `output.${outExtension}`);
-  const storageKey = `conversions/${user.id}/${Date.now()}_${outFileName}`;
-  await saveRetainedResult(storageProvider, storageKey, outputBuffer, conversionResult.mimeType, outFileName);
+  // In queue-only mode the worker may have already written and registered the final retained key.
+  let storageKey: string;
+  if (conversionResult.retainedStorageKey) {
+    storageKey = conversionResult.retainedStorageKey;
+  } else {
+    storageKey = `conversions/${user.id}/${Date.now()}_${outFileName}`;
+    await saveRetainedResult(storageProvider, storageKey, outputBuffer, conversionResult.mimeType, outFileName);
+  }
 
-  // Record in user's file conversion history
-  const stored = { storageKey, downloadUrl: `/api/storage/file/${encodeURIComponent(storageKey)}` };
+  let committed = false;
+  try {
+    // Record in user's file conversion history
+    const stored = { storageKey, downloadUrl: `/api/storage/file/${encodeURIComponent(storageKey)}` };
 
-  const userFile = await redisKeyStore.recordUserFile({
-    userId: user.id,
-    fileName: outFileName,
-    fromFormat: sourceDef.id,
-    toFormat: targetDef.id,
-    size: outputBuffer.length,
-    ...stored,
-  });
+    const userFile = await redisKeyStore.recordUserFile({
+      userId: user.id,
+      fileName: outFileName,
+      fromFormat: sourceDef.id,
+      toFormat: targetDef.id,
+      size: outputSize,
+      ...stored,
+    });
 
-  const answer = formatAnswer(req, {
-    conversionResult,
-    outFileName,
-    durationMs,
-    fileId: userFile.id,
-    expiresAt: userFile.expiresAt,
-    downloadUrl: stored.downloadUrl,
-    sourceFormat: sourceDef.id,
-    targetFormat: targetDef.id,
-    rateLimitHeaders,
-  });
-  // Phase 2: Commit reserved quota unit upon SUCCESSFUL conversion; `reply` answers whatever the idempotency store does.
-  await unit.commit({ from: sourceDef.id, to: targetDef.id, base: baseCredits(sourceDef.id, targetDef.id), processingMs, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
-  return reply(answer);
+    const answer = formatAnswer(req, {
+      conversionResult,
+      outFileName,
+      durationMs,
+      fileId: userFile.id,
+      expiresAt: userFile.expiresAt,
+      downloadUrl: stored.downloadUrl,
+      sourceFormat: sourceDef.id,
+      targetFormat: targetDef.id,
+      rateLimitHeaders,
+    });
+    // Phase 2: Commit reserved quota unit upon SUCCESSFUL conversion; `reply` answers whatever the idempotency store does.
+    await unit.commit({ from: sourceDef.id, to: targetDef.id, base: baseCredits(sourceDef.id, targetDef.id), processingMs, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
+    committed = true;
+    return reply(answer);
+  } catch (err) {
+    if (!committed && conversionResult.retainedStorageKey) {
+      await eraseOwnedFile(storageProvider, conversionResult.retainedStorageKey).catch(() => undefined);
+    }
+    throw err;
+  }
 }

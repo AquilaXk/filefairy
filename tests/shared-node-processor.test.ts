@@ -50,7 +50,7 @@ describe('WP-32: Unified Shared Node Processor', () => {
       const csvContent = 'id,name,role\n101,Ada Lovelace,Mathematician\n102,Alan Turing,Computer Scientist\n';
       const inputBuf = Buffer.from(csvContent, 'utf-8');
       const storageKey = 'uploads/users.csv';
-      s3Storage.saveObject(storageKey, inputBuf, 'text/csv', 'users.csv');
+      await s3Storage.saveObject(storageKey, inputBuf, 'text/csv', 'users.csv');
 
       const jobData: ConversionJobData = {
         jobId: 'job_pipeline_native_1',
@@ -115,7 +115,7 @@ describe('WP-32: Unified Shared Node Processor', () => {
       };
 
       // Run A: tsEngine
-      s3Storage.saveObject('uploads/inventory.csv', inputBuffer, 'text/csv', 'inventory.csv');
+      await s3Storage.saveObject('uploads/inventory.csv', inputBuffer, 'text/csv', 'inventory.csv');
       const graphIdA = `parity_graph_ts_${Date.now()}`;
       await graphScheduler.initGraph(graphIdA, sealGraph(graphIdA, testGraph));
 
@@ -417,7 +417,7 @@ describe('WP-32: Unified Shared Node Processor', () => {
       vi.spyOn(errorsModule, 'getMaxInMemoryBytes').mockReturnValue(mockLimit);
 
       // Case A: Storage-backed object exceeds in-memory limit
-      s3Storage.saveObject(
+      await s3Storage.saveObject(
         'uploads/large.dat',
         Buffer.from('placeholder'),
         'application/octet-stream',
@@ -486,7 +486,7 @@ describe('WP-32: Unified Shared Node Processor', () => {
 
     it('cleans up uploaded storage key on final attempt failure', async () => {
       const storageKey = 'uploads/failing_upload.csv';
-      s3Storage.saveObject(storageKey, Buffer.from('corrupt_data'), 'text/csv', 'failing_upload.csv');
+      await s3Storage.saveObject(storageKey, Buffer.from('corrupt_data'), 'text/csv', 'failing_upload.csv');
       expect(s3Storage.getObject(storageKey)).toBeDefined();
 
       const failingEngine: ConversionEnginePort = {

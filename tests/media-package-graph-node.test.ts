@@ -109,7 +109,7 @@ describe('media.package node execution', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'package-node-'));
         try {
           const key = `tests/media-package-node/${Date.now()}_${seq}_clip.mp4`;
-          s3Storage.saveObject(key, sourceClip(dir), 'video/mp4', 'clip.mp4', ARTIFACT_TTL_MS);
+          await s3Storage.saveObject(key, sourceClip(dir), 'video/mp4', 'clip.mp4', ARTIFACT_TTL_MS);
           const result = await processGraphNodeJob(
             nodeJob(
               {

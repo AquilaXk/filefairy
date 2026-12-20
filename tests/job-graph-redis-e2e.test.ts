@@ -29,9 +29,9 @@ function uniqueId(label: string): string {
   return `${label}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function saveCsvUpload(): string {
+async function saveCsvUpload(): Promise<string> {
   const key = `uploads/${uniqueId('graph-e2e')}/input.csv`;
-  s3Storage.saveObject(key, Buffer.from(CSV_INPUT), 'text/csv', 'input.csv', 60 * 60 * 1000);
+  await s3Storage.saveObject(key, Buffer.from(CSV_INPUT), 'text/csv', 'input.csv', 60 * 60 * 1000);
   return key;
 }
 
@@ -104,7 +104,7 @@ describe.skipIf(!REDIS_URL)('Job graph execution on a real Redis server', () => 
     const graph: JobGraph = {
       failurePolicy: 'fail_fast',
       nodes: {
-        in: { op: 'import.upload', storageKey: saveCsvUpload() },
+        in: { op: 'import.upload', storageKey: await saveCsvUpload() },
         b: { op: 'convert', input: 'in', targetFormat: 'json' },
         c: { op: 'convert', input: 'in', targetFormat: 'yaml' },
         d: { op: 'archive.create', input: ['b', 'c'], targetFormat: 'zip' },
@@ -139,7 +139,7 @@ describe.skipIf(!REDIS_URL)('Job graph execution on a real Redis server', () => 
 
   it('runs a 1-to-8 fan-out and fan-in with every node executed exactly once', async () => {
     const graphId = uniqueId('fanout');
-    const nodes: JobGraph['nodes'] = { in: { op: 'import.upload', storageKey: saveCsvUpload() } };
+    const nodes: JobGraph['nodes'] = { in: { op: 'import.upload', storageKey: await saveCsvUpload() } };
     const branches = Array.from({ length: FAN_OUT_WIDTH }, (_, i) => `branch_${i}`);
     for (const id of branches) nodes[id] = { op: 'convert', input: 'in', targetFormat: 'json' };
     nodes.bundle = { op: 'archive.create', input: branches, targetFormat: 'zip' };
@@ -168,7 +168,7 @@ describe.skipIf(!REDIS_URL)('Job graph execution on a real Redis server', () => 
     const graph: JobGraph = {
       failurePolicy: 'fail_fast',
       nodes: {
-        in: { op: 'import.upload', storageKey: saveCsvUpload() },
+        in: { op: 'import.upload', storageKey: await saveCsvUpload() },
         b: { op: 'convert', input: 'in', targetFormat: 'json' },
         out: { op: 'export.internal', input: 'b' },
       },

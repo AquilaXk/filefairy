@@ -1,11 +1,5 @@
 import { NextResponse } from 'next/server';
-import {
-  buildSitemapEntries,
-  renderSitemapUrlSet,
-  SITEMAP_CACHE_HEADERS,
-  sitemapChunkCount,
-  sitemapChunkEntries,
-} from '@/lib/sitemap';
+import { getSitemapChunkXml, SITEMAP_CACHE_HEADERS } from '@/lib/sitemap';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,13 +15,11 @@ export async function GET(_request: Request, context: ChunkRouteContext) {
   if (!match) {
     return new NextResponse('Not Found', { status: HTTP_NOT_FOUND, headers: { 'Content-Type': 'text/plain' } });
   }
-  const chunkIndex = Number(match[1]);
-  const entries = buildSitemapEntries();
-  const chunkCount = sitemapChunkCount(entries.length);
-  if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= chunkCount) {
+  const xml = getSitemapChunkXml(Number(match[1]));
+  if (xml === null) {
     return new NextResponse('Not Found', { status: HTTP_NOT_FOUND, headers: { 'Content-Type': 'text/plain' } });
   }
-  return new NextResponse(renderSitemapUrlSet(sitemapChunkEntries(entries, chunkIndex)), {
+  return new NextResponse(xml, {
     status: HTTP_OK,
     headers: SITEMAP_CACHE_HEADERS,
   });

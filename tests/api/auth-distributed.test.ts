@@ -278,7 +278,7 @@ describe('Phase 1: Distributed Auth, Zero-Heap API & Async MIME Sniffer', () => 
       // Save an ELF binary under a .docx storage key
       const key = `uploads/test_spoof_${Date.now()}_doc.docx`;
       const elfBytes = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]);
-      storageProvider.saveObject(key, elfBytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'doc.docx');
+      await storageProvider.saveObject(key, elfBytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'doc.docx');
 
       const req = new NextRequest('http://localhost:3000/api/v1/jobs', {
         method: 'POST',
@@ -312,7 +312,7 @@ describe('Phase 1: Distributed Auth, Zero-Heap API & Async MIME Sniffer', () => 
 
       // Save an empty 0-byte buffer under a .txt storage key
       const key = `uploads/test_empty_${Date.now()}_empty.txt`;
-      storageProvider.saveObject(key, Buffer.alloc(0), 'text/plain', 'empty.txt');
+      await storageProvider.saveObject(key, Buffer.alloc(0), 'text/plain', 'empty.txt');
 
       const req = new NextRequest('http://localhost:3000/api/v1/jobs', {
         method: 'POST',
@@ -347,7 +347,7 @@ describe('Phase 1: Distributed Auth, Zero-Heap API & Async MIME Sniffer', () => 
 
       const key = `uploads/valid_${Date.now()}_file.txt`;
       const validText = Buffer.from('Plain text valid document body in object storage');
-      storageProvider.saveObject(key, validText, 'text/plain', 'file.txt');
+      await storageProvider.saveObject(key, validText, 'text/plain', 'file.txt');
 
       const req = new NextRequest('http://localhost:3000/api/v1/jobs', {
         method: 'POST',

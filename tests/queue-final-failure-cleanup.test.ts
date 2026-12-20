@@ -52,7 +52,7 @@ async function expectInputDeleted(inputKey: string): Promise<void> {
 describe('a failure that cannot be retried is a final failure', () => {
   it('removes the uploaded input when a typed rejection ends the job on its first attempt', async () => {
     const inputKey = `uploads/final-failure-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
-    s3Storage.saveObject(inputKey, bombPng(OVER_LIMIT_SIDE, OVER_LIMIT_SIDE), 'image/png', 'bomb.png');
+    await s3Storage.saveObject(inputKey, bombPng(OVER_LIMIT_SIDE, OVER_LIMIT_SIDE), 'image/png', 'bomb.png');
     const queue = new Queue<ConversionJobData, ConversionJobResult>('final-failure-input');
     const worker = new Worker(queue, processConversionJob, { concurrency: 1 });
     attachInputCleanupOnCompletion(worker);
@@ -83,7 +83,7 @@ describe('a failure that cannot be retried is a final failure', () => {
 
   it('removes the input in the processor itself on the first attempt of a typed rejection', async () => {
     const inputKey = `uploads/final-failure-direct-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
-    s3Storage.saveObject(inputKey, bombPng(OVER_LIMIT_SIDE, OVER_LIMIT_SIDE), 'image/png', 'bomb.png');
+    await s3Storage.saveObject(inputKey, bombPng(OVER_LIMIT_SIDE, OVER_LIMIT_SIDE), 'image/png', 'bomb.png');
     const queue = new Queue<ConversionJobData, ConversionJobResult>('final-failure-direct');
     const job = await enqueueConversionJob(
       queue,
@@ -126,7 +126,7 @@ describe('a graph node fails its graph when a failure cannot be retried', () => 
 
   it('fails the node on the first attempt when the input is rejected for what it is', async () => {
     const key = `tests/final-failure/${Date.now()}_wrong.mp3`;
-    s3Storage.saveObject(key, Buffer.from('not a pdf'), 'audio/mpeg', 'wrong.mp3', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(key, Buffer.from('not a pdf'), 'audio/mpeg', 'wrong.mp3', ARTIFACT_TTL_MS);
     const failNode = vi.spyOn(graphScheduler, 'onNodeFailed').mockResolvedValue(undefined as never);
 
     await expect(processGraphNodeJob(mergeJob(key, 1), undefined, s3Storage)).rejects.toThrow(/cannot be converted to "pdf" for merging/);

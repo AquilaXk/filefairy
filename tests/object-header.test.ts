@@ -81,7 +81,7 @@ describe('readObjectHeader', () => {
   it('reads the header of an object on local disk the same way', async () => {
     const body = crypto.randomBytes(OBJECT_HEADER_BYTES + 100);
     const key = `uploads/local-${Date.now()}.bin`;
-    local.saveObject(key, body, 'application/octet-stream', 'local.bin', 60_000);
+    await local.saveObject(key, body, 'application/octet-stream', 'local.bin', 60_000);
     const header = await readObjectHeader(local, key);
     expect(header?.equals(body.subarray(0, OBJECT_HEADER_BYTES))).toBe(true);
     expect(await readObjectHeader(local, 'uploads/never-stored.bin')).toBeNull();

@@ -444,13 +444,13 @@ describe('a graph node that hits its deadline fails the graph', () => {
   const CSV = 'a,b\n1,2\n';
   let storageKey: string;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubEnv('REDIS_URL', '');
     vi.stubEnv('REDIS_HOST', '');
     vi.stubEnv('JOB_DEADLINE_BASE_MS_FREE', '100');
     vi.stubEnv('JOB_DEADLINE_MAX_MS_FREE', '400');
     storageKey = `uploads/graph-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.csv`;
-    s3Storage.saveObject(storageKey, Buffer.from(CSV), 'text/csv', 'in.csv');
+    await s3Storage.saveObject(storageKey, Buffer.from(CSV), 'text/csv', 'in.csv');
   });
 
   function startGraphWorker(engine: ConversionEnginePort) {

@@ -63,9 +63,9 @@ function csvFile(name = 'scores.csv', content: Buffer | string = CSV_BYTES): Fil
   return new File([new Uint8Array(bytes)], name, { type: 'text/csv' });
 }
 
-function saveUserCsv(userId: string, name = 'scores.csv', bytes: Buffer = CSV_BYTES, mimeType = 'text/csv'): string {
+async function saveUserCsv(userId: string, name = 'scores.csv', bytes: Buffer = CSV_BYTES, mimeType = 'text/csv'): Promise<string> {
   const key = `conversions/${userId}/${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${name}`;
-  storageProvider.saveObject(key, bytes, mimeType, name, 60_000);
+  await storageProvider.saveObject(key, bytes, mimeType, name, 60_000);
   createdKeys.push(key);
   return key;
 }
@@ -445,7 +445,7 @@ describe('POST /api/queue/jobs pre-quota validation and stored.release() cleanup
     });
 
     it('returns 404 before 429 on foreign storageKey and stores/reserves nothing', async () => {
-      const foreignKey = saveUserCsv(funded.userId, 'secret.csv');
+      const foreignKey = await saveUserCsv(funded.userId, 'secret.csv');
       const spies = spySideEffects();
       const res = await queueJobsPost(
         jsonReq(exhausted.apiKey, {
@@ -459,7 +459,7 @@ describe('POST /api/queue/jobs pre-quota validation and stored.release() cleanup
     });
 
     it('returns 400 spoofed_file before 429 on spoofed stored object', async () => {
-      const spoofedKey = saveUserCsv(exhausted.userId, 'fake.pdf', PE_HEADER, 'application/pdf');
+      const spoofedKey = await saveUserCsv(exhausted.userId, 'fake.pdf', PE_HEADER, 'application/pdf');
       const spies = spySideEffects();
       const res = await queueJobsPost(
         jsonReq(exhausted.apiKey, {
@@ -474,7 +474,7 @@ describe('POST /api/queue/jobs pre-quota validation and stored.release() cleanup
     });
 
     it('returns 413 before 429 on stored object exceeding plan file limit', async () => {
-      const key = saveUserCsv(exhausted.userId, 'big.csv');
+      const key = await saveUserCsv(exhausted.userId, 'big.csv');
       const real = await storageProvider.stat(key);
       vi.spyOn(storageProvider, 'stat').mockResolvedValue({ ...real!, size: PLAN_MAX_FILE_BYTES.free + 1 });
       const spies = spySideEffects();
@@ -621,7 +621,7 @@ describe('POST /api/queue/jobs pre-quota validation and stored.release() cleanup
     }
 
     it('calls stored.release() when local stored object is valid (200)', async () => {
-      const key = saveUserCsv(funded.userId, 'valid.csv');
+      const key = await saveUserCsv(funded.userId, 'valid.csv');
       const releaseSpy = spyStoredObject(key, (obj) => obj);
 
       const res = await queueJobsPost(
@@ -636,7 +636,7 @@ describe('POST /api/queue/jobs pre-quota validation and stored.release() cleanup
     });
 
     it('calls stored.release() when local stored object fails spoof check (400)', async () => {
-      const key = saveUserCsv(funded.userId, 'fake.pdf', PE_HEADER, 'application/pdf');
+      const key = await saveUserCsv(funded.userId, 'fake.pdf', PE_HEADER, 'application/pdf');
       const releaseSpy = spyStoredObject(key, (obj) => obj);
 
       const res = await queueJobsPost(
@@ -652,7 +652,7 @@ describe('POST /api/queue/jobs pre-quota validation and stored.release() cleanup
     });
 
     it('calls stored.release() when local stored object buffer and filePath are unavailable (400)', async () => {
-      const key = saveUserCsv(funded.userId, 'missing_bytes.csv');
+      const key = await saveUserCsv(funded.userId, 'missing_bytes.csv');
       const releaseSpy = spyStoredObject(key, (obj) => ({
         ...obj,
         filePath: undefined,

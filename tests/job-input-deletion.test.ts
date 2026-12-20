@@ -63,9 +63,9 @@ async function sweepAfterGrace(): Promise<number> {
   return sweepRetention(s3Storage, afterGrace());
 }
 
-function storeUpload(label: string): string {
+async function storeUpload(label: string): Promise<string> {
   const key = `uploads/input-deletion-${label}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.csv`;
-  s3Storage.saveObject(key, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'scores.csv');
+  await s3Storage.saveObject(key, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'scores.csv');
   storedKeys.push(key);
   return key;
 }
@@ -84,7 +84,7 @@ function jobData(storageKey: string): ConversionJobData {
 
 describe('the input of a single job', () => {
   it('stays while a retry is pending and goes with the final failed attempt', async () => {
-    const key = storeUpload('retry');
+    const key = await storeUpload('retry');
     const queue = new Queue<ConversionJobData, ConversionJobResult>('input-deletion-retry');
     const job = await enqueueConversionJob(queue, 'convert', jobData(key), { attempts: ATTEMPTS }, {});
     vi.spyOn(dispatchEngine, 'convert').mockRejectedValue(new Error('disk hiccup'));
@@ -103,7 +103,7 @@ describe('the input of a single job', () => {
   });
 
   it('goes when the job is cancelled before it ran', async () => {
-    const key = storeUpload('cancel');
+    const key = await storeUpload('cancel');
     const queue = new Queue<ConversionJobData, ConversionJobResult>('input-deletion-cancel');
     attachJobCancellationListeners(queue);
     const job = await enqueueConversionJob(queue, 'convert', jobData(key), { attempts: ATTEMPTS }, {});
@@ -121,7 +121,7 @@ describe('the input of a single job', () => {
 
   it('keeps an owner\'s earlier output that was chained as the input of a cancelled job', async () => {
     const key = `conversions/user-1/${Date.now()}_chained.csv`;
-    s3Storage.saveObject(key, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'chained.csv');
+    await s3Storage.saveObject(key, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'chained.csv');
     storedKeys.push(key);
     const queue = new Queue<ConversionJobData, ConversionJobResult>('input-deletion-chained');
     attachJobCancellationListeners(queue);
@@ -161,7 +161,7 @@ describe('the uploaded input of a graph', () => {
   }
 
   it('is kept while a node can still read it and goes when the graph completes', async () => {
-    const key = storeUpload('graph-complete');
+    const key = await storeUpload('graph-complete');
     const scheduler = new InMemoryGraphScheduler();
     const graphId = newGraphId();
     await withGraphInputsHeld(graphId, twoNodes(key).nodes, () => scheduler.initGraph(graphId, sealGraph(graphId, twoNodes(key))));
@@ -179,7 +179,7 @@ describe('the uploaded input of a graph', () => {
   });
 
   it('goes when a node fails the graph', async () => {
-    const key = storeUpload('graph-failed');
+    const key = await storeUpload('graph-failed');
     const scheduler = new InMemoryGraphScheduler();
     const graphId = newGraphId();
     await withGraphInputsHeld(graphId, twoNodes(key).nodes, () => scheduler.initGraph(graphId, sealGraph(graphId, twoNodes(key))));
@@ -192,7 +192,7 @@ describe('the uploaded input of a graph', () => {
   });
 
   it('goes when the graph is cancelled', async () => {
-    const key = storeUpload('graph-cancelled');
+    const key = await storeUpload('graph-cancelled');
     const scheduler = new InMemoryGraphScheduler();
     const graphId = newGraphId();
     await withGraphInputsHeld(graphId, twoNodes(key).nodes, () => scheduler.initGraph(graphId, sealGraph(graphId, twoNodes(key))));
@@ -204,7 +204,7 @@ describe('the uploaded input of a graph', () => {
   });
 
   it('is held from the moment its upload node runs when the start of the graph gave its hold up, until the graph ends', async () => {
-    const key = storeUpload('graph-late');
+    const key = await storeUpload('graph-late');
     const graphId = newGraphId();
     const graph = sealGraph(graphId, twoNodes(key));
     await expect(
@@ -225,7 +225,7 @@ describe('the uploaded input of a graph', () => {
   });
 
   it('is kept by a graph that never held it, to its own lifetime', async () => {
-    const key = storeUpload('graph-unheld');
+    const key = await storeUpload('graph-unheld');
     const scheduler = new InMemoryGraphScheduler();
     const graphId = newGraphId();
     await scheduler.initGraph(graphId, sealGraph(graphId, twoNodes(key)));
@@ -238,7 +238,7 @@ describe('the uploaded input of a graph', () => {
 
   it('leaves an owner\'s earlier output used as the graph input alone', async () => {
     const key = `results/some-job/${Date.now()}_earlier.csv`;
-    s3Storage.saveObject(key, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'earlier.csv');
+    await s3Storage.saveObject(key, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'earlier.csv');
     storedKeys.push(key);
     const scheduler = new InMemoryGraphScheduler();
     const graphId = newGraphId();
@@ -330,7 +330,7 @@ describe('an upload that several jobs convert to different formats', () => {
   }
 
   it('converts for every job, one after the other and at the same time, and goes after the last one ends', async () => {
-    const key = storeUpload('shared');
+    const key = await storeUpload('shared');
     const queue = new Queue<ConversionJobData, ConversionJobResult>('input-deletion-shared');
     const worker = new EventEmitter();
     attachInputCleanupOnCompletion(worker as never);
@@ -360,7 +360,7 @@ describe('an upload that several jobs convert to different formats', () => {
 
   it('starts the grace period again whenever a later job ends, so an upload is never deleted sooner than the rule says', async () => {
     const MINUTE_MS = 60_000;
-    const key = storeUpload('grace-restart');
+    const key = await storeUpload('grace-restart');
     const start = Date.now();
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
@@ -392,7 +392,7 @@ describe('an upload that several jobs convert to different formats', () => {
   });
 
   it('stays to its own lifetime when a job that held it could not be queued', async () => {
-    const key = storeUpload('unqueued');
+    const key = await storeUpload('unqueued');
     await expect(withInputHeld(key, 'job-unqueued', () => Promise.reject(new Error('queue down')))).rejects.toThrow('queue down');
 
     expect(await sweepAfterGrace()).toBe(0);
@@ -400,7 +400,7 @@ describe('an upload that several jobs convert to different formats', () => {
   });
 
   it('is not freed for the other job when the end of one job is reported twice', async () => {
-    const key = storeUpload('twice');
+    const key = await storeUpload('twice');
     expect(await holdResultForJob(key, 'job-a')).toBe(true);
     expect(await holdResultForJob(key, 'job-b')).toBe(true);
 
@@ -459,13 +459,13 @@ describe('immediate cleanup of staged sync and tool uploads', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     // Order A: worker releases its hold before staged input cleanup runs.
-    const releaseFirstKey = storeUpload('release-before-remove');
+    const releaseFirstKey = await storeUpload('release-before-remove');
     expect(await holdResultForJob(releaseFirstKey, 'sync-job-a')).toBe(true);
     await releaseResultHold(releaseFirstKey, 'sync-job-a');
     await removeStagedInput(s3Storage, releaseFirstKey);
 
     // Order B: staged input cleanup forgets the record before the worker's completed callback releases its hold.
-    const removeFirstKey = storeUpload('remove-before-release');
+    const removeFirstKey = await storeUpload('remove-before-release');
     expect(await holdResultForJob(removeFirstKey, 'sync-job-b')).toBe(true);
     await removeStagedInput(s3Storage, removeFirstKey);
     await releaseResultHold(removeFirstKey, 'sync-job-b');
@@ -480,7 +480,7 @@ describe('immediate cleanup of staged sync and tool uploads', () => {
 
   it('forgets the retention record of a registered upload cleaned up by cleanupQueuedToolUploads', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const key = storeUpload('tool-registered');
+    const key = await storeUpload('tool-registered');
     await registerCompletedUpload(s3Storage, key);
     expect(await getRetentionLedger().get(key)).toBeDefined();
 

@@ -360,7 +360,7 @@ describe('WP-30: Job Graph Schema, Kahn Topological Sort, Validation & Linear Ad
 
       // Staging object in S3
       const fakeCsv = Buffer.from('id,name\n1,Alice\n2,Bob');
-      const staged = s3Storage.saveObject(`uploads/${user.id}/data.csv`, fakeCsv, 'text/csv', 'data.csv', 3600000);
+      const staged = await s3Storage.saveObject(`uploads/${user.id}/data.csv`, fakeCsv, 'text/csv', 'data.csv', 3600000);
 
       const jobGraph: JobGraph = {
         nodes: {
@@ -397,7 +397,7 @@ describe('WP-30: Job Graph Schema, Kahn Topological Sort, Validation & Linear Ad
       const { user, key } = await createTestUserWithKey({ tier: 'paid' });
 
       const fakeCsv = Buffer.from('id,val\n1,100');
-      const staged = s3Storage.saveObject(`uploads/${user.id}/cyclic.csv`, fakeCsv, 'text/csv', 'cyclic.csv', 3600000);
+      const staged = await s3Storage.saveObject(`uploads/${user.id}/cyclic.csv`, fakeCsv, 'text/csv', 'cyclic.csv', 3600000);
 
       const cyclicGraph: JobGraph = {
         nodes: {
@@ -432,7 +432,7 @@ describe('WP-30: Job Graph Schema, Kahn Topological Sort, Validation & Linear Ad
       const { user, key } = await createTestUserWithKey({ tier: 'paid' });
 
       const fakeMp3 = Buffer.from('RIFF1234WAVEfmt ');
-      const staged = s3Storage.saveObject(`uploads/${user.id}/song.mp3`, fakeMp3, 'audio/mpeg', 'song.mp3', 3600000);
+      const staged = await s3Storage.saveObject(`uploads/${user.id}/song.mp3`, fakeMp3, 'audio/mpeg', 'song.mp3', 3600000);
 
       const incompatibleGraph: JobGraph = {
         nodes: {

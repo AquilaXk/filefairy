@@ -92,10 +92,10 @@ describe.skipIf(toolsMissing)('POST /api/v1/convert with an encrypted PDF', () =
 });
 
 describe.skipIf(toolsMissing)('a queued watermark, merge or unlock node on an encrypted PDF', () => {
-  function seed(name: string, buffer: Buffer): string {
+  async function seed(name: string, buffer: Buffer): Promise<string> {
     counter += 1;
     const key = `tests/pdf-encryption-routes/${Date.now()}_${counter}_${name}`;
-    s3Storage.saveObject(key, buffer, 'application/pdf', name, ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(key, buffer, 'application/pdf', name, ARTIFACT_TTL_MS);
     return key;
   }
 
@@ -176,37 +176,37 @@ describe.skipIf(toolsMissing)('a queued watermark, merge or unlock node on an en
   });
 
   it('fails a pdf.watermark node once with failedStatus 422 and PdfPasswordRequiredError when a user password is needed', async () => {
-    const key = seed('locked.pdf', qpdfEncrypt(await plainPdf(), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD }));
+    const key = await seed('locked.pdf', qpdfEncrypt(await plainPdf(), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD }));
     const body = await failedJob(watermarkNode(), [key]);
     expect(body).toMatchObject({ status: 'failed', attemptsMade: 1, failedStatus: HTTP_UNPROCESSABLE, failedCode: 'PdfPasswordRequiredError' });
   });
 
   it('fails a pdf.watermark node on an owner-restricted file once with PdfPermissionDeniedError and a hint', async () => {
-    const key = seed('restricted.pdf', qpdfEncrypt(await plainPdf(), { variant: RC4_128, userPassword: '', ownerPassword: OWNER_PASSWORD, modify: 'none' }));
+    const key = await seed('restricted.pdf', qpdfEncrypt(await plainPdf(), { variant: RC4_128, userPassword: '', ownerPassword: OWNER_PASSWORD, modify: 'none' }));
     const body = await failedJob(watermarkNode(), [key]);
     expect(body).toMatchObject({ status: 'failed', attemptsMade: 1, failedStatus: HTTP_UNPROCESSABLE, failedCode: 'PdfPermissionDeniedError' });
     expect(String(body.failedReason)).toMatch(/confirmEditRights/);
   });
 
   it('fails a merge node with an input that needs a user password once with failedStatus 422', async () => {
-    const encrypted = seed('locked.pdf', qpdfEncrypt(await plainPdf(['Locked']), { variant: RC4_128, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD }));
-    const open = seed('open.pdf', await plainPdf(['Open']));
+    const encrypted = await seed('locked.pdf', qpdfEncrypt(await plainPdf(['Locked']), { variant: RC4_128, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD }));
+    const open = await seed('open.pdf', await plainPdf(['Open']));
     const body = await failedJob({ op: 'merge', targetFormat: 'pdf' }, [open, encrypted]);
     expect(body).toMatchObject({ status: 'failed', attemptsMade: 1, failedStatus: HTTP_UNPROCESSABLE, failedCode: 'PdfPasswordRequiredError' });
   });
 
   it('fails a pdf.unlock node on a file with a user password once with failedStatus 422', async () => {
-    const key = seed('locked.pdf', qpdfEncrypt(await plainPdf(), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD }));
+    const key = await seed('locked.pdf', qpdfEncrypt(await plainPdf(), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD }));
     const body = await failedJob({ op: 'pdf.unlock', options: { confirmEditRights: true } }, [key]);
     expect(body).toMatchObject({ status: 'failed', failedStatus: HTTP_UNPROCESSABLE, failedCode: 'PdfPasswordRequiredError' });
   });
 
   it('watermarks with node options password, and with a confirmation on an owner-restricted file', async () => {
-    const userKey = seed('user.pdf', qpdfEncrypt(await plainPdf(['User body']), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD }));
+    const userKey = await seed('user.pdf', qpdfEncrypt(await plainPdf(['User body']), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD }));
     const viaPassword = await runNode(watermarkNode({ password: USER_PASSWORD }), [userKey]);
     expect(pdftotext(viaPassword)).toContain('MARK');
 
-    const restrictedKey = seed('restricted.pdf', qpdfEncrypt(await plainPdf(['Restricted body']), { variant: RC4_128, userPassword: '', ownerPassword: OWNER_PASSWORD, modify: 'none' }));
+    const restrictedKey = await seed('restricted.pdf', qpdfEncrypt(await plainPdf(['Restricted body']), { variant: RC4_128, userPassword: '', ownerPassword: OWNER_PASSWORD, modify: 'none' }));
     const viaConfirm = await runNode(watermarkNode({ confirmEditRights: true }), [restrictedKey]);
     expect(pdftotext(viaConfirm)).toContain('MARK');
     expect(pdftotext(viaConfirm)).toContain('Restricted body');
@@ -214,8 +214,8 @@ describe.skipIf(toolsMissing)('a queued watermark, merge or unlock node on an en
   });
 
   it('merges with the passwords of the encrypted inputs, in input order, and with a confirmation', async () => {
-    const locked = seed('locked.pdf', qpdfEncrypt(await plainPdf(['Locked body']), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD, modify: 'none' }));
-    const open = seed('open.pdf', await plainPdf(['Open body']));
+    const locked = await seed('locked.pdf', qpdfEncrypt(await plainPdf(['Locked body']), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD, modify: 'none' }));
+    const open = await seed('open.pdf', await plainPdf(['Open body']));
     const merged = await runNode(
       { op: 'merge', targetFormat: 'pdf', input: ['upa', 'upb'], options: { passwords: [USER_PASSWORD, null], confirmEditRights: true } },
       [locked, open],
@@ -228,15 +228,15 @@ describe.skipIf(toolsMissing)('a queued watermark, merge or unlock node on an en
   });
 
   it('unlocks with a pdf.unlock node and stores a PDF qpdf reports as unencrypted', async () => {
-    const key = seed('restricted.pdf', qpdfEncrypt(await plainPdf(['Unlock me']), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD, modify: 'none' }));
+    const key = await seed('restricted.pdf', qpdfEncrypt(await plainPdf(['Unlock me']), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD, modify: 'none' }));
     const out = await runNode({ op: 'pdf.unlock', options: { password: USER_PASSWORD, confirmEditRights: true } }, [key]);
     expect(qpdfEncryptionReport(out).encrypted).toBe(false);
     expect(pdftotext(out)).toContain('Unlock me');
   });
 
   it('runs a node whose passwords were sealed for the queue, which holds no plaintext password', async () => {
-    const locked = seed('sealed.pdf', qpdfEncrypt(await plainPdf(['Sealed body']), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD }));
-    const open = seed('plain.pdf', await plainPdf(['Plain body']));
+    const locked = await seed('sealed.pdf', qpdfEncrypt(await plainPdf(['Sealed body']), { variant: AES_256, userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD }));
+    const open = await seed('plain.pdf', await plainPdf(['Plain body']));
     const merged = await runNode(
       { op: 'merge', targetFormat: 'pdf', input: ['upa', 'upb'], options: { passwords: [USER_PASSWORD, null] } },
       [locked, open],
@@ -260,7 +260,7 @@ describe.skipIf(toolsMissing)('a pdf.protect node on an encrypted PDF', () => {
     counter += 1;
     const key = `tests/pdf-encryption-routes/${Date.now()}_${counter}_restricted.pdf`;
     const bytes = qpdfEncrypt(await plainPdf(['Restricted body']), { variant: AES_256, userPassword: '', ownerPassword: OWNER_PASSWORD, modify: 'none' });
-    s3Storage.saveObject(key, bytes, 'application/pdf', 'restricted.pdf', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(key, bytes, 'application/pdf', 'restricted.pdf', ARTIFACT_TTL_MS);
     return key;
   };
 
@@ -335,10 +335,10 @@ describe.skipIf(toolsMissing)('merge passwords follow the input nodes, not the f
   const FIRST_PASSWORD = 'first-node-password';
   const SECOND_PASSWORD = 'second-node-password';
 
-  function seedPdf(name: string, buffer: Buffer): string {
+  async function seedPdf(name: string, buffer: Buffer): Promise<string> {
     counter += 1;
     const key = `tests/pdf-encryption-routes/${Date.now()}_${counter}_${name}`;
-    s3Storage.saveObject(key, buffer, 'application/pdf', name, ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(key, buffer, 'application/pdf', name, ARTIFACT_TTL_MS);
     return key;
   }
 
@@ -366,9 +366,9 @@ describe.skipIf(toolsMissing)('merge passwords follow the input nodes, not the f
   it('gives every artifact of a multi-output upstream node that node\'s password', async () => {
     const lock = async (text: string, password: string) =>
       qpdfEncrypt(await plainPdf([text]), { variant: AES_256, userPassword: password, ownerPassword: OWNER_PASSWORD });
-    const a1 = seedPdf('a1.pdf', await lock('Alpha one', FIRST_PASSWORD));
-    const a2 = seedPdf('a2.pdf', await lock('Alpha two', FIRST_PASSWORD));
-    const b1 = seedPdf('b1.pdf', await lock('Beta one', SECOND_PASSWORD));
+    const a1 = await seedPdf('a1.pdf', await lock('Alpha one', FIRST_PASSWORD));
+    const a2 = await seedPdf('a2.pdf', await lock('Alpha two', FIRST_PASSWORD));
+    const b1 = await seedPdf('b1.pdf', await lock('Beta one', SECOND_PASSWORD));
     const merged = await runMerge(
       { op: 'merge', targetFormat: 'pdf', input: ['upa', 'upb'], options: { passwords: [FIRST_PASSWORD, SECOND_PASSWORD] } },
       [a1, a2, b1],
@@ -380,8 +380,8 @@ describe.skipIf(toolsMissing)('merge passwords follow the input nodes, not the f
   });
 
   it('answers a typed 422 when the list has another length than the inputs', async () => {
-    const a1 = seedPdf('a1.pdf', await plainPdf(['A']));
-    const b1 = seedPdf('b1.pdf', await plainPdf(['B']));
+    const a1 = await seedPdf('a1.pdf', await plainPdf(['A']));
+    const b1 = await seedPdf('b1.pdf', await plainPdf(['B']));
     for (const passwords of [[FIRST_PASSWORD], [FIRST_PASSWORD, null, SECOND_PASSWORD]]) {
       const run = runMerge({ op: 'merge', targetFormat: 'pdf', input: ['upa', 'upb'], options: { passwords } }, [a1, b1], { upa: [a1], upb: [b1] });
       await expect(run).rejects.toMatchObject({ name: 'PdfPasswordListError', status: HTTP_UNPROCESSABLE });
@@ -390,7 +390,7 @@ describe.skipIf(toolsMissing)('merge passwords follow the input nodes, not the f
 
   it('answers 422 at graph submission when the list does not match the inputs', async () => {
     const { headers } = await apiKeyHeaders();
-    s3Storage.saveObject('uploads/enc571-merge.pdf', Buffer.from('%PDF-1.4'), 'application/pdf', 'enc571-merge.pdf');
+    await s3Storage.saveObject('uploads/enc571-merge.pdf', Buffer.from('%PDF-1.4'), 'application/pdf', 'enc571-merge.pdf');
     const res = await createJobPost(
       new NextRequest(`${BASE_URL}/api/v1/jobs`, {
         method: 'POST',
@@ -457,7 +457,7 @@ describe.skipIf(toolsMissing)('a sealed pdf.protect node', () => {
   it('protects the PDF with the sealed passwords, in the nested and the flat form', async () => {
     counter += 1;
     const key = `tests/pdf-encryption-routes/${Date.now()}_${counter}_plain.pdf`;
-    s3Storage.saveObject(key, await plainPdf(['Sealed protect body']), 'application/pdf', 'plain.pdf', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(key, await plainPdf(['Sealed protect body']), 'application/pdf', 'plain.pdf', ARTIFACT_TTL_MS);
     const { processGraphNodeJob } = await import('../src/lib/queue/graph/node-executor');
     for (const options of [
       { protect: { userPassword: USER_PASSWORD, ownerPassword: OWNER_PASSWORD, keyLength: 256 } },
@@ -489,7 +489,7 @@ describe.skipIf(toolsMissing)('a sealed pdf.protect node', () => {
 describe('graph submission validation of the new options', () => {
   async function submit(nodeOptions: Record<string, unknown>, op = 'pdf.watermark'): Promise<Response> {
     const { headers } = await apiKeyHeaders();
-    s3Storage.saveObject('uploads/enc571-input.pdf', Buffer.from('%PDF-1.4'), 'application/pdf', 'enc571-input.pdf');
+    await s3Storage.saveObject('uploads/enc571-input.pdf', Buffer.from('%PDF-1.4'), 'application/pdf', 'enc571-input.pdf');
     return createJobPost(
       new NextRequest(`${BASE_URL}/api/v1/jobs`, {
         method: 'POST',

@@ -345,6 +345,17 @@ conversionQueue.getJob = async (id: string) => {
   return results.find(Boolean);
 };
 
+const origConversionQueueGetJobWaitSnapshot = conversionQueue.getJobWaitSnapshot?.bind(conversionQueue);
+if (origConversionQueueGetJobWaitSnapshot) {
+  conversionQueue.getJobWaitSnapshot = async (id: string) => {
+    const results = await Promise.all([
+      origConversionQueueGetJobWaitSnapshot(id),
+      ...Object.values(resourceQueues).map((q) => q.getJobWaitSnapshot?.(id)),
+    ]);
+    return results.find(Boolean);
+  };
+}
+
 const origConversionQueueCancelJob = conversionQueue.cancelJob.bind(conversionQueue);
 conversionQueue.cancelJob = async (id: string, reason?: string) => {
   const cancelled = await Promise.all([

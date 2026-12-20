@@ -173,7 +173,7 @@ describe('queued jobs convert every page for a free owner as for a pro owner', (
 
   it('a graph convert node converts every page for a free owner as for a pro owner', async () => {
     const key = `tests/page-cap/${Date.now()}_many.tif`;
-    s3Storage.saveObject(key, manyPages(), 'image/tiff', 'many.tif', ONE_HOUR_MS);
+    await s3Storage.saveObject(key, manyPages(), 'image/tiff', 'many.tif', ONE_HOUR_MS);
     const nodeJob = (userId: string): Job<ConversionJobData, ConversionJobResult> => {
       const graphId = `g_cap_${Date.now()}_${Math.random().toString(36).slice(2)}`;
       return {

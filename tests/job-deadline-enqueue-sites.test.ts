@@ -250,7 +250,7 @@ describe('each route leaves a job with its tier deadline', () => {
 
   it('POST /api/queue/jobs sizes a stored input from the stored object, not from the client-declared fileSize', async () => {
     const storageKey = `uploads/${users.free}/big.csv`;
-    s3Storage.saveObject(storageKey, Buffer.alloc(5 * MIB, 0x61), 'text/csv', 'big.csv');
+    await s3Storage.saveObject(storageKey, Buffer.alloc(5 * MIB, 0x61), 'text/csv', 'big.csv');
     const res = await queueJobsRoute(
       jsonRequest('/api/queue/jobs', 'free', { filename: 'big.csv', targetFormat: 'json', storageKey, fileSize: 1 })
     );
@@ -294,7 +294,7 @@ describe('each route leaves a job with its tier deadline', () => {
 
   it('POST /api/v1/jobs gives each node of a graph the maximum of the owner tier: its input size is not known yet', async () => {
     const storageKey = `uploads/${users.paid}/graph.csv`;
-    s3Storage.saveObject(storageKey, Buffer.from(CSV_INPUT), 'text/csv', 'graph.csv');
+    await s3Storage.saveObject(storageKey, Buffer.from(CSV_INPUT), 'text/csv', 'graph.csv');
     const res = await v1JobsRoute(
       jsonRequest('/api/v1/jobs', 'paid', {
         graph: {

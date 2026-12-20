@@ -117,7 +117,7 @@ describe('HTTP header security guards', () => {
     apiHeaders = { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json' };
     sessionHeaders = { Cookie: `easyconvert_session=${createSessionToken(user)}`, 'Content-Type': 'application/json' };
     storageKey = `uploads/${user.id}/guard.csv`;
-    s3Storage.saveObject(storageKey, Buffer.from('a,b\n1,2\n'), 'text/csv', 'guard.csv');
+    await s3Storage.saveObject(storageKey, Buffer.from('a,b\n1,2\n'), 'text/csv', 'guard.csv');
     initGraph = vi.spyOn(graphScheduler, 'initGraph');
   });
 

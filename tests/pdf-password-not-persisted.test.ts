@@ -245,7 +245,7 @@ describe.skipIf(toolsMissing)('the passwords a PDF is protected with are never s
 
   it('seals them in the stored graph and the queued node job, in the nested and the flat form of a pdf.protect node', async () => {
     const headers = await apiKeyHeaders();
-    s3Storage.saveObject('uploads/protect-graph.pdf', Buffer.from('%PDF-1.4'), 'application/pdf', 'protect-graph.pdf');
+    await s3Storage.saveObject('uploads/protect-graph.pdf', Buffer.from('%PDF-1.4'), 'application/pdf', 'protect-graph.pdf');
     const graph = {
       nodes: {
         src: { op: 'import.upload', storageKey: 'uploads/protect-graph.pdf' },
@@ -289,7 +289,7 @@ describe('the password of a graph node is sealed in the stored graph and in the 
 
   it('keeps node passwords out of graph state, node job data and the status response', async () => {
     const headers = await apiKeyHeaders();
-    s3Storage.saveObject('uploads/canary-graph.pdf', Buffer.from('%PDF-1.4'), 'application/pdf', 'canary-graph.pdf');
+    await s3Storage.saveObject('uploads/canary-graph.pdf', Buffer.from('%PDF-1.4'), 'application/pdf', 'canary-graph.pdf');
     const graph = {
       nodes: {
         src: { op: 'import.upload', storageKey: 'uploads/canary-graph.pdf' },

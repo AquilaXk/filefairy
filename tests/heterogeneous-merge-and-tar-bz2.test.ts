@@ -74,9 +74,9 @@ describe('Heterogeneous PDF merge and tar.bz2 archive/create', () => {
     const k1 = `intermediate/${graphId}/n1/0_cover.png`;
     const k2 = `intermediate/${graphId}/n2/0_notes.txt`;
     const k3 = `intermediate/${graphId}/n3/0_body.pdf`;
-    s3Storage.saveObject(k1, pngBuf, 'image/png', 'cover.png', ARTIFACT_TTL_MS);
-    s3Storage.saveObject(k2, txtBuf, 'text/plain', 'notes.txt', ARTIFACT_TTL_MS);
-    s3Storage.saveObject(k3, pdfBuf, 'application/pdf', 'body.pdf', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(k1, pngBuf, 'image/png', 'cover.png', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(k2, txtBuf, 'text/plain', 'notes.txt', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(k3, pdfBuf, 'application/pdf', 'body.pdf', ARTIFACT_TTL_MS);
 
     const job = makeNodeJob(
       graphId,
@@ -111,8 +111,8 @@ describe('Heterogeneous PDF merge and tar.bz2 archive/create', () => {
     const graphId = `g_het_bad_${Date.now()}`;
     const k1 = `intermediate/${graphId}/a/0_clip.mp3`;
     const k2 = `intermediate/${graphId}/b/0_doc.pdf`;
-    s3Storage.saveObject(k1, Buffer.from('ID3fakeaudio'), 'audio/mpeg', 'clip.mp3', ARTIFACT_TTL_MS);
-    s3Storage.saveObject(k2, await makeSimplePdf('ok'), 'application/pdf', 'doc.pdf', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(k1, Buffer.from('ID3fakeaudio'), 'audio/mpeg', 'clip.mp3', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(k2, await makeSimplePdf('ok'), 'application/pdf', 'doc.pdf', ARTIFACT_TTL_MS);
 
     const job = makeNodeJob(graphId, 'm', { op: 'merge', input: ['a', 'b'], targetFormat: 'pdf' }, [k1, k2]);
     await expect(processGraphNodeJob(job, undefined, s3Storage)).rejects.toBeInstanceOf(ConversionFailedError);
@@ -140,8 +140,8 @@ describe('Heterogeneous PDF merge and tar.bz2 archive/create', () => {
     const k2 = `intermediate/${graphId}/b/0_data.json`;
     const helloBytes = Buffer.from('Hello tar.bz2 world!\n', 'utf-8');
     const jsonBytes = Buffer.from('{"ok":true,"items":[1,2,3]}\n', 'utf-8');
-    s3Storage.saveObject(k1, helloBytes, 'text/plain', 'hello.txt', ARTIFACT_TTL_MS);
-    s3Storage.saveObject(k2, jsonBytes, 'application/json', 'data.json', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(k1, helloBytes, 'text/plain', 'hello.txt', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(k2, jsonBytes, 'application/json', 'data.json', ARTIFACT_TTL_MS);
 
     const job = makeNodeJob(
       graphId,

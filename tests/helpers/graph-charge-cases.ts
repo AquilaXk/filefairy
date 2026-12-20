@@ -49,28 +49,28 @@ const WEBHOOK = { webhookUrl: 'https://hooks.example.com/graph', webhookSecret: 
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-function saveUpload(name: string, content: string | Buffer, mimeType: string): string {
+async function saveUpload(name: string, content: string | Buffer, mimeType: string): Promise<string> {
   const key = `uploads/graph-charge-${crypto.randomBytes(6).toString('hex')}/${name}`;
-  s3Storage.saveObject(key, Buffer.from(content), mimeType, name, 60 * 60 * 1000);
+  await s3Storage.saveObject(key, Buffer.from(content), mimeType, name, 60 * 60 * 1000);
   return key;
 }
 
-function csvUpload(name = 'scores.csv', content = CSV) {
-  return { op: 'import.upload', storageKey: saveUpload(name, content, 'text/csv') } as const;
+async function csvUpload(name = 'scores.csv', content = CSV) {
+  return { op: 'import.upload', storageKey: await saveUpload(name, content, 'text/csv') } as const;
 }
 
 /** A small picture of one colour, as an upload a thumbnail node reads. */
 async function pngUpload(name: string, colour: string) {
   const picture = await sharp({ create: { width: 64, height: 48, channels: 3, background: colour } }).png().toBuffer();
-  return { op: 'import.upload', storageKey: saveUpload(name, picture, 'image/png') } as const;
+  return { op: 'import.upload', storageKey: await saveUpload(name, picture, 'image/png') } as const;
 }
 
-function notAPngUpload() {
-  return { op: 'import.upload', storageKey: saveUpload('picture.png', NOT_A_PNG, 'image/png') } as const;
+async function notAPngUpload() {
+  return { op: 'import.upload', storageKey: await saveUpload('picture.png', NOT_A_PNG, 'image/png') } as const;
 }
 
 /** A file that passes the route's check of its signature and fails when it is decoded. */
-function undecodablePngUpload() {
+async function undecodablePngUpload() {
   return saveUpload('picture.png', Buffer.concat([PNG_SIGNATURE, Buffer.from(NOT_A_PNG)]), 'image/png');
 }
 
@@ -98,7 +98,7 @@ function newGraphId(): string {
 async function csvArchiveUpload(count: number) {
   const zip = new JSZip();
   for (let i = 1; i <= count; i++) zip.file(`part-${i}.csv`, CSV);
-  return { op: 'import.upload', storageKey: saveUpload('parts.zip', await zip.generateAsync({ type: 'nodebuffer' }), 'application/zip') } as const;
+  return { op: 'import.upload', storageKey: await saveUpload('parts.zip', await zip.generateAsync({ type: 'nodebuffer' }), 'application/zip') } as const;
 }
 
 /** The seal error `open` throws; fails when it throws none or another error. */
@@ -201,21 +201,21 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
     await queued.ended(expectedStatus);
   }
 
-  const importAndConvert = (): SubmittedGraph => ({ failurePolicy: 'fail_fast', nodes: { up: csvUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'json' } } });
+  const importAndConvert = async (): Promise<SubmittedGraph> => ({ failurePolicy: 'fail_fast', nodes: { up: await csvUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'json' } } });
 
   it('charges nothing for a graph whose conversion fails after its import completed', async () => {
-    await runGraph({ failurePolicy: 'fail_fast', nodes: { up: notAPngUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'jpg' } } }, 'failed', 0);
+    await runGraph({ failurePolicy: 'fail_fast', nodes: { up: await notAPngUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'jpg' } } }, 'failed', 0);
   }, GRAPH_TIMEOUT_MS + 10_000);
 
   it('charges an import.upload node and a convert node one unit', async () => {
-    await runGraph(importAndConvert(), 'completed', 1);
+    await runGraph(await importAndConvert(), 'completed', 1);
   }, GRAPH_TIMEOUT_MS + 10_000);
 
   it('charges an import.upload node, a convert node and an export.internal node one unit', async () => {
     await runGraph(
       {
         failurePolicy: 'fail_fast',
-        nodes: { up: csvUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'json' }, out: { op: 'export.internal', input: 'conv' } },
+        nodes: { up: await csvUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'json' }, out: { op: 'export.internal', input: 'conv' } },
       },
       'completed',
       1
@@ -226,7 +226,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
     await runGraph(
       {
         failurePolicy: 'fail_fast',
-        nodes: { first: csvUpload('first.csv'), second: csvUpload('second.csv'), conv: { op: 'convert', input: ['first', 'second'], targetFormat: 'json' } },
+        nodes: { first: await csvUpload('first.csv'), second: await csvUpload('second.csv'), conv: { op: 'convert', input: ['first', 'second'], targetFormat: 'json' } },
       },
       'completed',
       2
@@ -275,8 +275,8 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
       {
         failurePolicy: 'fail_fast',
         nodes: {
-          monday: csvUpload('scores.csv', 'name,score\nAlice,100\n'),
-          tuesday: csvUpload('scores.csv', 'name,score\nBob,95\n'),
+          monday: await csvUpload('scores.csv', 'name,score\nAlice,100\n'),
+          tuesday: await csvUpload('scores.csv', 'name,score\nBob,95\n'),
           conv: { op: 'convert', input: ['monday', 'tuesday'], targetFormat: 'json' },
         },
       },
@@ -293,7 +293,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
     await runGraph(
       {
         failurePolicy: 'fail_fast',
-        nodes: { up: csvUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'json' }, opt: { op: 'optimize' } },
+        nodes: { up: await csvUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'json' }, opt: { op: 'optimize' } },
       },
       'completed',
       1
@@ -306,7 +306,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
       if (nodeId === 'conv') throw new ConversionFailedError('the scheduler could not mark the node started');
       return onNodeStarted(graphId, nodeId);
     });
-    await runGraph(importAndConvert(), 'failed', 0);
+    await runGraph(await importAndConvert(), 'failed', 0);
   }, GRAPH_TIMEOUT_MS + 10_000);
 
   it('gives the units back when the password of a convert node is malformed, before the node starts its work', async () => {
@@ -315,7 +315,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
     const queued = await queueGraph(
       {
         failurePolicy: 'fail_fast',
-        nodes: { up: csvUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'json', options: { sealedPassword: MALFORMED_SEALED_BLOB } } },
+        nodes: { up: await csvUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'json', options: { sealedPassword: MALFORMED_SEALED_BLOB } } },
       },
       0
     );
@@ -324,7 +324,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
   }, GRAPH_TIMEOUT_MS + 10_000);
 
   it('gives the units back when the worker fails a node job without running the node', async () => {
-    const queued = await queueGraph(importAndConvert(), 0, { startWorkers: false });
+    const queued = await queueGraph(await importAndConvert(), 0, { startWorkers: false });
     startWorker(async () => {
       throw new ConversionFailedError('the worker lost the node job');
     });
@@ -332,14 +332,14 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
   }, GRAPH_TIMEOUT_MS + 10_000);
 
   it('gives the units back when a node job is cancelled on its queue', async () => {
-    const queued = await queueGraph(importAndConvert(), 0, { startWorkers: false });
+    const queued = await queueGraph(await importAndConvert(), 0, { startWorkers: false });
     expect(await cancelJobAcrossQueues(`${queued.graphId}:up`, 'Cancelled by an operator')).toBe(true);
     await queued.ended('failed');
   }, GRAPH_TIMEOUT_MS + 10_000);
 
   it('refuses to cancel one node job by its id on either job route, so the graph runs on and is charged its conversion', async () => {
     const account = await apiAccount();
-    const queued = await queueGraph(importAndConvert(), 1, { owner: account.userId, startWorkers: false });
+    const queued = await queueGraph(await importAndConvert(), 1, { owner: account.userId, startWorkers: false });
     const nodeJobId = `${queued.graphId}:up`;
     const request = (path: string) => new NextRequest(`http://localhost${path}`, { method: 'DELETE', headers: { authorization: account.authorization } });
     const context = { params: Promise.resolve({ id: nodeJobId }) };
@@ -360,7 +360,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
   it('settles the reservation and sends the webhook once when removing the intermediates fails', async () => {
     const dispatched = vi.spyOn(webhookDispatcher, 'enqueueDelivery').mockResolvedValue({ id: 'job_spy' } as never);
     vi.spyOn(storageProvider, 'deleteByPrefix').mockRejectedValue(new Error('the object store refused the delete'));
-    const queued = await queueGraph(importAndConvert(), 1, { meta: WEBHOOK });
+    const queued = await queueGraph(await importAndConvert(), 1, { meta: WEBHOOK });
     await queued.ended('completed');
     await vi.waitFor(() => expect(dispatched.mock.calls.map((call) => call[1])).toEqual(['job.created', 'graph.completed']));
   }, GRAPH_TIMEOUT_MS + 10_000);
@@ -371,8 +371,8 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
       {
         failurePolicy: 'continue',
         nodes: {
-          good: csvUpload(),
-          bad: notAPngUpload(),
+          good: await csvUpload(),
+          bad: await notAPngUpload(),
           toJson: { op: 'convert', input: 'good', targetFormat: 'json' },
           toJpg: { op: 'convert', input: ['bad', 'toJson'], targetFormat: 'jpg' },
         },
@@ -515,8 +515,8 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
       {
         failurePolicy: 'fail_fast',
         nodes: {
-          monday: csvUpload('scores.csv', 'name,score\nAlice,100\n'),
-          tuesday: csvUpload('scores.csv', 'name,score\nBob,95\n'),
+          monday: await csvUpload('scores.csv', 'name,score\nAlice,100\n'),
+          tuesday: await csvUpload('scores.csv', 'name,score\nBob,95\n'),
           mondayJson: { op: 'convert', input: 'monday', targetFormat: 'json' },
           tuesdayJson: { op: 'convert', input: 'tuesday', targetFormat: 'json' },
           mondayResult: { op: 'export.internal', input: 'mondayJson' },
@@ -616,8 +616,8 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
       {
         failurePolicy: 'continue',
         nodes: {
-          good: csvUpload(),
-          bad: notAPngUpload(),
+          good: await csvUpload(),
+          bad: await notAPngUpload(),
           toJson: { op: 'convert', input: 'good', targetFormat: 'json' },
           toJpg: { op: 'convert', input: 'bad', targetFormat: 'jpg' },
           toWebp: { op: 'convert', input: 'bad', targetFormat: 'webp' },
@@ -633,8 +633,8 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
       {
         failurePolicy: 'continue',
         nodes: {
-          good: csvUpload(),
-          bad: notAPngUpload(),
+          good: await csvUpload(),
+          bad: await notAPngUpload(),
           toJson: { op: 'convert', input: 'good', targetFormat: 'json' },
           toTsv: { op: 'convert', input: 'good', targetFormat: 'tsv' },
           toJpg: { op: 'convert', input: 'bad', targetFormat: 'jpg' },
@@ -653,7 +653,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
       new NextRequest('http://localhost/api/v1/jobs', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: account.authorization },
-        body: JSON.stringify({ storageKey: undecodablePngUpload(), tasks: [{ name: 'c', operation: 'convert', targetFormat: 'jpg' }] }),
+        body: JSON.stringify({ storageKey: await undecodablePngUpload(), tasks: [{ name: 'c', operation: 'convert', targetFormat: 'jpg' }] }),
       })
     );
     expect(submitted.status, await submitted.clone().text()).toBe(202);
@@ -682,9 +682,9 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
     }
   }
 
-  const importConvertExport = (): SubmittedGraph => ({
+  const importConvertExport = async (): Promise<SubmittedGraph> => ({
     failurePolicy: 'fail_fast',
-    nodes: { up: csvUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'json' }, out: { op: 'export.internal', input: 'conv' } },
+    nodes: { up: await csvUpload(), conv: { op: 'convert', input: 'up', targetFormat: 'json' }, out: { op: 'export.internal', input: 'conv' } },
   });
 
   async function submitGraph(authorization: string, graph: SubmittedGraph) {
@@ -702,7 +702,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
     startWorker();
     const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     try {
-      const submitted = await submitGraph(account.authorization, importConvertExport());
+      const submitted = await submitGraph(account.authorization, await importConvertExport());
       expect(submitted.status, await submitted.clone().text()).toBe(202);
       const { jobId } = (await submitted.json()) as { jobId: string };
 
@@ -761,7 +761,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
     startWorker();
     refuseNodeJobs(1);
 
-    const submitted = await submitGraph(account.authorization, importConvertExport());
+    const submitted = await submitGraph(account.authorization, await importConvertExport());
     expect(submitted.status, await submitted.clone().text()).toBe(202);
     const { jobId } = (await submitted.json()) as { jobId: string };
 
@@ -773,7 +773,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
     const account = await apiAccount();
     refuseNodeJobs(Number.POSITIVE_INFINITY);
 
-    const submitted = await submitGraph(account.authorization, importConvertExport());
+    const submitted = await submitGraph(account.authorization, await importConvertExport());
 
     expect(submitted.status, await submitted.clone().text()).toBe(503);
     expect((await redisKeyStore.getQuotaUsage(account.userId)).usedToday).toBe(0);

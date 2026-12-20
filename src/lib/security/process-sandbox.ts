@@ -5,7 +5,9 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { observeSandboxSpawnFailure } from '../metrics/instruments';
 import { SandboxUnavailableError } from '../types';
-import { getProcessTreeMemoryMb } from './process-tree';
+import { getProcessRssMbAsync, memoryWatchPidAsync, startAdaptiveMemoryWatch } from './process-tree';
+
+export { getProcessRssMbAsync, memoryWatchPidAsync };
 
 export interface SandboxEnvironment {
   isContainer: boolean;
@@ -1245,7 +1247,7 @@ export async function executeSandboxedBinary(
     let stderrChunks: Buffer[] = [];
     let currentBufferSize = 0;
     let timer: NodeJS.Timeout | null = null;
-    let memoryInterval: NodeJS.Timeout | null = null;
+    let stopMemoryWatch: (() => void) | null = null;
     let isSettled = false;
     let activeChild: ReturnType<typeof spawn> | null = null;
     let abortListener: (() => void) | null = null;
@@ -1263,9 +1265,9 @@ export async function executeSandboxedBinary(
         clearTimeout(timer);
         timer = null;
       }
-      if (memoryInterval) {
-        clearInterval(memoryInterval);
-        memoryInterval = null;
+      if (stopMemoryWatch) {
+        stopMemoryWatch();
+        stopMemoryWatch = null;
       }
       if (options.signal && abortListener) {
         options.signal.removeEventListener('abort', abortListener);
@@ -1379,11 +1381,13 @@ export async function executeSandboxedBinary(
         : undefined);
 
     if (effectiveMemoryLimitMb && effectiveMemoryLimitMb > 0) {
-      memoryInterval = setInterval(() => {
-        if (!proc.pid || isSettled) return;
-        const memoryMb = getProcessTreeMemoryMb(memoryWatchPid(proc.pid, resolvedCmd.levelsAboveProgram), getProcessRssMb, effectiveMemoryLimitMb);
-        if (memoryMb !== null && memoryMb > effectiveMemoryLimitMb) stopWith(new SandboxedMemoryLimitError(effectiveMemoryLimitMb));
-      }, 50);
+      stopMemoryWatch = startAdaptiveMemoryWatch({
+        rootPid: () => proc.pid,
+        levelsAboveProgram: resolvedCmd.levelsAboveProgram,
+        limitMb: effectiveMemoryLimitMb,
+        isSettled: () => isSettled,
+        onExceeded: () => stopWith(new SandboxedMemoryLimitError(effectiveMemoryLimitMb)),
+      });
     }
 
     if (proc.stdout) {

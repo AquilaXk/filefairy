@@ -74,7 +74,7 @@ describe('optimize fails closed for formats without an optimiser', () => {
 
   async function submitOptimize(filename: string, bytes: Buffer, mime: string) {
     const storageKey = `uploads/${userId}/${filename}`;
-    s3Storage.saveObject(storageKey, bytes, mime, filename);
+    await s3Storage.saveObject(storageKey, bytes, mime, filename);
     const quotaBefore = JSON.stringify(await redisKeyStore.getQuotaUsage(userId));
     const res = await createJob(
       new NextRequest('https://easyconvert.app/api/v1/jobs', {
@@ -120,7 +120,7 @@ describe('optimize fails closed for formats without an optimiser', () => {
 
   it('refuses the node in the executor when validation is bypassed and stores no output', async () => {
     const artifactPath = 'intermediate/g_opt_bypass/src.webp';
-    s3Storage.saveObject(artifactPath, WEBP_HEADER, 'image/webp', 'src.webp', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(artifactPath, WEBP_HEADER, 'image/webp', 'src.webp', ARTIFACT_TTL_MS);
     const job = nodeJob([artifactPath]);
 
     const error = await processGraphNodeJob(job, undefined, s3Storage).then(
@@ -173,7 +173,7 @@ describe('optimize with a registered optimiser (injected into the executor, neve
 
   async function run(fn: OptimizerFunction, extra: Parameters<typeof nodeJob>[2] = {}) {
     const key = `intermediate/g_in_${Math.random().toString(36).slice(2)}/src.pdf`;
-    s3Storage.saveObject(key, INPUT, 'application/pdf', 'src.pdf', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(key, INPUT, 'application/pdf', 'src.pdf', ARTIFACT_TTL_MS);
     const job = nodeJob([key], {}, extra);
     const result = await processGraphNodeJob(job, undefined, s3Storage, registry(fn));
     const out = await s3Storage.getObject(result.resultKey);
@@ -222,7 +222,7 @@ describe('optimize with a registered optimiser (injected into the executor, neve
       });
 
     const key = 'intermediate/g_dl/src.pdf';
-    s3Storage.saveObject(key, INPUT, 'application/pdf', 'src.pdf', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(key, INPUT, 'application/pdf', 'src.pdf', ARTIFACT_TTL_MS);
     const job = nodeJob([key], {}, { signal: controller.signal, deadlineAt });
     const error = await processGraphNodeJob(job, undefined, s3Storage, registry(fn)).then(
       () => undefined,
@@ -241,7 +241,7 @@ describe('optimize with a registered optimiser (injected into the executor, neve
     setTimeout(() => controller.abort(new JobTimeoutError(20)), 20);
     const deaf: OptimizerFunction = () => new Promise(() => undefined);
     const key = 'intermediate/g_deaf/src.pdf';
-    s3Storage.saveObject(key, INPUT, 'application/pdf', 'src.pdf', ARTIFACT_TTL_MS);
+    await s3Storage.saveObject(key, INPUT, 'application/pdf', 'src.pdf', ARTIFACT_TTL_MS);
     const job = nodeJob([key], {}, { signal: controller.signal });
 
     const error = await processGraphNodeJob(job, undefined, s3Storage, registry(deaf)).then(

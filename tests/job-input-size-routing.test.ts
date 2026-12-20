@@ -60,7 +60,7 @@ describe('POST /api/v1/jobs puts a job in the lane its input needs', () => {
 
   it('for a stored input sent with a fileSize of 1', async () => {
     const storageKey = `uploads/${userId}/large.csv`;
-    s3Storage.saveObject(storageKey, LARGE_CSV, 'text/csv', 'large.csv');
+    await s3Storage.saveObject(storageKey, LARGE_CSV, 'text/csv', 'large.csv');
     const data = await submit({ filename: 'large.csv', targetFormat: 'json', storageKey, fileSize: 1 });
     expect(data.resourceClass).toBe('cpu');
     expect(data.fileSize).toBe(LARGE_CSV.length);

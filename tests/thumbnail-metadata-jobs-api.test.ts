@@ -32,7 +32,7 @@ describe('thumbnail and metadata graphs through POST /api/v1/jobs', () => {
 
   async function submit(filename: string, bytes: Buffer, mime: string, nodes: Record<string, unknown>) {
     const storageKey = `uploads/${userId}/${filename}`;
-    s3Storage.saveObject(storageKey, bytes, mime, filename);
+    await s3Storage.saveObject(storageKey, bytes, mime, filename);
     const res = await createJob(
       new NextRequest('https://easyconvert.app/api/v1/jobs', {
         method: 'POST',

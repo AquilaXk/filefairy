@@ -48,7 +48,7 @@ function convertNodeJob(inputArtifacts: string[]) {
 async function seedEmptyDocx(): Promise<string> {
   seq += 1;
   const key = `tests/graph-warnings/${Date.now()}_${seq}/empty.docx`;
-  s3Storage.saveObject(
+  await s3Storage.saveObject(
     key,
     await craftDocx({ body: '<w:p/>' }),
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

@@ -45,9 +45,9 @@ function nodeJob(graphNode: Record<string, unknown>, inputArtifacts: string[]) {
   return job;
 }
 
-function seed(name: string, buffer: Buffer, mimeType: string): string {
+async function seed(name: string, buffer: Buffer, mimeType: string): Promise<string> {
   const key = `tests/queue-node-executor-ops/${Date.now()}_${graphSeq}_${name}`;
-  s3Storage.saveObject(key, buffer, mimeType, name, ARTIFACT_TTL_MS);
+  await s3Storage.saveObject(key, buffer, mimeType, name, ARTIFACT_TTL_MS);
   return key;
 }
 
@@ -74,8 +74,8 @@ function storedOutput(resultKey: string): Buffer {
 describe('queue node executor operations', () => {
   describe('merge', () => {
     it('merges two PDFs into one document with pages in input order', async () => {
-      const first = seed('a.pdf', await singlePagePdf(FIRST_PAGE_SIZE, 'A'), 'application/pdf');
-      const second = seed('b.pdf', await singlePagePdf(SECOND_PAGE_SIZE, 'B'), 'application/pdf');
+      const first = await seed('a.pdf', await singlePagePdf(FIRST_PAGE_SIZE, 'A'), 'application/pdf');
+      const second = await seed('b.pdf', await singlePagePdf(SECOND_PAGE_SIZE, 'B'), 'application/pdf');
 
       const result = await processGraphNodeJob(
         nodeJob({ op: 'merge', targetFormat: 'pdf' }, [first, second]),
@@ -96,9 +96,9 @@ describe('queue node executor operations', () => {
 
     it('merges text inputs in any encoding into one UTF-8 text without byte order marks', async () => {
       const korean = '대한민국은 민주공화국이다. 대한민국의 주권은 국민에게 있다.\n';
-      const cp949 = seed('ko.txt', iconv.encode(korean, 'cp949'), 'text/plain');
-      const bom = seed('bom.txt', Buffer.from('\uFEFFsecond 둘째\n', 'utf-8'), 'text/plain');
-      const utf16 = seed('wide.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('third 셋째\n', 'utf16le')]), 'text/plain');
+      const cp949 = await seed('ko.txt', iconv.encode(korean, 'cp949'), 'text/plain');
+      const bom = await seed('bom.txt', Buffer.from('\uFEFFsecond 둘째\n', 'utf-8'), 'text/plain');
+      const utf16 = await seed('wide.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('third 셋째\n', 'utf16le')]), 'text/plain');
       const result = await processGraphNodeJob(nodeJob({ op: 'merge', targetFormat: 'txt' }, [cp949, bom, utf16]), undefined, s3Storage);
       expect(storedOutput(result.resultKey).toString('utf-8')).toBe(`${korean}\n\nsecond 둘째\n\n\nthird 셋째\n`);
     });
@@ -110,9 +110,9 @@ describe('queue node executor operations', () => {
     });
 
     it('rejects an input whose format differs from a non-PDF target format or cannot convert to PDF', async () => {
-      const pdf = seed('a.pdf', await singlePagePdf(FIRST_PAGE_SIZE, 'A'), 'application/pdf');
-      const txt = seed('notes.txt', Buffer.from('plain text', 'utf-8'), 'text/plain');
-      const mp3 = seed('clip.mp3', Buffer.from('ID3-stub', 'utf-8'), 'audio/mpeg');
+      const pdf = await seed('a.pdf', await singlePagePdf(FIRST_PAGE_SIZE, 'A'), 'application/pdf');
+      const txt = await seed('notes.txt', Buffer.from('plain text', 'utf-8'), 'text/plain');
+      const mp3 = await seed('clip.mp3', Buffer.from('ID3-stub', 'utf-8'), 'audio/mpeg');
       const textMerge = processGraphNodeJob(nodeJob({ op: 'merge', targetFormat: 'txt' }, [txt, pdf]), undefined, s3Storage);
       await expect(textMerge).rejects.toBeInstanceOf(ConversionFailedError);
       await expect(textMerge).rejects.toThrow(/received a "pdf" input; expected "txt"/);
@@ -122,8 +122,8 @@ describe('queue node executor operations', () => {
     });
 
     it('rejects a zero-byte PDF input with a typed error', async () => {
-      const pdf = seed('a.pdf', await singlePagePdf(FIRST_PAGE_SIZE, 'A'), 'application/pdf');
-      const empty = seed('empty.pdf', Buffer.alloc(0), 'application/pdf');
+      const pdf = await seed('a.pdf', await singlePagePdf(FIRST_PAGE_SIZE, 'A'), 'application/pdf');
+      const empty = await seed('empty.pdf', Buffer.alloc(0), 'application/pdf');
       const run = processGraphNodeJob(nodeJob({ op: 'merge', targetFormat: 'pdf' }, [pdf, empty]), undefined, s3Storage);
       await expect(run).rejects.toBeInstanceOf(ConversionFailedError);
       await expect(run).rejects.toThrow(/is empty/);
@@ -132,7 +132,7 @@ describe('queue node executor operations', () => {
 
   describe('thumbnail', () => {
     it('renders a PNG into a JPEG thumbnail within the requested bounds', async () => {
-      const png = seed('photo.png', await sourcePng(), 'image/png');
+      const png = await seed('photo.png', await sourcePng(), 'image/png');
 
       const result = await processGraphNodeJob(
         nodeJob(
@@ -154,7 +154,7 @@ describe('queue node executor operations', () => {
     });
 
     it('rejects a target format outside the thumbnail formats', async () => {
-      const png = seed('photo.png', await sourcePng(), 'image/png');
+      const png = await seed('photo.png', await sourcePng(), 'image/png');
       const run = processGraphNodeJob(nodeJob({ op: 'thumbnail', targetFormat: 'gif' }, [png]), undefined, s3Storage);
       await expect(run).rejects.toBeInstanceOf(ConversionFailedError);
       await expect(run).rejects.toThrow(/cannot produce "gif"/);
@@ -165,7 +165,7 @@ describe('queue node executor operations', () => {
     it('writes metadata.json whose dimensions match the source image', async () => {
       const source = await sourcePng();
       const sourceMeta = await sharp(source).metadata();
-      const png = seed('photo.png', source, 'image/png');
+      const png = await seed('photo.png', source, 'image/png');
 
       const result = await processGraphNodeJob(nodeJob({ op: 'metadata' }, [png]), undefined, s3Storage);
 
@@ -202,21 +202,21 @@ describe('queue node executor operations', () => {
     }
 
     it('charges each input at the class of its own format, not every input at the class of the first', async () => {
-      const word = seed('letter.docx', Buffer.from('docx'), 'application/octet-stream');
-      const picture = seed('photo.png', await sourcePng(), 'image/png');
+      const word = await seed('letter.docx', Buffer.from('docx'), 'application/octet-stream');
+      const picture = await seed('photo.png', await sourcePng(), 'image/png');
       // A Word file to PDF costs 2, a picture to PDF 1: 3 in all, whichever input comes first.
       expect(await chargedBy([word, picture])).toBe(3);
       expect(await chargedBy([picture, word])).toBe(3);
     });
 
     it('charges the class of the one input of a node with one input', async () => {
-      expect(await chargedBy([seed('letter.docx', Buffer.from('docx'), 'application/octet-stream')])).toBe(2);
+      expect(await chargedBy([await seed('letter.docx', Buffer.from('docx'), 'application/octet-stream')])).toBe(2);
     });
   });
 
   describe('unknown operations', () => {
     it.each(['bogus', 'archive/create'])('rejects %s', async (op) => {
-      const png = seed('photo.png', await sourcePng(), 'image/png');
+      const png = await seed('photo.png', await sourcePng(), 'image/png');
       await expect(processGraphNodeJob(nodeJob({ op }, [png]), undefined, s3Storage)).rejects.toThrow(
         new RegExp(`Unsupported graph node operation: ${op.replace('/', '\\/')}`)
       );

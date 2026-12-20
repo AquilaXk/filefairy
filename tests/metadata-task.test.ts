@@ -48,9 +48,9 @@ function nodeJob(graphNode: Record<string, unknown>, inputArtifacts: string[]) {
   } as unknown as Job<ConversionJobData, ConversionJobResult>;
 }
 
-function seed(name: string, buffer: Buffer, mimeType: string): string {
+async function seed(name: string, buffer: Buffer, mimeType: string): Promise<string> {
   const key = `tests/metadata-task/${Date.now()}_${seq}_${name}`;
-  s3Storage.saveObject(key, buffer, mimeType, name, ARTIFACT_TTL_MS);
+  await s3Storage.saveObject(key, buffer, mimeType, name, ARTIFACT_TTL_MS);
   return key;
 }
 
@@ -451,15 +451,15 @@ describe('metadata nodes of a graph', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('metadata writes metadata.json with the grouped report', async () => {
-    const input = seed('photo.png', await plainPng(), 'image/png');
+    const input = await seed('photo.png', await plainPng(), 'image/png');
     const result = await processGraphNodeJob(nodeJob({ op: 'metadata' }, [input]), undefined, s3Storage);
     expect(result.filename).toBe('metadata.json');
     expect(JSON.parse(output(result.resultKey).toString('utf8'))).toMatchObject({ schemaVersion: 1, File: { FileName: 'photo.png' }, Image: { ImageWidth: 10 } });
   });
 
   it('metadata.write makes one file for each input, under the name it had', async () => {
-    const png = seed('p.png', await plainPng(), 'image/png');
-    const pdf = seed('d.pdf', await pdfBytes(), 'application/pdf');
+    const png = await seed('p.png', await plainPng(), 'image/png');
+    const pdf = await seed('d.pdf', await pdfBytes(), 'application/pdf');
     const result = await processGraphNodeJob(nodeJob({ op: 'metadata.write', options: { metadata: { set: { Artist: 'Ann', 'PDF:Title': 'T' } } } }, [png]), undefined, s3Storage).catch((error: unknown) => error);
     expect(result).toBeInstanceOf(MetadataFieldError);
 
@@ -472,8 +472,8 @@ describe('metadata nodes of a graph', () => {
   });
 
   it('metadata.write without fields, and on a format that cannot be written, fails with the coded errors', async () => {
-    const png = seed('p.png', await plainPng(), 'image/png');
-    const gif = seed('w.gif', await sharp({ create: { width: 4, height: 4, channels: 3, background: '#000' } }).gif().toBuffer(), 'image/gif');
+    const png = await seed('p.png', await plainPng(), 'image/png');
+    const gif = await seed('w.gif', await sharp({ create: { width: 4, height: 4, channels: 3, background: '#000' } }).gif().toBuffer(), 'image/gif');
     await expect(processGraphNodeJob(nodeJob({ op: 'metadata.write' }, [png]), undefined, s3Storage)).rejects.toThrow(/needs "options.metadata.set"/);
     await expect(processGraphNodeJob(nodeJob({ op: 'metadata.write', options: { metadata: { set: { Artist: 'x' } } } }, [gif]), undefined, s3Storage)).rejects.toBeInstanceOf(MetadataWriteUnsupportedError);
   });

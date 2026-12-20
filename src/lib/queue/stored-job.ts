@@ -49,6 +49,7 @@ export function serializeJobToHash<T, R>(job: Job<T, R>): Record<string, string>
     data: JSON.stringify(job.data ?? {}),
     userId: ownerOf(job.data) ?? '',
     isGraphNode: typeof graphId === 'string' && graphId.length > 0 ? '1' : '0',
+    isTransientSync: rawData.transientSyncWait === true ? '1' : '0',
     opts: JSON.stringify(job.opts ?? {}),
     progress: String(job.progress),
     state: job.state,
@@ -82,6 +83,42 @@ export function mergeStoredJobLogs<T, R>(
 ): void {
   if (!Array.isArray(listLogs) || listLogs.length === 0) return;
   job.logs = job.logs.length > 0 ? [...job.logs, ...listLogs].slice(-maxLogs) : [...listLogs];
+}
+
+/** Minimal fields needed by synchronous callers waiting for a job to settle. */
+export interface JobWaitSnapshot<R> {
+  state: JobState;
+  returnvalue?: R;
+  failedReason?: string;
+  failedCode?: string;
+  failedStatus?: number;
+  failedRefusalCode?: ConversionRefusalCode;
+}
+
+/** Reads only the terminal-wait status fields of a job hash in a single HMGET (no HGETALL, no LRANGE logs). */
+export async function readStoredJobWaitSnapshot<R>(
+  redis: Redis,
+  jobKey: string
+): Promise<JobWaitSnapshot<R> | undefined> {
+  const [state, rawReturn, failedReason, failedCode, rawStatus, rawRefusalCode] = await redis.hmget(
+    jobKey,
+    'state',
+    'returnvalue',
+    'failedReason',
+    'failedCode',
+    'failedStatus',
+    'failedRefusalCode'
+  );
+  if (!state) return undefined;
+  const parsedStatus = rawStatus ? Number(rawStatus) : undefined;
+  return {
+    state: state as JobState,
+    returnvalue: rawReturn ? parseStoredJson<R>(rawReturn) : undefined,
+    failedReason: failedReason || undefined,
+    failedCode: failedCode || undefined,
+    failedStatus: parsedStatus !== undefined && Number.isFinite(parsedStatus) ? parsedStatus : undefined,
+    failedRefusalCode: (rawRefusalCode || undefined) as ConversionRefusalCode | undefined,
+  };
 }
 
 /** Reads one stored job hash and its companion `<jobKey>:logs` LIST in a single pipeline round-trip when supported. */

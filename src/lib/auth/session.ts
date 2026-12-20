@@ -143,19 +143,17 @@ export async function getSessionFromToken(token: string): Promise<User | null> {
     return null;
   }
 
-  // Check if JTI is revoked
-  if (payload.jti && (await isSessionRevoked(payload.jti))) {
-    return null;
-  }
-
-  const userRecord = await redisUserStore.findById(payload.sub);
-  if (!userRecord || typeof userRecord.suspendedAt === 'number') {
+  // Read JTI revocation, account record, and live session version in one Redis MGET round-trip.
+  const { revoked, user: userRecord, sessionVersion: liveSessionVersion } = await redisUserStore.readSessionContext(
+    payload.sub,
+    payload.jti
+  );
+  if (revoked || !userRecord || typeof userRecord.suspendedAt === 'number') {
     return null;
   }
 
   // A token older than the account's session version is a revoked session. A token without the claim is older than any
   // version (every token this server issues carries it), so it is refused instead of skipping the check.
-  const liveSessionVersion = await redisUserStore.getSessionVersion(payload.sub);
   const currentVersion = Math.max(userRecord.sessionVersion ?? 1, liveSessionVersion);
   if ((payload.sessionVersion ?? 0) < currentVersion) {
     return null;

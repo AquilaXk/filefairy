@@ -17,7 +17,9 @@ import { readMetadata } from '../jobs/metadata/read';
 import { PayloadTooLargeForMemoryError, getMaxInMemoryBytes } from '../storage/errors';
 import { secureShredBuffer } from '../security/memory-shredder';
 import { resolveRetentionPolicy } from '../storage/result-retention';
+import { userConversionPrefix } from '../storage/key-namespace';
 import { registerStoredResult, releaseResultHold, takeInputHold } from '../storage/retention-service';
+import { sanitizeNodeOutputFilename } from './graph/node-jobs';
 import { processGraphNodeJobIfAlive } from './graph/node-executor';
 import type { ConversionEnginePort, EngineResult, VfsPayload } from './engine-port';
 import { dispatchEngine } from './dispatch-engine';
@@ -536,6 +538,43 @@ async function verifySandboxNodePayload(
   }
 }
 
+const ZIP_MIME_TYPE = 'application/zip';
+const RETAINED_STAMP_SUFFIX = /^\d+_$/;
+
+function resolveNodeResultTarget(
+  jobData: ConversionJobData,
+  jobId: string,
+  finalResult: EngineResult
+): { resultKey: string; filename: string } {
+  const prefix = jobData.retainedOutputKeyPrefix;
+  const expectedOwnerPrefix =
+    typeof jobData.userId === 'string' && jobData.userId.length > 0
+      ? userConversionPrefix(jobData.userId)
+      : '';
+  if (
+    jobData.transientSyncWait === true &&
+    expectedOwnerPrefix.length > 0 &&
+    typeof prefix === 'string' &&
+    prefix.startsWith(expectedOwnerPrefix) &&
+    RETAINED_STAMP_SUFFIX.test(prefix.slice(expectedOwnerPrefix.length))
+  ) {
+    const outExt =
+      finalResult.mimeType === ZIP_MIME_TYPE
+        ? 'zip'
+        : jobData.retainedOutputExtension || jobData.targetFormat;
+    const stem = jobData.retainedOutputBaseName || 'output';
+    const outFileName = sanitizeNodeOutputFilename(`${stem}.${outExt}`, `output.${outExt}`);
+    return {
+      resultKey: `${prefix}${outFileName}`,
+      filename: outFileName,
+    };
+  }
+  return {
+    resultKey: `results/${jobId}/${finalResult.filename}`,
+    filename: finalResult.filename,
+  };
+}
+
 export async function processNodeJob(
   job: Job<ConversionJobData, ConversionJobResult>,
   baseEngine: ConversionEnginePort = dispatchEngine,
@@ -659,7 +698,7 @@ export async function processNodeJob(
 
     // 3. Save the output with the undelivered time as its lifetime: it is deleted soon after its first complete download.
     throwIfAttemptAborted(job.id, attemptSignal, lastProducedResult, intermediateFilePaths);
-    const resultKey = `results/${job.id}/${finalResult.filename}`;
+    const { resultKey, filename: storedFilename } = resolveNodeResultTarget(job.data, job.id, finalResult);
     const { undeliveredTtlMs } = resolveRetentionPolicy();
 
     const written =
@@ -668,11 +707,11 @@ export async function processNodeJob(
             resultKey,
             finalResult.filePath,
             finalResult.mimeType,
-            finalResult.filename,
+            storedFilename,
             undeliveredTtlMs,
             attemptSignal
           )
-        : await storage.saveObject(resultKey, finalResult.buffer, finalResult.mimeType, finalResult.filename, undeliveredTtlMs);
+        : await storage.saveObject(resultKey, finalResult.buffer, finalResult.mimeType, storedFilename, undeliveredTtlMs);
     savedFilePath = written.filePath;
     await discardResultOfAbortedAttempt(storage, resultKey, written, attemptSignal);
 
@@ -700,7 +739,7 @@ export async function processNodeJob(
       status: 'completed',
       resultKey,
       downloadUrl,
-      filename: finalResult.filename,
+      filename: storedFilename,
       mimeType: finalResult.mimeType,
       size: finalResult.size,
       durationMs,

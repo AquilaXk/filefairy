@@ -120,6 +120,8 @@ export async function commitCopiedObjectFile(paths: ObjectPaths, sourcePath: str
 
 /** Default byte budget for cached file-backed buffers held in memory per `SharedObjectStore` instance (128 MiB). */
 export const DEFAULT_MAX_SHARED_CACHE_BYTES = 128 * 1024 * 1024;
+/** Default cap on in-memory `StoredObject` metadata handles retained per `SharedObjectStore` instance. */
+export const DEFAULT_MAX_SHARED_ENTRIES = 8_192;
 const MAX_META_KEY_CACHE_ENTRIES = 32_768;
 const ATTACH_BUFFER_CACHE = Symbol('SharedObjectStore.attachBufferCache');
 
@@ -187,6 +189,7 @@ export function fileBackedObject(record: ObjectRecord, binPath: string): StoredO
 export interface SharedObjectStoreOptions {
   storageDir?: string;
   maxCachedBytes?: number;
+  maxEntries?: number;
 }
 
 /**
@@ -197,6 +200,7 @@ export interface SharedObjectStoreOptions {
 export class SharedObjectStore extends Map<string, StoredObject> {
   private readonly storageDir: string;
   private readonly maxCachedBytes: number;
+  private readonly maxEntries: number;
   private readonly bufferCache = new Map<string, Buffer>();
   private cachedBytes = 0;
   private readonly metaKeyCache = new Map<string, { mtimeMs: number; size: number; key: string }>();
@@ -208,6 +212,7 @@ export class SharedObjectStore extends Map<string, StoredObject> {
     // an object-store driver too) never touches the disk.
     this.storageDir = options?.storageDir || resolveLocalStorageDir();
     this.maxCachedBytes = Math.max(0, options?.maxCachedBytes ?? DEFAULT_MAX_SHARED_CACHE_BYTES);
+    this.maxEntries = Math.max(1, options?.maxEntries ?? DEFAULT_MAX_SHARED_ENTRIES);
     this.cacheHooks = {
       get: (key) => {
         const hit = this.bufferCache.get(key);
@@ -244,6 +249,17 @@ export class SharedObjectStore extends Map<string, StoredObject> {
 
   private bindCacheHooks(value: StoredObject): void {
     (value as CacheBindableStoredObject)[ATTACH_BUFFER_CACHE]?.(this.cacheHooks);
+  }
+
+  private putInMemory(key: string, value: StoredObject): void {
+    super.delete(key);
+    while (super.size >= this.maxEntries && super.size > 0) {
+      const oldestKey = super.keys().next().value;
+      if (oldestKey === undefined) break;
+      super.delete(oldestKey);
+      this.evictCachedBuffer(oldestKey);
+    }
+    super.set(key, value);
   }
 
   private rememberMetaKey(metaPath: string, key: string): void {
@@ -293,16 +309,81 @@ export class SharedObjectStore extends Map<string, StoredObject> {
       );
     }
     fs.mkdirSync(this.storageDir, { recursive: true });
+    let stored: StoredObject = value;
+    let bufferToCache: Buffer | undefined;
     if (value.filePath === undefined) {
+      bufferToCache = value.buffer;
       dropPreviousSave(paths);
-      writeFileAtomicSync(paths.binPath, value.buffer);
+      writeFileAtomicSync(paths.binPath, bufferToCache);
+      writeRecord(paths, recordOf(value));
+      stored = fileBackedObject(recordOf(value), paths.binPath);
+    } else {
+      writeRecord(paths, recordOf(value));
     }
-    writeRecord(paths, recordOf(value));
     this.evictCachedBuffer(key);
-    this.bindCacheHooks(value);
+    this.bindCacheHooks(stored);
+    if (bufferToCache !== undefined) {
+      this.cacheHooks.put(key, bufferToCache);
+    }
     this.rememberMetaKey(paths.metaPath, key);
-    super.set(key, value);
+    this.putInMemory(key, stored);
     return this;
+  }
+
+  /**
+   * Persists `buffer` and `record` asynchronously off the event loop (flushing both temp files in libuv's thread pool
+   * before atomic rename) and stores a file-backed handle governed by the bounded `bufferCache` LRU.
+   */
+  public async storeBuffer(key: string, buffer: Buffer, record: ObjectRecord): Promise<StoredObject> {
+    const paths = this.getPathsForKey(key);
+    await fs.promises.mkdir(this.storageDir, { recursive: true });
+    let binTemp: string | undefined;
+    let metaTemp: string | undefined;
+    let strayBytes: string | undefined;
+    let stored: StoredObject;
+    try {
+      const [binResult, metaResult] = await Promise.allSettled([
+        writeFlushedTemp(paths.binPath, buffer),
+        writeFlushedTemp(paths.metaPath, JSON.stringify(recordOf(record))),
+      ]);
+      if (binResult.status === 'fulfilled') binTemp = binResult.value;
+      if (metaResult.status === 'fulfilled') metaTemp = metaResult.value;
+      strayBytes = binTemp;
+      if (binResult.status === 'rejected') throw binResult.reason;
+      if (metaResult.status === 'rejected') throw metaResult.reason;
+      // No await between renames and in-memory update so a concurrent save or delete of the key
+      // in this process cannot interleave bytes/metadata or be clobbered after `syncDirectory`.
+      fs.rmSync(paths.metaPath, { force: true });
+      fs.renameSync(binTemp!, paths.binPath);
+      strayBytes = paths.binPath;
+      fs.renameSync(metaTemp!, paths.metaPath);
+      stored = fileBackedObject(record, paths.binPath);
+      this.evictCachedBuffer(key);
+      this.bindCacheHooks(stored);
+      this.cacheHooks.put(key, buffer);
+      this.rememberMetaKey(paths.metaPath, key);
+      this.putInMemory(key, stored);
+    } catch (error) {
+      await Promise.all(
+        [strayBytes, metaTemp].map((stray) =>
+          stray === undefined ? undefined : fs.promises.rm(stray, { force: true }).catch(() => undefined)
+        )
+      );
+      throw error;
+    }
+    await syncDirectory(path.dirname(paths.binPath));
+    return stored;
+  }
+
+  /** Registers an object already committed to disk (for example via `LocalFsStorage.putStream`) in the bounded memory cache. */
+  public registerCommitted(record: ObjectRecord): StoredObject {
+    const paths = this.getPathsForKey(record.key);
+    const stored = fileBackedObject(record, paths.binPath);
+    this.evictCachedBuffer(record.key);
+    this.bindCacheHooks(stored);
+    this.rememberMetaKey(paths.metaPath, record.key);
+    this.putInMemory(record.key, stored);
+    return stored;
   }
 
   /** Stores the file at `sourcePath` as `key`, moving it into the storage directory (see `commitObjectFile`). */
@@ -313,7 +394,7 @@ export class SharedObjectStore extends Map<string, StoredObject> {
     this.evictCachedBuffer(key);
     this.bindCacheHooks(stored);
     this.rememberMetaKey(paths.metaPath, key);
-    super.set(key, stored);
+    this.putInMemory(key, stored);
     return stored;
   }
 
@@ -325,7 +406,7 @@ export class SharedObjectStore extends Map<string, StoredObject> {
     this.evictCachedBuffer(key);
     this.bindCacheHooks(stored);
     this.rememberMetaKey(paths.metaPath, key);
-    super.set(key, stored);
+    this.putInMemory(key, stored);
     return stored;
   }
 
@@ -343,6 +424,8 @@ export class SharedObjectStore extends Map<string, StoredObject> {
         this.evictInMemory(key);
         return undefined;
       }
+      super.delete(key);
+      super.set(key, inMem);
       return inMem;
     }
 
@@ -359,8 +442,20 @@ export class SharedObjectStore extends Map<string, StoredObject> {
     const reconstructed = fileBackedObject(record, binPath);
     this.bindCacheHooks(reconstructed);
     this.rememberMetaKey(metaPath, key);
-    super.set(key, reconstructed);
+    this.putInMemory(key, reconstructed);
     return reconstructed;
+  }
+
+  /** Sweeps expired in-memory entries and unlinks their disk files, releasing both metadata handles and cached buffers. */
+  public sweepExpired(now: number = Date.now()): number {
+    let swept = 0;
+    for (const [key, obj] of Array.from(super.entries())) {
+      if (obj.expiresAt && obj.expiresAt <= now && this.renewedExpiry(obj) <= now) {
+        this.delete(key);
+        swept++;
+      }
+    }
+    return swept;
   }
 
   /** The expiry written next to the object on the shared disk, which is what every process agrees on; undefined without it. */

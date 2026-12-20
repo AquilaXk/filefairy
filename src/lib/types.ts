@@ -455,6 +455,15 @@ export interface ConversionJobData {
   watchedSourcePoll?: QueuedWatchedSourcePollPayload;
   captureJob?: QueuedCaptureJobPayload;
   transientSyncWait?: boolean;
+  /**
+   * Optional server-generated key prefix (`conversions/<userId>/<stamp>_`) for `transientSyncWait`
+   * jobs whose output is written directly to its final retained download key by the worker.
+   */
+  retainedOutputKeyPrefix?: string;
+  /** Base filename stem paired with `retainedOutputKeyPrefix`. */
+  retainedOutputBaseName?: string;
+  /** Default output extension paired with `retainedOutputKeyPrefix` (multi-page ZIP overrides to `zip`). */
+  retainedOutputExtension?: string;
   sandbox?: boolean;
   sandboxDerivedArtifacts?: string[];
 }

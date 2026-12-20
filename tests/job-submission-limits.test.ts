@@ -49,7 +49,7 @@ describe('submission limits', () => {
     const { secretKey } = await redisKeyStore.generateApiKey(user.id, 'limits', { scopes: ['convert:read', 'convert:write'] });
     authHeaders = { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json' };
     storageKey = `uploads/${user.id}/limits.csv`;
-    s3Storage.saveObject(storageKey, Buffer.from('a,b\n1,2\n'), 'text/csv', 'limits.csv');
+    await s3Storage.saveObject(storageKey, Buffer.from('a,b\n1,2\n'), 'text/csv', 'limits.csv');
     initGraph = vi.spyOn(graphScheduler, 'initGraph');
   });
 

@@ -56,9 +56,9 @@ function nodeJob(graphNode: Record<string, unknown>, inputArtifacts: string[]) {
   } as unknown as Job<ConversionJobData, ConversionJobResult>;
 }
 
-function seed(name: string, buffer: Buffer, mimeType: string): string {
+async function seed(name: string, buffer: Buffer, mimeType: string): Promise<string> {
   const key = `tests/graph-node-result-truth/${Date.now()}_${graphSeq}_${name}`;
-  s3Storage.saveObject(key, buffer, mimeType, name, ARTIFACT_TTL_MS);
+  await s3Storage.saveObject(key, buffer, mimeType, name, ARTIFACT_TTL_MS);
   return key;
 }
 
@@ -90,7 +90,7 @@ async function zipOf(entries: Record<string, string>): Promise<Buffer> {
 
 describe('graph node results report the stored output', () => {
   it('reports the JPEG MIME type and exact byte size of a thumbnail', async () => {
-    const png = seed('photo.png', await sourcePng(), 'image/png');
+    const png = await seed('photo.png', await sourcePng(), 'image/png');
 
     const result = await processGraphNodeJob(
       nodeJob({ op: 'thumbnail', targetFormat: 'jpg', options: { thumbnail: { width: THUMB_EDGE, height: THUMB_EDGE } } }, [png]),
@@ -106,8 +106,8 @@ describe('graph node results report the stored output', () => {
   });
 
   it('reports the ZIP MIME type and exact byte size of a created archive', async () => {
-    const a = seed('a.txt', Buffer.from('alpha', 'utf-8'), 'text/plain');
-    const b = seed('b.txt', Buffer.from('beta beta', 'utf-8'), 'text/plain');
+    const a = await seed('a.txt', Buffer.from('alpha', 'utf-8'), 'text/plain');
+    const b = await seed('b.txt', Buffer.from('beta beta', 'utf-8'), 'text/plain');
 
     const result = await processGraphNodeJob(nodeJob({ op: 'archive.create', targetFormat: 'zip' }, [a, b]), undefined, s3Storage);
 
@@ -121,7 +121,7 @@ describe('graph node results report the stored output', () => {
   });
 
   it('reports the gzip MIME type of a tar.gz archive', async () => {
-    const a = seed('a.txt', Buffer.from('alpha', 'utf-8'), 'text/plain');
+    const a = await seed('a.txt', Buffer.from('alpha', 'utf-8'), 'text/plain');
 
     const result = await processGraphNodeJob(nodeJob({ op: 'archive.create', targetFormat: 'tar.gz' }, [a]), undefined, s3Storage);
 
@@ -133,7 +133,7 @@ describe('graph node results report the stored output', () => {
   });
 
   it('reports the JSON MIME type of a metadata artifact', async () => {
-    const png = seed('photo.png', await sourcePng(), 'image/png');
+    const png = await seed('photo.png', await sourcePng(), 'image/png');
 
     const result = await processGraphNodeJob(nodeJob({ op: 'metadata' }, [png]), undefined, s3Storage);
 
@@ -144,8 +144,8 @@ describe('graph node results report the stored output', () => {
   });
 
   it('reports the PDF MIME type of a merged document', async () => {
-    const first = seed('a.pdf', await singlePagePdf('A'), 'application/pdf');
-    const second = seed('b.pdf', await singlePagePdf('B'), 'application/pdf');
+    const first = await seed('a.pdf', await singlePagePdf('A'), 'application/pdf');
+    const second = await seed('b.pdf', await singlePagePdf('B'), 'application/pdf');
 
     const result = await processGraphNodeJob(nodeJob({ op: 'merge', targetFormat: 'pdf' }, [first, second]), undefined, s3Storage);
 
@@ -155,7 +155,7 @@ describe('graph node results report the stored output', () => {
 
   it('names the registry MIME type of an imported upload whose stored type is the generic binary type', async () => {
     const bytes = await sourcePng();
-    const key = seed('upload.png', bytes, 'application/octet-stream');
+    const key = await seed('upload.png', bytes, 'application/octet-stream');
 
     const result = await processGraphNodeJob(nodeJob({ op: 'import.upload', storageKey: key }, []), undefined, s3Storage);
 
@@ -166,7 +166,7 @@ describe('graph node results report the stored output', () => {
 
   describe('archive.extract', () => {
     it('saves each extracted entry with the MIME type of its format and reports the first one', async () => {
-      const archive = seed('bundle.zip', await zipOf({ 'notes.txt': 'extracted text body' }), 'application/zip');
+      const archive = await seed('bundle.zip', await zipOf({ 'notes.txt': 'extracted text body' }), 'application/zip');
 
       const result = await processGraphNodeJob(nodeJob({ op: 'archive.extract' }, [archive]), undefined, s3Storage);
 
@@ -180,7 +180,7 @@ describe('graph node results report the stored output', () => {
     it.each(['LICENSE', 'blob.zzunknown'])(
       'stores entry %s, whose name has no registered format, as opaque binary instead of failing the node',
       async (entryName) => {
-        const archive = seed('bundle.zip', await zipOf({ [entryName]: 'opaque entry body' }), 'application/zip');
+        const archive = await seed('bundle.zip', await zipOf({ [entryName]: 'opaque entry body' }), 'application/zip');
 
         const result = await processGraphNodeJob(nodeJob({ op: 'archive.extract' }, [archive]), undefined, s3Storage);
 
@@ -195,7 +195,7 @@ describe('graph node results report the stored output', () => {
   });
 
   it('still fails closed on a node output whose format the registry does not know', async () => {
-    const key = seed('upload.zzunknown', Buffer.from('opaque'), 'application/octet-stream');
+    const key = await seed('upload.zzunknown', Buffer.from('opaque'), 'application/octet-stream');
     const run = processGraphNodeJob(nodeJob({ op: 'import.upload', storageKey: key }, []), undefined, s3Storage);
 
     await expect(run).rejects.toBeInstanceOf(UnknownArtifactFormatError);

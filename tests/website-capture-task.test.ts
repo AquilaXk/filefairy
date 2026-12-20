@@ -200,7 +200,7 @@ describe('the capture task is on by default and fails closed when switched off',
     const who = await caller();
     const initGraph = vi.spyOn(graphScheduler, 'initGraph');
     const key = `uploads/capture-off-${Date.now()}/doc.txt`;
-    s3Storage.saveObject(key, Buffer.from('hello'), 'text/plain', 'doc.txt');
+    await s3Storage.saveObject(key, Buffer.from('hello'), 'text/plain', 'doc.txt');
     const res = await post(who.authorization, { storageKey: key, filename: 'doc.txt', graph: { nodes: { up: { op: 'import.upload', storageKey: key }, c: { op: 'convert', input: 'up', targetFormat: 'pdf' }, out: { op: 'export.internal', input: 'c' } } } });
     expect(res.status, await res.clone().text()).toBeLessThan(300);
     expect(initGraph).toHaveBeenCalledTimes(1);

@@ -263,7 +263,7 @@ describe.skipIf(toolsMissing)('the optimize graph node on a PDF', () => {
     const { processGraphNodeJob } = await import('../src/lib/queue/graph/node-executor');
     counter += 1;
     const key = `tests/pdf-compress/${Date.now()}_${counter}.pdf`;
-    s3Storage.saveObject(key, bytes, 'application/pdf', 'book.pdf', 60 * 60 * 1000);
+    await s3Storage.saveObject(key, bytes, 'application/pdf', 'book.pdf', 60 * 60 * 1000);
     const graphId = `g_compress_${Date.now()}_${counter}`;
     const logs: string[] = [];
     vi.spyOn(graphScheduler, 'getNodeOutputs').mockResolvedValue([]);

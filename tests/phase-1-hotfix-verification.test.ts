@@ -286,19 +286,19 @@ describe('Phase 1: Edge Stability, Security Hardening, and Critical Hotfixes', (
   // 4. Async Queue Storage TTL GC & Object Disposal
   // =========================================================================
   describe('4. Async Queue Storage TTL GC & Object Disposal', () => {
-    it('sets default TTL on stored objects and expires after TTL', () => {
+    it('sets default TTL on stored objects and expires after TTL', async () => {
       const storage = new S3ObjectStorageService();
       const key = `test-file-key-${Date.now()}`;
       try {
         const testBuffer = Buffer.from('Confidential payload for conversion queue');
-        const defaultStored = storage.saveObject(key, testBuffer, 'text/plain', 'test.txt');
+        const defaultStored = await storage.saveObject(key, testBuffer, 'text/plain', 'test.txt');
 
         expect(defaultStored.expiresAt).toBeGreaterThan(Date.now() + 23 * 60 * 60 * 1000);
         expect(defaultStored.expiresAt).toBeLessThanOrEqual(Date.now() + 25 * 60 * 60 * 1000);
 
         const shortKey = `${key}-short`;
         const ttlMs = 60_000;
-        storage.saveObject(shortKey, testBuffer, 'text/plain', 'short.txt', ttlMs);
+        await storage.saveObject(shortKey, testBuffer, 'text/plain', 'short.txt', ttlMs);
         expect(storage.getObject(shortKey)?.buffer.toString('utf-8')).toBe('Confidential payload for conversion queue');
 
         vi.useFakeTimers({ toFake: ['Date'] });
@@ -316,16 +316,16 @@ describe('Phase 1: Edge Stability, Security Hardening, and Critical Hotfixes', (
       }
     });
 
-    it('sweeps expired objects in bulk while keeping active objects', () => {
+    it('sweeps expired objects in bulk while keeping active objects', async () => {
       const storage = new S3ObjectStorageService();
       const key1 = `exp1-${Date.now()}`;
       const key2 = `exp2-${Date.now()}`;
       const keyActive = `active-${Date.now()}`;
       try {
         const shortTtl = 60_000;
-        storage.saveObject(key1, Buffer.from('Expired payload 1'), 'text/plain', 'exp1.txt', shortTtl);
-        storage.saveObject(key2, Buffer.from('Expired payload 2'), 'text/plain', 'exp2.txt', shortTtl);
-        storage.saveObject(keyActive, Buffer.from('Active payload'), 'text/plain', 'active.txt', shortTtl * 10);
+        await storage.saveObject(key1, Buffer.from('Expired payload 1'), 'text/plain', 'exp1.txt', shortTtl);
+        await storage.saveObject(key2, Buffer.from('Expired payload 2'), 'text/plain', 'exp2.txt', shortTtl);
+        await storage.saveObject(keyActive, Buffer.from('Active payload'), 'text/plain', 'active.txt', shortTtl * 10);
 
         vi.useFakeTimers({ toFake: ['Date'] });
         try {
@@ -348,13 +348,13 @@ describe('Phase 1: Edge Stability, Security Hardening, and Critical Hotfixes', (
       }
     });
 
-    it('accurately counts distinct stored objects in getObjectsCount', () => {
+    it('accurately counts distinct stored objects in getObjectsCount', async () => {
       const storage = new S3ObjectStorageService();
       const k1 = `test-item-1-${Date.now()}`;
       const k2 = `test-item-2-${Date.now()}`;
       try {
-        storage.saveObject(k1, Buffer.from('data1'), 'text/plain', 'test-item-1.txt');
-        storage.saveObject(k2, Buffer.from('data2'), 'text/plain', 'test-item-2.txt');
+        await storage.saveObject(k1, Buffer.from('data1'), 'text/plain', 'test-item-1.txt');
+        await storage.saveObject(k2, Buffer.from('data2'), 'text/plain', 'test-item-2.txt');
         expect(storage.getObjectsCount()).toBe(2);
       } finally {
         storage.deleteObject(k1);
@@ -368,7 +368,7 @@ describe('Phase 1: Edge Stability, Security Hardening, and Critical Hotfixes', (
       const key = `retry-test-input-${Date.now()}.txt`;
       try {
         const buffer = Buffer.from('Important payload');
-        storage.saveObject(key, buffer, 'text/plain', key);
+        await storage.saveObject(key, buffer, 'text/plain', key);
 
         // Simulate attempt 1 (failed, attemptsMade: 1, attempts: 2)
         const jobSim = {

@@ -28,7 +28,7 @@ import {
 import { presignSigV4QueryUrl, verifySigV4QueryUrl } from './sigv4-presigner';
 import { multipartUploadKey } from './key-namespace';
 import { LocalFsStorage, localFsStorage, type LocalMultipartSession, type StoredPart } from './local-fs-storage';
-import { extendStoredExpiry, fileBackedObject, globalSharedObjects, type SavedVersion } from './shared-store';
+import { globalSharedObjects, type SavedVersion } from './shared-store';
 import { sweepStaleJobDirectories } from './temp-file';
 
 const DEFAULT_OBJECT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -91,7 +91,6 @@ function partsToComplete(uploadId: string, stored: readonly StoredPart[], expect
 export class S3ObjectStorageService implements IStorageBackend {
   readonly providerName: string = 's3';
   readonly kind = 'local' as const;
-  private readonly objects = new Map<string, StoredObject>();
   private gcTimer: NodeJS.Timeout | null = null;
   private readonly configuredSigningSecret: string | undefined;
   private readonly multipart: LocalFsStorage;
@@ -211,27 +210,24 @@ export class S3ObjectStorageService implements IStorageBackend {
     return session ? this.multipart.abortMultipart(session.key, uploadId) : false;
   }
 
-  saveObject(
+  async saveObject(
     key: string,
     buffer: Buffer,
     mimeType: string,
     filename: string,
     ttlMs: number = DEFAULT_OBJECT_TTL_MS
-  ): StoredObject {
+  ): Promise<StoredObject> {
+    const now = Date.now();
     const etag = `"${crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 32)}"`;
-    const obj: StoredObject = {
+    return globalSharedObjects.storeBuffer(key, buffer, {
       key,
       filename,
       mimeType,
-      buffer,
       size: buffer.length,
       etag,
-      uploadedAt: Date.now(),
-      expiresAt: Date.now() + ttlMs,
-    };
-    this.objects.set(key, obj);
-    globalSharedObjects.set(key, obj);
-    return obj;
+      uploadedAt: now,
+      expiresAt: now + ttlMs,
+    });
   }
 
   /**
@@ -248,7 +244,7 @@ export class S3ObjectStorageService implements IStorageBackend {
   ): Promise<StoredObject> {
     const stat = await fs.promises.lstat(filePath);
     const now = Date.now();
-    const obj = await globalSharedObjects.storeFile(key, filePath, {
+    return globalSharedObjects.storeFile(key, filePath, {
       key,
       filename,
       mimeType,
@@ -257,27 +253,15 @@ export class S3ObjectStorageService implements IStorageBackend {
       uploadedAt: now,
       expiresAt: now + ttlMs,
     }, signal);
-    this.objects.set(key, obj);
-    return obj;
   }
 
   /** Removes the object under `key` while it is still the save `written` describes (see `SharedObjectStore.deleteIfStoredBy`). */
   deleteObjectIfUnchanged(key: string, written: SavedVersion): boolean {
-    const own = this.objects.get(key);
-    if (own?.etag === written.etag && own.uploadedAt === written.uploadedAt) this.objects.delete(key);
     return globalSharedObjects.deleteIfStoredBy(key, written);
   }
 
   stat(key: string): ObjectStat | null {
-    const obj = this.getObject(key);
-    if (!obj) return null;
-    return {
-      size: obj.size,
-      etag: obj.etag,
-      mimeType: obj.mimeType,
-      filename: obj.filename,
-      filePath: obj.filePath,
-    };
+    return globalSharedObjects.stat(key);
   }
 
   openReadStream(key: string, range?: { start: number; end: number }): fs.ReadStream | null {
@@ -285,55 +269,18 @@ export class S3ObjectStorageService implements IStorageBackend {
   }
 
   getObject(key: string): StoredObject | undefined {
-    const own = this.objects.get(key);
-    if (own) {
-      if (own.expiresAt && Date.now() > own.expiresAt && globalSharedObjects.renewedExpiry(own) < Date.now()) {
-        this.deleteObject(key);
-        return undefined;
-      }
-      return own;
-    }
     return globalSharedObjects.get(key);
   }
 
   deleteObject(key: string): boolean {
-    const shared = globalSharedObjects.delete(key);
-    const obj = this.objects.get(key);
-    if (obj?.filePath && fs.existsSync(obj.filePath)) {
-      try {
-        fs.rmSync(obj.filePath, { force: true });
-      } catch {}
-    }
-    const own = this.objects.delete(key);
-    return own || shared;
+    return globalSharedObjects.delete(key);
   }
 
   deleteByPrefix(prefix: string): number {
-    if (!prefix) return 0;
-    let count = 0;
-    for (const key of Array.from(this.objects.keys())) {
-      if (key.startsWith(prefix)) {
-        if (this.deleteObject(key)) {
-          count++;
-        }
-      }
-    }
-    return count + globalSharedObjects.deleteByPrefix(prefix);
+    return globalSharedObjects.deleteByPrefix(prefix);
   }
 
   getObjectStream(key: string, range?: { start: number; end: number }): fs.ReadStream | null {
-    const obj = this.getObject(key);
-    if (!obj) return null;
-    const streamOpts: { start?: number; end?: number; highWaterMark: number } = {
-      highWaterMark: 64 * 1024,
-    };
-    if (range) {
-      if (typeof range.start === 'number') streamOpts.start = range.start;
-      if (typeof range.end === 'number') streamOpts.end = range.end;
-    }
-    if (obj.filePath && fs.existsSync(obj.filePath)) {
-      return fs.createReadStream(obj.filePath, streamOpts);
-    }
     return globalSharedObjects.getStream(key, range);
   }
 
@@ -344,9 +291,7 @@ export class S3ObjectStorageService implements IStorageBackend {
     ttlMs: number = DEFAULT_OBJECT_TTL_MS
   ): Promise<StoredObject> {
     const record = await this.multipart.putStream(key, stream, { filename: meta.filename, contentType: meta.mimeType, ttlSeconds: ttlMs / 1000 });
-    const stored = fileBackedObject(record, globalSharedObjects.objectPath(key));
-    this.objects.set(key, stored);
-    return stored;
+    return globalSharedObjects.registerCommitted(record);
   }
 
   getActiveSessionsCount(): number {
@@ -354,7 +299,7 @@ export class S3ObjectStorageService implements IStorageBackend {
   }
 
   getObjectsCount(): number {
-    return this.objects.size;
+    return globalSharedObjects.size;
   }
 
   /** The configured signing secret; signing without one is refused rather than done with an invented secret. */
@@ -471,24 +416,11 @@ export class S3ObjectStorageService implements IStorageBackend {
   }
 
   extendExpiry(key: string, expiresAt: number): boolean {
-    return extendStoredExpiry(this.objects, key, expiresAt);
+    return globalSharedObjects.extendExpiry(key, expiresAt);
   }
 
   sweepExpiredObjects(now: number = Date.now()): number {
-    let swept = 0;
-    for (const [key, obj] of this.objects.entries()) {
-      if (obj.expiresAt <= now && globalSharedObjects.renewedExpiry(obj) <= now) {
-        if (obj.filePath && fs.existsSync(obj.filePath)) {
-          try {
-            fs.rmSync(obj.filePath, { force: true });
-          } catch {}
-        }
-        this.objects.delete(key);
-        swept++;
-      }
-    }
-
-    return swept;
+    return globalSharedObjects.sweepExpired(now);
   }
 
   /** Removes what stopped processes left in the storage directory: temporary files, bytes without a record and job directories. */

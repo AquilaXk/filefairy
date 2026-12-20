@@ -146,8 +146,9 @@ export function buildRawConversionResponse(a: ConversionAnswer): NextResponse {
 export function buildJsonConversionResponse(a: ConversionAnswer): NextResponse {
   const { conversionResult, rateLimitHeaders } = a;
   const outputBuffer = conversionResult.buffer;
+  const outputSize = conversionResult.size ?? outputBuffer.length;
   const dataUri =
-    outputBuffer.length <= DATA_URI_MAX_BYTES
+    outputSize <= DATA_URI_MAX_BYTES && outputBuffer.length === outputSize
       ? `data:${conversionResult.mimeType};base64,${outputBuffer.toString('base64')}`
       : undefined;
 
@@ -159,7 +160,7 @@ export function buildJsonConversionResponse(a: ConversionAnswer): NextResponse {
       sourceFormat: a.sourceFormat,
       targetFormat: a.targetFormat,
       mimeType: conversionResult.mimeType,
-      size: outputBuffer.length,
+      size: outputSize,
       durationMs: a.durationMs,
       dataUri,
       downloadUrl: a.downloadUrl,

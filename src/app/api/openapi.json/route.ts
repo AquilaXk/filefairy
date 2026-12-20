@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
-import { buildOpenApiDocument } from '@/lib/api/openapi';
+import { buildOpenApiJson } from '@/lib/api/openapi';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  return NextResponse.json(buildOpenApiDocument(), {
+  return new NextResponse(buildOpenApiJson(), {
     status: 200,
     headers: {
       'Content-Type': 'application/json',

@@ -5,7 +5,7 @@ import { maskFailure, maskServerText } from '../security/server-paths';
 import { refusalCodeOf, type ConversionRefusalCode } from '../refusal-codes';
 import { classifyJobFailure } from './job-failure';
 import { type DeadLetterMigration } from './dead-letters';
-import { ownerOf } from './stored-job';
+import { ownerOf, type JobWaitSnapshot } from './stored-job';
 import {
   buildAddedJobCreatedRecord,
   buildJobWebhookRecord,
@@ -244,6 +244,7 @@ export interface IQueueEngine<T = unknown, R = unknown> extends EventEmitter {
   readonly isDistributed: boolean;
   add(name: string, data: T, opts?: JobOptions): Promise<Job<T, R>>;
   getJob(id: string): Promise<Job<T, R> | undefined>;
+  getJobWaitSnapshot?(id: string): Promise<JobWaitSnapshot<R> | undefined>;
   getJobs(types: JobState[]): Promise<Job<T, R>[]>;
   getJobsByUser(userId: string, states?: JobState[], limit?: number, offset?: number, options?: UserJobsOptions): Promise<Job<T, R>[]>;
   countJobsByUser?(userId: string, states?: JobState[], cap?: number, options?: UserJobsOptions): Promise<number>;
@@ -414,6 +415,21 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
 
   async getJob(id: string): Promise<Job<T, R> | undefined> {
     return this.jobs.get(id);
+  }
+
+  async getJobWaitSnapshot(id: string): Promise<JobWaitSnapshot<R> | undefined> {
+    const job = await this.getJob(id);
+    if (!job) return undefined;
+    const state =
+      typeof job.getState === 'function' ? await Promise.resolve(job.getState()) : job.state;
+    return {
+      state,
+      returnvalue: job.returnvalue,
+      failedReason: job.failedReason,
+      failedCode: job.failedCode,
+      failedStatus: job.failedStatus,
+      failedRefusalCode: job.failedRefusalCode,
+    };
   }
 
   async getJobs(types: JobState[]): Promise<Job<T, R>[]> {

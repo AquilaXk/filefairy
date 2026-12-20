@@ -192,7 +192,7 @@ describe('a file over a single request goes up in parts and is converted by a jo
     );
     const { jobId } = await queued.json();
     const ownedKey = `results/${jobId}/large.json`;
-    storageProvider.saveObject(ownedKey, Buffer.from('[]'), 'application/json', 'large.json', 60_000);
+    await storageProvider.saveObject(ownedKey, Buffer.from('[]'), 'application/json', 'large.json', 60_000);
     cleanups.push(() => {
       storageProvider.deleteObject(ownedKey);
     });
@@ -261,7 +261,7 @@ describe('a file over a single request goes up in parts and is converted by a jo
 describe('/api/v1/jobs holds every stored file of a graph to the plan limit', () => {
   async function storedUpload(owner: User, label: string): Promise<string> {
     const key = `uploads/${owner.id}/${label}_${crypto.randomBytes(4).toString('hex')}.csv`;
-    storageProvider.saveObject(key, Buffer.from('a,b\n1,2\n'), 'text/csv', `${label}.csv`, 60_000);
+    await storageProvider.saveObject(key, Buffer.from('a,b\n1,2\n'), 'text/csv', `${label}.csv`, 60_000);
     cleanups.push(() => {
       storageProvider.deleteObject(key);
     });

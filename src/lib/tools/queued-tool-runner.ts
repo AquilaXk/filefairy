@@ -37,7 +37,7 @@ export async function storeExtractedEntries(
 ): Promise<StoredToolEntry[]> {
   const savedKeys: string[] = [];
   try {
-    return await mapWithConcurrency(entries, STORE_ENTRY_CONCURRENCY, async (entry, index) => {
+    const stored = await mapWithConcurrency(entries, STORE_ENTRY_CONCURRENCY, async (entry, index) => {
       signal?.throwIfAborted();
       const safeName = sanitizeNodeOutputFilename(entry.name, `file_${index + 1}`);
       const storageKey = resultKey(ownerUserId, `${crypto.randomUUID()}_${safeName}`);
@@ -51,6 +51,8 @@ export async function storeExtractedEntries(
         url: `/api/storage/file/${encodeURIComponent(storageKey)}`,
       };
     });
+    signal?.throwIfAborted();
+    return stored;
   } catch (err: unknown) {
     if (savedKeys.length > 0) {
       await Promise.allSettled(savedKeys.map((key) => eraseOwnedFile(storage, key)));

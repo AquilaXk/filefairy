@@ -39,7 +39,8 @@ import {
 } from './job-telemetry';
 import { enqueueConversionJob } from './enqueue';
 import { hasLiveQueueWorker, isQueueOnlyWebMode, waitForRecyclingWorker } from './worker-presence';
-import { stagedInputKey } from '../storage/key-namespace';
+import { DATA_URI_MAX_BYTES } from '../api/file-size-limit';
+import { stagedInputKey, userConversionPrefix } from '../storage/key-namespace';
 import { toolResultStorageKeys, type StoredToolEntry, type StoredToolJobResult } from '../tools/tool-job-store';
 import type { WebTool } from '../tools/tool-names';
 import { pollWatchedSource } from '../watched-sources';
@@ -76,7 +77,9 @@ export function webToolResourceFormat(tool: WebTool, firstFilename?: string): st
   return 'pdf';
 }
 
-const POLL_INTERVAL_MS = 120;
+export const WAIT_POLL_INITIAL_MS = 250;
+export const WAIT_POLL_MAX_MS = 1_500;
+const WAIT_POLL_BACKOFF_FACTOR = 2;
 const CANCEL_SETTLE_MAX_MS = 1_000;
 const CANCEL_SETTLE_STEP_MS = 50;
 const MAX_CANCEL_SETTLE_STEPS = Math.floor(CANCEL_SETTLE_MAX_MS / CANCEL_SETTLE_STEP_MS);
@@ -250,12 +253,14 @@ async function waitForQueuedJobResult(
 
   return new Promise<ConversionJobResult>((resolve, reject) => {
     let settled = false;
+    let pollInFlight = false;
+    let pollDelayMs = WAIT_POLL_INITIAL_MS;
     let pollTimer: NodeJS.Timeout | null = null;
     const unsubscribers: Array<() => void> = [];
 
     const cleanup = (): void => {
       if (pollTimer) {
-        clearInterval(pollTimer);
+        clearTimeout(pollTimer);
         pollTimer = null;
       }
       while (unsubscribers.length > 0) {
@@ -283,8 +288,12 @@ async function waitForQueuedJobResult(
         result?: ConversionJobResult;
         error?: unknown;
       };
+      // Pub/Sub telemetry is live for this job: relax fallback polling immediately to the ceiling.
+      pollDelayMs = WAIT_POLL_MAX_MS;
       if (ev.event === 'completed' && payload.result) {
         finishResolve(payload.result);
+      } else if (ev.event === 'completed') {
+        void pollOnce();
       } else if (ev.event === 'failed') {
         const failedFields = failedTelemetryFieldsFromPayload(payload);
         finishReject(
@@ -312,36 +321,60 @@ async function waitForQueuedJobResult(
       signal.addEventListener('abort', onAbort, { once: true });
     }
 
+    const scheduleNextPoll = (): void => {
+      if (settled || pollTimer) return;
+      const delay = pollDelayMs;
+      pollDelayMs = Math.min(WAIT_POLL_MAX_MS, pollDelayMs * WAIT_POLL_BACKOFF_FACTOR);
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        void pollOnce();
+      }, delay);
+      pollTimer.unref?.();
+    };
+
     const pollOnce = async (): Promise<void> => {
-      if (settled) return;
+      if (settled || pollInFlight) return;
+      pollInFlight = true;
       try {
-        const job = await targetQueue.getJob(jobId);
-        if (!job) return;
-        const state = await jobStateOf(job);
-        if (state === 'completed' && job.returnvalue) {
-          finishResolve(job.returnvalue);
-        } else if (state === 'failed') {
+        const snapshot =
+          typeof targetQueue.getJobWaitSnapshot === 'function'
+            ? await targetQueue.getJobWaitSnapshot(jobId)
+            : await (async () => {
+                const job = await targetQueue.getJob(jobId);
+                if (!job) return undefined;
+                return {
+                  state: await jobStateOf(job),
+                  returnvalue: job.returnvalue,
+                  failedReason: job.failedReason,
+                  failedCode: job.failedCode,
+                  failedStatus: job.failedStatus,
+                  failedRefusalCode: job.failedRefusalCode,
+                };
+              })();
+        if (!snapshot) return;
+        if (snapshot.state === 'completed' && snapshot.returnvalue) {
+          finishResolve(snapshot.returnvalue);
+        } else if (snapshot.state === 'failed') {
           finishReject(
             rehydrateQueuedJobFailure({
-              message: job.failedReason || undefined,
-              failedCode: job.failedCode,
-              failedStatus: job.failedStatus,
-              failedRefusalCode: job.failedRefusalCode,
+              message: snapshot.failedReason || undefined,
+              failedCode: snapshot.failedCode,
+              failedStatus: snapshot.failedStatus,
+              failedRefusalCode: snapshot.failedRefusalCode,
             })
           );
-        } else if (state === 'cancelled') {
-          finishReject(signal?.aborted ? signal.reason : new ConversionFailedError(job.failedReason || 'Job cancelled.'));
+        } else if (snapshot.state === 'cancelled') {
+          finishReject(signal?.aborted ? signal.reason : new ConversionFailedError(snapshot.failedReason || 'Job cancelled.'));
         }
       } catch {
         // Transient poll error; next tick or event listener will settle or deadline will abort.
+      } finally {
+        pollInFlight = false;
+        scheduleNextPoll();
       }
     };
 
     void pollOnce();
-    pollTimer = setInterval(() => {
-      void pollOnce();
-    }, POLL_INTERVAL_MS);
-    pollTimer.unref?.();
   });
 }
 
@@ -353,7 +386,21 @@ export interface SyncConversionDispatchParams {
   originalFilename: string;
   userId: string;
   tier: string;
+  /**
+   * When set in `WEB_EXECUTION_MODE=queue-only`, directs the worker to store and register the output
+   * directly under `conversions/<userId>/...`, eliminating the web-tier DELETE + re-PUT round trip.
+   */
+  retainOutput?: {
+    baseName: string;
+    defaultExtension: string;
+    needBuffer: 'always' | 'within-data-uri';
+  };
 }
+
+export type SyncRouteConversionResult = WorkerConversionResult & {
+  /** Final retained storage key already saved and registered by the worker when `retainOutput` was honored. */
+  retainedStorageKey?: string;
+};
 
 export async function assertLiveQueueWorker(params: {
   signal?: AbortSignal;
@@ -367,9 +414,35 @@ export async function assertLiveQueueWorker(params: {
   throw new QueueUnavailableError('worker-pool', params.detail);
 }
 
+function buildSyncRouteResult(
+  jobResult: ConversionJobResult,
+  buffer: Buffer,
+  size: number,
+  retainedStorageKey?: string
+): SyncRouteConversionResult {
+  return {
+    buffer,
+    mimeType: jobResult.mimeType,
+    filename: jobResult.filename,
+    size,
+    engineUsed: (jobResult.engineUsed ?? 'internal-fallback') as WorkerConversionResult['engineUsed'],
+    executionTimeMs: jobResult.durationMs,
+    engine: jobResult.engine as WorkerConversionResult['engine'],
+    engineVersion: jobResult.engineVersion,
+    fallbackReason: jobResult.fallbackReason,
+    sourceFrameCount: jobResult.sourceFrameCount,
+    frameUsed: jobResult.frameUsed,
+    ...(retainedStorageKey ? { retainedStorageKey } : {}),
+    metadata: {
+      ...(jobResult.warnings ? { warnings: jobResult.warnings } : {}),
+      ...(jobResult.droppedStreams ? { droppedStreams: jobResult.droppedStreams } : {}),
+    },
+  };
+}
+
 export async function dispatchSyncRouteConversion(
   params: SyncConversionDispatchParams
-): Promise<WorkerConversionResult> {
+): Promise<SyncRouteConversionResult> {
   if (!isQueueOnlyWebMode()) {
     return dispatchConversion(
       params.inputBuffer,
@@ -398,6 +471,9 @@ export async function dispatchSyncRouteConversion(
     params.inputBuffer.length,
     serializableOptions
   );
+  const retainedPrefix = params.retainOutput
+    ? `${userConversionPrefix(params.userId)}${Date.now()}_`
+    : undefined;
   const jobData: ConversionJobData = {
     jobId,
     originalFilename: params.originalFilename,
@@ -409,10 +485,18 @@ export async function dispatchSyncRouteConversion(
     userId: params.userId,
     resourceClass,
     transientSyncWait: true,
+    ...(retainedPrefix && params.retainOutput
+      ? {
+          retainedOutputKeyPrefix: retainedPrefix,
+          retainedOutputBaseName: params.retainOutput.baseName,
+          retainedOutputExtension: params.retainOutput.defaultExtension,
+        }
+      : {}),
   };
 
   const targetQueue = getQueueForResourceClass(resourceClass);
   let resultKeyToErase: string | undefined;
+  let retainCompletedResult = false;
   let enqueued = false;
   let pendingCancel: Promise<unknown> | undefined;
   try {
@@ -428,29 +512,31 @@ export async function dispatchSyncRouteConversion(
       pendingCancel = promise;
     });
     resultKeyToErase = jobResult.resultKey;
+    const retainedDirectly = Boolean(retainedPrefix && jobResult.resultKey.startsWith(retainedPrefix));
+    const shouldReadBuffer =
+      !retainedDirectly ||
+      params.retainOutput?.needBuffer === 'always' ||
+      jobResult.size <= DATA_URI_MAX_BYTES;
+    if (!shouldReadBuffer) {
+      signal?.throwIfAborted();
+      retainCompletedResult = true;
+      return buildSyncRouteResult(jobResult, Buffer.alloc(0), jobResult.size, jobResult.resultKey);
+    }
+
     const stored = await storageProvider.getObject(jobResult.resultKey);
     if (!stored) {
       throw new ConversionFailedError('Worker completed conversion without a readable output object.');
     }
     try {
       const outputBuffer = Buffer.from(stored.buffer);
-      return {
-        buffer: outputBuffer,
-        mimeType: jobResult.mimeType,
-        filename: jobResult.filename,
-        size: outputBuffer.length,
-        engineUsed: (jobResult.engineUsed ?? 'internal-fallback') as WorkerConversionResult['engineUsed'],
-        executionTimeMs: jobResult.durationMs,
-        engine: jobResult.engine as WorkerConversionResult['engine'],
-        engineVersion: jobResult.engineVersion,
-        fallbackReason: jobResult.fallbackReason,
-        sourceFrameCount: jobResult.sourceFrameCount,
-        frameUsed: jobResult.frameUsed,
-        metadata: {
-          ...(jobResult.warnings ? { warnings: jobResult.warnings } : {}),
-          ...(jobResult.droppedStreams ? { droppedStreams: jobResult.droppedStreams } : {}),
-        },
-      };
+      signal?.throwIfAborted();
+      if (retainedDirectly) retainCompletedResult = true;
+      return buildSyncRouteResult(
+        jobResult,
+        outputBuffer,
+        outputBuffer.length,
+        retainedDirectly ? jobResult.resultKey : undefined
+      );
     } finally {
       await stored.release?.().catch(() => undefined);
     }
@@ -459,8 +545,8 @@ export async function dispatchSyncRouteConversion(
       targetQueue,
       jobId,
       inputKeys: [tempInputKey],
-      resultKeysToErase: resultKeyToErase ? [resultKeyToErase] : [],
-      aborted: Boolean(signal?.aborted || pendingCancel) && enqueued,
+      resultKeysToErase: !retainCompletedResult && resultKeyToErase ? [resultKeyToErase] : [],
+      aborted: !retainCompletedResult && Boolean(signal?.aborted || pendingCancel) && enqueued,
       pendingCancel,
     });
   }

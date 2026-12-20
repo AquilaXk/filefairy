@@ -146,9 +146,9 @@ function convertNodeJob(
   } as unknown as Job<ConversionJobData, ConversionJobResult>;
 }
 
-function seedXlsx(): string {
+async function seedXlsx(): Promise<string> {
   const key = `tests/conversion-dispatch/${Date.now()}_${graphSeq}_sheet.xlsx`;
-  s3Storage.saveObject(key, SAMPLE_XLSX, XLSX_MIME, 'sheet.xlsx', ARTIFACT_TTL_MS);
+  await s3Storage.saveObject(key, SAMPLE_XLSX, XLSX_MIME, 'sheet.xlsx', ARTIFACT_TTL_MS);
   return key;
 }
 
@@ -186,7 +186,8 @@ describe('entry points fail with 503 when the native engine a pair needs is miss
   });
 
   it('a graph convert node with the default engine rejects with EngineUnavailableError', async () => {
-    const run = withMissingBinary('SOFFICE_PATH', () => processGraphNodeJob(convertNodeJob(seedXlsx()), undefined, s3Storage));
+    const key = await seedXlsx();
+    const run = withMissingBinary('SOFFICE_PATH', () => processGraphNodeJob(convertNodeJob(key), undefined, s3Storage));
     await expect(run).rejects.toBeInstanceOf(EngineUnavailableError);
     await expect(run).rejects.toMatchObject({ engineName: 'soffice' });
     await expect(run).rejects.toThrow(/^Engine 'soffice' is unavailable: Spreadsheet formula recalculation requires /);
@@ -195,7 +196,8 @@ describe('entry points fail with 503 when the native engine a pair needs is miss
   it('a graph convert node on the in-process queue rejects with EngineUnavailableError', async () => {
     // The graph of this node job is not stored: the scheduler is told the node may run.
     const started = vi.spyOn(graphScheduler, 'onNodeStarted').mockResolvedValue(true);
-    const run = withMissingBinary('SOFFICE_PATH', () => processConversionJob(convertNodeJob(seedXlsx())));
+    const key = await seedXlsx();
+    const run = withMissingBinary('SOFFICE_PATH', () => processConversionJob(convertNodeJob(key)));
     await expect(run).rejects.toBeInstanceOf(EngineUnavailableError);
     await expect(run).rejects.toMatchObject({ engineName: 'soffice' });
     await expect(run).rejects.toThrow(/^Engine 'soffice' is unavailable: Spreadsheet formula recalculation requires /);
@@ -264,7 +266,7 @@ describe('pairs only a native engine converts', () => {
 
     it('a graph convert node with the default engine renders docx->png', async () => {
       const key = `tests/conversion-dispatch/${Date.now()}_${graphSeq}_sample.docx`;
-      s3Storage.saveObject(key, SAMPLE_DOCX, DOCX_MIME, 'sample.docx', ARTIFACT_TTL_MS);
+      await s3Storage.saveObject(key, SAMPLE_DOCX, DOCX_MIME, 'sample.docx', ARTIFACT_TTL_MS);
       const result = await processGraphNodeJob(convertNodeJob(key, { op: 'convert', targetFormat: 'png' }), undefined, s3Storage);
       expect(result.filename).toBe('sample.png');
       const stored = s3Storage.getObject(result.resultKey);

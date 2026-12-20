@@ -16,7 +16,7 @@ describe('Phase 1: Storage Architecture & Streaming Unification (#139)', () => {
       const content = Buffer.from('Enterprise unified storage content');
 
       // Save via S3 backend
-      s3Storage.saveObject(testKey, content, 'text/plain', 'test.txt', 3600 * 1000);
+      await s3Storage.saveObject(testKey, content, 'text/plain', 'test.txt', 3600 * 1000);
 
       // Verify retrieval via SharedObjectStore
       const retrievedViaShared = globalSharedObjects.get(testKey);
@@ -66,7 +66,7 @@ describe('Phase 1: Storage Architecture & Streaming Unification (#139)', () => {
       const zeroBuffer = Buffer.alloc(0);
 
       // Save 0-byte file
-      s3Storage.saveObject(zeroByteKey, zeroBuffer, 'text/plain', 'empty.txt');
+      await s3Storage.saveObject(zeroByteKey, zeroBuffer, 'text/plain', 'empty.txt');
 
       const { SharedObjectStore } = await import('../src/lib/storage/shared-store');
       const replicaStore = new SharedObjectStore();

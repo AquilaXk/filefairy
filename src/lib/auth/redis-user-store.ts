@@ -624,6 +624,16 @@ export class RedisUserStore {
     this.revokedJtis.set(jti, expiresAt);
   }
 
+  private isLocallyRevokedJti(jti: string): boolean {
+    const expiresAt = this.revokedJtis.get(jti);
+    if (!expiresAt) return false;
+    if (Date.now() > expiresAt) {
+      this.revokedJtis.delete(jti);
+      return false;
+    }
+    return true;
+  }
+
   public async isJtiRevoked(jti: string): Promise<boolean> {
     if (!jti) return false;
 
@@ -637,13 +647,43 @@ export class RedisUserStore {
       }
     }
 
-    const expiresAt = this.revokedJtis.get(jti);
-    if (!expiresAt) return false;
-    if (Date.now() > expiresAt) {
-      this.revokedJtis.delete(jti);
-      return false;
+    return this.isLocallyRevokedJti(jti);
+  }
+
+  /**
+   * Reads session revocation status, user record, and live session version in one Redis `MGET` round-trip
+   * (all three keys share `keyPrefix`'s cluster hash tag). Falls back to parallel individual reads when
+   * running in-memory or against a mock client without `mget`.
+   */
+  public async readSessionContext(
+    userId: string,
+    jti?: string
+  ): Promise<{ revoked: boolean; user: UserRecord | null; sessionVersion: number }> {
+    if (!userId) return { revoked: false, user: null, sessionVersion: 1 };
+
+    if (this.redisClient && typeof (this.redisClient as { mget?: unknown }).mget === 'function') {
+      const keys = [`${this.keyPrefix}${userId}`, `${this.keyPrefix}session_version:${userId}`];
+      if (jti) keys.push(`${this.keyPrefix}revoked_jti:${jti}`);
+      try {
+        const [rawUser, rawVersion, rawRevoked] = await this.redisClient.mget(...keys);
+        const revoked = jti ? rawRevoked != null || this.isLocallyRevokedJti(jti) : false;
+        const parsed = parseUserRecord(rawUser);
+        const user = parsed ? withCurrentTier(parsed) : null;
+        const sessionVersion = rawVersion
+          ? parseInt(rawVersion, 10) || 1
+          : (this.userSessionVersions.get(userId) ?? user?.sessionVersion ?? 1);
+        return { revoked, user, sessionVersion };
+      } catch (err) {
+        return failClosed('RedisUserStore', 'readSessionContext', err);
+      }
     }
-    return true;
+
+    const [revoked, user, sessionVersion] = await Promise.all([
+      jti ? this.isJtiRevoked(jti) : Promise.resolve(false),
+      this.findById(userId),
+      this.getSessionVersion(userId),
+    ]);
+    return { revoked, user, sessionVersion };
   }
 
   /**

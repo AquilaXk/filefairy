@@ -502,8 +502,8 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
       const { key: enterpriseKey } = await createTestApiKey('paid');
       const { key: freeKey } = await createTestApiKey('free');
 
-      s3Storage.saveObject('uploads/data_ent.csv', Buffer.from('name,score\nAlice,100\n'), 'text/csv', 'data_ent.csv');
-      s3Storage.saveObject('uploads/data_free.csv', Buffer.from('name,score\nBob,90\n'), 'text/csv', 'data_free.csv');
+      await s3Storage.saveObject('uploads/data_ent.csv', Buffer.from('name,score\nAlice,100\n'), 'text/csv', 'data_ent.csv');
+      await s3Storage.saveObject('uploads/data_free.csv', Buffer.from('name,score\nBob,90\n'), 'text/csv', 'data_free.csv');
 
       // 1. Enterprise request (csv to json -> light queue, priority 1)
       const enterpriseReq = new NextRequest('https://easyconvert.app/api/v1/jobs', {
@@ -563,7 +563,7 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
       const STL_DATA = Buffer.from(
         'solid test\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid test\n'
       );
-      s3Storage.saveObject('uploads/model.stl', STL_DATA, 'model/stl', 'model.stl');
+      await s3Storage.saveObject('uploads/model.stl', STL_DATA, 'model/stl', 'model.stl');
 
       const cadReq = new NextRequest('https://easyconvert.app/api/v1/jobs', {
         method: 'POST',
@@ -596,7 +596,7 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
         0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
         0x61, 0x76, 0x63, 0x31, 0x6d, 0x70, 0x34, 0x31,
       ]);
-      s3Storage.saveObject('uploads/clip.mp4', MP4_DATA, 'video/mp4', 'clip.mp4');
+      await s3Storage.saveObject('uploads/clip.mp4', MP4_DATA, 'video/mp4', 'clip.mp4');
 
       const videoReq = new NextRequest('https://easyconvert.app/api/v1/jobs', {
         method: 'POST',

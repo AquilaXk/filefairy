@@ -160,7 +160,7 @@ describe('the end of a graph, in this process', () => {
     try {
       const graphId = `graph_end_unread_${Date.now()}`;
       const input = `uploads/${graphId}/left.csv`;
-      s3Storage.saveObject(input, Buffer.from('a,b\n1,2\n'), 'text/csv', 'left.csv', 60_000);
+      await s3Storage.saveObject(input, Buffer.from('a,b\n1,2\n'), 'text/csv', 'left.csv', 60_000);
       expect(await holdResultForJob(input, graphId)).toBe(true);
       const readState = vi.fn(async (): Promise<GraphExecutionState | undefined> => {
         throw new Error('the connection dropped');

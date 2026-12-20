@@ -226,7 +226,7 @@ describe('/api/v1/uploads (multipart sessions and resumable uploads) size an upl
 describe('job routes size a stored input by the plan limit', () => {
   async function storeFor(user: User): Promise<string> {
     const key = `uploads/plan-size_${crypto.randomBytes(6).toString('hex')}.csv`;
-    storageProvider.saveObject(key, Buffer.from('a,b\n1,2\n'), 'text/csv', 'a.csv', 60_000);
+    await storageProvider.saveObject(key, Buffer.from('a,b\n1,2\n'), 'text/csv', 'a.csv', 60_000);
     cleanups.push(() => {
       storageProvider.deleteObject(key);
     });

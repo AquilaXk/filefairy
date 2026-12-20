@@ -658,9 +658,9 @@ describe('Job lifecycle safety: cancellation, timeouts, and engine-backed cancel
       });
     }
 
-    function storeCsvInput(label: string): string {
+    async function storeCsvInput(label: string): Promise<string> {
       const inputKey = `uploads/lifecycle-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.csv`;
-      s3Storage.saveObject(inputKey, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'scores.csv');
+      await s3Storage.saveObject(inputKey, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'scores.csv');
       return inputKey;
     }
 
@@ -683,7 +683,7 @@ describe('Job lifecycle safety: cancellation, timeouts, and engine-backed cancel
     }
 
     it('keeps the input when a successful attempt has not been recorded as completed yet', async () => {
-      const inputKey = storeCsvInput('unrecorded');
+      const inputKey = await storeCsvInput('unrecorded');
       const queue = new Queue<ConversionJobData, ConversionJobResult>('cleanup-unrecorded');
       const job = await queue.add(
         'convert',
@@ -701,7 +701,7 @@ describe('Job lifecycle safety: cancellation, timeouts, and engine-backed cancel
     });
 
     it('deletes the input once the worker records the completion', async () => {
-      const inputKey = storeCsvInput('recorded');
+      const inputKey = await storeCsvInput('recorded');
       const { result } = await completeThroughWorker('cleanup-recorded', inputKey);
 
       expect(JSON.parse(s3Storage.getObject(result.resultKey)!.buffer.toString('utf-8'))).toEqual([
@@ -713,7 +713,7 @@ describe('Job lifecycle safety: cancellation, timeouts, and engine-backed cancel
     });
 
     it('still deletes the input when the final attempt fails', async () => {
-      const inputKey = storeCsvInput('final-failure');
+      const inputKey = await storeCsvInput('final-failure');
       const queue = new Queue<ConversionJobData, ConversionJobResult>('cleanup-final-failure');
       const worker = new Worker(queue, processConversionJob, { concurrency: 1 });
       attachInputCleanupOnCompletion(worker);

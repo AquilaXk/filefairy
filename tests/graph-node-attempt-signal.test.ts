@@ -73,9 +73,9 @@ function nodeJob(graphNode: Record<string, unknown>, inputArtifacts: string[], c
   } as unknown as Job<ConversionJobData, ConversionJobResult>;
 }
 
-function seed(name: string, buffer: Buffer, mimeType: string): string {
+async function seed(name: string, buffer: Buffer, mimeType: string): Promise<string> {
   const key = `tests/graph-node-attempt-signal/${Date.now()}_${graphSeq}_${name}`;
-  s3Storage.saveObject(key, buffer, mimeType, name, TTL_MS);
+  await s3Storage.saveObject(key, buffer, mimeType, name, TTL_MS);
   return key;
 }
 
@@ -101,7 +101,7 @@ describe('the signal of the attempt reaches the work of a node', () => {
   it.skipIf(qpdfMissing)('that opens an encrypted PDF', async () => {
     const controller = new AbortController();
     captured.decrypt.length = 0;
-    const input = seed('locked.pdf', ownerLocked(await pdfOf(3)), 'application/pdf');
+    const input = await seed('locked.pdf', ownerLocked(await pdfOf(3)), 'application/pdf');
     await processGraphNodeJob(nodeJob({ op: 'pdf.extract-pages', options: { pages: '1', confirmEditRights: true } }, [input], controller), undefined, s3Storage);
     expect(captured.decrypt).toHaveLength(1);
     controller.abort();
@@ -111,7 +111,7 @@ describe('the signal of the attempt reaches the work of a node', () => {
   it('that merges PDFs', async () => {
     const controller = new AbortController();
     captured.merge.length = 0;
-    const inputs = [seed('a.pdf', await pdfOf(1), 'application/pdf'), seed('b.pdf', await pdfOf(1), 'application/pdf')];
+    const inputs = [await seed('a.pdf', await pdfOf(1), 'application/pdf'), await seed('b.pdf', await pdfOf(1), 'application/pdf')];
     await processGraphNodeJob(nodeJob({ op: 'merge', targetFormat: 'pdf' }, inputs, controller), undefined, s3Storage);
     expect(captured.merge[0]).toBe(controller.signal);
   });
@@ -119,7 +119,7 @@ describe('the signal of the attempt reaches the work of a node', () => {
   it('that packs a 7z archive', async () => {
     const controller = new AbortController();
     captured.sevenZip.length = 0;
-    const input = seed('a.txt', Buffer.from('alpha'), 'text/plain');
+    const input = await seed('a.txt', Buffer.from('alpha'), 'text/plain');
     await processGraphNodeJob(nodeJob({ op: 'archive.create', targetFormat: '7z' }, [input], controller), undefined, s3Storage);
     expect(captured.sevenZip[0]).toBe(controller.signal);
   });
@@ -127,7 +127,7 @@ describe('the signal of the attempt reaches the work of a node', () => {
 
 describe('a .tar.gz archive node', () => {
   async function gzipFlags(compressionLevel: number | undefined): Promise<number> {
-    const input = seed('big.txt', Buffer.alloc(64 * 1024, 'compressible text '), 'text/plain');
+    const input = await seed('big.txt', Buffer.alloc(64 * 1024, 'compressible text '), 'text/plain');
     const options = compressionLevel === undefined ? undefined : { compressionLevel };
     const result = await processGraphNodeJob(nodeJob({ op: 'archive.create', targetFormat: 'tar.gz', ...(options ? { options } : {}) }, [input]), undefined, s3Storage);
     return s3Storage.getObject(result.resultKey)!.buffer[GZIP_FLAGS_BYTE];

@@ -1,4 +1,4 @@
-import { buildOpenApiDocument } from '@/lib/api/openapi';
+import { buildOpenApiDocument, getOpenApiCacheKey } from '@/lib/api/openapi';
 import { buildCurlSnippet } from './curl-builder';
 import {
   dereferenceSchema,
@@ -48,7 +48,10 @@ export interface DocOperation extends DocOperationRef {
   readonly curl: string;
 }
 
-const MAX_FIELD_DEPTH = 4;
+const MAX_FIELD_DEPTH = 2;
+const MAX_CACHED_DOC_OPERATIONS = 256;
+const docOperationCache = new Map<string, DocOperation>();
+let cachedProblemDetails: { key: string; fields: DocField[] } | undefined;
 
 function getOpenApiContext(): { spec: OpenApiSpec; schemas: SchemaMap } {
   const spec = buildOpenApiDocument() as unknown as OpenApiSpec;
@@ -136,10 +139,18 @@ function documentedOperation(ref: ApiDocOperationRef, spec: OpenApiSpec): OpenAp
 }
 
 export function docOperation(ref: DocOperationRef, origin: string): DocOperation {
+  const cacheKey = `${getOpenApiCacheKey()}\0${origin}\0${ref.method}\0${ref.path}\0${ref.anchor}`;
+  const cached = docOperationCache.get(cacheKey);
+  if (cached) {
+    docOperationCache.delete(cacheKey);
+    docOperationCache.set(cacheKey, cached);
+    return cached;
+  }
+
   const { spec, schemas } = getOpenApiContext();
   const operation = documentedOperation(ref, spec);
   const responses = Object.entries(operation.responses ?? {}).sort(([a], [b]) => a.localeCompare(b));
-  return {
+  const computed: DocOperation = {
     ...ref,
     access: accessOf(operation.security, spec),
     parameters: (operation.parameters ?? []).map((p) => parameterField(p, schemas)),
@@ -167,9 +178,20 @@ export function docOperation(ref: DocOperationRef, origin: string): DocOperation
       runtimeOrigin: origin,
     }),
   };
+
+  if (docOperationCache.size >= MAX_CACHED_DOC_OPERATIONS) {
+    const oldestKey = docOperationCache.keys().next().value;
+    if (oldestKey !== undefined) docOperationCache.delete(oldestKey);
+  }
+  docOperationCache.set(cacheKey, computed);
+  return computed;
 }
 
 export function problemDetailsFields(): DocField[] {
-  return schemaFields({ $ref: '#/components/schemas/ProblemDetails' });
+  const key = getOpenApiCacheKey();
+  if (cachedProblemDetails?.key === key) return cachedProblemDetails.fields;
+  const fields = schemaFields({ $ref: '#/components/schemas/ProblemDetails' });
+  cachedProblemDetails = { key, fields };
+  return fields;
 }
 

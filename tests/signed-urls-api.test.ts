@@ -955,7 +955,7 @@ describe('Signed URLs API (HMAC on-demand conversion + cache_key)', () => {
     const { signedUrlCacheStorageKey } = await import('../src/lib/signed-urls/execute');
     const cacheKey = 'redis_hit_after_lock';
     const storageKey = signedUrlCacheStorageKey(alice.id, 'su_' + 'a'.repeat(32), cacheKey);
-    s3Storage.saveObject(storageKey, Buffer.from('cached'), 'text/plain', 'out.txt', 30_000);
+    await s3Storage.saveObject(storageKey, Buffer.from('cached'), 'text/plain', 'out.txt', 30_000);
 
     const mockRedis = {
       status: 'ready',

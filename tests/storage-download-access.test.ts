@@ -42,8 +42,8 @@ async function createUser(label: string): Promise<User> {
   return userStore.sanitizeUser(await userStore.createUser({ email, name: label, tier: 'paid' }));
 }
 
-function storeObject(key: string, buffer: Buffer = FIXTURE, filename = 'result.txt'): string {
-  storageProvider.saveObject(key, buffer, MIME_TYPE, filename, ONE_HOUR_MS);
+async function storeObject(key: string, buffer: Buffer = FIXTURE, filename = 'result.txt'): Promise<string> {
+  await storageProvider.saveObject(key, buffer, MIME_TYPE, filename, ONE_HOUR_MS);
   createdKeys.push(key);
   return key;
 }
@@ -87,7 +87,7 @@ function notFoundBody(key: string): { success: false; error: string } {
 describe('/api/storage/file owner access (#249)', () => {
   it('serves a conversions/<userId> object to its owner session with the exact bytes', async () => {
     const alice = await createUser('dl_alice');
-    const key = storeObject(`conversions/${alice.id}/${uniqueSuffix()}_result.txt`);
+    const key = await storeObject(`conversions/${alice.id}/${uniqueSuffix()}_result.txt`);
 
     const res = await download(key, sessionHeaders(alice));
     expect(res.status).toBe(200);
@@ -122,7 +122,7 @@ describe('/api/storage/file owner access (#249)', () => {
       }),
       { ownerUserId: anonymousUserId('203.0.113.10') }
     );
-    const key = storeObject(`intermediate/${graphId}/node_1/out.txt`);
+    const key = await storeObject(`intermediate/${graphId}/node_1/out.txt`);
 
     const anonymous = await download(key);
     const signedIn = await download(key, sessionHeaders(stranger));
@@ -135,7 +135,7 @@ describe('/api/storage/file owner access (#249)', () => {
 
   it('resolves the keys the server writes and no other, and fails closed on unregistered intermediate keys', async () => {
     const stranger = await createUser('dl_job_input');
-    const key = storeObject(`intermediate/graph_missing_${uniqueSuffix()}/node_1/out.txt`);
+    const key = await storeObject(`intermediate/graph_missing_${uniqueSuffix()}/node_1/out.txt`);
 
     expect(classifyStorageKey(key)).toEqual({ namespace: 'intermediate' });
     expect(await resolveObjectOwnership(key)).toEqual({ resolved: false });
@@ -149,7 +149,7 @@ describe('/api/storage/file owner access (#249)', () => {
 
   it('never reads a stored object of another namespace through a key that climbs out of uploads/, plain or encoded', async () => {
     const owner = await createUser('dl_climb_owner');
-    const secret = storeObject(`conversions/${owner.id}/${uniqueSuffix()}_secret.txt`);
+    const secret = await storeObject(`conversions/${owner.id}/${uniqueSuffix()}_secret.txt`);
     const stat = vi.spyOn(storageProvider, 'stat');
     const climbing = `uploads/../${secret}`;
 
@@ -171,7 +171,7 @@ describe('/api/storage/file owner access (#249)', () => {
   it('answers other users and anonymous callers with the missing-object 404 body', async () => {
     const alice = await createUser('dl_alice');
     const bob = await createUser('dl_bob');
-    const key = storeObject(`conversions/${alice.id}/${uniqueSuffix()}_result.txt`);
+    const key = await storeObject(`conversions/${alice.id}/${uniqueSuffix()}_result.txt`);
 
     const bobRes = await download(key, sessionHeaders(bob));
     expect(bobRes.status).toBe(404);
@@ -194,7 +194,7 @@ describe('/api/storage/file owner access (#249)', () => {
 
   it('requires the storage:download scope on the owner API key', async () => {
     const alice = await createUser('dl_alice');
-    const key = storeObject(`conversions/${alice.id}/${uniqueSuffix()}_result.txt`);
+    const key = await storeObject(`conversions/${alice.id}/${uniqueSuffix()}_result.txt`);
 
     const readKey = await redisKeyStore.generateApiKey(alice.id, 'Alice read', { scopes: ['convert:read'] });
     const readRes = await download(key, bearerHeaders(readKey.secretKey));
@@ -211,7 +211,7 @@ describe('/api/storage/file owner access (#249)', () => {
     const alice = await createUser('dl_alice');
     const bob = await createUser('dl_bob');
     const job = await conversionQueue.add('convert', jobData(alice.id));
-    const key = storeObject(`results/${job.id}/result.json`);
+    const key = await storeObject(`results/${job.id}/result.json`);
 
     const ownerRes = await download(key, sessionHeaders(alice));
     expect(ownerRes.status).toBe(200);
@@ -228,7 +228,7 @@ describe('/api/storage/file owner access (#249)', () => {
 
   it('keeps capability-URL access for anonymous job results', async () => {
     const job = await conversionQueue.add('convert', jobData(undefined));
-    const key = storeObject(`results/${job.id}/result.json`);
+    const key = await storeObject(`results/${job.id}/result.json`);
 
     const res = await download(key);
     expect(res.status).toBe(200);
@@ -236,7 +236,7 @@ describe('/api/storage/file owner access (#249)', () => {
   });
 
   it('hides results whose job record cannot be found behind the missing-object 404', async () => {
-    const key = storeObject(`results/job_0_${crypto.randomBytes(16).toString('hex')}/result.json`);
+    const key = await storeObject(`results/job_0_${crypto.randomBytes(16).toString('hex')}/result.json`);
 
     const res = await download(key);
     expect(res.status).toBe(404);
@@ -247,7 +247,7 @@ describe('/api/storage/file owner access (#249)', () => {
   it('fails closed for an owned result when the job lookup comes back empty', async () => {
     const alice = await createUser('dl_alice');
     const job = await conversionQueue.add('convert', jobData(alice.id));
-    const key = storeObject(`results/${job.id}/result.json`);
+    const key = await storeObject(`results/${job.id}/result.json`);
     // The distributed adapter answers a swallowed Redis error with undefined, like a missing job.
     const getJob = vi.spyOn(conversionQueue, 'getJob').mockResolvedValue(undefined);
 
@@ -276,7 +276,7 @@ describe('/api/storage/file owner access (#249)', () => {
       { ownerUserId: alice.id }
     );
 
-    const key = storeObject(nodeOutputKey('results', graphId, 'conv', 0, '../../secret/evil\r\nname.json'));
+    const key = await storeObject(nodeOutputKey('results', graphId, 'conv', 0, '../../secret/evil\r\nname.json'));
     expect(key).toBe(`results/${graphId}/conv/0/evil_name.json`);
     expect(sanitizeNodeOutputFilename('..')).toBe('output.bin');
     expect(sanitizeNodeOutputFilename('\r\n\0')).toBe('output.bin');
@@ -304,13 +304,13 @@ describe('/api/storage/file owner access (#249)', () => {
   it('restricts uploads/<userId>/... keys to their owner while preserving capability uploads', async () => {
     const alice = await createUser('dl_upload_alice');
     const bob = await createUser('dl_upload_bob');
-    const uuidUploadKey = storeObject(`uploads/${alice.id}/${uniqueSuffix()}_staged.txt`);
+    const uuidUploadKey = await storeObject(`uploads/${alice.id}/${uniqueSuffix()}_staged.txt`);
     const syntheticUserId = `user_${uniqueSuffix()}`;
-    const syntheticUploadKey = storeObject(`uploads/${syntheticUserId}/staged.txt`);
+    const syntheticUploadKey = await storeObject(`uploads/${syntheticUserId}/staged.txt`);
     const capabilityKeys = [
-      storeObject(`uploads/${uniqueSuffix()}_cap.txt`),
-      storeObject('uploads/x/in.txt'),
-      storeObject('uploads/u1/scan.txt'),
+      await storeObject(`uploads/${uniqueSuffix()}_cap.txt`),
+      await storeObject('uploads/x/in.txt'),
+      await storeObject('uploads/u1/scan.txt'),
     ];
 
     expect((await download(uuidUploadKey, sessionHeaders(alice))).status).toBe(200);
@@ -345,7 +345,7 @@ describe('/api/storage/file owner access (#249)', () => {
       }),
       { ownerUserId: alice.id }
     );
-    const ownedInterKey = storeObject(`intermediate/${ownedGraphId}/conv/out.txt`);
+    const ownedInterKey = await storeObject(`intermediate/${ownedGraphId}/conv/out.txt`);
 
     expect((await download(ownedInterKey, sessionHeaders(alice))).status).toBe(200);
     expect((await download(ownedInterKey, sessionHeaders(bob))).status).toBe(404);
@@ -370,7 +370,7 @@ describe('/api/storage/file owner access (#249)', () => {
       }),
       { ownerUserId: anonymousUserId('203.0.113.40') }
     );
-    const anonInterKey = storeObject(`intermediate/${anonGraphId}/conv/out.txt`);
+    const anonInterKey = await storeObject(`intermediate/${anonGraphId}/conv/out.txt`);
 
     expect((await download(anonInterKey)).status).toBe(200);
     expect((await download(anonInterKey, sessionHeaders(bob))).status).toBe(200);
@@ -382,7 +382,7 @@ describe('/api/storage/file owner access (#249)', () => {
 describe('/api/storage/file response headers (#249)', () => {
   it('marks owner downloads private, no-store, and nosniff', async () => {
     const alice = await createUser('dl_alice');
-    const key = storeObject(`conversions/${alice.id}/${uniqueSuffix()}_result.txt`);
+    const key = await storeObject(`conversions/${alice.id}/${uniqueSuffix()}_result.txt`);
 
     const res = await download(key, sessionHeaders(alice));
     expect(res.status).toBe(200);
@@ -396,7 +396,7 @@ describe('/api/storage/file response headers (#249)', () => {
 
   it('marks anonymous capability downloads private and no-store as well', async () => {
     const job = await conversionQueue.add('convert', jobData(undefined));
-    const key = storeObject(`results/${job.id}/result.json`);
+    const key = await storeObject(`results/${job.id}/result.json`);
 
     const res = await download(key);
     expect(res.status).toBe(200);
@@ -406,7 +406,7 @@ describe('/api/storage/file response headers (#249)', () => {
 
   it('keeps a hidden object 404 out of shared caches', async () => {
     const alice = await createUser('dl_alice');
-    const key = storeObject(`conversions/${alice.id}/${uniqueSuffix()}_result.txt`);
+    const key = await storeObject(`conversions/${alice.id}/${uniqueSuffix()}_result.txt`);
 
     const res = await download(key);
     expect(res.status).toBe(404);
@@ -414,7 +414,7 @@ describe('/api/storage/file response headers (#249)', () => {
   });
 
   it('strips CR, LF, and quotes from the Content-Disposition filename', async () => {
-    const key = storeObject(`uploads/${uniqueSuffix()}_report.txt`, FIXTURE, 're"port\r\nX-Injected: 1.txt');
+    const key = await storeObject(`uploads/${uniqueSuffix()}_report.txt`, FIXTURE, 're"port\r\nX-Injected: 1.txt');
 
     const res = await download(key);
     expect(res.status).toBe(200);
@@ -425,7 +425,7 @@ describe('/api/storage/file response headers (#249)', () => {
 
   it('encodes non-ASCII filenames with an RFC 5987 filename* and an ASCII fallback', async () => {
     const filename = '변환 결과.pdf';
-    const key = storeObject(`uploads/${uniqueSuffix()}_korean.pdf`, FIXTURE, filename);
+    const key = await storeObject(`uploads/${uniqueSuffix()}_korean.pdf`, FIXTURE, filename);
 
     const res = await download(key);
     expect(res.status).toBe(200);
@@ -438,7 +438,7 @@ describe('/api/storage/file response headers (#249)', () => {
   });
 
   it('drops lone UTF-16 surrogates instead of failing to encode the filename', async () => {
-    const key = storeObject(`uploads/${uniqueSuffix()}_surrogate.txt`, FIXTURE, 'bad\ud800name.txt');
+    const key = await storeObject(`uploads/${uniqueSuffix()}_surrogate.txt`, FIXTURE, 'bad\ud800name.txt');
 
     const res = await download(key);
     expect(res.status).toBe(200);
@@ -446,7 +446,7 @@ describe('/api/storage/file response headers (#249)', () => {
   });
 
   it("percent-encodes the characters RFC 5987 excludes from attr-char (' ( ) *)", async () => {
-    const key = storeObject(`uploads/${uniqueSuffix()}_marks.txt`, FIXTURE, "a'b(c)*.txt");
+    const key = await storeObject(`uploads/${uniqueSuffix()}_marks.txt`, FIXTURE, "a'b(c)*.txt");
 
     const res = await download(key);
     expect(res.headers.get('content-disposition')).toBe(
@@ -467,7 +467,7 @@ describe('/api/storage/file Range requests per RFC 9110 (#249)', () => {
   ];
 
   it.each(partialCases)('answers $range with 206 and exactly the requested bytes', async ({ range, body, contentRange }) => {
-    const key = storeObject(`uploads/${uniqueSuffix()}_range.txt`);
+    const key = await storeObject(`uploads/${uniqueSuffix()}_range.txt`);
 
     const res = await download(key, { Range: range });
     expect(res.status).toBe(206);
@@ -485,7 +485,7 @@ describe('/api/storage/file Range requests per RFC 9110 (#249)', () => {
   const unsatisfiableRanges = ['bytes=10-', 'bytes=abc', 'bytes=abc-', 'bytes=4-2', 'bytes=-0', 'bytes=', 'bytes=1-2-3', '=0-3'];
 
   it.each(unsatisfiableRanges)('rejects %s with 416 and Content-Range: bytes */10', async (range) => {
-    const key = storeObject(`uploads/${uniqueSuffix()}_range.txt`);
+    const key = await storeObject(`uploads/${uniqueSuffix()}_range.txt`);
 
     const res = await download(key, { Range: range });
     expect(res.status).toBe(416);
@@ -497,7 +497,7 @@ describe('/api/storage/file Range requests per RFC 9110 (#249)', () => {
   const ignoredRanges = ['bytes=0-1,3-4', 'items=0-3'];
 
   it.each(ignoredRanges)('ignores %s and returns the full 200 body', async (range) => {
-    const key = storeObject(`uploads/${uniqueSuffix()}_range.txt`);
+    const key = await storeObject(`uploads/${uniqueSuffix()}_range.txt`);
 
     const res = await download(key, { Range: range });
     expect(res.status).toBe(200);
@@ -507,7 +507,7 @@ describe('/api/storage/file Range requests per RFC 9110 (#249)', () => {
   });
 
   it('rejects an int-range on an empty object and serves a suffix range as the full empty body', async () => {
-    const key = storeObject(`uploads/${uniqueSuffix()}_empty.txt`, Buffer.alloc(0));
+    const key = await storeObject(`uploads/${uniqueSuffix()}_empty.txt`, Buffer.alloc(0));
 
     const intRangeRes = await download(key, { Range: 'bytes=0-' });
     expect(intRangeRes.status).toBe(416);
@@ -529,7 +529,7 @@ describe('/api/storage/file key decoding (#249)', () => {
 
   it('serves an owned file whose key contains a literal percent sign', async () => {
     const owner = await createUser('percent_owner');
-    const key = storeObject(`conversions/${owner.id}/${uniqueSuffix()}_Q3 50% off.pdf`);
+    const key = await storeObject(`conversions/${owner.id}/${uniqueSuffix()}_Q3 50% off.pdf`);
 
     const res = await downloadAsNextRoutes(key, sessionHeaders(owner));
     expect(res.status).toBe(200);

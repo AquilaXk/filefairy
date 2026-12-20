@@ -54,8 +54,8 @@ async function createUser(label: string): Promise<User> {
   return userStore.sanitizeUser(await userStore.createUser({ email, name: label, tier: 'paid' }));
 }
 
-function storeCsv(key: string): string {
-  storageProvider.saveObject(key, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'scores.csv', ONE_HOUR_MS);
+async function storeCsv(key: string): Promise<string> {
+  await storageProvider.saveObject(key, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'scores.csv', ONE_HOUR_MS);
   createdKeys.push(key);
   return key;
 }
@@ -132,8 +132,8 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
   it('rejects anonymous legacy submissions of another user\'s outputs without enqueueing', async () => {
     const alice = await createUser('input_alice');
     const aliceJob = await conversionQueue.add('convert', victimJobData(alice.id));
-    const conversionKey = storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
-    const resultKey = storeCsv(`results/${aliceJob.id}/scores.csv`);
+    const conversionKey = await storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
+    const resultKey = await storeCsv(`results/${aliceJob.id}/scores.csv`);
     const countsBefore = await conversionQueue.getJobCounts();
     const addSpy = vi.spyOn(conversionQueue, 'add');
 
@@ -151,8 +151,8 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
     const alice = await createUser('input_alice');
     const bob = await createUser('input_bob');
     const aliceJob = await conversionQueue.add('convert', victimJobData(alice.id));
-    const conversionKey = storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
-    const resultKey = storeCsv(`results/${aliceJob.id}/scores.csv`);
+    const conversionKey = await storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
+    const resultKey = await storeCsv(`results/${aliceJob.id}/scores.csv`);
     const bobKeyHeaders = await writeKeyHeaders(bob);
     const usedBefore = (await redisKeyStore.getQuotaUsage(bob.id)).usedToday;
     const countsBefore = await conversionQueue.getJobCounts();
@@ -177,7 +177,7 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
 
   it('rejects a job result whose job cannot be read, even for a signed-in caller', async () => {
     const bob = await createUser('input_bob');
-    const orphanKey = storeCsv(`results/job_0_${crypto.randomBytes(16).toString('hex')}/scores.csv`);
+    const orphanKey = await storeCsv(`results/job_0_${crypto.randomBytes(16).toString('hex')}/scores.csv`);
 
     const res = await v1Submit(orphanKey, sessionHeaders(bob));
     expect(res.status).toBe(404);
@@ -188,7 +188,7 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
     const alice = await createUser('input_alice');
     const bob = await createUser('input_bob');
     const bobKeyHeaders = await writeKeyHeaders(bob);
-    const notOwnedKey = storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
+    const notOwnedKey = await storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
     const missingKey = `uploads/${uniqueSuffix()}_never-stored.csv`;
 
     const notOwnedV1 = await v1Submit(notOwnedKey, bobKeyHeaders);
@@ -205,8 +205,8 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
   it('authorizes every upload node of a graph, so another user\'s output can be neither held nor converted through a second node', async () => {
     const alice = await createUser('input_alice');
     const bob = await createUser('input_bob');
-    const ownUpload = storeCsv(`uploads/${uniqueSuffix()}_scores.csv`);
-    const aliceKey = storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
+    const ownUpload = await storeCsv(`uploads/${uniqueSuffix()}_scores.csv`);
+    const aliceKey = await storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
     const countsBefore = await conversionQueue.getJobCounts();
 
     const res = await submitV1Job(
@@ -238,7 +238,7 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
 
   it('authorizes a graph key that only begins with "inline"', async () => {
     const bob = await createUser('input_inline');
-    const lookalike = storeCsv(`inline_${uniqueSuffix()}_scores.csv`);
+    const lookalike = await storeCsv(`inline_${uniqueSuffix()}_scores.csv`);
     const countsBefore = await conversionQueue.getJobCounts();
 
     const res = await submitV1Job(
@@ -268,8 +268,8 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
     const aliceKeyHeaders = await writeKeyHeaders(alice);
 
     for (const key of [
-      storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`),
-      storeCsv(`results/${aliceJob.id}/scores.csv`),
+      await storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`),
+      await storeCsv(`results/${aliceJob.id}/scores.csv`),
     ]) {
       const res = await v1Submit(key, aliceKeyHeaders);
       expect(res.status).toBe(202);
@@ -282,7 +282,7 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
 
   it('accepts uploads/ keys from any caller, including anonymous legacy callers', async () => {
     const bob = await createUser('input_bob');
-    const uploadKey = storeCsv(`uploads/${uniqueSuffix()}_scores.csv`);
+    const uploadKey = await storeCsv(`uploads/${uniqueSuffix()}_scores.csv`);
 
     const legacyRes = await legacySubmit(uploadKey);
     expect(legacyRes.status).toBe(200);
@@ -298,7 +298,7 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
   it('restricts uploads/<userId>/... keys to their owning account', async () => {
     const alice = await createUser('input_upload_alice');
     const bob = await createUser('input_upload_bob');
-    const aliceUploadKey = storeCsv(`uploads/${alice.id}/${uniqueSuffix()}_scores.csv`);
+    const aliceUploadKey = await storeCsv(`uploads/${alice.id}/${uniqueSuffix()}_scores.csv`);
 
     const bobRes = await v1Submit(aliceUploadKey, await writeKeyHeaders(bob));
     expect(bobRes.status).toBe(404);
@@ -316,7 +316,7 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
 
   it('rejects traversal keys climbing out of uploads/ before touching storage stat', async () => {
     const alice = await createUser('input_traversal_alice');
-    const secretKey = storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
+    const secretKey = await storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
     const statSpy = vi.spyOn(storageProvider, 'stat');
     const climbingKey = `uploads/../${secretKey}`;
 
@@ -340,7 +340,7 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
       }),
       { ownerUserId: alice.id }
     );
-    const interKey = storeCsv(`intermediate/${graphId}/conv/scores.csv`);
+    const interKey = await storeCsv(`intermediate/${graphId}/conv/scores.csv`);
 
     const bobRes = await v1Submit(interKey, await writeKeyHeaders(bob));
     expect(bobRes.status).toBe(404);
@@ -356,7 +356,7 @@ describe('job submission authorizes caller-supplied storage keys (#249)', () => 
 describe('job input cleanup deletes only uploads (#249)', () => {
   it('keeps the owner\'s conversions/ object after a chained job completes', async () => {
     const alice = await createUser('input_alice');
-    const key = storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
+    const key = await storeCsv(`conversions/${alice.id}/${uniqueSuffix()}_scores.csv`);
 
     const res = await v1Submit(key, await writeKeyHeaders(alice));
     expect(res.status).toBe(202);
@@ -371,7 +371,7 @@ describe('job input cleanup deletes only uploads (#249)', () => {
   it('keeps the owner\'s results/ object when the final attempt of a chained job fails', async () => {
     const alice = await createUser('input_alice');
     const producer = await conversionQueue.add('convert', victimJobData(alice.id));
-    const key = storeCsv(`results/${producer.id}/scores.csv`);
+    const key = await storeCsv(`results/${producer.id}/scores.csv`);
     const queue = new Queue<ConversionJobData, ConversionJobResult>(`input-cleanup-failure-${uniqueSuffix()}`);
     const worker = new Worker(queue, processConversionJob, { concurrency: 1 });
     attachInputCleanupOnCompletion(worker);
@@ -392,7 +392,7 @@ describe('job input cleanup deletes only uploads (#249)', () => {
     const ledgerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-anonymous-input-'));
     setRetentionLedger(new FileRetentionLedger(ledgerDir));
     try {
-      const uploadKey = storeCsv(`uploads/${uniqueSuffix()}_scores.csv`);
+      const uploadKey = await storeCsv(`uploads/${uniqueSuffix()}_scores.csv`);
 
       const res = await legacySubmit(uploadKey);
       expect(res.status).toBe(200);

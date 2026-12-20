@@ -83,6 +83,9 @@ export interface RedisKeyStoreOptions {
 /** How long a request burst counter lives after the last request it counted, unless the caller sets `ttlSeconds`. */
 export const TOKEN_BUCKET_TTL_SECONDS = 3600;
 const MAX_TOKEN_BUCKETS = 50_000;
+/** Minimum interval between fire-and-forget Redis `lastUsedAt` writes per API key to avoid per-request AOF churn. */
+export const LAST_USED_WRITE_THROTTLE_MS = 60_000;
+const MAX_LAST_USED_TRACKED_KEYS = 8_192;
 const TOKEN_BUCKET_SWEEP_INTERVAL_MS = 60_000;
 
 export interface TokenBucketOptions {
@@ -204,6 +207,7 @@ export class RedisKeyStore extends KeyStore {
   public setRedisClient(client: Redis | null): void {
     this.redisClient = client;
     this.clearStandingCache();
+    this.lastUsedWriteAt.clear();
   }
 
   public getPrefix(): string {
@@ -260,6 +264,7 @@ export class RedisKeyStore extends KeyStore {
   }
 
   private readonly standingCache = new Map<string, { standing: { balance: number; held: number }; expiresAt: number }>();
+  private readonly lastUsedWriteAt = new Map<string, number>();
 
   public clearStandingCache(userId?: string): void {
     if (userId) {
@@ -528,12 +533,15 @@ export class RedisKeyStore extends KeyStore {
    */
   private async endReservation<T>(action: string, reservationId: string, step: (ledger: ReservationLedger) => Promise<T>): Promise<T | undefined> {
     if (!reservationId || typeof reservationId !== 'string') return undefined;
-    this.clearStandingCache();
+    const ownerId = parseReservationId(reservationId)?.userId;
+    if (ownerId) this.clearStandingCache(ownerId);
     try {
       return await step(this.ledger());
     } catch (err) {
       console.error(`[RedisKeyStore] Redis ${action} of reservation ${reservationId} failed:`, err);
       return undefined;
+    } finally {
+      if (ownerId) this.clearStandingCache(ownerId);
     }
   }
 
@@ -828,11 +836,26 @@ export class RedisKeyStore extends KeyStore {
     if (migrated) {
       const hashArgs = this.resolveMigratedHashArgs(key, oldKeyHash, oldPreviousKeyHash, matchedPreviousKey);
       await this.persistMigratedKeyInRedis(keyId, key, hashArgs);
+      this.recordLastUsedWrite(keyId, key.lastUsedAt);
       return;
     }
+    const lastWrittenAt = this.lastUsedWriteAt.get(keyId);
+    if (lastWrittenAt !== undefined && key.lastUsedAt - lastWrittenAt < LAST_USED_WRITE_THROTTLE_MS) {
+      return;
+    }
+    this.recordLastUsedWrite(keyId, key.lastUsedAt);
     this.redisClient
       .hset(`${this.keyPrefix}apikeys:${keyId}`, 'lastUsedAt', String(key.lastUsedAt))
       .catch(() => {});
+  }
+
+  private recordLastUsedWrite(keyId: string, at: number): void {
+    this.lastUsedWriteAt.delete(keyId);
+    if (this.lastUsedWriteAt.size >= MAX_LAST_USED_TRACKED_KEYS) {
+      const oldest = this.lastUsedWriteAt.keys().next().value;
+      if (oldest !== undefined) this.lastUsedWriteAt.delete(oldest);
+    }
+    this.lastUsedWriteAt.set(keyId, at);
   }
 
   private async verifyActiveRedisKeyRecord(

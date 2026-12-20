@@ -79,7 +79,26 @@ describe('in-memory size guard applies to every engine', () => {
 
   it('rejects an oversized stored object that is held in memory', async () => {
     const storageKey = 'uploads/guard-big.csv';
-    s3Storage.saveObject(storageKey, Buffer.alloc(OVERSIZED_BYTES, 0x61), 'text/csv', 'big.csv');
+    const oversizedBuffer = Buffer.alloc(OVERSIZED_BYTES, 0x61);
+    const now = Date.now();
+    const memoryOnlyStored = {
+      key: storageKey,
+      filename: 'big.csv',
+      mimeType: 'text/csv',
+      size: oversizedBuffer.length,
+      buffer: oversizedBuffer,
+      etag: '"guard-big"',
+      uploadedAt: now,
+      expiresAt: now + 60_000,
+    };
+    const memoryOnlyStorage = {
+      ...s3Storage,
+      getObject: (key: string) => (key === storageKey ? memoryOnlyStored : undefined),
+      stat: (key: string) =>
+        key === storageKey
+          ? { size: memoryOnlyStored.size, etag: memoryOnlyStored.etag, mimeType: memoryOnlyStored.mimeType, filename: memoryOnlyStored.filename }
+          : null,
+    } as typeof s3Storage;
     const { engine, calls } = engineThatMustNotRun();
     const job = await queue.add('convert', {
       jobId: 'job_guard_storage_memory',
@@ -90,7 +109,31 @@ describe('in-memory size guard applies to every engine', () => {
       storageKey,
       options: {},
     });
-    await expect(processNodeJob(job, engine, s3Storage)).rejects.toBeInstanceOf(PayloadTooLargeForMemoryError);
+    await expect(processNodeJob(job, engine, memoryOnlyStorage)).rejects.toBeInstanceOf(PayloadTooLargeForMemoryError);
     expect(calls()).toBe(0);
+  });
+
+  it('rejects an oversized file-backed stored object for the in-process ts-engine', async () => {
+    const storageKey = 'uploads/guard-big-filebacked.csv';
+    await s3Storage.saveObject(storageKey, Buffer.alloc(OVERSIZED_BYTES, 0x61), 'text/csv', 'big.csv');
+    let calls = 0;
+    const tsEngine: ConversionEnginePort = {
+      name: 'ts-engine',
+      async convert() {
+        calls += 1;
+        throw new Error('ts-engine must not run for an oversized payload');
+      },
+    };
+    const job = await queue.add('convert', {
+      jobId: 'job_guard_storage_ts_engine',
+      sourceFormat: 'csv',
+      targetFormat: 'json',
+      originalFilename: 'big.csv',
+      fileSize: OVERSIZED_BYTES,
+      storageKey,
+      options: {},
+    });
+    await expect(processNodeJob(job, tsEngine, s3Storage)).rejects.toBeInstanceOf(PayloadTooLargeForMemoryError);
+    expect(calls).toBe(0);
   });
 });

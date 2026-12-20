@@ -76,7 +76,7 @@ describe('a large free-text option does not stall the API', () => {
     const { secretKey } = await redisKeyStore.generateApiKey(user.id, 'linear', { scopes: ['convert:read', 'convert:write'] });
     const headers = { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json' };
     const storageKey = `uploads/${user.id}/linear.csv`;
-    s3Storage.saveObject(storageKey, Buffer.from('a,b\n1,2\n'), 'text/csv', 'linear.csv');
+    await s3Storage.saveObject(storageKey, Buffer.from('a,b\n1,2\n'), 'text/csv', 'linear.csv');
 
     /** One POST and GET round trip with the given option text; the job is cancelled afterwards. */
     const roundTrip = async (note: string): Promise<{ post: number; get: number }> => {

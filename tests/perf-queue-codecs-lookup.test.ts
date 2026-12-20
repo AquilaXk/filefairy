@@ -304,7 +304,7 @@ describe('Bit/word, buffer-reuse, and single-pass codec/AST optimizations', () =
     const batchId = `conc_${Date.now()}`;
     for (let i = 0; i < 10; i++) {
       const key = `tests/perf-conc/${batchId}/in_${i}.pdf`;
-      s3Storage.saveObject(key, pdfBytes, 'application/pdf', `in_${i}.pdf`, 60_000);
+      await s3Storage.saveObject(key, pdfBytes, 'application/pdf', `in_${i}.pdf`, 60_000);
       inputKeys.push(key);
     }
 

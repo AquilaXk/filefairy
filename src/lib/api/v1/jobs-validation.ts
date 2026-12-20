@@ -296,6 +296,9 @@ async function verifyStoredInput(
       console.error(`Storage file missing on disk: "${stored.filePath}"`);
       return refuse(400, 'Stored object is unavailable.', 'Storage File Missing');
     }
+    if (info.size === 0 || stored.size === 0) {
+      return refuse(400, `Storage object for key "${check.key}" contains empty or unreadable file data.`, 'Empty Storage Object');
+    }
     assertNotSpoofedFilePath(stored.filePath, check.ext, check.filename);
     return { size: info.size };
   }

@@ -652,7 +652,7 @@ describe.skipIf(!REDIS_URL)('Job lifecycle safety on a real Redis server', () =>
     it('keeps the input when the completion cannot be recorded, so the recovered job reconverts', async () => {
       const queue = connect<ConversionJobData, ConversionJobResult>('commit-failure');
       const inputKey = `uploads/commit-failure-${crypto.randomBytes(6).toString('hex')}.csv`;
-      s3Storage.saveObject(inputKey, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'scores.csv');
+      await s3Storage.saveObject(inputKey, Buffer.from(CSV_INPUT, 'utf-8'), 'text/csv', 'scores.csv');
       const job = await enqueueConversionJob(
         queue,
         'convert',
