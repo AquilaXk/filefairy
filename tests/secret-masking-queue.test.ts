@@ -5,6 +5,7 @@ import { Queue, Worker, type Job } from '../src/lib/queue/bullmq-engine';
 import {
   NESTED_PASSWORD_CONTAINERS,
   openPasswordOption,
+  sealJobDataSecrets,
   sealPasswordOption,
 } from '../src/lib/queue/option-secrets';
 import { SecretSealError } from '../src/lib/security/job-secret-seal';
@@ -252,6 +253,44 @@ describe('nested PDF open passwords in queued tool options', () => {
       raw: { deletePages: { pages: '2', password: NESTED_OPEN_PW, confirmEditRights: true } },
     },
   ];
+
+  it('seals reorder-pages password in both parsed web-tool options and direct nested reorder options (F-01)', () => {
+    const parsed = parseToolOptions(
+      'reorder-pages',
+      JSON.stringify({ reorder: { order: '2,1', password: NESTED_OPEN_PW, confirmEditRights: true } })
+    );
+    const jobId = 'job_nested_reorder_pages';
+    const sealed = sealPasswordOption(parsed, jobId);
+    expect(JSON.stringify(sealed)).not.toContain(NESTED_OPEN_PW);
+    const opened = openPasswordOption(sealed, jobId) as Record<string, unknown>;
+    expect(opened.password).toBe(NESTED_OPEN_PW);
+    expect(() => openPasswordOption(sealed, `${jobId}_wrong`)).toThrow(SecretSealError);
+
+    // Direct caller passing options.reorder.password through sealJobDataSecrets must also seal it.
+    const sealedJob = sealJobDataSecrets(
+      {
+        jobId,
+        originalFilename: 'locked.pdf',
+        sourceFormat: 'pdf',
+        targetFormat: 'pdf',
+        fileSize: 100,
+        options: { reorder: { order: '2,1', password: NESTED_OPEN_PW } } as never,
+        toolJob: {
+          tool: 'reorder-pages',
+          options: { reorder: { order: '2,1', password: NESTED_OPEN_PW }, password: NESTED_OPEN_PW },
+          storedRefs: [],
+        },
+      },
+      jobId
+    );
+    expect(JSON.stringify(sealedJob)).not.toContain(NESTED_OPEN_PW);
+    const reopenedTool = openPasswordOption(sealedJob.toolJob?.options, jobId) as {
+      password?: string;
+      reorder?: { password?: string; order?: string };
+    };
+    expect(reopenedTool.password).toBe(NESTED_OPEN_PW);
+    expect(reopenedTool.reorder?.password).toBe(NESTED_OPEN_PW);
+  });
 
   it.each(toolFixtures)(
     'seals top-level and nested $container.password for $tool and round-trips cleanly via openPasswordOption',

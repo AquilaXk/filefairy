@@ -31,16 +31,30 @@ import { GET as queueJobGet } from '../src/app/api/queue/jobs/[id]/route';
 import { POST as v1ConvertPost } from '../src/app/api/v1/convert/route';
 import { POST as toolsJobsPost } from '../src/app/api/tools/jobs/route';
 import { GET as toolsJobGet } from '../src/app/api/tools/jobs/[id]/route';
-import { dispatchSyncWebTool } from '../src/lib/queue/wait-for-job';
 import {
+  dispatchSyncRouteConversion,
+  dispatchSyncWebTool,
+  webToolResourceFormat,
+} from '../src/lib/queue/wait-for-job';
+import {
+  hasLiveQueueWorker,
+  hasLiveQueueWorkerForQueue,
   registerLiveWorkerHeartbeat,
   unregisterLiveWorkerHeartbeat,
   resetLocalLiveWorkersForTests,
 } from '../src/lib/queue/worker-presence';
+import {
+  cancelGraphNodeJob,
+  enqueueGraphNodeJob,
+  graphNodeJobId,
+} from '../src/lib/queue/graph/node-jobs';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { graphScheduler } from '../src/lib/queue/graph/scheduler';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import { NextRequest } from 'next/server';
+import { storageProvider } from '../src/lib/storage';
+import { getRetentionLedger } from '../src/lib/storage/retention-ledger';
+import { QUEUE_UNAVAILABLE_DETAIL } from '../src/lib/api/queue-error-response';
 import { s3Storage } from '../src/lib/storage/s3-storage';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 
@@ -156,14 +170,16 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
   // =========================================================================
   describe('2. Resource Class Resolution Matrix', () => {
     it('exhaustively categorizes CAD, RAW, OCR, Docs, Archives, Video, and Text formats', () => {
-      // 1. GPU Acceleration & Video
-      expect(resolveResourceClass('mp4', 'webm')).toBe('gpu');
-      expect(resolveResourceClass('mov', 'mp4')).toBe('gpu');
-      expect(resolveResourceClass('mkv', 'avi')).toBe('gpu');
+      // 1. Explicit GPU Acceleration -> gpu; software video -> cpu (avoids split-profile gpu black hole)
+      expect(resolveResourceClass('mp4', 'webm')).toBe('cpu');
+      expect(resolveResourceClass('mov', 'mp4')).toBe('cpu');
+      expect(resolveResourceClass('mkv', 'avi')).toBe('cpu');
+      expect(resolveResourceClass('mp4', 'webm', 100, { gpuAcceleration: true })).toBe('gpu');
+      expect(resolveResourceClass('mp4', 'webm', 100, { hwaccel: true })).toBe('gpu');
       expect(resolveResourceClass('png', 'jpg', 100, { useWebGpu: true })).toBe('gpu');
       expect(resolveResourceClass('png', 'jpg', 100, { gpuAcceleration: true })).toBe('gpu');
 
-      // 2. Memory-Bound (CAD, RAW, OCR, or Payloads > 50 MiB)
+      // 2. Memory-Bound (CAD, RAW, OCR, high-DPI incl. redact.dpi, or Payloads > 50 MiB)
       expect(resolveResourceClass('step', 'stl')).toBe('memory');
       expect(resolveResourceClass('iges', 'obj')).toBe('memory');
       expect(resolveResourceClass('brep', 'ply')).toBe('memory');
@@ -172,29 +188,52 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
       expect(resolveResourceClass('nef', 'webp')).toBe('memory');
       expect(resolveResourceClass('png', 'txt', 100, { ocrEnabled: true })).toBe('memory');
       expect(resolveResourceClass('pdf', 'txt', 100, { dpi: 300 })).toBe('memory');
+      expect(resolveResourceClass('pdf', 'pdf', 100, { redact: { dpi: 300 } })).toBe('memory');
       expect(resolveResourceClass('json', 'csv', 55 * 1024 * 1024)).toBe('memory'); // > 50 MiB
 
-      // 3. CPU-Bound (Office/Heavy Docs, Archives, Audio, or Payloads > 10 MiB)
+      // 3. CPU-Bound (Office/Heavy Docs, Ebooks, Archives, Audio, Software Video, Heavy Vector/Image, or > 10 MiB)
       expect(resolveResourceClass('docx', 'pdf')).toBe('cpu');
+      expect(resolveResourceClass('docm', 'png')).toBe('cpu');
+      expect(resolveResourceClass('pages', 'png')).toBe('cpu');
+      expect(resolveResourceClass('djvu', 'png')).toBe('cpu');
       expect(resolveResourceClass('xlsx', 'csv')).toBe('cpu');
+      expect(resolveResourceClass('xlsm', 'png')).toBe('cpu');
+      expect(resolveResourceClass('numbers', 'png')).toBe('cpu');
       expect(resolveResourceClass('pptx', 'pdf')).toBe('cpu');
+      expect(resolveResourceClass('pptm', 'png')).toBe('cpu');
+      expect(resolveResourceClass('key', 'png')).toBe('cpu');
+      expect(resolveResourceClass('mobi', 'png')).toBe('cpu');
+      expect(resolveResourceClass('azw3', 'png')).toBe('cpu');
       expect(resolveResourceClass('hwp', 'pdf')).toBe('cpu');
       expect(resolveResourceClass('zip', 'tar')).toBe('cpu');
       expect(resolveResourceClass('7z', 'zip')).toBe('cpu');
       expect(resolveResourceClass('tar.gz', 'zip')).toBe('cpu');
+      expect(resolveResourceClass('tar.bz2', 'png')).toBe('cpu');
+      expect(resolveResourceClass('iso', 'png')).toBe('cpu');
+      expect(resolveResourceClass('cab', 'png')).toBe('cpu');
       expect(resolveResourceClass('mp3', 'wav')).toBe('cpu');
+      expect(resolveResourceClass('alac', 'png')).toBe('cpu');
+      expect(resolveResourceClass('amr', 'png')).toBe('cpu');
       expect(resolveResourceClass('flac', 'aac')).toBe('cpu');
+      expect(resolveResourceClass('mpg', 'png')).toBe('cpu');
+      expect(resolveResourceClass('hevc', 'png')).toBe('cpu');
+      expect(resolveResourceClass('cdr', 'png')).toBe('cpu');
+      expect(resolveResourceClass('wmf', 'png')).toBe('cpu');
+      expect(resolveResourceClass('psd', 'png')).toBe('cpu');
+      expect(resolveResourceClass('exr', 'png')).toBe('cpu');
       expect(resolveResourceClass('json', 'csv', 12 * 1024 * 1024)).toBe('cpu'); // > 10 MiB
 
-      // 4. Lightweight (Text, Data, Markdown, Web Images <= 10 MiB)
+      // 4. Lightweight (Plain Text, Markup, Data, Fonts, Small Web Images <= 10 MiB)
       expect(resolveResourceClass('json', 'yaml', 1024)).toBe('light');
       expect(resolveResourceClass('csv', 'json', 1024)).toBe('light');
       expect(resolveResourceClass('txt', 'md', 1024)).toBe('light');
+      expect(resolveResourceClass('html', 'md', 1024)).toBe('light');
+      expect(resolveResourceClass('ttf', 'woff2', 1024)).toBe('light');
       expect(resolveResourceClass('png', 'webp', 500 * 1024)).toBe('light');
       expect(resolveResourceClass('svg', 'png', 100 * 1024)).toBe('light');
     });
 
-    it('resolves graph node operations to corresponding resource classes', () => {
+    it('resolves graph node operations to corresponding resource classes including input-aware routing (F-03)', () => {
       expect(resolveNodeResourceClass({ op: 'import.upload' })).toBe('light');
       expect(resolveNodeResourceClass({ op: 'import.url' })).toBe('light');
       expect(resolveNodeResourceClass({ op: 'export.url' })).toBe('light');
@@ -205,10 +244,24 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
       expect(resolveNodeResourceClass({ op: 'pdf.sign' })).toBe('light');
       expect(resolveNodeResourceClass({ op: 'pdf.redact' })).toBe('cpu');
       expect(resolveNodeResourceClass({ op: 'pdf.redact', options: { redact: { dpi: 300 } } })).toBe('memory');
-      expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'mp4' })).toBe('gpu');
+      expect(resolveNodeResourceClass({ op: 'pdf.protect' })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'pdf.watermark' })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'pdf.reorder-pages' })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'merge', targetFormat: 'pdf' })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'watermark' })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'watermark' }, { inputFormats: ['png'] })).toBe('light');
+      expect(resolveNodeResourceClass({ op: 'watermark' }, { inputFormats: ['mp4'] })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'mp4' })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'mp4', options: { gpuAcceleration: true } })).toBe('gpu');
       expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'stl' })).toBe('memory');
       expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'pdf' })).toBe('cpu');
       expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'json' })).toBe('light');
+      expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'png' }, { inputFormats: ['cr2'] })).toBe('memory');
+      expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'png' }, { inputFormats: ['dwg'] })).toBe('memory');
+      expect(resolveNodeResourceClass({ op: 'convert', targetFormat: 'png' }, { inputFormats: ['pptx'] })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'optimize' }, { inputFormats: ['pdf'] })).toBe('cpu');
+      expect(resolveNodeResourceClass({ op: 'thumbnail', targetFormat: 'jpg' }, { inputFormats: ['cr2'] })).toBe('memory');
+      expect(resolveNodeResourceClass({ op: 'metadata' }, { inputFormats: ['mp4'] })).toBe('cpu');
     });
 
     it('maps canonical queue names and account tiers accurately', () => {
@@ -617,10 +670,33 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
       const dataVideo = await resVideo.json();
       expect(dataVideo.success).toBe(true);
 
-      const jobVideo = await resourceQueues.gpu.getJob(dataVideo.jobId);
+      const jobVideo = await resourceQueues.cpu.getJob(dataVideo.jobId);
       expect(jobVideo).toBeDefined();
-      expect(jobVideo?.data.resourceClass).toBe('gpu');
+      expect(jobVideo?.data.resourceClass).toBe('cpu');
       expect(jobVideo?.opts.priority).toBe(1);
+
+      // Explicit GPU-accelerated video routes to gpu queue
+      const gpuVideoReq = new NextRequest('https://easyconvert.app/api/v1/jobs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${proKey}`,
+        },
+        body: JSON.stringify({
+          sourceFormat: 'mp4',
+          targetFormat: 'webm',
+          filename: 'clip.mp4',
+          storageKey: 'uploads/clip.mp4',
+          options: { gpuAcceleration: true },
+        }),
+      });
+      const resGpuVideo = await createJobPost(gpuVideoReq);
+      expect(resGpuVideo.status).toBe(202);
+      const dataGpuVideo = await resGpuVideo.json();
+      const jobGpuVideo = await resourceQueues.gpu.getJob(dataGpuVideo.jobId);
+      expect(jobGpuVideo).toBeDefined();
+      expect(jobGpuVideo?.data.resourceClass).toBe('gpu');
+      expect(jobGpuVideo?.opts.priority).toBe(1);
     });
   });
 
@@ -1009,6 +1085,344 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
         expect(parsed.result?.filename).toBe(item.outFilename);
         expect(parsed.result).not.toHaveProperty('engineUsed');
       }
+    });
+  });
+
+  // =========================================================================
+  // 8. Split-Profile Worker Presence, Graph Priority/Input Routing, & Tool Routing
+  // =========================================================================
+  describe('8. Per-Queue Worker Presence, Graph Node Routing/Priority, and Tool Routing Regressions', () => {
+    afterEach(async () => {
+      vi.unstubAllEnvs();
+      resetLocalLiveWorkersForTests();
+    });
+
+    it('tracks worker subscriptions per queue and fails fast 503 for unsubscribed gpu queue in split mode (NEW-01)', async () => {
+      vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+      await registerLiveWorkerHeartbeat('split-light', Date.now(), ['easyconvert-jobs:light']);
+      await registerLiveWorkerHeartbeat('split-cpu', Date.now(), ['easyconvert-jobs:cpu']);
+      await registerLiveWorkerHeartbeat('split-memory', Date.now(), ['easyconvert-jobs:memory']);
+
+      expect(await hasLiveQueueWorker()).toBe(true);
+      expect(await hasLiveQueueWorkerForQueue('easyconvert-jobs:light')).toBe(true);
+      expect(await hasLiveQueueWorkerForQueue('easyconvert-jobs:cpu')).toBe(true);
+      expect(await hasLiveQueueWorkerForQueue('easyconvert-jobs:memory')).toBe(true);
+      expect(await hasLiveQueueWorkerForQueue('easyconvert-jobs:gpu')).toBe(false);
+
+      // Explicit GPU request must fail fast with QueueUnavailableError instead of hanging in unsubscribed gpu queue
+      await expect(
+        dispatchSyncRouteConversion({
+          inputBuffer: Buffer.from('00', 'hex'),
+          sourceFormat: 'mp4',
+          targetFormat: 'webm',
+          options: { gpuAcceleration: true },
+          originalFilename: 'clip.mp4',
+          userId: 'split_tester',
+          tier: 'free',
+        })
+      ).rejects.toMatchObject({ name: 'QueueUnavailableError' });
+    });
+
+    it('enqueues graph nodes with tier priority (F-04) and real input-artifact routing + cross-queue cancel (F-03)', async () => {
+      const paidUser = await redisUserStore.createUser({
+        emailVerified: true,
+        name: 'Paid Graph User',
+        email: `paid-graph-${Date.now()}@example.com`,
+        tier: 'paid',
+      });
+      const freeUser = await redisUserStore.createUser({
+        emailVerified: true,
+        name: 'Free Graph User',
+        email: `free-graph-${Date.now()}@example.com`,
+        tier: 'free',
+      });
+
+      const paidGraphId = `g_paid_route_${Date.now()}`;
+      const freeGraphId = `g_free_route_${Date.now()}`;
+      const cr2Node = { op: 'convert' as const, input: 'src', targetFormat: 'png' };
+
+      const resolvedClass = await enqueueGraphNodeJob(
+        paidGraphId,
+        'conv_raw',
+        cr2Node,
+        { ownerUserId: paidUser.id, originalFilename: 'photo.cr2' },
+        ['intermediate/g1/src/0/photo.cr2']
+      );
+      expect(resolvedClass).toBe('memory');
+
+      const paidJobId = graphNodeJobId(paidGraphId, 'conv_raw');
+      const paidJob = await resourceQueues.memory.getJob(paidJobId);
+      expect(paidJob).toBeDefined();
+      expect(paidJob?.data.resourceClass).toBe('memory');
+      expect(paidJob?.data.sourceFormat).toBe('cr2');
+      expect(paidJob?.opts.priority).toBe(1);
+
+      // Cancel must locate and cancel the dynamically routed job even when called without stored resourceClass
+      expect(await cancelGraphNodeJob(paidGraphId, 'conv_raw', cr2Node, 'Test cancel')).toBe(true);
+      expect((await resourceQueues.memory.getJob(paidJobId))?.state).toBe('cancelled');
+
+      await enqueueGraphNodeJob(
+        freeGraphId,
+        'conv_ppt',
+        { op: 'convert', input: 'src', targetFormat: 'png' },
+        { ownerUserId: freeUser.id, originalFilename: 'deck.pptx' },
+        ['intermediate/g2/src/0/deck.pptx']
+      );
+      const freeJobId = graphNodeJobId(freeGraphId, 'conv_ppt');
+      const freeJob = await resourceQueues.cpu.getJob(freeJobId);
+      expect(freeJob).toBeDefined();
+      expect(freeJob?.data.resourceClass).toBe('cpu');
+      expect(freeJob?.opts.priority).toBe(3);
+      await resourceQueues.cpu.remove(freeJobId);
+    });
+
+    it('preserves real RAW/CAD/audio extensions in webToolResourceFormat (NEW-05) and routes high-DPI redact-pdf to memory (F-13)', async () => {
+      expect(webToolResourceFormat('create-thumbnail', 'photo.cr2')).toBe('cr2');
+      expect(resolveResourceClass(webToolResourceFormat('create-thumbnail', 'photo.cr2'), 'png', 1024)).toBe('memory');
+      expect(webToolResourceFormat('create-thumbnail', 'plan.dwg')).toBe('dwg');
+      expect(resolveResourceClass(webToolResourceFormat('create-thumbnail', 'plan.dwg'), 'png', 1024)).toBe('memory');
+      expect(webToolResourceFormat('create-thumbnail', 'model.brep')).toBe('brep');
+      expect(resolveResourceClass(webToolResourceFormat('create-thumbnail', 'model.brep'), 'png', 1024)).toBe('memory');
+      expect(webToolResourceFormat('media-package', 'podcast.mp3')).toBe('mp3');
+      expect(resolveResourceClass(webToolResourceFormat('media-package', 'podcast.mp3'), 'mp3', 1024)).toBe('cpu');
+      expect(webToolResourceFormat('watermark-image', 'design.psd')).toBe('psd');
+      expect(resolveResourceClass(webToolResourceFormat('watermark-image', 'design.psd'), 'psd', 1024)).toBe('cpu');
+
+      // F-13: /api/tools/jobs with redact-pdf dpi: 300 must route to memory queue, not cpu
+      vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+      await registerLiveWorkerHeartbeat('split-memory-only', Date.now(), ['easyconvert-jobs:memory']);
+      const doc = await PDFDocument.create();
+      doc.addPage([200, 200]);
+      const pdfBytes = Buffer.from(await doc.save());
+
+      const form = new FormData();
+      form.set('tool', 'redact-pdf');
+      form.set('options', JSON.stringify({ redact: { patterns: ['SECRET'], dpi: 300 } }));
+      form.append('files', new File([new Uint8Array(pdfBytes)], 'secret.pdf', { type: 'application/pdf' }));
+
+      const res = await toolsJobsPost(
+        new NextRequest('http://localhost:3000/api/tools/jobs', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '203.0.113.99' },
+          body: form,
+        })
+      );
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as { id: string };
+      const queuedMem = await resourceQueues.memory.getJob(body.id);
+      expect(queuedMem).toBeDefined();
+      expect(queuedMem?.data.resourceClass).toBe('memory');
+      await resourceQueues.memory.remove(body.id);
+    });
+
+    it('fails fast with 503 on async POST /api/queue/jobs when queue-only targets an unsubscribed gpu queue (NEW-01)', async () => {
+      vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+      resetLocalLiveWorkersForTests();
+      const now = Date.now();
+      await registerLiveWorkerHeartbeat('split-light-async', now, ['easyconvert-jobs:light']);
+      await registerLiveWorkerHeartbeat('split-cpu-async', now, ['easyconvert-jobs:cpu']);
+      await registerLiveWorkerHeartbeat('split-memory-async', now, ['easyconvert-jobs:memory']);
+
+      const form = new FormData();
+      form.set('file', new File([Buffer.from('a,b\n1,2\n')], 'sample.csv', { type: 'text/csv' }));
+      form.set('targetFormat', 'json');
+      form.set('options', JSON.stringify({ gpuAcceleration: true }));
+
+      const res = await queueJobsPost(
+        new NextRequest('http://localhost:3000/api/queue/jobs', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '203.0.113.101' },
+          body: form,
+        })
+      );
+      expect(res.status).toBe(503);
+      expect(res.headers.get('retry-after')).toBeTruthy();
+      expect((await resourceQueues.gpu.getJobCounts()).waiting).toBe(0);
+    });
+
+    async function setupSplitNoGpuKey() {
+      vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+      resetLocalLiveWorkersForTests();
+      const now = Date.now();
+      await registerLiveWorkerHeartbeat('split-light-v1', now, ['easyconvert-jobs:light']);
+      await registerLiveWorkerHeartbeat('split-cpu-v1', now, ['easyconvert-jobs:cpu']);
+      await registerLiveWorkerHeartbeat('split-memory-v1', now, ['easyconvert-jobs:memory']);
+      const uid = `split_v1_${now}_${Math.random().toString(36).slice(2, 7)}`;
+      const user = await redisUserStore.createUser({
+        emailVerified: true,
+        name: 'Split No GPU Tester',
+        email: `${uid}@example.com`,
+        tier: 'paid',
+      });
+      const apiKey = await redisKeyStore.generateApiKey(user.id, `Split Key ${uid}`, {
+        scopes: ['convert:write', 'convert:read'],
+      });
+      return { userId: user.id, key: apiKey.secretKey };
+    }
+
+    function spyOnSpilledUploads() {
+      const spilledKeys: string[] = [];
+      const origComplete = storageProvider.completeMultipartUpload.bind(storageProvider);
+      vi.spyOn(storageProvider, 'completeMultipartUpload').mockImplementation(async (...args) => {
+        const result = await origComplete(...args);
+        spilledKeys.push(result.key);
+        return result;
+      });
+      const deleteSpy = vi.spyOn(storageProvider, 'deleteObject');
+      return { spilledKeys, deleteSpy };
+    }
+
+    it('fails fast with 503 on async POST /api/v1/convert for unsubscribed gpu queue, erasing spilled upload and rolling back quota (NEW-01)', async () => {
+      const { userId, key } = await setupSplitNoGpuKey();
+      const usedBefore = (await redisKeyStore.getQuotaUsage(userId)).usedToday;
+      const { spilledKeys, deleteSpy } = spyOnSpilledUploads();
+
+      const form = new FormData();
+      form.append('file', new File([Buffer.from('name,score\nAlice,100\n', 'utf8')], 'scores.csv', { type: 'text/csv' }));
+      form.append('targetFormat', 'json');
+      form.append('options', JSON.stringify({ gpuAcceleration: true }));
+
+      const res = await v1ConvertPost(
+        new NextRequest('https://easyconvert.app/api/v1/convert', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${key}`,
+            Prefer: 'respond-async',
+          },
+          body: form,
+        })
+      );
+
+      expect(res.status).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('5');
+      const problem = (await res.json()) as { status?: number; detail?: string };
+      expect(problem.status).toBe(503);
+      expect(problem.detail).toBe(QUEUE_UNAVAILABLE_DETAIL);
+      expect(JSON.stringify(problem)).not.toContain('easyconvert-jobs:gpu');
+      expect((await resourceQueues.gpu.getJobCounts()).waiting).toBe(0);
+      expect((await redisKeyStore.getQuotaUsage(userId)).usedToday).toBe(usedBefore);
+      expect(spilledKeys).toHaveLength(1);
+      const spilledKey = spilledKeys[0];
+      expect(deleteSpy).toHaveBeenCalledWith(spilledKey);
+      expect(await storageProvider.stat(spilledKey)).toBeNull();
+      expect(await getRetentionLedger().get(spilledKey)).toBeUndefined();
+    });
+
+    it('fails fast with 503 on single POST /api/v1/jobs for unsubscribed gpu queue, deleting spilled input and rolling back quota (NEW-01)', async () => {
+      const { userId, key } = await setupSplitNoGpuKey();
+      const usedBefore = (await redisKeyStore.getQuotaUsage(userId)).usedToday;
+      const { spilledKeys, deleteSpy } = spyOnSpilledUploads();
+
+      const res = await createJobPost(
+        new NextRequest('https://easyconvert.app/api/v1/jobs', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify({
+            sourceFormat: 'csv',
+            targetFormat: 'json',
+            filename: 'scores.csv',
+            inputBufferBase64: Buffer.from('name,score\nAlice,100\n', 'utf8').toString('base64'),
+            options: { gpuAcceleration: true },
+          }),
+        })
+      );
+
+      expect(res.status).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('5');
+      const problem = (await res.json()) as { status?: number; detail?: string };
+      expect(problem.status).toBe(503);
+      expect(problem.detail).toBe(QUEUE_UNAVAILABLE_DETAIL);
+      expect(JSON.stringify(problem)).not.toContain('easyconvert-jobs:gpu');
+      expect((await resourceQueues.gpu.getJobCounts()).waiting).toBe(0);
+      expect((await redisKeyStore.getQuotaUsage(userId)).usedToday).toBe(usedBefore);
+      expect(spilledKeys).toHaveLength(1);
+      const spilledKey = spilledKeys[0];
+      expect(deleteSpy).toHaveBeenCalledWith(spilledKey);
+      expect(await storageProvider.stat(spilledKey)).toBeNull();
+      expect(await getRetentionLedger().get(spilledKey)).toBeUndefined();
+    });
+
+    it('fails fast with 503 on multipart single POST /api/v1/jobs for unsubscribed gpu queue, deleting spilled file and rolling back quota (NEW-01)', async () => {
+      const { userId, key } = await setupSplitNoGpuKey();
+      const usedBefore = (await redisKeyStore.getQuotaUsage(userId)).usedToday;
+      const { spilledKeys, deleteSpy } = spyOnSpilledUploads();
+
+      const form = new FormData();
+      form.append('file', new File([Buffer.from('name,score\nAlice,100\n', 'utf8')], 'scores.csv', { type: 'text/csv' }));
+      form.append('targetFormat', 'json');
+      form.append('options', JSON.stringify({ gpuAcceleration: true }));
+
+      const res = await createJobPost(
+        new NextRequest('https://easyconvert.app/api/v1/jobs', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${key}`,
+          },
+          body: form,
+        })
+      );
+
+      expect(res.status).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('5');
+      const problem = (await res.json()) as { status?: number; detail?: string };
+      expect(problem.status).toBe(503);
+      expect(problem.detail).toBe(QUEUE_UNAVAILABLE_DETAIL);
+      expect(JSON.stringify(problem)).not.toContain('easyconvert-jobs:gpu');
+      expect((await resourceQueues.gpu.getJobCounts()).waiting).toBe(0);
+      expect((await redisKeyStore.getQuotaUsage(userId)).usedToday).toBe(usedBefore);
+      expect(spilledKeys).toHaveLength(1);
+      const spilledKey = spilledKeys[0];
+      expect(deleteSpy).toHaveBeenCalledWith(spilledKey);
+      expect(await storageProvider.stat(spilledKey)).toBeNull();
+      expect(await getRetentionLedger().get(spilledKey)).toBeUndefined();
+    });
+
+    it('fails fast with 503 on graph POST /api/v1/jobs targeting an unsubscribed gpu node, deleting spilled input and rolling back quota (NEW-01)', async () => {
+      const { userId, key } = await setupSplitNoGpuKey();
+      const usedBefore = (await redisKeyStore.getQuotaUsage(userId)).usedToday;
+      const lightWaitingBefore = (await resourceQueues.light.getJobCounts()).waiting;
+      const { spilledKeys, deleteSpy } = spyOnSpilledUploads();
+      const initGraphSpy = vi.spyOn(graphScheduler, 'initGraph');
+
+      const res = await createJobPost(
+        new NextRequest('https://easyconvert.app/api/v1/jobs', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify({
+            filename: 'scores.csv',
+            inputBufferBase64: Buffer.from('name,score\nAlice,100\n', 'utf8').toString('base64'),
+            graph: {
+              nodes: {
+                src: { op: 'import.upload', storageKey: 'inline' },
+                conv: { op: 'convert', input: 'src', targetFormat: 'json', options: { gpuAcceleration: true } },
+                out: { op: 'export.internal', input: 'conv' },
+              },
+            },
+          }),
+        })
+      );
+
+      expect(res.status).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('5');
+      const problem = (await res.json()) as { status?: number; detail?: string };
+      expect(problem.status).toBe(503);
+      expect(problem.detail).toBe(QUEUE_UNAVAILABLE_DETAIL);
+      expect(JSON.stringify(problem)).not.toContain('easyconvert-jobs:gpu');
+      expect(initGraphSpy).not.toHaveBeenCalled();
+      expect((await resourceQueues.gpu.getJobCounts()).waiting).toBe(0);
+      expect((await resourceQueues.light.getJobCounts()).waiting).toBe(lightWaitingBefore);
+      expect((await redisKeyStore.getQuotaUsage(userId)).usedToday).toBe(usedBefore);
+      expect(spilledKeys).toHaveLength(1);
+      const spilledKey = spilledKeys[0];
+      expect(deleteSpy).toHaveBeenCalledWith(spilledKey);
+      expect(await storageProvider.stat(spilledKey)).toBeNull();
+      expect(await getRetentionLedger().get(spilledKey)).toBeUndefined();
     });
   });
 });

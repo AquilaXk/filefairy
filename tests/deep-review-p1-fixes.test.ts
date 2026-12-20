@@ -199,9 +199,9 @@ describe('deep-review P1 fixes', () => {
       await unregisterLiveWorkerHeartbeat('w-pipe-1');
 
       expect(batches).toEqual([
-        ['zadd', 'zremrangebyscore', 'pexpire', 'del'],
+        ['zadd', 'zremrangebyscore', 'pexpire', 'hset', 'pexpire', 'del'],
         ['hset', 'pexpire', 'hlen'],
-        ['zrem', 'hdel'],
+        ['zrem', 'hdel', 'hdel'],
       ]);
       expect(mockRedis.zadd).not.toHaveBeenCalled();
       expect(mockRedis.hset).not.toHaveBeenCalled();
@@ -1018,9 +1018,9 @@ describe('deep-review P1 fixes', () => {
 
       expect(clusterPipeline).not.toHaveBeenCalled();
       expect(zadd).toHaveBeenCalledTimes(1);
-      expect(hset).toHaveBeenCalledTimes(1);
+      expect(hset).toHaveBeenCalledTimes(2);
       expect(zrem).toHaveBeenCalledTimes(1);
-      expect(hdel).toHaveBeenCalledTimes(1);
+      expect(hdel).toHaveBeenCalledTimes(2);
     });
   });
 

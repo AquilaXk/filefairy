@@ -200,20 +200,21 @@ export function startWorkerEngineVersionProbe(
 export function startHeartbeat(
   intervalMs: number = getWorkerLifecycleConfig().heartbeatIntervalMs,
   filePath?: string,
-  options: { publishEnginesImmediately?: boolean } = {}
+  options: { publishEnginesImmediately?: boolean; queues?: readonly string[] } = {}
 ): NodeJS.Timeout {
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
   }
+  const queueNames = options.queues ?? resolveSubscribedQueues().map((q) => q.name);
   writeHeartbeatSync('healthy', filePath);
-  void registerLiveWorkerHeartbeat();
+  void registerLiveWorkerHeartbeat(undefined, undefined, queueNames);
   if (options.publishEnginesImmediately !== false) {
     refreshPublishedWorkerEngines();
   }
   heartbeatTimer = setInterval(() => {
     if (!isDraining) {
       writeHeartbeatSync('healthy', filePath);
-      void registerLiveWorkerHeartbeat();
+      void registerLiveWorkerHeartbeat(undefined, undefined, queueNames);
       refreshPublishedWorkerEngines();
     }
   }, intervalMs);

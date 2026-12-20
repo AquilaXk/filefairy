@@ -27,7 +27,7 @@ import type { User } from '@/lib/auth/types';
 import { assertGraphCaptureAllowed } from '@/lib/capture/capture-enabled';
 import { normalizeGraphNodes, type JobGraph } from '@/lib/jobs';
 import { decodeInlineImportBuffer } from '@/lib/jobs/inline-import';
-import { concurrencyLimitResponse, mayEnqueue } from '@/lib/queue/concurrency-limit';
+import { acquireEnqueueLease, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { storageProvider as s3Storage } from '@/lib/storage';
 import { typedFailureOf, type ConversionOptions, type PipelineTask } from '@/lib/types';
 
@@ -35,6 +35,7 @@ export interface PostJobAdmission {
   auth: ApiAuthResult & { user: User };
   idempotencyCtx: IdempotencyContext | undefined;
   reply: (res: NextResponse | Response) => Promise<NextResponse | Response>;
+  releaseEnqueueLease: () => void;
 }
 
 /** Authenticates, checks idempotency/quota, and admits an in-flight job slot for `POST /api/v1/jobs`. */
@@ -68,20 +69,23 @@ export async function admitPostJobRequest(
   const reply = async (res: NextResponse | Response) =>
     withRateLimitHeaders(withSandboxHeader(await replyUnderKey(idempotencyCtx, res, instanceUri), auth.sandbox), auth.rateLimit);
 
+  let releaseEnqueueLease: (() => void) | undefined;
   try {
     const quota = await redisKeyStore.getQuotaUsage(auth.user.id);
     if (!auth.sandbox && quota.remaining <= 0) {
       return { refusal: await reply(conversionRefusalResponse(creditsUsedUp(auth.user, quota, 1), instanceUri)) };
     }
 
-    const room = await mayEnqueue(auth.user.id, auth.user.tier);
-    if (!room.allowed) {
+    const lease = await acquireEnqueueLease(auth.user.id, auth.user.tier);
+    if (!lease.granted) {
       await releaseKey(idempotencyCtx, instanceUri);
       return {
-        refusal: withRateLimitHeaders(withSandboxHeader(concurrencyLimitResponse(room.limit, instanceUri), auth.sandbox), auth.rateLimit),
+        refusal: withRateLimitHeaders(withSandboxHeader(concurrencyLimitResponse(lease.limit, instanceUri), auth.sandbox), auth.rateLimit),
       };
     }
+    releaseEnqueueLease = lease.release;
   } catch (err: unknown) {
+    releaseEnqueueLease?.();
     const queueRes = queueErrorResponse(err, instanceUri);
     if (queueRes) {
       await releaseKey(idempotencyCtx, instanceUri);
@@ -92,7 +96,7 @@ export async function admitPostJobRequest(
     throw err;
   }
 
-  return { auth: auth as ApiAuthResult & { user: User }, idempotencyCtx, reply };
+  return { auth: auth as ApiAuthResult & { user: User }, idempotencyCtx, reply, releaseEnqueueLease };
 }
 
 export const MAX_JOB_TAG_LENGTH = 128;

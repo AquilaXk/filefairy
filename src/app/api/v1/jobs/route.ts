@@ -41,7 +41,7 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
 
   const admission = await admitPostJobRequest(req, instanceUri);
   if ('refusal' in admission) return admission.refusal;
-  const { auth, idempotencyCtx, reply } = admission;
+  const { auth, idempotencyCtx, reply, releaseEnqueueLease } = admission;
 
   const fail = async (
     status: number,
@@ -146,6 +146,8 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
   } catch (error: unknown) {
     await releaseKey(idempotencyCtx, instanceUri);
     return withSandboxHeader(await mapPostJobError(error, instanceUri, auth.rateLimit, fail), auth.sandbox);
+  } finally {
+    releaseEnqueueLease();
   }
 })));
 

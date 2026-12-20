@@ -258,7 +258,7 @@ describe('POST /api/capture/jobs validation, sealing, and memory-queue routing',
     const ip = nextAnonIp();
     const anonId = anonBucketId(ip);
     const countsBefore = await resourceQueues.memory.getJobCounts();
-    const mayEnqueueSpy = vi.spyOn(concurrencyLimit, 'mayEnqueue');
+    const mayEnqueueSpy = vi.spyOn(concurrencyLimit, 'acquireEnqueueLease');
     const reserveSpy = vi.spyOn(apiGuard, 'reserveConversionUnit');
     const handOffSpy = vi.spyOn(enqueueLib, 'handOffConversionJob');
     const queueAddSpy = vi.spyOn(resourceQueues.memory, 'add');
@@ -293,7 +293,7 @@ describe('POST /api/capture/jobs validation, sealing, and memory-queue routing',
   it('refuses private URLs with 422 before concurrency or quota exhaustion and releases Idempotency-Key locks', async () => {
     const ip = nextAnonIp();
     const idemKey = `blocked_${crypto.randomUUID()}`;
-    vi.spyOn(concurrencyLimit, 'mayEnqueue').mockResolvedValue({ allowed: false, limit: 5 });
+    vi.spyOn(concurrencyLimit, 'acquireEnqueueLease').mockResolvedValue({ granted: false, limit: 5 });
     const reserveSpy = vi.spyOn(apiGuard, 'reserveConversionUnit');
 
     const blocked = await captureJobsRoute(

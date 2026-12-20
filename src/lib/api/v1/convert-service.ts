@@ -11,7 +11,8 @@ import { resolveResourceClass, tierToPriority } from '@/lib/queue/resource-class
 import { bindJobLimits, stripEngineControls } from '@/lib/conversions/job-time';
 import { conversionDeadlineMs, syncDeadlineMs } from '@/lib/queue/job-deadline';
 import { runUnderDeadline } from '@/lib/api/sync-deadline';
-import { dispatchSyncRouteConversion } from '@/lib/queue/wait-for-job';
+import { assertLiveQueueWorker, dispatchSyncRouteConversion } from '@/lib/queue/wait-for-job';
+import { isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
 import { assertNotSpoofedFile } from '@/lib/security/file-guard';
 import { wantsRawResponse } from '@/lib/api/idempotency';
 import { storageProvider } from '@/lib/storage';
@@ -88,11 +89,27 @@ export async function queueReservedConversion(c: ReservedConversion, unit: Reser
   const unrecorded = await recordCompletedUpload(storageProvider, uploadedStorageKey, instanceUri, { jobInput: true });
   if (unrecorded) return reply(unrecorded);
 
-  const inputBytes = await trustedInputBytes({ storageKey: uploadedStorageKey }, storageProvider);
-  const routedBytes = inputBytes ?? file.size;
   const cleanOptions = stripEngineControls(options);
-  const resClass = resolveResourceClass(sourceDef.id, targetDef.id, routedBytes, cleanOptions);
-  const targetQueue = getQueueForResourceClass(resClass);
+  let inputBytes: number | undefined;
+  let resClass: ReturnType<typeof resolveResourceClass>;
+  let targetQueue: ReturnType<typeof getQueueForResourceClass>;
+  try {
+    inputBytes = await trustedInputBytes({ storageKey: uploadedStorageKey }, storageProvider);
+    const routedBytes = inputBytes ?? file.size;
+    resClass = resolveResourceClass(sourceDef.id, targetDef.id, routedBytes, cleanOptions);
+    targetQueue = getQueueForResourceClass(resClass);
+
+    if (isQueueOnlyWebMode()) {
+      await assertLiveQueueWorker({
+        signal: c.req.signal,
+        queueName: targetQueue.name,
+        detail: `No live conversion worker is available to process queue "${targetQueue.name}".`,
+      });
+    }
+  } catch (err: unknown) {
+    await eraseOwnedFile(storageProvider, uploadedStorageKey).catch(() => undefined);
+    throw err;
+  }
 
   const job = await handOffConversionJob(
     unit,

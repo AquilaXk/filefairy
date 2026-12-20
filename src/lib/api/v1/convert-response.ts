@@ -6,6 +6,7 @@ import { conversionWarningsFields, conversionWarningsHeaders } from '@/lib/api/c
 import { droppedStreamsFields, droppedStreamsHeaders } from '@/lib/api/dropped-streams';
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
 import { deadlineErrorResponse } from '@/lib/api/sync-deadline';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { typedFailureProblem } from '@/lib/api/typed-failure-response';
 import { createProblemDetailsResponse, createPdfPostprocessResponse } from '@/lib/api/problem-details';
@@ -50,6 +51,8 @@ export function errorResponseForConvert(
   if (err instanceof PresetStoreUnavailableError) {
     return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable', undefined, rateLimitHeaders);
   }
+  const queueProblem = queueErrorResponse(err, instanceUri, rateLimitHeaders);
+  if (queueProblem) return queueProblem;
   const deadlineProblem = deadlineErrorResponse(err, instanceUri, rateLimitHeaders);
   if (deadlineProblem) return deadlineProblem;
   if (err instanceof PdfPostprocessError) {

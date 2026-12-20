@@ -256,7 +256,18 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
       const cancelledJobIds = await finishGraph(endedGraph(data), { outcome: { status: 'failed', error }, reservation }, async () => {
         const cancelled: string[] = [];
         for (const nid of stopped) {
-          if (await cancelGraphNodeJobOrLog(graphId, nid, data.state.graph.nodes[nid], `Graph failed due to node ${nodeId}`)) cancelled.push(graphNodeJobId(graphId, nid));
+          if (
+            await cancelGraphNodeJobOrLog(
+              graphId,
+              nid,
+              data.state.graph.nodes[nid],
+              `Graph failed due to node ${nodeId}`,
+              undefined,
+              data.state.nodes[nid]?.resourceClass
+            )
+          ) {
+            cancelled.push(graphNodeJobId(graphId, nid));
+          }
         }
         return cancelled;
       });
@@ -291,7 +302,14 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
             ) {
               childState.status = 'skipped';
               skippedNodeIds.push(childId);
-              await cancelGraphNodeJobOrLog(graphId, childId, data.state.graph.nodes[childId], `Skipped because upstream node ${nodeId} failed`);
+              await cancelGraphNodeJobOrLog(
+                graphId,
+                childId,
+                data.state.graph.nodes[childId],
+                `Skipped because upstream node ${nodeId} failed`,
+                undefined,
+                childState.resourceClass
+              );
             }
           }
         }
@@ -327,7 +345,16 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     const stopped = cancelUnended(data.state, ['completed', 'failed', 'skipped']);
     const reservation = hasCompletedExport(data.state) ? { kind: 'settle' as const, units: data.accumulatedUnits } : { kind: 'rollback' as const };
     await finishGraph(endedGraph(data), { outcome: { status: 'cancelled' }, reservation }, async () => {
-      for (const nid of stopped) await cancelGraphNodeJobOrLog(graphId, nid, data.state.graph.nodes[nid], reason);
+      for (const nid of stopped) {
+        await cancelGraphNodeJobOrLog(
+          graphId,
+          nid,
+          data.state.graph.nodes[nid],
+          reason,
+          undefined,
+          data.state.nodes[nid]?.resourceClass
+        );
+      }
     });
     return true;
   }
@@ -401,19 +428,23 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
   ): Promise<void> {
     const depIds = getNodeInputs(node);
     const inputArtifacts = await this.getNodeOutputs(graphId, depIds);
+    const state = this.graphs.get(graphId)?.state;
+    let resourceClass;
     if (meta.sandbox) {
-      const state = this.graphs.get(graphId)?.state;
       const derivedIds = depIds.filter((depId) => {
         const upstream = state?.graph.nodes[depId];
         return upstream !== undefined && !SOURCE_OPERATIONS.has(upstream.op);
       });
       const derivedArtifacts = derivedIds.length > 0 ? await this.getNodeOutputs(graphId, derivedIds) : [];
-      await enqueueGraphNodeJob(graphId, nodeId, node, meta, inputArtifacts, {
+      resourceClass = await enqueueGraphNodeJob(graphId, nodeId, node, meta, inputArtifacts, {
         sandboxDerivedArtifacts: derivedArtifacts,
       });
-      return;
+    } else {
+      resourceClass = await enqueueGraphNodeJob(graphId, nodeId, node, meta, inputArtifacts);
     }
-    await enqueueGraphNodeJob(graphId, nodeId, node, meta, inputArtifacts);
+    if (state?.nodes[nodeId]) {
+      state.nodes[nodeId].resourceClass = resourceClass;
+    }
   }
 }
 

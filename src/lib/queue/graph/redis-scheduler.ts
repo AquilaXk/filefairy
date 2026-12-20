@@ -57,12 +57,14 @@ import {
 import { SOURCE_OPERATIONS } from '../../jobs/graph-operations';
 import { graphWebhookPayload } from './graph-webhook';
 
+type GraphNodeEnqueuer = (...args: Parameters<typeof enqueueGraphNodeJob>) => Promise<unknown>;
+
 export interface RedisGraphSchedulerOptions {
   redisClient: Redis;
   /** Defaults to the queue engine prefix so graph and queue keys share one namespace. */
   keyPrefix?: string;
   /** Moves a ready node onto a queue. Defaults to the node's resource-class queue. */
-  enqueueNode?: typeof enqueueGraphNodeJob;
+  enqueueNode?: GraphNodeEnqueuer;
   /** Cancels a node's queue job. Defaults to the node's resource-class queue. */
   cancelNode?: typeof cancelGraphNodeJob;
 }
@@ -149,7 +151,7 @@ function buildInitialGraphExecutionState(
 export class RedisGraphScheduler implements IGraphScheduler, StartingGraphScheduler {
   private readonly redisClient: Redis;
   private readonly keyPrefix: string;
-  private readonly enqueueNode: typeof enqueueGraphNodeJob;
+  private readonly enqueueNode: GraphNodeEnqueuer;
   readonly cancelNode: typeof cancelGraphNodeJob;
 
   constructor(options: RedisGraphSchedulerOptions) {

@@ -4,7 +4,9 @@ import type { User } from '@/lib/auth/types';
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
 import { generateJobId } from '@/lib/queue/bullmq-engine';
 import { handOffConversionJob, trustedInputBytes } from '@/lib/queue/enqueue';
-import { resolveResourceClass, tierToPriority } from '@/lib/queue/resource-class';
+import { resolveGraphNodeResourceClass, resolveResourceClass, tierToPriority } from '@/lib/queue/resource-class';
+import { assertLiveQueueWorker } from '@/lib/queue/wait-for-job';
+import { isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
 import { withGraphInputsHeld } from '@/lib/queue/graph/input-cleanup';
 import { graphScheduler } from '@/lib/queue/graph';
 import { sealGraph } from '@/lib/queue/graph/node-jobs';
@@ -13,7 +15,7 @@ import { normalizeGraphNodes } from '@/lib/jobs';
 import { namedJobFields } from '@/lib/jobs/named-task-report';
 import { redactForOutput } from '@/lib/security/redact';
 import { storageProvider as s3Storage } from '@/lib/storage';
-import { deleteResult } from '@/lib/storage/retention-service';
+import { deleteResult, removeStagedInput } from '@/lib/storage/retention-service';
 import { isInlineInputKey } from '@/lib/storage/key-namespace';
 import { storeUploadedBuffer } from '@/lib/api/completed-upload';
 import type { ConversionOptions, FormatDefinition, JobGraph, PipelineTask } from '@/lib/types';
@@ -99,6 +101,7 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
     user.id
   );
 
+  let handedOff = false;
   try {
     // A graph (including legacy linear tasks) runs only through the graph scheduler, which
     // enqueues each node; a separate conversion job would run the pipeline a second time.
@@ -107,6 +110,22 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
       const graphId = generateJobId();
       // Sealed before the hand-off, so a secret that cannot be sealed gives the unit back at once.
       const sealedGraph = sealGraph(graphId, graph as unknown as SchedulerJobGraph);
+      if (isQueueOnlyWebMode()) {
+        const requiredQueues = [
+          ...new Set(
+            Object.keys(sealedGraph.nodes).map(
+              (nid) => getQueueForResourceClass(resolveGraphNodeResourceClass(sealedGraph.nodes, nid)).name
+            )
+          ),
+        ];
+        for (const queueName of requiredQueues) {
+          await assertLiveQueueWorker({
+            queueName,
+            detail: `No live conversion worker is available to process queue "${queueName}".`,
+          });
+        }
+      }
+      handedOff = true;
       const graphState = await withGraphInputsHeld(graphId, graph.nodes, () =>
         unit.handOff({
           start: (reservationId) =>
@@ -159,9 +178,17 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
     );
     const routedBytes = inputBytes ?? fileSize;
     const resClass = resolveResourceClass(sourceDef.id, targetDef.id, routedBytes, options);
+    const targetQueue = getQueueForResourceClass(resClass);
+    if (isQueueOnlyWebMode()) {
+      await assertLiveQueueWorker({
+        queueName: targetQueue.name,
+        detail: `No live conversion worker is available to process queue "${targetQueue.name}".`,
+      });
+    }
+    handedOff = true;
     const job = await handOffConversionJob(
       unit,
-      getQueueForResourceClass(resClass),
+      targetQueue,
       {
         jobId: '',
         originalFilename,
@@ -198,7 +225,10 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
       { status: 202 }
     );
   } catch (err) {
-    if (spilledKey) await deleteResult(s3Storage, spilledKey).catch(() => undefined);
+    if (spilledKey) {
+      const cleanup = handedOff ? deleteResult : removeStagedInput;
+      await cleanup(s3Storage, spilledKey).catch(() => undefined);
+    }
     throw err;
   }
 }

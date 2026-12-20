@@ -57,6 +57,64 @@ local function removeFromAllByState(queuePrefix, userIndexKey, jobId)
 end
 `;
 
+// Per-tenant waiting subqueues (<queuePrefix>:fair_wait:<tenantKey>), active tenant index
+// (<queuePrefix>:fair_tenants, scored by each tenant's lowest waiting score), and round-robin
+// turn counters (<queuePrefix>:fair_turn, <queuePrefix>:fair_seq). All keys share the queue's
+// {queue} hash tag for Redis Cluster slot affinity.
+const FAIR_WAIT_LUA_HELPERS = `
+local function tenantKeyOfJob(jobKey)
+  local uid = redis.call('HGET', jobKey, 'userId')
+  if uid == false then
+    local raw = redis.call('HGET', jobKey, 'data')
+    if raw and raw ~= '' then
+      local okData, decoded = pcall(cjson.decode, raw)
+      uid = (okData and type(decoded) == 'table' and type(decoded.userId) == 'string') and decoded.userId or ''
+    else
+      uid = ''
+    end
+  end
+  if type(uid) == 'string' and uid ~= '' then
+    return 'u:' .. uid
+  end
+  return 'a'
+end
+
+local function refreshFairTenantHead(queuePrefix, tenantKey)
+  if not queuePrefix or not tenantKey then return end
+  local subKey = queuePrefix .. ':fair_wait:' .. tenantKey
+  local tenantsKey = queuePrefix .. ':fair_tenants'
+  local head = redis.call('ZRANGE', subKey, 0, 0, 'WITHSCORES')
+  if head and #head >= 2 then
+    redis.call('ZADD', tenantsKey, tonumber(head[2]), tenantKey)
+  else
+    redis.call('ZREM', tenantsKey, tenantKey)
+    if redis.call('ZCARD', tenantsKey) == 0 then
+      redis.call('DEL', queuePrefix .. ':fair_turn', queuePrefix .. ':fair_seq')
+    end
+  end
+end
+
+local function addFairWaiting(queuePrefix, jobKey, score, jobId)
+  if not queuePrefix then return end
+  local tenantKey = tenantKeyOfJob(jobKey)
+  local subKey = queuePrefix .. ':fair_wait:' .. tenantKey
+  redis.call('ZADD', subKey, score, jobId)
+  local head = redis.call('ZRANGE', subKey, 0, 0, 'WITHSCORES')
+  if head and #head >= 2 then
+    redis.call('ZADD', queuePrefix .. ':fair_tenants', tonumber(head[2]), tenantKey)
+  end
+end
+
+local function removeFairWaiting(queuePrefix, jobKey, jobId)
+  if not queuePrefix then return end
+  local tenantKey = tenantKeyOfJob(jobKey)
+  local subKey = queuePrefix .. ':fair_wait:' .. tenantKey
+  if redis.call('ZREM', subKey, jobId) > 0 then
+    refreshFairTenantHead(queuePrefix, tenantKey)
+  end
+end
+`;
+
 export const ADD_JOB_LUA_SCRIPT = `
 -- KEYS[1]: job hash key
 -- KEYS[2]: waitingKey (ZSET)
@@ -72,7 +130,8 @@ export const ADD_JOB_LUA_SCRIPT = `
 -- ARGV[8]: jobEventsChannel ({queue}:job:{id}:events)
 -- ARGV[9]: JSON webhook outbox record of the job.created event ('' when none); stored in the same call as the job
 -- ARGV[10..N]: flat key-value pairs for HSET
-
+${USER_STATE_INDEX_LUA_FUNCTIONS}
+${FAIR_WAIT_LUA_HELPERS}
 if redis.call('EXISTS', KEYS[1]) == 1 then
   return { 0, redis.call('HGETALL', KEYS[1]) }
 end
@@ -97,6 +156,8 @@ if outboxRecord and outboxRecord.id then
   redis.call('HSET', KEYS[1] .. ':webhook_outbox', outboxRecord.id, ARGV[9])
 end
 
+local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':waiting')
+
 if ARGV[2] == '1' then
   redis.call('ZADD', KEYS[3], tonumber(ARGV[3]), ARGV[1])
 else
@@ -105,11 +166,18 @@ else
   if typeName == 'list' then
     local items = redis.call('LRANGE', KEYS[2], 0, -1)
     redis.call('DEL', KEYS[2])
+    local jobPrefix = queuePrefix and (queuePrefix .. ':job:') or nil
     for idx, itemId in ipairs(items) do
-      redis.call('ZADD', KEYS[2], 1000000000000000 + idx, itemId)
+      local migratedScore = 1000000000000000 + idx
+      redis.call('ZADD', KEYS[2], migratedScore, itemId)
+      if jobPrefix then
+        addFairWaiting(queuePrefix, jobPrefix .. itemId, migratedScore, itemId)
+      end
     end
   end
-  redis.call('ZADD', KEYS[2], tonumber(ARGV[4]), ARGV[1])
+  local score = tonumber(ARGV[4])
+  redis.call('ZADD', KEYS[2], score, ARGV[1])
+  addFairWaiting(queuePrefix, KEYS[1], score, ARGV[1])
   local waitingPayload = cjson.encode({ event = 'waiting', jobId = ARGV[1] })
   redis.call('PUBLISH', ARGV[7], waitingPayload)
   redis.call('PUBLISH', ARGV[8], waitingPayload)
@@ -138,7 +206,7 @@ local function parsePriorityRank(rawOpts)
   return 1000
 end
 
-local function migrateWaitingListToZset(waitingKey, jobPrefix, fallbackTs)
+local function migrateWaitingListToZset(waitingKey, jobPrefix, fallbackTs, queuePrefix)
   local t = redis.call('TYPE', waitingKey)
   local typeName = (type(t) == 'table' and t.ok) or t
   if typeName ~= 'list' then return end
@@ -147,7 +215,9 @@ local function migrateWaitingListToZset(waitingKey, jobPrefix, fallbackTs)
   for _, itemId in ipairs(items) do
     local prioRank = parsePriorityRank(redis.call('HGET', jobPrefix .. itemId, 'opts'))
     local ts = tonumber(redis.call('HGET', jobPrefix .. itemId, 'timestamp')) or tonumber(fallbackTs)
-    redis.call('ZADD', waitingKey, prioRank * 1000000000000 + (ts % 1000000000000), itemId)
+    local score = prioRank * 1000000000000 + (ts % 1000000000000)
+    redis.call('ZADD', waitingKey, score, itemId)
+    addFairWaiting(queuePrefix, jobPrefix .. itemId, score, itemId)
   end
 end
 
@@ -156,7 +226,7 @@ local function promoteDueDelayed(delayedKey, waitingKey, jobPrefix, queuePrefix,
   if not due or #due == 0 then
     return 0
   end
-  migrateWaitingListToZset(waitingKey, jobPrefix, nowRaw)
+  migrateWaitingListToZset(waitingKey, jobPrefix, nowRaw, queuePrefix)
   local promoted = 0
   local nowNum = tonumber(nowRaw)
   for _, id in ipairs(due) do
@@ -164,6 +234,7 @@ local function promoteDueDelayed(delayedKey, waitingKey, jobPrefix, queuePrefix,
       local prioRank = parsePriorityRank(redis.call('HGET', jobPrefix .. id, 'opts'))
       local score = prioRank * 1000000000000 + (nowNum % 1000000000000)
       redis.call('ZADD', waitingKey, score, id)
+      addFairWaiting(queuePrefix, jobPrefix .. id, score, id)
       redis.call('HSET', jobPrefix .. id, 'state', 'waiting')
       syncByState(queuePrefix, jobPrefix .. id, id, 'delayed', 'waiting')
       promoted = promoted + 1
@@ -184,75 +255,168 @@ export const PROMOTE_DELAYED_JOBS_LUA_SCRIPT = `
 -- ARGV[2]: max batch size
 -- ARGV[3]: eventsChannel (optional)
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
+${FAIR_WAIT_LUA_HELPERS}
 ${WAITING_AND_DELAYED_LUA_HELPERS}
 local queuePrefix = queuePrefixFromSuffixKey(KEYS[1], ':delayed')
-migrateWaitingListToZset(KEYS[2], KEYS[3], ARGV[1])
+migrateWaitingListToZset(KEYS[2], KEYS[3], ARGV[1], queuePrefix)
 return promoteDueDelayed(KEYS[1], KEYS[2], KEYS[3], queuePrefix, ARGV[1], ARGV[2], ARGV[3])
 `;
 
-// Per-tenant fairness of a pop (src/lib/queue/tenant-fairness.ts; the in-memory twin is Queue._popNextWaiting). Among the first
-// `window` waiting jobs, in score order, the job taken is the one that is first by (priority band, running jobs its owner already
-// has in this queue, score). A score holds its band as `floor(score / 1e12)`, so a better band is never passed over for a fairer
-// owner. An owner whose running jobs reached `tenantCap` (0: no cap) or that is in `blocked` is skipped, and its jobs stay waiting.
-// When no job of the first window may start, the scan goes on window by window up to `limit` entries and takes the first job that
-// may. A job without an owner is never skipped and counts as an owner with no running job. Entries that are no longer waiting are
-// removed on the way. Returns the job id (or nil), and how many stale entries it removed.
+// Per-tenant O(1)-per-tenant fairness with round-robin turn tracking (src/lib/queue/tenant-fairness.ts;
+// the in-memory twin is Queue._popNextWaiting). Each tenant's waiting jobs live in
+// <queuePrefix>:fair_wait:<tenantKey>, and <queuePrefix>:fair_tenants indexes each waiting tenant by
+// its head job's priority score. Capped or blocked tenants are skipped in one step regardless of
+// backlog depth, and <queuePrefix>:fair_turn ensures round-robin alternation even for single-slot
+// workers (concurrency = 1) where all tenants have active == 0 between jobs.
 const TENANT_FAIR_PICK_LUA_FUNCTIONS = `
-local function pickFairWaitingJob(waitingKey, jobPrefix, queuePrefix, window, limit, tenantCap, blocked)
-  local activeOf = {}
-  local stale = {}
-  local bestId, bestBand, bestActive
-  local offset = 0
-  local done = false
-  while not done and offset < limit do
-    local entries = redis.call('ZRANGE', waitingKey, offset, offset + window - 1, 'WITHSCORES')
-    for i = 1, #entries, 2 do
-      local id = entries[i]
-      local band = math.floor(tonumber(entries[i + 1]) / 1000000000000)
-      if bestId and band > bestBand then
-        done = true
-        break
-      end
-      local jobKey = jobPrefix .. id
-      if redis.call('HGET', jobKey, 'state') ~= 'waiting' then
-        stale[#stale + 1] = id
-      else
-        local tenant = redis.call('HGET', jobKey, 'userId')
-        if tenant == false then
-          local raw = redis.call('HGET', jobKey, 'data')
-          local okData, decoded = pcall(cjson.decode, (raw and raw ~= '') and raw or '{}')
-          tenant = (okData and type(decoded) == 'table' and type(decoded.userId) == 'string') and decoded.userId or ''
-        end
-        local active = 0
-        local eligible = true
-        if tenant ~= '' then
-          if blocked[tenant] then
-            eligible = false
-          else
-            active = activeOf[tenant]
-            if active == nil then
-              active = redis.call('ZCARD', queuePrefix .. ':by_state:' .. tenant .. ':active')
-              activeOf[tenant] = active
-            end
-            if tenantCap > 0 and active >= tenantCap then eligible = false end
-          end
-        end
-        if eligible and (not bestId or active < bestActive) then
-          bestId, bestBand, bestActive = id, band, active
-          if active == 0 then
-            done = true
-            break
-          end
-        end
-      end
+local function hydrateFairWaitingFromWaitingSet(waitingKey, jobPrefix, queuePrefix, limit)
+  local entries = redis.call('ZRANGE', waitingKey, 0, limit - 1, 'WITHSCORES')
+  local staleRemoved = 0
+  for i = 1, #entries, 2 do
+    local id = entries[i]
+    local score = tonumber(entries[i + 1])
+    local jobKey = jobPrefix .. id
+    if redis.call('HGET', jobKey, 'state') ~= 'waiting' then
+      redis.call('ZREM', waitingKey, id)
+      staleRemoved = staleRemoved + 1
+    else
+      addFairWaiting(queuePrefix, jobKey, score, id)
     end
-    if bestId or #entries < window * 2 then done = true end
-    offset = offset + window
+  end
+  return staleRemoved
+end
+
+local function peekLiveTenantHead(queuePrefix, waitingKey, jobPrefix, tenantKey)
+  local subKey = queuePrefix .. ':fair_wait:' .. tenantKey
+  local staleCount = 0
+  while true do
+    local head = redis.call('ZRANGE', subKey, 0, 0, 'WITHSCORES')
+    if not head or #head < 2 then
+      return nil, nil, staleCount
+    end
+    local id = head[1]
+    local score = tonumber(head[2])
+    if redis.call('HGET', jobPrefix .. id, 'state') == 'waiting' then
+      return id, score, staleCount
+    end
+    redis.call('ZREM', subKey, id)
+    redis.call('ZREM', waitingKey, id)
+    staleCount = staleCount + 1
+  end
+end
+
+local function isBetterCandidate(band, active, turn, score, bestBand, bestActive, bestTurn, bestScore)
+  if band ~= bestBand then return band < bestBand end
+  if active ~= bestActive then return active < bestActive end
+  if turn ~= bestTurn then return turn < bestTurn end
+  return score < bestScore
+end
+
+local function pickLegacyHeadJob(waitingKey, jobPrefix, window)
+  local stale = {}
+  local bestId = nil
+  local entries = redis.call('ZRANGE', waitingKey, 0, window - 1)
+  for _, id in ipairs(entries) do
+    if redis.call('HGET', jobPrefix .. id, 'state') ~= 'waiting' then
+      stale[#stale + 1] = id
+    else
+      bestId = id
+      break
+    end
   end
   for _, id in ipairs(stale) do
     redis.call('ZREM', waitingKey, id)
   end
-  return bestId, #stale
+  return bestId, nil, #stale
+end
+
+local function pickFairWaitingJob(waitingKey, jobPrefix, queuePrefix, window, limit, tenantCap, blocked, fairnessEnabled)
+  if not fairnessEnabled or not queuePrefix then
+    return pickLegacyHeadJob(waitingKey, jobPrefix, math.max(1, window))
+  end
+
+  local tenantsKey = queuePrefix .. ':fair_tenants'
+  local staleTotal = 0
+  if redis.call('ZCARD', tenantsKey) == 0 and redis.call('ZCARD', waitingKey) > 0 then
+    staleTotal = hydrateFairWaitingFromWaitingSet(waitingKey, jobPrefix, queuePrefix, limit)
+  end
+
+  local fairTurnKey = queuePrefix .. ':fair_turn'
+  local bestId, bestTenantKey, bestBand, bestActive, bestTurn, bestScore
+  local tenantDrops = {}
+  local tenantReindex = {}
+  local offset = 0
+  local done = false
+
+  while not done and offset < limit do
+    local entries = redis.call('ZRANGE', tenantsKey, offset, offset + window - 1, 'WITHSCORES')
+    local lastListedScore = nil
+    for i = 1, #entries, 2 do
+      local tenantKey = entries[i]
+      local listedScore = tonumber(entries[i + 1])
+      lastListedScore = listedScore
+      local listedBand = math.floor(listedScore / 1000000000000)
+      if bestId and (listedBand > bestBand or (bestActive == 0 and bestTurn == 0 and listedScore >= bestScore)) then
+        done = true
+        break
+      end
+      local active = 0
+      local turn = 0
+      local eligible = true
+      if tenantKey ~= 'a' then
+        local tenant = string.sub(tenantKey, 3)
+        if blocked[tenant] then
+          eligible = false
+        else
+          active = redis.call('ZCARD', queuePrefix .. ':by_state:' .. tenant .. ':active')
+          if tenantCap > 0 and active >= tenantCap then
+            eligible = false
+          end
+        end
+      end
+      if eligible then
+        turn = tonumber(redis.call('HGET', fairTurnKey, tenantKey)) or 0
+      end
+
+      if eligible then
+        local couldBeat = (not bestId) or isBetterCandidate(listedBand, active, turn, listedScore, bestBand, bestActive, bestTurn, bestScore)
+        if couldBeat then
+          local liveId, liveScore, sCount = peekLiveTenantHead(queuePrefix, waitingKey, jobPrefix, tenantKey)
+          staleTotal = staleTotal + sCount
+          if not liveId then
+            tenantDrops[#tenantDrops + 1] = tenantKey
+          else
+            if liveScore ~= listedScore then
+              tenantReindex[tenantKey] = liveScore
+            end
+            local liveBand = math.floor(liveScore / 1000000000000)
+            if (not bestId) or isBetterCandidate(liveBand, active, turn, liveScore, bestBand, bestActive, bestTurn, bestScore) then
+              bestId, bestTenantKey, bestBand, bestActive, bestTurn, bestScore = liveId, tenantKey, liveBand, active, turn, liveScore
+              if bestActive == 0 and bestTurn == 0 and liveScore <= listedScore then
+                done = true
+                break
+              end
+            end
+          end
+        end
+      end
+    end
+    if #entries < window * 2 or (bestId and lastListedScore and bestScore <= lastListedScore) then
+      done = true
+    end
+    offset = offset + window
+  end
+
+  for _, tk in ipairs(tenantDrops) do
+    redis.call('ZREM', tenantsKey, tk)
+  end
+  for tk, newScore in pairs(tenantReindex) do
+    redis.call('ZADD', tenantsKey, newScore, tk)
+  end
+  if not bestId and redis.call('ZCARD', tenantsKey) == 0 then
+    redis.call('DEL', fairTurnKey, queuePrefix .. ':fair_seq')
+  end
+  return bestId, bestTenantKey, staleTotal
 end
 `;
 
@@ -267,19 +431,23 @@ export const POP_NEXT_WAITING_JOB_LUA_SCRIPT = `
 -- ARGV[3]: attempt token of the new attempt
 -- ARGV[4]: delayed promotion batch size (optional, defaults to 50)
 -- ARGV[5]: eventsChannel (optional, may be empty)
--- ARGV[6]: fairness window: waiting jobs looked at first (optional, defaults to 1: the head of the queue)
--- ARGV[7]: most waiting jobs looked at when none of the first window may start (optional, defaults to the window)
+-- ARGV[6]: fairness window: distinct waiting tenants inspected per page (optional, defaults to 1: legacy head pop)
+-- ARGV[7]: max distinct waiting tenants scanned when all tenants in the first page are capped/blocked (optional)
 -- ARGV[8]: most running jobs of one owner in this queue, 0 for no cap (optional)
 -- ARGV[9..N]: owners the caller does not take a job of now (optional)
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
+${FAIR_WAIT_LUA_HELPERS}
 ${WAITING_AND_DELAYED_LUA_HELPERS}
 ${TENANT_FAIR_PICK_LUA_FUNCTIONS}
 local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':active')
+
+migrateWaitingListToZset(KEYS[1], KEYS[3], ARGV[1], queuePrefix)
 
 if KEYS[5] and KEYS[5] ~= '' then
   promoteDueDelayed(KEYS[5], KEYS[1], KEYS[3], queuePrefix, ARGV[1], ARGV[4], ARGV[5])
 end
 
+local fairnessEnabled = (ARGV[6] ~= nil and ARGV[6] ~= '')
 local window = math.max(1, tonumber(ARGV[6]) or 1)
 local limit = math.max(window, tonumber(ARGV[7]) or window)
 local tenantCap = tonumber(ARGV[8]) or 0
@@ -289,14 +457,19 @@ for i = 9, #ARGV do
 end
 
 while true do
-  local ok, jobId, staleCount = pcall(pickFairWaitingJob, KEYS[1], KEYS[3], queuePrefix, window, limit, tenantCap, blocked)
-  if not ok then
-    migrateWaitingListToZset(KEYS[1], KEYS[3], ARGV[1])
-    jobId, staleCount = pickFairWaitingJob(KEYS[1], KEYS[3], queuePrefix, window, limit, tenantCap, blocked)
-  end
+  local jobId, bestTenantKey, staleCount = pickFairWaitingJob(KEYS[1], KEYS[3], queuePrefix, window, limit, tenantCap, blocked, fairnessEnabled)
   if jobId then
     local jobKey = KEYS[3] .. jobId
     redis.call('ZREM', KEYS[1], jobId)
+    if queuePrefix then
+      local tk = bestTenantKey or tenantKeyOfJob(jobKey)
+      redis.call('ZREM', queuePrefix .. ':fair_wait:' .. tk, jobId)
+      if fairnessEnabled then
+        local seq = redis.call('INCR', queuePrefix .. ':fair_seq')
+        redis.call('HSET', queuePrefix .. ':fair_turn', tk, seq)
+      end
+      refreshFairTenantHead(queuePrefix, tk)
+    end
     redis.call('SADD', KEYS[2], jobId)
     redis.call('HSET', jobKey, 'state', 'active', 'processedOn', ARGV[1], 'attemptToken', ARGV[3])
     redis.call('SET', KEYS[4] .. jobId, ARGV[1], 'PX', ARGV[2])
@@ -322,16 +495,21 @@ export const CANCEL_JOB_LUA_SCRIPT = `
 -- ARGV[4]: log line to append
 -- Returns 0 unless the job is waiting, delayed, or active; otherwise { previousState, job hash }.
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
+${FAIR_WAIT_LUA_HELPERS}
 local state = redis.call('HGET', KEYS[1], 'state')
 if state ~= 'waiting' and state ~= 'delayed' and state ~= 'active' then
   return 0
 end
+local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':waiting')
 local t = redis.call('TYPE', KEYS[2])
 local typeName = (type(t) == 'table' and t.ok) or t
 if typeName == 'list' then
   redis.call('LREM', KEYS[2], 0, ARGV[1])
 else
   redis.call('ZREM', KEYS[2], ARGV[1])
+end
+if state == 'waiting' then
+  removeFairWaiting(queuePrefix, KEYS[1], ARGV[1])
 end
 redis.call('ZREM', KEYS[3], ARGV[1])
 redis.call('SREM', KEYS[4], ARGV[1])
@@ -342,7 +520,7 @@ local logsKey = KEYS[1] .. ':logs'
 redis.call('RPUSH', logsKey, ARGV[4])
 redis.call('LTRIM', logsKey, -1000, -1)
 redis.call('HSET', KEYS[1], 'state', 'cancelled', 'failedReason', ARGV[2], 'finishedOn', ARGV[3])
-syncByState(queuePrefixFromSuffixKey(KEYS[2], ':waiting'), KEYS[1], ARGV[1], state, 'cancelled')
+syncByState(queuePrefix, KEYS[1], ARGV[1], state, 'cancelled')
 return { state, redis.call('HGETALL', KEYS[1]), redis.call('LRANGE', logsKey, 0, -1) }
 `;
 
@@ -362,6 +540,7 @@ export const REQUEUE_JOB_LUA_SCRIPT = `
 -- Returns 1 after moving the job from active to waiting/delayed, or 0 when it is no longer active
 -- or another attempt owns it.
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
+${FAIR_WAIT_LUA_HELPERS}
 local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':active')
 if redis.call('HGET', KEYS[1], 'state') ~= 'active' or redis.call('HGET', KEYS[1], 'attemptToken') ~= ARGV[6] then
   return 0
@@ -379,12 +558,18 @@ else
   if typeName == 'list' then
     local items = redis.call('LRANGE', KEYS[3], 0, -1)
     redis.call('DEL', KEYS[3])
+    local jobPrefix = queuePrefix and (queuePrefix .. ':job:') or nil
     for idx, itemId in ipairs(items) do
-      redis.call('ZADD', KEYS[3], 1000000000000000 + idx, itemId)
+      local migratedScore = 1000000000000000 + idx
+      redis.call('ZADD', KEYS[3], migratedScore, itemId)
+      if jobPrefix then
+        addFairWaiting(queuePrefix, jobPrefix .. itemId, migratedScore, itemId)
+      end
     end
   end
   local score = tonumber(ARGV[7]) or 1000000000000000
   redis.call('ZADD', KEYS[3], score, ARGV[1])
+  addFairWaiting(queuePrefix, KEYS[1], score, ARGV[1])
   redis.call('HSET', KEYS[1], 'state', 'waiting', 'attemptsMade', ARGV[2], 'failedReason', ARGV[3])
   syncByState(queuePrefix, KEYS[1], ARGV[1], 'active', 'waiting')
 end
@@ -581,6 +766,7 @@ export const RECOVER_STALLED_JOBS_LUA_SCRIPT = `
 -- A job that fails here is recorded for its webhook in the same call: the job.failed record goes to <jobKey>:webhook_outbox,
 -- the hash the completion and failure scripts write, so a sweeper that dies right after this call leaves the event to the relay.
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
+${FAIR_WAIT_LUA_HELPERS}
 local function stringOrNil(value)
   if type(value) == 'string' then return value end
   return nil
@@ -624,6 +810,7 @@ if typeName == 'list' then
   redis.call('DEL', KEYS[2])
   for _, itemId in ipairs(items) do
     redis.call('ZADD', KEYS[2], 1000000000000000, itemId)
+    addFairWaiting(queuePrefix, KEYS[4] .. itemId, 1000000000000000, itemId)
   end
 end
 
@@ -656,6 +843,7 @@ for _, jobId in ipairs(activeIds) do
         local ts = tonumber(rawTs) or tonumber(ARGV[1])
         local score = prioRank * 1000000000000 + (ts % 1000000000000)
         redis.call('ZADD', KEYS[2], score, jobId)
+        addFairWaiting(queuePrefix, jobKey, score, jobId)
         syncByState(queuePrefix, jobKey, jobId, 'active', 'waiting')
         table.insert(requeued, jobId)
       else
@@ -1029,6 +1217,7 @@ export const REMOVE_JOB_LUA_SCRIPT = `
 -- Returns 1 after removing the job, 0 when it is active (its attempt is still running) or unknown.
 ${DEAD_LETTER_LUA_FUNCTIONS}
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
+${FAIR_WAIT_LUA_HELPERS}
 local state = redis.call('HGET', KEYS[1], 'state')
 if state == 'active' then
   return 0
@@ -1044,6 +1233,7 @@ end
 if not state then
   return 0
 end
+local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':waiting')
 local t = redis.call('TYPE', KEYS[2])
 local typeName = (type(t) == 'table' and t.ok) or t
 if typeName == 'list' then
@@ -1051,12 +1241,15 @@ if typeName == 'list' then
 else
   redis.call('ZREM', KEYS[2], ARGV[1])
 end
+if state == 'waiting' then
+  removeFairWaiting(queuePrefix, KEYS[1], ARGV[1])
+end
 redis.call('ZREM', KEYS[3], ARGV[1])
 for i = 4, 7 do
   redis.call('SREM', KEYS[i], ARGV[1])
 end
 redis.call('ZREM', KEYS[8], ARGV[1])
-removeFromAllByState(queuePrefixFromSuffixKey(KEYS[2], ':waiting'), KEYS[8], ARGV[1])
+removeFromAllByState(queuePrefix, KEYS[8], ARGV[1])
 redis.call('DEL', KEYS[1])
 return 1
 `;

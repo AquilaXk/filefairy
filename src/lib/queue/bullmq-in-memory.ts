@@ -14,7 +14,7 @@ import {
   recordMemoryWebhookOutbox,
   type WebhookJobSourceData,
 } from '../api-keys/webhook-outbox';
-import { TENANT_FAIR_SCAN_LIMIT, TENANT_FAIR_SCAN_WINDOW, tenantActiveLimitFor } from './tenant-fairness';
+import { tenantActiveLimitFor } from './tenant-fairness';
 import { dropEndedData, finishedData, keepJobsOf, type KeepJobs } from './ended-jobs';
 import {
   ATTEMPT_TOKEN_BYTES,
@@ -214,15 +214,13 @@ export interface PopOptions {
   blockedTenants?: ReadonlySet<string>;
 }
 
-/** The state of one in-memory pick of a fair pop (`Queue.pickFairWaiting`). */
-interface FairScan {
-  readonly cap: number;
-  readonly blocked: ReadonlySet<string> | undefined;
-  running: Map<string, number> | undefined;
-  best: number;
-  bestBand: number;
-  bestActive: number;
-  readonly stale: number[];
+/** Sentinel tenant key for jobs without an owner; never capped or blocked. */
+const ANON_TENANT_KEY = 'a';
+
+/** Per-tenant waiting subqueue bucket (`head` advances without copying until compacted). */
+interface TenantWaitingBucket {
+  ids: string[];
+  head: number;
 }
 
 /** Keyset pagination boundary in `(createdAt DESC, id DESC)` order. */
@@ -331,8 +329,11 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
   readonly name: string;
   readonly isDistributed: boolean = false;
   private jobs = new Map<string, Job<T, R>>();
-  private waitingIds: string[] = [];
-  private waitingHead = 0;
+  /** Per-tenant waiting subqueues (`u:<userId>` or `a` for ownerless jobs), each sorted by priority score. */
+  private waitingByTenant = new Map<string, TenantWaitingBucket>();
+  /** Monotonic round-robin turn assigned to each owned tenant when one of its jobs is popped. */
+  private tenantLastTurn = new Map<string, number>();
+  private fairTurnSeq = 0;
   /** Ids of the jobs this queue handed out and has not seen end; a job that left `active` is dropped when it is next counted. */
   private activeIds = new Set<string>();
   private delayedIds: string[] = [];
@@ -345,29 +346,75 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
     this.name = name;
   }
 
+  private tenantKeyOf(job: Job<T, R> | undefined): string {
+    const owner = ownerOf(job?.data);
+    return owner ? `u:${owner}` : ANON_TENANT_KEY;
+  }
+
   private insertWaitingId(id: string): void {
     const job = this.jobs.get(id);
+    const tKey = this.tenantKeyOf(job);
     const score = job ? calculateJobPriorityScore(job.opts.priority, job.timestamp) : Infinity;
-    let insertIdx = this.waitingIds.length;
-    for (let i = this.waitingHead; i < this.waitingIds.length; i++) {
-      const otherJob = this.jobs.get(this.waitingIds[i]);
+    let bucket = this.waitingByTenant.get(tKey);
+    if (!bucket) {
+      bucket = { ids: [id], head: 0 };
+      this.waitingByTenant.set(tKey, bucket);
+      return;
+    }
+    const lastId = bucket.ids.length > bucket.head ? bucket.ids[bucket.ids.length - 1] : undefined;
+    const lastJob = lastId !== undefined ? this.jobs.get(lastId) : undefined;
+    const lastScore = lastJob ? calculateJobPriorityScore(lastJob.opts.priority, lastJob.timestamp) : -Infinity;
+    if (score >= lastScore) {
+      bucket.ids.push(id);
+      return;
+    }
+    let insertIdx = bucket.ids.length;
+    for (let i = bucket.head; i < bucket.ids.length; i++) {
+      const otherJob = this.jobs.get(bucket.ids[i]);
       const otherScore = otherJob ? calculateJobPriorityScore(otherJob.opts.priority, otherJob.timestamp) : Infinity;
       if (score < otherScore) {
         insertIdx = i;
         break;
       }
     }
-    this.waitingIds.splice(insertIdx, 0, id);
+    bucket.ids.splice(insertIdx, 0, id);
+  }
+
+  private removeFromBucket(tKey: string, bucket: TenantWaitingBucket, id: string): boolean {
+    let found = false;
+    const next: string[] = [];
+    for (let i = bucket.head; i < bucket.ids.length; i++) {
+      const wid = bucket.ids[i];
+      if (wid === id) {
+        found = true;
+      } else {
+        next.push(wid);
+      }
+    }
+    if (!found) return false;
+    if (next.length === 0) {
+      this.waitingByTenant.delete(tKey);
+      if (this.waitingByTenant.size === 0) {
+        this.tenantLastTurn.clear();
+        this.fairTurnSeq = 0;
+      }
+    } else {
+      bucket.ids = next;
+      bucket.head = 0;
+    }
+    return true;
   }
 
   private removeWaitingId(id: string): void {
-    const next: string[] = [];
-    for (let i = this.waitingHead; i < this.waitingIds.length; i++) {
-      const wid = this.waitingIds[i];
-      if (wid !== id) next.push(wid);
+    const job = this.jobs.get(id);
+    if (job) {
+      const tKey = this.tenantKeyOf(job);
+      const bucket = this.waitingByTenant.get(tKey);
+      if (bucket && this.removeFromBucket(tKey, bucket, id)) return;
     }
-    this.waitingIds = next;
-    this.waitingHead = 0;
+    for (const [tKey, bucket] of this.waitingByTenant) {
+      if (this.removeFromBucket(tKey, bucket, id)) return;
+    }
   }
 
   async add(name: string, data: T, options: JobOptions = {}): Promise<Job<T, R>> {
@@ -445,12 +492,21 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
   async getJobs(types: JobState[]): Promise<Job<T, R>[]> {
     const result: Job<T, R>[] = [];
     if (types.includes('waiting')) {
-      for (let i = this.waitingHead; i < this.waitingIds.length; i++) {
-        const job = this.jobs.get(this.waitingIds[i]);
-        if (job && job.state === 'waiting') {
-          result.push(job);
+      const waiting: Job<T, R>[] = [];
+      for (const bucket of this.waitingByTenant.values()) {
+        for (let i = bucket.head; i < bucket.ids.length; i++) {
+          const job = this.jobs.get(bucket.ids[i]);
+          if (job && job.state === 'waiting') {
+            waiting.push(job);
+          }
         }
       }
+      waiting.sort(
+        (a, b) =>
+          calculateJobPriorityScore(a.opts.priority, a.timestamp) -
+          calculateJobPriorityScore(b.opts.priority, b.timestamp)
+      );
+      result.push(...waiting);
     }
     for (const job of this.jobs.values()) {
       if (job.state !== 'waiting' && types.includes(job.state)) {
@@ -557,33 +613,104 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
 
   async oldestWaitingSince(): Promise<number | undefined> {
     let oldest: number | undefined;
-    for (let i = this.waitingHead; i < this.waitingIds.length; i++) {
-      const job = this.jobs.get(this.waitingIds[i]);
-      if (job?.state === 'waiting' && (oldest === undefined || job.timestamp < oldest)) oldest = job.timestamp;
+    for (const bucket of this.waitingByTenant.values()) {
+      for (let i = bucket.head; i < bucket.ids.length; i++) {
+        const job = this.jobs.get(bucket.ids[i]);
+        if (job?.state === 'waiting' && (oldest === undefined || job.timestamp < oldest)) oldest = job.timestamp;
+      }
     }
     return oldest;
   }
 
+  /** Discards non-waiting heads from a tenant bucket and returns its live head job (if any). */
+  private peekLiveTenantHead(tKey: string, bucket: TenantWaitingBucket): Job<T, R> | undefined {
+    while (bucket.head < bucket.ids.length) {
+      const job = this.jobs.get(bucket.ids[bucket.head]);
+      if (job?.state === 'waiting') return job;
+      bucket.head++;
+    }
+    this.waitingByTenant.delete(tKey);
+    return undefined;
+  }
+
+  /** Pops the head entry of a tenant bucket in O(1) amortized time. */
+  private shiftTenantHead(tKey: string, bucket: TenantWaitingBucket): void {
+    bucket.head++;
+    if (bucket.head >= bucket.ids.length) {
+      this.waitingByTenant.delete(tKey);
+    } else if (bucket.head >= 64 && bucket.head * 2 >= bucket.ids.length) {
+      bucket.ids = bucket.ids.slice(bucket.head);
+      bucket.head = 0;
+    }
+  }
+
   /**
-   * Takes the next job to run, as the Redis engine does (`POP_NEXT_WAITING_JOB_LUA_SCRIPT`): among the first `TENANT_FAIR_SCAN_WINDOW`
-   * waiting jobs, the first by (priority band, running jobs its owner has in this queue, arrival), skipping the owners at the cap of
-   * this queue (`tenantActiveLimitFor`) and the owners of `opts.blockedTenants`. The job leaves the queue as `active`.
+   * Takes the next job to run, matching the Redis engine (`POP_NEXT_WAITING_JOB_LUA_SCRIPT`):
+   * inspects per-tenant waiting subqueues so capped or blocked tenants are skipped in O(1)
+   * regardless of backlog size, and orders eligible tenants by
+   * `(priority band, running jobs in this queue, round-robin turn, arrival score)` so even a
+   * single-slot worker (`concurrency: 1`) alternates fairly across tenants.
    */
   _popNextWaiting(opts: PopOptions = {}): Job<T, R> | undefined {
-    for (;;) {
-      const found = this.pickFairWaiting(opts.blockedTenants);
-      const removals = found.index === -1 ? found.stale : [...found.stale, found.index];
-      const pickedId = found.index === -1 ? undefined : this.waitingIds[found.index];
-      removals.sort((a, b) => b - a);
-      for (const index of removals) this.removeWaitingAt(index);
-      const job = pickedId === undefined ? undefined : this.jobs.get(pickedId);
-      if (job) {
-        job.state = 'active';
-        this.activeIds.add(job.id);
-        return job;
+    const cap = tenantActiveLimitFor(this.name);
+    const blocked = opts.blockedTenants;
+    let running: Map<string, number> | undefined;
+    let bestJob: Job<T, R> | undefined;
+    let bestTenantKey: string | undefined;
+    let bestBucket: TenantWaitingBucket | undefined;
+    let bestBand = 0;
+    let bestActive = 0;
+    let bestTurn = 0;
+    let bestScore = 0;
+
+    for (const [tKey, bucket] of [...this.waitingByTenant.entries()]) {
+      const headJob = this.peekLiveTenantHead(tKey, bucket);
+      if (!headJob) continue;
+      let active = 0;
+      if (tKey !== ANON_TENANT_KEY) {
+        const owner = tKey.slice(2);
+        if (blocked?.has(owner)) continue;
+        running ??= this.activeJobsByOwner();
+        active = running.get(owner) ?? 0;
+        if (cap > 0 && active >= cap) continue;
       }
-      if (found.stale.length === 0) return undefined;
+      const turn = this.tenantLastTurn.get(tKey) ?? 0;
+      const band = priorityRankOf(headJob.opts.priority);
+      const score = calculateJobPriorityScore(headJob.opts.priority, headJob.timestamp);
+      const better =
+        bestJob === undefined ||
+        band < bestBand ||
+        (band === bestBand &&
+          (active < bestActive ||
+            (active === bestActive && (turn < bestTurn || (turn === bestTurn && score < bestScore)))));
+      if (better) {
+        bestJob = headJob;
+        bestTenantKey = tKey;
+        bestBucket = bucket;
+        bestBand = band;
+        bestActive = active;
+        bestTurn = turn;
+        bestScore = score;
+      }
     }
+
+    if (!bestJob || !bestTenantKey || !bestBucket) {
+      if (this.waitingByTenant.size === 0) {
+        this.tenantLastTurn.clear();
+        this.fairTurnSeq = 0;
+      }
+      return undefined;
+    }
+
+    this.shiftTenantHead(bestTenantKey, bestBucket);
+    this.tenantLastTurn.set(bestTenantKey, ++this.fairTurnSeq);
+    if (this.waitingByTenant.size === 0) {
+      this.tenantLastTurn.clear();
+      this.fairTurnSeq = 0;
+    }
+    bestJob.state = 'active';
+    this.activeIds.add(bestJob.id);
+    return bestJob;
   }
 
   /** Running jobs per owner in this queue: the twin of the `by_state:<owner>:active` indexes of the Redis engine. */
@@ -599,62 +726,6 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
       if (owner) counts.set(owner, (counts.get(owner) ?? 0) + 1);
     }
     return counts;
-  }
-
-  /** The index in `waitingIds` of the job to take (-1 when none may start now), and the indices of entries that are no longer waiting. */
-  private pickFairWaiting(blocked: ReadonlySet<string> | undefined): { index: number; stale: number[] } {
-    const scan: FairScan = { cap: tenantActiveLimitFor(this.name), blocked, running: undefined, best: -1, bestBand: 0, bestActive: 0, stale: [] };
-    const hardEnd = Math.min(this.waitingIds.length, this.waitingHead + TENANT_FAIR_SCAN_LIMIT);
-    // The first window decides by fairness; the scan goes on window by window only while no job of the windows so far may start.
-    for (let start = this.waitingHead; start < hardEnd; start += TENANT_FAIR_SCAN_WINDOW) {
-      const settled = this.scanFairWindow(start, Math.min(hardEnd, start + TENANT_FAIR_SCAN_WINDOW), scan);
-      if (settled || scan.best !== -1) break;
-    }
-    return { index: scan.best, stale: scan.stale };
-  }
-
-  /** Scans the entries `from..to` of the waiting list into `scan`; true when no later entry can beat the best one. */
-  private scanFairWindow(from: number, to: number, scan: FairScan): boolean {
-    for (let i = from; i < to; i++) {
-      const job = this.jobs.get(this.waitingIds[i]);
-      if (job?.state !== 'waiting') {
-        scan.stale.push(i);
-        continue;
-      }
-      const band = priorityRankOf(job.opts.priority);
-      if (scan.best !== -1 && band > scan.bestBand) return true;
-      const owner = ownerOf(job.data);
-      let active = 0;
-      if (owner) {
-        if (scan.blocked?.has(owner)) continue;
-        scan.running ??= this.activeJobsByOwner();
-        active = scan.running.get(owner) ?? 0;
-        if (scan.cap > 0 && active >= scan.cap) continue;
-      }
-      if (scan.best === -1 || active < scan.bestActive) {
-        scan.best = i;
-        scan.bestBand = band;
-        scan.bestActive = active;
-        if (active === 0) return true;
-      }
-    }
-    return false;
-  }
-
-  /** Removes the entry at `index` of the waiting list (`index` >= `waitingHead`); the head moves on without copying. */
-  private removeWaitingAt(index: number): void {
-    if (index !== this.waitingHead) {
-      this.waitingIds.splice(index, 1);
-      return;
-    }
-    this.waitingHead++;
-    if (this.waitingHead === this.waitingIds.length) {
-      this.waitingIds.length = 0;
-      this.waitingHead = 0;
-    } else if (this.waitingHead >= 64 && this.waitingHead * 2 >= this.waitingIds.length) {
-      this.waitingIds = this.waitingIds.slice(this.waitingHead);
-      this.waitingHead = 0;
-    }
   }
 
   _requeue(job: Job<T, R>, delayMs: number = 0): boolean {

@@ -5,7 +5,7 @@ import { redisKeyStore } from '../api-keys/redis-key-store';
 import { OPTIMIZERS } from '../conversions/optimizers';
 import type { TaskNode } from '../jobs/graph';
 import type { Job } from '../queue/bullmq-engine';
-import { getQueueForResourceClass } from '../queue/conversion-queue';
+import { conversionQueue, getJobAcrossQueues, getQueueForResourceClass } from '../queue/conversion-queue';
 import { finalOutputs } from '../queue/graph/graph-history';
 import { processGraphNodeJob } from '../queue/graph/node-executor';
 import { graphNodeJobId, sealGraph } from '../queue/graph/node-jobs';
@@ -17,7 +17,7 @@ import {
   subscribeToJobTelemetry,
   type JobTelemetryEvent,
 } from '../queue/job-telemetry';
-import { resolveNodeResourceClass } from '../queue/resource-class';
+import { resolveGraphNodeResourceClass } from '../queue/resource-class';
 import {
   assertLiveQueueWorker,
   rehydrateQueuedJobFailure,
@@ -251,6 +251,11 @@ async function readQueueJobState(
   return job.state;
 }
 
+async function lookupNodeJob(target: NodeTarget) {
+  const primary = await target.queue.getJob(target.jobId).catch(() => undefined);
+  return primary ?? (await getJobAcrossQueues(target.jobId).catch(() => undefined));
+}
+
 async function resolveFailedGraphError(
   state: GraphExecutionState,
   nodeTargets: readonly NodeTarget[],
@@ -288,7 +293,7 @@ async function resolveFailedGraphError(
       const t = setTimeout(resolve, FAILURE_METADATA_STEP_MS);
       t.unref?.();
     });
-    job = await target.queue.getJob(target.jobId).catch(() => undefined);
+    job = await lookupNodeJob(target);
   }
 
   const telemetryAfterWait = telemetryErrors.get(target.jobId);
@@ -337,7 +342,7 @@ async function cleanupSignedQueueGraph(params: {
     for (let step = 0; step < CANCEL_SETTLE_MAX_STEPS; step++) {
       const states = await Promise.all(
         nodeTargets.map(async (target) => {
-          const job = await target.queue.getJob(target.jobId).catch(() => undefined);
+          const job = await lookupNodeJob(target);
           return readQueueJobState(job);
         })
       );
@@ -349,13 +354,13 @@ async function cleanupSignedQueueGraph(params: {
   let anyActive = false;
   await Promise.all(
     nodeTargets.map(async (target) => {
-      const job = await target.queue.getJob(target.jobId).catch(() => undefined);
+      const job = await lookupNodeJob(target);
       const jobState = job && typeof job.getState === 'function' ? await Promise.resolve(job.getState()) : job?.state;
       if (jobState === 'active') {
         anyActive = true;
         return;
       }
-      await target.queue.remove(target.jobId).catch(() => undefined);
+      await conversionQueue.remove(target.jobId).catch(() => undefined);
     })
   );
 
@@ -509,19 +514,23 @@ async function runSignedGraphViaQueue(params: {
   signal: AbortSignal;
 }): Promise<SignedUrlExecutionResult> {
   const { signal } = params;
-  await assertLiveQueueWorker({
-    signal,
-    deadlineAt: Date.now() + SIGNED_URL_EXEC_TIMEOUT_MS,
-    detail: 'No live conversion workers are available to process signed URL requests.',
-  });
-
   const graphId = `su_exec_${crypto.randomBytes(12).toString('hex')}`;
   const sealed = sealGraph(graphId, { nodes: params.normalizedNodes } as Parameters<typeof sealGraph>[1]);
   const nodeTargets: NodeTarget[] = params.topologicalOrder.map((nodeId) => ({
     nodeId,
     jobId: graphNodeJobId(graphId, nodeId),
-    queue: getQueueForResourceClass(resolveNodeResourceClass(sealed.nodes[nodeId])),
+    queue: getQueueForResourceClass(resolveGraphNodeResourceClass(sealed.nodes, nodeId)),
   }));
+  const deadlineAt = Date.now() + SIGNED_URL_EXEC_TIMEOUT_MS;
+  const requiredQueueNames = [...new Set(nodeTargets.map((target) => target.queue.name))];
+  for (const queueName of requiredQueueNames) {
+    await assertLiveQueueWorker({
+      signal,
+      deadlineAt,
+      queueName,
+      detail: 'No live conversion workers are available to process signed URL requests.',
+    });
+  }
 
   let terminalState: GraphExecutionState | undefined;
   let aborted = false;

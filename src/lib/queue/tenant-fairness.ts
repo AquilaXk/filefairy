@@ -1,22 +1,24 @@
 /**
  * Per-tenant fairness of the queue consumers (docs/policy-decisions.md, entry 591).
  *
- * A queue hands out its waiting jobs in the order (priority band, running jobs the owner already has in this queue, arrival):
- * the band of a tier still wins, and within a band the owner with the fewest running jobs goes first, so one account's backlog
- * does not stand in front of another's single job. Three bounds sit on top of that order:
+ * Waiting jobs are indexed per tenant (`fair_wait:<tenantKey>` / `fair_tenants` in Redis, `waitingByTenant` in memory)
+ * and handed out in the order `(priority band, running jobs the owner already has in this queue, round-robin turn, arrival)`:
+ * the priority band of a tier still wins, capped or blocked owners are skipped in O(1) regardless of backlog depth,
+ * and the round-robin turn ensures fair alternation across tenants even on single-slot workers (`concurrency: 1`).
+ * Three bounds sit on top of that order:
  *
- * - a window: only the first `TENANT_FAIR_SCAN_WINDOW` waiting jobs are looked at per pop (`TENANT_FAIR_SCAN_LIMIT` when none of them
- *   may start), so a pop costs a bounded number of reads;
+ * - a tenant scan window: distinct waiting tenants are paged by `TENANT_FAIR_SCAN_WINDOW` up to `TENANT_FAIR_SCAN_LIMIT`
+ *   when earlier tenants are capped or blocked, independent of how many waiting jobs each tenant has;
  * - a queue cap: the resource queues of the heavy classes never run more than `QUEUE_TENANT_ACTIVE_LIMIT` jobs of one owner at once,
- *   whatever the number of workers, and the cap holds back a job without refusing it (the request was admitted by `mayEnqueue`);
+ *   whatever the number of workers, and the cap holds back a job without refusing it (the request was admitted by `acquireEnqueueLease`);
  * - a worker cap: one worker never gives more than `WORKER_TENANT_SLOT_LIMIT` of its slots to one owner, so a slot stays free for others.
  *
  * The Redis engine (`POP_NEXT_WAITING_JOB_LUA_SCRIPT`) and the in-memory engine (`Queue._popNextWaiting`) implement the same rules.
  */
 
-/** Waiting jobs a pop looks at first, in score order. A job further back is reached as the ones before it start. */
+/** Distinct waiting tenants inspected per page in score order. */
 export const TENANT_FAIR_SCAN_WINDOW = 128;
-/** Waiting jobs a pop looks at when none of the first window may start now (owners at their cap): it goes on window by window up to this many. */
+/** Max distinct waiting tenants inspected when earlier tenants are capped or blocked. */
 export const TENANT_FAIR_SCAN_LIMIT = 1024;
 
 export const QUEUE_TENANT_ACTIVE_LIMIT_ENV = 'QUEUE_TENANT_ACTIVE_LIMIT';

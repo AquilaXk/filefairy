@@ -20,9 +20,13 @@ import { JobTimeoutError, QueueUnavailableError } from '@/lib/types';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
 import { handOffConversionJob } from '@/lib/queue/enqueue';
-import { resolveResourceClass, tierToPriority } from '@/lib/queue/resource-class';
+import {
+  resolveResourceClass,
+  tierToPriority,
+  type ResourceConversionOptions,
+} from '@/lib/queue/resource-class';
 import { webToolResourceFormat } from '@/lib/queue/wait-for-job';
-import { concurrencyLimitResponse, mayEnqueue, acquireSyncSlot } from '@/lib/queue/concurrency-limit';
+import { acquireEnqueueLease, concurrencyLimitResponse, acquireSyncSlot } from '@/lib/queue/concurrency-limit';
 import { conversionDeadlineMs } from '@/lib/queue/job-deadline';
 import { readObjectHeader } from '@/lib/storage/object-header';
 import { assertNotSpoofedObject } from '@/lib/security/file-guard';
@@ -255,7 +259,12 @@ async function dispatchQueuedToolJob(input: QueuedToolDispatchInput): Promise<Ne
       ];
       const totalBytes = parsed.totalBytes;
       const sourceFormat = webToolResourceFormat(parsed.toolName, storedRefs[0]?.name);
-      const resClass = resolveResourceClass(sourceFormat, sourceFormat, totalBytes, {});
+      const resClass = resolveResourceClass(
+        sourceFormat,
+        sourceFormat,
+        totalBytes,
+        options as ResourceConversionOptions
+      );
       const targetQueue = getQueueForResourceClass(resClass);
 
       await handOffConversionJob(
@@ -397,9 +406,16 @@ async function acquireToolJobCapacity(
   instanceUri: string
 ): Promise<{ releaseSlotOnce?: () => void } | { response: NextResponse }> {
   if (queueOnly || liveWorker) {
-    const room = await mayEnqueue(caller.id, caller.tier);
-    if (!room.allowed) return { response: concurrencyLimitResponse(room.limit, instanceUri) };
-    return {};
+    const lease = await acquireEnqueueLease(caller.id, caller.tier);
+    if (!lease.granted) return { response: concurrencyLimitResponse(lease.limit, instanceUri) };
+    let released = false;
+    return {
+      releaseSlotOnce: () => {
+        if (released) return;
+        released = true;
+        lease.release();
+      },
+    };
   }
   const firstFilename = parsed.inlineFiles?.[0]?.name ?? parsed.storedRefs?.[0]?.name;
   const sourceFormat = webToolResourceFormat(parsed.toolName, firstFilename);
@@ -451,6 +467,29 @@ async function parseValidatedToolJobRequest(
   }
 }
 
+async function checkLiveToolWorker(
+  parsed: ParsedToolJobInputs,
+  options: WebToolOptions,
+  queueOnly: boolean,
+  signal?: AbortSignal
+): Promise<boolean> {
+  const firstFilename = parsed.inlineFiles?.[0]?.name ?? parsed.storedRefs?.[0]?.name;
+  const sourceFormat = webToolResourceFormat(parsed.toolName, firstFilename);
+  const targetClass = resolveResourceClass(
+    sourceFormat,
+    sourceFormat,
+    parsed.totalBytes,
+    options as ResourceConversionOptions
+  );
+  const targetQueueName = getQueueForResourceClass(targetClass).name;
+  const checkQueueWorker = () => hasLiveQueueWorker(undefined, targetQueueName);
+  const liveWorker = await checkQueueWorker();
+  if (queueOnly && !liveWorker) {
+    return waitForRecyclingWorker({ signal, checkLive: checkQueueWorker });
+  }
+  return liveWorker;
+}
+
 export const POST = withinSingleRequest(admittingNewFiles(async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/tools/jobs';
   const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write', allowAnonymous: true });
@@ -477,10 +516,7 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
     const { parsed, options } = validated;
 
     const queueOnly = isQueueOnlyWebMode();
-    let liveWorker = await hasLiveQueueWorker();
-    if (queueOnly && !liveWorker) {
-      liveWorker = await waitForRecyclingWorker({ signal: req.signal, checkLive: hasLiveQueueWorker });
-    }
+    const liveWorker = await checkLiveToolWorker(parsed, options, queueOnly, req.signal);
     const capacity = await acquireToolJobCapacity(caller, parsed, queueOnly, liveWorker, instanceUri);
     if ('response' in capacity) return capacity.response;
     releaseSlotOnce = capacity.releaseSlotOnce;
@@ -512,17 +548,20 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
     }
 
     if (queueOnly || liveWorker) {
-      releaseSlotOnce?.();
-      return await dispatchQueuedToolJob({
-        caller,
-        jobId,
-        parsed,
-        options,
-        reservationId: unit.reservationId,
-        queueOnly,
-        liveWorker,
-        instanceUri,
-      });
+      try {
+        return await dispatchQueuedToolJob({
+          caller,
+          jobId,
+          parsed,
+          options,
+          reservationId: unit.reservationId,
+          queueOnly,
+          liveWorker,
+          instanceUri,
+        });
+      } finally {
+        releaseSlotOnce?.();
+      }
     }
 
     launchLocalToolJob({

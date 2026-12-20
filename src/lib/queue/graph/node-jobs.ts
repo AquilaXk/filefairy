@@ -6,7 +6,15 @@ import type { GraphNode, JobGraph, NodeId } from './types';
 import { getQueueForResourceClass } from '../conversion-queue';
 import { enqueueConversionJob, tierForOwner } from '../enqueue';
 import { tierMaxDeadlineMs } from '../job-deadline';
-import { resolveNodeResourceClass } from '../resource-class';
+import {
+  extractFormatFromFilename,
+  isStaticLightNodeOp,
+  RESOURCE_CLASSES,
+  resolveNodeResourceClass,
+  tierToPriority,
+  type ResourceClass,
+} from '../resource-class';
+import { storageProvider } from '../../storage';
 import { sealGraphNode } from './sealed-nodes';
 import { finishGraph } from './graph-end';
 import { graphInputKeys } from './input-cleanup';
@@ -120,6 +128,42 @@ export function graphNodeJobMetadata(graph: GraphNodeJobMetadata): GraphNodeJobM
 }
 
 /**
+ * Infers known input formats and total byte size from a node's declared `inputFormat` and its
+ * materialized upstream `inputArtifacts` keys so heavy inputs are routed to the right queue.
+ */
+async function resolveNodeInputContext(
+  node: GraphNode,
+  inputArtifacts: readonly string[]
+): Promise<{ inputFormats: string[]; sizeBytes: number }> {
+  const inputFormats: string[] = [];
+  const pushFormat = (fmt: string | undefined): void => {
+    const clean = fmt?.trim().toLowerCase().replace(/^\./, '');
+    if (clean && clean !== 'bin' && !inputFormats.includes(clean)) {
+      inputFormats.push(clean);
+    }
+  };
+  pushFormat(node.inputFormat);
+  for (const key of inputArtifacts) {
+    pushFormat(extractFormatFromFilename(key));
+  }
+  if (inputArtifacts.length === 0) {
+    return { inputFormats, sizeBytes: 0 };
+  }
+  const sizes = await Promise.all(
+    inputArtifacts.map(async (key) => {
+      try {
+        const meta = await storageProvider.stat(key);
+        return typeof meta?.size === 'number' && Number.isFinite(meta.size) && meta.size > 0 ? meta.size : 0;
+      } catch {
+        return 0;
+      }
+    })
+  );
+  const sizeBytes = sizes.reduce((sum, n) => sum + n, 0);
+  return { inputFormats, sizeBytes };
+}
+
+/**
  * Enqueues a ready graph node on the queue of its resource class. The engine ignores a second
  * add with the same job ID, so replaying an outbox entry after a crash never runs a node twice.
  */
@@ -130,19 +174,21 @@ export async function enqueueGraphNodeJob(
   meta: GraphNodeJobMetadata,
   inputArtifacts: string[],
   enqueueOptions?: { sandboxDerivedArtifacts?: string[] }
-): Promise<void> {
-  const resourceClass = resolveNodeResourceClass(node);
+): Promise<ResourceClass> {
+  const { inputFormats, sizeBytes } = await resolveNodeInputContext(node, inputArtifacts);
+  const resourceClass = resolveNodeResourceClass(node, { inputFormats, sizeBytes });
   const jobId = graphNodeJobId(graphId, nodeId);
   const nodeFields = node as { targetFormat?: string; options?: Record<string, unknown> };
+  const deadlineOwner = await graphDeadlineOwner(meta);
   await enqueueConversionJob(
     getQueueForResourceClass(resourceClass),
     'graph-node',
     {
       jobId,
       originalFilename: meta.originalFilename || `${nodeId}.bin`,
-      sourceFormat: 'bin',
+      sourceFormat: inputFormats[0] || 'bin',
       targetFormat: nodeFields.targetFormat || 'bin',
-      fileSize: 0,
+      fileSize: sizeBytes,
       options: nodeFields.options || {},
       userId: meta.ownerUserId,
       graphId,
@@ -156,12 +202,13 @@ export async function enqueueGraphNodeJob(
         ? { sandboxDerivedArtifacts: enqueueOptions.sandboxDerivedArtifacts }
         : {}),
     },
-    { jobId, attempts: GRAPH_NODE_JOB_ATTEMPTS },
+    { jobId, attempts: GRAPH_NODE_JOB_ATTEMPTS, priority: tierToPriority(deadlineOwner.tier) },
     // The size of a node's inputs is not known until it runs, so it gets the deadline maximum of its owner's tier,
     // and no node runs past the end of the graph's own deadline (the graph start plus that maximum): a graph is
     // bounded by the tier maximum, not by its node count times it.
-    await graphDeadlineOwner(meta)
+    deadlineOwner
   );
+  return resourceClass;
 }
 
 /**
@@ -222,7 +269,16 @@ async function endCancelledStart(state: GraphExecutionState, scheduler: Starting
     forget: () => scheduler.forgetEndedGraph(graphId),
   };
   await finishGraph(graph, { outcome: { status: 'cancelled' }, reservation: { kind: 'rollback' } }, async () => {
-    for (const node of stopped) await cancelGraphNodeJobOrLog(graphId, node.id, state.graph.nodes[node.id], START_FAILED_REASON, scheduler.cancelNode);
+    for (const node of stopped) {
+      await cancelGraphNodeJobOrLog(
+        graphId,
+        node.id,
+        state.graph.nodes[node.id],
+        START_FAILED_REASON,
+        scheduler.cancelNode,
+        node.resourceClass
+      );
+    }
   });
 }
 
@@ -255,17 +311,37 @@ export async function queueReadyNodesOrCancel(state: GraphExecutionState, schedu
   return { status: 'not-started' };
 }
 
-/** Cancels the queue job of a graph node on the queue it was routed to. */
+/** Cancels the queue job of a graph node on the queue it was routed to, falling back across queues when input-sized routing upgraded its class. */
 export async function cancelGraphNodeJob(
   graphId: string,
   nodeId: NodeId,
   node: GraphNode | undefined,
-  reason: string
+  reason: string,
+  resourceClass?: ResourceClass
 ): Promise<boolean> {
-  if (!node) {
+  if (!node && !resourceClass) {
     return false;
   }
-  return getQueueForResourceClass(resolveNodeResourceClass(node)).cancelJob(graphNodeJobId(graphId, nodeId), reason);
+  const jobId = graphNodeJobId(graphId, nodeId);
+  const primaryClass = resourceClass ?? resolveNodeResourceClass(node);
+  const cancelled = await getQueueForResourceClass(primaryClass).cancelJob(jobId, reason);
+  if (cancelled || resourceClass !== undefined || isStaticLightNodeOp(node?.op)) {
+    return cancelled;
+  }
+  // Probe other resource-class queues with read-only getJob first so unqueued/already-ended nodes never fan out cancelJob calls.
+  const alternateClasses = RESOURCE_CLASSES.filter((cls) => cls !== primaryClass);
+  const located = await Promise.all(
+    alternateClasses.map(async (cls) => {
+      const queue = getQueueForResourceClass(cls);
+      const job = await queue.getJob(jobId);
+      return job ? queue : undefined;
+    })
+  );
+  const actualQueue = located.find(Boolean);
+  if (!actualQueue) {
+    return false;
+  }
+  return actualQueue.cancelJob(jobId, reason);
 }
 
 /** Tries of the cancel of one node job; the wait before a retry is GRAPH_NODE_CANCEL_RETRY_DELAY_MS times the try. */
@@ -286,11 +362,12 @@ export async function cancelGraphNodeJobOrLog(
   nodeId: NodeId,
   node: GraphNode | undefined,
   reason: string,
-  cancel: typeof cancelGraphNodeJob = cancelGraphNodeJob
+  cancel: typeof cancelGraphNodeJob = cancelGraphNodeJob,
+  resourceClass?: ResourceClass
 ): Promise<boolean> {
   for (let attempt = 1; attempt <= GRAPH_NODE_CANCEL_ATTEMPTS; attempt++) {
     try {
-      await cancel(graphId, nodeId, node, reason);
+      await cancel(graphId, nodeId, node, reason, resourceClass);
       return true;
     } catch (err) {
       console.error(`[GraphScheduler] The job of node ${nodeId} of graph ${graphId} could not be cancelled (try ${attempt} of ${GRAPH_NODE_CANCEL_ATTEMPTS}):`, err);

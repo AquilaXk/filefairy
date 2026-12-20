@@ -163,4 +163,44 @@ export const TENANT_FAIRNESS_SCENARIOS: Record<string, Scenario> = {
     expect((await popOnce(queue)).label).toBe('B1');
     expect((await popOnce(queue)).label).toBe(NONE);
   },
+
+  'does not starve another tenant behind >1024 waiting jobs of a capped tenant (F-11)': async (make) => {
+    const queue = make('fair-deep:cpu');
+    await enqueue(queue, 'owner-a', ['A1', 'A2']);
+    expect(await popLabels(queue, 2)).toEqual(['A1', 'A2']);
+    const deepBacklog = Array.from({ length: 1200 }, (_unused, i) => `A${i + 3}`);
+    await enqueue(queue, 'owner-a', deepBacklog);
+    await enqueue(queue, 'owner-b', ['B1']);
+
+    expect((await popOnce(queue)).label).toBe('B1');
+    expect((await popOnce(queue)).label).toBe(NONE);
+  },
+
+  'alternates tenants round-robin on a single-slot worker where active returns to 0 between pops (NEW-04)': async (make) => {
+    const queue = make('fair-single:memory');
+    await enqueue(queue, 'owner-a', ['A1', 'A2', 'A3', 'A4']);
+    await enqueue(queue, 'owner-b', ['B1', 'B2']);
+
+    const order: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const popped = await popOnce(queue);
+      order.push(popped.label);
+      if (popped.job) await finish(queue, popped.job);
+    }
+    expect(order).toEqual(['A1', 'B1', 'A2', 'B2', 'A3', 'A4']);
+  },
+
+  'alternates ownerless jobs with owned tenants on a single-slot worker instead of starving owned tenants': async (make) => {
+    const queue = make('fair-anon:memory');
+    await enqueue(queue, undefined, ['N1', 'N2', 'N3']);
+    await enqueue(queue, 'owner-b', ['B1', 'B2']);
+
+    const order: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const popped = await popOnce(queue);
+      order.push(popped.label);
+      if (popped.job) await finish(queue, popped.job);
+    }
+    expect(order).toEqual(['N1', 'B1', 'N2', 'B2', 'N3']);
+  },
 };

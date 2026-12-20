@@ -249,6 +249,14 @@ function parseRedactRegions(raw: unknown, refuse: RefuseOptionsFn): PdfRedactReg
   });
 }
 
+function parseRedactDpi(raw: unknown, refuse: RefuseOptionsFn): number | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 150 || raw > 300) {
+    refuse('"redact.dpi" must be an integer between 150 and 300.');
+  }
+  return raw;
+}
+
 export function redactPdfOptionsOf(
   target: Record<string, unknown>,
   access: { password?: string; confirmEditRights: boolean },
@@ -285,6 +293,8 @@ export function redactPdfOptionsOf(
     mode = target.mode as PdfRedactOptions['mode'];
   }
 
+  const dpi = parseRedactDpi(target.dpi, refuse);
+
   const regions = parseRedactRegions(target.regions, refuse);
   if ((!patterns || patterns.length === 0) && !preset && (!regions || regions.length === 0)) {
     refuse('Redaction requires at least one pattern, preset, or region.');
@@ -301,6 +311,7 @@ export function redactPdfOptionsOf(
       overlayText: readBoundedOptionalString(target.overlayText, 'redact.overlayText', 128, refuse),
       ...(typeof target.stripMetadata === 'boolean' ? { stripMetadata: target.stripMetadata } : {}),
       ...(mode ? { mode } : {}),
+      ...(dpi !== undefined ? { dpi } : {}),
       ...(access.password !== undefined ? { password: access.password } : {}),
       ...(access.confirmEditRights ? { confirmEditRights: true } : {}),
     },
@@ -592,7 +603,6 @@ export function reorderPagesOptionsOf(
   return {
     reorder: {
       order,
-      ...(access.password !== undefined ? { password: access.password } : {}),
       ...(access.confirmEditRights ? { confirmEditRights: true } : {}),
     },
     password: access.password,

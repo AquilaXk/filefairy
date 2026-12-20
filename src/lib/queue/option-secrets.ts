@@ -30,6 +30,9 @@ export const NESTED_PASSWORD_CONTAINERS = [
   'watermark',
   'extractPages',
   'deletePages',
+  'reorder',
+  'split',
+  'rotate',
 ] as const;
 
 type OptionsRecord = Record<string, unknown>;

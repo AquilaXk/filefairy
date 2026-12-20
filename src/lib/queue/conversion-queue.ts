@@ -656,9 +656,10 @@ export function startConversionWorker(
   attachJobLifecycleListeners(worker);
   attachInputCleanupOnCompletion(worker);
   startEndedRecordSweep();
-  void registerLiveWorkerHeartbeat(INPROC_WORKER_ID);
+  const subscribedQueueNames = queuesToSubscribe.map((q) => q.name);
+  void registerLiveWorkerHeartbeat(INPROC_WORKER_ID, undefined, subscribedQueueNames);
   inprocHeartbeatTimer = setInterval(() => {
-    void registerLiveWorkerHeartbeat(INPROC_WORKER_ID);
+    void registerLiveWorkerHeartbeat(INPROC_WORKER_ID, undefined, subscribedQueueNames);
   }, 5_000);
   inprocHeartbeatTimer.unref?.();
   workerInstance = worker;

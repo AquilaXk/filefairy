@@ -19,7 +19,7 @@ import { CAPTURE_OUTPUT_FORMATS, websiteCaptureEnabled } from '@/lib/capture/cap
 import { CaptureUnavailableError } from '@/lib/capture/website-capture-errors';
 import { isPlainRecord } from '@/lib/type-guards';
 import { captureUrlProblem } from '@/lib/jobs/capture-url';
-import { concurrencyLimitResponse, mayEnqueue } from '@/lib/queue/concurrency-limit';
+import { acquireEnqueueLease, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
 import { handOffConversionJob } from '@/lib/queue/enqueue';
 import { tierToPriority } from '@/lib/queue/resource-class';
@@ -343,6 +343,7 @@ function captureErrorResponse(error: unknown, instanceUri: string): Response {
 }
 
 async function startCaptureJob(req: NextRequest, caller: User, instanceUri: string): Promise<Response> {
+  let releaseLease: (() => void) | undefined;
   try {
     if (!websiteCaptureEnabled()) {
       return typedFailureProblem(new CaptureUnavailableError(), instanceUri);
@@ -352,13 +353,16 @@ async function startCaptureJob(req: NextRequest, caller: User, instanceUri: stri
     if ('refusal' in requestResult) return requestResult.refusal;
     const { parsed } = requestResult;
 
-    const room = await mayEnqueue(caller.id, caller.tier);
-    if (!room.allowed) return concurrencyLimitResponse(room.limit, instanceUri);
+    const lease = await acquireEnqueueLease(caller.id, caller.tier);
+    if (!lease.granted) return concurrencyLimitResponse(lease.limit, instanceUri);
+    releaseLease = lease.release;
 
+    const targetQueue = getQueueForResourceClass('memory');
+    const checkMemoryWorker = () => hasLiveQueueWorker(undefined, targetQueue.name);
     if (
       isQueueOnlyWebMode() &&
-      !(await hasLiveQueueWorker()) &&
-      !(await waitForRecyclingWorker({ signal: req.signal, checkLive: hasLiveQueueWorker }))
+      !(await checkMemoryWorker()) &&
+      !(await waitForRecyclingWorker({ signal: req.signal, checkLive: checkMemoryWorker }))
     ) {
       throw new QueueUnavailableError(
         'worker-pool',
@@ -370,7 +374,6 @@ async function startCaptureJob(req: NextRequest, caller: User, instanceUri: stri
     if (!unit.reserved) return conversionRefusalResponse(unit.refusal, instanceUri);
 
     const jobId = crypto.randomUUID();
-    const targetQueue = getQueueForResourceClass('memory');
 
     return await withReservedUnit(unit.reservationId, async (reserved) => {
       const job = await handOffConversionJob(
@@ -413,6 +416,8 @@ async function startCaptureJob(req: NextRequest, caller: User, instanceUri: stri
     });
   } catch (error: unknown) {
     return captureErrorResponse(error, instanceUri);
+  } finally {
+    releaseLease?.();
   }
 }
 

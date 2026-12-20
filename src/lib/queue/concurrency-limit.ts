@@ -32,6 +32,8 @@ const FREE_TIER = 'free';
 const IN_FLIGHT_STATES = ['waiting', 'active', 'delayed'] as const;
 const HTTP_TOO_MANY_REQUESTS = 429;
 const MAX_SYNC_SLOT_LEASE_MS = 24 * 60 * 60 * 1000;
+/** Short TTL for a provisional admission lease held while an async request validates and enqueues its job. */
+export const DEFAULT_ENQUEUE_LEASE_MS = 15_000;
 
 /** Leases sync concurrency slots longer than `syncMaxMs` so long synchronous conversions never lapse prematurely. */
 export function getSyncSlotLeaseMs(): number {
@@ -173,6 +175,19 @@ export async function acquireSyncSlot(
     throw error;
   }
   return { granted: true, release };
+}
+
+/**
+ * Atomically reserves a short-lived admission lease for an asynchronous enqueue request so concurrent
+ * requests cannot race past the per-account concurrency cap (TOCTOU). Callers must invoke `release()`
+ * in a `finally` block once `queue.add` / graph start has settled or failed.
+ */
+export async function acquireEnqueueLease(
+  userId: string,
+  tier: string | undefined,
+  leaseMs: number = DEFAULT_ENQUEUE_LEASE_MS
+): Promise<ConversionSlot> {
+  return acquireSyncSlot(userId, tier, leaseMs);
 }
 
 /** Whether `userId` may put one more job on the queue; false when it already has `limit` conversions in flight. */

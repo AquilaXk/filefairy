@@ -5,8 +5,10 @@ import { admittingNewFiles } from '@/lib/api/storage-full-response';
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
 import { handOffConversionJob, trustedInputBytes } from '@/lib/queue/enqueue';
 import { resolveResourceClass, tierToPriority } from '@/lib/queue/resource-class';
+import { assertLiveQueueWorker } from '@/lib/queue/wait-for-job';
+import { isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
 import { stripEngineControls } from '@/lib/conversions/job-time';
-import { concurrencyLimitResponse, mayEnqueue } from '@/lib/queue/concurrency-limit';
+import { acquireEnqueueLease, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { getAvailableTargetFormats, getFormatByExtension } from '@/lib/registry';
 import { detectUploadedSourceFormat } from '@/lib/uploaded-source-format';
 import { ALTO_SNIFF_BYTES, promoteAltoXmlSource } from '@/lib/conversions/ocr-alto-sniff';
@@ -174,10 +176,12 @@ function queueJobErrorResponse(error: unknown, instanceUri: string): Response {
 /** Validates concurrency, inputs, formats, size limits, and spoofing before reserving quota or persisting uploads. */
 async function startJob(req: NextRequest, user: User, instanceUri: string, apiKeyId?: string): Promise<Response> {
   let spilledKey: string | undefined;
+  let releaseLease: (() => void) | undefined;
   try {
     // At most five conversions in flight (queued plus running) for an anonymous or free caller.
-    const room = await mayEnqueue(user.id, user.tier);
-    if (!room.allowed) return concurrencyLimitResponse(room.limit, instanceUri);
+    const lease = await acquireEnqueueLease(user.id, user.tier);
+    if (!lease.granted) return concurrencyLimitResponse(lease.limit, instanceUri);
+    releaseLease = lease.release;
 
     const parsed = await readJobRequest(req, instanceUri);
     if ('refusal' in parsed) return parsed.refusal;
@@ -199,6 +203,8 @@ async function startJob(req: NextRequest, user: User, instanceUri: string, apiKe
   } catch (error: unknown) {
     if (spilledKey) await deleteResult(storageProvider, spilledKey).catch(() => undefined);
     return queueJobErrorResponse(error, instanceUri);
+  } finally {
+    releaseLease?.();
   }
 }
 
@@ -372,6 +378,18 @@ async function enqueuePreparedJob(
   instanceUri: string,
   onSpilledKey: (key: string) => void
 ): Promise<Response> {
+  const routedBytes = prepared.inputBytes ?? request.fileSize;
+  const cleanOptions = stripEngineControls(request.options);
+  const resClass = resolveResourceClass(prepared.sourceFormat, request.targetFormat, routedBytes, cleanOptions);
+  const targetQueue = getQueueForResourceClass(resClass);
+
+  if (isQueueOnlyWebMode()) {
+    await assertLiveQueueWorker({
+      queueName: targetQueue.name,
+      detail: `No live conversion worker is available to process queue "${targetQueue.name}".`,
+    });
+  }
+
   // The unit was reserved for one credit; the rest of the cost of this pair is held now.
   const short = await holdBaseCredits(unit, user, baseCredits(prepared.sourceFormat, request.targetFormat));
   if (short) return conversionRefusalResponse(short, instanceUri);
@@ -390,11 +408,6 @@ async function enqueuePreparedJob(
     );
     onSpilledKey(storageKey);
   }
-
-  const routedBytes = prepared.inputBytes ?? request.fileSize;
-  const cleanOptions = stripEngineControls(request.options);
-  const resClass = resolveResourceClass(prepared.sourceFormat, request.targetFormat, routedBytes, cleanOptions);
-  const targetQueue = getQueueForResourceClass(resClass);
 
   const job = await handOffConversionJob(
     unit,

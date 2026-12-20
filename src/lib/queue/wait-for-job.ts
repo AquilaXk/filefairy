@@ -31,7 +31,12 @@ import {
 import type { Job, JobState } from './bullmq-engine';
 import { sanitizeNodeOutputFilename } from './graph/node-jobs';
 import { conversionQueue, getQueueForResourceClass } from './conversion-queue';
-import { resolveResourceClass, tierToPriority } from './resource-class';
+import {
+  extractFormatFromFilename,
+  resolveResourceClass,
+  tierToPriority,
+  type ResourceConversionOptions,
+} from './resource-class';
 import {
   failedTelemetryFieldsFromPayload,
   subscribeToJobTelemetry,
@@ -64,15 +69,23 @@ import {
 
 /** Resolves the format family used to select a resource-class queue for a web tool run. */
 export function webToolResourceFormat(tool: WebTool, firstFilename?: string): string {
-  if (tool === 'archive-extract' || tool === 'archive-create') return 'zip';
-  if (tool === 'media-package' || tool === 'watermark-video') return 'mp4';
-  if (tool === 'watermark-image') return 'png';
-  if ((tool === 'create-thumbnail' || tool === 'edit-metadata') && firstFilename) {
-    const ext = firstFilename.split('.').pop()?.toLowerCase() ?? '';
-    const category = getFormatByExtension(ext)?.category;
-    if (category === 'video') return 'mp4';
-    if (category === 'audio') return 'mp3';
-    if (category === 'image') return 'png';
+  const ext = extractFormatFromFilename(firstFilename);
+  const def = ext ? getFormatByExtension(ext) : undefined;
+  if (tool === 'archive-create') return 'zip';
+  if (tool === 'archive-extract') return def?.category === 'archive' ? def.id : 'zip';
+  if (tool === 'media-package') {
+    if (def && (def.category === 'audio' || def.category === 'video')) return def.id;
+    return 'mp4';
+  }
+  if (tool === 'watermark-video') {
+    return def?.category === 'video' ? def.id : 'mp4';
+  }
+  if (tool === 'watermark-image') {
+    return def?.category === 'image' ? def.id : 'png';
+  }
+  if (tool === 'create-thumbnail' || tool === 'edit-metadata') {
+    if (def) return def.id;
+    if (ext) return ext;
   }
   return 'pdf';
 }
@@ -413,9 +426,13 @@ export async function assertLiveQueueWorker(params: {
   signal?: AbortSignal;
   deadlineAt?: number;
   detail: string;
+  queueName?: string;
 }): Promise<void> {
-  if (await hasLiveQueueWorker()) return;
-  if (await waitForRecyclingWorker({ signal: params.signal, deadlineAt: params.deadlineAt, checkLive: hasLiveQueueWorker })) {
+  const checkLive = params.queueName
+    ? () => hasLiveQueueWorker(undefined, params.queueName)
+    : () => hasLiveQueueWorker();
+  if (await checkLive()) return;
+  if (await waitForRecyclingWorker({ signal: params.signal, deadlineAt: params.deadlineAt, checkLive })) {
     return;
   }
   throw new QueueUnavailableError('worker-pool', params.detail);
@@ -464,9 +481,17 @@ export async function dispatchSyncRouteConversion(
 
   const { signal, deadlineAt, ...serializableOptions } = params.options;
   const effectiveDeadlineAt = deadlineAt ?? (params.options as JobDeadlined)[JOB_DEADLINE_AT];
+  const resourceClass = resolveResourceClass(
+    params.sourceFormat,
+    params.targetFormat,
+    params.inputBuffer.length,
+    serializableOptions
+  );
+  const targetQueue = getQueueForResourceClass(resourceClass);
   await assertLiveQueueWorker({
     signal,
     deadlineAt: effectiveDeadlineAt,
+    queueName: targetQueue.name,
     detail: 'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only requests.',
   });
 
@@ -474,12 +499,6 @@ export async function dispatchSyncRouteConversion(
   const safeName = sanitizeNodeOutputFilename(params.originalFilename, `input.${params.sourceFormat}`);
   const tempInputKey = stagedInputKey(params.userId, `${jobId}_${safeName}`);
   await storageProvider.saveObject(tempInputKey, params.inputBuffer, 'application/octet-stream', safeName);
-  const resourceClass = resolveResourceClass(
-    params.sourceFormat,
-    params.targetFormat,
-    params.inputBuffer.length,
-    serializableOptions
-  );
   const retainedPrefix = params.retainOutput
     ? `${userConversionPrefix(params.userId)}${Date.now()}_`
     : undefined;
@@ -503,7 +522,6 @@ export async function dispatchSyncRouteConversion(
       : {}),
   };
 
-  const targetQueue = getQueueForResourceClass(resourceClass);
   let resultKeyToErase: string | undefined;
   let retainCompletedResult = false;
   let enqueued = false;
@@ -584,19 +602,26 @@ export async function dispatchSyncWebTool(params: {
     return runWebTool(params.tool, params.files, params.options, params.signal);
   }
 
+  const totalBytes = params.files.reduce((sum, f) => sum + f.buffer.length, 0);
+  const sourceFormat = webToolResourceFormat(params.tool, params.files[0]?.name);
+  const resClass = resolveResourceClass(
+    sourceFormat,
+    sourceFormat,
+    totalBytes,
+    params.options as ResourceConversionOptions
+  );
+  const targetQueue = getQueueForResourceClass(resClass);
+
   await assertLiveQueueWorker({
     signal: params.signal,
     deadlineAt: params.deadlineAt,
+    queueName: targetQueue.name,
     detail: 'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only tool requests.',
   });
 
   const jobId = `synctool_${crypto.randomUUID()}`;
-  const totalBytes = params.files.reduce((sum, f) => sum + f.buffer.length, 0);
   const storedRefs: Array<{ key: string; name: string }> = [];
   const cleanupKeys: string[] = [];
-  const sourceFormat = webToolResourceFormat(params.tool, params.files[0]?.name);
-  const resClass = resolveResourceClass(sourceFormat, sourceFormat, totalBytes, {});
-  const targetQueue = getQueueForResourceClass(resClass);
 
   let resultKeysToErase: string[] = [];
   let enqueued = false;
@@ -720,9 +745,12 @@ export async function dispatchSyncArchiveInspection(
     }
   }
 
+  const resourceClass = resolveResourceClass('zip', 'zip', params.inputBytes, {});
+  const targetQueue = getQueueForResourceClass(resourceClass);
   await assertLiveQueueWorker({
     signal: params.signal,
     deadlineAt: params.deadlineAt,
+    queueName: targetQueue.name,
     detail: 'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only archive inspections.',
   });
 
@@ -730,8 +758,6 @@ export async function dispatchSyncArchiveInspection(
   const jobId = `syncinspect_${crypto.randomUUID()}`;
   const inputKeys: string[] = [];
   let effectiveStorageKey = params.storageKey;
-  const resourceClass = resolveResourceClass('zip', 'zip', params.inputBytes, {});
-  const targetQueue = getQueueForResourceClass(resourceClass);
   let enqueued = false;
   let pendingCancel: Promise<unknown> | undefined;
   try {
@@ -810,9 +836,13 @@ export async function dispatchSyncMetadataInspection(
     return readMetadata(params.buffer, params.filename, params.signal);
   }
 
+  const sourceFormat = webToolResourceFormat('edit-metadata', params.filename);
+  const resourceClass = resolveResourceClass(sourceFormat, sourceFormat, params.buffer.length, {});
+  const targetQueue = getQueueForResourceClass(resourceClass);
   await assertLiveQueueWorker({
     signal: params.signal,
     deadlineAt: params.deadlineAt,
+    queueName: targetQueue.name,
     detail: 'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only metadata inspections.',
   });
 
@@ -820,11 +850,6 @@ export async function dispatchSyncMetadataInspection(
   const jobId = `syncmeta_${crypto.randomUUID()}`;
   const safeName = sanitizeNodeOutputFilename(params.filename, 'input.bin');
   const tempInputKey = stagedInputKey(params.userId, `${jobId}_${safeName}`);
-  const sourceFormat = webToolResourceFormat('edit-metadata', params.filename);
-  // Metadata inspection runs ffprobe header reads only, so video probes use the CPU lane instead of requiring a GPU worker.
-  const probeFormat = sourceFormat === 'mp4' ? 'mp3' : sourceFormat;
-  const resourceClass = resolveResourceClass(probeFormat, probeFormat, params.buffer.length, {});
-  const targetQueue = getQueueForResourceClass(resourceClass);
   const inputKeys: string[] = [];
   let enqueued = false;
   let pendingCancel: Promise<unknown> | undefined;
@@ -894,15 +919,16 @@ export async function dispatchWatchedSourcePoll(
     return { kind: 'ok', result: await pollWatchedSource(watchedSourceId, userId) };
   }
 
+  const resourceClass = 'light';
+  const targetQueue = getQueueForResourceClass(resourceClass);
   await assertLiveQueueWorker({
     signal: options.signal,
     deadlineAt: options.deadlineAt,
+    queueName: targetQueue.name,
     detail: 'No live conversion worker is available to process WEB_EXECUTION_MODE=queue-only watched-source polls.',
   });
   options.signal?.throwIfAborted();
   const jobId = `syncwatch_${crypto.randomUUID()}`;
-  const resourceClass = 'light';
-  const targetQueue = getQueueForResourceClass(resourceClass);
   let enqueued = false;
   let pendingCancel: Promise<unknown> | undefined;
   try {

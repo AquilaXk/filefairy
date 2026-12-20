@@ -41,11 +41,20 @@ const MAX_ENGINE_HASH_SCAN = 256;
 const PRUNE_ENGINE_HASH_THRESHOLD = 32;
 const MAX_ENGINE_VERSION_LENGTH = 64;
 const VALID_VERSION_PATTERN = /^[\x21-\x7e]{1,64}$/;
+const MAX_QUEUES_SNAPSHOT_BYTES = 2_048;
+const MAX_QUEUES_PER_WORKER = 16;
+const MAX_QUEUE_NAME_LENGTH = 64;
 const LIVE_WORKER_ENGINES_CACHE_TTL_MS = 5_000;
 const LIVE_QUEUE_WORKER_POSITIVE_CACHE_TTL_MS = 2_500;
 const localLiveWorkers = new Set<string>();
+const localLiveWorkerQueues = new Map<string, ReadonlySet<string> | '*'>();
 const localLiveWorkerEngines = new Map<string, StoredWorkerEngines>();
 let localWorkerRecyclingUntil = 0;
+
+interface StoredWorkerQueues {
+  updatedAt: number;
+  queues: '*' | readonly string[];
+}
 
 interface LiveWorkerEnginesCacheEntry {
   redis: unknown;
@@ -64,6 +73,7 @@ interface LiveQueueWorkerCacheEntry {
 
 let liveWorkerEnginesCache: LiveWorkerEnginesCacheEntry | null = null;
 let liveQueueWorkerPositiveCache: LiveQueueWorkerCacheEntry | null = null;
+const liveQueueWorkerByQueueCache = new Map<string, LiveQueueWorkerCacheEntry>();
 
 function cloneWorkerEngineMap(
   source: ReadonlyMap<EngineId, WorkerEngineEntry>
@@ -104,6 +114,49 @@ function recyclingWorkerKey(): string {
 
 function liveWorkerEnginesKey(): string {
   return `${redisKeyStore.getPrefix()}workers:engines`;
+}
+
+function liveWorkerQueuesKey(): string {
+  return `${redisKeyStore.getPrefix()}workers:queues`;
+}
+
+function normalizeSubscribedQueueNames(queues: readonly string[] | undefined): string[] | '*' {
+  if (!queues || queues.length === 0) return '*';
+  const normalized: string[] = [];
+  for (const raw of queues) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (trimmed.length === 0 || trimmed.length > MAX_QUEUE_NAME_LENGTH) continue;
+    if (!normalized.includes(trimmed)) normalized.push(trimmed);
+    if (normalized.length >= MAX_QUEUES_PER_WORKER) break;
+  }
+  return normalized.length > 0 ? normalized : '*';
+}
+
+function parseStoredWorkerQueues(raw: string | undefined, minUpdatedAt: number): StoredWorkerQueues | null {
+  if (!raw || raw.length > MAX_QUEUES_SNAPSHOT_BYTES) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const record = parsed as { updatedAt?: unknown; queues?: unknown };
+  if (typeof record.updatedAt !== 'number' || !Number.isFinite(record.updatedAt) || record.updatedAt < minUpdatedAt) {
+    return null;
+  }
+  if (record.queues === '*') return { updatedAt: record.updatedAt, queues: '*' };
+  if (!Array.isArray(record.queues) || record.queues.length === 0 || record.queues.length > MAX_QUEUES_PER_WORKER) {
+    return null;
+  }
+  const queues: string[] = [];
+  for (const item of record.queues) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed.length > 0 && trimmed.length <= MAX_QUEUE_NAME_LENGTH) queues.push(trimmed);
+  }
+  return queues.length > 0 ? { updatedAt: record.updatedAt, queues } : null;
 }
 
 function sanitizeEngineVersion(value: unknown): string | undefined {
@@ -291,14 +344,21 @@ export async function getLiveWorkerEngines(now: number = Date.now()): Promise<Ma
 
 export async function registerLiveWorkerHeartbeat(
   workerId: string = CURRENT_WORKER_INSTANCE_ID,
-  now: number = Date.now()
+  now: number = Date.now(),
+  queues?: readonly string[]
 ): Promise<void> {
+  const normalizedQueues = normalizeSubscribedQueueNames(queues);
   localLiveWorkers.add(workerId);
+  localLiveWorkerQueues.set(workerId, normalizedQueues === '*' ? '*' : new Set(normalizedQueues));
   localWorkerRecyclingUntil = 0;
+  liveQueueWorkerPositiveCache = null;
+  liveQueueWorkerByQueueCache.clear();
   const redis = redisKeyStore.getRedisClient();
   if (!redis || typeof (redis as { zadd?: unknown }).zadd !== 'function') return;
   const staleMs = workerStaleWindowMs();
   const key = liveWorkersKey();
+  const queuesKey = liveWorkerQueuesKey();
+  const queuesPayload = JSON.stringify({ updatedAt: now, queues: normalizedQueues } satisfies StoredWorkerQueues);
   try {
     const pipe =
       !isClusterRedis(redis) && typeof (redis as { pipeline?: unknown }).pipeline === 'function'
@@ -315,6 +375,10 @@ export async function registerLiveWorkerHeartbeat(
       pipe.zadd(key, String(now), workerId);
       pipe.zremrangebyscore(key, '-inf', String(now - staleMs));
       pipe.pexpire(key, staleMs * 2);
+      if (typeof pipe.hset === 'function') {
+        pipe.hset(queuesKey, workerId, queuesPayload);
+        pipe.pexpire(queuesKey, staleMs * 2);
+      }
       pipe.del(recyclingWorkerKey());
       await pipe.exec();
     } else {
@@ -324,6 +388,12 @@ export async function registerLiveWorkerHeartbeat(
       }
       if (typeof (redis as { pexpire?: unknown }).pexpire === 'function') {
         await redis.pexpire(key, staleMs * 2);
+      }
+      if (typeof (redis as { hset?: unknown }).hset === 'function') {
+        await redis.hset(queuesKey, workerId, queuesPayload);
+        if (typeof (redis as { pexpire?: unknown }).pexpire === 'function') {
+          await redis.pexpire(queuesKey, staleMs * 2);
+        }
       }
       if (typeof (redis as { del?: unknown }).del === 'function') {
         await redis.del(recyclingWorkerKey());
@@ -349,6 +419,7 @@ export async function markWorkerRecycling(
   );
   localWorkerRecyclingUntil = Math.max(localWorkerRecyclingUntil, now + boundedTtlMs);
   liveQueueWorkerPositiveCache = null;
+  liveQueueWorkerByQueueCache.clear();
   const redis = redisKeyStore.getRedisClient();
   if (!redis || typeof (redis as { set?: unknown }).set !== 'function') return;
   try {
@@ -432,9 +503,11 @@ export async function unregisterLiveWorkerHeartbeat(
   workerId: string = CURRENT_WORKER_INSTANCE_ID
 ): Promise<void> {
   localLiveWorkers.delete(workerId);
+  localLiveWorkerQueues.delete(workerId);
   localLiveWorkerEngines.delete(workerId);
   liveWorkerEnginesCache = null;
   liveQueueWorkerPositiveCache = null;
+  liveQueueWorkerByQueueCache.clear();
   const redis = redisKeyStore.getRedisClient();
   if (!redis) return;
   try {
@@ -450,6 +523,7 @@ export async function unregisterLiveWorkerHeartbeat(
     ) {
       pipe.zrem(liveWorkersKey(), workerId);
       pipe.hdel(liveWorkerEnginesKey(), workerId);
+      pipe.hdel(liveWorkerQueuesKey(), workerId);
       await pipe.exec();
     } else {
       if (typeof (redis as { zrem?: unknown }).zrem === 'function') {
@@ -457,6 +531,7 @@ export async function unregisterLiveWorkerHeartbeat(
       }
       if (typeof (redis as { hdel?: unknown }).hdel === 'function') {
         await redis.hdel(liveWorkerEnginesKey(), workerId);
+        await redis.hdel(liveWorkerQueuesKey(), workerId);
       }
     }
   } catch {
@@ -464,7 +539,10 @@ export async function unregisterLiveWorkerHeartbeat(
   }
 }
 
-export async function hasLiveQueueWorker(now: number = Date.now()): Promise<boolean> {
+export async function hasLiveQueueWorker(now: number = Date.now(), queueName?: string): Promise<boolean> {
+  if (queueName !== undefined) {
+    return hasLiveQueueWorkerForQueueInternal(queueName, now);
+  }
   if (localLiveWorkers.size > 0 || process.env.EASYCONVERT_WORKER_ENABLED === 'true') {
     return true;
   }
@@ -505,10 +583,110 @@ export async function hasLiveQueueWorker(now: number = Date.now()): Promise<bool
   }
 }
 
+function hasLocalLiveWorkerForQueue(queueName: string): boolean {
+  for (const workerId of localLiveWorkers) {
+    const subscribed = localLiveWorkerQueues.get(workerId);
+    if (subscribed === undefined || subscribed === '*' || subscribed.has(queueName)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks whether at least one live worker is subscribed to `queueName`, preventing split-profile
+ * deployments (e.g. `--profile split` without `--profile gpu`) from enqueuing work into a queue
+ * with zero consumers.
+ */
+export async function hasLiveQueueWorkerForQueue(queueName: string, now: number = Date.now()): Promise<boolean> {
+  return hasLiveQueueWorker(now, queueName);
+}
+
+async function hasLiveQueueWorkerForQueueInternal(queueName: string, now: number): Promise<boolean> {
+  if (hasLocalLiveWorkerForQueue(queueName)) {
+    return true;
+  }
+  if (localLiveWorkers.size === 0 && process.env.EASYCONVERT_WORKER_ENABLED === 'true') {
+    return true;
+  }
+  const redis = redisKeyStore.getRedisClient();
+  if (!redis || typeof (redis as { zcount?: unknown }).zcount !== 'function') {
+    liveQueueWorkerByQueueCache.delete(queueName);
+    return false;
+  }
+  const staleMs = workerStaleWindowMs();
+  const key = liveWorkersKey();
+  const queuesKey = liveWorkerQueuesKey();
+  const cacheTtlMs = Math.min(LIVE_QUEUE_WORKER_POSITIVE_CACHE_TTL_MS, Math.floor(staleMs / 2));
+  const cached = liveQueueWorkerByQueueCache.get(queueName);
+  if (
+    cached !== undefined &&
+    cached.redis === redis &&
+    cached.key === key &&
+    cached.staleMs === staleMs &&
+    now >= cached.cachedAt &&
+    now - cached.cachedAt < cacheTtlMs
+  ) {
+    return true;
+  }
+  const minScore = now - staleMs;
+  try {
+    const hasZrangeByScore = typeof (redis as { zrangebyscore?: unknown }).zrangebyscore === 'function';
+    const hasHgetall = typeof (redis as { hgetall?: unknown }).hgetall === 'function';
+    if (!hasZrangeByScore || !hasHgetall) {
+      return await hasLiveQueueWorker(now);
+    }
+    const [liveIds, rawQueues] = await Promise.all([
+      (redis as { zrangebyscore: (k: string, min: string, max: string) => Promise<string[]> }).zrangebyscore(
+        key,
+        String(minScore),
+        '+inf'
+      ),
+      redis.hgetall(queuesKey),
+    ]);
+    const queueMap = rawQueues ?? {};
+    const staleQueueWorkerIds = Object.keys(queueMap)
+      .slice(0, MAX_ENGINE_HASH_SCAN)
+      .filter((id) => parseStoredWorkerQueues(queueMap[id], minScore) === null);
+    await pruneStaleEngineFields(redis, queuesKey, staleQueueWorkerIds);
+    if (!Array.isArray(liveIds) || liveIds.length === 0) {
+      liveQueueWorkerByQueueCache.delete(queueName);
+      return false;
+    }
+    let live = false;
+    for (const workerId of liveIds) {
+      if (!(workerId in queueMap)) {
+        // Rolling-upgrade compatibility: a worker running an older build that only writes workers:live serves all queues.
+        live = true;
+        break;
+      }
+      const parsed = parseStoredWorkerQueues(queueMap[workerId], minScore);
+      if (parsed && (parsed.queues === '*' || parsed.queues.includes(queueName))) {
+        live = true;
+        break;
+      }
+    }
+    if (live) {
+      liveQueueWorkerByQueueCache.set(queueName, { redis, key, staleMs, cachedAt: now });
+    } else {
+      liveQueueWorkerByQueueCache.delete(queueName);
+    }
+    return live;
+  } catch (error: unknown) {
+    liveQueueWorkerByQueueCache.delete(queueName);
+    throw new QueueUnavailableError(
+      'worker-presence',
+      error instanceof Error ? error.message : 'Redis worker presence check failed'
+    );
+  }
+}
+
 export function resetLocalLiveWorkersForTests(): void {
   localLiveWorkers.clear();
+  localLiveWorkerQueues.clear();
   localLiveWorkerEngines.clear();
   localWorkerRecyclingUntil = 0;
   liveWorkerEnginesCache = null;
   liveQueueWorkerPositiveCache = null;
+  liveQueueWorkerByQueueCache.clear();
 }

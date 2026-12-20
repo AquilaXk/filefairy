@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
+  acquireEnqueueLease,
   acquireSyncSlot,
   mayEnqueue,
   setSyncSlotRedisClient,
@@ -163,6 +164,35 @@ describe('Redis ZSET Sync Concurrency Lease', () => {
 
     for (const s of slots) {
       if (s.granted) s.release();
+    }
+  });
+
+  it('prevents parallel async burst TOCTOU via atomic acquireEnqueueLease in Redis and in-memory modes (F-07)', async () => {
+    const limit = concurrencyLimitFor(tier);
+    const redisBurst = await Promise.all(
+      Array.from({ length: 20 }, () => acquireEnqueueLease(userId, tier))
+    );
+    const grantedRedis = redisBurst.filter((s) => s.granted);
+    const rejectedRedis = redisBurst.filter((s) => !s.granted);
+    expect(grantedRedis).toHaveLength(limit);
+    expect(rejectedRedis).toHaveLength(20 - limit);
+    for (const slot of grantedRedis) {
+      if (slot.granted) slot.release();
+    }
+    expect(await mockRedis.zcard(syncSlotKey(userId))).toBe(0);
+
+    // Also verify atomic burst behavior in in-memory fallback mode.
+    setSyncSlotRedisClient(null);
+    const memUser = `usr_burst_mem_${Date.now()}`;
+    const memBurst = await Promise.all(
+      Array.from({ length: 20 }, () => acquireEnqueueLease(memUser, 'free'))
+    );
+    const grantedMem = memBurst.filter((s) => s.granted);
+    const rejectedMem = memBurst.filter((s) => !s.granted);
+    expect(grantedMem).toHaveLength(limit);
+    expect(rejectedMem).toHaveLength(20 - limit);
+    for (const slot of grantedMem) {
+      if (slot.granted) slot.release();
     }
   });
 });

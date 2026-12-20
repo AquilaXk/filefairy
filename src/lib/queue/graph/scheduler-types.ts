@@ -1,5 +1,6 @@
 import type { JobGraph, GraphNode, NodeId } from './types';
 import type { Recovery } from '../../api-keys/hand-off';
+import type { ResourceClass } from '../../types';
 
 export type GraphStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -19,6 +20,8 @@ export interface GraphNodeState {
   id: NodeId;
   op: GraphNode['op'];
   status: NodeExecutionStatus;
+  /** Resource-class queue the node job was routed to when enqueued. */
+  resourceClass?: ResourceClass;
   outputs: string[];
   /** Id of the engine that ran the node's conversions when all ran on one engine and version (as `GET /api/formats` lists it). */
   engine?: string;
