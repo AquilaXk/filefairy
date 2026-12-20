@@ -299,12 +299,12 @@ export class WebhookDispatcher {
     this.customFetch = fetchImpl;
   }
 
-  public async close(): Promise<void> {
-    await this.ssrfAgent.close().catch(() => {});
+  public async close(options?: { timeoutMs?: number }): Promise<void> {
     if (this.queueWorker) {
-      await this.queueWorker.close().catch(() => {});
+      await this.queueWorker.close({ awaitActive: true, timeoutMs: options?.timeoutMs ?? 5_000 }).catch(() => {});
       this.queueWorker = null;
     }
+    await this.ssrfAgent.close().catch(() => {});
     if (this.queueEngine) {
       await this.queueEngine.close().catch(() => {});
       this.queueEngine = null;

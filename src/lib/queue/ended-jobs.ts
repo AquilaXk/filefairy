@@ -13,6 +13,12 @@ import {
 import { ownerOf } from './stored-job';
 import { removeFromUserIndices } from './queue-queries';
 import { ALL_JOB_STATES, userByStateKeys } from './user-job-list';
+import {
+  jobWebhookOutboxKey,
+  WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX,
+  webhookOutboxClaimKey,
+  webhookOutboxPendingKey,
+} from '../api-keys/webhook-outbox';
 
 /**
  * Retention limits for ended jobs: those that ended at most `age` seconds ago, and at most the `count` newest.
@@ -141,7 +147,15 @@ async function deleteEndedJob(
     await client.zrem(`${stateKey}:by_time`, id);
   }
   const jobKey = keys.jobKey(id);
-  await client.del(jobKey, `${jobKey}:logs`);
+  const outboxKey = jobWebhookOutboxKey(jobKey);
+  await client.del(jobKey, `${jobKey}:logs`, outboxKey, webhookOutboxClaimKey(outboxKey));
+  const queuePrefix = queuePrefixOf(keys);
+  if (queuePrefix && typeof (client as { srem?: unknown }).srem === 'function') {
+    await client.srem(`${queuePrefix}:${WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX}`, outboxKey).catch(() => undefined);
+  }
+  if (typeof (client as { srem?: unknown }).srem === 'function') {
+    await client.srem(webhookOutboxPendingKey(), outboxKey).catch(() => undefined);
+  }
   if (userId) await removeFromUserIndices(client, keys.userJobsKey(userId), id);
 }
 
@@ -155,13 +169,20 @@ async function deleteEndedJobsBatch(
   if (typeof (client as { pipeline?: unknown }).pipeline === 'function') {
     const pipe = client.pipeline();
     const ids = jobs.map((job) => job.id);
+    const outboxKeys: string[] = [];
     pipe.srem(stateKey, ...ids);
     if (typeof (pipe as { zrem?: unknown }).zrem === 'function') {
       pipe.zrem(`${stateKey}:by_time`, ...ids);
     }
     for (const id of ids) {
       const jobKey = keys.jobKey(id);
-      pipe.del(jobKey, `${jobKey}:logs`);
+      const outboxKey = jobWebhookOutboxKey(jobKey);
+      outboxKeys.push(outboxKey);
+      pipe.del(jobKey, `${jobKey}:logs`, outboxKey, webhookOutboxClaimKey(outboxKey));
+    }
+    const queuePrefix = queuePrefixOf(keys);
+    if (queuePrefix && outboxKeys.length > 0 && typeof (pipe as { srem?: unknown }).srem === 'function') {
+      pipe.srem(`${queuePrefix}:${WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX}`, ...outboxKeys);
     }
     const byUser = new Map<string, string[]>();
     for (const job of jobs) {
@@ -179,6 +200,9 @@ async function deleteEndedJobsBatch(
       for (const bk of userByStateKeys(userIndex)) pipe.zrem(bk, ...ownedIds);
     }
     await pipelineReplies(pipe);
+    if (outboxKeys.length > 0 && typeof (client as { srem?: unknown }).srem === 'function') {
+      await client.srem(webhookOutboxPendingKey(), ...outboxKeys).catch(() => undefined);
+    }
     return;
   }
   for (const job of jobs) {
@@ -375,9 +399,14 @@ export async function dropEndedData(client: Redis, keys: QueueKeySpace, id: stri
  * it also removes the job's dead letters, by the ids in the set of the job (and from the list of the earlier layout while that holds letters).
  */
 export async function removeStoredJob(client: Redis, keys: QueueKeySpace, id: string, removeDlq: boolean = false): Promise<boolean> {
-  const userJobsKey = keys.userJobsKey(ownerOf(parsedData(await client.hget(keys.jobKey(id), 'data'))));
-  const scriptKeys = removeDlq ? [keys.jobKey(id), ...keys.stateKeys, userJobsKey, keys.dlqKey] : [keys.jobKey(id), ...keys.stateKeys, userJobsKey];
-  return Number(await evalQueueLua(client, REMOVE_JOB_LUA_SCRIPT, scriptKeys.length, ...scriptKeys, id)) === 1;
+  const jobKey = keys.jobKey(id);
+  const userJobsKey = keys.userJobsKey(ownerOf(parsedData(await client.hget(jobKey, 'data'))));
+  const scriptKeys = removeDlq ? [jobKey, ...keys.stateKeys, userJobsKey, keys.dlqKey] : [jobKey, ...keys.stateKeys, userJobsKey];
+  const removed = Number(await evalQueueLua(client, REMOVE_JOB_LUA_SCRIPT, scriptKeys.length, ...scriptKeys, id)) === 1;
+  if (removed && typeof (client as { srem?: unknown }).srem === 'function') {
+    await client.srem(webhookOutboxPendingKey(), jobWebhookOutboxKey(jobKey)).catch(() => undefined);
+  }
+  return removed;
 }
 
 /** The ids of one pipeline that `forgetUserJobs` sends: the jobs it reads or removes together, and the dead letters it checks or removes together. */
@@ -428,6 +457,14 @@ async function removeProcessedJobs(
     if (Number(answers[at]) === 1 || unknownState) cleared.push(id);
     if (Number(answers[at]) !== 1) staying.add(id);
   });
+  if (cleared.length > 0 && typeof (client as { srem?: unknown }).srem === 'function') {
+    await client
+      .srem(
+        webhookOutboxPendingKey(),
+        ...cleared.map((id) => jobWebhookOutboxKey(keys.jobKey(id)))
+      )
+      .catch(() => undefined);
+  }
   return { left: ids.filter((id) => staying.has(id)), cleared };
 }
 

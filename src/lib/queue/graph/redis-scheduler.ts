@@ -23,6 +23,7 @@ import {
   CANCEL_GRAPH_LUA_SCRIPT,
   FORGET_ENDED_GRAPH_LUA_SCRIPT,
   INDEX_USER_GRAPH_LUA_SCRIPT,
+  PATCH_GRAPH_WEBHOOK_OUTBOX_LUA_SCRIPT,
 } from './lua-scripts';
 import { endedJobRetentionMs } from '../enqueue';
 import { JOB_DEADLINE_CEILING_MS } from '../../config/schema';
@@ -31,6 +32,7 @@ import { assertSealedFor, cancelGraphNodeJob, cancelGraphNodeJobOrLog, enqueueGr
 import { graphInputKeys } from './input-cleanup';
 import { maskTaskRecords } from './sealed-nodes';
 import { maskServerText } from '../../security/server-paths';
+import { redactForOutput } from '../../security/redact';
 import { publicConversionWarnings } from '../../api/conversion-warnings';
 import { sealWebhookSecret } from '../../security/sealed-webhook-secret';
 import { DEFAULT_QUEUE_KEY_PREFIX } from '../bullmq-engine';
@@ -48,11 +50,12 @@ import {
 } from './redis-state-parsers';
 import { leaseToHandedOffWork, RECOVERY_UNKNOWN, type Recovery } from '../../api-keys/hand-off';
 import {
-  buildGraphWebhookRecord,
   buildJobCreatedWebhookRecord,
   drainRedisWebhookOutbox,
   graphWebhookOutboxKey,
-  writeRedisWebhookOutboxRecord,
+  WEBHOOK_OUTBOX_TTL_MS,
+  webhookOutboxClaimKey,
+  webhookOutboxPendingKey,
 } from '../../api-keys/webhook-outbox';
 import { SOURCE_OPERATIONS } from '../../jobs/graph-operations';
 import { graphWebhookPayload } from './graph-webhook';
@@ -171,6 +174,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       nodes: `${base}:nodes`,
       outputs: `${base}:outputs`,
       outbox: `${base}:outbox`,
+      webhookOutbox: graphWebhookOutboxKey(base),
     };
   }
 
@@ -436,37 +440,68 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     };
   }
 
-  /** Writes the end webhook next to the ended graph state and drains it; the Lua transition left a marker if this never runs. */
+  /**
+   * Enriches the Lua-recorded graph end webhook marker in place (preserving its deliveryId) and drains it.
+   * If the periodic relay already drained and removed the marker, this is a no-op so the event is never sent twice.
+   */
   private async recordGraphEndWebhook(
     state: GraphExecutionState,
     outcome: { status: 'completed' } | { status: 'failed'; error: string } | { status: 'cancelled' }
   ): Promise<void> {
     if (outcome.status === 'cancelled') return;
     if (!state.webhookUrl || !state.webhookSecret) return;
+    const event = outcome.status === 'completed' ? 'graph.completed' : 'graph.failed';
+    const recordId = `outbox:graph:${state.graphId}:${event}`;
+    const outboxKey = this.graphKeys(state.graphId).webhookOutbox;
+    const raw = await this.redisClient.hget(outboxKey, recordId);
+    if (!raw) return;
     const payload = graphWebhookPayload(state, outcome);
-    if (!payload) return;
-    const graphKey = this.graphKeys(state.graphId).graph;
-    const record = buildGraphWebhookRecord({
-      graphId: state.graphId,
-      event: outcome.status === 'completed' ? 'graph.completed' : 'graph.failed',
-      targetUrl: state.webhookUrl,
-      payload,
-      secret: state.webhookSecret,
-      ownerUserId: state.ownerUserId,
-      ownerKeyId: state.webhookKeyId,
-      createdAt: state.finishedAt ?? Date.now(),
-      sourceKey: graphKey,
-    });
-    if (!record) return;
-    const outboxKey = graphWebhookOutboxKey(graphKey);
-    await writeRedisWebhookOutboxRecord(this.redisClient, outboxKey, record);
+    if (payload) {
+      let existing: Record<string, unknown> | null = null;
+      try {
+        existing = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        existing = null;
+      }
+      if (existing && existing.payload === undefined) {
+        const patched = JSON.stringify({
+          ...existing,
+          payload: redactForOutput(payload),
+        });
+        const stillPresent = Number(
+          await evalQueueLua(
+            this.redisClient,
+            PATCH_GRAPH_WEBHOOK_OUTBOX_LUA_SCRIPT,
+            1,
+            outboxKey,
+            recordId,
+            raw,
+            patched,
+            String(WEBHOOK_OUTBOX_TTL_MS)
+          )
+        );
+        if (stillPresent !== 1) return;
+      }
+    }
     await drainRedisWebhookOutbox(this.redisClient, outboxKey);
   }
 
   /** Empties the webhook secret of the ended graph `graphId` and sets every key of it to expire `endedJobRetentionMs` from now. */
   async forgetEndedGraph(graphId: string): Promise<void> {
     const k = this.graphKeys(graphId);
-    await evalQueueLua(this.redisClient, FORGET_ENDED_GRAPH_LUA_SCRIPT, 6, k.graph, k.deps, k.children, k.nodes, k.outputs, k.outbox, String(endedJobRetentionMs()));
+    await evalQueueLua(
+      this.redisClient,
+      FORGET_ENDED_GRAPH_LUA_SCRIPT,
+      7,
+      k.graph,
+      k.deps,
+      k.children,
+      k.nodes,
+      k.outputs,
+      k.outbox,
+      k.webhookOutbox,
+      String(endedJobRetentionMs())
+    );
   }
 
   async onNodeFailed(graphId: string, nodeId: NodeId, reportedError: string, errorCode = ''): Promise<NodeFailureResult> {
@@ -880,7 +915,20 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
   async deleteGraph(graphId: string): Promise<boolean> {
     const k = this.graphKeys(graphId);
     const owner = await this.redisClient.hget(k.graph, 'owner');
-    const deleted = (await this.redisClient.del(k.graph, k.deps, k.children, k.nodes, k.outputs, k.outbox)) > 0;
+    const deleted =
+      (await this.redisClient.del(
+        k.graph,
+        k.deps,
+        k.children,
+        k.nodes,
+        k.outputs,
+        k.outbox,
+        k.webhookOutbox,
+        webhookOutboxClaimKey(k.webhookOutbox)
+      )) > 0;
+    if (typeof this.redisClient.srem === 'function') {
+      await this.redisClient.srem(webhookOutboxPendingKey(), k.webhookOutbox).catch(() => undefined);
+    }
     if (owner && !isAnonymousUserId(owner)) {
       await this.redisClient.zrem(this.userGraphsKey(owner), graphId).catch(() => undefined);
     }

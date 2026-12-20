@@ -275,7 +275,12 @@ describe('F-08, NEW-02, F-12: Webhook idempotency, distributed circuit breaker, 
         return 1;
       }),
       hgetall: vi.fn(async (key: string) => Object.fromEntries(hashes.get(key) ?? new Map())),
-      hdel: vi.fn(async (key: string, field: string) => (hashes.get(key)?.delete(field) ? 1 : 0)),
+      hdel: vi.fn(async (key: string, field: string) => {
+        const map = hashes.get(key);
+        const removed = map?.delete(field) ? 1 : 0;
+        if (map && map.size === 0) hashes.delete(key);
+        return removed;
+      }),
       hlen: vi.fn(async (key: string) => hashes.get(key)?.size ?? 0),
       del: vi.fn(async (key: string) => (hashes.delete(key) ? 1 : 0)),
       sadd: vi.fn(async (key: string, member: string) => {

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { ApiError, Environment, Paddle, Webhooks } from './paddle-client';
+import { ApiError, Environment, Paddle, Webhooks, type PaddleSubscriptionEntity } from './paddle-client';
 import { priceIdOf, productOfPriceId, type BillingConfig } from './config';
 import type { Product, SubscriptionSize } from './credits';
 import {
@@ -11,6 +11,7 @@ import {
   type MappedSubscriptionEvent,
   type PackagePurchase,
   type PackageRefund,
+  type SubscriptionChange,
   type SubscriptionRecord,
   type SubscriptionStatus,
   type VerifiedBillingEvent,
@@ -292,11 +293,78 @@ export class PaddleBillingProvider implements BillingProvider {
     }
   }
 
-  async changeSubscription(subscription: SubscriptionRecord, credits: SubscriptionSize): Promise<void> {
-    await this.paddle.subscriptions.update(subscription.providerSubscriptionId, {
-      items: [{ priceId: priceIdOf(this.config, { kind: 'subscription', credits }), quantity: 1 }],
-      prorationBillingMode: 'full_immediately',
-    });
+  private buildChangedSubscription(
+    subscription: SubscriptionRecord,
+    credits: SubscriptionSize,
+    entity?: Partial<PaddleSubscriptionEntity> | null
+  ): SubscriptionChange {
+    const updatedAt = timeOf(entity?.updatedAt);
+    const eventAt = updatedAt !== undefined ? Math.max(subscription.eventAt, updatedAt) : subscription.eventAt;
+    const eventId = `checkout:${subscription.providerSubscriptionId}:${credits}:${eventAt}:${crypto.randomBytes(6).toString('hex')}`;
+    if (entity && typeof entity.id === 'string' && typeof entity.status === 'string' && typeof entity.customerId === 'string') {
+      const mapped = this.mapSubscription(entity as SubscriptionData, eventId, eventAt);
+      if (mapped && mapped.subscription.credits !== undefined) {
+        return {
+          eventId: mapped.eventId,
+          eventAt: mapped.eventAt,
+          userId: subscription.userId,
+          subscription: {
+            ...mapped.subscription,
+            credits: mapped.subscription.credits,
+          },
+        };
+      }
+    }
+    return {
+      eventId,
+      eventAt,
+      userId: subscription.userId,
+      subscription: {
+        provider: subscription.provider,
+        providerSubscriptionId: subscription.providerSubscriptionId,
+        providerCustomerId: subscription.providerCustomerId,
+        status: subscription.status,
+        credits,
+        ...(subscription.currentPeriodEnd === undefined ? {} : { currentPeriodEnd: subscription.currentPeriodEnd }),
+        ...(subscription.cancelAt === undefined ? {} : { cancelAt: subscription.cancelAt }),
+      },
+    };
+  }
+
+  private hasActiveCredits(entity: Partial<PaddleSubscriptionEntity> | null | undefined, credits: SubscriptionSize): boolean {
+    if (!entity || (entity.status !== 'active' && entity.status !== 'trialing')) return false;
+    return creditsOfItems(this.config, entity.items) === credits;
+  }
+
+  async changeSubscription(subscription: SubscriptionRecord, credits: SubscriptionSize): Promise<SubscriptionChange> {
+    const canReadRemote = typeof this.paddle.subscriptions.get === 'function';
+    if (canReadRemote) {
+      const remote = await this.paddle.subscriptions.get(subscription.providerSubscriptionId);
+      if (this.hasActiveCredits(remote, credits)) {
+        return this.buildChangedSubscription(subscription, credits, remote);
+      }
+    }
+
+    let updated: PaddleSubscriptionEntity;
+    try {
+      updated = await this.paddle.subscriptions.update(subscription.providerSubscriptionId, {
+        items: [{ priceId: priceIdOf(this.config, { kind: 'subscription', credits }), quantity: 1 }],
+        prorationBillingMode: 'full_immediately',
+      });
+    } catch (error) {
+      // Paddle Billing v1 does not support Idempotency-Key headers on PATCH /subscriptions/{id}.
+      // On ambiguous transport/5xx errors, re-read remote state before failing so an already-applied
+      // plan change is reconciled without triggering a duplicate full_immediately charge.
+      const isAmbiguous = !(error instanceof ApiError) || error.type === 'api_error' || error.code.startsWith('http_5');
+      if (canReadRemote && isAmbiguous) {
+        const remote = await this.paddle.subscriptions.get(subscription.providerSubscriptionId).catch(() => null);
+        if (this.hasActiveCredits(remote, credits)) {
+          return this.buildChangedSubscription(subscription, credits, remote);
+        }
+      }
+      throw error;
+    }
+    return this.buildChangedSubscription(subscription, credits, updated);
   }
 
   async *listSubscriptions({ perPage, signal }: { perPage: number; signal: AbortSignal }): AsyncGenerator<ListedSubscription[], void, void> {

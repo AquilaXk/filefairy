@@ -184,6 +184,15 @@ describe('the lock of a job', () => {
       await subscriptionStore.releaseLock(lock, again as string);
     }
   });
+
+  it('renews a held lock only when the token matches and returns false after release', async () => {
+    const lock = name();
+    const token = (await subscriptionStore.acquireLock(lock, 2_000)) as string;
+    expect(await subscriptionStore.renewLock(lock, 'wrong-token', 60_000)).toBe(false);
+    expect(await subscriptionStore.renewLock(lock, token, 60_000)).toBe(true);
+    await subscriptionStore.releaseLock(lock, token);
+    expect(await subscriptionStore.renewLock(lock, token, 60_000)).toBe(false);
+  });
 });
 
 describe('a store that cannot answer', () => {

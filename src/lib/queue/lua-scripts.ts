@@ -155,6 +155,7 @@ end
 if outboxRecord and outboxRecord.id then
   local outboxKey = KEYS[1] .. ':webhook_outbox'
   redis.call('HSET', outboxKey, outboxRecord.id, ARGV[9])
+  redis.call('PEXPIRE', outboxKey, 604800000)
   if string.sub(KEYS[2], -8) == ':waiting' then
     local queuePrefix = string.sub(KEYS[2], 1, #KEYS[2] - 8)
     redis.call('SADD', queuePrefix .. ':webhook_outbox:pending', outboxKey)
@@ -625,6 +626,7 @@ if ARGV[7] and ARGV[7] ~= '' then
   if outboxRecord and outboxRecord.id then
     local outboxKey = KEYS[1] .. ':webhook_outbox'
     redis.call('HSET', outboxKey, outboxRecord.id, ARGV[7])
+    redis.call('PEXPIRE', outboxKey, 604800000)
     if queuePrefix then
       redis.call('SADD', queuePrefix .. ':webhook_outbox:pending', outboxKey)
     end
@@ -673,6 +675,7 @@ if ARGV[11] and ARGV[11] ~= '' then
   if outboxRecord and outboxRecord.id then
     local outboxKey = KEYS[1] .. ':webhook_outbox'
     redis.call('HSET', outboxKey, outboxRecord.id, ARGV[11])
+    redis.call('PEXPIRE', outboxKey, 604800000)
     if queuePrefix then
       redis.call('SADD', queuePrefix .. ':webhook_outbox:pending', outboxKey)
     end
@@ -868,6 +871,7 @@ for _, jobId in ipairs(activeIds) do
         if outboxRecord then
           local outboxKey = jobKey .. ':webhook_outbox'
           redis.call('HSET', outboxKey, 'outbox:job:' .. jobId .. ':job.failed', outboxRecord)
+          redis.call('PEXPIRE', outboxKey, 604800000)
           if queuePrefix then
             redis.call('SADD', queuePrefix .. ':webhook_outbox:pending', outboxKey)
           end
@@ -1119,10 +1123,14 @@ end
 
 local function removeEndedJobRecord(stateKey, byTimeKey, jobKeyPrefix, queuePrefix, id)
   local jobKey = jobKeyPrefix .. id
+  local outboxKey = jobKey .. ':webhook_outbox'
   local uid = ownerOfEndedJobHash(jobKey)
   redis.call('SREM', stateKey, id)
   redis.call('ZREM', byTimeKey, id)
-  redis.call('DEL', jobKey, jobKey .. ':logs')
+  redis.call('DEL', jobKey, jobKey .. ':logs', outboxKey, outboxKey .. ':claim')
+  if queuePrefix ~= '' then
+    redis.call('SREM', queuePrefix .. ':webhook_outbox:pending', outboxKey)
+  end
   if uid and queuePrefix ~= '' then
     redis.call('ZREM', queuePrefix .. ':user_jobs:' .. uid, id)
     for _, st in ipairs(ENDED_ALL_STATES) do
@@ -1243,14 +1251,18 @@ if KEYS[9] and KEYS[9] ~= '' then
   removeLettersOfJob(KEYS[9], ARGV[1])
   removeListedLettersOfJob(KEYS[9], ARGV[1])
 end
-redis.call('DEL', KEYS[1] .. ':logs')
+local outboxKey = KEYS[1] .. ':webhook_outbox'
+redis.call('DEL', KEYS[1] .. ':logs', outboxKey, outboxKey .. ':claim')
+local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':waiting')
+if queuePrefix then
+  redis.call('SREM', queuePrefix .. ':webhook_outbox:pending', outboxKey)
+end
 for i = 5, 7 do
   redis.call('ZREM', KEYS[i] .. ':by_time', ARGV[1])
 end
 if not state then
   return 0
 end
-local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':waiting')
 local t = redis.call('TYPE', KEYS[2])
 local typeName = (type(t) == 'table' and t.ok) or t
 if typeName == 'list' then

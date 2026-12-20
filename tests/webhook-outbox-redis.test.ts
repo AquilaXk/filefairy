@@ -12,7 +12,15 @@ import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
 import { WebhookCircuitBreaker, circuitRedisKey } from '../src/lib/api-keys/webhook-circuit-breaker';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { sealWebhookSecret } from '../src/lib/security/sealed-webhook-secret';
-import { drainAllWebhookOutbox, readPendingMemoryWebhookOutbox } from '../src/lib/api-keys/webhook-outbox';
+import {
+  CLAIM_OUTBOX_RECORDS_LUA,
+  drainAllWebhookOutbox,
+  drainRedisWebhookOutbox,
+  readPendingMemoryWebhookOutbox,
+  REMOVE_OUTBOX_RECORD_LUA,
+  webhookOutboxClaimKey,
+  webhookOutboxPendingKey,
+} from '../src/lib/api-keys/webhook-outbox';
 import { STALLED_JOB_FAILURE_REASON } from '../src/lib/queue/bullmq-constants';
 import { ADD_JOB_LUA_SCRIPT } from '../src/lib/queue/lua-scripts';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
@@ -563,5 +571,103 @@ describe.skipIf(!REDIS_URL)('webhook outbox on a real Redis server', () => {
       await admin.del(cbKey);
       redisKeyStore.setRedisClient(savedRedis);
     }
+  });
+
+  it('prevents concurrent outbox claim double-delivery, preserves sibling fields on HDEL, ensures unique graph deliveryIds and sets/cleans outbox TTLs on real Redis', async () => {
+    const scheduler = new RedisGraphScheduler({ redisClient: admin, keyPrefix, enqueueNode: async () => undefined });
+    const g1 = `graph_same_ms_a_${crypto.randomBytes(4).toString('hex')}`;
+    const g2 = `graph_same_ms_b_${crypto.randomBytes(4).toString('hex')}`;
+    const enqueue = vi.spyOn(webhookDispatcher, 'enqueueDelivery').mockResolvedValue({ id: 'job_spy' } as never);
+
+    for (const gid of [g1, g2]) {
+      await scheduler.initGraph(
+        gid,
+        sealGraph(gid, { failurePolicy: 'fail_fast', nodes: { up: { op: 'import.upload', storageKey: `uploads/${gid}/a.csv` } } }),
+        { ownerUserId: 'user_same_ms', webhookUrl: 'https://hooks.example.com/same-ms', webhookSecret: 'whsec_same_ms', webhookKeyId: 'key_same_ms' }
+      );
+    }
+
+    // Complete BOTH graphs at the exact same millisecond -> deliveryIds MUST include gid and differ!
+    const fixedNow = Date.now();
+    for (const gid of [g1, g2]) {
+      const k = scheduler.graphKeys(gid);
+      await admin.eval(
+        NODE_COMPLETED_LUA_SCRIPT,
+        6,
+        k.graph,
+        k.deps,
+        k.children,
+        k.nodes,
+        k.outputs,
+        k.outbox,
+        'up',
+        JSON.stringify([`uploads/${gid}/a.csv`]),
+        String(fixedNow),
+        '1',
+        '',
+        '',
+        ''
+      );
+      // Outbox key MUST have a positive TTL (no infinite leak!)
+      expect(await admin.pttl(k.webhookOutbox)).toBeGreaterThan(0);
+    }
+
+    const [rec1] = parseRecords(await admin.hgetall(scheduler.graphKeys(g1).webhookOutbox));
+    const [rec2] = parseRecords(await admin.hgetall(scheduler.graphKeys(g2).webhookOutbox));
+    expect(rec1.deliveryId).toBe(`wh_graph_${g1}_graph.completed`);
+    expect(rec2.deliveryId).toBe(`wh_graph_${g2}_graph.completed`);
+    expect(rec1.deliveryId).not.toBe(rec2.deliveryId);
+
+    // Concurrent claim on real Redis: first claim takes rec1, second immediate claim gets []!
+    const outboxKey1 = scheduler.graphKeys(g1).webhookOutbox;
+    const claimKey1 = webhookOutboxClaimKey(outboxKey1);
+    const claimA = (await admin.eval(CLAIM_OUTBOX_RECORDS_LUA, 2, outboxKey1, claimKey1, String(fixedNow), '30000', '0')) as [string[], number];
+    const claimB = (await admin.eval(CLAIM_OUTBOX_RECORDS_LUA, 2, outboxKey1, claimKey1, String(fixedNow + 1000), '30000', '0')) as [string[], number];
+    expect(claimA[0]).toHaveLength(1);
+    expect(claimB[0]).toHaveLength(0);
+    expect(await admin.pttl(claimKey1)).toBeGreaterThan(0);
+
+    // Sibling field preservation: add a second field to outboxKey1, remove the first via REMOVE_OUTBOX_RECORD_LUA -> sibling stays intact!
+    await admin.hset(outboxKey1, 'sibling_record', JSON.stringify({ id: 'sibling_record', event: 'job.created', targetUrl: 'https://hooks.example.com/s', sealedSecret: '' }));
+    const removeRes = (await admin.eval(REMOVE_OUTBOX_RECORD_LUA, 2, outboxKey1, claimKey1, String(rec1.id))) as [number, number];
+    expect(removeRes).toEqual([1, 1]);
+    expect(await admin.hexists(outboxKey1, 'sibling_record')).toBe(1);
+
+    // deleteGraph deletes webhookOutbox + claimKey + pending index entry
+    await admin.sadd(webhookOutboxPendingKey(), outboxKey1);
+    await scheduler.deleteGraph(g1);
+    expect(await admin.exists(outboxKey1)).toBe(0);
+    expect(await admin.exists(claimKey1)).toBe(0);
+    expect(await admin.sismember(webhookOutboxPendingKey(), outboxKey1)).toBe(0);
+
+    // Relay drains g2's Lua marker before recordGraphEndWebhook runs -> no duplicate delivery!
+    enqueue.mockClear();
+    await drainRedisWebhookOutbox(admin, scheduler.graphKeys(g2).webhookOutbox, { force: true });
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    const state2 = await scheduler.getGraphState(g2);
+    const internal = scheduler as unknown as {
+      recordGraphEndWebhook: (state: unknown, outcome: { status: 'completed' }) => Promise<void>;
+    };
+    await internal.recordGraphEndWebhook(state2, { status: 'completed' });
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(await admin.exists(scheduler.graphKeys(g2).webhookOutbox)).toBe(0);
+
+    // 3-key CLAIM_OUTBOX_RECORDS_LUA atomically cleans queue pending SET only when outboxKey is empty
+    const queuePendingKey = `${keyPrefix}{outbox-atomic-empty}:webhook_outbox:pending`;
+    const emptyOutboxKey = `${keyPrefix}{outbox-atomic-empty}:job:j_empty:webhook_outbox`;
+    const emptyClaimKey = webhookOutboxClaimKey(emptyOutboxKey);
+    await admin.sadd(queuePendingKey, emptyOutboxKey);
+    const emptyReply = (await admin.eval(
+      CLAIM_OUTBOX_RECORDS_LUA,
+      3,
+      emptyOutboxKey,
+      emptyClaimKey,
+      queuePendingKey,
+      String(Date.now()),
+      '30000',
+      '0'
+    )) as [string[], number];
+    expect(emptyReply).toEqual([[], 0]);
+    expect(await admin.sismember(queuePendingKey, emptyOutboxKey)).toBe(0);
   });
 });

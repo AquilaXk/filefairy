@@ -10,8 +10,14 @@ import type { WebhookEvent } from './webhook-dispatcher';
 
 /** Suffix appended to the key of the job or graph a webhook belongs to; both keys stay in the source's cluster slot. */
 export const WEBHOOK_OUTBOX_SUFFIX = ':webhook_outbox';
+/** Suffix of the short-lived claim hash paired with an outbox hash in the same cluster slot. */
+export const WEBHOOK_OUTBOX_CLAIM_SUFFIX = ':webhook_outbox:claim';
 /** Suffix of the Redis set indexing pending outbox keys so the relay avoids full-keyspace scans on regular ticks. */
 export const WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX = 'webhook_outbox:pending';
+/** Upper bound for how long an undrained outbox hash can live in Redis so stalled records never leak without a TTL. */
+export const WEBHOOK_OUTBOX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Lease duration for an atomic per-record drain claim so concurrent drainers skip records already being enqueued. */
+export const WEBHOOK_OUTBOX_CLAIM_LEASE_MS = 30_000;
 /** The reason a dead letter carries when no signing secret could be opened. */
 export const MISSING_WEBHOOK_SECRET_REASON = 'missing_webhook_secret';
 /** Attempts at moving an outbox event into the delivery queue before it goes to the dead letters. */
@@ -86,6 +92,98 @@ export function graphWebhookOutboxKey(graphKey: string): string {
   return `${graphKey}${WEBHOOK_OUTBOX_SUFFIX}`;
 }
 
+export function webhookOutboxClaimKey(outboxKey: string): string {
+  return `${outboxKey}:claim`;
+}
+
+/** Deterministic delivery ID for a graph webhook event, unique per graph and event so concurrent graphs never collide. */
+export function graphWebhookDeliveryId(graphId: string, event: 'job.created' | 'graph.completed' | 'graph.failed'): string {
+  return `wh_graph_${graphId}_${event}`;
+}
+
+export const CLAIM_OUTBOX_RECORDS_LUA = `
+-- KEYS[1]: outboxKey
+-- KEYS[2]: claimKey (<outboxKey>:claim, same cluster slot)
+-- KEYS[3]: optional queue-local pending index key (same cluster slot)
+-- ARGV[1]: nowMs
+-- ARGV[2]: claimLeaseMs
+-- ARGV[3]: force ('1' or '0')
+-- Returns { claimedJsonArray, totalValidCount } without mutating the stored JSON payload.
+-- When KEYS[1] is truly empty, atomically removes it from KEYS[3] so a concurrent HSET+SADD is never lost.
+local raw = redis.call('HGETALL', KEYS[1])
+if not raw or #raw == 0 then
+  if KEYS[3] and KEYS[3] ~= '' then
+    redis.call('SREM', KEYS[3], KEYS[1])
+  end
+  return { {}, 0 }
+end
+local nowMs = tonumber(ARGV[1]) or 0
+local leaseMs = tonumber(ARGV[2]) or 30000
+local force = (ARGV[3] == '1')
+local claimed = {}
+local total = 0
+for i = 1, #raw, 2 do
+  local field = raw[i]
+  local rawVal = raw[i + 1]
+  local ok, rec = pcall(cjson.decode, rawVal)
+  if ok and type(rec) == 'table' and type(rec.id) == 'string' and type(rec.event) == 'string' and type(rec.targetUrl) == 'string' and type(rec.sealedSecret) == 'string' then
+    total = total + 1
+    local nextAttemptAt = tonumber(rec.nextAttemptAt) or 0
+    local claimedUntil = tonumber(redis.call('HGET', KEYS[2], field) or '0') or 0
+    if force or (nextAttemptAt <= nowMs and claimedUntil <= nowMs) then
+      redis.call('HSET', KEYS[2], field, tostring(nowMs + leaseMs))
+      table.insert(claimed, rawVal)
+    end
+  end
+end
+if #claimed > 0 then
+  local pttl = redis.call('PTTL', KEYS[2])
+  if pttl < leaseMs then
+    redis.call('PEXPIRE', KEYS[2], leaseMs)
+  end
+end
+return { claimed, total }
+`;
+
+export const UPDATE_OUTBOX_RECORD_IF_PRESENT_LUA = `
+-- KEYS[1]: outboxKey
+-- KEYS[2]: claimKey (<outboxKey>:claim, same cluster slot)
+-- ARGV[1]: recordId
+-- ARGV[2]: recordJson
+-- ARGV[3]: ttlMs
+-- ARGV[4]: releaseClaim ('1' or '0')
+-- Updates only if the record still exists so a concurrent account/graph erasure is never resurrected.
+if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 0 then
+  redis.call('HDEL', KEYS[2], ARGV[1])
+  return { 0 }
+end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+local ttlMs = tonumber(ARGV[3]) or 604800000
+local pttl = redis.call('PTTL', KEYS[1])
+if pttl < 0 or pttl < ttlMs then
+  redis.call('PEXPIRE', KEYS[1], ttlMs)
+end
+if ARGV[4] == '1' then
+  redis.call('HDEL', KEYS[2], ARGV[1])
+end
+return { 1 }
+`;
+
+export const REMOVE_OUTBOX_RECORD_LUA = `
+-- KEYS[1]: outboxKey
+-- KEYS[2]: claimKey (<outboxKey>:claim, same cluster slot)
+-- KEYS[3]: optional queue-local pending index key (same cluster slot)
+-- ARGV[1]: recordId
+-- Uses HDEL only (never DEL on KEYS[1]) so a concurrent HSET into the same hash can never be wiped.
+local removed = redis.call('HDEL', KEYS[1], ARGV[1])
+redis.call('HDEL', KEYS[2], ARGV[1])
+local remaining = redis.call('HLEN', KEYS[1])
+if remaining == 0 and KEYS[3] and KEYS[3] ~= '' then
+  redis.call('SREM', KEYS[3], KEYS[1])
+end
+return { removed, remaining }
+`;
+
 export function webhookOutboxPendingKey(prefix: string = redisKeyStore.getPrefix()): string {
   return `${prefix}${WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX}`;
 }
@@ -98,15 +196,6 @@ function queuePendingIndexKeyForOutbox(outboxKey: string): string | null {
 async function addPendingOutboxIndex(client: Redis, outboxKey: string): Promise<void> {
   if (typeof client.sadd !== 'function') return;
   await client.sadd(webhookOutboxPendingKey(), outboxKey).catch(() => undefined);
-}
-
-async function removePendingOutboxIndex(client: Redis, outboxKey: string): Promise<void> {
-  if (typeof client.srem !== 'function') return;
-  await client.srem(webhookOutboxPendingKey(), outboxKey).catch(() => undefined);
-  const queueIndex = queuePendingIndexKeyForOutbox(outboxKey);
-  if (queueIndex) {
-    await client.srem(queueIndex, outboxKey).catch(() => undefined);
-  }
 }
 
 function newDeliveryId(): string {
@@ -169,6 +258,7 @@ export function buildJobCreatedWebhookRecord(params: JobCreatedWebhookParams): W
   const id = `outbox:${source}:${params.jobId}:job.created`;
   return createOutboxRecord({
     id,
+    ...(params.graphId ? { deliveryId: graphWebhookDeliveryId(params.graphId, 'job.created') } : {}),
     event: 'job.created',
     targetUrl: params.webhookUrl,
     payload: jobCreatedWebhookPayload(params),
@@ -260,6 +350,7 @@ export function buildGraphWebhookRecord(params: {
   const id = `outbox:graph:${params.graphId}:${params.event}`;
   return createOutboxRecord({
     id,
+    deliveryId: graphWebhookDeliveryId(params.graphId, params.event),
     event: params.event,
     targetUrl: params.targetUrl,
     payload: params.payload,
@@ -296,8 +387,20 @@ export function readPendingMemoryWebhookOutbox(): WebhookOutboxRecord[] {
   return [...memoryRecords.values()].map((record) => ({ ...record })).sort(compareOutboxRecords);
 }
 
+/** Removes any pending in-memory outbox records owned by `userId` (used during account erasure). */
+export function purgeMemoryWebhookOutboxForUser(userId: string): number {
+  let removed = 0;
+  for (const [id, record] of memoryRecords.entries()) {
+    if (record.ownerUserId === userId) {
+      memoryRecords.delete(id);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
 interface OutboxStoreOps {
-  update(record: WebhookOutboxRecord): Promise<void>;
+  update(record: WebhookOutboxRecord, options?: { releaseClaim?: boolean }): Promise<void>;
   remove(id: string): Promise<void>;
   readGraphState?: (sourceKey: string) => Promise<{ graph: Record<string, string>; nodes: Record<string, string> }>;
 }
@@ -417,7 +520,12 @@ async function sendToDeadLetter(
     await handler.deadLetter(record, secret, errorMessage, retryCount);
   } catch (err) {
     console.error(`[WebhookOutbox] Could not move the ${record.event} webhook of ${record.sourceId} to the dead letters:`, err);
-    await ops.update({ ...record, attempts: retryCount, nextAttemptAt: Date.now() + retryDelayMs(Math.max(1, retryCount)) }).catch(() => undefined);
+    await ops
+      .update(
+        { ...record, attempts: retryCount, nextAttemptAt: Date.now() + retryDelayMs(Math.max(1, retryCount)) },
+        { releaseClaim: true }
+      )
+      .catch(() => undefined);
     return;
   }
   try {
@@ -441,14 +549,19 @@ async function failOutboxAttempt(
     return;
   }
   const now = options.now ?? Date.now();
-  await ops.update({
-    ...record,
-    attempts,
-    nextAttemptAt: now + retryDelayMs(attempts),
-    lastError: redactText(message),
-  }).catch((updateErr: unknown) => {
-    console.error(`[WebhookOutbox] Could not record the retry of outbox record ${record.id}:`, updateErr);
-  });
+  await ops
+    .update(
+      {
+        ...record,
+        attempts,
+        nextAttemptAt: now + retryDelayMs(attempts),
+        lastError: redactText(message),
+      },
+      { releaseClaim: true }
+    )
+    .catch((updateErr: unknown) => {
+      console.error(`[WebhookOutbox] Could not record the retry of outbox record ${record.id}:`, updateErr);
+    });
 }
 
 async function processOutboxRecord(
@@ -544,45 +657,151 @@ export async function writeRedisWebhookOutboxRecord(
   record: WebhookOutboxRecord
 ): Promise<void> {
   await client.hset(outboxKey, record.id, JSON.stringify(record));
+  if (typeof client.pexpire === 'function') {
+    await client.pexpire(outboxKey, WEBHOOK_OUTBOX_TTL_MS).catch(() => undefined);
+  }
   await addPendingOutboxIndex(client, outboxKey);
 }
 
-async function drainRedisOnce(client: Redis, outboxKey: string, options: DrainOptions): Promise<void> {
+async function removePendingIndexIfEmpty(client: Redis, indexKey: string, outboxKey: string): Promise<void> {
+  if (typeof client.srem !== 'function') return;
+  await client.srem(indexKey, outboxKey).catch(() => undefined);
+  // Cross-slot convergence: if a concurrent HSET re-populated outboxKey right before SREM, re-index it.
+  if (typeof client.exists === 'function') {
+    const stillExists = await client.exists(outboxKey).catch(() => 0);
+    if (Number(stillExists) === 1 && typeof client.sadd === 'function') {
+      await client.sadd(indexKey, outboxKey).catch(() => undefined);
+    }
+  }
+}
+
+async function removeGlobalPendingIndexIfEmpty(client: Redis, outboxKey: string): Promise<void> {
+  await removePendingIndexIfEmpty(client, webhookOutboxPendingKey(), outboxKey);
+}
+
+async function claimDueOutboxRecords(
+  client: Redis,
+  outboxKey: string,
+  claimKey: string,
+  queueIndex: string | null,
+  now: number,
+  options: DrainOptions
+): Promise<{ records: WebhookOutboxRecord[]; totalValid: number; usedLua: boolean } | null> {
+  if (typeof client.eval === 'function') {
+    try {
+      const reply = queueIndex
+        ? await client.eval(
+            CLAIM_OUTBOX_RECORDS_LUA,
+            3,
+            outboxKey,
+            claimKey,
+            queueIndex,
+            String(now),
+            String(WEBHOOK_OUTBOX_CLAIM_LEASE_MS),
+            options.force ? '1' : '0'
+          )
+        : await client.eval(
+            CLAIM_OUTBOX_RECORDS_LUA,
+            2,
+            outboxKey,
+            claimKey,
+            String(now),
+            String(WEBHOOK_OUTBOX_CLAIM_LEASE_MS),
+            options.force ? '1' : '0'
+          );
+      if (Array.isArray(reply) && Array.isArray(reply[0])) {
+        const claimed = (reply[0] as string[])
+          .map(parseOutboxRecord)
+          .filter((record): record is WebhookOutboxRecord => record !== undefined)
+          .sort(compareOutboxRecords);
+        return { records: claimed, totalValid: Number(reply[1]) || 0, usedLua: true };
+      }
+    } catch (err) {
+      console.error(`[WebhookOutbox] Could not claim the outbox ${outboxKey}:`, err);
+      return null;
+    }
+  }
   let raw: Record<string, string>;
   try {
     raw = await client.hgetall(outboxKey);
   } catch (err) {
     console.error(`[WebhookOutbox] Could not read the outbox ${outboxKey}:`, err);
-    return;
+    return null;
   }
   const allRecords = Object.values(raw)
     .map(parseOutboxRecord)
     .filter((record): record is WebhookOutboxRecord => record !== undefined);
-  if (allRecords.length === 0) {
-    await removePendingOutboxIndex(client, outboxKey);
-    return;
-  }
-  const now = options.now ?? Date.now();
-  const records = allRecords
+  const due = allRecords
     .filter((record) => options.force || (record.nextAttemptAt ?? 0) <= now)
     .sort(compareOutboxRecords);
+  return { records: due, totalValid: allRecords.length, usedLua: false };
+}
+
+async function drainRedisOnce(client: Redis, outboxKey: string, options: DrainOptions): Promise<void> {
+  const now = options.now ?? Date.now();
+  const claimKey = webhookOutboxClaimKey(outboxKey);
+  const queueIndex = queuePendingIndexKeyForOutbox(outboxKey);
+  const claimed = await claimDueOutboxRecords(client, outboxKey, claimKey, queueIndex, now, options);
+  if (!claimed) return;
+  const { records, totalValid, usedLua } = claimed;
+  if (totalValid === 0) {
+    await removeGlobalPendingIndexIfEmpty(client, outboxKey);
+    if (!usedLua && queueIndex) {
+      await removePendingIndexIfEmpty(client, queueIndex, outboxKey);
+    }
+    return;
+  }
   if (records.length === 0) {
     await addPendingOutboxIndex(client, outboxKey);
     return;
   }
   let emptied = false;
   const ops: OutboxStoreOps = {
-    update: async (record) => {
+    update: async (record, updateOpts) => {
+      if (typeof client.eval === 'function') {
+        const reply = await client.eval(
+          UPDATE_OUTBOX_RECORD_IF_PRESENT_LUA,
+          2,
+          outboxKey,
+          claimKey,
+          record.id,
+          JSON.stringify(record),
+          String(WEBHOOK_OUTBOX_TTL_MS),
+          updateOpts?.releaseClaim ? '1' : '0'
+        );
+        if (Array.isArray(reply)) {
+          if (Number(reply[0]) === 1) await addPendingOutboxIndex(client, outboxKey);
+          return;
+        }
+      }
       await client.hset(outboxKey, record.id, JSON.stringify(record));
+      if (typeof client.pexpire === 'function') {
+        await client.pexpire(outboxKey, WEBHOOK_OUTBOX_TTL_MS).catch(() => undefined);
+      }
       await addPendingOutboxIndex(client, outboxKey);
     },
     remove: async (id) => {
+      if (typeof client.eval === 'function') {
+        const reply = queueIndex
+          ? await client.eval(REMOVE_OUTBOX_RECORD_LUA, 3, outboxKey, claimKey, queueIndex, id)
+          : await client.eval(REMOVE_OUTBOX_RECORD_LUA, 2, outboxKey, claimKey, id);
+        if (Array.isArray(reply)) {
+          if (Number(reply[1]) === 0) {
+            await removeGlobalPendingIndexIfEmpty(client, outboxKey);
+            emptied = true;
+          }
+          return;
+        }
+      }
+      // Fallback for minimal non-Lua test doubles only; real Redis always executes REMOVE_OUTBOX_RECORD_LUA above.
+      // Uses HDEL only (never DEL on outboxKey) so a concurrent HSET into the same hash is never wiped.
       await client.hdel(outboxKey, id);
+      await client.hdel(claimKey, id).catch(() => undefined);
       if (typeof client.hlen === 'function') {
         const remaining = await client.hlen(outboxKey);
         if (Number(remaining) === 0) {
-          if (typeof client.del === 'function') await client.del(outboxKey);
-          await removePendingOutboxIndex(client, outboxKey);
+          await removeGlobalPendingIndexIfEmpty(client, outboxKey);
+          if (queueIndex) await removePendingIndexIfEmpty(client, queueIndex, outboxKey);
           emptied = true;
         }
       }
@@ -595,7 +814,7 @@ async function drainRedisOnce(client: Redis, outboxKey: string, options: DrainOp
   for (const record of records) {
     await processOutboxRecord(record, ops, options);
   }
-  if (!emptied && records.length < allRecords.length) {
+  if (!emptied && records.length < totalValid) {
     await addPendingOutboxIndex(client, outboxKey);
   }
 }

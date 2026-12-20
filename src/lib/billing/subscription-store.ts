@@ -59,6 +59,12 @@ if tonumber(ARGV[2]) > 0 then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
 return redis.call('DEL', KEYS[1])
 `;
 
+/** Extends a lock only for the process that holds it; returns 1 if renewed, 0 if lost/expired. */
+const RENEW_LOCK_LUA = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+`;
+
 /** The keys one SCAN step asks for, and the most one MGET names. */
 const SCAN_BATCH = 500;
 
@@ -188,6 +194,22 @@ export class SubscriptionStore {
       return (await client.set(this.key('billing', 'lock', name), token, 'PX', ttlMs, 'NX')) === 'OK' ? token : null;
     } catch (error) {
       return failClosed('SubscriptionStore', 'acquireLock', error);
+    }
+  }
+
+  /** Extends a held lock by `ttlMs` when `token` still matches; returns false if the lock expired or was taken by another caller. */
+  async renewLock(name: string, token: string, ttlMs: number, now: number = Date.now()): Promise<boolean> {
+    const client = this.users.getRedisClient();
+    if (!client) {
+      const held = this.locks.get(name);
+      if (held?.token !== token || held.until <= now) return false;
+      held.until = now + ttlMs;
+      return true;
+    }
+    try {
+      return Number(await client.eval(RENEW_LOCK_LUA, 1, this.key('billing', 'lock', name), token, String(ttlMs))) === 1;
+    } catch (error) {
+      return failClosed('SubscriptionStore', 'renewLock', error);
     }
   }
 

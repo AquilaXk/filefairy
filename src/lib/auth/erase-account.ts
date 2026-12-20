@@ -7,6 +7,7 @@ import { subscriptionStore } from '../billing/subscription-store';
 import type { SubscriptionRecord } from '../billing/types';
 import { getWebhookSecretStore } from '../api-keys/webhook-secret-store';
 import { webhookDispatcher } from '../api-keys/webhook-dispatcher';
+import { purgeMemoryWebhookOutboxForUser } from '../api-keys/webhook-outbox';
 import { conversionQueue } from '../queue/conversion-queue';
 import { graphScheduler } from '../queue/graph/scheduler';
 import { CANCELLABLE_JOB_STATES, HEARTBEAT_INTERVAL_MS, type JobState } from '../queue/bullmq-engine';
@@ -247,6 +248,7 @@ export async function eraseAccount(plan: AccountErasurePlan, options: AccountEra
   if (left.length > 0) return { runningJobIds: left };
 
   await removeWebhookDeliveries(userId);
+  purgeMemoryWebhookOutboxForUser(userId);
   await webhookDispatcher.clearDlq(userId, { strict: true });
   await redisKeyStore.forgetUsage(userId);
   const client = redisKeyStore.getRedisClient();
@@ -269,6 +271,7 @@ export async function eraseAccount(plan: AccountErasurePlan, options: AccountEra
   await forgetFailedLogins(plan.email);
   await redisUserStore.deleteUser(userId);
   await removeWebhookDeliveries(userId);
+  purgeMemoryWebhookOutboxForUser(userId);
   await webhookDispatcher.clearDlq(userId, { strict: true });
   await subscriptionStore.forgetUser(userId);
   return { runningJobIds: [] };

@@ -78,6 +78,47 @@ async function reportGraphNodeEnded(job: Job<ConversionJobData, ConversionJobRes
   }
 }
 
+const QUOTA_SETTLE_RETRY_DELAYS_MS = [100, 300] as const;
+
+async function retryQuotaSettlement<T>(op: () => Promise<T>): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= QUOTA_SETTLE_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      return await op();
+    } catch (err) {
+      lastErr = err;
+      if (attempt < QUOTA_SETTLE_RETRY_DELAYS_MS.length) {
+        await new Promise((resolve) => setTimeout(resolve, QUOTA_SETTLE_RETRY_DELAYS_MS[attempt]));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+const pendingLifecycleTasks = new Set<Promise<void>>();
+
+function trackLifecycleTask(task: Promise<void>): Promise<void> {
+  const settled = task
+    .catch(() => undefined)
+    .finally(() => {
+      pendingLifecycleTasks.delete(settled);
+    });
+  pendingLifecycleTasks.add(settled);
+  return settled;
+}
+
+/**
+ * Waits for every in-flight `attachJobLifecycleListeners` and `attachInputCleanupOnCompletion`
+ * async handler (quota commit/rollback, graph failure reporting, history, input release, outbox drain)
+ * to settle before worker exit or recycle.
+ */
+export async function flushPendingLifecycleListeners(): Promise<void> {
+  while (pendingLifecycleTasks.size > 0) {
+    const batch = Array.from(pendingLifecycleTasks);
+    await Promise.allSettled(batch);
+  }
+}
+
 /**
  * Attaches unified job lifecycle event listeners for 2-phase quota accounting and webhook dispatching.
  * Shared across both in-process and dedicated OCI backend daemon workers.
@@ -92,121 +133,129 @@ export function attachJobLifecycleListeners(
   worker.on('completed', (job: Job<ConversionJobData, ConversionJobResult>) => recordJobCompleted(job));
   worker.on('failed', (job: Job<ConversionJobData, ConversionJobResult>, err: unknown) => recordJobFailed(job, err));
   // The result joins its owner's history on a listener of its own, so a webhook that is slow to answer does not delay it.
-  worker.on('completed', (job: Job<ConversionJobData, ConversionJobResult>, result: ConversionJobResult) => {
-    void recordJobResultInHistory(job, result);
-  });
+  worker.on('completed', (job: Job<ConversionJobData, ConversionJobResult>, result: ConversionJobResult) =>
+    trackLifecycleTask(recordJobResultInHistory(job, result))
+  );
 
   // A worker that takes a job renews its reservation to the lease of handed-off work, so a job whose request could not tell
   // that it was stored is still charged however long it runs, when a worker takes it within the provisional lease.
-  worker.on('active', async (job: Job<ConversionJobData, ConversionJobResult>) => {
-    if (job.data?.reservationId) await leaseToHandedOffWork(job.data.reservationId);
-  });
+  worker.on('active', (job: Job<ConversionJobData, ConversionJobResult>) =>
+    trackLifecycleTask(
+      (async () => {
+        if (job.data?.reservationId) await leaseToHandedOffWork(job.data.reservationId);
+      })()
+    )
+  );
 
   worker.on(
     'completed',
-    async (job: Job<ConversionJobData, ConversionJobResult>, result: ConversionJobResult) => {
-      // 2-Phase Quota: Commit quota upon successful conversion
-      if (job.data?.reservationId) {
-        try {
-          // The reservation holds the credits of the pair's class; the minutes the conversion ran beyond the first are charged on top.
-          const isToolJob = Boolean(job.data.toolJob);
-          const isCaptureJob = Boolean(job.data.captureJob);
-          let chargeFrom = job.data.sourceFormat;
-          if (isToolJob) chargeFrom = job.data.toolJob!.tool;
-          else if (isCaptureJob) chargeFrom = 'capture.website';
-          await redisKeyStore.commitQuota(
-            job.data.reservationId,
-            chargeOptionsOf({
-              from: chargeFrom,
-              to: isToolJob ? undefined : job.data.targetFormat,
-              base: isToolJob || isCaptureJob ? 1 : baseCredits(job.data.sourceFormat, job.data.targetFormat),
-              processingMs: result.durationMs,
-              apiKeyId: job.data.apiKeyId,
-              requestId: job.data.requestId,
-            })
-          );
-        } catch (err) {
-          console.error(
-            `[ConversionQueue] Failed to commit quota for reservation ${job.data.reservationId}:`,
-            err
-          );
-        }
-      }
+    (job: Job<ConversionJobData, ConversionJobResult>, result: ConversionJobResult) =>
+      trackLifecycleTask(
+        (async () => {
+          // 2-Phase Quota: Commit quota upon successful conversion
+          if (job.data?.reservationId) {
+            try {
+              // The reservation holds the credits of the pair's class; the minutes the conversion ran beyond the first are charged on top.
+              const isToolJob = Boolean(job.data.toolJob);
+              const isCaptureJob = Boolean(job.data.captureJob);
+              let chargeFrom = job.data.sourceFormat;
+              if (isToolJob) chargeFrom = job.data.toolJob!.tool;
+              else if (isCaptureJob) chargeFrom = 'capture.website';
+              const chargeOpts = chargeOptionsOf({
+                from: chargeFrom,
+                to: isToolJob ? undefined : job.data.targetFormat,
+                base: isToolJob || isCaptureJob ? 1 : baseCredits(job.data.sourceFormat, job.data.targetFormat),
+                processingMs: result.durationMs,
+                apiKeyId: job.data.apiKeyId,
+                requestId: job.data.requestId,
+              });
+              await retryQuotaSettlement(() => redisKeyStore.commitQuota(job.data.reservationId!, chargeOpts));
+            } catch (err) {
+              console.error(
+                `[ConversionQueue] Failed to commit quota for reservation ${job.data.reservationId}:`,
+                err
+              );
+            }
+          }
 
-      // The queue recorded the completed webhook beside the result; fake workers and stalled-job
-      // paths that bypassed the queue record it here and drain the outbox.
-      if (!hasJobWebhookOutboxRecorded(job, 'job.completed')) {
-        const payload = (result ?? {}) as unknown as Record<string, unknown>;
-        const record = buildJobWebhookRecord({
-          event: 'job.completed',
-          jobId: String(job.id),
-          data: (job.data ?? {}) as WebhookJobSourceData,
-          payload,
-          createdAt: job.finishedOn ?? Date.now(),
-        });
-        if (record) {
-          recordMemoryWebhookOutbox(record);
-          markJobWebhookOutboxRecorded(job, 'job.completed');
-        }
-      }
-      await drainMemoryWebhookOutbox();
-    }
+          // The queue recorded the completed webhook beside the result; fake workers and stalled-job
+          // paths that bypassed the queue record it here and drain the outbox.
+          if (!hasJobWebhookOutboxRecorded(job, 'job.completed')) {
+            const payload = (result ?? {}) as unknown as Record<string, unknown>;
+            const record = buildJobWebhookRecord({
+              event: 'job.completed',
+              jobId: String(job.id),
+              data: (job.data ?? {}) as WebhookJobSourceData,
+              payload,
+              createdAt: job.finishedOn ?? Date.now(),
+            });
+            if (record) {
+              recordMemoryWebhookOutbox(record);
+              markJobWebhookOutboxRecorded(job, 'job.completed');
+            }
+          }
+          await drainMemoryWebhookOutbox();
+        })()
+      )
   );
 
   worker.on(
     'failed',
-    async (job: Job<ConversionJobData, ConversionJobResult>, err: unknown) => {
-      // Only a successful conversion is charged: every unrecoverable failure, a job past its deadline included, rolls
-      // the reservation back (QA decision 2026-10-10).
-      if (job.data?.reservationId) {
-        try {
-          await redisKeyStore.rollbackQuota(job.data.reservationId);
-        } catch (rollbackErr) {
-          console.error(
-            `[ConversionQueue] Failed to rollback quota for reservation ${job.data.reservationId}:`,
-            rollbackErr
-          );
-        }
-      }
+    (job: Job<ConversionJobData, ConversionJobResult>, err: unknown) =>
+      trackLifecycleTask(
+        (async () => {
+          // Only a successful conversion is charged: every unrecoverable failure, a job past its deadline included, rolls
+          // the reservation back (QA decision 2026-10-10).
+          if (job.data?.reservationId) {
+            try {
+              await retryQuotaSettlement(() => redisKeyStore.rollbackQuota(job.data.reservationId!));
+            } catch (rollbackErr) {
+              console.error(
+                `[ConversionQueue] Failed to rollback quota for reservation ${job.data.reservationId}:`,
+                rollbackErr
+              );
+            }
+          }
 
-      // The worker emits `failed` once, for the last attempt of a job, so a graph node is failed in its graph here.
-      await reportGraphNodeEnded(job, err instanceof Error ? err.message : String(err), err);
+          // The worker emits `failed` once, for the last attempt of a job, so a graph node is failed in its graph here.
+          await reportGraphNodeEnded(job, err instanceof Error ? err.message : String(err), err);
 
-      // Sync tool-job-store and upload cleanup on final failure paths that bypass processQueuedToolJob
-      // (such as pre-expired deadlines or stalled jobs exhausting attempts). failToolJob is an atomic CAS
-      // from queued/running and is a safe no-op if processQueuedToolJob already moved the job to a terminal state.
-      if (job.data?.toolJob) {
-        const cleanupKeys = job.data.toolJob.cleanupUploadKeys ?? job.data.toolJob.storedRefs.map((ref) => ref.key);
-        if (cleanupKeys.length > 0) {
-          const { cleanupQueuedToolUploads } = await import('../tools/queued-tool-runner');
-          await cleanupQueuedToolUploads(storageProvider, cleanupKeys).catch(() => undefined);
-        }
-        if (!job.data.transientSyncWait) {
-          const { failToolJob } = await import('../tools/tool-job-store');
-          await failToolJob(job.id, publicErrorFailureMessage(err)).catch(() => undefined);
-        }
-      }
+          // Sync tool-job-store and upload cleanup on final failure paths that bypass processQueuedToolJob
+          // (such as pre-expired deadlines or stalled jobs exhausting attempts). failToolJob is an atomic CAS
+          // from queued/running and is a safe no-op if processQueuedToolJob already moved the job to a terminal state.
+          if (job.data?.toolJob) {
+            const cleanupKeys = job.data.toolJob.cleanupUploadKeys ?? job.data.toolJob.storedRefs.map((ref) => ref.key);
+            if (cleanupKeys.length > 0) {
+              const { cleanupQueuedToolUploads } = await import('../tools/queued-tool-runner');
+              await cleanupQueuedToolUploads(storageProvider, cleanupKeys).catch(() => undefined);
+            }
+            if (!job.data.transientSyncWait) {
+              const { failToolJob } = await import('../tools/tool-job-store');
+              await failToolJob(job.id, publicErrorFailureMessage(err)).catch(() => undefined);
+            }
+          }
 
-      if (!hasJobWebhookOutboxRecorded(job, 'job.failed')) {
-        const data = (job.data ?? {}) as WebhookJobSourceData;
-        const record = buildJobWebhookRecord({
-          event: 'job.failed',
-          jobId: String(job.id),
-          data,
-          payload: {
-            jobId: job.id,
-            error: job.failedReason,
-            originalFilename: data.originalFilename,
-          },
-          createdAt: job.finishedOn ?? Date.now(),
-        });
-        if (record) {
-          recordMemoryWebhookOutbox(record);
-          markJobWebhookOutboxRecorded(job, 'job.failed');
-        }
-      }
-      await drainMemoryWebhookOutbox();
-    }
+          if (!hasJobWebhookOutboxRecorded(job, 'job.failed')) {
+            const data = (job.data ?? {}) as WebhookJobSourceData;
+            const record = buildJobWebhookRecord({
+              event: 'job.failed',
+              jobId: String(job.id),
+              data,
+              payload: {
+                jobId: job.id,
+                error: job.failedReason,
+                originalFilename: data.originalFilename,
+              },
+              createdAt: job.finishedOn ?? Date.now(),
+            });
+            if (record) {
+              recordMemoryWebhookOutbox(record);
+              markJobWebhookOutboxRecorded(job, 'job.failed');
+            }
+          }
+          await drainMemoryWebhookOutbox();
+        })()
+      )
   );
 }
 
@@ -220,13 +269,15 @@ export function attachInputCleanupOnCompletion(
 ): void {
   worker.on('completed', (job: Job<ConversionJobData, ConversionJobResult>) => {
     if (job.data?.storageKey) {
-      void releaseResultHold(job.data.storageKey, job.id);
+      return trackLifecycleTask(Promise.resolve(releaseResultHold(job.data.storageKey, job.id)).then(() => undefined));
     }
+    return undefined;
   });
   worker.on('failed', (job: Job<ConversionJobData, ConversionJobResult>, err: unknown) => {
     if (job.data?.storageKey && isFinalFailure(job, err)) {
-      void releaseResultHold(job.data.storageKey, job.id);
+      return trackLifecycleTask(Promise.resolve(releaseResultHold(job.data.storageKey, job.id)).then(() => undefined));
     }
+    return undefined;
   });
 }
 
@@ -674,7 +725,7 @@ export function startConversionWorker(
   return worker;
 }
 
-export async function stopConversionWorker(): Promise<void> {
+export async function stopConversionWorker(timeoutMs: number = 30_000): Promise<void> {
   stopEndedRecordSweep();
   if (inprocHeartbeatTimer) {
     clearInterval(inprocHeartbeatTimer);
@@ -682,9 +733,11 @@ export async function stopConversionWorker(): Promise<void> {
   }
   await unregisterLiveWorkerHeartbeat(INPROC_WORKER_ID);
   if (workerInstance) {
-    await workerInstance.close();
+    await workerInstance.close({ awaitActive: true, timeoutMs });
     workerInstance = null;
   }
+  await flushPendingLifecycleListeners();
+  await flushPendingCancellationListeners();
   await webhookDispatcher.close();
 }
 

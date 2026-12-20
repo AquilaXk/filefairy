@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useFormatter, useLocale, useTranslations } from '#intl';
 import { Check } from 'lucide-react';
 import { Link } from '@/i18n/navigation';
@@ -107,30 +107,96 @@ function PriceLines({ price, credits, once }: Readonly<{ price: PlanPrice | unde
   );
 }
 
+function generateIdempotencyKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `ck_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+interface CheckoutCoordinator {
+  anyBusy: boolean;
+  acquire: () => boolean;
+  release: () => void;
+  getIdempotencyKey: (product: Product) => string;
+  clearIdempotencyKey: (product: Product) => void;
+}
+
+/** Coordinates checkout requests across all cards in one tab so two plan buttons cannot race. */
+function useCheckoutCoordinator(): CheckoutCoordinator {
+  const [anyBusy, setAnyBusy] = useState(false);
+  const busyRef = useRef(false);
+  const keysRef = useRef<Map<string, string>>(new Map());
+
+  const acquire = useCallback(() => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setAnyBusy(true);
+    return true;
+  }, []);
+
+  const release = useCallback(() => {
+    busyRef.current = false;
+    setAnyBusy(false);
+  }, []);
+
+  const getIdempotencyKey = useCallback((product: Product) => {
+    const slot = `${product.kind}:${product.credits}`;
+    let key = keysRef.current.get(slot);
+    if (!key) {
+      key = generateIdempotencyKey();
+      keysRef.current.set(slot, key);
+    }
+    return key;
+  }, []);
+
+  const clearIdempotencyKey = useCallback((product: Product) => {
+    keysRef.current.delete(`${product.kind}:${product.credits}`);
+  }, []);
+
+  return useMemo(
+    () => ({ anyBusy, acquire, release, getIdempotencyKey, clearIdempotencyKey }),
+    [anyBusy, acquire, release, getIdempotencyKey, clearIdempotencyKey]
+  );
+}
+
 /** Runs a billing step that may refuse, keeping its error for the card that started it. */
-function useBillingAction() {
+function useBillingAction(coordinator?: CheckoutCoordinator) {
   const t = useTranslations('billing');
   const wording = useBillingErrorWording();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   async function run(action: () => Promise<{ payload: unknown; status: number } | undefined>) {
+    if (coordinator && !coordinator.acquire()) return;
     setBusy(true);
     setError(undefined);
     try {
       const refusal = await action();
       if (refusal) setError(wording(refusal.payload, refusal.status, t('manage')));
+    } catch {
+      setError(wording(null, 0, t('manage')));
     } finally {
       setBusy(false);
+      coordinator?.release();
     }
   }
-  return { busy, error, run };
+  return { busy, disabled: busy || Boolean(coordinator?.anyBusy), error, run };
 }
 
 type CheckoutAnswer = { checkout?: Parameters<typeof openCheckout>[1]; changed?: boolean } | null;
 
 /** Asks the server for the checkout of `product` and opens it, or reports that the subscription was changed. */
-async function startCheckout(status: PublicBillingConfig, product: Product, locale: string): Promise<{ payload: unknown; status: number } | 'changed' | undefined> {
-  const res = await fetch('/api/billing/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(product) });
+async function startCheckout(
+  status: PublicBillingConfig,
+  product: Product,
+  locale: string,
+  idempotencyKey: string
+): Promise<{ payload: unknown; status: number } | 'changed' | undefined> {
+  const res = await fetch('/api/billing/checkout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(product),
+  });
   const payload = (await res.json().catch(() => null)) as CheckoutAnswer;
   if (!res.ok) return { payload, status: res.status };
   if (payload?.changed) return 'changed';
@@ -144,11 +210,16 @@ function labelOf(product: Product, current: 'same' | 'other' | undefined, t: Ret
   return t(current === 'other' ? 'switchTo' : 'subscribe');
 }
 
-function ProductButton({ product, status, current }: Readonly<{ product: Product; status: PublicBillingConfig | null; current?: 'same' | 'other' }>) {
+function ProductButton({
+  product,
+  status,
+  current,
+  coordinator,
+}: Readonly<{ product: Product; status: PublicBillingConfig | null; current?: 'same' | 'other'; coordinator: CheckoutCoordinator }>) {
   const t = useTranslations('billing');
   const locale = useLocale();
   const account = useViewerAccount();
-  const { busy, error, run } = useBillingAction();
+  const { busy, disabled, error, run } = useBillingAction(coordinator);
   const [switched, setSwitched] = useState(false);
 
   if (status === null) {
@@ -176,14 +247,22 @@ function ProductButton({ product, status, current }: Readonly<{ product: Product
   const label = labelOf(product, current, t);
   const buy = () =>
     run(async () => {
-      const result = await startCheckout(status, product, locale);
-      if (result === 'changed') setSwitched(true);
-      return result === 'changed' ? undefined : result;
+      const idempotencyKey = coordinator.getIdempotencyKey(product);
+      const result = await startCheckout(status, product, locale, idempotencyKey);
+      if (result === 'changed') {
+        coordinator.clearIdempotencyKey(product);
+        setSwitched(true);
+        return undefined;
+      }
+      if (result === undefined || result.status === 400 || result.status === 422) {
+        coordinator.clearIdempotencyKey(product);
+      }
+      return result;
     });
 
   return (
     <>
-      <button type="button" disabled={busy} onClick={() => void buy()} className={BUTTON}>
+      <button type="button" disabled={disabled} onClick={() => void buy()} className={BUTTON}>
         {busy ? t('starting') : label}
       </button>
       {switched ? (
@@ -210,7 +289,12 @@ function ComingSoonBadge({ status }: Readonly<{ status: PublicBillingConfig | nu
   );
 }
 
-function PackageCard({ credits, status, price }: Readonly<{ credits: PackageSize; status: PublicBillingConfig | null; price: PlanPrice | undefined }>) {
+function PackageCard({
+  credits,
+  status,
+  price,
+  coordinator,
+}: Readonly<{ credits: PackageSize; status: PublicBillingConfig | null; price: PlanPrice | undefined; coordinator: CheckoutCoordinator }>) {
   const t = useTranslations('billing');
   const paidLimits = usePaidLimitLines();
   return (
@@ -224,13 +308,18 @@ function PackageCard({ credits, status, price }: Readonly<{ credits: PackageSize
       <p className="mt-1 text-sm leading-relaxed text-ink-3 md:min-h-12">{t('package.tagline')}</p>
       <p className="mt-4 text-sm font-semibold text-ink">{t('package.credits', { credits })}</p>
       <PriceLines price={price} credits={credits} once />
-      <ProductButton product={{ kind: 'package', credits }} status={status} />
+      <ProductButton product={{ kind: 'package', credits }} status={status} coordinator={coordinator} />
       <FeatureList lines={[t('package.never'), t('package.after'), ...paidLimits]} />
     </section>
   );
 }
 
-function SubscriptionCard({ volume, status, prices }: Readonly<{ volume: number; status: PublicBillingConfig | null; prices: Record<string, PlanPrice> }>) {
+function SubscriptionCard({
+  volume,
+  status,
+  prices,
+  coordinator,
+}: Readonly<{ volume: number; status: PublicBillingConfig | null; prices: Record<string, PlanPrice>; coordinator: CheckoutCoordinator }>) {
   const t = useTranslations('billing');
   const account = useViewerAccount();
   const paidLimits = usePaidLimitLines();
@@ -248,24 +337,32 @@ function SubscriptionCard({ volume, status, prices }: Readonly<{ volume: number;
       <p className="mt-4 text-sm font-semibold text-ink">{t('subscription.credits', { credits })}</p>
       {credits !== volume ? <p className="mt-1 text-xs text-ink-3">{t('subscription.startsAt', { credits: SUBSCRIPTION_SIZES[0] })}</p> : null}
       <PriceLines price={priceId ? prices[priceId] : undefined} credits={credits} once={false} />
-      {account === null || status === null ? <ProductButton product={{ kind: 'subscription', credits }} status={status} /> : <SubscriberButton credits={credits} status={status} />}
+      {account === null || status === null ? (
+        <ProductButton product={{ kind: 'subscription', credits }} status={status} coordinator={coordinator} />
+      ) : (
+        <SubscriberButton credits={credits} status={status} coordinator={coordinator} />
+      )}
       <FeatureList lines={[t('subscription.noRollover'), t('subscription.cancel'), ...paidLimits]} />
     </section>
   );
 }
 
 /** The button of a signed-in account: which size it holds decides whether this one is its subscription, a switch, or a first purchase. */
-function SubscriberButton({ credits, status }: Readonly<{ credits: SubscriptionSize; status: PublicBillingConfig }>) {
+function SubscriberButton({
+  credits,
+  status,
+  coordinator,
+}: Readonly<{ credits: SubscriptionSize; status: PublicBillingConfig; coordinator: CheckoutCoordinator }>) {
   const t = useTranslations('billing');
   const billing = useBillingStatus();
-  const { busy, error, run } = useBillingAction();
+  const { disabled, error, run } = useBillingAction(coordinator);
   const held = billing?.enabled ? billing.subscription : null;
   const holds = held?.active ? held.credits : undefined;
-  if (holds === undefined) return <ProductButton product={{ kind: 'subscription', credits }} status={status} />;
-  if (holds !== credits) return <ProductButton product={{ kind: 'subscription', credits }} status={status} current="other" />;
+  if (holds === undefined) return <ProductButton product={{ kind: 'subscription', credits }} status={status} coordinator={coordinator} />;
+  if (holds !== credits) return <ProductButton product={{ kind: 'subscription', credits }} status={status} current="other" coordinator={coordinator} />;
   return (
     <>
-      <button type="button" disabled={busy} onClick={() => void run(openBillingPortal)} className={BUTTON}>
+      <button type="button" disabled={disabled} onClick={() => void run(openBillingPortal)} className={BUTTON}>
         {t('manage')}
       </button>
       {error ? (
@@ -304,6 +401,7 @@ export default function CreditPlans({ billing, freeCard }: Readonly<{ billing: P
   const t = useTranslations('billing');
   const [volume, setVolume] = useState<number>(DEFAULT_VOLUME);
   const [completed, setCompleted] = useState(false);
+  const coordinator = useCheckoutCoordinator();
   const prices = usePrices(billing);
   const packageSize = PACKAGE_SIZES.find((size) => size === volume) ?? PACKAGE_SIZES[0];
   const packagePriceId = billing?.packages.find((entry) => entry.credits === packageSize)?.priceId;
@@ -322,8 +420,8 @@ export default function CreditPlans({ billing, freeCard }: Readonly<{ billing: P
       <VolumeSelector volume={volume} onChange={setVolume} />
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4 md:items-start">
         {freeCard}
-        <PackageCard credits={packageSize} status={billing} price={packagePriceId ? prices[packagePriceId] : undefined} />
-        <SubscriptionCard volume={volume} status={billing} prices={prices} />
+        <PackageCard credits={packageSize} status={billing} price={packagePriceId ? prices[packagePriceId] : undefined} coordinator={coordinator} />
+        <SubscriptionCard volume={volume} status={billing} prices={prices} coordinator={coordinator} />
         <EnterpriseCard />
       </div>
       {completed ? (

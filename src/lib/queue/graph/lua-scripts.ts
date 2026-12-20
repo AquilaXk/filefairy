@@ -36,7 +36,9 @@ for k, v in pairs(fields) do
 end
 redis.call('HSET', KEYS[1], 'graphId', ARGV[1], 'status', 'running', 'completedNodes', '0', 'failedNodes', '0', 'remainingNodes', tostring(#nodes))
 if createdRecord and createdRecord.id then
-  redis.call('HSET', KEYS[1] .. ':webhook_outbox', createdRecord.id, ARGV[6])
+  local webhookOutboxKey = KEYS[1] .. ':webhook_outbox'
+  redis.call('HSET', webhookOutboxKey, createdRecord.id, ARGV[6])
+  redis.call('PEXPIRE', webhookOutboxKey, ARGV[5])
 end
 
 local ready = {}
@@ -96,7 +98,7 @@ local function recordGraphWebhook(graphKey, event, nowMs)
   local keyId = redis.call('HGET', graphKey, 'webhookKeyId') or ''
   local record = {
     id = 'outbox:graph:' .. gid .. ':' .. event,
-    deliveryId = 'wh_' .. tostring(nowMs) .. '_graph_' .. event,
+    deliveryId = 'wh_graph_' .. gid .. '_' .. event,
     event = event,
     targetUrl = url,
     sealedSecret = secret,
@@ -114,9 +116,37 @@ local function recordGraphWebhook(graphKey, event, nowMs)
   if keyId ~= '' then
     record.ownerKeyId = keyId
   end
-  redis.call('HSET', graphKey .. ':webhook_outbox', record.id, cjson.encode(record))
+  local outboxKey = graphKey .. ':webhook_outbox'
+  redis.call('HSET', outboxKey, record.id, cjson.encode(record))
+  local ttl = redis.call('PTTL', graphKey)
+  if not ttl or ttl <= 0 then
+    ttl = 604800000
+  end
+  redis.call('PEXPIRE', outboxKey, ttl)
   return 1
 end
+`;
+
+export const PATCH_GRAPH_WEBHOOK_OUTBOX_LUA_SCRIPT = `
+-- KEYS[1]: graph webhook outbox key
+-- ARGV[1]: record id
+-- ARGV[2]: expected raw JSON read before patching
+-- ARGV[3]: patched JSON with payload attached
+-- ARGV[4]: fallback TTL in ms when key has no TTL
+-- Atomically attaches the payload to an existing graph outbox marker while preserving its deliveryId.
+-- Returns 1 when still present (patched or already updated), 0 when already drained or deleted.
+local current = redis.call('HGET', KEYS[1], ARGV[1])
+if not current then
+  return 0
+end
+if current == ARGV[2] then
+  redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+  local pttl = redis.call('PTTL', KEYS[1])
+  if pttl < 0 then
+    redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[4]) or 604800000)
+  end
+end
+return 1
 `;
 
 /** Shared tail: marks the graph completed when no node can still run. */

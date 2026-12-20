@@ -969,6 +969,13 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
   private readonly stuckProcessorMs: number;
   /** Processors that were aborted at their deadline and have not settled yet; each keeps its concurrency slot. */
   private readonly unsettledProcessors = new WeakMap<Job<T, R>, Promise<void>>();
+  /** All currently executing jobs from pop through completion/failure emission. */
+  private readonly inFlightExecutions = new Set<Promise<void>>();
+  /** Post-processor settlement tasks (_onJobCompleted / _onJobFailed / DLQ / event emission). */
+  private readonly inFlightSettlements = new Set<Promise<void>>();
+  /** Async lifecycle listeners (quota commit/rollback, graph reporting, history, cleanup) spawned by events. */
+  private readonly pendingListenerTasks = new Set<Promise<void>>();
+  private closingPromise: Promise<void> | null = null;
 
   get queue(): IQueueEngine<T, R> {
     return this.queues[0];
@@ -1114,19 +1121,23 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
           if (picked.isHeavy) this.heavyActiveCount++;
           const { job: running, queue: sourceQueue, isHeavy } = picked;
           const releaseTenantSlot = this.holdTenantSlot(running);
-          void this.executeJob(running, sourceQueue)
+          const execution = this.executeJob(running, sourceQueue)
             .catch((err) => {
               console.error(`[Worker:${this.name}] Unhandled executeJob error:`, err);
             })
-            .finally(async () => {
-              // A processor that ignored its abort is still running: its slot is free only when it settles.
-              await this.unsettledProcessors.get(running);
-              this.activeCount--;
-              if (isHeavy) this.heavyActiveCount--;
-              releaseTenantSlot();
-              this.idlePollDelayMs = WORKER_IDLE_POLL_MIN_MS;
-              void this.checkAndProcess();
+            .finally(() => {
+              this.inFlightExecutions.delete(execution);
             });
+          this.inFlightExecutions.add(execution);
+          void execution.finally(async () => {
+            // A processor that ignored its abort is still running: its slot is free only when it settles.
+            await this.unsettledProcessors.get(running);
+            this.activeCount--;
+            if (isHeavy) this.heavyActiveCount--;
+            releaseTenantSlot();
+            this.idlePollDelayMs = WORKER_IDLE_POLL_MIN_MS;
+            void this.checkAndProcess();
+          });
         }
       } while (this.hasPendingCheck && this.isRunning && this.activeCount < this.concurrency);
     } finally {
@@ -1153,6 +1164,64 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
     }
   }
 
+  /** Invokes event listeners (preserving `once` semantics) and tracks any returned promises for graceful shutdown. */
+  private emitTracked(event: string, ...args: unknown[]): boolean {
+    const listeners = this.rawListeners(event);
+    if (listeners.length === 0) return false;
+    for (const listener of listeners) {
+      try {
+        const result = (listener as (...a: unknown[]) => unknown).apply(this, args);
+        if (
+          result !== null &&
+          (typeof result === 'object' || typeof result === 'function') &&
+          typeof (result as PromiseLike<unknown>).then === 'function'
+        ) {
+          const tracked = Promise.resolve(result)
+            .then(
+              () => undefined,
+              (err) => {
+                console.error(`[Worker:${this.name}] Unhandled async ${event} listener error:`, err);
+              }
+            )
+            .finally(() => {
+              this.pendingListenerTasks.delete(tracked);
+            });
+          this.pendingListenerTasks.add(tracked);
+        }
+      } catch (err) {
+        console.error(`[Worker:${this.name}] Unhandled ${event} listener error:`, err);
+      }
+    }
+    return true;
+  }
+
+  private trackSettlement(task: Promise<void>): Promise<void> {
+    const tracked = task.finally(() => {
+      this.inFlightSettlements.delete(tracked);
+    });
+    this.inFlightSettlements.add(tracked);
+    return tracked;
+  }
+
+  /** Resolves once all currently executing jobs and their settlement commits have finished. */
+  async whenCurrentJobsFinished(): Promise<void> {
+    while (this.inFlightExecutions.size > 0 || this.inFlightSettlements.size > 0) {
+      if (this.inFlightExecutions.size > 0) {
+        await Promise.allSettled([...this.inFlightExecutions]);
+      }
+      if (this.inFlightSettlements.size > 0) {
+        await Promise.allSettled([...this.inFlightSettlements]);
+      }
+    }
+  }
+
+  /** Resolves once all async lifecycle listeners spawned by job events have settled. */
+  async flushPendingListeners(): Promise<void> {
+    while (this.pendingListenerTasks.size > 0) {
+      await Promise.allSettled([...this.pendingListenerTasks]);
+    }
+  }
+
   private async executeJob(job: Job<T, R>, queue: IQueueEngine<T, R>): Promise<void> {
     // A cancel can land between the pop and this call; a cancelled job never starts an attempt.
     if (job.state === 'cancelled') {
@@ -1162,7 +1231,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
     job.state = 'active';
     job.processedOn = Date.now();
     job.attemptsMade++;
-    this.emit('active', job);
+    this.emitTracked('active', job);
 
     const stopMonitoring = queue._monitorActiveJob ? queue._monitorActiveJob(job) : undefined;
     try {
@@ -1174,10 +1243,10 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
         if (isAttemptDiscarded(job)) {
           return;
         }
-        await this.handleJobFailure(job, queue, err);
+        await this.trackSettlement(this.handleJobFailure(job, queue, err));
         return;
       }
-      await this.completeJob(job, queue, result);
+      await this.trackSettlement(this.completeJob(job, queue, result));
     } finally {
       stopMonitoring?.();
     }
@@ -1264,7 +1333,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
     job.state = 'completed';
     job.finishedOn = Date.now();
     job.progress = 100;
-    this.emit('completed', job, result);
+    this.emitTracked('completed', job, result);
   }
 
   private async recoverStalledJobs(): Promise<void> {
@@ -1277,7 +1346,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
         try {
           const failedJobs = await q._recoverStalledJobs!();
           for (const job of failedJobs) {
-            this.emit('failed', job, new Error(STALLED_JOB_FAILURE_REASON));
+            this.emitTracked('failed', job, new Error(STALLED_JOB_FAILURE_REASON));
           }
         } catch (err) {
           console.error(`[Worker:${this.name}] Stalled job sweep failed for queue ${q.name}:`, err);
@@ -1330,7 +1399,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
     if (queue.moveToDlq && !isDeterministicClientRejection) {
       await queue.moveToDlq(job, errorMessage);
     }
-    this.emit('failed', job, err);
+    this.emitTracked('failed', job, err);
   }
 
   pause(): void {
@@ -1349,9 +1418,57 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
     this.waitingListeners.clear();
   }
 
-  async close(): Promise<void> {
-    this.pause();
-    this.removeAllListeners();
+  /**
+   * Stops taking new jobs and waits for in-flight completion/failure commits and async lifecycle
+   * listeners (quota commit/rollback, graph reporting, cleanup) to settle before removing listeners.
+   * With `{ awaitActive: true }`, also waits for running processors to finish (bounded by `timeoutMs`).
+   * With `force: true` (or `close(true)`), removes listeners immediately after pausing.
+   */
+  async close(options?: boolean | { force?: boolean; awaitActive?: boolean; timeoutMs?: number }): Promise<void> {
+    if (this.closingPromise) return this.closingPromise;
+    const force = typeof options === 'boolean' ? options : (options?.force ?? false);
+    const awaitActive = typeof options === 'object' ? (options?.awaitActive ?? false) : false;
+    const timeoutMs = typeof options === 'object' ? options?.timeoutMs : undefined;
+
+    this.closingPromise = (async () => {
+      this.pause();
+      if (!force) {
+        const waitForDrain = async (): Promise<void> => {
+          while (
+            (awaitActive && this.inFlightExecutions.size > 0) ||
+            this.inFlightSettlements.size > 0 ||
+            this.pendingListenerTasks.size > 0
+          ) {
+            if (awaitActive && this.inFlightExecutions.size > 0) {
+              await Promise.allSettled([...this.inFlightExecutions]);
+            }
+            if (this.inFlightSettlements.size > 0) {
+              await Promise.allSettled([...this.inFlightSettlements]);
+            }
+            if (this.pendingListenerTasks.size > 0) {
+              await Promise.allSettled([...this.pendingListenerTasks]);
+            }
+          }
+        };
+        if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs >= 0) {
+          let timer: NodeJS.Timeout | undefined;
+          await Promise.race([
+            waitForDrain(),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, timeoutMs);
+              timer.unref?.();
+            }),
+          ]);
+          if (timer) clearTimeout(timer);
+        } else {
+          await waitForDrain();
+        }
+      }
+      this.removeAllListeners();
+    })().finally(() => {
+      this.closingPromise = null;
+    });
+    return this.closingPromise;
   }
 }
 

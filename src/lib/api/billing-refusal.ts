@@ -34,7 +34,7 @@ export const providerFailed = (): NextResponse =>
 export const invalidSignature = (): NextResponse => refusal(HTTP_BAD_REQUEST, 'invalid_signature', 'The webhook signature is missing or not valid.');
 
 /** Runs a route step that reads or writes subscriptions; a store that cannot answer is the 503 every account route gives. */
-export async function guardingStore(step: () => Promise<NextResponse>): Promise<NextResponse> {
+export async function guardingStore(step: () => Promise<Response>): Promise<Response> {
   try {
     return await step();
   } catch (error) {

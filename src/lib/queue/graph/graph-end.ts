@@ -132,9 +132,12 @@ function graphChargeNote(state: GraphExecutionState | undefined, units: number):
   };
 }
 
+const GRAPH_SETTLE_RETRY_DELAYS_MS = [100, 300] as const;
+
 /**
- * Ends the reservation of graph `graphId`: settled or given back as `end` says. It never throws, and a reservation the key
- * store did not end is logged with the graph and the reservation, since nothing tries it again.
+ * Ends the reservation of graph `graphId`: settled or given back as `end` says. Retries transient
+ * store errors up to 3 attempts (the Lua settlement is atomic and idempotent on lost replies).
+ * Never throws; any remaining failure is logged with the graph and reservation id.
  */
 async function endGraphReservation(
   graphId: string,
@@ -144,15 +147,24 @@ async function endGraphReservation(
 ): Promise<void> {
   if (!reservationId) return;
   const action = end.kind === 'rollback' ? 'given back' : `settled to ${end.units} units`;
-  try {
-    const ended =
-      end.kind === 'rollback'
-        ? await redisKeyStore.rollbackQuota(reservationId)
-        : (await redisKeyStore.settleQuota(reservationId, end.units, { note: graphChargeNote(state, end.units) })).success;
-    if (!ended) console.error(`[GraphScheduler] Reservation ${reservationId} of graph ${graphId} was not ${action}: the key store holds no such reservation.`);
-  } catch (err) {
-    console.error(`[GraphScheduler] Reservation ${reservationId} of graph ${graphId} could not be ${action}:`, err);
+  const chargeNote = end.kind === 'settle' ? graphChargeNote(state, end.units) : undefined;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= GRAPH_SETTLE_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      const ended =
+        end.kind === 'rollback'
+          ? await redisKeyStore.rollbackQuota(reservationId)
+          : (await redisKeyStore.settleQuota(reservationId, end.units, { note: chargeNote })).success;
+      if (!ended) console.error(`[GraphScheduler] Reservation ${reservationId} of graph ${graphId} was not ${action}: the key store holds no such reservation.`);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < GRAPH_SETTLE_RETRY_DELAYS_MS.length) {
+        await new Promise((resolve) => setTimeout(resolve, GRAPH_SETTLE_RETRY_DELAYS_MS[attempt]));
+      }
+    }
   }
+  console.error(`[GraphScheduler] Reservation ${reservationId} of graph ${graphId} could not be ${action}:`, lastErr);
 }
 
 /** What `step` answers, or undefined once its failure is logged: the graph ended, and nothing tries the step again. */

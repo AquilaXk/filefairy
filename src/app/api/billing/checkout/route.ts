@@ -3,6 +3,7 @@ import { alreadySubscribed, billingHold, billingUnavailable, guardingStore, inva
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { readJsonObject } from '@/lib/api/json-body';
 import { codedRefusal } from '@/lib/api/problem-details';
+import { respondOnce } from '@/lib/api/with-idempotency';
 import { readSessionOrRefusal } from '@/lib/auth/session-refusal';
 import { getBillingProvider } from '@/lib/billing';
 import { isPackageSize, isSubscriptionSize, type Product } from '@/lib/billing/credits';
@@ -13,6 +14,11 @@ import { redactSecrets } from '@/lib/security/redact';
 export const dynamic = 'force-dynamic';
 
 const HTTP_UNAUTHORIZED = 401;
+const HTTP_CONFLICT = 409;
+/** Per-account lock lease TTL (released in `finally` on completion, renewed periodically while alive so multi-step GET/PATCH/GET never outlives it). */
+const CHECKOUT_LOCK_TTL_MS = 35_000;
+const CHECKOUT_LOCK_RENEW_INTERVAL_MS = 10_000;
+const CHECKOUT_LOCK_RETRY_AFTER_SECONDS = '2';
 
 /** The product a request body names (`{ kind, credits }`), or undefined when it is not a package or subscription size that is sold. */
 function productOf(body: Record<string, unknown> | null): Product | undefined {
@@ -37,25 +43,68 @@ export async function POST(req: NextRequest) {
     const { user } = session;
     if (!user) return codedRefusal(HTTP_UNAUTHORIZED, undefined, 'Unauthorized: sign in to buy credits.');
 
-    const product = productOf(await readJsonObject(req));
+    const rawBody = await readJsonObject(req);
+    const product = productOf(rawBody);
     if (!product) return invalidProduct();
 
-    if (await redisKeyStore.hasBillingHold(user.id)) return billingHold();
-
-    if (product.kind === 'subscription') {
-      const existing = await subscriptionStore.findByUser(user.id);
-      if (existing && entitlementOf(existing, Date.now()).tier !== 'free') {
-        if (existing.credits === product.credits) return alreadySubscribed();
-        try {
-          await billing.provider.changeSubscription(existing, product.credits);
-        } catch (error) {
-          console.error('[billing] subscription change failed:', redactSecrets(error instanceof Error ? error.message : String(error)));
-          return providerFailed();
+    return respondOnce(
+      req,
+      user.id,
+      '/api/billing/checkout',
+      async () => {
+        const lockName = `checkout:${user.id}`;
+        const lockToken = await subscriptionStore.acquireLock(lockName, CHECKOUT_LOCK_TTL_MS);
+        if (!lockToken) {
+          return codedRefusal(
+            HTTP_CONFLICT,
+            undefined,
+            'Another checkout or subscription change is already in progress for this account. Please retry shortly.',
+            {},
+            { 'Retry-After': CHECKOUT_LOCK_RETRY_AFTER_SECONDS }
+          );
         }
-        return NextResponse.json({ success: true, changed: true });
-      }
-    }
 
-    return NextResponse.json({ success: true, checkout: billing.provider.createCheckout({ userId: user.id, email: user.email, product }) });
+        const renewTimer = setInterval(() => {
+          void subscriptionStore.renewLock(lockName, lockToken, CHECKOUT_LOCK_TTL_MS).catch(() => undefined);
+        }, CHECKOUT_LOCK_RENEW_INTERVAL_MS);
+        renewTimer.unref?.();
+
+        try {
+          if (await redisKeyStore.hasBillingHold(user.id)) return billingHold();
+
+          if (product.kind === 'subscription') {
+            const existing = await subscriptionStore.findByUser(user.id);
+            if (existing && entitlementOf(existing, Date.now()).tier !== 'free') {
+              if (existing.credits === product.credits) return alreadySubscribed();
+              let appliedChange;
+              try {
+                appliedChange = await billing.provider.changeSubscription(existing, product.credits);
+              } catch (error) {
+                console.error('[billing] subscription change failed:', redactSecrets(error instanceof Error ? error.message : String(error)));
+                return providerFailed();
+              }
+              if (appliedChange) {
+                await subscriptionStore.apply(appliedChange).catch((applyError) => {
+                  console.error(
+                    '[billing] local subscription apply after change failed:',
+                    redactSecrets(applyError instanceof Error ? applyError.message : String(applyError))
+                  );
+                });
+              }
+              return NextResponse.json({ success: true, changed: true });
+            }
+          }
+
+          return NextResponse.json({
+            success: true,
+            checkout: billing.provider.createCheckout({ userId: user.id, email: user.email, product }),
+          });
+        } finally {
+          clearInterval(renewTimer);
+          await subscriptionStore.releaseLock(lockName, lockToken).catch(() => undefined);
+        }
+      },
+      { parsedBody: rawBody, afterFailedRecord: 'keep-lock' }
+    );
   });
 }

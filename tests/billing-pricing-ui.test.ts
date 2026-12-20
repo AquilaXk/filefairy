@@ -290,4 +290,118 @@ describe('the plans once the server says billing is configured', () => {
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     expect(paddle.checkoutOpen).not.toHaveBeenCalled();
   });
+
+  it('sends a stable Idempotency-Key across failure retries and disables sibling checkout buttons while a request is in flight', async () => {
+    const receivedKeys: Array<string | null> = [];
+    let releaseFirst!: () => void;
+    let attempt = 0;
+    const checkout = { items: [{ priceId: 'pri_package_1000_fixture', quantity: 1 }], customer: { email: 'a@b.test' }, customData: { easyconvertUserId: 'u1', easyconvertBinding: 'tag' } };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === '/api/auth/me') return json({ success: true, user: { id: 'u1', name: 'Ada', tier: 'free' } });
+        if (url === '/api/billing/status') return json({ success: true, enabled: true, ...BILLING, subscription: null });
+        if (url === '/api/billing/checkout') {
+          attempt += 1;
+          const headers = new Headers(init?.headers);
+          receivedKeys.push(headers.get('idempotency-key'));
+          if (attempt === 1) {
+            await new Promise<void>((resolve) => {
+              releaseFirst = resolve;
+            });
+            return json({ success: false, code: 'billing_provider_failed' }, 502);
+          }
+          return json({ success: true, checkout }, 200);
+        }
+        throw new Error(`unexpected request ${url}`);
+      })
+    );
+
+    const host = await mount(BILLING);
+    const [pkgBtn, subBtn] = buttons(host);
+    expect(pkgBtn.disabled).toBe(false);
+    expect(subBtn.disabled).toBe(false);
+
+    // Click package button -> BOTH package and subscription buttons become disabled while request is in flight!
+    await act(async () => {
+      pkgBtn.click();
+    });
+    expect(buttons(host)[0].disabled).toBe(true);
+    expect(buttons(host)[1].disabled).toBe(true);
+
+    // Clicking the sibling button while in flight must not send a second concurrent checkout request
+    await act(async () => {
+      buttons(host)[1].click();
+    });
+    expect(receivedKeys).toHaveLength(1);
+    expect(receivedKeys[0]).toBeTruthy();
+
+    // Release first attempt (502 failure) -> retry reuses the EXACT same Idempotency-Key
+    await act(async () => {
+      releaseFirst();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(buttons(host)[0].disabled).toBe(false);
+    expect(buttons(host)[1].disabled).toBe(false);
+
+    await act(async () => {
+      buttons(host)[0].click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(receivedKeys).toHaveLength(2);
+    expect(receivedKeys[1]).toBe(receivedKeys[0]);
+    expect(paddle.checkoutOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('catches network fetch rejections with an error alert while preserving Idempotency-Key, and rotates the key after a 422 conflict', async () => {
+    const receivedKeys: Array<string | null> = [];
+    let attempt = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === '/api/auth/me') return json({ success: true, user: { id: 'u1', name: 'Ada', tier: 'free' } });
+        if (url === '/api/billing/status') return json({ success: true, enabled: true, ...BILLING, subscription: null });
+        if (url === '/api/billing/checkout') {
+          attempt += 1;
+          const headers = new Headers(init?.headers);
+          receivedKeys.push(headers.get('idempotency-key'));
+          if (attempt === 1) throw new TypeError('Failed to fetch');
+          if (attempt === 2) return json({ success: false, type: 'urn:filefairy:problem:idempotency-conflict' }, 422);
+          return json({ success: true, changed: true }, 200);
+        }
+        throw new Error(`unexpected request ${url}`);
+      })
+    );
+
+    const host = await mount(BILLING);
+    await act(async () => {
+      buttons(host)[0].click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(buttons(host)[0].disabled).toBe(false);
+
+    // Retry after network rejection keeps the SAME Idempotency-Key; server answers 422 -> rotates key
+    await act(async () => {
+      buttons(host)[0].click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(receivedKeys).toHaveLength(2);
+    expect(receivedKeys[1]).toBe(receivedKeys[0]);
+
+    // Next click after 422 uses a FRESH rotated Idempotency-Key
+    await act(async () => {
+      buttons(host)[0].click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(receivedKeys).toHaveLength(3);
+    expect(receivedKeys[2]).toBeTruthy();
+    expect(receivedKeys[2]).not.toBe(receivedKeys[1]);
+  });
 });

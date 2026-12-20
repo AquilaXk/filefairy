@@ -14,6 +14,8 @@ import {
   attachInputCleanupOnCompletion,
   defaultQueueOwnJobCounts,
   fastLaneReservationOptions,
+  flushPendingCancellationListeners,
+  flushPendingLifecycleListeners,
   startEndedRecordSweep,
 } from '../lib/queue/conversion-queue';
 import { Worker, Job, IQueueEngine, JobCancelledError } from '../lib/queue/bullmq-engine';
@@ -313,22 +315,6 @@ export const ociWorker = new Worker<ConversionJobData, ConversionJobResult>(
       return await processNodeJob(job, nativeEngine, ociStorage);
     } finally {
       activeJobs.delete(job);
-      processedJobsCount++;
-
-      // Evaluate self-recycling criteria upon job completion
-      if (!isDraining) {
-        const recycle = checkRecycleNeeded(config);
-        if (recycle.needed) {
-          console.log(
-            `[EasyConvert OCI Worker] Self-recycling triggered (reason: ${recycle.reason}, processed: ${processedJobsCount}). Draining worker cleanly...`
-          );
-          void drainWorker('RECYCLE').then(() => {
-            if (process.env.NODE_ENV !== 'test') {
-              process.exit(0);
-            }
-          });
-        }
-      }
     }
   },
   {
@@ -358,6 +344,31 @@ ociWorker.on('stuck', (job: Job<ConversionJobData, ConversionJobResult>) => {
 attachJobLifecycleListeners(ociWorker);
 attachInputCleanupOnCompletion(ociWorker);
 webhookDispatcher.getWorker();
+
+// Evaluate self-recycling only after job completion/failure has been committed and emitted so
+// drainWorker('RECYCLE') -> ociWorker.close() always waits for commitQuota/rollbackQuota to settle.
+function onOciJobSettled(): void {
+  processedJobsCount++;
+  if (isDraining) return;
+  const recycle = checkRecycleNeeded(config);
+  if (!recycle.needed) return;
+  console.log(
+    `[EasyConvert OCI Worker] Self-recycling triggered (reason: ${recycle.reason}, processed: ${processedJobsCount}). Draining worker cleanly...`
+  );
+  // Stop polling synchronously before the microtask execution.finally() can pop another job.
+  ociWorker.pause();
+  // Schedule outside the listener invocation so ociWorker.close() awaits all lifecycle listeners without deadlocking on itself.
+  setImmediate(() => {
+    if (isDraining) return;
+    void drainWorker('RECYCLE').then(() => {
+      if (process.env.NODE_ENV !== 'test') {
+        process.exit(0);
+      }
+    });
+  });
+}
+ociWorker.on('completed', onOciJobSettled);
+ociWorker.on('failed', onOciJobSettled);
 
 /** Longest wait for the engines to stop at the end of a drain; the container's stop grace period is longer. */
 export const ENGINE_SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -410,6 +421,7 @@ export async function drainWorker(
 ): Promise<void> {
   if (isDraining) return;
   isDraining = true;
+  const drainDeadline = Date.now() + Math.max(0, timeoutMs);
   console.log(
     `[EasyConvert OCI Worker] Received ${signal}. Draining active jobs (active: ${activeJobs.size}, timeout: ${timeoutMs}ms)...`
   );
@@ -457,8 +469,13 @@ export async function drainWorker(
     }
   }
 
-  // Close worker queue subscriptions and clean up listeners after active jobs finish
-  await ociWorker.close();
+  // Close worker queue subscriptions after waiting for in-flight completion commits and quota settlement listeners,
+  // bounded by the remaining drain budget (with a short floor for fast post-abort settlement) so shutdown never double-waits.
+  const remainingDrainMs = Math.max(0, drainDeadline - Date.now());
+  const closeTimeoutMs = Math.min(Math.max(0, timeoutMs), Math.max(remainingDrainMs, Math.min(Math.max(0, timeoutMs), 2_000)));
+  await ociWorker.close({ awaitActive: true, timeoutMs: closeTimeoutMs });
+  await flushPendingLifecycleListeners();
+  await flushPendingCancellationListeners();
   await webhookDispatcher.close();
   await shutdownSharedOcrWorkerPool();
   await shutdownEngines();

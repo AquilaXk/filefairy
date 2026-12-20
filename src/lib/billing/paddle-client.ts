@@ -265,6 +265,7 @@ export class Paddle {
   private readonly apiKey: string;
 
   subscriptions: {
+    get: (subscriptionId: string) => Promise<PaddleSubscriptionEntity>;
     list: (params: Record<string, unknown>) => PaddleCollection<PaddleSubscriptionEntity>;
     update: (subscriptionId: string, body: Record<string, unknown>) => Promise<PaddleSubscriptionEntity>;
     cancel: (subscriptionId: string, body: { effectiveFrom?: string }) => Promise<PaddleSubscriptionEntity>;
@@ -289,6 +290,10 @@ export class Paddle {
     const req = (url: string, method: string, body?: unknown) => this.requestJson(url, method, body);
 
     this.subscriptions = {
+      get: async (subscriptionId) => {
+        const res = await req(`${this.baseUrl}/subscriptions/${encodeURIComponent(subscriptionId)}`, 'GET');
+        return convertKeysToCamel(requireDataObject(res, 'subscription')) as PaddleSubscriptionEntity;
+      },
       list: (params) => new PaddleListCollection<PaddleSubscriptionEntity>(req, `${this.baseUrl}/subscriptions${buildQueryString(params)}`),
       update: async (subscriptionId, body) => {
         const res = await req(`${this.baseUrl}/subscriptions/${encodeURIComponent(subscriptionId)}`, 'PATCH', convertKeysToSnake(body));
