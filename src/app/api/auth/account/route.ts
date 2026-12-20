@@ -4,7 +4,7 @@ import { readJsonObject } from '@/lib/api/json-body';
 import { authStoreUnavailableRefusal, codedRefusal, serverFault } from '@/lib/api/problem-details';
 import { isPasswordAccount } from '@/lib/auth/account-mail';
 import { iterationsOf, verifyPassword } from '@/lib/auth/crypto';
-import { eraseAccount, planAccountErasure } from '@/lib/auth/erase-account';
+import { AccountErasureInProgressError, eraseAccount, planAccountErasure } from '@/lib/auth/erase-account';
 import {
   authRateLimitRefusal,
   checkLoginRateLimit,
@@ -135,6 +135,9 @@ export async function DELETE(req: NextRequest) {
     for (const cleared of clearSessionCookies()) response.headers.append('Set-Cookie', cleared);
     return response;
   } catch (err: unknown) {
+    if (err instanceof AccountErasureInProgressError) {
+      return codedRefusal(409, undefined, err.message);
+    }
     if (err instanceof AuthStoreUnavailableError) return authStoreUnavailableRefusal(err);
     return serverFault('auth/account', err, 'Account deletion failed on the server.');
   }

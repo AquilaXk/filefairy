@@ -3,6 +3,8 @@ package filefairy
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,12 +26,22 @@ const (
 	MaxMultipartParts      = 10_000
 	PresignExpiryLeeway    = 10 * time.Second
 	ExpirySecondsThreshold = 1_000_000_000_000
+	DefaultRetryBaseDelay  = 250 * time.Millisecond
+	MaxRetryDelay          = 30 * time.Second
 )
 
 var terminalJobStatuses = map[string]struct{}{
 	"completed": {},
 	"failed":    {},
 	"cancelled": {},
+}
+
+var retryableHTTPStatuses = map[int]struct{}{
+	http.StatusConflict:           {},
+	http.StatusTooManyRequests:    {},
+	http.StatusBadGateway:         {},
+	http.StatusServiceUnavailable: {},
+	http.StatusGatewayTimeout:     {},
 }
 
 // ProblemDetails holds an RFC 7807 error payload returned by the FileFairy API.
@@ -62,9 +75,13 @@ func (e *APIError) Error() string {
 type Option func(*clientConfig)
 
 type clientConfig struct {
-	baseURL    string
-	timeout    time.Duration
-	httpClient *http.Client
+	baseURL            string
+	timeout            time.Duration
+	httpClient         *http.Client
+	maxRetries         int
+	autoIdempotencySet bool
+	autoIdempotencyKey bool
+	retryBaseDelay     time.Duration
 }
 
 // WithBaseURL sets the FileFairy API base URL.
@@ -88,14 +105,51 @@ func WithHTTPClient(httpClient *http.Client) Option {
 	}
 }
 
+// WithMaxRetries enables bounded retries on 409/429/502/503/504 and transient network errors.
+func WithMaxRetries(maxRetries int) Option {
+	return func(c *clientConfig) {
+		if maxRetries < 0 {
+			maxRetries = 0
+		}
+		c.maxRetries = maxRetries
+	}
+}
+
+// WithAutoIdempotencyKey toggles automatic Idempotency-Key generation on mutating POST requests.
+func WithAutoIdempotencyKey(enabled bool) Option {
+	return func(c *clientConfig) {
+		c.autoIdempotencySet = true
+		c.autoIdempotencyKey = enabled
+	}
+}
+
+// WithRetryBaseDelay sets the base backoff delay when Retry-After is absent.
+func WithRetryBaseDelay(delay time.Duration) Option {
+	return func(c *clientConfig) {
+		if delay < 0 {
+			delay = 0
+		}
+		c.retryBaseDelay = delay
+	}
+}
+
 // Client is a concurrency-safe HTTP client for the FileFairy REST API.
 type Client struct {
-	baseURL       string
-	baseURI       *url.URL
-	baseOrigin    string
-	authorization string
-	timeout       time.Duration
-	httpClient    *http.Client
+	baseURL                string
+	baseURI                *url.URL
+	baseOrigin             string
+	authorization          string
+	timeout                time.Duration
+	httpClient             *http.Client
+	maxRetries             int
+	autoIdempotencyKey     bool
+	retryBaseDelay         time.Duration
+	lastIdempotentReplayed atomic.Bool
+}
+
+// LastIdempotentReplayed reports whether the most recent API response carried Idempotent-Replayed: true.
+func (c *Client) LastIdempotentReplayed() bool {
+	return c.lastIdempotentReplayed.Load()
 }
 
 // NewClient constructs a FileFairy API client.
@@ -105,8 +159,9 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 		return nil, errors.New("filefairy: Client needs an API key")
 	}
 	cfg := clientConfig{
-		baseURL: DefaultBaseURL,
-		timeout: DefaultTimeout,
+		baseURL:        DefaultBaseURL,
+		timeout:        DefaultTimeout,
+		retryBaseDelay: DefaultRetryBaseDelay,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -142,13 +197,20 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 			},
 		}
 	}
+	autoIdem := cfg.maxRetries > 0
+	if cfg.autoIdempotencySet {
+		autoIdem = cfg.autoIdempotencyKey
+	}
 	return &Client{
-		baseURL:       cleanBase,
-		baseURI:       parsedBase,
-		baseOrigin:    baseOrigin,
-		authorization: "Bearer " + trimmedKey,
-		timeout:       timeout,
-		httpClient:    hc,
+		baseURL:            cleanBase,
+		baseURI:            parsedBase,
+		baseOrigin:         baseOrigin,
+		authorization:      "Bearer " + trimmedKey,
+		timeout:            timeout,
+		httpClient:         hc,
+		maxRetries:         cfg.maxRetries,
+		autoIdempotencyKey: autoIdem,
+		retryBaseDelay:     cfg.retryBaseDelay,
 	}, nil
 }
 
@@ -199,9 +261,10 @@ type WaitForJobOptions struct {
 
 // RotateWebhookSecretParams configures POST /api/v1/webhooks/secrets/rotate.
 type RotateWebhookSecretParams struct {
-	EndpointID   string `json:"endpointId,omitempty"`
-	APIKeyID     string `json:"apiKeyId,omitempty"`
-	GraceSeconds int    `json:"graceSeconds,omitempty"`
+	EndpointID     string `json:"endpointId,omitempty"`
+	APIKeyID       string `json:"apiKeyId,omitempty"`
+	GraceSeconds   int    `json:"graceSeconds,omitempty"`
+	IdempotencyKey string `json:"-"`
 }
 
 // Convert converts a file synchronously or asynchronously (HTTP 202).
@@ -221,8 +284,8 @@ func (c *Client) Convert(ctx context.Context, params UploadParams) (*ConvertResu
 	if params.RespondAsync {
 		headers["Prefer"] = "respond-async"
 	}
-	if params.IdempotencyKey != "" {
-		headers["Idempotency-Key"] = params.IdempotencyKey
+	if resolvedKey := c.resolveIdempotencyKey(params.IdempotencyKey); resolvedKey != "" {
+		headers["Idempotency-Key"] = resolvedKey
 	}
 	status, rawResp, _, err := c.doAuthorized(ctx, http.MethodPost, endpoint, headers, bytes.NewReader(body))
 	if err != nil {
@@ -272,8 +335,8 @@ func (c *Client) CreateJob(ctx context.Context, params UploadParams) (*JobRef, e
 			payload["webhookSecret"] = params.WebhookSecret
 		}
 		headers := map[string]string{}
-		if params.IdempotencyKey != "" {
-			headers["Idempotency-Key"] = params.IdempotencyKey
+		if resolvedKey := c.resolveIdempotencyKey(params.IdempotencyKey); resolvedKey != "" {
+			headers["Idempotency-Key"] = resolvedKey
 		}
 		data, err := c.jsonRequest(ctx, http.MethodPost, "/api/v1/jobs", payload, headers)
 		if err != nil {
@@ -289,8 +352,8 @@ func (c *Client) CreateJob(ctx context.Context, params UploadParams) (*JobRef, e
 		return nil, err
 	}
 	headers := map[string]string{"Content-Type": contentType}
-	if params.IdempotencyKey != "" {
-		headers["Idempotency-Key"] = params.IdempotencyKey
+	if resolvedKey := c.resolveIdempotencyKey(params.IdempotencyKey); resolvedKey != "" {
+		headers["Idempotency-Key"] = resolvedKey
 	}
 	status, rawResp, _, err := c.doAuthorized(ctx, http.MethodPost, "/api/v1/jobs", headers, bytes.NewReader(body))
 	if err != nil {
@@ -338,8 +401,8 @@ func (c *Client) CreateGraphJob(ctx context.Context, params CreateGraphJobParams
 		payload["webhookSecret"] = params.WebhookSecret
 	}
 	headers := map[string]string{}
-	if params.IdempotencyKey != "" {
-		headers["Idempotency-Key"] = params.IdempotencyKey
+	if resolvedKey := c.resolveIdempotencyKey(params.IdempotencyKey); resolvedKey != "" {
+		headers["Idempotency-Key"] = resolvedKey
 	}
 	data, err := c.jsonRequest(ctx, http.MethodPost, "/api/v1/jobs", payload, headers)
 	if err != nil {
@@ -480,10 +543,10 @@ func (c *Client) DownloadStream(ctx context.Context, downloadURL string) (io.Rea
 }
 
 func (c *Client) RotateWebhookSecret(ctx context.Context, params RotateWebhookSecretParams) (map[string]any, error) {
-	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/webhooks/secrets/rotate", params, nil)
+	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/webhooks/secrets/rotate", params, c.idempotencyHeaders(params.IdempotencyKey))
 }
 
-func (c *Client) CreateCredential(ctx context.Context, providerType string, credentials map[string]any, name string, ttlSeconds int) (map[string]any, error) {
+func (c *Client) CreateCredential(ctx context.Context, providerType string, credentials map[string]any, name string, ttlSeconds int, idempotencyKey ...string) (map[string]any, error) {
 	payload := map[string]any{
 		"providerType": providerType,
 		"credentials":  credentials,
@@ -494,7 +557,7 @@ func (c *Client) CreateCredential(ctx context.Context, providerType string, cred
 	if ttlSeconds > 0 {
 		payload["ttlSeconds"] = ttlSeconds
 	}
-	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/storage/credentials", payload, nil)
+	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/storage/credentials", payload, c.idempotencyHeaders(firstString(idempotencyKey)))
 }
 
 func (c *Client) ListCredentials(ctx context.Context) (map[string]any, error) {
@@ -505,8 +568,8 @@ func (c *Client) DeleteCredential(ctx context.Context, id string) error {
 	return c.deleteRequest(ctx, "/api/v1/storage/credentials/"+url.PathEscape(id))
 }
 
-func (c *Client) CreatePreset(ctx context.Context, payload map[string]any) (map[string]any, error) {
-	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/presets", payload, nil)
+func (c *Client) CreatePreset(ctx context.Context, payload map[string]any, idempotencyKey ...string) (map[string]any, error) {
+	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/presets", payload, c.idempotencyHeaders(firstString(idempotencyKey)))
 }
 
 func (c *Client) ListPresets(ctx context.Context) (map[string]any, error) {
@@ -525,8 +588,8 @@ func (c *Client) DeletePreset(ctx context.Context, id string) error {
 	return c.deleteRequest(ctx, "/api/v1/presets/"+url.PathEscape(id))
 }
 
-func (c *Client) CreateWatchedSource(ctx context.Context, payload map[string]any) (map[string]any, error) {
-	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/watched-sources", payload, nil)
+func (c *Client) CreateWatchedSource(ctx context.Context, payload map[string]any, idempotencyKey ...string) (map[string]any, error) {
+	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/watched-sources", payload, c.idempotencyHeaders(firstString(idempotencyKey)))
 }
 
 func (c *Client) ListWatchedSources(ctx context.Context) (map[string]any, error) {
@@ -553,8 +616,8 @@ func (c *Client) ListSignedURLs(ctx context.Context) (map[string]any, error) {
 	return c.jsonRequest(ctx, http.MethodGet, "/api/v1/signed-urls", nil, nil)
 }
 
-func (c *Client) CreateSignedURL(ctx context.Context, payload map[string]any) (map[string]any, error) {
-	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/signed-urls", payload, nil)
+func (c *Client) CreateSignedURL(ctx context.Context, payload map[string]any, idempotencyKey ...string) (map[string]any, error) {
+	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/signed-urls", payload, c.idempotencyHeaders(firstString(idempotencyKey)))
 }
 
 func (c *Client) DeleteSignedURL(ctx context.Context, id string) error {
@@ -565,12 +628,12 @@ func (c *Client) ListSandboxHashes(ctx context.Context) (map[string]any, error) 
 	return c.jsonRequest(ctx, http.MethodGet, "/api/v1/sandbox/hashes", nil, nil)
 }
 
-func (c *Client) RegisterSandboxHash(ctx context.Context, fileHash, label string) (map[string]any, error) {
+func (c *Client) RegisterSandboxHash(ctx context.Context, fileHash, label string, idempotencyKey ...string) (map[string]any, error) {
 	payload := map[string]any{"hash": fileHash}
 	if label != "" {
 		payload["label"] = label
 	}
-	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/sandbox/hashes", payload, nil)
+	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/sandbox/hashes", payload, c.idempotencyHeaders(firstString(idempotencyKey)))
 }
 
 func (c *Client) DeleteSandboxHash(ctx context.Context, fileHash string) error {
@@ -648,29 +711,156 @@ func (c *Client) doAuthorized(ctx context.Context, method, path string, headers 
 	return c.doAuthorizedWithClient(ctx, c.httpClient, method, path, headers, body)
 }
 
+func firstString(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
+}
+
+func generateIdempotencyKey() string {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		return hex.EncodeToString(buf[:])
+	}
+	return fmt.Sprintf("idem_%d", time.Now().UnixNano())
+}
+
+func (c *Client) resolveIdempotencyKey(explicit string) string {
+	trimmed := strings.TrimSpace(explicit)
+	if trimmed != "" {
+		return trimmed
+	}
+	if c.autoIdempotencyKey {
+		return generateIdempotencyKey()
+	}
+	return ""
+}
+
+func (c *Client) idempotencyHeaders(explicit string) map[string]string {
+	key := c.resolveIdempotencyKey(explicit)
+	if key == "" {
+		return nil
+	}
+	return map[string]string{"Idempotency-Key": key}
+}
+
+func (c *Client) parseRetryAfter(header http.Header, attempt int) time.Duration {
+	if header != nil {
+		raw := strings.TrimSpace(header.Get("Retry-After"))
+		if raw != "" {
+			if secs, err := strconv.Atoi(raw); err == nil {
+				if secs < 0 {
+					secs = 0
+				}
+				d := time.Duration(secs) * time.Second
+				if d > MaxRetryDelay {
+					return MaxRetryDelay
+				}
+				return d
+			}
+			if parsed, err := http.ParseTime(raw); err == nil {
+				d := time.Until(parsed)
+				if d < 0 {
+					d = 0
+				}
+				if d > MaxRetryDelay {
+					return MaxRetryDelay
+				}
+				return d
+			}
+		}
+	}
+	shift := attempt
+	if shift > 10 {
+		shift = 10
+	}
+	d := c.retryBaseDelay * time.Duration(1<<shift)
+	if d > MaxRetryDelay {
+		return MaxRetryDelay
+	}
+	return d
+}
+
 func (c *Client) doAuthorizedWithClient(ctx context.Context, hc *http.Client, method, path string, headers map[string]string, body io.Reader) (int, []byte, http.Header, error) {
 	target, err := c.resolveURL(path)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
-	if err != nil {
-		return 0, nil, nil, err
+	hasIdempotency := headers != nil && strings.TrimSpace(headers["Idempotency-Key"]) != ""
+	retryable := c.maxRetries > 0 && (strings.EqualFold(method, http.MethodGet) || hasIdempotency)
+	var bodyBytes []byte
+	if body != nil && retryable {
+		bodyBytes, err = io.ReadAll(body)
+		if err != nil {
+			return 0, nil, nil, err
+		}
 	}
-	req.Header.Set("Authorization", c.authorization)
-	for k, v := range headers {
-		req.Header.Set(k, v)
+	attempts := 1
+	if retryable {
+		attempts = c.maxRetries + 1
 	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return 0, nil, nil, err
+	for attempt := 0; attempt < attempts; attempt++ {
+		var reqBody io.Reader
+		if retryable && body != nil {
+			reqBody = bytes.NewReader(bodyBytes)
+		} else {
+			reqBody = body
+		}
+		req, err := http.NewRequestWithContext(ctx, method, target.String(), reqBody)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		req.Header.Set("Authorization", c.authorization)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			if !retryable || attempt+1 >= attempts || ctx.Err() != nil {
+				return 0, nil, nil, err
+			}
+			delay := c.parseRetryAfter(nil, attempt)
+			if delay > 0 {
+				select {
+				case <-ctx.Done():
+					return 0, nil, nil, ctx.Err()
+				case <-time.After(delay):
+				}
+			}
+			continue
+		}
+		rawResp, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		c.lastIdempotentReplayed.Store(strings.EqualFold(strings.TrimSpace(resp.Header.Get("Idempotent-Replayed")), "true"))
+		if readErr != nil {
+			if !retryable || attempt+1 >= attempts || ctx.Err() != nil {
+				return resp.StatusCode, nil, resp.Header, readErr
+			}
+			delay := c.parseRetryAfter(nil, attempt)
+			if delay > 0 {
+				select {
+				case <-ctx.Done():
+					return 0, nil, nil, ctx.Err()
+				case <-time.After(delay):
+				}
+			}
+			continue
+		}
+		_, isRetryableStatus := retryableHTTPStatuses[resp.StatusCode]
+		if !retryable || resp.StatusCode < 400 || !isRetryableStatus || attempt+1 >= attempts {
+			return resp.StatusCode, rawResp, resp.Header, nil
+		}
+		delay := c.parseRetryAfter(resp.Header, attempt)
+		if delay > 0 {
+			select {
+			case <-ctx.Done():
+				return 0, nil, nil, ctx.Err()
+			case <-time.After(delay):
+			}
+		}
 	}
-	defer resp.Body.Close()
-	rawResp, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return resp.StatusCode, nil, resp.Header, err
-	}
-	return resp.StatusCode, rawResp, resp.Header, nil
+	return 0, nil, nil, errors.New("filefairy: unreachable retry exit")
 }
 
 func (c *Client) resolveURL(pathOrURL string) (*url.URL, error) {

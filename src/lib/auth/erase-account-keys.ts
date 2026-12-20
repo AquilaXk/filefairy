@@ -151,6 +151,32 @@ function addQueueIndexCandidates(candidates: Set<string>, prefix: string, userId
   }
 }
 
+function addQuotaAndCreditCandidates(
+  candidates: Set<string>,
+  prefix: string,
+  tenantPrefix: string,
+  userId: string,
+  periodEnd?: number
+): void {
+  const windows = quotaWindowKeys(periodEnd);
+  for (const ledgerPrefix of new Set([prefix, tenantPrefix])) {
+    candidates.add(`${ledgerPrefix}usage:{${userId}}`);
+    candidates.add(`${ledgerPrefix}sync_slots:{${userId}}`);
+    for (const windowKey of windows) {
+      candidates.add(`${ledgerPrefix}usage:{${userId}}:${windowKey}`);
+      candidates.add(`${ledgerPrefix}leases:{${userId}}:${windowKey}`);
+      candidates.add(`${ledgerPrefix}held:{${userId}}:${windowKey}`);
+      candidates.add(`${ledgerPrefix}limits:{${userId}}:${windowKey}`);
+    }
+    for (const suffix of ['', ':plist', ':pholds', ':debt', ':hold', ':log', ':txns', ':adj']) {
+      candidates.add(`${ledgerPrefix}credits:{${userId}}${suffix}`);
+    }
+    for (const suffix of ['', ':qlist', ':qholds']) {
+      candidates.add(`${ledgerPrefix}promo:{${userId}}${suffix}`);
+    }
+  }
+}
+
 export async function accountTaggedKeys(userId: string, context: TaggedKeyContext = {}): Promise<string[]> {
   const client = redisKeyStore.getRedisClient();
   if (!client) return [];
@@ -177,19 +203,8 @@ export async function accountTaggedKeys(userId: string, context: TaggedKeyContex
     candidates.add(`${prefix}user_file:{${userId}}:${file.id}`);
   }
 
-  candidates.add(`${prefix}usage:{${userId}}`);
-  for (const windowKey of quotaWindowKeys(context.periodEnd)) {
-    candidates.add(`${prefix}usage:{${userId}}:${windowKey}`);
-    candidates.add(`${prefix}leases:{${userId}}:${windowKey}`);
-    candidates.add(`${prefix}held:{${userId}}:${windowKey}`);
-    candidates.add(`${prefix}limits:{${userId}}:${windowKey}`);
-  }
-  for (const suffix of ['', ':plist', ':pholds', ':debt', ':hold', ':log', ':txns', ':adj']) {
-    candidates.add(`${prefix}credits:{${userId}}${suffix}`);
-  }
-  for (const suffix of ['', ':qlist', ':qholds']) {
-    candidates.add(`${prefix}promo:{${userId}}${suffix}`);
-  }
+  const tenantPrefix = typeof redisKeyStore.getTenantPrefix === 'function' ? redisKeyStore.getTenantPrefix() : prefix;
+  addQuotaAndCreditCandidates(candidates, prefix, tenantPrefix, userId, context.periodEnd);
 
   await addUploadBudgetCandidates(candidates, maybeClient, prefix, userId, context);
 

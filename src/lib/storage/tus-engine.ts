@@ -43,57 +43,30 @@ import {
 export { MAX_REDIS_STAGED_TTL_SECONDS, MAX_TOTAL_REDIS_STAGED_BYTES, type RedisTusSessionStoreOptions };
 
 export class TusOffsetMismatchError extends Error {
-  constructor(public readonly expectedOffset: number) {
-    super(`Upload-Offset mismatch. Expected offset is ${expectedOffset}`);
-    this.name = 'TusOffsetMismatchError';
-  }
+  constructor(public readonly expectedOffset: number) { super(`Upload-Offset mismatch. Expected offset is ${expectedOffset}`); this.name = 'TusOffsetMismatchError'; }
 }
-
 export class TusChecksumMismatchError extends Error {
-  constructor() {
-    super('The checksum for the uploaded chunk did not match the provided Upload-Checksum');
-    this.name = 'TusChecksumMismatchError';
-  }
+  constructor() { super('The checksum for the uploaded chunk did not match the provided Upload-Checksum'); this.name = 'TusChecksumMismatchError'; }
 }
-
 export class TusInvalidChecksumHeaderError extends Error {
-  constructor(message: string = 'Invalid Upload-Checksum header format') {
-    super(message);
-    this.name = 'TusInvalidChecksumHeaderError';
-  }
+  constructor(message: string = 'Invalid Upload-Checksum header format') { super(message); this.name = 'TusInvalidChecksumHeaderError'; }
 }
-
 export class TusUnsupportedChecksumAlgorithmError extends Error {
-  constructor(algo: string) {
-    super(`Unsupported checksum algorithm "${algo}". Only "sha256" is supported.`);
-    this.name = 'TusUnsupportedChecksumAlgorithmError';
-  }
+  constructor(algo: string) { super(`Unsupported checksum algorithm "${algo}". Only "sha256" is supported.`); this.name = 'TusUnsupportedChecksumAlgorithmError'; }
 }
-
 export class TusUploadExceededLengthError extends Error {
-  constructor(exceededBytes: number, uploadLength: number) {
-    super(`Uploaded bytes (${exceededBytes}) exceed declared Upload-Length (${uploadLength})`);
-    this.name = 'TusUploadExceededLengthError';
-  }
+  constructor(exceededBytes: number, uploadLength: number) { super(`Uploaded bytes (${exceededBytes}) exceed declared Upload-Length (${uploadLength})`); this.name = 'TusUploadExceededLengthError'; }
 }
-
 /**
  * The completed upload was stored but its record could not be written, so it was removed again. A store the upload needs is
  * unavailable for now: the routes answer it as a storage error (503 with `Retry-After`), and the last chunk may be sent again.
  */
 export class TusUploadNotRecordedError extends StorageServiceError {
-  constructor(cause: unknown) {
-    super('The upload could not be recorded.', 'retention', { retryable: true }, cause);
-    this.name = 'TusUploadNotRecordedError';
-  }
+  constructor(cause: unknown) { super('The upload could not be recorded.', 'retention', { retryable: true }, cause); this.name = 'TusUploadNotRecordedError'; }
 }
-
 /** The metadata sent when creating an upload cannot be accepted (for example a content type that is not a header value). */
 export class TusInvalidMetadataError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'TusInvalidMetadataError';
-  }
+  constructor(message: string) { super(message); this.name = 'TusInvalidMetadataError'; }
 }
 
 /** Exactly the ids createSession generates: `tus_<epoch ms>_<16 hex digits>`. */
@@ -173,7 +146,7 @@ export interface TusSessionStore {
   peekSession?(id: string): Promise<TusSession | null>;
   deleteSession(id: string): Promise<boolean>;
   /** Serializes concurrent operations on `id` across distributed API replicas when backed by Redis. */
-  withSessionLock?<T>(id: string, fn: () => Promise<T>): Promise<T>;
+  withSessionLock?<T>(id: string, fn: (lockSignal: AbortSignal) => Promise<T>): Promise<T>;
   /** Persists staged chunk bytes (`[0, newOffset)`) for cross-replica TUS resumption before finalization. */
   syncStagedBytes?(id: string, binPath: string, previousOffset: number, newOffset: number, ttlSeconds: number): Promise<void>;
   /** Replaces staged tail bytes (`< TUS_REMOTE_PART_BYTES`) after flushing completed S3 multipart parts. */
@@ -261,12 +234,12 @@ export class RedisTusSessionStore implements TusSessionStore {
 
   private readonly remoteExpiryKey = 'tus:remote_expiry';
 
-  async withSessionLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  async withSessionLock<T>(id: string, fn: (lockSignal: AbortSignal) => Promise<T>): Promise<T> {
     if (
       typeof (this.redis as { set?: unknown }).set !== 'function' ||
       typeof (this.redis as { eval?: unknown }).eval !== 'function'
     ) {
-      return fn();
+      return fn(new AbortController().signal);
     }
     const key = this.lockKey(id);
     const token = crypto.randomBytes(16).toString('hex');
@@ -287,13 +260,34 @@ export class RedisTusSessionStore implements TusSessionStore {
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
 
+    const lockAbort = new AbortController();
+    const abortLockLost = (cause?: unknown) => {
+      if (lockAbort.signal.aborted) return;
+      lockAbort.abort(
+        new StorageServiceError(
+          `Lost distributed TUS session lock for "${id}" during upload`,
+          'tus',
+          { retryable: true },
+          cause
+        )
+      );
+      clearInterval(renewTimer);
+    };
+
     const renewTimer = setInterval(() => {
-      void this.redis.eval(TUS_RENEW_LOCK_LUA, 1, key, token, String(TUS_LOCK_TTL_MS)).catch(() => undefined);
+      void this.redis
+        .eval(TUS_RENEW_LOCK_LUA, 1, key, token, String(TUS_LOCK_TTL_MS))
+        .then(
+          (renewed) => {
+            if (Number(renewed) !== 1) abortLockLost();
+          },
+          (err: unknown) => abortLockLost(err)
+        );
     }, TUS_LOCK_RENEW_MS);
     if (typeof renewTimer.unref === 'function') renewTimer.unref();
 
     try {
-      return await fn();
+      return await fn(lockAbort.signal);
     } finally {
       clearInterval(renewTimer);
       await this.redis.eval(TUS_RELEASE_LOCK_LUA, 1, key, token).catch(() => undefined);
@@ -1073,13 +1067,13 @@ export class TusEngine {
     return session;
   }
 
-  private async runSessionExclusive<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  private async runSessionExclusive<T>(id: string, fn: (lockSignal: AbortSignal) => Promise<T>): Promise<T> {
     return this.lockManager.runExclusive(id, async () => {
       const store = this.sessionStore;
       if (store.withSessionLock) {
         return store.withSessionLock(id, fn);
       }
-      return fn();
+      return fn(new AbortController().signal);
     });
   }
 
@@ -1177,8 +1171,9 @@ export class TusEngine {
     isRemoteMultipart: boolean;
     stream: NodeJS.ReadableStream | ReadableStream<Uint8Array>;
     checksumHeader?: string | null;
+    lockSignal?: AbortSignal;
   }): Promise<number> {
-    const { session, binPath, clientOffset, expectedLocalTailOffset, initialFlushed, isRemoteMultipart, stream, checksumHeader } = params;
+    const { session, binPath, clientOffset, expectedLocalTailOffset, initialFlushed, isRemoteMultipart, stream, checksumHeader, lockSignal } = params;
     const existingProbe = session.headerProbeBase64 ? Buffer.from(session.headerProbeBase64, 'base64') : Buffer.alloc(0);
     const probeChunks: Buffer[] = existingProbe.length > 0 ? [existingProbe] : [];
     let probeLength = existingProbe.length;
@@ -1217,10 +1212,16 @@ export class TusEngine {
     });
 
     try {
-      await pipeline(toNodeReadable(stream), passThrough, fs.createWriteStream(binPath, { flags: 'a' }));
+      await pipeline(
+        toNodeReadable(stream),
+        passThrough,
+        fs.createWriteStream(binPath, { flags: 'a' }),
+        lockSignal ? { signal: lockSignal } : undefined
+      );
     } catch (err) {
       rollbackChunk(binPath, expectedLocalTailOffset);
       if (limitExceeded) throw new TusUploadExceededLengthError(clientOffset + chunkBytes, session.uploadLength);
+      if (lockSignal?.aborted) throw lockSignal.reason;
       throw err;
     }
 
@@ -1362,7 +1363,8 @@ export class TusEngine {
     stream: NodeJS.ReadableStream | ReadableStream<Uint8Array>,
     checksumHeader?: string | null
   ): Promise<AppendChunkResult> {
-    return this.runSessionExclusive(id, async () => {
+    return this.runSessionExclusive(id, async (lockSignal) => {
+      lockSignal.throwIfAborted();
       this.ensureDirectory();
       const session = await this.getSession(id);
       if (!session) throw new TusNotFoundError(id);
@@ -1376,7 +1378,9 @@ export class TusEngine {
       const savedHeaderProbe = session.headerProbeBase64;
 
       await this.ensureStagedTailReady({ id, session, infoPath, binPath, expectedLocalTailOffset, initialFlushed, isRemoteMultipart });
-      const chunkBytes = await this.streamChunkToStaging({ session, binPath, clientOffset, expectedLocalTailOffset, initialFlushed, isRemoteMultipart, stream, checksumHeader });
+      lockSignal.throwIfAborted();
+      const chunkBytes = await this.streamChunkToStaging({ session, binPath, clientOffset, expectedLocalTailOffset, initialFlushed, isRemoteMultipart, stream, checksumHeader, lockSignal });
+      lockSignal.throwIfAborted();
 
       const newOffset = clientOffset + chunkBytes;
       const newTailBytes = expectedLocalTailOffset + chunkBytes;
@@ -1396,6 +1400,7 @@ export class TusEngine {
       } else {
         session.uploadOffset = newOffset;
       }
+      lockSignal.throwIfAborted();
       const alreadyPersistedExactFlush = isRemoteMultipart && session.remoteFlushedBytes === newOffset;
       if (!isComplete && !alreadyPersistedExactFlush) {
         await this.persistIncompleteChunk({ id, session, infoPath, binPath, clientOffset, expectedLocalTailOffset, newOffset, isRemoteMultipart, savedHeaderProbe });

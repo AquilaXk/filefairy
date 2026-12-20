@@ -11,6 +11,7 @@ import {
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { readBoundedJson } from '@/lib/api/json-body-bounds';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
+import { respondOnce } from '@/lib/api/with-idempotency';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 
 export const dynamic = 'force-dynamic';
@@ -92,36 +93,31 @@ export async function POST(req: NextRequest) {
   }
 
   const body = read.value as Record<string, unknown>;
-  try {
-    const entry = await sandboxHashStore.registerHash(auth.user.id, body.hash, body.label);
-    return withRateLimitHeaders(
-      withSandboxHeader(NextResponse.json({ success: true, entry }, { status: 201 }), auth.sandbox),
-      auth.rateLimit
-    );
-  } catch (err) {
-    if (err instanceof SandboxHashValidationError) {
-      return withRateLimitHeaders(
-        withSandboxHeader(
-          createProblemDetailsResponse(400, err.message, instanceUri, 'Bad Request', undefined, undefined, [
+  const userId = auth.user.id;
+  const response = await respondOnce(
+    req,
+    userId,
+    instanceUri,
+    async () => {
+      try {
+        const entry = await sandboxHashStore.registerHash(userId, body.hash, body.label);
+        return NextResponse.json({ success: true, entry }, { status: 201 });
+      } catch (err) {
+        if (err instanceof SandboxHashValidationError) {
+          return createProblemDetailsResponse(400, err.message, instanceUri, 'Bad Request', undefined, undefined, [
             { name: 'hash', reason: err.message },
-          ]),
-          auth.sandbox
-        ),
-        auth.rateLimit
-      );
-    }
-    if (err instanceof SandboxHashLimitError) {
-      return withRateLimitHeaders(
-        withSandboxHeader(createProblemDetailsResponse(409, err.message, instanceUri, 'Conflict'), auth.sandbox),
-        auth.rateLimit
-      );
-    }
-    if (err instanceof AuthStoreUnavailableError) {
-      return withRateLimitHeaders(
-        createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable'),
-        auth.rateLimit
-      );
-    }
-    throw err;
-  }
+          ]);
+        }
+        if (err instanceof SandboxHashLimitError) {
+          return createProblemDetailsResponse(409, err.message, instanceUri, 'Conflict');
+        }
+        if (err instanceof AuthStoreUnavailableError) {
+          return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
+        }
+        throw err;
+      }
+    },
+    { parsedBody: read.value, afterFailedRecord: 'release' }
+  );
+  return withRateLimitHeaders(withSandboxHeader(response, auth.sandbox), auth.rateLimit);
 }

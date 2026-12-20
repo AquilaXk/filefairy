@@ -18,6 +18,8 @@ export interface SubscriptionRecord {
   cancelAt?: number;
   /** When the newest event applied to this record happened at the provider; an older event is not applied. */
   eventAt: number;
+  /** Provider event id of the newest event applied to this record (used as a same-millisecond tie-breaker). */
+  eventId?: string;
 }
 
 /** One event of the provider, reduced to what changes a subscription. */
@@ -147,6 +149,12 @@ export interface BillingProvider {
    * change is when the provider last updated the subscription. A page that cannot be read in time throws.
    */
   listSubscriptions(options: { perPage: number; signal: AbortSignal }): AsyncGenerator<ListedSubscription[], void, void>;
+  /**
+   * Fetches one subscription by id from the provider to confirm whether a subscription absent from a paginated list was truly
+   * removed. Returns the mapped subscription when present, `null` when confirmed absent (404), or `'unavailable'` when the
+   * underlying client does not implement single-record lookup.
+   */
+  getSubscription?(subscriptionId: string, signal: AbortSignal): Promise<ListedSubscription | null | 'unavailable'>;
   /** A link for the subscriber to update the payment method and to cancel. */
   createPortalLink(subscription: SubscriptionRecord): Promise<{ url: string; cancelUrl?: string }>;
   /** Cancels a recurring subscription immediately at the payment provider before the account is erased. */

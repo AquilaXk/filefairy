@@ -13,6 +13,7 @@ import {
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { MAX_STORAGE_CREDENTIAL_JSON_BYTES, MAX_STORAGE_CREDENTIAL_NAME_LENGTH } from '@/lib/api/field-limits';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
+import { respondOnce } from '@/lib/api/with-idempotency';
 import { refuseUnavailableStorageProvider } from '@/lib/api/byos-provider-guard';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 
@@ -52,7 +53,7 @@ export async function POST(req: NextRequest) {
   return withRateLimitHeaders(await postCredentialsAuthorized(req, instanceUri, auth.user.id), auth.rateLimit);
 }
 
-async function postCredentialsAuthorized(req: NextRequest, instanceUri: string, userId: string): Promise<NextResponse> {
+async function postCredentialsAuthorized(req: NextRequest, instanceUri: string, userId: string): Promise<Response> {
 
   let rawBody: unknown;
   try {
@@ -152,40 +153,48 @@ async function postCredentialsAuthorized(req: NextRequest, instanceUri: string, 
     return unclassifiedFailure(err, 'Failed to register credentials.', instanceUri);
   }
 
-  try {
-    const credentialRef = await credentialsVault.store(userId, credentials, {
-      name,
-      ttlSeconds,
-    });
+  return respondOnce(
+    req,
+    userId,
+    instanceUri,
+    async () => {
+      try {
+        const credentialRef = await credentialsVault.store(userId, credentials, {
+          name,
+          ttlSeconds,
+        });
 
-    return NextResponse.json(
-      {
-        success: true,
-        credentialRef,
-        providerType,
-        name,
-        expiresAt: ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined,
-      },
-      { status: 201 }
-    );
-  } catch (err: unknown) {
-    if (err instanceof CredentialsVaultLimitError) {
-      return createProblemDetailsResponse(
-        HTTP_CONFLICT,
-        err.message,
-        instanceUri,
-        'Storage Credential Limit Reached',
-        BYOS_CREDENTIAL_LIMIT_TYPE,
-        undefined,
-        undefined,
-        { code: 'storage_credential_limit_reached' }
-      );
-    }
-    if (err instanceof CredentialsVaultPersistenceError) {
-      return createProblemDetailsResponse(503, err.message, instanceUri);
-    }
-    return unclassifiedFailure(err, 'Failed to register credentials.', instanceUri);
-  }
+        return NextResponse.json(
+          {
+            success: true,
+            credentialRef,
+            providerType,
+            name,
+            expiresAt: ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined,
+          },
+          { status: 201 }
+        );
+      } catch (err: unknown) {
+        if (err instanceof CredentialsVaultLimitError) {
+          return createProblemDetailsResponse(
+            HTTP_CONFLICT,
+            err.message,
+            instanceUri,
+            'Storage Credential Limit Reached',
+            BYOS_CREDENTIAL_LIMIT_TYPE,
+            undefined,
+            undefined,
+            { code: 'storage_credential_limit_reached' }
+          );
+        }
+        if (err instanceof CredentialsVaultPersistenceError) {
+          return createProblemDetailsResponse(503, err.message, instanceUri);
+        }
+        return unclassifiedFailure(err, 'Failed to register credentials.', instanceUri);
+      }
+    },
+    { parsedBody: rawBody, afterFailedRecord: 'keep-lock' }
+  );
 }
 
 export async function GET(req: NextRequest) {

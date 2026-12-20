@@ -117,6 +117,35 @@ function* iterMultipartPartNumbers(
   }
 }
 
+const RETRYABLE_HTTP_STATUSES = new Set([409, 429, 502, 503, 504]);
+const DEFAULT_RETRY_BASE_DELAY_MS = 250;
+const MAX_RETRY_DELAY_MS = 30_000;
+
+function generateIdempotencyKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function parseRetryAfterMs(headerValue: string | null | undefined, attempt: number, baseDelayMs: number): number {
+  if (headerValue) {
+    const trimmed = headerValue.trim();
+    if (/^\d+$/.test(trimmed)) {
+      return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, Number.parseInt(trimmed, 10) * 1000));
+    }
+    const parsedDate = Date.parse(trimmed);
+    if (!Number.isNaN(parsedDate)) {
+      return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, parsedDate - Date.now()));
+    }
+  }
+  return Math.min(MAX_RETRY_DELAY_MS, baseDelayMs * 2 ** attempt);
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export interface FileFairyClientConfig {
   apiKey: string;
   baseUrl?: string;
@@ -124,6 +153,12 @@ export interface FileFairyClientConfig {
   timeoutMs?: number;
   /** A replacement for the global fetch, for tests or a proxy. */
   fetch?: typeof fetch;
+  /** Maximum automatic retries on transient 409/429/502/503/504 responses and network errors (default 0). */
+  maxRetries?: number;
+  /** Automatically generate an Idempotency-Key on mutating POST requests when omitted (automatically enabled when maxRetries > 0). */
+  autoIdempotencyKey?: boolean;
+  /** Base delay in ms for exponential backoff retries when Retry-After is absent (default 250). */
+  retryBaseDelayMs?: number;
 }
 
 export interface UploadParams {
@@ -191,6 +226,10 @@ export class FileFairyClient {
   private readonly authorization: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly maxRetries: number;
+  private readonly autoIdempotencyKey: boolean;
+  private readonly retryBaseDelayMs: number;
+  private _lastIdempotentReplayed = false;
 
   constructor(config: FileFairyClientConfig) {
     const apiKey = config.apiKey?.trim();
@@ -200,11 +239,69 @@ export class FileFairyClient {
     this.authorization = `Bearer ${apiKey}`;
     this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.fetchImpl = config.fetch ?? fetch;
+    this.maxRetries = Math.max(0, Math.floor(config.maxRetries ?? 0));
+    this.autoIdempotencyKey = config.autoIdempotencyKey ?? this.maxRetries > 0;
+    this.retryBaseDelayMs = Math.max(0, config.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS);
     this.api = createClient<paths>({
       baseUrl: this.baseUrl,
       headers: { Authorization: this.authorization },
-      fetch: (request) => this.fetchImpl(request, { signal: AbortSignal.timeout(this.timeoutMs) }),
+      fetch: (request) => this.fetchRequestWithRetry(request),
     });
+  }
+
+  /** Whether the most recent API response carried `Idempotent-Replayed: true`. */
+  get lastIdempotentReplayed(): boolean {
+    return this._lastIdempotentReplayed;
+  }
+
+  private resolveIdempotencyKey(explicit?: string): string | undefined {
+    if (explicit && explicit.trim().length > 0) return explicit.trim();
+    return this.autoIdempotencyKey ? generateIdempotencyKey() : undefined;
+  }
+
+  private recordReplayHeader(res: Response): Response {
+    this._lastIdempotentReplayed = res.headers?.get?.('idempotent-replayed')?.toLowerCase() === 'true';
+    return res;
+  }
+
+  private async fetchRequestWithRetry(request: Request): Promise<Response> {
+    const canRetry = this.maxRetries > 0 && (request.method === 'GET' || request.headers.has('Idempotency-Key'));
+    for (let attempt = 0; ; attempt++) {
+      const attemptReq = canRetry && attempt < this.maxRetries ? request.clone() : request;
+      try {
+        const res = this.recordReplayHeader(await this.fetchImpl(attemptReq, { signal: AbortSignal.timeout(this.timeoutMs) }));
+        if (!canRetry || res.ok || !RETRYABLE_HTTP_STATUSES.has(res.status) || attempt >= this.maxRetries) {
+          return res;
+        }
+        await res.body?.cancel?.().catch(() => undefined);
+        await sleepMs(parseRetryAfterMs(res.headers?.get?.('retry-after'), attempt, this.retryBaseDelayMs));
+      } catch (err) {
+        if (!canRetry || attempt >= this.maxRetries) throw err;
+        await sleepMs(parseRetryAfterMs(null, attempt, this.retryBaseDelayMs));
+      }
+    }
+  }
+
+  private async fetchWithRetry(
+    url: URL,
+    init: Omit<RequestInit, 'signal'>,
+    options: { retryable?: boolean; timeoutMs?: number } = {},
+  ): Promise<Response> {
+    const canRetry = Boolean(options.retryable && this.maxRetries > 0);
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = this.recordReplayHeader(await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }));
+        if (!canRetry || res.ok || !RETRYABLE_HTTP_STATUSES.has(res.status) || attempt >= this.maxRetries) {
+          return res;
+        }
+        await res.body?.cancel?.().catch(() => undefined);
+        await sleepMs(parseRetryAfterMs(res.headers?.get?.('retry-after'), attempt, this.retryBaseDelayMs));
+      } catch (err) {
+        if (!canRetry || attempt >= this.maxRetries) throw err;
+        await sleepMs(parseRetryAfterMs(null, attempt, this.retryBaseDelayMs));
+      }
+    }
   }
 
   /**
@@ -213,9 +310,10 @@ export class FileFairyClient {
    */
   async convert(params: UploadParams & { respondAsync?: boolean; raw?: boolean }): Promise<ConversionResponse | ConversionAccepted | ArrayBuffer> {
     const { filename, respondAsync, raw, idempotencyKey, ...fields } = params;
+    const resolvedKey = this.resolveIdempotencyKey(idempotencyKey);
     const header: Record<string, string> = {};
     if (respondAsync) header.Prefer = 'respond-async';
-    if (idempotencyKey) header['Idempotency-Key'] = idempotencyKey;
+    if (resolvedKey) header['Idempotency-Key'] = resolvedKey;
     const { data, error, response } = await this.api.POST('/api/v1/convert', {
       params: { header, query: raw ? { raw } : {} },
       // The generated type calls a binary part a string; bodySerializer turns the Blob into the part.
@@ -235,8 +333,9 @@ export class FileFairyClient {
   /** Queues a conversion job for a file and returns its id; follow it with `waitForJob`. */
   async createJob(params: UploadParams): Promise<{ jobId: string; statusUrl: string }> {
     const { filename, idempotencyKey, ...fields } = params;
+    const resolvedKey = this.resolveIdempotencyKey(idempotencyKey);
     const { data, error, response } = await this.api.POST('/api/v1/jobs', {
-      ...(idempotencyKey ? { params: { header: { 'Idempotency-Key': idempotencyKey } } } : {}),
+      ...(resolvedKey ? { params: { header: { 'Idempotency-Key': resolvedKey } } } : {}),
       body: { ...fields, file: fields.file as unknown as string, options: undefined },
       bodySerializer: () => multipartBody(fields, filename),
     });
@@ -278,13 +377,11 @@ export class FileFairyClient {
 
   /** Rotates the webhook signing secret for an endpoint or API key with dual-signature grace period support. */
   async rotateWebhookSecret(
-    params: Schemas['WebhookSecretRotateRequest']
+    params: Schemas['WebhookSecretRotateRequest'] & { idempotencyKey?: string }
   ): Promise<Schemas['WebhookSecretRotateResponse']> {
-    const { data, error, response } = await this.api.POST('/api/v1/webhooks/secrets/rotate', {
-      body: params,
-    });
-    if (data === undefined) throw new FileFairyApiError(response.status, error as ProblemDetails | undefined);
-    return data;
+    const { idempotencyKey, ...body } = params;
+    const resolvedKey = this.resolveIdempotencyKey(idempotencyKey);
+    return (await this.jsonRequest('POST', '/api/v1/webhooks/secrets/rotate', body as Record<string, unknown>, resolvedKey)) as Schemas['WebhookSecretRotateResponse'];
   }
 
   /** Waits server-side via `GET /api/v1/jobs/{id}/wait`; returns terminal job state (200) or `{ timedOut: true }` (202). */
@@ -375,19 +472,23 @@ export class FileFairyClient {
       ...(params.webhookUrl !== undefined ? { webhookUrl: params.webhookUrl } : {}),
       ...(params.webhookSecret !== undefined ? { webhookSecret: params.webhookSecret } : {}),
     };
+    const resolvedKey = this.resolveIdempotencyKey(params.idempotencyKey);
     const headers: Record<string, string> = {
       Authorization: this.authorization,
       'Content-Type': 'application/json',
     };
-    if (params.idempotencyKey) {
-      headers['Idempotency-Key'] = params.idempotencyKey;
+    if (resolvedKey) {
+      headers['Idempotency-Key'] = resolvedKey;
     }
-    const response = await this.fetchImpl(new URL('/api/v1/jobs', this.baseUrl), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+    const response = await this.fetchWithRetry(
+      new URL('/api/v1/jobs', this.baseUrl),
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      },
+      { retryable: Boolean(resolvedKey) },
+    );
     if (!response.ok) {
       const problem = (await response.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(response.status, problem);
@@ -499,27 +600,33 @@ export class FileFairyClient {
   /** Direct multipart upload via presigned / direct upload URLs. */
   async uploadMultipart(
     file: Blob,
-    options: { filename?: string; mimeType?: string; partSize?: number } = {},
+    options: { filename?: string; mimeType?: string; partSize?: number; idempotencyKey?: string } = {},
   ): Promise<{ storageKey: string; uploadId: string }> {
     if (options.partSize !== undefined) {
       validateMultipartPartSize(options.partSize);
     }
     const filename = options.filename ?? (file instanceof File ? file.name : 'upload.bin');
     const mimeType = options.mimeType ?? (file.type || undefined);
-    const initRes = await this.fetchImpl(new URL('/api/v1/uploads/direct', this.baseUrl), {
-      method: 'POST',
-      headers: {
-        Authorization: this.authorization,
-        'Content-Type': 'application/json',
+    const baseKey = this.resolveIdempotencyKey(options.idempotencyKey);
+    const initHeaders: Record<string, string> = {
+      Authorization: this.authorization,
+      'Content-Type': 'application/json',
+    };
+    if (baseKey) initHeaders['Idempotency-Key'] = `${baseKey}:init`;
+    const initRes = await this.fetchWithRetry(
+      new URL('/api/v1/uploads/direct', this.baseUrl),
+      {
+        method: 'POST',
+        headers: initHeaders,
+        body: JSON.stringify({
+          filename,
+          ...(mimeType ? { mimeType } : {}),
+          totalSize: file.size,
+          partSize: options.partSize,
+        }),
       },
-      body: JSON.stringify({
-        filename,
-        ...(mimeType ? { mimeType } : {}),
-        totalSize: file.size,
-        partSize: options.partSize,
-      }),
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+      { retryable: Boolean(baseKey) },
+    );
     if (!initRes.ok) {
       const problem = (await initRes.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(initRes.status, problem);
@@ -587,18 +694,23 @@ export class FileFairyClient {
       parts.push({ partNumber, etag });
     }
 
-    const completeRes = await this.fetchImpl(new URL('/api/v1/uploads/direct/complete', this.baseUrl), {
-      method: 'POST',
-      headers: {
-        Authorization: this.authorization,
-        'Content-Type': 'application/json',
+    const completeHeaders: Record<string, string> = {
+      Authorization: this.authorization,
+      'Content-Type': 'application/json',
+    };
+    if (baseKey) completeHeaders['Idempotency-Key'] = `${baseKey}:complete`;
+    const completeRes = await this.fetchWithRetry(
+      new URL('/api/v1/uploads/direct/complete', this.baseUrl),
+      {
+        method: 'POST',
+        headers: completeHeaders,
+        body: JSON.stringify({
+          uploadId,
+          parts,
+        }),
       },
-      body: JSON.stringify({
-        uploadId,
-        parts,
-      }),
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+      { retryable: Boolean(baseKey) },
+    );
     if (!completeRes.ok) {
       const problem = (await completeRes.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(completeRes.status, problem);
@@ -664,21 +776,16 @@ export class FileFairyClient {
     credentials: Record<string, unknown>;
     name?: string;
     ttlSeconds?: number;
+    idempotencyKey?: string;
   }): Promise<{ credentialRef: string; providerType: string; name?: string; expiresAt?: number }> {
-    const res = await this.fetchImpl(new URL('/api/v1/storage/credentials', this.baseUrl), {
-      method: 'POST',
-      headers: {
-        Authorization: this.authorization,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(params),
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
-    if (!res.ok) {
-      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
-      throw new FileFairyApiError(res.status, problem);
-    }
-    return (await res.json()) as { credentialRef: string; providerType: string; name?: string; expiresAt?: number };
+    const { idempotencyKey, ...body } = params;
+    const resolvedKey = this.resolveIdempotencyKey(idempotencyKey);
+    return (await this.jsonRequest('POST', '/api/v1/storage/credentials', body, resolvedKey)) as {
+      credentialRef: string;
+      providerType: string;
+      name?: string;
+      expiresAt?: number;
+    };
   }
 
   /** Lists registered storage credentials (references only). */
@@ -709,8 +816,9 @@ export class FileFairyClient {
   }
 
   /** Creates a reusable conversion or tasks preset. */
-  async createPreset(params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.jsonRequest('POST', '/api/v1/presets', params);
+  async createPreset(params: Record<string, unknown>, options?: { idempotencyKey?: string }): Promise<Record<string, unknown>> {
+    const resolvedKey = this.resolveIdempotencyKey(options?.idempotencyKey);
+    return this.jsonRequest('POST', '/api/v1/presets', params, resolvedKey);
   }
 
   /** Lists presets owned by the caller. */
@@ -742,8 +850,9 @@ export class FileFairyClient {
   }
 
   /** Creates a watched storage source. */
-  async createWatchedSource(params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.jsonRequest('POST', '/api/v1/watched-sources', params);
+  async createWatchedSource(params: Record<string, unknown>, options?: { idempotencyKey?: string }): Promise<Record<string, unknown>> {
+    const resolvedKey = this.resolveIdempotencyKey(options?.idempotencyKey);
+    return this.jsonRequest('POST', '/api/v1/watched-sources', params, resolvedKey);
   }
 
   /** Lists watched storage sources owned by the caller. */
@@ -789,8 +898,11 @@ export class FileFairyClient {
     name: string;
     allowedOperations?: string[];
     maxCacheTtlSeconds?: number;
+    idempotencyKey?: string;
   }): Promise<Record<string, unknown>> {
-    return this.jsonRequest('POST', '/api/v1/signed-urls', params);
+    const { idempotencyKey, ...body } = params;
+    const resolvedKey = this.resolveIdempotencyKey(idempotencyKey);
+    return this.jsonRequest('POST', '/api/v1/signed-urls', body, resolvedKey);
   }
 
   /** Deletes a signed URL base by identifier. */
@@ -804,8 +916,10 @@ export class FileFairyClient {
   }
 
   /** Registers an MD5 or SHA-256 hash for zero-credit sandbox test runs. */
-  async registerSandboxHash(params: { hash: string; label?: string }): Promise<Record<string, unknown>> {
-    return this.jsonRequest('POST', '/api/v1/sandbox/hashes', params);
+  async registerSandboxHash(params: { hash: string; label?: string; idempotencyKey?: string }): Promise<Record<string, unknown>> {
+    const { idempotencyKey, ...body } = params;
+    const resolvedKey = this.resolveIdempotencyKey(idempotencyKey);
+    return this.jsonRequest('POST', '/api/v1/sandbox/hashes', body, resolvedKey);
   }
 
   /** Deletes a registered sandbox test file hash. */
@@ -873,15 +987,24 @@ export class FileFairyClient {
     };
   }
 
-  private async jsonRequest(method: string, path: string, body?: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async jsonRequest(
+    method: string,
+    path: string,
+    body?: Record<string, unknown>,
+    idempotencyKey?: string,
+  ): Promise<Record<string, unknown>> {
     const headers: Record<string, string> = { Authorization: this.authorization };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await this.fetchImpl(new URL(path, this.baseUrl), {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+    const res = await this.fetchWithRetry(
+      new URL(path, this.baseUrl),
+      {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      },
+      { retryable: method === 'GET' || Boolean(idempotencyKey) },
+    );
     if (!res.ok) {
       const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(res.status, problem);

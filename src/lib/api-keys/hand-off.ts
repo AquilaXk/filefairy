@@ -17,6 +17,20 @@ export type Recovery<T> = { status: 'started'; work: T } | { status: 'not-starte
 
 export const RECOVERY_UNKNOWN: Recovery<never> = { status: 'unknown' };
 
+const unknownHandOffErrors = new WeakSet<object>();
+
+/** Marks an error thrown after an uncertain hand-off (`RECOVERY_UNKNOWN`) so callers do not delete staged inputs that a late-landing job may still read. */
+export function markUnknownHandOffError(error: unknown): void {
+  if (error !== null && typeof error === 'object') {
+    unknownHandOffErrors.add(error);
+  }
+}
+
+/** Whether `error` originated from a hand-off whose queue write outcome remained `RECOVERY_UNKNOWN`. */
+export function isUnknownHandOffError(error: unknown): boolean {
+  return error !== null && typeof error === 'object' && unknownHandOffErrors.has(error);
+}
+
 /** The recovery of a lookup by id: the work found, or nothing it can tell, as the write may land after the lookup. */
 export function foundOrUnknown<T>(work: T | undefined): Recovery<T> {
   return work === undefined ? RECOVERY_UNKNOWN : { status: 'started', work };

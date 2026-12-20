@@ -36,6 +36,8 @@ export interface UserRecord extends User {
   verifiedAt?: number;
   /** When the purge of unverified accounts claimed the account (`claimUnverifiedForPurge`); from then on its address can no longer be confirmed. */
   purgingAt?: number;
+  /** When account erasure claimed the account (`eraseAccount`); while set, background billing webhooks and pollers must not recreate account state. */
+  erasingAt?: number;
 }
 
 /**

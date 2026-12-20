@@ -218,11 +218,30 @@ export class PresetStore {
 
   async update(id: string, userId: string, next: PresetCreateInput): Promise<PresetRecord | null> {
     if (!userId || !PRESET_ID_PATTERN.test(id)) return null;
-    const existing = await this.get(id, userId);
-    if (!existing) return null;
+    const now = Date.now();
+    const redis = this.getRedis();
+    if (!redis) {
+      const existing = this.records.get(id);
+      if (!existing || existing.userId !== userId) return null;
+      const updated: PresetRecord = clonePreset({
+        id: existing.id,
+        userId,
+        name: next.name,
+        ...(next.description !== undefined ? { description: next.description } : {}),
+        kind: next.kind,
+        ...(next.sourceFormat !== undefined ? { sourceFormat: next.sourceFormat } : {}),
+        ...(next.targetFormat !== undefined ? { targetFormat: next.targetFormat } : {}),
+        ...(next.options !== undefined ? { options: next.options } : {}),
+        ...(next.tasks !== undefined ? { tasks: next.tasks } : {}),
+        createdAt: existing.createdAt,
+        updatedAt: now,
+      });
+      this.records.set(id, updated);
+      return clonePreset(updated);
+    }
 
-    const updated: PresetRecord = clonePreset({
-      id: existing.id,
+    const baseWithoutCreatedAt = {
+      id,
       userId,
       name: next.name,
       ...(next.description !== undefined ? { description: next.description } : {}),
@@ -231,19 +250,42 @@ export class PresetStore {
       ...(next.targetFormat !== undefined ? { targetFormat: next.targetFormat } : {}),
       ...(next.options !== undefined ? { options: next.options } : {}),
       ...(next.tasks !== undefined ? { tasks: next.tasks } : {}),
-      createdAt: existing.createdAt,
-      updatedAt: Date.now(),
-    });
-
-    const redis = this.getRedis();
-    if (!redis) {
-      this.records.set(id, updated);
-      return clonePreset(updated);
-    }
+      updatedAt: now,
+    };
 
     try {
-      await redis.set(presetItemKey(userId, id), JSON.stringify(updated));
-      return clonePreset(updated);
+      const itemKey = presetItemKey(userId, id);
+      if (typeof (redis as { eval?: unknown }).eval === 'function') {
+        const rawUpdated = await redis.eval(
+          `
+          local raw = redis.call('GET', KEYS[1])
+          if not raw then return nil end
+          local existing = cjson.decode(raw)
+          if existing.userId ~= ARGV[1] then return nil end
+          local createdAt = tonumber(existing.createdAt) or tonumber(ARGV[3])
+          local encoded = string.sub(ARGV[2], 1, -2) .. ',"createdAt":' .. string.format('%.0f', createdAt) .. '}'
+          redis.call('SET', KEYS[1], encoded, 'XX')
+          return encoded
+          `,
+          1,
+          itemKey,
+          userId,
+          JSON.stringify(baseWithoutCreatedAt),
+          String(now)
+        );
+        if (typeof rawUpdated !== 'string') return null;
+        return parseStoredPreset(rawUpdated);
+      }
+
+      const existing = await this.get(id, userId);
+      if (!existing) return null;
+      const updated: PresetRecord = clonePreset({
+        ...baseWithoutCreatedAt,
+        createdAt: existing.createdAt,
+        updatedAt: now,
+      });
+      const setRes = await redis.set(itemKey, JSON.stringify(updated), 'XX');
+      return setRes === 'OK' ? clonePreset(updated) : null;
     } catch (err) {
       failClosed('update', err);
     }

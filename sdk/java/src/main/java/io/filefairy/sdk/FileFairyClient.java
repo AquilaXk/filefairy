@@ -9,6 +9,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -21,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Official zero-dependency Java 11+ client for the FileFairy REST API.
@@ -37,12 +41,20 @@ public final class FileFairyClient {
 
     private static final Set<String> TERMINAL_JOB_STATUSES = Collections.unmodifiableSet(
             new HashSet<>(Arrays.asList("completed", "failed", "cancelled")));
+    private static final Set<Integer> RETRYABLE_HTTP_STATUSES = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(409, 429, 502, 503, 504)));
+    private static final long DEFAULT_RETRY_BASE_DELAY_MS = 250L;
+    private static final long MAX_RETRY_DELAY_MS = 30_000L;
 
     private final URI baseUri;
     private final String baseOrigin;
     private final String authorization;
     private final Duration timeout;
     private final HttpClient httpClient;
+    private final int maxRetries;
+    private final boolean autoIdempotencyKey;
+    private final long retryBaseDelayMs;
+    private volatile boolean lastIdempotentReplayed;
 
     private FileFairyClient(Builder builder) {
         String key = builder.apiKey == null ? "" : builder.apiKey.trim();
@@ -62,9 +74,17 @@ public final class FileFairyClient {
         this.baseOrigin = normalizeOrigin(this.baseUri);
         this.authorization = "Bearer " + key;
         this.timeout = builder.timeout != null ? builder.timeout : DEFAULT_TIMEOUT;
+        this.maxRetries = Math.max(0, builder.maxRetries);
+        this.autoIdempotencyKey = builder.autoIdempotencyKey != null ? builder.autoIdempotencyKey : this.maxRetries > 0;
+        this.retryBaseDelayMs = Math.max(0L, builder.retryBaseDelayMs);
         this.httpClient = builder.httpClient != null
                 ? builder.httpClient
                 : HttpClient.newBuilder().connectTimeout(this.timeout).build();
+    }
+
+    /** Returns true when the most recent API response carried `Idempotent-Replayed: true`. */
+    public boolean isLastIdempotentReplayed() {
+        return lastIdempotentReplayed;
     }
 
     public static Builder builder(String apiKey) {
@@ -76,6 +96,9 @@ public final class FileFairyClient {
         private String baseUrl = DEFAULT_BASE_URL;
         private Duration timeout = DEFAULT_TIMEOUT;
         private HttpClient httpClient;
+        private int maxRetries = 0;
+        private Boolean autoIdempotencyKey;
+        private long retryBaseDelayMs = DEFAULT_RETRY_BASE_DELAY_MS;
 
         private Builder(String apiKey) {
             this.apiKey = apiKey;
@@ -93,6 +116,21 @@ public final class FileFairyClient {
 
         public Builder httpClient(HttpClient httpClient) {
             this.httpClient = httpClient;
+            return this;
+        }
+
+        public Builder maxRetries(int maxRetries) {
+            this.maxRetries = Math.max(0, maxRetries);
+            return this;
+        }
+
+        public Builder autoIdempotencyKey(boolean autoIdempotencyKey) {
+            this.autoIdempotencyKey = autoIdempotencyKey;
+            return this;
+        }
+
+        public Builder retryBaseDelayMs(long retryBaseDelayMs) {
+            this.retryBaseDelayMs = Math.max(0L, retryBaseDelayMs);
             return this;
         }
 
@@ -184,8 +222,9 @@ public final class FileFairyClient {
         if (params.respondAsync) {
             req.header("Prefer", "respond-async");
         }
-        if (params.idempotencyKey != null && !params.idempotencyKey.isEmpty()) {
-            req.header("Idempotency-Key", params.idempotencyKey);
+        String resolvedKey = resolveIdempotencyKey(params.idempotencyKey);
+        if (resolvedKey != null) {
+            req.header("Idempotency-Key", resolvedKey);
         }
         HttpResponse<byte[]> res = sendBytes(req.build());
         if (res.statusCode() >= 400) {
@@ -212,8 +251,9 @@ public final class FileFairyClient {
         if (params.respondAsync) {
             req.header("Prefer", "respond-async");
         }
-        if (params.idempotencyKey != null && !params.idempotencyKey.isEmpty()) {
-            req.header("Idempotency-Key", params.idempotencyKey);
+        String resolvedKey = resolveIdempotencyKey(params.idempotencyKey);
+        if (resolvedKey != null) {
+            req.header("Idempotency-Key", resolvedKey);
         }
         HttpResponse<byte[]> res = sendBytes(req.build());
         if (res.statusCode() >= 400) {
@@ -241,7 +281,7 @@ public final class FileFairyClient {
             if (params.options != null) payload.put("options", params.options);
             if (params.webhookUrl != null) payload.put("webhookUrl", params.webhookUrl);
             if (params.webhookSecret != null) payload.put("webhookSecret", params.webhookSecret);
-            return jsonRequest("POST", "/api/v1/jobs", payload, params.idempotencyKey, timeout);
+            return jsonRequest("POST", "/api/v1/jobs", payload, resolveIdempotencyKey(params.idempotencyKey), timeout);
         }
         if (params.file == null) {
             throw new IllegalArgumentException("createJob requires either file or sourceUrl");
@@ -250,8 +290,9 @@ public final class FileFairyClient {
         HttpRequest.Builder req = newAuthorizedRequest("/api/v1/jobs", timeout)
                 .header("Content-Type", form.contentType())
                 .POST(HttpRequest.BodyPublishers.ofByteArray(form.build()));
-        if (params.idempotencyKey != null && !params.idempotencyKey.isEmpty()) {
-            req.header("Idempotency-Key", params.idempotencyKey);
+        String resolvedKey = resolveIdempotencyKey(params.idempotencyKey);
+        if (resolvedKey != null) {
+            req.header("Idempotency-Key", resolvedKey);
         }
         HttpResponse<byte[]> res = sendBytes(req.build());
         if (res.statusCode() >= 400) {
@@ -277,7 +318,7 @@ public final class FileFairyClient {
         if (tag != null) body.put("tag", tag);
         if (webhookUrl != null) body.put("webhookUrl", webhookUrl);
         if (webhookSecret != null) body.put("webhookSecret", webhookSecret);
-        return jsonRequest("POST", "/api/v1/jobs", body, idempotencyKey, timeout);
+        return jsonRequest("POST", "/api/v1/jobs", body, resolveIdempotencyKey(idempotencyKey), timeout);
     }
 
     /** Queues a named-tasks DAG job (`{ tasks, tag? }`). */
@@ -395,7 +436,11 @@ public final class FileFairyClient {
     }
 
     public Map<String, Object> rotateWebhookSecret(Map<String, Object> params) {
-        return jsonRequest("POST", "/api/v1/webhooks/secrets/rotate", params, null, timeout);
+        return rotateWebhookSecret(params, null);
+    }
+
+    public Map<String, Object> rotateWebhookSecret(Map<String, Object> params, String idempotencyKey) {
+        return jsonRequest("POST", "/api/v1/webhooks/secrets/rotate", params, resolveIdempotencyKey(idempotencyKey), timeout);
     }
 
     /** Resumable upload via TUS 1.0 protocol in bounded chunks. */
@@ -482,6 +527,16 @@ public final class FileFairyClient {
 
     /** Direct multipart upload via presigned / direct URLs with strict bounds and expiry refresh. */
     public Map<String, Object> uploadMultipart(byte[] data, String filename, String mimeType, Integer requestedPartSize) {
+        return uploadMultipart(data, filename, mimeType, requestedPartSize, null);
+    }
+
+    /** Direct multipart upload via presigned / direct URLs with optional Idempotency-Key support. */
+    public Map<String, Object> uploadMultipart(
+            byte[] data,
+            String filename,
+            String mimeType,
+            Integer requestedPartSize,
+            String idempotencyKey) {
         if (data == null) {
             throw new IllegalArgumentException("uploadMultipart requires data");
         }
@@ -489,6 +544,7 @@ public final class FileFairyClient {
             throw new IllegalArgumentException("Invalid multipart partSize: " + requestedPartSize);
         }
         String resolvedName = (filename == null || filename.isEmpty()) ? "upload.bin" : filename;
+        String baseKey = resolveIdempotencyKey(idempotencyKey);
         Map<String, Object> initPayload = new LinkedHashMap<>();
         initPayload.put("filename", resolvedName);
         if (mimeType != null && !mimeType.isEmpty()) {
@@ -499,7 +555,12 @@ public final class FileFairyClient {
             initPayload.put("partSize", requestedPartSize);
         }
 
-        Map<String, Object> initData = jsonRequest("POST", "/api/v1/uploads/direct", initPayload, null, timeout);
+        Map<String, Object> initData = jsonRequest(
+                "POST",
+                "/api/v1/uploads/direct",
+                initPayload,
+                baseKey != null ? baseKey + ":init" : null,
+                timeout);
         String uploadId = asNonEmptyString(initData.get("uploadId"));
         if (uploadId == null) {
             throw new IllegalStateException("Missing or invalid multipart uploadId");
@@ -575,7 +636,12 @@ public final class FileFairyClient {
         Map<String, Object> completePayload = new LinkedHashMap<>();
         completePayload.put("uploadId", uploadId);
         completePayload.put("parts", completedParts);
-        Map<String, Object> completeData = jsonRequest("POST", "/api/v1/uploads/direct/complete", completePayload, null, timeout);
+        Map<String, Object> completeData = jsonRequest(
+                "POST",
+                "/api/v1/uploads/direct/complete",
+                completePayload,
+                baseKey != null ? baseKey + ":complete" : null,
+                timeout);
         String finalKey = asNonEmptyString(completeData.get("storageKey"));
         if (finalKey == null) {
             finalKey = asNonEmptyString(completeData.get("key"));
@@ -618,12 +684,21 @@ public final class FileFairyClient {
     }
 
     public Map<String, Object> createCredential(String providerType, Map<String, Object> credentials, String name, Integer ttlSeconds) {
+        return createCredential(providerType, credentials, name, ttlSeconds, null);
+    }
+
+    public Map<String, Object> createCredential(
+            String providerType,
+            Map<String, Object> credentials,
+            String name,
+            Integer ttlSeconds,
+            String idempotencyKey) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("providerType", providerType);
         payload.put("credentials", credentials);
         if (name != null) payload.put("name", name);
         if (ttlSeconds != null) payload.put("ttlSeconds", ttlSeconds);
-        return jsonRequest("POST", "/api/v1/storage/credentials", payload, null, timeout);
+        return jsonRequest("POST", "/api/v1/storage/credentials", payload, resolveIdempotencyKey(idempotencyKey), timeout);
     }
 
     public Map<String, Object> listCredentials() {
@@ -635,7 +710,11 @@ public final class FileFairyClient {
     }
 
     public Map<String, Object> createPreset(Map<String, Object> params) {
-        return jsonRequest("POST", "/api/v1/presets", params, null, timeout);
+        return createPreset(params, null);
+    }
+
+    public Map<String, Object> createPreset(Map<String, Object> params, String idempotencyKey) {
+        return jsonRequest("POST", "/api/v1/presets", params, resolveIdempotencyKey(idempotencyKey), timeout);
     }
 
     public Map<String, Object> listPresets() {
@@ -655,7 +734,11 @@ public final class FileFairyClient {
     }
 
     public Map<String, Object> createWatchedSource(Map<String, Object> params) {
-        return jsonRequest("POST", "/api/v1/watched-sources", params, null, timeout);
+        return createWatchedSource(params, null);
+    }
+
+    public Map<String, Object> createWatchedSource(Map<String, Object> params, String idempotencyKey) {
+        return jsonRequest("POST", "/api/v1/watched-sources", params, resolveIdempotencyKey(idempotencyKey), timeout);
     }
 
     public Map<String, Object> listWatchedSources() {
@@ -683,7 +766,11 @@ public final class FileFairyClient {
     }
 
     public Map<String, Object> createSignedUrl(Map<String, Object> params) {
-        return jsonRequest("POST", "/api/v1/signed-urls", params, null, timeout);
+        return createSignedUrl(params, null);
+    }
+
+    public Map<String, Object> createSignedUrl(Map<String, Object> params, String idempotencyKey) {
+        return jsonRequest("POST", "/api/v1/signed-urls", params, resolveIdempotencyKey(idempotencyKey), timeout);
     }
 
     public void deleteSignedUrl(String id) {
@@ -695,10 +782,14 @@ public final class FileFairyClient {
     }
 
     public Map<String, Object> registerSandboxHash(String hash, String label) {
+        return registerSandboxHash(hash, label, null);
+    }
+
+    public Map<String, Object> registerSandboxHash(String hash, String label, String idempotencyKey) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("hash", hash);
         if (label != null) payload.put("label", label);
-        return jsonRequest("POST", "/api/v1/sandbox/hashes", payload, null, timeout);
+        return jsonRequest("POST", "/api/v1/sandbox/hashes", payload, resolveIdempotencyKey(idempotencyKey), timeout);
     }
 
     public void deleteSandboxHash(String hash) {
@@ -814,15 +905,74 @@ public final class FileFairyClient {
         return URI.create(baseUri.toString() + prefix + trimmed);
     }
 
-    private HttpResponse<byte[]> sendBytes(HttpRequest request) {
-        try {
-            return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
-        } catch (IOException e) {
-            throw new IllegalStateException("HTTP request failed: " + e.getMessage(), e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("HTTP request interrupted", e);
+    private String resolveIdempotencyKey(String explicit) {
+        if (explicit != null && !explicit.trim().isEmpty()) {
+            return explicit.trim();
         }
+        return autoIdempotencyKey ? UUID.randomUUID().toString() : null;
+    }
+
+    private long parseRetryAfterMs(HttpHeaders headers, int attempt) {
+        if (headers != null) {
+            Optional<String> raw = headers.firstValue("Retry-After");
+            if (raw.isPresent()) {
+                String trimmed = raw.get().trim();
+                if (FileFairyCrypto.isAsciiDigits(trimmed)) {
+                    try {
+                        return Math.min(MAX_RETRY_DELAY_MS, Math.max(0L, Long.parseLong(trimmed) * 1000L));
+                    } catch (NumberFormatException ignored) {
+                        // Fall through to backoff.
+                    }
+                }
+                try {
+                    Instant target = ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+                    return Math.min(MAX_RETRY_DELAY_MS, Math.max(0L, target.toEpochMilli() - System.currentTimeMillis()));
+                } catch (RuntimeException ignored) {
+                    // Fall through to backoff.
+                }
+            }
+        }
+        long shift = Math.min(attempt, 10);
+        return Math.min(MAX_RETRY_DELAY_MS, retryBaseDelayMs * (1L << shift));
+    }
+
+    private HttpResponse<byte[]> sendBytes(HttpRequest request) {
+        boolean retryable = maxRetries > 0
+                && ("GET".equalsIgnoreCase(request.method()) || request.headers().firstValue("Idempotency-Key").isPresent());
+        int attempts = retryable ? (maxRetries + 1) : 1;
+        for (int attempt = 0; attempt < attempts; attempt++) {
+            try {
+                HttpResponse<byte[]> res = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                this.lastIdempotentReplayed = res.headers()
+                        .firstValue("Idempotent-Replayed")
+                        .map(v -> "true".equalsIgnoreCase(v.trim()))
+                        .orElse(false);
+                if (!retryable || res.statusCode() < 400 || !RETRYABLE_HTTP_STATUSES.contains(res.statusCode()) || attempt + 1 >= attempts) {
+                    return res;
+                }
+                long delayMs = parseRetryAfterMs(res.headers(), attempt);
+                if (delayMs > 0L) {
+                    Thread.sleep(delayMs);
+                }
+            } catch (IOException e) {
+                if (!retryable || attempt + 1 >= attempts) {
+                    throw new IllegalStateException("HTTP request failed: " + e.getMessage(), e);
+                }
+                long delayMs = parseRetryAfterMs(null, attempt);
+                if (delayMs > 0L) {
+                    try {
+                        Thread.sleep(delayMs);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("HTTP request interrupted", ie);
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("HTTP request interrupted", e);
+            }
+        }
+        throw new IllegalStateException("Unreachable retry exit");
     }
 
     private HttpResponse<InputStream> sendStream(HttpRequest request) {

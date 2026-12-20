@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Check, Copy, Loader2, RotateCw, X } from 'lucide-react';
 import { useFormatter, useTranslations } from '#intl';
 import type { ApiKey } from '@/lib/api-keys/types';
@@ -35,6 +35,7 @@ export function WebhookSecretRotateCard({ apiKeys = [] }: Readonly<{ apiKeys?: A
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RotationResult | null>(null);
+  const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const activeKeyId = selectedKeyId || apiKeys[0]?.id || '';
   const canSubmit =
@@ -49,10 +50,19 @@ export function WebhookSecretRotateCard({ apiKeys = [] }: Readonly<{ apiKeys?: A
       targetKind === 'apiKey'
         ? { apiKeyId: activeKeyId, graceSeconds }
         : { endpointId: endpointId.trim(), graceSeconds };
+    const signature = JSON.stringify(payload);
+    if (!idempotencyRef.current || idempotencyRef.current.signature !== signature) {
+      const key =
+        typeof globalThis.crypto?.randomUUID === 'function'
+          ? globalThis.crypto.randomUUID()
+          : `idem_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+      idempotencyRef.current = { signature, key };
+    }
+    const idempotencyKey = idempotencyRef.current.key;
     try {
       const res = await fetch('/api/v1/webhooks/secrets/rotate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify(payload),
       });
       const data: unknown = await res.json().catch(() => null);
@@ -65,6 +75,7 @@ export function WebhookSecretRotateCard({ apiKeys = [] }: Readonly<{ apiKeys?: A
         'secret' in data &&
         typeof data.secret === 'string'
       ) {
+        idempotencyRef.current = null;
         const record = data as Record<string, unknown>;
         setResult({
           secret: record.secret as string,

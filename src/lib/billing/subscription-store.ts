@@ -32,24 +32,53 @@ const APPLY_LUA = `
 -- KEYS[1]: event marker, KEYS[2]: the account's subscription, KEYS[3]: the account's record, KEYS[4]: the subscription index
 -- ARGV[1]: marker ttl seconds, ARGV[2]: subscription JSON, ARGV[3]: event time, ARGV[4]: new subscription id,
 -- ARGV[5]: whether the new status can hold a plan (1 or 0), ARGV[6]: the tier, ARGV[7]: when the tier ends ('' for never),
--- ARGV[8]: user id, ARGV[9]: now
+-- ARGV[8]: user id, ARGV[9]: now, ARGV[10]: event id, ARGV[11]: new status
 local rawUser = redis.call('GET', KEYS[3])
 if not rawUser then return 'unknown_user' end
+local user = cjson.decode(rawUser)
+if user.erasingAt ~= nil and user.erasingAt ~= cjson.null then return 'unknown_user' end
 if not redis.call('SET', KEYS[1], '1', 'NX', 'EX', ARGV[1]) then return 'duplicate' end
+local statusRank = { trialing = 1, active = 2, past_due = 3, paused = 4, canceled = 5 }
+local function isPaddleUlidEvent(id)
+  return type(id) == 'string' and #id == 30 and string.match(id, '^evt_[0-9a-hjkmnp-tv-z]+$') ~= nil
+end
+local oldSubId = nil
 local rawSub = redis.call('GET', KEYS[2])
 if rawSub then
   local existing = cjson.decode(rawSub)
-  if tonumber(existing.eventAt) > tonumber(ARGV[3]) then return 'stale' end
-  if existing.providerSubscriptionId ~= ARGV[4] and ARGV[5] ~= '1' then return 'other_subscription' end
+  local existingAt = tonumber(existing.eventAt) or 0
+  local incomingAt = tonumber(ARGV[3]) or 0
+  if existingAt > incomingAt then return 'stale' end
+  if existing.providerSubscriptionId ~= ARGV[4] then
+    if ARGV[5] ~= '1' then return 'other_subscription' end
+    oldSubId = existing.providerSubscriptionId
+  elseif existingAt == incomingAt then
+    local existingRank = statusRank[existing.status] or 0
+    local incomingRank = statusRank[ARGV[11]] or 0
+    if incomingRank < existingRank then return 'stale' end
+    if incomingRank == existingRank and isPaddleUlidEvent(existing.eventId) and isPaddleUlidEvent(ARGV[10]) and existing.eventId > ARGV[10] then
+      return 'stale'
+    end
+  end
 end
 redis.call('SET', KEYS[2], ARGV[2])
 redis.call('SET', KEYS[4], ARGV[8])
-local user = cjson.decode(rawUser)
 user.tier = ARGV[6]
 if ARGV[7] == '' then user.tierUntil = nil else user.tierUntil = tonumber(ARGV[7]) end
 user.updatedAt = tonumber(ARGV[9])
 redis.call('SET', KEYS[3], cjson.encode(user))
+if oldSubId and oldSubId ~= '' then
+  return {'applied', oldSubId}
+end
 return 'applied'
+`;
+
+/** Removes a superseded subscription index entry only when it still points to the same user. */
+const DELETE_SUBINDEX_IF_OWNED_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
 `;
 
 /** Releases a lock only for the process that holds it: deletes it, or (ARGV[2] above 0) keeps it for that many more milliseconds. */
@@ -67,6 +96,32 @@ return redis.call('PEXPIRE', KEYS[1], ARGV[2])
 
 /** The keys one SCAN step asks for, and the most one MGET names. */
 const SCAN_BATCH = 500;
+
+const STATUS_RANK: Readonly<Record<SubscriptionRecord['status'], number>> = {
+  trialing: 1,
+  active: 2,
+  past_due: 3,
+  paused: 4,
+  canceled: 5,
+};
+const PADDLE_ULID_EVENT_RE = /^evt_[0-9a-hjkmnp-tv-z]{26}$/;
+const MEMORY_EVENTS_PRUNE_THRESHOLD = 256;
+
+function isSameTimestampStale(existing: SubscriptionRecord, incoming: SubscriptionRecord, incomingEventId: string): boolean {
+  const existingRank = STATUS_RANK[existing.status] ?? 0;
+  const incomingRank = STATUS_RANK[incoming.status] ?? 0;
+  if (incomingRank < existingRank) return true;
+  if (
+    incomingRank === existingRank &&
+    typeof existing.eventId === 'string' &&
+    PADDLE_ULID_EVENT_RE.test(existing.eventId) &&
+    PADDLE_ULID_EVENT_RE.test(incomingEventId) &&
+    existing.eventId > incomingEventId
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export class SubscriptionStore {
   private readonly locks = new Map<string, { token: string; until: number }>();
@@ -88,7 +143,12 @@ export class SubscriptionStore {
    * and nothing is kept, so its event id is not used up.
    */
   async apply(change: SubscriptionChange, now: number = Date.now()): Promise<ApplyResult> {
-    const record: SubscriptionRecord = { ...change.subscription, userId: change.userId, eventAt: change.eventAt };
+    const record: SubscriptionRecord = {
+      ...change.subscription,
+      userId: change.userId,
+      eventAt: change.eventAt,
+      eventId: change.eventId,
+    };
     const { tier, until } = entitlementOf(record, now);
     const holdsPlan = isEntitlingStatus(record.status);
     const client = this.users.getRedisClient();
@@ -109,8 +169,19 @@ export class SubscriptionStore {
           tier,
           until === undefined ? '' : String(until),
           change.userId,
-          String(now)
+          String(now),
+          change.eventId,
+          record.status
         );
+        if (Array.isArray(result)) {
+          const [status, oldSubId] = result as [unknown, unknown];
+          if (typeof oldSubId === 'string' && oldSubId.length > 0 && oldSubId !== record.providerSubscriptionId) {
+            await client
+              .eval(DELETE_SUBINDEX_IF_OWNED_LUA, 1, this.key('billing', 'subindex', oldSubId), change.userId)
+              .catch(() => undefined);
+          }
+          return String(status) as ApplyResult;
+        }
         return String(result) as ApplyResult;
       } catch (error) {
         return failClosed('SubscriptionStore', 'apply', error);
@@ -119,13 +190,37 @@ export class SubscriptionStore {
     return this.applyInMemory(change.eventId, record, holdsPlan, tier, until, now);
   }
 
+  private pruneExpiredMemoryEvents(now: number): void {
+    if (this.events.size < MEMORY_EVENTS_PRUNE_THRESHOLD) return;
+    for (const [id, expiresAt] of this.events) {
+      if (expiresAt <= now) this.events.delete(id);
+    }
+  }
+
   private async applyInMemory(eventId: string, record: SubscriptionRecord, holdsPlan: boolean, tier: UserTier, until: number | undefined, now: number): Promise<ApplyResult> {
-    if (!(await this.users.findById(record.userId))) return 'unknown_user';
-    if (this.events.has(eventId)) return 'duplicate';
+    const user = await this.users.findById(record.userId);
+    if (!user || typeof user.erasingAt === 'number') return 'unknown_user';
+    const existingEventExpiry = this.events.get(eventId);
+    if (existingEventExpiry !== undefined) {
+      if (existingEventExpiry > now) return 'duplicate';
+      this.events.delete(eventId);
+    }
+    this.pruneExpiredMemoryEvents(now);
     this.events.set(eventId, now + EVENT_ID_TTL_SECONDS * 1000);
     const existing = this.byUser.get(record.userId);
     if (existing && existing.eventAt > record.eventAt) return 'stale';
-    if (existing && existing.providerSubscriptionId !== record.providerSubscriptionId && !holdsPlan) return 'other_subscription';
+    if (existing && existing.providerSubscriptionId !== record.providerSubscriptionId) {
+      if (!holdsPlan) return 'other_subscription';
+    } else if (existing && existing.eventAt === record.eventAt && isSameTimestampStale(existing, record, eventId)) {
+      return 'stale';
+    }
+    if (
+      existing &&
+      existing.providerSubscriptionId !== record.providerSubscriptionId &&
+      this.bySubscription.get(existing.providerSubscriptionId) === record.userId
+    ) {
+      this.bySubscription.delete(existing.providerSubscriptionId);
+    }
     this.byUser.set(record.userId, record);
     this.bySubscription.set(record.providerSubscriptionId, record.userId);
     await this.users.updateUser(record.userId, { tier, tierUntil: until ?? null });

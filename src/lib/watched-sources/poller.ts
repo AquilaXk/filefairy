@@ -406,6 +406,20 @@ async function dispatchWatchedFileJob(params: {
   return { ok: true, jobId: graphId };
 }
 
+async function resolveActiveWatchOwner(
+  userId: string
+): Promise<{ ok: true; owner: User } | { ok: false; reason: string }> {
+  const rawOwner = await redisUserStore.findById(userId);
+  if (!rawOwner || typeof rawOwner.erasingAt === 'number') {
+    return { ok: false, reason: 'Owner account was not found.' };
+  }
+  if (typeof rawOwner.suspendedAt === 'number') {
+    return { ok: false, reason: 'Owner account is suspended.' };
+  }
+  const owner: User = await redisKeyStore.withCreditTier(redisUserStore.sanitizeUser(rawOwner));
+  return { ok: true, owner };
+}
+
 async function runSingleWatchedPollLocked(
   watch: WatchedSourceRecord,
   deps: PollWatchedSourceDeps,
@@ -439,14 +453,11 @@ async function runSingleWatchedPollLocked(
     return recordPollFailure(secretRes.reason);
   }
 
-  const rawOwner = await redisUserStore.findById(watch.userId);
-  if (!rawOwner) {
-    return recordPollFailure('Owner account was not found.');
+  const ownerRes = await resolveActiveWatchOwner(watch.userId);
+  if (!ownerRes.ok) {
+    return recordPollFailure(ownerRes.reason);
   }
-  if (typeof rawOwner.suspendedAt === 'number') {
-    return recordPollFailure('Owner account is suspended.');
-  }
-  const owner: User = await redisKeyStore.withCreditTier(redisUserStore.sanitizeUser(rawOwner));
+  const owner = ownerRes.owner;
 
   const actionRes = await resolveActionForPoll(watch);
   if (!actionRes.ok) {

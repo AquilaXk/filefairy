@@ -378,6 +378,29 @@ export class PaddleBillingProvider implements BillingProvider {
     }
   }
 
+  async getSubscription(subscriptionId: string, signal: AbortSignal): Promise<ListedSubscription | null | 'unavailable'> {
+    if (typeof this.paddle.subscriptions.get !== 'function') return 'unavailable';
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const subscription = await untilAborted(this.paddle.subscriptions.get(subscriptionId), signal);
+        return {
+          providerSubscriptionId: subscription.id,
+          change: this.mapSubscription(
+            subscription,
+            `get:${subscription.id}:${subscription.updatedAt ?? ''}`,
+            timeOf(subscription.updatedAt) ?? Date.now()
+          ),
+        };
+      } catch (error) {
+        if (error instanceof ApiError && (error.code === 'not_found' || error.code === 'http_404')) {
+          return null;
+        }
+        if (!(error instanceof ApiError) || error.retryAfter === null || attempt >= RATE_LIMIT_RETRIES) throw error;
+        await pause(Math.min(error.retryAfter, RATE_LIMIT_MAX_WAIT_SECONDS) * MS_PER_SECOND, signal);
+      }
+    }
+  }
+
   /** The next page of a list; a page the provider asks to wait for is asked for again after the wait, a few times. */
   private async nextPage<T>(collection: { next(): Promise<T[]> }, signal: AbortSignal): Promise<T[]> {
     for (let attempt = 0; ; attempt++) {

@@ -19,6 +19,26 @@ export async function POST(req: NextRequest, context: RouteContext) {
     return notFoundRefusal(`DLQ entry "${id}" not found.`);
   }
 
+  if (result.skipped) {
+    const status = result.finalStatusCode === 503 ? 503 : 409;
+    return NextResponse.json(
+      {
+        success: false,
+        deliveryId: result.id,
+        url: redactUrl(result.url),
+        event: result.event,
+        statusCode: status,
+        attempts: result.totalAttempts,
+        durationMs: result.durationMs,
+        message:
+          status === 503
+            ? 'Webhook replay lock service is temporarily unavailable. Retry shortly.'
+            : 'Webhook replay is already in progress or this entry has already been replayed.',
+      },
+      { status, headers: { 'Retry-After': '5' } }
+    );
+  }
+
   return NextResponse.json({
     success: result.success,
     deliveryId: result.id,

@@ -274,6 +274,15 @@ async function seedRedisCommittedFromListParts(
   await Promise.all(
     [...stored.entries()].map(([pn, sz]) => redis.hsetnx(committedKey, String(pn), String(sz)).catch(() => 0))
   );
+  if (typeof (redis as { expire?: unknown }).expire === 'function') {
+    await redis.expire(committedKey, DISTRIBUTED_LEDGER_TTL_SECONDS).catch(() => 0);
+  }
+}
+
+function partAdmissionPrefix(): string {
+  return typeof redisKeyStore.getTenantPrefix === 'function'
+    ? redisKeyStore.getTenantPrefix()
+    : redisKeyStore.getPrefix();
 }
 
 export async function receivePart(storage: PartStore, request: PartRequest, body: ReadableStream<Uint8Array>): Promise<UploadedPart> {
@@ -284,7 +293,7 @@ export async function receivePart(storage: PartStore, request: PartRequest, body
   const redis = resolveDistributedRedis(storage, request.redisClient);
   if (redis && typeof (redis as { eval?: unknown }).eval === 'function') {
     if (ledger.onTheWay.has(partNumber)) throw new PartRefusedError(PART_IN_FLIGHT_STATUS, PART_IN_FLIGHT_DETAIL);
-    const { committedKey, inflightKey } = distributedKeysOf(redisKeyStore.getPrefix(), uploadId);
+    const { committedKey, inflightKey } = distributedKeysOf(partAdmissionPrefix(), uploadId);
     await seedRedisCommittedFromListParts(redis, committedKey, ledger.stored);
 
     const token = crypto.randomBytes(16).toString('hex');
@@ -355,7 +364,7 @@ export function forgetUploadParts(uploadId: string): void {
   const redis = redisKeyStore.getRedisClient();
   const status = (redis as { status?: string } | null)?.status;
   if (redis && (status === undefined || status === 'ready') && typeof (redis as { del?: unknown }).del === 'function') {
-    const { committedKey, inflightKey } = distributedKeysOf(redisKeyStore.getPrefix(), uploadId);
+    const { committedKey, inflightKey } = distributedKeysOf(partAdmissionPrefix(), uploadId);
     void redis.del(committedKey, inflightKey).catch(() => undefined);
   }
 }

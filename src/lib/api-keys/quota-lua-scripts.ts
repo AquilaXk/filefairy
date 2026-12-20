@@ -213,6 +213,9 @@ ${LEASE_FUNCTIONS}
 local units = tonumber(ARGV[1])
 local free, balance = room(tonumber(ARGV[2]))
 local _, promoLeft = spendableGrants(false)
+if redis.call('HEXISTS', held, ARGV[3]) == 1 then
+  return {1, free + promoLeft + balance}
+end
 local fromWindow = math.min(units, free)
 local fromPromo = math.min(units - fromWindow, promoLeft)
 local fromPackage = units - fromWindow - fromPromo
@@ -220,7 +223,11 @@ if fromPackage > balance then
   return {0, free + promoLeft + balance}
 end
 local leaseEnd = now + tonumber(ARGV[4])
-if fromWindow > 0 then redis.call('INCRBY', usage, fromWindow) end
+if fromWindow > 0 then
+  redis.call('INCRBY', usage, fromWindow)
+else
+  redis.call('SETNX', usage, '0')
+end
 if fromPromo > 0 then
   redis.call('HSET', qholds, ARGV[3], cjson.encode(drawPromo(fromPromo)))
   redis.call('ZADD', qlist, leaseEnd, ARGV[3])
@@ -665,7 +672,7 @@ return 1
 
 export const UPDATE_API_KEY_LUA_SCRIPT = `
 -- KEYS[1]: apikeys:<keyId>
--- ARGV[1]: userId  ARGV[2]: expectedKeyHash  ARGV[3]: updatedDataJson
+-- ARGV[1]: userId  ARGV[2]: expectedKeyHash  ARGV[3]: updatedDataJson  ARGV[4]: expectedVersion (optional)  ARGV[5]: nextVersion (optional)
 if redis.call('EXISTS', KEYS[1]) == 0 then
   return 'INACTIVE'
 end
@@ -678,7 +685,12 @@ end
 if redis.call('HGET', KEYS[1], 'keyHash') ~= ARGV[2] then
   return 'RETRY'
 end
-redis.call('HSET', KEYS[1], 'data', ARGV[3])
+local currentVersion = redis.call('HGET', KEYS[1], 'version') or '0'
+if ARGV[4] and ARGV[4] ~= '' and currentVersion ~= ARGV[4] then
+  return 'RETRY'
+end
+local nextVersion = (ARGV[5] and ARGV[5] ~= '') and ARGV[5] or tostring((tonumber(currentVersion) or 0) + 1)
+redis.call('HSET', KEYS[1], 'data', ARGV[3], 'version', nextVersion)
 return 'OK'
 `;
 
@@ -686,6 +698,7 @@ export const ROTATE_API_KEY_LUA_SCRIPT = `
 -- KEYS[1]: apikeys:<keyId>  KEYS[2]: apikey_hashes
 -- ARGV[1]: userId  ARGV[2]: expectedKeyHash  ARGV[3]: newKeyHash  ARGV[4]: previousKeyHash
 -- ARGV[5]: outgoingPreviousHash  ARGV[6]: graceExpiresAt  ARGV[7]: updatedDataJson  ARGV[8]: keyId
+-- ARGV[9]: expectedVersion (optional)  ARGV[10]: nextVersion (optional)
 if redis.call('EXISTS', KEYS[1]) == 0 then
   return 'INACTIVE'
 end
@@ -698,7 +711,12 @@ end
 if redis.call('HGET', KEYS[1], 'keyHash') ~= ARGV[2] then
   return 'RETRY'
 end
-redis.call('HSET', KEYS[1], 'data', ARGV[7], 'keyHash', ARGV[3], 'previousKeyHash', ARGV[4], 'graceExpiresAt', ARGV[6])
+local currentVersion = redis.call('HGET', KEYS[1], 'version') or '0'
+if ARGV[9] and ARGV[9] ~= '' and currentVersion ~= ARGV[9] then
+  return 'RETRY'
+end
+local nextVersion = (ARGV[10] and ARGV[10] ~= '') and ARGV[10] or tostring((tonumber(currentVersion) or 0) + 1)
+redis.call('HSET', KEYS[1], 'data', ARGV[7], 'keyHash', ARGV[3], 'previousKeyHash', ARGV[4], 'graceExpiresAt', ARGV[6], 'version', nextVersion)
 redis.call('HSET', KEYS[2], ARGV[3], ARGV[8])
 if ARGV[4] ~= '' then
   redis.call('HSET', KEYS[2], ARGV[4], ARGV[8])

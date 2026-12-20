@@ -1,5 +1,5 @@
 import type Redis from 'ioredis';
-import { isClusterRedis } from '../redis/cluster-ops';
+import { deleteKeysClusterSafe, isClusterRedis } from '../redis/cluster-ops';
 import { pipelineReplies } from '../redis/pipeline-replies';
 
 /**
@@ -235,7 +235,8 @@ export async function deleteTusSessionFromRedis(params: DeleteTusSessionParams):
       (!ownerIndexKey || typeof pipe.srem === 'function');
     if (canPipeline) {
       pipe.del?.(sessionKey);
-      pipe.del?.(remoteRecordKey, stageChunksKey, stageLengthKey);
+      pipe.del?.(remoteRecordKey);
+      pipe.del?.(stageChunksKey, stageLengthKey);
       pipe.zrem?.(remoteExpiryKey, sessionId);
       if (typeof pipe.hdel === 'function') {
         pipe.hdel(TUS_STAGE_BUDGET_KEY, sessionId);
@@ -249,7 +250,7 @@ export async function deleteTusSessionFromRedis(params: DeleteTusSessionParams):
   }
 
   const res = await redis.del(sessionKey);
-  await redis.del(remoteRecordKey, stageChunksKey, stageLengthKey).catch(() => undefined);
+  await deleteKeysClusterSafe(redis, [remoteRecordKey, stageChunksKey, stageLengthKey]).catch(() => undefined);
   if (typeof (redis as { zrem?: unknown }).zrem === 'function') {
     await redis.zrem(remoteExpiryKey, sessionId).catch(() => undefined);
   }

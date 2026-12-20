@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import type { ReservedUnit } from '@/lib/api-keys/hand-off';
+import { isUnknownHandOffError, type ReservedUnit } from '@/lib/api-keys/hand-off';
 import type { User } from '@/lib/auth/types';
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
 import { generateJobId } from '@/lib/queue/bullmq-engine';
@@ -225,7 +225,7 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
       { status: 202 }
     );
   } catch (err) {
-    if (spilledKey) {
+    if (spilledKey && !isUnknownHandOffError(err)) {
       const cleanup = handedOff ? deleteResult : removeStagedInput;
       await cleanup(s3Storage, spilledKey).catch(() => undefined);
     }

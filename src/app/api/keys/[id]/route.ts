@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { dashboardRefusal as refusal, notFoundRefusal, resolveDashboardCaller } from '@/lib/api/dashboard-refusal';
 import { deleteAccountApiKey } from '@/lib/api-keys/account-keys';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
-import { ALL_API_KEY_SCOPES, ApiKeyScope, ApiKeyUpdateOptions } from '@/lib/api-keys/types';
+import { ALL_API_KEY_SCOPES, ApiKeyConflictError, ApiKeyScope, ApiKeyUpdateOptions } from '@/lib/api-keys/types';
 import { toPublicApiKey } from '@/lib/api-keys/public-views';
 import { getWebhookSecretStore } from '@/lib/api-keys/webhook-secret-store';
 import { InvalidWebhookConfigError, validateWebhookUrl } from '@/lib/security/ssrf';
@@ -131,6 +131,9 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
   } catch (err: unknown) {
     if (err instanceof InvalidWebhookConfigError) {
       return refusal(400, 'invalid_key_settings', err.message);
+    }
+    if (err instanceof ApiKeyConflictError) {
+      return refusal(409, undefined, err.message);
     }
     throw err;
   }

@@ -68,6 +68,12 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
   const slot = await acquireSyncSlot(auth.user.id, auth.user.tier);
   if (!slot.granted) return withRateLimitHeaders(concurrencyLimitResponse(slot.limit, instanceUri), auth.rateLimit);
   let streamHandedOff = false;
+  let slotReleased = false;
+  const releaseSlotOnce = () => {
+    if (slotReleased) return;
+    slotReleased = true;
+    slot.release();
+  };
 
   try {
     const credentials = await credentialsVault.get(credentialId, auth.user.id);
@@ -93,10 +99,11 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
       provider: credentials.type,
       signal: req.signal,
       deadlineMs: IMPORT_DEADLINE_MS,
-      onDone: () => slot.release(),
+      onDone: releaseSlotOnce,
     });
 
     if (!body) {
+      releaseSlotOnce();
       return withRateLimitHeaders(
         createProblemDetailsResponse(400, 'The remote file is empty.', instanceUri, 'Bad Request'),
         auth.rateLimit
@@ -119,6 +126,6 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
   } catch (error: unknown) {
     return withRateLimitHeaders(byosErrorResponse(error, instanceUri), auth.rateLimit);
   } finally {
-    if (!streamHandedOff) slot.release();
+    if (!streamHandedOff) releaseSlotOnce();
   }
 });

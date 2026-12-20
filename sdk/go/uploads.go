@@ -33,9 +33,10 @@ type TusUploadResult struct {
 
 // MultipartUploadOptions configures UploadMultipart.
 type MultipartUploadOptions struct {
-	Filename string
-	MimeType string
-	PartSize int
+	Filename       string
+	MimeType       string
+	PartSize       int
+	IdempotencyKey string
 }
 
 // MultipartUploadResult is returned by UploadMultipart.
@@ -170,6 +171,7 @@ func (c *Client) UploadMultipart(ctx context.Context, data []byte, opts *Multipa
 	filename := "upload.bin"
 	mimeType := ""
 	requestedPartSize := 0
+	explicitIdem := ""
 	if opts != nil {
 		if opts.Filename != "" {
 			filename = opts.Filename
@@ -179,6 +181,12 @@ func (c *Client) UploadMultipart(ctx context.Context, data []byte, opts *Multipa
 			return nil, fmt.Errorf("filefairy: invalid multipart partSize: %d", opts.PartSize)
 		}
 		requestedPartSize = opts.PartSize
+		explicitIdem = opts.IdempotencyKey
+	}
+	baseKey := c.resolveIdempotencyKey(explicitIdem)
+	var initHeaders map[string]string
+	if baseKey != "" {
+		initHeaders = map[string]string{"Idempotency-Key": baseKey + ":init"}
 	}
 	initPayload := map[string]any{
 		"filename":  filename,
@@ -191,7 +199,7 @@ func (c *Client) UploadMultipart(ctx context.Context, data []byte, opts *Multipa
 		initPayload["partSize"] = requestedPartSize
 	}
 
-	initData, err := c.jsonRequest(ctx, http.MethodPost, "/api/v1/uploads/direct", initPayload, nil)
+	initData, err := c.jsonRequest(ctx, http.MethodPost, "/api/v1/uploads/direct", initPayload, initHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -294,10 +302,14 @@ func (c *Client) UploadMultipart(ctx context.Context, data []byte, opts *Multipa
 		})
 	}
 
+	var completeHeaders map[string]string
+	if baseKey != "" {
+		completeHeaders = map[string]string{"Idempotency-Key": baseKey + ":complete"}
+	}
 	completeData, err := c.jsonRequest(ctx, http.MethodPost, "/api/v1/uploads/direct/complete", map[string]any{
 		"uploadId": uploadID,
 		"parts":    completed,
-	}, nil)
+	}, completeHeaders)
 	if err != nil {
 		return nil, err
 	}

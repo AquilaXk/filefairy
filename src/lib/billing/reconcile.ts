@@ -45,6 +45,8 @@ const PAGE_PAUSE_MS = 500;
 const MAX_MISSING_SHARE = 0.5;
 /** The share is only read from this many entitling subscriptions up; below it a missing one is downgraded unless the list is empty. */
 const MIN_FOR_MISSING_SHARE = 4;
+/** Clock-skew grace window subtracted from `run.startedAt` when synthesizing a missing-subscription downgrade so recent webhooks are never overwritten. */
+export const RECONCILE_MISSING_CLOCK_SKEW_MS = 60 * 1000;
 
 const LOCK_NAME = 'reconcile';
 
@@ -156,8 +158,8 @@ async function reconcileListed(run: Run, listed: ListedSubscription): Promise<vo
   await correct(run, { ...change, eventId: `reconcile:${run.runId}:${id}`, userId, subscription });
 }
 
-/** A stored subscription that gives a plan and that a complete list does not name: the provider no longer has it, so it gives nothing. */
-async function downgradeMissing(run: Run, listedIds: ReadonlySet<string>): Promise<void> {
+/** A stored subscription that gives a plan and that a complete list does not name: confirm via single GET before withdrawing so cursor drift or clock skew never downgrades a live subscriber. */
+async function downgradeMissing(run: Run, listedIds: ReadonlySet<string>, signal: AbortSignal): Promise<void> {
   const entitling = [...run.byUser.values()].filter((record) => isEntitlingStatus(record.status) && entitlementOf(record, run.startedAt).tier !== 'free');
   const missing = entitling.filter((record) => !listedIds.has(record.providerSubscriptionId));
   if (missing.length === 0) return;
@@ -167,9 +169,32 @@ async function downgradeMissing(run: Run, listedIds: ReadonlySet<string>): Promi
     console.error(`[billing] reconcile: ${run.report.note}`);
     return;
   }
+  const missingEventAt = Math.max(0, run.startedAt - RECONCILE_MISSING_CLOCK_SKEW_MS);
   for (const record of missing) {
-    const { userId, eventAt: _eventAt, ...subscription } = record;
-    const change: SubscriptionChange = { eventId: `reconcile:${run.runId}:missing:${record.providerSubscriptionId}`, eventAt: run.startedAt, userId, subscription: { ...subscription, status: 'canceled' } };
+    if (typeof run.provider.getSubscription === 'function') {
+      let confirmed: ListedSubscription | null | 'unavailable';
+      try {
+        confirmed = await run.provider.getSubscription(record.providerSubscriptionId, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        console.error(
+          `[billing] reconcile: could not confirm missing subscription ${record.providerSubscriptionId} of account ${record.userId}; leaving plan intact until next run:`,
+          error
+        );
+        continue;
+      }
+      if (confirmed !== 'unavailable' && confirmed !== null) {
+        await reconcileListed(run, confirmed);
+        continue;
+      }
+    }
+    const { userId, eventAt: _eventAt, eventId: _eventId, ...subscription } = record;
+    const change: SubscriptionChange = {
+      eventId: `reconcile:${run.runId}:missing:${record.providerSubscriptionId}`,
+      eventAt: missingEventAt,
+      userId,
+      subscription: { ...subscription, status: 'canceled' },
+    };
     const answer = await run.store.apply(change, run.startedAt);
     if (answer === 'applied') {
       run.report.downgraded += 1;
@@ -278,7 +303,7 @@ async function runReconcile(run: Run, signal: AbortSignal, pagePauseMs: number):
     console.error(`[billing] reconcile: ${run.report.note}`);
     return;
   }
-  await downgradeMissing(run, listedIds);
+  await downgradeMissing(run, listedIds, signal);
   if (!(await reconcilePackages(run, signal, pagePauseMs))) {
     run.report.outcome = 'partial';
     run.report.note = `the list of payments has more than ${RECONCILE_MAX_PAGES} pages of ${RECONCILE_PAGE_SIZE}; the oldest were not read`;

@@ -599,6 +599,7 @@ export const COMPLETE_JOB_LUA_SCRIPT = `
 -- KEYS[2]: activeKey
 -- KEYS[3]: completedKey
 -- KEYS[4]: heartbeat key
+-- KEYS[5]: optional short-lived completion receipt key (for removeOnComplete=0 lost-reply idempotency)
 -- ARGV[1]: job id
 -- ARGV[2]: finishedOn timestamp in milliseconds
 -- ARGV[3]: JSON return value ('' when undefined)
@@ -611,6 +612,9 @@ export const COMPLETE_JOB_LUA_SCRIPT = `
 -- returns 1, so a commit whose reply was lost is not reported as refused.
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
 local state = redis.call('HGET', KEYS[1], 'state')
+if not state and KEYS[5] and KEYS[5] ~= '' and ARGV[6] and ARGV[6] ~= '' and redis.call('GET', KEYS[5]) == ARGV[6] then
+  return 1
+end
 local ownsAttempt = redis.call('HGET', KEYS[1], 'attemptToken') == ARGV[6]
 if state == 'completed' and ownsAttempt then
   return 1
@@ -636,6 +640,9 @@ if ARGV[5] == '1' then
   syncByState(queuePrefix, KEYS[1], ARGV[1], 'active', nil)
   redis.call('ZREM', KEYS[3] .. ':by_time', ARGV[1])
   redis.call('DEL', KEYS[1], KEYS[1] .. ':logs')
+  if KEYS[5] and KEYS[5] ~= '' and ARGV[6] and ARGV[6] ~= '' then
+    redis.call('SET', KEYS[5], ARGV[6], 'PX', 30000)
+  end
 else
   redis.call('SADD', KEYS[3], ARGV[1])
   redis.call('ZADD', KEYS[3] .. ':by_time', tonumber(ARGV[2]) or 0, ARGV[1])
@@ -650,6 +657,7 @@ export const FAIL_JOB_LUA_SCRIPT = `
 -- KEYS[2]: activeKey
 -- KEYS[3]: failedKey
 -- KEYS[4]: heartbeat key
+-- KEYS[5]: optional short-lived failure receipt key (for removeOnFail=0 lost-reply idempotency)
 -- ARGV[1]: job id
 -- ARGV[2]: finishedOn timestamp in milliseconds
 -- ARGV[3]: failedReason
@@ -662,9 +670,17 @@ export const FAIL_JOB_LUA_SCRIPT = `
 -- ARGV[10]: refusal code of the failure's error class, or '' (absent from a caller older than the field)
 -- ARGV[11]: JSON webhook outbox record for the failure ('' when none)
 -- Returns 1 after moving the job from active to failed, or 0 when it is no longer active
--- or another attempt owns it.
+-- or another attempt owns it. A retry by the attempt that already failed the job also returns 1.
 ${USER_STATE_INDEX_LUA_FUNCTIONS}
-if redis.call('HGET', KEYS[1], 'state') ~= 'active' or redis.call('HGET', KEYS[1], 'attemptToken') ~= ARGV[7] then
+local state = redis.call('HGET', KEYS[1], 'state')
+if not state and KEYS[5] and KEYS[5] ~= '' and ARGV[7] and ARGV[7] ~= '' and redis.call('GET', KEYS[5]) == ARGV[7] then
+  return 1
+end
+local ownsAttempt = redis.call('HGET', KEYS[1], 'attemptToken') == ARGV[7]
+if state == 'failed' and ownsAttempt then
+  return 1
+end
+if state ~= 'active' or not ownsAttempt then
   return 0
 end
 local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':active')
@@ -685,6 +701,9 @@ if ARGV[6] == '1' then
   syncByState(queuePrefix, KEYS[1], ARGV[1], 'active', nil)
   redis.call('ZREM', KEYS[3] .. ':by_time', ARGV[1])
   redis.call('DEL', KEYS[1], KEYS[1] .. ':logs')
+  if KEYS[5] and KEYS[5] ~= '' and ARGV[7] and ARGV[7] ~= '' then
+    redis.call('SET', KEYS[5], ARGV[7], 'PX', 30000)
+  end
 else
   redis.call('SADD', KEYS[3], ARGV[1])
   redis.call('ZADD', KEYS[3] .. ':by_time', tonumber(ARGV[2]) or 0, ARGV[1])

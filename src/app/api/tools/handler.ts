@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
-import { conversionDeadlineMs, syncDeadlineMs } from '@/lib/queue/job-deadline';
+import { conversionDeadlineMs, currentJobDeadlineSettings, syncDeadlineMs } from '@/lib/queue/job-deadline';
+import { acquireIdempotency, releaseKey, replyUnderKey } from '@/lib/api/with-idempotency';
 import { acquireSyncSlot, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { deadlineErrorResponse, runUnderDeadline } from '@/lib/api/sync-deadline';
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
@@ -176,10 +177,35 @@ export function toolPost(tool: WebTool) {
       }
       const caller = auth.user;
       trace.apiKeyId = auth.apiKey?.id;
-      // One run is one conversion, whatever the number of files it takes.
-      const unit = await reserveConversionUnit(caller, 1);
-      if (!unit.reserved) return conversionRefusalResponse(unit.refusal, instanceUri);
-      return withReservedUnit(unit.reservationId, (reserved) => runTool(request, caller, tool, reserved, instanceUri, trace));
+
+      const rawIdempotencyKey = request.headers.get('idempotency-key');
+      let idempotencyContext: Awaited<ReturnType<typeof acquireIdempotency>>['context'];
+      try {
+        if (rawIdempotencyKey !== null) {
+          const idempotency = await acquireIdempotency(request, caller.id, rawIdempotencyKey, instanceUri, {
+            lockTtlMs: Math.max(150_000, currentJobDeadlineSettings().syncMaxMs + 30_000),
+          });
+          if (!idempotency.context) {
+            return idempotency.response as NextResponse;
+          }
+          idempotencyContext = idempotency.context;
+        }
+        // One run is one conversion, whatever the number of files it takes.
+        const unit = await reserveConversionUnit(caller, 1);
+        if (!unit.reserved) {
+          await releaseKey(idempotencyContext, instanceUri);
+          return conversionRefusalResponse(unit.refusal, instanceUri);
+        }
+        const response = await withReservedUnit(unit.reservationId, (reserved) =>
+          runTool(request, caller, tool, reserved, instanceUri, trace)
+        );
+        return (await replyUnderKey(idempotencyContext, response, instanceUri)) as NextResponse;
+      } catch (err: unknown) {
+        await releaseKey(idempotencyContext, instanceUri);
+        throw err;
+      } finally {
+        await releaseMultipartForm(request);
+      }
     })(req);
   }));
 }

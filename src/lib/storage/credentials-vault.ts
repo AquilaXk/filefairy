@@ -793,12 +793,36 @@ export class CredentialsVault {
       this.userIndexCheckedUntil = Date.now() + USER_INDEX_CHECK_MS;
       return true;
     }
-    if ((await redis.set(USER_INDEX_LOCK, '1', 'PX', USER_INDEX_LOCK_MS, 'NX')) !== 'OK') return false;
+    const lockToken = crypto.randomUUID();
+    if ((await redis.set(USER_INDEX_LOCK, lockToken, 'PX', USER_INDEX_LOCK_MS, 'NX')) !== 'OK') return false;
     try {
       await this.indexVault(redis);
       await redis.set(USER_INDEX_MARKER, '1', 'PX', USER_INDEX_REFRESH_MS);
     } finally {
-      await redis.del(USER_INDEX_LOCK).catch(() => undefined);
+      let released = false;
+      if (typeof (redis as { eval?: unknown }).eval === 'function') {
+        try {
+          await redis.eval(
+            `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`,
+            1,
+            USER_INDEX_LOCK,
+            lockToken
+          );
+          released = true;
+        } catch {
+          // Fall through to token-checked DEL when a mock/restricted client does not support this Lua script.
+        }
+      }
+      if (!released) {
+        try {
+          const current = await redis.get(USER_INDEX_LOCK);
+          if (current === lockToken) {
+            await redis.del(USER_INDEX_LOCK);
+          }
+        } catch {
+          // Best-effort lock release; TTL bounds lock lifetime.
+        }
+      }
     }
     this.userIndexCheckedUntil = Date.now() + USER_INDEX_CHECK_MS;
     return true;

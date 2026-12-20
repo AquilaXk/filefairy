@@ -27,6 +27,62 @@ function redirectToSignUpForTerms(origin: string, locale: AppLocale, refusal: No
   return redirectTo(origin, locale, '/auth', `?tab=register&error=${refusal === 'terms_outdated' ? 'terms_outdated' : 'terms_required'}`);
 }
 
+function clearOAuthStateCookieHeader(): string {
+  const isProd = process.env.NODE_ENV === 'production';
+  return `${OAUTH_STATE_COOKIE_NAME}=; Path=/api/auth/google; Max-Age=0; HttpOnly; SameSite=Lax; ${isProd ? 'Secure;' : ''}`;
+}
+
+function isDuplicateUserError(err: unknown): boolean {
+  return err instanceof Error && err.message.toLowerCase().includes('already exists');
+}
+
+async function resolveExistingGoogleUser(
+  req: NextRequest,
+  origin: string,
+  locale: AppLocale,
+  oauthSession: { acceptedTermsVersion?: string },
+  googleProfile: { email: string; picture?: string },
+  existing: NonNullable<Awaited<ReturnType<typeof redisUserStore.findByEmail>>>
+): Promise<{ userRecord: NonNullable<Awaited<ReturnType<typeof redisUserStore.findByEmail>>> } | { response: NextResponse }> {
+  if (typeof existing.suspendedAt === 'number') {
+    const refusedRedirect = redirectTo(origin, locale, '/auth', '?error=account_suspended');
+    refusedRedirect.headers.append('Set-Cookie', clearOAuthStateCookieHeader());
+    return { response: refusedRedirect };
+  }
+  if (existing.provider === 'google') {
+    if (googleProfile.picture && !existing.avatarUrl) {
+      const updated = await redisUserStore.updateUser(existing.id, { avatarUrl: googleProfile.picture });
+      return { userRecord: updated || existing };
+    }
+    return { userRecord: existing };
+  }
+  if (!isEmailVerified(existing)) {
+    const termsRefused = termsRefusal(oauthSession.acceptedTermsVersion);
+    if (termsRefused) return { response: redirectToSignUpForTerms(origin, locale, termsRefused) };
+    const takenOver = await handOverUnverifiedAccount(existing.id, {
+      avatarUrl: googleProfile.picture || existing.avatarUrl,
+      acceptedTermsVersion: TERMS_VERSION,
+    });
+    return { userRecord: takenOver };
+  }
+  const currentSessionUser = await getSessionFromRequest(req);
+  if (currentSessionUser && currentSessionUser.id === existing.id) {
+    const linked = await redisUserStore.updateUser(existing.id, {
+      avatarUrl: googleProfile.picture || existing.avatarUrl,
+      provider: 'google',
+    });
+    return { userRecord: linked || existing };
+  }
+  return {
+    response: redirectTo(
+      origin,
+      locale,
+      '/auth',
+      `?error=account_linking_required&email=${encodeURIComponent(googleProfile.email)}`
+    ),
+  };
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const oauthError = searchParams.get('error');
@@ -73,50 +129,31 @@ export async function GET(req: NextRequest) {
     const googleProfile = await exchangeGoogleCode(code, redirectUri, oauthSession.codeVerifier, oauthSession.nonce);
     let userRecord = await redisUserStore.findByEmail(googleProfile.email);
 
-    if (userRecord && typeof userRecord.suspendedAt === 'number') {
-      const refusedRedirect = redirectTo(origin, locale, '/auth', '?error=account_suspended');
-      const isProd = process.env.NODE_ENV === 'production';
-      const clearStateCookie = `${OAUTH_STATE_COOKIE_NAME}=; Path=/api/auth/google; Max-Age=0; HttpOnly; SameSite=Lax; ${isProd ? 'Secure;' : ''}`;
-      refusedRedirect.headers.append('Set-Cookie', clearStateCookie);
-      return refusedRedirect;
-    }
-
     if (!userRecord) {
       const termsRefused = termsRefusal(oauthSession.acceptedTermsVersion);
       if (termsRefused) return redirectToSignUpForTerms(origin, locale, termsRefused);
-      userRecord = await redisUserStore.createUser({
-        email: googleProfile.email,
-        name: googleProfile.name,
-        avatarUrl: googleProfile.picture,
-        tier: 'free',
-        provider: 'google',
-        emailVerified: true,
-        acceptedTermsVersion: TERMS_VERSION,
-      });
-    } else if (userRecord.provider === 'google') {
-      if (googleProfile.picture && !userRecord.avatarUrl) {
-        userRecord = (await redisUserStore.updateUser(userRecord.id, {
+      try {
+        userRecord = await redisUserStore.createUser({
+          email: googleProfile.email,
+          name: googleProfile.name,
           avatarUrl: googleProfile.picture,
-        })) || userRecord;
-      }
-    } else if (!isEmailVerified(userRecord)) {
-      // Nobody proved this address to the account that holds it, and Google just proved it to this sign-in: the account is the
-      // registrant's squat on the owner's address, so the owner takes it over instead of being refused.
-      // The terms the registrant accepted are not the owner's: the owner accepts them with this sign-in, as a new Google account does, before anything is taken over.
-      const termsRefused = termsRefusal(oauthSession.acceptedTermsVersion);
-      if (termsRefused) return redirectToSignUpForTerms(origin, locale, termsRefused);
-      userRecord = await handOverUnverifiedAccount(userRecord.id, { avatarUrl: googleProfile.picture || userRecord.avatarUrl, acceptedTermsVersion: TERMS_VERSION });
-    } else {
-      // Pre-account hijacking protection: prevent silent takeover of verified email/password accounts
-      const currentSessionUser = await getSessionFromRequest(req);
-      if (currentSessionUser && currentSessionUser.id === userRecord.id) {
-        userRecord = (await redisUserStore.updateUser(userRecord.id, {
-          avatarUrl: googleProfile.picture || userRecord.avatarUrl,
+          tier: 'free',
           provider: 'google',
-        })) || userRecord;
-      } else {
-        return redirectTo(origin, locale, '/auth', `?error=account_linking_required&email=${encodeURIComponent(googleProfile.email)}`);
+          emailVerified: true,
+          acceptedTermsVersion: TERMS_VERSION,
+        });
+      } catch (createErr) {
+        if (!isDuplicateUserError(createErr)) throw createErr;
+        const raced = await redisUserStore.findByEmail(googleProfile.email);
+        if (!raced) throw createErr;
+        const resolved = await resolveExistingGoogleUser(req, origin, locale, oauthSession, googleProfile, raced);
+        if ('response' in resolved) return resolved.response;
+        userRecord = resolved.userRecord;
       }
+    } else {
+      const resolved = await resolveExistingGoogleUser(req, origin, locale, oauthSession, googleProfile, userRecord);
+      if ('response' in resolved) return resolved.response;
+      userRecord = resolved.userRecord;
     }
 
     const user = await redisKeyStore.withCreditTier(redisUserStore.sanitizeUser(userRecord));
@@ -125,11 +162,7 @@ export async function GET(req: NextRequest) {
 
     const redirectResponse = redirectTo(origin, locale, '/dashboard');
     redirectResponse.headers.append('Set-Cookie', sessionCookieHeader);
-
-    // Clear the OAuth state cookie
-    const isProd = process.env.NODE_ENV === 'production';
-    const clearStateCookie = `${OAUTH_STATE_COOKIE_NAME}=; Path=/api/auth/google; Max-Age=0; HttpOnly; SameSite=Lax; ${isProd ? 'Secure;' : ''}`;
-    redirectResponse.headers.append('Set-Cookie', clearStateCookie);
+    redirectResponse.headers.append('Set-Cookie', clearOAuthStateCookieHeader());
 
     return redirectResponse;
   } catch {

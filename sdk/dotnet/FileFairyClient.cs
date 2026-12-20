@@ -54,6 +54,18 @@ public sealed partial class FileFairyClient : IDisposable
         "cancelled",
     };
 
+    private static readonly HashSet<int> RetryableHttpStatuses = new()
+    {
+        409,
+        429,
+        502,
+        503,
+        504,
+    };
+
+    private static readonly TimeSpan DefaultRetryBaseDelay = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
+
     private readonly string _baseUrl;
     private readonly string _baseScheme;
     private readonly string _baseOrigin;
@@ -61,12 +73,22 @@ public sealed partial class FileFairyClient : IDisposable
     private readonly TimeSpan _timeout;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
+    private readonly int _maxRetries;
+    private readonly bool _autoIdempotencyKey;
+    private readonly TimeSpan _retryBaseDelay;
+    private volatile bool _lastIdempotentReplayed;
+
+    /// <summary>True when the most recent API response carried <c>Idempotent-Replayed: true</c>.</summary>
+    public bool LastIdempotentReplayed => _lastIdempotentReplayed;
 
     public FileFairyClient(
         string apiKey,
         string baseUrl = DefaultBaseUrl,
         TimeSpan? timeout = null,
-        HttpClient? httpClient = null)
+        HttpClient? httpClient = null,
+        int maxRetries = 0,
+        bool? autoIdempotencyKey = null,
+        TimeSpan? retryBaseDelay = null)
     {
         var trimmedKey = apiKey?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(trimmedKey))
@@ -85,6 +107,9 @@ public sealed partial class FileFairyClient : IDisposable
         _baseOrigin = NormalizeOrigin(parsedBase);
         _authHeader = new AuthenticationHeaderValue("Bearer", trimmedKey);
         _timeout = timeout is { TotalMilliseconds: > 0 } ? timeout.Value : DefaultTimeout;
+        _maxRetries = Math.Max(0, maxRetries);
+        _autoIdempotencyKey = autoIdempotencyKey ?? (_maxRetries > 0);
+        _retryBaseDelay = retryBaseDelay is { TotalMilliseconds: >= 0 } ? retryBaseDelay.Value : DefaultRetryBaseDelay;
         if (httpClient is not null)
         {
             _httpClient = httpClient;
@@ -116,19 +141,25 @@ public sealed partial class FileFairyClient : IDisposable
             throw new ArgumentException("ConvertAsync requires File bytes", nameof(parameters));
         }
 
-        using var form = BuildUploadForm(parameters);
-        using var req = CreateAuthorizedRequest(HttpMethod.Post, "/api/v1/convert");
-        req.Content = form;
-        if (parameters.RespondAsync)
-        {
-            req.Headers.TryAddWithoutValidation("Prefer", "respond-async");
-        }
-        if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
-        {
-            req.Headers.TryAddWithoutValidation("Idempotency-Key", parameters.IdempotencyKey);
-        }
-
-        using var res = await SendWithTimeoutAsync(req, _timeout, cancellationToken).ConfigureAwait(false);
+        var resolvedKey = ResolveIdempotencyKey(parameters.IdempotencyKey);
+        using var res = await SendWithRetryAsync(
+            () =>
+            {
+                var req = CreateAuthorizedRequest(HttpMethod.Post, "/api/v1/convert");
+                req.Content = BuildUploadForm(parameters);
+                if (parameters.RespondAsync)
+                {
+                    req.Headers.TryAddWithoutValidation("Prefer", "respond-async");
+                }
+                if (!string.IsNullOrEmpty(resolvedKey))
+                {
+                    req.Headers.TryAddWithoutValidation("Idempotency-Key", resolvedKey);
+                }
+                return req;
+            },
+            retryable: !string.IsNullOrEmpty(resolvedKey),
+            _timeout,
+            cancellationToken).ConfigureAwait(false);
         var raw = await res.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         if ((int)res.StatusCode >= 400)
         {
@@ -150,19 +181,25 @@ public sealed partial class FileFairyClient : IDisposable
             throw new ArgumentException("ConvertRawAsync requires File bytes", nameof(parameters));
         }
 
-        using var form = BuildUploadForm(parameters);
-        using var req = CreateAuthorizedRequest(HttpMethod.Post, "/api/v1/convert?raw=true");
-        req.Content = form;
-        if (parameters.RespondAsync)
-        {
-            req.Headers.TryAddWithoutValidation("Prefer", "respond-async");
-        }
-        if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
-        {
-            req.Headers.TryAddWithoutValidation("Idempotency-Key", parameters.IdempotencyKey);
-        }
-
-        using var res = await SendWithTimeoutAsync(req, _timeout, cancellationToken).ConfigureAwait(false);
+        var resolvedKey = ResolveIdempotencyKey(parameters.IdempotencyKey);
+        using var res = await SendWithRetryAsync(
+            () =>
+            {
+                var req = CreateAuthorizedRequest(HttpMethod.Post, "/api/v1/convert?raw=true");
+                req.Content = BuildUploadForm(parameters);
+                if (parameters.RespondAsync)
+                {
+                    req.Headers.TryAddWithoutValidation("Prefer", "respond-async");
+                }
+                if (!string.IsNullOrEmpty(resolvedKey))
+                {
+                    req.Headers.TryAddWithoutValidation("Idempotency-Key", resolvedKey);
+                }
+                return req;
+            },
+            retryable: !string.IsNullOrEmpty(resolvedKey),
+            _timeout,
+            cancellationToken).ConfigureAwait(false);
         var raw = await res.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         if ((int)res.StatusCode >= 400)
         {
@@ -178,6 +215,7 @@ public sealed partial class FileFairyClient : IDisposable
     public async Task<JobRef> CreateJobAsync(UploadParams parameters, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        var resolvedKey = ResolveIdempotencyKey(parameters.IdempotencyKey);
         if (parameters.File is null && !string.IsNullOrEmpty(parameters.SourceUrl))
         {
             var payload = new Dictionary<string, object?> { ["sourceUrl"] = parameters.SourceUrl };
@@ -187,7 +225,7 @@ public sealed partial class FileFairyClient : IDisposable
             if (parameters.Options is not null) payload["options"] = parameters.Options;
             if (parameters.WebhookUrl is not null) payload["webhookUrl"] = parameters.WebhookUrl;
             if (parameters.WebhookSecret is not null) payload["webhookSecret"] = parameters.WebhookSecret;
-            var json = await JsonRequestAsync(HttpMethod.Post, "/api/v1/jobs", payload, parameters.IdempotencyKey, _timeout, cancellationToken).ConfigureAwait(false);
+            var json = await JsonRequestAsync(HttpMethod.Post, "/api/v1/jobs", payload, resolvedKey, _timeout, cancellationToken).ConfigureAwait(false);
             return ToJobRef(json);
         }
         if (parameters.File is null)
@@ -195,14 +233,20 @@ public sealed partial class FileFairyClient : IDisposable
             throw new ArgumentException("CreateJobAsync requires either File or SourceUrl", nameof(parameters));
         }
 
-        using var form = BuildUploadForm(parameters);
-        using var req = CreateAuthorizedRequest(HttpMethod.Post, "/api/v1/jobs");
-        req.Content = form;
-        if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
-        {
-            req.Headers.TryAddWithoutValidation("Idempotency-Key", parameters.IdempotencyKey);
-        }
-        using var res = await SendWithTimeoutAsync(req, _timeout, cancellationToken).ConfigureAwait(false);
+        using var res = await SendWithRetryAsync(
+            () =>
+            {
+                var req = CreateAuthorizedRequest(HttpMethod.Post, "/api/v1/jobs");
+                req.Content = BuildUploadForm(parameters);
+                if (!string.IsNullOrEmpty(resolvedKey))
+                {
+                    req.Headers.TryAddWithoutValidation("Idempotency-Key", resolvedKey);
+                }
+                return req;
+            },
+            retryable: !string.IsNullOrEmpty(resolvedKey),
+            _timeout,
+            cancellationToken).ConfigureAwait(false);
         var raw = await res.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         if ((int)res.StatusCode >= 400)
         {
@@ -230,7 +274,7 @@ public sealed partial class FileFairyClient : IDisposable
         if (tag is not null) payload["tag"] = tag;
         if (webhookUrl is not null) payload["webhookUrl"] = webhookUrl;
         if (webhookSecret is not null) payload["webhookSecret"] = webhookSecret;
-        var json = await JsonRequestAsync(HttpMethod.Post, "/api/v1/jobs", payload, idempotencyKey, _timeout, cancellationToken).ConfigureAwait(false);
+        var json = await JsonRequestAsync(HttpMethod.Post, "/api/v1/jobs", payload, ResolveIdempotencyKey(idempotencyKey), _timeout, cancellationToken).ConfigureAwait(false);
         return ToJobRef(json);
     }
 
@@ -366,8 +410,11 @@ public sealed partial class FileFairyClient : IDisposable
         }
     }
 
-    public Task<JsonElement> RotateWebhookSecretAsync(object payload, CancellationToken cancellationToken = default) =>
-        JsonRequestAsync(HttpMethod.Post, "/api/v1/webhooks/secrets/rotate", payload, null, _timeout, cancellationToken);
+    public Task<JsonElement> RotateWebhookSecretAsync(
+        object payload,
+        CancellationToken cancellationToken = default,
+        string? idempotencyKey = null) =>
+        JsonRequestAsync(HttpMethod.Post, "/api/v1/webhooks/secrets/rotate", payload, ResolveIdempotencyKey(idempotencyKey), _timeout, cancellationToken);
 
     public async Task<JsonElement> InspectArchiveAsync(
         byte[]? file = null,
@@ -410,12 +457,13 @@ public sealed partial class FileFairyClient : IDisposable
         IDictionary<string, object?> credentials,
         string? name = null,
         int? ttlSeconds = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? idempotencyKey = null)
     {
         var payload = new Dictionary<string, object?> { ["providerType"] = providerType, ["credentials"] = credentials };
         if (name is not null) payload["name"] = name;
         if (ttlSeconds.HasValue) payload["ttlSeconds"] = ttlSeconds.Value;
-        return JsonRequestAsync(HttpMethod.Post, "/api/v1/storage/credentials", payload, null, _timeout, cancellationToken);
+        return JsonRequestAsync(HttpMethod.Post, "/api/v1/storage/credentials", payload, ResolveIdempotencyKey(idempotencyKey), _timeout, cancellationToken);
     }
 
     public Task<JsonElement> ListCredentialsAsync(CancellationToken cancellationToken = default) =>
@@ -424,8 +472,8 @@ public sealed partial class FileFairyClient : IDisposable
     public Task DeleteCredentialAsync(string id, CancellationToken cancellationToken = default) =>
         DeleteRequestAsync($"/api/v1/storage/credentials/{Uri.EscapeDataString(id)}", cancellationToken);
 
-    public Task<JsonElement> CreatePresetAsync(object payload, CancellationToken cancellationToken = default) =>
-        JsonRequestAsync(HttpMethod.Post, "/api/v1/presets", payload, null, _timeout, cancellationToken);
+    public Task<JsonElement> CreatePresetAsync(object payload, CancellationToken cancellationToken = default, string? idempotencyKey = null) =>
+        JsonRequestAsync(HttpMethod.Post, "/api/v1/presets", payload, ResolveIdempotencyKey(idempotencyKey), _timeout, cancellationToken);
 
     public Task<JsonElement> ListPresetsAsync(CancellationToken cancellationToken = default) =>
         JsonRequestAsync(HttpMethod.Get, "/api/v1/presets", null, null, _timeout, cancellationToken);
@@ -439,8 +487,8 @@ public sealed partial class FileFairyClient : IDisposable
     public Task DeletePresetAsync(string id, CancellationToken cancellationToken = default) =>
         DeleteRequestAsync($"/api/v1/presets/{Uri.EscapeDataString(id)}", cancellationToken);
 
-    public Task<JsonElement> CreateWatchedSourceAsync(object payload, CancellationToken cancellationToken = default) =>
-        JsonRequestAsync(HttpMethod.Post, "/api/v1/watched-sources", payload, null, _timeout, cancellationToken);
+    public Task<JsonElement> CreateWatchedSourceAsync(object payload, CancellationToken cancellationToken = default, string? idempotencyKey = null) =>
+        JsonRequestAsync(HttpMethod.Post, "/api/v1/watched-sources", payload, ResolveIdempotencyKey(idempotencyKey), _timeout, cancellationToken);
 
     public Task<JsonElement> ListWatchedSourcesAsync(CancellationToken cancellationToken = default) =>
         JsonRequestAsync(HttpMethod.Get, "/api/v1/watched-sources", null, null, _timeout, cancellationToken);
@@ -460,8 +508,8 @@ public sealed partial class FileFairyClient : IDisposable
     public Task<JsonElement> ListSignedUrlsAsync(CancellationToken cancellationToken = default) =>
         JsonRequestAsync(HttpMethod.Get, "/api/v1/signed-urls", null, null, _timeout, cancellationToken);
 
-    public Task<JsonElement> CreateSignedUrlAsync(object payload, CancellationToken cancellationToken = default) =>
-        JsonRequestAsync(HttpMethod.Post, "/api/v1/signed-urls", payload, null, _timeout, cancellationToken);
+    public Task<JsonElement> CreateSignedUrlAsync(object payload, CancellationToken cancellationToken = default, string? idempotencyKey = null) =>
+        JsonRequestAsync(HttpMethod.Post, "/api/v1/signed-urls", payload, ResolveIdempotencyKey(idempotencyKey), _timeout, cancellationToken);
 
     public Task DeleteSignedUrlAsync(string id, CancellationToken cancellationToken = default) =>
         DeleteRequestAsync($"/api/v1/signed-urls/{Uri.EscapeDataString(id)}", cancellationToken);
@@ -469,11 +517,11 @@ public sealed partial class FileFairyClient : IDisposable
     public Task<JsonElement> ListSandboxHashesAsync(CancellationToken cancellationToken = default) =>
         JsonRequestAsync(HttpMethod.Get, "/api/v1/sandbox/hashes", null, null, _timeout, cancellationToken);
 
-    public Task<JsonElement> RegisterSandboxHashAsync(string hash, string? label = null, CancellationToken cancellationToken = default)
+    public Task<JsonElement> RegisterSandboxHashAsync(string hash, string? label = null, CancellationToken cancellationToken = default, string? idempotencyKey = null)
     {
         var payload = new Dictionary<string, object?> { ["hash"] = hash };
         if (label is not null) payload["label"] = label;
-        return JsonRequestAsync(HttpMethod.Post, "/api/v1/sandbox/hashes", payload, null, _timeout, cancellationToken);
+        return JsonRequestAsync(HttpMethod.Post, "/api/v1/sandbox/hashes", payload, ResolveIdempotencyKey(idempotencyKey), _timeout, cancellationToken);
     }
 
     public Task DeleteSandboxHashAsync(string hash, CancellationToken cancellationToken = default) =>
@@ -519,6 +567,95 @@ public sealed partial class FileFairyClient : IDisposable
         return form;
     }
 
+    private string? ResolveIdempotencyKey(string? explicitKey)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitKey))
+        {
+            return explicitKey.Trim();
+        }
+        return _autoIdempotencyKey ? Guid.NewGuid().ToString("D") : null;
+    }
+
+    private TimeSpan ParseRetryDelay(HttpResponseHeaders? headers, int attempt)
+    {
+        if (headers?.RetryAfter is not null)
+        {
+            if (headers.RetryAfter.Delta.HasValue)
+            {
+                var delta = headers.RetryAfter.Delta.Value;
+                if (delta < TimeSpan.Zero) return TimeSpan.Zero;
+                return delta > MaxRetryDelay ? MaxRetryDelay : delta;
+            }
+            if (headers.RetryAfter.Date.HasValue)
+            {
+                var delta = headers.RetryAfter.Date.Value - DateTimeOffset.UtcNow;
+                if (delta < TimeSpan.Zero) return TimeSpan.Zero;
+                return delta > MaxRetryDelay ? MaxRetryDelay : delta;
+            }
+        }
+        var shift = Math.Min(attempt, 10);
+        var delayMs = _retryBaseDelay.TotalMilliseconds * (1 << shift);
+        return TimeSpan.FromMilliseconds(Math.Min(MaxRetryDelay.TotalMilliseconds, Math.Max(0, delayMs)));
+    }
+
+    private void RecordReplayHeader(HttpResponseMessage response)
+    {
+        var replayed = false;
+        if (response.Headers.TryGetValues("Idempotent-Replayed", out var values))
+        {
+            foreach (var v in values)
+            {
+                if (string.Equals(v.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+                {
+                    replayed = true;
+                    break;
+                }
+            }
+        }
+        _lastIdempotentReplayed = replayed;
+    }
+
+    private async Task<HttpResponseMessage> SendWithRetryAsync(
+        Func<HttpRequestMessage> requestFactory,
+        bool retryable,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        var attempts = (retryable && _maxRetries > 0) ? _maxRetries + 1 : 1;
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            using var req = requestFactory();
+            try
+            {
+                var res = await SendWithTimeoutAsync(req, timeout, cancellationToken).ConfigureAwait(false);
+                RecordReplayHeader(res);
+                if (!retryable || (int)res.StatusCode < 400 || !RetryableHttpStatuses.Contains((int)res.StatusCode) || attempt + 1 >= attempts)
+                {
+                    return res;
+                }
+                var delay = ParseRetryDelay(res.Headers, attempt);
+                res.Dispose();
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (
+                (ex is HttpRequestException || ex is TaskCanceledException)
+                && retryable
+                && attempt + 1 < attempts
+                && !cancellationToken.IsCancellationRequested)
+            {
+                var delay = ParseRetryDelay(null, attempt);
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        throw new InvalidOperationException("Unreachable retry loop exit");
+    }
+
     private async Task<JsonElement> JsonRequestAsync(
         HttpMethod method,
         string path,
@@ -527,16 +664,25 @@ public sealed partial class FileFairyClient : IDisposable
         TimeSpan requestTimeout,
         CancellationToken cancellationToken)
     {
-        using var req = CreateAuthorizedRequest(method, path);
-        if (!string.IsNullOrEmpty(idempotencyKey))
-        {
-            req.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey);
-        }
-        if (body is not null)
-        {
-            req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
-        }
-        using var res = await SendWithTimeoutAsync(req, requestTimeout, cancellationToken).ConfigureAwait(false);
+        var serializedBody = body is not null ? JsonSerializer.Serialize(body) : null;
+        var retryable = method == HttpMethod.Get || !string.IsNullOrEmpty(idempotencyKey);
+        using var res = await SendWithRetryAsync(
+            () =>
+            {
+                var req = CreateAuthorizedRequest(method, path);
+                if (!string.IsNullOrEmpty(idempotencyKey))
+                {
+                    req.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey);
+                }
+                if (serializedBody is not null)
+                {
+                    req.Content = new StringContent(serializedBody, Encoding.UTF8, "application/json");
+                }
+                return req;
+            },
+            retryable,
+            requestTimeout,
+            cancellationToken).ConfigureAwait(false);
         var raw = await res.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         if ((int)res.StatusCode >= 400)
         {

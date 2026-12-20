@@ -22,6 +22,9 @@ final class FileFairyClient
     public const EXPIRY_SECONDS_THRESHOLD = 1000000000000.0;
 
     private const TERMINAL_JOB_STATUSES = ['completed', 'failed', 'cancelled'];
+    private const RETRYABLE_HTTP_STATUSES = [409, 429, 502, 503, 504];
+    private const DEFAULT_RETRY_BASE_DELAY_SECONDS = 0.25;
+    private const MAX_RETRY_DELAY_SECONDS = 30.0;
 
     private string $baseUrl;
     private string $baseScheme;
@@ -29,12 +32,19 @@ final class FileFairyClient
     private string $authorization;
     private float $timeoutSeconds;
     private TransportInterface $transport;
+    private int $maxRetries;
+    private bool $autoIdempotencyKey;
+    private float $retryBaseDelaySeconds;
+    private bool $lastIdempotentReplayed = false;
 
     public function __construct(
         string $apiKey,
         string $baseUrl = self::DEFAULT_BASE_URL,
         float $timeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS,
         ?TransportInterface $transport = null,
+        int $maxRetries = 0,
+        ?bool $autoIdempotencyKey = null,
+        float $retryBaseDelaySeconds = self::DEFAULT_RETRY_BASE_DELAY_SECONDS,
     ) {
         $trimmedKey = trim($apiKey);
         if ($trimmedKey === '') {
@@ -47,6 +57,14 @@ final class FileFairyClient
         $this->authorization = 'Bearer ' . $trimmedKey;
         $this->timeoutSeconds = $timeoutSeconds > 0 ? $timeoutSeconds : self::DEFAULT_TIMEOUT_SECONDS;
         $this->transport = $transport ?? new CurlTransport();
+        $this->maxRetries = max(0, $maxRetries);
+        $this->autoIdempotencyKey = $autoIdempotencyKey ?? ($this->maxRetries > 0);
+        $this->retryBaseDelaySeconds = max(0.0, $retryBaseDelaySeconds);
+    }
+
+    public function wasLastIdempotentReplayed(): bool
+    {
+        return $this->lastIdempotentReplayed;
     }
 
     /**
@@ -67,8 +85,10 @@ final class FileFairyClient
         if (!empty($params['respondAsync'])) {
             $headers['Prefer'] = 'respond-async';
         }
-        if (isset($params['idempotencyKey']) && is_string($params['idempotencyKey']) && $params['idempotencyKey'] !== '') {
-            $headers['Idempotency-Key'] = $params['idempotencyKey'];
+        $explicitKey = isset($params['idempotencyKey']) && is_string($params['idempotencyKey']) ? $params['idempotencyKey'] : null;
+        $resolvedKey = $this->resolveIdempotencyKey($explicitKey);
+        if ($resolvedKey !== null) {
+            $headers['Idempotency-Key'] = $resolvedKey;
         }
 
         $res = $this->requestAuthorized('POST', $path, $headers, $form->build());
@@ -94,7 +114,8 @@ final class FileFairyClient
      */
     public function createJob(array $params): array
     {
-        $idempotencyKey = isset($params['idempotencyKey']) && is_string($params['idempotencyKey']) ? $params['idempotencyKey'] : null;
+        $explicitKey = isset($params['idempotencyKey']) && is_string($params['idempotencyKey']) ? $params['idempotencyKey'] : null;
+        $idempotencyKey = $this->resolveIdempotencyKey($explicitKey);
         if (!isset($params['file']) && isset($params['sourceUrl']) && is_string($params['sourceUrl'])) {
             $payload = ['sourceUrl' => $params['sourceUrl']];
             foreach (['targetFormat', 'presetId', 'sourceFormat', 'options', 'webhookUrl', 'webhookSecret'] as $field) {
@@ -142,7 +163,8 @@ final class FileFairyClient
                 $payload[$field] = $params[$field];
             }
         }
-        $idempotencyKey = isset($params['idempotencyKey']) && is_string($params['idempotencyKey']) ? $params['idempotencyKey'] : null;
+        $explicitKey = isset($params['idempotencyKey']) && is_string($params['idempotencyKey']) ? $params['idempotencyKey'] : null;
+        $idempotencyKey = $this->resolveIdempotencyKey($explicitKey);
         return $this->jsonRequest('POST', '/api/v1/jobs', $payload, $idempotencyKey);
     }
 
@@ -257,7 +279,9 @@ final class FileFairyClient
      */
     public function rotateWebhookSecret(array $params): array
     {
-        return $this->jsonRequest('POST', '/api/v1/webhooks/secrets/rotate', $params);
+        $explicitKey = isset($params['idempotencyKey']) && is_string($params['idempotencyKey']) ? $params['idempotencyKey'] : null;
+        unset($params['idempotencyKey']);
+        return $this->jsonRequest('POST', '/api/v1/webhooks/secrets/rotate', $params, $this->resolveIdempotencyKey($explicitKey));
     }
 
     /**
@@ -349,11 +373,13 @@ final class FileFairyClient
         string $filename = 'upload.bin',
         ?string $mimeType = null,
         ?int $partSize = null,
+        ?string $idempotencyKey = null,
     ): array {
         if ($partSize !== null && $partSize <= 0) {
             throw new InvalidArgumentException("Invalid multipart partSize: {$partSize}");
         }
         $totalSize = strlen($data);
+        $baseKey = $this->resolveIdempotencyKey($idempotencyKey);
         $initPayload = ['filename' => $filename, 'totalSize' => $totalSize];
         if ($mimeType !== null && $mimeType !== '') {
             $initPayload['mimeType'] = $mimeType;
@@ -362,7 +388,12 @@ final class FileFairyClient
             $initPayload['partSize'] = $partSize;
         }
 
-        $initData = $this->jsonRequest('POST', '/api/v1/uploads/direct', $initPayload);
+        $initData = $this->jsonRequest(
+            'POST',
+            '/api/v1/uploads/direct',
+            $initPayload,
+            $baseKey !== null ? "{$baseKey}:init" : null,
+        );
         $uploadId = $initData['uploadId'] ?? null;
         if (!is_string($uploadId) || $uploadId === '') {
             throw new RuntimeException('Missing or invalid multipart uploadId');
@@ -418,10 +449,15 @@ final class FileFairyClient
             $completedParts[] = ['partNumber' => $partNum, 'etag' => $etag];
         }
 
-        $completeData = $this->jsonRequest('POST', '/api/v1/uploads/direct/complete', [
-            'uploadId' => $uploadId,
-            'parts' => $completedParts,
-        ]);
+        $completeData = $this->jsonRequest(
+            'POST',
+            '/api/v1/uploads/direct/complete',
+            [
+                'uploadId' => $uploadId,
+                'parts' => $completedParts,
+            ],
+            $baseKey !== null ? "{$baseKey}:complete" : null,
+        );
         $compKey = (isset($completeData['storageKey']) && is_string($completeData['storageKey']) && $completeData['storageKey'] !== '')
             ? $completeData['storageKey']
             : ($completeData['key'] ?? null);
@@ -469,6 +505,7 @@ final class FileFairyClient
         array $credentials,
         ?string $name = null,
         ?int $ttlSeconds = null,
+        ?string $idempotencyKey = null,
     ): array {
         $payload = ['providerType' => $providerType, 'credentials' => $credentials];
         if ($name !== null) {
@@ -477,7 +514,7 @@ final class FileFairyClient
         if ($ttlSeconds !== null) {
             $payload['ttlSeconds'] = $ttlSeconds;
         }
-        return $this->jsonRequest('POST', '/api/v1/storage/credentials', $payload);
+        return $this->jsonRequest('POST', '/api/v1/storage/credentials', $payload, $this->resolveIdempotencyKey($idempotencyKey));
     }
 
     /** @return array<string, mixed> */
@@ -495,9 +532,9 @@ final class FileFairyClient
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
      */
-    public function createPreset(array $payload): array
+    public function createPreset(array $payload, ?string $idempotencyKey = null): array
     {
-        return $this->jsonRequest('POST', '/api/v1/presets', $payload);
+        return $this->jsonRequest('POST', '/api/v1/presets', $payload, $this->resolveIdempotencyKey($idempotencyKey));
     }
 
     /** @return array<string, mixed> */
@@ -530,9 +567,9 @@ final class FileFairyClient
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
      */
-    public function createWatchedSource(array $payload): array
+    public function createWatchedSource(array $payload, ?string $idempotencyKey = null): array
     {
-        return $this->jsonRequest('POST', '/api/v1/watched-sources', $payload);
+        return $this->jsonRequest('POST', '/api/v1/watched-sources', $payload, $this->resolveIdempotencyKey($idempotencyKey));
     }
 
     /** @return array<string, mixed> */
@@ -577,9 +614,9 @@ final class FileFairyClient
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
      */
-    public function createSignedUrl(array $payload): array
+    public function createSignedUrl(array $payload, ?string $idempotencyKey = null): array
     {
-        return $this->jsonRequest('POST', '/api/v1/signed-urls', $payload);
+        return $this->jsonRequest('POST', '/api/v1/signed-urls', $payload, $this->resolveIdempotencyKey($idempotencyKey));
     }
 
     public function deleteSignedUrl(string $id): void
@@ -594,13 +631,13 @@ final class FileFairyClient
     }
 
     /** @return array<string, mixed> */
-    public function registerSandboxHash(string $hash, ?string $label = null): array
+    public function registerSandboxHash(string $hash, ?string $label = null, ?string $idempotencyKey = null): array
     {
         $payload = ['hash' => $hash];
         if ($label !== null) {
             $payload['label'] = $label;
         }
-        return $this->jsonRequest('POST', '/api/v1/sandbox/hashes', $payload);
+        return $this->jsonRequest('POST', '/api/v1/sandbox/hashes', $payload, $this->resolveIdempotencyKey($idempotencyKey));
     }
 
     public function deleteSandboxHash(string $hash): void
@@ -808,6 +845,33 @@ final class FileFairyClient
         }
     }
 
+    private function resolveIdempotencyKey(?string $explicit): ?string
+    {
+        if ($explicit !== null && trim($explicit) !== '') {
+            return trim($explicit);
+        }
+        if (!$this->autoIdempotencyKey) {
+            return null;
+        }
+        return bin2hex(random_bytes(16));
+    }
+
+    private function parseRetryDelaySeconds(?string $retryAfter, int $attempt): float
+    {
+        if ($retryAfter !== null) {
+            $trimmed = trim($retryAfter);
+            if ($trimmed !== '' && preg_match('/^\d+$/', $trimmed) === 1) {
+                return min(self::MAX_RETRY_DELAY_SECONDS, max(0.0, (float) ((int) $trimmed)));
+            }
+            $ts = strtotime($trimmed);
+            if ($ts !== false) {
+                return min(self::MAX_RETRY_DELAY_SECONDS, max(0.0, (float) ($ts - time())));
+            }
+        }
+        $shift = min($attempt, 10);
+        return min(self::MAX_RETRY_DELAY_SECONDS, $this->retryBaseDelaySeconds * (2 ** $shift));
+    }
+
     /**
      * @param array<string, string> $headers
      */
@@ -819,13 +883,40 @@ final class FileFairyClient
         ?float $timeoutSeconds = null,
     ): HttpResponse {
         $headers['Authorization'] = $this->authorization;
-        return $this->transport->request(
-            $method,
-            $this->resolveUrl($path),
-            $headers,
-            $body,
-            $timeoutSeconds ?? $this->timeoutSeconds,
-        );
+        $retryable = $this->maxRetries > 0 && (strtoupper($method) === 'GET' || isset($headers['Idempotency-Key']));
+        $attempts = $retryable ? ($this->maxRetries + 1) : 1;
+        $url = $this->resolveUrl($path);
+        $timeout = $timeoutSeconds ?? $this->timeoutSeconds;
+
+        for ($attempt = 0; $attempt < $attempts; $attempt++) {
+            try {
+                $res = $this->transport->request($method, $url, $headers, $body, $timeout);
+                $replayedHeader = $res->getHeader('Idempotent-Replayed');
+                $this->lastIdempotentReplayed = $replayedHeader !== null && strtolower(trim($replayedHeader)) === 'true';
+                if (
+                    !$retryable
+                    || $res->status < 400
+                    || !in_array($res->status, self::RETRYABLE_HTTP_STATUSES, true)
+                    || $attempt + 1 >= $attempts
+                ) {
+                    return $res;
+                }
+                $delay = $this->parseRetryDelaySeconds($res->getHeader('Retry-After'), $attempt);
+                if ($delay > 0.0) {
+                    usleep((int) round($delay * 1_000_000));
+                }
+            } catch (RuntimeException $err) {
+                if (!$retryable || $attempt + 1 >= $attempts) {
+                    throw $err;
+                }
+                $delay = $this->parseRetryDelaySeconds(null, $attempt);
+                if ($delay > 0.0) {
+                    usleep((int) round($delay * 1_000_000));
+                }
+            }
+        }
+
+        throw new RuntimeException('Unreachable retry loop exit');
     }
 
     private function resolveUrl(string $pathOrUrl): string

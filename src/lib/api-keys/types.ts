@@ -16,6 +16,17 @@ export class ApiKeyLimitError extends Error {
   }
 }
 
+/** Concurrent modification of an API key exhausted optimistic CAS retries. */
+export class ApiKeyConflictError extends Error {
+  readonly status = 409 as const;
+  readonly code = 'key_conflict' as const;
+
+  constructor(message = 'API key was modified concurrently. Please retry the request.') {
+    super(message);
+    this.name = 'ApiKeyConflictError';
+  }
+}
+
 export const ALL_API_KEY_SCOPES: ApiKeyScope[] = [
   'convert:read',
   'convert:write',
@@ -44,6 +55,8 @@ export interface ApiKey {
   acceptedTermsVersion?: string;
   /** True when this key runs in sandbox mode (0 quota deducted, hash-allowlisted files up to 5 MiB). */
   sandbox?: boolean;
+  /** Monotonic optimistic-concurrency version incremented on every metadata update or rotation. */
+  version?: number;
 }
 
 export interface ApiKeyCreateOptions {

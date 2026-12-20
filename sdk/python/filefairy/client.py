@@ -9,7 +9,9 @@ import hmac
 import json
 import math
 import time
-from collections.abc import Iterator, Mapping
+import uuid
+from collections.abc import Callable, Iterator, Mapping
+from email.utils import parsedate_to_datetime
 from io import BytesIO
 from typing import Any, BinaryIO
 from urllib.parse import quote, urlencode
@@ -45,6 +47,29 @@ HTTP_ERROR_FLOOR = 400
 _MAX_MULTIPART_PARTS = 10_000
 _PRESIGN_EXPIRY_LEEWAY_MS = 10_000
 _EXPIRY_SECONDS_THRESHOLD = 1_000_000_000_000
+_RETRYABLE_STATUS_CODES = frozenset({409, 429, 502, 503, 504})
+_DEFAULT_RETRY_BASE_DELAY_SECONDS = 0.25
+_MAX_RETRY_DELAY_SECONDS = 30.0
+
+
+def _parse_retry_after_seconds(header_value: str | None, attempt: int, base_delay: float) -> float:
+    if header_value:
+        trimmed = header_value.strip()
+        if trimmed.isdigit():
+            return min(_MAX_RETRY_DELAY_SECONDS, max(0.0, float(int(trimmed))))
+        try:
+            dt = parsedate_to_datetime(trimmed)
+            return min(_MAX_RETRY_DELAY_SECONDS, max(0.0, dt.timestamp() - time.time()))
+        except Exception:
+            pass
+    return min(_MAX_RETRY_DELAY_SECONDS, base_delay * (2**attempt))
+
+
+def _is_replayed_headers(headers: Any) -> bool:
+    if headers is None:
+        return False
+    val = headers.get("idempotent-replayed") or headers.get("Idempotent-Replayed")
+    return isinstance(val, str) and val.strip().lower() == "true"
 
 
 def _validate_multipart_part_size(part_size: Any, label: str = "partSize") -> int:
@@ -198,7 +223,16 @@ def _read_exact_slice(
 
 
 class FileFairyClient:
-    def __init__(self, api_key: str, base_url: str = DEFAULT_BASE_URL, timeout: float = DEFAULT_TIMEOUT_SECONDS):
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str = DEFAULT_BASE_URL,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        *,
+        max_retries: int = 0,
+        auto_idempotency_key: bool | None = None,
+        retry_base_delay: float = _DEFAULT_RETRY_BASE_DELAY_SECONDS,
+    ):
         if not api_key or not api_key.strip():
             raise ValueError("FileFairyClient needs an API key")
         self.generated = AuthenticatedClient(
@@ -206,6 +240,63 @@ class FileFairyClient:
             token=api_key.strip(),
             timeout=httpx2.Timeout(timeout),
         )
+        self.max_retries = max(0, int(max_retries))
+        self.auto_idempotency_key = (
+            bool(auto_idempotency_key) if auto_idempotency_key is not None else self.max_retries > 0
+        )
+        self.retry_base_delay = max(0.0, float(retry_base_delay))
+        self.last_idempotent_replayed: bool = False
+
+    def _resolve_idempotency_key(self, explicit: str | None) -> str | None:
+        if explicit and explicit.strip():
+            return explicit.strip()
+        return str(uuid.uuid4()) if self.auto_idempotency_key else None
+
+    def _run_detailed_with_retry(self, call_fn: Callable[[], Response[Any]], *, retryable: bool) -> Response[Any]:
+        retries = self.max_retries if retryable else 0
+        for attempt in range(retries + 1):
+            try:
+                response = call_fn()
+                self.last_idempotent_replayed = _is_replayed_headers(getattr(response, "headers", None))
+                status = int(response.status_code)
+                if status < HTTP_ERROR_FLOOR or status not in _RETRYABLE_STATUS_CODES or attempt >= retries:
+                    return response
+                headers = getattr(response, "headers", None)
+                retry_after = headers.get("retry-after") if headers is not None else None
+                delay = _parse_retry_after_seconds(retry_after, attempt, self.retry_base_delay)
+                if delay > 0:
+                    time.sleep(delay)
+            except (httpx2.TransportError, OSError):
+                if attempt >= retries:
+                    raise
+                delay = _parse_retry_after_seconds(None, attempt, self.retry_base_delay)
+                if delay > 0:
+                    time.sleep(delay)
+        raise RuntimeError("Unreachable retry loop exit")
+
+    def _request_with_retry(
+        self,
+        call_fn: Callable[[], httpx2.Response],
+        *,
+        retryable: bool,
+    ) -> httpx2.Response:
+        retries = self.max_retries if retryable else 0
+        for attempt in range(retries + 1):
+            try:
+                res = call_fn()
+                self.last_idempotent_replayed = _is_replayed_headers(getattr(res, "headers", None))
+                if res.status_code < HTTP_ERROR_FLOOR or res.status_code not in _RETRYABLE_STATUS_CODES or attempt >= retries:
+                    return res
+                delay = _parse_retry_after_seconds(res.headers.get("retry-after"), attempt, self.retry_base_delay)
+                if delay > 0:
+                    time.sleep(delay)
+            except (httpx2.TransportError, OSError):
+                if attempt >= retries:
+                    raise
+                delay = _parse_retry_after_seconds(None, attempt, self.retry_base_delay)
+                if delay > 0:
+                    time.sleep(delay)
+        raise RuntimeError("Unreachable retry loop exit")
 
     def convert(
         self,
@@ -222,21 +313,29 @@ class FileFairyClient:
     ) -> ConversionResponse | ConvertFileV1Response202:
         """Converts a file. The answer is the result, or the queued job when the file is over the synchronous limit or
         ``respond_async`` is set."""
-        body = ConvertFileV1Body(
-            file=_as_file(file, filename),
-            target_format=target_format or UNSET,
-            preset_id=preset_id or UNSET,
-            source_format=source_format or UNSET,
-            options=json.dumps(options) if options else UNSET,
-            webhook_url=webhook_url or UNSET,
-            webhook_secret=webhook_secret or UNSET,
-        )
-        response = convert_file_v1.sync_detailed(
-            client=self.generated,
-            body=body,
-            prefer="respond-async" if respond_async else UNSET,
-            idempotency_key=idempotency_key or UNSET,
-        )
+        resolved_key = self._resolve_idempotency_key(idempotency_key)
+        raw_payload: bytes | BinaryIO = file
+        if self.max_retries > 0 and resolved_key and not isinstance(file, (bytes, bytearray, memoryview)):
+            raw_payload = file.read()
+
+        def _invoke() -> Response[Any]:
+            body = ConvertFileV1Body(
+                file=_as_file(raw_payload, filename),
+                target_format=target_format or UNSET,
+                preset_id=preset_id or UNSET,
+                source_format=source_format or UNSET,
+                options=json.dumps(options) if options else UNSET,
+                webhook_url=webhook_url or UNSET,
+                webhook_secret=webhook_secret or UNSET,
+            )
+            return convert_file_v1.sync_detailed(
+                client=self.generated,
+                body=body,
+                prefer="respond-async" if respond_async else UNSET,
+                idempotency_key=resolved_key or UNSET,
+            )
+
+        response = self._run_detailed_with_retry(_invoke, retryable=bool(resolved_key))
         return _checked(response)
 
     def create_job(
@@ -253,6 +352,7 @@ class FileFairyClient:
         preset_id: str | None = None,
     ) -> CreateJobV1Response202:
         """Queues a conversion job for a file; follow it with ``wait_for_job``."""
+        resolved_key = self._resolve_idempotency_key(idempotency_key)
         if file is None and source_url is not None:
             client = self.generated.get_httpx_client()
             payload: dict[str, Any] = {"sourceUrl": source_url, "targetFormat": target_format}
@@ -266,29 +366,37 @@ class FileFairyClient:
                 payload["webhookUrl"] = webhook_url
             if webhook_secret:
                 payload["webhookSecret"] = webhook_secret
-            headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
-            res = client.post("/api/v1/jobs", json=payload, headers=headers)
+            headers = {"Idempotency-Key": resolved_key} if resolved_key else {}
+            res = self._request_with_retry(
+                lambda: client.post("/api/v1/jobs", json=payload, headers=headers),
+                retryable=bool(resolved_key),
+            )
             if res.status_code >= HTTP_ERROR_FLOOR:
                 raise FileFairyApiError(res.status_code, _problem(res))
             return CreateJobV1Response202.from_dict(res.json())
         if file is None:
             raise ValueError("create_job requires either file or source_url")
-        body = CreateJobV1FilesBody(
-            file=_as_file(file, filename),
-            target_format=target_format or UNSET,
-            preset_id=preset_id or UNSET,
-            source_format=source_format or UNSET,
-            options=json.dumps(options) if options else UNSET,
-            webhook_url=webhook_url or UNSET,
-            webhook_secret=webhook_secret or UNSET,
-        )
-        return _checked(
-            create_job_v1.sync_detailed(
+        raw_payload: bytes | BinaryIO = file
+        if self.max_retries > 0 and resolved_key and not isinstance(file, (bytes, bytearray, memoryview)):
+            raw_payload = file.read()
+
+        def _invoke() -> Response[Any]:
+            body = CreateJobV1FilesBody(
+                file=_as_file(raw_payload, filename),
+                target_format=target_format or UNSET,
+                preset_id=preset_id or UNSET,
+                source_format=source_format or UNSET,
+                options=json.dumps(options) if options else UNSET,
+                webhook_url=webhook_url or UNSET,
+                webhook_secret=webhook_secret or UNSET,
+            )
+            return create_job_v1.sync_detailed(
                 client=self.generated,
                 body=body,
-                idempotency_key=idempotency_key or UNSET,
+                idempotency_key=resolved_key or UNSET,
             )
-        )
+
+        return _checked(self._run_detailed_with_retry(_invoke, retryable=bool(resolved_key)))
 
     def get_job(self, job_id: str) -> JobDetails:
         return _checked(get_job_status_v1.sync_detailed(job_id, client=self.generated))
@@ -322,8 +430,30 @@ class FileFairyClient:
         endpoint_id: str | None = None,
         api_key_id: str | None = None,
         grace_seconds: int | None = None,
+        idempotency_key: str | None = None,
     ) -> WebhookSecretRotateResponse:
         """Rotates the webhook signing secret for an endpoint or API key with dual-signature grace period support."""
+        resolved_key = self._resolve_idempotency_key(idempotency_key)
+        if resolved_key:
+            client = self.generated.get_httpx_client()
+            payload: dict[str, Any] = {}
+            if endpoint_id is not None:
+                payload["endpointId"] = endpoint_id
+            if api_key_id is not None:
+                payload["apiKeyId"] = api_key_id
+            if grace_seconds is not None:
+                payload["graceSeconds"] = grace_seconds
+            res = self._request_with_retry(
+                lambda: client.post(
+                    "/api/v1/webhooks/secrets/rotate",
+                    json=payload,
+                    headers={"Idempotency-Key": resolved_key},
+                ),
+                retryable=True,
+            )
+            if res.status_code >= HTTP_ERROR_FLOOR:
+                raise FileFairyApiError(res.status_code, _problem(res))
+            return WebhookSecretRotateResponse.from_dict(res.json())
         body = WebhookSecretRotateRequest(
             endpoint_id=endpoint_id if endpoint_id is not None else UNSET,
             api_key_id=api_key_id if api_key_id is not None else UNSET,
@@ -408,8 +538,12 @@ class FileFairyClient:
             payload["webhookUrl"] = webhook_url
         if webhook_secret:
             payload["webhookSecret"] = webhook_secret
-        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
-        response = client.post("/api/v1/jobs", json=payload, headers=headers)
+        resolved_key = self._resolve_idempotency_key(idempotency_key)
+        headers = {"Idempotency-Key": resolved_key} if resolved_key else {}
+        response = self._request_with_retry(
+            lambda: client.post("/api/v1/jobs", json=payload, headers=headers),
+            retryable=bool(resolved_key),
+        )
         if response.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(response.status_code, _problem(response))
         return response.json()
@@ -433,8 +567,12 @@ class FileFairyClient:
             payload["webhookUrl"] = webhook_url
         if webhook_secret:
             payload["webhookSecret"] = webhook_secret
-        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
-        response = client.post("/api/v1/jobs", json=payload, headers=headers)
+        resolved_key = self._resolve_idempotency_key(idempotency_key)
+        headers = {"Idempotency-Key": resolved_key} if resolved_key else {}
+        response = self._request_with_retry(
+            lambda: client.post("/api/v1/jobs", json=payload, headers=headers),
+            retryable=bool(resolved_key),
+        )
         if response.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(response.status_code, _problem(response))
         return response.json()
@@ -523,10 +661,13 @@ class FileFairyClient:
         filename: str = "upload.bin",
         mime_type: str | None = None,
         part_size: int | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Direct multipart upload via presigned / direct upload URLs in bounded part slices."""
         client = self.generated.get_httpx_client()
         start_pos, total_size = _stream_bounds(file)
+        base_key = self._resolve_idempotency_key(idempotency_key)
 
         init_payload: dict[str, Any] = {"filename": filename, "totalSize": total_size}
         if mime_type:
@@ -534,7 +675,11 @@ class FileFairyClient:
         if part_size is not None:
             init_payload["partSize"] = _validate_multipart_part_size(part_size, "part_size")
 
-        init_res = client.post("/api/v1/uploads/direct", json=init_payload)
+        init_headers = {"Idempotency-Key": f"{base_key}:init"} if base_key else {}
+        init_res = self._request_with_retry(
+            lambda: client.post("/api/v1/uploads/direct", json=init_payload, headers=init_headers),
+            retryable=bool(base_key),
+        )
         if init_res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(init_res.status_code, _problem(init_res))
 
@@ -594,9 +739,14 @@ class FileFairyClient:
             etag = put_res.headers.get("ETag", f'"{p_num}"')
             parts.append({"partNumber": p_num, "etag": etag})
 
-        comp_res = client.post(
-            "/api/v1/uploads/direct/complete",
-            json={"uploadId": upload_id, "parts": parts},
+        comp_headers = {"Idempotency-Key": f"{base_key}:complete"} if base_key else {}
+        comp_res = self._request_with_retry(
+            lambda: client.post(
+                "/api/v1/uploads/direct/complete",
+                json={"uploadId": upload_id, "parts": parts},
+                headers=comp_headers,
+            ),
+            retryable=bool(base_key),
         )
         if comp_res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(comp_res.status_code, _problem(comp_res))
@@ -646,6 +796,8 @@ class FileFairyClient:
         credentials: Mapping[str, Any],
         name: str | None = None,
         ttl_seconds: int | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Registers encrypted storage credentials."""
         client = self.generated.get_httpx_client()
@@ -654,7 +806,12 @@ class FileFairyClient:
             payload["name"] = name
         if ttl_seconds:
             payload["ttlSeconds"] = ttl_seconds
-        res = client.post("/api/v1/storage/credentials", json=payload)
+        resolved_key = self._resolve_idempotency_key(idempotency_key)
+        headers = {"Idempotency-Key": resolved_key} if resolved_key else {}
+        res = self._request_with_retry(
+            lambda: client.post("/api/v1/storage/credentials", json=payload, headers=headers),
+            retryable=bool(resolved_key),
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -674,10 +831,15 @@ class FileFairyClient:
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
 
-    def create_preset(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+    def create_preset(self, payload: Mapping[str, Any], *, idempotency_key: str | None = None) -> dict[str, Any]:
         """Creates a reusable conversion or tasks preset."""
         client = self.generated.get_httpx_client()
-        res = client.post("/api/v1/presets", json=dict(payload))
+        resolved_key = self._resolve_idempotency_key(idempotency_key)
+        headers = {"Idempotency-Key": resolved_key} if resolved_key else {}
+        res = self._request_with_retry(
+            lambda: client.post("/api/v1/presets", json=dict(payload), headers=headers),
+            retryable=bool(resolved_key),
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -713,10 +875,15 @@ class FileFairyClient:
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
 
-    def create_watched_source(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+    def create_watched_source(self, payload: Mapping[str, Any], *, idempotency_key: str | None = None) -> dict[str, Any]:
         """Creates a watched storage source."""
         client = self.generated.get_httpx_client()
-        res = client.post("/api/v1/watched-sources", json=dict(payload))
+        resolved_key = self._resolve_idempotency_key(idempotency_key)
+        headers = {"Idempotency-Key": resolved_key} if resolved_key else {}
+        res = self._request_with_retry(
+            lambda: client.post("/api/v1/watched-sources", json=dict(payload), headers=headers),
+            retryable=bool(resolved_key),
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -768,10 +935,15 @@ class FileFairyClient:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
 
-    def create_signed_url(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+    def create_signed_url(self, payload: Mapping[str, Any], *, idempotency_key: str | None = None) -> dict[str, Any]:
         """Creates a signed URL base and returns its one-time signing secret."""
         client = self.generated.get_httpx_client()
-        res = client.post("/api/v1/signed-urls", json=dict(payload))
+        resolved_key = self._resolve_idempotency_key(idempotency_key)
+        headers = {"Idempotency-Key": resolved_key} if resolved_key else {}
+        res = self._request_with_retry(
+            lambda: client.post("/api/v1/signed-urls", json=dict(payload), headers=headers),
+            retryable=bool(resolved_key),
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
@@ -791,13 +963,24 @@ class FileFairyClient:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
 
-    def register_sandbox_hash(self, file_hash: str, *, label: str | None = None) -> dict[str, Any]:
+    def register_sandbox_hash(
+        self,
+        file_hash: str,
+        *,
+        label: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
         """Registers an MD5 or SHA-256 hash for zero-credit sandbox test runs."""
         client = self.generated.get_httpx_client()
         payload: dict[str, Any] = {"hash": file_hash}
         if label is not None:
             payload["label"] = label
-        res = client.post("/api/v1/sandbox/hashes", json=payload)
+        resolved_key = self._resolve_idempotency_key(idempotency_key)
+        headers = {"Idempotency-Key": resolved_key} if resolved_key else {}
+        res = self._request_with_retry(
+            lambda: client.post("/api/v1/sandbox/hashes", json=payload, headers=headers),
+            retryable=bool(resolved_key),
+        )
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()

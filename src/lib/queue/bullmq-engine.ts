@@ -1197,9 +1197,10 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
       try {
+        const jobKey = this.getJobKey(job.id);
         const committed = await evalQueueLua(
-          client, COMPLETE_JOB_LUA_SCRIPT, 4,
-          this.getJobKey(job.id), this.activeKey, this.completedKey, this.getHeartbeatKey(job.id),
+          client, COMPLETE_JOB_LUA_SCRIPT, 5,
+          jobKey, this.activeKey, this.completedKey, this.getHeartbeatKey(job.id), `${jobKey}:complete_receipt`,
           job.id, finishedOn, returnValue, String(job.attemptsMade), keep.count === 0 ? '1' : '0', job._attemptToken ?? '',
           webhookRecord ? JSON.stringify(webhookRecord) : ''
         );
@@ -1211,7 +1212,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         }
         if (webhookRecord) {
           markJobWebhookOutboxRecorded(job, 'job.completed');
-          await drainRedisWebhookOutbox(client, jobWebhookOutboxKey(this.getJobKey(job.id)));
+          await drainRedisWebhookOutbox(client, jobWebhookOutboxKey(jobKey));
         }
         await this.publishEvent({ event: 'completed', jobId: job.id, result });
         await this.keepEndedJobs(job, 'completed', keep);
@@ -1229,38 +1230,57 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
   }
 
   async _onJobFailed(job: Job<T, R>, err: unknown): Promise<boolean> {
-    if (!this.redisClient || !this.redisConnected) {
+    const client = this.redisClient;
+    if (!client || !this.redisConnected) {
       return this.memoryFallback._onJobFailed(job, err);
     }
     const webhookRecord = this.failureWebhookRecord(job);
     const keep = keepJobsOf(job.opts?.removeOnFail);
-    try {
-      const committed = await evalQueueLua(
-        this.redisClient, FAIL_JOB_LUA_SCRIPT, 4,
-        this.getJobKey(job.id), this.activeKey, this.failedKey, this.getHeartbeatKey(job.id),
-        job.id, String(job.finishedOn || Date.now()), job.failedReason ?? '', JSON.stringify(job.stacktrace || []),
-        String(job.attemptsMade), keep.count === 0 ? '1' : '0', job._attemptToken ?? '',
-        job.failedCode ?? '', String(job.failedStatus ?? ''), job.failedRefusalCode ?? '',
-        webhookRecord ? JSON.stringify(webhookRecord) : ''
-      );
-      if (Number(committed) !== 1) {
+    const finishedOn = String(job.finishedOn || Date.now());
+    const stacktrace = JSON.stringify(job.stacktrace || []);
+    const jobKey = this.getJobKey(job.id);
+    let lastError: unknown;
+    for (let commitAttempt = 1; commitAttempt <= COMPLETION_COMMIT_MAX_ATTEMPTS; commitAttempt++) {
+      if (commitAttempt > 1) {
+        const delayMs = COMPLETION_COMMIT_RETRY_BASE_DELAY_MS * 2 ** (commitAttempt - 2);
         console.warn(
-          `[DistributedBullMQAdapter:${this.name}] Discarded failure of job ${job.id}: it is no longer active.`
+          `[DistributedBullMQAdapter:${this.name}] Retrying failure recording of job ${job.id} in ${delayMs}ms (${commitAttempt}/${COMPLETION_COMMIT_MAX_ATTEMPTS}):`,
+          lastError
         );
-        return false;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
-      if (webhookRecord) {
-        markJobWebhookOutboxRecorded(job, 'job.failed');
-        await drainRedisWebhookOutbox(this.redisClient, jobWebhookOutboxKey(this.getJobKey(job.id)));
+      try {
+        const committed = await evalQueueLua(
+          client, FAIL_JOB_LUA_SCRIPT, 5,
+          jobKey, this.activeKey, this.failedKey, this.getHeartbeatKey(job.id), `${jobKey}:fail_receipt`,
+          job.id, finishedOn, job.failedReason ?? '', stacktrace,
+          String(job.attemptsMade), keep.count === 0 ? '1' : '0', job._attemptToken ?? '',
+          job.failedCode ?? '', String(job.failedStatus ?? ''), job.failedRefusalCode ?? '',
+          webhookRecord ? JSON.stringify(webhookRecord) : ''
+        );
+        if (Number(committed) !== 1) {
+          console.warn(
+            `[DistributedBullMQAdapter:${this.name}] Discarded failure of job ${job.id}: it is no longer active.`
+          );
+          return false;
+        }
+        if (webhookRecord) {
+          markJobWebhookOutboxRecorded(job, 'job.failed');
+          await drainRedisWebhookOutbox(client, jobWebhookOutboxKey(jobKey));
+        }
+        await this.publishEvent({ event: 'failed', jobId: job.id, error: job.failedReason, failedCode: job.failedCode, failedStatus: job.failedStatus, failedRefusalCode: job.failedRefusalCode });
+        await this.keepEndedJobs(job, 'failed', keep);
+        return true;
+      } catch (redisErr) {
+        lastError = redisErr;
       }
-      await this.publishEvent({ event: 'failed', jobId: job.id, error: job.failedReason, failedCode: job.failedCode, failedStatus: job.failedStatus, failedRefusalCode: job.failedRefusalCode });
-      await this.keepEndedJobs(job, 'failed', keep);
-      return true;
-    } catch (redisErr) {
-      // The job stays active without a heartbeat, so the stalled sweep will recover it.
-      console.error(`[DistributedBullMQAdapter:${this.name}] Failed to record failure of job ${job.id}:`, redisErr);
-      return false;
     }
+    // The job stays active without a heartbeat, so the stalled sweep will recover it.
+    console.error(
+      `[DistributedBullMQAdapter:${this.name}] Failed to record failure of job ${job.id} after ${COMPLETION_COMMIT_MAX_ATTEMPTS} attempts:`,
+      lastError
+    );
+    return false;
   }
 
   /**

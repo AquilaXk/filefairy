@@ -87,28 +87,104 @@ export function filenameFromContentDisposition(header: string | null | undefined
   return sanitizeDownloadLeafFilename(plainMatch?.[1] ?? plainMatch?.[2]);
 }
 
+const RETRYABLE_CONVERT_STATUSES = new Set([409, 429, 502, 503, 504]);
+const FALLBACK_MAX_RETRIES = 2;
+const FALLBACK_BASE_DELAY_MS = 400;
+const FALLBACK_MAX_DELAY_MS = 10_000;
+
+function createFallbackIdempotencyKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `conv_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function parseRetryDelayMs(headerValue: string | null | undefined, attempt: number): number {
+  if (headerValue) {
+    const trimmed = headerValue.trim();
+    if (/^\d+$/.test(trimmed)) {
+      return Math.min(FALLBACK_MAX_DELAY_MS, Math.max(0, Number.parseInt(trimmed, 10) * 1000));
+    }
+    const parsedDate = Date.parse(trimmed);
+    if (!Number.isNaN(parsedDate)) {
+      return Math.min(FALLBACK_MAX_DELAY_MS, Math.max(0, parsedDate - Date.now()));
+    }
+  }
+  return Math.min(FALLBACK_MAX_DELAY_MS, FALLBACK_BASE_DELAY_MS * 2 ** attempt);
+}
+
+function waitForRetryDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error('Aborted'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error('Aborted'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchFallbackWithRetry(
+  buildBody: () => FormData,
+  key: string,
+  signal?: AbortSignal
+): Promise<Response | undefined> {
+  let res: Response | undefined;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetch('/api/convert', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: buildBody(),
+        signal,
+      });
+    } catch (error) {
+      if (signal?.aborted || attempt >= FALLBACK_MAX_RETRIES) throw error;
+      await waitForRetryDelay(parseRetryDelayMs(null, attempt), signal);
+      continue;
+    }
+
+    if (res.ok || !RETRYABLE_CONVERT_STATUSES.has(res.status) || attempt >= FALLBACK_MAX_RETRIES) {
+      return res;
+    }
+    const delayMs = parseRetryDelayMs(res.headers?.get?.('retry-after'), attempt);
+    await res.body?.cancel?.().catch(() => undefined);
+    await waitForRetryDelay(delayMs, signal);
+  }
+}
+
 /**
  * Executes serverless cloud conversion; the server keeps the result until the retention rule of entry 125 deletes it.
+ * Attaches an `Idempotency-Key` and safely retries transient 409/429/502/503/504 responses under the same key.
  */
 export async function executeServerlessCloudFallback(
   file: File | Blob,
   targetFormat: string,
   options: ConversionOptions = {},
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  idempotencyKey?: string
 ): Promise<CloudConversionResult> {
-  const formData = new FormData();
-  formData.append('file', file);
-  formData.append('targetFormat', targetFormat);
-  formData.append('options', JSON.stringify(options));
+  const key = idempotencyKey || createFallbackIdempotencyKey();
+  const buildBody = () => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('targetFormat', targetFormat);
+    formData.append('options', JSON.stringify(options));
+    return formData;
+  };
 
-  const res = await fetch('/api/convert', {
-    method: 'POST',
-    body: formData,
-    signal,
-  });
+  const res = await fetchFallbackWithRetry(buildBody, key, signal);
 
-  if (!res.ok) {
-    throw serverRefusal(await res.json().catch(() => ({})), res.status, 'Serverless cloud conversion failed.');
+  if (!res || !res.ok) {
+    throw serverRefusal(await res?.json().catch(() => ({})), res?.status ?? 503, 'Serverless cloud conversion failed.');
   }
 
   const blob = await res.blob();

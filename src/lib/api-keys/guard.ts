@@ -1,7 +1,7 @@
 import { redisKeyStore } from './redis-key-store';
 import { RESERVATION_LEASE } from './reservation-ledger';
 import { chargeOptionsOf } from './conversion-charge';
-import { leaseToHandedOffWork, RECOVERY_UNKNOWN, renewLease, RESERVATION_ENGINE, type Recovery, type ReservedUnit } from './hand-off';
+import { leaseToHandedOffWork, markUnknownHandOffError, RECOVERY_UNKNOWN, renewLease, RESERVATION_ENGINE, type Recovery, type ReservedUnit } from './hand-off';
 import { QueueUnavailableError } from '../types';
 import type { TokenBucketOptions } from './redis-key-store';
 import { API_KEY_BURST_LIMITS, isUserTier, type QuotaPeriod } from '../plan-limits';
@@ -749,7 +749,10 @@ export async function withReservedUnit<T>(reservationId: string | undefined, run
         });
         if (recovery.status === 'not-started') throw error;
         release();
-        if (recovery.status === 'unknown') throw error;
+        if (recovery.status === 'unknown') {
+          markUnknownHandOffError(error);
+          throw error;
+        }
         return recovery.work;
       });
       release();

@@ -5,6 +5,7 @@ import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
+import { respondOnce } from '@/lib/api/with-idempotency';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import {
   SignedUrlBaseLimitError,
@@ -108,23 +109,30 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  try {
-    const { base, signingSecret } = await signedUrlStore.create(auth.user.id, validation.data);
-    const origin = req.nextUrl?.origin && req.nextUrl.origin !== 'null' ? req.nextUrl.origin : 'https://convert.aquilaxk.site';
-    const baseUrl = `${origin}/api/v1/signed-urls/${base.id}/run`;
-    return withRateLimitHeaders(
-      NextResponse.json(
-        {
-          success: true,
-          signedUrl: base,
-          signingSecret,
-          baseUrl,
-        },
-        { status: 201 }
-      ),
-      auth.rateLimit
-    );
-  } catch (err) {
-    return withRateLimitHeaders(handleSignedUrlStoreError(err, instanceUri), auth.rateLimit);
-  }
+  const userId = auth.user.id;
+  const response = await respondOnce(
+    req,
+    userId,
+    instanceUri,
+    async () => {
+      try {
+        const { base, signingSecret } = await signedUrlStore.create(userId, validation.data);
+        const origin = req.nextUrl?.origin && req.nextUrl.origin !== 'null' ? req.nextUrl.origin : 'https://convert.aquilaxk.site';
+        const baseUrl = `${origin}/api/v1/signed-urls/${base.id}/run`;
+        return NextResponse.json(
+          {
+            success: true,
+            signedUrl: base,
+            signingSecret,
+            baseUrl,
+          },
+          { status: 201 }
+        );
+      } catch (err) {
+        return handleSignedUrlStoreError(err, instanceUri);
+      }
+    },
+    { parsedBody, afterFailedRecord: 'keep-lock' }
+  );
+  return withRateLimitHeaders(response, auth.rateLimit);
 }

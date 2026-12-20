@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { hmacSha256, sha256 } from './crypto';
 import { redisUserStore } from './redis-user-store';
+import { failClosed } from './store-unavailable';
 
 /**
  * Single-use tokens that a mail carries: the password reset link (valid 10 minutes) and the email verification link
@@ -35,24 +36,29 @@ interface MemoryToken extends AuthTokenSubject {
 }
 
 const ISSUE_LUA = `
--- KEYS[1]: token key, KEYS[2]: the account's pointer to its newest token
--- ARGV[1]: payload JSON, ARGV[2]: ttl seconds, ARGV[3]: token hash, ARGV[4]: token key prefix
+-- KEYS[1]: new token key, KEYS[2]: the account's pointer to its newest token
+-- ARGV[1]: payload JSON, ARGV[2]: ttl seconds, ARGV[3]: token hash
+-- Returns the previously pointed token hash (if any) so the caller deletes it by explicit key.
 local old = redis.call('GET', KEYS[2])
-if old then redis.call('DEL', ARGV[4] .. old) end
 redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2]))
 redis.call('SET', KEYS[2], ARGV[3], 'EX', tonumber(ARGV[2]))
-return 1
+return old
 `;
 
-const CONSUME_LUA = `
--- KEYS[1]: token key; ARGV[1]: pointer key prefix, ARGV[2]: token hash
+const CONSUME_TOKEN_LUA = `
+-- KEYS[1]: token key
 local raw = redis.call('GET', KEYS[1])
 if not raw then return nil end
 redis.call('DEL', KEYS[1])
-local data = cjson.decode(raw)
-local pointer = ARGV[1] .. data['userId']
-if redis.call('GET', pointer) == ARGV[2] then redis.call('DEL', pointer) end
 return raw
+`;
+
+const CLEAR_POINTER_LUA = `
+-- KEYS[1]: the account's pointer key; ARGV[1]: consumed token hash
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
 `;
 
 const memoryTokens = new Map<string, MemoryToken>();
@@ -87,17 +93,23 @@ export async function issueAuthToken(purpose: AuthTokenPurpose, subject: AuthTok
   const ttl = AUTH_TOKEN_TTL_SECONDS[purpose];
   const redis = redisUserStore.getRedisClient();
   if (redis) {
-    await redis.eval(
-      ISSUE_LUA,
-      2,
-      tokenKey(purpose, hash),
-      pointerKey(purpose, subject.userId),
-      JSON.stringify(subject),
-      String(ttl),
-      hash,
-      tokenKey(purpose, '')
-    );
-    return token;
+    try {
+      const old = await redis.eval(
+        ISSUE_LUA,
+        2,
+        tokenKey(purpose, hash),
+        pointerKey(purpose, subject.userId),
+        JSON.stringify(subject),
+        String(ttl),
+        hash
+      );
+      if (typeof old === 'string' && old.length > 0 && old !== hash) {
+        await redis.del(tokenKey(purpose, old));
+      }
+      return token;
+    } catch (error) {
+      return failClosed('AuthEmailTokenStore', 'issueAuthToken', error);
+    }
   }
   const pointer = pointerKey(purpose, subject.userId);
   const old = memoryPointers.get(pointer);
@@ -119,8 +131,17 @@ function parseSubject(raw: string): AuthTokenSubject | null {
 async function consumeHash(purpose: AuthTokenPurpose, hash: string): Promise<AuthTokenSubject | null> {
   const redis = redisUserStore.getRedisClient();
   if (redis) {
-    const raw = await redis.eval(CONSUME_LUA, 1, tokenKey(purpose, hash), pointerKey(purpose, ''), hash);
-    return typeof raw === 'string' ? parseSubject(raw) : null;
+    try {
+      const raw = await redis.eval(CONSUME_TOKEN_LUA, 1, tokenKey(purpose, hash));
+      if (typeof raw !== 'string') return null;
+      const subject = parseSubject(raw);
+      if (subject) {
+        await redis.eval(CLEAR_POINTER_LUA, 1, pointerKey(purpose, subject.userId), hash).catch(() => undefined);
+      }
+      return subject;
+    } catch (error) {
+      return failClosed('AuthEmailTokenStore', 'consumeHash', error);
+    }
   }
   const key = tokenKey(purpose, hash);
   const entry = memoryTokens.get(key);
@@ -146,8 +167,12 @@ export async function deleteAuthTokensOfUser(userId: string): Promise<void> {
   for (const purpose of PURPOSES) {
     const pointer = pointerKey(purpose, userId);
     if (redis) {
-      const hash = await redis.get(pointer);
-      await redis.del(...(hash ? [tokenKey(purpose, hash), pointer] : [pointer]));
+      try {
+        const hash = await redis.get(pointer);
+        await redis.del(...(hash ? [tokenKey(purpose, hash), pointer] : [pointer]));
+      } catch (error) {
+        return failClosed('AuthEmailTokenStore', 'deleteAuthTokensOfUser', error);
+      }
     }
     const hash = memoryPointers.get(pointer);
     if (hash) memoryTokens.delete(tokenKey(purpose, hash));

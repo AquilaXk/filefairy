@@ -480,6 +480,18 @@ async function removeProcessedJobs(
  * sets of their jobs, and reads the list of the earlier layout in one command, not in pages, while it holds letters (a page walk is not
  * atomic, so a letter could be skipped when another run trims or removes letters between two pages, and an erasure must not leave one).
  */
+/** Deletes a user's job index and per-state indices only when every one of them is still empty (atomic guard against concurrent enqueue). */
+export const CLEANUP_EMPTY_USER_JOBS_INDEX_LUA_SCRIPT = `
+-- KEYS[1]: userJobsIndexKey
+-- KEYS[2..N]: per-state user index keys
+for i = 1, #KEYS do
+  if redis.call('ZCARD', KEYS[i]) > 0 then
+    return 0
+  end
+end
+return redis.call('DEL', unpack(KEYS))
+`;
+
 export async function forgetUserJobs(client: Redis, keys: QueueKeySpace, userId: string, processed: ReadonlySet<string>): Promise<string[]> {
   const index = keys.userJobsKey(userId);
   const left: string[] = [];
@@ -491,7 +503,14 @@ export async function forgetUserJobs(client: Redis, keys: QueueKeySpace, userId:
     for (const id of batch.cleared) clearedJobIds.add(id);
   }
   await removeDeadLetters(client, keys, userId, processed, clearedJobIds);
-  if (left.length === 0) await client.del(index, ...userByStateKeys(index));
+  if (left.length === 0) {
+    const indexKeys = [index, ...userByStateKeys(index)];
+    if (typeof (client as { eval?: unknown }).eval === 'function') {
+      await evalQueueLua(client, CLEANUP_EMPTY_USER_JOBS_INDEX_LUA_SCRIPT, indexKeys.length, ...indexKeys);
+    } else {
+      await client.del(...indexKeys);
+    }
+  }
   return left;
 }
 

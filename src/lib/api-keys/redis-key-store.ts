@@ -16,6 +16,7 @@ import {
 import { quotaAllowanceOf } from './quota-window';
 import { isUserTier } from '../plan-limits';
 import {
+  ApiKeyConflictError,
   ApiKeyLimitError,
   type ApiKey,
   type ApiKeyCreateOptions,
@@ -214,6 +215,15 @@ export class RedisKeyStore extends KeyStore {
     return this.keyPrefix;
   }
 
+  /**
+   * Prefix for tenant-sharded keys that carry their own `{owner}` / `{mp:...}` / `{userId}` hash tag
+   * (quota ledger, multipart part admission, sync concurrency slots). Strips a leading `{keys}:` tag so
+   * Redis Cluster distributes those keys across slots instead of pinning every tenant to the `{keys}` slot.
+   */
+  public getTenantPrefix(): string {
+    return this.getPrefix().replace(/\{[^}]+\}:/g, '');
+  }
+
   /** The history of converted files: in Redis when the store has it, else none (the files kept in this process are the history). */
   private fileHistory(): RedisUserFileHistory | undefined {
     const client = this.redisClient;
@@ -226,7 +236,7 @@ export class RedisKeyStore extends KeyStore {
   private ledger(): ReservationLedger {
     const client = this.redisClient;
     if (!client) return this.memoryLedger;
-    if (this.redisLedger?.client !== client) this.redisLedger = { client, ledger: new RedisReservationLedger(client, this.keyPrefix) };
+    if (this.redisLedger?.client !== client) this.redisLedger = { client, ledger: new RedisReservationLedger(client, this.getTenantPrefix()) };
     return this.redisLedger.ledger;
   }
 
@@ -414,7 +424,7 @@ export class RedisKeyStore extends KeyStore {
 
     if (this.redisClient) {
       try {
-        const usageKey = `${this.keyPrefix}usage:{${userId}}:${window.key}`;
+        const usageKey = `${this.getTenantPrefix()}usage:{${userId}}:${window.key}`;
         const result = (await this.redisClient.eval(
           DEDUCT_QUOTA_LUA_SCRIPT,
           1,
@@ -977,6 +987,10 @@ export class RedisKeyStore extends KeyStore {
       if (hashData?.data) {
         const parsed = JSON.parse(hashData.data) as ApiKey;
         parsed.status = (hashData.status as 'active' | 'revoked') || parsed.status;
+        if (hashData.version !== undefined) {
+          const parsedVersion = Number(hashData.version);
+          if (Number.isInteger(parsedVersion) && parsedVersion >= 0) parsed.version = parsedVersion;
+        }
         this.upsertKeyInMemory(parsed);
         this.persist();
       } else if (existing) {
@@ -996,17 +1010,17 @@ export class RedisKeyStore extends KeyStore {
     keyId: string,
     options: ApiKeyRotateOptions = {}
   ): Promise<ApiKeyRotateResult | null> {
+    if (!this.redisClient) {
+      return super.rotateApiKey(userId, keyId, options);
+    }
     for (let attempt = 0; attempt < 3; attempt++) {
       await this.syncKeyFromRedis(keyId);
-      const before = this.keys.get(keyId);
-      const expectedKeyHash = before?.keyHash ?? '';
-      const outgoingPreviousHash = before?.previousKeyHash;
-      const result = await super.rotateApiKey(userId, keyId, options);
-      if (!result || !this.redisClient) {
-        return result;
+      const prepared = this.prepareApiKeyRotation(userId, keyId, options);
+      if (!prepared) {
+        return null;
       }
+      const storedKey = prepared.nextKey;
       try {
-        const storedKey = this.keys.get(keyId) ?? result.key;
         if (this.canEvalMultiKey()) {
           const luaRes = await this.redisClient.eval(
             ROTATE_API_KEY_LUA_SCRIPT,
@@ -1014,16 +1028,23 @@ export class RedisKeyStore extends KeyStore {
             `${this.keyPrefix}apikeys:${keyId}`,
             `${this.keyPrefix}apikey_hashes`,
             userId,
-            expectedKeyHash,
+            prepared.expectedKeyHash,
             storedKey.keyHash,
             storedKey.previousKeyHash || '',
-            outgoingPreviousHash || '',
-            String(result.graceExpiresAt),
+            prepared.outgoingPreviousHash || '',
+            String(prepared.graceExpiresAt),
             JSON.stringify(storedKey),
-            keyId
+            keyId,
+            String(prepared.expectedVersion),
+            String(prepared.nextVersion)
           );
           if (luaRes === 'OK') {
-            return result;
+            this.commitApiKeyInMemory(storedKey, prepared.outgoingPreviousHash);
+            return {
+              key: prepared.plainKey,
+              newSecretKey: prepared.newSecretKey,
+              graceExpiresAt: prepared.graceExpiresAt,
+            };
           }
           if (luaRes === 'INACTIVE') {
             await this.syncKeyFromRedis(keyId);
@@ -1037,26 +1058,32 @@ export class RedisKeyStore extends KeyStore {
           data: JSON.stringify(storedKey),
           keyHash: storedKey.keyHash,
           previousKeyHash: storedKey.previousKeyHash || '',
-          graceExpiresAt: String(result.graceExpiresAt),
+          graceExpiresAt: String(prepared.graceExpiresAt),
+          version: String(prepared.nextVersion),
         });
         await this.redisClient.hset(`${this.keyPrefix}apikey_hashes`, storedKey.keyHash, keyId);
         if (storedKey.previousKeyHash) {
           await this.redisClient.hset(`${this.keyPrefix}apikey_hashes`, storedKey.previousKeyHash, keyId);
         }
         if (
-          outgoingPreviousHash &&
-          outgoingPreviousHash !== storedKey.keyHash &&
-          outgoingPreviousHash !== storedKey.previousKeyHash
+          prepared.outgoingPreviousHash &&
+          prepared.outgoingPreviousHash !== storedKey.keyHash &&
+          prepared.outgoingPreviousHash !== storedKey.previousKeyHash
         ) {
-          await this.redisClient.hdel(`${this.keyPrefix}apikey_hashes`, outgoingPreviousHash);
+          await this.redisClient.hdel(`${this.keyPrefix}apikey_hashes`, prepared.outgoingPreviousHash);
         }
-        return result;
+        this.commitApiKeyInMemory(storedKey, prepared.outgoingPreviousHash);
+        return {
+          key: prepared.plainKey,
+          newSecretKey: prepared.newSecretKey,
+          graceExpiresAt: prepared.graceExpiresAt,
+        };
       } catch (err) {
         return failClosed('RedisKeyStore', 'rotateApiKey', err);
       }
     }
     await this.syncKeyFromRedis(keyId);
-    return null;
+    throw new ApiKeyConflictError();
   }
 
   public override async updateApiKey(
@@ -1064,26 +1091,31 @@ export class RedisKeyStore extends KeyStore {
     keyId: string,
     updates: ApiKeyUpdateOptions
   ): Promise<ApiKey | null> {
+    if (!this.redisClient) {
+      return super.updateApiKey(userId, keyId, updates);
+    }
     for (let attempt = 0; attempt < 3; attempt++) {
       await this.syncKeyFromRedis(keyId);
-      const expectedKeyHash = this.keys.get(keyId)?.keyHash ?? '';
-      const updated = await super.updateApiKey(userId, keyId, updates);
-      if (!updated || !this.redisClient) {
-        return updated;
+      const prepared = this.prepareApiKeyUpdate(userId, keyId, updates);
+      if (!prepared) {
+        return null;
       }
+      const storedKey = prepared.nextKey;
       try {
-        const storedKey = this.keys.get(keyId) ?? updated;
         if (typeof (this.redisClient as { eval?: unknown }).eval === 'function') {
           const luaRes = await this.redisClient.eval(
             UPDATE_API_KEY_LUA_SCRIPT,
             1,
             `${this.keyPrefix}apikeys:${keyId}`,
             userId,
-            expectedKeyHash,
-            JSON.stringify(storedKey)
+            prepared.expectedKeyHash,
+            JSON.stringify(storedKey),
+            String(prepared.expectedVersion),
+            String(prepared.nextVersion)
           );
           if (luaRes === 'OK') {
-            return updated;
+            this.commitApiKeyInMemory(storedKey);
+            return prepared.plainKey;
           }
           if (luaRes === 'INACTIVE') {
             await this.syncKeyFromRedis(keyId);
@@ -1093,14 +1125,18 @@ export class RedisKeyStore extends KeyStore {
             continue;
           }
         }
-        await this.redisClient.hset(`${this.keyPrefix}apikeys:${keyId}`, 'data', JSON.stringify(storedKey));
-        return updated;
+        await this.redisClient.hset(`${this.keyPrefix}apikeys:${keyId}`, {
+          data: JSON.stringify(storedKey),
+          version: String(prepared.nextVersion),
+        });
+        this.commitApiKeyInMemory(storedKey);
+        return prepared.plainKey;
       } catch (err) {
         return failClosed('RedisKeyStore', 'updateApiKey', err);
       }
     }
     await this.syncKeyFromRedis(keyId);
-    return null;
+    throw new ApiKeyConflictError();
   }
 
   public override async deleteApiKey(userId: string, keyId: string): Promise<boolean> {

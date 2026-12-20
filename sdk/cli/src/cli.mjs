@@ -28,10 +28,12 @@ Usage:
   filefairy formats [--from <fmt>] [--to <fmt>]
 
 Global Options:
-  --api-key <key>     API key (or set FILEFAIRY_API_KEY)
-  --base-url <url>    API base URL (or set FILEFAIRY_BASE_URL; default ${DEFAULT_BASE_URL})
-  --json              Emit machine-readable JSON output
-  -h, --help          Show this help message
+  --api-key <key>          API key (or set FILEFAIRY_API_KEY)
+  --base-url <url>         API base URL (or set FILEFAIRY_BASE_URL; default ${DEFAULT_BASE_URL})
+  --idempotency-key <key>  Idempotency-Key header for mutating POST requests
+  --max-retries <n>        Automatic retries on 409/429/502/503/504 and network errors (default 0)
+  --json                   Emit machine-readable JSON output
+  -h, --help               Show this help message
 `;
 
 /** Strips API keys and signing secrets before any CLI output or error reaches stdout/stderr. */
@@ -132,8 +134,61 @@ async function readErrorSummary(response) {
   return `HTTP ${response.status}: ${text.slice(0, 300)}`;
 }
 
-async function fetchJsonOrThrow(fetchImpl, url, init) {
-  const response = await fetchImpl(url, init);
+const CLI_RETRYABLE_STATUSES = new Set([409, 429, 502, 503, 504]);
+const CLI_RETRY_BASE_DELAY_MS = 250;
+const CLI_RETRY_MAX_DELAY_MS = 30_000;
+
+function parseCliMaxRetries(flags) {
+  const raw = flags['max-retries'];
+  if (raw === undefined) return 0;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 10) {
+    throw new Error('--max-retries must be an integer between 0 and 10');
+  }
+  return parsed;
+}
+
+function resolveCliIdempotencyKey(ctx) {
+  const explicit = typeof ctx.flags['idempotency-key'] === 'string' ? ctx.flags['idempotency-key'].trim() : '';
+  if (explicit) return explicit;
+  return ctx.maxRetries > 0 ? crypto.randomUUID() : undefined;
+}
+
+function parseCliRetryDelayMs(retryAfter, attempt, baseDelayMs) {
+  if (retryAfter) {
+    const trimmed = retryAfter.trim();
+    if (/^\d+$/.test(trimmed)) {
+      return Math.min(CLI_RETRY_MAX_DELAY_MS, Math.max(0, Number.parseInt(trimmed, 10) * 1000));
+    }
+    const parsedDate = Date.parse(trimmed);
+    if (!Number.isNaN(parsedDate)) {
+      return Math.min(CLI_RETRY_MAX_DELAY_MS, Math.max(0, parsedDate - Date.now()));
+    }
+  }
+  return Math.min(CLI_RETRY_MAX_DELAY_MS, baseDelayMs * 2 ** attempt);
+}
+
+async function fetchWithCliRetry(ctx, url, initOrFactory, retryable) {
+  const maxRetries = retryable ? ctx.maxRetries : 0;
+  for (let attempt = 0; ; attempt++) {
+    const init = typeof initOrFactory === 'function' ? initOrFactory() : initOrFactory;
+    try {
+      const response = await ctx.fetch(url, init);
+      if (response.ok || !CLI_RETRYABLE_STATUSES.has(response.status) || attempt >= maxRetries) {
+        return response;
+      }
+      const delayMs = parseCliRetryDelayMs(response.headers?.get?.('retry-after'), attempt, ctx.retryBaseDelayMs);
+      await response.body?.cancel?.().catch(() => undefined);
+      await sleep(delayMs);
+    } catch (err) {
+      if (attempt >= maxRetries) throw err;
+      await sleep(parseCliRetryDelayMs(null, attempt, ctx.retryBaseDelayMs));
+    }
+  }
+}
+
+async function fetchJsonOrThrow(fetchImpl, url, init, ctx = undefined, retryable = false) {
+  const response = ctx ? await fetchWithCliRetry(ctx, url, init, retryable) : await fetchImpl(url, init);
   if (!response.ok) {
     throw new Error(await readErrorSummary(response));
   }
@@ -239,19 +294,32 @@ async function handleConvert(ctx) {
   const apiKey = requireApiKey(ctx.apiKey);
 
   const fileBytes = await fs.readFile(inputPath);
-  const form = new FormData();
-  form.append('file', new Blob([fileBytes]), path.basename(inputPath));
-  form.append('targetFormat', toFormat.trim());
-  if (typeof fromFormat === 'string' && fromFormat.trim()) {
-    form.append('sourceFormat', fromFormat.trim());
-  }
+  const idempotencyKey = resolveCliIdempotencyKey(ctx);
+  const headers = {
+    ...buildAuthHeaders(apiKey),
+    ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+  };
+  const buildForm = () => {
+    const form = new FormData();
+    form.append('file', new Blob([fileBytes]), path.basename(inputPath));
+    form.append('targetFormat', toFormat.trim());
+    if (typeof fromFormat === 'string' && fromFormat.trim()) {
+      form.append('sourceFormat', fromFormat.trim());
+    }
+    return form;
+  };
 
   const endpoint = `${ctx.baseUrl}/api/v1/convert${outPath ? '?raw=true' : ''}`;
-  const response = await ctx.fetch(endpoint, {
-    method: 'POST',
-    headers: buildAuthHeaders(apiKey),
-    body: form,
-  });
+  const response = await fetchWithCliRetry(
+    ctx,
+    endpoint,
+    () => ({
+      method: 'POST',
+      headers,
+      body: buildForm(),
+    }),
+    Boolean(idempotencyKey)
+  );
 
   if (response.status === 202) {
     const queued = await response.json();
@@ -316,11 +384,22 @@ async function handleJobs(ctx) {
 
   if (sub === 'create') {
     const parsed = await readJsonPayloadFile(ctx.flags.file, MAX_CLI_JOB_JSON_BYTES, 'jobs create');
-    const data = await fetchJsonOrThrow(ctx.fetch, `${ctx.baseUrl}/api/v1/jobs`, {
-      method: 'POST',
-      headers: { ...buildAuthHeaders(apiKey), 'Content-Type': 'application/json' },
-      body: JSON.stringify(parsed),
-    });
+    const idempotencyKey = resolveCliIdempotencyKey(ctx);
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      `${ctx.baseUrl}/api/v1/jobs`,
+      {
+        method: 'POST',
+        headers: {
+          ...buildAuthHeaders(apiKey),
+          'Content-Type': 'application/json',
+          ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+        },
+        body: JSON.stringify(parsed),
+      },
+      ctx,
+      Boolean(idempotencyKey)
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
@@ -422,11 +501,22 @@ async function handleCrudResource(ctx, resourceLabel, apiPath, options = {}) {
   }
   if (sub === 'create') {
     const parsed = await readJsonPayloadFile(ctx.flags.file, MAX_RESOURCE_JSON_BYTES, `${resourceLabel} create`);
-    const data = await fetchJsonOrThrow(ctx.fetch, endpoint, {
-      method: 'POST',
-      headers: { ...buildAuthHeaders(apiKey), 'Content-Type': 'application/json' },
-      body: JSON.stringify(parsed),
-    });
+    const idempotencyKey = resolveCliIdempotencyKey(ctx);
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          ...buildAuthHeaders(apiKey),
+          'Content-Type': 'application/json',
+          ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+        },
+        body: JSON.stringify(parsed),
+      },
+      ctx,
+      Boolean(idempotencyKey)
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
@@ -481,11 +571,22 @@ async function handleSandboxHashes(ctx) {
       throw new Error('sandbox-hashes register requires a 64-character hex <sha256>');
     }
     const label = typeof ctx.flags.label === 'string' && ctx.flags.label.trim() ? ctx.flags.label.trim() : undefined;
-    const data = await fetchJsonOrThrow(ctx.fetch, endpoint, {
-      method: 'POST',
-      headers: { ...buildAuthHeaders(apiKey), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hash: hash.toLowerCase(), ...(label ? { label } : {}) }),
-    });
+    const idempotencyKey = resolveCliIdempotencyKey(ctx);
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          ...buildAuthHeaders(apiKey),
+          'Content-Type': 'application/json',
+          ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+        },
+        body: JSON.stringify({ hash: hash.toLowerCase(), ...(label ? { label } : {}) }),
+      },
+      ctx,
+      Boolean(idempotencyKey)
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
@@ -574,11 +675,14 @@ export async function runCli(argv, io = {}) {
 
     const baseUrl = normalizeBaseUrl(rawFlags['base-url'] ?? env.FILEFAIRY_BASE_URL);
     const apiKey = resolveApiKey(rawFlags, env);
+    const maxRetries = parseCliMaxRetries(rawFlags);
     const ctx = {
       positionals,
       flags: rawFlags,
       baseUrl,
       apiKey,
+      maxRetries,
+      retryBaseDelayMs: io.retryBaseDelayMs ?? CLI_RETRY_BASE_DELAY_MS,
       fetch: fetchImpl,
       stdout: (text) => stdout(redactCliText(text, rawSecrets)),
     };

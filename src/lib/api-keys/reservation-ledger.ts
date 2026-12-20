@@ -745,11 +745,15 @@ export class MemoryReservationLedger implements ReservationLedger {
     this.reclaim();
     const dateKey = `${request.owner}:${request.day}`;
     const { free, promo, balance } = this.room(dateKey, request.owner, request.limit);
+    if (this.reservations.has(request.reservationId)) {
+      return { allowed: true, remaining: free + promo + balance };
+    }
     const fromWindow = Math.min(request.units, free);
     const fromPromo = Math.min(request.units - fromWindow, promo);
     const fromPackage = request.units - fromWindow - fromPromo;
     if (fromPackage > balance) return { allowed: false, remaining: free + promo + balance };
     if (fromWindow > 0) this.counts.set(dateKey, (this.counts.get(dateKey) ?? 0) + fromWindow);
+    else if (!this.counts.has(dateKey)) this.counts.set(dateKey, 0);
     const promoHeld = fromPromo > 0 ? this.drawPromo(request.owner, fromPromo) : [];
     this.chargePackage(request.owner, fromPackage);
     this.reservations.set(request.reservationId, {

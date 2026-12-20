@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import { deleteAuthTokensOfUser } from './auth-email-token-store';
 import { redisUserStore } from './redis-user-store';
+import { failClosed } from './store-unavailable';
 import { resetLoginAttempts } from './login-rate-limiter';
 import { redisKeyStore } from '../api-keys/redis-key-store';
 import { sandboxHashStore } from '../api-keys/sandbox-hashes';
@@ -227,52 +229,109 @@ async function purgeStoredArtifactsAndLedger(
   await storageProvider.deleteByPrefix?.(signedUrlOwnerCachePrefix(userId));
 }
 
+const ACCOUNT_ERASURE_LOCK_TTL_MS = 60_000;
+const RELEASE_ACCOUNT_ERASURE_LOCK_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`;
+const localAccountErasureLocks = new Set<string>();
+
+/** Thrown when another request or operator sweep is already erasing this account. */
+export class AccountErasureInProgressError extends Error {
+  readonly status = 409 as const;
+  constructor(readonly userId: string) {
+    super('Account deletion is already in progress. Please wait a moment and try again.');
+    this.name = 'AccountErasureInProgressError';
+  }
+}
+
+async function acquireAccountErasureLock(userId: string): Promise<() => Promise<void>> {
+  const userRedis = redisUserStore.getRedisClient();
+  if (userRedis && typeof userRedis.set === 'function') {
+    const lockKey = `${redisUserStore.getKeyPrefix()}account:erase:${userId}`;
+    const token = crypto.randomUUID();
+    let acquired: string | null;
+    try {
+      acquired = await userRedis.set(lockKey, token, 'PX', ACCOUNT_ERASURE_LOCK_TTL_MS, 'NX');
+    } catch (error) {
+      return failClosed('AccountErasure', 'acquireLock', error);
+    }
+    if (acquired !== 'OK') {
+      throw new AccountErasureInProgressError(userId);
+    }
+    return async () => {
+      if (typeof (userRedis as { eval?: unknown }).eval === 'function') {
+        await userRedis.eval(RELEASE_ACCOUNT_ERASURE_LOCK_LUA, 1, lockKey, token).catch(() => undefined);
+      } else {
+        const current = await userRedis.get(lockKey).catch(() => null);
+        if (current === token) await userRedis.del(lockKey).catch(() => undefined);
+      }
+    };
+  }
+  if (localAccountErasureLocks.has(userId)) {
+    throw new AccountErasureInProgressError(userId);
+  }
+  localAccountErasureLocks.add(userId);
+  return async () => {
+    localAccountErasureLocks.delete(userId);
+  };
+}
+
 /** Erases the account and every key, session, job, file, webhook, usage counter and subscription index tied to it. */
 export async function eraseAccount(plan: AccountErasurePlan, options: AccountErasureOptions = {}): Promise<AccountErasureOutcome> {
   const { userId } = plan;
   const drainMs = options.drainMs ?? DEFAULT_DRAIN_MS;
-  const keyIds = await revokeStandingKeysAndSessions(plan);
-  const [work, runningLocalTools] = await Promise.all([
-    cancelAllWork(plan, drainMs),
-    drainLocalToolJobsOfUser(userId, drainMs),
-  ]);
-  await storageProvider.abortUploadSessionsOfOwner?.(userId);
+  const releaseLock = await acquireAccountErasureLock(userId);
+  try {
+    // Record the erasure tombstone first so concurrent billing webhooks, package credits, and pollers stop writing immediately.
+    await redisUserStore.updateUser(userId, { erasingAt: Date.now() });
+    const keyIds = await revokeStandingKeysAndSessions(plan);
+    const [work, runningLocalTools] = await Promise.all([
+      cancelAllWork(plan, drainMs),
+      drainLocalToolJobsOfUser(userId, drainMs),
+    ]);
+    await storageProvider.abortUploadSessionsOfOwner?.(userId);
 
-  const queueStillActive = await removeEndedJobs(work.jobs.map((job) => job.id));
-  const webhookStillActive = await removeWebhookDeliveries(userId);
-  const stillActive = [...new Set([...queueStillActive, ...runningLocalTools, ...webhookStillActive])];
-  if (stillActive.length > 0) return { runningJobIds: stillActive };
+    const queueStillActive = await removeEndedJobs(work.jobs.map((job) => job.id));
+    const webhookStillActive = await removeWebhookDeliveries(userId);
+    const stillActive = [...new Set([...queueStillActive, ...runningLocalTools, ...webhookStillActive])];
+    if (stillActive.length > 0) return { runningJobIds: stillActive };
 
-  await purgeStoredArtifactsAndLedger(userId, work);
-  const left = (await conversionQueue.forgetUser?.(userId, new Set(work.jobs.map((job) => job.id)))) ?? [];
-  if (left.length > 0) return { runningJobIds: left };
+    await purgeStoredArtifactsAndLedger(userId, work);
+    const left = (await conversionQueue.forgetUser?.(userId, new Set(work.jobs.map((job) => job.id)))) ?? [];
+    if (left.length > 0) return { runningJobIds: left };
 
-  await removeWebhookDeliveries(userId);
-  purgeMemoryWebhookOutboxForUser(userId);
-  await webhookDispatcher.clearDlq(userId, { strict: true });
-  await redisKeyStore.forgetUsage(userId);
-  const client = redisKeyStore.getRedisClient();
-  if (client) {
-    await deleteKeysInBatches(
-      client,
-      await accountTaggedKeys(userId, {
-        apiKeyIds: [...keyIds],
-        presetIds: plan.presetIds,
-        watchedSourceIds: plan.watchedSourceIds,
-        signedUrlIds: plan.signedUrlIds,
-        uploadSessionIds: plan.uploadSessionIds,
-        tusSessionIds: plan.tusSessionIds,
-        periodEnd: plan.subscription?.currentPeriodEnd,
-      })
-    );
+    await removeWebhookDeliveries(userId);
+    purgeMemoryWebhookOutboxForUser(userId);
+    await webhookDispatcher.clearDlq(userId, { strict: true });
+    await redisKeyStore.forgetUsage(userId);
+    const client = redisKeyStore.getRedisClient();
+    if (client) {
+      await deleteKeysInBatches(
+        client,
+        await accountTaggedKeys(userId, {
+          apiKeyIds: [...keyIds],
+          presetIds: plan.presetIds,
+          watchedSourceIds: plan.watchedSourceIds,
+          signedUrlIds: plan.signedUrlIds,
+          uploadSessionIds: plan.uploadSessionIds,
+          tusSessionIds: plan.tusSessionIds,
+          periodEnd: plan.subscription?.currentPeriodEnd,
+        })
+      );
+    }
+    await deleteAuthTokensOfUser(userId);
+    await subscriptionStore.forgetUser(userId);
+    await forgetFailedLogins(plan.email);
+    await redisUserStore.deleteUser(userId);
+    await removeWebhookDeliveries(userId);
+    purgeMemoryWebhookOutboxForUser(userId);
+    await webhookDispatcher.clearDlq(userId, { strict: true });
+    await subscriptionStore.forgetUser(userId);
+    return { runningJobIds: [] };
+  } finally {
+    await releaseLock();
   }
-  await deleteAuthTokensOfUser(userId);
-  await subscriptionStore.forgetUser(userId);
-  await forgetFailedLogins(plan.email);
-  await redisUserStore.deleteUser(userId);
-  await removeWebhookDeliveries(userId);
-  purgeMemoryWebhookOutboxForUser(userId);
-  await webhookDispatcher.clearDlq(userId, { strict: true });
-  await subscriptionStore.forgetUser(userId);
-  return { runningJobIds: [] };
 }

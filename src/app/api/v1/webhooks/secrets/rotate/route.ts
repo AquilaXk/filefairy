@@ -10,6 +10,7 @@ import {
 } from '@/lib/api-keys/webhook-secret-store';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
+import { respondOnce } from '@/lib/api/with-idempotency';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import {
   validateOrProblem,
@@ -28,7 +29,7 @@ export interface WebhookSecretRotateRequest {
   graceSeconds?: number;
 }
 
-export async function POST(req: NextRequest): Promise<NextResponse> {
+export async function POST(req: NextRequest): Promise<Response> {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/webhooks/secrets/rotate';
 
   // 1. Authenticate caller (requires 'convert:write' scope or a session). Which secrets it may rotate is decided in step 3b.
@@ -54,7 +55,7 @@ async function rotateSecretAuthorized(
   req: NextRequest,
   instanceUri: string,
   auth: ApiAuthResult & { user: NonNullable<ApiAuthResult['user']> }
-): Promise<NextResponse> {
+): Promise<Response> {
 
   // 2. Parse request payload
   let rawBody: unknown;
@@ -113,40 +114,53 @@ async function rotateSecretAuthorized(
     return createProblemDetailsResponse(HTTP_NOT_FOUND, 'API key not found.', instanceUri);
   }
 
-  // 4. Rotate secret in enterprise WebhookSecretStore
-  const store = getWebhookSecretStore();
-  // A key that has no record yet signs with the secret it was created with: that secret becomes the record the rotation then
-  // moves to the previous one, so the first rotation has a grace period too. An endpoint record never takes the key's secret.
-  if (keyTarget && ownKey?.webhookSecret) await store.seedPrimarySecretIfAbsent(auth.user.id, targetId, ownKey.webhookSecret);
-  let rotationResult;
-  try {
-    rotationResult = await store.rotateSecret(auth.user.id, targetId, graceSeconds, keyTarget ? {} : { endpointLimit: MAX_ENDPOINT_SECRET_RECORDS_PER_OWNER });
-  } catch (error) {
-    if (!(error instanceof WebhookEndpointLimitError)) throw error;
-    return createProblemDetailsResponse(error.status, error.message, instanceUri);
-  }
+  return respondOnce(
+    req,
+    auth.user.id,
+    instanceUri,
+    async () => {
+      // 4. Rotate secret in enterprise WebhookSecretStore
+      const store = getWebhookSecretStore();
+      // A key that has no record yet signs with the secret it was created with: that secret becomes the record the rotation then
+      // moves to the previous one, so the first rotation has a grace period too. An endpoint record never takes the key's secret.
+      if (keyTarget && ownKey?.webhookSecret) await store.seedPrimarySecretIfAbsent(auth.user.id, targetId, ownKey.webhookSecret);
+      let rotationResult;
+      try {
+        rotationResult = await store.rotateSecret(
+          auth.user.id,
+          targetId,
+          graceSeconds,
+          keyTarget ? {} : { endpointLimit: MAX_ENDPOINT_SECRET_RECORDS_PER_OWNER }
+        );
+      } catch (error) {
+        if (!(error instanceof WebhookEndpointLimitError)) throw error;
+        return createProblemDetailsResponse(error.status, error.message, instanceUri);
+      }
 
-  // 5. Keep redisKeyStore in sync when the key itself was rotated (an endpoint's secret never becomes the key's)
-  if (keyTarget && apiKeyId !== undefined) {
-    try {
-      await redisKeyStore.updateApiKey(auth.user.id, apiKeyId, {
-        webhookSecret: rotationResult.newSecret,
-      });
-    } catch {
-      // In-memory or key not present in redisKeyStore; secret store remains SSOT
-    }
-  }
+      // 5. Keep redisKeyStore in sync when the key itself was rotated (an endpoint's secret never becomes the key's)
+      if (keyTarget && apiKeyId !== undefined) {
+        try {
+          await redisKeyStore.updateApiKey(auth.user.id, apiKeyId, {
+            webhookSecret: rotationResult.newSecret,
+          });
+        } catch {
+          // In-memory or key not present in redisKeyStore; secret store remains SSOT
+        }
+      }
 
-  // 6. Return standard 200 response with newly generated secret
-  return NextResponse.json(
-    {
-      success: true,
-      secret: rotationResult.newSecret,
-      expiresAt: rotationResult.expiresAt,
-      graceSeconds: rotationResult.graceSeconds,
-      previousExpiresAt: rotationResult.previousExpiresAt,
+      // 6. Return standard 200 response with newly generated secret
+      return NextResponse.json(
+        {
+          success: true,
+          secret: rotationResult.newSecret,
+          expiresAt: rotationResult.expiresAt,
+          graceSeconds: rotationResult.graceSeconds,
+          previousExpiresAt: rotationResult.previousExpiresAt,
+        },
+        { status: 200 }
+      );
     },
-    { status: 200 }
+    { parsedBody: rawBody, afterFailedRecord: 'keep-lock' }
   );
 }
 

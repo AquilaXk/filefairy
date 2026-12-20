@@ -64,7 +64,8 @@ return 1
 `;
 
 export function syncSlotKey(userId: string): string {
-  return `${redisKeyStore.getPrefix()}sync_slots:{${userId}}`;
+  const prefix = typeof redisKeyStore.getTenantPrefix === 'function' ? redisKeyStore.getTenantPrefix() : redisKeyStore.getPrefix();
+  return `${prefix}sync_slots:{${userId}}`;
 }
 
 let customRedisClient: Redis | null = null;

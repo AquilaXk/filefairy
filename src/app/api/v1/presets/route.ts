@@ -4,6 +4,7 @@ import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
+import { respondOnce } from '@/lib/api/with-idempotency';
 import {
   PresetLimitError,
   PresetStoreUnavailableError,
@@ -85,12 +86,22 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  try {
-    const preset = await presetStore.create(auth.user.id, validation.data);
-    return withRateLimitHeaders(NextResponse.json({ success: true, preset }, { status: 201 }), auth.rateLimit);
-  } catch (err: unknown) {
-    return withRateLimitHeaders(handlePresetStoreError(err, instanceUri), auth.rateLimit);
-  }
+  const userId = auth.user.id;
+  const response = await respondOnce(
+    req,
+    userId,
+    instanceUri,
+    async () => {
+      try {
+        const preset = await presetStore.create(userId, validation.data);
+        return NextResponse.json({ success: true, preset }, { status: 201 });
+      } catch (err: unknown) {
+        return handlePresetStoreError(err, instanceUri);
+      }
+    },
+    { parsedBody, afterFailedRecord: 'keep-lock' }
+  );
+  return withRateLimitHeaders(response, auth.rateLimit);
 }
 
 export async function GET(req: NextRequest) {

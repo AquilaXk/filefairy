@@ -260,7 +260,8 @@ return 0
 function skippedReplayResult(
   id: string,
   url: string = '',
-  event: WebhookEvent = 'conversion.completed'
+  event: WebhookEvent = 'conversion.completed',
+  statusCode: 409 | 503 = 409
 ): WebhookDispatchResult {
   return {
     id,
@@ -269,7 +270,7 @@ function skippedReplayResult(
     success: false,
     skipped: true,
     totalAttempts: 0,
-    finalStatusCode: 409,
+    finalStatusCode: statusCode,
     durationMs: 0,
     attempts: [],
   };
@@ -933,9 +934,24 @@ export class WebhookDispatcher {
 
     try {
       if (redis && typeof redis.set === 'function') {
-        const lockRes = await redis.set(lockKey, lockToken, 'PX', DLQ_REPLAY_LOCK_TTL_MS, 'NX').catch(() => null);
+        let lockRes: string | null;
+        try {
+          lockRes = await redis.set(lockKey, lockToken, 'PX', DLQ_REPLAY_LOCK_TTL_MS, 'NX');
+        } catch {
+          return skippedReplayResult(
+            initialEntry.originalDeliveryId || initialEntry.id,
+            initialEntry.targetUrl,
+            initialEntry.event as WebhookEvent,
+            503
+          );
+        }
         if (lockRes !== 'OK') {
-          return skippedReplayResult(id);
+          return skippedReplayResult(
+            initialEntry.originalDeliveryId || initialEntry.id,
+            initialEntry.targetUrl,
+            initialEntry.event as WebhookEvent,
+            409
+          );
         }
         redisLockAcquired = true;
       }
@@ -980,6 +996,13 @@ export class WebhookDispatcher {
         entry.replayedAt = Date.now();
       } else {
         entry.status = 'failed';
+      }
+      if (redisLockAcquired && redis && typeof redis.get === 'function') {
+        const currentHolder = await redis.get(lockKey).catch(() => null);
+        if (currentHolder !== lockToken) {
+          console.warn(`[WebhookDispatcher] Skipping DLQ state update for "${id}": replay lock expired before completion.`);
+          return result;
+        }
       }
       await this.saveToDlq(entry);
 
@@ -1091,9 +1114,11 @@ export class WebhookDispatcher {
     });
   }
 
-  /** Whether the delivery belongs to an account that was erased: it is neither sent nor kept as a dead letter. */
+  /** Whether the delivery belongs to an account that was erased or is currently being erased: it is neither sent nor kept as a dead letter. */
   private async isOwnerErased({ ownerUserId }: WebhookDispatchOptions): Promise<boolean> {
-    return ownerUserId !== undefined && (await redisUserStore.findById(ownerUserId)) === null;
+    if (ownerUserId === undefined) return false;
+    const owner = await redisUserStore.findById(ownerUserId);
+    return owner === null || typeof owner.erasingAt === 'number';
   }
 
   private getCircuitOpenRemainingMs(endpointKey: string, now: number = Date.now()): Promise<number> {

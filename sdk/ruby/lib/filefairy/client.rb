@@ -3,6 +3,8 @@
 require "base64"
 require "json"
 require "net/http"
+require "securerandom"
+require "time"
 require "uri"
 
 module FileFairy
@@ -17,8 +19,14 @@ module FileFairy
     PRESIGN_EXPIRY_LEEWAY_MS = 10_000.0
     EXPIRY_SECONDS_THRESHOLD = 1_000_000_000_000.0
     TERMINAL_JOB_STATUSES = %w[completed failed cancelled].freeze
+    RETRYABLE_HTTP_STATUSES = [409, 429, 502, 503, 504].freeze
+    DEFAULT_RETRY_BASE_DELAY = 0.25
+    MAX_RETRY_DELAY = 30.0
 
-    def initialize(api_key:, base_url: DEFAULT_BASE_URL, timeout: DEFAULT_TIMEOUT)
+    attr_reader :last_idempotent_replayed
+
+    def initialize(api_key:, base_url: DEFAULT_BASE_URL, timeout: DEFAULT_TIMEOUT,
+                   max_retries: 0, auto_idempotency_key: nil, retry_base_delay: DEFAULT_RETRY_BASE_DELAY)
       key = api_key.to_s.strip
       raise ArgumentError, "FileFairy::Client needs an API key" if key.empty?
 
@@ -32,6 +40,10 @@ module FileFairy
       @base_origin = normalize_origin(@base_uri)
       @authorization = "Bearer #{key}"
       @timeout = timeout.to_f > 0 ? timeout.to_f : DEFAULT_TIMEOUT
+      @max_retries = [max_retries.to_i, 0].max
+      @auto_idempotency_key = auto_idempotency_key.nil? ? (@max_retries > 0) : !!auto_idempotency_key
+      @retry_base_delay = [retry_base_delay.to_f, 0.0].max
+      @last_idempotent_replayed = false
     end
 
     def convert(file:, target_format: nil, filename: "upload.bin", content_type: "application/octet-stream",
@@ -48,9 +60,10 @@ module FileFairy
         webhook_url: webhook_url,
         webhook_secret: webhook_secret
       )
+      resolved_key = resolve_idempotency_key(idempotency_key)
       headers = { "Content-Type" => form.content_type }
       headers["Prefer"] = "respond-async" if respond_async
-      headers["Idempotency-Key"] = idempotency_key if idempotency_key && !idempotency_key.empty?
+      headers["Idempotency-Key"] = resolved_key if resolved_key
 
       path = raw ? "/api/v1/convert?raw=true" : "/api/v1/convert"
       res = request_raw("POST", path, headers: headers, body: form.to_s)
@@ -68,6 +81,7 @@ module FileFairy
     def create_job(file: nil, source_url: nil, target_format: nil, filename: "upload.bin",
                    content_type: "application/octet-stream", preset_id: nil, source_format: nil,
                    options: nil, webhook_url: nil, webhook_secret: nil, idempotency_key: nil)
+      resolved_key = resolve_idempotency_key(idempotency_key)
       if file.nil? && !source_url.nil?
         payload = { "sourceUrl" => source_url }
         payload["targetFormat"] = target_format unless target_format.nil?
@@ -76,7 +90,7 @@ module FileFairy
         payload["options"] = options unless options.nil?
         payload["webhookUrl"] = webhook_url unless webhook_url.nil?
         payload["webhookSecret"] = webhook_secret unless webhook_secret.nil?
-        return json_request("POST", "/api/v1/jobs", body: payload, idempotency_key: idempotency_key)
+        return json_request("POST", "/api/v1/jobs", body: payload, idempotency_key: resolved_key)
       end
       raise ArgumentError, "create_job requires either file or source_url" if file.nil?
 
@@ -92,7 +106,7 @@ module FileFairy
         webhook_secret: webhook_secret
       )
       headers = { "Content-Type" => form.content_type }
-      headers["Idempotency-Key"] = idempotency_key if idempotency_key && !idempotency_key.empty?
+      headers["Idempotency-Key"] = resolved_key if resolved_key
       res = request_raw("POST", "/api/v1/jobs", headers: headers, body: form.to_s)
       raise_api_error(res) if res.code.to_i >= 400
       parse_json_object(res.body)
@@ -107,7 +121,7 @@ module FileFairy
       payload["tag"] = tag unless tag.nil?
       payload["webhookUrl"] = webhook_url unless webhook_url.nil?
       payload["webhookSecret"] = webhook_secret unless webhook_secret.nil?
-      json_request("POST", "/api/v1/jobs", body: payload, idempotency_key: idempotency_key)
+      json_request("POST", "/api/v1/jobs", body: payload, idempotency_key: resolve_idempotency_key(idempotency_key))
     end
 
     def create_named_tasks_job(tasks:, tag: nil, webhook_url: nil, webhook_secret: nil, idempotency_key: nil)
@@ -175,12 +189,12 @@ module FileFairy
       execute_http_stream(uri, "GET", headers: headers, timeout: @timeout, &block)
     end
 
-    def rotate_webhook_secret(endpoint_id: nil, api_key_id: nil, grace_seconds: nil)
+    def rotate_webhook_secret(endpoint_id: nil, api_key_id: nil, grace_seconds: nil, idempotency_key: nil)
       payload = {}
       payload["endpointId"] = endpoint_id unless endpoint_id.nil?
       payload["apiKeyId"] = api_key_id unless api_key_id.nil?
       payload["graceSeconds"] = grace_seconds unless grace_seconds.nil?
-      json_request("POST", "/api/v1/webhooks/secrets/rotate", body: payload)
+      json_request("POST", "/api/v1/webhooks/secrets/rotate", body: payload, idempotency_key: resolve_idempotency_key(idempotency_key))
     end
 
     def upload_tus(data, filename: "upload.bin", mime_type: nil, chunk_size: DEFAULT_TUS_CHUNK_SIZE)
@@ -246,16 +260,22 @@ module FileFairy
       out
     end
 
-    def upload_multipart(data, filename: "upload.bin", mime_type: nil, part_size: nil)
+    def upload_multipart(data, filename: "upload.bin", mime_type: nil, part_size: nil, idempotency_key: nil)
       validate_multipart_part_size!(part_size, "part_size") unless part_size.nil?
       raw = data.respond_to?(:read) ? data.read.b : data.to_s.b
       total_size = raw.bytesize
+      base_key = resolve_idempotency_key(idempotency_key)
 
       init_payload = { "filename" => filename, "totalSize" => total_size }
       init_payload["mimeType"] = mime_type if mime_type && !mime_type.empty?
       init_payload["partSize"] = part_size unless part_size.nil?
 
-      init_data = json_request("POST", "/api/v1/uploads/direct", body: init_payload)
+      init_data = json_request(
+        "POST",
+        "/api/v1/uploads/direct",
+        body: init_payload,
+        idempotency_key: base_key ? "#{base_key}:init" : nil
+      )
       upload_id = init_data["uploadId"]
       raise "Missing or invalid multipart uploadId" unless upload_id.is_a?(String) && !upload_id.empty?
 
@@ -303,7 +323,8 @@ module FileFairy
       complete_data = json_request(
         "POST",
         "/api/v1/uploads/direct/complete",
-        body: { "uploadId" => upload_id, "parts" => completed_parts }
+        body: { "uploadId" => upload_id, "parts" => completed_parts },
+        idempotency_key: base_key ? "#{base_key}:complete" : nil
       )
       comp_key = (complete_data["storageKey"].is_a?(String) && !complete_data["storageKey"].empty?) ? complete_data["storageKey"] : complete_data["key"]
       final_key = (comp_key.is_a?(String) && !comp_key.empty?) ? comp_key : (storage_key || "")
@@ -327,11 +348,11 @@ module FileFairy
       raise ArgumentError, "inspect_archive requires either file or storage_key"
     end
 
-    def create_credential(provider_type:, credentials:, name: nil, ttl_seconds: nil)
+    def create_credential(provider_type:, credentials:, name: nil, ttl_seconds: nil, idempotency_key: nil)
       payload = { "providerType" => provider_type, "credentials" => credentials }
       payload["name"] = name unless name.nil?
       payload["ttlSeconds"] = ttl_seconds unless ttl_seconds.nil?
-      json_request("POST", "/api/v1/storage/credentials", body: payload)
+      json_request("POST", "/api/v1/storage/credentials", body: payload, idempotency_key: resolve_idempotency_key(idempotency_key))
     end
 
     def list_credentials
@@ -342,8 +363,8 @@ module FileFairy
       delete_request("/api/v1/storage/credentials/#{Crypto.encode_path_segment(id)}")
     end
 
-    def create_preset(payload)
-      json_request("POST", "/api/v1/presets", body: payload)
+    def create_preset(payload, idempotency_key: nil)
+      json_request("POST", "/api/v1/presets", body: payload, idempotency_key: resolve_idempotency_key(idempotency_key))
     end
 
     def list_presets
@@ -362,8 +383,8 @@ module FileFairy
       delete_request("/api/v1/presets/#{Crypto.encode_path_segment(id)}")
     end
 
-    def create_watched_source(payload)
-      json_request("POST", "/api/v1/watched-sources", body: payload)
+    def create_watched_source(payload, idempotency_key: nil)
+      json_request("POST", "/api/v1/watched-sources", body: payload, idempotency_key: resolve_idempotency_key(idempotency_key))
     end
 
     def list_watched_sources
@@ -390,8 +411,8 @@ module FileFairy
       json_request("GET", "/api/v1/signed-urls")
     end
 
-    def create_signed_url(payload)
-      json_request("POST", "/api/v1/signed-urls", body: payload)
+    def create_signed_url(payload, idempotency_key: nil)
+      json_request("POST", "/api/v1/signed-urls", body: payload, idempotency_key: resolve_idempotency_key(idempotency_key))
     end
 
     def delete_signed_url(id)
@@ -402,10 +423,10 @@ module FileFairy
       json_request("GET", "/api/v1/sandbox/hashes")
     end
 
-    def register_sandbox_hash(file_hash, label: nil)
+    def register_sandbox_hash(file_hash, label: nil, idempotency_key: nil)
       payload = { "hash" => file_hash }
       payload["label"] = label unless label.nil?
-      json_request("POST", "/api/v1/sandbox/hashes", body: payload)
+      json_request("POST", "/api/v1/sandbox/hashes", body: payload, idempotency_key: resolve_idempotency_key(idempotency_key))
     end
 
     def delete_sandbox_hash(file_hash)
@@ -483,10 +504,52 @@ module FileFairy
       nil
     end
 
+    def resolve_idempotency_key(explicit)
+      trimmed = explicit.to_s.strip
+      return trimmed unless trimmed.empty?
+
+      @auto_idempotency_key ? SecureRandom.uuid : nil
+    end
+
+    def parse_retry_after_seconds(header_val, attempt)
+      if header_val
+        trimmed = header_val.to_s.strip
+        return [[trimmed.to_i.to_f, 0.0].max, MAX_RETRY_DELAY].min if trimmed.match?(/\A\d+\z/)
+
+        begin
+          parsed = Time.httpdate(trimmed)
+          return [[parsed - Time.now, 0.0].max, MAX_RETRY_DELAY].min
+        rescue ArgumentError
+          # Fall back to exponential backoff.
+        end
+      end
+      [@retry_base_delay * (2**attempt), MAX_RETRY_DELAY].min
+    end
+
     def request_raw(method, path, headers: {}, body: nil, timeout: @timeout)
       uri = resolve_uri(path)
       all_headers = { "Authorization" => @authorization }.merge(headers)
-      execute_http(uri, method, headers: all_headers, body: body, timeout: timeout)
+      retryable = @max_retries > 0 && (method.upcase == "GET" || all_headers.key?("Idempotency-Key"))
+      max_attempts = retryable ? (@max_retries + 1) : 1
+      attempt = 0
+      loop do
+        begin
+          res = execute_http(uri, method, headers: all_headers, body: body, timeout: timeout)
+          @last_idempotent_replayed = res["Idempotent-Replayed"].to_s.strip.downcase == "true"
+          status = res.code.to_i
+          if !retryable || status < 400 || !RETRYABLE_HTTP_STATUSES.include?(status) || attempt + 1 >= max_attempts
+            return res
+          end
+          delay = parse_retry_after_seconds(res["Retry-After"], attempt)
+          sleep(delay) if delay > 0
+        rescue StandardError
+          raise if !retryable || attempt + 1 >= max_attempts
+
+          delay = parse_retry_after_seconds(nil, attempt)
+          sleep(delay) if delay > 0
+        end
+        attempt += 1
+      end
     end
 
     def execute_http(uri, method, headers:, body:, timeout:)

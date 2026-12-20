@@ -496,20 +496,28 @@ export class KeyStore {
     return result.sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  public async rotateApiKey(
+  /** Computes the rotated key candidate without mutating local maps so Redis CAS can commit first. */
+  protected prepareApiKeyRotation(
     userId: string,
     keyId: string,
     options: ApiKeyRotateOptions = {}
-  ): Promise<ApiKeyRotateResult | null> {
+  ): {
+    nextKey: ApiKey;
+    plainKey: ApiKey;
+    newSecretKey: string;
+    graceExpiresAt: number;
+    expectedKeyHash: string;
+    outgoingPreviousHash?: string;
+    expectedVersion: number;
+    nextVersion: number;
+  } | null {
     this.ensureInitialized();
-    const key = this.keys.get(keyId);
-    if (!key || key.userId !== userId) {
-      return null;
-    }
-    if (key.status !== 'active') {
+    const current = this.keys.get(keyId);
+    if (!current || current.userId !== userId || current.status !== 'active') {
       return null;
     }
 
+    const key: ApiKey = { ...current };
     const plainWebhookSecret = key.webhookSecret
       ? reencryptSecretIfNeeded(key.webhookSecret, apiKeySecretAad(key.userId, key.id))
       : { plainText: undefined, cipherText: undefined, reencrypted: false };
@@ -526,44 +534,51 @@ export class KeyStore {
     const gracePeriodSeconds = Math.max(0, Math.min(options.gracePeriodSeconds ?? 3600, 7 * 24 * 3600));
     const graceExpiresAt = Date.now() + gracePeriodSeconds * 1000;
 
+    const expectedKeyHash = key.keyHash;
     const outgoingPreviousHash = key.previousKeyHash;
-    if (outgoingPreviousHash) {
-      this.previousKeysByHash.delete(outgoingPreviousHash);
-      if (outgoingPreviousHash !== key.keyHash && outgoingPreviousHash !== newKeyHash) {
-        this.keyHashIndex.delete(outgoingPreviousHash);
-      }
-    }
-    this.keyHashIndex.delete(key.keyHash);
-    key.previousKeyHash = key.keyHash;
+    const expectedVersion = key.version ?? 0;
+    const nextVersion = expectedVersion + 1;
+
+    key.previousKeyHash = expectedKeyHash;
     key.graceExpiresAt = graceExpiresAt;
     key.keyHash = newKeyHash;
     key.prefix = prefix;
-
-    this.previousKeysByHash.set(key.previousKeyHash, key.id);
-    this.keyHashIndex.set(newKeyHash, key.id);
-    this.persist();
+    key.version = nextVersion;
 
     return {
-      key: {
+      nextKey: key,
+      plainKey: {
         ...key,
         webhookSecret: plainWebhookSecret.plainText,
       },
       newSecretKey,
       graceExpiresAt,
+      expectedKeyHash,
+      outgoingPreviousHash,
+      expectedVersion,
+      nextVersion,
     };
   }
 
-  public async updateApiKey(
+  /** Computes the updated key candidate without mutating local maps so Redis CAS can commit first. */
+  protected prepareApiKeyUpdate(
     userId: string,
     keyId: string,
     updates: ApiKeyUpdateOptions
-  ): Promise<ApiKey | null> {
+  ): {
+    nextKey: ApiKey;
+    plainKey: ApiKey;
+    expectedKeyHash: string;
+    expectedVersion: number;
+    nextVersion: number;
+  } | null {
     this.ensureInitialized();
-    const key = this.keys.get(keyId);
-    if (!key || key.userId !== userId || key.status !== 'active') {
+    const current = this.keys.get(keyId);
+    if (!current || current.userId !== userId || current.status !== 'active') {
       return null;
     }
 
+    const key: ApiKey = { ...current };
     const nextWebhookUrl = updates.webhookUrl !== undefined ? updates.webhookUrl.trim() : undefined;
     const nextWebhookSecret = updates.webhookSecret !== undefined ? updates.webhookSecret.trim() : undefined;
 
@@ -601,11 +616,74 @@ export class KeyStore {
       key.expiresAt = updates.expiresAt;
     }
 
-    this.persist();
+    const expectedVersion = current.version ?? 0;
+    const nextVersion = expectedVersion + 1;
+    key.version = nextVersion;
+
     return {
-      ...key,
-      webhookSecret: decryptSecret(key.webhookSecret, aad),
+      nextKey: key,
+      plainKey: {
+        ...key,
+        webhookSecret: decryptSecret(key.webhookSecret, aad),
+      },
+      expectedKeyHash: current.keyHash,
+      expectedVersion,
+      nextVersion,
     };
+  }
+
+  /** Applies an already-accepted API key snapshot into the local in-memory indices and persists. */
+  protected commitApiKeyInMemory(nextKey: ApiKey, outgoingPreviousHash?: string): void {
+    const existing = this.keys.get(nextKey.id);
+    if (outgoingPreviousHash) {
+      this.previousKeysByHash.delete(outgoingPreviousHash);
+      if (outgoingPreviousHash !== nextKey.previousKeyHash && outgoingPreviousHash !== nextKey.keyHash) {
+        this.keyHashIndex.delete(outgoingPreviousHash);
+      }
+    }
+    if (existing) {
+      if (existing.keyHash !== nextKey.keyHash) {
+        this.keyHashIndex.delete(existing.keyHash);
+      }
+      if (existing.previousKeyHash && existing.previousKeyHash !== nextKey.previousKeyHash) {
+        this.previousKeysByHash.delete(existing.previousKeyHash);
+        if (existing.previousKeyHash !== nextKey.keyHash) {
+          this.keyHashIndex.delete(existing.previousKeyHash);
+        }
+      }
+    }
+    this.keys.set(nextKey.id, nextKey);
+    this.keyHashIndex.set(nextKey.keyHash, nextKey.id);
+    if (nextKey.previousKeyHash) {
+      this.previousKeysByHash.set(nextKey.previousKeyHash, nextKey.id);
+    }
+    this.persist();
+  }
+
+  public async rotateApiKey(
+    userId: string,
+    keyId: string,
+    options: ApiKeyRotateOptions = {}
+  ): Promise<ApiKeyRotateResult | null> {
+    const prepared = this.prepareApiKeyRotation(userId, keyId, options);
+    if (!prepared) return null;
+    this.commitApiKeyInMemory(prepared.nextKey, prepared.outgoingPreviousHash);
+    return {
+      key: prepared.plainKey,
+      newSecretKey: prepared.newSecretKey,
+      graceExpiresAt: prepared.graceExpiresAt,
+    };
+  }
+
+  public async updateApiKey(
+    userId: string,
+    keyId: string,
+    updates: ApiKeyUpdateOptions
+  ): Promise<ApiKey | null> {
+    const prepared = this.prepareApiKeyUpdate(userId, keyId, updates);
+    if (!prepared) return null;
+    this.commitApiKeyInMemory(prepared.nextKey);
+    return prepared.plainKey;
   }
 
   public async deleteApiKey(userId: string, keyId: string): Promise<boolean> {

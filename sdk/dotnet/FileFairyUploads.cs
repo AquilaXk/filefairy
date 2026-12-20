@@ -112,7 +112,8 @@ public sealed partial class FileFairyClient
         string filename = "upload.bin",
         string? mimeType = null,
         int? requestedPartSize = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? idempotencyKey = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         if (requestedPartSize.HasValue && requestedPartSize.Value <= 0)
@@ -120,6 +121,7 @@ public sealed partial class FileFairyClient
             throw new ArgumentOutOfRangeException(nameof(requestedPartSize), "Invalid multipart partSize");
         }
 
+        var baseKey = ResolveIdempotencyKey(idempotencyKey);
         var initPayload = new Dictionary<string, object?>
         {
             ["filename"] = string.IsNullOrEmpty(filename) ? "upload.bin" : filename,
@@ -128,7 +130,13 @@ public sealed partial class FileFairyClient
         if (!string.IsNullOrEmpty(mimeType)) initPayload["mimeType"] = mimeType;
         if (requestedPartSize.HasValue) initPayload["partSize"] = requestedPartSize.Value;
 
-        var initData = await JsonRequestAsync(HttpMethod.Post, "/api/v1/uploads/direct", initPayload, null, _timeout, cancellationToken).ConfigureAwait(false);
+        var initData = await JsonRequestAsync(
+            HttpMethod.Post,
+            "/api/v1/uploads/direct",
+            initPayload,
+            baseKey is not null ? $"{baseKey}:init" : null,
+            _timeout,
+            cancellationToken).ConfigureAwait(false);
         if (!initData.TryGetProperty("uploadId", out var uploadIdProp) ||
             uploadIdProp.ValueKind != JsonValueKind.String ||
             string.IsNullOrEmpty(uploadIdProp.GetString()))
@@ -210,7 +218,7 @@ public sealed partial class FileFairyClient
             HttpMethod.Post,
             "/api/v1/uploads/direct/complete",
             new Dictionary<string, object> { ["uploadId"] = uploadId, ["parts"] = completedParts },
-            null,
+            baseKey is not null ? $"{baseKey}:complete" : null,
             _timeout,
             cancellationToken).ConfigureAwait(false);
 
