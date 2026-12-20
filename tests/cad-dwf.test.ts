@@ -255,16 +255,16 @@ describe('the DWG writer (entry 471 and 522) takes the DXF of the sheet', () => 
 });
 
 describe('the registry', () => {
-  it('offers the twelve targets of the reference for a DWF file', () => {
+  it('offers the thirteen targets for a DWF file (including DWFx)', () => {
     const dwf = getFormatByExtension('dwf');
     expect(dwf?.available).toBe(true);
-    expect([...(dwf?.targetFormats ?? [])].sort()).toEqual(['bmp', 'cgm', 'dwg', 'dxf', 'eps', 'gif', 'jpg', 'pdf', 'png', 'svg', 'tiff', 'wmf']);
+    expect([...(dwf?.targetFormats ?? [])].sort()).toEqual(['bmp', 'cgm', 'dwfx', 'dwg', 'dxf', 'eps', 'gif', 'jpg', 'pdf', 'png', 'svg', 'tiff', 'wmf']);
   });
 
-  it('offers the same twelve targets for a DWFx file', async (ctx) => {
+  it('offers the thirteen targets for a DWFx file (including DWF)', async (ctx) => {
     const dwfx = getFormatByExtension('dwfx');
     expect(dwfx?.available).toBe(true);
-    expect([...(dwfx?.targetFormats ?? [])].sort()).toEqual(['bmp', 'cgm', 'dwg', 'dxf', 'eps', 'gif', 'jpg', 'pdf', 'png', 'svg', 'tiff', 'wmf']);
+    expect([...(dwfx?.targetFormats ?? [])].sort()).toEqual(['bmp', 'cgm', 'dwf', 'dwg', 'dxf', 'eps', 'gif', 'jpg', 'pdf', 'png', 'svg', 'tiff', 'wmf']);
     const { bytes } = await requireRealworldSample(ctx, 'aspose-cad-tyrannosaurus.dwfx');
     const svg = await convertFile(bytes, 'dwfx', 'svg', {}, 'a.dwfx');
     expect(svg.mimeType).toBe('image/svg+xml');

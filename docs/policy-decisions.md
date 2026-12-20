@@ -645,6 +645,7 @@ Security
 594. [hOCR and ALTO conversions keep the word geometry the source carries and refuse a source that has none](#594-hocr-and-alto-conversions-keep-the-word-geometry-the-source-carries-and-refuse-a-source-that-has-none)
 595. [A JSON or YAML array or scalar asked for TOML is refused with the value kind named, not wrapped under an invented key](#595-a-json-or-yaml-array-or-scalar-asked-for-toml-is-refused-with-the-value-kind-named-not-wrapped-under-an-invented-key)
 596. [Presentation Markdown falls back to the in-process slide text when the rendered PDF carries no words](#596-presentation-markdown-falls-back-to-the-in-process-slide-text-when-the-rendered-pdf-carries-no-words)
+597. [Write DWFx (ECMA-388 OpenXPS OPC) and DWF 6 ePlot packages in process for all 2D CAD sources](#597-write-dwfx-ecma-388-openxps-opc-and-dwf-6-eplot-packages-in-process-for-all-2d-cad-sources)
 
 ---
 
@@ -17386,3 +17387,24 @@ Security
   - **Inventing text or an empty file for a source whose reader refuses it**: the source is unreadable, so the existing typed refusal stands.
 - **Verified by**: `tests/office-suite-route.test.ts` (a rendered PDF with an empty Markdown falls back to `pptx -> txt -> md`, keeps the requested VFS output path, and discards the intermediate files; a reader refusal keeps the typed message), the v0.13.0 QA scan of the real-world corpus decks (all decks with slide text produce non-empty Markdown; `60042.pptx`, `61515.pptx` and `missing-blip-fill.pptx` now convert to their slide-marker Markdown), and `npm run check`.
 - **Revisit when**: the office suite renders every presentation with a usable text layer, or the in-process presentation readers write Markdown of their own with the layout order of the PDF reader.
+
+---
+
+## 597. Write DWFx (ECMA-388 OpenXPS OPC) and DWF 6 ePlot packages in process for all 2D CAD sources
+
+- **Status**: Implemented, decided 2026-12-20 (QA request: close the final CAD catalog gap by supporting DWFx and DWF output).
+- **Decision**:
+  1. **Clean-room DWFx writer (`src/lib/conversions/cad-dwfx-writer.ts`)**: Encodes parsed `DxfDrawing` geometry (lines, polylines, circles, arcs, rotated/anchored text) and streamed `NormalizedSheet` layouts (paths, fills, strokes, even-length dashes per ECMA-388 §11.1.3, clips, text/glyph outlines, embedded 96-dpi PNG images) as an ECMA-388 OpenXPS OPC ZIP archive (`model/vnd.dwfx+xps`). Each package carries `[Content_Types].xml` (with `application/vnd.adsk-package.dwfx-dwfdocumentsequence+xml`), `_rels/.rels`, `docProps/core.xml`, `FixedDocumentSequence.fdseq`, `Documents/1/FixedDocument.fdoc`, per-sheet `FixedPage` XML, obfuscated `.odttf` OpenType fonts only when text is present, and DWFx metadata (`DWFDocumentSequence.dwfseq`, `_rels/DWFDocumentSequence.dwfseq.rels`, `dwf/manifest.xml` with the ePlot interface).
+  2. **Clean-room DWF 6 ePlot writer (`src/lib/conversions/cad-dwf-writer.ts`)**: Encodes `DxfDrawing` and `NormalizedSheet` layouts as a `(DWF V06.00)`-prefixed ZIP archive (`drawing/x-dwf`) carrying `manifest.xml`, per-sheet `descriptor.xml` with millimeter paper and column-major 4x4 logical-to-paper transforms (scaling smoothly above 1 mm/unit for very large papers), and W2D V06.00 extended ASCII display-list streams (`(Units)`, `(Layer)`, `(Color)`, `(LineWeight)`, `(LinePattern)`, `(LineStyle)`, `F`/`f` fill-mode opcodes, `(Line)`, `(Polyline)`, `(Polygon)`, `(Contour)` for multi-contour holes, `(Circle)`, `(Bezier)`, `(Font)` with optional `Widthscale`/`Oblique`, `(Text)` with UTF-16BE hex encoding for non-ASCII strings, and `(EndOfDWF)`).
+  3. **CAD pipeline & registry wiring (`src/lib/conversions/vector-cad.ts`, `src/lib/conversions/cad-dwf.ts`, `src/lib/conversions/index.ts`, `src/lib/registry-formats-archive-extended.ts`, `src/lib/queue/resource-class.ts`, `src/lib/edge/tier-router.ts`)**: Advertise `dwf` and `dwfx` targets for `dxf`, `dwg`, `dgn`, `dws`, and `dwt`, `dwfx` for `dwf`, and `dwf` for `dwfx` (12 new pairs, 3,149 total). `dwg`/`dws`/`dwt` reach the writers through the pinned `dwg2dxf` DXF intermediate, `dgn` through the pinned `cadkit` DXF intermediate, `dxf` directly through `parseDxfDrawing`, and `dwf`/`dwfx` directly through `openDwfDocumentStream` (respecting `allLayouts`). Fail closed on empty or degenerate drawings/sheets, non-finite coordinates/radii/angles, and sheet/visual/entity/point/segment ceilings.
+- **Why**:
+  - The format-scope rule requires matching the reference catalog; DWFx and DWF output were the final unimplemented CAD targets after DWFx, DWS, DWT, and DGN reading landed.
+  - Implementing both writers cleanly in TypeScript reuses the existing DXF intermediate (`cad-dxf.ts`), DWF sheet normalizer (`cad-dwf-paths.ts`), ZIP packager (`ZipArchive`), and OpenXPS font obfuscation (`openxps.ts`) without introducing GPL/AGPL or external native runtime dependencies.
+- **Trade-offs**:
+  - DWF 6 W2D ASCII streams do not embed raster pictures or XPS gradient/visual brushes; `dwfx -> dwf` emits a conversion warning when those elements are skipped while preserving all vector strokes, fills, and text.
+  - DWFx `Glyphs` embed obfuscated system OpenType fonts covering the text runs; geometry-only drawings omit font parts to stay compact.
+- **Alternatives rejected**:
+  - **Bundling a C++ DWF toolkit binary**: adds native build/license complexity and a new sandboxed process for formats whose OPC/XPS and W2D 6.0 layouts can be written deterministically in process.
+  - **Rasterizing drawings into image-only DWFx pages**: loses vector sharpness, text searchability, and CAD geometry fidelity.
+- **Verified by**: `tests/cad-dwf-writer.test.ts`, `tests/cad-dwf.test.ts`, `tests/cad-metafile-registry.test.ts`, `tests/readme-registry-drift.test.ts`, `tests/parity-audit.test.ts`, `tests/ci-conformance-parts.test.ts`, `tests/realpage-compress-edge-og.test.ts`, `npm run guard:policy-decisions`, `npm run sdk:check`, `npm run check`, and `npm run ci:local-check`.
+- **Revisit when**: DWFx 3D (`eModel` / W3D) export or binary W2D compression for very large plots becomes required.

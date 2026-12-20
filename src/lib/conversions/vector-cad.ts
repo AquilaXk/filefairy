@@ -36,6 +36,8 @@ import { MAX_SVG_INPUT_CHARS } from './svg-geometry';
 import { normalizeSvgBufferForRendering } from './svg-render-normalize';
 import { hasSvgText, outlineSvgText } from './svg-text-outlines';
 import { convertDwfSource } from './cad-dwf';
+import { dxfDrawingToDwfx, DWFX_MIME_TYPE } from './cad-dwfx-writer';
+import { dxfDrawingToDwf, DWF_MIME_TYPE } from './cad-dwf-writer';
 import { dxfDrawingToSvg, dxfSvgDeclaredSize, parseDxfDrawing, renderDxfDrawingToPdf } from './cad-dxf';
 import { decodeDxfBytes } from './cad-dxf-text';
 import { convertDwgToDxf } from './cad-dwg';
@@ -702,6 +704,28 @@ async function convertDxfSource(
       mimeType: 'application/pdf',
       filename: `${baseName}.pdf`,
       size: pdfBuffer.length,
+    };
+  }
+
+  // DXF -> DWFx
+  if (tgt === 'dwfx') {
+    const dwfxBuffer = await dxfDrawingToDwfx(drawing, baseName);
+    return {
+      buffer: dwfxBuffer,
+      mimeType: DWFX_MIME_TYPE,
+      filename: `${baseName}.dwfx`,
+      size: dwfxBuffer.length,
+    };
+  }
+
+  // DXF -> DWF
+  if (tgt === 'dwf') {
+    const dwfBuffer = await dxfDrawingToDwf(drawing, baseName);
+    return {
+      buffer: dwfBuffer,
+      mimeType: DWF_MIME_TYPE,
+      filename: `${baseName}.dwf`,
+      size: dwfBuffer.length,
     };
   }
 

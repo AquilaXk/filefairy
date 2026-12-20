@@ -5,6 +5,8 @@ import { sheetToDxf } from './cad-dwf-dxf';
 import { sheetsToPdf } from './cad-dwf-pdf';
 import { openDwfDocumentStream } from './cad-dwf-reader';
 import { sheetToSvg } from './cad-dwf-svg';
+import { DWF_MIME_TYPE, sheetsToDwf } from './cad-dwf-writer';
+import { DWFX_MIME_TYPE, sheetsToDwfx } from './cad-dwfx-writer';
 import { reportConversionWarning } from './conversion-warnings';
 import type { Diagnostic } from './vendor/ezdwf/dwf-model';
 import type { NormalizedSheet } from './vendor/ezdwf/normalized';
@@ -20,6 +22,8 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   svg: 'image/svg+xml',
   dxf: 'image/vnd.dxf',
   dwg: 'image/vnd.dwg',
+  dwf: DWF_MIME_TYPE,
+  dwfx: DWFX_MIME_TYPE,
   pdf: 'application/pdf',
 };
 const TRUNCATION_CODES: ReadonlySet<string> = new Set(['W2D_STREAM_TRUNCATED', 'W2D_ENTITY_LIMIT_TRUNCATED']);
@@ -76,6 +80,14 @@ async function writeTarget(sheets: AsyncIterable<NormalizedSheet>, tgt: string, 
     const pdf = await sheetsToPdf(sheets);
     return { buffer: pdf, mimeType: MIME_TYPES.pdf, filename: `${baseName}.pdf`, size: pdf.length };
   }
+  if (tgt === 'dwfx') {
+    const dwfx = await sheetsToDwfx(sheets, baseName);
+    return { buffer: dwfx, mimeType: MIME_TYPES.dwfx, filename: `${baseName}.dwfx`, size: dwfx.length };
+  }
+  if (tgt === 'dwf') {
+    const dwf = await sheetsToDwf(sheets);
+    return { buffer: dwf, mimeType: MIME_TYPES.dwf, filename: `${baseName}.dwf`, size: dwf.length };
+  }
   const files: { filename: string; buffer: Buffer; mimeType?: string }[] = [];
   let index = 0;
   for await (const sheet of sheets) {
@@ -104,7 +116,7 @@ export async function convertDwfSource(
   baseName: string,
   renderSvg: DwfSvgRenderer
 ): Promise<ConversionResult> {
-  if (tgt !== 'pdf' && tgt !== 'svg' && tgt !== 'dxf' && tgt !== 'dwg' && !RASTER_TARGETS.has(tgt)) {
+  if (tgt !== 'pdf' && tgt !== 'svg' && tgt !== 'dxf' && tgt !== 'dwg' && tgt !== 'dwf' && tgt !== 'dwfx' && !RASTER_TARGETS.has(tgt)) {
     throw new UnsupportedTargetError(`Unsupported DWF conversion from .dwf to .${tgt}`);
   }
   // Sheets are inflated, decoded, rendered and dropped one at a time so multi-sheet allLayouts sets keep bounded peak memory.

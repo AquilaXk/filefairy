@@ -404,7 +404,7 @@ const MICROVM_CATEGORY_LIMITS: ReadonlyArray<{
     category: 'cad',
     label: 'CAD geometry',
     limitLabel: '15MB',
-    formats: new Set(['step', 'stp', 'iges', 'igs', 'brep', 'dxf', 'dwg', 'dgn', 'stl', 'obj', 'ply', '3ds', 'dae', 'ifc']),
+    formats: new Set(['step', 'stp', 'iges', 'igs', 'brep', 'dxf', 'dwg', 'dgn', 'dwf', 'dwfx', 'dws', 'dwt', 'stl', 'obj', 'ply', '3ds', 'dae', 'ifc']),
     limit: MICROVM_PAYLOAD_BUDGETS.CAD_MAX_BYTES,
   },
   {

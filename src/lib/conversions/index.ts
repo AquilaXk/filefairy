@@ -388,7 +388,7 @@ const VECTOR_CAD_DIRECT_SOURCES: ReadonlySet<string> = new Set([
   'cgm', 'cdr', 'dwf', 'dwfx', 'dws', 'dwt', 'emf', 'sk', 'sk1', 'svgz', 'vsd', 'wmf',
 ]);
 const VECTOR_CAD_DIRECT_TARGETS: ReadonlySet<string> = new Set([
-  'dxf', 'dwg', 'step', 'stp', 'iges', 'igs', 'stl', 'obj', 'cgm', 'emf', 'wmf', 'svg',
+  'dxf', 'dwg', 'dwf', 'dwfx', 'step', 'stp', 'iges', 'igs', 'stl', 'obj', 'cgm', 'emf', 'wmf', 'svg',
 ]);
 
 function isPdfInputFormat(src: string): boolean {
