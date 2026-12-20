@@ -647,6 +647,7 @@ Security
 596. [Presentation Markdown falls back to the in-process slide text when the rendered PDF carries no words](#596-presentation-markdown-falls-back-to-the-in-process-slide-text-when-the-rendered-pdf-carries-no-words)
 597. [Write DWFx (ECMA-388 OpenXPS OPC) and DWF 6 ePlot packages in process for all 2D CAD sources](#597-write-dwfx-ecma-388-openxps-opc-and-dwf-6-eplot-packages-in-process-for-all-2d-cad-sources)
 598. [Add four-axis diversity corpus fixtures, post-deploy full QA trigger, per-run credit budget cap, and failure auto-classification](#598-add-four-axis-diversity-corpus-fixtures-post-deploy-full-qa-trigger-per-run-credit-budget-cap-and-failure-auto-classification)
+599. [Switch bench-parity-office-image from stale main to the newest verified sha-commit worker image matching HEAD runtime files](#599-switch-bench-parity-office-image-from-stale-main-to-the-newest-verified-sha-commit-worker-image-matching-head-runtime-files)
 
 ---
 
@@ -17433,3 +17434,28 @@ Security
   - **Charging credits on every retry attempt**: would double-count 429/503 retries against the per-run budget even though only completed conversions spend credits.
 - **Verified by**: `tests/qa-diversity-automation.test.ts`, `tests/bench-corpus.test.ts`, `tests/production-probe-protect.test.ts`, `tests/production-probe-gate.test.ts`, `tests/production-probe-run.test.ts`, `tests/production-probe-select.test.ts`, `tests/ci-workflows.test.ts`, `npm run guard:policy-decisions`, `npm run sdk:check`, and `npm run ci:local-check`.
 - **Revisit when**: the catalogue exceeds 4,000 base credits per full run or post-deploy full QA needs sharding across multiple accounts to fit under the 150-minute wall-clock cap.
+
+---
+
+## 599. Switch bench-parity-office-image from stale main to the newest verified sha-commit worker image matching HEAD runtime files
+
+- **Status**: Implemented (follow-up to entries 243 and 386), decided 2026-12-20 (QA request: fix the consecutive nightly workflow failures).
+- **Decision**:
+  - `bench-parity-office-image` in `.github/workflows/nightly.yml` checks out full history (`fetch-depth: 0`) and pulls and pins `${WORKER_REPO}:main` as before.
+  - It compares the pulled `:main` image's `org.opencontainers.image.revision` label against `HEAD` across `worker_runtime_paths` (`Dockerfile.worker`, `docker`, `native`, `scripts/install-*.sh`, `scripts/*-patches/**`, `scripts/*-pixels/**`, `scripts/*-notices/**`, `scripts/avifenc`, `scripts/cjpegli`, `scripts/lib/djvulibre-gates.sh`, `scripts/verify-imagemagick-policy.sh`).
+  - When `:main` matches `HEAD` on those paths (only app sources, benchmark scripts or tests changed), the job runs with `:main`'s pinned digest and performs no extra registry lookups.
+  - When `:main` differs from `HEAD` on those paths (or records an unknown/orphaned revision), the job walks `HEAD`'s first-parent history (bounded to 40 commits, stopping as soon as a commit differs from `HEAD` on `worker_runtime_paths`) and selects the newest `sha-<commit>` whose worker (`WORKER_REPO`) and companion web (`WEB_REPO`) manifests both exist in GHCR (`deploy-oci.yml` pushes `web:sha-<commit>` only after worker boot, arm64 hardening, full-stack HTTP and Trivy checks succeed). Manifest lookups distinguish missing tags (`no such manifest` / `manifest unknown` / `not found`, returning immediately without retries) from transient or auth/registry errors (retrying up to 3 times with backoff and failing closed with `::error::` if errors persist). It pulls the chosen image with `docker pull --quiet ... >&2` (keeping Docker's stdout ref output out of the digest capture) and retries, pins its lowercase 64-hex `@sha256:...` digest fail-closed, verifies that its `org.opencontainers.image.revision` label equals `<commit>` fail-closed, and uses it for the benchmark.
+  - If no verified matching `sha-<commit>` build exists yet, it logs a `::warning::` and continues with `:main`'s pinned digest so `ORACLE_STRICT_MODE=1` still fails closed when a required native tool is absent.
+- **Why**:
+  - Nightly run `50465610487` (2026-12-19, `c83ddb3d`) failed `bench-parity-office-image` with `MissingToolError: ORACLE_STRICT_MODE=1 requires cadkit for dgn-gdal-smalltest.dgn->svg, which is not installed`.
+  - Commit `b494b424` added `cadkit` to `Dockerfile.worker` and `dgn` cases to `bench/families/cad.ts`, and `7b3a48fc` built and pushed `worker:sha-7b3a48fc` and `web:sha-7b3a48fc` (`50389645320`). Because `7b3a48fc` had test-only CI failures fixed in `ced49762..c83ddb3d` (which only touched `tests/**` and therefore did not re-trigger `deploy-oci.yml`), and `workflow_dispatch` deploy (`50433706309`) deployed `sha-7b3a48fc` without re-tagging `:main`, `:main` stayed stuck on a pre-DGN worker image (`sha256:930ba03a...`) while `bench-parity-office-image` ran `c83ddb3d`'s checkout inside it.
+  - Three-tier open-source evaluation: Tier 1 (standard Git plumbing `git diff --quiet` / `git rev-list` and Docker CLI `docker manifest inspect`), Tier 2 (reuses the existing `pull_and_pin` digest verification and `deploy-oci.yml`'s `sha-<commit>` worker+web publication contract), Tier 3 (minimal inline step update in `.github/workflows/nightly.yml` with full unit coverage in `tests/bench-in-worker-image.test.ts`).
+- **Trade-offs**:
+  - `bench-parity-office-image` fetches full git history (`fetch-depth: 0`) instead of a single commit, matching `deploy-oci.yml` `promote` and `gate`.
+  - When `:main` is stale relative to `Dockerfile.worker`, the job pays one incremental `docker pull` for the changed layers (shared layers stay cached locally) and up to 40 lightweight manifest checks bounded to commits sharing `HEAD`'s worker-runtime tree.
+- **Alternatives rejected**:
+  - **Relaxing `ORACLE_STRICT_MODE=1` or skipping missing tools in `bench-parity-office-image`**: violates fail-closed benchmark integrity and would hide real packaging regressions.
+  - **Rebuilding `Dockerfile.worker` inside `bench-parity-office-image`**: duplicates 30+ minutes of arm64 build work already completed by `deploy-oci.yml` (rejected in entry 386).
+  - **Weakening `deploy-oci.yml`'s `promote` gate to move `:main` before CI succeeds**: breaks entry 243's invariant that `:main` only names CI-verified commits.
+- **Verified by**: `tests/bench-in-worker-image.test.ts` (including full `Dockerfile.worker` COPY coverage check and real-git stub-registry tests for fresh `:main`, stale `:main` after test-only commits, unverified worker-only builds, mismatched revision labels, missing candidate builds, and orphaned `:main` revisions), `tests/ci-workflows.test.ts`, `tests/private-images.test.ts`, `tests/ci-parity-workflow.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, `npm run ci:local-check`, and `npm run check`.
+- **Revisit when**: `deploy-oci.yml` promotes `:main` automatically after `tests/**`-only commits verify an existing `sha-<commit>` build, or the runner natively ships LibreOffice 26.x (entry 386).

@@ -34,7 +34,7 @@ const WORKFLOW_DIR = path.join(ROOT, '.github', 'workflows');
 const workflows = fs.readdirSync(WORKFLOW_DIR).filter((file) => /\.ya?ml$/.test(file)).sort();
 
 /** A step that needs the registry: it pulls, inspects or tags an image, pushes one, or runs the script that pulls them. */
-const USES_REGISTRY = /docker pull|imagetools (create|inspect)|docker push|ci-commit-gate\.sh|deploy\.sh (deploy|rollback)|type=registry/;
+const USES_REGISTRY = /docker pull|docker manifest\b|imagetools (create|inspect)|docker push|ci-commit-gate\.sh|deploy\.sh (deploy|rollback)|type=registry/;
 const REGISTRY_SECRET_ENV_KEY = /(?:GHCR|REGISTRY|DOCKER)_(?:TOKEN|PASSWORD|CONFIG|AUTH|SECRET)/i;
 const NON_WORKFLOW_SECRET = /secrets\.(?!GITHUB_TOKEN\b)/;
 const isLogin = (step: Step) => step.uses?.startsWith('docker/login-action@') === true;

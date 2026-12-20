@@ -307,8 +307,10 @@ jobs:
 
   # The office rows against the suite the worker image ships. The non-office shards above keep the runner's LibreOffice (Ubuntu 24.04, 24.2), while the office shard runs LibreOffice 26.8 on the runner; the image
   # carries 26.8 from trixie-backports (docs/policy-decisions.md, entry 383), and the Debian packages cannot be installed on an Ubuntu runner, so
-  # this job runs the families that use the suite inside the image that production runs: the build deploy-oci.yml promoted to `main`, pulled as
-  # is (the package is private, so the job logs in with the workflow token; the image is arm64 only, hence the arm runner; no image is built here). Both sides of every row meet that suite and its fonts, and the
+  # this job runs the families that use the suite inside the image that production runs: the build deploy-oci.yml promoted to `main`, or when
+  # `main` predates a `Dockerfile.worker` / worker-runtime change on `HEAD`, the newest verified `sha-<commit>` build whose worker-runtime files
+  # match `HEAD` (docs/policy-decisions.md, entry 599; the package is private, so the job logs in with the workflow token; the image is arm64
+  # only, hence the arm runner; no image is built here). Both sides of every row meet that suite and its fonts, and the
   # worker's sandbox runs in the container with the flags of docker-compose.yml. The numbers are the family's own, quality and speed together,
   # against their own baseline and gap file: the rows differ from the runner's (the reference's DXF reader is another one, and the suite starts
   # about twice as fast), so they do not share bench/baseline.json. `vector` stays on the runner: its reference side needs the host's ImageMagick
@@ -327,10 +329,13 @@ jobs:
     env:
       OFFICE_IMAGE_FAMILIES: document,data,cad
       WORKER_REPO: ghcr.io/aquilaxk/easyconvert-worker
+      WEB_REPO: ghcr.io/aquilaxk/easyconvert-web
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -373,39 +378,150 @@ jobs:
         id: image
         run: |
           set -euo pipefail
+          shopt -u nocasematch
           # deploy-oci.yml publishes under ghcr.io/aquilaxk/easyconvert-worker; fall back to GITHUB_REPOSITORY when WORKER_REPO is unset.
           image="${WORKER_REPO:+${WORKER_REPO,,}:main}"
           : "${image:=ghcr.io/${GITHUB_REPOSITORY,,}-worker:main}"
-          pulled=0
-          for attempt in 1 2 3; do
-            if docker pull --quiet "$image"; then
-              pulled=1
-              break
+          repo="${image%:main}"
+          expected_prefix="${repo}@sha256:"
+
+          pull_and_pin() {
+            local ref="$1"
+            local pulled=0
+            local attempt
+            for attempt in 1 2 3; do
+              # docker pull --quiet writes the pulled reference to stdout; redirect to stderr so command substitution captures only the digest.
+              if docker pull --quiet "$ref" >&2; then
+                pulled=1
+                break
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                sleep "$((attempt * 10))"
+              fi
+            done
+            if [ "$pulled" -ne 1 ]; then
+              echo "::error::could not pull $ref after 3 attempts" >&2
+              return 1
             fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep "$((attempt * 10))"
+            local digests
+            digests="$(docker image inspect --format '{{range .RepoDigests}}{{.}}{{"\n"}}{{end}}' "$ref")"
+            local resolved=""
+            local entry
+            while IFS= read -r entry; do
+              [ -n "$entry" ] || continue
+              if [ "${entry:0:${#expected_prefix}}" = "$expected_prefix" ] && [[ "${entry:${#expected_prefix}}" =~ ^[0123456789abcdef]{64}$ ]]; then
+                resolved="$entry"
+                break
+              fi
+            done <<< "$digests"
+            if [ -z "$resolved" ]; then
+              echo "::error::could not resolve pinned sha256 digest for $ref" >&2
+              return 1
             fi
-          done
-          if [ "$pulled" -ne 1 ]; then
-            echo "::error::could not pull $image after 3 attempts" >&2
-            exit 1
-          fi
-          digests="$(docker image inspect --format '{{range .RepoDigests}}{{.}}{{"\n"}}{{end}}' "$image")"
-          expected_prefix="${image%:main}@sha256:"
-          pinned=""
-          shopt -u nocasematch
-          while IFS= read -r entry; do
-            [ -n "$entry" ] || continue
-            if [ "${entry:0:${#expected_prefix}}" = "$expected_prefix" ] && [[ "${entry:${#expected_prefix}}" =~ ^[0123456789abcdef]{64}$ ]]; then
-              pinned="$entry"
-              break
-            fi
-          done <<< "$digests"
-          if [ -z "$pinned" ]; then
-            echo "::error::could not resolve pinned sha256 digest for $image" >&2
-            exit 1
-          fi
+            printf '%s\n' "$resolved"
+          }
+
+          manifest_exists() {
+            local ref="$1"
+            local err=""
+            local attempt
+            for attempt in 1 2 3; do
+              if err="$(docker manifest inspect "$ref" 2>&1)"; then
+                return 0
+              fi
+              case "${err,,}" in
+                *'no such manifest'* | *'manifest unknown'* | *'manifest_unknown'* | *'name_unknown'* | *'not found'*)
+                  return 1
+                  ;;
+              esac
+              if [ "$attempt" -lt 3 ]; then
+                sleep "$((attempt * 5))"
+              fi
+            done
+            echo "::error::could not inspect manifest $ref after 3 attempts: $err" >&2
+            return 2
+          }
+
+          pinned="$(pull_and_pin "$image")"
           revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$pinned")"
+
+          # Files that change the native tools, libraries or sandbox assets shipped inside the worker image
+          # (tests/bench-in-worker-image.test.ts checks every non-source COPY and bind mount of Dockerfile.worker against this list).
+          worker_runtime_paths=(
+            Dockerfile.worker
+            docker
+            native
+            ':(glob)scripts/install-*.sh'
+            ':(glob)scripts/*-patches/**'
+            ':(glob)scripts/*-pixels/**'
+            ':(glob)scripts/*-notices/**'
+            scripts/avifenc
+            scripts/cjpegli
+            scripts/lib/djvulibre-gates.sh
+            scripts/verify-imagemagick-policy.sh
+          )
+
+          # When :main lags behind a Dockerfile.worker / native-tool change on HEAD (for instance after test-only follow-up commits
+          # that do not re-trigger deploy-oci.yml), switch to the newest verified sha-<commit> build matching HEAD's worker runtime.
+          needs_newer_image=0
+          if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            if [[ ! "$revision" =~ ^[0123456789abcdef]{40}$ ]] || ! git cat-file -e "${revision}^{commit}" 2>/dev/null; then
+              needs_newer_image=1
+            elif ! git diff --quiet "$revision" HEAD -- "${worker_runtime_paths[@]}"; then
+              needs_newer_image=1
+            fi
+          fi
+
+          if [ "$needs_newer_image" -eq 1 ]; then
+            head_sha="$(git rev-parse HEAD)"
+            web_repo="${WEB_REPO:+${WEB_REPO,,}}"
+            if [ -z "$web_repo" ] && [[ "$repo" == *-worker ]]; then
+              web_repo="${repo%-worker}-web"
+            fi
+            matched=""
+            while IFS= read -r candidate; do
+              [ -n "$candidate" ] || continue
+              if [ "$candidate" != "$head_sha" ] && ! git diff --quiet "$candidate" HEAD -- "${worker_runtime_paths[@]}"; then
+                break
+              fi
+              candidate_ref="${repo}:sha-${candidate}"
+              worker_rc=0
+              manifest_exists "$candidate_ref" || worker_rc=$?
+              if [ "$worker_rc" -eq 1 ]; then
+                continue
+              fi
+              if [ "$worker_rc" -ne 0 ]; then
+                exit 1
+              fi
+              # deploy-oci.yml pushes web:sha-<commit> only after worker boot, arm64 hardening, full-stack HTTP and Trivy checks pass.
+              if [ -n "$web_repo" ]; then
+                web_rc=0
+                manifest_exists "${web_repo}:sha-${candidate}" || web_rc=$?
+                if [ "$web_rc" -eq 1 ]; then
+                  continue
+                fi
+                if [ "$web_rc" -ne 0 ]; then
+                  exit 1
+                fi
+              fi
+              candidate_pinned="$(pull_and_pin "$candidate_ref")"
+              candidate_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$candidate_pinned")"
+              if [ "$candidate_revision" != "$candidate" ]; then
+                echo "::error::${candidate_ref} records revision '${candidate_revision}', expected '${candidate}'" >&2
+                exit 1
+              fi
+              echo "Switching from :main (${revision:-unknown}) to ${candidate_ref} (${candidate_pinned})"
+              image="$candidate_ref"
+              pinned="$candidate_pinned"
+              revision="$candidate_revision"
+              matched="$candidate"
+              break
+            done < <(git rev-list --first-parent -n 40 HEAD)
+            if [ -z "$matched" ]; then
+              echo "::warning::worker image :main (${revision:-unknown}) differs from HEAD on worker-runtime paths and no verified sha-<commit> build matches HEAD yet; continuing with :main" >&2
+            fi
+          fi
+
           soffice_version="$(docker run --rm --entrypoint soffice "$pinned" --version)"
           echo "image=$pinned" >> "$GITHUB_OUTPUT"
           echo "### Worker image" >> "$GITHUB_STEP_SUMMARY"
