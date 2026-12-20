@@ -2,6 +2,18 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.13.1] - 2026-12-20
+
+### Fixed
+
+- Conversion failure classes from the v0.13.0 full QA: TZST to ZST content type, MPE to MPG rewrap, SWF duration metadata, DjVu duplicate page reads, STEP/STP/IGS to single OBJ output, CBC to EPUB image-book path, PPTX slide text fallback, and clearer JSON to TOML guidance.
+- CI tool setup: the ebook converter is fetched from its release assets instead of the slow origin host, with download caching and bounded retries.
+- Residual CI failures: Semgrep parsing, CHM error wording for the new reader, and a ZIP timestamp comparison flake.
+
+### Added
+
+- Local pre-push CI checks for workflow and tool-setup changes.
+
 ## [0.13.0] - 2026-12-19
 
 ### Added
