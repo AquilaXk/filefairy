@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { JOB_DEADLINE_CEILING_MS } from '../config/schema';
 import {
+  ACTIVE_PROMO_FIELD,
   EXTEND_QUOTA_LUA_SCRIPT,
   GRANT_PACKAGE_LUA_SCRIPT,
   GRANT_PROMO_LUA_SCRIPT,
+  MAX_CHARGE_LOG_ENTRIES,
   PACKAGE_STANDING_LUA_SCRIPT,
   RENEW_QUOTA_LUA_SCRIPT,
   RESERVE_PROMO_BUDGET_LUA_SCRIPT,
@@ -241,7 +243,14 @@ function grantFromStored(stored: StoredGrant): PromoGrant {
 /** The status the budget script answered for a grant, by its number. */
 const PROMO_BUDGET_REFUSAL: Readonly<Record<string, PromoGrantOutcome>> = { '-1': 'campaign-voided', '-2': 'budget-exhausted' };
 
-/** How many recent charges the dashboard reads; the ledger keeps the full append-only history beyond this. */
+/** Default number of charge history entries returned when callers omit `limit`. */
+export const DEFAULT_CHARGE_HISTORY_LIMIT = 200;
+
+function resolveChargeHistoryLimit(limit: number | undefined): number {
+  if (limit === undefined) return DEFAULT_CHARGE_HISTORY_LIMIT;
+  if (!Number.isFinite(limit) || limit <= 0) return 0;
+  return Math.min(Math.floor(limit), MAX_CHARGE_LOG_ENTRIES);
+}
 export const RECENT_CHARGES = 50;
 
 /** The ledger every web and worker instance shares: one Lua script per step (quota-lua-scripts.ts). */
@@ -391,9 +400,9 @@ export class RedisReservationLedger implements ReservationLedger {
   }
 
   async chargeHistory(owner: string, limit?: number): Promise<ChargeEntry[]> {
-    const stop = limit === undefined ? -1 : Math.max(0, limit - 1);
-    if (limit !== undefined && limit <= 0) return [];
-    const raws = await this.redis.lrange(this.logKey(owner), 0, stop);
+    const bounded = resolveChargeHistoryLimit(limit);
+    if (bounded <= 0) return [];
+    const raws = await this.redis.lrange(this.logKey(owner), 0, bounded - 1);
     return raws.map((raw) => JSON.parse(raw) as ChargeEntry);
   }
 
@@ -447,7 +456,10 @@ export class RedisReservationLedger implements ReservationLedger {
     );
     for (const id of transactionIds) await this.redis.del(`${this.prefix}credits:txnowner:${id}`);
     // The campaigns drop the account too, so that nothing of it stays in their sets; their counts of credits granted stay, since the budget was spent.
-    for (const campaignId of await this.redis.hkeys(this.promoKeys(owner)[0])) await this.redis.srem(this.campaignKeys(campaignId)[1], owner);
+    for (const campaignId of await this.redis.hkeys(this.promoKeys(owner)[0])) {
+      if (campaignId === ACTIVE_PROMO_FIELD) continue;
+      await this.redis.srem(this.campaignKeys(campaignId)[1], owner);
+    }
     await this.redis.del(...this.promoKeys(owner));
   }
 
@@ -483,8 +495,13 @@ export class RedisReservationLedger implements ReservationLedger {
   }
 
   async promoGrants(owner: string): Promise<PromoGrant[]> {
-    const raws = await this.redis.hvals(this.promoKeys(owner)[0]);
-    return raws.map((raw) => grantFromStored(JSON.parse(raw) as StoredGrant)).sort(compareGrantsByBurnDownOrder);
+    const entries = await this.redis.hgetall(this.promoKeys(owner)[0]);
+    const grants: PromoGrant[] = [];
+    for (const [key, raw] of Object.entries(entries)) {
+      if (key === ACTIVE_PROMO_FIELD) continue;
+      grants.push(grantFromStored(JSON.parse(raw) as StoredGrant));
+    }
+    return grants.sort(compareGrantsByBurnDownOrder);
   }
 
   async promoCampaign(campaignId: string): Promise<PromoCampaign | null> {
@@ -708,6 +725,9 @@ export class MemoryReservationLedger implements ReservationLedger {
     if (charge.note && window + promo + packed > 0) {
       const held = this.packages.get(reservation.owner) ?? this.newPackages(reservation.owner);
       held.charges.unshift({ ...charge.note, at: Date.now(), credits: window + promo + packed, fromPackage: packed, ...(promo > 0 ? { fromPromo: promo } : {}), ...(uncharged > 0 ? { uncharged } : {}) });
+      if (held.charges.length > MAX_CHARGE_LOG_ENTRIES) {
+        held.charges.length = MAX_CHARGE_LOG_ENTRIES;
+      }
     }
     this.persist();
     return { success: true, difference: window + promo + packed - heldTotal, uncharged };
@@ -856,8 +876,10 @@ export class MemoryReservationLedger implements ReservationLedger {
   }
 
   async chargeHistory(owner: string, limit?: number): Promise<ChargeEntry[]> {
-    const charges = [...(this.packages.get(owner)?.charges ?? [])];
-    return limit === undefined ? charges : charges.slice(0, Math.max(0, limit));
+    const bounded = resolveChargeHistoryLimit(limit);
+    if (bounded <= 0) return [];
+    const charges = this.packages.get(owner)?.charges ?? [];
+    return charges.slice(0, bounded);
   }
 
   async rememberTransactionOwner(transactionId: string, owner: string): Promise<void> {

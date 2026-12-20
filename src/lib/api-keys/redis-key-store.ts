@@ -13,7 +13,18 @@ import {
   resolveMaxActiveKeys,
   timingSafeHashMatch,
 } from './key-store';
-import { quotaAllowanceOf } from './quota-window';
+import { quotaAllowanceOf, type QuotaAllowance } from './quota-window';
+
+const QUOTA_ALLOWANCE_SYMBOL: unique symbol = Symbol('quotaAllowance');
+
+interface QuotaUsageWithAllowance extends QuotaUsage {
+  [QUOTA_ALLOWANCE_SYMBOL]?: QuotaAllowance;
+}
+
+/** Extracts the `QuotaAllowance` resolved alongside a `QuotaUsage` snapshot, if present. */
+export function extractQuotaAllowance(usage: QuotaUsage | undefined): QuotaAllowance | undefined {
+  return usage ? (usage as QuotaUsageWithAllowance)[QUOTA_ALLOWANCE_SYMBOL] : undefined;
+}
 import { isUserTier } from '../plan-limits';
 import {
   ApiKeyConflictError,
@@ -34,7 +45,7 @@ import { decryptSecret } from './secret-encryption';
 import { RedisUserFileHistory } from './user-file-history';
 import { isIpInCidr, isIpAllowed } from './ip-utils';
 import { resolveRetentionPolicy } from '../storage/result-retention';
-import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { createConfiguredRedisClient, hasConfiguredRedis, resolveRedisPort } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import {
   CREATE_API_KEY_LUA_SCRIPT,
@@ -116,7 +127,7 @@ function connectFromEnvironment(endpoint: RedisEndpoint): Redis | undefined {
   try {
     if (endpoint.url) return readyGatedRedis(new Redis(endpoint.url, failFast));
     if (endpoint.host) {
-      const port = endpoint.port || (process.env.REDIS_PORT ? parseInt(process.env.REDIS_PORT, 10) : 6379);
+      const port = endpoint.port || resolveRedisPort();
       return readyGatedRedis(new Redis({ host: endpoint.host, port, ...failFast }));
     }
     if (hasConfiguredRedis()) {
@@ -256,10 +267,11 @@ export class RedisKeyStore extends KeyStore {
     this.cleanExpiredReservations();
     this.ensureInitialized();
     try {
-      const { window, limit, subscribed } = await quotaAllowanceOf(userId);
+      const allowance = await quotaAllowanceOf(userId);
+      const { window, limit, subscribed } = allowance;
       const { used, packageCredits, packageHeld, promoCredits, promoNextExpiry } = await this.ledger().used(userId, window.key);
       const free = Math.max(0, limit - used);
-      return {
+      const usage: QuotaUsageWithAllowance = {
         // A payer whose credits are all held by work in flight is still a payer; `remaining`, `promoCredits` and `packageCredits` count what can be spent now.
         // Promotional credits are left out of the tier: a free grant never opens the limits of a paid plan (entry 374).
         tier: subscribed || packageCredits + packageHeld > 0 ? 'paid' : 'free',
@@ -272,6 +284,8 @@ export class RedisKeyStore extends KeyStore {
         promoCredits,
         ...(promoNextExpiry === undefined ? {} : { promoExpiresAt: promoNextExpiry }),
       };
+      Object.defineProperty(usage, QUOTA_ALLOWANCE_SYMBOL, { value: allowance, enumerable: false });
+      return usage;
     } catch (err) {
       // The account store's own refusal keeps its type (a 503 in the route); any other failure is the quota service's.
       if (err instanceof AuthStoreUnavailableError) throw err;
@@ -482,7 +496,8 @@ export class RedisKeyStore extends KeyStore {
    */
   public async reserveQuota(
     userId: string,
-    units: number = 1
+    units: number = 1,
+    resolvedAllowance?: QuotaAllowance
   ): Promise<{ allowed: boolean; reservationId?: string; remaining: number; error?: string; serviceUnavailable?: boolean }> {
     if (
       !userId ||
@@ -497,7 +512,7 @@ export class RedisKeyStore extends KeyStore {
 
     try {
       // One window for the whole reservation: its count, its id and its record never straddle the end of the day or of the month.
-      const { window, limit } = await quotaAllowanceOf(userId);
+      const { window, limit } = resolvedAllowance ?? (await quotaAllowanceOf(userId));
       const day = window.key;
       if (units === 0) {
         const { used, packageCredits, promoCredits } = await this.ledger().used(userId, day);

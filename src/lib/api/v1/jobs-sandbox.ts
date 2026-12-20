@@ -71,7 +71,7 @@ export async function admitPostJobRequest(
 
   let releaseEnqueueLease: (() => void) | undefined;
   try {
-    const quota = await redisKeyStore.getQuotaUsage(auth.user.id);
+    const quota = auth.rateLimit ?? (await redisKeyStore.getQuotaUsage(auth.user.id));
     if (!auth.sandbox && quota.remaining <= 0) {
       return { refusal: await reply(conversionRefusalResponse(creditsUsedUp(auth.user, quota, 1), instanceUri)) };
     }
@@ -247,6 +247,7 @@ export async function validateAndReserveJobUnit(params: {
 
   const unit: ConversionUnit = await reserveConversionUnit(params.user, params.credits, {
     sandbox: params.sandbox,
+    rateLimit: params.rateLimit,
   });
   if (!unit.reserved) {
     return { refusal: conversionRefusalResponse(unit.refusal, params.instanceUri) };

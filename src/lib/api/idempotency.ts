@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import Redis from 'ioredis';
-import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { createConfiguredRedisClient, hasConfiguredRedis, resolveRedisPort } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import { clearKeysMatching } from '../redis/clear-keys';
 
@@ -415,7 +415,7 @@ export class RedisIdempotencyStore implements IdempotencyStore {
     } else if (options?.redisUrl) {
       this.redis = readyGatedRedis(new Redis(options.redisUrl, { enableOfflineQueue: false, maxRetriesPerRequest: 1 }));
     } else if (options?.redisHost) {
-      const port = options.redisPort || (process.env.REDIS_PORT ? Number.parseInt(process.env.REDIS_PORT, 10) : 6379);
+      const port = options.redisPort || resolveRedisPort();
       this.redis = readyGatedRedis(new Redis({ host: options.redisHost, port, enableOfflineQueue: false, maxRetriesPerRequest: 1 }));
     } else {
       this.redis = readyGatedRedis(createConfiguredRedisClient({ enableOfflineQueue: false, maxRetriesPerRequest: 1 }));

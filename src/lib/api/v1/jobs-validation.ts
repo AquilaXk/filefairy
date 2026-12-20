@@ -81,6 +81,7 @@ export interface ParsedJobPayload {
   namedTasks: NamedTaskMap | undefined;
   duplicateTaskNames: string[];
   graph: JobGraph | undefined;
+  sourceUrl: string | undefined;
   storageKey: string | undefined;
   uploadId: string | undefined;
   inputBufferBase64: string | undefined;
@@ -444,11 +445,31 @@ function readMultipartPresetFields(
   return { presetId, exportSpec: parsedExport.exportSpec };
 }
 
+const MAX_SOURCE_URL_CHARS = 8192;
+
+function validateSourceUrl(raw: string | undefined, instanceUri: string): NextResponse | undefined {
+  if (!raw) return undefined;
+  if (raw.length > MAX_SOURCE_URL_CHARS) {
+    return createProblemDetailsResponse(400, `Parameter "sourceUrl" must be at most ${MAX_SOURCE_URL_CHARS} characters.`, instanceUri, 'Bad Request');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return createProblemDetailsResponse(400, 'Parameter "sourceUrl" must be a valid HTTP or HTTPS URL.', instanceUri, 'Bad Request');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return createProblemDetailsResponse(400, 'Parameter "sourceUrl" must use the http or https scheme.', instanceUri, 'Bad Request');
+  }
+  return undefined;
+}
+
 function mergeJsonPresetInput(
   validBody: Record<string, unknown>,
   current: {
     originalFilename: string;
     sourceFormatParam: string | undefined;
+    sourceUrl: string | undefined;
     storageKey: string | undefined;
     uploadId: string | undefined;
     inputBufferBase64: string | undefined;
@@ -470,6 +491,7 @@ function mergeJsonPresetInput(
   return {
     originalFilename: current.originalFilename || sanitizeInboundFilename(asTrimmedString(nested.filename)),
     sourceFormatParam: current.sourceFormatParam || asOptionalTrimmedString(nested.sourceFormat),
+    sourceUrl: current.sourceUrl || asOptionalTrimmedString(nested.sourceUrl),
     storageKey: current.storageKey || asOptionalTrimmedString(nested.storageKey),
     uploadId: current.uploadId || asOptionalTrimmedString(nested.uploadId),
     inputBufferBase64:
@@ -559,6 +581,10 @@ async function parseMultipartJobBody(
     fileMeta = { name: originalFilename, type: file.type || 'application/octet-stream', size: file.size };
   }
 
+  const sourceUrl = asOptionalTrimmedString(formData.get('sourceUrl'));
+  const sourceUrlProblem = validateSourceUrl(sourceUrl, instanceUri);
+  if (sourceUrlProblem) return { response: sourceUrlProblem };
+
   return {
     parsed: {
       originalFilename,
@@ -569,6 +595,7 @@ async function parseMultipartJobBody(
       namedTasks,
       duplicateTaskNames,
       graph,
+      sourceUrl,
       storageKey: asOptionalTrimmedString(formData.get('storageKey')),
       uploadId: asOptionalTrimmedString(formData.get('uploadId')),
       inputBufferBase64: undefined,
@@ -611,11 +638,15 @@ async function parseJsonJobBody(
   const merged = mergeJsonPresetInput(validBody, {
     originalFilename: sanitizeInboundFilename(validBody.filename || validBody.originalFilename || ''),
     sourceFormatParam: asOptionalTrimmedString(validBody.sourceFormat),
+    sourceUrl: asOptionalTrimmedString(validBody.sourceUrl),
     storageKey: asOptionalTrimmedString(validBody.storageKey),
     uploadId: asOptionalTrimmedString(validBody.uploadId),
     inputBufferBase64: typeof validBody.inputBufferBase64 === 'string' ? validBody.inputBufferBase64 : undefined,
     fileSize: Number(validBody.fileSize) || 0,
   });
+
+  const sourceUrlProblem = validateSourceUrl(merged.sourceUrl, instanceUri);
+  if (sourceUrlProblem) return { response: sourceUrlProblem };
 
   const base64TooLarge = inlineBase64TooLargeResponse(merged.inputBufferBase64, instanceUri);
   if (base64TooLarge) return { response: base64TooLarge };
@@ -630,6 +661,7 @@ async function parseJsonJobBody(
       namedTasks,
       duplicateTaskNames,
       graph: validBody.graph && typeof validBody.graph === 'object' ? (validBody.graph as JobGraph) : undefined,
+      sourceUrl: merged.sourceUrl,
       storageKey: merged.storageKey,
       uploadId: merged.uploadId,
       inputBufferBase64: merged.inputBufferBase64,
@@ -715,6 +747,7 @@ export interface UploadAndPresetState {
   tasks: PipelineTask[] | undefined;
   namedTasks: NamedTaskMap | undefined;
   graph: JobGraph | undefined;
+  sourceUrl?: string | undefined;
   storageKey: string | undefined;
   uploadId: string | undefined;
   originalFilename: string;
@@ -730,7 +763,7 @@ export async function resolveUploadAndPreset(
   | { response: NextResponse }
   | Pick<
       UploadAndPresetState,
-      'targetFormat' | 'sourceFormatParam' | 'options' | 'tasks' | 'namedTasks' | 'graph' | 'storageKey' | 'originalFilename' | 'fileSize'
+      'targetFormat' | 'sourceFormatParam' | 'options' | 'tasks' | 'namedTasks' | 'graph' | 'sourceUrl' | 'storageKey' | 'originalFilename' | 'fileSize'
     >
 > {
   let { storageKey, originalFilename, fileSize } = state;
@@ -754,6 +787,7 @@ export async function resolveUploadAndPreset(
       tasks: state.tasks,
       namedTasks: state.namedTasks,
       graph: state.graph,
+      sourceUrl: state.sourceUrl,
       storageKey,
       uploadId: state.uploadId,
       hasInlinePayload: state.hasInlinePayload,
@@ -768,7 +802,11 @@ export async function resolveUploadAndPreset(
     return { response: createProblemDetailsResponse(422, pageRangeError, instanceUri, 'Unprocessable Entity') };
   }
 
-  return { ...preset, storageKey, originalFilename, fileSize };
+  // When a tasks preset materialized `sourceUrl` into `namedTasks`, clear top-level `sourceUrl`
+  // so `validateAndAdaptJobGraph` does not reject it as conflicting with `namedTasks`.
+  const sourceUrl = state.namedTasks === undefined && preset.namedTasks !== undefined ? undefined : state.sourceUrl;
+
+  return { ...preset, sourceUrl, storageKey, originalFilename, fileSize };
 }
 
 async function namedTasksGraph(
@@ -908,7 +946,33 @@ export async function validateAndAdaptJobGraph(
   instanceUri: string
 ): Promise<{ resolved: PreparedGraphResolution } | { response: NextResponse }> {
   let { graph, targetFormat, storageKey, originalFilename } = payload;
-  const { namedTasks, duplicateTaskNames, tasks, sourceFormatParam, inputBufferBase64, uploadedBuffer } = payload;
+  const { namedTasks, duplicateTaskNames, tasks, sourceFormatParam, sourceUrl, inputBufferBase64, uploadedBuffer } = payload;
+
+  if (sourceUrl) {
+    if (graph !== undefined || namedTasks !== undefined) {
+      return {
+        response: createProblemDetailsResponse(
+          422,
+          'Send either "sourceUrl" or "graph"/named "tasks", not both.',
+          instanceUri,
+          'Unprocessable Entity',
+          undefined,
+          undefined,
+          [{ name: 'sourceUrl', reason: 'cannot be combined with graph or named tasks' }]
+        ),
+      };
+    }
+    if (storageKey || inputBufferBase64 || uploadedBuffer) {
+      return {
+        response: createProblemDetailsResponse(
+          400,
+          'Provide either "sourceUrl" or an uploaded/stored file input, not both.',
+          instanceUri,
+          'Bad Request'
+        ),
+      };
+    }
+  }
 
   if (namedTasks) {
     const named = await namedTasksGraph(namedTasks, { duplicates: duplicateTaskNames, graphGiven: graph !== undefined, user, instanceUri });
@@ -938,7 +1002,30 @@ export async function validateAndAdaptJobGraph(
       return { response: invalidGraphProblem(instanceUri, namedTasks ? undefined : 'Graph validation failed', graphValidation.errors) };
     }
   } else if (tasks && tasks.length > 0) {
-    const adapted = adaptLinearTasks(tasks, { storageKey, sourceFormatParam, originalFilename, userTier: user.tier, instanceUri });
+    const adapted = adaptLinearTasks(tasks, { url: sourceUrl, storageKey, sourceFormatParam, originalFilename, userTier: user.tier, instanceUri });
+    if ('response' in adapted) return adapted;
+    graph = adapted.graph;
+    if (adapted.finalOutputFormat) targetFormat = adapted.finalOutputFormat;
+  } else if (sourceUrl) {
+    if (!targetFormat) {
+      return { response: createProblemDetailsResponse(400, 'Missing required parameter: "targetFormat".', instanceUri, 'Bad Request') };
+    }
+    const singleConvert: PipelineTask[] = [
+      {
+        name: 'convert',
+        operation: 'convert',
+        targetFormat,
+        ...(Object.keys(payload.options).length > 0 ? { options: payload.options } : {}),
+      },
+    ];
+    const adapted = adaptLinearTasks(singleConvert, {
+      url: sourceUrl,
+      storageKey: undefined,
+      sourceFormatParam,
+      originalFilename,
+      userTier: user.tier,
+      instanceUri,
+    });
     if ('response' in adapted) return adapted;
     graph = adapted.graph;
     if (adapted.finalOutputFormat) targetFormat = adapted.finalOutputFormat;
@@ -1000,11 +1087,21 @@ function inferGraphFallbacks(
 
 function adaptLinearTasks(
   tasks: PipelineTask[],
-  ctx: { storageKey: string | undefined; sourceFormatParam: string | undefined; originalFilename: string; userTier: User['tier']; instanceUri: string }
+  ctx: {
+    url?: string | undefined;
+    storageKey: string | undefined;
+    sourceFormatParam: string | undefined;
+    originalFilename: string;
+    userTier: User['tier'];
+    instanceUri: string;
+  }
 ): { graph: JobGraph; finalOutputFormat?: string } | { response: NextResponse } {
   let graph: JobGraph;
   try {
-    graph = linearTasksToJobGraph({ storageKey: ctx.storageKey, sourceFormat: ctx.sourceFormatParam, filename: ctx.originalFilename }, tasks);
+    graph = linearTasksToJobGraph(
+      { url: ctx.url, storageKey: ctx.storageKey, sourceFormat: ctx.sourceFormatParam, filename: ctx.originalFilename },
+      tasks
+    );
   } catch (err) {
     if (!(err instanceof JobGraphValidationError)) throw err;
     return { response: invalidGraphProblem(ctx.instanceUri, undefined, err.errors, err.message) };
@@ -1054,7 +1151,7 @@ function missingJobInputError(input: {
 }): string | undefined {
   const hasDirectInput = Boolean(input.storageKey || input.inputBufferBase64 || input.uploadedBuffer);
   if (!hasDirectInput && !input.hasImportUrl) {
-    return 'Missing input file data. Please upload a "file" or provide "uploadId" / "storageKey" / "inputBufferBase64".';
+    return 'Missing input file data. Please upload a "file" or provide "sourceUrl" / "uploadId" / "storageKey" / "inputBufferBase64".';
   }
   if (input.graph && !hasDirectInput && hasUnboundUploadNode(normalizeGraphNodes(input.graph))) {
     return 'Graph import.upload node requires a "storageKey" or an uploaded request file.';

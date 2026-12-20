@@ -8,6 +8,7 @@ import type { IStorageBackend, UploadSessionInfo } from '@/lib/storage/types';
 import { stripEtagQuotes } from '@/lib/storage/etag';
 import { isUploadKey } from '@/lib/storage/key-namespace';
 import { validateApiAccess, authErrorHeaders, getQuotaUsage, PERIOD_WORDS } from '@/lib/api-keys/guard';
+import type { QuotaUsage } from '@/lib/api-keys/types';
 import { UNRECORDED_UPLOAD_DETAIL } from '@/lib/api/completed-upload';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { queueErrorResponse } from '@/lib/api/queue-error-response';
@@ -67,6 +68,8 @@ interface ActionContext {
   storage: MultipartCapableStorage;
   user: User;
   instanceUri: string;
+  /** Pre-fetched quota usage from `validateApiAccess`, reused by `initiate` to avoid a redundant lookup. */
+  rateLimit?: QuotaUsage;
   /** The JSON body of the request, read once for the action and its idempotency key; empty for a part, whose body is its bytes. */
   body: Body;
 }
@@ -200,8 +203,8 @@ function partSizeProblemOf(partSize: unknown): string | undefined {
  * The 429 for a caller whose job could not start now: no conversion left today, or as many in flight as the plan
  * allows. Asked before an upload opens, so a file is not sent only to be refused at the job.
  */
-async function jobStartRefusal(user: User, instanceUri: string): Promise<NextResponse | null> {
-  const quota = await getQuotaUsage(user.id);
+async function jobStartRefusal(user: User, instanceUri: string, rateLimit?: QuotaUsage): Promise<NextResponse | null> {
+  const quota = rateLimit ?? (await getQuotaUsage(user.id));
   if (quota.remaining < 1) {
     return createProblemDetailsResponse(
       HTTP_TOO_MANY_REQUESTS,
@@ -250,7 +253,7 @@ async function buildInitialPresignedPartUrls(
  * Opens an upload session: the declared size is held to the plan limit and the part size to the bounds of a part, a
  * job must be able to start for the caller, and the caller's upload budget must have room for the declared size.
  */
-async function openSession({ storage, user, instanceUri, body }: ActionContext): Promise<Response> {
+async function openSession({ storage, user, instanceUri, rateLimit, body }: ActionContext): Promise<Response> {
   if (isUnattributedAnonymous(user.id)) return unattributedTransferRefusal(instanceUri);
   const { filename, mimeType, totalSize, partSize } = body;
   if (typeof filename !== 'string' || !filename || typeof totalSize !== 'number' || !Number.isSafeInteger(totalSize)) {
@@ -261,7 +264,7 @@ async function openSession({ storage, user, instanceUri, body }: ActionContext):
   if (tooLarge) return tooLarge;
   const partSizeProblem = partSizeProblemOf(partSize);
   if (partSizeProblem) return badRequest(partSizeProblem, instanceUri);
-  const blocked = await jobStartRefusal(user, instanceUri);
+  const blocked = await jobStartRefusal(user, instanceUri, rateLimit);
   if (blocked) return blocked;
 
   const reserved = await reserveUploadBudget(user, totalSize, Date.now() + OPEN_UPLOAD_IDLE_MS);
@@ -643,7 +646,7 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
   const spec = ACTIONS.get(action);
   if (!spec) return badRequest(`Unknown multipart action: "${action}"`, instanceUri);
   try {
-    return await spec.run({ req, storage: storageProvider, user: auth.user, instanceUri, body: spec.streamsBody ? {} : await readJson(req) });
+    return await spec.run({ req, storage: storageProvider, user: auth.user, instanceUri, rateLimit: auth.rateLimit, body: spec.streamsBody ? {} : await readJson(req) });
   } catch (error: unknown) {
     return (
       queueErrorResponse(error, instanceUri) ??

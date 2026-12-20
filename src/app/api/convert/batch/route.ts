@@ -373,7 +373,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
       );
     }
 
-    const unit = await reserveConversionUnit(auth.user, plannedCredits(planned));
+    const unit = await reserveConversionUnit(auth.user, plannedCredits(planned), { rateLimit: auth.rateLimit });
     if (!unit.reserved) return await reply(conversionRefusalResponse(unit.refusal, instanceUri));
     const caller = auth.user;
     const response = await withReservedUnit(unit.reservationId, (reserved) =>

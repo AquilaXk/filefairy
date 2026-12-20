@@ -9,6 +9,7 @@ import {
   type GraphListOptions,
   type GraphMetadata,
   type GraphStatus,
+  type GraphWaitSnapshot,
   type IGraphScheduler,
   type NodeCompletionMetadata,
   type NodeCompletionResult,
@@ -570,6 +571,23 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     const meta = parseGraphMeta(graphId, rawGraph);
     const nodes = parseNodeStates(graphId, rawNodes ?? {}, meta.totalNodes);
     return { ...meta, nodes };
+  }
+
+  async getGraphWaitSnapshot(graphId: string): Promise<GraphWaitSnapshot | undefined> {
+    const k = this.graphKeys(graphId);
+    if (typeof (this.redisClient as { hmget?: unknown }).hmget === 'function') {
+      const [rawStatus, rawOwner] = await this.redisClient.hmget(k.graph, 'status', 'owner');
+      if (rawStatus === null || rawStatus === undefined) {
+        return undefined;
+      }
+      return {
+        status: parseGraphStatus(graphId, rawStatus),
+        ownerUserId: rawOwner || undefined,
+      };
+    }
+    const state = await this.getGraphState(graphId);
+    if (!state) return undefined;
+    return { status: state.status, ownerUserId: state.ownerUserId };
   }
 
   async recoverStart(graphId: string): Promise<Recovery<GraphExecutionState>> {

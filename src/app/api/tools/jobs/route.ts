@@ -545,7 +545,7 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
     if ('response' in capacity) return await reply(capacity.response);
     releaseSlotOnce = capacity.releaseSlotOnce;
 
-    const unit = await reserveConversionUnit(caller, 1);
+    const unit = await reserveConversionUnit(caller, 1, { rateLimit: auth.rateLimit });
     if (!unit.reserved) {
       releaseSlotOnce?.();
       return await reply(conversionRefusalResponse(unit.refusal, instanceUri));

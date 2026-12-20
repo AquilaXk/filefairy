@@ -54,6 +54,7 @@ export interface JobPresetExportSpec {
 }
 
 export interface JobPresetInputSpec {
+  sourceUrl?: string;
   storageKey?: string;
   uploadId?: string;
   filename?: string;
@@ -232,8 +233,62 @@ function buildExportNamedTask(
   };
 }
 
+function resolvePresetUploadBinding(params: {
+  storageKey?: string;
+  uploadId?: string;
+  callerHasInlinePayload: boolean;
+}): Partial<NamedTask> {
+  if (params.storageKey) return { storage_key: params.storageKey };
+  if (params.uploadId) return { upload_id: params.uploadId };
+  if (params.callerHasInlinePayload) return { storage_key: 'inline' };
+  return {};
+}
+
+function rewirePresetTaskInput(next: NamedTask, importTaskName: string): void {
+  if (next.input === undefined || next.input === 'import' || next.input === 'input') {
+    next.input = importTaskName;
+  } else if (Array.isArray(next.input)) {
+    next.input = next.input.map((inp) => (inp === 'import' || inp === 'input' ? importTaskName : inp));
+  }
+}
+
+function materializePresetTask(
+  task: NamedTask,
+  ctx: {
+    hasExplicitImport: boolean;
+    importTaskName: string;
+    uploadBinding: Partial<NamedTask>;
+    hasUploadBinding: boolean;
+    sourceUrl?: string;
+    mergedDefaultOptions: ConversionOptions;
+  }
+): { ok: true; task: NamedTask } | { ok: false; detail: string } {
+  const next: NamedTask = structuredClone(task);
+  if (task.operation === 'import/upload' && !task.upload_id && !task.storage_key) {
+    if (!ctx.hasUploadBinding) {
+      return {
+        ok: false,
+        detail: 'Missing input file data for preset import task: provide "file", "uploadId", "storageKey", or "inputBufferBase64".',
+      };
+    }
+    Object.assign(next, ctx.uploadBinding);
+  } else if (task.operation === 'import/url' && !task.url) {
+    if (!ctx.sourceUrl) {
+      return { ok: false, detail: 'Missing input URL for preset import task: provide "sourceUrl".' };
+    }
+    next.url = ctx.sourceUrl;
+  } else if (!ctx.hasExplicitImport && !isImportOrCaptureTask(task.operation)) {
+    rewirePresetTaskInput(next, ctx.importTaskName);
+  }
+  if (next.operation === 'convert' && Object.keys(ctx.mergedDefaultOptions).length > 0) {
+    next.options = deepMergePresetOptions(ctx.mergedDefaultOptions, next.options);
+  }
+  return { ok: true, task: next };
+}
+
 function instantiatePresetTasks(params: {
   preset: PresetRecord;
+  sourceUrl?: string;
   storageKey?: string;
   uploadId?: string;
   callerHasInlinePayload: boolean;
@@ -248,52 +303,36 @@ function instantiatePresetTasks(params: {
   const entries = Object.entries(template);
   const hasExplicitImport = entries.some(([, task]) => isImportOrCaptureTask(task.operation));
   const importTaskName = Object.hasOwn(template, 'import') ? 'preset_import' : 'import';
-  const uploadBinding: Partial<NamedTask> = {};
-  if (params.storageKey) {
-    uploadBinding.storage_key = params.storageKey;
-  } else if (params.uploadId) {
-    uploadBinding.upload_id = params.uploadId;
-  } else if (params.callerHasInlinePayload) {
-    uploadBinding.storage_key = 'inline';
-  }
+  const uploadBinding = resolvePresetUploadBinding(params);
+  const hasUploadBinding = Boolean(uploadBinding.storage_key || uploadBinding.upload_id);
 
   const materialized: NamedTaskMap = {};
   if (!hasExplicitImport) {
-    if (!uploadBinding.storage_key && !uploadBinding.upload_id) {
+    if (params.sourceUrl && !hasUploadBinding) {
+      materialized[importTaskName] = { operation: 'import/url', url: params.sourceUrl };
+    } else if (hasUploadBinding) {
+      materialized[importTaskName] = { operation: 'import/upload', ...uploadBinding };
+    } else {
       return {
         ok: false,
         status: 400,
-        detail: 'Missing input file data for tasks preset: provide "file", "uploadId", "storageKey", or "inputBufferBase64".',
+        detail: 'Missing input file data for tasks preset: provide "file", "sourceUrl", "uploadId", "storageKey", or "inputBufferBase64".',
       };
     }
-    materialized[importTaskName] = { operation: 'import/upload', ...uploadBinding };
   }
 
   const mergedDefaultOptions = deepMergePresetOptions(params.preset.options, params.callerOptions);
-
   for (const [name, task] of entries) {
-    const next: NamedTask = structuredClone(task);
-    if (task.operation === 'import/upload' && !task.upload_id && !task.storage_key) {
-      if (!uploadBinding.storage_key && !uploadBinding.upload_id) {
-        return {
-          ok: false,
-          status: 400,
-          detail: 'Missing input file data for preset import task: provide "file", "uploadId", "storageKey", or "inputBufferBase64".',
-        };
-      }
-      if (uploadBinding.storage_key) next.storage_key = uploadBinding.storage_key;
-      else if (uploadBinding.upload_id) next.upload_id = uploadBinding.upload_id;
-    } else if (!hasExplicitImport && !isImportOrCaptureTask(task.operation)) {
-      if (next.input === undefined || next.input === 'import' || next.input === 'input') {
-        next.input = importTaskName;
-      } else if (Array.isArray(next.input)) {
-        next.input = next.input.map((inp) => (inp === 'import' || inp === 'input' ? importTaskName : inp));
-      }
-    }
-    if (next.operation === 'convert' && Object.keys(mergedDefaultOptions).length > 0) {
-      next.options = deepMergePresetOptions(mergedDefaultOptions, next.options);
-    }
-    materialized[name] = next;
+    const built = materializePresetTask(task, {
+      hasExplicitImport,
+      importTaskName,
+      uploadBinding,
+      hasUploadBinding,
+      sourceUrl: params.sourceUrl,
+      mergedDefaultOptions,
+    });
+    if (!built.ok) return { ok: false, status: 400, detail: built.detail };
+    materialized[name] = built.task;
   }
 
   if (params.exportSpec) {
@@ -322,6 +361,7 @@ export interface JobPresetResolutionInput {
   tasks: PipelineTask[] | undefined;
   namedTasks: NamedTaskMap | undefined;
   graph: JobGraph | undefined;
+  sourceUrl?: string | undefined;
   storageKey: string | undefined;
   uploadId: string | undefined;
   hasInlinePayload: boolean;
@@ -399,6 +439,7 @@ export async function resolveJobPreset(input: JobPresetResolutionInput): Promise
 
   const instantiated = instantiatePresetTasks({
     preset,
+    sourceUrl: input.sourceUrl,
     storageKey: input.storageKey,
     uploadId: input.uploadId,
     callerHasInlinePayload: input.hasInlinePayload,

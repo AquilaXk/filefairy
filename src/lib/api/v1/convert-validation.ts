@@ -54,6 +54,8 @@ export interface ConvertAdmissionOptions {
   instanceUri: string;
   state: ConvertAdmissionState;
   sandbox?: boolean;
+  /** Pre-fetched quota usage from `validateApiAccess` to avoid a redundant Redis roundtrip. */
+  rateLimit?: QuotaUsage;
 }
 
 export interface ConvertAdmissionState {
@@ -330,7 +332,7 @@ export async function admitConvertRequest(options: ConvertAdmissionOptions): Pro
     if (invalidKeyResponse) return { response: invalidKeyResponse };
   }
 
-  const quota = await redisKeyStore.getQuotaUsage(user.id);
+  const quota = options.rateLimit ?? (await redisKeyStore.getQuotaUsage(user.id));
   state.rateLimitHeaders = buildRateLimitHeaders(quota);
 
   if (rawIdempotencyKey !== null && (await hasExistingIdempotencyRecord(user.id, instanceUri, rawIdempotencyKey))) {

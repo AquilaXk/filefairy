@@ -263,7 +263,7 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
   if (!auth.authorized || !auth.user) {
     let headers = authErrorHeaders(auth);
     if (auth.user) {
-      const userQuota = await redisKeyStore.getQuotaUsage(auth.user.id);
+      const userQuota = auth.rateLimit ?? (await redisKeyStore.getQuotaUsage(auth.user.id));
       headers = { ...buildRateLimitHeaders(userQuota), ...headers };
     }
     return createProblemDetailsResponse(

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { ConfigurationError, readConfigVar } from '../config';
 import { StorageConfigError } from './errors';
 import { SigV4SigningError, assertValidBucketName, type BucketNameRules } from './s3-sigv4';
 
@@ -402,6 +403,15 @@ function resolveS3Config(env: Env, warn: (message: string) => void): RemoteStora
     values.deprecatedUsed.map((name) => replacementFor(name, S3_VARIABLES)),
     warn
   );
+  let forcePathStyle: boolean;
+  try {
+    forcePathStyle = readConfigVar('S3_FORCE_PATH_STYLE', env) ?? true;
+  } catch (error) {
+    if (error instanceof ConfigurationError) {
+      throw new StorageConfigError('S3_FORCE_PATH_STYLE must be "true" or "false".', ['S3_FORCE_PATH_STYLE']);
+    }
+    throw error;
+  }
   return withHiddenSecret(
     {
       driver: 's3',
@@ -409,7 +419,7 @@ function resolveS3Config(env: Env, warn: (message: string) => void): RemoteStora
       region,
       bucket: values.bucket as string,
       accessKeyId: values.accessKeyId as string,
-      forcePathStyle: readVar(env, 'S3_FORCE_PATH_STYLE')?.toLowerCase() !== 'false',
+      forcePathStyle,
     },
     values.secretAccessKey as string
   );

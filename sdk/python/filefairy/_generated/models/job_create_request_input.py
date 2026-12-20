@@ -12,8 +12,8 @@ T = TypeVar("T", bound="JobCreateRequestInput")
 
 @_attrs_define
 class JobCreateRequestInput:
-    """Optional input specification (`storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`)
-    when using a tasks preset.
+    """Optional input specification (`sourceUrl`, `storageKey`, `uploadId`, `filename`, `sourceFormat`,
+    `inputBufferBase64`, `fileSize`) when using a tasks preset.
 
     """
 

@@ -12,8 +12,8 @@ T = TypeVar("T", bound="CreateJobV1JsonBodyInput")
 
 @_attrs_define
 class CreateJobV1JsonBodyInput:
-    """Optional input specification (`storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`)
-    when using a tasks preset.
+    """Optional input specification (`sourceUrl`, `storageKey`, `uploadId`, `filename`, `sourceFormat`,
+    `inputBufferBase64`, `fileSize`) when using a tasks preset.
 
     """
 

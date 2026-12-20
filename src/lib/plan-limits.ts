@@ -1,4 +1,5 @@
 import type { UserTier } from './auth/types';
+import { parseStrictIntEnv } from './config/env-parse';
 import { formatBytes } from './format-bytes';
 import { isAnonymousUserId } from './auth/anonymous-identity';
 
@@ -64,10 +65,15 @@ export type QuotaPeriod = 'day' | 'month';
  */
 export const ANONYMOUS_DAILY_CREDITS = 10;
 
-/** The anonymous allowance the server enforces: `ANONYMOUS_DAILY_LIMIT` when the operator sets a positive integer. */
+const ANONYMOUS_DAILY_CREDITS_MAX = 2_147_483_647;
+
+/** The anonymous allowance the server enforces: `ANONYMOUS_DAILY_LIMIT` when set (fail-closed on malformed values). */
 export function getAnonymousDailyLimit(): number {
-  const parsed = parseInt(process.env.ANONYMOUS_DAILY_LIMIT ?? '', 10);
-  return parsed > 0 ? parsed : ANONYMOUS_DAILY_CREDITS;
+  return parseStrictIntEnv(process.env, 'ANONYMOUS_DAILY_LIMIT', {
+    min: 1,
+    max: ANONYMOUS_DAILY_CREDITS_MAX,
+    fallback: ANONYMOUS_DAILY_CREDITS,
+  });
 }
 
 const MIB = 1024 * 1024;

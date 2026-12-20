@@ -192,6 +192,16 @@ async function fetchJsonOrThrow(fetchImpl, url, init, ctx = undefined, retryable
   if (!response.ok) {
     throw new Error(await readErrorSummary(response));
   }
+  if (response.status === 204 || response.status === 205) {
+    return { success: true, deleted: true };
+  }
+  if (typeof response.text === 'function') {
+    const raw = await response.text();
+    if (!raw || !raw.trim()) {
+      return { success: true, deleted: true };
+    }
+    return JSON.parse(raw);
+  }
   return response.json();
 }
 

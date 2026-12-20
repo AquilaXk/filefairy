@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import Redis from 'ioredis';
-import { hasConfiguredRedis } from '../redis/client-factory';
+import { hasConfiguredRedis, resolveRedisPort } from '../redis/client-factory';
 import { acquireSharedQueueRedis, type SharedQueueRedisHandle } from './shared-redis-hub';
 import { redactForOutput, redactText } from '../security/redact';
 import { maskFailure, maskServerText } from '../security/server-paths';
@@ -256,7 +256,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         this.initPubSub();
       }
     } else {
-      const port = connectionOpts?.port || (process.env.REDIS_PORT ? parseInt(process.env.REDIS_PORT, 10) : 6379);
+      const port = connectionOpts?.port || resolveRedisPort();
       const baseOpts = { lazyConnect: true, enableOfflineQueue: false, maxRetriesPerRequest: 1 };
       const initClient = (factory: () => Redis) => {
         try {

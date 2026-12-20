@@ -2,6 +2,7 @@ import { LEGAL_DOCUMENTS } from '../../legal/documents';
 import { getAppOrigin } from '../../auth/oauth';
 import { components } from './components';
 import { webhookEvents } from './events';
+import { normalizePublicOpenApiDocument } from './normalize';
 import { PLAN_FILE_LIMITS_PLACEHOLDER, planFileLimitsText } from './shared';
 import { automationPaths } from './paths/automation';
 import { billingPaths } from './paths/billing';
@@ -120,44 +121,16 @@ export function buildOpenApiJson(): string {
   return getCachedOpenApiBundle().fullJson;
 }
 
-const OPENAPI_HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
-
 /**
- * Returns the public-only OpenAPI 3.1 document served at `/api/v1/openapi.json` and `/api/v1/openapi`,
- * stripping operations marked `x-internal: true` and dropping any path item left without public operations.
+ * Returns the public-only, self-contained OpenAPI 3.1 document served at `/api/v1/openapi.json` and
+ * `/api/v1/openapi`: strips `x-internal: true` operations, localizes external `$id` `$ref`s into
+ * `#/components/schemas/*`, hoists colliding `ConversionOptions` inline enums, and drops header `const` literals.
  */
 export function buildPublicOpenApiDocument() {
   const bundle = getCachedOpenApiBundle();
   if (bundle.publicDoc) return bundle.publicDoc;
 
-  const full = bundle.fullDoc;
-  const publicPaths: Record<string, Record<string, unknown>> = {};
-
-  for (const [pathname, pathItem] of Object.entries(full.paths)) {
-    const filtered: Record<string, unknown> = {};
-    let publicOpCount = 0;
-
-    for (const [key, value] of Object.entries(pathItem)) {
-      if (OPENAPI_HTTP_METHODS.has(key.toLowerCase())) {
-        const isInternal = typeof value === 'object' && value !== null && (value as { 'x-internal'?: unknown })['x-internal'] === true;
-        if (!isInternal) {
-          filtered[key] = value;
-          publicOpCount++;
-        }
-      } else {
-        filtered[key] = value;
-      }
-    }
-
-    if (publicOpCount > 0) {
-      publicPaths[pathname] = filtered;
-    }
-  }
-
-  bundle.publicDoc = {
-    ...full,
-    paths: publicPaths,
-  };
+  bundle.publicDoc = normalizePublicOpenApiDocument(bundle.fullDoc);
   return bundle.publicDoc;
 }
 

@@ -53,12 +53,16 @@ async function convertAuthRefusal(
 ): Promise<NextResponse> {
   let headers = authErrorHeaders(auth);
   if (auth.user) {
-    try {
-      const userQuota = await redisKeyStore.getQuotaUsage(auth.user.id);
-      headers = { ...buildRateLimitHeaders(userQuota), ...headers };
-    } catch (quotaError) {
-      // The quota headers are a courtesy: the guard's rejection stands without them.
-      console.error('[v1/convert] Quota headers left out of a rejection, the quota lookup failed:', quotaError);
+    if (auth.rateLimit) {
+      headers = { ...buildRateLimitHeaders(auth.rateLimit), ...headers };
+    } else {
+      try {
+        const userQuota = await redisKeyStore.getQuotaUsage(auth.user.id);
+        headers = { ...buildRateLimitHeaders(userQuota), ...headers };
+      } catch (quotaError) {
+        // The quota headers are a courtesy: the guard's rejection stands without them.
+        console.error('[v1/convert] Quota headers left out of a rejection, the quota lookup failed:', quotaError);
+      }
     }
   }
   return withSandboxHeader(
@@ -138,6 +142,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
       instanceUri,
       state,
       sandbox: Boolean(auth.sandbox),
+      rateLimit: auth.rateLimit,
     });
     if (admission.response) return withSandboxHeader(admission.response, auth.sandbox);
 
@@ -205,6 +210,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
     // Phase 1: Atomically reserve quota unit BEFORE CPU-intensive conversion (waived in sandbox mode)
     const unit = await reserveConversionUnit(auth.user, baseCredits(sourceDef.id, targetDef.id), {
       sandbox: Boolean(auth.sandbox),
+      rateLimit: auth.rateLimit,
     });
     if (!unit.reserved) return reply(conversionRefusalResponse(unit.refusal, instanceUri));
 

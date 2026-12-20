@@ -76,6 +76,7 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
         tasks: payload.tasks,
         namedTasks: payload.namedTasks,
         graph: payload.graph,
+        sourceUrl: payload.sourceUrl,
         storageKey: payload.storageKey,
         uploadId: payload.uploadId,
         originalFilename: payload.originalFilename,

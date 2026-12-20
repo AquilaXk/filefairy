@@ -22,6 +22,7 @@ import { fileSentAsText, formText, isMultipartBody, readMultipartForm, releaseMu
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
 import { deadlineErrorResponse } from '@/lib/api/sync-deadline';
 import { refusalCodeOf } from '@/lib/refusal-codes';
+import type { QuotaUsage } from '@/lib/api-keys/types';
 import { validateApiAccess, authErrorHeaders, holdBaseCredits, reserveConversionUnit, withReservedUnit } from '@/lib/api-keys/guard';
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
@@ -151,7 +152,7 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
   // are scoped to the caller, an account or the address bucket of an anonymous caller. When the answer cannot be recorded
   // the lock stays: a repeat gets 409 until it ends, since running the request again would queue a second job.
   try {
-    return await respondOnce(req, user.id, instanceUri, () => startJob(req, user, instanceUri, auth.apiKey?.id), { afterFailedRecord: 'keep-lock' });
+    return await respondOnce(req, user.id, instanceUri, () => startJob(req, user, instanceUri, auth.apiKey?.id, auth.rateLimit), { afterFailedRecord: 'keep-lock' });
   } finally {
     await releaseMultipartForm(req);
   }
@@ -174,7 +175,7 @@ function queueJobErrorResponse(error: unknown, instanceUri: string): Response {
 }
 
 /** Validates concurrency, inputs, formats, size limits, and spoofing before reserving quota or persisting uploads. */
-async function startJob(req: NextRequest, user: User, instanceUri: string, apiKeyId?: string): Promise<Response> {
+async function startJob(req: NextRequest, user: User, instanceUri: string, apiKeyId?: string, rateLimit?: QuotaUsage): Promise<Response> {
   let spilledKey: string | undefined;
   let releaseLease: (() => void) | undefined;
   try {
@@ -192,7 +193,7 @@ async function startJob(req: NextRequest, user: User, instanceUri: string, apiKe
     const prepared = await prepareJobInput(user, request, instanceUri);
     if ('refusal' in prepared) return prepared.refusal;
 
-    const unit = await reserveConversionUnit(user);
+    const unit = await reserveConversionUnit(user, 1, { rateLimit });
     if (!unit.reserved) return conversionRefusalResponse(unit.refusal, instanceUri);
 
     return await withReservedUnit(unit.reservationId, (reserved) =>

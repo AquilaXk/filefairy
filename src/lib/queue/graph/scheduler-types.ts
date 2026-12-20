@@ -146,6 +146,11 @@ export interface GraphListOptions {
   tag?: string;
 }
 
+export interface GraphWaitSnapshot {
+  status: GraphStatus;
+  ownerUserId?: string;
+}
+
 export interface IGraphScheduler {
   initGraph(graphId: string, graph: SealedJobGraph, meta?: GraphMetadata): Promise<GraphExecutionState>;
   /**
@@ -170,6 +175,11 @@ export interface IGraphScheduler {
   /** `errorCode` is the refusal code of the failure, when it names one; the node and its job report it. */
   onNodeFailed(graphId: string, nodeId: NodeId, error: string, errorCode?: string): Promise<NodeFailureResult>;
   getGraphState(graphId: string): Promise<GraphExecutionState | undefined>;
+  /**
+   * Lightweight status-only read for wait polling: uses one `HMGET status owner` in Redis instead of
+   * fetching full `HGETALL :graph` and `HGETALL :nodes` payloads.
+   */
+  getGraphWaitSnapshot?(graphId: string): Promise<GraphWaitSnapshot | undefined>;
   /**
    * Finishes the start of a graph whose `initGraph` threw after it stored the graph: queues the ready nodes the start left
    * unqueued (the outbox, drained until it is empty) and answers the graph as started. A graph whose nodes still cannot be

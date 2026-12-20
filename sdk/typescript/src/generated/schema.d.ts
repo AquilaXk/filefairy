@@ -1807,7 +1807,7 @@ export interface components {
             presetId?: string;
             /** @description Source format extension override. */
             sourceFormat?: string;
-            /** @description Optional input specification (`storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset. */
+            /** @description Optional input specification (`sourceUrl`, `storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset. */
             input?: {
                 [key: string]: unknown;
             };
@@ -1815,6 +1815,11 @@ export interface components {
             export?: {
                 [key: string]: unknown;
             };
+            /**
+             * Format: uri
+             * @description Remote HTTP(S) URL to import and convert. Normalized into an `import.url` -> `convert` graph when `graph` and `tasks` are omitted.
+             */
+            sourceUrl?: string;
             /** @description Key of an object from the multipart upload API or an output owned by the caller. */
             storageKey?: string;
             /** @description Upload identifier from completed direct multipart or TUS resumable upload session. */
@@ -3719,7 +3724,7 @@ export interface operations {
                     presetId?: string;
                     /** @description Source format extension override. */
                     sourceFormat?: string;
-                    /** @description Optional input specification (`storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset. */
+                    /** @description Optional input specification (`sourceUrl`, `storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset. */
                     input?: {
                         [key: string]: unknown;
                     };
@@ -3727,6 +3732,11 @@ export interface operations {
                     export?: {
                         [key: string]: unknown;
                     };
+                    /**
+                     * Format: uri
+                     * @description Remote HTTP(S) URL to import and convert. Normalized into an `import.url` -> `convert` graph when `graph` and `tasks` are omitted.
+                     */
+                    sourceUrl?: string;
                     /** @description Key of an object from the multipart upload API or an output owned by the caller. */
                     storageKey?: string;
                     /** @description Upload identifier from completed direct multipart or TUS resumable upload session. */

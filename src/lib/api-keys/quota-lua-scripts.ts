@@ -36,11 +36,45 @@
  * and `now`. Units that return to the balance (a lease that ended, a rollback, a settle to fewer credits) first pay the debt of a
  * refund that found them held, and only the rest is spendable again.
  */
+/** Maximum expired leases reclaimed per Lua invocation on the steady-state hot path (bounds single-threaded Redis latency). */
+export const MAX_RECLAIM_BATCH = 64;
+/** Additional bounded reclaim batches allowed only when a reserve/extend/revoke would otherwise refuse or book debt. */
+export const MAX_RECLAIM_EXTRA_ROUNDS = 16;
+/** Maximum charge log entries retained per owner in `credits:{owner}:log`. */
+export const MAX_CHARGE_LOG_ENTRIES = 1000;
+/** Reserved hash field in `pholds` storing the O(1) running sum of package holds. */
+export const PHOLDS_TOTAL_FIELD = '__total__';
+/** Reserved hash field in `promo` storing the JSON array of active (non-expired, non-voided, remaining > 0) campaign IDs. */
+export const ACTIVE_PROMO_FIELD = '__ff_active_promos__';
+
 const PACKAGE_FUNCTIONS = `
+local PHOLDS_TOTAL = '${PHOLDS_TOTAL_FIELD}'
 local function heldPackage()
+  local cached = redis.call('HGET', pholds, PHOLDS_TOTAL)
+  if cached then return math.max(0, tonumber(cached) or 0) end
+  if redis.call('HLEN', pholds) == 0 then return 0 end
   local total = 0
-  for _, packed in ipairs(redis.call('HVALS', pholds)) do total = total + tonumber(packed) end
+  local raw = redis.call('HGETALL', pholds)
+  for i = 1, #raw, 2 do
+    if raw[i] ~= PHOLDS_TOTAL then total = total + (tonumber(raw[i + 1]) or 0) end
+  end
+  redis.call('HSET', pholds, PHOLDS_TOTAL, total)
   return total
+end
+local function setPackageHold(id, newUnits)
+  local prev = tonumber(redis.call('HGET', pholds, id) or '0')
+  local base = heldPackage()
+  if newUnits > 0 then
+    redis.call('HSET', pholds, id, newUnits)
+  else
+    redis.call('HDEL', pholds, id)
+  end
+  local nextTotal = math.max(0, base - prev + newUnits)
+  if nextTotal == 0 and redis.call('HLEN', pholds) <= 1 then
+    redis.call('DEL', pholds)
+  else
+    redis.call('HSET', pholds, PHOLDS_TOTAL, nextTotal)
+  end
 end
 local function returnToPool(units)
   local owed = tonumber(redis.call('GET', debt) or '0')
@@ -53,13 +87,18 @@ local function returnToPool(units)
     redis.call('INCRBY', pool, units)
   end
 end
+local function reclaimOnePackage(id)
+  local packed = tonumber(redis.call('HGET', pholds, id) or '0')
+  if packed > 0 then setPackageHold(id, 0) else redis.call('HDEL', pholds, id) end
+  redis.call('ZREM', plist, id)
+  returnToPool(packed)
+end
 local function reclaimPackage()
-  for _, id in ipairs(redis.call('ZRANGEBYSCORE', plist, '-inf', now)) do
-    local packed = tonumber(redis.call('HGET', pholds, id) or '0')
-    redis.call('HDEL', pholds, id)
-    redis.call('ZREM', plist, id)
-    returnToPool(packed)
+  local batch = redis.call('ZRANGEBYSCORE', plist, '-inf', now, 'LIMIT', 0, ${MAX_RECLAIM_BATCH})
+  for _, id in ipairs(batch) do
+    reclaimOnePackage(id)
   end
+  return #batch == ${MAX_RECLAIM_BATCH}
 end
 `;
 
@@ -69,6 +108,7 @@ end
  * grants drawn last first, and to no grant that was voided.
  */
 const PROMO_FUNCTIONS = `
+local ACTIVE_PROMO = '${ACTIVE_PROMO_FIELD}'
 local function bytesBefore(a, b)
   for i = 1, math.min(#a, #b) do
     local x, y = string.byte(a, i), string.byte(b, i)
@@ -88,16 +128,69 @@ local function burnsBefore(i, j)
   if i.granted_at ~= j.granted_at then return i.granted_at < j.granted_at end
   return bytesBefore(i.grant_id, j.grant_id)
 end
+local function saveActivePromos(ids)
+  if #ids == 0 then
+    redis.call('HSET', promo, ACTIVE_PROMO, '[]')
+  else
+    redis.call('HSET', promo, ACTIVE_PROMO, cjson.encode(ids))
+  end
+end
+local function addActivePromo(campaignId)
+  local activeRaw = redis.call('HGET', promo, ACTIVE_PROMO)
+  if not activeRaw then return end
+  local ids = cjson.decode(activeRaw)
+  for _, existing in ipairs(ids) do
+    if existing == campaignId then return end
+  end
+  ids[#ids + 1] = campaignId
+  saveActivePromos(ids)
+end
 -- The grants that can be spent now (not voided, not ended, credits left), in burn-down order when asked, and the credits in them.
+-- Uses the \`ACTIVE_PROMO\` index field so expired/voided/depleted historical campaigns are never decoded on hot paths.
 local function spendableGrants(sorted)
   local list, total = {}, 0
   if redis.call('HLEN', promo) == 0 then return list, total end
-  for _, raw in ipairs(redis.call('HVALS', promo)) do
-    local grant = cjson.decode(raw)
-    if grant.voided_at == nil and grant.remaining > 0 and (grant.expires_at == nil or grant.expires_at > now) then
-      list[#list + 1] = grant
-      total = total + grant.remaining
+  local activeRaw = redis.call('HGET', promo, ACTIVE_PROMO)
+  if activeRaw then
+    local ids = cjson.decode(activeRaw)
+    if #ids == 0 then return list, total end
+    local kept, changed = {}, false
+    for startIdx = 1, #ids, 500 do
+      local endIdx = math.min(#ids, startIdx + 499)
+      local raws = redis.call('HMGET', promo, unpack(ids, startIdx, endIdx))
+      for offset = 1, (endIdx - startIdx + 1) do
+        local cid = ids[startIdx + offset - 1]
+        local raw = raws[offset]
+        if raw and raw ~= false then
+          local grant = cjson.decode(raw)
+          if grant.voided_at == nil and grant.remaining > 0 and (grant.expires_at == nil or grant.expires_at > now) then
+            list[#list + 1] = grant
+            total = total + grant.remaining
+            kept[#kept + 1] = cid
+          else
+            changed = true
+          end
+        else
+          changed = true
+        end
+      end
     end
+    if changed then saveActivePromos(kept) end
+  else
+    local rawAll = redis.call('HGETALL', promo)
+    local kept = {}
+    for i = 1, #rawAll, 2 do
+      local cid, raw = rawAll[i], rawAll[i + 1]
+      if cid ~= ACTIVE_PROMO then
+        local grant = cjson.decode(raw)
+        if grant.voided_at == nil and grant.remaining > 0 and (grant.expires_at == nil or grant.expires_at > now) then
+          list[#list + 1] = grant
+          total = total + grant.remaining
+          kept[#kept + 1] = cid
+        end
+      end
+    end
+    saveActivePromos(kept)
   end
   if sorted then table.sort(list, burnsBefore) end
   return list, total
@@ -122,6 +215,9 @@ local function returnPromo(draws)
       if grant.voided_at == nil then
         grant.remaining = grant.remaining + draw[2]
         redis.call('HSET', promo, draw[1], cjson.encode(grant))
+        if grant.remaining > 0 and (grant.expires_at == nil or grant.expires_at > now) then
+          addActivePromo(draw[1])
+        end
       end
     end
   end
@@ -157,13 +253,18 @@ local function takeBack(hold, units)
   end
   return back
 end
+local function reclaimOnePromo(id)
+  local raw = redis.call('HGET', qholds, id)
+  if raw then returnPromo(cjson.decode(raw)) end
+  redis.call('HDEL', qholds, id)
+  redis.call('ZREM', qlist, id)
+end
 local function reclaimPromo()
-  for _, id in ipairs(redis.call('ZRANGEBYSCORE', qlist, '-inf', now)) do
-    local raw = redis.call('HGET', qholds, id)
-    if raw then returnPromo(cjson.decode(raw)) end
-    redis.call('HDEL', qholds, id)
-    redis.call('ZREM', qlist, id)
+  local batch = redis.call('ZRANGEBYSCORE', qlist, '-inf', now, 'LIMIT', 0, ${MAX_RECLAIM_BATCH})
+  for _, id in ipairs(batch) do
+    reclaimOnePromo(id)
   end
+  return #batch == ${MAX_RECLAIM_BATCH}
 end
 `;
 
@@ -173,18 +274,37 @@ local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 ${PACKAGE_FUNCTIONS}
 ${PROMO_FUNCTIONS}
-local function reclaim()
-  for _, id in ipairs(redis.call('ZRANGEBYSCORE', leases, '-inf', now)) do
-    local units = tonumber(redis.call('HGET', held, id) or '0')
-    redis.call('HDEL', held, id)
-    redis.call('HDEL', limits, id)
-    redis.call('ZREM', leases, id)
-    if units > 0 and redis.call('EXISTS', usage) == 1 then
-      redis.call('DECRBY', usage, units)
-    end
+local function reclaimOneLease(id)
+  local units = tonumber(redis.call('HGET', held, id) or '0')
+  redis.call('HDEL', held, id)
+  redis.call('HDEL', limits, id)
+  redis.call('ZREM', leases, id)
+  if units > 0 and redis.call('EXISTS', usage) == 1 then
+    redis.call('DECRBY', usage, units)
   end
-  reclaimPackage()
-  reclaimPromo()
+end
+local function reclaimTargetIfExpired(id)
+  local exp = redis.call('ZSCORE', leases, id)
+  if exp and tonumber(exp) <= now then
+    reclaimOneLease(id)
+  end
+  local pexp = redis.call('ZSCORE', plist, id)
+  if pexp and tonumber(pexp) <= now then
+    reclaimOnePackage(id)
+  end
+  local qexp = redis.call('ZSCORE', qlist, id)
+  if qexp and tonumber(qexp) <= now then
+    reclaimOnePromo(id)
+  end
+end
+local function reclaim()
+  local lBatch = redis.call('ZRANGEBYSCORE', leases, '-inf', now, 'LIMIT', 0, ${MAX_RECLAIM_BATCH})
+  for _, id in ipairs(lBatch) do
+    reclaimOneLease(id)
+  end
+  local pMore = reclaimPackage()
+  local qMore = reclaimPromo()
+  return (#lBatch == ${MAX_RECLAIM_BATCH}) or pMore or qMore
 end
 local function keep(key, untilMs)
   if redis.call('PTTL', key) < untilMs - now then
@@ -199,7 +319,7 @@ local function room(limit)
   local free = math.max(0, limit - tonumber(redis.call('GET', usage) or '0'))
   return free, tonumber(redis.call('GET', pool) or '0')
 end
-reclaim()
+local reclaimHadMore = reclaim()
 `;
 
 /**
@@ -219,6 +339,17 @@ end
 local fromWindow = math.min(units, free)
 local fromPromo = math.min(units - fromWindow, promoLeft)
 local fromPackage = units - fromWindow - fromPromo
+if fromPackage > balance and reclaimHadMore then
+  for _ = 1, ${MAX_RECLAIM_EXTRA_ROUNDS} do
+    reclaimHadMore = reclaim()
+    free, balance = room(tonumber(ARGV[2]))
+    _, promoLeft = spendableGrants(false)
+    fromWindow = math.min(units, free)
+    fromPromo = math.min(units - fromWindow, promoLeft)
+    fromPackage = units - fromWindow - fromPromo
+    if fromPackage <= balance or not reclaimHadMore then break end
+  end
+end
 if fromPackage > balance then
   return {0, free + promoLeft + balance}
 end
@@ -237,7 +368,7 @@ redis.call('ZADD', leases, leaseEnd, ARGV[3])
 redis.call('HSET', held, ARGV[3], fromWindow)
 redis.call('HSET', limits, ARGV[3], ARGV[2])
 if fromPackage > 0 then
-  redis.call('HSET', pholds, ARGV[3], fromPackage)
+  setPackageHold(ARGV[3], fromPackage)
   redis.call('ZADD', plist, leaseEnd, ARGV[3])
 end
 keepDay(math.max(leaseEnd, now + tonumber(ARGV[5])))
@@ -251,6 +382,7 @@ return {1, free + promoLeft + balance - units}
 export const RENEW_QUOTA_LUA_SCRIPT = `
 -- ARGV[1]: reservation id  ARGV[2]: lease in ms
 ${LEASE_FUNCTIONS}
+reclaimTargetIfExpired(ARGV[1])
 local leaseEnd = redis.call('ZSCORE', leases, ARGV[1])
 if not leaseEnd then
   return 0
@@ -285,6 +417,7 @@ export const SETTLE_TO_QUOTA_LUA_SCRIPT = `
 -- ARGV[1]: reservation id  ARGV[2]: units charged in its place, or 'held'  ARGV[3]: units charged on top  ARGV[4]: charge entry JSON or ''
 -- Returns {1 ended | 0 no live reservation, units charged more (fewer when negative), units that could not be charged}
 ${LEASE_FUNCTIONS}
+reclaimTargetIfExpired(ARGV[1])
 local fromWindow = redis.call('HGET', held, ARGV[1])
 if not fromWindow then
   return {0, 0, 0}
@@ -296,7 +429,7 @@ local limit = tonumber(redis.call('HGET', limits, ARGV[1]) or '0')
 fromWindow = tonumber(fromWindow)
 redis.call('HDEL', held, ARGV[1])
 redis.call('HDEL', limits, ARGV[1])
-redis.call('HDEL', pholds, ARGV[1])
+if fromPackage > 0 then setPackageHold(ARGV[1], 0) else redis.call('HDEL', pholds, ARGV[1]) end
 redis.call('HDEL', qholds, ARGV[1])
 redis.call('ZREM', leases, ARGV[1])
 redis.call('ZREM', plist, ARGV[1])
@@ -347,8 +480,9 @@ if ARGV[4] ~= '' and newWindow + newPromo + newPackage > 0 then
   entry.fromPackage = newPackage
   if newPromo > 0 then entry.fromPromo = newPromo end
   if short > 0 then entry.uncharged = short end
-  -- Append-only charge history: never trimmed here; the API reads the newest entries and account erasure deletes the key.
+  -- Bounded newest-first charge history; capped at MAX_CHARGE_LOG_ENTRIES so keys cannot grow unbounded.
   redis.call('LPUSH', log, cjson.encode(entry))
+  redis.call('LTRIM', log, 0, ${MAX_CHARGE_LOG_ENTRIES - 1})
 end
 return {1, newWindow + newPromo + newPackage - held_total, short}
 `;
@@ -467,6 +601,7 @@ export const EXTEND_QUOTA_LUA_SCRIPT = `
 -- Returns { 1 added or already held | 0 does not fit | -1 the reservation or the count of its window is gone, units left }
 -- A count that is gone is never made again, as in the settle and the rollback.
 ${LEASE_FUNCTIONS}
+reclaimTargetIfExpired(ARGV[1])
 local leaseEnd = redis.call('ZSCORE', leases, ARGV[1])
 if not leaseEnd or redis.call('EXISTS', usage) == 0 then
   return {-1, 0}
@@ -476,6 +611,14 @@ local _, promoLeft = spendableGrants(false)
 local added = tonumber(ARGV[3]) - tonumber(redis.call('HGET', extensions, ARGV[2]) or '0')
 if added <= 0 then
   return {1, free + promoLeft + balance}
+end
+if added > free + promoLeft + balance and reclaimHadMore then
+  for _ = 1, ${MAX_RECLAIM_EXTRA_ROUNDS} do
+    reclaimHadMore = reclaim()
+    free, balance = room(tonumber(ARGV[4]))
+    _, promoLeft = spendableGrants(false)
+    if added <= free + promoLeft + balance or not reclaimHadMore then break end
+  end
 end
 if added > free + promoLeft + balance then
   return {0, free + promoLeft + balance}
@@ -495,7 +638,8 @@ if fromPromo > 0 then
 end
 if fromPackage > 0 then
   redis.call('DECRBY', pool, fromPackage)
-  redis.call('HINCRBY', pholds, ARGV[1], fromPackage)
+  local prevPkg = tonumber(redis.call('HGET', pholds, ARGV[1]) or '0')
+  setPackageHold(ARGV[1], prevPkg + fromPackage)
   redis.call('ZADD', plist, tonumber(leaseEnd), ARGV[1])
 end
 redis.call('HSET', extensions, ARGV[2], ARGV[3])
@@ -557,7 +701,7 @@ end
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 ${PACKAGE_FUNCTIONS}
-reclaimPackage()
+local pkgReclaimHadMore = reclaimPackage()
 local payment = cjson.decode(raw)
 local left = payment.credits - payment.revoked
 local paid = tonumber(payment.paid) or 0
@@ -565,6 +709,12 @@ local want = left
 if ARGV[4] ~= '1' then
   want = 0
   if paid > 0 then want = math.min(left, math.floor(payment.credits * (tonumber(ARGV[3]) or 0) / paid)) end
+end
+if want > tonumber(redis.call('GET', pool) or '0') and pkgReclaimHadMore then
+  for _ = 1, ${MAX_RECLAIM_EXTRA_ROUNDS} do
+    pkgReclaimHadMore = reclaimPackage()
+    if tonumber(redis.call('GET', pool) or '0') >= want or not pkgReclaimHadMore then break end
+  end
 end
 local take = math.min(want, tonumber(redis.call('GET', pool) or '0'))
 if take > 0 then
@@ -589,7 +739,16 @@ export const GRANT_PROMO_LUA_SCRIPT = `
 -- KEYS[1]: the account's promotional grants (a hash of campaign id to the grant as JSON)
 -- ARGV[1]: campaign id  ARGV[2]: the grant as JSON
 -- Returns 1 written | 0 the account already has a grant of the campaign
-return redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2])
+if redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2]) == 0 then
+  return 0
+end
+local activeRaw = redis.call('HGET', KEYS[1], '${ACTIVE_PROMO_FIELD}')
+if activeRaw then
+  local ids = cjson.decode(activeRaw)
+  ids[#ids + 1] = ARGV[1]
+  redis.call('HSET', KEYS[1], '${ACTIVE_PROMO_FIELD}', cjson.encode(ids))
+end
+return 1
 `;
 
 /**
@@ -613,6 +772,15 @@ grant.voided_at = tonumber(ARGV[2])
 grant.voided_remaining = taken
 grant.remaining = 0
 redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(grant))
+local activeRaw = redis.call('HGET', KEYS[1], '${ACTIVE_PROMO_FIELD}')
+if activeRaw then
+  local ids = cjson.decode(activeRaw)
+  local kept = {}
+  for _, cid in ipairs(ids) do
+    if cid ~= ARGV[1] then kept[#kept + 1] = cid end
+  end
+  redis.call('HSET', KEYS[1], '${ACTIVE_PROMO_FIELD}', #kept == 0 and '[]' or cjson.encode(kept))
+end
 return {1, taken}
 `;
 

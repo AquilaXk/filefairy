@@ -1372,6 +1372,8 @@ export function linearTasksToJobGraph(
       operation: 'import.url',
       op: 'import.url',
       url: source.url,
+      ...(source.filename ? { filename: source.filename } : {}),
+      ...(source.sourceFormat ? { inputFormat: source.sourceFormat } : {}),
     };
   } else {
     nodes[importId] = {

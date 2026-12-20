@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import Redis from 'ioredis';
-import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { createConfiguredRedisClient, hasConfiguredRedis, resolveRedisPort } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import { scanClusterSafe } from '../redis/cluster-ops';
 import { isEmailVerified } from './email-verified';
@@ -252,8 +252,7 @@ export class RedisUserStore {
       this.redisClient = options.redisClient;
       this.isConnectedToRedis = true;
     } else {
-      const port =
-        options.redisPort || (process.env.REDIS_PORT ? parseInt(process.env.REDIS_PORT, 10) : 6379);
+      const port = options.redisPort || resolveRedisPort();
 
       const failFast = { enableOfflineQueue: false, maxRetriesPerRequest: 1 };
       try {

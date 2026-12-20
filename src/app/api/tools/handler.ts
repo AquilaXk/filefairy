@@ -194,7 +194,7 @@ export function toolPost(tool: WebTool) {
           idempotencyContext = idempotency.context;
         }
         // One run is one conversion, whatever the number of files it takes.
-        const unit = await reserveConversionUnit(caller, 1);
+        const unit = await reserveConversionUnit(caller, 1, { rateLimit: auth.rateLimit });
         if (!unit.reserved) {
           await releaseKey(idempotencyContext, instanceUri);
           return conversionRefusalResponse(unit.refusal, instanceUri);

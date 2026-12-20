@@ -32,10 +32,12 @@ class JobCreateRequest:
         preset_id (str | Unset): Optional saved preset identifier (`prs_...`). Applies convert defaults or instantiates
             a saved tasks template.
         source_format (str | Unset): Source format extension override.
-        input_ (JobCreateRequestInput | Unset): Optional input specification (`storageKey`, `uploadId`, `filename`,
-            `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset.
+        input_ (JobCreateRequestInput | Unset): Optional input specification (`sourceUrl`, `storageKey`, `uploadId`,
+            `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset.
         export (JobCreateRequestExport | Unset): Optional destination export specification (`operation`/`type`,
             `credentialRef`/`credentialId`, `prefix`/`directory`, `url`, `method`) when using a tasks preset.
+        source_url (str | Unset): Remote HTTP(S) URL to import and convert. Normalized into an `import.url` -> `convert`
+            graph when `graph` and `tasks` are omitted.
         storage_key (str | Unset): Key of an object from the multipart upload API or an output owned by the caller.
         upload_id (str | Unset): Upload identifier from completed direct multipart or TUS resumable upload session.
         input_buffer_base_64 (str | Unset): Base64-encoded source payload.
@@ -57,6 +59,7 @@ class JobCreateRequest:
     source_format: str | Unset = UNSET
     input_: JobCreateRequestInput | Unset = UNSET
     export: JobCreateRequestExport | Unset = UNSET
+    source_url: str | Unset = UNSET
     storage_key: str | Unset = UNSET
     upload_id: str | Unset = UNSET
     input_buffer_base_64: str | Unset = UNSET
@@ -87,6 +90,8 @@ class JobCreateRequest:
         export: dict[str, Any] | Unset = UNSET
         if not isinstance(self.export, Unset):
             export = self.export.to_dict()
+
+        source_url = self.source_url
 
         storage_key = self.storage_key
 
@@ -139,6 +144,8 @@ class JobCreateRequest:
             field_dict["input"] = input_
         if export is not UNSET:
             field_dict["export"] = export
+        if source_url is not UNSET:
+            field_dict["sourceUrl"] = source_url
         if storage_key is not UNSET:
             field_dict["storageKey"] = storage_key
         if upload_id is not UNSET:
@@ -195,6 +202,8 @@ class JobCreateRequest:
             export = UNSET
         else:
             export = JobCreateRequestExport.from_dict(_export)
+
+        source_url = d.pop("sourceUrl", UNSET)
 
         storage_key = d.pop("storageKey", UNSET)
 
@@ -258,6 +267,7 @@ class JobCreateRequest:
             source_format=source_format,
             input_=input_,
             export=export,
+            source_url=source_url,
             storage_key=storage_key,
             upload_id=upload_id,
             input_buffer_base_64=input_buffer_base_64,

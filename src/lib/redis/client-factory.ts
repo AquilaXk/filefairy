@@ -1,4 +1,5 @@
 import Redis, { type RedisOptions } from 'ioredis';
+import { readConfigVar } from '../config';
 
 /**
  * Unified Redis connection factory supporting Standalone, Sentinel, and Cluster topologies.
@@ -109,10 +110,15 @@ function createClusterRedisClient(
   }) as unknown as Redis;
 }
 
+/** Resolves and validates `REDIS_PORT` through the unified configuration schema (default 6379, fail-closed on malformed input). */
+export function resolveRedisPort(env: Env = process.env): number {
+  return readConfigVar('REDIS_PORT', env) ?? 6379;
+}
+
 export function createConfiguredRedisClient(baseOptions: RedisOptions = {}, env: Env = process.env): Redis {
   const mode = resolveRedisMode(env);
   const password = env.REDIS_PASSWORD?.trim() || undefined;
-  const tlsEnabled = env.REDIS_TLS?.trim().toLowerCase() === 'true';
+  const tlsEnabled = readConfigVar('REDIS_TLS', env) ?? false;
 
   if (mode === 'sentinel') return createSentinelRedisClient(baseOptions, env, password, tlsEnabled);
   if (mode === 'cluster') return createClusterRedisClient(baseOptions, env, password, tlsEnabled);
@@ -123,7 +129,7 @@ export function createConfiguredRedisClient(baseOptions: RedisOptions = {}, env:
   }
 
   const host = env.REDIS_HOST?.trim() || '127.0.0.1';
-  const port = Number(env.REDIS_PORT || 6379);
+  const port = resolveRedisPort(env);
   return new Redis({
     ...baseOptions,
     host,

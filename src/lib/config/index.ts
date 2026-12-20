@@ -5,6 +5,7 @@ import {
   ConfigRuleError,
   parseKind,
   type Config,
+  type ConfigName,
   type ParsedValue,
   type ProcessRole,
   type VariableSpec,
@@ -295,6 +296,32 @@ export function parseConfig(env: Env, options: LoadConfigOptions = {}): Config {
 
   if (failures.length > 0) throw new ConfigurationError(failures);
   return Object.freeze(Object.fromEntries(values)) as Config;
+}
+
+const SPEC_BY_NAME: ReadonlyMap<string, VariableSpec> = new Map(CONFIG_SCHEMA.map((spec) => [spec.name, spec]));
+
+/**
+ * Reads and validates a single schema-registered variable from `env` (default `process.env`) using the
+ * exact same `parseKind` rules and defaults as `loadConfig()`. Throws `ConfigurationError` on malformed
+ * values (fail-closed, never silent `NaN` or default fallback), and re-reads `env` dynamically so tests
+ * that stub environment variables observe fresh values without clearing the process-wide startup cache.
+ */
+export function readConfigVar<K extends ConfigName>(name: K, env: Env = process.env): Config[K] {
+  const spec = SPEC_BY_NAME.get(name);
+  if (!spec) {
+    throw new ConfigurationError([{ variable: name, rule: 'is not registered in CONFIG_SCHEMA' }]);
+  }
+  const production = env.NODE_ENV === PRODUCTION && env.NEXT_PHASE !== PRODUCTION_BUILD_PHASE;
+  const raw = env[name];
+  if (isBlank(raw)) {
+    return defaultFor(spec, production) as Config[K];
+  }
+  try {
+    return parseKind(spec.kind, raw as string, { production }) as Config[K];
+  } catch (error) {
+    if (!(error instanceof ConfigRuleError)) throw error;
+    throw new ConfigurationError([{ variable: name, rule: error.rule }]);
+  }
 }
 
 let cached: Config | undefined;

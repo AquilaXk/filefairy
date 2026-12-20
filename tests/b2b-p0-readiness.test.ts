@@ -690,7 +690,7 @@ describe('P0-3: CORS (Hono pattern), RateLimit Headers, Upload presign & open-by
     );
     expect(v1Get.headers.get('Access-Control-Allow-Origin')).toBe('*');
     expect(v1Get.headers.get('Access-Control-Allow-Credentials')).toBeNull();
-    expect(v1Get.headers.get('Access-Control-Expose-Headers')).toContain('Idempotency-Replayed');
+    expect(v1Get.headers.get('Access-Control-Expose-Headers')).toContain('Idempotent-Replayed');
   });
 
   it('serves wildcard CORS and 204 OPTIONS preflight on all 9 non-/api/v1/ public OpenAPI routes while preserving session CSRF and excluding private routes', async () => {

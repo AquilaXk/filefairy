@@ -3,7 +3,7 @@ import { validateApiAccess, authErrorHeaders } from '@/lib/api-keys/guard';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { withQueueErrors } from '@/lib/api/queue-error-response';
-import { isTerminalJobStatus, readAuthorizedJobStatus } from '@/lib/api/job-status-view';
+import { isTerminalJobStatus, jobNotFoundResponse, pollAuthorizedJobStatus, readAuthorizedJobStatus } from '@/lib/api/job-status-view';
 import { conversionQueue } from '@/lib/queue/conversion-queue';
 import { createJobTelemetryWakeup } from '@/lib/queue/job-telemetry';
 
@@ -79,6 +79,8 @@ async function waitForJob(req: NextRequest, context: RouteContext): Promise<Next
       return withRateLimitHeaders(NextResponse.json(lastView.payload), auth.rateLimit);
     }
 
+    const kind = lastView.kind;
+    let polledInLoop = false;
     while (!req.signal.aborted) {
       const remainingMs = deadlineAt - Date.now();
       if (remainingMs <= 0) break;
@@ -86,11 +88,16 @@ async function waitForJob(req: NextRequest, context: RouteContext): Promise<Next
       await wakeup.waitForChange(Math.min(remainingMs, FALLBACK_POLL_INTERVAL_MS), req.signal);
       if (req.signal.aborted) break;
 
-      lastView = await readAuthorizedJobStatus(jobId, auth.user.id, instanceUri);
-      if (!lastView.ok) {
-        return withRateLimitHeaders(lastView.response, auth.rateLimit);
+      polledInLoop = true;
+      const polled = await pollAuthorizedJobStatus(jobId, auth.user.id, kind);
+      if (!polled.found) {
+        return withRateLimitHeaders(jobNotFoundResponse(jobId, instanceUri), auth.rateLimit);
       }
-      if (isTerminalJobStatus(lastView.status)) {
+      if (isTerminalJobStatus(polled.status)) {
+        lastView = await readAuthorizedJobStatus(jobId, auth.user.id, instanceUri);
+        if (!lastView.ok) {
+          return withRateLimitHeaders(lastView.response, auth.rateLimit);
+        }
         return withRateLimitHeaders(NextResponse.json(lastView.payload), auth.rateLimit);
       }
     }
@@ -102,8 +109,16 @@ async function waitForJob(req: NextRequest, context: RouteContext): Promise<Next
       );
     }
 
+    const latestView = polledInLoop ? await readAuthorizedJobStatus(jobId, auth.user.id, instanceUri) : lastView;
+    if (!latestView.ok) {
+      return withRateLimitHeaders(latestView.response, auth.rateLimit);
+    }
+    if (isTerminalJobStatus(latestView.status)) {
+      return withRateLimitHeaders(NextResponse.json(latestView.payload), auth.rateLimit);
+    }
+
     return withRateLimitHeaders(
-      NextResponse.json({ ...lastView.payload, timedOut: true }, { status: 202 }),
+      NextResponse.json({ ...latestView.payload, timedOut: true }, { status: 202 }),
       auth.rateLimit
     );
   } finally {

@@ -9,6 +9,7 @@ import {
   type GraphNodeJobMetadata,
   type GraphNodeState,
   type GraphStatus,
+  type GraphWaitSnapshot,
   type IGraphScheduler,
   type NodeCompletionMetadata,
   type NodeCompletionResult,
@@ -331,6 +332,12 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     const data = this.graphs.get(graphId);
     if (!data) return undefined;
     return JSON.parse(JSON.stringify(data.state));
+  }
+
+  async getGraphWaitSnapshot(graphId: string): Promise<GraphWaitSnapshot | undefined> {
+    const data = this.graphs.get(graphId);
+    if (!data) return undefined;
+    return { status: data.state.status, ownerUserId: data.state.ownerUserId };
   }
 
   forgetEndedGraph(graphId: string): Promise<void> {

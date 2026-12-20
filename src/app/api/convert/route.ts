@@ -193,7 +193,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
       idempotencyCtx = acquired.context;
     }
 
-    const unit = await reserveConversionUnit(caller);
+    const unit = await reserveConversionUnit(caller, 1, { rateLimit: auth.rateLimit });
     if (!unit.reserved) {
       return await replyUnderKey(idempotencyCtx, await refusedUnitResponse(req, unit.refusal, instanceUri), instanceUri);
     }

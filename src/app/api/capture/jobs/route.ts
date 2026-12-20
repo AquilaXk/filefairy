@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorHeaders, reserveConversionUnit, validateApiAccess, withReservedUnit } from '@/lib/api-keys/guard';
+import type { QuotaUsage } from '@/lib/api-keys/types';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
 import { PROTOTYPE_KEY_REASON, validateOrProblem } from '@/lib/api/contracts';
 import { CaptureOptionsSchema } from '@/lib/api/contracts/task-option-schemas';
@@ -342,7 +343,7 @@ function captureErrorResponse(error: unknown, instanceUri: string): Response {
   return serverFault('capture/jobs', error, 'Website capture enqueue error');
 }
 
-async function startCaptureJob(req: NextRequest, caller: User, instanceUri: string): Promise<Response> {
+async function startCaptureJob(req: NextRequest, caller: User, instanceUri: string, rateLimit?: QuotaUsage): Promise<Response> {
   let releaseLease: (() => void) | undefined;
   try {
     if (!websiteCaptureEnabled()) {
@@ -370,7 +371,7 @@ async function startCaptureJob(req: NextRequest, caller: User, instanceUri: stri
       );
     }
 
-    const unit = await reserveConversionUnit(caller, 1);
+    const unit = await reserveConversionUnit(caller, 1, { rateLimit });
     if (!unit.reserved) return conversionRefusalResponse(unit.refusal, instanceUri);
 
     const jobId = crypto.randomUUID();
@@ -439,7 +440,7 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
     );
   }
 
-  return respondOnce(req, auth.user.id, instanceUri, () => startCaptureJob(req, auth.user!, instanceUri), {
+  return respondOnce(req, auth.user.id, instanceUri, () => startCaptureJob(req, auth.user!, instanceUri, auth.rateLimit), {
     afterFailedRecord: 'keep-lock',
   });
 }));

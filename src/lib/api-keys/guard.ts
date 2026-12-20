@@ -1,4 +1,6 @@
-import { redisKeyStore } from './redis-key-store';
+import { extractQuotaAllowance, redisKeyStore } from './redis-key-store';
+import type { QuotaAllowance } from './quota-window';
+import { parseStrictIntEnv } from '../config/env-parse';
 import { RESERVATION_LEASE } from './reservation-ledger';
 import { chargeOptionsOf } from './conversion-charge';
 import { leaseToHandedOffWork, markUnknownHandOffError, RECOVERY_UNKNOWN, renewLease, RESERVATION_ENGINE, type Recovery, type ReservedUnit } from './hand-off';
@@ -85,10 +87,22 @@ type BurstLimit = Required<Pick<TokenBucketOptions, 'capacity' | 'refillRate'>>;
 
 export { API_KEY_BURST_LIMITS };
 
+const ANONYMOUS_BURST_CAPACITY_DEFAULT = 10;
+const ANONYMOUS_BURST_REFILL_RATE_DEFAULT = 1;
+const ANONYMOUS_BURST_MAX = 2_147_483_647;
+
+function readPositiveIntEnv(name: string, fallback: number, min: number = 1): number {
+  try {
+    return parseStrictIntEnv(process.env, name, { min, max: ANONYMOUS_BURST_MAX, fallback });
+  } catch (error: unknown) {
+    throw new ClientIpConfigError(error instanceof Error ? error.message : `${name} must be an integer >= ${min}.`);
+  }
+}
+
 export function getAnonymousBurstLimit(): BurstLimit {
   return {
-    capacity: process.env.ANONYMOUS_BURST_CAPACITY ? parseInt(process.env.ANONYMOUS_BURST_CAPACITY, 10) : 10,
-    refillRate: process.env.ANONYMOUS_BURST_REFILL_RATE ? parseInt(process.env.ANONYMOUS_BURST_REFILL_RATE, 10) : 1, // 1 token per second in production
+    capacity: readPositiveIntEnv('ANONYMOUS_BURST_CAPACITY', ANONYMOUS_BURST_CAPACITY_DEFAULT, 1),
+    refillRate: readPositiveIntEnv('ANONYMOUS_BURST_REFILL_RATE', ANONYMOUS_BURST_REFILL_RATE_DEFAULT, 0),
   };
 }
 
@@ -96,16 +110,6 @@ export function getAnonymousBurstLimit(): BurstLimit {
 // for site-wide traffic like the edge middleware's shared bucket (600 burst, 100/s), not for one client.
 const UNATTRIBUTED_BURST_CAPACITY_DEFAULT = 600;
 const UNATTRIBUTED_BURST_REFILL_RATE_DEFAULT = 100;
-
-function readPositiveIntEnv(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw === '') return fallback;
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new ClientIpConfigError(`${name} must be a positive integer, got "${raw}".`);
-  }
-  return value;
-}
 
 /** Shared anonymous burst limits for the `unattributed` identity (env: ANONYMOUS_UNATTRIBUTED_BURST_*). */
 export function getUnattributedBurstLimit(): BurstLimit {
@@ -218,9 +222,14 @@ function quotaRefusal(quota: QuotaCheck, userId: string): QuotaRefusal {
   };
 }
 
-async function checkQuotaAndReserve(userId: string, need: number): Promise<QuotaCheck> {
+async function checkQuotaAndReserve(
+  userId: string,
+  need: number,
+  allowance?: QuotaAllowance,
+  cachedUsage?: QuotaUsage
+): Promise<QuotaCheck> {
   if (need > 0) {
-    const reservation = await redisKeyStore.reserveQuota(userId, need);
+    const reservation = await redisKeyStore.reserveQuota(userId, need, allowance);
     if (!reservation.allowed) {
       if (reservation.serviceUnavailable) {
         return {
@@ -231,7 +240,7 @@ async function checkQuotaAndReserve(userId: string, need: number): Promise<Quota
         };
       }
       // The store that just refused can fail before it says what the window holds: the refusal is then the offline one.
-      const usage = await redisKeyStore.getQuotaUsage(userId).catch(() => undefined);
+      const usage = cachedUsage ?? (await redisKeyStore.getQuotaUsage(userId).catch(() => undefined));
       if (!usage) return { allowed: false, error: QUOTA_ENGINE_OFFLINE, remaining: 0, serviceUnavailable: true };
       return {
         allowed: false,
@@ -658,19 +667,19 @@ export function creditsUsedUp(user: User, usage: QuotaUsage, requiredUnits: numb
 export async function reserveConversionUnit(
   user: User,
   units: number = 1,
-  options?: { sandbox?: boolean }
+  options?: { sandbox?: boolean; allowance?: QuotaAllowance; rateLimit?: QuotaUsage }
 ): Promise<ConversionUnit> {
   if (isUnattributedAnonymous(user.id)) return { reserved: true };
   if (!isAnonymousUserId(user.id) && countsAsAnonymousForConversions(user)) {
     return { reserved: false, refusal: { reason: 'unconfirmed', error: UNCONFIRMED_ADDRESS_MESSAGE } };
   }
   if (options?.sandbox) return { reserved: true };
-  const quota = await checkQuotaAndReserve(user.id, units);
+  const allowance = options?.allowance ?? extractQuotaAllowance(options?.rateLimit);
+  const quota = await checkQuotaAndReserve(user.id, units, allowance, options?.rateLimit);
   if (quota.allowed) return { reserved: true, reservationId: quota.reservationId };
   const offline = (): ConversionUnit => ({ reserved: false, refusal: { reason: 'offline', error: quotaRefusal({ allowed: false, serviceUnavailable: true }, user.id).error } });
   if (quota.serviceUnavailable) return offline();
-  // The store that just refused can fail before it says how many are left: the refusal is then the offline one.
-  const usage = await redisKeyStore.getQuotaUsage(user.id).catch(() => undefined);
+  const usage = quota.usage ?? options?.rateLimit ?? (await redisKeyStore.getQuotaUsage(user.id).catch(() => undefined));
   if (!usage) return offline();
   return { reserved: false, refusal: creditsUsedUp(user, { ...usage, remaining: quota.remaining ?? 0 }, units) };
 }

@@ -29,12 +29,17 @@ export const JobCreateRequestSchema = {
     input: {
       type: 'object',
       additionalProperties: true,
-      description: 'Optional input specification (`storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset.',
+      description: 'Optional input specification (`sourceUrl`, `storageKey`, `uploadId`, `filename`, `sourceFormat`, `inputBufferBase64`, `fileSize`) when using a tasks preset.',
     },
     export: {
       type: 'object',
       additionalProperties: true,
       description: 'Optional destination export specification (`operation`/`type`, `credentialRef`/`credentialId`, `prefix`/`directory`, `url`, `method`) when using a tasks preset.',
+    },
+    sourceUrl: {
+      type: 'string',
+      format: 'uri',
+      description: 'Remote HTTP(S) URL to import and convert. Normalized into an `import.url` -> `convert` graph when `graph` and `tasks` are omitted.',
     },
     storageKey: {
       type: 'string',

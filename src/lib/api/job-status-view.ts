@@ -47,8 +47,10 @@ function publicResult(result: ConversionJobResult | undefined): ConversionJobRes
   return { ...view, ...engineTraceFields(result), ...droppedStreamsFields(result), ...conversionWarningsFields(result) };
 }
 
+export type JobStatusKind = 'job' | 'graph' | 'queue-graph';
+
 export type JobStatusViewResult =
-  | { ok: true; status: string; payload: Record<string, unknown> }
+  | { ok: true; kind: JobStatusKind; status: string; payload: Record<string, unknown> }
   | { ok: false; response: NextResponse };
 
 function formatGraphNodesStatus(graphState: GraphExecutionState | null | undefined) {
@@ -105,6 +107,54 @@ async function buildStandaloneGraphPayload(
   };
 }
 
+async function buildQueueJobPayload(
+  job: NonNullable<Awaited<ReturnType<typeof conversionQueue.getJob>>>,
+  graphState: GraphExecutionState | undefined,
+  nodesResponse: ReturnType<typeof formatGraphNodesStatus>
+): Promise<{ status: string; payload: Record<string, unknown> }> {
+  const resolvedStatus = graphState ? graphState.status : job.state;
+  const tag = graphState?.tag ?? job.data?.tag;
+  const retVal = job.returnvalue ?? {};
+  const combinedWarnings = combinedJobWarnings(job.returnvalue, graphState);
+  const failedReason = graphState?.failedReason
+    ? maskedText(graphState.failedReason)
+    : publicJobFailedReason({
+        state: job.state,
+        failedReason: job.failedReason,
+        failedStatus: job.failedStatus,
+        attemptsMade: job.attemptsMade,
+      });
+  const retention = job.returnvalue?.resultKey ? await resultAvailability(job.returnvalue.resultKey) : undefined;
+  const payload: Record<string, unknown> = {
+    success: true,
+    jobId: job.id,
+    status: resolvedStatus,
+    progress: job.progress,
+    sourceFormat: job.data?.sourceFormat,
+    targetFormat: job.data?.targetFormat,
+    originalFilename: job.data?.originalFilename,
+    fileSize: job.data?.fileSize,
+    ...(tag ? { tag } : {}),
+    createdAt: job.timestamp,
+    processedOn: job.processedOn,
+    finishedOn: job.finishedOn,
+    attemptsMade: job.attemptsMade,
+    failedReason,
+    failedCode: job.failedCode,
+    failedStatus: job.failedStatus,
+    ...engineTraceFields(retVal),
+    ...droppedStreamsFields(retVal),
+    ...conversionWarningsFields({ warnings: combinedWarnings }),
+    result: publicResult(job.returnvalue),
+    retention,
+    tasks: redactForOutput(job.data?.tasks),
+    graph: redactForOutput(graphState?.graph || job.data?.graph),
+    nodes: nodesResponse,
+    logs: job.logs?.map(maskServerText),
+  };
+  return { status: resolvedStatus, payload };
+}
+
 /**
  * Loads the public status payload of `jobId` for `userId`, enforcing strict tenant isolation
  * (missing or foreign jobs return 404).
@@ -122,62 +172,58 @@ export async function readAuthorizedJobStatus(
   }
 
   const job = await conversionQueue.getJob(jobId);
-  const graphState = await graphScheduler.getGraphState(jobId);
-  if (!job && !graphState) {
+  if (job && job.data?.userId !== userId) {
     return { ok: false, response: jobNotFoundResponse(jobId, instanceUri) };
   }
 
-  // Enforce tenant boundary: foreign jobs return 404 so job IDs cannot be probed.
-  const ownerId = job ? job.data?.userId : graphState?.ownerUserId;
-  if (!ownerId || ownerId !== userId) {
+  const shouldFetchGraph = !job || Boolean(job.data?.graph || job.data?.tasks);
+  const graphState = shouldFetchGraph ? await graphScheduler.getGraphState(jobId) : undefined;
+  if (!job && !graphState) {
+    return { ok: false, response: jobNotFoundResponse(jobId, instanceUri) };
+  }
+  if (!job && graphState?.ownerUserId !== userId) {
     return { ok: false, response: jobNotFoundResponse(jobId, instanceUri) };
   }
 
   const nodesResponse = formatGraphNodesStatus(graphState);
   if (!job) {
-    // A graph job has no queue job of its own; the 404 check above guarantees its state.
     const state = graphState as GraphExecutionState;
     const payload = await buildStandaloneGraphPayload(jobId, state, nodesResponse);
-    return { ok: true, status: state.status, payload };
+    return { ok: true, kind: 'graph', status: state.status, payload };
   }
 
-  const resolvedStatus = graphState ? graphState.status : job.state;
-  const tag = graphState?.tag ?? job.data?.tag;
-  const retVal = job.returnvalue ?? {};
-  const combinedWarnings = combinedJobWarnings(job.returnvalue, graphState);
-  const payload: Record<string, unknown> = {
-    success: true,
-    jobId: job.id,
-    status: resolvedStatus,
-    progress: job.progress,
-    sourceFormat: job.data?.sourceFormat,
-    targetFormat: job.data?.targetFormat,
-    originalFilename: job.data?.originalFilename,
-    fileSize: job.data?.fileSize,
-    ...(tag ? { tag } : {}),
-    createdAt: job.timestamp,
-    processedOn: job.processedOn,
-    finishedOn: job.finishedOn,
-    attemptsMade: job.attemptsMade,
-    failedReason: graphState?.failedReason
-      ? maskedText(graphState.failedReason)
-      : publicJobFailedReason({
-          state: job.state,
-          failedReason: job.failedReason,
-          failedStatus: job.failedStatus,
-          attemptsMade: job.attemptsMade,
-        }),
-    failedCode: job.failedCode,
-    failedStatus: job.failedStatus,
-    ...engineTraceFields(retVal),
-    ...droppedStreamsFields(retVal),
-    ...conversionWarningsFields({ warnings: combinedWarnings }),
-    result: publicResult(job.returnvalue),
-    retention: job.returnvalue?.resultKey ? await resultAvailability(job.returnvalue.resultKey) : undefined,
-    tasks: redactForOutput(job.data?.tasks),
-    graph: redactForOutput(graphState?.graph || job.data?.graph),
-    nodes: nodesResponse,
-    logs: job.logs?.map(maskServerText),
-  };
-  return { ok: true, status: resolvedStatus, payload };
+  const { status, payload } = await buildQueueJobPayload(job, graphState, nodesResponse);
+  return { ok: true, kind: graphState ? 'queue-graph' : 'job', status, payload };
+}
+
+/**
+ * Lightweight status check for wait-loop iterations after initial authorization: avoids full `HGETALL`
+ * and `LRANGE :logs 0 -1` until the job or graph reaches a terminal state.
+ */
+export async function pollAuthorizedJobStatus(
+  jobId: string,
+  userId: string,
+  kind: JobStatusKind
+): Promise<{ found: true; status: string } | { found: false }> {
+  if (kind === 'graph' || kind === 'queue-graph') {
+    const snap =
+      typeof graphScheduler.getGraphWaitSnapshot === 'function'
+        ? await graphScheduler.getGraphWaitSnapshot(jobId)
+        : await graphScheduler.getGraphState(jobId);
+    if (!snap) {
+      return { found: false };
+    }
+    if (kind === 'graph' ? snap.ownerUserId !== userId : snap.ownerUserId !== undefined && snap.ownerUserId !== userId) {
+      return { found: false };
+    }
+    return { found: true, status: snap.status };
+  }
+  const snap =
+    typeof conversionQueue.getJobWaitSnapshot === 'function'
+      ? await conversionQueue.getJobWaitSnapshot(jobId)
+      : await conversionQueue.getJob(jobId);
+  if (!snap) {
+    return { found: false };
+  }
+  return { found: true, status: snap.state };
 }

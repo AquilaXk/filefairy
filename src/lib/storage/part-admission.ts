@@ -35,6 +35,7 @@ interface SessionLedger {
   onTheWay: Map<number, number>;
   usedAt: number;
   loaded: Promise<void>;
+  seededToRedis: boolean;
 }
 
 const HTTP_PAYLOAD_TOO_LARGE = 413;
@@ -46,18 +47,26 @@ const PART_IN_FLIGHT_DETAIL = 'This part is still being received from an earlier
 const DISTRIBUTED_ADMISSION_UNAVAILABLE_DETAIL =
   'Upload coordination storage is temporarily unavailable. Retry this part shortly.';
 
+/** Reserved hash field in `inflightKey` tracking O(1) aggregates (`commCount:infCount:committedTotal:boundTotal:minExpMs`). */
+const INFLIGHT_META_FIELD = '__meta__';
+
 /**
  * KEYS[1] = `{mp:<digest>}:committed` (Hash: partNumber -> bytes)
- * KEYS[2] = `{mp:<digest>}:inflight`  (Hash: partNumber -> "<token>:<maxBytes>:<expiresAtMs>")
+ * KEYS[2] = `{mp:<digest>}:inflight`  (Hash: partNumber -> "<token>:<maxBytes>:<expiresAtMs>", plus `__meta__`)
  * ARGV = [partNumber, hasDeclared("1"|"0"), declaredBytes, totalSize, maxPartBytes, token, nowMs, lockTtlMs, ledgerTtlSec]
  * Returns:
  *   { 1, maxBytes, otherStoredBytes } on admit
  *   { -503, 0, 0 } when partNumber is already in flight
  *   { -413, projectedOrZero, 0 } when budget is exceeded
+ *
+ * Steady-state admission is strictly O(1): `__meta__` in `inflightKey` tracks `committedTotal`, `boundTotal`,
+ * `commCount`, `infCount`, and `minExpMs`. As long as `nowMs < minExpMs` and no out-of-band hash writes changed
+ * `HLEN`, neither `committedKey` nor `inflightKey` is scanned with `HGETALL`.
  */
 const ADMIT_REMOTE_PART_LUA = `
 local committedKey = KEYS[1]
 local inflightKey = KEYS[2]
+local META_FIELD = '${INFLIGHT_META_FIELD}'
 local targetPart = ARGV[1]
 local hasDeclared = ARGV[2] == '1'
 local declaredBytes = tonumber(ARGV[3])
@@ -69,60 +78,129 @@ local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local lockTtlMs = tonumber(ARGV[8])
 local ledgerTtlSec = tonumber(ARGV[9])
 
-local inflightRaw = redis.call('HGETALL', inflightKey)
-local inflightByPart = {}
-for i = 1, #inflightRaw, 2 do
-  local p = inflightRaw[i]
-  local val = inflightRaw[i + 1]
+local function parseInflight(val)
   local sep1 = string.find(val, ':', 1, true)
   local sep2 = sep1 and string.find(val, ':', sep1 + 1, true) or nil
-  if sep1 and sep2 then
-    local bytes = tonumber(string.sub(val, sep1 + 1, sep2 - 1)) or 0
-    local exp = tonumber(string.sub(val, sep2 + 1)) or 0
-    if exp > nowMs then
-      inflightByPart[p] = bytes
-    else
-      redis.call('HDEL', inflightKey, p)
+  if not sep1 or not sep2 then return 0, 0 end
+  return tonumber(string.sub(val, sep1 + 1, sep2 - 1)) or 0, tonumber(string.sub(val, sep2 + 1)) or 0
+end
+
+local function parseMeta(raw)
+  if not raw then return nil end
+  local a, b, c, d, e = string.match(raw, '^(-?%d+):(-?%d+):(-?%d+):(-?%d+):(-?%d+)$')
+  if not a then return nil end
+  return tonumber(a), tonumber(b), tonumber(c), tonumber(d), tonumber(e)
+end
+
+local commLen = redis.call('HLEN', committedKey)
+local rawInfLen = redis.call('HLEN', inflightKey)
+local metaRaw = redis.call('HGET', inflightKey, META_FIELD)
+local hasMeta = metaRaw ~= false and metaRaw ~= nil
+local infLen = hasMeta and math.max(0, rawInfLen - 1) or rawInfLen
+local mCommCount, mInfCount, committedTotal, boundTotal, minExpMs = parseMeta(metaRaw)
+
+local needFullSync = (mCommCount == nil) or (mCommCount ~= commLen) or (mInfCount ~= infLen)
+local needExpirySweep = (not needFullSync) and (infLen > 0) and (minExpMs > 0) and (nowMs >= minExpMs)
+
+if needFullSync then
+  committedTotal = 0
+  boundTotal = 0
+  minExpMs = 0
+  local inflightByPart = {}
+  local liveInf = 0
+  if infLen > 0 then
+    local inflightRaw = redis.call('HGETALL', inflightKey)
+    for i = 1, #inflightRaw, 2 do
+      local p, val = inflightRaw[i], inflightRaw[i + 1]
+      if p ~= META_FIELD then
+        local infBytes, exp = parseInflight(val)
+        if exp > nowMs then
+          inflightByPart[p] = infBytes
+          liveInf = liveInf + 1
+          if minExpMs == 0 or exp < minExpMs then minExpMs = exp end
+        else
+          redis.call('HDEL', inflightKey, p)
+        end
+      end
     end
   end
-end
+  infLen = liveInf
 
-if inflightByPart[targetPart] ~= nil then
-  return { -503, 0, 0 }
-end
-
-local committedRaw = redis.call('HGETALL', committedKey)
-local committedByPart = {}
-for i = 1, #committedRaw, 2 do
-  committedByPart[committedRaw[i]] = tonumber(committedRaw[i + 1]) or 0
-end
-
-local otherPartsBound = 0
-local otherStoredBytes = 0
-for p, sz in pairs(committedByPart) do
-  if p ~= targetPart then
-    otherStoredBytes = otherStoredBytes + sz
-    local inf = inflightByPart[p] or 0
-    otherPartsBound = otherPartsBound + math.max(sz, inf)
+  local committedByPart = {}
+  if commLen > 0 then
+    local committedRaw = redis.call('HGETALL', committedKey)
+    for i = 1, #committedRaw, 2 do
+      local p = committedRaw[i]
+      local sz = tonumber(committedRaw[i + 1]) or 0
+      committedByPart[p] = sz
+      committedTotal = committedTotal + sz
+      boundTotal = boundTotal + math.max(sz, inflightByPart[p] or 0)
+    end
   end
-end
-for p, inf in pairs(inflightByPart) do
-  if p ~= targetPart and committedByPart[p] == nil then
-    otherPartsBound = otherPartsBound + inf
+  for p, infBytes in pairs(inflightByPart) do
+    if committedByPart[p] == nil then
+      boundTotal = boundTotal + infBytes
+    end
   end
+elseif needExpirySweep then
+  local nextMinExp = 0
+  local inflightRaw = redis.call('HGETALL', inflightKey)
+  for i = 1, #inflightRaw, 2 do
+    local p, val = inflightRaw[i], inflightRaw[i + 1]
+    if p ~= META_FIELD then
+      local infBytes, exp = parseInflight(val)
+      if exp <= nowMs then
+        redis.call('HDEL', inflightKey, p)
+        infLen = math.max(0, infLen - 1)
+        local comm = tonumber(redis.call('HGET', committedKey, p) or '0') or 0
+        boundTotal = math.max(0, boundTotal - (math.max(comm, infBytes) - comm))
+      elseif nextMinExp == 0 or exp < nextMinExp then
+        nextMinExp = exp
+      end
+    end
+  end
+  minExpMs = nextMinExp
 end
+
+local function persistMeta()
+  redis.call('HSET', inflightKey, META_FIELD, tostring(commLen) .. ':' .. tostring(infLen) .. ':' .. tostring(committedTotal) .. ':' .. tostring(boundTotal) .. ':' .. tostring(minExpMs))
+  redis.call('EXPIRE', inflightKey, ledgerTtlSec)
+end
+
+local curTargetInf = redis.call('HGET', inflightKey, targetPart)
+if curTargetInf then
+  local infBytes, exp = parseInflight(curTargetInf)
+  if exp > nowMs then
+    persistMeta()
+    return { -503, 0, 0 }
+  end
+  redis.call('HDEL', inflightKey, targetPart)
+  infLen = math.max(0, infLen - 1)
+  local comm = tonumber(redis.call('HGET', committedKey, targetPart) or '0') or 0
+  boundTotal = math.max(0, boundTotal - (math.max(comm, infBytes) - comm))
+end
+
+local targetCommitted = tonumber(redis.call('HGET', committedKey, targetPart) or '0') or 0
+local otherStoredBytes = math.max(0, committedTotal - targetCommitted)
+local otherPartsBound = math.max(0, boundTotal - targetCommitted)
 
 local bytes = hasDeclared and declaredBytes or math.min(maxPartBytes, totalSize - otherPartsBound)
 if bytes <= 0 then
+  persistMeta()
   return { -413, 0, 0 }
 end
 local projected = otherPartsBound + bytes
 if projected > totalSize then
+  persistMeta()
   return { -413, projected, 0 }
 end
 
-redis.call('HSET', inflightKey, targetPart, token .. ':' .. tostring(bytes) .. ':' .. tostring(nowMs + lockTtlMs))
-redis.call('EXPIRE', inflightKey, ledgerTtlSec)
+local expAt = nowMs + lockTtlMs
+redis.call('HSET', inflightKey, targetPart, token .. ':' .. tostring(bytes) .. ':' .. tostring(expAt))
+infLen = infLen + 1
+boundTotal = otherPartsBound + math.max(targetCommitted, bytes)
+if minExpMs == 0 or expAt < minExpMs then minExpMs = expAt end
+persistMeta()
 redis.call('EXPIRE', committedKey, ledgerTtlSec)
 return { 1, bytes, otherStoredBytes }
 `;
@@ -135,6 +213,7 @@ return { 1, bytes, otherStoredBytes }
 const SETTLE_REMOTE_PART_LUA = `
 local committedKey = KEYS[1]
 local inflightKey = KEYS[2]
+local META_FIELD = '${INFLIGHT_META_FIELD}'
 local targetPart = ARGV[1]
 local token = ARGV[2]
 local hasCommitted = ARGV[3] == '1'
@@ -143,10 +222,50 @@ local ledgerTtlSec = tonumber(ARGV[5])
 
 local cur = redis.call('HGET', inflightKey, targetPart)
 if cur and string.sub(cur, 1, #token + 1) == (token .. ':') then
+  local sep1 = string.find(cur, ':', 1, true)
+  local sep2 = sep1 and string.find(cur, ':', sep1 + 1, true) or nil
+  local oldInfBytes = (sep1 and sep2) and (tonumber(string.sub(cur, sep1 + 1, sep2 - 1)) or 0) or 0
+  local oldHadComm = redis.call('HEXISTS', committedKey, targetPart) == 1
+  local oldComm = oldHadComm and (tonumber(redis.call('HGET', committedKey, targetPart) or '0') or 0) or 0
+  local oldBound = math.max(oldComm, oldInfBytes)
+
   redis.call('HDEL', inflightKey, targetPart)
+
+  local metaRaw = redis.call('HGET', inflightKey, META_FIELD)
+  local mCommCount, mInfCount, mCommTotal, mBoundTotal, mMinExp
+  if metaRaw then
+    local a, b, c, d, e = string.match(metaRaw, '^(-?%d+):(-?%d+):(-?%d+):(-?%d+):(-?%d+)$')
+    if a then
+      mCommCount, mInfCount, mCommTotal, mBoundTotal, mMinExp = tonumber(a), tonumber(b), tonumber(c), tonumber(d), tonumber(e)
+    end
+  end
+
+  local preCommLen = redis.call('HLEN', committedKey)
+  local metaConsistent = mCommCount ~= nil and mCommCount == preCommLen
+
   if hasCommitted then
+    local newComm = tonumber(committedBytes) or 0
     redis.call('HSET', committedKey, targetPart, committedBytes)
     redis.call('EXPIRE', committedKey, ledgerTtlSec)
+    if metaConsistent then
+      if not oldHadComm then mCommCount = mCommCount + 1 end
+      mInfCount = math.max(0, mInfCount - 1)
+      mCommTotal = math.max(0, mCommTotal + (newComm - oldComm))
+      mBoundTotal = math.max(0, mBoundTotal + (newComm - oldBound))
+      if mInfCount == 0 then mMinExp = 0 end
+      redis.call('HSET', inflightKey, META_FIELD, tostring(mCommCount) .. ':' .. tostring(mInfCount) .. ':' .. tostring(mCommTotal) .. ':' .. tostring(mBoundTotal) .. ':' .. tostring(mMinExp))
+      redis.call('EXPIRE', inflightKey, ledgerTtlSec)
+    elseif metaRaw then
+      redis.call('HDEL', inflightKey, META_FIELD)
+    end
+  elseif metaConsistent then
+    mInfCount = math.max(0, mInfCount - 1)
+    mBoundTotal = math.max(0, mBoundTotal + (oldComm - oldBound))
+    if mInfCount == 0 then mMinExp = 0 end
+    redis.call('HSET', inflightKey, META_FIELD, tostring(mCommCount) .. ':' .. tostring(mInfCount) .. ':' .. tostring(mCommTotal) .. ':' .. tostring(mBoundTotal) .. ':' .. tostring(mMinExp))
+    redis.call('EXPIRE', inflightKey, ledgerTtlSec)
+  elseif metaRaw then
+    redis.call('HDEL', inflightKey, META_FIELD)
   end
   return 1
 end
@@ -219,6 +338,7 @@ function ledgerOf(storage: PartStore, uploadId: string): SessionLedger {
       if (ledgers.get(uploadId) === ledger) ledgers.delete(uploadId);
       throw error;
     }),
+    seededToRedis: false,
   };
   ledgers.set(uploadId, ledger);
   return ledger;
@@ -279,14 +399,38 @@ async function seedRedisCommittedFromListParts(
   redis: Redis,
   committedKey: string,
   stored: ReadonlyMap<number, number>
-): Promise<void> {
-  if (stored.size === 0 || typeof (redis as { hsetnx?: unknown }).hsetnx !== 'function') return;
+): Promise<boolean> {
+  if (stored.size === 0) return true;
+  if (typeof (redis as { pipeline?: unknown }).pipeline === 'function') {
+    const pipe = redis.pipeline();
+    for (const [pn, sz] of stored.entries()) {
+      pipe.hsetnx(committedKey, String(pn), String(sz));
+    }
+    pipe.expire(committedKey, DISTRIBUTED_LEDGER_TTL_SECONDS);
+    try {
+      const results = await pipe.exec();
+      return Array.isArray(results) && results.every(([err]) => !err);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof (redis as { hsetnx?: unknown }).hsetnx !== 'function') return false;
+  let ok = true;
   await Promise.all(
-    [...stored.entries()].map(([pn, sz]) => redis.hsetnx(committedKey, String(pn), String(sz)).catch(() => 0))
+    [...stored.entries()].map(([pn, sz]) =>
+      redis.hsetnx(committedKey, String(pn), String(sz)).catch(() => {
+        ok = false;
+        return 0;
+      })
+    )
   );
   if (typeof (redis as { expire?: unknown }).expire === 'function') {
-    await redis.expire(committedKey, DISTRIBUTED_LEDGER_TTL_SECONDS).catch(() => 0);
+    await redis.expire(committedKey, DISTRIBUTED_LEDGER_TTL_SECONDS).catch(() => {
+      ok = false;
+      return 0;
+    });
   }
+  return ok;
 }
 
 function partAdmissionPrefix(): string {
@@ -304,7 +448,9 @@ export async function receivePart(storage: PartStore, request: PartRequest, body
   if (redis && typeof (redis as { eval?: unknown }).eval === 'function') {
     if (ledger.onTheWay.has(partNumber)) throw new PartRefusedError(PART_IN_FLIGHT_STATUS, PART_IN_FLIGHT_DETAIL);
     const { committedKey, inflightKey } = distributedKeysOf(partAdmissionPrefix(), uploadId);
-    await seedRedisCommittedFromListParts(redis, committedKey, ledger.stored);
+    if (!ledger.seededToRedis) {
+      ledger.seededToRedis = await seedRedisCommittedFromListParts(redis, committedKey, ledger.stored);
+    }
 
     const token = crypto.randomBytes(16).toString('hex');
     const rawReply = (await redis.eval(

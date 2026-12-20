@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type Redis from 'ioredis';
-import { createConfiguredRedisClient, hasConfiguredRedis, resolveRedisMode } from '../redis/client-factory';
+import { createConfiguredRedisClient, hasConfiguredRedis, resolveRedisMode, resolveRedisPort } from '../redis/client-factory';
 import { assertSigningSecretConfigured, resolveLocalStorageDir, resolveStorageConfig } from '../storage/storage-config';
 import { memoizeVerdict } from './verdict-memo';
 
@@ -19,7 +19,6 @@ export const HEALTH_CACHE_TTL_MS = 5_000;
 /** Object key the storage probe asks the object store about; it is never written and need not exist. */
 export const HEALTH_STORAGE_CANARY_KEY = 'health/canary';
 
-const DEFAULT_REDIS_PORT = 6379;
 const PROBE_FILE_PREFIX = '.health-';
 const REDIS_PONG = 'PONG';
 
@@ -79,7 +78,7 @@ function redisProbeKey(): string {
   }
   const url = process.env.REDIS_URL;
   if (url) return `url:${url}`;
-  const port = process.env.REDIS_PORT ? Number.parseInt(process.env.REDIS_PORT, 10) : DEFAULT_REDIS_PORT;
+  const port = resolveRedisPort();
   return `host:${process.env.REDIS_HOST ?? ''}:${port}`;
 }
 
