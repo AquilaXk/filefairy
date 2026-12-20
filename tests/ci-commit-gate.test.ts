@@ -173,13 +173,40 @@ describe('state', () => {
     ['a heavy job that did not succeed', (runs: ReturnType<typeof run_>[]) => runs.map((r) => (r.name === 'tests (2/6)' ? { ...r, conclusion: 'failure' } : r))],
     ['no tests job at all', (runs: ReturnType<typeof run_>[]) => runs.filter((r) => !r.name.startsWith('tests ('))],
     ['no checks job', (runs: ReturnType<typeof run_>[]) => runs.filter((r) => r.name !== 'checks')],
-    ['no coverage job', (runs: ReturnType<typeof run_>[]) => runs.filter((r) => r.name !== 'coverage')],
+    ['a failed conformance job', (runs: ReturnType<typeof run_>[]) => runs.map((r) => (r.name === 'conformance (1/4)' ? { ...r, conclusion: 'failure' } : r))],
     ['a failed coverage job', (runs: ReturnType<typeof run_>[]) => runs.map((r) => (r.name === 'coverage' ? { ...r, conclusion: 'failure' } : r))],
     ['a heavy job still running', (runs: ReturnType<typeof run_>[]) => runs.map((r) => (r.name === 'integration' ? { ...r, status: 'in_progress', conclusion: null } : r))],
   ])('does not call a successful verify a success with %s: it proves no code ran and passed', (_name, change) => {
     const runs = change([run_('verify', 'completed', 'success'), ...HEAVY_JOBS.map((name) => run_(name, 'completed', 'success'))]);
     writeFileSync(path.join(sandbox.ci, `${base}.json`), JSON.stringify({ check_runs: runs }));
     expect(run(sandbox, ['state', base]).stdout.trim()).toBe('skipped');
+  });
+
+  it('accepts an impact-scoped code push where checks and tests shards passed and out-of-scope heavy jobs were skipped, while --full rejects it', () => {
+    const scopedRuns = [
+      run_('verify', 'completed', 'success'),
+      run_('checks', 'completed', 'success'),
+      run_('tests (1/2)', 'completed', 'success'),
+      run_('tests (2/2)', 'completed', 'success'),
+      run_('conformance (1/4)', 'completed', 'skipped'),
+      run_('integration', 'completed', 'skipped'),
+      run_('coverage', 'completed', 'skipped'),
+    ];
+    writeFileSync(path.join(sandbox.ci, `${base}.json`), JSON.stringify({ check_runs: scopedRuns }));
+    expect(run(sandbox, ['state', base]).stdout.trim()).toBe('success');
+    expect(run(sandbox, ['state', base, '--full']).stdout.trim()).toBe('skipped');
+  });
+
+  it('scopes check runs to the latest verify check_suite.id so stale shard names from earlier runs do not poison a later full pass', () => {
+    const runs = [
+      { ...run_('verify', 'completed', 'success'), started_at: '2026-11-11T07:00:00Z', check_suite: { id: 100 } },
+      { ...run_('tests (1/1)', 'completed', 'skipped'), started_at: '2026-11-11T07:00:00Z', check_suite: { id: 100 } },
+      { ...run_('verify', 'completed', 'success'), started_at: '2026-11-11T08:00:00Z', check_suite: { id: 200 } },
+      ...HEAVY_JOBS.map((name) => ({ ...run_(name, 'completed', 'success'), started_at: '2026-11-11T08:00:00Z', check_suite: { id: 200 } })),
+    ];
+    writeFileSync(path.join(sandbox.ci, `${base}.json`), JSON.stringify({ check_runs: runs }));
+    expect(run(sandbox, ['state', base]).stdout.trim()).toBe('success');
+    expect(run(sandbox, ['state', base, '--full']).stdout.trim()).toBe('success');
   });
 
   it('enforces the latest SonarCloud Code Analysis check run when posted by sonarqubecloud and ignores spoofed app slugs', () => {
@@ -332,6 +359,23 @@ describe('verified-by', () => {
     recordCheck(sandbox, tests, 'failure');
     recordCheck(sandbox, source, 'success');
     expect(run(sandbox, ['verified-by', base]).status).toBe(1);
+  });
+
+  it('does not accept a later test-only commit that ran only a narrow scoped CI sweep to vouch for an earlier failed image build', () => {
+    recordCheck(sandbox, base, 'failure');
+    const scopedOnlyRuns = [
+      run_('verify', 'completed', 'success'),
+      run_('checks', 'completed', 'success'),
+      run_('tests (1/1)', 'completed', 'success'),
+      run_('conformance (1/4)', 'completed', 'skipped'),
+      run_('integration', 'completed', 'skipped'),
+      run_('coverage', 'completed', 'skipped'),
+    ];
+    writeFileSync(path.join(sandbox.ci, `${tests}.json`), JSON.stringify({ check_runs: scopedOnlyRuns }));
+    expect(run(sandbox, ['verified-by', base]).status).toBe(1);
+    // Once a full sweep passes on that later test commit, it vouches for the image.
+    recordCheck(sandbox, tests, 'success');
+    expect(run(sandbox, ['verified-by', base]).stdout.trim()).toBe(tests);
   });
 
   it('does not accept a later documentation-only commit whose verify succeeded with every heavy job skipped: red C, then docs-only D, is refused', () => {

@@ -648,6 +648,7 @@ Security
 597. [Write DWFx (ECMA-388 OpenXPS OPC) and DWF 6 ePlot packages in process for all 2D CAD sources](#597-write-dwfx-ecma-388-openxps-opc-and-dwf-6-eplot-packages-in-process-for-all-2d-cad-sources)
 598. [Add four-axis diversity corpus fixtures, post-deploy full QA trigger, per-run credit budget cap, and failure auto-classification](#598-add-four-axis-diversity-corpus-fixtures-post-deploy-full-qa-trigger-per-run-credit-budget-cap-and-failure-auto-classification)
 599. [Switch bench-parity-office-image from stale main to the newest verified sha-commit worker image matching HEAD runtime files](#599-switch-bench-parity-office-image-from-stale-main-to-the-newest-verified-sha-commit-worker-image-matching-head-runtime-files)
+600. [Scope push and pull request CI shards by changed-path impact while keeping full daily scheduled and manual sweeps](#600-scope-push-and-pull-request-ci-shards-by-changed-path-impact-while-keeping-full-daily-scheduled-and-manual-sweeps)
 
 ---
 
@@ -17459,3 +17460,25 @@ Security
   - **Weakening `deploy-oci.yml`'s `promote` gate to move `:main` before CI succeeds**: breaks entry 243's invariant that `:main` only names CI-verified commits.
 - **Verified by**: `tests/bench-in-worker-image.test.ts` (including full `Dockerfile.worker` COPY coverage check and real-git stub-registry tests for fresh `:main`, stale `:main` after test-only commits, unverified worker-only builds, mismatched revision labels, missing candidate builds, and orphaned `:main` revisions), `tests/ci-workflows.test.ts`, `tests/private-images.test.ts`, `tests/ci-parity-workflow.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, `npm run ci:local-check`, and `npm run check`.
 - **Revisit when**: `deploy-oci.yml` promotes `:main` automatically after `tests/**`-only commits verify an existing `sha-<commit>` build, or the runner natively ships LibreOffice 26.x (entry 386).
+
+---
+
+## 600. Scope push and pull request CI shards by changed-path impact while keeping full daily scheduled and manual sweeps
+
+- **Status**: Implemented, decided 2026-12-20 (QA request: slim heavy per-push CI without weakening verification scope).
+- **Decision**:
+  1. **Declarative paths-filter and impact-scoped test sharding (`.github/ci/paths-filter.json`, `scripts/ci-paths-filter.mjs`, `scripts/ci-test-shards.mjs`)**: Classify changed paths on `push` and `pull_request` into `none` (docs-only), `scoped` (impacted domains plus hub-bounded reverse-import and literal-asset test references), or `full` (all 8 test shards, 4 conformance parts, `integration`, and 13-shard V8 LCOV `coverage` plus SonarCloud). Pack impacted tests dynamically into 1 to 6 shards using recorded durations and promote automatically to `full` at 7 or more shards, on any core/shared/dependency/workflow file, on any unclassified path, or when no comparable base commit exists (fail-open).
+  2. **Execution-timing separation, not scope reduction (`.github/workflows/ci.yml`, `.github/workflows/e2e-browser.yml`)**: Keep `checks` and at least one `tests` shard mandatory on every code push. Run `conformance` on pushes that affect conversion engines, workers, registry, native tools, or conformance suites. Run `integration` (S3 MinIO, pinned 7-Zip, Redis suites, Parquet ZSTD) on pushes that affect storage, archive, data/Parquet, queue, API, auth, billing, or registered Redis suites. Run `coverage` and SonarCloud only on full sweeps so partial shard runs never skew coverage metrics. Run the full 13-shard CI sweep daily on `schedule` (`17 4 * * *` UTC) and on `workflow_dispatch` (default `scope: full`). Scope `e2e-browser.yml` `push` and `pull_request` triggers to web, API, i18n, worker, and E2E paths while running it unconditionally every day at `47 4 * * *` UTC and by manual dispatch.
+  3. **Strict aggregate and deploy gates (`verify`, `scripts/ci-commit-gate.sh`)**: Keep `verify` as the single required check on `main`, verifying every job against the exact outputs of `changes` and failing closed on inconsistent scope flags or unexpected skips. Update `scripts/ci-commit-gate.sh` to evaluate check runs within the latest `verify` check suite, requiring `verify`, `checks`, at least one passing `tests (i/n)` shard, passing SonarCloud when posted, and zero failed or pending heavy jobs for the commit itself, while requiring a **full** CI sweep (`checks`, `tests`, `conformance`, `integration`, and `coverage` all succeeded, none skipped) before any later same-image commit may vouch for an earlier failed image build via `verified-by`, and continuing to reject docs-only commits for image promotion and deployment.
+- **Why**:
+  - Running all 8 test shards, 4 conformance parts, `integration`, `coverage`, and `browser-e2e` on every narrow push (such as test-only, UI, SDK, deploy, or single-engine fixes) consumed 14 to 15 heavy runners per commit.
+  - Separating push-time impact verification from daily scheduled full sweeps preserves full verification coverage and `main` branch protection while cutting routine push runner consumption.
+- **Trade-offs**:
+  - Cross-domain regressions outside the static import graph and domain rules are caught by the daily 04:17 UTC full sweep (or immediately via `workflow_dispatch` `scope=full`) instead of on the narrow push itself.
+  - Partial scoped pushes skip V8 coverage collection and SonarCloud upload until the next full-scope push or daily scheduled sweep.
+- **Alternatives rejected**:
+  - **Third-party `dorny/paths-filter` action**: Adds a remote supply-chain dependency, cannot share `scripts/ci-test-shards.mjs` duration packing or `scripts/run-redis-tests.mjs` suite lists, and does not compute hub-bounded reverse-import sets offline.
+  - **Naive transitive `vitest --related` graph**: Central hub modules (`dispatch.ts`, `index.ts`, `registry.ts`) expand almost every leaf conversion edit to nearly 90% of all tests, giving little slimming.
+  - **Permanently reducing shard counts or dropping conformance/integration**: Weakens verification coverage rather than separating execution timing.
+- **Verified by**: `tests/ci-paths-filter.test.ts`, `tests/ci-workflows.test.ts`, `tests/ci-docs-only-filter.test.ts`, `tests/ci-test-shards.test.ts`, `tests/ci-conformance-parts.test.ts`, `tests/ci-parity-workflow.test.ts`, `tests/ci-parity-families.test.ts`, `tests/ci-commit-gate.test.ts`, `tests/container-ci-job.test.ts`, `tests/ci-pin-digest-check.test.ts`, `tests/policy-decisions-numbering.test.ts`, `actionlint`, `npm run ci:local-check`, `npm run sdk:check`, and `npm run check`.
+- **Revisit when**: Daily scheduled full CI misses a cross-domain regression that should move into `fullScopePatterns` or a domain rule, or when total sharded test load exceeds 8 balanced shards.

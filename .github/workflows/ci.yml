@@ -1,9 +1,13 @@
 name: CI
 
 # One maintainer commits to `main`, and CI runs on every push to it. A push is compared with the commit it replaces
-# (`github.event.before`), so a docs-only push skips the heavy jobs and a push that changes a conversion family measures
-# that family. The `pull_request` trigger is kept for a branch someone proposes; it is compared with its base. A newer
-# push to a pull request cancels the run in progress, and the pushes to `main` queue instead.
+# (`github.event.before`), so a docs-only push skips the heavy jobs, an impact-scoped push runs only the affected test
+# shards and domain gates (scripts/ci-paths-filter.mjs, .github/ci/paths-filter.json), and a push that changes a
+# conversion family measures that family. Core/shared/dependency/unclassified changes and runs with no comparable base
+# fail open to the full suite (all 8 test shards, 4 conformance parts, integration, and 13-shard LCOV + SonarCloud).
+# The full suite also runs daily on schedule and on manual workflow_dispatch (default scope: full). The `pull_request`
+# trigger is kept for a branch someone proposes; it is compared with its base. A newer push to a pull request cancels
+# the run in progress, and the pushes to `main` queue instead.
 #
 # Wall time is set by the slowest job, so the work is split into jobs of about the same length:
 #   - the unit/integration files by recorded duration (scripts/ci-test-shards.mjs, .github/ci/test-durations.json),
@@ -18,6 +22,16 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  schedule:
+    # Daily full CI sweep at 04:17 UTC (off top/half hour, after nightly.yml at 02:37 UTC).
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Execution scope: full (all 8 test shards, 4 conformance parts, integration, coverage/SonarCloud) or changed (impact-scoped against HEAD~1)'
+        type: choice
+        options: [full, changed]
+        default: full
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -34,6 +48,12 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      test_scope: ${{ steps.scope.outputs.test_scope }}
+      test_shards: ${{ steps.scope.outputs.test_shards }}
+      base_sha: ${{ steps.scope.outputs.base_sha }}
+      conformance_run: ${{ steps.scope.outputs.conformance_run }}
+      integration_run: ${{ steps.scope.outputs.integration_run }}
+      coverage_run: ${{ steps.scope.outputs.coverage_run }}
       # Benchmark families the push or pull request changes (comma list), the conversion families it changes that have no
       # reference-compared bench rows yet, and whether either is non-empty (see bench/family-map.json).
       bench_families: ${{ steps.families.outputs.families }}
@@ -65,13 +85,20 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          INPUT_SCOPE: ${{ inputs.scope }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
-          # Fail open: anything but a comparable push or pull request runs the full suite.
+          # Fail open: anything but a comparable push, pull request, or changed-scope manual dispatch runs the full suite.
           zero_sha=0000000000000000000000000000000000000000
           code=true
-          if [ "$EVENT_NAME" = pull_request ]; then base="$PR_BASE_SHA"; else base="$PUSH_BEFORE_SHA"; fi
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = workflow_dispatch ] && [ "${INPUT_SCOPE:-full}" = changed ]; then
+            base="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
+          else
+            base="$PUSH_BEFORE_SHA"
+          fi
           if [ -n "$base" ] && [ "$base" != "$zero_sha" ] && git fetch --no-tags --depth=1 origin "$base"; then
             changed="$(git diff --name-only "$base" HEAD)"
             printf 'changed files:\n%s\n' "$changed"
@@ -89,15 +116,76 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "code changed: $code"
 
+      # Computes impact scope, dynamic test shard count, and domain job gates (conformance, integration, coverage).
+      # Scheduled runs, manual full runs, core/unclassified changes, and runs without a comparable base fail open to `full`.
+      - name: Compute impact scope and test shards
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SCOPE: ${{ inputs.scope }}
+          CODE_CHANGED: ${{ steps.filter.outputs.code }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          zero_sha=0000000000000000000000000000000000000000
+          base=""
+          force_full=false
+          force_reason=""
+          if [ "$EVENT_NAME" = schedule ]; then
+            force_full=true
+            force_reason="scheduled-full"
+          elif [ "$EVENT_NAME" = workflow_dispatch ]; then
+            if [ "${INPUT_SCOPE:-full}" != changed ]; then
+              force_full=true
+              force_reason="manual-full"
+            else
+              base="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
+            fi
+          elif [ "$EVENT_NAME" = pull_request ]; then
+            parent="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
+            base="${parent:-$PR_BASE_SHA}"
+          else
+            base="$PUSH_BEFORE_SHA"
+          fi
+
+          if [ "$force_full" = true ]; then
+            result="$(node scripts/ci-paths-filter.mjs --full --reason "$force_reason")"
+            base=""
+          elif [ "$CODE_CHANGED" = false ]; then
+            result="$(printf 'docs/placeholder.md\n' | node scripts/ci-paths-filter.mjs)"
+            base=""
+          elif [ -n "$base" ] && [ "$base" != "$zero_sha" ] && git fetch --no-tags --depth=1 origin "$base"; then
+            result="$(git diff --name-only "$base" HEAD | node scripts/ci-paths-filter.mjs)"
+            if [ "$CODE_CHANGED" = true ] && grep -qx 'test_scope=none' <<< "$result"; then
+              result="$(node scripts/ci-paths-filter.mjs --full --reason "filter-scope-mismatch")"
+              base=""
+            fi
+          else
+            result="$(node scripts/ci-paths-filter.mjs --full --reason "no-comparable-base")"
+            base=""
+          fi
+          if grep -qx 'test_scope=full' <<< "$result"; then
+            base=""
+          fi
+          printf '%s\n' "$result"
+          {
+            printf '%s\n' "$result" | grep -E '^(test_scope|test_shards|conformance_run|integration_run|coverage_run)='
+            echo "base_sha=$base"
+          } >> "$GITHUB_OUTPUT"
+
       # Which benchmark families the quality job must measure; the map is bench/family-map.json and the mapper needs no
       # installed dependencies. The base is the commit a push replaces; for a pull request, the first parent of the merge
       # commit under test, since the event's base sha can be another commit of main and a diff against it counts the
-      # commits between the two as changes of this pull request.
+      # commits between the two as changes of this pull request. Scheduled/manual full sweeps leave full quality parity to
+      # nightly.yml's 7-shard bench-parity-quality job.
       - name: Map changed paths to benchmark families
         id: families
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          INPUT_SCOPE: ${{ inputs.scope }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           ALL_BENCH_FAMILIES: image,video,audio,ocr,document,compression,pdf-ops,data,ebook,font,cad,raw,vector,vectorize,hdr-image
@@ -105,20 +193,27 @@ jobs:
           families=""
           unmapped=""
           zero_sha=0000000000000000000000000000000000000000
-          if [ "$EVENT_NAME" = pull_request ]; then
-            parent="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
-            base="${parent:-$PR_BASE_SHA}"
+          if [ "$EVENT_NAME" = schedule ] || { [ "$EVENT_NAME" = workflow_dispatch ] && [ "${INPUT_SCOPE:-full}" != changed ]; }; then
+            families=""
+            unmapped=""
           else
-            base="$PUSH_BEFORE_SHA"
-          fi
-          if [ -n "$base" ] && [ "$base" != "$zero_sha" ] && git fetch --no-tags --depth=1 origin "$base"; then
-            mapped="$(git diff --name-only "$base" HEAD | PR_BASE_SHA="$base" node scripts/ci-parity-families.mjs)"
-            printf '%s\n' "$mapped"
-            families="$(printf '%s\n' "$mapped" | sed -n 's/^families=//p')"
-            unmapped="$(printf '%s\n' "$mapped" | sed -n 's/^unmapped=//p')"
-          else
-            # Fail open: without a comparable base, measure every family.
-            families="$ALL_BENCH_FAMILIES"
+            if [ "$EVENT_NAME" = pull_request ]; then
+              parent="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
+              base="${parent:-$PR_BASE_SHA}"
+            elif [ "$EVENT_NAME" = workflow_dispatch ]; then
+              base="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
+            else
+              base="$PUSH_BEFORE_SHA"
+            fi
+            if [ -n "$base" ] && [ "$base" != "$zero_sha" ] && git fetch --no-tags --depth=1 origin "$base"; then
+              mapped="$(git diff --name-only "$base" HEAD | PR_BASE_SHA="$base" node scripts/ci-parity-families.mjs)"
+              printf '%s\n' "$mapped"
+              families="$(printf '%s\n' "$mapped" | sed -n 's/^families=//p')"
+              unmapped="$(printf '%s\n' "$mapped" | sed -n 's/^unmapped=//p')"
+            else
+              # Fail open: without a comparable base, measure every family.
+              families="$ALL_BENCH_FAMILIES"
+            fi
           fi
           changed=false
           if [ -n "$families" ] || [ -n "$unmapped" ]; then changed=true; fi
@@ -299,6 +394,7 @@ jobs:
         run: npm run build
 
   # The unit and integration suites, in shards of about equal recorded duration.
+  # Impact-scoped pushes run only affected test files across 1..6 dynamic shards; full/scheduled/manual runs execute all 8 shards.
   tests:
     name: tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [changes, sharp-libvips]
@@ -309,7 +405,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(needs.changes.outputs.test_shards) }}
 
     # Real Redis for the queue suites that exercise Lua transitions, heartbeats,
     # and stall recovery (an in-process mock cannot execute Lua).
@@ -353,20 +449,44 @@ jobs:
 
       # The planner leaves out the registry conformance gate (its own jobs) and the timing suites (nightly). The JSON report
       # holds the wall time of every file; the upload below keeps it, so the plan's duration table is refreshed from real CI
-      # numbers with `node scripts/ci-test-shards.mjs --update <reports>` (the reports of the shards of one run). Each shard
-      # also writes V8 LCOV coverage (`lcov-tests-<shard>.info`) for the `coverage` merge job.
+      # numbers with `node scripts/ci-test-shards.mjs --update <reports>` (the reports of the shards of one full run). On full
+      # runs each shard also writes V8 LCOV coverage (`lcov-tests-<shard>.info`) for the `coverage` merge job.
       - name: Run unit and integration tests
         env:
           ORACLE_STRICT_MODE: "1"
           SHARD: ${{ matrix.shard }}
           SHARD_COUNT: ${{ strategy.job-total }}
+          TEST_SCOPE: ${{ needs.changes.outputs.test_scope }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
+          COLLECT_COVERAGE: ${{ needs.changes.outputs.coverage_run }}
           TEST_REPORT: ${{ runner.temp }}/test-report-${{ matrix.shard }}.json
           COVERAGE_DIR: ${{ runner.temp }}/coverage-tests-${{ matrix.shard }}
         run: |
-          mapfile -t files < <(node scripts/ci-test-shards.mjs "$SHARD" "$SHARD_COUNT")
-          echo "shard $SHARD/$SHARD_COUNT: ${#files[@]} files"
-          npx --no-install vitest run "${files[@]}" --testTimeout=15000 --reporter=default --reporter=json --outputFile.json="$TEST_REPORT" --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
-          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-tests-$SHARD.info"
+          set -euo pipefail
+          if [ "$TEST_SCOPE" = scoped ] && [ -n "$BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            changed_files="$(git diff --name-only "$BASE_SHA" HEAD)"
+            if [ -z "$changed_files" ]; then
+              echo "::error::scoped shard $SHARD/$SHARD_COUNT got empty diff against $BASE_SHA" >&2
+              exit 1
+            fi
+            shard_output="$(printf '%s\n' "$changed_files" | node scripts/ci-test-shards.mjs "$SHARD" "$SHARD_COUNT" --impacted)"
+            mapfile -t files <<< "$shard_output"
+          else
+            shard_output="$(node scripts/ci-test-shards.mjs "$SHARD" "$SHARD_COUNT")"
+            mapfile -t files <<< "$shard_output"
+          fi
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::shard $SHARD/$SHARD_COUNT resolved zero test files" >&2
+            exit 1
+          fi
+          echo "shard $SHARD/$SHARD_COUNT ($TEST_SCOPE): ${#files[@]} files"
+          if [ "$COLLECT_COVERAGE" = true ]; then
+            npx --no-install vitest run "${files[@]}" --testTimeout=15000 --reporter=default --reporter=json --outputFile.json="$TEST_REPORT" --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+            mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-tests-$SHARD.info"
+          else
+            npx --no-install vitest run "${files[@]}" --testTimeout=15000 --reporter=default --reporter=json --outputFile.json="$TEST_REPORT"
+          fi
 
       - name: Upload the per-file durations
         if: always()
@@ -378,6 +498,7 @@ jobs:
           retention-days: 14
 
       - name: Upload shard LCOV coverage
+        if: needs.changes.outputs.coverage_run == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-shard-tests-${{ matrix.shard }}
@@ -388,7 +509,7 @@ jobs:
   conformance:
     name: conformance (${{ matrix.part }}/${{ strategy.job-total }})
     needs: [changes, sharp-libvips]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.conformance_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -432,10 +553,15 @@ jobs:
           PART: ${{ matrix.part }}
           CONFORMANCE_PART: ${{ matrix.part }}/${{ strategy.job-total }}
           CONFORMANCE_DURATIONS_OUT: ${{ runner.temp }}/conformance-part-${{ matrix.part }}.json
+          COLLECT_COVERAGE: ${{ needs.changes.outputs.coverage_run }}
           COVERAGE_DIR: ${{ runner.temp }}/coverage-conformance-${{ matrix.part }}
         run: |
-          npx --no-install vitest run tests/registry-engine-conformance.test.ts --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
-          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-conformance-$PART.info"
+          if [ "$COLLECT_COVERAGE" = true ]; then
+            npx --no-install vitest run tests/registry-engine-conformance.test.ts --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+            mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-conformance-$PART.info"
+          else
+            npx --no-install vitest run tests/registry-engine-conformance.test.ts
+          fi
 
       - name: Upload the recorded durations
         if: always()
@@ -447,6 +573,7 @@ jobs:
           retention-days: 14
 
       - name: Upload conformance part LCOV coverage
+        if: needs.changes.outputs.coverage_run == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-shard-conformance-${{ matrix.part }}
@@ -457,7 +584,7 @@ jobs:
   # The checks that need both the tools and Redis and are not part of the shards.
   integration:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.integration_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -511,12 +638,17 @@ jobs:
       - name: Run the S3 storage tests against the real server
         env:
           ORACLE_STRICT_MODE: "1"
+          COLLECT_COVERAGE: ${{ needs.changes.outputs.coverage_run }}
           COVERAGE_DIR: ${{ runner.temp }}/coverage-integration-s3
           COVERAGE_PARTS_DIR: ${{ runner.temp }}/coverage-integration-parts
         run: |
-          npx --no-install vitest run tests/s3-minio-integration.test.ts tests/s3-object-client.test.ts --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
-          mkdir -p "$COVERAGE_PARTS_DIR"
-          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-s3.info"
+          if [ "$COLLECT_COVERAGE" = true ]; then
+            npx --no-install vitest run tests/s3-minio-integration.test.ts tests/s3-object-client.test.ts --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+            mkdir -p "$COVERAGE_PARTS_DIR"
+            mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-s3.info"
+          else
+            npx --no-install vitest run tests/s3-minio-integration.test.ts tests/s3-object-client.test.ts
+          fi
 
       # The worker image ships only the pinned upstream 7-Zip build, so run the archive suites
       # against that exact binary too.
@@ -528,6 +660,7 @@ jobs:
         env:
           ORACLE_STRICT_MODE: "1"
           P7ZIP_PATH: ${{ steps.seven-zip.outputs.path }}
+          COLLECT_COVERAGE: ${{ needs.changes.outputs.coverage_run }}
           COVERAGE_DIR: ${{ runner.temp }}/coverage-integration-archive
           COVERAGE_PARTS_DIR: ${{ runner.temp }}/coverage-integration-parts
         # The nightly speed suites are left out here, as the shard planner leaves them out.
@@ -537,19 +670,28 @@ jobs:
           for file in tests/*archive* tests/*7z* tests/*rar* tests/worker-seven-zip-packaging.test.ts; do
             [[ "$file" == *.perf.* ]] || files+=("$file")
           done
-          npx --no-install vitest run "${files[@]}" --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
-          mkdir -p "$COVERAGE_PARTS_DIR"
-          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-archive.info"
+          if [ "$COLLECT_COVERAGE" = true ]; then
+            npx --no-install vitest run "${files[@]}" --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+            mkdir -p "$COVERAGE_PARTS_DIR"
+            mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-archive.info"
+          else
+            npx --no-install vitest run "${files[@]}"
+          fi
 
       # Kept separate from `npm test`: some suites assume no Redis is configured. Each registered suite in
-      # package.json#scripts['test:redis'] runs with isolated V8 LCOV output and merges into one report.
+      # package.json#scripts['test:redis'] runs with isolated V8 LCOV output on full runs and merges into one report.
       - name: Run Redis-mode queue tests
         env:
           REDIS_URL: redis://127.0.0.1:6379
+          COLLECT_COVERAGE: ${{ needs.changes.outputs.coverage_run }}
           COVERAGE_PARTS_DIR: ${{ runner.temp }}/coverage-integration-parts
         run: |
-          mkdir -p "$COVERAGE_PARTS_DIR"
-          node scripts/ci-run-redis-tests.mjs --coverage-out "$COVERAGE_PARTS_DIR/lcov-integration-redis.info"
+          if [ "$COLLECT_COVERAGE" = true ]; then
+            mkdir -p "$COVERAGE_PARTS_DIR"
+            node scripts/ci-run-redis-tests.mjs --coverage-out "$COVERAGE_PARTS_DIR/lcov-integration-redis.info"
+          else
+            npm run test:redis
+          fi
 
       # The Parquet writer writes ZSTD pages through node:zlib, which has zstd from Node 22.15 (the job runs Node 24). The
       # file is kept out of the shards (scripts/ci-test-shards.mjs) and runs here, last, in strict mode, so a runtime
@@ -557,14 +699,20 @@ jobs:
       - name: Run the Parquet writer conformance with ZSTD pages
         env:
           ORACLE_STRICT_MODE: "1"
+          COLLECT_COVERAGE: ${{ needs.changes.outputs.coverage_run }}
           COVERAGE_DIR: ${{ runner.temp }}/coverage-integration-parquet
           COVERAGE_PARTS_DIR: ${{ runner.temp }}/coverage-integration-parts
         run: |
-          npx --no-install vitest run tests/parquet-writer-conformance.test.ts --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
-          mkdir -p "$COVERAGE_PARTS_DIR"
-          mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-parquet.info"
+          if [ "$COLLECT_COVERAGE" = true ]; then
+            npx --no-install vitest run tests/parquet-writer-conformance.test.ts --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"
+            mkdir -p "$COVERAGE_PARTS_DIR"
+            mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-parquet.info"
+          else
+            npx --no-install vitest run tests/parquet-writer-conformance.test.ts
+          fi
 
       - name: Merge integration LCOV coverage
+        if: needs.changes.outputs.coverage_run == 'true'
         env:
           COVERAGE_PARTS_DIR: ${{ runner.temp }}/coverage-integration-parts
           COVERAGE_OUT_DIR: ${{ runner.temp }}/coverage-integration
@@ -576,6 +724,7 @@ jobs:
             --out "$COVERAGE_OUT_DIR/lcov-integration.info"
 
       - name: Upload integration LCOV coverage
+        if: needs.changes.outputs.coverage_run == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-shard-integration
@@ -652,7 +801,7 @@ jobs:
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Log in to the container registry
-        if: steps.changes.outputs.relevant == 'true' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: steps.changes.outputs.relevant == 'true' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
         with:
           registry: ghcr.io
@@ -950,10 +1099,11 @@ jobs:
 
   # Merges the per-shard V8 LCOV reports from the 8 test shards, 4 conformance parts, and the integration job
   # into one repository-relative `coverage/lcov.info` artifact with fail-closed shard count and path validation,
-  # then runs the CI SonarCloud scanner (docs/policy-decisions.md, entries 507, 508, and 565).
+  # then runs the CI SonarCloud scanner (docs/policy-decisions.md, entries 507, 508, and 565). Runs only on full
+  # sweeps (scheduled, manual full, or full-scope pushes) so partial shard runs never report skewed coverage.
   coverage:
     needs: [changes, tests, conformance, integration]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.coverage_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -999,7 +1149,7 @@ jobs:
       # Pass the latest v* release tag as sonar.projectVersion so SonarCloud's Previous Version New Code period advances with releases.
       - name: Resolve SonarCloud project version
         id: sonar-version
-        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
         shell: bash
         run: |
           set -euo pipefail
@@ -1011,15 +1161,16 @@ jobs:
           echo "SonarCloud project version: $version"
 
       - name: Scan and report coverage to SonarCloud
-        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         with:
           args: -Dsonar.projectVersion=${{ steps.sonar-version.outputs.version }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
-  # The required check. The heavy jobs may be skipped only when `changes` found documentation-only edits; any
-  # other skipped, cancelled or failed job fails the gate. Parity quality runs when a conversion family changed.
+  # The required check. Every job must match the verdict of `changes` (`code`, `test_scope`, `conformance_run`,
+  # `integration_run`, `coverage_run`, `bench_changed`): any unexpected skip, cancellation, failure, or inconsistent
+  # scope flag fails the gate.
   verify:
     if: always()
     needs: [changes, workflow-lint, pin-digest, sharp-libvips, checks, tests, conformance, integration, coverage, container, parity-quality]
@@ -1029,6 +1180,10 @@ jobs:
       - name: Require every job to pass, or to be skipped for a documentation-only change
         env:
           CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          TEST_SCOPE: ${{ needs.changes.outputs.test_scope }}
+          CONFORMANCE_RUN: ${{ needs.changes.outputs.conformance_run }}
+          INTEGRATION_RUN: ${{ needs.changes.outputs.integration_run }}
+          COVERAGE_RUN: ${{ needs.changes.outputs.coverage_run }}
           BENCH_CHANGED: ${{ needs.changes.outputs.bench_changed }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}
@@ -1042,19 +1197,40 @@ jobs:
           CONTAINER_RESULT: ${{ needs.container.result }}
           PARITY_QUALITY_RESULT: ${{ needs.parity-quality.result }}
         run: |
-          echo "code changed: $CODE_CHANGED, conversion family changed: $BENCH_CHANGED"
+          echo "code changed: $CODE_CHANGED, test scope: $TEST_SCOPE, conformance: $CONFORMANCE_RUN, integration: $INTEGRATION_RUN, coverage: $COVERAGE_RUN, conversion family changed: $BENCH_CHANGED"
           echo "changes: $CHANGES_RESULT, workflow-lint: $WORKFLOW_LINT_RESULT, pin-digest: $PIN_DIGEST_RESULT, sharp-libvips: $SHARP_LIBVIPS_RESULT, checks: $CHECKS_RESULT, tests: $TESTS_RESULT, conformance: $CONFORMANCE_RESULT, integration: $INTEGRATION_RESULT, coverage: $COVERAGE_RESULT, container: $CONTAINER_RESULT, parity quality: $PARITY_QUALITY_RESULT"
           failed=0
           if [ "$CHANGES_RESULT" != success ] || [ "$WORKFLOW_LINT_RESULT" != success ] || [ "$PIN_DIGEST_RESULT" != success ] || [ "$SHARP_LIBVIPS_RESULT" != success ] || [ "$CONTAINER_RESULT" != success ]; then failed=1; fi
-          # The expected result of the heavy jobs follows from the filter's verdict alone.
-          case "$CODE_CHANGED" in
-            true) expected=success ;;
-            false) expected=skipped ;;
-            *) expected=none; failed=1 ;;
-          esac
-          for result in "$CHECKS_RESULT" "$TESTS_RESULT" "$CONFORMANCE_RESULT" "$INTEGRATION_RESULT" "$COVERAGE_RESULT"; do
+
+          expect_by_flag() {
+            local flag="$1" result="$2" expected
+            case "$flag" in
+              true) expected=success ;;
+              false) expected=skipped ;;
+              *) expected=none; failed=1 ;;
+            esac
             if [ "$result" != "$expected" ]; then failed=1; fi
-          done
+          }
+
+          # checks and tests always run when code changed and skip only on docs-only edits.
+          expect_by_flag "$CODE_CHANGED" "$CHECKS_RESULT"
+          expect_by_flag "$CODE_CHANGED" "$TESTS_RESULT"
+          expect_by_flag "$CONFORMANCE_RUN" "$CONFORMANCE_RESULT"
+          expect_by_flag "$INTEGRATION_RUN" "$INTEGRATION_RESULT"
+          expect_by_flag "$COVERAGE_RUN" "$COVERAGE_RESULT"
+
+          # Fail closed on inconsistent scope flags from `changes`.
+          case "$CODE_CHANGED:$TEST_SCOPE" in
+            true:scoped|true:full|false:none) ;;
+            *) failed=1 ;;
+          esac
+          if [ "$CODE_CHANGED" = false ]; then
+            if [ "$CONFORMANCE_RUN" != false ] || [ "$INTEGRATION_RUN" != false ] || [ "$COVERAGE_RUN" != false ]; then failed=1; fi
+          fi
+          if [ "$COVERAGE_RUN" = true ]; then
+            if [ "$TEST_SCOPE" != full ] || [ "$CONFORMANCE_RUN" != true ] || [ "$INTEGRATION_RUN" != true ]; then failed=1; fi
+          fi
+
           # Parity quality runs when the push or pull request changes a conversion family, and on nothing else.
           quality_expected=skipped
           if [ "$BENCH_CHANGED" = true ]; then quality_expected=success; fi

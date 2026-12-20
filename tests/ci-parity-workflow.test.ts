@@ -604,22 +604,27 @@ describe('the verify gate with the quality job', () => {
     changes?: string;
   }
   function gate(situation: Situation): number {
+    const code = situation.code ?? 'true';
     const result = spawnSync('bash', ['-c', script], {
       encoding: 'utf-8',
       env: {
         ...process.env,
         EVENT_NAME: situation.event ?? 'pull_request',
-        CODE_CHANGED: situation.code ?? 'true',
+        CODE_CHANGED: code,
+        TEST_SCOPE: code === 'false' ? 'none' : 'full',
+        CONFORMANCE_RUN: code,
+        INTEGRATION_RUN: code,
+        COVERAGE_RUN: code,
         BENCH_CHANGED: situation.benchChanged,
         CHANGES_RESULT: situation.changes ?? 'success',
         WORKFLOW_LINT_RESULT: 'success',
         PIN_DIGEST_RESULT: 'success',
         SHARP_LIBVIPS_RESULT: 'success',
-        CHECKS_RESULT: situation.code === 'false' ? 'skipped' : 'success',
-        TESTS_RESULT: situation.code === 'false' ? 'skipped' : 'success',
-        CONFORMANCE_RESULT: situation.code === 'false' ? 'skipped' : 'success',
-        INTEGRATION_RESULT: situation.code === 'false' ? 'skipped' : 'success',
-        COVERAGE_RESULT: situation.code === 'false' ? 'skipped' : 'success',
+        CHECKS_RESULT: code === 'false' ? 'skipped' : 'success',
+        TESTS_RESULT: code === 'false' ? 'skipped' : 'success',
+        CONFORMANCE_RESULT: code === 'false' ? 'skipped' : 'success',
+        INTEGRATION_RESULT: code === 'false' ? 'skipped' : 'success',
+        COVERAGE_RESULT: code === 'false' ? 'skipped' : 'success',
         CONTAINER_RESULT: 'success',
         PARITY_QUALITY_RESULT: situation.quality,
       },

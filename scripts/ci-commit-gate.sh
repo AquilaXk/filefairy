@@ -2,12 +2,14 @@
 # What the deploy workflow asks of a commit and of an image (docs/policy-decisions.md, entry 243): the required check `verify` of CI
 # succeeded for the commit, and the files shipped with an image are those of the commit the image was built from.
 #
-#   ci-commit-gate.sh state <commit>               success | skipped | failure | pending | none: CI for the commit (see `state` below)
+#   ci-commit-gate.sh state <commit> [--full]      success | skipped | failure | pending | none: CI for the commit (see `state` below)
 #   ci-commit-gate.sh wait <commit>                wait until CI for the commit finishes; exit 0 only for success
 #   ci-commit-gate.sh image-commit <repo> <ref>    the commit recorded in the image's revision label (empty for an image without one)
 #   ci-commit-gate.sh verified-by <commit>         the commit whose `verify` success covers the image of <commit>: itself, or a later commit
-#                                                  of the current branch whose image contents are the same (a push that changes only
-#                                                  documentation or tests builds no image, so the fix of a failing test never gets one)
+#                                                  of the current branch whose image contents are the same and whose full CI sweep passed
+#                                                  (a push that changes only documentation or tests builds no image, so a full sweep after
+#                                                  fixing a failing test vouches for the image without letting a narrow scoped test edit
+#                                                  bypass unrelated failures)
 #   ci-commit-gate.sh deploy-commit <web repo> <worker repo> <ref>
 #                                                  what the deploy job checks out: prints commit=<commit the images were built from> and
 #                                                  verified_by=<commit whose CI succeeded>, or exits 1 with the reason
@@ -33,34 +35,51 @@ die() { printf 'ci-commit-gate: %s\n' "$*" >&2; exit 1; }
 need_commit() { [[ "${1:-}" =~ $COMMIT_PATTERN ]] || die "'${1:-}' is not a full 40 character commit"; }
 
 # The state of CI for a commit, from the latest check runs of GitHub Actions (and SonarCloud when posted):
-#   success   `verify` succeeded AND the heavy jobs ran and passed: checks, integration, coverage, every tests (i/n) and
-#             conformance (i/n) job (at least one of each), and SonarCloud Code Analysis (if present) succeeded. `verify` alone
-#             is not enough: for a push that changes documentation only, ci.yml skips every heavy job and `verify` succeeds with
-#             all of them skipped, which says nothing about code.
-#   skipped   `verify` succeeded but a heavy job is missing, skipped or did not succeed
+#   success   `verify` succeeded AND code verification ran and passed in that suite: `checks`, every `tests (i/n)` shard (at least one),
+#             every non-skipped scoped heavy job (`integration`, `coverage`, `conformance (i/n)`), and SonarCloud Code Analysis
+#             (if present) succeeded. With `--full`, every heavy category (`checks`, `tests`, `conformance`, `integration`, `coverage`)
+#             must be present and succeeded with none skipped. `verify` alone is not enough: for a push that changes documentation only,
+#             ci.yml skips `checks` and `tests` and `verify` succeeds with all of them skipped, which says nothing about code.
+#   skipped   `verify` succeeded but required heavy jobs are missing, skipped, or did not succeed
 #   failure   `verify` finished without success, or SonarCloud Code Analysis finished without success
 #   pending   `verify` or SonarCloud Code Analysis has not finished
 #   none      no `verify` run yet
-state() { # state <commit>
-  local commit="$1" url
+state() { # state <commit> [--full]
+  local commit="$1" require_full="false" url
+  if [ "${2:-}" = --full ]; then
+    require_full="true"
+  elif [ -n "${2:-}" ]; then
+    die "state accepts only optional --full, got '${2}'"
+  fi
   need_commit "$commit"
   url="repos/${GITHUB_REPOSITORY:?GITHUB_REPOSITORY}/commits/$commit/check-runs?filter=latest&per_page=100"
-  gh api "$url" | jq -r --arg check "$CHECK_NAME" '
+  gh api "$url" | jq -r --arg check "$CHECK_NAME" --argjson require_full "$require_full" '
     [.check_runs[] | select(.app.slug == "github-actions")] as $runs
     | ($runs | map(select(.name == $check)) | sort_by(.started_at // "9999") | last) as $verify
+    | (if ($verify != null and ($verify.check_suite.id? != null))
+        then [$runs[] | select(.check_suite.id? == $verify.check_suite.id)]
+        else $runs end) as $suite_runs
     | ([.check_runs[] | select(.app.slug == "sonarqubecloud" and .name == "SonarCloud Code Analysis")] | sort_by(.started_at // "9999") | last) as $sonar
-    | ($runs | map(select(.name == "checks" or .name == "integration" or .name == "coverage" or (.name | startswith("tests (")) or (.name | startswith("conformance ("))))) as $heavy
+    | ($suite_runs | map(select(.name == "checks" or (.name | startswith("tests ("))))) as $required_code
+    | ($suite_runs | map(select(.name == "integration" or .name == "coverage" or (.name | startswith("conformance ("))))) as $scoped_heavy
     | if $verify == null then "none"
       elif $verify.status != "completed" then "pending"
       elif $verify.conclusion != "success" then "failure"
       elif $sonar != null and $sonar.status != "completed" then "pending"
       elif $sonar != null and $sonar.conclusion != "success" then "failure"
-      elif ([$heavy[] | select(.name == "checks")] | length) >= 1
-        and ([$heavy[] | select(.name == "integration")] | length) >= 1
-        and ([$heavy[] | select(.name == "coverage")] | length) >= 1
-        and ([$heavy[] | select(.name | startswith("tests ("))] | length) >= 1
-        and ([$heavy[] | select(.name | startswith("conformance ("))] | length) >= 1
-        and ($heavy | all(.status == "completed" and .conclusion == "success")) then "success"
+      elif $require_full then
+        if ([$required_code[] | select(.name == "checks")] | length) >= 1
+          and ([$required_code[] | select(.name | startswith("tests ("))] | length) >= 1
+          and ([$scoped_heavy[] | select(.name == "integration")] | length) >= 1
+          and ([$scoped_heavy[] | select(.name == "coverage")] | length) >= 1
+          and ([$scoped_heavy[] | select(.name | startswith("conformance ("))] | length) >= 1
+          and ($required_code | all(.status == "completed" and .conclusion == "success"))
+          and ($scoped_heavy | all(.status == "completed" and .conclusion == "success")) then "success"
+        else "skipped" end
+      elif ([$required_code[] | select(.name == "checks")] | length) >= 1
+        and ([$required_code[] | select(.name | startswith("tests ("))] | length) >= 1
+        and ($required_code | all(.status == "completed" and .conclusion == "success"))
+        and ($scoped_heavy | all(.status == "completed" and (.conclusion == "success" or .conclusion == "skipped"))) then "success"
       else "skipped" end'
 }
 
@@ -118,14 +137,18 @@ verified_by() { # verified_by <commit>
   local commit="$1" candidate lookups=0
   need_commit "$commit"
   git cat-file -e "$commit^{commit}" 2> /dev/null || die "the commit $commit is not in this clone (fetch with the full history)"
-  # The commit itself first, then the later ones newest first: the first success among the commits with the same image contents is
-  # the one that vouches for the image.
+  # The commit itself first (its own impact-scoped or full CI covers its diff), then later commits newest first: a later
+  # commit with the same image contents vouches for an earlier failed image build only when it passed a full CI sweep.
   while IFS= read -r candidate; do
     [ -n "$candidate" ] || continue
     if [ "$candidate" != "$commit" ] && image_differs "$commit" "$candidate"; then continue; fi
     lookups=$((lookups + 1))
     [ "$lookups" -le "$MAX_LOOKUPS" ] || break
-    if [ "$(state "$candidate")" = success ]; then printf '%s\n' "$candidate"; return 0; fi
+    if [ "$candidate" = "$commit" ]; then
+      if [ "$(state "$candidate")" = success ]; then printf '%s\n' "$candidate"; return 0; fi
+    else
+      if [ "$(state "$candidate" --full)" = success ]; then printf '%s\n' "$candidate"; return 0; fi
+    fi
   done < <(printf '%s\n' "$commit"; git rev-list --first-parent HEAD "^$commit" 2> /dev/null || true)
   return 1
 }
@@ -164,7 +187,7 @@ is_behind() { # is_behind <commit> <other>
 }
 
 case "${1:-}" in
-  state) state "${2:-}" ;;
+  state) state "${2:-}" "${3:-}" ;;
   wait) wait_for "${2:-}" ;;
   image-commit) image_commit "${2:?repo}" "${3:?ref}" ;;
   verified-by) verified_by "${2:-}" ;;

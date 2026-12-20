@@ -1,0 +1,199 @@
+{
+  "schemaVersion": 1,
+  "fullTestShards": 8,
+  "fullPromoteShardThreshold": 7,
+  "docsOnly": {
+    "directories": [
+      "^docs/"
+    ],
+    "markdownPattern": "\\.md$",
+    "markdownInputDirectories": [
+      "^(tests|src|bench|scripts|docker|public)/"
+    ],
+    "generatedCodeDocs": [
+      "^(THIRD_PARTY_NOTICES\\.md|docs/configuration\\.md|docs/configuration\\.example\\.env|docs/licensing\\.md|docs/legal/.*)$"
+    ]
+  },
+  "fullScopePatterns": [
+    "^(package\\.json|package-lock\\.json|tsconfig\\.json|vitest\\.config\\.ts|next\\.config\\.mjs|eslint\\.config\\.mjs|tailwind\\.config\\.ts|postcss\\.config\\.mjs|licenses\\.allow\\.json|\\.nvmrc|sonar-project\\.properties)$",
+    "^(Dockerfile\\.worker|Dockerfile\\.web|docker-compose\\.yml|\\.dockerignore)$",
+    "^(docker|native)/",
+    "^\\.github/workflows/(ci|sharp-libvips)\\.yml$",
+    "^\\.github/actions/(ci-setup|sharp-libvips|test-samples)/",
+    "^\\.github/ci/paths-filter\\.json$",
+    "^scripts/(ci-test-shards|ci-conformance-parts|ci-paths-filter|ci-merge-lcov|build-bundles)\\.mjs$",
+    "^scripts/(install-[^/]*\\.sh$|[^/]*-patches/|vtracer-pixels/|vtracer-notices/|oxipng-notices/|pandoc-notices/|quantizr-pixels/|avifenc/|cjpegli/|lib/djvulibre-gates\\.sh$)",
+    "^src/middleware\\.ts$",
+    "^src/lib/(types|registry[^/]*|conversion-errors|conversion-failure|engine-output|refusal-codes|error-inventory|plan-limits|format-[^/]*)\\.ts$",
+    "^src/lib/(config|workers)/",
+    "^src/lib/conversions/(dispatch|index|route-formats|engine-errors|engine-ids|options-guard|job-time|conversion-warnings|output-check|wasm-import-wrappers)\\.ts$",
+    "^src/lib/security/(process-sandbox|sandbox-launcher[^/]*|sandbox-output|helper-process)\\.ts$",
+    "^src/worker/(index|engines[^/]*|sandbox[^/]*|native-route[^/]*|engine-registry|worker-[^/]*|persisted-output)\\.ts$"
+  ],
+  "barrierHubs": [
+    "src/lib/conversions/dispatch.ts",
+    "src/lib/conversions/index.ts",
+    "src/lib/registry.ts",
+    "src/lib/types.ts",
+    "src/worker/index.ts",
+    "src/worker/engines.ts"
+  ],
+  "domains": [
+    {
+      "name": "integration-tooling",
+      "match": "^(scripts/(ci-run-redis-tests|run-redis-tests)\\.mjs|\\.github/actions/pinned-7zip/)",
+      "testPatterns": [
+        "^tests/(ci-run-redis-tests|ci-workflows|worker-seven-zip-packaging)\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": true
+    },
+    {
+      "name": "ci-tooling",
+      "match": "^(\\.github/(workflows/|actions/|ci/test-durations\\.json$|zizmor\\.yml$|actionlint\\.yaml$|code-smell-baseline\\.json$|FUNDING\\.yml$|ISSUE_TEMPLATE/|DISCUSSION_TEMPLATE/)|scripts/(ci-[^/]*\\.(sh|mjs)$|guard-[^/]*\\.(ts|mjs)$|run-check\\.mjs$|anti-cheat-baseline\\.json$|prefetch-test-samples\\.ts$|worktree-setup\\.sh$|README\\.md$))",
+      "testPatterns": [
+        "^tests/(ci-[^/]*|container-ci-job|regression-corpus-workflow|policy-decisions-numbering|guard-[^/]*|lockfile-and-license-guard|prefetch-test-samples)\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": false
+    },
+    {
+      "name": "sdk",
+      "match": "^(sdk/|scripts/generate-sdk\\.ts$)",
+      "testPatterns": [
+        "^tests/(sdk-[^/]*|filefairy-cli|openapi-[^/]*|ci-pin-digest-check|lockfile-and-license-guard)\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": false
+    },
+    {
+      "name": "docs-site",
+      "match": "^(docs-site/|docs/generated/|scripts/registry-stats\\.ts$)",
+      "testPatterns": [
+        "^tests/(ci-workflows|readme-registry-drift|copy-claims|lockfile-and-license-guard|deep-review-p1-fixes)\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": false
+    },
+    {
+      "name": "generated-docs",
+      "match": "^(THIRD_PARTY_NOTICES\\.md|docs/configuration\\.md|docs/configuration\\.example\\.env|docs/licensing\\.md|scripts/(third-party-notices\\.mjs|lib/spdx-policy\\.mjs|generate-config-docs\\.ts|generate-[^/]*-notices\\.ts)|third_party/)",
+      "testPatterns": [
+        "^tests/(config-docs-drift|config-schema|third-party-notices[^/]*|lockfile-and-license-guard|ci-docs-only-filter|ci-commit-gate|ci-workflows|job-secret-startup)\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": false
+    },
+    {
+      "name": "deploy-ops",
+      "match": "^(deploy/|docker-compose\\.prod\\.yml$|scripts/(boot-[^/]*\\.sh|verify-[^/]*\\.(sh|mjs)|run-canary-probe\\.mjs|redis-backup-[^/]*\\.mjs|check-libreoffice-backports\\.mjs|worker-healthcheck\\.js|ab-base-dependencies\\.sh|fetch-raw-fixtures\\.mjs|generate-golden-corpus\\.ts|generate-parquet-goldens\\.ts|generate-pdf-[^/]*-fixtures\\.ts|run-mutation-check\\.ts|run-endurance-soak\\.ts|realworld-manifest\\.ts|regression-corpus-manifest\\.ts|refresh-disposable-email-domains\\.mjs|measure-redis-queries\\.ts|formula-speed\\.mts|subset-web-font\\.py|capture-[^/]*\\.mjs|check-[^/]*\\.mjs|erase-account\\.ts|backfill-dlq-index\\.ts|set-account-[^/]*\\.ts|confirm-account-email\\.ts|grant-[^/]*\\.ts|cancel-job\\.ts|count-accounts\\.ts|lib/))",
+      "testPatterns": [
+        "^tests/(oci-[^/]*|deploy-[^/]*|compose-[^/]*|docker-compose-[^/]*|redis-backup|operations-alerts|container-ci-job|private-images|ci-workflows|ci-commit-gate|web-font-licenses)\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": false
+    },
+    {
+      "name": "bench",
+      "match": "^(bench/|scripts/bench-in-worker-image\\.sh$)",
+      "testPatterns": [
+        "^tests/(bench-[^/]*|ci-parity-[^/]*|regression-corpus-[^/]*|production-probe-[^/]*|qa-diversity-[^/]*|corpus-[^/]*|parity-audit|realworld-[^/]*)\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": false
+    },
+    {
+      "name": "ui-web-i18n",
+      "match": "^(src/(components|hooks|i18n|types)/|src/app/(?!api/)|src/instrumentation(?:-client)?\\.ts$|src/lib/(i18n|og|dashboard|tools|legal|client-errors)/|src/lib/(theme|sitemap|slug-info-pages|slug-parser|download-blob|download-filename|download-href|display-route|category-words|global-error-copy|public-origin|queue-item-types|queue-session-persistence|part-in-flight|uploaded-source-format|viewer-plan|browser-failure|client-converter|input-modality)\\.ts$|messages/|public/|docs/legal/|e2e/|playwright\\.config\\.ts$)",
+      "testPatterns": [
+        "^tests/(i18n-[^/]*|legal-[^/]*|web-font-licenses|error-inventory|refusal-code-inventory|sitemap[^/]*|realpage-[^/]*|copy-claims|site-review-copy|pricing-page|a11y-[^/]*|frontend-[^/]*)\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": false
+    },
+    {
+      "name": "conversion-graph-bridge",
+      "match": "^(src/lib/queue/graph/node-executor(?:-ops)?\\.ts$|src/lib/jobs/artifact-helpers\\.ts$)",
+      "testPatterns": [
+        "^tests/(named-task[^/]*|graph-[^/]*|job-[^/]*)\\.test\\.ts$"
+      ],
+      "runConformance": true,
+      "runIntegration": true
+    },
+    {
+      "name": "api-auth-queue-storage",
+      "match": "^(src/app/api/|src/lib/(api|api-keys|auth|billing|queue|storage|redis|jobs|signed-urls|presets|watched-sources|metrics|health|edge|capture|security)/|src/lib/capture-options\\.ts$)",
+      "testPatterns": [
+        "^tests/(openapi-route-parity|api-contract-drift|api-request-validation|api|queue-[^/]*|storage-[^/]*|auth-[^/]*|billing-[^/]*|webhook[^/]*|signed-urls[^/]*|watched-sources[^/]*|presets[^/]*)\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": true
+    },
+    {
+      "name": "conversion-archive",
+      "match": "^(src/lib/archive/|src/lib/conversions/(archive[^/]*|bounded-inflate|bzip2[^/]*|crc32|deflate-blocks|lz(ip|o1x|op)|lzma-[^/]*|rpm-[^/]*|rz|sevenzip-reader|xz-format|xz-native|zip-writer|zstd[^/]*)\\.ts$|src/lib/conversions/wasm/xxh64\\.ts$|src/worker/archive-source-extraction\\.ts$)",
+      "testPatterns": [
+        "^tests/.*(?:archive|7z|rar|zip|tar|bzip2|xz|zstd|lzma|lzip|lzop|cab|rpm|rz|alz|arc|ace).*\\.test\\.ts$"
+      ],
+      "runConformance": true,
+      "runIntegration": true
+    },
+    {
+      "name": "conversion-data",
+      "match": "^(src/lib/conversions/(data[^/]*|parquet[^/]*|sqlite[^/]*|dbf[^/]*)\\.ts$|src/lib/(toml|xml)/)",
+      "testPatterns": [
+        "^tests/(data-[^/]*|parquet-[^/]*|sqlite[^/]*|dbf[^/]*|toml[^/]*|xml[^/]*)\\.test\\.ts$"
+      ],
+      "runConformance": true,
+      "runIntegration": true
+    },
+    {
+      "name": "conversion-other",
+      "match": "^(src/lib/conversions/|src/lib/(markdown|text|streaming|edge-ocr)/|src/lib/(subtitle-structure|image-compression|media-options|pdf-postprocess-types|compound-file-kind|utf16-text-signature|type-guards)\\.ts$|src/worker/)",
+      "testPatterns": [],
+      "runConformance": true,
+      "runIntegration": false
+    },
+    {
+      "name": "tests-conformance",
+      "match": "^(tests/registry-engine-conformance\\.test\\.ts|tests/fixtures/raw/variants\\.json|\\.github/ci/conformance-durations\\.json)$",
+      "testPatterns": [
+        "^tests/ci-conformance-parts\\.test\\.ts$"
+      ],
+      "runConformance": true,
+      "runIntegration": false
+    },
+    {
+      "name": "tests-s3-integration",
+      "match": "^tests/s3-(minio-integration|object-client)\\.test\\.ts$",
+      "testPatterns": [
+        "^tests/s3-[^/]*\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": true
+    },
+    {
+      "name": "tests-parquet-integration",
+      "match": "^tests/parquet-writer-conformance\\.test\\.ts$",
+      "testPatterns": [
+        "^tests/parquet-[^/]*\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": true
+    },
+    {
+      "name": "tests-integration",
+      "match": "^(tests/worker-seven-zip-packaging\\.test\\.ts|tests/.*(?:archive|7z|rar).*\\.test\\.ts|tests/.*-redis\\.test\\.ts)$",
+      "testPatterns": [],
+      "runConformance": false,
+      "runIntegration": true
+    },
+    {
+      "name": "tests-unit",
+      "match": "^tests/",
+      "testPatterns": [],
+      "runConformance": false,
+      "runIntegration": false
+    }
+  ]
+}

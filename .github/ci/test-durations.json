@@ -243,6 +243,7 @@
   "tests/ci-parity-families.test.ts": 0.4,
   "tests/ci-parity-policy.test.ts": 0,
   "tests/ci-parity-workflow.test.ts": 1.6,
+  "tests/ci-paths-filter.test.ts": 2.0,
   "tests/ci-run-redis-tests.test.ts": 1,
   "tests/ci-setup-tasks.test.ts": 7,
   "tests/ci-test-shards.test.ts": 2.6,

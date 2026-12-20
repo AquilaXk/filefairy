@@ -3,9 +3,42 @@ name: Browser E2E
 on:
   push:
     branches: [main]
+    paths:
+      - 'src/**'
+      - 'messages/**'
+      - 'public/**'
+      - 'docs/legal/**'
+      - 'e2e/**'
+      - 'playwright.config.ts'
+      - 'next.config.mjs'
+      - 'tailwind.config.ts'
+      - 'postcss.config.mjs'
+      - 'tsconfig.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/build-bundles.mjs'
+      - '.github/workflows/e2e-browser.yml'
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+    paths:
+      - 'src/**'
+      - 'messages/**'
+      - 'public/**'
+      - 'docs/legal/**'
+      - 'e2e/**'
+      - 'playwright.config.ts'
+      - 'next.config.mjs'
+      - 'tailwind.config.ts'
+      - 'postcss.config.mjs'
+      - 'tsconfig.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/build-bundles.mjs'
+      - '.github/workflows/e2e-browser.yml'
+  schedule:
+    # Daily full browser E2E safety sweep at 04:47 UTC.
+    - cron: '47 4 * * *'
   workflow_dispatch:
 
 concurrency:

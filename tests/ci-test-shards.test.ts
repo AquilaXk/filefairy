@@ -85,7 +85,7 @@ describe('the plan of the CI shards', () => {
   const shards = planTestShards(FILES, DURATIONS, CI_SHARDS);
 
   it('uses the shard count of the tests job', () => {
-    expect(ci).toMatch(/shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/);
+    expect(ci).toMatch(/shard: \$\{\{ fromJSON\(needs\.changes\.outputs\.test_shards\) \}\}/);
     expect(shards).toHaveLength(CI_SHARDS);
   });
 

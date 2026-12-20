@@ -101,10 +101,12 @@ describe('concurrency and triggers of ci.yml', () => {
     expect(ci.concurrency?.['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
   });
 
-  it('runs on every push to main, and on a pull request when one is proposed', () => {
+  it('runs on every push to main, on pull requests, on daily full schedule, and by manual dispatch', () => {
     expect(ci.on.push).toEqual({ branches: ['main'] });
     // No label decides a verdict of this workflow, so a label change does not run it again.
     expect(ci.on.pull_request).toEqual({ branches: ['main'], types: ['opened', 'synchronize', 'reopened'] });
+    expect(ci.on.schedule).toEqual([{ cron: '17 4 * * *' }]);
+    expect('workflow_dispatch' in ci.on).toBe(true);
   });
 
   it('reads the repository and nothing else', () => {
@@ -138,8 +140,8 @@ describe('the pull request workflow', () => {
     }
   });
 
-  it('runs the conformance gate in parts and the other suites in duration-balanced shards', () => {
-    expect(ci.jobs.tests.strategy?.matrix?.shard).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  it('runs the conformance gate in parts and the other suites in duration-balanced dynamic shards', () => {
+    expect(ci.jobs.tests.strategy?.matrix?.shard).toBe('${{ fromJSON(needs.changes.outputs.test_shards) }}');
     expect(ci.jobs.conformance.strategy?.matrix?.part).toEqual([1, 2, 3, 4]);
     const run = stepRun(ci, 'tests', 'Run unit and integration tests');
     expect(run).toContain('scripts/ci-test-shards.mjs');
@@ -181,13 +183,17 @@ describe('the pull request workflow', () => {
     // The suites that convert pictures also wait for the libvips build of the worker image.
     for (const name of ['tests', 'conformance']) expect(ci.jobs[name].needs, name).toEqual(['changes', 'sharp-libvips']);
     expect(ci.jobs.coverage.needs).toEqual(['changes', 'tests', 'conformance', 'integration']);
-    for (const name of ['checks', 'tests', 'conformance', 'integration', 'coverage']) {
+    for (const name of ['checks', 'tests']) {
       expect(ci.jobs[name].if, name).toBe("needs.changes.outputs.code == 'true'");
     }
+    expect(ci.jobs.conformance.if).toBe("needs.changes.outputs.conformance_run == 'true'");
+    expect(ci.jobs.integration.if).toBe("needs.changes.outputs.integration_run == 'true'");
+    expect(ci.jobs.coverage.if).toBe("needs.changes.outputs.coverage_run == 'true'");
   });
 
-  it('collects V8 LCOV coverage in every test shard, conformance part, and integration suite and merges all 13 shards in the coverage job', () => {
-    const testShardCount = ci.jobs.tests.strategy?.matrix?.shard?.length ?? 0;
+  it('collects V8 LCOV coverage in every test shard, conformance part, and integration suite on full sweeps and merges all 13 shards in the coverage job', () => {
+    const pathsFilterConfig = JSON.parse(read(path.join(ROOT, '.github', 'ci', 'paths-filter.json'))) as { fullTestShards: number };
+    const testShardCount = pathsFilterConfig.fullTestShards;
     const conformancePartCount = ci.jobs.conformance.strategy?.matrix?.part?.length ?? 0;
     const integrationShardCount = 1;
     const expectedShardCount = testShardCount + conformancePartCount + integrationShardCount;
@@ -197,6 +203,7 @@ describe('the pull request workflow', () => {
     expect(testRun).toContain('--coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"');
     expect(testRun).toContain('mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-tests-$SHARD.info"');
     const testUpload = ci.jobs.tests.steps.find((step) => step.name === 'Upload shard LCOV coverage');
+    expect(testUpload?.if).toBe("needs.changes.outputs.coverage_run == 'true'");
     expect(testUpload?.with?.name).toBe('coverage-shard-tests-${{ matrix.shard }}');
     expect(testUpload?.with?.path).toBe('${{ runner.temp }}/coverage-tests-${{ matrix.shard }}/lcov-tests-${{ matrix.shard }}.info');
     expect(testUpload?.with?.['if-no-files-found']).toBe('error');
@@ -205,6 +212,7 @@ describe('the pull request workflow', () => {
     expect(confRun).toContain('--coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"');
     expect(confRun).toContain('mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_DIR/lcov-conformance-$PART.info"');
     const confUpload = ci.jobs.conformance.steps.find((step) => step.name === 'Upload conformance part LCOV coverage');
+    expect(confUpload?.if).toBe("needs.changes.outputs.coverage_run == 'true'");
     expect(confUpload?.with?.name).toBe('coverage-shard-conformance-${{ matrix.part }}');
     expect(confUpload?.with?.path).toBe('${{ runner.temp }}/coverage-conformance-${{ matrix.part }}/lcov-conformance-${{ matrix.part }}.info');
     expect(confUpload?.with?.['if-no-files-found']).toBe('error');
@@ -212,6 +220,7 @@ describe('the pull request workflow', () => {
     const s3Run = stepRun(ci, 'integration', 'Run the S3 storage tests against the real server');
     expect(s3Run).toContain('--coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"');
     expect(s3Run).toContain('mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-s3.info"');
+    expect(s3Run).toContain('else\n  npx --no-install vitest run tests/s3-minio-integration.test.ts tests/s3-object-client.test.ts\nfi');
     const archiveRun = stepRun(ci, 'integration', 'Run archive tests against pinned 7-Zip');
     expect(archiveRun).toContain('--coverage --coverage.reporter=lcovonly --coverage.reportsDirectory="$COVERAGE_DIR"');
     expect(archiveRun).toContain('mv "$COVERAGE_DIR/lcov.info" "$COVERAGE_PARTS_DIR/lcov-integration-archive.info"');
@@ -225,6 +234,7 @@ describe('the pull request workflow', () => {
     expect(integrationMerge).toContain('--expected 4');
     expect(integrationMerge).toContain('--out "$COVERAGE_OUT_DIR/lcov-integration.info"');
     const integrationUpload = ci.jobs.integration.steps.find((step) => step.name === 'Upload integration LCOV coverage');
+    expect(integrationUpload?.if).toBe("needs.changes.outputs.coverage_run == 'true'");
     expect(integrationUpload?.with?.name).toBe('coverage-shard-integration');
     expect(integrationUpload?.with?.path).toBe('${{ runner.temp }}/coverage-integration/lcov-integration.info');
     expect(integrationUpload?.with?.['if-no-files-found']).toBe('error');
@@ -262,7 +272,7 @@ describe('the pull request workflow', () => {
     expect(sonar.uses).toBe('SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16');
     expect(sonar.with?.args).toBe('-Dsonar.projectVersion=${{ steps.sonar-version.outputs.version }}');
     expect(sonar.env?.SONAR_TOKEN).toBe('${{ secrets.SONAR_TOKEN }}');
-    expect(sonar.if).toBe("github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository");
+    expect(sonar.if).toBe("github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository");
 
     const sonarConfigPath = path.join(ROOT, 'sonar-project.properties');
     expect(existsSync(sonarConfigPath)).toBe(true);
@@ -950,7 +960,7 @@ describe('the S3 test server', () => {
     const steps = ci.jobs[jobName].steps.filter((step) => readers.every((file) => (step.run ?? '').includes(file)));
     expect(steps, 'one step of the integration job runs all of them').toHaveLength(1);
     expect(steps[0].env?.ORACLE_STRICT_MODE).toBe('1');
-    expect(steps[0].run).toMatch(/^npx --no-install vitest run /);
+    expect(steps[0].run).toMatch(/^\s*npx --no-install vitest run /m);
   });
 
   it('caches the image keyed on the pinned digest, only for the jobs that start the server', () => {
@@ -1063,12 +1073,17 @@ describe('the verify gate of ci.yml', () => {
 
   function gate(code: string, results: Partial<Record<JobName, string>>, parity: Record<string, string> = NO_BENCH): number {
     const all = { changes: 'success', 'workflow-lint': 'success', 'pin-digest': 'success', 'sharp-libvips': 'success', checks: 'success', tests: 'success', conformance: 'success', integration: 'success', coverage: 'success', container: 'success', ...results };
+    const defaultScope = code === 'false' ? 'none' : code === 'true' ? 'full' : '';
     const result = spawnSync('bash', ['-c', script], {
       encoding: 'utf-8',
       env: {
         ...process.env,
-        ...parity,
         CODE_CHANGED: code,
+        TEST_SCOPE: defaultScope,
+        CONFORMANCE_RUN: code,
+        INTEGRATION_RUN: code,
+        COVERAGE_RUN: code,
+        ...parity,
         CHANGES_RESULT: all.changes,
         WORKFLOW_LINT_RESULT: all['workflow-lint'],
         PIN_DIGEST_RESULT: all['pin-digest'],
@@ -1088,6 +1103,48 @@ describe('the verify gate of ci.yml', () => {
 
   it.skipIf(skipUnless('bash', bash.status === 0))('passes when every job succeeded', () => {
     expect(gate('true', {})).toBe(0);
+  });
+
+  it.skipIf(skipUnless('bash', bash.status === 0))('passes an impact-scoped run when only out-of-scope heavy jobs were skipped', () => {
+    expect(
+      gate('true', { conformance: 'skipped', integration: 'skipped', coverage: 'skipped' }, {
+        ...NO_BENCH,
+        TEST_SCOPE: 'scoped',
+        CONFORMANCE_RUN: 'false',
+        INTEGRATION_RUN: 'false',
+        COVERAGE_RUN: 'false',
+      })
+    ).toBe(0);
+    expect(
+      gate('true', { conformance: 'skipped', coverage: 'skipped' }, {
+        ...NO_BENCH,
+        TEST_SCOPE: 'scoped',
+        CONFORMANCE_RUN: 'false',
+        INTEGRATION_RUN: 'true',
+        COVERAGE_RUN: 'false',
+      })
+    ).toBe(0);
+  });
+
+  it.skipIf(skipUnless('bash', bash.status === 0))('fails on inconsistent scope flags (e.g. coverage without full scope or conformance on docs-only)', () => {
+    expect(
+      gate('true', { conformance: 'skipped', integration: 'skipped' }, {
+        ...NO_BENCH,
+        TEST_SCOPE: 'scoped',
+        CONFORMANCE_RUN: 'false',
+        INTEGRATION_RUN: 'false',
+        COVERAGE_RUN: 'true',
+      })
+    ).toBe(1);
+    expect(
+      gate('false', { ...skippedHeavy, conformance: 'success' }, {
+        ...NO_BENCH,
+        TEST_SCOPE: 'none',
+        CONFORMANCE_RUN: 'true',
+        INTEGRATION_RUN: 'false',
+        COVERAGE_RUN: 'false',
+      })
+    ).toBe(1);
   });
 
   it.skipIf(skipUnless('bash', bash.status === 0))('passes a documentation-only change whose heavy jobs were skipped', () => {
@@ -1352,5 +1409,23 @@ describe('the production probe workflow', () => {
     expect(decide('schedule', '13 19 * * *', '')).toBe('mode=daily');
     expect(decide('workflow_dispatch', '', 'weekly')).toBe('mode=weekly');
     expect(decide('workflow_dispatch', '', 'daily')).toBe('mode=daily');
+  });
+});
+
+describe('the browser E2E workflow triggers', () => {
+  const pushTrigger = e2e.on.push as { branches: string[]; paths: string[] };
+  const prTrigger = e2e.on.pull_request as { branches: string[]; types: string[]; paths: string[] };
+  const scheduleTrigger = e2e.on.schedule as Array<{ cron: string }>;
+
+  it('scopes push and pull request runs to browser, API, web, i18n, and worker inputs and keeps a daily full schedule and manual dispatch', () => {
+    expect(pushTrigger.branches).toEqual(['main']);
+    expect(prTrigger.branches).toEqual(['main']);
+    expect(prTrigger.types).toEqual(['opened', 'synchronize', 'reopened']);
+    expect(pushTrigger.paths).toEqual(prTrigger.paths);
+    expect(pushTrigger.paths).toEqual(
+      expect.arrayContaining(['src/**', 'messages/**', 'public/**', 'docs/legal/**', 'e2e/**', 'playwright.config.ts', 'package.json', 'package-lock.json', '.github/workflows/e2e-browser.yml'])
+    );
+    expect(scheduleTrigger).toEqual([{ cron: '47 4 * * *' }]);
+    expect('workflow_dispatch' in e2e.on).toBe(true);
   });
 });

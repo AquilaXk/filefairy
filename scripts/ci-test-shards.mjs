@@ -185,7 +185,7 @@ export function mergeReports(durations, reports, testFiles) {
   return Object.fromEntries(Object.entries(merged).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
-function main(argv) {
+async function main(argv) {
   const [first, ...rest] = argv;
   if (first === '--update') {
     if (rest.length === 0) throw new ShardPlanError('--update needs at least one vitest JSON report');
@@ -206,19 +206,46 @@ function main(argv) {
     console.log(`${unrecordedFiles(files, durations).length} of ${files.length} files have no recorded duration`);
     return;
   }
+  const impacted = rest.length === 2 && rest[1] === '--impacted';
   const index = Number(first);
   const count = Number(rest[0]);
-  if (rest.length !== 1 || !Number.isInteger(index) || !Number.isInteger(count) || index < 1 || index > count) {
+  if ((!impacted && rest.length !== 1) || !Number.isInteger(index) || !Number.isInteger(count) || index < 1 || index > count) {
     throw new ShardPlanError(`usage: ci-test-shards.mjs <index> <count>, got ${argv.join(' ')}`);
   }
-  console.log(planTestShards(files, durations, count)[index - 1].files.join('\n'));
+  let targetFiles = files;
+  if (impacted) {
+    const { loadPathsFilterConfig, selectImpactedTests } = await import('./ci-paths-filter.mjs');
+    const changedPaths = readFileSync(0, 'utf8')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (changedPaths.length === 0) {
+      throw new ShardPlanError('impacted mode requires at least one changed path on stdin');
+    }
+    const selection = selectImpactedTests(changedPaths, loadPathsFilterConfig(), {
+      shardedTests: files,
+      durations,
+    });
+    if (selection.testFiles.length === 0) {
+      throw new ShardPlanError(`impacted selection returned no test files (${selection.reason})`);
+    }
+    if (selection.scope === 'full' && count < selection.shardCount) {
+      throw new ShardPlanError(
+        `impacted selection promoted to full (${selection.reason}) requiring ${selection.shardCount} shards, got ${count}`
+      );
+    }
+    targetFiles = selection.testFiles;
+  }
+  const shardFiles = planTestShards(targetFiles, durations, count)[index - 1].files;
+  if (shardFiles.length === 0) {
+    throw new ShardPlanError(`shard ${index}/${count} has no test files to run`);
+  }
+  console.log(shardFiles.join('\n'));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try {
-    main(process.argv.slice(2));
-  } catch (error) {
+  main(process.argv.slice(2)).catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
-  }
+  });
 }
