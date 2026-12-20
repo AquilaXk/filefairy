@@ -36,7 +36,7 @@ import { queueErrorResponse, withQueueErrors } from '@/lib/api/queue-error-respo
 import { withoutEngineTrace } from '@/lib/api/engine-trace';
 import { publicJobFailedReason } from '@/lib/api/typed-failure-response';
 import { maskServerText } from '@/lib/security/server-paths';
-import { validatePageRangeSyntax } from '@/lib/conversions';
+import { validatePageRangeSyntax } from '@/lib/conversions/page-range';
 import { isConversionOptionsObject } from '@/lib/conversions/options-guard';
 import { createProblemDetailsResponse, SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE, serverFault } from '@/lib/api/problem-details';
 import { fileSizeLimitProblem, withinSingleRequest } from '@/lib/api/file-size-limit';

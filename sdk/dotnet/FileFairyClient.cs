@@ -530,15 +530,64 @@ public sealed partial class FileFairyClient : IDisposable
     public Task<JsonElement> ListOcrLanguagesAsync(CancellationToken cancellationToken = default) =>
         JsonRequestAsync(HttpMethod.Get, "/api/v1/ocr/languages", null, null, _timeout, cancellationToken);
 
-    public Task<JsonElement> ListFormatsAsync(string? source = null, string? target = null, CancellationToken cancellationToken = default)
+    public Task<JsonElement> ListFormatsAsync(
+        string? source = null,
+        string? target = null,
+        string? category = null,
+        string? engine = null,
+        CancellationToken cancellationToken = default)
     {
         var path = "/api/formats";
         var query = new List<string>();
+        if (!string.IsNullOrEmpty(category)) query.Add($"category={Uri.EscapeDataString(category)}");
         if (!string.IsNullOrEmpty(source)) query.Add($"source={Uri.EscapeDataString(source)}");
         if (!string.IsNullOrEmpty(target)) query.Add($"target={Uri.EscapeDataString(target)}");
+        if (!string.IsNullOrEmpty(engine)) query.Add($"engine={Uri.EscapeDataString(engine)}");
         if (query.Count > 0) path += "?" + string.Join('&', query);
         return JsonRequestAsync(HttpMethod.Get, path, null, null, _timeout, cancellationToken);
     }
+
+    public async Task<long> GetTusUploadOffsetAsync(string uploadId, CancellationToken cancellationToken = default)
+    {
+        using var res = await SendWithRetryAsync(
+            () =>
+            {
+                var req = CreateAuthorizedRequest(HttpMethod.Head, $"/api/v1/uploads/{Uri.EscapeDataString(uploadId)}");
+                req.Headers.TryAddWithoutValidation("Tus-Resumable", "1.0.0");
+                return req;
+            },
+            retryable: true,
+            _timeout,
+            cancellationToken).ConfigureAwait(false);
+        if ((int)res.StatusCode >= 400)
+        {
+            var errRaw = await res.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            throw CreateApiException(res.StatusCode, errRaw);
+        }
+        var rawOffset = res.Headers.TryGetValues("Upload-Offset", out var offVals)
+            ? (offVals.FirstOrDefault()?.Trim() ?? string.Empty)
+            : string.Empty;
+        if (!long.TryParse(rawOffset, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var offset))
+        {
+            throw new InvalidOperationException($"Invalid Upload-Offset header: {rawOffset}");
+        }
+        return offset;
+    }
+
+    public async Task TerminateTusUploadAsync(string uploadId, CancellationToken cancellationToken = default)
+    {
+        using var req = CreateAuthorizedRequest(HttpMethod.Delete, $"/api/v1/uploads/{Uri.EscapeDataString(uploadId)}");
+        req.Headers.TryAddWithoutValidation("Tus-Resumable", "1.0.0");
+        using var res = await SendWithTimeoutAsync(req, _timeout, cancellationToken).ConfigureAwait(false);
+        if ((int)res.StatusCode >= 400)
+        {
+            var errRaw = await res.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            throw CreateApiException(res.StatusCode, errRaw);
+        }
+    }
+
+    public Task AbortMultipartUploadAsync(string uploadId, CancellationToken cancellationToken = default) =>
+        DeleteRequestAsync($"/api/v1/uploads/direct/{Uri.EscapeDataString(uploadId)}", cancellationToken);
 
     public static SignUrlResult SignUrl(SignUrlParams parameters) => FileFairyCrypto.SignUrl(parameters);
 

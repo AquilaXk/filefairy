@@ -40,11 +40,12 @@ function skipLiteralString(content: string, start: number): number {
   return content.length;
 }
 
+const INLINE_IMAGE_END_RE = /[\0\t\n\f\r ]EI(?=[\0\t\n\f\r ]|$)/g;
+
 /** Index just past the inline image data that follows an ID operator: up to a delimited EI. */
 function skipInlineImage(content: string, start: number): number {
-  const end = /[\0\t\n\f\r ]EI(?=[\0\t\n\f\r ]|$)/g;
-  end.lastIndex = start;
-  const match = end.exec(content);
+  INLINE_IMAGE_END_RE.lastIndex = start;
+  const match = INLINE_IMAGE_END_RE.exec(content);
   return match === null ? content.length : match.index + match[0].length;
 }
 

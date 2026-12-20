@@ -1,23 +1,27 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { cache } from 'react';
 import { headers } from 'next/headers';
-import enMessages from '../../../messages/en.json';
-import koMessages from '../../../messages/ko.json';
-import esMessages from '../../../messages/es.json';
-import deMessages from '../../../messages/de.json';
-import frMessages from '../../../messages/fr.json';
-import { completeMessages } from '@/i18n/messages';
+import { completeMessages, loadMessages } from '@/i18n/messages';
 import { routing } from '@/i18n/routing';
 import { INTL_LOCALE_HEADER } from './middleware';
 import { createFormatter, createTranslator, hasLocale } from './translator';
 import type { AllNamespaceKeys, AppLocale, Formatter, Messages, Translator } from './types';
 
-const RAW_MESSAGES_BY_LOCALE: Readonly<Record<AppLocale, object>> = {
-  en: enMessages,
-  ko: koMessages,
-  es: esMessages,
-  de: deMessages,
-  fr: frMessages,
-};
+const completedMessagesCache = new Map<AppLocale, Messages>();
+
+function resolveMessagesFilePath(locale: AppLocale): string {
+  const fromCwd = path.join(process.cwd(), 'messages', `${locale}.json`);
+  if (fs.existsSync(fromCwd)) return fromCwd;
+  return path.resolve(__dirname, '../../../messages', `${locale}.json`);
+}
+
+function loadMessagesSyncFromDisk(locale: AppLocale): Messages {
+  const parsed = JSON.parse(fs.readFileSync(resolveMessagesFilePath(locale), 'utf8')) as object;
+  const completed = completeMessages(locale, parsed) as Messages;
+  completedMessagesCache.set(locale, completed);
+  return completed;
+}
 
 interface RequestIntlState {
   locale: AppLocale | undefined;
@@ -50,7 +54,9 @@ export function getRequestNowSync(): Date {
 }
 
 export function getMessagesSync(locale: AppLocale): Messages {
-  return completeMessages(locale, RAW_MESSAGES_BY_LOCALE[locale]) as Messages;
+  const cached = completedMessagesCache.get(locale);
+  if (cached !== undefined) return cached;
+  return loadMessagesSyncFromDisk(locale);
 }
 
 export async function getLocale(): Promise<AppLocale> {
@@ -72,7 +78,11 @@ export async function getLocale(): Promise<AppLocale> {
 export async function getMessages(options?: { locale?: string }): Promise<Messages> {
   const requested = options?.locale;
   const locale = hasLocale(routing.locales, requested) ? requested : await getLocale();
-  return getMessagesSync(locale);
+  const cached = completedMessagesCache.get(locale);
+  if (cached !== undefined) return cached;
+  const loaded = (await loadMessages(locale)) as Messages;
+  completedMessagesCache.set(locale, loaded);
+  return loaded;
 }
 
 export async function getTranslations<NestedKey extends AllNamespaceKeys | undefined = undefined>(
@@ -87,7 +97,8 @@ export async function getTranslations<NestedKey extends AllNamespaceKeys | undef
     namespace = namespaceOrOptions.namespace;
   }
   const locale = hasLocale(routing.locales, requestedLocale) ? requestedLocale : await getLocale();
-  return createTranslator({ locale, messages: getMessagesSync(locale), namespace });
+  const messages = await getMessages({ locale });
+  return createTranslator({ locale, messages, namespace });
 }
 
 export async function getFormatter(options?: { locale?: string; timeZone?: string }): Promise<Formatter> {

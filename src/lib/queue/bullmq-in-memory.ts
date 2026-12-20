@@ -340,7 +340,7 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
   private activeIds = new Set<string>();
   private delayedIds: string[] = [];
   private delayTimers = new Map<string, NodeJS.Timeout>();
-  private userJobs = new Map<string, string[]>();
+  private userJobs = new Map<string, Set<string>>();
   private dlq: DlqEntry<T>[] = [];
 
   constructor(name: string) {
@@ -433,9 +433,12 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
 
     const userId = !(data as { transientSyncWait?: unknown })?.transientSyncWait ? ownerOf(data) : undefined;
     if (userId && typeof userId === 'string') {
-      const userList = this.userJobs.get(userId) || [];
-      userList.push(id);
-      this.userJobs.set(userId, userList);
+      let userSet = this.userJobs.get(userId);
+      if (!userSet) {
+        userSet = new Set();
+        this.userJobs.set(userId, userSet);
+      }
+      userSet.add(id);
     }
 
     if (opts.delay && opts.delay > 0) {
@@ -491,9 +494,10 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
     };
   }
 
-  async getJobs(types: JobState[]): Promise<Job<T, R>[]> {
+  async getJobs(types: JobState[], start = 0, end = -1): Promise<Job<T, R>[]> {
     const result: Job<T, R>[] = [];
-    if (types.includes('waiting')) {
+    const typeSet = new Set(types);
+    if (typeSet.has('waiting')) {
       const waiting: Job<T, R>[] = [];
       for (const bucket of this.waitingByTenant.values()) {
         for (let i = bucket.head; i < bucket.ids.length; i++) {
@@ -510,23 +514,25 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
       );
       result.push(...waiting);
     }
-    for (const job of this.jobs.values()) {
-      if (job.state !== 'waiting' && types.includes(job.state)) {
-        result.push(job);
+    if (typeSet.size > (typeSet.has('waiting') ? 1 : 0)) {
+      for (const job of this.jobs.values()) {
+        if (job.state !== 'waiting' && typeSet.has(job.state)) {
+          result.push(job);
+        }
       }
     }
+    if (end >= 0) return result.slice(start, end + 1);
+    if (start > 0) return result.slice(start);
     return result;
   }
 
   private removeUserJob(id: string, userId?: string): void {
     if (!userId) return;
-    const userList = this.userJobs.get(userId);
-    if (userList) {
-      const next = userList.filter((jid) => jid !== id);
-      if (next.length === 0) {
+    const userSet = this.userJobs.get(userId);
+    if (userSet) {
+      userSet.delete(id);
+      if (userSet.size === 0) {
         this.userJobs.delete(userId);
-      } else {
-        this.userJobs.set(userId, next);
       }
     }
   }
@@ -538,17 +544,16 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
     offset: number = 0,
     options: UserJobsOptions = {}
   ): Promise<Job<T, R>[]> {
-    const ids = this.userJobs.get(userId);
-    if (!ids || ids.length === 0) {
+    const userSet = this.userJobs.get(userId);
+    if (!userSet || userSet.size === 0) {
       return [];
     }
     const validStates = states && states.length > 0 ? new Set(states) : null;
     const matching: Job<T, R>[] = [];
-    const staleIds: string[] = [];
-    for (let i = ids.length - 1; i >= 0; i--) {
-      const job = this.jobs.get(ids[i]);
+    for (const id of [...userSet]) {
+      const job = this.jobs.get(id);
       if (!job) {
-        staleIds.push(ids[i]);
+        userSet.delete(id);
         continue;
       }
       const jobData = job.data as { transientSyncWait?: unknown; tag?: unknown } | undefined;
@@ -564,14 +569,8 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
         matching.push(job);
       }
     }
-    if (staleIds.length > 0) {
-      const staleSet = new Set(staleIds);
-      const remaining = ids.filter((id) => !staleSet.has(id));
-      if (remaining.length === 0) {
-        this.userJobs.delete(userId);
-      } else {
-        this.userJobs.set(userId, remaining);
-      }
+    if (userSet.size === 0) {
+      this.userJobs.delete(userId);
     }
     matching.sort((a, b) => {
       const dt = b.timestamp - a.timestamp;
@@ -590,12 +589,12 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
     options: UserJobsOptions = {}
   ): Promise<number> {
     if (cap <= 0) return 0;
-    const ids = this.userJobs.get(userId);
-    if (!ids || ids.length === 0) return 0;
+    const userSet = this.userJobs.get(userId);
+    if (!userSet || userSet.size === 0) return 0;
     const validStates = states && states.length > 0 ? new Set(states) : null;
     let count = 0;
-    for (let i = ids.length - 1; i >= 0; i--) {
-      const job = this.jobs.get(ids[i]);
+    for (const id of userSet) {
+      const job = this.jobs.get(id);
       if (!job) continue;
       if ((!validStates || validStates.has(job.state)) && !(options.excludeGraphNodes && isGraphNode(job)) && !(job.data as { transientSyncWait?: unknown } | undefined)?.transientSyncWait) {
         count += 1;
@@ -854,7 +853,8 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
   async forgetUser(userId: string, processed: ReadonlySet<string>): Promise<string[]> {
     const ids = [...(this.userJobs.get(userId) ?? [])];
     const left = ids.filter((id) => !processed.has(id) || this.jobs.get(id)?.state === 'active');
-    for (const id of ids) if (!left.includes(id) && ownerOf(this.jobs.get(id)?.data) === userId) await this.remove(id);
+    const leftSet = new Set(left);
+    for (const id of ids) if (!leftSet.has(id) && ownerOf(this.jobs.get(id)?.data) === userId) await this.remove(id);
     this.dlq = this.dlq.filter((entry) => ownerOf(entry.data) !== userId || !(processed.has(entry.jobId) || !this.jobs.has(entry.jobId)));
     if (left.length === 0) this.userJobs.delete(userId);
     return left;

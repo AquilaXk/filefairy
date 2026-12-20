@@ -1,74 +1,38 @@
 #!/usr/bin/env node
 /**
  * Runs all Redis-backed Vitest suites serially against the shared Redis database:
- * 1) One `vitest run --no-file-parallelism` invocation for all 52 full-file Redis suites
- *    (eliminating 51 Vitest cold starts while preserving strict file-level serial isolation).
+ * 1) One `vitest run --no-file-parallelism` invocation for all auto-discovered full-file Redis suites
+ *    (eliminating redundant Vitest cold starts while preserving strict file-level serial isolation).
  * 2) One `vitest run` invocation per `-t`-filtered Redis suite.
  *
+ * Full-file Redis suites are discovered automatically from `tests/**\/*.test.ts` (matching either
+ * `*-redis.test.ts` / `*.redis.test.ts` naming or `REDIS_URL`-gated describe/it blocks) plus the small
+ * set of dual-mode suites that also exercise Redis when `REDIS_URL` is configured.
  * `tests/redis-suites-registered.test.ts` imports `REDIS_TEST_SUITES` and
- * `FILTERED_REDIS_TEST_SUITES` from this file to enforce that every `REDIS_URL`-gated suite
- * under `tests/` is registered here.
+ * `FILTERED_REDIS_TEST_SUITES` from this file to enforce coverage.
  */
 
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const REDIS_TEST_SUITES = [
-  'tests/job-lifecycle-redis.test.ts',
-  'tests/job-graph-redis-e2e.test.ts',
-  'tests/byos-secret-sealing-redis.test.ts',
-  'tests/job-failure-redis.test.ts',
-  'tests/result-retention-redis.test.ts',
-  'tests/graph-scheduler-corrupt-state.test.ts',
-  'tests/redis-first-command-redis.test.ts',
-  'tests/quota-accounting-redis.test.ts',
-  'tests/credit-ledger-redis.test.ts',
-  'tests/promo-credits-redis.test.ts',
-  'tests/grant-event-credits.test.ts',
-  'tests/queue-lists-redis.test.ts',
-  'tests/queue-oldest-waiting-redis.test.ts',
-  'tests/job-record-retention-redis.test.ts',
-  'tests/erase-account.test.ts',
-  'tests/auth-token-store-redis.test.ts',
-  'tests/mail-budget-redis.test.ts',
-  'tests/webhook-rotated-secret-jobs.test.ts',
-  'tests/webhook-outbox-redis.test.ts',
-  'tests/account-file-history-redis.test.ts',
-  'tests/graph-user-index-redis.test.ts',
-  'tests/graph-ended-node-jobs-redis.test.ts',
-  'tests/graph-output-history-redis.test.ts',
-  'tests/webhook-dlq-index-redis.test.ts',
-  'tests/credentials-vault-index-redis.test.ts',
-  'tests/user-job-list-redis.test.ts',
-  'tests/retention-availability-batch-redis.test.ts',
-  'tests/webhook-rotate-authorization.test.ts',
-  'tests/webhook-secret-sealing.test.ts',
-  'tests/erase-account-completeness.test.ts',
-  'tests/credentials-vault-listing-redis.test.ts',
-  'tests/webhook-dlq-page-fill-redis.test.ts',
-  'tests/ended-jobs-scan-redis.test.ts',
-  'tests/redis-query-paths-redis.test.ts',
-  'tests/dead-letter-index-redis.test.ts',
-  'tests/billing-subscription-store.test.ts',
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TESTS_DIR = path.join(REPO_ROOT, 'tests');
+
+const GATE_FIXTURE_FILES = new Set([
+  'tests/redis-suites-registered.test.ts',
+  'tests/guard-anti-cheat-rules.test.ts',
+]);
+
+/** Dual-mode suites that run without a `REDIS_URL` skip gate but also execute Redis paths when `REDIS_URL` is set. */
+const DUAL_MODE_REDIS_SUITES = [
   'tests/billing-erasure.test.ts',
-  'tests/named-task-jobs.test.ts',
-  'tests/adversarial-queue-storage-queries.test.ts',
-  'tests/password-hash-iterations.test.ts',
-  'tests/unverified-account-purge.test.ts',
+  'tests/billing-subscription-store.test.ts',
   'tests/count-accounts.test.ts',
   'tests/leader-lock-renew.test.ts',
-  'tests/credentials-vault-limit-redis.test.ts',
-  'tests/sftp-host-key-store-redis.test.ts',
-  'tests/tool-job-store-redis.test.ts',
-  'tests/api-key-limit-redis.test.ts',
-  'tests/queue-evalsha-redis.test.ts',
-  'tests/daily-activity-redis.test.ts',
-  'tests/wait-for-job-failure-fidelity.test.ts',
-  'tests/watched-sources-api.test.ts',
-  'tests/presets-store-redis.test.ts',
-  'tests/part-admission-redis.test.ts',
-  'tests/tenant-fair-queue-redis.test.ts',
+  'tests/named-task-jobs.test.ts',
+  'tests/unverified-account-purge.test.ts',
 ];
 
 export const FILTERED_REDIS_TEST_SUITES = [
@@ -81,6 +45,74 @@ export const FILTERED_REDIS_TEST_SUITES = [
     pattern: '2\\. Real Redis Priority ZSET',
   },
 ];
+
+const FILTERED_SUITE_FILES = new Set(FILTERED_REDIS_TEST_SUITES.map((entry) => entry.file));
+const REDIS_SUITE_NAME_RE = /(?:^|\/)[^/]+[-.]redis\.test\.ts$/;
+const REDIS_URL_REF = String.raw`(?:process\.env\.)?REDIS_URL`;
+const DIRECT_REDIS_GATE = new RegExp(
+  [
+    String.raw`\bskipIf\(\s*!\s*(?:${REDIS_URL_REF}|Boolean\(\s*${REDIS_URL_REF}\s*\))\s*\)`,
+    String.raw`\brunIf\(\s*(?:(?:!!\s*)?${REDIS_URL_REF}|Boolean\(\s*${REDIS_URL_REF}\s*\))\s*\)`,
+  ].join('|')
+);
+const POSITIVE_ALIAS_DECL = new RegExp(
+  String.raw`\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:(?:!!\s*)?process\.env\.REDIS_URL|Boolean\(\s*${REDIS_URL_REF}\s*\))\s*;`,
+  'g'
+);
+const NEGATED_ALIAS_DECL = new RegExp(
+  String.raw`\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*!\s*(?:${REDIS_URL_REF}|Boolean\(\s*${REDIS_URL_REF}\s*\))\s*;`,
+  'g'
+);
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasRedisModeGate(source) {
+  if (DIRECT_REDIS_GATE.test(source)) return true;
+  for (const match of source.matchAll(POSITIVE_ALIAS_DECL)) {
+    const id = escapeRegex(match[1]);
+    const positiveGate = new RegExp(
+      String.raw`\bskipIf\(\s*!\s*(?:${id}|Boolean\(\s*${id}\s*\))\s*\)|\brunIf\(\s*(?:(?:!!\s*)?${id}|Boolean\(\s*${id}\s*\))\s*\)`
+    );
+    if (positiveGate.test(source)) return true;
+  }
+  for (const match of source.matchAll(NEGATED_ALIAS_DECL)) {
+    const id = escapeRegex(match[1]);
+    const negatedGate = new RegExp(String.raw`\bskipIf\(\s*${id}\s*\)|\brunIf\(\s*!\s*${id}\s*\)`);
+    if (negatedGate.test(source)) return true;
+  }
+  return false;
+}
+
+/** Auto-discovers all full-file Redis test suites under `testsDir`. */
+export function discoverRedisTestSuites(testsDir = TESTS_DIR, repoRoot = REPO_ROOT) {
+  const discovered = new Set();
+  for (const rel of DUAL_MODE_REDIS_SUITES) {
+    if (fs.existsSync(path.join(repoRoot, rel))) {
+      discovered.add(rel);
+    }
+  }
+  const walk = (current) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith('.test.ts')) continue;
+      const relative = path.relative(repoRoot, full).split(path.sep).join('/');
+      if (GATE_FIXTURE_FILES.has(relative) || FILTERED_SUITE_FILES.has(relative)) continue;
+      if (REDIS_SUITE_NAME_RE.test(relative) || hasRedisModeGate(fs.readFileSync(full, 'utf8'))) {
+        discovered.add(relative);
+      }
+    }
+  };
+  if (fs.existsSync(testsDir)) walk(testsDir);
+  return [...discovered].sort();
+}
+
+export const REDIS_TEST_SUITES = discoverRedisTestSuites();
 
 export const ALL_REGISTERED_REDIS_SUITES = [
   ...REDIS_TEST_SUITES,

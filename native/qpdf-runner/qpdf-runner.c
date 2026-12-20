@@ -94,6 +94,8 @@ enum { CONFINE_ENABLED = 1, CONFINE_REQUIRED = 2 };
 #define MAX_OUTPUT_BYTES (1ull << 30)
 #define MAX_ARGS 4096
 #define READ_CHUNK_BYTES (64u * 1024)
+#define DRAIN_MAX_CHUNKS_PER_TURN 8
+#define REPLY_QUEUE_REUSE_MAX_BYTES (64u * 1024)
 /* After the first process of a job has exited, the job gets this long to close its standard streams before they are closed for it. */
 #define EXIT_GRACE_MS 1000
 #define SETUP_EXIT_STATUS 125
@@ -341,7 +343,12 @@ static bool flush_replies(void) {
     reply_offset += (size_t)n;
   }
   if (reply_queue.len > 0) {
-    bytes_release(&reply_queue);
+    if (reply_queue.cap <= REPLY_QUEUE_REUSE_MAX_BYTES) {
+      explicit_bzero(reply_queue.data, reply_queue.len);
+      reply_queue.len = 0;
+    } else {
+      bytes_release(&reply_queue);
+    }
     reply_offset = 0;
   }
   return true;
@@ -837,25 +844,31 @@ static void control_feed(const uint8_t *data, size_t n) {
  * Job output and completion
  * ------------------------------------------------------------------------------------------------------------------------ */
 
-static void drain(Job *j, int *fd, Bytes *into) {
-  while (*fd >= 0) {
+/* Reads up to DRAIN_MAX_CHUNKS_PER_TURN chunks per poll turn so one noisy job cannot starve FRAME_CANCEL or sibling jobs.
+   Returns the maximum single-read byte count written into read_scratch so the caller wipes only the touched prefix. */
+static size_t drain(Job *j, int *fd, Bytes *into) {
+  size_t max_read = 0;
+  for (int chunks = 0; *fd >= 0 && chunks < DRAIN_MAX_CHUNKS_PER_TURN; ) {
     ssize_t n = read(*fd, read_scratch.data, READ_CHUNK_BYTES);
     if (n < 0) {
       if (errno == EINTR) continue;
-      if (errno == EAGAIN) return;
+      if (errno == EAGAIN) return max_read;
       close_fd(fd);
-      return;
+      return max_read;
     }
     if (n == 0) {
       close_fd(fd);
-      return;
+      return max_read;
     }
+    chunks++;
+    if ((size_t)n > max_read) max_read = (size_t)n;
     if (j->kill_reason == 0 && (uint64_t)(j->out.len + j->err.len) + (uint64_t)n > j->max_output && j->max_output > 0) {
       kill_job(j, KIND_OUTPUT_LIMIT);
     }
     if (j->kill_reason != 0) continue; /* a killed job's output is read and dropped so that its pipes close */
     bytes_append(into, read_scratch.data, (size_t)n);
   }
+  return max_read;
 }
 
 /* Ends a job: whatever its first process left running is killed (a process that closed the streams and stayed would be an orphan of nobody),
@@ -999,8 +1012,8 @@ static void serve(int signal_fd) {
       for (int i = 2; i < out_index; i++) {
         if (fds[i].revents & (POLLIN | POLLHUP | POLLERR)) {
           Job *j = owner[i];
-          drain(j, which[i], which[i] == &j->out_fd ? &j->out : &j->err);
-          explicit_bzero(read_scratch.data, READ_CHUNK_BYTES);
+          size_t touched = drain(j, which[i], which[i] == &j->out_fd ? &j->out : &j->err);
+          if (touched > 0) explicit_bzero(read_scratch.data, touched);
         }
       }
     }

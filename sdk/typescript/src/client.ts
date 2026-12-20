@@ -5,7 +5,51 @@ export type Schemas = components['schemas'];
 export type ConversionOptions = Schemas['ConversionOptions'];
 export type ConversionResponse = Schemas['ConversionResponse'];
 export type JobDetails = Schemas['JobDetails'];
+export type JobSummary = Schemas['JobSummary'];
 export type ProblemDetails = Schemas['ProblemDetails'];
+export type ListJobsResponse = paths['/api/v1/jobs']['get']['responses'][200]['content']['application/json'];
+export type CancelJobResponse = paths['/api/v1/jobs/{id}']['delete']['responses'][200]['content']['application/json'];
+export type ArchiveInspectResponse = Schemas['ArchiveInspectResponse'];
+export type OcrLanguageEntry = Schemas['OcrLanguageEntry'];
+export type OcrLanguagesResponse = Schemas['OcrLanguagesResponse'];
+export type FormatsResponse = Schemas['FormatsResponse'];
+export type FormatsQuery = NonNullable<paths['/api/formats']['get']['parameters']['query']>;
+export type Preset = Schemas['Preset'];
+export type PresetCreateRequest = Schemas['PresetCreateRequest'];
+export type PresetUpdateRequest = Schemas['PresetUpdateRequest'];
+export type ListPresetsResponse = paths['/api/v1/presets']['get']['responses'][200]['content']['application/json'];
+export type PresetResponse = paths['/api/v1/presets/{id}']['get']['responses'][200]['content']['application/json'];
+export type WatchedSource = Schemas['WatchedSource'];
+export type WatchedSourceCreateRequest = Schemas['WatchedSourceCreateRequest'];
+export type WatchedSourceUpdateRequest = Schemas['WatchedSourceUpdateRequest'];
+export type WatchedSourcePollResult = Schemas['WatchedSourcePollResult'];
+export type ListWatchedSourcesResponse = paths['/api/v1/watched-sources']['get']['responses'][200]['content']['application/json'];
+export type WatchedSourceResponse = paths['/api/v1/watched-sources/{id}']['get']['responses'][200]['content']['application/json'];
+export type SignedUrlBase = Schemas['SignedUrlBase'];
+export type SignedUrlCreateRequest = Schemas['SignedUrlCreateRequest'];
+export type ListSignedUrlsResponse = paths['/api/v1/signed-urls']['get']['responses'][200]['content']['application/json'];
+export type CreateSignedUrlResponse = paths['/api/v1/signed-urls']['post']['responses'][201]['content']['application/json'];
+export type GetSignedUrlResponse = paths['/api/v1/signed-urls/{id}']['get']['responses'][200]['content']['application/json'];
+export type SandboxHashEntry = Schemas['SandboxHashEntry'];
+export type SandboxHashCreateRequest = Schemas['SandboxHashCreateRequest'];
+export type ListSandboxHashesResponse = paths['/api/v1/sandbox/hashes']['get']['responses'][200]['content']['application/json'];
+export type RegisterSandboxHashResponse = paths['/api/v1/sandbox/hashes']['post']['responses'][201]['content']['application/json'];
+export type CreateStorageCredentialResponse = paths['/api/v1/storage/credentials']['post']['responses'][201]['content']['application/json'];
+export type StorageCredentialSummary = {
+  id?: string;
+  userId?: string;
+  credentialRef?: string;
+  providerType?: string;
+  name?: string;
+  createdAt?: number;
+  expiresAt?: number;
+};
+export type ListStorageCredentialsResponse = {
+  success?: boolean;
+  credentials: StorageCredentialSummary[];
+};
+export type WebhookSecretRotateRequest = Schemas['WebhookSecretRotateRequest'];
+export type WebhookSecretRotateResponse = Schemas['WebhookSecretRotateResponse'];
 
 export const DEFAULT_BASE_URL = 'https://convert.aquilaxk.site';
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -357,12 +401,7 @@ export class FileFairyClient {
   }
 
   /** Lists asynchronous conversion jobs and graphs of the authenticated user. */
-  async listJobs(params: { status?: string; limit?: number; tag?: string; cursor?: string } = {}): Promise<{
-    jobs?: JobDetails[];
-    count?: number;
-    nextCursor?: string | null;
-    hasMore?: boolean;
-  }> {
+  async listJobs(params: { status?: string; limit?: number; tag?: string; cursor?: string } = {}): Promise<ListJobsResponse> {
     const query: { status?: string; limit?: number; tag?: string; cursor?: string } = {};
     if (params.status !== undefined) query.status = params.status;
     if (params.limit !== undefined) query.limit = params.limit;
@@ -370,23 +409,28 @@ export class FileFairyClient {
     if (params.cursor !== undefined) query.cursor = params.cursor;
     const { data, error, response } = await this.api.GET('/api/v1/jobs', { params: { query } });
     if (data === undefined) throw new FileFairyApiError(response.status, error as ProblemDetails | undefined);
-    return data as { jobs?: JobDetails[]; count?: number; nextCursor?: string | null; hasMore?: boolean };
+    return data;
   }
 
   /** Cancels a waiting, delayed, or active conversion job and rolls back reserved quota units. */
-  async cancelJob(jobId: string): Promise<{ jobId?: string; status?: string; message?: string }> {
+  async cancelJob(jobId: string): Promise<CancelJobResponse> {
     const { data, error, response } = await this.api.DELETE('/api/v1/jobs/{id}', { params: { path: { id: jobId } } });
     if (data === undefined) throw new FileFairyApiError(response.status, error as ProblemDetails | undefined);
-    return data as { jobId?: string; status?: string; message?: string };
+    return data;
   }
 
   /** Rotates the webhook signing secret for an endpoint or API key with dual-signature grace period support. */
   async rotateWebhookSecret(
-    params: Schemas['WebhookSecretRotateRequest'] & { idempotencyKey?: string }
-  ): Promise<Schemas['WebhookSecretRotateResponse']> {
+    params: WebhookSecretRotateRequest & { idempotencyKey?: string }
+  ): Promise<WebhookSecretRotateResponse> {
     const { idempotencyKey, ...body } = params;
     const resolvedKey = this.resolveIdempotencyKey(idempotencyKey);
-    return (await this.jsonRequest('POST', '/api/v1/webhooks/secrets/rotate', body as Record<string, unknown>, resolvedKey)) as Schemas['WebhookSecretRotateResponse'];
+    return this.jsonRequest<WebhookSecretRotateResponse>(
+      'POST',
+      '/api/v1/webhooks/secrets/rotate',
+      body as Record<string, unknown>,
+      resolvedKey,
+    );
   }
 
   /** Waits server-side via `GET /api/v1/jobs/{id}/wait`; returns terminal job state (200) or `{ timedOut: true }` (202). */
@@ -601,6 +645,56 @@ export class FileFairyClient {
     return { uploadId, storageKey, location };
   }
 
+  /** Queries the current received byte offset of a resumable TUS upload via `HEAD /api/v1/uploads/{id}`. */
+  async getTusUploadOffset(uploadId: string): Promise<{ offset: number; length?: number }> {
+    const res = await this.fetchWithRetry(
+      new URL(`/api/v1/uploads/${encodeURIComponent(uploadId)}`, this.baseUrl),
+      {
+        method: 'HEAD',
+        headers: {
+          Authorization: this.authorization,
+          'Tus-Resumable': '1.0.0',
+        },
+      },
+      { retryable: true, retryStatuses: RETRYABLE_NO_CONFLICT_STATUSES },
+    );
+    if (!res.ok) {
+      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
+      throw new FileFairyApiError(res.status, problem);
+    }
+    const rawOffset = res.headers.get('Upload-Offset')?.trim() ?? '';
+    if (!/^\d+$/.test(rawOffset)) {
+      throw new Error(`Invalid Upload-Offset header: ${JSON.stringify(rawOffset)}`);
+    }
+    const rawLength = res.headers.get('Upload-Length')?.trim();
+    const length = rawLength !== undefined && /^\d+$/.test(rawLength) ? Number(rawLength) : undefined;
+    return { offset: Number(rawOffset), ...(length !== undefined ? { length } : {}) };
+  }
+
+  /** Terminates a resumable TUS upload session and discards partial data via `DELETE /api/v1/uploads/{id}`. */
+  async terminateTusUpload(uploadId: string): Promise<void> {
+    const res = await this.fetchWithRetry(
+      new URL(`/api/v1/uploads/${encodeURIComponent(uploadId)}`, this.baseUrl),
+      {
+        method: 'DELETE',
+        headers: {
+          Authorization: this.authorization,
+          'Tus-Resumable': '1.0.0',
+        },
+      },
+      { retryable: true, retryStatuses: RETRYABLE_NO_CONFLICT_STATUSES },
+    );
+    if (!res.ok) {
+      const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
+      throw new FileFairyApiError(res.status, problem);
+    }
+  }
+
+  /** Aborts a direct multipart upload session and deletes its uploaded parts via `DELETE /api/v1/uploads/direct/{id}`. */
+  async abortMultipartUpload(uploadId: string): Promise<void> {
+    return this.deleteRequest(`/api/v1/uploads/direct/${encodeURIComponent(uploadId)}`);
+  }
+
   private async presignMultipartPart(uploadId: string, key: string | undefined, partNumber: number): Promise<string> {
     const presignRes = await this.fetchWithRetry(
       new URL('/api/v1/uploads?action=presign', this.baseUrl),
@@ -770,7 +864,7 @@ export class FileFairyClient {
   /** Inspects archive structure and encryption without unpacking. */
   async inspectArchive(
     params: { file?: Blob; storageKey?: string; filename?: string; password?: string },
-  ): Promise<Record<string, unknown>> {
+  ): Promise<ArchiveInspectResponse> {
     let res: Response;
     if (params.file) {
       const formData = new FormData();
@@ -809,7 +903,7 @@ export class FileFairyClient {
       const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(res.status, problem);
     }
-    return (await res.json()) as Record<string, unknown>;
+    return (await res.json()) as ArchiveInspectResponse;
   }
 
   /** Registers encrypted storage credentials. */
@@ -819,22 +913,15 @@ export class FileFairyClient {
     name?: string;
     ttlSeconds?: number;
     idempotencyKey?: string;
-  }): Promise<{ credentialRef: string; providerType: string; name?: string; expiresAt?: number }> {
+  }): Promise<CreateStorageCredentialResponse> {
     const { idempotencyKey, ...body } = params;
     const resolvedKey = this.resolveIdempotencyKey(idempotencyKey);
-    return (await this.jsonRequest('POST', '/api/v1/storage/credentials', body, resolvedKey)) as {
-      credentialRef: string;
-      providerType: string;
-      name?: string;
-      expiresAt?: number;
-    };
+    return this.jsonRequest<CreateStorageCredentialResponse>('POST', '/api/v1/storage/credentials', body, resolvedKey);
   }
 
   /** Lists registered storage credentials (references only). */
-  async listCredentials(): Promise<{ credentials: Array<Record<string, unknown>> }> {
-    return (await this.jsonRequest('GET', '/api/v1/storage/credentials')) as {
-      credentials: Array<Record<string, unknown>>;
-    };
+  async listCredentials(): Promise<ListStorageCredentialsResponse> {
+    return this.jsonRequest<ListStorageCredentialsResponse>('GET', '/api/v1/storage/credentials');
   }
 
   /** Deletes registered storage credentials by reference. */
@@ -843,24 +930,30 @@ export class FileFairyClient {
   }
 
   /** Creates a reusable conversion or tasks preset. */
-  async createPreset(params: Record<string, unknown>, options?: { idempotencyKey?: string }): Promise<Record<string, unknown>> {
+  async createPreset(
+    params: PresetCreateRequest | Record<string, unknown>,
+    options?: { idempotencyKey?: string },
+  ): Promise<PresetResponse> {
     const resolvedKey = this.resolveIdempotencyKey(options?.idempotencyKey);
-    return this.jsonRequest('POST', '/api/v1/presets', params, resolvedKey);
+    return this.jsonRequest<PresetResponse>('POST', '/api/v1/presets', params as Record<string, unknown>, resolvedKey);
   }
 
   /** Lists presets owned by the caller. */
-  async listPresets(): Promise<Record<string, unknown>> {
-    return this.jsonRequest('GET', '/api/v1/presets');
+  async listPresets(): Promise<ListPresetsResponse> {
+    return this.jsonRequest<ListPresetsResponse>('GET', '/api/v1/presets');
   }
 
   /** Fetches a preset by identifier. */
-  async getPreset(id: string): Promise<Record<string, unknown>> {
-    return this.jsonRequest('GET', `/api/v1/presets/${encodeURIComponent(id)}`);
+  async getPreset(id: string): Promise<PresetResponse> {
+    return this.jsonRequest<PresetResponse>('GET', `/api/v1/presets/${encodeURIComponent(id)}`);
   }
 
   /** Updates a saved preset by identifier. */
-  async updatePreset(id: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.jsonRequest('PATCH', `/api/v1/presets/${encodeURIComponent(id)}`, params);
+  async updatePreset(
+    id: string,
+    params: PresetUpdateRequest | Record<string, unknown>,
+  ): Promise<PresetResponse> {
+    return this.jsonRequest<PresetResponse>('PATCH', `/api/v1/presets/${encodeURIComponent(id)}`, params as Record<string, unknown>);
   }
 
   /** Deletes a preset by identifier. */
@@ -869,24 +962,39 @@ export class FileFairyClient {
   }
 
   /** Creates a watched storage source. */
-  async createWatchedSource(params: Record<string, unknown>, options?: { idempotencyKey?: string }): Promise<Record<string, unknown>> {
+  async createWatchedSource(
+    params: WatchedSourceCreateRequest | Record<string, unknown>,
+    options?: { idempotencyKey?: string },
+  ): Promise<WatchedSourceResponse> {
     const resolvedKey = this.resolveIdempotencyKey(options?.idempotencyKey);
-    return this.jsonRequest('POST', '/api/v1/watched-sources', params, resolvedKey);
+    return this.jsonRequest<WatchedSourceResponse>(
+      'POST',
+      '/api/v1/watched-sources',
+      params as Record<string, unknown>,
+      resolvedKey,
+    );
   }
 
   /** Lists watched storage sources owned by the caller. */
-  async listWatchedSources(): Promise<Record<string, unknown>> {
-    return this.jsonRequest('GET', '/api/v1/watched-sources');
+  async listWatchedSources(): Promise<ListWatchedSourcesResponse> {
+    return this.jsonRequest<ListWatchedSourcesResponse>('GET', '/api/v1/watched-sources');
   }
 
   /** Fetches a watched storage source by identifier. */
-  async getWatchedSource(id: string): Promise<Record<string, unknown>> {
-    return this.jsonRequest('GET', `/api/v1/watched-sources/${encodeURIComponent(id)}`);
+  async getWatchedSource(id: string): Promise<WatchedSourceResponse> {
+    return this.jsonRequest<WatchedSourceResponse>('GET', `/api/v1/watched-sources/${encodeURIComponent(id)}`);
   }
 
   /** Updates a watched storage source by identifier. */
-  async updateWatchedSource(id: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.jsonRequest('PATCH', `/api/v1/watched-sources/${encodeURIComponent(id)}`, params);
+  async updateWatchedSource(
+    id: string,
+    params: WatchedSourceUpdateRequest | Record<string, unknown>,
+  ): Promise<WatchedSourceResponse> {
+    return this.jsonRequest<WatchedSourceResponse>(
+      'PATCH',
+      `/api/v1/watched-sources/${encodeURIComponent(id)}`,
+      params as Record<string, unknown>,
+    );
   }
 
   /** Deletes a watched storage source by identifier. */
@@ -895,25 +1003,32 @@ export class FileFairyClient {
   }
 
   /** Triggers one bounded immediate poll for a watched source. */
-  async pollWatchedSource(id: string): Promise<Record<string, unknown>> {
-    return this.jsonRequest('POST', `/api/v1/watched-sources/${encodeURIComponent(id)}/poll`);
+  async pollWatchedSource(id: string): Promise<WatchedSourcePollResult> {
+    return this.jsonRequest<WatchedSourcePollResult>('POST', `/api/v1/watched-sources/${encodeURIComponent(id)}/poll`);
   }
 
   /** Lists signed URL bases owned by the caller. */
-  async listSignedUrls(): Promise<Record<string, unknown>> {
-    return this.jsonRequest('GET', '/api/v1/signed-urls');
+  async listSignedUrls(): Promise<ListSignedUrlsResponse> {
+    return this.jsonRequest<ListSignedUrlsResponse>('GET', '/api/v1/signed-urls');
+  }
+
+  /** Fetches a signed URL base by identifier. */
+  async getSignedUrl(id: string): Promise<GetSignedUrlResponse> {
+    return this.jsonRequest<GetSignedUrlResponse>('GET', `/api/v1/signed-urls/${encodeURIComponent(id)}`);
   }
 
   /** Creates a signed URL base and returns its one-time signing secret. */
-  async createSignedUrl(params: {
-    name: string;
-    allowedOperations?: string[];
-    maxCacheTtlSeconds?: number;
-    idempotencyKey?: string;
-  }): Promise<Record<string, unknown>> {
+  async createSignedUrl(
+    params: SignedUrlCreateRequest & { idempotencyKey?: string },
+  ): Promise<CreateSignedUrlResponse> {
     const { idempotencyKey, ...body } = params;
     const resolvedKey = this.resolveIdempotencyKey(idempotencyKey);
-    return this.jsonRequest('POST', '/api/v1/signed-urls', body, resolvedKey);
+    return this.jsonRequest<CreateSignedUrlResponse>(
+      'POST',
+      '/api/v1/signed-urls',
+      body as Record<string, unknown>,
+      resolvedKey,
+    );
   }
 
   /** Deletes a signed URL base by identifier. */
@@ -922,15 +1037,22 @@ export class FileFairyClient {
   }
 
   /** Lists registered sandbox test file hashes for the authenticated account. */
-  async listSandboxHashes(): Promise<Record<string, unknown>> {
-    return this.jsonRequest('GET', '/api/v1/sandbox/hashes');
+  async listSandboxHashes(): Promise<ListSandboxHashesResponse> {
+    return this.jsonRequest<ListSandboxHashesResponse>('GET', '/api/v1/sandbox/hashes');
   }
 
   /** Registers an MD5 or SHA-256 hash for zero-credit sandbox test runs. */
-  async registerSandboxHash(params: { hash: string; label?: string; idempotencyKey?: string }): Promise<Record<string, unknown>> {
+  async registerSandboxHash(
+    params: SandboxHashCreateRequest & { idempotencyKey?: string },
+  ): Promise<RegisterSandboxHashResponse> {
     const { idempotencyKey, ...body } = params;
     const resolvedKey = this.resolveIdempotencyKey(idempotencyKey);
-    return this.jsonRequest('POST', '/api/v1/sandbox/hashes', body, resolvedKey);
+    return this.jsonRequest<RegisterSandboxHashResponse>(
+      'POST',
+      '/api/v1/sandbox/hashes',
+      body as Record<string, unknown>,
+      resolvedKey,
+    );
   }
 
   /** Deletes a registered sandbox test file hash. */
@@ -939,8 +1061,19 @@ export class FileFairyClient {
   }
 
   /** Lists installed OCR language packs and script metadata. */
-  async listOcrLanguages(): Promise<Record<string, unknown>> {
-    return this.jsonRequest('GET', '/api/v1/ocr/languages');
+  async listOcrLanguages(): Promise<OcrLanguagesResponse> {
+    return this.jsonRequest<OcrLanguagesResponse>('GET', '/api/v1/ocr/languages');
+  }
+
+  /** Lists supported formats, categories, engines, and optional pair compatibility filters. */
+  async listFormats(params: { category?: string; source?: string; target?: string; engine?: string } = {}): Promise<FormatsResponse> {
+    const search = new URLSearchParams();
+    if (params.category) search.set('category', params.category);
+    if (params.source) search.set('source', params.source);
+    if (params.target) search.set('target', params.target);
+    if (params.engine) search.set('engine', params.engine);
+    const qs = search.toString();
+    return this.jsonRequest<FormatsResponse>('GET', `/api/formats${qs ? `?${qs}` : ''}`);
   }
 
   private async deleteRequest(path: string): Promise<void> {
@@ -1001,12 +1134,12 @@ export class FileFairyClient {
     };
   }
 
-  private async jsonRequest(
+  private async jsonRequest<T = Record<string, unknown>>(
     method: string,
     path: string,
     body?: Record<string, unknown>,
     idempotencyKey?: string,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<T> {
     const headers: Record<string, string> = { Authorization: this.authorization };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
@@ -1023,7 +1156,7 @@ export class FileFairyClient {
       const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;
       throw new FileFairyApiError(res.status, problem);
     }
-    return (await res.json()) as Record<string, unknown>;
+    return (await res.json()) as T;
   }
 
   /**
@@ -1041,18 +1174,20 @@ export class FileFairyClient {
     toleranceOrOptions: number | VerifyWebhookOptions = 300,
     maybeDeliveryId?: string,
   ): Promise<boolean> {
+    if (!secret) return false;
     const opts = typeof toleranceOrOptions === 'object' ? toleranceOrOptions : undefined;
     const toleranceSeconds = opts?.toleranceSeconds ?? (typeof toleranceOrOptions === 'number' ? toleranceOrOptions : 300);
+    if (!Number.isFinite(toleranceSeconds) || toleranceSeconds < 0) return false;
     const deliveryId = opts?.deliveryId ?? opts?.webhookId ?? maybeDeliveryId;
 
     const now = Math.floor(Date.now() / 1000);
-    if (Math.abs(now - timestamp) > toleranceSeconds) {
+    if (!Number.isFinite(timestamp) || Math.abs(now - timestamp) > toleranceSeconds) {
       return false;
     }
 
     const trimmedSig = signature.trim();
     const tokens = trimmedSig.split(/\s+/).filter(Boolean);
-    const isStandardMode = deliveryId !== undefined || tokens.some((tok) => tok.startsWith('v1,'));
+    const isStandardMode = (deliveryId !== undefined && deliveryId !== '') || tokens.some((tok) => tok.startsWith('v1,'));
 
     if (isStandardMode) {
       if (!deliveryId) return false;

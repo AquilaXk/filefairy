@@ -26,6 +26,20 @@ import { formatVisibleWorkList, mapPostJobError } from '@/lib/api/v1/jobs-respon
 
 export const dynamic = 'force-dynamic';
 
+const SAFE_REQUEST_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function resolveRequestId(req: NextRequest): string {
+  const incoming = req.headers.get('x-request-id')?.trim();
+  return incoming && SAFE_REQUEST_ID_RE.test(incoming) ? incoming : randomUUID();
+}
+
+function withRequestIdHeader<T extends Response>(response: T, requestId: string): T {
+  if (!response.headers.has('X-Request-Id')) {
+    response.headers.set('X-Request-Id', requestId);
+  }
+  return response;
+}
+
 function withMultipartRelease(handler: (req: NextRequest) => Promise<Response>) {
   return async (req: NextRequest): Promise<Response> => {
     try {
@@ -38,10 +52,12 @@ function withMultipartRelease(handler: (req: NextRequest) => Promise<Response>) 
 
 export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/jobs';
+  const requestId = resolveRequestId(req);
 
   const admission = await admitPostJobRequest(req, instanceUri);
-  if ('refusal' in admission) return admission.refusal;
-  const { auth, idempotencyCtx, reply, releaseEnqueueLease } = admission;
+  if ('refusal' in admission) return withRequestIdHeader(admission.refusal, requestId);
+  const { auth, idempotencyCtx, reply: baseReply, releaseEnqueueLease } = admission;
+  const reply = async (response: Response) => withRequestIdHeader(await baseReply(response), requestId);
 
   const fail = async (
     status: number,
@@ -139,14 +155,17 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       webhookSecret: resolvedWebhook.webhookSecret,
       webhookKeyId: resolvedWebhook.webhookKeyId,
       tag: payload.tag,
-      requestId: randomUUID(),
+      requestId,
       apiKeyId: auth.apiKey?.id,
     };
 
     return reply(await withReservedUnit(admitted.reservationId, (reserved) => queueReservedJob(submission, reserved)));
   } catch (error: unknown) {
     await releaseKey(idempotencyCtx, instanceUri);
-    return withSandboxHeader(await mapPostJobError(error, instanceUri, auth.rateLimit, fail), auth.sandbox);
+    return withRequestIdHeader(
+      withSandboxHeader(await mapPostJobError(error, instanceUri, auth.rateLimit, fail), auth.sandbox),
+      requestId
+    );
   } finally {
     releaseEnqueueLease();
   }

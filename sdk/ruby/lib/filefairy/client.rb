@@ -437,12 +437,36 @@ module FileFairy
       json_request("GET", "/api/v1/ocr/languages")
     end
 
-    def list_formats(source: nil, target: nil)
+    def list_formats(source: nil, target: nil, category: nil, engine: nil)
       params = []
-      params << ["source", source.to_s] unless source.nil?
-      params << ["target", target.to_s] unless target.nil?
+      params << ["category", category.to_s] unless category.nil? || category.to_s.empty?
+      params << ["source", source.to_s] unless source.nil? || source.to_s.empty?
+      params << ["target", target.to_s] unless target.nil? || target.to_s.empty?
+      params << ["engine", engine.to_s] unless engine.nil? || engine.to_s.empty?
       path = params.empty? ? "/api/formats" : "/api/formats?#{URI.encode_www_form(params)}"
       json_request("GET", path)
+    end
+
+    def get_tus_upload_offset(upload_id)
+      res = request_raw("HEAD", "/api/v1/uploads/#{Crypto.encode_path_segment(upload_id)}", headers: { "Tus-Resumable" => "1.0.0" })
+      raise_api_error(res) if res.code.to_i >= 400
+      raw_offset = res["Upload-Offset"].to_s.strip
+      raise "Invalid Upload-Offset header: #{raw_offset.inspect}" unless raw_offset.match?(/\A\d+\z/)
+
+      out = { "offset" => raw_offset.to_i }
+      raw_length = res["Upload-Length"].to_s.strip
+      out["length"] = raw_length.to_i if raw_length.match?(/\A\d+\z/)
+      out
+    end
+
+    def terminate_tus_upload(upload_id)
+      res = request_raw("DELETE", "/api/v1/uploads/#{Crypto.encode_path_segment(upload_id)}", headers: { "Tus-Resumable" => "1.0.0" })
+      raise_api_error(res) if res.code.to_i >= 400
+      nil
+    end
+
+    def abort_multipart_upload(upload_id)
+      delete_request("/api/v1/uploads/direct/#{Crypto.encode_path_segment(upload_id)}")
     end
 
     def self.sign_url(**kwargs)
@@ -580,6 +604,7 @@ module FileFairy
     def build_http_request(uri, method, headers, body)
       req_class = case method.upcase
                   when "GET" then Net::HTTP::Get
+                  when "HEAD" then Net::HTTP::Head
                   when "POST" then Net::HTTP::Post
                   when "PUT" then Net::HTTP::Put
                   when "PATCH" then Net::HTTP::Patch

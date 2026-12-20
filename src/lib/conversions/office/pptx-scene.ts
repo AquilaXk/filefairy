@@ -89,15 +89,67 @@ interface InternalSceneContext {
   media: PptxMedia;
 }
 
+/**
+ * Merges overlapping or nested `[start, end]` spans into sorted disjoint `[start0, end0, ...]` pairs
+ * for O(log G) containment queries without per-element linear scans.
+ */
+function buildMergedGroupRanges(groupElements: readonly SafeXmlElement[]): Int32Array {
+  if (groupElements.length === 0) return new Int32Array(0);
+  const sorted = groupElements
+    .map((el) => [el.startIndex, el.endIndex] as const)
+    .sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged = new Int32Array(sorted.length * 2);
+  let outLen = 0;
+  let curStart = sorted[0][0];
+  let curEnd = sorted[0][1];
+  for (let i = 1; i < sorted.length; i++) {
+    const s = sorted[i][0];
+    const e = sorted[i][1];
+    // Only merge strictly overlapping/nested spans; touching siblings (`s === curEnd`) must stay distinct
+    // so middle top-level groups are not misclassified as child groups under strict containment checks.
+    if (s < curEnd) {
+      if (e > curEnd) curEnd = e;
+    } else {
+      merged[outLen++] = curStart;
+      merged[outLen++] = curEnd;
+      curStart = s;
+      curEnd = e;
+    }
+  }
+  merged[outLen++] = curStart;
+  merged[outLen++] = curEnd;
+  return merged.subarray(0, outLen);
+}
+
+function isContainedInMergedRanges(merged: Int32Array, start: number, end: number, strict: boolean): boolean {
+  const count = merged.length >>> 1;
+  if (count === 0) return false;
+  let lo = 0;
+  let hi = count - 1;
+  let candidate = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const rangeStart = merged[mid << 1];
+    if (strict ? rangeStart < start : rangeStart <= start) {
+      candidate = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (candidate < 0) return false;
+  const rangeEnd = merged[(candidate << 1) + 1];
+  return strict ? end < rangeEnd : end <= rangeEnd;
+}
+
 async function parsePptxGroups(
   groupElements: SafeXmlElement[],
-  grpRanges: Array<[number, number]>,
+  mergedGrpRanges: Int32Array,
   ctx: InternalSceneContext
 ): Promise<VisualSlideShape[]> {
   const shapes: VisualSlideShape[] = [];
   for (const grpEl of groupElements) {
-    const isChildGroup = grpRanges.some(([s, e]) => grpEl.startIndex > s && grpEl.endIndex < e);
-    if (isChildGroup) continue;
+    if (isContainedInMergedRanges(mergedGrpRanges, grpEl.startIndex, grpEl.endIndex, true)) continue;
 
     const grpXml = grpEl.content;
     const { matrix: mGrp } = parseGroupTransform(grpXml, ctx.slideWidth, ctx.slideHeight);
@@ -397,13 +449,12 @@ function parseGraphicFrameTable(
 
 async function parsePptxGraphicFrames(
   gfElements: SafeXmlElement[],
-  grpRanges: Array<[number, number]>,
+  mergedGrpRanges: Int32Array,
   ctx: InternalSceneContext
 ): Promise<VisualSlideShape[]> {
   const shapes: VisualSlideShape[] = [];
   for (const gfEl of gfElements) {
-    const isInsideGroup = grpRanges.some(([s, e]) => gfEl.startIndex >= s && gfEl.endIndex <= e);
-    if (isInsideGroup) continue;
+    if (isContainedInMergedRanges(mergedGrpRanges, gfEl.startIndex, gfEl.endIndex, false)) continue;
 
     const gfXml = gfEl.content;
     const offEl = safeExtractFirstXmlElement(gfXml, 'a:off');
@@ -476,13 +527,12 @@ async function cropPictureBuffer(
 
 async function parsePptxPictures(
   picElements: SafeXmlElement[],
-  grpRanges: Array<[number, number]>,
+  mergedGrpRanges: Int32Array,
   ctx: InternalSceneContext
 ): Promise<VisualSlideShape[]> {
   const shapes: VisualSlideShape[] = [];
   for (const picEl of picElements) {
-    const isInsideGroup = grpRanges.some(([s, e]) => picEl.startIndex >= s && picEl.endIndex <= e);
-    if (isInsideGroup) continue;
+    if (isContainedInMergedRanges(mergedGrpRanges, picEl.startIndex, picEl.endIndex, false)) continue;
 
     const picXml = picEl.content;
     const bounds = computeTransformedElementBounds(picXml, ctx.parentMatrix);
@@ -562,15 +612,13 @@ function parseShapeTextBody(
 
 function parsePptxShapes(
   spElements: SafeXmlElement[],
-  grpRanges: Array<[number, number]>,
+  mergedGrpRanges: Int32Array,
   ctx: InternalSceneContext
 ): VisualSlideShape[] {
   const shapes: VisualSlideShape[] = [];
-  const standaloneSpElements = spElements.filter(
-    (sp) => !grpRanges.some(([start, end]) => sp.startIndex >= start && sp.endIndex <= end)
-  );
 
-  for (const spEl of standaloneSpElements) {
+  for (const spEl of spElements) {
+    if (isContainedInMergedRanges(mergedGrpRanges, spEl.startIndex, spEl.endIndex, false)) continue;
     const spXml = spEl.content;
     const bounds = computeTransformedElementBounds(spXml, ctx.parentMatrix);
     if (!bounds) continue;
@@ -740,12 +788,12 @@ export async function parsePptxSlideSceneGraph(
   const picElements = safeExtractXmlElements(xml, 'p:pic');
   const spElements = safeExtractXmlElements(xml, 'p:sp');
 
-  const grpRanges: Array<[number, number]> = groupElements.map((grpEl) => [grpEl.startIndex, grpEl.endIndex]);
+  const mergedGrpRanges = buildMergedGroupRanges(groupElements);
 
-  const groupShapes = await parsePptxGroups(groupElements, grpRanges, internalCtx);
-  const gfShapes = await parsePptxGraphicFrames(gfElements, grpRanges, internalCtx);
-  const picShapes = await parsePptxPictures(picElements, grpRanges, internalCtx);
-  const spShapes = parsePptxShapes(spElements, grpRanges, internalCtx);
+  const groupShapes = await parsePptxGroups(groupElements, mergedGrpRanges, internalCtx);
+  const gfShapes = await parsePptxGraphicFrames(gfElements, mergedGrpRanges, internalCtx);
+  const picShapes = await parsePptxPictures(picElements, mergedGrpRanges, internalCtx);
+  const spShapes = parsePptxShapes(spElements, mergedGrpRanges, internalCtx);
 
   return [...groupShapes, ...gfShapes, ...picShapes, ...spShapes];
 }

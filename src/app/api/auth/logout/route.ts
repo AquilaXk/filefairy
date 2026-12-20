@@ -12,8 +12,9 @@ export async function POST(req: Request) {
   const tokens = sessionTokensFromCookieHeader(req?.headers?.get('cookie'));
 
   const authHeader = req?.headers?.get('authorization');
-  if (tokens.length === 0 && authHeader?.startsWith('Bearer ')) {
-    tokens.push(authHeader.substring(7).trim());
+  const bearerMatch = authHeader ? /^bearer\s+(.+)$/i.exec(authHeader.trim()) : null;
+  if (tokens.length === 0 && bearerMatch) {
+    tokens.push(bearerMatch[1].trim());
   }
 
   // Every session cookie of the request is revoked (the `__Host-` one and the plain one still read for a release).

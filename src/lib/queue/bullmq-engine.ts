@@ -793,10 +793,24 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       await this.assertRedisConnected();
       try {
         const redis = this.redisClient;
-        const uniqueIds = await collectQueueJobIds(redis, this.stateKeysForQueries, types, rethrowUnlessWrongType);
+        const requested = [...new Set(types)];
+        const redisSliced =
+          requested.length === 1 &&
+          (requested[0] === 'waiting' || requested[0] === 'delayed') &&
+          start >= 0 &&
+          (end === -1 || end >= 0);
+        const uniqueIds = await collectQueueJobIds(
+          redis,
+          this.stateKeysForQueries,
+          requested,
+          rethrowUnlessWrongType,
+          redisSliced ? { start, end } : undefined
+        );
         let slicedIds = uniqueIds;
-        if (end >= 0) slicedIds = uniqueIds.slice(start, end + 1);
-        else if (start > 0) slicedIds = uniqueIds.slice(start);
+        if (!redisSliced) {
+          if (end >= 0) slicedIds = uniqueIds.slice(start, end + 1);
+          else if (start > 0) slicedIds = uniqueIds.slice(start);
+        }
         if (slicedIds.length === 0) return [];
         const jobKeys = slicedIds.map((id) => this.getJobKey(id));
         return await readStoredJobsWithLogs(redis, jobKeys, MAX_JOB_LOGS, (raw) => this.hashToJob(raw));
@@ -804,7 +818,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         throw this.toQueueUnavailable(err);
       }
     }
-    return this.memoryFallback.getJobs(types);
+    return this.memoryFallback.getJobs(types, start, end);
   }
 
   async getJobCounts(): Promise<JobCounts> {

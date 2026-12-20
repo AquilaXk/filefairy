@@ -343,6 +343,8 @@ export class XmlSaxParser<TNs extends boolean = false> {
   private hadError = false;
   private activeConstruct: 'none' | 'comment' | 'cdata' = 'none';
   private constructChunks: string[] | null = null;
+  private readonly scratchAttrs: RawAttr[] = [];
+  private readonly scratchSeenAttrs = new Set<string>();
 
   constructor(options: XmlSaxOptions & { xmlns?: TNs } = {}) {
     this.xmlns = Boolean(options.xmlns);
@@ -373,7 +375,7 @@ export class XmlSaxParser<TNs extends boolean = false> {
     this.buf = this.buf.length === 0 ? chunk : this.buf + chunk;
     this.refreshLineIndex();
     this.pump(false);
-    this.compactBuffer();
+    this.compactBuffer(false);
     return this;
   }
 
@@ -381,7 +383,7 @@ export class XmlSaxParser<TNs extends boolean = false> {
     if (this.hadError) return this;
     this.refreshLineIndex();
     this.pump(true);
-    this.compactBuffer();
+    this.compactBuffer(true);
     if (this.hadError) return this;
     if (this.stack.length > 0) {
       this.emitError(`unclosed tag <${this.stack[this.stack.length - 1].name}>`);
@@ -400,10 +402,21 @@ export class XmlSaxParser<TNs extends boolean = false> {
     this.nextCr = this.buf.indexOf('\r', this.pos);
   }
 
-  private compactBuffer(): void {
+  private compactBuffer(force = true): void {
     if (this.pos === 0) return;
+    if (this.pos >= this.buf.length) {
+      this.baseOffset += this.pos;
+      this.buf = '';
+      this.pos = 0;
+      this.nextNl = -1;
+      this.nextCr = -1;
+      return;
+    }
+    if (!force && this.pos < 65_536 && this.pos * 2 < this.buf.length) {
+      return;
+    }
     this.baseOffset += this.pos;
-    this.buf = this.pos >= this.buf.length ? '' : this.buf.slice(this.pos);
+    this.buf = this.buf.slice(this.pos);
     this.pos = 0;
     this.nextNl = -1;
     this.nextCr = -1;
@@ -932,6 +945,69 @@ export class XmlSaxParser<TNs extends boolean = false> {
     };
   }
 
+  private readStartTagAttribute(
+    elementName: string,
+    limit: number,
+    plainAttributes: Record<string, string> | null
+  ): boolean {
+    const attrName = this.readName(limit);
+    if (!attrName) {
+      this.emitError(`expected attribute name in <${elementName}>`);
+      return false;
+    }
+    const isDuplicate =
+      plainAttributes !== null ? attrName in plainAttributes : this.scratchSeenAttrs.has(attrName);
+    if (isDuplicate) {
+      this.emitError(`duplicate attribute "${attrName}" on <${elementName}>`);
+      return false;
+    }
+    if (plainAttributes === null) this.scratchSeenAttrs.add(attrName);
+
+    this.skipWs(limit);
+    if (this.pos >= limit || this.buf.charCodeAt(this.pos) !== 0x3d) {
+      this.emitError(`expected "=" after attribute "${attrName}"`);
+      return false;
+    }
+    this.advance(this.pos + 1);
+    this.skipWs(limit);
+    const attrValue = this.parseAttributeValue(limit);
+    if (this.hadError) return false;
+    if (plainAttributes !== null) {
+      plainAttributes[attrName] = attrValue;
+    } else {
+      this.scratchAttrs.push({ name: attrName, value: attrValue });
+    }
+    return true;
+  }
+
+  private emitStartTag(
+    name: string,
+    plainAttributes: Record<string, string> | null,
+    isSelfClosing: boolean
+  ): void {
+    let emittedTag: XmlSaxTagPlain | XmlSaxTagNS;
+    if (this.xmlns) {
+      const built = this.buildNsTag(name, this.scratchAttrs, isSelfClosing);
+      this.scratchAttrs.length = 0;
+      if (this.scratchSeenAttrs.size > 0) this.scratchSeenAttrs.clear();
+      if (!built) return;
+      emittedTag = built.tag;
+      this.stack.push({ name, nsScope: built.nextScope, tag: emittedTag });
+      this.handlers.opentag?.(emittedTag);
+    } else {
+      const parentScope = this.stack.length > 0 ? this.stack[this.stack.length - 1].nsScope : ROOT_NS_SCOPE;
+      emittedTag = { name, attributes: plainAttributes!, isSelfClosing };
+      this.stack.push({ name, nsScope: parentScope, tag: emittedTag });
+      this.handlers.opentag?.(emittedTag);
+    }
+
+    if (isSelfClosing) {
+      this.stack.pop();
+      this.handlers.closetag?.(emittedTag);
+      if (this.stack.length === 0) this.closedRoot = true;
+    }
+  }
+
   private parseStartTag(eof: boolean): boolean {
     if (this.closedRoot) {
       this.emitError('extra content after closing root element');
@@ -950,8 +1026,9 @@ export class XmlSaxParser<TNs extends boolean = false> {
     this.sawRoot = true;
     this.sawAnyMarkup = true;
 
-    const rawAttrs: RawAttr[] = [];
-    const seenAttrNames = new Set<string>();
+    this.scratchAttrs.length = 0;
+    if (this.scratchSeenAttrs.size > 0) this.scratchSeenAttrs.clear();
+    const plainAttributes: Record<string, string> | null = this.xmlns ? null : (Object.create(null) as Record<string, string>);
     let isSelfClosing = false;
     let tagClosed = false;
 
@@ -978,26 +1055,7 @@ export class XmlSaxParser<TNs extends boolean = false> {
         this.emitError(`missing whitespace before attribute in <${name}>`);
         return true;
       }
-      const attrName = this.readName(limit);
-      if (!attrName) {
-        this.emitError(`expected attribute name in <${name}>`);
-        return true;
-      }
-      if (seenAttrNames.has(attrName)) {
-        this.emitError(`duplicate attribute "${attrName}" on <${name}>`);
-        return true;
-      }
-      seenAttrNames.add(attrName);
-      this.skipWs(limit);
-      if (this.pos >= limit || this.buf.charCodeAt(this.pos) !== 0x3d) {
-        this.emitError(`expected "=" after attribute "${attrName}"`);
-        return true;
-      }
-      this.advance(this.pos + 1);
-      this.skipWs(limit);
-      const attrValue = this.parseAttributeValue(limit);
-      if (this.hadError) return true;
-      rawAttrs.push({ name: attrName, value: attrValue });
+      if (!this.readStartTagAttribute(name, limit, plainAttributes)) return true;
     }
 
     if (!tagClosed) {
@@ -1005,27 +1063,7 @@ export class XmlSaxParser<TNs extends boolean = false> {
       return true;
     }
 
-    let emittedTag: XmlSaxTagPlain | XmlSaxTagNS;
-    if (this.xmlns) {
-      const built = this.buildNsTag(name, rawAttrs, isSelfClosing);
-      if (!built) return true;
-      emittedTag = built.tag;
-      this.stack.push({ name, nsScope: built.nextScope, tag: emittedTag });
-      this.handlers.opentag?.(emittedTag);
-    } else {
-      const attributes: Record<string, string> = Object.create(null) as Record<string, string>;
-      for (const attr of rawAttrs) attributes[attr.name] = attr.value;
-      const parentScope = this.stack.length > 0 ? this.stack[this.stack.length - 1].nsScope : ROOT_NS_SCOPE;
-      emittedTag = { name, attributes, isSelfClosing };
-      this.stack.push({ name, nsScope: parentScope, tag: emittedTag });
-      this.handlers.opentag?.(emittedTag);
-    }
-
-    if (isSelfClosing) {
-      this.stack.pop();
-      this.handlers.closetag?.(emittedTag);
-      if (this.stack.length === 0) this.closedRoot = true;
-    }
+    this.emitStartTag(name, plainAttributes, isSelfClosing);
     return true;
   }
 

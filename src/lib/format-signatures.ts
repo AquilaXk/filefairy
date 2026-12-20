@@ -674,11 +674,18 @@ export function sniffZipPackage(buf: Uint8Array): string {
   const first = entries[0];
   const declared = first?.name === MIMETYPE_ENTRY ? packageOfMediaType(storedMediaType(head, first) ?? '') : undefined;
   if (declared !== undefined) return declared;
-  for (const { name } of entries) {
-    const ooxml = OOXML_PACKAGE_FOLDERS.find(([folder]) => name.startsWith(folder));
-    if (ooxml !== undefined) return ooxml[1];
+  let sawHwpx = false;
+  for (let i = 0; i < entries.length; i++) {
+    const name = entries[i].name;
+    for (let j = 0; j < OOXML_PACKAGE_FOLDERS.length; j++) {
+      const [folder, mime] = OOXML_PACKAGE_FOLDERS[j];
+      if (name.startsWith(folder)) return mime;
+    }
+    if (!sawHwpx && name.startsWith(HWPX_SECTION_PREFIX)) {
+      sawHwpx = true;
+    }
   }
-  return entries.some(({ name }) => name.startsWith(HWPX_SECTION_PREFIX)) ? HWPX_MIME : ZIP_MIME;
+  return sawHwpx ? HWPX_MIME : ZIP_MIME;
 }
 
 function isCorelDraw(buf: Uint8Array): boolean {
@@ -841,21 +848,54 @@ export function isMachO(buf: Uint8Array): boolean {
   return nfatArch >= 1 && nfatArch <= MACHO_FAT_MAX_ARCHES && MACHO_APPLE_CPU_TYPES.has(firstCpuType);
 }
 
+function containsPdfHeaderInWindow(buf: Uint8Array, limit: number): boolean {
+  const end = Math.min(buf.length, limit) - 5;
+  for (let i = 0; i <= end; i++) {
+    if (
+      buf[i] === 0x25 &&
+      buf[i + 1] === 0x50 &&
+      buf[i + 2] === 0x44 &&
+      buf[i + 3] === 0x46 &&
+      buf[i + 4] === 0x2d
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function readPalmDbType(buf: Uint8Array, skipAlreadyChecked = false): string | undefined {
   if (buf.length < PALM_PDB_HEADER_BYTES || !hasValidPalmDbName(buf)) return undefined;
-  if (!skipAlreadyChecked && isLotusWordPro(buf)) return undefined;
-  if (NON_PALM_ASCII_PREFIXES.some((prefix) => startsWithBytes(buf, prefix))) return undefined;
   if (
-    LATIN1.decode(buf.subarray(0, PALM_PDB_HEADER_BYTES)).includes(PDF_HEADER) ||
-    sniffFixedSignature(buf) !== undefined ||
-    (!skipAlreadyChecked && isDjvu(buf))
+    ((buf[PALM_PDB_NEXT_RECORD_LIST_OFFSET] << 24) |
+      (buf[PALM_PDB_NEXT_RECORD_LIST_OFFSET + 1] << 16) |
+      (buf[PALM_PDB_NEXT_RECORD_LIST_OFFSET + 2] << 8) |
+      buf[PALM_PDB_NEXT_RECORD_LIST_OFFSET + 3]) !== 0
   ) {
     return undefined;
   }
-  if (dataView(buf).getUint32(PALM_PDB_NEXT_RECORD_LIST_OFFSET, false) !== 0) return undefined;
   const numRecords = (buf[PALM_PDB_NUM_RECORDS_OFFSET] << 8) | buf[PALM_PDB_NUM_RECORDS_OFFSET + 1];
   if (numRecords < 1) return undefined;
-  return LATIN1.decode(buf.subarray(PALM_PDB_TYPE_OFFSET, PALM_PDB_TYPE_OFFSET + PALM_PDB_TYPE_BYTES));
+  if (!skipAlreadyChecked && isLotusWordPro(buf)) return undefined;
+  for (let i = 0; i < NON_PALM_ASCII_PREFIXES.length; i++) {
+    if (startsWithBytes(buf, NON_PALM_ASCII_PREFIXES[i])) return undefined;
+  }
+  if (
+    containsPdfHeaderInWindow(buf, PALM_PDB_HEADER_BYTES) ||
+    (!skipAlreadyChecked && (sniffFixedSignature(buf) !== undefined || isDjvu(buf)))
+  ) {
+    return undefined;
+  }
+  return String.fromCharCode(
+    buf[PALM_PDB_TYPE_OFFSET],
+    buf[PALM_PDB_TYPE_OFFSET + 1],
+    buf[PALM_PDB_TYPE_OFFSET + 2],
+    buf[PALM_PDB_TYPE_OFFSET + 3],
+    buf[PALM_PDB_TYPE_OFFSET + 4],
+    buf[PALM_PDB_TYPE_OFFSET + 5],
+    buf[PALM_PDB_TYPE_OFFSET + 6],
+    buf[PALM_PDB_TYPE_OFFSET + 7]
+  );
 }
 
 function isPalmDocPdb(buf: Uint8Array): boolean {

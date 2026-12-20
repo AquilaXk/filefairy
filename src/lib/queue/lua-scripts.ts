@@ -988,23 +988,18 @@ return 1
 `;
 
 /**
- * Removes dead letters of both layouts. When ARGV[1] (step limit) is given, removes at most that many entries and returns
- * { removed, remaining } so large DLQs never block Redis's single-threaded loop; when omitted, purges all and returns count.
+ * Removes dead letters of both layouts in bounded steps so large DLQs never block Redis's single-threaded loop.
+ * ARGV[1] (step limit) defaults to 200 when omitted or non-positive and always returns `{ removed, remaining }`.
  */
 export const PURGE_DEAD_LETTERS_LUA_SCRIPT = `
 -- KEYS[1]: dead-letter key
--- ARGV[1]: optional step limit
+-- ARGV[1]: step limit (defaults to 200; capped to prevent unbounded single-call stalls)
 ${DEAD_LETTER_LUA_FUNCTIONS}
 local stepLimit = tonumber(ARGV[1])
 if not stepLimit or stepLimit <= 0 then
-  local count = redis.call('LLEN', KEYS[1])
-  redis.call('DEL', KEYS[1])
-  for _, id in ipairs(redis.call('ZRANGE', KEYS[1] .. ':order', 0, -1)) do
-    removeLetter(KEYS[1], id)
-    count = count + 1
-  end
-  redis.call('DEL', KEYS[1] .. ':seq')
-  return count
+  stepLimit = 200
+elseif stepLimit > 1000 then
+  stepLimit = 1000
 end
 local removed = 0
 local listLen = redis.call('LLEN', KEYS[1])

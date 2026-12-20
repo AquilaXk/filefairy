@@ -157,23 +157,32 @@ export function quadraticToCubicBezier(
 }
 
 /**
+ * Appends a CFF / Type 2 CharString encoded number directly into `out` without intermediate array allocations.
+ */
+function pushCffNumber(out: number[], val: number): void {
+  val = Math.round(val);
+  if (val >= -107 && val <= 107) {
+    out.push(val + 139);
+  } else if (val >= 108 && val <= 1131) {
+    const v = val - 108;
+    out.push((v >> 8) + 247, v & 0xff);
+  } else if (val >= -1131 && val <= -108) {
+    const v = -val - 108;
+    out.push((v >> 8) + 251, v & 0xff);
+  } else if (val >= -32768 && val <= 32767) {
+    out.push(0x1c, (val >> 8) & 0xff, val & 0xff);
+  } else {
+    out.push(0x1d, (val >> 24) & 0xff, (val >> 16) & 0xff, (val >> 8) & 0xff, val & 0xff);
+  }
+}
+
+/**
  * Encodes a number into CFF / Type 2 CharString format.
  */
 function encodeCffNumber(val: number): number[] {
-  val = Math.round(val);
-  if (val >= -107 && val <= 107) {
-    return [val + 139];
-  } else if (val >= 108 && val <= 1131) {
-    const v = val - 108;
-    return [(v >> 8) + 247, v & 0xff];
-  } else if (val >= -1131 && val <= -108) {
-    const v = -val - 108;
-    return [(v >> 8) + 251, v & 0xff];
-  } else if (val >= -32768 && val <= 32767) {
-    return [0x1c, (val >> 8) & 0xff, val & 0xff];
-  } else {
-    return [0x1d, (val >> 24) & 0xff, (val >> 16) & 0xff, (val >> 8) & 0xff, val & 0xff];
-  }
+  const out: number[] = [];
+  pushCffNumber(out, val);
+  return out;
 }
 
 /** Smallest offset size (1-4 bytes) that can hold every INDEX offset up to `largestOffset`. */
@@ -256,16 +265,19 @@ function encodeDictInt32(value: number): number[] {
   return [CFF_DICT_INT32_PREFIX, (value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff];
 }
 
-/** Encodes a Type 2 charstring operand: a compact integer, or a 16.16 fixed point number when fractional. */
-function encodeType2Operand(value: number, subject: string): number[] {
+/** Appends a Type 2 charstring operand directly into `out`: a compact integer, or 16.16 fixed point when fractional. */
+function pushType2Operand(out: number[], value: number, subject: string): void {
   const fixed = Math.round(value * FIXED_16_16_SCALE);
   if (!Number.isFinite(fixed) || Math.abs(fixed) >= TYPE2_OPERAND_LIMIT * FIXED_16_16_SCALE) {
     throw new ConversionFailedError(
       `Cannot convert ${subject} to CFF: the value ${value} is outside the range of a Type 2 charstring operand (|value| < ${TYPE2_OPERAND_LIMIT}).`
     );
   }
-  if (fixed % FIXED_16_16_SCALE === 0) return encodeCffNumber(fixed / FIXED_16_16_SCALE);
-  return [CFF_TYPE2_FIXED_PREFIX, (fixed >>> 24) & 0xff, (fixed >>> 16) & 0xff, (fixed >>> 8) & 0xff, fixed & 0xff];
+  if (fixed % FIXED_16_16_SCALE === 0) {
+    pushCffNumber(out, fixed / FIXED_16_16_SCALE);
+    return;
+  }
+  out.push(CFF_TYPE2_FIXED_PREFIX, (fixed >>> 24) & 0xff, (fixed >>> 16) & 0xff, (fixed >>> 8) & 0xff, fixed & 0xff);
 }
 
 /**
@@ -355,45 +367,63 @@ function chooseCffWidthBases(advances: number[]): CffWidthBases {
  * table has it. Contours are reversed: TrueType outer contours run clockwise, CFF counter-clockwise.
  */
 function encodeCharstring(contours: GlyphPoint[][], advWidth: number, nominalWidthX: number, subject: string): Buffer {
-  const bytes: number[] = [...encodeType2Operand(advWidth - nominalWidthX, subject)];
-  const snap = (value: number): number => Math.round(value * FIXED_16_16_SCALE) / FIXED_16_16_SCALE;
+  const bytes: number[] = [];
+  pushType2Operand(bytes, advWidth - nominalWidthX, subject);
   let penX = 0;
   let penY = 0;
-  const moveBy = (x: number, y: number): number[] => {
-    const dx = snap(x) - penX;
-    const dy = snap(y) - penY;
+  const pushMoveBy = (x: number, y: number): void => {
+    const snappedX = Math.round(x * FIXED_16_16_SCALE) / FIXED_16_16_SCALE;
+    const snappedY = Math.round(y * FIXED_16_16_SCALE) / FIXED_16_16_SCALE;
+    const dx = snappedX - penX;
+    const dy = snappedY - penY;
     penX += dx;
     penY += dy;
-    return [...encodeType2Operand(dx, subject), ...encodeType2Operand(dy, subject)];
+    pushType2Operand(bytes, dx, subject);
+    pushType2Operand(bytes, dy, subject);
   };
 
-  for (const contour of contours) {
-    const forward = trueTypeContourToSegments(contour);
+  for (let c = 0; c < contours.length; c++) {
+    const forward = trueTypeContourToSegments(contours[c]);
     if (forward === null) continue;
     const segments = reverseSegments(forward);
     const start = segments[0].from;
-    const penBeforeContour = { x: penX, y: penY };
-    const moveToStart = [...moveBy(start.x, start.y), CFF_OP_RMOVETO];
-    const body: number[] = [];
-    segments.forEach((segment, index) => {
-      const isClosingLine = index === segments.length - 1 && segment.control === undefined && segment.to.x === start.x && segment.to.y === start.y;
-      if (isClosingLine) return; // the subpath closes implicitly back to its start
+    const penBeforeX = penX;
+    const penBeforeY = penY;
+    const contourStartLen = bytes.length;
+    pushMoveBy(start.x, start.y);
+    bytes.push(CFF_OP_RMOVETO);
+    const bodyStartLen = bytes.length;
+    const lastIndex = segments.length - 1;
+    for (let index = 0; index < segments.length; index++) {
+      const segment = segments[index];
+      const isClosingLine =
+        index === lastIndex && segment.control === undefined && segment.to.x === start.x && segment.to.y === start.y;
+      if (isClosingLine) continue; // the subpath closes implicitly back to its start
       if (segment.control === undefined) {
-        if (snap(segment.to.x) === penX && snap(segment.to.y) === penY) return;
-        body.push(...moveBy(segment.to.x, segment.to.y), CFF_OP_RLINETO);
-        return;
+        const snappedToX = Math.round(segment.to.x * FIXED_16_16_SCALE) / FIXED_16_16_SCALE;
+        const snappedToY = Math.round(segment.to.y * FIXED_16_16_SCALE) / FIXED_16_16_SCALE;
+        if (snappedToX === penX && snappedToY === penY) continue;
+        pushMoveBy(segment.to.x, segment.to.y);
+        bytes.push(CFF_OP_RLINETO);
+        continue;
       }
       const { from, control, to } = segment;
-      const c1 = { x: from.x + QUADRATIC_TO_CUBIC_WEIGHT * (control.x - from.x), y: from.y + QUADRATIC_TO_CUBIC_WEIGHT * (control.y - from.y) };
-      const c2 = { x: to.x + QUADRATIC_TO_CUBIC_WEIGHT * (control.x - to.x), y: to.y + QUADRATIC_TO_CUBIC_WEIGHT * (control.y - to.y) };
-      body.push(...moveBy(c1.x, c1.y), ...moveBy(c2.x, c2.y), ...moveBy(to.x, to.y), CFF_OP_RRCURVETO);
-    });
-    if (body.length === 0) {
-      penX = penBeforeContour.x;
-      penY = penBeforeContour.y;
-      continue;
+      pushMoveBy(
+        from.x + QUADRATIC_TO_CUBIC_WEIGHT * (control.x - from.x),
+        from.y + QUADRATIC_TO_CUBIC_WEIGHT * (control.y - from.y)
+      );
+      pushMoveBy(
+        to.x + QUADRATIC_TO_CUBIC_WEIGHT * (control.x - to.x),
+        to.y + QUADRATIC_TO_CUBIC_WEIGHT * (control.y - to.y)
+      );
+      pushMoveBy(to.x, to.y);
+      bytes.push(CFF_OP_RRCURVETO);
     }
-    bytes.push(...moveToStart, ...body);
+    if (bytes.length === bodyStartLen) {
+      bytes.length = contourStartLen;
+      penX = penBeforeX;
+      penY = penBeforeY;
+    }
   }
 
   bytes.push(CFF_OP_ENDCHAR);

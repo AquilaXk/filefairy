@@ -652,20 +652,80 @@ final class FileFairyClient
     }
 
     /** @return array<string, mixed> */
-    public function listFormats(?string $source = null, ?string $target = null): array
-    {
+    public function listFormats(
+        ?string $source = null,
+        ?string $target = null,
+        ?string $category = null,
+        ?string $engine = null,
+    ): array {
         $query = [];
+        if ($category !== null && $category !== '') {
+            $query['category'] = $category;
+        }
         if ($source !== null && $source !== '') {
             $query['source'] = $source;
         }
         if ($target !== null && $target !== '') {
             $query['target'] = $target;
         }
+        if ($engine !== null && $engine !== '') {
+            $query['engine'] = $engine;
+        }
         $path = '/api/formats';
         if ($query !== []) {
             $path .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
         }
         return $this->jsonRequest('GET', $path);
+    }
+
+    /**
+     * Queries HEAD /api/v1/uploads/{id} and returns the received byte offset.
+     *
+     * @return array{offset: int, length?: int}
+     */
+    public function getTusUploadOffset(string $uploadId): array
+    {
+        $res = $this->requestAuthorized(
+            'HEAD',
+            '/api/v1/uploads/' . rawurlencode($uploadId),
+            ['Tus-Resumable' => '1.0.0'],
+            null,
+            $this->timeoutSeconds,
+        );
+        if ($res->status >= 400) {
+            throw self::apiError($res);
+        }
+        $rawOffset = trim($res->getHeader('Upload-Offset') ?? '');
+        if ($rawOffset === '' || preg_match('/^[0-9]+$/', $rawOffset) !== 1) {
+            throw new RuntimeException("Invalid Upload-Offset header: {$rawOffset}");
+        }
+        $out = ['offset' => (int) $rawOffset];
+        $rawLength = trim($res->getHeader('Upload-Length') ?? '');
+        if ($rawLength !== '' && preg_match('/^[0-9]+$/', $rawLength) === 1) {
+            $out['length'] = (int) $rawLength;
+        }
+        return $out;
+    }
+
+    /** Terminates a resumable TUS upload via DELETE /api/v1/uploads/{id}. */
+    public function terminateTusUpload(string $uploadId): void
+    {
+        $res = $this->requestAuthorized(
+            'DELETE',
+            '/api/v1/uploads/' . rawurlencode($uploadId),
+            ['Tus-Resumable' => '1.0.0'],
+            null,
+            $this->timeoutSeconds,
+        );
+        if ($res->status >= 400) {
+            throw self::apiError($res);
+        }
+    }
+
+    /** Aborts a direct multipart upload via DELETE /api/v1/uploads/direct/{id}. */
+    public function abortMultipartUpload(string $uploadId): void
+    {
+        $this->deleteRequest('/api/v1/uploads/direct/' . rawurlencode($uploadId));
     }
 
     /**
@@ -752,7 +812,7 @@ final class FileFairyClient
                 break;
             }
         }
-        $isStandard = $deliveryId !== null || $hasStandardToken;
+        $isStandard = ($deliveryId !== null && $deliveryId !== '') || $hasStandardToken;
         if ($isStandard) {
             if ($deliveryId === null || $deliveryId === '') {
                 return false;

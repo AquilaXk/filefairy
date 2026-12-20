@@ -34,7 +34,7 @@ import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/a
 import { loggingOutcomes, type ConversionTrace } from '@/lib/api/conversion-outcome-log';
 import { fileSentAsText, formText, isMultipartBody, readMultipartForm, releaseMultipartForm } from '@/lib/api/multipart-body';
 import type { User } from '@/lib/auth/types';
-import { validatePageRangeSyntax } from '@/lib/conversions';
+import { validatePageRangeSyntax } from '@/lib/conversions/page-range';
 import {
   codedRefusal,
   createProblemDetailsResponse,

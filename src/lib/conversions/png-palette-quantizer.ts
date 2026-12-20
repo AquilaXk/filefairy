@@ -148,8 +148,12 @@ export async function writeIndexedPng(picture: IndexedPicture, template: Buffer,
   const colours = picture.palette.length / RGBA_CHANNELS;
   if (!Number.isInteger(colours) || colours < 1 || colours > MAX_COLOURS) throw new Error(`The palette of ${picture.palette.length} bytes does not hold 1 to ${MAX_COLOURS} entries.`);
   if (indices.length !== width * height) throw new Error(`The ${indices.length} indices do not make a ${width} x ${height} picture.`);
-  if (colours < MAX_COLOURS && indices.some((index) => index >= colours)) {
-    throw new Error(`An index points past the ${colours} palette entries.`);
+  if (colours < MAX_COLOURS) {
+    for (let i = 0; i < indices.length; i += 1) {
+      if (indices[i] >= colours) {
+        throw new Error(`An index points past the ${colours} palette entries.`);
+      }
+    }
   }
   const depth = bitDepthOf(colours);
   const { picture: arranged, stream } = await deflateIndexedPicture(picture, depth, signal);

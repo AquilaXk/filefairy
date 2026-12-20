@@ -94,6 +94,7 @@ RUN echo "security updates of ${SECURITY_UPDATES}" \
     && chmod 0750 /tmp /shared/storage /home/easyconvert
 COPY --from=webbuilder --chown=easyconvert:easyconvert /app/.next ./.next
 COPY --from=webbuilder --chown=easyconvert:easyconvert /app/public ./public
+COPY --from=webbuilder --chown=easyconvert:easyconvert /app/messages ./messages
 COPY --chown=easyconvert:easyconvert next.config.mjs ./next.config.mjs
 
 USER easyconvert:easyconvert
@@ -124,6 +125,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 COPY --from=webbuilder --chown=easyconvert:easyconvert /app/.next ./.next
 COPY --from=webbuilder --chown=easyconvert:easyconvert /app/public ./public
+COPY --from=webbuilder --chown=easyconvert:easyconvert /app/messages ./messages
 COPY --chown=easyconvert:easyconvert next.config.mjs ./next.config.mjs
 
 EXPOSE 3000

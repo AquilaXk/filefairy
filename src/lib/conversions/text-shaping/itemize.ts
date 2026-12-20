@@ -29,7 +29,6 @@ export const COMMON_SCRIPT: ScriptTag = 'Zyyy';
 const UNKNOWN_SCRIPT: ScriptTag = 'Zzzz';
 const ASCII_LIMIT = 0x80;
 const SUPPLEMENTARY_PLANE = 0x10000;
-const FIRST_COMBINING_MARK = 0x300;
 const ZERO_WIDTH_JOINER = 0x200d;
 const ZERO_WIDTH_NON_JOINER = 0x200c;
 
@@ -71,8 +70,82 @@ const COMMON_SCRIPT_PROPERTY = /\p{Script=Common}/u;
 const CLUSTER_CONTINUATION = /\p{M}|[︀-️]|[\u{E0100}-\u{E01EF}]/u;
 const WHITE_SPACE = /\s/u;
 
+const SCRIPT_CACHE_MAX_SIZE = 4096;
+
+/**
+ * Sorted disjoint BMP block hints `[start, end, scriptTableIndex]` for O(log B) dispatch before fallback scan.
+ * Each matched hint still validates against Unicode Script properties (`Inherited`/`Common`/hinted script)
+ * so holes, punctuation, and combining marks inside a block keep exact UAX #24 classification.
+ */
+const SCRIPT_BLOCK_HINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [0x0080, 0x02ff, 0],  // Latn (Latin-1 Supplement .. Spacing Modifier Letters)
+  [0x0370, 0x03ff, 10], // Grek (Greek and Coptic)
+  [0x0400, 0x052f, 9],  // Cyrl (Cyrillic + Supplement)
+  [0x0530, 0x058f, 28], // Armn (Armenian)
+  [0x0590, 0x05ff, 2],  // Hebr (Hebrew)
+  [0x0600, 0x06ff, 1],  // Arab (Arabic)
+  [0x0700, 0x074f, 24], // Syrc (Syriac)
+  [0x0750, 0x077f, 1],  // Arab (Arabic Supplement)
+  [0x0780, 0x07bf, 25], // Thaa (Thaana)
+  [0x08a0, 0x08ff, 1],  // Arab (Arabic Extended-A)
+  [0x0900, 0x097f, 3],  // Deva (Devanagari)
+  [0x0980, 0x09ff, 11], // Beng (Bengali)
+  [0x0a00, 0x0a7f, 12], // Guru (Gurmukhi)
+  [0x0a80, 0x0aff, 13], // Gujr (Gujarati)
+  [0x0b00, 0x0b7f, 14], // Orya (Oriya)
+  [0x0b80, 0x0bff, 15], // Taml (Tamil)
+  [0x0c00, 0x0c7f, 16], // Telu (Telugu)
+  [0x0c80, 0x0cff, 17], // Knda (Kannada)
+  [0x0d00, 0x0d7f, 18], // Mlym (Malayalam)
+  [0x0d80, 0x0dff, 19], // Sinh (Sinhala)
+  [0x0e00, 0x0e7f, 4],  // Thai (Thai)
+  [0x0e80, 0x0eff, 20], // Laoo (Lao)
+  [0x0f00, 0x0fff, 23], // Tibt (Tibetan)
+  [0x1000, 0x109f, 22], // Mymr (Myanmar)
+  [0x10a0, 0x10ff, 27], // Geor (Georgian)
+  [0x1100, 0x11ff, 5],  // Hang (Hangul Jamo)
+  [0x1780, 0x17ff, 21], // Khmr (Khmer)
+  [0x1e00, 0x1eff, 0],  // Latn (Latin Extended Additional)
+  [0x1f00, 0x1fff, 10], // Grek (Greek Extended)
+  [0x3040, 0x309f, 7],  // Hira (Hiragana)
+  [0x30a0, 0x30ff, 8],  // Kana (Katakana)
+  [0x3100, 0x312f, 26], // Bopo (Bopomofo)
+  [0x3130, 0x318f, 5],  // Hang (Hangul Compatibility Jamo)
+  [0x3400, 0x4dbf, 6],  // Hani (CJK Unified Ideographs Extension A)
+  [0x4e00, 0x9fff, 6],  // Hani (CJK Unified Ideographs)
+  [0xac00, 0xd7af, 5],  // Hang (Hangul Syllables)
+  [0xf900, 0xfaff, 6],  // Hani (CJK Compatibility Ideographs)
+  [0xfb50, 0xfdff, 1],  // Arab (Arabic Presentation Forms-A)
+  [0xfe70, 0xfeff, 1],  // Arab (Arabic Presentation Forms-B)
+];
+
+function findScriptBlockHint(codePoint: number): number {
+  let lo = 0;
+  let hi = SCRIPT_BLOCK_HINTS.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const entry = SCRIPT_BLOCK_HINTS[mid];
+    if (codePoint < entry[0]) {
+      hi = mid - 1;
+    } else if (codePoint > entry[1]) {
+      lo = mid + 1;
+    } else {
+      return entry[2];
+    }
+  }
+  return -1;
+}
+
 const scriptCache = new Map<number, ScriptTag>();
 const bidi = bidiFactory();
+
+function setCachedScript(codePoint: number, tag: ScriptTag): void {
+  if (scriptCache.size >= SCRIPT_CACHE_MAX_SIZE) {
+    const oldest = scriptCache.keys().next().value;
+    if (oldest !== undefined) scriptCache.delete(oldest);
+  }
+  scriptCache.set(codePoint, tag);
+}
 
 /** The Unicode script of one code point; COMMON_SCRIPT for punctuation, digits, spaces and inherited marks. */
 export function scriptOf(codePoint: number): ScriptTag {
@@ -80,28 +153,29 @@ export function scriptOf(codePoint: number): ScriptTag {
     const isLetter = (codePoint >= 0x41 && codePoint <= 0x5a) || (codePoint >= 0x61 && codePoint <= 0x7a);
     return isLetter ? 'Latn' : COMMON_SCRIPT;
   }
+  if (codePoint === ZERO_WIDTH_JOINER || codePoint === ZERO_WIDTH_NON_JOINER) {
+    return COMMON_SCRIPT;
+  }
   const cached = scriptCache.get(codePoint);
   if (cached !== undefined) return cached;
   const ch = String.fromCodePoint(codePoint);
   let found: ScriptTag = UNKNOWN_SCRIPT;
-  if (INHERITED_SCRIPT.test(ch) || COMMON_SCRIPT_PROPERTY.test(ch)) {
+  const hintIdx = findScriptBlockHint(codePoint);
+  if (hintIdx >= 0 && SCRIPT_TABLE[hintIdx][1].test(ch)) {
+    found = SCRIPT_TABLE[hintIdx][0];
+  } else if (INHERITED_SCRIPT.test(ch) || COMMON_SCRIPT_PROPERTY.test(ch)) {
     found = COMMON_SCRIPT;
   } else {
-    for (const [tag, pattern] of SCRIPT_TABLE) {
-      if (pattern.test(ch)) {
-        found = tag;
+    for (let i = 0; i < SCRIPT_TABLE.length; i++) {
+      if (i === hintIdx) continue;
+      if (SCRIPT_TABLE[i][1].test(ch)) {
+        found = SCRIPT_TABLE[i][0];
         break;
       }
     }
   }
-  scriptCache.set(codePoint, found);
+  setCachedScript(codePoint, found);
   return found;
-}
-
-/** Whether the code point is an inherited-script mark (combining marks, joiners) that follows its base character. */
-function isInheriting(codePoint: number): boolean {
-  if (codePoint === ZERO_WIDTH_JOINER || codePoint === ZERO_WIDTH_NON_JOINER) return true;
-  return codePoint >= FIRST_COMBINING_MARK && INHERITED_SCRIPT.test(String.fromCodePoint(codePoint));
 }
 
 /**
@@ -117,8 +191,6 @@ function resolveScripts(text: string): ScriptTag[] {
     const width = codePoint >= SUPPLEMENTARY_PLANE ? 2 : 1;
     let script = scriptOf(codePoint);
     if (script === COMMON_SCRIPT) {
-      script = previous;
-    } else if (isInheriting(codePoint)) {
       script = previous;
     }
     if (script !== COMMON_SCRIPT && firstResolved < 0) firstResolved = index;

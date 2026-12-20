@@ -148,6 +148,23 @@ public final class FileFairyCrypto {
             String payload,
             String signature,
             long timestamp,
+            String secret) {
+        return verifyWebhookSignature(payload, signature, timestamp, secret, 300L, null);
+    }
+
+    public static boolean verifyWebhookSignature(
+            String payload,
+            String signature,
+            long timestamp,
+            String secret,
+            long toleranceSeconds) {
+        return verifyWebhookSignature(payload, signature, timestamp, secret, toleranceSeconds, null);
+    }
+
+    public static boolean verifyWebhookSignature(
+            String payload,
+            String signature,
+            long timestamp,
             String secret,
             long toleranceSeconds,
             String deliveryId) {
@@ -155,8 +172,11 @@ public final class FileFairyCrypto {
             return false;
         }
         long now = Instant.now().getEpochSecond();
-        if ((now >= timestamp && (now - timestamp) > toleranceSeconds)
-                || (timestamp > now && (timestamp - now) > toleranceSeconds)) {
+        if (now >= timestamp) {
+            if (timestamp < now - toleranceSeconds) {
+                return false;
+            }
+        } else if (now < timestamp - toleranceSeconds) {
             return false;
         }
         String trimmedSig = signature.trim();
@@ -168,7 +188,7 @@ public final class FileFairyCrypto {
                 break;
             }
         }
-        boolean standardMode = deliveryId != null || hasStandardToken;
+        boolean standardMode = (deliveryId != null && !deliveryId.isEmpty()) || hasStandardToken;
         if (standardMode) {
             if (deliveryId == null || deliveryId.isEmpty()) {
                 return false;

@@ -1347,7 +1347,7 @@ export class RedisKeyStore extends KeyStore {
     } catch (err) {
       console.warn('[RedisKeyStore] Redis recordUserFile failed, keeping the record in local memory:', err);
       this.ensureInitialized();
-      this.userFiles.set(file.id, file);
+      this.indexUserFile(file);
       this.persist();
     }
     return file;

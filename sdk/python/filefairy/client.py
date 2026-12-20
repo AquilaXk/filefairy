@@ -1105,6 +1105,77 @@ class FileFairyClient:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
 
+    def list_formats(
+        self,
+        *,
+        category: str | None = None,
+        source: str | None = None,
+        target: str | None = None,
+        engine: str | None = None,
+    ) -> dict[str, Any]:
+        """Lists supported formats, categories, engines, and optional pair compatibility filters."""
+        client = self.generated.get_httpx_client()
+        params: dict[str, str] = {}
+        if category:
+            params["category"] = category
+        if source:
+            params["source"] = source
+        if target:
+            params["target"] = target
+        if engine:
+            params["engine"] = engine
+        res = self._request_with_retry(lambda: client.get("/api/formats", params=params or None), retryable=True)
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def get_tus_upload_offset(self, upload_id: str) -> dict[str, int]:
+        """Queries HEAD /api/v1/uploads/{id} and returns the received byte offset (and optional length)."""
+        client = self.generated.get_httpx_client()
+        res = self._request_with_retry(
+            lambda: client.head(
+                f"/api/v1/uploads/{quote(upload_id, safe='')}",
+                headers={"Tus-Resumable": "1.0.0"},
+            ),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        raw_offset = (res.headers.get("Upload-Offset") or "").strip()
+        if not (raw_offset.isascii() and raw_offset.isdigit()):
+            raise ValueError(f"Invalid Upload-Offset header: {raw_offset!r}")
+        out: dict[str, int] = {"offset": int(raw_offset)}
+        raw_length = (res.headers.get("Upload-Length") or "").strip()
+        if raw_length.isascii() and raw_length.isdigit():
+            out["length"] = int(raw_length)
+        return out
+
+    def terminate_tus_upload(self, upload_id: str) -> None:
+        """Terminates a resumable TUS upload via DELETE /api/v1/uploads/{id}."""
+        client = self.generated.get_httpx_client()
+        res = self._request_with_retry(
+            lambda: client.delete(
+                f"/api/v1/uploads/{quote(upload_id, safe='')}",
+                headers={"Tus-Resumable": "1.0.0"},
+            ),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+
+    def abort_multipart_upload(self, upload_id: str) -> None:
+        """Aborts a direct multipart upload via DELETE /api/v1/uploads/direct/{id}."""
+        client = self.generated.get_httpx_client()
+        res = self._request_with_retry(
+            lambda: client.delete(f"/api/v1/uploads/direct/{quote(upload_id, safe='')}"),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+
     @staticmethod
     def sign_url(
         *,
@@ -1165,13 +1236,15 @@ class FileFairyClient:
         FileFairy computes HMAC-SHA256 using the raw UTF-8 bytes of ``secret`` verbatim (including any
         ``whsec_`` prefix as-is, without base64 decoding).
         """
+        if not secret or tolerance_seconds < 0:
+            return False
         if abs(int(time.time()) - timestamp) > tolerance_seconds:
             return False
 
         resolved_id = delivery_id if delivery_id is not None else webhook_id
         trimmed_sig = signature.strip()
         tokens = trimmed_sig.split()
-        is_standard = resolved_id is not None or any(tok.startswith("v1,") for tok in tokens)
+        is_standard = bool(resolved_id) or any(tok.startswith("v1,") for tok in tokens)
 
         if is_standard:
             if not resolved_id:

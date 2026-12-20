@@ -14,14 +14,15 @@ export default defineConfig({
   test: {
     environment: 'node',
     env: {
-      ANONYMOUS_DAILY_LIMIT: '10000',
-      ANONYMOUS_BURST_CAPACITY: '10000',
-      ANONYMOUS_BURST_REFILL_RATE: '10000',
-      OCI_NAMESPACE: 'axvym6vk8g7i',
-      STORAGE_SIGNING_SECRET: 'test-secure-storage-signing-secret',
-      S3_SIGNING_SECRET: 'test-secure-s3-signing-secret',
+      // Test-harness defaults: honor explicit caller env overrides instead of clobbering them.
+      ANONYMOUS_DAILY_LIMIT: process.env.ANONYMOUS_DAILY_LIMIT ?? '10000',
+      ANONYMOUS_BURST_CAPACITY: process.env.ANONYMOUS_BURST_CAPACITY ?? '10000',
+      ANONYMOUS_BURST_REFILL_RATE: process.env.ANONYMOUS_BURST_REFILL_RATE ?? '10000',
+      OCI_NAMESPACE: process.env.OCI_NAMESPACE ?? 'axvym6vk8g7i',
+      STORAGE_SIGNING_SECRET: process.env.STORAGE_SIGNING_SECRET ?? 'test-secure-storage-signing-secret',
+      S3_SIGNING_SECRET: process.env.S3_SIGNING_SECRET ?? 'test-secure-s3-signing-secret',
       // The tests that count or record the programs a PDF operation starts see the qpdf program; tests/qpdf-runner*.test.ts turn the runner on.
-      QPDF_RUNNER: 'off',
+      QPDF_RUNNER: process.env.QPDF_RUNNER ?? 'off',
     },
     setupFiles: ['tests/helpers/isolated-retention-ledger.ts'],
     include: ['tests/**/*.test.ts'],

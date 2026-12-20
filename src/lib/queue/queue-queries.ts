@@ -14,14 +14,27 @@ export interface QueueStateKeys {
   cancelledKey: string;
 }
 
+export interface QueueRange {
+  start: number;
+  end: number;
+}
+
+function isSingleSortedSetRange(requested: readonly JobState[], range?: QueueRange): boolean {
+  if (!range || requested.length !== 1) return false;
+  const only = requested[0];
+  return (only === 'waiting' || only === 'delayed') && range.start >= 0 && (range.end === -1 || range.end >= 0);
+}
+
 async function readLegacyWaitingList(
   redis: Redis,
   waitingKey: string,
-  rethrowUnlessWrongType: (err: unknown) => void
+  rethrowUnlessWrongType: (err: unknown) => void,
+  start = 0,
+  end = -1
 ): Promise<string[]> {
   if (typeof redis.lrange !== 'function') return [];
   try {
-    return (await redis.lrange(waitingKey, 0, -1)) || [];
+    return (await redis.lrange(waitingKey, start, end)) || [];
   } catch (err) {
     rethrowUnlessWrongType(err);
     return [];
@@ -43,9 +56,15 @@ async function readLegacyWaitingCount(
   }
 }
 
-function enqueueStateRead(pipe: ReturnType<Redis['pipeline']>, keys: QueueStateKeys, type: JobState): boolean {
-  if (type === 'waiting') pipe.zrange(keys.waitingKey, '0', '-1');
-  else if (type === 'delayed') pipe.zrange(keys.delayedKey, '0', '-1');
+function enqueueStateRead(
+  pipe: ReturnType<Redis['pipeline']>,
+  keys: QueueStateKeys,
+  type: JobState,
+  rangeStart = '0',
+  rangeEnd = '-1'
+): boolean {
+  if (type === 'waiting') pipe.zrange(keys.waitingKey, rangeStart, rangeEnd);
+  else if (type === 'delayed') pipe.zrange(keys.delayedKey, rangeStart, rangeEnd);
   else if (type === 'active') pipe.smembers(keys.activeKey);
   else if (type === 'completed') pipe.smembers(keys.completedKey);
   else if (type === 'failed') pipe.smembers(keys.failedKey);
@@ -58,24 +77,28 @@ async function readIdsForTypeSequential(
   redis: Redis,
   keys: QueueStateKeys,
   type: JobState,
-  rethrowUnlessWrongType: (err: unknown) => void
+  rethrowUnlessWrongType: (err: unknown) => void,
+  start = 0,
+  end = -1
 ): Promise<string[]> {
+  const startStr = String(start);
+  const endStr = String(end);
   if (type === 'waiting') {
     let list: string[] = [];
     if (typeof redis.zrange === 'function') {
       try {
-        list = await redis.zrange(keys.waitingKey, '0', '-1');
+        list = await redis.zrange(keys.waitingKey, startStr, endStr);
       } catch (err) {
         rethrowUnlessWrongType(err);
       }
     }
     if (list.length === 0) {
-      const legacy = await readLegacyWaitingList(redis, keys.waitingKey, rethrowUnlessWrongType);
+      const legacy = await readLegacyWaitingList(redis, keys.waitingKey, rethrowUnlessWrongType, start, end);
       if (legacy.length > 0) list = legacy;
     }
     return list;
   }
-  if (type === 'delayed') return (await redis.zrange(keys.delayedKey, '0', '-1')) || [];
+  if (type === 'delayed') return (await redis.zrange(keys.delayedKey, startStr, endStr)) || [];
   if (type === 'active') return (await redis.smembers(keys.activeKey)) || [];
   if (type === 'completed') return (await redis.smembers(keys.completedKey)) || [];
   if (type === 'failed') return (await redis.smembers(keys.failedKey)) || [];
@@ -88,16 +111,21 @@ export async function collectQueueJobIds(
   redis: Redis,
   keys: QueueStateKeys,
   types: JobState[],
-  rethrowUnlessWrongType: (err: unknown) => void
+  rethrowUnlessWrongType: (err: unknown) => void,
+  range?: QueueRange
 ): Promise<string[]> {
   const requested = [...new Set(types)];
   if (requested.length === 0) return [];
+
+  const boundedSingle = isSingleSortedSetRange(requested, range);
+  const rangeStart = boundedSingle ? range!.start : 0;
+  const rangeEnd = boundedSingle ? range!.end : -1;
 
   if (typeof (redis as { pipeline?: unknown }).pipeline === 'function') {
     const pipe = redis.pipeline();
     const dispatched: JobState[] = [];
     for (const type of requested) {
-      if (enqueueStateRead(pipe, keys, type)) dispatched.push(type);
+      if (enqueueStateRead(pipe, keys, type, String(rangeStart), String(rangeEnd))) dispatched.push(type);
     }
     const results = dispatched.length > 0 ? ((await pipe.exec()) ?? []) : [];
     const lists: string[][] = [];
@@ -106,7 +134,7 @@ export async function collectQueueJobIds(
       if (dispatched[i] === 'waiting') {
         if (err) {
           rethrowUnlessWrongType(err);
-          lists.push(await readLegacyWaitingList(redis, keys.waitingKey, rethrowUnlessWrongType));
+          lists.push(await readLegacyWaitingList(redis, keys.waitingKey, rethrowUnlessWrongType, rangeStart, rangeEnd));
         } else {
           lists.push(Array.isArray(val) ? (val as string[]) : []);
         }
@@ -119,7 +147,7 @@ export async function collectQueueJobIds(
   }
 
   const lists = await Promise.all(
-    requested.map((type) => readIdsForTypeSequential(redis, keys, type, rethrowUnlessWrongType))
+    requested.map((type) => readIdsForTypeSequential(redis, keys, type, rethrowUnlessWrongType, rangeStart, rangeEnd))
   );
   return Array.from(new Set(lists.flat()));
 }

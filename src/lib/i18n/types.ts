@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
+import type { AppLocale } from '@/i18n/routing';
 import type { FormatCategory } from '@/lib/types';
 import type enMessages from '../../../messages/en.json';
 
-export type AppLocale = 'en' | 'ko' | 'es' | 'de' | 'fr';
+export type { AppLocale };
 
 export type Messages = typeof enMessages & {
   formatDescriptions: Record<string, string>;

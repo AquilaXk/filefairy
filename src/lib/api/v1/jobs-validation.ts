@@ -35,7 +35,7 @@ import { duplicateKeys } from '@/lib/jobs/duplicate-keys';
 import { isNamedTaskMap, namedTaskNameErrors, namedTasksToJobGraph, type NamedTask, type NamedTaskMap } from '@/lib/jobs/named-tasks';
 import { checkSubmissionLimits } from '@/lib/jobs/submission-limits';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
-import { validatePageRangeSyntax } from '@/lib/conversions';
+import { validatePageRangeSyntax } from '@/lib/conversions/page-range';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { boundedJsonFieldProblem, parseBoundedJsonField, readBoundedJson } from '@/lib/api/json-body-bounds';
 import { INLINE_JOB_PAYLOAD_MAX_BYTES, INLINE_JSON_BODY_MAX_BYTES, fileTooLargeMessage, maxFileBytes, planOfCaller, type PlanCaller } from '@/lib/plan-limits';

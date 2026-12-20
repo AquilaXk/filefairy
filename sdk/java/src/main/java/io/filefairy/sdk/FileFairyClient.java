@@ -801,18 +801,72 @@ public final class FileFairyClient {
     }
 
     public Map<String, Object> listFormats(String source, String target) {
+        return listFormats(source, target, null, null);
+    }
+
+    public Map<String, Object> listFormats(String source, String target, String category, String engine) {
         StringBuilder path = new StringBuilder("/api/formats");
         StringBuilder q = new StringBuilder();
-        if (source != null) appendQuery(q, "source", source);
-        if (target != null) appendQuery(q, "target", target);
+        if (category != null && !category.isEmpty()) appendQuery(q, "category", category);
+        if (source != null && !source.isEmpty()) appendQuery(q, "source", source);
+        if (target != null && !target.isEmpty()) appendQuery(q, "target", target);
+        if (engine != null && !engine.isEmpty()) appendQuery(q, "engine", engine);
         if (q.length() > 0) {
             path.append('?').append(q);
         }
         return jsonRequest("GET", path.toString(), null, null, timeout);
     }
 
+    public long getTusUploadOffset(String uploadId) {
+        HttpRequest req = newAuthorizedRequest("/api/v1/uploads/" + FileFairyCrypto.encodePathSegment(uploadId), timeout)
+                .header("Tus-Resumable", "1.0.0")
+                .method("HEAD", HttpRequest.BodyPublishers.noBody())
+                .build();
+        HttpResponse<byte[]> res = sendBytes(req);
+        if (res.statusCode() >= 400) {
+            throw apiError(res);
+        }
+        String rawOffset = res.headers().firstValue("Upload-Offset").orElse("").trim();
+        if (rawOffset.isEmpty() || !FileFairyCrypto.isAsciiDigits(rawOffset)) {
+            throw new IllegalStateException("Invalid Upload-Offset header: " + rawOffset);
+        }
+        return Long.parseLong(rawOffset);
+    }
+
+    public void terminateTusUpload(String uploadId) {
+        HttpRequest req = newAuthorizedRequest("/api/v1/uploads/" + FileFairyCrypto.encodePathSegment(uploadId), timeout)
+                .header("Tus-Resumable", "1.0.0")
+                .DELETE()
+                .build();
+        HttpResponse<byte[]> res = sendBytes(req);
+        if (res.statusCode() >= 400) {
+            throw apiError(res);
+        }
+    }
+
+    public void abortMultipartUpload(String uploadId) {
+        deleteRequest("/api/v1/uploads/direct/" + FileFairyCrypto.encodePathSegment(uploadId));
+    }
+
     public static FileFairyCrypto.SignUrlResult signUrl(FileFairyCrypto.SignUrlParams params) {
         return FileFairyCrypto.signUrl(params);
+    }
+
+    public static boolean verifyWebhookSignature(
+            String payload,
+            String signature,
+            long timestamp,
+            String secret) {
+        return FileFairyCrypto.verifyWebhookSignature(payload, signature, timestamp, secret);
+    }
+
+    public static boolean verifyWebhookSignature(
+            String payload,
+            String signature,
+            long timestamp,
+            String secret,
+            long toleranceSeconds) {
+        return FileFairyCrypto.verifyWebhookSignature(payload, signature, timestamp, secret, toleranceSeconds);
     }
 
     public static boolean verifyWebhookSignature(

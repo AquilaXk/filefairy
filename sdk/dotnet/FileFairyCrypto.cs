@@ -100,15 +100,21 @@ public static class FileFairyCrypto
             return false;
         }
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if ((now >= timestamp && (now - timestamp) > toleranceSeconds)
-            || (timestamp > now && (timestamp - now) > toleranceSeconds))
+        if (now >= timestamp)
+        {
+            if (timestamp < now - toleranceSeconds)
+            {
+                return false;
+            }
+        }
+        else if (now < timestamp - toleranceSeconds)
         {
             return false;
         }
 
         var trimmed = signature.Trim();
         var tokens = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var isStandard = deliveryId is not null || tokens.Any(tok => tok.StartsWith("v1,", StringComparison.Ordinal));
+        var isStandard = !string.IsNullOrEmpty(deliveryId) || tokens.Any(tok => tok.StartsWith("v1,", StringComparison.Ordinal));
         if (isStandard)
         {
             if (string.IsNullOrEmpty(deliveryId))

@@ -113,11 +113,12 @@ export async function getSessionFromRequest(request: Request): Promise<User | nu
   // 1. Check Cookie header (the `__Host-` name first, then the plain name of earlier sessions)
   let token = sessionTokenFromCookieHeader(request.headers.get('cookie'));
 
-  // 2. Check Authorization header
+  // 2. Check Authorization header (RFC 9110 §11.1 case-insensitive scheme)
   if (!token) {
     const authHeader = request.headers.get('authorization');
-    if (authHeader?.startsWith('Bearer ')) {
-      token = authHeader.substring(7).trim();
+    const bearerMatch = authHeader ? /^bearer\s+(.+)$/i.exec(authHeader.trim()) : null;
+    if (bearerMatch) {
+      token = bearerMatch[1].trim();
     }
   }
 

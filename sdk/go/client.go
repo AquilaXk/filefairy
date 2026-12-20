@@ -644,19 +644,77 @@ func (c *Client) ListOCRLanguages(ctx context.Context) (map[string]any, error) {
 	return c.jsonRequest(ctx, http.MethodGet, "/api/v1/ocr/languages", nil, nil)
 }
 
+// ListFormatsParams filters GET /api/formats by category, source, target, and/or engine.
+type ListFormatsParams struct {
+	Category string
+	Source   string
+	Target   string
+	Engine   string
+}
+
 func (c *Client) ListFormats(ctx context.Context, source, target string) (map[string]any, error) {
+	return c.ListFormatsWithOptions(ctx, &ListFormatsParams{Source: source, Target: target})
+}
+
+func (c *Client) ListFormatsWithOptions(ctx context.Context, params *ListFormatsParams) (map[string]any, error) {
 	endpoint := "/api/formats"
-	q := url.Values{}
-	if source != "" {
-		q.Set("source", source)
-	}
-	if target != "" {
-		q.Set("target", target)
-	}
-	if encoded := q.Encode(); encoded != "" {
-		endpoint += "?" + encoded
+	if params != nil {
+		q := url.Values{}
+		if params.Category != "" {
+			q.Set("category", params.Category)
+		}
+		if params.Source != "" {
+			q.Set("source", params.Source)
+		}
+		if params.Target != "" {
+			q.Set("target", params.Target)
+		}
+		if params.Engine != "" {
+			q.Set("engine", params.Engine)
+		}
+		if encoded := q.Encode(); encoded != "" {
+			endpoint += "?" + encoded
+		}
 	}
 	return c.jsonRequest(ctx, http.MethodGet, endpoint, nil, nil)
+}
+
+// GetTusUploadOffset queries HEAD /api/v1/uploads/{id} and returns the received byte offset.
+func (c *Client) GetTusUploadOffset(ctx context.Context, uploadID string) (int64, error) {
+	status, rawResp, hdr, err := c.doAuthorized(ctx, http.MethodHead, "/api/v1/uploads/"+url.PathEscape(uploadID), map[string]string{
+		"Tus-Resumable": "1.0.0",
+	}, nil)
+	if err != nil {
+		return 0, err
+	}
+	if status >= 400 {
+		return 0, parseAPIError(status, rawResp)
+	}
+	rawOff := strings.TrimSpace(hdr.Get("Upload-Offset"))
+	off, err := strconv.ParseInt(rawOff, 10, 64)
+	if err != nil || off < 0 {
+		return 0, fmt.Errorf("filefairy: invalid Upload-Offset header %q", rawOff)
+	}
+	return off, nil
+}
+
+// TerminateTusUpload cancels a resumable TUS upload via DELETE /api/v1/uploads/{id}.
+func (c *Client) TerminateTusUpload(ctx context.Context, uploadID string) error {
+	status, rawResp, _, err := c.doAuthorized(ctx, http.MethodDelete, "/api/v1/uploads/"+url.PathEscape(uploadID), map[string]string{
+		"Tus-Resumable": "1.0.0",
+	}, nil)
+	if err != nil {
+		return err
+	}
+	if status >= 400 {
+		return parseAPIError(status, rawResp)
+	}
+	return nil
+}
+
+// AbortMultipartUpload aborts a direct multipart upload via DELETE /api/v1/uploads/direct/{id}.
+func (c *Client) AbortMultipartUpload(ctx context.Context, uploadID string) error {
+	return c.deleteRequest(ctx, "/api/v1/uploads/direct/"+url.PathEscape(uploadID))
 }
 
 func (c *Client) jsonRequest(ctx context.Context, method, path string, body any, extraHeaders map[string]string) (map[string]any, error) {

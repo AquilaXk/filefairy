@@ -34,8 +34,12 @@ type SignURLResult struct {
 }
 
 // VerifyWebhookOptions configures VerifyWebhookSignature.
+// Set Tolerance (pointer) or ZeroTolerance=true to enforce an exact 0-second tolerance window;
+// leaving both unset with ToleranceSeconds==0 defaults to 300 seconds.
 type VerifyWebhookOptions struct {
 	ToleranceSeconds int64
+	Tolerance        *int64
+	ZeroTolerance    bool
 	DeliveryID       string
 	WebhookID        string
 }
@@ -119,10 +123,16 @@ func VerifyWebhookSignature(payload, signature string, timestamp int64, secret s
 	tolerance := int64(300)
 	deliveryID := ""
 	if opts != nil {
-		if opts.ToleranceSeconds < 0 {
+		if opts.Tolerance != nil {
+			if *opts.Tolerance < 0 {
+				return false
+			}
+			tolerance = *opts.Tolerance
+		} else if opts.ZeroTolerance {
+			tolerance = 0
+		} else if opts.ToleranceSeconds < 0 {
 			return false
-		}
-		if opts.ToleranceSeconds > 0 {
+		} else if opts.ToleranceSeconds > 0 {
 			tolerance = opts.ToleranceSeconds
 		}
 		if opts.DeliveryID != "" {

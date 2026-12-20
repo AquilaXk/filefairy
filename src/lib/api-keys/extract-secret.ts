@@ -12,10 +12,13 @@ export function extractApiKeySecret(request: Request): string | null {
   }
 
   const authHeader = request.headers.get('authorization');
-  if (authHeader?.startsWith('Bearer ')) {
-    const token = authHeader.substring(7).trim();
-    if (token.startsWith('ec_live_') || token.startsWith('ff_sandbox_')) {
-      return token;
+  if (authHeader) {
+    const bearerMatch = /^bearer\s+(.+)$/i.exec(authHeader.trim());
+    if (bearerMatch) {
+      const token = bearerMatch[1].trim();
+      if (token.startsWith('ec_live_') || token.startsWith('ff_sandbox_')) {
+        return token;
+      }
     }
   }
 

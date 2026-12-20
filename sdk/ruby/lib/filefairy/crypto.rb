@@ -75,7 +75,7 @@ module FileFairy
       resolved_id = delivery_id.nil? ? webhook_id : delivery_id
       trimmed = signature.to_s.strip
       tokens = trimmed.split(/\s+/).reject(&:empty?)
-      is_standard = !resolved_id.nil? || tokens.any? { |tok| tok.start_with?("v1,") }
+      is_standard = (!resolved_id.nil? && !resolved_id.to_s.empty?) || tokens.any? { |tok| tok.start_with?("v1,") }
 
       if is_standard
         return false if resolved_id.nil? || resolved_id.to_s.empty?

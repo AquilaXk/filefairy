@@ -135,6 +135,7 @@ export class KeyStore {
   protected static sharedPreviousKeysByHash = new Map<string, string>();
   protected static sharedDailyUsage = new Map<string, number>();
   protected static sharedUserFiles = new Map<string, UserConversionFile>();
+  protected static sharedUserFilesByUser = new Map<string, Set<string>>();
   protected static sharedTokenBuckets = new Map<string, { tokens: number; lastRefill: number }>();
   protected static sharedInitialized = false;
 
@@ -143,6 +144,7 @@ export class KeyStore {
   protected readonly previousKeysByHash: Map<string, string>; // previousKeyHash -> keyId
   protected readonly dailyUsage: Map<string, number>; // userId:YYYY-MM-DD -> count
   protected readonly userFiles: Map<string, UserConversionFile>; // fileId -> file
+  protected readonly userFilesByUser: Map<string, Set<string>>; // userId -> Set<fileId>
   protected readonly tokenBuckets: Map<string, { tokens: number; lastRefill: number }>;
   protected initialized: boolean;
   private readonly storageDir: string;
@@ -161,6 +163,7 @@ export class KeyStore {
       this.previousKeysByHash = new Map();
       this.dailyUsage = new Map();
       this.userFiles = new Map();
+      this.userFilesByUser = new Map();
       this.tokenBuckets = new Map();
       this.initialized = false;
     } else {
@@ -169,8 +172,32 @@ export class KeyStore {
       this.previousKeysByHash = KeyStore.sharedPreviousKeysByHash;
       this.dailyUsage = KeyStore.sharedDailyUsage;
       this.userFiles = KeyStore.sharedUserFiles;
+      this.userFilesByUser = KeyStore.sharedUserFilesByUser;
       this.tokenBuckets = KeyStore.sharedTokenBuckets;
       this.initialized = KeyStore.sharedInitialized;
+    }
+  }
+
+  protected indexUserFile(file: UserConversionFile): void {
+    const existing = this.userFiles.get(file.id);
+    if (existing && existing.userId !== file.userId) {
+      this.unindexUserFile(existing.userId, file.id);
+    }
+    this.userFiles.set(file.id, file);
+    let bucket = this.userFilesByUser.get(file.userId);
+    if (!bucket) {
+      bucket = new Set();
+      this.userFilesByUser.set(file.userId, bucket);
+    }
+    bucket.add(file.id);
+  }
+
+  protected unindexUserFile(userId: string, fileId: string): void {
+    const bucket = this.userFilesByUser.get(userId);
+    if (!bucket) return;
+    bucket.delete(fileId);
+    if (bucket.size === 0) {
+      this.userFilesByUser.delete(userId);
     }
   }
 
@@ -243,7 +270,7 @@ export class KeyStore {
       if (fs.existsSync(this.filesFile)) {
         const filesList: UserConversionFile[] = JSON.parse(fs.readFileSync(this.filesFile, 'utf-8'));
         for (const f of filesList) {
-          this.userFiles.set(f.id, f);
+          this.indexUserFile(f);
         }
       }
     } catch {}
@@ -818,7 +845,7 @@ export class KeyStore {
       expiresAt: now + (data.ttlMs ?? resolveRetentionPolicy().undeliveredTtlMs),
     };
 
-    this.userFiles.set(file.id, file);
+    this.indexUserFile(file);
     this.persist();
     return file;
   }
@@ -829,11 +856,17 @@ export class KeyStore {
     const result: UserConversionFile[] = [];
     let pruned = false;
 
-    for (const [id, file] of this.userFiles.entries()) {
-      if (file.userId === userId) {
+    const indexedIds = this.userFilesByUser.get(userId);
+    if (indexedIds) {
+      for (const id of [...indexedIds]) {
+        const file = this.userFiles.get(id);
+        if (!file || file.userId !== userId) {
+          this.unindexUserFile(userId, id);
+          continue;
+        }
         if (file.expiresAt < now) {
-          // File has expired; prune it
           this.userFiles.delete(id);
+          this.unindexUserFile(userId, id);
           pruned = true;
         } else {
           result.push(file);
@@ -868,6 +901,7 @@ export class KeyStore {
       return false;
     }
     this.userFiles.delete(fileId);
+    this.unindexUserFile(userId, fileId);
     this.persist();
     return true;
   }
@@ -877,12 +911,17 @@ export class KeyStore {
     this.ensureInitialized();
     const owned = [...this.dailyUsage.keys()].filter((dateKey) => dateKey.startsWith(`${userId}:`));
     owned.forEach((dateKey) => this.dailyUsage.delete(dateKey));
-    const ownedFiles = [...this.userFiles.entries()].filter(([, file]) => file.userId === userId);
-    for (const [id, file] of ownedFiles) {
-      if (file.storageKey) globalSharedObjects.delete(file.storageKey);
-      this.userFiles.delete(id);
+    const indexedIds = this.userFilesByUser.get(userId);
+    let removedFiles = 0;
+    if (indexedIds) {
+      for (const id of indexedIds) {
+        const file = this.userFiles.get(id);
+        if (file?.storageKey) globalSharedObjects.delete(file.storageKey);
+        if (this.userFiles.delete(id)) removedFiles += 1;
+      }
+      this.userFilesByUser.delete(userId);
     }
-    const removed = owned.length + ownedFiles.length;
+    const removed = owned.length + removedFiles;
     if (removed > 0) this.persist();
     return removed;
   }
@@ -893,6 +932,7 @@ export class KeyStore {
     this.previousKeysByHash.clear();
     this.dailyUsage.clear();
     this.userFiles.clear();
+    this.userFilesByUser.clear();
     this.tokenBuckets.clear();
     this.initialized = true;
     if (this.keys === KeyStore.sharedKeys) {

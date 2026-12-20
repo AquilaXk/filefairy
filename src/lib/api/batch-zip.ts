@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import { createZipArchive } from '@/lib/conversions';
+import { createZipArchive } from '@/lib/conversions/archive';
 import { resolveArchiveCompressionLevel } from '@/lib/conversions/archive-compression-level';
 import { writeZipFile, type ZipEntryInput } from '@/lib/conversions/zip-writer';
 import { storageProvider } from '@/lib/storage';

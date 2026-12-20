@@ -13,7 +13,7 @@ const BOOLEAN_FLAGS = new Set(['help', 'inline', 'json']);
 const USAGE = `FileFairy CLI
 
 Usage:
-  filefairy convert <input> --to <format> [--out <path>] [--from <fmt>]
+  filefairy convert <input> --to <format> [--out <path>] [--from <fmt>] [--preset <id>] [--options <json>]
   filefairy jobs create --file <json>
   filefairy jobs status <id>
   filefairy jobs wait <id> [--timeout <sec>] [--interval <ms>]
@@ -21,11 +21,11 @@ Usage:
   filefairy presets list|get <id>|create --file <json>|update <id> --file <json>|delete <id>
   filefairy watched-sources list|get <id>|create --file <json>|update <id> --file <json>|delete <id>|poll <id>
   filefairy storage-credentials list|create --file <json>|delete <id>
-  filefairy sandbox-hashes list|register <sha256> [--label <text>]|delete <sha256>
+  filefairy sandbox-hashes list|register <md5|sha256> [--label <text>]|delete <md5|sha256>
   filefairy archives inspect [<file>|--storage-key <key>] [--password <pw>]
   filefairy ocr-languages
   filefairy signed-url sign --base-id <id> --secret <secret> --job <json> [--cache-key <k>] [--exp <ts>] [--inline]
-  filefairy formats [--from <fmt>] [--to <fmt>]
+  filefairy formats [--category <cat>] [--from <fmt>] [--to <fmt>] [--engine <eng>]
 
 Global Options:
   --api-key <key>          API key (or set FILEFAIRY_API_KEY)
@@ -134,9 +134,18 @@ async function readErrorSummary(response) {
   return `HTTP ${response.status}: ${text.slice(0, 300)}`;
 }
 
-const CLI_RETRYABLE_STATUSES = new Set([409, 429, 502, 503, 504]);
+const CLI_RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+const CLI_RETRYABLE_IDEMPOTENT_STATUSES = new Set([409, 429, 502, 503, 504]);
 const CLI_RETRY_BASE_DELAY_MS = 250;
 const CLI_RETRY_MAX_DELAY_MS = 30_000;
+
+function hasIdempotencyKeyHeader(headers) {
+  if (!headers) return false;
+  if (typeof headers.has === 'function') {
+    return headers.has('Idempotency-Key') || headers.has('idempotency-key');
+  }
+  return Object.keys(headers).some((k) => k.toLowerCase() === 'idempotency-key' && Boolean(headers[k]));
+}
 
 function parseCliMaxRetries(flags) {
   const raw = flags['max-retries'];
@@ -172,9 +181,12 @@ async function fetchWithCliRetry(ctx, url, initOrFactory, retryable) {
   const maxRetries = retryable ? ctx.maxRetries : 0;
   for (let attempt = 0; ; attempt++) {
     const init = typeof initOrFactory === 'function' ? initOrFactory() : initOrFactory;
+    const retryableStatuses = hasIdempotencyKeyHeader(init?.headers)
+      ? CLI_RETRYABLE_IDEMPOTENT_STATUSES
+      : CLI_RETRYABLE_STATUSES;
     try {
       const response = await ctx.fetch(url, init);
-      if (response.ok || !CLI_RETRYABLE_STATUSES.has(response.status) || attempt >= maxRetries) {
+      if (response.ok || !retryableStatuses.has(response.status) || attempt >= maxRetries) {
         return response;
       }
       const delayMs = parseCliRetryDelayMs(response.headers?.get?.('retry-after'), attempt, ctx.retryBaseDelayMs);
@@ -209,7 +221,7 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function pollJobUntilDone(fetchImpl, baseUrl, jobId, apiKey, opts) {
+async function pollJobUntilDone(fetchImpl, baseUrl, jobId, apiKey, opts, ctx = undefined) {
   const timeoutSec = opts.timeoutSec ?? 120;
   const intervalMs = opts.intervalMs ?? 500;
   const deadline = Date.now() + timeoutSec * 1000;
@@ -220,10 +232,11 @@ async function pollJobUntilDone(fetchImpl, baseUrl, jobId, apiKey, opts) {
     const remainingMs = deadline - Date.now();
     const waitSec = Math.min(30, Math.max(0.05, Number((Math.max(50, remainingMs) / 1000).toFixed(2))));
     const url = `${baseUrl}/api/v1/jobs/${encodeURIComponent(jobId)}/wait?timeout=${waitSec}`;
-    const response = await fetchImpl(url, {
+    const init = {
       method: 'GET',
       headers: buildAuthHeaders(apiKey),
-    });
+    };
+    const response = ctx ? await fetchWithCliRetry(ctx, url, init, true) : await fetchImpl(url, init);
     if (!response.ok) {
       throw new Error(await readErrorSummary(response));
     }
@@ -299,8 +312,29 @@ async function handleConvert(ctx) {
   const toFormat = ctx.flags.to;
   const fromFormat = ctx.flags.from;
   const outPath = ctx.flags.out;
+  const presetId = ctx.flags.preset;
+  const rawOptions = ctx.flags.options;
   if (!inputPath) throw new Error('convert requires <input>');
-  if (typeof toFormat !== 'string' || !toFormat.trim()) throw new Error('convert requires --to <format>');
+  const hasPreset = typeof presetId === 'string' && presetId.trim().length > 0;
+  if (!hasPreset && (typeof toFormat !== 'string' || !toFormat.trim())) {
+    throw new Error('convert requires --to <format> (or --preset <id>)');
+  }
+  let normalizedOptionsJson;
+  if (rawOptions !== undefined) {
+    if (typeof rawOptions !== 'string' || !rawOptions.trim()) {
+      throw new Error('--options must be a non-empty JSON object string');
+    }
+    let parsedOptions;
+    try {
+      parsedOptions = JSON.parse(rawOptions);
+    } catch {
+      throw new Error('--options is not valid JSON');
+    }
+    if (!parsedOptions || typeof parsedOptions !== 'object' || Array.isArray(parsedOptions)) {
+      throw new Error('--options must be a JSON object');
+    }
+    normalizedOptionsJson = JSON.stringify(parsedOptions);
+  }
   const apiKey = requireApiKey(ctx.apiKey);
 
   const fileBytes = await fs.readFile(inputPath);
@@ -312,9 +346,17 @@ async function handleConvert(ctx) {
   const buildForm = () => {
     const form = new FormData();
     form.append('file', new Blob([fileBytes]), path.basename(inputPath));
-    form.append('targetFormat', toFormat.trim());
+    if (typeof toFormat === 'string' && toFormat.trim()) {
+      form.append('targetFormat', toFormat.trim());
+    }
     if (typeof fromFormat === 'string' && fromFormat.trim()) {
       form.append('sourceFormat', fromFormat.trim());
+    }
+    if (hasPreset) {
+      form.append('presetId', presetId.trim());
+    }
+    if (normalizedOptionsJson !== undefined) {
+      form.append('options', normalizedOptionsJson);
     }
     return form;
   };
@@ -337,7 +379,7 @@ async function handleConvert(ctx) {
       ctx.stdout(formatJson(queued));
       return 0;
     }
-    const finalJob = await pollJobUntilDone(ctx.fetch, ctx.baseUrl, queued.jobId, apiKey, {});
+    const finalJob = await pollJobUntilDone(ctx.fetch, ctx.baseUrl, queued.jobId, apiKey, {}, ctx);
     if (finalJob.status !== 'completed') {
       ctx.stdout(formatJson(finalJob));
       return 1;
@@ -346,10 +388,15 @@ async function handleConvert(ctx) {
     if (!downloadUrl) throw new Error('Completed job returned no downloadUrl');
     const fullDownloadUrl = downloadUrl.startsWith('http') ? downloadUrl : `${ctx.baseUrl}${downloadUrl}`;
     const sameOrigin = new URL(fullDownloadUrl).origin === new URL(ctx.baseUrl).origin;
-    const dlRes = await ctx.fetch(fullDownloadUrl, {
-      method: 'GET',
-      headers: sameOrigin ? buildAuthHeaders(apiKey) : {},
-    });
+    const dlRes = await fetchWithCliRetry(
+      ctx,
+      fullDownloadUrl,
+      {
+        method: 'GET',
+        headers: sameOrigin ? buildAuthHeaders(apiKey) : {},
+      },
+      true
+    );
     if (!dlRes.ok) throw new Error(await readErrorSummary(dlRes));
     const dlBuf = Buffer.from(await dlRes.arrayBuffer());
     await fs.writeFile(outPath, dlBuf);
@@ -417,10 +464,16 @@ async function handleJobs(ctx) {
   if (sub === 'status') {
     const id = ctx.positionals[2];
     if (!id) throw new Error('jobs status requires <id>');
-    const data = await fetchJsonOrThrow(ctx.fetch, `${ctx.baseUrl}/api/v1/jobs/${encodeURIComponent(id)}`, {
-      method: 'GET',
-      headers: buildAuthHeaders(apiKey),
-    });
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      `${ctx.baseUrl}/api/v1/jobs/${encodeURIComponent(id)}`,
+      {
+        method: 'GET',
+        headers: buildAuthHeaders(apiKey),
+      },
+      ctx,
+      true
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
@@ -432,7 +485,7 @@ async function handleJobs(ctx) {
     const intervalMs = ctx.flags.interval !== undefined ? Number(ctx.flags.interval) : 500;
     if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) throw new Error('--timeout must be a positive number of seconds');
     if (!Number.isFinite(intervalMs) || intervalMs < 10) throw new Error('--interval must be at least 10 ms');
-    const finalJob = await pollJobUntilDone(ctx.fetch, ctx.baseUrl, id, apiKey, { timeoutSec, intervalMs });
+    const finalJob = await pollJobUntilDone(ctx.fetch, ctx.baseUrl, id, apiKey, { timeoutSec, intervalMs }, ctx);
     ctx.stdout(formatJson(finalJob));
     return finalJob.status === 'completed' ? 0 : 1;
   }
@@ -440,10 +493,16 @@ async function handleJobs(ctx) {
   if (sub === 'delete') {
     const id = ctx.positionals[2];
     if (!id) throw new Error('jobs delete requires <id>');
-    const data = await fetchJsonOrThrow(ctx.fetch, `${ctx.baseUrl}/api/v1/jobs/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: buildAuthHeaders(apiKey),
-    });
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      `${ctx.baseUrl}/api/v1/jobs/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        headers: buildAuthHeaders(apiKey),
+      },
+      ctx,
+      true
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
@@ -471,23 +530,35 @@ function handleSignedUrl(ctx) {
 
 async function handleFormats(ctx) {
   const params = new URLSearchParams();
+  if (typeof ctx.flags.category === 'string' && ctx.flags.category.trim()) {
+    params.set('category', ctx.flags.category.trim());
+  }
   if (typeof ctx.flags.from === 'string' && ctx.flags.from.trim()) {
     params.set('source', ctx.flags.from.trim());
   }
   if (typeof ctx.flags.to === 'string' && ctx.flags.to.trim()) {
     params.set('target', ctx.flags.to.trim());
   }
+  if (typeof ctx.flags.engine === 'string' && ctx.flags.engine.trim()) {
+    params.set('engine', ctx.flags.engine.trim());
+  }
   const qs = params.toString();
-  const data = await fetchJsonOrThrow(ctx.fetch, `${ctx.baseUrl}/api/formats${qs ? `?${qs}` : ''}`, {
-    method: 'GET',
-    headers: buildAuthHeaders(ctx.apiKey),
-  });
+  const data = await fetchJsonOrThrow(
+    ctx.fetch,
+    `${ctx.baseUrl}/api/formats${qs ? `?${qs}` : ''}`,
+    {
+      method: 'GET',
+      headers: buildAuthHeaders(ctx.apiKey),
+    },
+    ctx,
+    true
+  );
   ctx.stdout(formatJson(data));
   return 0;
 }
 
 const MAX_RESOURCE_JSON_BYTES = 256 * 1024;
-const SHA256_HEX_RE = /^[a-fA-F0-9]{64}$/;
+const SANDBOX_HASH_HEX_RE = /^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{64})$/;
 
 async function handleCrudResource(ctx, resourceLabel, apiPath, options = {}) {
   const sub = ctx.positionals[1];
@@ -495,17 +566,29 @@ async function handleCrudResource(ctx, resourceLabel, apiPath, options = {}) {
   const endpoint = `${ctx.baseUrl}${apiPath}`;
 
   if (sub === 'list') {
-    const data = await fetchJsonOrThrow(ctx.fetch, endpoint, { method: 'GET', headers: buildAuthHeaders(apiKey) });
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      endpoint,
+      { method: 'GET', headers: buildAuthHeaders(apiKey) },
+      ctx,
+      true
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
   if (sub === 'get' && options.allowGet) {
     const id = ctx.positionals[2];
     if (!id) throw new Error(`${resourceLabel} get requires <id>`);
-    const data = await fetchJsonOrThrow(ctx.fetch, `${endpoint}/${encodeURIComponent(id)}`, {
-      method: 'GET',
-      headers: buildAuthHeaders(apiKey),
-    });
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      `${endpoint}/${encodeURIComponent(id)}`,
+      {
+        method: 'GET',
+        headers: buildAuthHeaders(apiKey),
+      },
+      ctx,
+      true
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
@@ -545,10 +628,16 @@ async function handleCrudResource(ctx, resourceLabel, apiPath, options = {}) {
   if (sub === 'delete') {
     const id = ctx.positionals[2];
     if (!id) throw new Error(`${resourceLabel} delete requires <id>`);
-    const data = await fetchJsonOrThrow(ctx.fetch, `${endpoint}/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: buildAuthHeaders(apiKey),
-    });
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      `${endpoint}/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        headers: buildAuthHeaders(apiKey),
+      },
+      ctx,
+      true
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
@@ -571,14 +660,20 @@ async function handleSandboxHashes(ctx) {
   const endpoint = `${ctx.baseUrl}/api/v1/sandbox/hashes`;
 
   if (sub === 'list') {
-    const data = await fetchJsonOrThrow(ctx.fetch, endpoint, { method: 'GET', headers: buildAuthHeaders(apiKey) });
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      endpoint,
+      { method: 'GET', headers: buildAuthHeaders(apiKey) },
+      ctx,
+      true
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
   if (sub === 'register') {
     const hash = ctx.positionals[2];
-    if (!hash || !SHA256_HEX_RE.test(hash)) {
-      throw new Error('sandbox-hashes register requires a 64-character hex <sha256>');
+    if (!hash || !SANDBOX_HASH_HEX_RE.test(hash)) {
+      throw new Error('sandbox-hashes register requires a 32-character MD5 or 64-character SHA-256 hex digest');
     }
     const label = typeof ctx.flags.label === 'string' && ctx.flags.label.trim() ? ctx.flags.label.trim() : undefined;
     const idempotencyKey = resolveCliIdempotencyKey(ctx);
@@ -602,13 +697,19 @@ async function handleSandboxHashes(ctx) {
   }
   if (sub === 'delete') {
     const hash = ctx.positionals[2];
-    if (!hash || !SHA256_HEX_RE.test(hash)) {
-      throw new Error('sandbox-hashes delete requires a 64-character hex <sha256>');
+    if (!hash || !SANDBOX_HASH_HEX_RE.test(hash)) {
+      throw new Error('sandbox-hashes delete requires a 32-character MD5 or 64-character SHA-256 hex digest');
     }
-    const data = await fetchJsonOrThrow(ctx.fetch, `${endpoint}/${encodeURIComponent(hash.toLowerCase())}`, {
-      method: 'DELETE',
-      headers: buildAuthHeaders(apiKey),
-    });
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      `${endpoint}/${encodeURIComponent(hash.toLowerCase())}`,
+      {
+        method: 'DELETE',
+        headers: buildAuthHeaders(apiKey),
+      },
+      ctx,
+      true
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
@@ -628,11 +729,17 @@ async function handleArchives(ctx) {
   const endpoint = `${ctx.baseUrl}/api/v1/archives/inspect`;
 
   if (storageKey) {
-    const data = await fetchJsonOrThrow(ctx.fetch, endpoint, {
-      method: 'POST',
-      headers: { ...buildAuthHeaders(apiKey), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ storageKey, ...(password ? { password } : {}) }),
-    });
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      endpoint,
+      {
+        method: 'POST',
+        headers: { ...buildAuthHeaders(apiKey), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ storageKey, ...(password ? { password } : {}) }),
+      },
+      ctx,
+      true
+    );
     ctx.stdout(formatJson(data));
     return 0;
   }
@@ -640,24 +747,39 @@ async function handleArchives(ctx) {
   const inputPath = ctx.positionals[2];
   if (!inputPath) throw new Error('archives inspect requires <file> or --storage-key <key>');
   const bytes = await fs.readFile(inputPath);
-  const form = new FormData();
-  form.append('file', new Blob([bytes]), path.basename(inputPath));
-  if (password) form.append('password', password);
-  const data = await fetchJsonOrThrow(ctx.fetch, endpoint, {
-    method: 'POST',
-    headers: buildAuthHeaders(apiKey),
-    body: form,
-  });
+  const buildForm = () => {
+    const form = new FormData();
+    form.append('file', new Blob([bytes]), path.basename(inputPath));
+    if (password) form.append('password', password);
+    return form;
+  };
+  const data = await fetchJsonOrThrow(
+    ctx.fetch,
+    endpoint,
+    () => ({
+      method: 'POST',
+      headers: buildAuthHeaders(apiKey),
+      body: buildForm(),
+    }),
+    ctx,
+    true
+  );
   ctx.stdout(formatJson(data));
   return 0;
 }
 
 async function handleOcrLanguages(ctx) {
   const apiKey = requireApiKey(ctx.apiKey);
-  const data = await fetchJsonOrThrow(ctx.fetch, `${ctx.baseUrl}/api/v1/ocr/languages`, {
-    method: 'GET',
-    headers: buildAuthHeaders(apiKey),
-  });
+  const data = await fetchJsonOrThrow(
+    ctx.fetch,
+    `${ctx.baseUrl}/api/v1/ocr/languages`,
+    {
+      method: 'GET',
+      headers: buildAuthHeaders(apiKey),
+    },
+    ctx,
+    true
+  );
   ctx.stdout(formatJson(data));
   return 0;
 }

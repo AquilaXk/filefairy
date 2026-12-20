@@ -215,7 +215,13 @@ function bodyProblem(status: number, detail: string, pathname: string): NextResp
  * then reads the same bytes from the copy the framework keeps for it. The count decides the answer only: the framework
  * keeps its copy of what arrived either way, up to its own body limit.
  */
-async function countedBody(body: ReadableStream<Uint8Array>, count: CountedBody, pathname: string): Promise<NextResponse> {
+async function countedBody(
+  request: NextRequest,
+  body: ReadableStream<Uint8Array>,
+  count: CountedBody,
+  pathname: string,
+  requestId: string
+): Promise<NextResponse> {
   const reader = body.getReader();
   let received = 0;
   for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
@@ -225,7 +231,7 @@ async function countedBody(body: ReadableStream<Uint8Array>, count: CountedBody,
       return bodyProblem(count.status, count.detail, pathname);
     }
   }
-  return NextResponse.next();
+  return forwardWithRequestId(request, requestId);
 }
 
 /**
@@ -399,7 +405,7 @@ function checkMutationCsrf(request: NextRequest, pathname: string): NextResponse
   const hasApiKey =
     acceptsApiKey &&
     (Boolean(request.headers.get('x-api-key')) ||
-      Boolean(authHeader?.startsWith('Bearer ec_live_') || authHeader?.startsWith('Bearer ff_sandbox_')));
+      Boolean(authHeader && /^bearer\s+(?:ec_live_|ff_sandbox_)/i.test(authHeader.trim())));
 
   // If request relies on ambient browser credentials (cookies) without an explicit API key:
   if (hasAmbientSession && !hasApiKey) {
@@ -441,44 +447,73 @@ function checkMutationCsrf(request: NextRequest, pathname: string): NextResponse
 }
 
 const API_HSTS_VALUE = 'max-age=63072000; includeSubDomains';
+const SAFE_REQUEST_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
-function finalizeApiHeaders(pathname: string, response: NextResponse): NextResponse {
+function resolveApiRequestId(request: NextRequest): string {
+  const incoming = request.headers.get('x-request-id')?.trim();
+  if (incoming && SAFE_REQUEST_ID_RE.test(incoming)) {
+    return incoming;
+  }
+  return crypto.randomUUID();
+}
+
+function finalizeApiHeaders(pathname: string, response: NextResponse, requestId: string): NextResponse {
   if (!response.headers.has('Strict-Transport-Security')) {
     response.headers.set('Strict-Transport-Security', API_HSTS_VALUE);
   }
   if (!response.headers.has('X-Content-Type-Options')) {
     response.headers.set('X-Content-Type-Options', 'nosniff');
   }
+  if (!response.headers.has('X-Request-Id')) {
+    response.headers.set('X-Request-Id', requestId);
+  }
   return isPublicApiCorsPath(pathname) ? applyV1CorsHeaders(response) : response;
 }
 
-function withV1Cors(pathname: string, outcome: NextResponse | Promise<NextResponse>): NextResponse | Promise<NextResponse> {
+function withV1Cors(
+  pathname: string,
+  requestId: string,
+  outcome: NextResponse | Promise<NextResponse>
+): NextResponse | Promise<NextResponse> {
   if (outcome instanceof Promise) {
-    return outcome.then((response) => finalizeApiHeaders(pathname, response));
+    return outcome.then((response) => finalizeApiHeaders(pathname, response, requestId));
   }
-  return finalizeApiHeaders(pathname, outcome);
+  return finalizeApiHeaders(pathname, outcome, requestId);
 }
 
 export function middleware(request: NextRequest): NextResponse | Promise<NextResponse> {
   const pathname = request.nextUrl.pathname;
 
   if (isLocalePrefixedApiPath(pathname)) {
+    const requestId = resolveApiRequestId(request);
     return finalizeApiHeaders(
       pathname,
-      problemResponse(HTTP_NOT_FOUND, PROBLEM_NOT_FOUND, 'Not Found', 'API routes take no language prefix.', pathname)
+      problemResponse(HTTP_NOT_FOUND, PROBLEM_NOT_FOUND, 'Not Found', 'API routes take no language prefix.', pathname),
+      requestId
     );
   }
   if (!isApiPath(pathname)) {
     return answerPageWithCsp(request, isRootLocalePath(pathname) ? rootLocaleAnswer : pageLocaleAnswer);
   }
+  const requestId = resolveApiRequestId(request);
   if (isPublicApiCorsPath(pathname) && request.method.toUpperCase() === 'OPTIONS') {
-    return finalizeApiHeaders(pathname, createV1PreflightResponse(pathname));
+    return finalizeApiHeaders(pathname, createV1PreflightResponse(pathname), requestId);
   }
 
-  return withV1Cors(pathname, handleApiMiddleware(request, pathname));
+  return withV1Cors(pathname, requestId, handleApiMiddleware(request, pathname, requestId));
 }
 
-function handleApiMiddleware(request: NextRequest, pathname: string): NextResponse | Promise<NextResponse> {
+function forwardWithRequestId(request: NextRequest, requestId: string): NextResponse {
+  const headers = new Headers(request.headers);
+  headers.set('x-request-id', requestId);
+  return NextResponse.next({ request: { headers } });
+}
+
+function handleApiMiddleware(
+  request: NextRequest,
+  pathname: string,
+  requestId: string
+): NextResponse | Promise<NextResponse> {
   const isHealthProbe = HEALTH_PATHS.has(pathname) && HEALTH_METHODS.has(request.method.toUpperCase());
 
   // Edge barrier identity. The middleware cannot see the socket peer, so attribution follows the deployment
@@ -490,7 +525,7 @@ function handleApiMiddleware(request: NextRequest, pathname: string): NextRespon
     // Production must choose a trust mode explicitly (TRUSTED_PROXIES=<CIDRs>|none, or TRUSTED_CDN). Refusing
     // to serve is louder than silently throttling every client as one.
     if (isProductionEnv() && !isClientIpTrustDeclared(config)) {
-      if (isHealthProbe) return NextResponse.next();
+      if (isHealthProbe) return forwardWithRequestId(request, requestId);
       warnTrustUnconfiguredOnce();
       return problemResponse(
         HTTP_SERVICE_UNAVAILABLE,
@@ -527,7 +562,7 @@ function handleApiMiddleware(request: NextRequest, pathname: string): NextRespon
   if (resolved.source === 'unattributed') {
     warnUnattributedOnce();
     // Health probes must not drain (or be starved by) the bucket every unattributed client shares.
-    if (isHealthProbe) return NextResponse.next();
+    if (isHealthProbe) return forwardWithRequestId(request, requestId);
   }
   const clientIp = rateLimitKey(clientIpKey(resolved));
 
@@ -571,8 +606,8 @@ function handleApiMiddleware(request: NextRequest, pathname: string): NextRespon
     if (csrfRefusal) return csrfRefusal;
   }
 
-  if (bodyCheck && request.body) return countedBody(request.body, bodyCheck, pathname);
-  return NextResponse.next();
+  if (bodyCheck && request.body) return countedBody(request, request.body, bodyCheck, pathname, requestId);
+  return forwardWithRequestId(request, requestId);
 }
 
 export const config = {

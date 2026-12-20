@@ -97,7 +97,12 @@ final class CurlTransport implements TransportInterface
         if ($body !== null && !$hasContentType) {
             $headerLines[] = 'Content-Type:';
         }
-        curl_setopt($ch, CURLOPT_CUSTOMREQUEST, strtoupper($method));
+        $upperMethod = strtoupper($method);
+        if ($upperMethod === 'HEAD') {
+            curl_setopt($ch, CURLOPT_NOBODY, true);
+        } else {
+            curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $upperMethod);
+        }
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headerLines);
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
         curl_setopt($ch, CURLOPT_TIMEOUT_MS, max(1, (int) round($timeoutSeconds * 1000)));

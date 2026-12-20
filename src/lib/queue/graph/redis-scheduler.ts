@@ -716,30 +716,43 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     const index = this.userGraphsKey(userId);
     const before = options?.before;
     const tag = options?.tag;
-    const ids = before
-      ? await this.redisClient.zrevrangebyscore(index, before.createdAt, '-inf', 'LIMIT', 0, MAX_INDEXED_GRAPHS_PER_USER)
-      : await this.redisClient.zrevrange(index, 0, MAX_INDEXED_GRAPHS_PER_USER - 1);
+    const filterByStatus = Boolean(statuses && new Set(statuses).size < GRAPH_STATUS_COUNT);
     const listed: GraphExecutionState[] = [];
     const vanished: string[] = [];
-    // The index knows no status, so a page that a filter thins reads the next graphs, a page at a time, until it is full.
-    for (let at = 0; at < ids.length && listed.length < limit; at += limit) {
-      const page = ids.slice(at, at + limit);
-      // A filter that admits every status thins nothing, so its pre-read would only add commands.
-      const wanted = statuses && new Set(statuses).size < GRAPH_STATUS_COUNT ? await this.idsOfStatus(page, userId, statuses, vanished) : page;
-      const states = await this.readIndexedGraphs(wanted);
-      states.forEach((state, position) => {
-        if (state === undefined) {
-          vanished.push(wanted[position]);
-          return;
-        }
-        if (!state || state.ownerUserId !== userId) return;
-        if (statuses && !statuses.includes(state.status)) return;
-        if (tag !== undefined && state.tag !== tag) return;
-        if (before && (state.createdAt > before.createdAt || (state.createdAt === before.createdAt && state.graphId >= before.id))) {
-          return;
-        }
-        listed.push(state);
-      });
+    let cursor = 0;
+    let window = Math.min(MAX_INDEXED_GRAPHS_PER_USER, Math.max(limit, 50));
+
+    // Read bounded index windows instead of up to MAX_INDEXED_GRAPHS_PER_USER upfront, and hydrate each
+    // window in `limit`-sized pages so small unfiltered limits never HGETALL the entire window.
+    while (cursor < MAX_INDEXED_GRAPHS_PER_USER && listed.length < limit) {
+      const fetchCount = Math.min(window, MAX_INDEXED_GRAPHS_PER_USER - cursor);
+      const ids = before
+        ? await this.redisClient.zrevrangebyscore(index, before.createdAt, '-inf', 'LIMIT', cursor, fetchCount)
+        : await this.redisClient.zrevrange(index, cursor, cursor + fetchCount - 1);
+      if (ids.length === 0) break;
+
+      for (let at = 0; at < ids.length && listed.length < limit; at += limit) {
+        const page = ids.slice(at, at + limit);
+        const wanted = filterByStatus && statuses ? await this.idsOfStatus(page, userId, statuses, vanished) : page;
+        const states = await this.readIndexedGraphs(wanted);
+        states.forEach((state, position) => {
+          if (state === undefined) {
+            vanished.push(wanted[position]);
+            return;
+          }
+          if (!state || state.ownerUserId !== userId) return;
+          if (statuses && !statuses.includes(state.status)) return;
+          if (tag !== undefined && state.tag !== tag) return;
+          if (before && (state.createdAt > before.createdAt || (state.createdAt === before.createdAt && state.graphId >= before.id))) {
+            return;
+          }
+          listed.push(state);
+        });
+      }
+
+      if (ids.length < fetchCount) break;
+      cursor += ids.length;
+      window = Math.min(MAX_INDEXED_GRAPHS_PER_USER - cursor, Math.min(200, window * 2));
     }
     // A graph whose state expired leaves the index; the index is also pruned whenever a graph is added.
     if (vanished.length > 0) await this.redisClient.zrem(index, ...vanished).catch(() => undefined);
