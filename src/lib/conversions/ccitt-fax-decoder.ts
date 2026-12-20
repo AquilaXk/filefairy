@@ -274,17 +274,27 @@ export class CCITTFaxDecoder {
     return value;
   }
 
-  /** Consumes 11+ zero bits followed by a single `1` bit. Returns true if an EOL was present. */
+  /** Consumes 11+ zero bits followed by a single `1` bit using `Math.clz32` to skip zero runs in bulk. */
   private consumeFillAndEol(): boolean {
     let zeros = 0;
     while (true) {
-      if (!this.hasBits()) return false;
-      const bit = this.readBits(1);
-      if (bit === 0) {
-        zeros += 1;
-      } else {
-        return zeros >= 11;
+      if (this.bitCount === 0) {
+        if (this.inputEof) return false;
+        this.refill();
+        if (this.bitCount === 0) return false;
       }
+      const activeBits = this.bitCount;
+      const aligned = (this.bitBuf << (32 - activeBits)) >>> 0;
+      if (aligned === 0) {
+        zeros += activeBits;
+        this.bitBuf = 0;
+        this.bitCount = 0;
+        continue;
+      }
+      const leadZeros = Math.clz32(aligned);
+      zeros += leadZeros;
+      this.dropBits(leadZeros + 1);
+      return zeros >= 11;
     }
   }
 
@@ -380,26 +390,25 @@ export class CCITTFaxDecoder {
     return count - 1;
   }
 
-  private decodeHorizontalMode(
-    a0: number,
-    isBlack: boolean,
-    count: number
-  ): { ok: boolean; a0: number; count: number } {
+  private horizA0 = 0;
+  private horizCount = 0;
+
+  private decodeHorizontalMode(a0: number, isBlack: boolean, count: number): boolean {
     const cols = this.columns;
     const a0Pos = a0 < 0 ? 0 : a0;
     const run1 = this.readRun(isBlack);
     if (run1 < 0 || run1 === CODE_EOL) {
       if (run1 === CODE_INVALID) this.badCodes += 1;
-      return { ok: false, a0, count };
+      return false;
     }
     const run2 = this.readRun(!isBlack);
     if (run2 < 0 || run2 === CODE_EOL) {
       if (run2 === CODE_INVALID) this.badCodes += 1;
-      return { ok: false, a0, count };
+      return false;
     }
     if (a0 >= 0 && run1 === 0 && run2 === 0) {
       this.badCodes += 1;
-      return { ok: false, a0, count };
+      return false;
     }
     const a1 = Math.min(a0Pos + run1, cols);
     this.codingLine[count++] = a1;
@@ -407,7 +416,9 @@ export class CCITTFaxDecoder {
     if (a1 < cols && count < cols + 1) {
       this.codingLine[count++] = a2;
     }
-    return { ok: true, a0: a2, count };
+    this.horizA0 = a2;
+    this.horizCount = count;
+    return true;
   }
 
   private decode2DRow(): { ok: boolean; count: number; hitEol: boolean } {
@@ -435,10 +446,9 @@ export class CCITTFaxDecoder {
         break;
       }
       if (mode === MODE_HORIZ) {
-        const horiz = this.decodeHorizontalMode(a0, isBlack, count);
-        if (!horiz.ok) break;
-        a0 = horiz.a0;
-        count = horiz.count;
+        if (!this.decodeHorizontalMode(a0, isBlack, count)) break;
+        a0 = this.horizA0;
+        count = this.horizCount;
         continue;
       }
 

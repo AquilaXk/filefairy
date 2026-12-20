@@ -54,9 +54,14 @@ import {
   RECORD_VERIFIED_KEY_LUA_SCRIPT,
   ROTATE_API_KEY_LUA_SCRIPT,
   SYNC_ACTIVE_API_KEYS_LUA_SCRIPT,
-  TOKEN_BUCKET_RATE_LIMIT_LUA_SCRIPT,
   UPDATE_API_KEY_LUA_SCRIPT,
 } from './quota-lua-scripts';
+import {
+  TOKEN_BUCKET_TTL_SECONDS,
+  evaluateTokenBucketRateLimit,
+  type TokenBucketOptions,
+  type TokenBucketResult,
+} from './redis-token-bucket';
 import {
   MemoryReservationLedger,
   RESERVATION_LEASE,
@@ -80,8 +85,8 @@ import { logChargedConversion } from './charge-request-log';
 
 const MAX_ACTIVE_KEY_SYNC_ATTEMPTS = 16;
 
-export { isIpInCidr, isIpAllowed, RECORD_VERIFIED_KEY_LUA_SCRIPT };
-export type { QuotaExtension };
+export { isIpInCidr, isIpAllowed, RECORD_VERIFIED_KEY_LUA_SCRIPT, TOKEN_BUCKET_TTL_SECONDS };
+export type { QuotaExtension, TokenBucketOptions, TokenBucketResult };
 
 export interface RedisKeyStoreOptions {
   keyPrefix?: string;
@@ -92,28 +97,9 @@ export interface RedisKeyStoreOptions {
   redisClient?: Redis;
 }
 
-/** How long a request burst counter lives after the last request it counted, unless the caller sets `ttlSeconds`. */
-export const TOKEN_BUCKET_TTL_SECONDS = 3600;
-const MAX_TOKEN_BUCKETS = 50_000;
 /** Minimum interval between fire-and-forget Redis `lastUsedAt` writes per API key to avoid per-request AOF churn. */
 export const LAST_USED_WRITE_THROTTLE_MS = 60_000;
 const MAX_LAST_USED_TRACKED_KEYS = 8_192;
-const TOKEN_BUCKET_SWEEP_INTERVAL_MS = 60_000;
-
-export interface TokenBucketOptions {
-  capacity?: number;
-  refillRate?: number;
-  cost?: number;
-  ttlSeconds?: number;
-}
-
-export interface TokenBucketResult {
-  allowed: boolean;
-  remainingTokens: number;
-  retryAfterMs: number;
-  serviceUnavailable?: boolean;
-  error?: string;
-}
 
 interface RedisEndpoint {
   url?: string;
@@ -246,7 +232,9 @@ export class RedisKeyStore extends KeyStore {
   private fileHistory(): RedisUserFileHistory | undefined {
     const client = this.redisClient;
     if (!client) return undefined;
-    if (this.fileHistoryOf?.client !== client) this.fileHistoryOf = { client, history: new RedisUserFileHistory(client, this.keyPrefix) };
+    if (this.fileHistoryOf?.client !== client) {
+      this.fileHistoryOf = { client, history: new RedisUserFileHistory(client, this.getTenantPrefix()) };
+    }
     return this.fileHistoryOf.history;
   }
 
@@ -1228,10 +1216,26 @@ export class RedisKeyStore extends KeyStore {
     if (!this.redisClient) return super.listApiKeys(userId, options);
     const shouldDecrypt = options?.decryptSecrets !== false;
     try {
+      if (options?.keyId !== undefined) {
+        const record = await this.redisClient.hgetall(`${this.keyPrefix}apikeys:${options.keyId}`);
+        if (!record || typeof record !== 'object' || !('data' in record)) return [];
+        const parsed = JSON.parse(record.data) as ApiKey;
+        if (parsed.userId !== userId) return [];
+        parsed.status = (record.status as 'active' | 'revoked') || parsed.status;
+        return [
+          {
+            ...parsed,
+            webhookSecret: this.resolveListedWebhookSecret(parsed, shouldDecrypt),
+          },
+        ];
+      }
       const keyIds = await this.redisClient.smembers(`${this.keyPrefix}user_keys:${userId}`);
       if (keyIds.length === 0) return [];
       const records: Array<Record<string, string> | null> = [];
-      if (!isClusterRedis(this.redisClient) && typeof (this.redisClient as { pipeline?: unknown }).pipeline === 'function') {
+      const canPipeline =
+        typeof (this.redisClient as { pipeline?: unknown }).pipeline === 'function' &&
+        (!isClusterRedis(this.redisClient) || hasRedisHashTag(this.keyPrefix));
+      if (canPipeline) {
         const pipeline = this.redisClient.pipeline();
         for (const id of keyIds) {
           pipeline.hgetall(`${this.keyPrefix}apikeys:${id}`);
@@ -1388,92 +1392,18 @@ export class RedisKeyStore extends KeyStore {
     identifier: string,
     options: TokenBucketOptions = {}
   ): Promise<TokenBucketResult> {
-    const capacity = options.capacity ?? 50;
-    const refillRate = options.refillRate ?? 10;
-    const cost = options.cost ?? 1;
-    const ttl = options.ttlSeconds ?? TOKEN_BUCKET_TTL_SECONDS;
-    const now = Date.now();
-
-    if (this.redisClient) {
-      try {
-        const key = `${this.keyPrefix}rate:${identifier}`;
-        const res = (await this.redisClient.eval(
-          TOKEN_BUCKET_RATE_LIMIT_LUA_SCRIPT,
-          1,
-          key,
-          capacity.toString(),
-          refillRate.toString(),
-          cost.toString(),
-          ttl.toString(),
-          now.toString()
-        )) as [number, number, number];
-
-        return {
-          allowed: res[0] === 1,
-          remainingTokens: Number(res[1]),
-          retryAfterMs: Number(res[2]),
-        };
-      } catch (err) {
-        console.error('[RedisKeyStore] Redis rate limit Lua failed:', err);
-        return {
-          allowed: false,
-          remainingTokens: 0,
-          retryAfterMs: 5000,
-          serviceUnavailable: true,
-          error: 'Distributed rate limit service is temporarily unavailable',
-        };
-      }
-    }
-
-    // In-memory token bucket
-    const ttlMs = ttl * 1000;
-    let state = this.tokenBuckets.get(identifier);
-    if (!state) {
-      this.sweepOrEvictTokenBuckets(now, ttlMs, true);
-      state = { tokens: capacity, lastRefill: now };
-    } else {
-      this.sweepOrEvictTokenBuckets(now, ttlMs, false);
-      const elapsed = Math.max(0, now - state.lastRefill);
-      const replenished = refillRate > 0 ? (elapsed / 1000) * refillRate : 0;
-      state.tokens = Math.min(capacity, state.tokens + replenished);
-      state.lastRefill = now;
-      this.tokenBuckets.delete(identifier);
-    }
-
-    if (state.tokens >= cost) {
-      state.tokens -= cost;
-      this.tokenBuckets.set(identifier, state);
-      return {
-        allowed: true,
-        remainingTokens: Math.floor(state.tokens),
-        retryAfterMs: 0,
-      };
-    } else {
-      const needed = cost - state.tokens;
-      const retryAfterMs = refillRate > 0 ? Math.ceil((needed / refillRate) * 1000) : ttl * 1000;
-      this.tokenBuckets.set(identifier, state);
-      return {
-        allowed: false,
-        remainingTokens: Math.floor(state.tokens),
-        retryAfterMs,
-      };
-    }
-  }
-
-  private sweepOrEvictTokenBuckets(now: number, ttlMs: number, ensureSlot: boolean): void {
-    if (now >= this.nextTokenBucketSweepAt || (ensureSlot && this.tokenBuckets.size >= MAX_TOKEN_BUCKETS)) {
-      this.nextTokenBucketSweepAt = now + TOKEN_BUCKET_SWEEP_INTERVAL_MS;
-      for (const [k, entry] of this.tokenBuckets.entries()) {
-        if (now - entry.lastRefill > ttlMs) {
-          this.tokenBuckets.delete(k);
-        }
-      }
-    }
-    while (ensureSlot && this.tokenBuckets.size >= MAX_TOKEN_BUCKETS) {
-      const oldestKey = this.tokenBuckets.keys().next().value;
-      if (oldestKey === undefined) break;
-      this.tokenBuckets.delete(oldestKey);
-    }
+    return evaluateTokenBucketRateLimit({
+      redisClient: this.redisClient,
+      keyPrefix: this.keyPrefix,
+      tenantPrefix: this.getTenantPrefix(),
+      identifier,
+      options,
+      tokenBuckets: this.tokenBuckets,
+      nextSweepAt: this.nextTokenBucketSweepAt,
+      setNextSweepAt: (next) => {
+        this.nextTokenBucketSweepAt = next;
+      },
+    });
   }
 }
 

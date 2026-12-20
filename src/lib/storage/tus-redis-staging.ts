@@ -260,3 +260,38 @@ export async function deleteTusSessionFromRedis(params: DeleteTusSessionParams):
   }
   return res > 0;
 }
+
+/**
+ * Deletes a batch of expired TUS sessions in one Redis pipeline RTT when supported, falling back to
+ * bounded-concurrency `deleteTusSessionFromRedis` on Cluster or minimal mocks.
+ */
+export async function batchDeleteTusSessionsFromRedis(
+  redis: Redis,
+  items: readonly Omit<DeleteTusSessionParams, 'redis'>[]
+): Promise<void> {
+  if (items.length === 0) return;
+  if (!isClusterRedis(redis) && typeof (redis as { pipeline?: unknown }).pipeline === 'function') {
+    const pipe = redis.pipeline() as unknown as PipelineRecord;
+    const needsSrem = items.some((item) => Boolean(item.ownerIndexKey));
+    const canPipeline =
+      typeof pipe.del === 'function' &&
+      typeof pipe.zrem === 'function' &&
+      (!needsSrem || typeof pipe.srem === 'function');
+    if (canPipeline) {
+      const hasHdel = typeof pipe.hdel === 'function';
+      for (const item of items) {
+        pipe.del?.(item.sessionKey, item.remoteRecordKey, item.stageChunksKey, item.stageLengthKey);
+        pipe.zrem?.(item.remoteExpiryKey, item.sessionId);
+        if (hasHdel) pipe.hdel?.(TUS_STAGE_BUDGET_KEY, item.sessionId);
+        if (item.ownerIndexKey) pipe.srem?.(item.ownerIndexKey, item.sessionId);
+      }
+      await pipelineReplies(pipe as unknown as ReturnType<Redis['pipeline']>);
+      return;
+    }
+  }
+  const concurrency = 8;
+  for (let i = 0; i < items.length; i += concurrency) {
+    const slice = items.slice(i, i + concurrency);
+    await Promise.all(slice.map((item) => deleteTusSessionFromRedis({ redis, ...item }).catch(() => false)));
+  }
+}

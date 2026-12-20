@@ -726,6 +726,8 @@ final class FileFairyClient
 
     /**
      * Verifies Standard Webhooks (`v1,<base64>`) and legacy hex HMAC-SHA256 webhook signatures.
+     * FileFairy uses the exact UTF-8 bytes of `$secret` (including the `whsec_` prefix, without base64 decoding)
+     * as the HMAC-SHA256 key.
      */
     public static function verifyWebhookSignature(
         string $payload,

@@ -341,7 +341,10 @@ describe('the other records of an account', () => {
     const theirs = await tusEngine.createSession({ uploadLength: 10, ownerUserId: other.id });
     const plan = (await planAccountErasure(user.id))!;
 
-    const redis = (tusEngine.sessionStore as unknown as { redis: { scan(...args: unknown[]): Promise<unknown> } }).redis;
+    const redis = (tusEngine.sessionStore as unknown as {
+      redis: { scan(...args: unknown[]): Promise<unknown>; smembers(...args: unknown[]): Promise<unknown> };
+    }).redis;
+    vi.spyOn(redis, 'smembers').mockRejectedValue(new Error('connection lost'));
     vi.spyOn(redis, 'scan').mockRejectedValue(new Error('connection lost'));
     await expect(eraseAccount(plan, { drainMs: 0 })).rejects.toThrow('connection lost');
     vi.restoreAllMocks();

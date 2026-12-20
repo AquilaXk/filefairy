@@ -228,6 +228,27 @@ const HLG_LUMA_G = 0.678;
 const HLG_LUMA_B = 0.0593;
 const pqLutCache = new Map<number, Float32Array>();
 const hlgSceneLutCache = new Map<number, Float32Array>();
+const HLG_GAIN_LUT_STEPS = 4095;
+let hlgGainSqrtLut: Float32Array | null = null;
+
+/**
+ * Cached sqrt-spaced LUT for `HLG_REFERENCE_PEAK_NITS * y^(gamma - 1)` on `y in [0, 1]`.
+ * Sqrt spacing concentrates samples near zero where `y^0.2` has steep slope, keeping linear
+ * interpolation error below 16-bit quantization while avoiding per-pixel `Math.pow`.
+ */
+function getHlgGainSqrtLut(): Float32Array {
+  if (hlgGainSqrtLut !== null) return hlgGainSqrtLut;
+  const gammaMinus1 = hlgSystemGamma(HLG_REFERENCE_PEAK_NITS) - 1;
+  const table = new Float32Array(HLG_GAIN_LUT_STEPS + 2);
+  table[0] = 0;
+  for (let i = 1; i <= HLG_GAIN_LUT_STEPS; i += 1) {
+    const t = i / HLG_GAIN_LUT_STEPS;
+    table[i] = HLG_REFERENCE_PEAK_NITS * Math.pow(t * t, gammaMinus1);
+  }
+  table[HLG_GAIN_LUT_STEPS + 1] = table[HLG_GAIN_LUT_STEPS];
+  hlgGainSqrtLut = table;
+  return table;
+}
 
 function getPqNitsLut(maxCode: number): Float32Array {
   const cached = pqLutCache.get(maxCode);
@@ -320,6 +341,7 @@ export async function renderHdrStill(
     }
   } else {
     const sceneTable = getHlgSceneLut(maxCode);
+    const gainLut = getHlgGainSqrtLut();
     const gammaMinus1 = hlgSystemGamma(HLG_REFERENCE_PEAK_NITS) - 1;
     for (let p = 0; p < pixels; p += 1) {
       const src = p * channels;
@@ -328,7 +350,17 @@ export async function renderHdrStill(
       const sg = sceneTable[samples[src + 1]];
       const sb = sceneTable[samples[src + 2]];
       const luminance = HLG_LUMA_R * sr + HLG_LUMA_G * sg + HLG_LUMA_B * sb;
-      const gain = luminance > 0 ? HLG_REFERENCE_PEAK_NITS * Math.pow(luminance, gammaMinus1) : 0;
+      let gain = 0;
+      if (luminance > 0) {
+        if (luminance <= 1) {
+          const scaled = Math.sqrt(luminance) * HLG_GAIN_LUT_STEPS;
+          const idx = scaled | 0;
+          const frac = scaled - idx;
+          gain = gainLut[idx] + (gainLut[idx + 1] - gainLut[idx]) * frac;
+        } else {
+          gain = HLG_REFERENCE_PEAK_NITS * Math.pow(luminance, gammaMinus1);
+        }
+      }
       nits[dst] = gain * sr;
       nits[dst + 1] = gain * sg;
       nits[dst + 2] = gain * sb;

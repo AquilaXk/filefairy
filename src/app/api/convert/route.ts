@@ -28,6 +28,7 @@ import { validateApiAccess, authErrorHeaders, holdBaseCredits, reserveConversion
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
+import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { malformedOptionsRefusal } from '@/lib/api/used-up-options-check';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
 import { loggingOutcomes, type ConversionTrace } from '@/lib/api/conversion-outcome-log';
@@ -171,13 +172,16 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
   });
 
   if (!auth.authorized || !auth.user) {
-    return createProblemDetailsResponse(
-      auth.status ?? 401,
-      auth.error ?? 'Unauthorized',
-      instanceUri,
-      undefined,
-      auth.problemType,
-      authErrorHeaders(auth)
+    return withRateLimitHeaders(
+      createProblemDetailsResponse(
+        auth.status ?? 401,
+        auth.error ?? 'Unauthorized',
+        instanceUri,
+        undefined,
+        auth.problemType,
+        authErrorHeaders(auth)
+      ),
+      auth.rateLimit
     );
   }
 
@@ -189,13 +193,14 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
     const rawIdempotencyKey = req.headers.get('idempotency-key');
     if (rawIdempotencyKey !== null) {
       const acquired = await acquireIdempotency(req, caller.id, rawIdempotencyKey, instanceUri);
-      if (acquired.response) return acquired.response;
+      if (acquired.response) return withRateLimitHeaders(acquired.response, auth.rateLimit);
       idempotencyCtx = acquired.context;
     }
 
     const unit = await reserveConversionUnit(caller, 1, { rateLimit: auth.rateLimit });
     if (!unit.reserved) {
-      return await replyUnderKey(idempotencyCtx, await refusedUnitResponse(req, unit.refusal, instanceUri), instanceUri);
+      const refused = await replyUnderKey(idempotencyCtx, await refusedUnitResponse(req, unit.refusal, instanceUri), instanceUri);
+      return withRateLimitHeaders(refused, auth.rateLimit);
     }
     const response = await withReservedUnit(unit.reservationId, (reserved) =>
       convertFile(req, caller, reserved, {
@@ -205,7 +210,8 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
         lockLostSignal: idempotencyCtx?.lockLostSignal,
       })
     );
-    return await replyUnderKey(idempotencyCtx, response, instanceUri);
+    const replied = await replyUnderKey(idempotencyCtx, response, instanceUri);
+    return withRateLimitHeaders(replied, auth.rateLimit);
   } catch (error) {
     await releaseKey(idempotencyCtx, instanceUri);
     throw error;

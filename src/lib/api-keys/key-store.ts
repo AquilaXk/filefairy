@@ -112,6 +112,8 @@ export type ApiKeyVerification = { valid: boolean; key?: ApiKey; user?: User; er
 
 export interface ListApiKeysOptions {
   decryptSecrets?: boolean;
+  /** Optional single-key filter for O(1) lookup without scanning or decrypting every key of the account. */
+  keyId?: string;
 }
 
 export function apiKeySecretAad(userId: string, keyId: string): string {
@@ -485,6 +487,16 @@ export class KeyStore {
   public async listApiKeys(userId: string, options?: ListApiKeysOptions): Promise<ApiKey[]> {
     this.ensureInitialized();
     const shouldDecrypt = options?.decryptSecrets !== false;
+    if (options?.keyId !== undefined) {
+      const key = this.keys.get(options.keyId);
+      if (!key || key.userId !== userId) return [];
+      return [
+        {
+          ...key,
+          webhookSecret: this.resolveListedWebhookSecret(key, shouldDecrypt),
+        },
+      ];
+    }
     const result: ApiKey[] = [];
     for (const key of this.keys.values()) {
       if (key.userId === userId) {
@@ -495,6 +507,16 @@ export class KeyStore {
       }
     }
     return result.sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /** O(1) single-key lookup scoped to `userId`; delegates to `listApiKeys(..., { keyId })` so single-key callers avoid listing or decrypting sibling keys. */
+  public async findApiKeyById(
+    userId: string,
+    keyId: string,
+    options?: Pick<ListApiKeysOptions, 'decryptSecrets'>
+  ): Promise<ApiKey | undefined> {
+    const [found] = await this.listApiKeys(userId, { ...options, keyId });
+    return found;
   }
 
   /** Computes the rotated key candidate without mutating local maps so Redis CAS can commit first. */

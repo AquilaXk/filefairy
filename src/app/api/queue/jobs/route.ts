@@ -27,6 +27,7 @@ import { validateApiAccess, authErrorHeaders, holdBaseCredits, reserveConversion
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
+import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { mayUseStorageKeyAsJobInput, STORAGE_OBJECT_NOT_FOUND } from '@/lib/api-keys/owner-access';
 import { createStatMemo } from '@/lib/api/v1/jobs-validation';
 import type { JobState } from '@/lib/queue/bullmq-engine';
@@ -131,20 +132,26 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
 
   if (!auth.authorized || !auth.user) {
     if (auth.problemType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE) {
-      return createProblemDetailsResponse(
-        403,
-        auth.error ?? 'Forbidden: sandbox API keys are not allowed on this route.',
-        instanceUri,
-        'Forbidden',
-        auth.problemType,
-        authErrorHeaders(auth),
-        undefined,
-        { code: auth.code ?? 'sandbox_route_not_allowed' }
+      return withRateLimitHeaders(
+        createProblemDetailsResponse(
+          403,
+          auth.error ?? 'Forbidden: sandbox API keys are not allowed on this route.',
+          instanceUri,
+          'Forbidden',
+          auth.problemType,
+          authErrorHeaders(auth),
+          undefined,
+          { code: auth.code ?? 'sandbox_route_not_allowed' }
+        ),
+        auth.rateLimit
       );
     }
-    return NextResponse.json(
-      { success: false, error: auth.error ?? 'Unauthorized' },
-      { status: auth.status ?? 401, headers: authErrorHeaders(auth) }
+    return withRateLimitHeaders(
+      NextResponse.json(
+        { success: false, error: auth.error ?? 'Unauthorized' },
+        { status: auth.status ?? 401, headers: authErrorHeaders(auth) }
+      ),
+      auth.rateLimit
     );
   }
   const user = auth.user;
@@ -153,7 +160,8 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
   // are scoped to the caller, an account or the address bucket of an anonymous caller. When the answer cannot be recorded
   // the lock stays: a repeat gets 409 until it ends, since running the request again would queue a second job.
   try {
-    return await respondOnce(req, user.id, instanceUri, () => startJob(req, user, instanceUri, auth.apiKey?.id, auth.rateLimit), { afterFailedRecord: 'keep-lock' });
+    const res = await respondOnce(req, user.id, instanceUri, () => startJob(req, user, instanceUri, auth.apiKey?.id, auth.rateLimit), { afterFailedRecord: 'keep-lock' });
+    return withRateLimitHeaders(res, auth.rateLimit);
   } finally {
     await releaseMultipartForm(req);
   }
@@ -674,20 +682,26 @@ async function listOwnJobs(req: NextRequest) {
   const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
   if (!auth.authorized || !auth.user) {
     if (auth.problemType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE) {
-      return createProblemDetailsResponse(
-        403,
-        auth.error ?? 'Forbidden: sandbox API keys are not allowed on this route.',
-        instanceUri,
-        'Forbidden',
-        auth.problemType,
-        authErrorHeaders(auth),
-        undefined,
-        { code: auth.code ?? 'sandbox_route_not_allowed' }
+      return withRateLimitHeaders(
+        createProblemDetailsResponse(
+          403,
+          auth.error ?? 'Forbidden: sandbox API keys are not allowed on this route.',
+          instanceUri,
+          'Forbidden',
+          auth.problemType,
+          authErrorHeaders(auth),
+          undefined,
+          { code: auth.code ?? 'sandbox_route_not_allowed' }
+        ),
+        auth.rateLimit
       );
     }
-    return NextResponse.json(
-      { success: false, error: auth.error ?? 'Unauthorized: Sign in or valid API key required.' },
-      { status: auth.status ?? 401, headers: authErrorHeaders(auth) }
+    return withRateLimitHeaders(
+      NextResponse.json(
+        { success: false, error: auth.error ?? 'Unauthorized: Sign in or valid API key required.' },
+        { status: auth.status ?? 401, headers: authErrorHeaders(auth) }
+      ),
+      auth.rateLimit
     );
   }
   const callerId = auth.user.id;
@@ -696,9 +710,12 @@ async function listOwnJobs(req: NextRequest) {
   let states = DEFAULT_LISTED_STATES;
   if (statusFilter !== null) {
     if (!isListableJobState(statusFilter)) {
-      return NextResponse.json(
-        { success: false, error: `Unsupported status filter '${statusFilter}'.` },
-        { status: 400 }
+      return withRateLimitHeaders(
+        NextResponse.json(
+          { success: false, error: `Unsupported status filter '${statusFilter}'.` },
+          { status: 400 }
+        ),
+        auth.rateLimit
       );
     }
     states = [statusFilter];
@@ -746,9 +763,12 @@ async function listOwnJobs(req: NextRequest) {
     };
   });
 
-  return NextResponse.json({
-    success: true,
-    total: jobSummaries.length,
-    jobs: jobSummaries,
-  });
+  return withRateLimitHeaders(
+    NextResponse.json({
+      success: true,
+      total: jobSummaries.length,
+      jobs: jobSummaries,
+    }),
+    auth.rateLimit
+  );
 }

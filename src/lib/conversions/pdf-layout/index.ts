@@ -915,6 +915,52 @@ function collectPageFrames(body: BodyBlocks, listItemY1: ReadonlyMap<ListBlock['
   return framesByPage;
 }
 
+interface IndexedPageFrames {
+  frames: readonly Box[];
+  prefixMaxY1: Float64Array;
+}
+
+function buildIndexedPageFrames(framesByPage: Map<number, Box[]>): Map<number, IndexedPageFrames> {
+  const indexed = new Map<number, IndexedPageFrames>();
+  for (const [page, frames] of framesByPage) {
+    frames.sort((a, b) => a.y0 - b.y0);
+    const prefixMaxY1 = new Float64Array(frames.length);
+    let maxY1 = -Infinity;
+    for (let i = 0; i < frames.length; i++) {
+      if (frames[i].y1 > maxY1) maxY1 = frames[i].y1;
+      prefixMaxY1[i] = maxY1;
+    }
+    indexed.set(page, { frames, prefixMaxY1 });
+  }
+  return indexed;
+}
+
+function collidesAnyFrameInGap(
+  indexed: IndexedPageFrames,
+  y0: number,
+  y1: number,
+  flowX0: number,
+  collapsedX1: number,
+  parts: readonly Paragraph[]
+): boolean {
+  const { frames, prefixMaxY1 } = indexed;
+  let lo = 0;
+  let hi = frames.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (frames[mid].y0 < y1) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo - 1; i >= 0; i--) {
+    if (prefixMaxY1[i] <= y0) break;
+    const frame = frames[i];
+    if (frame.y1 > y0 && frame.x0 < collapsedX1 && frame.x1 > flowX0 && frameInsidePartGap(frame, parts)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Restores horizontal `gapPt` runs on single-line flow paragraphs whose collapsed text collides with a framed block sitting inside their PDF gap. */
 function expandFlowGapsClearingFrames(
   candidates: readonly FlowGapCandidate[],
@@ -925,20 +971,17 @@ function expandFlowGapsClearingFrames(
 ): void {
   const { flow, bodySize, ink } = context;
   if (!flow || candidates.length === 0) return;
-  const framesByPage = collectPageFrames(body, listItemY1);
+  const indexedFramesByPage = buildIndexedPageFrames(collectPageFrames(body, listItemY1));
   for (const { modelIndex, paragraph, parts, format } of candidates) {
-    const frames = framesByPage.get(paragraph.pageNumber);
-    if (!frames || frames.length === 0) continue;
+    const indexedFrames = indexedFramesByPage.get(paragraph.pageNumber);
+    if (!indexedFrames || indexedFrames.frames.length === 0) continue;
     const line = paragraph.lines[0];
     const y0 = line.baseline - (format.lineHeightPt - FLOW_DESCENT_SHARE * line.size);
     const y1 = y0 + format.lineHeightPt;
     const flowX0 = flow.lineStartX(paragraph.pageNumber, format);
     const collapsedWidth = parts.reduce((sum, part, idx) => sum + (part.box.x1 - part.box.x0) + (idx === 0 ? 0 : FLOW_COLLAPSED_SPACE_EM * part.size), 0);
     const collapsedX1 = flowX0 + collapsedWidth + FLOW_COLLAPSED_SLACK_PT;
-    const collidesGapFrame = frames.some(
-      (frame) => frame.y0 < y1 && frame.y1 > y0 && frame.x0 < collapsedX1 && frame.x1 > flowX0 && frameInsidePartGap(frame, parts)
-    );
-    if (!collidesGapFrame) continue;
+    if (!collidesAnyFrameInGap(indexedFrames, y0, y1, flowX0, collapsedX1, parts)) continue;
     if (condensedPercents && condensedPercents.size > 0) setFaceWidths(parts, condensedPercents);
     const joined = joinedWithGaps(parts);
     if (joined.length === 1 && flow.fitsSingleLineGaps(joined[0], format)) {

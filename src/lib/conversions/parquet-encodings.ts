@@ -21,6 +21,69 @@ const VARINT_CONTINUE_BIT = 0x80;
 const DELTA_BLOCK_MULTIPLE = 128;
 const DELTA_MINIBLOCK_MULTIPLE = 32;
 
+let lastVarintNext = 0;
+
+/**
+ * Fast SMI ULEB128 reader for 32-bit Parquet delta headers (0..4 bytes -> zero BigInt, zero object allocation).
+ * Falls back to 64-bit `readUleb128` for 5+ byte encodings so oversized/overflow validation stays identical.
+ */
+function readUleb32(page: Buffer, start: number, column: string): number {
+  const len = page.length;
+  if (start >= len) {
+    throw new ParquetFormatError(`Corrupted Parquet file: truncated varint in column '${column}'`);
+  }
+  const b0 = page[start];
+  if ((b0 & VARINT_CONTINUE_BIT) === 0) {
+    lastVarintNext = start + 1;
+    return b0;
+  }
+  if (start + 1 >= len) {
+    throw new ParquetFormatError(`Corrupted Parquet file: truncated varint in column '${column}'`);
+  }
+  const b1 = page[start + 1];
+  if ((b1 & VARINT_CONTINUE_BIT) === 0) {
+    lastVarintNext = start + 2;
+    return (b0 & 0x7f) | (b1 << 7);
+  }
+  if (start + 2 >= len) {
+    throw new ParquetFormatError(`Corrupted Parquet file: truncated varint in column '${column}'`);
+  }
+  const b2 = page[start + 2];
+  if ((b2 & VARINT_CONTINUE_BIT) === 0) {
+    lastVarintNext = start + 3;
+    return (b0 & 0x7f) | ((b1 & 0x7f) << 7) | (b2 << 14);
+  }
+  if (start + 3 >= len) {
+    throw new ParquetFormatError(`Corrupted Parquet file: truncated varint in column '${column}'`);
+  }
+  const b3 = page[start + 3];
+  if ((b3 & VARINT_CONTINUE_BIT) === 0) {
+    lastVarintNext = start + 4;
+    return (b0 & 0x7f) | ((b1 & 0x7f) << 7) | ((b2 & 0x7f) << 14) | (b3 << 21);
+  }
+  if (start + 4 < len) {
+    const b4 = page[start + 4];
+    if ((b4 & VARINT_CONTINUE_BIT) === 0 && (b4 & 0xf0) === 0) {
+      lastVarintNext = start + 5;
+      return (((b0 & 0x7f) | ((b1 & 0x7f) << 7) | ((b2 & 0x7f) << 14) | ((b3 & 0x7f) << 21) | (b4 << 28)) >>> 0);
+    }
+  }
+  const wide = readUleb128(page, start, column);
+  lastVarintNext = wide.next;
+  return Number(wide.value);
+}
+
+/** Fast 32-bit ZigZag varint reader returning a signed int32 with `lastVarintNext` set to the next offset. */
+function readZigzag32(page: Buffer, start: number, column: string): number {
+  const u = readUleb32(page, start, column);
+  if (u <= 0xffff_ffff) {
+    return (u >>> 1) ^ -(u & 1);
+  }
+  const wide = readZigzagLeb128(page, start, column);
+  lastVarintNext = wide.next;
+  return Number(BigInt.asIntN(32, wide.value)) | 0;
+}
+
 function readUleb128(page: Buffer, start: number, column: string): { value: bigint; next: number } {
   let result = 0n;
   let shift = 0n;
@@ -198,14 +261,10 @@ export function decodeDeltaBinaryPacked32(
   if (count === 0 && start === page.length) {
     return { values: new Int32Array(0), end: start };
   }
-  const blockSizeVar = readUleb128(page, start, column);
-  const miniBlocksVar = readUleb128(page, blockSizeVar.next, column);
-  const totalValuesVar = readUleb128(page, miniBlocksVar.next, column);
-  const firstValueVar = readZigzagLeb128(page, totalValuesVar.next, column);
-
-  const blockSize = Number(blockSizeVar.value);
-  const miniBlocks = Number(miniBlocksVar.value);
-  const totalValues = Number(totalValuesVar.value);
+  const blockSize = readUleb32(page, start, column);
+  const miniBlocks = readUleb32(page, lastVarintNext, column);
+  const totalValues = readUleb32(page, lastVarintNext, column);
+  const firstValue = readZigzag32(page, lastVarintNext, column);
   if (
     !Number.isSafeInteger(blockSize) ||
     blockSize < DELTA_BLOCK_MULTIPLE ||
@@ -226,20 +285,19 @@ export function decodeDeltaBinaryPacked32(
     );
   }
 
-  let pos = firstValueVar.next;
+  let pos = lastVarintNext;
   if (count === 0) {
     return { values: new Int32Array(0), end: pos };
   }
 
   const values = new Int32Array(count);
-  let current = Number(BigInt.asIntN(32, firstValueVar.value)) | 0;
+  let current = firstValue | 0;
   values[0] = current;
   let outIdx = 1;
 
   while (outIdx < count) {
-    const minDeltaVar = readZigzagLeb128(page, pos, column);
-    pos = minDeltaVar.next;
-    const minDelta = Number(BigInt.asIntN(32, minDeltaVar.value)) | 0;
+    const minDelta = readZigzag32(page, pos, column);
+    pos = lastVarintNext;
 
     if (pos + miniBlocks > page.length) {
       throw new ParquetFormatError(`Corrupted Parquet file: truncated delta miniblock bitwidths in column '${column}'`);
@@ -563,16 +621,82 @@ export function decodeBitPackedLevels(
     out.fill(0, 0, count);
     return start;
   }
-  let bitPos = 0;
-  for (let i = 0; i < count; i++) {
-    let value = 0;
-    for (let b = 0; b < bitWidth; b++) {
-      const byteIdx = start + (bitPos >>> 3);
-      const bitInByte = BITS_PER_BYTE - 1 - (bitPos & 7);
-      value = (value << 1) | ((page[byteIdx] >>> bitInByte) & 1);
-      bitPos++;
-    }
-    out[i] = value;
+  if (bitWidth === 8) {
+    out.set(page.subarray(start, start + count), 0);
+    return start + byteLength;
   }
-  return start + byteLength;
+  if (bitWidth === 1) {
+    let i = 0;
+    let p = start;
+    const fullEnd = count - (count & 7);
+    while (i < fullEnd) {
+      const b = page[p++];
+      out[i] = (b >>> 7) & 1;
+      out[i + 1] = (b >>> 6) & 1;
+      out[i + 2] = (b >>> 5) & 1;
+      out[i + 3] = (b >>> 4) & 1;
+      out[i + 4] = (b >>> 3) & 1;
+      out[i + 5] = (b >>> 2) & 1;
+      out[i + 6] = (b >>> 1) & 1;
+      out[i + 7] = b & 1;
+      i += 8;
+    }
+    if (i < count) {
+      const b = page[p];
+      for (let shift = 7; i < count; i++, shift--) {
+        out[i] = (b >>> shift) & 1;
+      }
+    }
+    return start + byteLength;
+  }
+  if (bitWidth === 2) {
+    let i = 0;
+    let p = start;
+    const fullEnd = count - (count & 3);
+    while (i < fullEnd) {
+      const b = page[p++];
+      out[i] = (b >>> 6) & 3;
+      out[i + 1] = (b >>> 4) & 3;
+      out[i + 2] = (b >>> 2) & 3;
+      out[i + 3] = b & 3;
+      i += 4;
+    }
+    if (i < count) {
+      const b = page[p];
+      for (let shift = 6; i < count; i++, shift -= 2) {
+        out[i] = (b >>> shift) & 3;
+      }
+    }
+    return start + byteLength;
+  }
+  if (bitWidth === 4) {
+    let i = 0;
+    let p = start;
+    const fullEnd = count & ~1;
+    while (i < fullEnd) {
+      const b = page[p++];
+      out[i] = b >>> 4;
+      out[i + 1] = b & 0x0f;
+      i += 2;
+    }
+    if (i < count) {
+      out[i] = page[p] >>> 4;
+    }
+    return start + byteLength;
+  }
+  // General MSB-first bit-width unpacker using a 32-bit bit accumulator (avoids per-bit inner loop).
+  const mask = (1 << bitWidth) - 1;
+  let acc = 0;
+  let bitsInAcc = 0;
+  let p = start;
+  const end = start + byteLength;
+  for (let i = 0; i < count; i++) {
+    while (bitsInAcc < bitWidth && p < end) {
+      acc = (acc << 8) | page[p++];
+      bitsInAcc += 8;
+    }
+    bitsInAcc -= bitWidth;
+    out[i] = (acc >>> bitsInAcc) & mask;
+  }
+  return end;
 }

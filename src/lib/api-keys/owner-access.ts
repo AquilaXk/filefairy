@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { validateApiAccess, authErrorHeaders } from './guard';
+import type { QuotaUsage } from './types';
 import { createProblemDetailsResponse, SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE } from '../api/problem-details';
+import { withRateLimitHeaders } from '../api/rate-limit';
 import { conversionQueue } from '../queue/conversion-queue';
 import { graphScheduler } from '../queue/graph';
 import { storageProvider } from '../storage';
@@ -27,7 +29,7 @@ export async function denyUnlessOwner(
   ownerUserId: string | undefined,
   requiredScope: string,
   notFound: () => NextResponse,
-  options?: { allowSandbox?: boolean }
+  options?: { allowSandbox?: boolean; onRateLimit?: (rateLimit: QuotaUsage | undefined) => void }
 ): Promise<NextResponse | null> {
   const allowSandbox = options?.allowSandbox ?? false;
   if (!ownerUserId || isAnonymousUserId(ownerUserId)) {
@@ -35,26 +37,33 @@ export async function denyUnlessOwner(
   }
 
   const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope, allowSandbox });
+  options?.onRateLimit?.(auth.rateLimit);
   if (auth.problemType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE) {
     const instanceUri = req.url ? new URL(req.url, 'http://localhost').pathname : '/api';
-    return createProblemDetailsResponse(
-      403,
-      auth.error ?? 'Forbidden: sandbox API keys are not allowed on this route.',
-      instanceUri,
-      'Forbidden',
-      auth.problemType,
-      authErrorHeaders(auth),
-      undefined,
-      { code: auth.code ?? 'sandbox_route_not_allowed' }
+    return withRateLimitHeaders(
+      createProblemDetailsResponse(
+        403,
+        auth.error ?? 'Forbidden: sandbox API keys are not allowed on this route.',
+        instanceUri,
+        'Forbidden',
+        auth.problemType,
+        authErrorHeaders(auth),
+        undefined,
+        { code: auth.code ?? 'sandbox_route_not_allowed' }
+      ),
+      auth.rateLimit
     );
   }
   if (auth.user?.id !== ownerUserId) {
-    return notFound();
+    return withRateLimitHeaders(notFound(), auth.rateLimit);
   }
   if (!auth.authorized) {
-    return NextResponse.json(
-      { success: false, error: auth.error ?? 'Unauthorized' },
-      { status: auth.status ?? 401, headers: authErrorHeaders(auth) }
+    return withRateLimitHeaders(
+      NextResponse.json(
+        { success: false, error: auth.error ?? 'Unauthorized' },
+        { status: auth.status ?? 401, headers: authErrorHeaders(auth) }
+      ),
+      auth.rateLimit
     );
   }
   return null;

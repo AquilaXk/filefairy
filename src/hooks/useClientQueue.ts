@@ -1,8 +1,14 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { streamZipReadable, type StreamingZipEntry } from '@/lib/archive/streaming-zip';
-import { materializeZipStreamUrl, triggerAnchorDownload } from '@/lib/download-blob';
+import {
+  BundleUnavailableKeysError,
+  materializeZipStreamUrl,
+  requestPreparedServerBundle,
+  streamZipReadable,
+  triggerAnchorDownload,
+  type StreamingZipEntry,
+} from '@/lib/client-bundle';
 import { extractDownloadExtension, resolveCompletedDownloadFilename, sanitizeDownloadLeafFilename } from '@/lib/download-filename';
 import { ConversionQueueItem, ConversionOptions } from '@/lib/types';
 import { isPlainRecord } from '@/lib/type-guards';
@@ -190,37 +196,25 @@ async function prepareServerBundleDownload(
   archiveName: string
 ): Promise<null> {
   const used = new Set<string>();
-  const res = await fetch('/api/storage/bundle?prepare=1', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      archiveName,
-      files: readyItems.map((item, idx) => ({
+  try {
+    await requestPreparedServerBundle(
+      readyItems.map((item, idx) => ({
         key: serverKeys[idx]!,
         name: buildUniqueArchiveName(item.name, item.targetFormat, used, resolveCompletedDownloadFilename(item)),
       })),
-    }),
-  });
-  if (res.ok) {
-    const body = (await res.json().catch(() => null)) as { downloadUrl?: unknown } | null;
-    if (typeof body?.downloadUrl !== 'string' || body.downloadUrl.length === 0) {
-      throw new Error('Bundle download URL missing from server response.');
-    }
-    triggerAnchorDownload(body.downloadUrl, archiveName);
+      archiveName
+    );
     return null;
-  }
-
-  const errorBody = (await res.json().catch(() => null)) as { error?: unknown; unavailableKeys?: unknown } | null;
-  if ((res.status === 404 || res.status === 410) && Array.isArray(errorBody?.unavailableKeys)) {
-    const missing = new Set(errorBody.unavailableKeys.filter((k): k is string => typeof k === 'string'));
-    const expiredIds = new Set(readyItems.filter((_, idx) => missing.has(serverKeys[idx]!)).map((item) => item.id));
-    if (expiredIds.size > 0) {
-      throw new ExpiredResultsError(expiredIds);
+  } catch (err) {
+    if (err instanceof BundleUnavailableKeysError) {
+      const missing = new Set(err.unavailableKeys);
+      const expiredIds = new Set(readyItems.filter((_, idx) => missing.has(serverKeys[idx]!)).map((item) => item.id));
+      if (expiredIds.size > 0) {
+        throw new ExpiredResultsError(expiredIds);
+      }
     }
+    throw err;
   }
-  throw new Error(
-    typeof errorBody?.error === 'string' && errorBody.error ? errorBody.error : `Bundle download failed (${res.status})`
-  );
 }
 
 async function downloadCompletedBundle(items: ConversionQueueItem[], prefix: string): Promise<string | null> {

@@ -8,11 +8,19 @@ import { storageKindOf, type StorageNodeProblem } from './storage-node-validatio
  * runs again when the node runs; this one answers at submission, before a unit is reserved. Rejects when the vault is unreachable.
  */
 export async function missingStorageCredentials(nodes: Readonly<Record<string, TaskNode>>, owner: string): Promise<StorageNodeProblem[]> {
-  const problems: StorageNodeProblem[] = [];
+  const checks: Array<{ nodeId: string; kind: NonNullable<ReturnType<typeof storageKindOf>>; credentialRef: string }> = [];
+  const uniqueRefs = new Set<string>();
   for (const [nodeId, node] of Object.entries(nodes)) {
     const kind = storageKindOf(node.op);
     if (kind === undefined || typeof node.credentialRef !== 'string') continue;
-    const saved = await credentialsVault.get(node.credentialRef, owner);
+    checks.push({ nodeId, kind, credentialRef: node.credentialRef });
+    uniqueRefs.add(node.credentialRef);
+  }
+  if (checks.length === 0) return [];
+  const resolved = await credentialsVault.getMany([...uniqueRefs], owner);
+  const problems: StorageNodeProblem[] = [];
+  for (const { nodeId, kind, credentialRef } of checks) {
+    const saved = resolved.get(credentialRef) ?? null;
     if (!saved || saved.type !== kind) {
       problems.push({
         path: `nodes.${nodeId}.credentialRef`,

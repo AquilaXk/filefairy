@@ -177,6 +177,9 @@ function firstCodePerLength(counts: Float64Array): Float64Array {
   return firstCode;
 }
 
+const POW2_TABLE = Float64Array.from({ length: 64 }, (_, i) => 2 ** i);
+const IS_LE_HOST = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
 /** Assigns each symbol the next consecutive code of its length. */
 function assignCanonicalCodes(lengths: Uint8Array, firstCode: Float64Array, im: number, iM: number): Float64Array {
   const nextCode = firstCode.slice();
@@ -185,7 +188,7 @@ function assignCanonicalCodes(lengths: Uint8Array, firstCode: Float64Array, im: 
     const length = lengths[sym];
     if (length > 0) {
       codes[sym] = nextCode[length]++;
-      if (codes[sym] >= 2 ** length) malformed('canonical code overflows its length');
+      if (codes[sym] >= POW2_TABLE[length]) malformed('canonical code overflows its length');
     }
   }
   return codes;
@@ -513,15 +516,32 @@ function waveletPlanes(words: Uint16Array, width: number, rows: number, wordsPer
 /** Re-interleaves the channel planes into scanline order as little-endian words. */
 function interleaveRows(words: Uint16Array, planeStarts: number[], width: number, rows: number, wordsPerChannel: readonly number[], out: Buffer): void {
   const cursors = planeStarts.slice();
+  if (IS_LE_HOST && (out.byteOffset & 1) === 0) {
+    const out16 = new Uint16Array(out.buffer, out.byteOffset, out.byteLength >>> 1);
+    let outWord = 0;
+    for (let y = 0; y < rows; y++) {
+      for (let c = 0; c < wordsPerChannel.length; c++) {
+        const run = width * wordsPerChannel[c];
+        const src = cursors[c];
+        out16.set(words.subarray(src, src + run), outWord);
+        outWord += run;
+        cursors[c] = src + run;
+      }
+    }
+    return;
+  }
   let outPos = 0;
   for (let y = 0; y < rows; y++) {
     for (let c = 0; c < wordsPerChannel.length; c++) {
       const run = width * wordsPerChannel[c];
+      const src = cursors[c];
       for (let i = 0; i < run; i++) {
-        out.writeUInt16LE(words[cursors[c] + i], outPos);
+        const w = words[src + i];
+        out[outPos] = w & 0xff;
+        out[outPos + 1] = w >>> 8;
         outPos += BYTES_PER_WORD;
       }
-      cursors[c] += run;
+      cursors[c] = src + run;
     }
   }
 }

@@ -136,6 +136,24 @@ export function readSandboxOutputFiles(directory: string, names: readonly string
   return files;
 }
 
+/** Async counterpart to `sandboxOutputSize`: returns the size of a regular file, or null if absent; refuses links/FIFOs/dirs. */
+export async function sandboxOutputSizeAsync(filePath: string): Promise<number | null> {
+  let handle: fs.promises.FileHandle;
+  try {
+    handle = await fs.promises.open(filePath, OUTPUT_READ_FLAGS);
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) return null;
+    throw refusedLink(error);
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new SandboxOutputKindError(kindOf(stat));
+    return stat.size;
+  } finally {
+    await handle.close();
+  }
+}
+
 /** `readSandboxOutput` for a caller that must not hold the event loop: the read runs in the thread pool. A missing file fails with ENOENT. */
 export async function readSandboxOutputAsync(filePath: string, guard?: SandboxOutputGuard): Promise<Buffer> {
   let handle: fs.promises.FileHandle;

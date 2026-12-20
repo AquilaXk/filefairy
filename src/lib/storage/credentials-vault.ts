@@ -360,6 +360,7 @@ export class CredentialsVault {
   private readonly inMemoryStore = new Map<string, StoredCredentialEnvelope>();
   private readonly redisClient: Redis | null = null;
   private userIndexCheckedUntil = 0;
+  private ensureUserIndexInFlight: Promise<boolean> | null = null;
 
   constructor(redisClient?: Redis) {
     if (redisClient) {
@@ -525,6 +526,77 @@ export class CredentialsVault {
       console.error(`[CredentialsVault] Failed to decrypt credential "${credentialRef}":`, err);
       throw new Error(`[CredentialsVault] Decryption failed or authentication tag mismatch`);
     }
+  }
+
+  /**
+   * Batch lookup of multiple credential references for `userId` in a single Redis MGET/pipeline round trip.
+   * Deduplicates references and preserves the same ownership, expiry, and decryption checks as `get`.
+   */
+  async getMany(
+    credentialRefs: readonly string[],
+    userId: string | undefined
+  ): Promise<Map<string, CustomerStorageCredentials | null>> {
+    const out = new Map<string, CustomerStorageCredentials | null>();
+    if (credentialRefs.length === 0) return out;
+    if (!userId) {
+      for (const ref of credentialRefs) out.set(ref, null);
+      return out;
+    }
+    const validRefs: string[] = [];
+    const seen = new Set<string>();
+    for (const ref of credentialRefs) {
+      if (seen.has(ref)) continue;
+      seen.add(ref);
+      if (!ref?.startsWith('cred_')) {
+        out.set(ref, null);
+      } else {
+        validRefs.push(ref);
+      }
+    }
+    if (validRefs.length === 0) return out;
+
+    let envelopes: Array<StoredCredentialEnvelope | null>;
+    if (this.redisClient) {
+      try {
+        const raws = await this.readManyValues(
+          this.redisClient,
+          validRefs.map((ref) => `${VAULT_PREFIX}${ref}`),
+          true
+        );
+        envelopes = raws.map((raw) => (raw ? (JSON.parse(raw) as StoredCredentialEnvelope) : null));
+      } catch (err) {
+        console.error('[CredentialsVault] Redis batch read failed:', err);
+        throw new CredentialsVaultPersistenceError({ cause: err, saving: false });
+      }
+    } else {
+      envelopes = validRefs.map((ref) => this.inMemoryStore.get(ref) ?? null);
+    }
+
+    const now = Date.now();
+    const expiredRefs: string[] = [];
+    for (let i = 0; i < validRefs.length; i++) {
+      const ref = validRefs[i];
+      const envelope = envelopes[i];
+      if (!envelope || envelope.userId !== userId) {
+        out.set(ref, null);
+        continue;
+      }
+      if (envelope.expiresAt && now > envelope.expiresAt) {
+        expiredRefs.push(ref);
+        out.set(ref, null);
+        continue;
+      }
+      try {
+        out.set(ref, decryptEnvelopeWithCandidateKeys(envelope).credentials);
+      } catch (err) {
+        console.error(`[CredentialsVault] Failed to decrypt credential "${ref}":`, err);
+        throw new Error(`[CredentialsVault] Decryption failed or authentication tag mismatch`);
+      }
+    }
+    if (expiredRefs.length > 0) {
+      await Promise.all(expiredRefs.map((ref) => this.delete(ref)));
+    }
+    return out;
   }
 
   /**
@@ -802,14 +874,36 @@ export class CredentialsVault {
   }
 
   /**
-   * Whether the index holds every credential of the vault, indexing the vault first when no process has done it within the last
-   * day. The marker is set when the pass has finished, never before; a request that finds another process running the pass gets
-   * false and lists by scan.
+   * Proactively builds or refreshes the per-user credential index off the user request path
+   * (intended for background maintenance / deploy startup hooks). Returns `true` when complete.
+   */
+  async rebuildUserIndex(): Promise<boolean> {
+    if (!this.redisClient) return true;
+    this.userIndexCheckedUntil = 0;
+    return this.ensureUserIndex(this.redisClient);
+  }
+
+  /**
+   * Whether the index holds every credential of the vault, indexing the vault once when no process has marked it complete.
+   * Concurrent callers in the same process coalesce onto a single check/build, and a warm marker is refreshed sliding-window
+   * style so steady-state request paths do not periodically stall on a 24h full-vault SCAN.
    */
   private async ensureUserIndex(redis: Redis): Promise<boolean> {
     if (Date.now() < this.userIndexCheckedUntil) return true;
+    if (this.ensureUserIndexInFlight) return this.ensureUserIndexInFlight;
+    const task = this.runEnsureUserIndex(redis).finally(() => {
+      if (this.ensureUserIndexInFlight === task) this.ensureUserIndexInFlight = null;
+    });
+    this.ensureUserIndexInFlight = task;
+    return task;
+  }
+
+  private async runEnsureUserIndex(redis: Redis): Promise<boolean> {
     if ((await redis.exists(USER_INDEX_MARKER)) === 1) {
       this.userIndexCheckedUntil = Date.now() + USER_INDEX_CHECK_MS;
+      if (typeof (redis as { pexpire?: unknown }).pexpire === 'function') {
+        void redis.pexpire(USER_INDEX_MARKER, USER_INDEX_REFRESH_MS).catch(() => undefined);
+      }
       return true;
     }
     const lockToken = crypto.randomUUID();

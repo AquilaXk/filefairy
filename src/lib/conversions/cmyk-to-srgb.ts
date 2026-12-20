@@ -1177,30 +1177,42 @@ export function adobeCmykToStandardRgb(c: number, m: number, y: number, k: numbe
     k1Index = k1Index === 8 ? k1Index - 1 : k1Index + 1;
   }
 
-  // C++ integer division truncates toward zero, which `| 0` does for the quotient.
-  const c1 = indexFromCmyk(c1Index, mIndex, yIndex, kIndex) * 3;
+  // Bit-exact truncating division by 32 for signed 32-bit ints (`(x + ((x >> 31) & 31)) >> 5`) and constant table strides.
+  const c1 = start + (c1Index - cIndex) * 2187;
   const cRate = (fixC - (cIndex << 13)) * (cIndex - c1Index);
-  fixR += (((startRed - KCMYK[c1]) * cRate) / 32) | 0;
-  fixG += (((startGreen - KCMYK[c1 + 1]) * cRate) / 32) | 0;
-  fixB += (((startBlue - KCMYK[c1 + 2]) * cRate) / 32) | 0;
+  let t = (startRed - KCMYK[c1]) * cRate;
+  fixR += (t + ((t >> 31) & 31)) >> 5;
+  t = (startGreen - KCMYK[c1 + 1]) * cRate;
+  fixG += (t + ((t >> 31) & 31)) >> 5;
+  t = (startBlue - KCMYK[c1 + 2]) * cRate;
+  fixB += (t + ((t >> 31) & 31)) >> 5;
 
-  const m1 = indexFromCmyk(cIndex, m1Index, yIndex, kIndex) * 3;
+  const m1 = start + (m1Index - mIndex) * 243;
   const mRate = (fixM - (mIndex << 13)) * (mIndex - m1Index);
-  fixR += (((startRed - KCMYK[m1]) * mRate) / 32) | 0;
-  fixG += (((startGreen - KCMYK[m1 + 1]) * mRate) / 32) | 0;
-  fixB += (((startBlue - KCMYK[m1 + 2]) * mRate) / 32) | 0;
+  t = (startRed - KCMYK[m1]) * mRate;
+  fixR += (t + ((t >> 31) & 31)) >> 5;
+  t = (startGreen - KCMYK[m1 + 1]) * mRate;
+  fixG += (t + ((t >> 31) & 31)) >> 5;
+  t = (startBlue - KCMYK[m1 + 2]) * mRate;
+  fixB += (t + ((t >> 31) & 31)) >> 5;
 
-  const y1 = indexFromCmyk(cIndex, mIndex, y1Index, kIndex) * 3;
+  const y1 = start + (y1Index - yIndex) * 27;
   const yRate = (fixY - (yIndex << 13)) * (yIndex - y1Index);
-  fixR += (((startRed - KCMYK[y1]) * yRate) / 32) | 0;
-  fixG += (((startGreen - KCMYK[y1 + 1]) * yRate) / 32) | 0;
-  fixB += (((startBlue - KCMYK[y1 + 2]) * yRate) / 32) | 0;
+  t = (startRed - KCMYK[y1]) * yRate;
+  fixR += (t + ((t >> 31) & 31)) >> 5;
+  t = (startGreen - KCMYK[y1 + 1]) * yRate;
+  fixG += (t + ((t >> 31) & 31)) >> 5;
+  t = (startBlue - KCMYK[y1 + 2]) * yRate;
+  fixB += (t + ((t >> 31) & 31)) >> 5;
 
-  const k1 = indexFromCmyk(cIndex, mIndex, yIndex, k1Index) * 3;
+  const k1 = start + (k1Index - kIndex) * 3;
   const kRate = (fixK - (kIndex << 13)) * (kIndex - k1Index);
-  fixR += (((startRed - KCMYK[k1]) * kRate) / 32) | 0;
-  fixG += (((startGreen - KCMYK[k1 + 1]) * kRate) / 32) | 0;
-  fixB += (((startBlue - KCMYK[k1 + 2]) * kRate) / 32) | 0;
+  t = (startRed - KCMYK[k1]) * kRate;
+  fixR += (t + ((t >> 31) & 31)) >> 5;
+  t = (startGreen - KCMYK[k1 + 1]) * kRate;
+  fixG += (t + ((t >> 31) & 31)) >> 5;
+  t = (startBlue - KCMYK[k1 + 2]) * kRate;
+  fixB += (t + ((t >> 31) & 31)) >> 5;
 
   fixR = Math.max(fixR, 0) >> 8;
   fixG = Math.max(fixG, 0) >> 8;

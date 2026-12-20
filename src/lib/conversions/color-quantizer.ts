@@ -953,23 +953,58 @@ const opposite = (direction: number): number => (direction + 2) % 4;
 export function walkHilbertCurve(width: number, height: number, visit: (x: number, y: number) => void): void {
   if (!(width > 0 && height > 0)) return;
   let side = 1;
-  while (side < Math.max(width, height)) side *= 2;
-  const walk = (s: number, ox: number, oy: number, a: number, b: number): void => {
+  const maxDim = Math.max(width, height);
+  while (side < maxDim) side *= 2;
+  // Iterative flat Int32Array stack (5 ints per frame: s, ox, oy, a, b) avoids recursive closure allocation.
+  const stack = new Int32Array(256 * 5);
+  let top = 0;
+  stack[top++] = side;
+  stack[top++] = 0;
+  stack[top++] = 0;
+  stack[top++] = 0;
+  stack[top++] = 1;
+  while (top > 0) {
+    const b = stack[--top];
+    const a = stack[--top];
+    const oy = stack[--top];
+    const ox = stack[--top];
+    const s = stack[--top];
     const far = s - 1;
     const endX = ox + far * (UNIT_X[a] + UNIT_X[b]);
     const endY = oy + far * (UNIT_Y[a] + UNIT_Y[b]);
-    if (Math.min(ox, endX) >= width || Math.min(oy, endY) >= height) return;
+    if ((ox < endX ? ox : endX) >= width || (oy < endY ? oy : endY) >= height) continue;
     if (s === 1) {
       visit(ox, oy);
-      return;
+      continue;
     }
-    const h = s / 2;
-    walk(h, ox, oy, b, a);
-    walk(h, ox + h * UNIT_X[b], oy + h * UNIT_Y[b], a, b);
-    walk(h, ox + h * (UNIT_X[a] + UNIT_X[b]), oy + h * (UNIT_Y[a] + UNIT_Y[b]), a, b);
-    walk(h, ox + far * UNIT_X[a] + (h - 1) * UNIT_X[b], oy + far * UNIT_Y[a] + (h - 1) * UNIT_Y[b], opposite(b), opposite(a));
-  };
-  walk(side, 0, 0, 0, 1);
+    const h = s >>> 1;
+    // Push in reverse order so quadrant 1 is visited first (LIFO).
+    const ob = opposite(b);
+    const oa = opposite(a);
+    stack[top++] = h;
+    stack[top++] = ox + far * UNIT_X[a] + (h - 1) * UNIT_X[b];
+    stack[top++] = oy + far * UNIT_Y[a] + (h - 1) * UNIT_Y[b];
+    stack[top++] = ob;
+    stack[top++] = oa;
+
+    stack[top++] = h;
+    stack[top++] = ox + h * (UNIT_X[a] + UNIT_X[b]);
+    stack[top++] = oy + h * (UNIT_Y[a] + UNIT_Y[b]);
+    stack[top++] = a;
+    stack[top++] = b;
+
+    stack[top++] = h;
+    stack[top++] = ox + h * UNIT_X[b];
+    stack[top++] = oy + h * UNIT_Y[b];
+    stack[top++] = a;
+    stack[top++] = b;
+
+    stack[top++] = h;
+    stack[top++] = ox;
+    stack[top++] = oy;
+    stack[top++] = b;
+    stack[top++] = a;
+  }
 }
 
 /** Hilbert-curve Riemersma error diffusion in Oklab, with a 16-entry exponentially decaying error queue. */
@@ -999,7 +1034,7 @@ function mapRiemersma(pixels: ArrayLike<number>, width: number, height: number, 
     let eA = 0;
     let eB = 0;
     for (let k = 0; k < RIEMERSMA_QUEUE_SIZE; k += 1) {
-      const slot = ((head + k) % RIEMERSMA_QUEUE_SIZE) * RGB_STRIDE;
+      const slot = ((head + k) & (RIEMERSMA_QUEUE_SIZE - 1)) * RGB_STRIDE;
       eL += weights[k] * queue[slot];
       eA += weights[k] * queue[slot + 1];
       eB += weights[k] * queue[slot + 2];
@@ -1010,7 +1045,7 @@ function mapRiemersma(pixels: ArrayLike<number>, width: number, height: number, 
     hint = model.tree.nearestIndex(L, a, b, hint);
     const q = hint * RGB_STRIDE;
     out[p] = hint;
-    head = (head + RIEMERSMA_QUEUE_SIZE - 1) % RIEMERSMA_QUEUE_SIZE;
+    head = (head + RIEMERSMA_QUEUE_SIZE - 1) & (RIEMERSMA_QUEUE_SIZE - 1);
     const slot = head * RGB_STRIDE;
     queue[slot] = L - model.oklab[q];
     queue[slot + 1] = a - model.oklab[q + 1];
@@ -1035,9 +1070,10 @@ function mapBlueNoise(pixels: ArrayLike<number>, width: number, height: number, 
         out[p] = transparentIndex;
         continue;
       }
+      const maskMask = BLUE_NOISE_SIDE - 1;
       for (let d = 0; d < RGB_STRIDE; d += 1) {
-        const mx = (x + BLUE_NOISE_OFFSETS[d][0]) % BLUE_NOISE_SIDE;
-        const my = (y + BLUE_NOISE_OFFSETS[d][1]) % BLUE_NOISE_SIDE;
+        const mx = (x + BLUE_NOISE_OFFSETS[d][0]) & maskMask;
+        const my = (y + BLUE_NOISE_OFFSETS[d][1]) & maskMask;
         const noise = mask[my * BLUE_NOISE_SIDE + mx] * amplitude;
         channel[d] = Math.min(1, Math.max(0, SRGB_TO_LINEAR_TABLE[pixels[i + d]] + noise));
       }

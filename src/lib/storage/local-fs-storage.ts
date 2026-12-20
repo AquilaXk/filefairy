@@ -684,9 +684,15 @@ export class LocalFsStorage implements IObjectStorage {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw err;
     }
+    const candidates = names.filter((name) => isLocalUploadId(name));
     const ids: string[] = [];
-    for (const name of names) {
-      if (isLocalUploadId(name) && (await this.ownerOfSessionDir(this.sessionDirFor(name))) === ownerUserId) ids.push(name);
+    const concurrency = 16;
+    for (let i = 0; i < candidates.length; i += concurrency) {
+      const slice = candidates.slice(i, i + concurrency);
+      const owners = await Promise.all(slice.map((name) => this.ownerOfSessionDir(this.sessionDirFor(name))));
+      owners.forEach((owner, idx) => {
+        if (owner === ownerUserId) ids.push(slice[idx]);
+      });
     }
     return ids.sort((a, b) => a.localeCompare(b));
   }
@@ -807,11 +813,15 @@ export class LocalFsStorage implements IObjectStorage {
   public async sweepExpiredObjects(now: number = Date.now()): Promise<number> {
     const sessions = await sweepByNameTime(this.partsDir, sessionCreatedAt, MULTIPART_SESSION_TTL_MS + LEFTOVER_AGE_MS, now);
     try {
-      const files = await fs.promises.readdir(this.storageDir);
+      const files = (await fs.promises.readdir(this.storageDir)).filter((file) => file.endsWith('.meta.json'));
       let swept = sessions;
-      for (const file of files) {
-        if (await this.sweepFileIfExpired(file, now)) {
-          swept++;
+      const concurrency = 16;
+      for (let i = 0; i < files.length; i += concurrency) {
+        const results = await Promise.all(
+          files.slice(i, i + concurrency).map((file) => this.sweepFileIfExpired(file, now))
+        );
+        for (const removed of results) {
+          if (removed) swept++;
         }
       }
       return swept;

@@ -50,13 +50,6 @@ interface ScanConfig {
   nlCode1: number;
 }
 
-interface FieldToken {
-  value: string;
-  nextCursor: number;
-  endedBy: 'delimiter' | 'newline' | 'eof';
-  errors?: DelimitedParseError[];
-}
-
 const DEFAULT_FORMULA_PATTERN = /^[=+\-@\t\r]/;
 const QUOTE_CHAR = '"';
 const QUOTE_CODE = 0x22;
@@ -65,17 +58,44 @@ const CR_CODE = 0x0d;
 const LF_CODE = 0x0a;
 const BOM_CODE = 0xfeff;
 const GUESS_WINDOW_CHARS = 1024 * 1024;
-const QUOTED_SPAN_PATTERN = /"([^]*?)"/gm;
 
-/** Infers the record separator from the first 1 MiB outside quoted spans. */
+/** Infers the record separator from the first 1 MiB outside quoted spans in a single pass. */
 export function inferLineBreak(text: string): '\n' | '\r\n' | '\r' {
-  const windowText = text.substring(0, GUESS_WINDOW_CHARS).replace(QUOTED_SPAN_PATTERN, '');
-  const byCr = windowText.split('\r');
-  const byLf = windowText.split('\n');
-  const lfAppearsFirst = byLf.length > 1 && byLf[0].length < byCr[0].length;
-  if (byCr.length === 1 || lfAppearsFirst) return '\n';
-  const piecesStartingWithLf = byCr.filter((piece) => piece[0] === '\n').length;
-  return piecesStartingWithLf >= byCr.length / 2 ? '\r\n' : '\r';
+  const limit = Math.min(text.length, GUESS_WINDOW_CHARS);
+  let firstCr = -1;
+  let firstLf = -1;
+  let crCount = 0;
+  let crlfCount = 0;
+  for (let i = 0; i < limit; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === QUOTE_CODE) {
+      const close = text.indexOf(QUOTE_CHAR, i + 1);
+      if (close !== -1 && close < limit) {
+        i = close;
+        continue;
+      }
+      // Unclosed quote: regex `/"([^]*?)"/gm` does not match it, so continue scanning.
+    } else if (code === CR_CODE) {
+      if (firstCr === -1) firstCr = i;
+      crCount += 1;
+      // Match original `byCr.filter((piece) => piece[0] === '\n')` after stripping quoted spans:
+      // skip over any immediately following matched quoted span(s) to check if the next non-quoted char is `\n`.
+      let nextPos = i + 1;
+      while (nextPos < limit && text.charCodeAt(nextPos) === QUOTE_CODE) {
+        const close = text.indexOf(QUOTE_CHAR, nextPos + 1);
+        if (close !== -1 && close < limit) nextPos = close + 1;
+        else break;
+      }
+      if (nextPos < limit && text.charCodeAt(nextPos) === LF_CODE) {
+        crlfCount += 1;
+      }
+    } else if (code === LF_CODE) {
+      if (firstLf === -1) firstLf = i;
+    }
+  }
+  const lfAppearsFirst = firstLf !== -1 && (firstCr === -1 || firstLf < firstCr);
+  if (crCount === 0 || lfAppearsFirst) return '\n';
+  return crlfCount >= (crCount + 1) / 2 ? '\r\n' : '\r';
 }
 
 function isLineBreakAt(text: string, pos: number, cfg: ScanConfig): boolean {
@@ -89,9 +109,26 @@ function isSkippablePostQuoteSpace(text: string, pos: number, cfg: ScanConfig): 
   return code === 0x20 || code === 0x09 || code === 0x0d || code === 0x0b || code === 0x0c;
 }
 
-function readQuotedField(text: string, start: number, rowIndex: number, cfg: ScanConfig): FieldToken {
+const ENDED_BY_EOF = 0;
+const ENDED_BY_DELIM = 1;
+const ENDED_BY_NEWLINE = 2;
+
+/** Reusable scratch for `readQuotedFieldInto` so parsing allocates zero per-cell token objects. */
+interface ScanCursorState {
+  value: string;
+  nextCursor: number;
+  endedBy: number;
+}
+
+function readQuotedFieldInto(
+  text: string,
+  start: number,
+  rowIndex: number,
+  cfg: ScanConfig,
+  errors: DelimitedParseError[],
+  out: ScanCursorState
+): void {
   const len = text.length;
-  const errors: DelimitedParseError[] = [];
   let cursor = start + 1;
   let value = '';
   let chunkStart = cursor;
@@ -109,17 +146,26 @@ function readQuotedField(text: string, start: number, rowIndex: number, cfg: Sca
     }
 
     if (afterQuote >= len) {
-      return { value: value + text.slice(chunkStart, qPos), nextCursor: len, endedBy: 'eof', errors };
+      out.value = value + text.slice(chunkStart, qPos);
+      out.nextCursor = len;
+      out.endedBy = ENDED_BY_EOF;
+      return;
     }
 
     let probe = afterQuote;
     while (probe < len && isSkippablePostQuoteSpace(text, probe, cfg)) probe += 1;
 
     if (probe < len && text.charCodeAt(probe) === cfg.delimCode) {
-      return { value: value + text.slice(chunkStart, qPos), nextCursor: probe + 1, endedBy: 'delimiter', errors };
+      out.value = value + text.slice(chunkStart, qPos);
+      out.nextCursor = probe + 1;
+      out.endedBy = ENDED_BY_DELIM;
+      return;
     }
     if (probe < len && isLineBreakAt(text, probe, cfg)) {
-      return { value: value + text.slice(chunkStart, qPos), nextCursor: probe + cfg.nlLen, endedBy: 'newline', errors };
+      out.value = value + text.slice(chunkStart, qPos);
+      out.nextCursor = probe + cfg.nlLen;
+      out.endedBy = ENDED_BY_NEWLINE;
+      return;
     }
 
     errors.push({
@@ -139,23 +185,9 @@ function readQuotedField(text: string, start: number, rowIndex: number, cfg: Sca
     row: rowIndex,
     index: start,
   });
-  return { value: value + text.slice(chunkStart), nextCursor: len, endedBy: 'eof', errors };
-}
-
-function readUnquotedField(text: string, start: number, cfg: ScanConfig): FieldToken {
-  const len = text.length;
-  let cursor = start;
-  while (cursor < len) {
-    const code = text.charCodeAt(cursor);
-    if (code === cfg.delimCode) {
-      return { value: text.slice(start, cursor), nextCursor: cursor + 1, endedBy: 'delimiter' };
-    }
-    if (code === cfg.nlCode0 && isLineBreakAt(text, cursor, cfg)) {
-      return { value: text.slice(start, cursor), nextCursor: cursor + cfg.nlLen, endedBy: 'newline' };
-    }
-    cursor += 1;
-  }
-  return { value: text.slice(start, len), nextCursor: len, endedBy: 'eof' };
+  out.value = value + text.slice(chunkStart);
+  out.nextCursor = len;
+  out.endedBy = ENDED_BY_EOF;
 }
 
 /** Parses RFC 4180 delimited text into string rows with quote diagnostics and optional preview truncation. */
@@ -173,16 +205,19 @@ export function parseDelimited(text: string, options: DelimitedParseOptions = {}
     return { data, errors, meta: { delimiter, linebreak, truncated: false, cursor } };
   }
 
+  const delimChar = delimiter[0];
+  const nlLen = linebreak.length;
   const cfg: ScanConfig = {
     delimCode: delimiter.charCodeAt(0),
-    nlLen: linebreak.length,
+    nlLen,
     nlCode0: linebreak.charCodeAt(0),
-    nlCode1: linebreak.length > 1 ? linebreak.charCodeAt(1) : -1,
+    nlCode1: nlLen > 1 ? linebreak.charCodeAt(1) : -1,
   };
 
   let rowIndex = 0;
   let truncated = false;
   let row: string[] = [];
+  const scratch: ScanCursorState = { value: '', nextCursor: 0, endedBy: ENDED_BY_EOF };
 
   const finishRow = (endedByNewline: boolean): boolean => {
     const isBlank =
@@ -199,16 +234,39 @@ export function parseDelimited(text: string, options: DelimitedParseOptions = {}
     return false;
   };
 
-  while (cursor < len) {
-    const token =
-      text.charCodeAt(cursor) === QUOTE_CODE
-        ? readQuotedField(text, cursor, rowIndex, cfg)
-        : readUnquotedField(text, cursor, cfg);
-    if (token.errors && token.errors.length > 0) errors.push(...token.errors);
-    row.push(token.value);
-    cursor = token.nextCursor;
+  let nextDelim = text.indexOf(delimChar, cursor);
+  let nextNl = text.indexOf(linebreak, cursor);
 
-    if (token.endedBy === 'delimiter') {
+  while (cursor < len) {
+    let endedBy: number;
+    if (text.charCodeAt(cursor) === QUOTE_CODE) {
+      readQuotedFieldInto(text, cursor, rowIndex, cfg, errors, scratch);
+      row.push(scratch.value);
+      cursor = scratch.nextCursor;
+      endedBy = scratch.endedBy;
+    } else {
+      if (nextDelim !== -1 && nextDelim < cursor) {
+        nextDelim = text.indexOf(delimChar, cursor);
+      }
+      if (nextNl !== -1 && nextNl < cursor) {
+        nextNl = text.indexOf(linebreak, cursor);
+      }
+      if (nextDelim !== -1 && (nextNl === -1 || nextDelim < nextNl)) {
+        row.push(text.slice(cursor, nextDelim));
+        cursor = nextDelim + 1;
+        endedBy = ENDED_BY_DELIM;
+      } else if (nextNl !== -1) {
+        row.push(text.slice(cursor, nextNl));
+        cursor = nextNl + nlLen;
+        endedBy = ENDED_BY_NEWLINE;
+      } else {
+        row.push(text.slice(cursor, len));
+        cursor = len;
+        endedBy = ENDED_BY_EOF;
+      }
+    }
+
+    if (endedBy === ENDED_BY_DELIM) {
       if (cursor === len) {
         row.push('');
         finishRow(false);
@@ -216,8 +274,8 @@ export function parseDelimited(text: string, options: DelimitedParseOptions = {}
       }
       continue;
     }
-    if (finishRow(token.endedBy === 'newline')) break;
-    if (token.endedBy === 'newline' && cursor === len && !skipEmpty) {
+    if (finishRow(endedBy === ENDED_BY_NEWLINE)) break;
+    if (endedBy === ENDED_BY_NEWLINE && cursor === len && !skipEmpty) {
       row.push('');
       finishRow(false);
     }

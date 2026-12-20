@@ -290,23 +290,75 @@ function indexedRowsToRgba(
 ): void {
   const { width, rows, bitCount, topDown } = header;
   const stride = rowStride(bitCount, width);
+  const paletteLen = palette.length;
+  const usePacked32 = IS_LITTLE_ENDIAN_HOST && (out.byteOffset & 3) === 0;
+  let packedPalette: Uint32Array | null = null;
+  let dst32: Uint32Array | null = null;
+  if (usePacked32) {
+    packedPalette = new Uint32Array(paletteLen);
+    for (let c = 0; c < paletteLen; c += 1) {
+      const rgb = palette[c];
+      packedPalette[c] = (((rgb >>> 16) & BYTE_MAX) | (rgb & 0x0000ff00) | ((rgb & BYTE_MAX) << 16) | 0xff000000) >>> 0;
+    }
+    dst32 = new Uint32Array(out.buffer, out.byteOffset, width * rows);
+  }
+  if (bitCount === 8) {
+    for (let stored = 0; stored < rows; stored += 1) {
+      const y = topDown ? stored : rows - 1 - stored;
+      const row = at + stored * stride;
+      if (dst32 && packedPalette) {
+        const dstRow = y * width;
+        for (let x = 0; x < width; x += 1) {
+          const index = buf[row + x];
+          if (index >= paletteLen) fail(`pixel (${x}, ${y}) uses colour index ${index}, but the colour table has ${paletteLen} entries.`);
+          dst32[dstRow + x] = packedPalette[index];
+        }
+      } else {
+        let o = y * width * RGBA_CHANNELS;
+        for (let x = 0; x < width; x += 1) {
+          const index = buf[row + x];
+          if (index >= paletteLen) fail(`pixel (${x}, ${y}) uses colour index ${index}, but the colour table has ${paletteLen} entries.`);
+          const rgb = palette[index];
+          out[o] = (rgb >>> 16) & BYTE_MAX;
+          out[o + 1] = (rgb >>> 8) & BYTE_MAX;
+          out[o + 2] = rgb & BYTE_MAX;
+          out[o + 3] = BYTE_MAX;
+          o += RGBA_CHANNELS;
+        }
+      }
+    }
+    return;
+  }
   const perByte = BITS_PER_BYTE / bitCount;
+  const perByteMask = perByte - 1;
+  const shift = PIXELS_PER_BYTE_SHIFT[bitCount];
   const indexMask = (1 << bitCount) - 1;
   for (let stored = 0; stored < rows; stored += 1) {
     const y = topDown ? stored : rows - 1 - stored;
     const row = at + stored * stride;
-    let o = y * width * RGBA_CHANNELS;
-    for (let x = 0; x < width; x += 1) {
-      const byte = buf[row + (x >>> PIXELS_PER_BYTE_SHIFT[bitCount])];
-      const slot = x & (perByte - 1);
-      const index = (byte >>> (BITS_PER_BYTE - bitCount * (slot + 1))) & indexMask;
-      if (index >= palette.length) fail(`pixel (${x}, ${y}) uses colour index ${index}, but the colour table has ${palette.length} entries.`);
-      const rgb = palette[index];
-      out[o] = (rgb >>> 16) & BYTE_MAX;
-      out[o + 1] = (rgb >>> 8) & BYTE_MAX;
-      out[o + 2] = rgb & BYTE_MAX;
-      out[o + 3] = BYTE_MAX;
-      o += RGBA_CHANNELS;
+    if (dst32 && packedPalette) {
+      const dstRow = y * width;
+      for (let x = 0; x < width; x += 1) {
+        const byte = buf[row + (x >>> shift)];
+        const slot = x & perByteMask;
+        const index = (byte >>> (BITS_PER_BYTE - bitCount * (slot + 1))) & indexMask;
+        if (index >= paletteLen) fail(`pixel (${x}, ${y}) uses colour index ${index}, but the colour table has ${paletteLen} entries.`);
+        dst32[dstRow + x] = packedPalette[index];
+      }
+    } else {
+      let o = y * width * RGBA_CHANNELS;
+      for (let x = 0; x < width; x += 1) {
+        const byte = buf[row + (x >>> shift)];
+        const slot = x & perByteMask;
+        const index = (byte >>> (BITS_PER_BYTE - bitCount * (slot + 1))) & indexMask;
+        if (index >= paletteLen) fail(`pixel (${x}, ${y}) uses colour index ${index}, but the colour table has ${paletteLen} entries.`);
+        const rgb = palette[index];
+        out[o] = (rgb >>> 16) & BYTE_MAX;
+        out[o + 1] = (rgb >>> 8) & BYTE_MAX;
+        out[o + 2] = rgb & BYTE_MAX;
+        out[o + 3] = BYTE_MAX;
+        o += RGBA_CHANNELS;
+      }
     }
   }
 }
@@ -406,7 +458,10 @@ function trueColourRowsToRgba(buf: Buffer, at: number, header: BmpHeader, out: B
     let p = at + stored * stride;
     let o = y * width * RGBA_CHANNELS;
     for (let x = 0; x < width; x += 1) {
-      const pixel = bytes === 2 ? buf.readUInt16LE(p) : buf.readUInt32LE(p);
+      const pixel =
+        bytes === 2
+          ? buf[p] | (buf[p + 1] << 8)
+          : ((buf[p] | (buf[p + 1] << 8) | (buf[p + 2] << 16) | (buf[p + 3] << 24)) >>> 0);
       out[o] = extract(pixel, m.r, red);
       out[o + 1] = extract(pixel, m.g, green);
       out[o + 2] = extract(pixel, m.b, blue);
@@ -440,19 +495,25 @@ function expandRle(buf: Buffer, start: number, end: number, header: BmpHeader): 
   let x = 0;
   let row = 0; // stored row, 0 is the bottom row of a bottom-up bitmap
   let p = start;
-  const put = (index: number): void => {
-    if (x >= paddedWidth || row >= rows) fail('a run-length run leaves the bitmap.');
-    if (x < width) indices[(rows - 1 - row) * width + x] = index;
-    x += 1;
-  };
   while (p + 1 < end) {
     const count = buf[p];
     const value = buf[p + 1];
     p += WORD_BYTES;
     if (count !== RLE_ESCAPE) {
-      for (let i = 0; i < count; i += 1) {
-        if (isRle4) put(i % 2 === 0 ? value >>> NIBBLE_BITS : value & NIBBLE_MASK);
-        else put(value);
+      if (count > 0) {
+        if (row >= rows || x + count > paddedWidth) fail('a run-length run leaves the bitmap.');
+        const rowOffset = (rows - 1 - row) * width;
+        const writeEnd = Math.min(x + count, width);
+        if (isRle4) {
+          const hi = value >>> NIBBLE_BITS;
+          const lo = value & NIBBLE_MASK;
+          for (let i = 0, cx = x; cx < writeEnd; i += 1, cx += 1) {
+            indices[rowOffset + cx] = (i & 1) === 0 ? hi : lo;
+          }
+        } else if (x < writeEnd) {
+          indices.fill(value, rowOffset + x, rowOffset + writeEnd);
+        }
+        x += count;
       }
       continue;
     }
@@ -471,17 +532,23 @@ function expandRle(buf: Buffer, start: number, end: number, header: BmpHeader): 
       continue;
     }
     // Absolute mode: `value` literal pixels, then padding to a word boundary.
-    const literalBytes = isRle4 ? Math.ceil(value / 2) : value;
+    const literalBytes = isRle4 ? (value + 1) >>> 1 : value;
     if (p + literalBytes > end) fail('the run-length stream ends inside an absolute run.');
-    for (let i = 0; i < value; i += 1) {
+    if (value > 0) {
+      if (row >= rows || x + value > paddedWidth) fail('a run-length run leaves the bitmap.');
+      const rowOffset = (rows - 1 - row) * width;
+      const writeCount = Math.max(0, Math.min(value, width - x));
       if (isRle4) {
-        const byte = buf[p + (i >>> 1)];
-        put(i % 2 === 0 ? byte >>> NIBBLE_BITS : byte & NIBBLE_MASK);
-      } else {
-        put(buf[p + i]);
+        for (let i = 0; i < writeCount; i += 1) {
+          const byte = buf[p + (i >>> 1)];
+          indices[rowOffset + x + i] = (i & 1) === 0 ? byte >>> NIBBLE_BITS : byte & NIBBLE_MASK;
+        }
+      } else if (writeCount > 0) {
+        indices.set(buf.subarray(p, p + writeCount), rowOffset + x);
       }
+      x += value;
     }
-    p += literalBytes + (literalBytes % WORD_BYTES);
+    p += literalBytes + (literalBytes & 1);
   }
   return indices;
 }

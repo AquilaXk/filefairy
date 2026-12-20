@@ -450,11 +450,31 @@ void scaleVertexCoords(const gp_Pnt& point, const OutputUnit& unit, float out[3]
   if (!std::isfinite(out[0]) || !std::isfinite(out[1]) || !std::isfinite(out[2])) {
     fail(kExitFailed, "too-large", "a meshed vertex overflows single-precision coordinates");
   }
+  // Canonicalize -0.0f to +0.0f so VertexKey equality and bitwise hashing always agree.
+  for (int i = 0; i < 3; ++i) {
+    if (out[i] == 0.0f) out[i] = 0.0f;
+  }
 }
 
 std::vector<Triangle> meshTriangles(const TopoDS_Shape& shape, const OutputUnit& unit) {
   meshFaces(shape);
+  std::size_t estimatedTriangles = 0;
+  for (TopExp_Explorer explorer(shape, TopAbs_FACE); explorer.More(); explorer.Next()) {
+    const TopoDS_Face face = TopoDS::Face(explorer.Current());
+    TopLoc_Location location;
+    const Handle(Poly_Triangulation) mesh = BRep_Tool::Triangulation(face, location);
+    if (mesh.IsNull()) continue;
+    const Standard_Integer nbTri = mesh->NbTriangles();
+    if (nbTri <= 0) continue;
+    const std::size_t n = static_cast<std::size_t>(nbTri);
+    if (n > kMaxOutputTriangles || estimatedTriangles > kMaxOutputTriangles - n) {
+      fail(kExitFailed, "expansion", "the meshed model exceeds " + std::to_string(kMaxOutputTriangles) + " output triangles");
+    }
+    estimatedTriangles += n;
+  }
   std::vector<Triangle> triangles;
+  triangles.reserve(estimatedTriangles);
+  std::vector<float> transformedNodes;
   for (TopExp_Explorer explorer(shape, TopAbs_FACE); explorer.More(); explorer.Next()) {
     const TopoDS_Face face = TopoDS::Face(explorer.Current());
     TopLoc_Location location;
@@ -462,6 +482,12 @@ std::vector<Triangle> meshTriangles(const TopoDS_Shape& shape, const OutputUnit&
     if (mesh.IsNull()) continue;
     const gp_Trsf placement = location.Transformation();
     const bool reversed = face.Orientation() == TopAbs_REVERSED;
+    const Standard_Integer nbNodes = mesh->NbNodes();
+    if (nbNodes <= 0) continue;
+    transformedNodes.resize(static_cast<std::size_t>(nbNodes + 1) * 3u);
+    for (Standard_Integer n = 1; n <= nbNodes; ++n) {
+      scaleVertexCoords(mesh->Node(n).Transformed(placement), unit, &transformedNodes[static_cast<std::size_t>(n) * 3u]);
+    }
     for (Standard_Integer i = 1; i <= mesh->NbTriangles(); ++i) {
       if (triangles.size() >= kMaxOutputTriangles) {
         fail(kExitFailed, "expansion", "the meshed model exceeds " + std::to_string(kMaxOutputTriangles) + " output triangles");
@@ -472,7 +498,13 @@ std::vector<Triangle> meshTriangles(const TopoDS_Shape& shape, const OutputUnit&
       const Standard_Integer corner[3] = {a, b, c};
       Triangle triangle;
       for (int k = 0; k < 3; ++k) {
-        scaleVertexCoords(mesh->Node(corner[k]).Transformed(placement), unit, triangle.vertex[k]);
+        if (corner[k] < 1 || corner[k] > nbNodes) {
+          fail(kExitFailed, "mesh", "a meshed triangle references an out-of-range node index");
+        }
+        const float* src = &transformedNodes[static_cast<std::size_t>(corner[k]) * 3u];
+        triangle.vertex[k][0] = src[0];
+        triangle.vertex[k][1] = src[1];
+        triangle.vertex[k][2] = src[2];
       }
       triangles.push_back(triangle);
     }
@@ -540,8 +572,13 @@ struct VertexKey {
 
 struct VertexKeyHash {
   std::size_t operator()(const VertexKey& key) const {
+    const float canonical[3] = {
+      key.x == 0.0f ? 0.0f : key.x,
+      key.y == 0.0f ? 0.0f : key.y,
+      key.z == 0.0f ? 0.0f : key.z,
+    };
     std::uint32_t bits[3];
-    std::memcpy(bits, &key, sizeof bits);
+    std::memcpy(bits, canonical, sizeof bits);
     std::size_t hash = bits[0];
     hash = hash * 1000003u ^ bits[1];
     hash = hash * 1000003u ^ bits[2];
@@ -564,17 +601,40 @@ void writeObj(const Handle(TDocStd_Document)& doc, const std::string& path, cons
   std::unordered_map<VertexKey, std::uint32_t, VertexKeyHash> index;
   std::vector<VertexKey> vertices;
   std::vector<ObjTriangle> triangles;
+  std::vector<std::uint32_t> faceVertexIndex;
 
   TDF_LabelSequence roots;
   XCAFDoc_DocumentTool::ShapeTool(doc->Main())->GetFreeShapes(roots);
-  int leafCount = 0;
-  for (XCAFPrs_DocumentExplorer explorer(doc, roots, XCAFPrs_DocumentExplorerFlags_OnlyLeafNodes); explorer.More(); explorer.Next()) {
-    if (++leafCount > kMaxAssemblyShapes) {
-      fail(kExitFailed, "expansion", "the assembly expands to more than " + std::to_string(kMaxAssemblyShapes) + " shape instances");
+  std::size_t estimatedTriangles = 0;
+  {
+    int countLeaves = 0;
+    for (XCAFPrs_DocumentExplorer explorer(doc, roots, XCAFPrs_DocumentExplorerFlags_OnlyLeafNodes); explorer.More(); explorer.Next()) {
+      if (++countLeaves > kMaxAssemblyShapes) {
+        fail(kExitFailed, "expansion", "the assembly expands to more than " + std::to_string(kMaxAssemblyShapes) + " shape instances");
+      }
+      const XCAFPrs_DocumentNode& node = explorer.Current();
+      for (RWMesh_FaceIterator face(node.RefLabel, node.Location, true, node.Style); face.More(); face.Next()) {
+        if (face.IsEmptyMesh() || face.ElemUpper() < face.ElemLower()) continue;
+        const std::size_t n = static_cast<std::size_t>(face.ElemUpper() - face.ElemLower() + 1);
+        if (n > kMaxOutputTriangles || estimatedTriangles > kMaxOutputTriangles - n) {
+          fail(kExitFailed, "expansion", "the meshed model exceeds " + std::to_string(kMaxOutputTriangles) + " output triangles");
+        }
+        estimatedTriangles += n;
+      }
     }
+  }
+  triangles.reserve(estimatedTriangles);
+  const std::size_t estimatedVertices = estimatedTriangles / 2u + 64u;
+  vertices.reserve(estimatedVertices);
+  index.reserve(estimatedVertices);
+
+  for (XCAFPrs_DocumentExplorer explorer(doc, roots, XCAFPrs_DocumentExplorerFlags_OnlyLeafNodes); explorer.More(); explorer.Next()) {
     const XCAFPrs_DocumentNode& node = explorer.Current();
     for (RWMesh_FaceIterator face(node.RefLabel, node.Location, true, node.Style); face.More(); face.Next()) {
-      if (face.IsEmptyMesh()) continue;
+      if (face.IsEmptyMesh() || face.ElemUpper() < face.ElemLower() || face.NodeUpper() < face.NodeLower()) continue;
+      const Standard_Integer nodeLower = face.NodeLower();
+      const Standard_Integer nodeUpper = face.NodeUpper();
+      faceVertexIndex.assign(static_cast<std::size_t>(nodeUpper - nodeLower + 1), 0u);
       for (Standard_Integer i = face.ElemLower(); i <= face.ElemUpper(); ++i) {
         if (triangles.size() >= kMaxOutputTriangles) {
           fail(kExitFailed, "expansion", "the meshed model exceeds " + std::to_string(kMaxOutputTriangles) + " output triangles");
@@ -582,12 +642,22 @@ void writeObj(const Handle(TDocStd_Document)& doc, const std::string& path, cons
         const Poly_Triangle triangle = face.TriangleOriented(i);
         ObjTriangle entry{{0, 0, 0}};
         for (int k = 0; k < 3; ++k) {
-          float coords[3];
-          scaleVertexCoords(face.NodeTransformed(triangle(k + 1)), unit, coords);
-          const VertexKey key{coords[0], coords[1], coords[2]};
-          const auto added = index.emplace(key, static_cast<std::uint32_t>(vertices.size() + 1));
-          if (added.second) vertices.push_back(key);
-          entry.corner[k] = added.first->second;
+          const Standard_Integer nodeIdx = triangle(k + 1);
+          if (nodeIdx < nodeLower || nodeIdx > nodeUpper) {
+            fail(kExitFailed, "mesh", "a meshed triangle references an out-of-range node index");
+          }
+          const std::size_t slot = static_cast<std::size_t>(nodeIdx - nodeLower);
+          std::uint32_t mapped = faceVertexIndex[slot];
+          if (mapped == 0u) {
+            float coords[3];
+            scaleVertexCoords(face.NodeTransformed(nodeIdx), unit, coords);
+            const VertexKey key{coords[0], coords[1], coords[2]};
+            const auto added = index.emplace(key, static_cast<std::uint32_t>(vertices.size() + 1));
+            if (added.second) vertices.push_back(key);
+            mapped = added.first->second;
+            faceVertexIndex[slot] = mapped;
+          }
+          entry.corner[k] = mapped;
         }
         triangles.push_back(entry);
       }
@@ -595,16 +665,40 @@ void writeObj(const Handle(TDocStd_Document)& doc, const std::string& path, cons
   }
   if (triangles.empty()) fail(kExitNothing, "no-surfaces", "the model has faces, but none could be meshed");
 
-  std::ofstream out(path);
+  std::ofstream out(path, std::ios::binary);
   if (!out) fail(kExitFailed, "write", "the OBJ file cannot be opened for writing");
-  out << "# Wavefront OBJ, coordinates in " << unit.label << "\n";
+  constexpr std::size_t kObjFlushBytes = 64u * 1024u;
+  std::string buffer;
+  buffer.reserve(kObjFlushBytes + 256u);
+  buffer.append("# Wavefront OBJ, coordinates in ");
+  buffer.append(unit.label);
+  buffer.push_back('\n');
   char line[128];
   for (const VertexKey& v : vertices) {
-    std::snprintf(line, sizeof line, "v %.9g %.9g %.9g\n", v.x, v.y, v.z);
-    out << line;
+    const int n = std::snprintf(line, sizeof line, "v %.9g %.9g %.9g\n", v.x, v.y, v.z);
+    if (n > 0) buffer.append(line, std::min<std::size_t>(static_cast<std::size_t>(n), sizeof(line) - 1u));
+    if (buffer.size() >= kObjFlushBytes) {
+      out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+      buffer.clear();
+    }
   }
   for (const ObjTriangle& triangle : triangles) {
-    out << "f " << triangle.corner[0] << ' ' << triangle.corner[1] << ' ' << triangle.corner[2] << '\n';
+    const int n = std::snprintf(
+      line,
+      sizeof line,
+      "f %u %u %u\n",
+      static_cast<unsigned>(triangle.corner[0]),
+      static_cast<unsigned>(triangle.corner[1]),
+      static_cast<unsigned>(triangle.corner[2])
+    );
+    if (n > 0) buffer.append(line, std::min<std::size_t>(static_cast<std::size_t>(n), sizeof(line) - 1u));
+    if (buffer.size() >= kObjFlushBytes) {
+      out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+      buffer.clear();
+    }
+  }
+  if (!buffer.empty()) {
+    out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
   }
   out.flush();
   if (!out) fail(kExitFailed, "write", "the OBJ file could not be written");

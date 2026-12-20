@@ -25,7 +25,7 @@ this digest by tests/quantizr-pixels-packaging.test.ts, a file that was changed 
   src/ord_float.rs                 -> quantizr/src/ord_float.rs  unchanged  d1a15163d08dadf3f3ccfafa2194f23e18fd0ad62e7b1ac578422ffdfb8b3052
   src/palette.rs                   -> quantizr/src/palette.rs    unchanged  a2d9b8aceeaf068c7baccb9c06e766d861f464f9644035f47ceb3539724ca0e4
   src/quantize.rs                  -> quantizr/src/quantize.rs   changed, see below (upstream SHA-256 a703394b2fbf3554919fdbcd46e0e019576e5b16f63a3f35294d701457a3beb0)
-  src/vpsearch.rs                  -> quantizr/src/vpsearch.rs   unchanged  8d274a7a350c24e6f1a1acba46edcc3c5382d1f1cdfd8fd0c2004860f0630c55
+  src/vpsearch.rs                  -> quantizr/src/vpsearch.rs   changed, see below (upstream SHA-256 8d274a7a350c24e6f1a1acba46edcc3c5382d1f1cdfd8fd0c2004860f0630c55)
 
 Changed from upstream (each change is marked "(Not in upstream.)" in the file):
   src/colormap.rs   two more passes of Lloyd's algorithm over the histogram after upstream's two (up to 24 passes, until the error stops falling, for
@@ -40,6 +40,9 @@ Changed from upstream (each change is marked "(Not in upstream.)" in the file):
       deterministic seam-repair pass when `run_tolerance > 0.0` so multi-threaded output stays bit-for-bit identical to a single-thread pass.
   src/quantize.rs, src/colormap.rs   a cache of the nearest palette entry by exact pixel colour in the two remap loops, and no error passed on by a
       pixel that the palette holds exactly. A flat area, or a picture of at most 256 colours, is looked up instead of searched (same output).
+  src/vpsearch.rs   in-place slice partitioning in `SearchNode::new` (no `to_vec()` heap copies per recursion) and squared-distance bounds in
+      `SearchNode::visit` (eliminates per-node `sqrt()` during pixel remapping; same nearest neighbor).
+  src/cluster.rs   single-pass cheapest-pair selection and direct `Cluster` construction from maintained Ward statistics in `merge_cheapest`.
 
 Followed, not copied:
   example/src/main.rs              -> src/main.rs    the calls of the library (Options, set_max_colors, QuantizeResult::quantize,

@@ -448,20 +448,23 @@ class Toml10Parser {
     const start = this.pos;
     this.pos += 1;
     let out = '';
+    let chunkStart = this.pos;
     while (this.pos < this.len) {
       const code = this.text.charCodeAt(this.pos);
       if (code === 0x22) {
+        if (this.pos > chunkStart) out += this.text.slice(chunkStart, this.pos);
         this.pos += 1;
         return out;
       }
       if (code === 0x5c) {
+        if (this.pos > chunkStart) out += this.text.slice(chunkStart, this.pos);
         out += this.readEscapeSequence(false);
+        chunkStart = this.pos;
         continue;
       }
       if (isDisallowedControl(code)) {
         this.fail(this.pos, 'invalid control character or newline in basic string');
       }
-      out += this.text[this.pos];
       this.pos += 1;
     }
     this.fail(start, 'unterminated basic string');
@@ -491,9 +494,11 @@ class Toml10Parser {
     this.pos += 3;
     this.consumeNewline();
     let out = '';
+    let chunkStart = this.pos;
     while (this.pos < this.len) {
       const code = this.text.charCodeAt(this.pos);
       if (code === 0x22 && this.text.startsWith('"""', this.pos)) {
+        if (this.pos > chunkStart) out += this.text.slice(chunkStart, this.pos);
         let quotes = 0;
         while (this.pos + quotes < this.len && this.text.charCodeAt(this.pos + quotes) === 0x22) quotes += 1;
         if (quotes > 5) this.fail(this.pos, 'too many consecutive quotes at end of multiline basic string');
@@ -501,13 +506,17 @@ class Toml10Parser {
         return out + '"'.repeat(quotes - 3);
       }
       if (code === 0x5c) {
+        if (this.pos > chunkStart) out += this.text.slice(chunkStart, this.pos);
         out += this.readEscapeSequence(true);
+        chunkStart = this.pos;
         continue;
       }
       if (code === 0x0d) {
         if (this.pos + 1 < this.len && this.text.charCodeAt(this.pos + 1) === 0x0a) {
+          if (this.pos > chunkStart) out += this.text.slice(chunkStart, this.pos);
           out += '\n';
           this.pos += 2;
+          chunkStart = this.pos;
           continue;
         }
         this.fail(this.pos, 'bare carriage return in multiline basic string');
@@ -515,7 +524,6 @@ class Toml10Parser {
       if (isDisallowedMultilineControl(code)) {
         this.fail(this.pos, 'invalid control character in multiline basic string');
       }
-      out += this.text[this.pos];
       this.pos += 1;
     }
     this.fail(start, 'unterminated multiline basic string');
@@ -526,9 +534,11 @@ class Toml10Parser {
     this.pos += 3;
     this.consumeNewline();
     let out = '';
+    let chunkStart = this.pos;
     while (this.pos < this.len) {
       const code = this.text.charCodeAt(this.pos);
       if (code === 0x27 && this.text.startsWith("'''", this.pos)) {
+        if (this.pos > chunkStart) out += this.text.slice(chunkStart, this.pos);
         let quotes = 0;
         while (this.pos + quotes < this.len && this.text.charCodeAt(this.pos + quotes) === 0x27) quotes += 1;
         if (quotes > 5) this.fail(this.pos, 'too many consecutive quotes at end of multiline literal string');
@@ -537,8 +547,10 @@ class Toml10Parser {
       }
       if (code === 0x0d) {
         if (this.pos + 1 < this.len && this.text.charCodeAt(this.pos + 1) === 0x0a) {
+          if (this.pos > chunkStart) out += this.text.slice(chunkStart, this.pos);
           out += '\n';
           this.pos += 2;
+          chunkStart = this.pos;
           continue;
         }
         this.fail(this.pos, 'bare carriage return in multiline literal string');
@@ -546,7 +558,6 @@ class Toml10Parser {
       if (isDisallowedMultilineControl(code)) {
         this.fail(this.pos, 'invalid control character in multiline literal string');
       }
-      out += this.text[this.pos];
       this.pos += 1;
     }
     this.fail(start, 'unterminated multiline literal string');
@@ -639,10 +650,12 @@ class Toml10Parser {
       }
       if (code === 0x20) {
         // Allow a single space separator inside RFC 3339 date-time: YYYY-MM-DD HH:MM:SS...
-        const prefix = this.text.slice(start, this.pos);
-        if (LOCAL_DATE_RE.test(prefix) && this.pos + 1 < this.len && /\d/.test(this.text[this.pos + 1])) {
-          this.pos += 1;
-          continue;
+        if (this.pos - start === 10 && this.pos + 1 < this.len) {
+          const nextCode = this.text.charCodeAt(this.pos + 1);
+          if (nextCode >= 0x30 && nextCode <= 0x39 && LOCAL_DATE_RE.test(this.text.slice(start, this.pos))) {
+            this.pos += 1;
+            continue;
+          }
         }
         break;
       }

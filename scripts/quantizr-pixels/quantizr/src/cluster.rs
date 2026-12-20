@@ -327,8 +327,17 @@ pub(crate) fn merge_cheapest<'clust>(start: Vec<Cluster<'clust>>, max_colors: us
         a.weight * b.weight / (a.weight + b.weight) * squared
     }
 
-    fn next_cost(all: &[Merging]) -> f64 {
-        all.iter().filter(|c| c.alive).map(|c| c.cost).fold(f64::MAX, f64::min)
+    fn find_cheapest(all: &[Merging]) -> Option<(usize, f64)> {
+        let mut best: Option<(usize, f64)> = None;
+        for (i, c) in all.iter().enumerate() {
+            if !c.alive {
+                continue;
+            }
+            if best.map_or(true, |(_, best_cost)| c.cost < best_cost) {
+                best = Some((i, c.cost));
+            }
+        }
+        best
     }
 
     fn cheapest_partner(of: usize, all: &[Merging]) -> (usize, f64) {
@@ -365,15 +374,18 @@ pub(crate) fn merge_cheapest<'clust>(start: Vec<Cluster<'clust>>, max_colors: us
 
     let mut alive = n;
     let mut total_sse: f64 = clusters.iter().map(|c| c.sse).sum();
-    while alive > max_colors || (alive > MIN_COLORS && next_cost(&clusters) + total_sse <= target_sse) {
-        let a = (0..n).filter(|&i| clusters[i].alive).min_by(|&x, &y| clusters[x].cost.total_cmp(&clusters[y].cost)).expect("two clusters are alive");
+    while let Some((a, cheapest_cost)) = find_cheapest(&clusters) {
+        if alive <= max_colors && (alive <= MIN_COLORS || cheapest_cost + total_sse > target_sse) {
+            break;
+        }
         let b = clusters[a].partner;
-        total_sse += clusters[a].cost;
+        total_sse += cheapest_cost;
         let (wa, wb) = (clusters[a].weight, clusters[b].weight);
         for k in 0..4 {
             clusters[a].mean[k] = (clusters[a].mean[k] * wa + clusters[b].mean[k] * wb) / (wa + wb);
         }
         clusters[a].weight = wa + wb;
+        clusters[a].sse += clusters[b].sse + cheapest_cost;
         let mut moved = std::mem::take(&mut clusters[b].entries);
         clusters[a].entries.append(&mut moved);
         clusters[b].alive = false;
@@ -396,5 +408,16 @@ pub(crate) fn merge_cheapest<'clust>(start: Vec<Cluster<'clust>>, max_colors: us
             }
         }
     }
-    clusters.into_iter().filter(|c| c.alive).map(|c| Cluster::new(c.entries)).collect()
+    clusters
+        .into_iter()
+        .filter(|c| c.alive)
+        .map(|c| Cluster {
+            entries: c.entries,
+            mean: [c.mean[0] as f32, c.mean[1] as f32, c.mean[2] as f32, c.mean[3] as f32],
+            weight: c.weight as f32,
+            sse: c.sse,
+            chan_diff: 0.0,
+            widest_chan: 0,
+        })
+        .collect()
 }

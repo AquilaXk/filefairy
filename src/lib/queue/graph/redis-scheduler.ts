@@ -175,6 +175,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       nodes: `${base}:nodes`,
       outputs: `${base}:outputs`,
       outbox: `${base}:outbox`,
+      open: `${base}:open`,
       webhookOutbox: graphWebhookOutboxKey(base),
     };
   }
@@ -348,27 +349,44 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
 
     const enqueued: string[] = [];
     try {
-      for (const { nodeId, node, inputs } of readyNodes) {
-        const inputArtifacts =
-          inputs.length === 0
-            ? []
-            : Array.from(new Set(inputs.flatMap((inputId) => outputsByNode.get(inputId) ?? [])));
-        if (record.sandbox) {
-          const derivedArtifacts = Array.from(
-            new Set(
-              inputs.flatMap((inputId) => {
-                const upstream = Object.hasOwn(graph.nodes, inputId) ? graph.nodes[inputId] : undefined;
-                return upstream && !SOURCE_OPERATIONS.has(upstream.op) ? (outputsByNode.get(inputId) ?? []) : [];
-              })
-            )
-          );
-          await this.enqueueNode(graphId, nodeId, node, graphMeta, inputArtifacts, {
-            sandboxDerivedArtifacts: derivedArtifacts,
-          });
-        } else {
-          await this.enqueueNode(graphId, nodeId, node, graphMeta, inputArtifacts);
+      const enqueueConcurrency = 16;
+      for (let i = 0; i < readyNodes.length; i += enqueueConcurrency) {
+        const batch = readyNodes.slice(i, i + enqueueConcurrency);
+        const results = await Promise.allSettled(
+          batch.map(async ({ nodeId, node, inputs }) => {
+            const inputArtifacts =
+              inputs.length === 0
+                ? []
+                : Array.from(new Set(inputs.flatMap((inputId) => outputsByNode.get(inputId) ?? [])));
+            if (record.sandbox) {
+              const derivedArtifacts = Array.from(
+                new Set(
+                  inputs.flatMap((inputId) => {
+                    const upstream = Object.hasOwn(graph.nodes, inputId) ? graph.nodes[inputId] : undefined;
+                    return upstream && !SOURCE_OPERATIONS.has(upstream.op) ? (outputsByNode.get(inputId) ?? []) : [];
+                  })
+                )
+              );
+              await this.enqueueNode(graphId, nodeId, node, graphMeta, inputArtifacts, {
+                sandboxDerivedArtifacts: derivedArtifacts,
+              });
+            } else {
+              await this.enqueueNode(graphId, nodeId, node, graphMeta, inputArtifacts);
+            }
+            return nodeId;
+          })
+        );
+        let firstError: unknown;
+        let hasError = false;
+        for (const r of results) {
+          if (r.status === 'fulfilled') {
+            enqueued.push(r.value);
+          } else if (!hasError) {
+            hasError = true;
+            firstError = r.reason;
+          }
         }
-        enqueued.push(nodeId);
+        if (hasError) throw firstError;
       }
     } catch (err) {
       await removeFromOutbox(enqueued).catch(() => undefined);
@@ -530,10 +548,18 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     /** Cancels the node jobs the script cancelled or skipped, with their nodes read from `state`, and answers what it did. */
     const stopNodes = async (state: GraphExecutionState | undefined): Promise<Omit<NodeFailureResult, 'graphFailed'>> => {
       const reason = `Graph failed due to node ${nodeId}`;
+      const cancelledSet = new Set(cancelledNodeIds);
       const cancelledJobIds: string[] = [];
-      for (const nid of stoppedNodeIds) {
-        const cancelled = await cancelGraphNodeJobOrLog(graphId, nid, state?.graph.nodes[nid], reason, this.cancelNode);
-        if (cancelled && cancelledNodeIds.includes(nid)) cancelledJobIds.push(graphNodeJobId(graphId, nid));
+      const concurrency = 16;
+      for (let i = 0; i < stoppedNodeIds.length; i += concurrency) {
+        const batch = stoppedNodeIds.slice(i, i + concurrency);
+        const outcomes = await Promise.all(
+          batch.map((nid) => cancelGraphNodeJobOrLog(graphId, nid, state?.graph.nodes[nid], reason, this.cancelNode))
+        );
+        outcomes.forEach((cancelled, idx) => {
+          const nid = batch[idx];
+          if (cancelled && cancelledSet.has(nid)) cancelledJobIds.push(graphNodeJobId(graphId, nid));
+        });
       }
       return { graphStatus, cancelledJobIds, skippedNodeIds };
     };
@@ -618,8 +644,14 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     }
     const reservation = raw[6] === '1' ? reservationEnd(graphId, raw[5]) : { kind: 'rollback' as const };
     await finishGraph(this.endedGraph(graphId, raw[3], raw[4]), { outcome: { status: 'cancelled' }, reservation }, async (state) => {
-      for (const nid of parseStoredList<NodeId>(graphId, 'the cancelled node list', raw[2])) {
-        await cancelGraphNodeJobOrLog(graphId, nid, state?.graph.nodes[nid] as GraphNode | undefined, reason, this.cancelNode);
+      const ids = parseStoredList<NodeId>(graphId, 'the cancelled node list', raw[2]);
+      const concurrency = 16;
+      for (let i = 0; i < ids.length; i += concurrency) {
+        await Promise.all(
+          ids
+            .slice(i, i + concurrency)
+            .map((nid) => cancelGraphNodeJobOrLog(graphId, nid, state?.graph.nodes[nid] as GraphNode | undefined, reason, this.cancelNode))
+        );
       }
     });
     return true;
@@ -959,6 +991,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
         k.nodes,
         k.outputs,
         k.outbox,
+        k.open,
         k.webhookOutbox,
         webhookOutboxClaimKey(k.webhookOutbox)
       )) > 0;

@@ -376,11 +376,14 @@ export function layoutShapedText(request: LayoutRequest): TextLayout {
     full += segment.text;
     owners.push({ end: full.length, link: segment.link });
   }
+  // Sort jumps ascending by `from` so per-line lookup advances with a monotonic cursor in O(J + L).
+  jumps.sort((a, b) => a.from - b.from);
+  const cursors: LayoutCursors = { ownerCursor: 0, jumpCursor: 0 };
   let paragraphStart = 0;
   while (paragraphStart <= full.length) {
     const lineFeed = full.indexOf(LINE_FEED, paragraphStart);
     const paragraphEnd = lineFeed < 0 ? full.length : lineFeed;
-    lines.push(...layoutParagraph(full.slice(paragraphStart, paragraphEnd), paragraphStart, owners, request, { marks, jumps }));
+    lines.push(...layoutParagraph(full.slice(paragraphStart, paragraphEnd), paragraphStart, owners, request, { marks, jumps }, cursors));
     paragraphStart = paragraphEnd + 1;
     if (lineFeed < 0) break;
   }
@@ -424,27 +427,54 @@ interface Marks {
   readonly jumps: readonly Jump[];
 }
 
+interface LayoutCursors {
+  ownerCursor: number;
+  jumpCursor: number;
+}
+
 function layoutParagraph(
   paragraph: string,
   paragraphStart: number,
   owners: ReadonlyArray<{ end: number; link?: string }>,
   request: LayoutRequest,
-  { marks, jumps }: Marks
+  { marks, jumps }: Marks,
+  cursors: LayoutCursors
 ): LayoutLine[] {
   if (paragraph.length === 0) {
     const metrics = faceMetrics(request.blankLineFace, request.fontSize);
     const blank = { pieces: [], width: 0, x: 0, ascent: metrics.ascent, descent: metrics.descent, gap: metrics.gap };
     return [withAnchors(blank, marks.takeBefore(paragraphStart, true))];
   }
-  const links = owners.map((owner) => ({ end: owner.end - paragraphStart, link: owner.link })).filter((entry) => entry.end > 0);
+  const paragraphEnd = paragraphStart + paragraph.length;
+  while (cursors.ownerCursor < owners.length && owners[cursors.ownerCursor].end <= paragraphStart) {
+    cursors.ownerCursor += 1;
+  }
+  const links: Array<{ end: number; link?: string }> = [];
+  for (let i = cursors.ownerCursor; i < owners.length; i += 1) {
+    const owner = owners[i];
+    links.push({ end: owner.end - paragraphStart, link: owner.link });
+    if (owner.end >= paragraphEnd) break;
+  }
   const { runs, baseLevel } = itemizeParagraph(paragraph);
   const pieces = shapePiecesOf(paragraph, runs, links, request);
   const metrics = measureParagraph(paragraph.length, pieces, request.fontSize);
   const boundaries = breakLines(paragraph, metrics, request.width);
   return boundaries.map(([start, end], index) => {
     const lastLine = index === boundaries.length - 1;
+    const lineStart = paragraphStart + start;
+    const lineEnd = paragraphStart + end;
     const anchors = marks.takeBefore(paragraphStart + (lastLine ? paragraph.length : end), lastLine);
-    const here = jumps.filter((jump) => jump.from < paragraphStart + end && jump.to > paragraphStart + start).map((jump) => ({ ...jump, from: jump.from - paragraphStart, to: jump.to - paragraphStart }));
+    while (cursors.jumpCursor < jumps.length && jumps[cursors.jumpCursor].to <= lineStart) {
+      cursors.jumpCursor += 1;
+    }
+    const here: Jump[] = [];
+    for (let j = cursors.jumpCursor; j < jumps.length; j += 1) {
+      const jump = jumps[j];
+      if (jump.from >= lineEnd) break;
+      if (jump.to > lineStart) {
+        here.push({ name: jump.name, from: jump.from - paragraphStart, to: jump.to - paragraphStart });
+      }
+    }
     return withAnchors(buildLine(paragraph, pieces, [start, end], request, { baseLevel, lastLine, jumps: here }), anchors);
   });
 }

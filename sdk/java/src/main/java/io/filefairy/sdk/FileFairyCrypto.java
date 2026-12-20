@@ -139,6 +139,11 @@ public final class FileFairyCrypto {
         return new SignUrlResult(url, params.baseId, signature, normCacheKey, rawExp != null ? Long.parseLong(rawExp) : null);
     }
 
+    /**
+     * Verifies Standard Webhooks ({@code v1,<base64>}) and legacy hex HMAC-SHA256 webhook signatures.
+     * FileFairy uses the exact UTF-8 bytes of {@code secret} (including the {@code whsec_} prefix, without
+     * base64 decoding) as the HMAC-SHA256 key.
+     */
     public static boolean verifyWebhookSignature(
             String payload,
             String signature,

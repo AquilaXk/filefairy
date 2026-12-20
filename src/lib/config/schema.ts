@@ -1058,8 +1058,8 @@ const SCHEMA_ENTRIES = [
   boolSetting(
     'TUS_SKIP_LEGACY_OWNER_SCAN',
     'storage',
-    'Set to `true` after all pre-index TUS upload sessions have expired to skip the fallback Redis key scan when listing active uploads by owner.',
-    false,
+    'Defaults to `true` to skip the legacy full-keyspace Redis SCAN in `idsOfOwner` (owner index `tus:owner:*` is maintained on every session write). Set to `false` only during a temporary migration from pre-index TUS sessions.',
+    true,
     WEB
   ),
 

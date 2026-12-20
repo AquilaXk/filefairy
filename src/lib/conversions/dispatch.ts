@@ -96,6 +96,26 @@ function materialize(result: WorkerConversionResult): WorkerConversionResult {
   return Object.create(Object.getPrototypeOf(result), descriptors) as WorkerConversionResult;
 }
 
+/** Async variant of `materialize` for hot conversion paths so large outputs do not block the event loop. */
+async function materializeAsync(result: WorkerConversionResult): Promise<WorkerConversionResult> {
+  const filePath = result.filePath;
+  if (!filePath) return result;
+  const fileBytes = (await fs.promises.stat(filePath)).size;
+  if (fileBytes > MAX_IN_MEMORY_OUTPUT_BYTES) {
+    await fs.promises.rm(filePath, { force: true });
+    throw new PayloadLimitError(
+      `Converted output is ${fileBytes} bytes, which exceeds the ${MAX_IN_MEMORY_OUTPUT_BYTES}-byte in-memory Buffer limit.`
+    );
+  }
+  const buffer = await fs.promises.readFile(filePath);
+  await fs.promises.rm(filePath, { force: true });
+  const descriptors = Object.getOwnPropertyDescriptors(result);
+  descriptors.buffer = { value: buffer, writable: true, enumerable: true, configurable: true };
+  descriptors.size = { value: buffer.length, writable: true, enumerable: true, configurable: true };
+  descriptors.filePath = { value: undefined, writable: true, enumerable: true, configurable: true };
+  return Object.create(Object.getPrototypeOf(result), descriptors) as WorkerConversionResult;
+}
+
 export { materialize as materializeResultForTest };
 
 /** Engines that are LibreOffice: their PDF export can write PDF/A in the same pass. */
@@ -111,7 +131,8 @@ const SOFFICE_ENGINES: ReadonlySet<string> = new Set(['native-soffice', 'native-
 async function postProcessNativePdf(
   result: WorkerConversionResult,
   tgt: string,
-  options: WorkerEngineOptions
+  options: WorkerEngineOptions,
+  keepOnDisk: boolean
 ): Promise<WorkerConversionResult> {
   if (tgt !== PDF_FORMAT || result.engineUsed === IN_PROCESS_ENGINE) return result;
   const exportedAs = SOFFICE_ENGINES.has(result.engineUsed) ? directPdfAExportConformance(options) : null;
@@ -130,7 +151,12 @@ async function postProcessNativePdf(
     processed.metadata = { ...processed.metadata, ...pdfaMetadata(verdict.pdfaValidated, verdict.conformanceLevel) };
   }
   if (processed.filePath) {
-    fs.writeFileSync(processed.filePath, processed.buffer);
+    if (keepOnDisk) {
+      await fs.promises.writeFile(processed.filePath, processed.buffer);
+    } else {
+      await fs.promises.rm(processed.filePath, { force: true });
+      processed.filePath = undefined;
+    }
   }
   return processed;
 }
@@ -213,9 +239,9 @@ export async function dispatchConversion(
   } catch (err) {
     throw toEngineUnavailable(err, src, tgt);
   }
-  const processed = await checkConversionOutput(await postProcessNativePdf(converted, tgt, options), src, tgt);
+  const keepOnDisk = !Buffer.isBuffer(input) || Boolean(options.zeroHeap) || Boolean((options as { outputPath?: string }).outputPath);
+  const processed = await checkConversionOutput(await postProcessNativePdf(converted, tgt, options, keepOnDisk), src, tgt);
   const result = await withEngine(processed, src, tgt, choice?.engine, workerOptions);
 
-  const keepOnDisk = !Buffer.isBuffer(input) || Boolean(options.zeroHeap) || Boolean((options as { outputPath?: string }).outputPath);
-  return keepOnDisk ? result : materialize(result);
+  return keepOnDisk ? result : materializeAsync(result);
 }

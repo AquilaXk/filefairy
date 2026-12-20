@@ -371,9 +371,14 @@ async function stageEpubOfSource(deps: CalibreDeps, request: CalibreRequest, dir
   try {
     assertBookSize(written.size, `The EPUB written from the .${src} file`);
     const staged = path.join(dir, `${BOOK_NAME}.${EPUB_FORMAT}`);
-    if (written.filePath) fs.copyFileSync(written.filePath, staged);
-    else fs.writeFileSync(staged, written.buffer);
-    await assertNoVectorImages(fs.readFileSync(staged));
+    if (written.filePath) {
+      const epubBytes = await fs.promises.readFile(written.filePath);
+      await assertNoVectorImages(epubBytes);
+      await fs.promises.writeFile(staged, epubBytes);
+    } else {
+      await assertNoVectorImages(written.buffer);
+      await fs.promises.writeFile(staged, written.buffer);
+    }
     return staged;
   } finally {
     deps.discardOutput(written.filePath, input, options);

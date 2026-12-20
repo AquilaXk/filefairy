@@ -274,6 +274,35 @@ export function pageNumbersOf(result: WorkerConversionResult): readonly number[]
   return renderedPageNumbers.get(result) ?? [];
 }
 
+/** Whether the caller wants the conversion output persisted on disk (VFS payload, zeroHeap, or explicit outputPath). */
+export function wantsOutputOnDisk(
+  input: Buffer | WorkerVfsPayload,
+  options?: WorkerEngineOptions
+): boolean {
+  return !Buffer.isBuffer(input) || Boolean(options?.zeroHeap) || Boolean((options as { outputPath?: string } | undefined)?.outputPath);
+}
+
+/**
+ * Creates an in-memory WorkerConversionResult without round-tripping through disk when the caller
+ * passed a Buffer and did not request a persisted output file.
+ */
+export function createBufferConversionResult(
+  buffer: Buffer,
+  targetFormat: string,
+  baseName: string,
+  engineUsed: WorkerConversionResult['engineUsed'],
+  executionTimeMs: number
+): WorkerConversionResult {
+  return {
+    buffer,
+    mimeType: getMimeType(targetFormat),
+    filename: `${baseName}.${targetFormat}`,
+    size: buffer.length,
+    engineUsed,
+    executionTimeMs,
+  };
+}
+
 /**
  * Creates lazy zero-heap WorkerConversionResult supporting 2GB+ payloads without heap overflow.
  */

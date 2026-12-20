@@ -108,9 +108,23 @@ function widthOf(face: Font, text: string, size: number, missingUnits?: number):
   return (units * size) / PER_MILLE;
 }
 
+let cachedHelveticaFace: Font | null = null;
+let cachedHelveticaLatinTable: Int32Array | null = null;
+
 /** Thousandths of an em a character is wide in Helvetica, where the face lacks it the width of a digit (a symbol, a Greek letter) or of an em (Han, Hangul). */
 export function helveticaAdvance(char: string): number {
-  return widthOf(faceOf(FontNames.Helvetica), char, PER_MILLE, WRAP_MISSING_UNITS) ?? PER_MILLE;
+  if (cachedHelveticaLatinTable === null) {
+    cachedHelveticaFace = faceOf(FontNames.Helvetica);
+    cachedHelveticaLatinTable = latinTableOf(cachedHelveticaFace);
+  }
+  if (char.length === 1) {
+    const code = char.charCodeAt(0);
+    if (code < LATIN_TABLE_CODES) {
+      const glyph = cachedHelveticaLatinTable[code];
+      if (glyph >= 0) return glyph;
+    }
+  }
+  return widthOf(cachedHelveticaFace!, char, PER_MILLE, WRAP_MISSING_UNITS) ?? PER_MILLE;
 }
 
 /** WordprocessingML sizes are whole half-points. */

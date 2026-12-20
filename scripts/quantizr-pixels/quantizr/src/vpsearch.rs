@@ -1,6 +1,6 @@
 use crate::ord_float::OrdFloat32;
 
-#[derive(Clone)]
+#[derive(Copy, Clone)]
 struct SearchIdx {
     ind: u8,
     data: [f32; 4],
@@ -40,14 +40,14 @@ struct SearchNode {
 }
 
 impl SearchNode {
-    fn new(indexes: &mut Vec<SearchIdx>, weights: &[f32]) -> Option<Box<Self>> {
+    fn new(indexes: &mut [SearchIdx], weights: &[f32]) -> Option<Box<Self>> {
         if indexes.is_empty() {
             return None;
         }
 
         if indexes.len() == 1 {
             let node = Self {
-                ind: indexes.pop().unwrap(),
+                ind: indexes[0],
                 near: None,
                 far: None,
                 rest: [].into(),
@@ -59,27 +59,31 @@ impl SearchNode {
         }
 
         // Find the vantage point by the maximum weight
-        // and remove it from the list
-        let vp_ind = indexes
+        // and swap it to the tail to partition the remaining slice in place.
+        let vp_pos = indexes
             .iter()
             .enumerate()
             .map(|(i, ind)| (i, OrdFloat32::from(weights[usize::from(ind.ind)])))
             .max_by_key(|&(_, w)| w)
-            .map(|(i, _)| indexes.swap_remove(i))
+            .map(|(i, _)| i)
             .unwrap();
+        let last = indexes.len() - 1;
+        indexes.swap(vp_pos, last);
+        let vp_ind = indexes[last];
+        let remaining = &mut indexes[..last];
 
-        indexes.sort_by_cached_key(|i| OrdFloat32::from(dist(&vp_ind.data, &i.data)));
+        remaining.sort_by_cached_key(|i| OrdFloat32::from(dist(&vp_ind.data, &i.data)));
 
-        let (near, far, rest, radius_sq) = if indexes.len() < 7 {
-            (None, None, indexes.to_vec(), f32::MAX)
+        let (near, far, rest, radius_sq) = if remaining.len() < 7 {
+            (None, None, remaining.to_vec(), f32::MAX)
         } else {
-            let half_idx = indexes.len() / 2;
-            let (near_indexes, far_indexes) = indexes.split_at_mut(half_idx);
+            let half_idx = remaining.len() / 2;
+            let (near_indexes, far_indexes) = remaining.split_at_mut(half_idx);
             let radius_sq = dist(&vp_ind.data, &far_indexes[0].data);
 
             (
-                Self::new(near_indexes.to_vec().as_mut(), weights),
-                Self::new(far_indexes.to_vec().as_mut(), weights),
+                Self::new(near_indexes, weights),
+                Self::new(far_indexes, weights),
                 [].into(),
                 radius_sq,
             )
@@ -115,7 +119,8 @@ impl SearchNode {
             if let Some(near) = &self.near {
                 near.visit(pin, nearest);
             }
-            if distance_sq.sqrt() >= self.radius - nearest.distance {
+            let diff = self.radius - nearest.distance;
+            if diff <= 0.0 || distance_sq >= diff * diff {
                 if let Some(far) = &self.far {
                     far.visit(pin, nearest);
                 }
@@ -124,7 +129,8 @@ impl SearchNode {
             if let Some(far) = &self.far {
                 far.visit(pin, nearest);
             }
-            if distance_sq.sqrt() <= self.radius + nearest.distance {
+            let sum = self.radius + nearest.distance;
+            if distance_sq <= sum * sum {
                 if let Some(near) = &self.near {
                     near.visit(pin, nearest);
                 }

@@ -3,6 +3,8 @@ import { storageProvider as s3Storage } from '@/lib/storage';
 import { Readable } from 'node:stream';
 import { denyUnlessOwner, resolveObjectOwnership } from '@/lib/api-keys/owner-access';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
+import type { QuotaUsage } from '@/lib/api-keys/types';
+import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { isAnonymousUserId } from '@/lib/auth/anonymous-identity';
 import {
   DOWNLOAD_SECURITY_HEADERS,
@@ -54,19 +56,25 @@ async function authorizeAndStat(
   notFound: () => NextResponse,
   allowSandbox = false
 ): Promise<
-  | { resolved: false; denied?: undefined; stored?: undefined; ownerUserId?: undefined }
-  | { resolved: true; denied: NextResponse; stored?: undefined; ownerUserId?: string }
-  | { resolved: true; denied?: undefined; stored: Awaited<ReturnType<typeof s3Storage.stat>>; ownerUserId: string | undefined }
+  | { resolved: false; denied?: undefined; stored?: undefined; ownerUserId?: undefined; rateLimit?: undefined }
+  | { resolved: true; denied: NextResponse; stored?: undefined; ownerUserId?: string; rateLimit?: QuotaUsage }
+  | { resolved: true; denied?: undefined; stored: Awaited<ReturnType<typeof s3Storage.stat>>; ownerUserId: string | undefined; rateLimit?: QuotaUsage }
 > {
   const ownership = await resolveObjectOwnership(key);
   if (!ownership.resolved) {
     return { resolved: false };
   }
-  const denied = await denyUnlessOwner(req, ownership.ownerUserId, STORAGE_DOWNLOAD_SCOPE, notFound, { allowSandbox });
+  let rateLimit: QuotaUsage | undefined;
+  const denied = await denyUnlessOwner(req, ownership.ownerUserId, STORAGE_DOWNLOAD_SCOPE, notFound, {
+    allowSandbox,
+    onRateLimit: (rl) => {
+      rateLimit = rl;
+    },
+  });
   if (denied) {
-    return { resolved: true, denied, ownerUserId: ownership.ownerUserId };
+    return { resolved: true, denied, ownerUserId: ownership.ownerUserId, rateLimit };
   }
-  return { resolved: true, stored: await s3Storage.stat(key), ownerUserId: ownership.ownerUserId };
+  return { resolved: true, stored: await s3Storage.stat(key), ownerUserId: ownership.ownerUserId, rateLimit };
 }
 
 function canProbeLiteralKey(rawKey: string, fullKey: string, primaryResolved: boolean): boolean {
@@ -77,7 +85,7 @@ type StorageStat = Awaited<ReturnType<typeof s3Storage.stat>>;
 
 type AuthorizedStorageTarget =
   | { response: NextResponse }
-  | { resolvedKey: string; stored: StorageStat; ownerUserId: string | undefined };
+  | { resolvedKey: string; stored: StorageStat; ownerUserId: string | undefined; rateLimit?: QuotaUsage };
 
 async function resolveAuthorizedStorageTarget(
   req: NextRequest,
@@ -91,17 +99,20 @@ async function resolveAuthorizedStorageTarget(
   let stored: StorageStat = null;
   let ownershipResolved = false;
   let ownerUserId: string | undefined;
+  let rateLimit: QuotaUsage | undefined;
   try {
     const primary = await authorizeAndStat(req, fullKey, notFound, allowSandbox);
     if (primary.denied) return { response: primary.denied };
     ownershipResolved = primary.resolved;
     stored = primary.stored ?? null;
     ownerUserId = primary.ownerUserId;
+    rateLimit = primary.rateLimit;
     if (!stored && canProbeLiteralKey(rawKey, fullKey, primary.resolved)) {
       const literal = await authorizeAndStat(req, rawKey, notFound, allowSandbox);
       if (literal.denied) return { response: literal.denied };
       if (literal.resolved) {
         ownershipResolved = true;
+        rateLimit = literal.rateLimit ?? rateLimit;
         if (literal.stored) {
           resolvedKey = rawKey;
           stored = literal.stored;
@@ -111,13 +122,13 @@ async function resolveAuthorizedStorageTarget(
     }
   } catch (err: unknown) {
     const problem = storageErrorResponse(err, instanceUri);
-    if (problem) return { response: problem };
+    if (problem) return { response: withRateLimitHeaders(problem, rateLimit) };
     throw err;
   }
   if (!ownershipResolved) {
-    return { response: notFound() };
+    return { response: withRateLimitHeaders(notFound(), rateLimit) };
   }
-  return { resolvedKey, stored, ownerUserId };
+  return { resolvedKey, stored, ownerUserId, rateLimit };
 }
 
 export async function GET(
@@ -143,19 +154,20 @@ export async function GET(
   const instanceUri = req.nextUrl?.pathname || '/api/storage/file';
   const authorized = await resolveAuthorizedStorageTarget(req, rawKey, fullKey, instanceUri, notFound, true);
   if ('response' in authorized) return authorized.response;
-  const { resolvedKey, stored } = authorized;
+  const { resolvedKey, stored, rateLimit } = authorized;
+  const withLimits = (res: NextResponse) => withRateLimitHeaders(res, rateLimit);
 
   // A result the retention rule deleted answers 410 to its owner, also in the moments before the sweep removes the object.
   if (!stored) {
     const availability = await resultAvailability(fullKey);
-    return availability?.state === 'deleted' ? goneResponse(availability.reason) : notFound();
+    return withLimits(availability?.state === 'deleted' ? goneResponse(availability.reason) : notFound());
   }
   const availability = await resultAvailability(resolvedKey);
   if (availability?.state === 'deleted') {
     await deleteResult(s3Storage, resolvedKey).catch((error: unknown) => {
       console.warn(`[StorageDownload] Could not delete the expired result "${resolvedKey}"; the sweep tries again:`, error);
     });
-    return goneResponse(availability.reason);
+    return withLimits(goneResponse(availability.reason));
   }
 
   const inlineParam = req.nextUrl?.searchParams?.get('inline') ?? new URL(req.url).searchParams.get('inline');
@@ -180,12 +192,14 @@ export async function GET(
 
   const range = parseByteRange(req.headers.get('range'), stored.size);
   if (range.kind === 'unsatisfiable') {
-    return NextResponse.json(
-      { success: false, error: 'Requested range not satisfiable.' },
-      {
-        status: 416,
-        headers: { ...fileHeaders, 'Content-Range': unsatisfiedContentRange(stored.size) },
-      }
+    return withLimits(
+      NextResponse.json(
+        { success: false, error: 'Requested range not satisfiable.' },
+        {
+          status: 416,
+          headers: { ...fileHeaders, 'Content-Range': unsatisfiedContentRange(stored.size) },
+        }
+      )
     );
   }
 
@@ -195,11 +209,11 @@ export async function GET(
     nodeStream = await s3Storage.openReadStream(resolvedKey, byteRange);
   } catch (err: unknown) {
     const problem = storageErrorResponse(err, instanceUri);
-    if (problem) return problem;
+    if (problem) return withLimits(problem);
     throw err;
   }
   if (!nodeStream) {
-    return notFound();
+    return withLimits(notFound());
   }
 
   const first = range.kind === 'partial' ? range.start : 0;
@@ -210,23 +224,27 @@ export async function GET(
       )
     : (Readable.toWeb(nodeStream as Readable) as unknown as ReadableStream<Uint8Array>);
   if (range.kind === 'partial') {
-    return new NextResponse(webStream, {
-      status: 206,
-      headers: {
-        ...contentHeaders,
-        'Content-Range': satisfiedContentRange(range.start, range.end, stored.size),
-        'Content-Length': String(range.end - range.start + 1),
-      },
-    });
+    return withLimits(
+      new NextResponse(webStream, {
+        status: 206,
+        headers: {
+          ...contentHeaders,
+          'Content-Range': satisfiedContentRange(range.start, range.end, stored.size),
+          'Content-Length': String(range.end - range.start + 1),
+        },
+      })
+    );
   }
 
-  return new NextResponse(webStream, {
-    status: 200,
-    headers: {
-      ...contentHeaders,
-      'Content-Length': stored.size.toString(),
-    },
-  });
+  return withLimits(
+    new NextResponse(webStream, {
+      status: 200,
+      headers: {
+        ...contentHeaders,
+        'Content-Length': stored.size.toString(),
+      },
+    })
+  );
 }
 
 /** Bytes `[first, last]` that were handed to the client; a result whose delivery cannot be recorded is deleted when its undelivered time ends, so the download itself is not failed. */
@@ -260,18 +278,19 @@ export async function DELETE(
   const instanceUri = req.nextUrl?.pathname || '/api/storage/file';
   const authorized = await resolveAuthorizedStorageTarget(req, rawKey, fullKey, instanceUri, notFound);
   if ('response' in authorized) return authorized.response;
-  const { resolvedKey, stored, ownerUserId } = authorized;
+  const { resolvedKey, stored, ownerUserId, rateLimit } = authorized;
+  const withLimits = (res: NextResponse) => withRateLimitHeaders(res, rateLimit);
 
   const availability = await resultAvailability(resolvedKey);
   if (!stored && !availability) {
-    return notFound();
+    return withLimits(notFound());
   }
 
   try {
     await eraseOwnedFile(s3Storage, resolvedKey);
   } catch (err: unknown) {
     const problem = storageErrorResponse(err, instanceUri);
-    if (problem) return problem;
+    if (problem) return withLimits(problem);
     throw err;
   }
 
@@ -291,8 +310,10 @@ export async function DELETE(
     }
   }
 
-  return NextResponse.json(
-    { success: true, message: 'File removed.' },
-    { status: 200, headers: { 'Cache-Control': PRIVATE_NO_STORE } }
+  return withLimits(
+    NextResponse.json(
+      { success: true, message: 'File removed.' },
+      { status: 200, headers: { 'Cache-Control': PRIVATE_NO_STORE } }
+    )
   );
 }

@@ -79,7 +79,12 @@ const ROUTES = [
     url: 'http://localhost/api/v1/convert',
     headers: keyHeaders,
     faultSentence: 'Internal conversion error',
-    textFields: [['sourceFormat', undefined], ['options', undefined], ['webhookUrl', undefined], ['webhookSecret', undefined]],
+    textFields: [
+      ['sourceFormat', 'malformed_input'],
+      ['options', 'malformed_input'],
+      ['webhookUrl', 'malformed_input'],
+      ['webhookSecret', 'malformed_input'],
+    ],
   },
 ] as const;
 

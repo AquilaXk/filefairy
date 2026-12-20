@@ -17,10 +17,9 @@ import { useConversionFailureWording } from '@/components/i18n/error-wording';
 import { useDownloadHref } from '@/hooks/useDownloadHref';
 import { isSingleFileTool, useToolRun, type ToolFileItem } from '@/hooks/useToolRun';
 import { useRefreshViewerPlan, useViewerPlan } from '@/hooks/useViewerPlan';
-import { streamZipReadable, type StreamingZipEntry } from '@/lib/archive/streaming-zip';
 import { warnBrowserFailure } from '@/lib/browser-failure';
+import { downloadUrlsAsZipStream, requestPreparedServerBundle } from '@/lib/client-bundle';
 import type { ConversionFailure } from '@/lib/conversion-failure';
-import { downloadZipStream, triggerAnchorDownload } from '@/lib/download-blob';
 import { maxFileBytes, SINGLE_REQUEST_FILE_MAX_BYTES } from '@/lib/plan-limits';
 import { toolInputProblem, type ToolResult, type ToolResultFile } from '@/lib/tools/tool-client';
 import { MAX_TOOL_FILES, MIN_MERGE_FILES, TOOLS_WITH_OPTIONS, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
@@ -166,54 +165,17 @@ function ResultList({ result }: Readonly<{ result: ToolResult }>) {
 async function downloadEntriesBundle(entries: readonly ToolResultFile[]): Promise<void> {
   const hasKeys = entries.length > 0 && entries.every((e) => Boolean(e.key));
   if (hasKeys) {
-    const res = await fetch('/api/storage/bundle?prepare=1', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        files: entries.map((e) => ({ key: e.key!, name: e.name })),
-        archiveName: 'files.zip',
-      }),
-    });
-    if (!res.ok) {
-      const errorBody = (await res.json().catch(() => null)) as { error?: unknown } | null;
-      throw new Error(
-        typeof errorBody?.error === 'string' && errorBody.error ? errorBody.error : `Could not bundle files (${res.status})`
-      );
-    }
-    const body = (await res.json().catch(() => null)) as { downloadUrl?: unknown } | null;
-    if (typeof body?.downloadUrl !== 'string' || body.downloadUrl.length === 0) {
-      throw new Error('Bundle download URL missing from server response.');
-    }
-    triggerAnchorDownload(body.downloadUrl, 'files.zip');
+    await requestPreparedServerBundle(
+      entries.map((e) => ({ key: e.key!, name: e.name })),
+      'files.zip',
+      { fallbackErrorPrefix: 'Could not bundle files' }
+    );
     return;
   }
-
-  async function* generateEntries(): AsyncGenerator<StreamingZipEntry, void, undefined> {
-    let activeBody: ReadableStream<Uint8Array> | null = null;
-    try {
-      for (const entry of entries) {
-        const res = await fetch(entry.url);
-        if (!res.ok) {
-          await res.body?.cancel().catch(() => undefined);
-          throw new Error(`Could not fetch "${entry.name}"`);
-        }
-        if (res.body) {
-          activeBody = res.body;
-          yield { name: entry.name, data: res.body };
-          activeBody = null;
-        } else {
-          const blob = await res.blob();
-          yield { name: entry.name, data: blob, size: blob.size };
-        }
-      }
-    } finally {
-      if (activeBody) {
-        await activeBody.cancel().catch(() => undefined);
-      }
-    }
-  }
-
-  await downloadZipStream(streamZipReadable(generateEntries()), 'files.zip');
+  await downloadUrlsAsZipStream(
+    entries.map((entry) => ({ name: entry.name, url: entry.url })),
+    'files.zip'
+  );
 }
 
 interface ToolBarProps {

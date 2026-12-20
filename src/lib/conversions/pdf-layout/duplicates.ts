@@ -32,6 +32,8 @@ interface Placed {
   /** UTF-16 offset in `item.text` of each character, and the length of the text after the last. */
   starts: number[];
   edges: number[];
+  /** Monotonic visit stamp used by `withoutDuplicates` to deduplicate grid neighbors without allocating a Set per run. */
+  stamp: number;
 }
 
 /** The characters of a run, each with the share of the run's width that Helvetica gives it: the face the page was set in is not known, and the run's own width is. */
@@ -41,17 +43,21 @@ function place(item: PdfContentItem): Placed {
   const edges: number[] = [item.x];
   let offset = 0;
   let total = 0;
-  const advances = chars.map((char) => helveticaAdvance(char));
-  for (const advance of advances) total += advance;
+  const advances = new Float64Array(chars.length);
+  for (let i = 0; i < chars.length; i++) {
+    const adv = helveticaAdvance(chars[i]);
+    advances[i] = adv;
+    total += adv;
+  }
   let units = 0;
-  chars.forEach((char, index) => {
+  for (let i = 0; i < chars.length; i++) {
     starts.push(offset);
-    offset += char.length;
-    units += advances[index];
+    offset += chars[i].length;
+    units += advances[i];
     edges.push(item.x + (item.width * units) / total);
-  });
+  }
   starts.push(offset);
-  return { item, chars, starts, edges };
+  return { item, chars, starts, edges, stamp: 0 };
 }
 
 function toleranceOf(item: PdfContentItem): number {
@@ -124,26 +130,7 @@ function uncovered(placed: Placed, covered: readonly boolean[]): PdfContentItem 
   return (first === 0 && last === count) || placed.item.rtl ? placed.item : cut(placed, first, last);
 }
 
-/** The grid cells a run is held in: those along it on its row of the grid, at most `MAX_CELLS_PER_RUN`. */
-function cellsOf(placed: Placed, reach = 0): number[] {
-  const first = Math.floor(placed.edges[0] / CELL_WIDTH) - reach;
-  const last = Math.min(first + MAX_CELLS_PER_RUN, Math.floor(placed.edges[placed.chars.length] / CELL_WIDTH) + reach);
-  const row = Math.floor(placed.item.baseline / CELL_HEIGHT);
-  const cells: number[] = [];
-  for (let column = first; column <= last; column++) cells.push(row * CELL_COLUMNS + column);
-  return cells;
-}
-
-/** The runs held in the cells a copy of `placed` can stand in: along it and one cell either side, on its row of the grid and the rows above and below. */
-function nearbyRuns(grid: ReadonlyMap<number, Placed[]>, placed: Placed): Set<Placed> {
-  const found = new Set<Placed>();
-  for (const cell of cellsOf(placed, 1)) {
-    for (const rowShift of [-CELL_COLUMNS, 0, CELL_COLUMNS]) {
-      for (const other of grid.get(cell + rowShift) ?? []) found.add(other);
-    }
-  }
-  return found;
-}
+const ROW_SHIFTS = [-CELL_COLUMNS, 0, CELL_COLUMNS] as const;
 
 /**
  * Drops text drawn twice at (almost) the same place, which is how some producers fake bold type or set a shadow under a title: the
@@ -151,19 +138,38 @@ function nearbyRuns(grid: ReadonlyMap<number, Placed[]>, placed: Placed): Set<Pl
  */
 export function withoutDuplicates(items: PdfContentItem[], budget: LayoutBudget): PdfContentItem[] {
   const grid = new Map<number, Placed[]>();
-  const kept: (PdfContentItem | undefined)[] = [];
+  const kept: (PdfContentItem | undefined)[] = new Array(items.length);
+  let visitStamp = 0;
   for (let index = items.length - 1; index >= 0; index--) {
     const placed = place(items[index]);
-    const covered = placed.chars.map(() => false);
-    for (const other of nearbyRuns(grid, placed)) {
-      budget.tick();
-      if (isNear(placed, other)) markCovered(placed, other, covered, budget);
+    const covered = new Array<boolean>(placed.chars.length).fill(false);
+    visitStamp += 1;
+    const firstCol = Math.floor(placed.edges[0] / CELL_WIDTH) - 1;
+    const lastCol = Math.min(firstCol + MAX_CELLS_PER_RUN, Math.floor(placed.edges[placed.chars.length] / CELL_WIDTH) + 1);
+    const baseCell = Math.floor(placed.item.baseline / CELL_HEIGHT) * CELL_COLUMNS;
+    for (let col = firstCol; col <= lastCol; col++) {
+      const cell = baseCell + col;
+      for (let s = 0; s < 3; s++) {
+        const bucket = grid.get(cell + ROW_SHIFTS[s]);
+        if (!bucket) continue;
+        for (let b = 0; b < bucket.length; b++) {
+          const other = bucket[b];
+          if (other.stamp === visitStamp) continue;
+          other.stamp = visitStamp;
+          budget.tick();
+          if (isNear(placed, other)) markCovered(placed, other, covered, budget);
+        }
+      }
     }
     const left = uncovered(placed, covered);
     kept[index] = left;
     if (!left) continue;
     const stands = left === placed.item ? placed : place(left);
-    for (const cell of cellsOf(stands)) {
+    const insFirst = Math.floor(stands.edges[0] / CELL_WIDTH);
+    const insLast = Math.min(insFirst + MAX_CELLS_PER_RUN, Math.floor(stands.edges[stands.chars.length] / CELL_WIDTH));
+    const insBase = Math.floor(stands.item.baseline / CELL_HEIGHT) * CELL_COLUMNS;
+    for (let col = insFirst; col <= insLast; col++) {
+      const cell = insBase + col;
       const held = grid.get(cell);
       if (held) held.push(stands);
       else grid.set(cell, [stands]);

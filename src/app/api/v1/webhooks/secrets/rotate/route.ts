@@ -98,16 +98,21 @@ async function rotateSecretAuthorized(
   if (denied) return denied;
   const keyTarget = apiKeyId !== undefined && targetId === apiKeyId;
   // A named key must be an active key of this account; an unknown id and another account's id answer alike.
-  let ownKey: Awaited<ReturnType<typeof redisKeyStore.listApiKeys>>[number] | undefined;
+  let ownKey: Awaited<ReturnType<typeof redisKeyStore.findApiKeyById>>;
   if (apiKeyId !== undefined) {
-    try {
-      ownKey = (await redisKeyStore.listApiKeys(auth.user.id)).find((key) => key.id === apiKeyId && key.status === 'active');
-    } catch (error) {
-      // The key store cannot say whether the key exists: neither a 404 nor a rotation, but a retry.
-      if (!(error instanceof AuthStoreUnavailableError)) throw error;
-      return createProblemDetailsResponse(error.status, 'The key store is temporarily unavailable. Retry the request shortly.', instanceUri, 'Service Unavailable', undefined, {
-        'Retry-After': String(error.retryAfterSeconds),
-      });
+    if (auth.apiKey && auth.apiKey.id === apiKeyId && auth.apiKey.status === 'active' && auth.apiKey.userId === auth.user.id) {
+      ownKey = auth.apiKey;
+    } else {
+      try {
+        const candidate = await redisKeyStore.findApiKeyById(auth.user.id, apiKeyId);
+        if (candidate?.status === 'active') ownKey = candidate;
+      } catch (error) {
+        // The key store cannot say whether the key exists: neither a 404 nor a rotation, but a retry.
+        if (!(error instanceof AuthStoreUnavailableError)) throw error;
+        return createProblemDetailsResponse(error.status, 'The key store is temporarily unavailable. Retry the request shortly.', instanceUri, 'Service Unavailable', undefined, {
+          'Retry-After': String(error.retryAfterSeconds),
+        });
+      }
     }
   }
   if (apiKeyId !== undefined && !ownKey) {

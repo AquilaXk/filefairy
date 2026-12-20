@@ -8,7 +8,7 @@ import { InputPixelLimitError } from '../lib/conversions/image-input-limits';
 import { checkOpenedPdfRasterPageBudget, openPdfForReading } from '../lib/conversions/pdf-access';
 import { renderedSizePixels, type PdfPageFrame } from '../lib/conversions/pdf-page-geometry';
 import { launchSandboxedBinary, type LaunchedExecutionOptions } from '../lib/security/sandbox-launcher';
-import { readSandboxOutput, sandboxOutputSize } from '../lib/security/sandbox-output';
+import { readSandboxOutputAsync, sandboxOutputSizeAsync } from '../lib/security/sandbox-output';
 import { readConfigVar } from '../lib/config';
 import { availableCpus } from '../lib/workers/available-cpus';
 import { withCpuThreadBudget } from '../lib/workers/cpu-thread-budget';
@@ -228,8 +228,9 @@ export function ppmPageEnd(stream: Buffer): number | null {
 
 /** Compresses one PPM page file into a PNG file and removes the PPM. */
 export async function encodePpmPageAsPng(ppmPath: string, pngPath: string, dpi: number, scratch = false): Promise<void> {
-  fs.writeFileSync(pngPath, await compressPpmPage(readSandboxOutput(ppmPath), dpi, scratch));
-  fs.rmSync(ppmPath, { force: true });
+  const ppmBytes = await readSandboxOutputAsync(ppmPath);
+  await fs.promises.writeFile(pngPath, await compressPpmPage(ppmBytes, dpi, scratch));
+  await fs.promises.rm(ppmPath, { force: true });
 }
 
 /** `pdftoppm` writes its pages to files in the job directory and prints nothing, so the launcher has no output to move back. */
@@ -307,10 +308,15 @@ async function renderPngBatchWith(
     if (!(err instanceof SandboxedBufferLimitError)) throw err;
     fitsInMemory = false;
   }
-  const rawPages = fs.readdirSync(tempDir).filter(isRawPageOfBatch);
-  if (fitsInMemory && rawPages.some((name) => exceedsPpmPageLimit(sandboxOutputSize(path.join(tempDir, name)) ?? 0))) fitsInMemory = false;
+  const rawPages = (await fs.promises.readdir(tempDir)).filter(isRawPageOfBatch);
+  if (fitsInMemory) {
+    const sizes = await Promise.all(
+      rawPages.map((name) => sandboxOutputSizeAsync(path.join(tempDir, name)))
+    );
+    if (sizes.some((size) => exceedsPpmPageLimit(size ?? 0))) fitsInMemory = false;
+  }
   if (!fitsInMemory) {
-    for (const name of rawPages) fs.rmSync(path.join(tempDir, name), { force: true });
+    await Promise.all(rawPages.map((name) => fs.promises.rm(path.join(tempDir, name), { force: true })));
     await runPdftoppm(pdftoppm, pngArguments, sandbox);
     return;
   }

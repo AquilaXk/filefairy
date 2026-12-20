@@ -134,14 +134,130 @@ function transformedBounds(
   };
 }
 
-function rectIntersectsAny(
+interface IndexedRedactionRects {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  /** Sorted ascending by `x0 = r.x - tol`. */
+  sorted: readonly PdfRedactionRect[];
+  x0: Float64Array;
+  x1: Float64Array;
+  y0: Float64Array;
+  y1: Float64Array;
+  /** Prefix maximum of `x1[0..i]` for O(log R) sweep pruning. */
+  prefixMaxX1: Float64Array;
+}
+
+const redactionRectIndexCache = new WeakMap<readonly PdfRedactionRect[], IndexedRedactionRects>();
+
+function getRedactionRectIndex(rects: readonly PdfRedactionRect[]): IndexedRedactionRects {
+  const cached = redactionRectIndexCache.get(rects);
+  if (cached && cached.sorted.length === rects.length) return cached;
+  const n = rects.length;
+  const entries = rects.map((r) => {
+    const tol = r.fromPattern ? CENTER_TOLERANCE_PT : 0;
+    return { r, x0: r.x - tol, x1: r.x + r.width + tol, y0: r.y - tol, y1: r.y + r.height + tol };
+  });
+  entries.sort((a, b) => a.x0 - b.x0);
+  const sorted: PdfRedactionRect[] = new Array(n);
+  const x0 = new Float64Array(n);
+  const x1 = new Float64Array(n);
+  const y0 = new Float64Array(n);
+  const y1 = new Float64Array(n);
+  const prefixMaxX1 = new Float64Array(n);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let runningMaxX1 = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const e = entries[i];
+    sorted[i] = e.r;
+    x0[i] = e.x0;
+    x1[i] = e.x1;
+    y0[i] = e.y0;
+    y1[i] = e.y1;
+    if (e.x0 < minX) minX = e.x0;
+    if (e.y0 < minY) minY = e.y0;
+    if (e.x1 > maxX) maxX = e.x1;
+    if (e.y1 > maxY) maxY = e.y1;
+    if (e.x1 > runningMaxX1) runningMaxX1 = e.x1;
+    prefixMaxX1[i] = runningMaxX1;
+  }
+  const built: IndexedRedactionRects = { minX, minY, maxX, maxY, sorted, x0, x1, y0, y1, prefixMaxX1 };
+  redactionRectIndexCache.set(rects, built);
+  return built;
+}
+
+/** Upper bound: count of indices `i` with `arr[i] <= limit`. */
+function upperBoundLe(arr: Float64Array, limit: number): number {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (arr[mid] <= limit) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export function rectIntersectsAny(
   box: { x0: number; y0: number; x1: number; y1: number },
   rects: readonly PdfRedactionRect[]
 ): boolean {
-  for (const r of rects) {
+  if (rects.length === 0) return false;
+  if (rects.length <= 4) {
+    for (const r of rects) {
+      if (box.x1 > r.x && box.x0 < r.x + r.width && box.y1 > r.y && box.y0 < r.y + r.height) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const idx = getRedactionRectIndex(rects);
+  if (box.x1 <= idx.minX || box.x0 >= idx.maxX || box.y1 <= idx.minY || box.y0 >= idx.maxY) return false;
+  const end = upperBoundLe(idx.x0, box.x1);
+  for (let i = end - 1; i >= 0; i--) {
+    if (idx.prefixMaxX1[i] <= box.x0) break;
+    if (idx.x1[i] <= box.x0 || idx.y1[i] <= box.y0 || idx.y0[i] >= box.y1) continue;
+    const r = idx.sorted[i];
     if (box.x1 > r.x && box.x0 < r.x + r.width && box.y1 > r.y && box.y0 < r.y + r.height) {
       return true;
     }
+  }
+  return false;
+}
+
+/**
+ * Returns true if any rect in `rects` covers at least `minFraction` of `area` inside `box`,
+ * using the cached x-sorted spatial index when `rects.length > 4`.
+ */
+export function boxMeetsOverlapFraction(
+  box: { x0: number; y0: number; x1: number; y1: number },
+  area: number,
+  rects: readonly PdfRedactionRect[],
+  minFraction: number
+): boolean {
+  if (rects.length === 0) return false;
+  if (rects.length <= 4) {
+    for (const r of rects) {
+      const ix = Math.max(0, Math.min(box.x1, r.x + r.width) - Math.max(box.x0, r.x));
+      const iy = Math.max(0, Math.min(box.y1, r.y + r.height) - Math.max(box.y0, r.y));
+      if ((ix * iy) / area >= minFraction) return true;
+    }
+    return false;
+  }
+  const idx = getRedactionRectIndex(rects);
+  if (box.x1 <= idx.minX || box.x0 >= idx.maxX || box.y1 <= idx.minY || box.y0 >= idx.maxY) return false;
+  const end = upperBoundLe(idx.x0, box.x1);
+  for (let i = end - 1; i >= 0; i--) {
+    if (idx.prefixMaxX1[i] <= box.x0) break;
+    if (idx.x1[i] <= box.x0 || idx.y1[i] <= box.y0 || idx.y0[i] >= box.y1) continue;
+    const r = idx.sorted[i];
+    const ix = Math.max(0, Math.min(box.x1, r.x + r.width) - Math.max(box.x0, r.x));
+    const iy = Math.max(0, Math.min(box.y1, r.y + r.height) - Math.max(box.y0, r.y));
+    if ((ix * iy) / area >= minFraction) return true;
   }
   return false;
 }
@@ -150,15 +266,41 @@ function glyphIntersectsAny(
   box: { x0: number; y0: number; x1: number; y1: number },
   rects: readonly PdfRedactionRect[]
 ): boolean {
+  if (rects.length === 0) return false;
   const cx = (box.x0 + box.x1) / 2;
   const cy = (box.y0 + box.y1) / 2;
   const glyphW = Math.max(0.01, box.x1 - box.x0);
   const glyphH = Math.max(0.01, box.y1 - box.y0);
   const glyphArea = glyphW * glyphH;
 
-  for (const r of rects) {
-    const tol = r.fromPattern ? CENTER_TOLERANCE_PT : 0;
-    if (cx >= r.x - tol && cx <= r.x + r.width + tol && cy >= r.y - tol && cy <= r.y + r.height + tol) {
+  if (rects.length <= 4) {
+    for (const r of rects) {
+      const tol = r.fromPattern ? CENTER_TOLERANCE_PT : 0;
+      if (cx >= r.x - tol && cx <= r.x + r.width + tol && cy >= r.y - tol && cy <= r.y + r.height + tol) {
+        return true;
+      }
+      const ix = Math.max(0, Math.min(box.x1, r.x + r.width) - Math.max(box.x0, r.x));
+      const iy = Math.max(0, Math.min(box.y1, r.y + r.height) - Math.max(box.y0, r.y));
+      if ((ix * iy) / glyphArea >= GLYPH_MIN_OVERLAP_FRACTION) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const idx = getRedactionRectIndex(rects);
+  const minNeedX = Math.min(box.x0, box.x1, cx);
+  const maxNeedX = Math.max(box.x0, box.x1, cx);
+  const minNeedY = Math.min(box.y0, box.y1, cy);
+  const maxNeedY = Math.max(box.y0, box.y1, cy);
+  if (maxNeedX < idx.minX || minNeedX > idx.maxX || maxNeedY < idx.minY || minNeedY > idx.maxY) return false;
+  const end = upperBoundLe(idx.x0, maxNeedX);
+  for (let i = end - 1; i >= 0; i--) {
+    if (idx.prefixMaxX1[i] < minNeedX) break;
+    if (idx.x1[i] < minNeedX) continue;
+    if (idx.y1[i] < minNeedY || idx.y0[i] > maxNeedY) continue;
+    const r = idx.sorted[i];
+    if (cx >= idx.x0[i] && cx <= idx.x1[i] && cy >= idx.y0[i] && cy <= idx.y1[i]) {
       return true;
     }
     const ix = Math.max(0, Math.min(box.x1, r.x + r.width) - Math.max(box.x0, r.x));

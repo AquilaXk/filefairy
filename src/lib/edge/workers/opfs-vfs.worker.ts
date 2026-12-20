@@ -423,7 +423,6 @@ async function streamWithChunkTransformer(
 
   return {
     buffer: outBuffer,
-    blob: new Blob([outBuffer]),
     outputSize: outBuffer.byteLength,
   };
 }

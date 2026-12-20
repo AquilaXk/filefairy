@@ -6,7 +6,8 @@ import { useTranslations } from '#intl';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { useProblemWording } from '@/components/i18n/error-wording';
-import { warnBrowserFailure } from '@/lib/browser-failure';
+import { fetchJsonSafe, reportClientFetchError } from '@/lib/client-fetch';
+import { pollJobUntilSettled } from '@/lib/client-job-poll';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useViewerAccount } from '@/hooks/useViewerPlan';
 import { Link } from '@/i18n/navigation';
@@ -305,7 +306,7 @@ export default function JobBuilderPageView() {
   const [runState, setRunState] = useState<JobRunState>({ phase: 'idle', downloadUrls: [] });
   const [savedCredentials, setSavedCredentials] = useState<SavedStorageCredentialOption[]>([]);
   const nextIdRef = useRef(4);
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
   const tabRefs = useRef<Record<OutputTab, HTMLButtonElement | null>>({
     json: null,
     curl: null,
@@ -316,7 +317,8 @@ export default function JobBuilderPageView() {
 
   useEffect(() => {
     return () => {
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
     };
   }, []);
 
@@ -326,13 +328,14 @@ export default function JobBuilderPageView() {
       return;
     }
     const controller = new AbortController();
-    void fetch('/api/v1/storage/credentials', { signal: controller.signal })
-      .then((res) => (res.ok ? res.json().catch(() => null) : null))
-      .then((body: unknown) => {
-        if (controller.signal.aborted) return;
-        setSavedCredentials(parseSavedCredentialsResponse(body));
+    void fetchJsonSafe('/api/v1/storage/credentials', { signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted || !res.ok) return;
+        setSavedCredentials(parseSavedCredentialsResponse(res.data));
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        reportClientFetchError('Loading saved storage credentials failed', error);
+      });
     return () => {
       controller.abort();
     };
@@ -386,18 +389,19 @@ export default function JobBuilderPageView() {
   };
 
   const handleRunJob = async () => {
-    if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
+    pollAbortRef.current?.abort();
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
     setRunState({ phase: 'submitting', downloadUrls: [] });
     try {
-      const res = await fetch('/api/v1/jobs', {
+      const res = await fetchJsonSafe<Record<string, unknown>>('/api/v1/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
-      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (controller.signal.aborted) return;
+      const data = res.data;
       if (res.status === 401) {
         setRunState({ phase: 'unauthenticated', downloadUrls: [] });
         return;
@@ -419,54 +423,40 @@ export default function JobBuilderPageView() {
       }
       setRunState({ phase: 'polling', jobId, status: initialStatus, downloadUrls: initialDownloads });
 
-      let attempts = 0;
-      pollTimerRef.current = setInterval(() => {
-        attempts += 1;
-        if (attempts > 60) {
-          if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-          pollTimerRef.current = null;
-          setRunState((prev) => ({ ...prev, phase: 'failed', error: t('run.timedOut') }));
-          return;
-        }
-        void fetch(`/api/v1/jobs/${encodeURIComponent(jobId)}`)
-          .then(async (pollRes) => ({
-            ok: pollRes.ok,
-            status: pollRes.status,
-            body: (await pollRes.json().catch(() => null)) as Record<string, unknown> | null,
-          }))
-          .then(({ ok, status, body }) => {
-            if (!ok || !body) {
-              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-              pollTimerRef.current = null;
-              setRunState({ phase: 'failed', jobId, downloadUrls: [], error: problemWording(body, status, t('run.pollFailed')) });
-              return;
-            }
-            const jobStatus = typeof body.status === 'string' ? body.status : 'waiting';
-            const downloads = collectDownloadUrls(body);
-            if (jobStatus === 'completed') {
-              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-              pollTimerRef.current = null;
-              setRunState({ phase: 'completed', jobId, status: jobStatus, downloadUrls: downloads });
-            } else if (jobStatus === 'failed' || jobStatus === 'cancelled') {
-              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-              pollTimerRef.current = null;
-              setRunState({
-                phase: 'failed',
-                jobId,
-                status: jobStatus,
-                downloadUrls: downloads,
-                error: typeof body.failedReason === 'string' ? body.failedReason : t('run.jobFailed'),
-              });
-            } else {
-              setRunState({ phase: 'polling', jobId, status: jobStatus, downloadUrls: downloads });
-            }
-          })
-          .catch((error) => {
-            warnBrowserFailure('Polling job builder status failed', error);
-          });
-      }, 1000);
+      void pollJobUntilSettled({
+        jobId,
+        intervalMs: 1000,
+        maxAttempts: 60,
+        signal: controller.signal,
+        errorLabel: 'Polling job builder status failed',
+        onUpdate: ({ status, body }) => {
+          setRunState({ phase: 'polling', jobId, status, downloadUrls: collectDownloadUrls(body) });
+        },
+        onSettled: ({ outcome, status, httpStatus, body }) => {
+          if (outcome === 'completed' && body) {
+            setRunState({ phase: 'completed', jobId, status, downloadUrls: collectDownloadUrls(body) });
+          } else if (outcome === 'failed' && body) {
+            setRunState({
+              phase: 'failed',
+              jobId,
+              status,
+              downloadUrls: collectDownloadUrls(body),
+              error: typeof body.failedReason === 'string' ? body.failedReason : t('run.jobFailed'),
+            });
+          } else if (outcome === 'http_error') {
+            setRunState({
+              phase: 'failed',
+              jobId,
+              downloadUrls: [],
+              error: problemWording(body ?? null, httpStatus ?? 500, t('run.pollFailed')),
+            });
+          } else {
+            setRunState((prev) => ({ ...prev, phase: 'failed', error: t('run.timedOut') }));
+          }
+        },
+      });
     } catch (error) {
-      warnBrowserFailure('Submitting job builder run failed', error);
+      if (!reportClientFetchError('Submitting job builder run failed', error)) return;
       setRunState({ phase: 'failed', downloadUrls: [], error: t('run.networkError') });
     }
   };

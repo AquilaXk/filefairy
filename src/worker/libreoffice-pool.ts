@@ -451,12 +451,17 @@ export class LibreOfficePoolManager {
       lastUsedAt: Date.now(),
     };
 
-    // Pre-warm user profile only before a readiness-probe profileTemplate exists; once profileTemplate is ready,
-    // convert() resets every slot's profile from that template before each job, making `--help` warm-up dead work.
+    // Pre-warm user profile only when needed:
+    // 1. Once a readiness-probe profileTemplate exists, convert() copies it into every slot.
+    // 2. With the default executor and readinessProbe enabled, the first convert() runs the readiness probe
+    //    to build profileTemplate and resetProfile() immediately deletes any pre-warmed slot profile, so
+    //    spawning `--help` during init() is wasted work.
     const hasReusableProfileTemplate =
       this.profileTemplate !== null && this.profileTemplate.sofficePath === this.sofficePath;
+    const willBeReplacedByReadinessProbe = this.readinessProbe && this.usesDefaultExecutor();
     if (
       !hasReusableProfileTemplate &&
+      !willBeReplacedByReadinessProbe &&
       this.sofficePath &&
       (fs.existsSync(this.sofficePath) || !this.usesDefaultExecutor())
     ) {

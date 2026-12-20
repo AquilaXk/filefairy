@@ -135,9 +135,12 @@ export function decodeAscii85(data: Buffer, label: string, budget: InflateBudget
     let padded = value;
     for (let p = count; p < ASCII85_GROUP_CHARS; p++) padded = padded * ASCII85_BASE + (ASCII85_BASE - 1);
     if (padded >= UINT32_LIMIT) throw new CorruptStreamError(`${label} has an ASCII base-85 group larger than 32 bits.`);
-    for (let b = 0; b < count - 1 || (count === ASCII85_GROUP_CHARS && b < ASCII85_GROUP_BYTES); b++) {
-      out[written++] = Math.floor(padded / 2 ** (BITS_PER_BYTE * (ASCII85_GROUP_BYTES - 1 - b))) & 0xff;
-    }
+    const u32 = padded >>> 0;
+    const outBytes = count === ASCII85_GROUP_CHARS ? ASCII85_GROUP_BYTES : count - 1;
+    if (outBytes >= 1) out[written++] = (u32 >>> 24) & 0xff;
+    if (outBytes >= 2) out[written++] = (u32 >>> 16) & 0xff;
+    if (outBytes >= 3) out[written++] = (u32 >>> 8) & 0xff;
+    if (outBytes >= 4) out[written++] = u32 & 0xff;
   };
   for (let i = 0; i < end; i++) {
     const code = data[i];
@@ -179,8 +182,9 @@ function undoTiffPredictor(data: Buffer, rowBytes: number, bytesPerPixel: number
     for (let rowStart = 0; rowStart < out.length; rowStart += rowBytes) {
       const rowEnd = Math.min(rowStart + rowBytes, out.length);
       for (let i = rowStart + bytesPerPixel; i + 2 <= rowEnd; i += 2) {
-        const sum = out.readUInt16BE(i) + out.readUInt16BE(i - bytesPerPixel);
-        out.writeUInt16BE(sum & 0xffff, i);
+        const sum = (((out[i] << 8) | out[i + 1]) + ((out[i - bytesPerPixel] << 8) | out[i - bytesPerPixel + 1])) & 0xffff;
+        out[i] = sum >>> 8;
+        out[i + 1] = sum & 0xff;
       }
     }
     return out;

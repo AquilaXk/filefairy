@@ -34,13 +34,14 @@ end
 for k, v in pairs(fields) do
   redis.call('HSET', KEYS[1], k, tostring(v))
 end
-redis.call('HSET', KEYS[1], 'graphId', ARGV[1], 'status', 'running', 'completedNodes', '0', 'failedNodes', '0', 'remainingNodes', tostring(#nodes))
+redis.call('HSET', KEYS[1], 'graphId', ARGV[1], 'status', 'running', 'completedNodes', '0', 'failedNodes', '0', 'remainingNodes', tostring(#nodes), 'hasExported', '0')
 if createdRecord and createdRecord.id then
   local webhookOutboxKey = KEYS[1] .. ':webhook_outbox'
   redis.call('HSET', webhookOutboxKey, createdRecord.id, ARGV[6])
   redis.call('PEXPIRE', webhookOutboxKey, ARGV[5])
 end
 
+local openKey = KEYS[1] .. ':open'
 local ready = {}
 for _, n in ipairs(nodes) do
   redis.call('HSET', KEYS[2], n.id, tostring(n.inDegree))
@@ -49,6 +50,7 @@ for _, n in ipairs(nodes) do
   redis.call('HSET', KEYS[4], n.id, cjson.encode({
     id = n.id, op = n.op, status = initialStatus, outputs = {}, createdAt = tonumber(ARGV[4])
   }))
+  redis.call('SADD', openKey, n.id)
   if n.inDegree == 0 then
     redis.call('RPUSH', KEYS[6], n.id)
     table.insert(ready, n.id)
@@ -57,6 +59,7 @@ end
 for _, key in ipairs(KEYS) do
   redis.call('PEXPIRE', key, ARGV[5])
 end
+redis.call('PEXPIRE', openKey, ARGV[5])
 
 return cjson.encode(ready)
 `;
@@ -202,6 +205,10 @@ if warningsRaw ~= '' then
 end
 redis.call('HSET', KEYS[4], ARGV[1], cjson.encode(nodeState))
 redis.call('HSET', KEYS[5], ARGV[1], ARGV[2])
+redis.call('SREM', KEYS[1] .. ':open', ARGV[1])
+if type(nodeState.op) == 'string' and string.sub(nodeState.op, 1, 7) == 'export.' then
+  redis.call('HSET', KEYS[1], 'hasExported', '1')
+end
 redis.call('HINCRBY', KEYS[1], 'completedNodes', 1)
 local units = redis.call('HINCRBY', KEYS[1], 'accumulatedUnits', tonumber(ARGV[4]) or 1)
 
@@ -260,6 +267,8 @@ if ARGV[4] ~= '' then
 end
 nodeState.finishedAt = tonumber(ARGV[3])
 redis.call('HSET', KEYS[3], ARGV[1], cjson.encode(nodeState))
+local openKey = KEYS[1] .. ':open'
+redis.call('SREM', openKey, ARGV[1])
 redis.call('HINCRBY', KEYS[1], 'failedNodes', 1)
 
 if (redis.call('HGET', KEYS[1], 'policy') or 'fail_fast') == 'fail_fast' then
@@ -267,16 +276,42 @@ if (redis.call('HGET', KEYS[1], 'policy') or 'fail_fast') == 'fail_fast' then
   recordGraphWebhook(KEYS[1], 'graph.failed', ARGV[3])
   local cancelled = {}
   local exported = false
-  local all = redis.call('HGETALL', KEYS[3])
-  for i = 1, #all, 2 do
-    local s = cjson.decode(all[i + 1])
-    if s.status == 'completed' and type(s.op) == 'string' and string.sub(s.op, 1, 7) == 'export.' then
-      exported = true
-    elseif s.status == 'pending' or s.status == 'waiting' or s.status == 'active' then
-      s.status = 'cancelled'
-      redis.call('HSET', KEYS[3], all[i], cjson.encode(s))
-      redis.call('LREM', KEYS[4], 0, all[i])
-      table.insert(cancelled, all[i])
+  local hasExportedField = redis.call('HGET', KEYS[1], 'hasExported')
+  if hasExportedField ~= false then
+    exported = (hasExportedField == '1')
+    local openIds = redis.call('SMEMBERS', openKey)
+    if #openIds > 0 then
+      for i = 1, #openIds, 500 do
+        local stop = math.min(i + 499, #openIds)
+        local raws = redis.call('HMGET', KEYS[3], unpack(openIds, i, stop))
+        for j = 1, #raws do
+          local rawItem = raws[j]
+          if rawItem then
+            local s = cjson.decode(rawItem)
+            if s.status == 'pending' or s.status == 'waiting' or s.status == 'active' then
+              local nid = openIds[i + j - 1]
+              s.status = 'cancelled'
+              redis.call('HSET', KEYS[3], nid, cjson.encode(s))
+              redis.call('LREM', KEYS[4], 0, nid)
+              table.insert(cancelled, nid)
+            end
+          end
+        end
+      end
+    end
+    redis.call('DEL', openKey)
+  else
+    local all = redis.call('HGETALL', KEYS[3])
+    for i = 1, #all, 2 do
+      local s = cjson.decode(all[i + 1])
+      if s.status == 'completed' and type(s.op) == 'string' and string.sub(s.op, 1, 7) == 'export.' then
+        exported = true
+      elseif s.status == 'pending' or s.status == 'waiting' or s.status == 'active' then
+        s.status = 'cancelled'
+        redis.call('HSET', KEYS[3], all[i], cjson.encode(s))
+        redis.call('LREM', KEYS[4], 0, all[i])
+        table.insert(cancelled, all[i])
+      end
     end
   end
   local units = exported and (redis.call('HGET', KEYS[1], 'accumulatedUnits') or '0') or '0'
@@ -300,6 +335,7 @@ while head <= #queue do
       if s.status == 'pending' or s.status == 'waiting' then
         s.status = 'skipped'
         redis.call('HSET', KEYS[3], childId, cjson.encode(s))
+        redis.call('SREM', openKey, childId)
         redis.call('LREM', KEYS[4], 0, childId)
         table.insert(skipped, childId)
         terminalDelta = terminalDelta + 1
@@ -336,15 +372,41 @@ redis.call('HSET', KEYS[1], 'status', 'cancelled', 'failedReason', ARGV[1], 'fin
 redis.call('DEL', KEYS[3])
 local cancelled = {}
 local exported = false
-local all = redis.call('HGETALL', KEYS[2])
-for i = 1, #all, 2 do
-  local s = cjson.decode(all[i + 1])
-  if s.status == 'completed' and type(s.op) == 'string' and string.sub(s.op, 1, 7) == 'export.' then
-    exported = true
-  elseif s.status == 'pending' or s.status == 'waiting' or s.status == 'active' then
-    s.status = 'cancelled'
-    redis.call('HSET', KEYS[2], all[i], cjson.encode(s))
-    table.insert(cancelled, all[i])
+local openKey = KEYS[1] .. ':open'
+local hasExportedField = redis.call('HGET', KEYS[1], 'hasExported')
+if hasExportedField ~= false then
+  exported = (hasExportedField == '1')
+  local openIds = redis.call('SMEMBERS', openKey)
+  if #openIds > 0 then
+    for i = 1, #openIds, 500 do
+      local stop = math.min(i + 499, #openIds)
+      local raws = redis.call('HMGET', KEYS[2], unpack(openIds, i, stop))
+      for j = 1, #raws do
+        local rawItem = raws[j]
+        if rawItem then
+          local s = cjson.decode(rawItem)
+          if s.status == 'pending' or s.status == 'waiting' or s.status == 'active' then
+            local nid = openIds[i + j - 1]
+            s.status = 'cancelled'
+            redis.call('HSET', KEYS[2], nid, cjson.encode(s))
+            table.insert(cancelled, nid)
+          end
+        end
+      end
+    end
+  end
+  redis.call('DEL', openKey)
+else
+  local all = redis.call('HGETALL', KEYS[2])
+  for i = 1, #all, 2 do
+    local s = cjson.decode(all[i + 1])
+    if s.status == 'completed' and type(s.op) == 'string' and string.sub(s.op, 1, 7) == 'export.' then
+      exported = true
+    elseif s.status == 'pending' or s.status == 'waiting' or s.status == 'active' then
+      s.status = 'cancelled'
+      redis.call('HSET', KEYS[2], all[i], cjson.encode(s))
+      table.insert(cancelled, all[i])
+    end
   end
 end
 return { 1, 'cancelled', cjson.encode(cancelled), redis.call('HGET', KEYS[1], 'reservationId') or '', redis.call('HGET', KEYS[1], 'inputKeys') or '[]', redis.call('HGET', KEYS[1], 'accumulatedUnits') or '0', exported and '1' or '0' }
@@ -360,6 +422,7 @@ end
 for _, key in ipairs(KEYS) do
   redis.call('PEXPIRE', key, ARGV[1])
 end
+redis.call('PEXPIRE', KEYS[1] .. ':open', ARGV[1])
 return 1
 `;
 

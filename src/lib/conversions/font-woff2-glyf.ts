@@ -202,7 +202,19 @@ function reconstructCompositeGlyph(s: GlyfDecodeStreams, glyph: number, hasBox: 
   }
 }
 
-function decodeOneTriplet(data: Uint8Array, kind: number, at: number, glyphEnd: number): { dx: number; dy: number; nextAt: number } {
+// Precomputed high-byte offsets for 2-byte triplets (kind 84..119, base 0..35) to eliminate Math.floor/modulo per point.
+const TRIPLET_TWO_BYTE_DX_HIGH = new Uint16Array(TRIPLET_TWO_BYTE_END - TRIPLET_ONE_BYTE_END);
+const TRIPLET_TWO_BYTE_DY_HIGH = new Uint16Array(TRIPLET_TWO_BYTE_END - TRIPLET_ONE_BYTE_END);
+for (let base = 0; base < TRIPLET_TWO_BYTE_DX_HIGH.length; base += 1) {
+  TRIPLET_TWO_BYTE_DX_HIGH[base] = TRIPLET_MIN_STEP + (Math.floor(base / TRIPLET_BLOCKS_PER_X_STEP) << BYTE_BITS);
+  TRIPLET_TWO_BYTE_DY_HIGH[base] =
+    TRIPLET_MIN_STEP + (((base % TRIPLET_BLOCKS_PER_X_STEP) >> TRIPLET_Y_BLOCK_SHIFT) << BYTE_BITS);
+}
+
+// Reusable 3-element Int32 scratch `[dx, dy, nextAt]` avoids per-point heap boxing while keeping decodeSimpleGlyphPoints small.
+const TRIPLET_SCRATCH = new Int32Array(3);
+
+function decodeTripletInto(data: Uint8Array, kind: number, at: number, glyphEnd: number): void {
   let dx: number;
   let dy: number;
   let nextAt = at;
@@ -214,12 +226,18 @@ function decodeOneTriplet(data: Uint8Array, kind: number, at: number, glyphEnd: 
       dx = 0;
       dy = ((kind & TRIPLET_AXIS_HIGH_BITS) << TRIPLET_AXIS_HIGH_SHIFT) + b;
       if ((kind & TRIPLET_X_POSITIVE_BIT) === 0) dy = -dy;
-      return { dx, dy, nextAt };
+      TRIPLET_SCRATCH[0] = dx;
+      TRIPLET_SCRATCH[1] = dy;
+      TRIPLET_SCRATCH[2] = nextAt;
+      return;
     }
     if (kind < TRIPLET_X_ONLY_END) {
       dx = (((kind - TRIPLET_Y_ONLY_END) & TRIPLET_AXIS_HIGH_BITS) << TRIPLET_AXIS_HIGH_SHIFT) + b;
       if ((kind & TRIPLET_X_POSITIVE_BIT) === 0) dx = -dx;
-      return { dx, dy: 0, nextAt };
+      TRIPLET_SCRATCH[0] = dx;
+      TRIPLET_SCRATCH[1] = 0;
+      TRIPLET_SCRATCH[2] = nextAt;
+      return;
     }
     const base = kind - TRIPLET_X_ONLY_END;
     dx = TRIPLET_MIN_STEP + (base & TRIPLET_NIBBLE_HIGH_BITS) + (b >> NIBBLE_BITS);
@@ -227,8 +245,8 @@ function decodeOneTriplet(data: Uint8Array, kind: number, at: number, glyphEnd: 
   } else if (kind < TRIPLET_TWO_BYTE_END) {
     if (at + TRIPLET_TWO_BYTES > glyphEnd) throw truncated('the glyph stream');
     const base = kind - TRIPLET_ONE_BYTE_END;
-    dx = TRIPLET_MIN_STEP + (Math.floor(base / TRIPLET_BLOCKS_PER_X_STEP) << BYTE_BITS) + data[at];
-    dy = TRIPLET_MIN_STEP + (((base % TRIPLET_BLOCKS_PER_X_STEP) >> TRIPLET_Y_BLOCK_SHIFT) << BYTE_BITS) + data[at + 1];
+    dx = TRIPLET_TWO_BYTE_DX_HIGH[base] + data[at];
+    dy = TRIPLET_TWO_BYTE_DY_HIGH[base] + data[at + 1];
     nextAt = at + TRIPLET_TWO_BYTES;
   } else if (kind < TRIPLET_THREE_BYTE_END) {
     if (at + TRIPLET_THREE_BYTES > glyphEnd) throw truncated('the glyph stream');
@@ -243,7 +261,9 @@ function decodeOneTriplet(data: Uint8Array, kind: number, at: number, glyphEnd: 
   }
   if ((kind & TRIPLET_X_POSITIVE_BIT) === 0) dx = -dx;
   if ((kind & TRIPLET_Y_POSITIVE_BIT) === 0) dy = -dy;
-  return { dx, dy, nextAt };
+  TRIPLET_SCRATCH[0] = dx;
+  TRIPLET_SCRATCH[1] = dy;
+  TRIPLET_SCRATCH[2] = nextAt;
 }
 
 function decodeSimpleGlyphPoints(
@@ -251,7 +271,8 @@ function decodeSimpleGlyphPoints(
   glyph: number,
   points: number
 ): { minX: number; minY: number; maxX: number; maxY: number } {
-  const { data, deltaX, deltaY, sfntFlags } = s;
+  const { data, deltaX, deltaY, sfntFlags, glyphEnd } = s;
+  const flagBase = s.flagAt;
   let x = 0;
   let y = 0;
   let minX = INT16_MAX;
@@ -261,9 +282,11 @@ function decodeSimpleGlyphPoints(
   let at = s.glyphCursor.at;
 
   for (let i = 0; i < points; i++) {
-    const flag = data[s.flagAt + i];
-    const { dx, dy, nextAt } = decodeOneTriplet(data, flag & TRIPLET_KIND_MASK, at, s.glyphEnd);
-    at = nextAt;
+    const flag = data[flagBase + i];
+    decodeTripletInto(data, flag & TRIPLET_KIND_MASK, at, glyphEnd);
+    const dx = TRIPLET_SCRATCH[0];
+    const dy = TRIPLET_SCRATCH[1];
+    at = TRIPLET_SCRATCH[2];
     x += dx;
     y += dy;
     if (x < INT16_MIN || x > INT16_MAX || y < INT16_MIN || y > INT16_MAX) {

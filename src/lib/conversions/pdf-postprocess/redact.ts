@@ -78,7 +78,7 @@ import {
   type PdfRedactionRect,
   type TextMatchSpan,
 } from './redact-patterns';
-import { redactPageContentStream } from './redact-stream';
+import { boxMeetsOverlapFraction, rectIntersectsAny, redactPageContentStream } from './redact-stream';
 import { resolveBinaryPath } from './utils';
 
 export const MAX_REDACT_REGIONS = 500;
@@ -290,13 +290,6 @@ export function validatePdfRedactOptions(options: unknown): ValidatedPdfRedactOp
   };
 }
 
-function rectsOverlap(
-  a: { x0: number; y0: number; x1: number; y1: number },
-  r: PdfRedactionRect
-): boolean {
-  return a.x1 > r.x && a.x0 < r.x + r.width && a.y1 > r.y && a.y0 < r.y + r.height;
-}
-
 function rectOfDict(pdfDoc: PDFDocument, dict: PDFDict): { x0: number; y0: number; x1: number; y1: number } | null {
   const rectArr = pdfDoc.context.lookupMaybe(dict.get(PDFName.of('Rect')), PDFArray);
   if (!rectArr || rectArr.size() < 4) return null;
@@ -373,7 +366,7 @@ function stripIntersectingAnnotations(params: {
     const raw = annotsArr.get(i);
     const dict = pdfDoc.context.lookupMaybe(raw, PDFDict);
     const box = dict ? rectOfDict(pdfDoc, dict) : null;
-    const shouldDrop = box !== null && pageRects.some((r) => rectsOverlap(box, r));
+    const shouldDrop = box !== null && rectIntersectsAny(box, pageRects);
     if (shouldDrop) {
       if (raw instanceof PDFRef) {
         const key = raw.toString();
@@ -483,7 +476,7 @@ function pruneFieldNode(
     }
     const pageRects = state.streamPageRectsByRef.get(pKey);
     const widgetBox = pageRects ? rectOfDict(pdfDoc, dict) : null;
-    if (pageRects && widgetBox && pageRects.some((r) => rectsOverlap(widgetBox, r))) {
+    if (pageRects && widgetBox && rectIntersectsAny(widgetBox, pageRects)) {
       clearFieldValues(dict);
       if (refKey) state.prunedRefs.add(refKey);
       state.anyPruned = true;
@@ -926,10 +919,15 @@ async function rasterizePagesIntoDoc(params: {
         throw err;
       }
 
-      if (!fs.existsSync(ppmPath)) {
-        throw new PdfPostprocessError(`PDF redaction failed: rasterizer produced no output for page ${pageNumber}.`);
+      let ppmBytes: Buffer;
+      try {
+        ppmBytes = await fs.promises.readFile(ppmPath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw new PdfPostprocessError(`PDF redaction failed: rasterizer produced no output for page ${pageNumber}.`);
+        }
+        throw err;
       }
-      const ppmBytes = fs.readFileSync(ppmPath);
       const header = parsePpmHeader(ppmBytes);
       if (!header) {
         throw new PdfPostprocessError(`PDF redaction failed: unreadable raster output for page ${pageNumber}.`);
@@ -1009,11 +1007,7 @@ function areMatchesCoveredByRects(params: {
       if (spans[idx].word.text.length === 0) continue;
       const user = pxToPdfUserSpace(spans[idx].word.bbox, pageMetric);
       const wordArea = Math.max(0.01, (user.x1 - user.x0) * (user.y1 - user.y0));
-      const covered = rects.some((r) => {
-        const ix = Math.max(0, Math.min(user.x1, r.x + r.width) - Math.max(user.x0, r.x));
-        const iy = Math.max(0, Math.min(user.y1, r.y + r.height) - Math.max(user.y0, r.y));
-        return (ix * iy) / wordArea >= PATTERN_COVER_FRACTION;
-      });
+      const covered = boxMeetsOverlapFraction(user, wordArea, rects, PATTERN_COVER_FRACTION);
       if (!covered) return false;
     }
   }
@@ -1068,7 +1062,7 @@ function checkAcroFormLeaks(params: {
     }
     for (const [p, boxes] of rec.rectsByPage.entries()) {
       const regionRects = explicitRectsByPage.get(p) ?? [];
-      if (regionRects.length > 0 && boxes.some((b) => regionRects.some((r) => rectsOverlap(b, r)))) {
+      if (regionRects.length > 0 && boxes.some((b) => rectIntersectsAny(b, regionRects))) {
         leaking.add(p);
         uncoveredPages.add(p);
       }
@@ -1165,11 +1159,7 @@ async function findLeakingPages(params: {
           if (isAllowedOverlayWord(word.text, opts.overlayText)) continue;
           const user = pxToPdfUserSpace(word.bbox, pageMetric);
           const wordArea = Math.max(0.01, (user.x1 - user.x0) * (user.y1 - user.y0));
-          const hits = regionRects.some((r) => {
-            const ix = Math.max(0, Math.min(user.x1, r.x + r.width) - Math.max(user.x0, r.x));
-            const iy = Math.max(0, Math.min(user.y1, r.y + r.height) - Math.max(user.y0, r.y));
-            return (ix * iy) / wordArea >= VERIFY_OVERLAP_FRACTION;
-          });
+          const hits = boxMeetsOverlapFraction(user, wordArea, regionRects, VERIFY_OVERLAP_FRACTION);
           if (hits) {
             leaking.add(pageNumber);
             break;

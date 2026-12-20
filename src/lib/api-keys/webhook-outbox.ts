@@ -856,6 +856,25 @@ async function readIndexedOutboxKeys(client: Redis, indexKeys: readonly string[]
   return [...discovered];
 }
 
+const WEBHOOK_OUTBOX_DRAIN_CONCURRENCY = 8;
+
+async function drainKeysBounded(
+  client: Redis,
+  keys: readonly string[],
+  options: DrainAllWebhookOutboxOptions
+): Promise<void> {
+  if (keys.length === 0) return;
+  const limit = Math.min(WEBHOOK_OUTBOX_DRAIN_CONCURRENCY, keys.length);
+  let cursor = 0;
+  const workers = Array.from({ length: limit }, async () => {
+    while (cursor < keys.length) {
+      const key = keys[cursor++];
+      await drainRedisWebhookOutbox(client, key, options);
+    }
+  });
+  await Promise.all(workers);
+}
+
 /** Drains pending outbox keys from the pending index sets and, when `scanFallback` is enabled, any unindexed keys. */
 export async function drainAllWebhookOutbox(
   client: Redis,
@@ -863,18 +882,17 @@ export async function drainAllWebhookOutbox(
 ): Promise<void> {
   const indexKeys = [webhookOutboxPendingKey(), ...(options.extraPendingIndexKeys ?? [])];
   const indexedKeys = await readIndexedOutboxKeys(client, indexKeys);
-  const seen = new Set<string>();
-  for (const key of indexedKeys) {
-    seen.add(key);
-    await drainRedisWebhookOutbox(client, key, options);
-  }
+  const seen = new Set<string>(indexedKeys);
+  await drainKeysBounded(client, indexedKeys, options);
   if (options.scanFallback === false) return;
   for await (const keys of scanClusterSafe(client, `*${WEBHOOK_OUTBOX_SUFFIX}`, 500)) {
+    const batch: string[] = [];
     for (const key of keys) {
       if (seen.has(key)) continue;
       seen.add(key);
-      await drainRedisWebhookOutbox(client, key, options);
+      batch.push(key);
     }
+    await drainKeysBounded(client, batch, options);
   }
 }
 

@@ -64,6 +64,9 @@ module FileFairy
       result
     end
 
+    # Verifies Standard Webhooks (`v1,<base64>`) and legacy hex HMAC-SHA256 webhook signatures.
+    # FileFairy uses the exact UTF-8 bytes of `secret` (including the `whsec_` prefix, without base64 decoding)
+    # as the HMAC-SHA256 key.
     def verify_webhook_signature(payload, signature, timestamp, secret, tolerance_seconds: 300, delivery_id: nil, webhook_id: nil)
       return false if payload.nil? || signature.nil? || secret.nil? || secret.to_s.empty?
       return false if tolerance_seconds.to_i < 0

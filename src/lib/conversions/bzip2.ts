@@ -308,7 +308,7 @@ class BitReader {
  * at one so every symbol receives a code; if the tree is too deep the weights are flattened and
  * the tree is rebuilt, as the reference encoder does.
  */
-function makeCodeLengths(freq: Int32Array, alphaSize: number, maxLen: number): Uint8Array {
+function makeCodeLengths(freq: Int32Array, alphaSize: number, maxLen: number, outLengths?: Uint8Array): Uint8Array {
   const weights = new Int32Array(alphaSize);
   for (let i = 0; i < alphaSize; i++) weights[i] = Math.max(1, freq[i]);
 
@@ -316,17 +316,25 @@ function makeCodeLengths(freq: Int32Array, alphaSize: number, maxLen: number): U
   const nodeWeight = new Float64Array(totalNodes);
   const parent = new Int32Array(totalNodes);
   const depth = new Int32Array(totalNodes);
-  const lengths = new Uint8Array(alphaSize);
+  const lengths = outLengths ?? new Uint8Array(alphaSize);
+  const leafOf = new Int32Array(alphaSize);
 
   for (;;) {
-    const order = Array.from({ length: alphaSize }, (_, i) => i).sort(
-      (a, b) => weights[a] - weights[b] || a - b
-    );
-    // Leaves are nodes 0..alphaSize-1 in sorted order; internal nodes are appended in creation order.
-    const leafOf = new Int32Array(alphaSize);
+    // Insertion sort on <= 258 symbols avoids `Array.from(...).sort(...)` heap boxing on every iteration.
     for (let i = 0; i < alphaSize; i++) {
-      leafOf[i] = order[i];
-      nodeWeight[i] = weights[order[i]];
+      const wi = weights[i];
+      let j = i - 1;
+      while (j >= 0) {
+        const sym = leafOf[j];
+        const wj = weights[sym];
+        if (wj < wi || (wj === wi && sym < i)) break;
+        leafOf[j + 1] = sym;
+        j--;
+      }
+      leafOf[j + 1] = i;
+    }
+    for (let i = 0; i < alphaSize; i++) {
+      nodeWeight[i] = weights[leafOf[i]];
     }
     let leafHead = 0;
     let internalHead = alphaSize;
@@ -465,9 +473,10 @@ function buildMultiTableHuffman(
 
   const numSelectors = Math.ceil(symCount / BZ_GROUP_SIZE);
   const selectors = new Uint8Array(numSelectors);
+  const treeFreq = Array.from({ length: numTrees }, () => new Int32Array(alphaSize));
+  const costs = new Int32Array(numTrees);
   for (let iter = 0; iter < BZ_HUFFMAN_ITERATIONS; iter++) {
-    const treeFreq = Array.from({ length: numTrees }, () => new Int32Array(alphaSize));
-    const costs = new Int32Array(numTrees);
+    for (let t = 0; t < numTrees; t++) treeFreq[t].fill(0);
     for (let g = 0; g < numSelectors; g++) {
       const start = g * BZ_GROUP_SIZE;
       const end = Math.min(start + BZ_GROUP_SIZE, symCount);
@@ -487,7 +496,7 @@ function buildMultiTableHuffman(
       for (let k = start; k < end; k++) freqs[symbols[k]]++;
     }
     for (let t = 0; t < numTrees; t++) {
-      treeLengths[t] = makeCodeLengths(treeFreq[t], alphaSize, BZ_ENCODE_MAX_CODE_LEN);
+      makeCodeLengths(treeFreq[t], alphaSize, BZ_ENCODE_MAX_CODE_LEN, treeLengths[t]);
     }
   }
   const treeCodes = treeLengths.map((lens) => assignCanonicalCodes(lens, alphaSize));
@@ -1109,8 +1118,12 @@ function decodeBlock(reader: BitReader, tt: Uint32Array, declaredBlock: number, 
   return actualCrc;
 }
 
-function matchesMagic(bytes: number[], expected: number[]): boolean {
-  return bytes.length === expected.length && bytes.every((b, i) => b === expected[i]);
+function matchesMagic(bytes: ArrayLike<number>, expected: number[]): boolean {
+  if (bytes.length !== expected.length) return false;
+  for (let i = 0; i < expected.length; i++) {
+    if (bytes[i] !== expected[i]) return false;
+  }
+  return true;
 }
 
 /**
@@ -1135,9 +1148,9 @@ function decodeStream(reader: BitReader, sink: OutputSink, work: BlockWork): voi
   const maxBlock = level * BZ_BLOCK_UNIT;
 
   let combined = 0;
+  const magic = new Uint8Array(BZ_BLOCK_MAGIC.length);
   for (;;) {
-    const magic: number[] = [];
-    for (let i = 0; i < BZ_BLOCK_MAGIC.length; i++) magic.push(reader.readBits(BYTE_BITS));
+    for (let i = 0; i < BZ_BLOCK_MAGIC.length; i++) magic[i] = reader.readBits(BYTE_BITS);
     if (matchesMagic(magic, BZ_END_MAGIC)) {
       const storedCombined = reader.read32();
       if (storedCombined !== combined) {

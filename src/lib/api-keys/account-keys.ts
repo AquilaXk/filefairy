@@ -10,8 +10,8 @@ import { getWebhookSecretStore } from './webhook-secret-store';
  * and no erasure finds (the erasure reads the secret records of the keys it lists).
  */
 export async function deleteAccountApiKey(userId: string, keyId: string): Promise<boolean> {
-  const held = await redisKeyStore.listApiKeys(userId, { decryptSecrets: false });
-  if (!held.some((key) => key.id === keyId)) return false;
+  const held = await redisKeyStore.findApiKeyById(userId, keyId, { decryptSecrets: false });
+  if (!held) return false;
   return deleteHeldKey(userId, keyId);
 }
 

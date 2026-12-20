@@ -372,7 +372,7 @@ function buildFonts(fonts: FontSlice[], entries: DirectoryEntry[], stream: Buffe
       if (data.length < minBytes) throw truncated(`the '${tag}' table`);
       return data;
     };
-    const u16At = (data: Buffer, at: number): number => new DataView(data.buffer, data.byteOffset, data.byteLength).getUint16(at);
+    const u16At = (data: Buffer, at: number): number => (data[at] << 8) | data[at + 1];
 
     const glyfIndex = byTag.get('glyf');
     const locaIndex = byTag.get('loca');
@@ -426,7 +426,7 @@ function buildFonts(fonts: FontSlice[], entries: DirectoryEntry[], stream: Buffe
         numGlyphs = u16At(required('maxp', MAXP_MIN_BYTES, 'the hmtx transform'), MAXP_NUM_GLYPHS_AT);
         const head = required('head', HEAD_MIN_BYTES, 'the hmtx transform');
         if (glyfIndex === undefined || locaIndex === undefined) throw new Woff2FormatError('Invalid WOFF2: the hmtx transform needs glyf and loca.');
-        const longLoca = new DataView(head.buffer, head.byteOffset, head.byteLength).getInt16(HEAD_INDEX_TO_LOC_AT) === 1;
+        const longLoca = (((head[HEAD_INDEX_TO_LOC_AT] << 8) | head[HEAD_INDEX_TO_LOC_AT + 1]) << 16) >> 16 === 1;
         xMin = () => readXMins(stored(glyfIndex), stored(locaIndex), longLoca, numGlyphs);
       }
       // shared by fonts only when everything the rebuild depends on agrees
@@ -452,9 +452,17 @@ function buildFonts(fonts: FontSlice[], entries: DirectoryEntry[], stream: Buffe
       if (entry.tag === 'head') {
         // head is patched per font: the loca format of the reconstructed glyf and, below, the checksum adjustment
         data = Uint8Array.from(data);
-        const headView = new DataView(data.buffer);
-        if (reconstruction !== undefined) headView.setInt16(HEAD_INDEX_TO_LOC_AT, reconstruction.indexFormat);
-        if (data.length >= HEAD_ADJUSTMENT_AT + 4) headView.setUint32(HEAD_ADJUSTMENT_AT, 0);
+        if (reconstruction !== undefined) {
+          const fmt = reconstruction.indexFormat & 0xffff;
+          data[HEAD_INDEX_TO_LOC_AT] = (fmt >>> 8) & 0xff;
+          data[HEAD_INDEX_TO_LOC_AT + 1] = fmt & 0xff;
+        }
+        if (data.length >= HEAD_ADJUSTMENT_AT + 4) {
+          data[HEAD_ADJUSTMENT_AT] = 0;
+          data[HEAD_ADJUSTMENT_AT + 1] = 0;
+          data[HEAD_ADJUSTMENT_AT + 2] = 0;
+          data[HEAD_ADJUSTMENT_AT + 3] = 0;
+        }
       }
       let checkSum = entry.tag === 'head' ? undefined : sumCache.get(index);
       if (checkSum === undefined) {

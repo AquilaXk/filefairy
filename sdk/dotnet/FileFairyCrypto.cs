@@ -82,6 +82,11 @@ public static class FileFairyCrypto
         return new SignUrlResult(url, parameters.BaseId, signature, normCacheKey, parsedExp);
     }
 
+    /// <summary>
+    /// Verifies Standard Webhooks (<c>v1,&lt;base64&gt;</c>) and legacy hex HMAC-SHA256 webhook signatures.
+    /// FileFairy uses the exact UTF-8 bytes of <paramref name="secret"/> (including the <c>whsec_</c> prefix,
+    /// without base64 decoding) as the HMAC-SHA256 key.
+    /// </summary>
     public static bool VerifyWebhookSignature(
         string payload,
         string signature,

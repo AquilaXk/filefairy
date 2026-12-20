@@ -33,7 +33,7 @@ export async function directoryGrowth(root: string, limits: DirectoryGrowthLimit
     const current = pending.pop() as string;
     let listing: fs.Dirent[];
     try {
-      listing = fs.readdirSync(current, { withFileTypes: true });
+      listing = await fs.promises.readdir(current, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -42,7 +42,7 @@ export async function directoryGrowth(root: string, limits: DirectoryGrowthLimit
       if (entry.isDirectory()) pending.push(path.join(current, entry.name));
       else if (entry.isFile()) {
         try {
-          bytes += fs.lstatSync(path.join(current, entry.name)).size;
+          bytes += (await fs.promises.lstat(path.join(current, entry.name))).size;
         } catch {
           // The program removed it between the listing and the read.
         }

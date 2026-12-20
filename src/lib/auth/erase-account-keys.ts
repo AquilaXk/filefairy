@@ -179,6 +179,31 @@ function addQuotaAndCreditCandidates(
   }
 }
 
+async function addUserFileCandidates(
+  candidates: Set<string>,
+  maybeClient: Partial<Pick<RedisClientLike, 'zrange'>>,
+  prefix: string,
+  tenantPrefix: string,
+  userId: string
+): Promise<void> {
+  const filePrefixes = tenantPrefix === prefix ? [prefix] : [prefix, tenantPrefix];
+  for (const filePrefix of filePrefixes) {
+    const userFilesKey = `${filePrefix}user_files:{${userId}}`;
+    candidates.add(userFilesKey);
+    candidates.add(`${filePrefix}user_files_created:{${userId}}`);
+    if (typeof maybeClient.zrange === 'function') {
+      for (const fileId of await maybeClient.zrange(userFilesKey, '0', '-1')) {
+        candidates.add(`${filePrefix}user_file:{${userId}}:${fileId}`);
+      }
+    }
+  }
+  for (const file of await redisKeyStore.listUserFiles(userId)) {
+    for (const filePrefix of filePrefixes) {
+      candidates.add(`${filePrefix}user_file:{${userId}}:${file.id}`);
+    }
+  }
+}
+
 export async function accountTaggedKeys(userId: string, context: TaggedKeyContext = {}): Promise<string[]> {
   const client = redisKeyStore.getRedisClient();
   if (!client) return [];
@@ -194,18 +219,9 @@ export async function accountTaggedKeys(userId: string, context: TaggedKeyContex
     candidates.add(`webhook:sec:{${safeUser}}:${keyId}`);
   }
 
-  const userFilesKey = `${prefix}user_files:{${userId}}`;
-  candidates.add(userFilesKey);
-  if (typeof maybeClient.zrange === 'function') {
-    for (const fileId of await maybeClient.zrange(userFilesKey, '0', '-1')) {
-      candidates.add(`${prefix}user_file:{${userId}}:${fileId}`);
-    }
-  }
-  for (const file of await redisKeyStore.listUserFiles(userId)) {
-    candidates.add(`${prefix}user_file:{${userId}}:${file.id}`);
-  }
-
   const tenantPrefix = typeof redisKeyStore.getTenantPrefix === 'function' ? redisKeyStore.getTenantPrefix() : prefix;
+  await addUserFileCandidates(candidates, maybeClient, prefix, tenantPrefix, userId);
+
   addQuotaAndCreditCandidates(candidates, prefix, tenantPrefix, userId, context.periodEnd);
 
   await addUploadBudgetCandidates(candidates, maybeClient, prefix, userId, context);
@@ -221,6 +237,7 @@ export async function accountTaggedKeys(userId: string, context: TaggedKeyContex
     }
   }
   candidates.add(`${prefix}rate:${userId}`);
+  candidates.add(`${tenantPrefix}rate:${userId}`);
   candidates.add(`${prefix}user_keys:${userId}`);
   candidates.add(`${prefix}user_active_keys:${userId}`);
   candidates.add(`${prefix}user_active_keys_init:${userId}`);

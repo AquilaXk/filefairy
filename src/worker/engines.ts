@@ -72,7 +72,7 @@ import { renderSvgAsPdf, svgTextOfSource } from './svg-render';
 import { HTML_FORMAT, HTML_SOURCES, planTextPdfRoute } from './text-pdf-route';
 import type { WorkerConversionResult, WorkerEngineOptions, WorkerVfsPayload } from './worker-types';
 import { illustratorRouteFormat } from './illustrator-route';
-import { createConversionResult, findOfficeOutput, getMimeType, handOffOutput, inProcessOutputPath, internalFallbackResult, preserveOutput, resolveInputContext, resolveOfficeInputContext, withPageNumbers, withSandboxDir, writeOutputSegments, readRawInputBuffer } from './worker-output';
+import { createBufferConversionResult, createConversionResult, findOfficeOutput, getMimeType, handOffOutput, inProcessOutputPath, internalFallbackResult, preserveOutput, resolveInputContext, resolveOfficeInputContext, wantsOutputOnDisk, withPageNumbers, withSandboxDir, writeOutputSegments, readRawInputBuffer } from './worker-output';
 import { DIRECT_RENDER_BATCH_PAGES, POPPLER_MAX_FILE_SIZE, POPPLER_MEMORY_LIMIT_MB, assertPdfBmpOutputWithinLimit, assertRasterOutputWithinLimit, ppmBatchPages, renderPngBatch, renderScratchPngBatch, resolvePdfRasterDpi, runBounded, runPdfinfo, runPdftoppm, selectsPages, splitIntoBatches, withPageRenderLanes, type PageBatch } from './poppler-ppm';
 import { buildPdftotextArgs, popplerTextPages } from './poppler-text';
 import { PDF_PASSWORD_REJECTED_MESSAGE, isPasswordHandlingUnavailable, isUnservedPasswordRequest, toPopplerDamageSignal, toPopplerOutputLimitError, toPopplerPasswordError, withDecryptedPdf } from './pdf-decrypt';
@@ -721,10 +721,11 @@ export async function convertWithNativeRaw(
     if (tgt === 'png' && wantsPngOptimiser(options)) {
       converted = await withOptimisedPng(converted, { signal: options.signal });
     }
-    const tempOutputPath = path.join(tempDir, `output.${tgt}`);
-    fs.writeFileSync(tempOutputPath, converted.buffer);
-    const persistedPath = preserveOutput(tempOutputPath, tgt, options, Buffer.isBuffer(input) ? undefined : input);
     if (corruptedAt !== null) reportConversionWarning(dataCorruptedWarning(corruptedAt));
+    if (!wantsOutputOnDisk(input, options)) {
+      return createBufferConversionResult(converted.buffer, tgt, baseName, 'native-raw', Date.now() - startTime);
+    }
+    const persistedPath = writeOutputSegments([converted.buffer], tgt, options, Buffer.isBuffer(input) ? undefined : input);
     return createConversionResult(persistedPath, tgt, baseName, 'native-raw', Date.now() - startTime);
   }));
 }
@@ -816,12 +817,11 @@ export async function convertWithInProcessRawSensor(
   const intermediate = encode16BitTiff(decoded.width, decoded.height, decoded.rgb16);
   const converted = await convertImage(intermediate, tgt, options, originalFilename, 'tiff');
   const baseName = safeOutputStem(originalFilename);
-  return withSandboxDir('easyconvert-raw-', async (tempDir) => {
-    const tempOutputPath = path.join(tempDir, `output.${tgt}`);
-    fs.writeFileSync(tempOutputPath, converted.buffer);
-    const persistedPath = preserveOutput(tempOutputPath, tgt, options, Buffer.isBuffer(input) ? undefined : input);
-    return createConversionResult(persistedPath, tgt, baseName, 'in-process-raw', Date.now() - startTime);
-  });
+  if (!wantsOutputOnDisk(input, options)) {
+    return createBufferConversionResult(converted.buffer, tgt, baseName, 'in-process-raw', Date.now() - startTime);
+  }
+  const persistedPath = writeOutputSegments([converted.buffer], tgt, options, Buffer.isBuffer(input) ? undefined : input);
+  return createConversionResult(persistedPath, tgt, baseName, 'in-process-raw', Date.now() - startTime);
 }
 
 /**

@@ -177,31 +177,46 @@ export function decodeSparc(buffer: Uint8Array, startOffset = 0): void {
 const IA64_BRANCH_SLOTS = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 6, 6, 0, 0, 7, 7, 4, 4, 0, 0, 4, 4, 0, 0];
 const IA64_SLOT_BITS = 41;
 const IA64_FIRST_SLOT_BIT = 5;
-const IA64_INSTRUCTION_BYTES = 6;
 
-/** IA-64 (Itanium): IP-relative branches in the 128-bit bundles, 21-bit bundle displacement. */
+/** IA-64 (Itanium): IP-relative branches in the 128-bit bundles, 21-bit bundle displacement (32-bit word pair, zero BigInt). */
 export function decodeIa64(buffer: Uint8Array, startOffset = 0): void {
   for (let bundle = 0; bundle + BUNDLE_BYTES <= buffer.length; bundle += BUNDLE_BYTES) {
     const slots = IA64_BRANCH_SLOTS[buffer[bundle] & 0x1f];
+    if (slots === 0) continue;
     for (let slot = 0, bitPosition = IA64_FIRST_SLOT_BIT; slot < 3; slot += 1, bitPosition += IA64_SLOT_BITS) {
       if (((slots >>> slot) & 1) === 0) continue;
       const bytePosition = bundle + (bitPosition >>> 3);
-      const bitShift = BigInt(bitPosition & 7);
-      let instruction = 0n;
-      for (let index = 0; index < IA64_INSTRUCTION_BYTES; index += 1) instruction |= BigInt(buffer[bytePosition + index]) << BigInt(8 * index);
-      let normalized = instruction >> bitShift;
-      if (((normalized >> 37n) & 0xfn) !== 0x5n || ((normalized >> 9n) & 0x7n) !== 0n) continue;
-      let source = Number((normalized >> 13n) & 0xfffffn);
-      source |= Number((normalized >> 36n) & 1n) << 20;
-      source <<= 4;
+      const bitShift = bitPosition & 7;
+      const lo =
+        (buffer[bytePosition] |
+          (buffer[bytePosition + 1] << 8) |
+          (buffer[bytePosition + 2] << 16) |
+          (buffer[bytePosition + 3] << 24)) >>>
+        0;
+      const hi = buffer[bytePosition + 4] | (buffer[bytePosition + 5] << 8);
+      let normLo = bitShift === 0 ? lo : ((lo >>> bitShift) | (hi << (32 - bitShift))) >>> 0;
+      let normHi = hi >>> bitShift;
+      if (((normHi >>> 5) & 0xf) !== 0x5 || ((normLo >>> 9) & 0x7) !== 0) continue;
+      const source = (((normLo >>> 13) | ((normHi & 1) << 19) | (((normHi >>> 4) & 1) << 20)) << 4) >>> 0;
       const destination = wrap32(source - wrap32(startOffset + bundle)) >>> 4;
-      normalized &= ~(0x8fffffn << 13n);
-      normalized |= BigInt(destination & 0xfffff) << 13n;
-      normalized |= BigInt(destination & 0x100000) << 16n;
-      instruction = (instruction & ((1n << bitShift) - 1n)) | (normalized << bitShift);
-      for (let index = 0; index < IA64_INSTRUCTION_BYTES; index += 1) {
-        buffer[bytePosition + index] = Number((instruction >> BigInt(8 * index)) & 0xffn);
+      normLo = ((normLo & 0x1fff) | ((destination & 0x7ffff) << 13)) >>> 0;
+      normHi = (normHi & ~0x11) | ((destination >>> 19) & 1) | (((destination >>> 20) & 1) << 4);
+      let outLo: number;
+      let outHi: number;
+      if (bitShift === 0) {
+        outLo = normLo;
+        outHi = normHi;
+      } else {
+        const lowMask = (1 << bitShift) - 1;
+        outLo = ((lo & lowMask) | (normLo << bitShift)) >>> 0;
+        outHi = ((normHi << bitShift) | (normLo >>> (32 - bitShift))) & 0xffff;
       }
+      buffer[bytePosition] = outLo & 0xff;
+      buffer[bytePosition + 1] = (outLo >>> 8) & 0xff;
+      buffer[bytePosition + 2] = (outLo >>> 16) & 0xff;
+      buffer[bytePosition + 3] = (outLo >>> 24) & 0xff;
+      buffer[bytePosition + 4] = outHi & 0xff;
+      buffer[bytePosition + 5] = (outHi >>> 8) & 0xff;
     }
   }
 }
