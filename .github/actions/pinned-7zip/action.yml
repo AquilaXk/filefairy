@@ -26,7 +26,8 @@ runs:
         SEVEN_ZIP_RELEASE: "2601"
         SEVEN_ZIP_SHA256_X64: 8ea0fc8a135e7b848e80a4116fe22dff56c8c4518dde1f43cce67f4e340b437a
         EXPORT_ENV: ${{ inputs.export-env }}
-      run: |
+      # SEVEN_ZIP_DIR is a fixed path under $RUNNER_TEMP (not untrusted input), safe to export to GITHUB_ENV.
+      run: | # zizmor: ignore[github-env]
         SEVEN_ZIP_DIR="${RUNNER_TEMP}/seven-zip"
         mkdir -p "${SEVEN_ZIP_DIR}"
         curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 \

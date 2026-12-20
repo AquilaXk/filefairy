@@ -612,6 +612,8 @@ describe('the verify gate with the quality job', () => {
         CODE_CHANGED: situation.code ?? 'true',
         BENCH_CHANGED: situation.benchChanged,
         CHANGES_RESULT: situation.changes ?? 'success',
+        WORKFLOW_LINT_RESULT: 'success',
+        PIN_DIGEST_RESULT: 'success',
         SHARP_LIBVIPS_RESULT: 'success',
         CHECKS_RESULT: situation.code === 'false' ? 'skipped' : 'success',
         TESTS_RESULT: situation.code === 'false' ? 'skipped' : 'success',

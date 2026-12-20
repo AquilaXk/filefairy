@@ -144,7 +144,7 @@ jobs:
     needs: [plan, shard]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read

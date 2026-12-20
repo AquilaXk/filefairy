@@ -129,6 +129,54 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "benchmark families: ${families:-none}; without bench rows: ${unmapped:-none}"
 
+  # Static security analysis of all GitHub Actions workflows and composite actions via pinned zizmor.
+  workflow-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Lint workflows and composite actions with zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: '1.33.1'
+          persona: regular
+          online-audits: false
+          strict-collection: true
+          advanced-security: false
+          annotations: true
+          config: .github/zizmor.yml
+
+  # Validates workflow invariants, timeout ceilings, and pin/digest formats across workflows, actions,
+  # container definitions, Dockerfiles, install scripts, and Python requirement locks.
+  pin-digest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Validate workflow invariants and pin-digest formats
+        run: |
+          node scripts/ci-workflow-check.mjs
+          node scripts/ci-pin-digest-check.mjs
+
   # Static gates that need no external tools: the anti-cheat scan, the code-smell ratchet, the linter and the production build (which
   # type-checks). They run in their own job so the tool install does not delay them.
   checks:
@@ -267,7 +315,7 @@ jobs:
     # and stall recovery (an in-process mock cannot execute Lua).
     services:
       redis:
-        image: redis:7-alpine
+        image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -342,7 +390,7 @@ jobs:
     needs: [changes, sharp-libvips]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -417,7 +465,7 @@ jobs:
     # and stall recovery (an in-process mock cannot execute Lua).
     services:
       redis:
-        image: redis:7-alpine
+        image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -907,7 +955,7 @@ jobs:
     needs: [changes, tests, conformance, integration]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -974,7 +1022,7 @@ jobs:
   # other skipped, cancelled or failed job fails the gate. Parity quality runs when a conversion family changed.
   verify:
     if: always()
-    needs: [changes, sharp-libvips, checks, tests, conformance, integration, coverage, container, parity-quality]
+    needs: [changes, workflow-lint, pin-digest, sharp-libvips, checks, tests, conformance, integration, coverage, container, parity-quality]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -983,6 +1031,8 @@ jobs:
           CODE_CHANGED: ${{ needs.changes.outputs.code }}
           BENCH_CHANGED: ${{ needs.changes.outputs.bench_changed }}
           CHANGES_RESULT: ${{ needs.changes.result }}
+          WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}
+          PIN_DIGEST_RESULT: ${{ needs.pin-digest.result }}
           SHARP_LIBVIPS_RESULT: ${{ needs.sharp-libvips.result }}
           CHECKS_RESULT: ${{ needs.checks.result }}
           TESTS_RESULT: ${{ needs.tests.result }}
@@ -993,9 +1043,9 @@ jobs:
           PARITY_QUALITY_RESULT: ${{ needs.parity-quality.result }}
         run: |
           echo "code changed: $CODE_CHANGED, conversion family changed: $BENCH_CHANGED"
-          echo "changes: $CHANGES_RESULT, sharp-libvips: $SHARP_LIBVIPS_RESULT, checks: $CHECKS_RESULT, tests: $TESTS_RESULT, conformance: $CONFORMANCE_RESULT, integration: $INTEGRATION_RESULT, coverage: $COVERAGE_RESULT, container: $CONTAINER_RESULT, parity quality: $PARITY_QUALITY_RESULT"
+          echo "changes: $CHANGES_RESULT, workflow-lint: $WORKFLOW_LINT_RESULT, pin-digest: $PIN_DIGEST_RESULT, sharp-libvips: $SHARP_LIBVIPS_RESULT, checks: $CHECKS_RESULT, tests: $TESTS_RESULT, conformance: $CONFORMANCE_RESULT, integration: $INTEGRATION_RESULT, coverage: $COVERAGE_RESULT, container: $CONTAINER_RESULT, parity quality: $PARITY_QUALITY_RESULT"
           failed=0
-          if [ "$CHANGES_RESULT" != success ] || [ "$SHARP_LIBVIPS_RESULT" != success ] || [ "$CONTAINER_RESULT" != success ]; then failed=1; fi
+          if [ "$CHANGES_RESULT" != success ] || [ "$WORKFLOW_LINT_RESULT" != success ] || [ "$PIN_DIGEST_RESULT" != success ] || [ "$SHARP_LIBVIPS_RESULT" != success ] || [ "$CONTAINER_RESULT" != success ]; then failed=1; fi
           # The expected result of the heavy jobs follows from the filter's verdict alone.
           case "$CODE_CHANGED" in
             true) expected=success ;;

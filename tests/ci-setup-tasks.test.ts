@@ -761,3 +761,51 @@ describe('main stops at the first step that fails', () => {
     expect(readFileSync(log, 'utf-8').trim().split('\n')).toEqual(STEPS);
   });
 });
+
+describe('split release-download cache directories', () => {
+  it.skipIf(skipUnless(NEEDS, canRunSetup))('uses CALIBRE_DOWNLOADS when set and falls back to RELEASE_DOWNLOADS when unset', () => {
+    const dir = scratch();
+    const bin = path.join(dir, 'bin');
+    const calibreDir = path.join(dir, 'calibre-only');
+    const sharedDir = path.join(dir, 'shared-downloads');
+    mkdirSync(bin);
+    mkdirSync(calibreDir);
+    mkdirSync(sharedDir);
+
+    const payload = 'stub-calibre-archive-split-cache';
+    const digest = createHash('sha256').update(payload).digest('hex');
+    const version = readFileSync(SCRIPT, 'utf-8').match(/^CALIBRE_VERSION=(.+)$/m)?.[1]?.trim();
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    writeFileSync(path.join(calibreDir, `calibre-${version}-x86_64.txz`), payload);
+
+    writeFileSync(path.join(bin, 'curl'), '#!/bin/sh\necho "curl should not run" >&2\nexit 99\n');
+    writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\nexit 0\n');
+    writeFileSync(path.join(bin, 'ebook-convert'), '#!/bin/sh\necho "ebook-convert 0.0"\n');
+    for (const name of ['curl', 'sudo', 'ebook-convert']) chmodSync(path.join(bin, name), 0o755);
+
+    const isolated = runSourced(
+      'configure; CALIBRE_SHA256="$TEST_SHA"; task_calibre',
+      {
+        S3_TEST_SERVER: 'false',
+        RELEASE_DOWNLOADS: sharedDir,
+        CALIBRE_DOWNLOADS: calibreDir,
+        TEST_SHA: digest,
+      },
+      bin
+    );
+    expect(isolated.status, isolated.stderr + isolated.stdout).toBe(0);
+
+    // Without CALIBRE_DOWNLOADS, task_calibre falls back to RELEASE_DOWNLOADS.
+    writeFileSync(path.join(sharedDir, `calibre-${version}-x86_64.txz`), payload);
+    const fallback = runSourced(
+      'configure; unset CALIBRE_DOWNLOADS; CALIBRE_SHA256="$TEST_SHA"; task_calibre',
+      {
+        S3_TEST_SERVER: 'false',
+        RELEASE_DOWNLOADS: sharedDir,
+        TEST_SHA: digest,
+      },
+      bin
+    );
+    expect(fallback.status, fallback.stderr + fallback.stdout).toBe(0);
+  });
+});

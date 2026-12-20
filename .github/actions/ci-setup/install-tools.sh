@@ -238,10 +238,11 @@ task_verapdf() {
 
 # EPUB outputs are checked by the EPUB validator; the archive is checked before anything in it runs.
 task_epubcheck() {
-  local archive dir
+  local archive dir dl_dir
   dir=/opt/epubcheck
-  mkdir -p "$RELEASE_DOWNLOADS"
-  archive="$RELEASE_DOWNLOADS/epubcheck-$EPUBCHECK_VERSION.zip"
+  dl_dir="${EPUBCHECK_DOWNLOADS:-$RELEASE_DOWNLOADS}"
+  mkdir -p "$dl_dir"
+  archive="$dl_dir/epubcheck-$EPUBCHECK_VERSION.zip"
   if ! echo "$EPUBCHECK_SHA256  $archive" | sha256sum -c --status - 2>/dev/null; then
     curl -fsSL --proto =https --proto-redir =https --retry 6 --retry-delay 10 -o "$archive" "https://github.com/w3c/epubcheck/releases/download/v$EPUBCHECK_VERSION/epubcheck-$EPUBCHECK_VERSION.zip" || { rm -f "$archive"; return 1; }
   fi
@@ -256,10 +257,11 @@ task_epubcheck() {
 # its own Python and Qt, so the system Python packages that the oracles install cannot shadow its libraries; it is checked
 # before anything in it runs.
 task_calibre() {
-  local archive dir attempt status started remaining attempt_max
+  local archive dir dl_dir attempt status started remaining attempt_max
   dir=/opt/calibre
-  mkdir -p "$RELEASE_DOWNLOADS"
-  archive="$RELEASE_DOWNLOADS/calibre-$CALIBRE_VERSION-x86_64.txz"
+  dl_dir="${CALIBRE_DOWNLOADS:-$RELEASE_DOWNLOADS}"
+  mkdir -p "$dl_dir"
+  archive="$dl_dir/calibre-$CALIBRE_VERSION-x86_64.txz"
   if ! echo "$CALIBRE_SHA256  $archive" | sha256sum -c --status - 2> /dev/null; then
     rm -f "$archive"
     started=$SECONDS
@@ -399,33 +401,37 @@ task_ghostxps() {
 # scripts/install-vtracer.sh, which checks both digests before the program runs and is the fallback. The release archive and licence text are kept in
 # $RELEASE_DOWNLOADS (cached by the action) and checked again on every use; the front-end build is not cached.
 task_vtracer() {
-  mkdir -p "$RELEASE_DOWNLOADS"
-  sudo VTRACER_DOWNLOADS="$RELEASE_DOWNLOADS" scripts/install-vtracer.sh /opt/vtracer || return 1
+  local dl_dir="${VTRACER_DOWNLOADS:-$RELEASE_DOWNLOADS}"
+  mkdir -p "$dl_dir"
+  sudo VTRACER_DOWNLOADS="$dl_dir" scripts/install-vtracer.sh /opt/vtracer || return 1
   sudo scripts/install-vtracer-pixels.sh /opt/vtracer-pixels
 }
 
 # PNG to PNG conversions are optimised by oxipng (MIT, a separate program): the release program pinned by SHA-256 with its licence text
-# in scripts/install-oxipng.sh, which checks both digests before the program runs. The archive is kept in $RELEASE_DOWNLOADS (cached by the
-# action) and checked again on every use.
+# in scripts/install-oxipng.sh, which checks both digests before the program runs. The archive is kept in $OXIPNG_DOWNLOADS (or $RELEASE_DOWNLOADS)
+# and checked again on every use.
 task_oxipng() {
-  mkdir -p "$RELEASE_DOWNLOADS"
-  sudo OXIPNG_DOWNLOADS="$RELEASE_DOWNLOADS" scripts/install-oxipng.sh /opt/oxipng
+  local dl_dir="${OXIPNG_DOWNLOADS:-$RELEASE_DOWNLOADS}"
+  mkdir -p "$dl_dir"
+  sudo OXIPNG_DOWNLOADS="$dl_dir" scripts/install-oxipng.sh /opt/oxipng
 }
 
 # Markdown, plain text and HTML to LaTeX and Markdown to reStructuredText are written by pandoc (GPL-2.0-or-later, a separate program): the
 # release program pinned by SHA-256 with its licence files in scripts/install-pandoc.sh, which checks every digest before the program runs. The
-# archive (39 MB) is kept in $RELEASE_DOWNLOADS (cached by the action) and checked again on every use.
+# archive (39 MB) is kept in $PANDOC_DOWNLOADS (or $RELEASE_DOWNLOADS) and checked again on every use.
 task_pandoc() {
-  mkdir -p "$RELEASE_DOWNLOADS"
-  sudo PANDOC_DOWNLOADS="$RELEASE_DOWNLOADS" scripts/install-pandoc.sh /opt/pandoc
+  local dl_dir="${PANDOC_DOWNLOADS:-$RELEASE_DOWNLOADS}"
+  mkdir -p "$dl_dir"
+  sudo PANDOC_DOWNLOADS="$dl_dir" scripts/install-pandoc.sh /opt/pandoc
 }
 
 # The video benchmark scores VMAF with the release program of libvmaf (BSD-2-Clause-Patent, a separate program, used for measuring only and
 # not part of the product image): pinned by SHA-256 with its licence text in scripts/install-vmaf.sh, which checks both digests before the
-# program runs. The archive is kept in $RELEASE_DOWNLOADS (cached by the action) and checked again on every use.
+# program runs. The archive is kept in $VMAF_DOWNLOADS (or $RELEASE_DOWNLOADS) and checked again on every use.
 task_vmaf() {
-  mkdir -p "$RELEASE_DOWNLOADS"
-  sudo VMAF_DOWNLOADS="$RELEASE_DOWNLOADS" scripts/install-vmaf.sh /opt/vmaf
+  local dl_dir="${VMAF_DOWNLOADS:-$RELEASE_DOWNLOADS}"
+  mkdir -p "$dl_dir"
+  sudo VMAF_DOWNLOADS="$dl_dir" scripts/install-vmaf.sh /opt/vmaf
 }
 
 # The palette of an indexed PNG is chosen by quantizr (MIT, a separate program of ours around the crate): built by scripts/install-quantizr-pixels.sh
@@ -473,8 +479,9 @@ task_cjpegli() {
 # by the action) and checked again on every use, so an outage of the model host does not stop a job that ran before. The suites of the engine fail,
 # and do not skip, when the models are missing under ORACLE_STRICT_MODE=1.
 task_onnxocr() {
-  mkdir -p "$RELEASE_DOWNLOADS"
-  sudo ONNX_OCR_DOWNLOADS="$RELEASE_DOWNLOADS" scripts/install-onnx-ocr-models.sh /opt/ocr-onnx
+  local dl_dir="${ONNX_OCR_DOWNLOADS:-$RELEASE_DOWNLOADS}"
+  mkdir -p "$dl_dir"
+  sudo ONNX_OCR_DOWNLOADS="$dl_dir" scripts/install-onnx-ocr-models.sh /opt/ocr-onnx
 }
 
 # Pulls the pinned image, trying a bounded number of times: anonymous registry pulls are rate limited.

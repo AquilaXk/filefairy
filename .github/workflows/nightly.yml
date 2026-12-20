@@ -642,7 +642,7 @@ jobs:
   licenses:
     if: inputs.ab_base_ref == ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -915,7 +915,7 @@ jobs:
     needs: [realworld]
     if: always() && inputs.ab_base_ref == ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository

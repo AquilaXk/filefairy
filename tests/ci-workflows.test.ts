@@ -59,6 +59,7 @@ const regressionText = read(path.join(WORKFLOWS, 'regression-corpus.yml'));
 const uptimeText = read(path.join(WORKFLOWS, 'uptime.yml'));
 const docsText = read(path.join(WORKFLOWS, 'deploy-docs.yml'));
 const probeText = read(path.join(WORKFLOWS, 'production-probe.yml'));
+const rerunText = read(path.join(WORKFLOWS, 'rerun-unacquired.yml'));
 const setupText = read(SETUP_ACTION);
 const TEST_SAMPLES_ACTION = './.github/actions/test-samples';
 const testSamples = parse(read(path.join(ROOT, '.github', 'actions', 'test-samples', 'action.yml'))) as { runs: { steps: Step[] } };
@@ -74,6 +75,7 @@ const regression = parse(regressionText) as Workflow;
 const uptimeWorkflow = parse(uptimeText) as Workflow;
 const docsWorkflow = parse(docsText) as Workflow & { on: { push: { branches: string[]; paths: string[] } } };
 const probeWorkflow = parse(probeText) as Workflow;
+const rerunWorkflow = parse(rerunText) as Workflow;
 const setup = parse(setupText) as { inputs?: Record<string, { default?: string; required?: boolean }>; runs: { steps: Step[] } };
 
 /** The longest a job may be allowed to run: a hung job must not hold a runner for hours. */
@@ -115,6 +117,7 @@ describe.each([
   ['e2e-browser.yml', e2e, MAX_JOB_TIMEOUT_MINUTES],
   ['nightly.yml', nightly, MAX_JOB_TIMEOUT_MINUTES],
   ['regression-corpus.yml', regression, MAX_REGRESSION_JOB_TIMEOUT_MINUTES],
+  ['rerun-unacquired.yml', rerunWorkflow, MAX_JOB_TIMEOUT_MINUTES],
 ])('jobs of %s', (_name, workflow, maxTimeoutMinutes) => {
   it('has a timeout-minutes on every job that runs steps (a job that calls a workflow gets its limit from the called one)', () => {
     for (const [name, job] of Object.entries(workflow.jobs)) {
@@ -659,6 +662,7 @@ describe('third-party actions', () => {
     ...stepsOf(uptimeWorkflow).map(({ job, step }) => ({ where: `uptime.yml ${job}`, uses: step.uses })),
     ...stepsOf(docsWorkflow).map(({ job, step }) => ({ where: `deploy-docs.yml ${job}`, uses: step.uses })),
     ...stepsOf(probeWorkflow).map(({ job, step }) => ({ where: `production-probe.yml ${job}`, uses: step.uses })),
+    ...stepsOf(rerunWorkflow).map(({ job, step }) => ({ where: `rerun-unacquired.yml ${job}`, uses: step.uses })),
     ...setup.runs.steps.map((step) => ({ where: 'ci-setup', uses: step.uses })),
   ].filter((entry): entry is { where: string; uses: string } => typeof entry.uses === 'string' && !entry.uses.startsWith('./'));
 
@@ -672,7 +676,7 @@ describe('third-party actions', () => {
   });
 
   it('carry the version they pin in a comment', () => {
-    for (const text of [ciText, e2eText, nightlyText, regressionText, uptimeText, docsText, probeText, setupText]) {
+    for (const text of [ciText, e2eText, nightlyText, regressionText, uptimeText, docsText, probeText, rerunText, setupText]) {
       const pinned = text.split('\n').map((line) => line.trim().replace(/^- /, '')).filter((line) => line.startsWith('uses:') && !line.startsWith('uses: ./'));
       expect(pinned.length).toBeGreaterThan(0);
       for (const line of pinned) expect(line).toMatch(SHA_PINNED_COMMENT);
@@ -690,9 +694,9 @@ describe('the runner image of every workflow job', () => {
       return Object.entries(workflow.jobs).map(([id, job]) => ({ where: `${file} ${id}`, job }));
     });
 
-  it('reads every job of every workflow file: 38 on a runner and 3 that call a reusable workflow', () => {
-    expect(jobs).toHaveLength(41);
-    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(38);
+  it('reads every job of every workflow file: 41 on a runner and 3 that call a reusable workflow', () => {
+    expect(jobs).toHaveLength(44);
+    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(41);
     expect(jobs.filter(({ job }) => job.uses !== undefined)).toHaveLength(3);
   });
 
@@ -780,6 +784,46 @@ describe('the tool setup', () => {
     expect(task, 'the download runs as the runner user, so the cache can save the directory').not.toMatch(/sudo python3 -m pip download/);
     expect(task, 'no install path reaches the network').not.toContain('--no-cache-dir');
     expect(task.match(/pip install/g)).toHaveLength(1);
+  });
+
+  it('splits release-download tool caches by tool with isolated paths and pin keys (no monolithic cache or stale restore-keys)', () => {
+    const caches = setup.runs.steps.filter((step) => step.uses?.startsWith('actions/cache@'));
+    expect(caches.some((step) => String(step.with?.key ?? '').startsWith('release-downloads-'))).toBe(false);
+
+    const byName = (name: string): Step => {
+      const found = setup.runs.steps.find((step) => step.name === name);
+      if (!found) throw new Error(`missing step ${name}`);
+      return found;
+    };
+
+    const pins = byName('Compute release download cache keys');
+    expect(pins.id).toBe('release-pins');
+    expect(pins.run).toContain('CALIBRE_(VERSION|SHA256)=');
+    expect(pins.run).toContain('EPUBCHECK_(VERSION|SHA256)=');
+
+    const expectedCaches: Array<[string, string, string]> = [
+      ['Restore the cached calibre download', '${{ runner.temp }}/release-downloads/calibre', 'calibre-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.release-pins.outputs.calibre }}'],
+      ['Restore the cached EPUBCheck download', '${{ runner.temp }}/release-downloads/epubcheck', 'epubcheck-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.release-pins.outputs.epubcheck }}'],
+      ['Restore the cached ONNX OCR downloads', '${{ runner.temp }}/release-downloads/onnx-ocr', "onnx-ocr-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-onnx-ocr-models.sh') }}"],
+      ['Restore the cached pandoc download', '${{ runner.temp }}/release-downloads/pandoc', "pandoc-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-pandoc.sh') }}"],
+      ['Restore the cached CLI release downloads', '${{ runner.temp }}/release-downloads/cli', "cli-release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-vtracer.sh', 'scripts/install-oxipng.sh', 'scripts/install-vmaf.sh') }}"],
+    ];
+    for (const [name, expectedPath, expectedKey] of expectedCaches) {
+      const step = byName(name);
+      expect(step.uses, name).toMatch(/^actions\/cache@[0-9a-f]{40}$/);
+      expect(step.with?.path, name).toBe(expectedPath);
+      expect(step.with?.key, name).toBe(expectedKey);
+      expect(step.with?.['restore-keys'], name).toBeUndefined();
+    }
+
+    const install = byName('Install the tools and start the S3 test server');
+    expect(install.env?.CALIBRE_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/calibre');
+    expect(install.env?.EPUBCHECK_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/epubcheck');
+    expect(install.env?.ONNX_OCR_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/onnx-ocr');
+    expect(install.env?.PANDOC_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/pandoc');
+    expect(install.env?.VTRACER_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/cli');
+    expect(install.env?.OXIPNG_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/cli');
+    expect(install.env?.VMAF_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/cli');
   });
 
   it('keeps the unprivileged user namespace step first', () => {
@@ -1013,12 +1057,12 @@ describe('the verify gate of ci.yml', () => {
   const bash = spawnSync('bash', ['--version'], { encoding: 'utf-8' });
   const script = stepRun(ci, 'verify', 'Require every job to pass, or to be skipped for a documentation-only change');
 
-  type JobName = 'changes' | 'sharp-libvips' | 'checks' | 'tests' | 'conformance' | 'integration' | 'coverage' | 'container';
+  type JobName = 'changes' | 'workflow-lint' | 'pin-digest' | 'sharp-libvips' | 'checks' | 'tests' | 'conformance' | 'integration' | 'coverage' | 'container';
   /** A pull request that changes no conversion family: the parity jobs are skipped (quality) or say there is nothing to measure (speed). */
   const NO_BENCH = { EVENT_NAME: 'pull_request', BENCH_CHANGED: 'false', HAS_AUTOMERGE_LABEL: 'false', PARITY_QUALITY_RESULT: 'skipped', PARITY_SPEED_RESULT: 'success' };
 
   function gate(code: string, results: Partial<Record<JobName, string>>, parity: Record<string, string> = NO_BENCH): number {
-    const all = { changes: 'success', 'sharp-libvips': 'success', checks: 'success', tests: 'success', conformance: 'success', integration: 'success', coverage: 'success', container: 'success', ...results };
+    const all = { changes: 'success', 'workflow-lint': 'success', 'pin-digest': 'success', 'sharp-libvips': 'success', checks: 'success', tests: 'success', conformance: 'success', integration: 'success', coverage: 'success', container: 'success', ...results };
     const result = spawnSync('bash', ['-c', script], {
       encoding: 'utf-8',
       env: {
@@ -1026,6 +1070,8 @@ describe('the verify gate of ci.yml', () => {
         ...parity,
         CODE_CHANGED: code,
         CHANGES_RESULT: all.changes,
+        WORKFLOW_LINT_RESULT: all['workflow-lint'],
+        PIN_DIGEST_RESULT: all['pin-digest'],
         SHARP_LIBVIPS_RESULT: all['sharp-libvips'],
         CHECKS_RESULT: all.checks,
         TESTS_RESULT: all.tests,
@@ -1061,10 +1107,12 @@ describe('the verify gate of ci.yml', () => {
 
   it.skipIf(skipUnless('bash', bash.status === 0))('fails on any failed or cancelled job', () => {
     for (const result of ['failure', 'cancelled']) {
-      for (const job of ['checks', 'tests', 'conformance', 'integration', 'coverage', 'container', 'changes', 'sharp-libvips'] as const) {
+      for (const job of ['checks', 'tests', 'conformance', 'integration', 'coverage', 'container', 'changes', 'workflow-lint', 'pin-digest', 'sharp-libvips'] as const) {
         expect(gate('true', { [job]: result }), `${job} ${result}`).toBe(1);
       }
     }
+    expect(gate('false', { ...skippedHeavy, 'workflow-lint': 'failure' })).toBe(1);
+    expect(gate('false', { ...skippedHeavy, 'pin-digest': 'failure' })).toBe(1);
     expect(gate('false', { ...skippedHeavy, container: 'failure' })).toBe(1);
     expect(gate('false', { ...skippedHeavy, 'sharp-libvips': 'failure' })).toBe(1);
   });

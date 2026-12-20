@@ -1,0 +1,17 @@
+# zizmor static security analysis policy for GitHub Actions workflows and composite actions.
+# Every suppression is narrowly scoped and justified by repository invariants.
+rules:
+  # Local composite actions and reusable workflows are validated as `./.github/...`
+  # by scripts/ci-workflow-check.mjs and tests/ci-workflows.test.ts.
+  self-repository:
+    disable: true
+  # Several CI, nightly, and deploy jobs run `git fetch origin ...` after checkout; newly added
+  # lint/gate/rerun jobs and deploy-docs.yml set `persist-credentials: false` directly.
+  artipacked:
+    disable: true
+  # rerun-unacquired.yml only triggers on same-repository runs, checks out only the default
+  # branch helper script (never PR head or artifacts), and calls rerun-failed-jobs when
+  # runner acquisition failed before any step executed.
+  dangerous-triggers:
+    ignore:
+      - rerun-unacquired.yml:7

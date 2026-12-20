@@ -82,16 +82,55 @@ runs:
         path: /opt/verapdf
         key: verapdf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-verapdf.sh') }}
 
-    # The calibre, EPUB validator and vtracer release archives and the ONNX OCR models, kept as downloaded and checked against their pinned SHA-256 on every
-    # use, so a slow or failed release download (calibre is about 250 MB) does not stop the jobs. The pins are in
-    # install-tools.sh, scripts/install-vtracer.sh, scripts/install-oxipng.sh, scripts/install-pandoc.sh, scripts/install-vmaf.sh and scripts/install-onnx-ocr-models.sh, so their hashes are the key.
-    - name: Restore the cached release downloads
+    # Split release downloads by tool so unrelated edits to install-tools.sh or a single tool bump
+    # never invalidate or bloat the 250 MB calibre archive, 50 MB ONNX OCR models, 39 MB pandoc
+    # archive, or 30 MB EPUBCheck archive. Every file is verified against its pinned SHA-256 on use.
+    - name: Compute release download cache keys
+      id: release-pins
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        calibre_pins="$(grep -E '^CALIBRE_(VERSION|SHA256)=' "$ACTION_PATH/install-tools.sh" | LC_ALL=C sort)"
+        epubcheck_pins="$(grep -E '^EPUBCHECK_(VERSION|SHA256)=' "$ACTION_PATH/install-tools.sh" | LC_ALL=C sort)"
+        [ "$(printf '%s\n' "$calibre_pins" | wc -l)" -eq 2 ] || { echo "expected 2 CALIBRE pin lines" >&2; exit 1; }
+        [ "$(printf '%s\n' "$epubcheck_pins" | wc -l)" -eq 2 ] || { echo "expected 2 EPUBCHECK pin lines" >&2; exit 1; }
+        calibre_hash="$(printf '%s\n' "$calibre_pins" | sha256sum | cut -c1-16)"
+        epubcheck_hash="$(printf '%s\n' "$epubcheck_pins" | sha256sum | cut -c1-16)"
+        {
+          echo "calibre=${calibre_hash}"
+          echo "epubcheck=${epubcheck_hash}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore the cached calibre download
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
-        path: ${{ runner.temp }}/release-downloads
-        key: release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/ci-setup/install-tools.sh', 'scripts/install-vtracer.sh', 'scripts/install-oxipng.sh', 'scripts/install-pandoc.sh', 'scripts/install-vmaf.sh', 'scripts/install-onnx-ocr-models.sh') }}
-        # Every file inside release-downloads is verified against its pinned SHA-256 on every use, so an older cache seeds a new key.
-        restore-keys: release-downloads-${{ runner.os }}-${{ runner.arch }}-
+        path: ${{ runner.temp }}/release-downloads/calibre
+        key: calibre-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.release-pins.outputs.calibre }}
+
+    - name: Restore the cached EPUBCheck download
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/release-downloads/epubcheck
+        key: epubcheck-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.release-pins.outputs.epubcheck }}
+
+    - name: Restore the cached ONNX OCR downloads
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/release-downloads/onnx-ocr
+        key: onnx-ocr-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-onnx-ocr-models.sh') }}
+
+    - name: Restore the cached pandoc download
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/release-downloads/pandoc
+        key: pandoc-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-pandoc.sh') }}
+
+    - name: Restore the cached CLI release downloads
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/release-downloads/cli
+        key: cli-release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-vtracer.sh', 'scripts/install-oxipng.sh', 'scripts/install-vmaf.sh') }}
 
     # The DWG reader is built from the release archive pinned in scripts/install-libredwg.sh, so its hash is the key.
     - name: Prepare the DWG reader directory
@@ -241,6 +280,13 @@ runs:
         LIBREOFFICE_SUITE: ${{ inputs.libreoffice }}
         LIBREOFFICE_CACHE_HIT: ${{ steps.libreoffice-cache.outputs.cache-hit }}
         RELEASE_DOWNLOADS: ${{ runner.temp }}/release-downloads
+        CALIBRE_DOWNLOADS: ${{ runner.temp }}/release-downloads/calibre
+        EPUBCHECK_DOWNLOADS: ${{ runner.temp }}/release-downloads/epubcheck
+        ONNX_OCR_DOWNLOADS: ${{ runner.temp }}/release-downloads/onnx-ocr
+        PANDOC_DOWNLOADS: ${{ runner.temp }}/release-downloads/pandoc
+        VTRACER_DOWNLOADS: ${{ runner.temp }}/release-downloads/cli
+        OXIPNG_DOWNLOADS: ${{ runner.temp }}/release-downloads/cli
+        VMAF_DOWNLOADS: ${{ runner.temp }}/release-downloads/cli
         S3_TEST_SERVER: ${{ inputs.s3-test-server }}
         S3_IMAGE_CACHE_DIR: ${{ runner.temp }}/s3-test-server-image
       run: bash "$ACTION_PATH/install-tools.sh"

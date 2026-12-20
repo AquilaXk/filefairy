@@ -7,7 +7,34 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PINNED = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const IMAGE_DIGEST = /^(?:[a-z0-9.-]+(?::\d+)?\/)?[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$/;
 const ALLOWED_RUNNERS = /^(ubuntu-24\.04|ubuntu-24\.04-arm)$/;
+const DEFAULT_MAX_JOB_TIMEOUT_MINUTES = 60;
+const LIGHTWEIGHT_MAX_JOB_TIMEOUT_MINUTES = 10;
+const LIGHTWEIGHT_JOBS = new Set([
+  'ci.yml:changes',
+  'ci.yml:workflow-lint',
+  'ci.yml:pin-digest',
+  'ci.yml:verify',
+  'deploy-docs.yml:deploy',
+  'deploy-oci.yml:gate',
+  'deploy-oci.yml:purge-edge-cache',
+  'nightly.yml:licenses',
+  'nightly.yml:libreoffice-backports',
+  'nightly.yml:realworld-gate',
+  'regression-corpus.yml:plan',
+  'regression-corpus.yml:gate',
+  'rerun-unacquired.yml:rerun',
+  'soak-test.yml:plan',
+  'uptime.yml:probe',
+]);
+const LONG_RUNNING_JOB_MAX_TIMEOUT_MINUTES = {
+  'deploy-oci.yml:build': 120,
+  'deploy-oci.yml:promote': 105,
+  'regression-corpus.yml:shard': 90,
+  'production-probe.yml:probe': 180,
+  'soak-test.yml:endurance-soak': 340,
+};
 
 function isMapping(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -34,12 +61,14 @@ function readYamlWithPackage(files) {
 
 function readYamlWithRuby(files) {
   const script = [
+    'require "date"',
     'require "yaml"',
     'require "json"',
     'result = {}',
     'ARGV.each do |file|',
     '  begin',
-    '    result[file] = { "ok" => true, "doc" => YAML.load_file(file) }',
+    '    doc = YAML.respond_to?(:safe_load_file) ? YAML.safe_load_file(file, aliases: true, permitted_classes: [Date, Time]) : YAML.load_file(file)',
+    '    result[file] = { "ok" => true, "doc" => doc }',
     '  rescue StandardError => error',
     '    result[file] = { "ok" => false, "error" => error.message }',
     '  end',
@@ -204,9 +233,28 @@ function checkWorkflow(root, file, raw, errors) {
       continue;
     }
     checkRunner(file, job, name, errors);
+    const workflowKey = `${path.basename(file)}:${name}`;
+    const maxTimeout = LIGHTWEIGHT_JOBS.has(workflowKey)
+      ? LIGHTWEIGHT_MAX_JOB_TIMEOUT_MINUTES
+      : (LONG_RUNNING_JOB_MAX_TIMEOUT_MINUTES[workflowKey] ?? DEFAULT_MAX_JOB_TIMEOUT_MINUTES);
     const timeout = job['timeout-minutes'];
-    if (!Number.isInteger(timeout) || timeout <= 0 || timeout > 360) {
-      errors.push(`${file}: job ${name}: timeout-minutes must be an integer from 1 to 360, got ${JSON.stringify(timeout)}`);
+    if (!Number.isInteger(timeout) || timeout <= 0 || timeout > maxTimeout) {
+      errors.push(`${file}: job ${name}: timeout-minutes must be an integer from 1 to ${maxTimeout}, got ${JSON.stringify(timeout)}`);
+    }
+    if (isMapping(job.services)) {
+      for (const [svcName, svc] of Object.entries(job.services)) {
+        if (!isMapping(svc) || typeof svc.image !== 'string' || !IMAGE_DIGEST.test(svc.image)) {
+          errors.push(`${file}: job ${name} service ${svcName}: image must be pinned by @sha256 digest, got ${JSON.stringify(isMapping(svc) ? svc.image : svc)}`);
+        }
+      }
+    }
+    if (job.container !== undefined) {
+      const containerImage = typeof job.container === 'string'
+        ? job.container
+        : (isMapping(job.container) ? job.container.image : undefined);
+      if (typeof containerImage !== 'string' || !IMAGE_DIGEST.test(containerImage)) {
+        errors.push(`${file}: job ${name} container: image must be pinned by @sha256 digest, got ${JSON.stringify(containerImage ?? job.container)}`);
+      }
     }
     checkSteps(root, file, job.steps, `job ${name}`, errors);
   }
