@@ -2,7 +2,7 @@ import { LEGAL_DOCUMENTS } from '../../legal/documents';
 import { getAppOrigin } from '../../auth/oauth';
 import { components } from './components';
 import { webhookEvents } from './events';
-import { normalizePublicOpenApiDocument } from './normalize';
+import { normalizeOpenApiDocument, normalizePublicOpenApiDocument } from './normalize';
 import { PLAN_FILE_LIMITS_PLACEHOLDER, planFileLimitsText } from './shared';
 import { automationPaths } from './paths/automation';
 import { billingPaths } from './paths/billing';
@@ -95,8 +95,11 @@ function getCachedOpenApiBundle(): CachedOpenApiBundle {
   }
 
   const raw = createRawOpenApiDocument(origin);
-  const fullJson = JSON.stringify(raw).replaceAll(PLAN_FILE_LIMITS_PLACEHOLDER, limitsText);
-  const fullDoc = JSON.parse(fullJson) as ReturnType<typeof createRawOpenApiDocument>;
+  const interpolated = JSON.parse(
+    JSON.stringify(raw).replaceAll(PLAN_FILE_LIMITS_PLACEHOLDER, limitsText),
+  ) as ReturnType<typeof createRawOpenApiDocument>;
+  const fullDoc = normalizeOpenApiDocument(interpolated);
+  const fullJson = JSON.stringify(fullDoc);
   const bundle: CachedOpenApiBundle = { fullDoc, fullJson };
 
   if (openApiBundleCache.size >= MAX_CACHED_OPENAPI_ENTRIES) {
@@ -108,23 +111,23 @@ function getCachedOpenApiBundle(): CachedOpenApiBundle {
 }
 
 /**
- * Builds the OpenAPI 3.1 document, the single source for API reference docs and SDKs. `info.termsOfService` must be an absolute
- * URL (OpenAPI 3.1, Info Object), so it is resolved against the configured public origin, never the request's Host. The plan limits in
- * the descriptions are written when the document is built, so they follow the server's configuration (`planFileLimitsText`).
+ * Builds the normalized, self-contained full OpenAPI 3.1 document served at `/api/openapi.json` (including
+ * `x-internal` operations). `info.termsOfService` must be an absolute URL (OpenAPI 3.1, Info Object), so it
+ * is resolved against the configured public origin, never the request's Host. The plan limits in the
+ * descriptions are written when the document is built, so they follow the server's configuration (`planFileLimitsText`).
  */
 export function buildOpenApiDocument() {
   return getCachedOpenApiBundle().fullDoc;
 }
 
-/** Returns the memoized JSON string for the full OpenAPI 3.1 document. */
+/** Returns the memoized JSON string for the normalized full OpenAPI 3.1 document. */
 export function buildOpenApiJson(): string {
   return getCachedOpenApiBundle().fullJson;
 }
 
 /**
  * Returns the public-only, self-contained OpenAPI 3.1 document served at `/api/v1/openapi.json` and
- * `/api/v1/openapi`: strips `x-internal: true` operations, localizes external `$id` `$ref`s into
- * `#/components/schemas/*`, hoists colliding `ConversionOptions` inline enums, and drops header `const` literals.
+ * `/api/v1/openapi`: strips `x-internal: true` operations from the normalized full document.
  */
 export function buildPublicOpenApiDocument() {
   const bundle = getCachedOpenApiBundle();

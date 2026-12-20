@@ -1,3 +1,5 @@
+import { readConfigVar } from '../config';
+
 /**
  * Storage Streaming & Memory Boundary Errors and Constants.
  * Enforces zero-heap memory limits and fail-closed storage access.
@@ -6,14 +8,7 @@
 export const DEFAULT_MAX_IN_MEMORY_BYTES = 512 * 1024 * 1024; // 512 MiB
 
 export function getMaxInMemoryBytes(): number {
-  const envVal = process.env.MAX_IN_MEMORY_BYTES;
-  if (envVal) {
-    const parsed = Number.parseInt(envVal, 10);
-    if (!Number.isNaN(parsed) && parsed > 0) {
-      return parsed;
-    }
-  }
-  return DEFAULT_MAX_IN_MEMORY_BYTES;
+  return readConfigVar('MAX_IN_MEMORY_BYTES');
 }
 
 export class PayloadTooLargeForMemoryError extends Error {

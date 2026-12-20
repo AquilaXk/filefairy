@@ -1,4 +1,5 @@
 import { Queue, Worker, Job, createQueueEngine, DEFAULT_QUEUE_KEY_PREFIX, IQueueEngine, WorkerOptions, type JobState, type UserJobsOptions } from './bullmq-engine';
+import { readConfigVar } from '../config';
 import type { ConversionJobData, ConversionJobResult, ResourceClass } from '../types';
 import { storageProvider } from '../storage';
 import { releaseResultHold } from '../storage/retention-service';
@@ -749,7 +750,7 @@ export function getConversionWorker(): Worker<ConversionJobData, ConversionJobRe
 }
 
 // Auto-start worker ONLY when explicitly enabled via environment variable
-if (process.env.EASYCONVERT_WORKER_ENABLED === 'true') {
+if (readConfigVar('EASYCONVERT_WORKER_ENABLED')) {
   startConversionWorker();
 }
 

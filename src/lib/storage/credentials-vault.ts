@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { MAX_STORAGE_CREDENTIALS_PER_ACCOUNT } from '../api/field-limits';
+import { ConfigurationError, readConfigVar } from '../config';
+import { currentEnv } from '../config/env-parse';
 import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
 import { isClusterRedis, scanClusterSafe } from '../redis/cluster-ops';
 import { pipelineReplies } from '../redis/pipeline-replies';
@@ -253,14 +255,27 @@ function deriveDevVaultKey(): Buffer {
   return crypto.createHash('sha256').update(DEV_VAULT_MASTER_KEY_SALT).digest();
 }
 
+function readOptionalVaultSecret(
+  name: 'STORAGE_VAULT_KEY' | 'KEY_ENCRYPTION_KEY' | 'JWT_SECRET'
+): string | undefined {
+  try {
+    // Pass a single-key non-production env slice so legacy vault keys shorter than 32 bytes remain
+    // readable in production while still enforcing MAX_SECRET_BYTES; write-side length is enforced in resolveVaultSealingKey().
+    return readConfigVar(name, { [name]: currentEnv()[name] });
+  } catch (error) {
+    if (error instanceof ConfigurationError) return undefined;
+    throw error;
+  }
+}
+
 /** The key new credentials are sealed under, or null when production has no valid `STORAGE_VAULT_KEY`. */
 function resolveVaultSealingKey(): Buffer | null {
-  const vaultKey = process.env.STORAGE_VAULT_KEY?.trim();
-  if (process.env.NODE_ENV === 'production') {
+  const vaultKey = readOptionalVaultSecret('STORAGE_VAULT_KEY')?.trim();
+  if (readConfigVar('NODE_ENV') === 'production') {
     return vaultKey && vaultKey.length >= MIN_PRODUCTION_SEALING_KEY_LENGTH ? deriveVaultKey(vaultKey) : null;
   }
 
-  const secret = vaultKey || process.env.KEY_ENCRYPTION_KEY?.trim() || process.env.JWT_SECRET?.trim();
+  const secret = vaultKey || readOptionalVaultSecret('KEY_ENCRYPTION_KEY')?.trim() || readOptionalVaultSecret('JWT_SECRET')?.trim();
   return secret ? deriveVaultKey(secret) : deriveDevVaultKey();
 }
 
@@ -281,10 +296,14 @@ function buildVaultDecryptionCandidates(): { keys: Buffer[]; hasSealingKey: bool
   const sealingKey = resolveVaultSealingKey();
   const derived: Buffer[] = [
     ...(sealingKey === null ? [] : [sealingKey]),
-    ...[process.env.STORAGE_VAULT_KEY, process.env.KEY_ENCRYPTION_KEY, process.env.JWT_SECRET]
+    ...[
+      readOptionalVaultSecret('STORAGE_VAULT_KEY'),
+      readOptionalVaultSecret('KEY_ENCRYPTION_KEY'),
+      readOptionalVaultSecret('JWT_SECRET'),
+    ]
       .flatMap(secretForms)
       .map(deriveVaultKey),
-    ...(process.env.NODE_ENV !== 'production' ? [deriveDevVaultKey()] : []),
+    ...(readConfigVar('NODE_ENV') !== 'production' ? [deriveDevVaultKey()] : []),
   ];
 
   const seen = new Set<string>();

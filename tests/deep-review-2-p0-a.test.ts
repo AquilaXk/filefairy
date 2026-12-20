@@ -7,6 +7,7 @@ import { POST as postV1Jobs } from '../src/app/api/v1/jobs/route';
 import { POST as postV1Convert } from '../src/app/api/v1/convert/route';
 import { POST as postConvert } from '../src/app/api/convert/route';
 import { GET as waitV1Job } from '../src/app/api/v1/jobs/[id]/wait/route';
+import { GET as getFullOpenApiJson } from '../src/app/api/openapi.json/route';
 import { GET as getPublicOpenApiJson } from '../src/app/api/v1/openapi.json/route';
 import { POST as postMultipart } from '../src/app/api/storage/multipart/route';
 import { runCli } from '../sdk/cli/src/cli.mjs';
@@ -245,7 +246,31 @@ describe('Deep Review 2 — P0-01..P0-09 fixes', () => {
     });
   });
 
-  describe('P0-03: live /api/v1/openapi.json is self-contained and normalized', () => {
+  describe('P0-03: live /api/openapi.json and /api/v1/openapi.json are self-contained and normalized', () => {
+    it('serves normalized full /api/openapi.json (zero easyconvert.local/$id, hoisted enums, no header const, retains x-internal)', async () => {
+      const res = await getFullOpenApiJson();
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain('easyconvert.local');
+      expect(text).not.toContain('"$id"');
+
+      const doc = JSON.parse(text) as {
+        paths: Record<string, Record<string, { 'x-internal'?: boolean; parameters?: Array<{ in?: string; schema?: { const?: unknown } }> }>>;
+        components: { schemas: Record<string, { properties?: Record<string, unknown> }> };
+      };
+      expect(doc.components.schemas.AudioChannels).toBeDefined();
+      expect(doc.components.schemas.ChannelsOfAudio).toBeDefined();
+      expect(doc.components.schemas.AutocadVersion).toBeDefined();
+      expect(Object.keys(doc.paths)).toContain('/api/auth/login');
+      expect(doc.paths['/api/auth/login'].post?.['x-internal']).toBe(true);
+
+      const headers = Object.values(doc.paths)
+        .flatMap((item) => Object.values(item))
+        .flatMap((op) => op.parameters ?? [])
+        .filter((p) => p.in === 'header');
+      expect(headers.some((h) => h.schema?.const !== undefined)).toBe(false);
+    });
+
     it('serves zero easyconvert.local refs, zero $id, hoisted ConversionOptions enums, no header const, and matches SDK normalization', async () => {
       const res = await getPublicOpenApiJson();
       expect(res.status).toBe(200);

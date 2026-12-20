@@ -37,7 +37,7 @@ import { rethrowSandboxUnavailable, SandboxedProcessError } from './sandbox';
 import { createConversionResult, getMimeType, handOffOutput, preserveOutput, resolveInputContext, withSandboxDir, writeOutputSegments } from './worker-output';
 import { safeOutputStem } from '../lib/conversions/page-range';
 import type { WorkerConversionResult, WorkerEngineOptions, WorkerVfsPayload } from './worker-types';
-import { BINARY_PATHS, resolveBinary, validateFormat } from './engines-binary';
+import { resolveBinaryFor, validateFormat } from './engines-binary';
 function get7zArchiveType(format: string): string | null {
   switch (format.toLowerCase()) {
     case '7z':
@@ -280,7 +280,7 @@ export async function convertWithNative7z(
     return null;
   }
 
-  const p7zBin = resolveBinary(BINARY_PATHS.p7zip, process.env.P7ZIP_PATH);
+  const p7zBin = resolveBinaryFor('p7zip');
   if (!p7zBin) {
     if (options.password) {
       throw new ArchiveEncryptionUnavailableError(

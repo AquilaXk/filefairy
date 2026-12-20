@@ -1,5 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { CONFIG_SCHEMA, readConfigVar, type ConfigName } from '../../config';
+import { currentEnv } from '../../config/env-parse';
+
+const REGISTERED_CONFIG_NAMES: ReadonlySet<string> = new Set(CONFIG_SCHEMA.map((spec) => spec.name));
 
 /**
  * Safely resolves an executable binary path by checking:
@@ -12,8 +16,11 @@ export function resolveBinaryPath(
   candidates: string[],
   binName: string
 ): string | null {
-  const custom = process.env[envVarName];
-  if (custom !== undefined) {
+  const env = currentEnv();
+  if (env[envVarName] !== undefined) {
+    const custom = REGISTERED_CONFIG_NAMES.has(envVarName)
+      ? (readConfigVar(envVarName as ConfigName) as string | undefined)
+      : env[envVarName];
     return custom && fs.existsSync(custom) ? custom : null;
   }
   for (const candidate of candidates) {
@@ -21,7 +28,7 @@ export function resolveBinaryPath(
       return candidate;
     }
   }
-  const envPath = process.env.PATH || '';
+  const envPath = readConfigVar('PATH') || '';
   const dirs = envPath.split(path.delimiter);
   for (const dir of dirs) {
     if (!dir) continue;

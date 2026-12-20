@@ -1,5 +1,6 @@
 import os from 'node:os';
 import { redisKeyStore } from '../api-keys/redis-key-store';
+import { readConfigVar } from '../config';
 import { ENGINE_IDS, ENGINE_NAMES, isEngineId, type EngineId } from '../conversions/engine-ids';
 import { isClusterRedis } from '../redis/cluster-ops';
 import { QueueUnavailableError } from '../types';
@@ -100,8 +101,8 @@ export function isQueueOnlyWebMode(
 }
 
 function workerStaleWindowMs(): number {
-  const parsed = Number(process.env.WORKER_HEARTBEAT_MAX_STALE_MS);
-  return Number.isInteger(parsed) && parsed >= 5_000 ? parsed : DEFAULT_WORKER_STALE_MS;
+  const parsed = readConfigVar('WORKER_HEARTBEAT_MAX_STALE_MS');
+  return parsed >= 5_000 ? parsed : DEFAULT_WORKER_STALE_MS;
 }
 
 function liveWorkersKey(): string {
@@ -543,7 +544,7 @@ export async function hasLiveQueueWorker(now: number = Date.now(), queueName?: s
   if (queueName !== undefined) {
     return hasLiveQueueWorkerForQueueInternal(queueName, now);
   }
-  if (localLiveWorkers.size > 0 || process.env.EASYCONVERT_WORKER_ENABLED === 'true') {
+  if (localLiveWorkers.size > 0 || readConfigVar('EASYCONVERT_WORKER_ENABLED')) {
     return true;
   }
   const redis = redisKeyStore.getRedisClient();
@@ -606,7 +607,7 @@ async function hasLiveQueueWorkerForQueueInternal(queueName: string, now: number
   if (hasLocalLiveWorkerForQueue(queueName)) {
     return true;
   }
-  if (localLiveWorkers.size === 0 && process.env.EASYCONVERT_WORKER_ENABLED === 'true') {
+  if (localLiveWorkers.size === 0 && readConfigVar('EASYCONVERT_WORKER_ENABLED')) {
     return true;
   }
   const redis = redisKeyStore.getRedisClient();

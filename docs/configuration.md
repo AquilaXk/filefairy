@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-FileFairy reads 204 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+FileFairy reads 205 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -205,6 +205,7 @@ Generate a secret with `openssl rand -hex 32`.
 | `BYOS_HTTP_DEV_ENDPOINT_ALLOWLIST` | text | none | no | web, worker |
 | `BYOS_S3_DEV_ENDPOINT_ALLOWLIST` | text | none | no | web, worker |
 | `BYOS_SFTP_DEV_ENDPOINT_ALLOWLIST` | text | none | no | web, worker |
+| `TUS_SKIP_LEGACY_OWNER_SCAN` | `true` or `false` | `false` | no | web |
 
 - `STORAGE_DRIVER`: Where objects live: `oci` (OCI Object Storage), `s3` (an S3-compatible service) or `local` (disk of this host, for development and single-node use). Must be chosen in production.
 - `STORAGE_SIGNING_SECRET`: Signs upload and download URLs. At least 32 bytes of UTF-8 text in production (surrounding whitespace is trimmed). One of STORAGE_SIGNING_SECRET, S3_SIGNING_SECRET or OCI_SIGNING_SECRET is required in production; the first one set wins.
@@ -237,6 +238,7 @@ Generate a secret with `openssl rand -hex 32`.
 - `BYOS_HTTP_DEV_ENDPOINT_ALLOWLIST`: Comma-separated host:port list of WebDAV, Azure Blob, GCS and import/export URL endpoints that may be plain http or private-address, for a local test server. Honoured only when NODE_ENV is exactly `development`.
 - `BYOS_S3_DEV_ENDPOINT_ALLOWLIST`: Comma-separated host[:port] list of customer S3 endpoints that may be plain http or private-address. Honoured only when NODE_ENV is exactly `development`.
 - `BYOS_SFTP_DEV_ENDPOINT_ALLOWLIST`: Comma-separated host:port list of customer SFTP servers that may be private-address, for a local test server. Honoured only when NODE_ENV is exactly `development`.
+- `TUS_SKIP_LEGACY_OWNER_SCAN`: Set to `true` after all pre-index TUS upload sessions have expired to skip the fallback Redis key scan when listing active uploads by owner.
 
 ### Queue and Redis
 

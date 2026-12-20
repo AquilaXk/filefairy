@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { readConfigVar } from '../config';
 import { olderThanSource } from '../workers/compiled-worker';
 import { HelperHost, HelperSlot } from './helper-process';
 import { SERVER_PATH_ROOTS } from './server-paths';
@@ -96,7 +97,7 @@ export type LaunchedExecutionOptions = Pick<
 };
 
 export function sandboxLauncherEnabled(): boolean {
-  return process.env[SANDBOX_LAUNCHER_ENV]?.trim().toLowerCase() !== 'off';
+  return readConfigVar(SANDBOX_LAUNCHER_ENV) !== 'off';
 }
 
 type ChildEntry = { binary: string; args: string[] };

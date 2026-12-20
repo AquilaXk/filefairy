@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { readConfigVar } from '../config';
+import { currentEnv } from '../config/env-parse';
 import { FORMAT_REGISTRY } from '../registry';
 import {
   ArchiveEncryptionUnavailableError,
@@ -281,10 +283,10 @@ export function createRarArchive(
 let resolvedUnrarPath: string | null = null;
 export function getUnrarBinaryPath(): string | null {
   if (resolvedUnrarPath !== null) return resolvedUnrarPath || null;
-  const envPath = process.env.UNRAR_PATH;
-  if (envPath !== undefined) {
+  if (currentEnv().UNRAR_PATH !== undefined) {
+    const envPath = readConfigVar('UNRAR_PATH');
     // A value is authoritative, as P7ZIP_PATH is: a path that is no file means "no unrar", and the compressed RAR is read by 7-Zip.
-    resolvedUnrarPath = envPath !== '' && fs.existsSync(envPath) ? envPath : '';
+    resolvedUnrarPath = envPath && fs.existsSync(envPath) ? envPath : '';
     return resolvedUnrarPath || null;
   }
   const fixedLocations = [

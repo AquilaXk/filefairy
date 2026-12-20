@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { readConfigVar } from '@/lib/config';
 import { hasExternalProxyForwardingHeaders } from '@/lib/security/loopback-only-guard';
 import { getHealthReport } from './probes';
 
@@ -16,7 +17,7 @@ const NO_STORE = { 'Cache-Control': 'no-store' };
  * module so a readiness poll without a key does not load the key store, auth and webhook graph.
  */
 export async function detailedHealthResponse(req: NextRequest, instanceUri: string): Promise<NextResponse> {
-  if (process.env.NODE_ENV === 'production' && hasExternalProxyForwardingHeaders(req.headers)) {
+  if (readConfigVar('NODE_ENV') === 'production' && hasExternalProxyForwardingHeaders(req.headers)) {
     return createProblemDetailsResponse(
       HTTP_FORBIDDEN,
       'Forbidden: the detailed health view is restricted to loopback callers in production.',

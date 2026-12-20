@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { readConfigVar } from '../config';
 import { startCaptureGate, type CaptureGate, type CaptureGateOptions, type GateTarget } from '../security/capture-gate';
 import {
   confinementRefusal,
@@ -59,7 +60,7 @@ export const HTML_IMAGE_FETCH_ENV = 'HTML_IMAGE_FETCH';
 export const IMAGES_TURNED_OFF = 'loading images is turned off on this server';
 
 export function imageFetchEnabled(): boolean {
-  return (process.env[HTML_IMAGE_FETCH_ENV] ?? '').trim().toLowerCase() !== 'off';
+  return readConfigVar(HTML_IMAGE_FETCH_ENV) !== 'off';
 }
 
 const CHILD_FILE = 'html-image-fetch-child';

@@ -1,3 +1,4 @@
+import { ConfigurationError, readConfigVar, type ConfigName } from '../config';
 import { PACKAGE_SIZES, SUBSCRIPTION_SIZES, priceIdVariable, type PackageSize, type Product, type SubscriptionSize } from './credits';
 import type { PublicBillingConfig } from './types';
 
@@ -16,9 +17,19 @@ function setValue(raw: string | undefined): string | undefined {
   return value ? value : undefined;
 }
 
+function readBillingVar<K extends ConfigName>(name: K): string | undefined {
+  try {
+    const value = readConfigVar(name);
+    return typeof value === 'string' ? setValue(value) : undefined;
+  } catch (error) {
+    if (error instanceof ConfigurationError) return undefined;
+    throw error;
+  }
+}
+
 /** The price id of every size of `kind`, or undefined when one of them is not set. */
 function readPriceIds<Size extends number>(kind: 'package' | 'subscription', sizes: readonly Size[]): Record<Size, string> | undefined {
-  const entries = sizes.map((size) => [size, setValue(process.env[priceIdVariable(kind, size)])] as const);
+  const entries = sizes.map((size) => [size, readBillingVar(priceIdVariable(kind, size) as ConfigName)] as const);
   if (entries.some(([, id]) => id === undefined)) return undefined;
   return Object.fromEntries(entries) as Record<Size, string>;
 }
@@ -29,10 +40,10 @@ function readPriceIds<Size extends number>(kind: 'package' | 'subscription', siz
  * the purchases off: the pricing page shows them as coming soon and every billing route answers 503.
  */
 export function readBillingConfig(): BillingConfig | null {
-  const apiKey = setValue(process.env.PADDLE_API_KEY);
-  const webhookSecret = setValue(process.env.PADDLE_WEBHOOK_SECRET);
-  const clientToken = setValue(process.env.PADDLE_CLIENT_TOKEN);
-  const environment = setValue(process.env.PADDLE_ENVIRONMENT)?.toLowerCase();
+  const apiKey = readBillingVar('PADDLE_API_KEY');
+  const webhookSecret = readBillingVar('PADDLE_WEBHOOK_SECRET');
+  const clientToken = readBillingVar('PADDLE_CLIENT_TOKEN');
+  const environment = readBillingVar('PADDLE_ENVIRONMENT')?.toLowerCase();
   const packagePriceIds = readPriceIds('package', PACKAGE_SIZES);
   const subscriptionPriceIds = readPriceIds('subscription', SUBSCRIPTION_SIZES);
   if (!apiKey || !webhookSecret || !clientToken || !packagePriceIds || !subscriptionPriceIds) return null;

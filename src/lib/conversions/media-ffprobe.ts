@@ -1,6 +1,7 @@
 import { recordEngineOutput } from '../engine-output';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readConfigVar } from '../config';
 import {
   ConversionFailedError,
   EngineUnavailableError,
@@ -23,7 +24,7 @@ import { readWavPcmInfo } from './wav-header';
 
 let cachedFfprobeBin: string | null = null;
 function getInternalFfprobe(): string | null {
-  const envPath = process.env.FFPROBE_PATH;
+  const envPath = readConfigVar('FFPROBE_PATH');
   if (envPath) return fs.existsSync(envPath) ? envPath : null;
   if (cachedFfprobeBin !== null) return cachedFfprobeBin || null;
   const fixedLocations = [
@@ -66,7 +67,7 @@ const BITS_PER_KILOBIT = 1000;
  * `FFPROBE_PATH` or a standard location; null when none exists.
  */
 export function findFfprobeBinary(ffmpegBin?: string | null): FfprobePath | null {
-  const override = process.env.FFPROBE_PATH;
+  const override = readConfigVar('FFPROBE_PATH');
   if (override) return fs.existsSync(override) ? (override as FfprobePath) : null;
   if (ffmpegBin) {
     const sibling = path.join(path.dirname(ffmpegBin), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');

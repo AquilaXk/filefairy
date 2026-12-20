@@ -523,7 +523,7 @@ describe('schema', () => {
     });
   }
 
-  it('covers every process.env name that the source reads literally', () => {
+  it('covers every process.env and config-helper variable name that the source reads literally', () => {
     const names = new Set(CONFIG_SCHEMA.map((spec) => spec.name));
     const read = new Set<string>();
     const files = [
@@ -532,7 +532,18 @@ describe('schema', () => {
     ];
     for (const file of files) {
       if (file.includes(`${path.sep}lib${path.sep}config${path.sep}`)) continue;
-      for (const match of readFileSync(file, 'utf8').matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)) read.add(match[1]);
+      const content = readFileSync(file, 'utf8');
+      for (const match of content.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)) read.add(match[1]);
+      for (const match of content.matchAll(
+        /\b(?:readConfigVar|readExplicitConfigVar|readTrimmedEnv|readBillingVar|readMailVar|readOptionalSecret|readOptionalVaultSecret|readSandboxBool)\(\s*['"]([A-Z][A-Z0-9_]*)['"]/g
+      )) {
+        read.add(match[1]);
+      }
+      for (const match of content.matchAll(
+        /\bparseStrictIntEnv\(\s*[^,]+,\s*['"]([A-Z][A-Z0-9_]*)['"]/g
+      )) {
+        read.add(match[1]);
+      }
     }
     expect(read.size).toBeGreaterThan(40);
     expect(read.has('WORKER_HEARTBEAT_MAX_STALE_MS')).toBe(true);

@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { ConfigurationError, readConfigVar } from '../config';
+import { currentEnv } from '../config/env-parse';
 import { MIN_PRODUCTION_SEALING_KEY_LENGTH, secretForms } from '../security/secret-forms';
 
 const ENCRYPTION_PREFIX = 'enc:v1:';
@@ -24,13 +26,26 @@ interface MemoizedKeyMaterial {
 
 let memoizedKeys: MemoizedKeyMaterial | null = null;
 
+function readOptionalSecret(
+  name: 'KEY_ENCRYPTION_KEY' | 'KEY_HASH_PEPPER' | 'KEY_HASH_PEPPER_PREVIOUS' | 'JWT_SECRET'
+): string | undefined {
+  try {
+    // Pass a single-key non-production env slice so legacy decryption keys shorter than 32 bytes remain
+    // readable in production while still enforcing MAX_SECRET_BYTES; write-side length is enforced in resolveSealingSecret().
+    return readConfigVar(name, { [name]: currentEnv()[name] });
+  } catch (error) {
+    if (error instanceof ConfigurationError) return undefined;
+    throw error;
+  }
+}
+
 function currentEnvSignature(): string {
   return [
-    process.env.NODE_ENV ?? '',
-    process.env.KEY_ENCRYPTION_KEY ?? '',
-    process.env.KEY_HASH_PEPPER ?? '',
-    process.env.KEY_HASH_PEPPER_PREVIOUS ?? '',
-    process.env.JWT_SECRET ?? '',
+    readConfigVar('NODE_ENV') ?? '',
+    readOptionalSecret('KEY_ENCRYPTION_KEY') ?? '',
+    readOptionalSecret('KEY_HASH_PEPPER') ?? '',
+    readOptionalSecret('KEY_HASH_PEPPER_PREVIOUS') ?? '',
+    readOptionalSecret('JWT_SECRET') ?? '',
   ].join('\0');
 }
 
@@ -48,14 +63,14 @@ export class SecretEncryptionKeyMissingError extends Error {
 
 /** The secret new data is sealed under, or null when production has no valid `KEY_ENCRYPTION_KEY`. */
 function resolveSealingSecret(): string | null {
-  const kek = process.env.KEY_ENCRYPTION_KEY?.trim();
-  if (process.env.NODE_ENV === 'production') {
+  const kek = readOptionalSecret('KEY_ENCRYPTION_KEY')?.trim();
+  if (readConfigVar('NODE_ENV') === 'production') {
     return kek && kek.length >= MIN_PRODUCTION_SEALING_KEY_LENGTH ? kek : null;
   }
   return (
     kek ||
-    process.env.KEY_HASH_PEPPER?.trim() ||
-    process.env.JWT_SECRET?.trim() ||
+    readOptionalSecret('KEY_HASH_PEPPER')?.trim() ||
+    readOptionalSecret('JWT_SECRET')?.trim() ||
     DEV_SECRET_KEY_SALT
   );
 }
@@ -70,11 +85,11 @@ function getKeyMaterial(): MemoizedKeyMaterial {
   const sealingKey = sealingSecret !== null ? deriveKey(sealingSecret) : null;
   const secrets = [
     ...(sealingSecret === null ? [] : [sealingSecret]),
-    ...secretForms(process.env.KEY_ENCRYPTION_KEY),
-    ...secretForms(process.env.KEY_HASH_PEPPER),
-    ...secretForms(process.env.KEY_HASH_PEPPER_PREVIOUS),
-    ...secretForms(process.env.JWT_SECRET),
-    ...(process.env.NODE_ENV !== 'production' ? [DEV_SECRET_KEY_SALT] : []),
+    ...secretForms(readOptionalSecret('KEY_ENCRYPTION_KEY')),
+    ...secretForms(readOptionalSecret('KEY_HASH_PEPPER')),
+    ...secretForms(readOptionalSecret('KEY_HASH_PEPPER_PREVIOUS')),
+    ...secretForms(readOptionalSecret('JWT_SECRET')),
+    ...(readConfigVar('NODE_ENV') !== 'production' ? [DEV_SECRET_KEY_SALT] : []),
   ];
 
   const seen = new Set<string>();

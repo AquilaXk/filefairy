@@ -1055,6 +1055,13 @@ const SCHEMA_ENTRIES = [
     'storage',
     'Comma-separated host:port list of customer SFTP servers that may be private-address, for a local test server. Honoured only when NODE_ENV is exactly `development`.'
   ),
+  boolSetting(
+    'TUS_SKIP_LEGACY_OWNER_SCAN',
+    'storage',
+    'Set to `true` after all pre-index TUS upload sessions have expired to skip the fallback Redis key scan when listing active uploads by owner.',
+    false,
+    WEB
+  ),
 
   // ---- queue ------------------------------------------------------------------------------------------
   {

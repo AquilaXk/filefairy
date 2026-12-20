@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { readConfigVar } from '../../config';
 import { HelperHost, HelperSlot, type PendingJob } from '../../security/helper-process';
 import {
   confinedDirectory,
@@ -71,7 +72,7 @@ const SIGXFSZ = 25;
 const SIGNAL_NAMES: Readonly<Record<number, NodeJS.Signals>> = { [SIGKILL]: 'SIGKILL', [SIGSEGV]: 'SIGSEGV', [SIGXFSZ]: 'SIGXFSZ', 6: 'SIGABRT', 15: 'SIGTERM', 24: 'SIGXCPU' };
 
 export function qpdfRunnerEnabled(): boolean {
-  return process.env[QPDF_RUNNER_ENV]?.trim().toLowerCase() !== 'off';
+  return readConfigVar(QPDF_RUNNER_ENV) !== 'off';
 }
 
 /** Raised for a job the runner could not take or could not isolate: the caller starts it the usual way. */
@@ -281,7 +282,7 @@ class RunnerHost extends HelperHost<RunnerJob> {
   version = '';
 
   constructor(binary: string) {
-    const library = process.env[QPDF_RUNNER_LIB_ENV]?.trim();
+    const library = readConfigVar(QPDF_RUNNER_LIB_ENV)?.trim();
     // A job the runner held died with it: the caller starts it the usual way.
     super({ binary, args: [...(library ? ['--lib', library] : []), ...(procHidingDisabled() ? ['--keep-proc'] : [])] }, 'the runner', (reason) => new RunnerDeclined(reason));
   }

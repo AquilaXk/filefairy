@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
+import { readConfigVar } from '../config';
 import type { SessionPayload } from './types';
 
 function getJwtSecret(): string {
-  if (process.env.JWT_SECRET) {
-    return process.env.JWT_SECRET;
+  const secret = readConfigVar('JWT_SECRET');
+  if (secret) {
+    return secret;
   }
-  if (process.env.NODE_ENV === 'production') {
+  if (readConfigVar('NODE_ENV') === 'production') {
     throw new Error('Security violation: JWT_SECRET environment variable is required in production');
   }
   return 'easyconvert-secure-session-secret-key-default-development-2026';
@@ -50,7 +52,7 @@ export function deriveJwtKeyId(secret: string): string {
 
 /** Like `JWT_SECRET`, the previous secret is used exactly as set; neither value is trimmed. */
 export function getPreviousJwtSecret(overridePrevious?: string): string | null {
-  const prev = overridePrevious ?? process.env.JWT_SECRET_PREVIOUS;
+  const prev = overridePrevious ?? readConfigVar('JWT_SECRET_PREVIOUS');
   if (!prev?.trim()) {
     return null;
   }

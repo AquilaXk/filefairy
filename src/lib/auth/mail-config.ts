@@ -1,4 +1,5 @@
 import { routing, type AppLocale } from '@/i18n/routing';
+import { ConfigurationError, readConfigVar, readExplicitConfigVar, type ConfigName } from '../config';
 
 /** What the SMTP sender needs, read from the environment at call time (`SMTP_*`, `MAIL_FROM`; src/lib/config/schema.ts). */
 export interface MailConfig {
@@ -9,12 +10,16 @@ export interface MailConfig {
   from: string;
 }
 
-const DEFAULT_SMTP_PORT = 587;
 const MAX_TCP_PORT = 65_535;
 
-function setValue(name: string): string | undefined {
-  const raw = process.env[name];
-  return raw !== undefined && raw.trim() !== '' ? raw : undefined;
+function readMailVar<K extends ConfigName>(name: K): string | undefined {
+  try {
+    const value = readExplicitConfigVar(name);
+    return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+  } catch (error) {
+    if (error instanceof ConfigurationError) return undefined;
+    throw error;
+  }
 }
 
 /**
@@ -23,8 +28,14 @@ function setValue(name: string): string | undefined {
  * or the value is not an http(s) URL.
  */
 export function siteOrigin(): string | undefined {
-  for (const name of ['APP_ORIGIN', 'NEXT_PUBLIC_APP_URL', 'APP_URL']) {
-    const raw = setValue(name);
+  for (const name of ['APP_ORIGIN', 'NEXT_PUBLIC_APP_URL', 'APP_URL'] as const) {
+    let raw: string | undefined;
+    try {
+      raw = readExplicitConfigVar(name);
+    } catch (error) {
+      if (error instanceof ConfigurationError) return undefined;
+      throw error;
+    }
     if (raw === undefined) continue;
     try {
       const url = new URL(raw.trim());
@@ -42,14 +53,19 @@ export function siteOrigin(): string | undefined {
  * the links are all required. A null result turns password reset and email verification off.
  */
 export function readMailConfig(): MailConfig | null {
-  const host = setValue('SMTP_HOST');
-  const user = setValue('SMTP_USER');
-  const password = setValue('SMTP_PASSWORD');
+  const host = readMailVar('SMTP_HOST');
+  const user = readMailVar('SMTP_USER');
+  const password = readMailVar('SMTP_PASSWORD');
   if (host === undefined || user === undefined || password === undefined || siteOrigin() === undefined) return null;
-  const rawPort = setValue('SMTP_PORT');
-  const port = rawPort === undefined ? DEFAULT_SMTP_PORT : Number(rawPort.trim());
+  let port: number;
+  try {
+    port = readConfigVar('SMTP_PORT');
+  } catch (error) {
+    if (error instanceof ConfigurationError) return null;
+    throw error;
+  }
   if (!Number.isInteger(port) || port < 1 || port > MAX_TCP_PORT) return null;
-  return { host: host.trim(), port, user: user.trim(), password, from: (setValue('MAIL_FROM') ?? user).trim() };
+  return { host: host.trim(), port, user: user.trim(), password, from: (readMailVar('MAIL_FROM') ?? user).trim() };
 }
 
 export function isAuthMailEnabled(): boolean {

@@ -1,3 +1,4 @@
+import { ConfigurationError, readConfigVar } from '../config';
 import { OCR_POOL_MAX_WORKERS_TOTAL } from './ocr-worker-pool';
 
 /**
@@ -16,8 +17,13 @@ export const OCR_PAGE_CONCURRENCY_ENV = 'EASYCONVERT_OCR_PAGE_CONCURRENCY';
 
 export function ocrPageConcurrency(poolCapacity: number = OCR_POOL_MAX_WORKERS_TOTAL): number {
   const upper = Math.max(1, Math.min(poolCapacity, OCR_MAX_INFLIGHT_PAGES));
-  const override = Number(process.env[OCR_PAGE_CONCURRENCY_ENV]);
-  return Number.isInteger(override) && override > 0 ? Math.min(upper, override) : upper;
+  try {
+    const override = readConfigVar(OCR_PAGE_CONCURRENCY_ENV);
+    return Math.min(upper, override);
+  } catch (error) {
+    if (error instanceof ConfigurationError) return upper;
+    throw error;
+  }
 }
 
 /**

@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readConfigVar } from '../config';
 import {
   getProcessRssMb,
   getSanitizedEnvironment,
@@ -116,12 +117,12 @@ const VALID_BLOCK_TYPES: ReadonlySet<string> = new Set<DlaBlockType>([
 ]);
 
 export function onnxLayoutModelDirectory(): string {
-  return process.env[ONNX_LAYOUT_MODEL_DIR_ENV]?.trim() || ONNX_LAYOUT_DEFAULT_MODEL_DIR;
+  return readConfigVar(ONNX_LAYOUT_MODEL_DIR_ENV)?.trim() || ONNX_LAYOUT_DEFAULT_MODEL_DIR;
 }
 
 /** Opt-in gate: returns true only when `EASYCONVERT_OCR_LAYOUT_ONNX` is explicitly set to `auto`. */
 export function onnxLayoutEnabled(): boolean {
-  return (process.env[ONNX_LAYOUT_SWITCH_ENV] ?? '').trim().toLowerCase() === 'auto';
+  return readConfigVar(ONNX_LAYOUT_SWITCH_ENV) === 'auto';
 }
 
 export function resolveLayoutChildEntry(): ChildEntry | null {
@@ -413,9 +414,14 @@ export class OnnxLayoutPool {
   private retryAfter = 0;
 
   constructor(private readonly options: OnnxLayoutPoolOptions = {}) {
+    const configuredThreads = readConfigVar(ONNX_LAYOUT_THREADS_ENV);
     this.plan =
       options.plan ??
-      onnxHelperPlan(availableCpus(), availableMemoryBytes(), onnxHelperThreadLimit(process.env[ONNX_LAYOUT_THREADS_ENV]));
+      onnxHelperPlan(
+        availableCpus(),
+        availableMemoryBytes(),
+        configuredThreads === undefined ? undefined : onnxHelperThreadLimit(String(configuredThreads))
+      );
     this.slots = new Semaphore(this.plan.helpers, ocrQueue(MAX_QUEUED_PAGES, 'ONNX layout pages'));
   }
 

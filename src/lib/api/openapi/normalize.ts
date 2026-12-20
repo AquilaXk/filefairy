@@ -1,14 +1,16 @@
 /**
- * Normalizes an OpenAPI 3.1 document so public consumers and external code generators (OpenAPI Generator,
- * Kiota, openapi-typescript, Redocly, openapi-python-client) receive a self-contained spec:
+ * Normalizes an OpenAPI 3.1 document so both the full spec (`/api/openapi.json`) and public consumers /
+ * external code generators (`/api/v1/openapi.json`, OpenAPI Generator, Kiota, openapi-typescript, Redocly,
+ * openapi-python-client) receive a self-contained spec:
  *
- * 1. Drops operations marked `x-internal: true` and path items left without public operations.
- * 2. Replaces absolute component `$id` references (such as `https://easyconvert.local/schemas/...`) with
+ * 1. Replaces absolute component `$id` references (such as `https://easyconvert.local/schemas/...`) with
  *    local `#/components/schemas/<name>` references and drops `$id`.
- * 3. Hoists inline enums of `ConversionOptions` into distinct `components.schemas` entries (`ChannelsOfAudio`,
+ * 2. Hoists inline enums of `ConversionOptions` into distinct `components.schemas` entries (`ChannelsOfAudio`,
  *    `AudioChannels`, etc.) so property-name-based generators do not collide.
- * 4. Drops `const` literals on header parameter schemas (such as `Tus-Resumable: 1.0.0`) that break strict
+ * 3. Drops `const` literals on header parameter schemas (such as `Tus-Resumable: 1.0.0`) that break strict
  *    header generators while keeping the documented requirement in the description.
+ * 4. When `dropInternal` is true (public document), drops operations marked `x-internal: true` and path
+ *    items left without public operations.
  */
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -101,15 +103,22 @@ function hoistInlineEnums(schemas: JsonObject, owner: JsonObject, parents: reado
   }
 }
 
-/** Returns a fresh, self-contained public OpenAPI 3.1 document without mutating the input document. */
-export function normalizePublicOpenApiDocument<T extends object>(document: T): T {
+export interface NormalizeOpenApiOptions {
+  /** Drop operations marked `x-internal: true` and path items left without public operations. */
+  readonly dropInternal?: boolean;
+}
+
+/** Returns a fresh, self-contained OpenAPI 3.1 document without mutating the input document. */
+export function normalizeOpenApiDocument<T extends object>(
+  document: T,
+  options: NormalizeOpenApiOptions = {},
+): T {
   const source = requireObject(JSON.parse(JSON.stringify(document)) as Json, 'document');
   const components = requireObject(source.components, 'components');
   const names = schemaIdToName(requireObject(components.schemas, 'components.schemas'));
-  const localized = requireObject(
-    localizeRefs({ ...source, paths: dropInternalOperations(requireObject(source.paths, 'paths')) }, names),
-    'document',
-  );
+  const rawPaths = requireObject(source.paths, 'paths');
+  const paths = options.dropInternal ? dropInternalOperations(rawPaths) : rawPaths;
+  const localized = requireObject(localizeRefs({ ...source, paths }, names), 'document');
   const localizedSchemas = requireObject(
     requireObject(localized.components, 'components').schemas,
     'components.schemas',
@@ -121,4 +130,9 @@ export function normalizePublicOpenApiDocument<T extends object>(document: T): T
   );
   dropHeaderConst(localized);
   return localized as unknown as T;
+}
+
+/** Returns a fresh, self-contained public OpenAPI 3.1 document without mutating the input document. */
+export function normalizePublicOpenApiDocument<T extends object>(document: T): T {
+  return normalizeOpenApiDocument(document, { dropInternal: true });
 }

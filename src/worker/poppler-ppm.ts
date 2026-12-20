@@ -9,6 +9,7 @@ import { checkOpenedPdfRasterPageBudget, openPdfForReading } from '../lib/conver
 import { renderedSizePixels, type PdfPageFrame } from '../lib/conversions/pdf-page-geometry';
 import { launchSandboxedBinary, type LaunchedExecutionOptions } from '../lib/security/sandbox-launcher';
 import { readSandboxOutput, sandboxOutputSize } from '../lib/security/sandbox-output';
+import { readConfigVar } from '../lib/config';
 import { availableCpus } from '../lib/workers/available-cpus';
 import { withCpuThreadBudget } from '../lib/workers/cpu-thread-budget';
 import { SandboxedBufferLimitError, type SandboxedExecutionResult } from './sandbox';
@@ -75,7 +76,11 @@ export const PDF_PAGE_CONCURRENCY_ENV = 'EASYCONVERT_PDF_PAGE_CONCURRENCY';
 const POSITIVE_INTEGER_TEXT = /^\d+$/;
 
 /** Parses `EASYCONVERT_PDF_PAGE_CONCURRENCY` when it holds a positive integer, clamped to `[1, PAGE_RENDER_MAX_PROCESSES]`. */
-export function pdfPageConcurrencyLimit(raw: string | undefined = process.env[PDF_PAGE_CONCURRENCY_ENV]): number | undefined {
+export function pdfPageConcurrencyLimit(raw?: string): number | undefined {
+  if (arguments.length === 0) {
+    const configured = readConfigVar(PDF_PAGE_CONCURRENCY_ENV);
+    return configured === undefined ? undefined : Math.min(configured, PAGE_RENDER_MAX_PROCESSES);
+  }
   if (raw === undefined) return undefined;
   const trimmed = raw.trim();
   if (!POSITIVE_INTEGER_TEXT.test(trimmed)) return undefined;

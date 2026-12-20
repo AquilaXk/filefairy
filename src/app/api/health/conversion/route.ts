@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { deadlineErrorResponse, runUnderDeadline } from '@/lib/api/sync-deadline';
 import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { serverFault } from '@/lib/api/problem-details';
+import { readConfigVar } from '@/lib/config';
 import { SMOKE_DEADLINE_MS, smokeConversion } from '@/lib/health/smoke-conversion';
 import { hasExternalProxyForwardingHeaders } from '@/lib/security/loopback-only-guard';
 
@@ -14,7 +15,7 @@ export const dynamic = 'force-dynamic';
  * in production refuse forwarded requests directly with 404 before launching any conversion.
  */
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  if (process.env.NODE_ENV === 'production' && hasExternalProxyForwardingHeaders(req.headers)) {
+  if (readConfigVar('NODE_ENV') === 'production' && hasExternalProxyForwardingHeaders(req.headers)) {
     return NextResponse.json({ error: 'Not Found' }, { status: 404 });
   }
   const instanceUri = req.nextUrl?.pathname || '/api/health/conversion';

@@ -1,3 +1,5 @@
+import { isProductionEnv } from '../config/env-parse';
+
 /**
  * The names of the session cookie. In production the cookie is `__Host-easyconvert_session`: the `__Host-` prefix makes a browser
  * refuse the cookie unless it is Secure, has Path=/ and no Domain, and refuse one that a sibling subdomain sets for the whole
@@ -6,7 +8,8 @@
  *
  * Sessions issued before the prefix was used carry the plain name. Both names are read, the prefixed one first, until the
  * longest of those sessions has expired (SESSION_MAX_AGE_SECONDS, 7 days) and the plain name can be dropped from the reader;
- * only the prefixed name is written, and a sign-out clears both. No imports: the edge middleware reads these names too.
+ * only the prefixed name is written, and a sign-out clears both. Only pure Edge-safe helpers are imported: the edge middleware
+ * reads these names too.
  */
 
 export const LEGACY_SESSION_COOKIE_NAME = 'easyconvert_session';
@@ -20,12 +23,12 @@ export const HOST_SESSION_COOKIE_NAME = '__Host-easyconvert_session';
 export const SESSION_COOKIE_NAMES: readonly string[] = [HOST_SESSION_COOKIE_NAME];
 
 /** Cookie names accepted when reading an incoming session cookie. */
-export function readableSessionCookieNames(production = process.env.NODE_ENV === 'production'): readonly string[] {
+export function readableSessionCookieNames(production = isProductionEnv()): readonly string[] {
   return production ? SESSION_COOKIE_NAMES : [HOST_SESSION_COOKIE_NAME, LEGACY_SESSION_COOKIE_NAME];
 }
 
 /** The name the server writes the session cookie under. */
-export function sessionCookieName(production: boolean = process.env.NODE_ENV === 'production'): string {
+export function sessionCookieName(production: boolean = isProductionEnv()): string {
   return production ? HOST_SESSION_COOKIE_NAME : LEGACY_SESSION_COOKIE_NAME;
 }
 

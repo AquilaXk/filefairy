@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { Readable, Transform, pipeline } from 'node:stream';
 import { promisify } from 'node:util';
+import { readConfigVar } from '../../config';
 import type { SftpCredentials } from '../credentials-vault';
 import {
   IStorageAdapter,
@@ -99,9 +100,9 @@ export const SFTP_DEV_ENDPOINT_ALLOWLIST_ENV = 'BYOS_SFTP_DEV_ENDPOINT_ALLOWLIST
 
 /** Whether the server's development allowlist names exactly this host and port. */
 export function isSftpDevAllowlisted(host: string, port: number | undefined): boolean {
-  if (process.env.NODE_ENV !== 'development') return false;
+  if (readConfigVar('NODE_ENV') !== 'development') return false;
   const entry = `${host}:${port ?? 22}`.toLowerCase();
-  return (process.env[SFTP_DEV_ENDPOINT_ALLOWLIST_ENV] ?? '').split(',').some((listed) => listed.trim().toLowerCase() === entry);
+  return (readConfigVar(SFTP_DEV_ENDPOINT_ALLOWLIST_ENV) ?? '').split(',').some((listed) => listed.trim().toLowerCase() === entry);
 }
 
 /** The client ran and a command of the batch failed (exit 1): a missing file, a refused write, a directory that is not there. */

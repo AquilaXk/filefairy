@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { readConfigVar } from '../config';
 import { hmacSha256, sha256 } from '../auth/crypto';
 import { redisUserStore } from '../auth/redis-user-store';
 import type { User } from '../auth/types';
@@ -43,11 +44,11 @@ let pepperWarningEmitted = false;
  * because unpeppered SHA-256 hashes let anyone holding the key file test guessed keys offline.
  */
 function readKeyHashPepper(): string | undefined {
-  const pepper = process.env[KEY_HASH_PEPPER_ENV];
+  const pepper = readConfigVar(KEY_HASH_PEPPER_ENV);
   if (pepper) {
     return pepper;
   }
-  if (process.env.NODE_ENV === 'production') {
+  if (readConfigVar('NODE_ENV') === 'production') {
     throw new Error(
       `[KeyStore] FATAL: ${KEY_HASH_PEPPER_ENV} environment variable is required in production.`
     );
@@ -81,7 +82,7 @@ export interface ApiKeyHashCandidates {
 export function apiKeyHashCandidates(secret: string): ApiKeyHashCandidates {
   const currentHash = hashApiKeySecret(secret);
   const candidates: string[] = [currentHash];
-  const previousPepper = process.env[KEY_HASH_PEPPER_PREVIOUS_ENV];
+  const previousPepper = readConfigVar(KEY_HASH_PEPPER_PREVIOUS_ENV);
   if (previousPepper) {
     candidates.push(hmacSha256(previousPepper, secret));
   }

@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { buildOpenApiDocument } from '../src/lib/api/openapi';
 import { normalizeOpenApiForSdk } from '../scripts/lib/sdk-openapi';
 
-/** What the SDK generators read (scripts/lib/sdk-openapi.ts) against the served document, which it must leave as it is. */
+/**
+ * Both the full served document (`/api/openapi.json`) and the public SDK document (`/api/v1/openapi.json`)
+ * are self-contained and normalized; `normalizeOpenApiForSdk` additionally strips `x-internal` operations
+ * without mutating the document it is given.
+ */
 
 type Operation = { 'x-internal'?: boolean; parameters?: { in: string; schema?: { const?: string } }[] };
 type Doc = {

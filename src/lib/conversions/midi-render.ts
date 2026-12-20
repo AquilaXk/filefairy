@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readConfigVar } from '../config';
+import { currentEnv } from '../config/env-parse';
 import {
   CpuTaskTimeoutError,
   EngineUnavailableError,
@@ -82,9 +84,9 @@ function programBinary(): string {
 }
 
 function soundFontPath(): string {
-  const named = process.env[SOUNDFONT_PATH_VARIABLE];
-  if (named !== undefined) {
-    if (named !== '' && fs.existsSync(named)) return named;
+  if (currentEnv()[SOUNDFONT_PATH_VARIABLE] !== undefined) {
+    const named = readConfigVar(SOUNDFONT_PATH_VARIABLE);
+    if (named && fs.existsSync(named)) return named;
     throw new EngineUnavailableError(PROGRAM_NAME, `the General MIDI SoundFont named by ${SOUNDFONT_PATH_VARIABLE} does not exist`);
   }
   const found = SOUNDFONT_CANDIDATES.find((candidate) => fs.existsSync(candidate));

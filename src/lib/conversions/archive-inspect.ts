@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { readConfigVar } from '../config';
+import { currentEnv } from '../config/env-parse';
 import { recordEngineOutput } from '../engine-output';
 import {
   ArchiveEncryptedHeaderError,
@@ -50,9 +52,9 @@ import { extract7zArchiveAsync } from './archive-sevenzip';
 
 let resolvedZipPath: string | null = null;
 export function getZipBinaryPath(): string | null {
-  const envOverride = process.env.ZIP_PATH;
-  if (envOverride !== undefined) {
-    if (path.isAbsolute(envOverride) && fs.existsSync(envOverride)) {
+  if (currentEnv().ZIP_PATH !== undefined) {
+    const envOverride = readConfigVar('ZIP_PATH');
+    if (envOverride && path.isAbsolute(envOverride) && fs.existsSync(envOverride)) {
       return envOverride;
     }
     return null;

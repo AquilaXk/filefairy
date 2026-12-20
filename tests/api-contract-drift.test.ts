@@ -142,8 +142,32 @@ describe('API Contract SSOT & Schema Drift Safeguards', () => {
     const jobsPost = openApiSpec.paths['/api/v1/jobs'].post;
     const jsonReqSchema = jobsPost.requestBody.content['application/json'].schema;
 
-    expect(jsonReqSchema.properties.tasks).toEqual(JobCreateRequestSchema.properties.tasks);
-    expect(openApiSpec.components.schemas.JobCreateRequest).toEqual(JobCreateRequestSchema);
+    const localizedRefMap: Record<string, string> = {
+      'https://easyconvert.local/schemas/conversion-options.json': '#/components/schemas/ConversionOptions',
+      'https://easyconvert.local/schemas/pipeline-task.json': '#/components/schemas/PipelineTask',
+      'https://easyconvert.local/schemas/named-task.json': '#/components/schemas/NamedTask',
+      'https://easyconvert.local/schemas/job-graph.json': '#/components/schemas/JobGraph',
+    };
+    const localizeContractSchema = (node: unknown): unknown => {
+      if (Array.isArray(node)) return node.map(localizeContractSchema);
+      if (node === null || typeof node !== 'object') return node;
+      const out: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+        if (key === '$id') continue;
+        out[key] =
+          key === '$ref' && typeof value === 'string' && value in localizedRefMap
+            ? localizedRefMap[value]
+            : localizeContractSchema(value);
+      }
+      return out;
+    };
+
+    const expectedJobCreateRequest = localizeContractSchema(JobCreateRequestSchema) as {
+      properties: { tasks: unknown };
+    };
+    expect(jsonReqSchema.properties.tasks).toEqual(expectedJobCreateRequest.properties.tasks);
+    expect(openApiSpec.components.schemas.JobCreateRequest).toEqual(expectedJobCreateRequest);
+    expect(openApiSpec.components.schemas.JobCreateRequest.$id).toBeUndefined();
   });
 
   it('validates RFC 3986 uri formats strictly and in linear time', () => {

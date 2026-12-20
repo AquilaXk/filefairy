@@ -1,3 +1,4 @@
+import { currentEnv, type EnvRecord } from '../config/env-parse';
 import { ConversionFailedError } from '../types';
 import type { ConversionRefusalCode } from '../refusal-codes';
 
@@ -55,7 +56,7 @@ function parseOverride(raw: string): number {
 }
 
 export function maxInputPixels(
-  env: Record<string, string | undefined> = (typeof process !== 'undefined' ? process.env : undefined) ?? {}
+  env: EnvRecord = currentEnv()
 ): number {
   const raw = env[MAX_INPUT_PIXELS_ENV];
   if (raw === undefined || raw.trim() === '') return DEFAULT_MAX_INPUT_PIXELS;

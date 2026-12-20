@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readConfigVar } from '../../config';
 import { PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import {
   PdfAConformance,
@@ -174,7 +175,8 @@ function verapdfEnvironment(workDir: string): Record<string, string> {
   // Java takes the home directory from the password file, not from HOME, and veraPDF writes its settings below it: in the user namespace that is
   // /root, which the ruleset refuses. The job directory is its home and its temporary directory (Java ignores TMPDIR), and the shared performance file in /tmp is not made.
   const java = { JAVA_TOOL_OPTIONS: `-Duser.home=${workDir} -Djava.io.tmpdir=${workDir} -XX:-UsePerfData` };
-  return process.env.JAVA_HOME ? { JAVA_HOME: process.env.JAVA_HOME, ...java } : java;
+  const javaHome = readConfigVar('JAVA_HOME');
+  return javaHome ? { JAVA_HOME: javaHome, ...java } : java;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { ConfigurationError, readConfigVar } from '../config';
 import { PayloadLimitError } from '../types';
 
 /**
@@ -53,10 +54,14 @@ export class OcrWorkLimitError extends PayloadLimitError {
   }
 }
 
-/** The page budget in milliseconds: the environment override when it is a positive integer, otherwise the default. */
+/** The page budget in milliseconds: the validated environment override or default from CONFIG_SCHEMA (mistyped runtime values never lift the bound). */
 export function ocrPageBudgetMs(): number {
-  const override = Number(process.env[OCR_PAGE_BUDGET_ENV]);
-  return Number.isInteger(override) && override > 0 ? override : OCR_PAGE_BUDGET_MS;
+  try {
+    return readConfigVar(OCR_PAGE_BUDGET_ENV);
+  } catch (error) {
+    if (error instanceof ConfigurationError) return OCR_PAGE_BUDGET_MS;
+    throw error;
+  }
 }
 
 /**

@@ -3,12 +3,12 @@ import path from 'node:path';
 import { setFlagsFromString } from 'node:v8';
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
+import { readConfigVar } from '../config';
 import { EngineUnavailableError } from '../types';
 import { availableCpus, availableMemoryBytes } from '../workers/available-cpus';
 import { olderThanSource } from '../workers/compiled-worker';
 import {
   PDF_TEXT_DEADLINE_ENV,
-  PDF_TEXT_DEADLINE_MS,
   PdfTextGeometryError,
   pdfTextFailure,
   type PdfTextFailureKind,
@@ -125,10 +125,9 @@ interface QueuedJob {
   reject(error: unknown): void;
 }
 
-/** The deadline in milliseconds: the environment override when it is a positive integer, otherwise the default. */
+/** The deadline in milliseconds: the validated environment override or default from CONFIG_SCHEMA. */
 export function pdfTextDeadlineMs(): number {
-  const override = Number(process.env[PDF_TEXT_DEADLINE_ENV]);
-  return Number.isInteger(override) && override > 0 ? override : PDF_TEXT_DEADLINE_MS;
+  return readConfigVar(PDF_TEXT_DEADLINE_ENV);
 }
 
 export function defaultPdfTextPoolLimit(

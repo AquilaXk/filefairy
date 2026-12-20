@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { readConfigVar } from '../config';
 
 /**
  * Process-tree discovery and memory accounting (RSS and Linux `/proc/<pid>/smaps_rollup` PSS/USS)
@@ -202,7 +203,7 @@ function psTreeMb(pid: number, maxPids: number): number | null {
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: PS_TIMEOUT_MS,
       maxBuffer: PS_MAX_BUFFER_BYTES,
-      env: { PATH: '/bin:/usr/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' } as NodeJS.ProcessEnv,
+      env: { PATH: '/bin:/usr/bin', NODE_ENV: readConfigVar('NODE_ENV') ?? 'production' } as NodeJS.ProcessEnv,
     });
   } catch {
     return null;
@@ -220,7 +221,7 @@ function psTreeMbAsync(pid: number, maxPids: number): Promise<number | null> {
         encoding: 'utf-8',
         timeout: PS_TIMEOUT_MS,
         maxBuffer: PS_MAX_BUFFER_BYTES,
-        env: { PATH: '/bin:/usr/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' } as NodeJS.ProcessEnv,
+        env: { PATH: '/bin:/usr/bin', NODE_ENV: readConfigVar('NODE_ENV') ?? 'production' } as NodeJS.ProcessEnv,
       },
       (err, stdout) => {
         if (err || typeof stdout !== 'string') {
@@ -374,7 +375,7 @@ export async function getProcessRssMbAsync(pid: number): Promise<number | null> 
         {
           encoding: 'utf-8',
           timeout: PS_TIMEOUT_MS,
-          env: { PATH: '/bin:/usr/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' } as NodeJS.ProcessEnv,
+          env: { PATH: '/bin:/usr/bin', NODE_ENV: readConfigVar('NODE_ENV') ?? 'production' } as NodeJS.ProcessEnv,
         },
         (err, stdout) => {
           if (err || typeof stdout !== 'string') {

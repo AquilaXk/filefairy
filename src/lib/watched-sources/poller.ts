@@ -6,6 +6,7 @@ import { decryptWebhookSecret } from '../api-keys/webhook-secret-store';
 import { redisUserStore } from '../auth/redis-user-store';
 import type { User } from '../auth/types';
 import { baseCredits } from '../billing/credits';
+import { readConfigVar } from '../config';
 import { normalizeGraphNodes, validateJobGraph, type JobGraph, type TaskNode } from '../jobs/graph';
 import { graphReservationUnits } from '../jobs/graph-operations';
 import { namedTasksToJobGraph, type NamedTask, type NamedTaskMap } from '../jobs/named-tasks';
@@ -23,7 +24,6 @@ import type { ConversionOptions } from '../types';
 import { detectUploadedSourceFormat } from '../uploaded-source-format';
 import { listWatchedSourceFiles } from './list-source-files';
 import {
-  DEFAULT_WATCHED_SOURCES_POLL_TICK_MS,
   LISTABLE_STORAGE_PROVIDERS,
   MAX_FILES_PER_WATCH_LISTING,
   MAX_JOBS_PER_WATCH_TICK,
@@ -41,8 +41,6 @@ import { watchedSourceItemKey, watchedSourceStore, type WatchedSourceStore } fro
 const WORKER_POLL_LOCK_NAME = 'watched_sources_poll';
 const WORKER_POLL_LEASE_MS = 120_000;
 const PER_WATCH_LOCK_LEASE_MS = 30_000;
-const MAX_TICK_MS = 86_400_000;
-const MIN_TICK_MS = 1_000;
 
 export interface PollWatchedSourceDeps {
   store?: WatchedSourceStore;
@@ -703,14 +701,10 @@ export async function pollWatchedSource(
 
 /** Reads background poller worker runtime flags declared in `src/lib/config/schema.ts`. */
 export function readWatchedSourcesPollSettings(): { enabled: boolean; tickMs: number } {
-  const enabledRaw = process.env.WATCHED_SOURCES_POLL_ENABLED?.trim().toLowerCase();
-  const enabled = enabledRaw === undefined || enabledRaw === '' ? true : !['false', '0', 'no', 'off'].includes(enabledRaw);
-  const parsedTick = Number.parseInt(process.env.WATCHED_SOURCES_POLL_TICK_MS ?? '', 10);
-  const tickMs =
-    Number.isFinite(parsedTick) && parsedTick >= MIN_TICK_MS && parsedTick <= MAX_TICK_MS
-      ? parsedTick
-      : DEFAULT_WATCHED_SOURCES_POLL_TICK_MS;
-  return { enabled, tickMs };
+  return {
+    enabled: readConfigVar('WATCHED_SOURCES_POLL_ENABLED'),
+    tickMs: readConfigVar('WATCHED_SOURCES_POLL_TICK_MS'),
+  };
 }
 
 /** Runs one worker poll sweep under a distributed leader lock across up to 25 due enabled sources. */

@@ -1,4 +1,5 @@
 import { DEFAULT_JWT_AUDIENCE, DEFAULT_JWT_ISSUER, signJwt, verifyJwt } from './jwt';
+import { readConfigVar } from '../config';
 import { redisKeyStore } from '../api-keys/redis-key-store';
 import { redisUserStore } from './redis-user-store';
 import type { SessionPayload, User } from './types';
@@ -60,7 +61,7 @@ export async function revokeAllUserSessions(userId: string): Promise<number> {
  * Formats a Set-Cookie header string for the session token.
  */
 export function createSessionCookie(token: string): string {
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = readConfigVar('NODE_ENV') === 'production';
   const cookieParts = [
     `${sessionCookieName()}=${token}`,
     'Path=/',
@@ -78,7 +79,7 @@ export function createSessionCookie(token: string): string {
 
 function expiredCookie(name: string): string {
   const cookieParts = [`${name}=`, 'Path=/', 'Max-Age=0', 'HttpOnly', 'SameSite=Lax'];
-  if (process.env.NODE_ENV === 'production') {
+  if (readConfigVar('NODE_ENV') === 'production') {
     cookieParts.push('Secure');
   }
   return cookieParts.join('; ');

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type Redis from 'ioredis';
+import { readConfigVar } from '../config';
 import { createConfiguredRedisClient, hasConfiguredRedis, resolveRedisMode, resolveRedisPort } from '../redis/client-factory';
 import { assertSigningSecretConfigured, resolveLocalStorageDir, resolveStorageConfig } from '../storage/storage-config';
 import { memoizeVerdict } from './verdict-memo';
@@ -71,15 +72,15 @@ function disconnectCachedRedis(): void {
 function redisProbeKey(): string {
   const mode = resolveRedisMode();
   if (mode === 'sentinel') {
-    return `sentinel:${process.env.REDIS_SENTINELS ?? ''}:${process.env.REDIS_SENTINEL_NAME ?? ''}`;
+    return `sentinel:${readConfigVar('REDIS_SENTINELS') ?? ''}:${readConfigVar('REDIS_SENTINEL_NAME') ?? ''}`;
   }
   if (mode === 'cluster') {
-    return `cluster:${process.env.REDIS_CLUSTER_NODES ?? ''}`;
+    return `cluster:${readConfigVar('REDIS_CLUSTER_NODES') ?? ''}`;
   }
-  const url = process.env.REDIS_URL;
+  const url = readConfigVar('REDIS_URL');
   if (url) return `url:${url}`;
   const port = resolveRedisPort();
-  return `host:${process.env.REDIS_HOST ?? ''}:${port}`;
+  return `host:${readConfigVar('REDIS_HOST') ?? ''}:${port}`;
 }
 
 async function waitProbeClientReady(client: Redis, timeoutMs: number): Promise<void> {

@@ -2,6 +2,7 @@
 // `workerConfig`, so a bad production configuration stops the worker (non-zero exit, ConfigurationError
 // on stderr) before any later import connects to a queue, a store or a bucket.
 import '../lib/config/load-local-env';
+import { readConfigVar } from '../lib/config';
 import { workerConfig } from '../lib/config/worker-startup';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -248,7 +249,7 @@ export function stopHeartbeat(filePath?: string): void {
  * Defaults to all queues (all resource queues + default conversion queue) for unified local DX.
  */
 export function resolveSubscribedQueues(): IQueueEngine<ConversionJobData, ConversionJobResult>[] {
-  const envQueues = process.env.WORKER_QUEUES?.trim();
+  const envQueues = readConfigVar('WORKER_QUEUES')?.trim();
   if (!envQueues) {
     return allConversionQueues as IQueueEngine<ConversionJobData, ConversionJobResult>[];
   }
@@ -303,7 +304,7 @@ console.log(
 // Resolve the native binaries and probe ffmpeg's hardware encoders once at startup. The probe is
 // synchronous and cached per binary, so jobs hit the cache instead of blocking the event loop.
 probeNativeEngines();
-if (process.env.NODE_ENV !== 'test') {
+if (readConfigVar('NODE_ENV') !== 'test') {
   void startQpdfRunner();
 }
 
@@ -334,7 +335,7 @@ ociWorker.on('stuck', (job: Job<ConversionJobData, ConversionJobResult>) => {
   );
   if (isDraining) return;
   void drainWorker('RECYCLE').then(() => {
-    if (process.env.NODE_ENV !== 'test') {
+    if (readConfigVar('NODE_ENV') !== 'test') {
       process.exit(0);
     }
   });
@@ -361,7 +362,7 @@ function onOciJobSettled(): void {
   setImmediate(() => {
     if (isDraining) return;
     void drainWorker('RECYCLE').then(() => {
-      if (process.env.NODE_ENV !== 'test') {
+      if (readConfigVar('NODE_ENV') !== 'test') {
         process.exit(0);
       }
     });
@@ -493,7 +494,7 @@ export async function drainWorker(
 }
 
 // Attach signal listeners in non-test environments
-if (process.env.NODE_ENV !== 'test') {
+if (readConfigVar('NODE_ENV') !== 'test') {
   // Boot and pin the small sandbox-launcher helper while the worker RSS is low, before heavy jobs inflate memory.
   void startSandboxLauncher({ idleMs: 0 }).catch(() => false);
   // Start local heartbeat monitoring; initial engine publication is handled by the bounded startup probe below.

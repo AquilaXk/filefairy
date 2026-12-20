@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readConfigVar } from '../config';
+import { currentEnv } from '../config/env-parse';
 import {
   ArchiveCollisionPolicy,
   ArchiveEntryCollisionError,
@@ -345,12 +347,14 @@ export function findSevenZipBinary(exists: (candidate: string) => boolean = fs.e
 
 let resolved7zPath: string | null = null;
 export function get7zBinaryPath(): string | null {
-  const envOverride = process.env.P7ZIP_PATH ?? process.env.P7Z_PATH;
-  if (envOverride !== undefined) {
-    if (path.isAbsolute(envOverride) && fs.existsSync(envOverride)) {
-      return envOverride;
-    }
-    return null;
+  const env = currentEnv();
+  if (env.P7ZIP_PATH !== undefined) {
+    const envOverride = readConfigVar('P7ZIP_PATH');
+    return envOverride && path.isAbsolute(envOverride) && fs.existsSync(envOverride) ? envOverride : null;
+  }
+  if (env.P7Z_PATH !== undefined) {
+    const envOverride = readConfigVar('P7Z_PATH');
+    return envOverride && path.isAbsolute(envOverride) && fs.existsSync(envOverride) ? envOverride : null;
   }
   if (resolved7zPath !== null) return resolved7zPath || null;
   const fixedLocation = findSevenZipBinary();

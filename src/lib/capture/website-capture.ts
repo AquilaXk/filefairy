@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readConfigVar } from '../config';
+import { currentEnv } from '../config/env-parse';
 import { startCaptureGate, type CaptureGate, type CaptureGateOptions } from '../security/capture-gate';
 import { sandboxUnavailable } from '../security/process-sandbox';
 import { OUTPUT_READ_FLAGS } from '../security/sandbox-output';
@@ -86,9 +88,11 @@ export interface WebsiteCaptureResult {
   warnings: string[];
 }
 
-function resolveProgram(variable: string, candidates: readonly string[]): string | null {
-  const named = process.env[variable];
-  if (named !== undefined) return named !== '' && fs.existsSync(named) ? named : null;
+function resolveProgram(variable: typeof PYTHON_VARIABLE | typeof DRIVER_VARIABLE, candidates: readonly string[]): string | null {
+  if (currentEnv()[variable] !== undefined) {
+    const named = readConfigVar(variable);
+    return named && fs.existsSync(named) ? named : null;
+  }
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
 }
 

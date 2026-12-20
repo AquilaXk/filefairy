@@ -1,3 +1,5 @@
+import { currentEnv } from '../config/env-parse';
+
 /**
  * Single client-IP resolver shared by the edge middleware, API-key IP allowlists, anonymous quotas and
  * login throttling. Pure TypeScript with no `node:` imports so it runs in the Edge runtime.
@@ -501,7 +503,7 @@ let cachedConfig: { key: string; config: ClientIpConfig } | null = null;
 
 /** Reads the trust configuration from the environment, re-parsing only when the raw values change. */
 export function loadClientIpConfig(): ClientIpConfig {
-  const env: Record<string, string | undefined> = typeof process !== 'undefined' && process.env ? process.env : {};
+  const env = currentEnv();
   const raw: ClientIpConfigInput = {
     trustedProxies: env.TRUSTED_PROXIES,
     trustedCdn: env.TRUSTED_CDN,

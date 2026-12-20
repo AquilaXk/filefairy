@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { readConfigVar } from '../config';
 import {
   getProcessRssMb,
   getSanitizedEnvironment,
@@ -127,7 +128,11 @@ export const ONNX_MAX_HELPER_THREADS = 6;
 export const ONNX_HELPER_MEMORY_BUDGET_BYTES = ONNX_HELPER_RSS_LIMIT_MB * 2 * 1024 * 1024;
 
 /** Parses `EASYCONVERT_OCR_ONNX_THREADS` when it is a positive integer, clamped to `ONNX_MAX_HELPER_THREADS`. */
-export function onnxHelperThreadLimit(raw: string | undefined = process.env[ONNX_OCR_THREADS_ENV]): number | undefined {
+export function onnxHelperThreadLimit(raw?: string): number | undefined {
+  if (arguments.length === 0) {
+    const configured = readConfigVar(ONNX_OCR_THREADS_ENV);
+    return configured === undefined ? undefined : Math.min(ONNX_MAX_HELPER_THREADS, configured);
+  }
   if (raw === undefined) return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
@@ -164,16 +169,16 @@ export function onnxHelperPlan(
 // --- Availability ---------------------------------------------------------------------------------------------------
 
 export function onnxOcrModelDirectory(): string {
-  return process.env[ONNX_OCR_MODEL_DIR_ENV]?.trim() || ONNX_OCR_DEFAULT_MODEL_DIR;
+  return readConfigVar(ONNX_OCR_MODEL_DIR_ENV)?.trim() || ONNX_OCR_DEFAULT_MODEL_DIR;
 }
 
 export function onnxOcrSwitchedOff(): boolean {
-  return (process.env[ONNX_OCR_SWITCH_ENV] ?? '').trim().toLowerCase() === 'off';
+  return readConfigVar(ONNX_OCR_SWITCH_ENV) === 'off';
 }
 
 /** Whether a page that Tesseract reads poorly is read again by the ONNX English recognizer: on unless `EASYCONVERT_OCR_ONNX_ENGLISH` or `EASYCONVERT_OCR_ONNX` is `off` (policy decision 302). */
 export function onnxEnglishSecondReadingOn(): boolean {
-  return (process.env[ONNX_OCR_ENGLISH_ENV] ?? '').trim().toLowerCase() !== 'off' && !onnxOcrSwitchedOff();
+  return readConfigVar(ONNX_OCR_ENGLISH_ENV) !== 'off' && !onnxOcrSwitchedOff();
 }
 
 function modelFiles(recognizer: OnnxRecognizer): string[] {

@@ -1,4 +1,5 @@
 import { Agent, request, type Dispatcher } from 'undici';
+import { readConfigVar } from '../../config';
 import {
   StorageAdapterError,
   StorageInputError,
@@ -139,9 +140,9 @@ export const BYOS_HTTP_DEV_ENDPOINT_ALLOWLIST_ENV = 'BYOS_HTTP_DEV_ENDPOINT_ALLO
 const DEVELOPMENT_ENV = 'development';
 
 function devAllowlist(): ReadonlySet<string> {
-  if (process.env.NODE_ENV !== DEVELOPMENT_ENV) return new Set();
+  if (readConfigVar('NODE_ENV') !== DEVELOPMENT_ENV) return new Set();
   return new Set(
-    (process.env[BYOS_HTTP_DEV_ENDPOINT_ALLOWLIST_ENV] ?? '')
+    (readConfigVar(BYOS_HTTP_DEV_ENDPOINT_ALLOWLIST_ENV) ?? '')
       .split(',')
       .map((entry) => entry.trim().toLowerCase())
       .filter(Boolean)

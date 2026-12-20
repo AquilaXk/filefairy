@@ -11,6 +11,7 @@ import {
 import { authStoreUnavailableRefusal, codedRefusal } from '@/lib/api/problem-details';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
+import { readConfigVar } from '@/lib/config';
 import { TERMS_VERSION, termsRefusal, termsRefusalText } from '@/lib/legal/documents';
 
 export const dynamic = 'force-dynamic';
@@ -40,7 +41,7 @@ export async function GET(req: NextRequest) {
       url,
     });
 
-    const isProd = process.env.NODE_ENV === 'production';
+    const isProd = readConfigVar('NODE_ENV') === 'production';
     const cookieParts = [
       `${OAUTH_STATE_COOKIE_NAME}=${session.state}`,
       'Path=/api/auth/google',

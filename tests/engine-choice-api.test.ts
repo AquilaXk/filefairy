@@ -712,7 +712,7 @@ describe('the OpenAPI document', () => {
     expect(spec.components.schemas.JobResource.properties.result.properties.engine).toBeDefined();
     expect(spec.components.schemas.GraphNodeReport.properties.engine).toBeDefined();
     expect(spec.components.schemas.GraphNodeReport.properties.engineVersion).toBeDefined();
-    expect(spec.components.schemas.JobResource.properties.nodes.additionalProperties.$ref).toBe('https://easyconvert.local/schemas/graph-node-report.json');
+    expect(spec.components.schemas.JobResource.properties.nodes.additionalProperties.$ref).toBe('#/components/schemas/GraphNodeReport');
     expect(spec.components.schemas.TaskReport.properties.engine).toBeDefined();
     expect(spec.components.schemas.TaskReport.properties.engineVersion).toBeDefined();
     expect(spec.webhooks['graph.completed'].post.requestBody.content['application/json'].schema.properties.data.properties.nodes.additionalProperties.$ref).toBe('#/components/schemas/GraphNodeReport');

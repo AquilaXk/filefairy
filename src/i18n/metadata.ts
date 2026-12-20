@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { readConfigVar, readExplicitConfigVar } from '@/lib/config';
 import { PUBLIC_DEFAULT_ORIGIN } from '@/lib/public-origin';
 import { getPathname } from './navigation';
 import { routing, type AppLocale } from './routing';
@@ -25,8 +26,11 @@ export function socialCardImageUrl(locale: AppLocale, pathname: string): string 
  * web image's build requires). Without one, as in tests and `next dev`, the alternate and canonical links stay root-relative.
  */
 export function siteMetadataBase(): URL | undefined {
-  const origin = process.env.APP_ORIGIN || process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL;
-  if (!origin && process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
+  const origin =
+    readExplicitConfigVar('APP_ORIGIN') ??
+    readExplicitConfigVar('NEXT_PUBLIC_APP_URL') ??
+    readExplicitConfigVar('APP_URL');
+  if (!origin && readConfigVar('NODE_ENV') === 'production' && readConfigVar('NEXT_PHASE') !== 'phase-production-build') {
     throw new Error('APP_ORIGIN must be configured in production runtime.');
   }
   return origin ? new URL(origin) : undefined;

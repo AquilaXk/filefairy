@@ -1,3 +1,4 @@
+import { ConfigurationError, readConfigVar } from '../config';
 import { normalizeGraphNodes, type JobGraph } from '../jobs/graph';
 import { CaptureUnavailableError } from './website-capture-errors';
 
@@ -12,8 +13,12 @@ export const CAPTURE_OUTPUT_FORMATS: readonly string[] = ['pdf', 'png', 'jpg'];
  * unrecognized non-boolean value disables it as a fail-closed kill-switch.
  */
 export function websiteCaptureEnabled(): boolean {
-  const raw = process.env.CAPTURE_WEBSITE_ENABLED?.trim().toLowerCase();
-  return !raw ? true : raw === 'true';
+  try {
+    return readConfigVar('CAPTURE_WEBSITE_ENABLED');
+  } catch (error) {
+    if (error instanceof ConfigurationError) return false;
+    throw error;
+  }
 }
 
 /** Refuses a graph that captures a website when the server has capture off (CaptureUnavailableError, 422), before anything is reserved. */

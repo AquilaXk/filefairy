@@ -5,6 +5,7 @@ import type { ConversionOptions } from '../types';
 import type { ConversionEnginePort } from './engine-port';
 import type { UserTier } from '../auth/types';
 import { JOB_DEADLINE_CEILING_MS } from '../config/schema';
+import { currentEnv } from '../config/env-parse';
 import { PLAN_PROCESSING_MINUTES } from '../plan-limits';
 
 /**
@@ -142,10 +143,11 @@ let cachedSettings: { key: string; settings: JobDeadlineSettings } | undefined;
  * variables changes (which a running process never does outside tests), so no request re-parses them.
  */
 export function currentJobDeadlineSettings(): JobDeadlineSettings {
+  const env = currentEnv();
   const key = Object.values(JOB_DEADLINE_ENV)
-    .map((name) => process.env[name] ?? '')
+    .map((name) => env[name] ?? '')
     .join('\u0000');
-  if (cachedSettings?.key !== key) cachedSettings = { key, settings: jobDeadlineSettings(process.env) };
+  if (cachedSettings?.key !== key) cachedSettings = { key, settings: jobDeadlineSettings(env) };
   return cachedSettings.settings;
 }
 

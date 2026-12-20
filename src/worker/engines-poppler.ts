@@ -31,7 +31,7 @@ import { DIRECT_RENDER_BATCH_PAGES, POPPLER_MAX_FILE_SIZE, POPPLER_MEMORY_LIMIT_
 import { buildPdftotextArgs, popplerTextPages } from './poppler-text';
 import { PDF_PASSWORD_REJECTED_MESSAGE, toPopplerDamageSignal, toPopplerOutputLimitError, toPopplerPasswordError, withDecryptedPdf } from './pdf-decrypt';
 import { KNOWN_PDF_PAGE_COUNT, type WorkerConversionResult, type WorkerEngineOptions, type WorkerVfsPayload } from './worker-types';
-import { BINARY_PATHS, resolveBinary, validateFormat } from './engines-binary';
+import { resolveBinaryFor, validateFormat } from './engines-binary';
 
 const PNG_FORMAT = 'png';
 export async function getPdfPageCount(
@@ -55,7 +55,7 @@ export async function countPagesOfReadablePdf(
   signal?: AbortSignal,
   inputBuffer?: Buffer
 ): Promise<number> {
-  const pdfinfoBin = resolveBinary(BINARY_PATHS.pdfinfo, process.env.PDFINFO_PATH);
+  const pdfinfoBin = resolveBinaryFor('pdfinfo');
   if (pdfinfoBin) {
     try {
       const res = await runPdfinfo(pdfinfoBin, [inputPath], {
@@ -132,7 +132,7 @@ async function convertPdfToTextWithPoppler(
   maxBuffer: number
 ): Promise<WorkerConversionResult | null> {
   const pdftotextArgs = buildPdftotextArgs(options);
-  const pdftotextBin = resolveBinary(BINARY_PATHS.pdftotext, process.env.PDFTOTEXT_PATH);
+  const pdftotextBin = resolveBinaryFor('pdftotext');
   if (!pdftotextBin) {
     if (options.throwOnUnavailable) {
       throw new EngineUnavailableError('pdftotext', 'pdftotext binary is not installed or not in PATH');
@@ -406,7 +406,7 @@ interface RenderPdfToImageParams {
 async function renderPdfToImageWithPoppler(params: RenderPdfToImageParams): Promise<WorkerConversionResult | null> {
   const { input, tgt, options, originalFilename, startTime, timeout, maxBuffer } = params;
   const dpi = resolvePdfRasterDpi(options);
-  const pdftoppmBin = resolveBinary(BINARY_PATHS.pdftoppm, process.env.PDFTOPPM_PATH);
+  const pdftoppmBin = resolveBinaryFor('pdftoppm');
   if (!pdftoppmBin) {
     if (options.throwOnUnavailable) {
       throw new EngineUnavailableError('pdftoppm', 'pdftoppm binary is not installed or not in PATH');
@@ -459,7 +459,7 @@ async function renderPdfToSvgWithPoppler(
   timeout: number,
   maxBuffer: number
 ): Promise<WorkerConversionResult | null> {
-  const pdftocairoBin = resolveBinary(BINARY_PATHS.pdftocairo, process.env.PDFTOCAIRO_PATH);
+  const pdftocairoBin = resolveBinaryFor('pdftocairo');
   if (!pdftocairoBin) {
     if (options.throwOnUnavailable) {
       throw new EngineUnavailableError('pdftocairo', 'pdftocairo binary is not installed or not in PATH');

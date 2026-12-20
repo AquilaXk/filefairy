@@ -114,7 +114,7 @@ export { EngineUnavailableError, InvalidPageRangeError, ComplexScriptRequiresNat
 
 export type { WorkerVfsPayload, WorkerEngineOptions, WorkerConversionResult } from './worker-types';
 
-import { BINARY_PATHS, discardPersistedOutput, probeNativeEngines, resetNativeBinaryCache, resolveBinary, resolveNativeBinary, validateFormat, type NativeBinaryName } from './engines-binary';
+import { discardPersistedOutput, probeNativeEngines, resetNativeBinaryCache, resolveBinaryFor, resolveNativeBinary, validateFormat, type NativeBinaryName } from './engines-binary';
 import { convertWithNative7z } from './engines-archive';
 import { convertWithNativePoppler, countPagesOfReadablePdf, executePopplerRender, getPdfPageCount, loadPdfInputBuffer, resolveRequestedPages } from './engines-poppler';
 export { probeNativeEngines, resetNativeBinaryCache, resolveNativeBinary, type NativeBinaryName } from './engines-binary';
@@ -124,7 +124,7 @@ export { convertWithNativePoppler, countPagesOfReadablePdf, getPdfPageCount } fr
 /**
  * Shared pool of pre-warmed LibreOffice worker slots.
  */
-const sofficeResolvedPath = resolveBinary(BINARY_PATHS.soffice, process.env.SOFFICE_PATH);
+const sofficeResolvedPath = resolveBinaryFor('soffice');
 export const libreOfficePool = new LibreOfficePoolManager({
   sofficePath: sofficeResolvedPath,
   enabled: sofficeResolvedPath !== null,
@@ -173,7 +173,7 @@ async function runHeadlessOffice(
   const src = validateFormat(sourceFormat);
   const tgt = validateFormat(targetFormat);
   const filterSpec = resolveLibreOfficeFilter(tgt, src, options);
-  const sofficeBin = resolveBinary(BINARY_PATHS.soffice, process.env.SOFFICE_PATH);
+  const sofficeBin = resolveBinaryFor('soffice');
   if (!sofficeBin) {
     libreOfficePool.setSofficePath(null);
     if (options.throwOnUnavailable) {
@@ -249,7 +249,7 @@ async function runHeadlessOffice(
     return null;
   }
 }
-export const convertWithHeadlessOffice = withMemoryRefusal(withMetafileInk(withMetafileFrame(withLegacyOfficeRecovery(withFlatOdfEmbeddedObjectRetry(withEmbeddedWorkbookRetry(withWordAnchoredLayoutRetry(runHeadlessOffice))))), () => resolveBinary(BINARY_PATHS.pdftoppm, process.env.PDFTOPPM_PATH), discardPersistedOutput));
+export const convertWithHeadlessOffice = withMemoryRefusal(withMetafileInk(withMetafileFrame(withLegacyOfficeRecovery(withFlatOdfEmbeddedObjectRetry(withEmbeddedWorkbookRetry(withWordAnchoredLayoutRetry(runHeadlessOffice))))), () => resolveBinaryFor('pdftoppm'), discardPersistedOutput));
 
 /**
  * Transcodes media using native FFmpeg with strict argument boundaries.
@@ -263,7 +263,7 @@ export async function convertWithNativeFfmpeg(
 ): Promise<WorkerConversionResult | null> {
   const src = validateFormat(sourceFormat);
   const tgt = validateFormat(targetFormat);
-  const ffmpegBin = resolveBinary(BINARY_PATHS.ffmpeg, process.env.FFMPEG_PATH);
+  const ffmpegBin = resolveBinaryFor('ffmpeg');
   if (!ffmpegBin) {
     if (options.throwOnUnavailable) {
       throw new EngineUnavailableError('ffmpeg', 'FFmpeg binary is not installed or not in PATH');
@@ -567,7 +567,7 @@ async function convertPdfToPostScript(
   originalFilename: string,
   startTime: number
 ): Promise<WorkerConversionResult | null> {
-  const pdftopsBin = resolveBinary(BINARY_PATHS.pdftops, process.env.PDFTOPS_PATH);
+  const pdftopsBin = resolveBinaryFor('pdftops');
   if (!pdftopsBin) {
     if (options.throwOnUnavailable) {
       throw new EngineUnavailableError('pdftops', 'pdftops binary is not installed or not in PATH');
@@ -664,7 +664,7 @@ export async function convertWithNativeRaw(
   const src = validateFormat(sourceFormat);
   const tgt = validateFormat(targetFormat);
   if (!RAW_CAMERA_FORMATS.has(src) || RAW_PACKAGING_TARGETS.has(tgt)) return null;
-  const dcrawBin = resolveBinary(BINARY_PATHS.dcrawEmu, process.env.DCRAW_EMU_PATH);
+  const dcrawBin = resolveBinaryFor('dcrawEmu');
   if (!dcrawBin) {
     if (options.throwOnUnavailable) {
       throw new EngineUnavailableError('dcraw_emu', 'dcraw_emu (libraw-bin) is not installed or not in PATH');
@@ -679,7 +679,7 @@ export async function convertWithNativeRaw(
   return withConversionWarnings(() => withSandboxDir('easyconvert-raw-', async (tempDir) => {
     const { inputPath } = resolveInputContext(input, src, tempDir);
     assertRawSensorPixels(inputPath);
-    const snapshotDecoder = () => resolveBinary(BINARY_PATHS.dcrawEmuHe, process.env.DCRAW_EMU_HE_PATH);
+    const snapshotDecoder = () => resolveBinaryFor('dcrawEmuHe');
     const decoder = rawDecoderFor(src, inputPath, dcrawBin, snapshotDecoder);
     const decodedPath = path.join(tempDir, 'decoded.tiff');
     let decoderStderr = '';
@@ -744,7 +744,7 @@ export async function convertWithNativeSvg(
   const src = validateFormat(sourceFormat);
   const tgt = validateFormat(targetFormat);
   if (!isSvgRouteSource(src) || tgt !== PDF_SOURCE_FORMAT) return null;
-  const renderer = resolveBinary(BINARY_PATHS.rsvgConvert, process.env.RSVG_CONVERT_PATH);
+  const renderer = resolveBinaryFor('rsvgConvert');
   if (!renderer) {
     if (options.throwOnUnavailable) {
       throw new EngineUnavailableError('rsvg-convert', 'rsvg-convert (librsvg2-bin) is not installed or not in PATH');
@@ -763,7 +763,7 @@ interface FixedPageRoute {
   /** The engine label and the prefix of the fallback chain entry. */
   label: string;
   /** The key of the program in `BINARY_PATHS`; its path setting in the environment is `<BINARY>_PATH`. */
-  binary: string;
+  binary: NativeBinaryName;
   /** The program as the unavailable error names it. */
   program: string;
   render: (job: PostScriptJob & Pick<XpsJob, 'countPdfPages'>) => Promise<WorkerConversionResult | null>;
@@ -785,7 +785,7 @@ type FixedPageRequest = Pick<PostScriptJob, 'input' | 'src' | 'tgt' | 'options' 
  * `throwOnUnavailable` a missing program is an EngineUnavailableError.
  */
 async function convertWithFixedPageRoute(route: FixedPageRoute, request: FixedPageRequest): Promise<WorkerConversionResult | null> {
-  const interpreter = resolveBinary(BINARY_PATHS[route.binary], process.env[`${route.binary.toUpperCase()}_PATH`]);
+  const interpreter = resolveNativeBinary(route.binary);
   if (!interpreter && request.options.throwOnUnavailable) throw new EngineUnavailableError(route.binary, `${route.program} is not installed or not in PATH`);
   if (!interpreter) return null;
   return route.render({ ...request, interpreter, convertPdfPages: convertPdfPagesWithNativeTools, countPdfPages: countPagesOfReadablePdf });
@@ -845,7 +845,7 @@ async function convertTextPdfWithHeadlessOffice(
   if (!stagedHtml) {
     return convertWithHeadlessOffice(input, src, 'pdf', options, originalFilename);
   }
-  if (!resolveBinary(BINARY_PATHS.soffice, process.env.SOFFICE_PATH)) {
+  if (!resolveBinaryFor('soffice')) {
     throw new EngineUnavailableError('soffice', 'LibreOffice binary is not installed or not in PATH');
   }
   const stagedInput: Buffer | WorkerVfsPayload = Buffer.isBuffer(input) ? stagedHtml : { inputBuffer: stagedHtml, outputPath: input.outputPath };
@@ -960,19 +960,19 @@ async function convertWithOfficeSuiteRoutes(
   assertConversionOptionsObject(options, targetFormat);
   options.signal?.throwIfAborted();
   const request = { input, src: validateFormat(sourceFormat), tgt: validateFormat(targetFormat), options, originalFilename };
-  if (isSubtitlePair(request.src, request.tgt)) return convertSubtitle(request, resolveBinary(BINARY_PATHS.ffmpeg, process.env.FFMPEG_PATH), assertNotSpoofedFileVfs);
+  if (isSubtitlePair(request.src, request.tgt)) return convertSubtitle(request, resolveBinaryFor('ffmpeg'), assertNotSpoofedFileVfs);
   if (isCalibreOnlyPair(request.src, request.tgt)) {
     assertNotSpoofedFileVfs(input, request.src, originalFilename);
-    return convertWithCalibre(OFFICE_SUITE_DEPS, request, resolveBinary(BINARY_PATHS.ebookConvert, process.env.EBOOK_CONVERT_PATH));
+    return convertWithCalibre(OFFICE_SUITE_DEPS, request, resolveBinaryFor('ebookConvert'));
   }
-  if (isPandocPair(request.src, request.tgt)) return convertWithPandoc(request, resolveBinary(BINARY_PATHS.pandoc, process.env.PANDOC_PATH), assertNotSpoofedFileVfs);
+  if (isPandocPair(request.src, request.tgt)) return convertWithPandoc(request, resolveBinaryFor('pandoc'), assertNotSpoofedFileVfs);
   const interchange = interchangeFor(request, isPdfChainTarget(request.tgt) || ARCHIVE_TARGET_FORMATS.has(request.tgt));
   // An interchange file and an .xls are written by the office suite or the table writers, which have not checked the declared source.
   if (interchange !== undefined || request.tgt === BIFF8_TARGET) assertNotSpoofedFileVfs(input, request.src, originalFilename);
   return (interchange !== undefined
     ? convertThroughInterchange(OFFICE_SUITE_DEPS, request, interchange)
     : convertBridgedTarget(OFFICE_SUITE_DEPS, request, () => convertMarkupPageImages(OFFICE_SUITE_DEPS, request, () => convertXlsTarget(OFFICE_SUITE_DEPS, request, () => convertWithinImageSession(input, sourceFormat, targetFormat, options, originalFilename))))).catch(async (refusal: unknown) => {
-    const retried = (interchange === undefined && options.engine !== BUILT_IN_ENGINE ? await retryRefusedLegacyDocument(OFFICE_SUITE_DEPS, request, refusal) : undefined) ?? await retryRefusedEbookWithCalibre(OFFICE_SUITE_DEPS, request, refusal, resolveBinary(BINARY_PATHS.ebookConvert, process.env.EBOOK_CONVERT_PATH));
+    const retried = (interchange === undefined && options.engine !== BUILT_IN_ENGINE ? await retryRefusedLegacyDocument(OFFICE_SUITE_DEPS, request, refusal) : undefined) ?? await retryRefusedEbookWithCalibre(OFFICE_SUITE_DEPS, request, refusal, resolveBinaryFor('ebookConvert'));
     if (retried) return retried;
     throw refusal;
   });

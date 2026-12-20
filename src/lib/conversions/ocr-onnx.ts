@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readConfigVar } from '../config';
 import { availableCpus } from '../workers/available-cpus';
 import { OcrEngineUnavailableError } from '../types';
 import { OCR_SMALL_CROP_MAX_HEIGHT_PX } from './ocr-config';
@@ -787,10 +788,11 @@ export async function warmOnnxOcr(modelDir: string, threads: number, runtime?: O
 }
 
 /** Whether the engine could run here: the package resolves and the model directory is complete. */
-export async function onnxOcrAvailable(modelDir: string | undefined = process.env[ONNX_OCR_MODEL_DIR_ENV]): Promise<boolean> {
-  if (!modelDir) return false;
+export async function onnxOcrAvailable(modelDir?: string): Promise<boolean> {
+  const dir = arguments.length === 0 ? readConfigVar(ONNX_OCR_MODEL_DIR_ENV) : modelDir;
+  if (!dir) return false;
   try {
-    await loadModels(modelDir, 1);
+    await loadModels(dir, 1);
     return true;
   } catch {
     return false;
@@ -808,7 +810,7 @@ export interface OnnxPageInput {
 
 /** Recognizes a page that `prepareOnnxInput` (ocr-onnx-input.ts) made; this is what the helper process runs. */
 export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrOptions = {}): Promise<OcrResult> {
-  const modelDir = options.modelDir ?? process.env[ONNX_OCR_MODEL_DIR_ENV];
+  const modelDir = options.modelDir ?? readConfigVar(ONNX_OCR_MODEL_DIR_ENV);
   if (!modelDir) throw new OcrEngineUnavailableError('The ONNX OCR engine needs a model directory.');
   const { signal } = options;
   const { rgb, width, height } = input;

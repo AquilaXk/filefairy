@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici';
+import { readConfigVar } from '../config';
 import {
   StorageAdapterError,
   StorageAuthenticationError,
@@ -372,7 +373,7 @@ export class S3ObjectClient {
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       throw new StorageAdapterError(`Storage endpoint must use https, got "${parsed.protocol}"`, provider);
     }
-    if (parsed.protocol !== 'https:' && process.env.NODE_ENV === PRODUCTION_ENV) {
+    if (parsed.protocol !== 'https:' && readConfigVar('NODE_ENV') === PRODUCTION_ENV) {
       throw new StorageAdapterError('Storage endpoint must use https in production', provider);
     }
     if (parsed.username || parsed.password) {

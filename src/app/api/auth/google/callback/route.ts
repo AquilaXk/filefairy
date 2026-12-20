@@ -13,6 +13,7 @@ import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import { createSessionToken, createSessionCookie, getSessionFromRequest } from '@/lib/auth/session';
 import { getPathname } from '@/i18n/navigation';
 import { routing, type AppLocale } from '@/i18n/routing';
+import { readConfigVar } from '@/lib/config';
 import { TERMS_VERSION, termsRefusal } from '@/lib/legal/documents';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +29,7 @@ function redirectToSignUpForTerms(origin: string, locale: AppLocale, refusal: No
 }
 
 function clearOAuthStateCookieHeader(): string {
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = readConfigVar('NODE_ENV') === 'production';
   return `${OAUTH_STATE_COOKIE_NAME}=; Path=/api/auth/google; Max-Age=0; HttpOnly; SameSite=Lax; ${isProd ? 'Secure;' : ''}`;
 }
 

@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { ConfigurationError, readConfigVar } from '../config';
+import { currentEnv } from '../config/env-parse';
 
 /**
  * Sealing of bearer secrets (signed URLs, request headers) that travel inside queued job data.
@@ -108,24 +110,34 @@ function deriveSealingKey(secret: string): SealingKey {
 }
 
 /** The configured KEK, or undefined when unset. In production it must be long enough and carry no stray whitespace. */
-function readKek(name: string, production: boolean): string | undefined {
-  const value = process.env[name];
-  if (!value) {
-    return undefined;
+function readKek(name: typeof JOB_SECRET_KEK_ENV | typeof JOB_SECRET_KEK_PREVIOUS_ENV, production: boolean): string | undefined {
+  const raw = currentEnv()[name];
+  if (raw !== undefined && raw.length > 0 && raw.trim().length === 0) {
+    if (production) {
+      throw new SealingKeyConfigError(
+        'MALFORMED',
+        `[JobSecretSeal] ${name} must be at least ${MIN_KEK_BYTES} bytes without surrounding whitespace.`
+      );
+    }
+    return raw;
   }
-  if (production && (value !== value.trim() || Buffer.byteLength(value, 'utf8') < MIN_KEK_BYTES)) {
-    throw new SealingKeyConfigError(
-      'MALFORMED',
-      `[JobSecretSeal] ${name} must be at least ${MIN_KEK_BYTES} bytes without surrounding whitespace.`
-    );
+  try {
+    return readConfigVar(name, { [name]: raw, NODE_ENV: production ? 'production' : 'development' });
+  } catch (error) {
+    if (error instanceof ConfigurationError) {
+      throw new SealingKeyConfigError(
+        'MALFORMED',
+        `[JobSecretSeal] ${name} must be at least ${MIN_KEK_BYTES} bytes without surrounding whitespace.`
+      );
+    }
+    throw error;
   }
-  return value;
 }
 
 let cachedKeys: { fingerprint: string; keys: SealingKeys } | null = null;
 
 function sealingKeys(): SealingKeys {
-  const production = process.env.NODE_ENV === 'production';
+  const production = readConfigVar('NODE_ENV') === 'production';
   let current = readKek(JOB_SECRET_KEK_ENV, production);
   if (current === undefined) {
     if (production) {

@@ -87,15 +87,30 @@ describe('OpenAPI schema resolution, union unwrapping, and cURL synthesis', () =
     expect(defaultAuthCurl).toContain('-H "Authorization: Bearer $EASYCONVERT_API_KEY"');
     expect(defaultAuthCurl).not.toContain('YOUR_API_KEY');
 
-    const resolvedByUriId = dereferenceSchema(
-      { $ref: 'https://easyconvert.local/schemas/conversion-options.json' },
+    const resolvedByLocalRef = dereferenceSchema(
+      { $ref: '#/components/schemas/ConversionOptions' },
       schemas
+    );
+    expect(resolvedByLocalRef?.type).toBe('object');
+    expect(resolvedByLocalRef?.properties?.quality).toBeDefined();
+    const audioChannelsProp = dereferenceSchema(resolvedByLocalRef?.properties?.audioChannels, schemas);
+    expect(audioChannelsProp).toMatchObject({ type: 'string', enum: ['mono', 'stereo', '5.1', '7.1'] });
+    const falseColorProp = dereferenceSchema(resolvedByLocalRef?.properties?.falseColorSuppression, schemas);
+    expect(formatSchemaType(falseColorProp, 'object')).toBe('boolean | number');
+    expect(primarySchemaType(falseColorProp)).toBe('boolean');
+
+    const resolvedByUriId = dereferenceSchema(
+      { $ref: 'https://example.test/schemas/custom-options.json' },
+      {
+        CustomOptions: {
+          $id: 'https://example.test/schemas/custom-options.json',
+          type: 'object',
+          properties: { quality: { type: 'integer' } },
+        },
+      }
     );
     expect(resolvedByUriId?.type).toBe('object');
     expect(resolvedByUriId?.properties?.quality).toBeDefined();
-    const falseColorProp = dereferenceSchema(resolvedByUriId?.properties?.falseColorSuppression, schemas);
-    expect(formatSchemaType(falseColorProp, 'object')).toBe('boolean | number');
-    expect(primarySchemaType(falseColorProp)).toBe('boolean');
 
     const resolvedOneOf = dereferenceSchema(
       { oneOf: [{ $ref: '#/components/schemas/IdempotencyKeyHeader' }, { type: 'number' }] },

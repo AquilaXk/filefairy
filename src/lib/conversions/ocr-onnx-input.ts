@@ -1,3 +1,4 @@
+import { readConfigVar } from '../config';
 import { ConversionFailedError, OcrEngineUnavailableError } from '../types';
 import { assertEncodedImageWithinLimit, openLimitedSharp, rethrowInputPixelLimit } from './image-input-limits';
 import {
@@ -64,7 +65,7 @@ export async function prepareOnnxInput(imageBuffer: Buffer, options: OnnxPrepare
  * applied); the page is not otherwise prepared (no levelling, no binarization): the models read photographs as they are.
  */
 export async function recognizePageOnnx(imageBuffer: Buffer, options: OnnxOcrOptions & OnnxPrepareOptions = {}): Promise<OcrResult> {
-  const modelDir = options.modelDir ?? process.env[ONNX_OCR_MODEL_DIR_ENV];
+  const modelDir = options.modelDir ?? readConfigVar(ONNX_OCR_MODEL_DIR_ENV);
   if (!modelDir) throw new OcrEngineUnavailableError('The ONNX OCR engine needs a model directory.');
   const input = await prepareOnnxInput(imageBuffer, options);
   options.signal?.throwIfAborted();

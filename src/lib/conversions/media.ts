@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readConfigVar } from '../config';
 import { createDeflatedZipBuffer } from './zip-writer';
 import {
   ConversionOptions,
@@ -85,7 +86,7 @@ function resolveFfmpegViaWhich(): string | null {
 
 let resolvedFfmpegPath: string | null = null;
 export function getFfmpegPath(): string | null {
-  const envPath = process.env.FFMPEG_PATH;
+  const envPath = readConfigVar('FFMPEG_PATH');
   if (envPath) {
     // An explicit override is authoritative, as in the worker's resolver: a path with no file behind it
     // means the tool is not installed, not that another install should be searched for.
@@ -118,7 +119,7 @@ function resolveFfprobeViaWhich(): string | null {
 
 let resolvedFfprobePath: string | null = null;
 export function getFfprobePath(): string | null {
-  const envPath = process.env.FFPROBE_PATH;
+  const envPath = readConfigVar('FFPROBE_PATH');
   if (envPath) {
     return fs.existsSync(envPath) ? envPath : null;
   }
@@ -211,8 +212,8 @@ export function detectFfmpegEnvironment(): FfmpegEnvironmentInfo {
   const isContainer =
     fs.existsSync('/.dockerenv') ||
     fs.existsSync('/run/.containerenv') ||
-    Boolean(process.env.KUBERNETES_SERVICE_HOST) ||
-    Boolean(process.env.CONTAINER_SANDBOX);
+    Boolean(readConfigVar('KUBERNETES_SERVICE_HOST')) ||
+    Boolean(readConfigVar('CONTAINER_SANDBOX'));
 
   if (!ffmpegPath) {
     return {

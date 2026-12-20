@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { resolveNativeBinary, type NativeBinaryName } from '../../worker/engines';
+import { resolveNativeBinary, type NativeBinaryName } from '../../worker/engines-binary';
 
 /** Advisory native tools of the container, as `[component name, worker binary key]`. 7z is 7zz or 7z. */
 export const ADVISORY_BINARIES: ReadonlyArray<readonly [string, NativeBinaryName]> = [

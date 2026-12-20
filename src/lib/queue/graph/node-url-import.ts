@@ -17,17 +17,15 @@ import {
   type MeterVerdict,
 } from '../../api-keys/anonymous-upload-budget';
 import { maxFileBytes, planOfCaller, type Plan } from '../../plan-limits';
+import { readConfigVar } from '../../config';
 import { tierForOwner } from '../enqueue';
 import { tierMaxDeadlineMs } from '../job-deadline';
 import { nodeOutputKey, sanitizeNodeOutputFilename } from './node-jobs';
 
 export const INTERMEDIATE_TTL_MS = 24 * 60 * 60 * 1000;
-/** Largest body an import.url node accepts; override with GRAPH_URL_IMPORT_MAX_BYTES. */
-const DEFAULT_URL_IMPORT_MAX_BYTES = 5 * 1024 * 1024 * 1024;
 
 function urlImportMaxBytes(): number {
-  const configured = Number(process.env.GRAPH_URL_IMPORT_MAX_BYTES);
-  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_URL_IMPORT_MAX_BYTES;
+  return readConfigVar('GRAPH_URL_IMPORT_MAX_BYTES');
 }
 
 /**

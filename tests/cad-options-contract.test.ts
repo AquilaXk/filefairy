@@ -47,8 +47,21 @@ describe('CAD options contract', () => {
   });
 
   it('lists autocadVersion with the enum of the reference in the OpenAPI document', async () => {
-    const document = (await (await getOpenApiSpec()).json()) as { components: { schemas: { ConversionOptions: { properties: Record<string, { enum?: unknown[] }> } } } };
-    expect(document.components.schemas.ConversionOptions.properties.autocadVersion.enum).toEqual([...AUTOCAD_VERSIONS]);
+    const document = (await (await getOpenApiSpec()).json()) as {
+      components: {
+        schemas: {
+          ConversionOptions: { properties: Record<string, { $ref?: string; enum?: unknown[] }> };
+          AutocadVersion?: { type?: string; enum?: unknown[] };
+        };
+      };
+    };
+    expect(document.components.schemas.ConversionOptions.properties.autocadVersion).toEqual({
+      $ref: '#/components/schemas/AutocadVersion',
+    });
+    expect(document.components.schemas.AutocadVersion).toMatchObject({
+      type: 'string',
+      enum: [...AUTOCAD_VERSIONS],
+    });
   });
 
   it.each([true, false])('accepts the DWF option allLayouts %j', (allLayouts) => {

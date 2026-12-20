@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
+import { ConfigurationError, readConfigVar } from '../config';
+import { currentEnv } from '../config/env-parse';
 import { observeSandboxSpawnFailure } from '../metrics/instruments';
 import { SandboxUnavailableError } from '../types';
 import { getProcessRssMbAsync, memoryWatchPidAsync, startAdaptiveMemoryWatch } from './process-tree';
@@ -312,8 +314,8 @@ export function getSanitizedEnvironment(customEnv: Record<string, string> = {}, 
   // A run confined to its work directory writes its temporary files and its home there: the shared temporary directory is not its to use.
   const scratch = typeof workDir === 'string' && !fileConfinementDisabled() ? workDir : os.tmpdir();
   const sanitized: NodeJS.ProcessEnv = {
-    NODE_ENV: (process.env.NODE_ENV as 'development' | 'production' | 'test') || 'production',
-    PATH: process.env.PATH || SANDBOX_DEFAULT_PATH,
+    NODE_ENV: (readConfigVar('NODE_ENV') as 'development' | 'production' | 'test') || 'production',
+    PATH: readConfigVar('PATH') || SANDBOX_DEFAULT_PATH,
     TMPDIR: scratch,
     LANG: 'C.UTF-8',
     LC_ALL: 'C.UTF-8',
@@ -371,7 +373,7 @@ export function getProcessRssMb(pid: number): number | null {
         encoding: 'utf-8',
         stdio: ['ignore', 'pipe', 'ignore'],
         timeout: 1000,
-        env: { PATH: '/bin:/usr/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' } as NodeJS.ProcessEnv,
+        env: { PATH: '/bin:/usr/bin', NODE_ENV: readConfigVar('NODE_ENV') ?? 'production' } as NodeJS.ProcessEnv,
       }).trim();
       const rssKb = parseInt(out, 10);
       if (!isNaN(rssKb)) {
@@ -508,8 +510,10 @@ const PID_INIT_CANDIDATES = ['/usr/local/bin/pid-init', '/usr/bin/pid-init'];
 
 /** The `pid-init` executable: the one `PID_INIT_PATH` names, or the first of the standard places. */
 function findPidInit(): string | null {
-  const custom = process.env[PID_INIT_PATH_ENV];
-  if (custom !== undefined) return custom && fs.existsSync(custom) ? custom : null;
+  if (currentEnv()[PID_INIT_PATH_ENV] !== undefined) {
+    const custom = readConfigVar(PID_INIT_PATH_ENV);
+    return custom && fs.existsSync(custom) ? custom : null;
+  }
   return PID_INIT_CANDIDATES.find((candidate) => fs.existsSync(candidate)) ?? null;
 }
 
@@ -556,17 +560,26 @@ function sayConfineDegraded(reason: string): void {
 
 /** Whether the confinement of the files of a run to its work directory is switched off for every run (SANDBOX_CONFINE_FILES=false, read as SANDBOX_PID_NAMESPACE is). */
 /** Whether STRICT_SANDBOX is on, read as the config parser reads it (trimmed, any case), so a run is never less strict than the start-up check took it to be. */
+function readSandboxBool(name: 'STRICT_SANDBOX' | 'SANDBOX_CONFINE_FILES' | 'SANDBOX_HIDE_PROC' | 'SANDBOX_PID_NAMESPACE', fallback: boolean): boolean {
+  try {
+    return readConfigVar(name);
+  } catch (error) {
+    if (error instanceof ConfigurationError) return fallback;
+    throw error;
+  }
+}
+
 export function strictSandboxEnabled(): boolean {
-  return process.env.STRICT_SANDBOX?.trim().toLowerCase() === 'true';
+  return readSandboxBool('STRICT_SANDBOX', false);
 }
 
 export function fileConfinementDisabled(): boolean {
-  return process.env[SANDBOX_CONFINE_FILES_ENV]?.trim().toLowerCase() === 'false';
+  return !readSandboxBool(SANDBOX_CONFINE_FILES_ENV, true);
 }
 
 /** Whether the hiding of the /proc entries of the other runs is switched off for every run (SANDBOX_HIDE_PROC=false, read as SANDBOX_PID_NAMESPACE is). */
 export function procHidingDisabled(): boolean {
-  return process.env[SANDBOX_HIDE_PROC_ENV]?.trim().toLowerCase() === 'false';
+  return !readSandboxBool(SANDBOX_HIDE_PROC_ENV, true);
 }
 
 /**
@@ -592,7 +605,7 @@ export function withoutProcHideNotice(stderr: Buffer): Buffer {
 function probePidInit(base: Pick<UnshareCapability, 'path' | 'args'>): Pick<UnshareCapability, 'pidInitPath' | 'confinesFiles' | 'pidInitFolds'> {
   pidInitTriedAt = Date.now();
   // Read as the config schema reads a boolean (trimmed, any case), so `FALSE` turns it off as the startup check accepted.
-  if (process.env[SANDBOX_PID_NAMESPACE_ENV]?.trim().toLowerCase() === 'false') return { pidInitPath: '', confinesFiles: false, pidInitFolds: false };
+  if (!readSandboxBool(SANDBOX_PID_NAMESPACE_ENV, true)) return { pidInitPath: '', confinesFiles: false, pidInitFolds: false };
   const pidInit = findPidInit();
   if (pidInit === null) {
     sayPidInitDegraded(`no pid-init program was found (${PID_INIT_PATH_ENV}, ${PID_INIT_CANDIDATES.join(', ')})`);

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { readConfigVar } from '../config';
 import { hmacSha256, sha256 } from './crypto';
 import { redisUserStore } from './redis-user-store';
 import { failClosed } from './store-unavailable';
@@ -73,13 +74,13 @@ const memoryPointers = new Map<string, string>();
 
 function pepperHashes(purpose: AuthTokenPurpose, token: string): string[] {
   const material = `${HASH_LABEL}${purpose}:${token}`;
-  const pepper = process.env.KEY_HASH_PEPPER;
+  const pepper = readConfigVar('KEY_HASH_PEPPER');
   if (!pepper) {
-    if (process.env.NODE_ENV === 'production') throw new Error('KEY_HASH_PEPPER is required in production');
+    if (readConfigVar('NODE_ENV') === 'production') throw new Error('KEY_HASH_PEPPER is required in production');
     return [sha256(material)];
   }
   const hashes = [hmacSha256(pepper, material)];
-  const previous = process.env.KEY_HASH_PEPPER_PREVIOUS;
+  const previous = readConfigVar('KEY_HASH_PEPPER_PREVIOUS');
   if (previous) hashes.push(hmacSha256(previous, material));
   return hashes;
 }

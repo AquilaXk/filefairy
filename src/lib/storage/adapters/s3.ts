@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { Agent, fetch as undiciFetch, type Dispatcher, type RequestInit as UndiciRequestInit } from 'undici';
+import { readConfigVar } from '../../config';
 import type { S3Credentials } from '../credentials-vault';
 import {
   IStorageAdapter,
@@ -406,8 +407,8 @@ let ignoredAllowlistWarned = false;
 
 /** Opt-in: the allowlist is honoured only when NODE_ENV is exactly "development". */
 function readDevAllowlist(): ReadonlySet<string> {
-  const raw = process.env[S3_DEV_ENDPOINT_ALLOWLIST_ENV] ?? '';
-  if (process.env.NODE_ENV !== DEVELOPMENT_ENV) {
+  const raw = readConfigVar(S3_DEV_ENDPOINT_ALLOWLIST_ENV) ?? '';
+  if (readConfigVar('NODE_ENV') !== DEVELOPMENT_ENV) {
     if (raw.trim() && !ignoredAllowlistWarned) {
       ignoredAllowlistWarned = true;
       console.warn(`[S3StorageAdapter] ${S3_DEV_ENDPOINT_ALLOWLIST_ENV} is set but ignored because NODE_ENV is not "${DEVELOPMENT_ENV}".`);

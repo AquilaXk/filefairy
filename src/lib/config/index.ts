@@ -324,6 +324,28 @@ export function readConfigVar<K extends ConfigName>(name: K, env: Env = process.
   }
 }
 
+/**
+ * Like {@link readConfigVar}, but returns `undefined` when the variable is unset or blank instead of
+ * applying `default` or `developmentDefault`. Still validates set values strictly via `parseKind`.
+ */
+export function readExplicitConfigVar<K extends ConfigName>(name: K, env: Env = process.env): Config[K] | undefined {
+  const spec = SPEC_BY_NAME.get(name);
+  if (!spec) {
+    throw new ConfigurationError([{ variable: name, rule: 'is not registered in CONFIG_SCHEMA' }]);
+  }
+  const raw = env[name];
+  if (isBlank(raw)) {
+    return undefined;
+  }
+  const production = env.NODE_ENV === PRODUCTION && env.NEXT_PHASE !== PRODUCTION_BUILD_PHASE;
+  try {
+    return parseKind(spec.kind, raw as string, { production }) as Config[K];
+  } catch (error) {
+    if (!(error instanceof ConfigRuleError)) throw error;
+    throw new ConfigurationError([{ variable: name, rule: error.rule }]);
+  }
+}
+
 let cached: Config | undefined;
 
 /**

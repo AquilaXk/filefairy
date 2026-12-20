@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readConfigVar } from '../config';
 import {
   canSpoolStdout,
   executeSandboxedBinary,
@@ -76,7 +77,7 @@ function normalizeRoots(candidates: Iterable<string>, base?: Iterable<string>): 
 }
 
 function defaultChildRoots(): string[] {
-  const pathDirs = (process.env.PATH || SANDBOX_DEFAULT_PATH).split(':').filter(Boolean);
+  const pathDirs = (readConfigVar('PATH') || SANDBOX_DEFAULT_PATH).split(':').filter(Boolean);
   return normalizeRoots([
     ...STANDARD_PATH_ROOTS,
     os.tmpdir(),

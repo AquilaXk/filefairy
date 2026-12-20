@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { readConfigVar } from '../config';
 import type { Redis } from 'ioredis';
 import { redisKeyStore } from './redis-key-store';
 import { clearKeysMatching } from '../redis/clear-keys';
@@ -100,9 +101,9 @@ function hasWebhookEncryptedPrefix(value: string): boolean {
 }
 
 export function getWebhookKek(): Buffer {
-  const kek = process.env.WEBHOOK_SECRET_KEK;
+  const kek = readConfigVar('WEBHOOK_SECRET_KEK');
   if (!kek) {
-    if (process.env.NODE_ENV === 'production') {
+    if (readConfigVar('NODE_ENV') === 'production') {
       throw new Error(
         '[WebhookSecretStore] FATAL: WEBHOOK_SECRET_KEK environment variable is required in production.'
       );

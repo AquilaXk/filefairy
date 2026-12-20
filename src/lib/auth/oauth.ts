@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { GoogleUserInfo } from './types';
+import { readConfigVar, readExplicitConfigVar } from '../config';
 import { redisUserStore } from './redis-user-store';
 import { failClosed } from './store-unavailable';
 import { MAX_AVATAR_URL_LENGTH, MAX_DISPLAY_NAME_LENGTH } from '../api/field-limits';
@@ -191,9 +192,9 @@ export function validateOAuthState(state: string): boolean {
 
 export function getAppOrigin(): string {
   const configured =
-    process.env.APP_ORIGIN?.trim() ||
-    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-    process.env.APP_URL?.trim();
+    readExplicitConfigVar('APP_ORIGIN') ??
+    readExplicitConfigVar('NEXT_PUBLIC_APP_URL') ??
+    readExplicitConfigVar('APP_URL');
   if (configured) {
     return configured.replace(/\/$/, '');
   }
@@ -203,14 +204,14 @@ export function getAppOrigin(): string {
 
 /** Whether Google sign-in works here: a client id is set, or the build is not production (where a local sandbox answers in its place). */
 export function isGoogleSignInEnabled(): boolean {
-  return Boolean(process.env.GOOGLE_CLIENT_ID) || process.env.NODE_ENV !== 'production';
+  return Boolean(readConfigVar('GOOGLE_CLIENT_ID')) || readConfigVar('NODE_ENV') !== 'production';
 }
 
 export function getGoogleOAuthUrl(
   redirectUri: string,
   customStateOrSession?: string | OAuthSessionState
 ): string {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientId = readConfigVar('GOOGLE_CLIENT_ID');
 
   let state: string;
   let nonce: string | undefined;
@@ -233,7 +234,7 @@ export function getGoogleOAuthUrl(
 
   // If Google Client ID is missing, provide local mock sandbox callback in non-production
   if (!clientId) {
-    if (process.env.NODE_ENV === 'production') {
+    if (readConfigVar('NODE_ENV') === 'production') {
       throw new Error('OAuth configuration error: GOOGLE_CLIENT_ID is not configured in production');
     }
     const mockUrl = new URL(redirectUri);
@@ -309,11 +310,11 @@ export async function exchangeGoogleCode(
   codeVerifier: string | undefined,
   expectedNonce: string
 ): Promise<GoogleUserInfo> {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const clientId = readConfigVar('GOOGLE_CLIENT_ID');
+  const clientSecret = readConfigVar('GOOGLE_CLIENT_SECRET');
 
   // Local mock sandbox handling
-  const isProduction = process.env.NODE_ENV === 'production';
+  const isProduction = readConfigVar('NODE_ENV') === 'production';
   if (code.startsWith('mock_code_')) {
     if (isProduction) {
       throw new Error('Security violation: Mock codes are not permitted in production');

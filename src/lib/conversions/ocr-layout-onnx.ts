@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readConfigVar } from '../config';
 import { availableCpus } from '../workers/available-cpus';
 import { ConversionFailedError, OcrEngineUnavailableError } from '../types';
 import type { DlaBlockType, DlaLayoutRegion } from './dla-engine';
@@ -652,7 +653,7 @@ export async function detectLayoutOnnxInput(
   options: OnnxLayoutRunOptions = {}
 ): Promise<OnnxLayoutResult> {
   options.signal?.throwIfAborted();
-  const modelDir = options.modelDir ?? process.env[ONNX_LAYOUT_MODEL_DIR_ENV]?.trim() ?? ONNX_LAYOUT_DEFAULT_MODEL_DIR;
+  const modelDir = options.modelDir ?? readConfigVar(ONNX_LAYOUT_MODEL_DIR_ENV)?.trim() ?? ONNX_LAYOUT_DEFAULT_MODEL_DIR;
   const threads = options.threads ?? availableCpus();
   const { session, config, runtime } = await getLoadedLayoutModel(modelDir, threads, options.runtime);
   options.signal?.throwIfAborted();

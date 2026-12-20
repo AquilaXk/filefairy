@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readConfigVar } from '../config';
 import { OcrLanguageDataMissingError } from '../types';
 import { OCR_LANGUAGES, ocrLanguageCode, type OcrLanguage } from './ocr-languages';
 
@@ -55,7 +56,7 @@ const SYSTEM_TESSDATA_DIRS: readonly string[] = [
 
 /** The directories language data is read from, in precedence order. */
 export function tessdataDirectories(): string[] {
-  const mounted = process.env.TESSDATA_PREFIX;
+  const mounted = readConfigVar('TESSDATA_PREFIX');
   return mounted ? [mounted, ...SYSTEM_TESSDATA_DIRS] : [...SYSTEM_TESSDATA_DIRS];
 }
 

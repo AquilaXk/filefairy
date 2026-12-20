@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { PassThrough } from 'node:stream';
 import type Redis from 'ioredis';
+import { readConfigVar } from '../config';
 import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
 import { isClusterRedis, scanClusterSafe } from '../redis/cluster-ops';
 import { pipelineReplies } from '../redis/pipeline-replies';
@@ -221,7 +222,7 @@ export class RedisTusSessionStore implements TusSessionStore {
       this.redis = readyGatedRedis(createConfiguredRedisClient({ maxRetriesPerRequest: 2, enableOfflineQueue: false }));
     }
     this.skipLegacyOwnerScan =
-      options?.skipLegacyOwnerScan ?? process.env.TUS_SKIP_LEGACY_OWNER_SCAN === 'true';
+      options?.skipLegacyOwnerScan ?? readConfigVar('TUS_SKIP_LEGACY_OWNER_SCAN');
     this.maxTotalStagedBytes = options?.maxTotalStagedBytes ?? MAX_TOTAL_REDIS_STAGED_BYTES;
     this.maxStagedTtlSeconds = options?.maxStagedTtlSeconds ?? MAX_REDIS_STAGED_TTL_SECONDS;
   }
@@ -852,7 +853,7 @@ export class TusEngine {
     this.tusDir =
       options?.tusDir ||
       path.resolve(
-        process.env.EASYCONVERT_STORAGE_DIR || path.resolve(process.cwd(), '.easyconvert/storage'),
+        readConfigVar('EASYCONVERT_STORAGE_DIR') || path.resolve(process.cwd(), '.easyconvert/storage'),
         'tus'
       );
     this.defaultTtlSeconds = options?.defaultTtlSeconds || 86400; // 24 hours

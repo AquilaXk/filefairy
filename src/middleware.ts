@@ -15,6 +15,7 @@ import {
 import { requestBodyVerdict, type CountedBody } from '@/lib/api/request-body-limit';
 import { applyV1CorsHeaders, createV1PreflightResponse, isPublicApiCorsPath } from '@/lib/api/v1-cors';
 import { hasSessionCookie } from '@/lib/auth/session-cookie';
+import { isDevelopmentEnv, isProductionEnv, readTrimmedEnv } from '@/lib/config/env-parse';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import { PAGE_NONCE_HEADER, buildPageCsp, generatePageNonce } from '@/lib/security/page-csp';
 
@@ -236,10 +237,10 @@ async function countedBody(body: ReadableStream<Uint8Array>, count: CountedBody,
 function isOriginAllowed(incomingOrigin: string, request: NextRequest): boolean {
   try {
     const incomingUrl = new URL(incomingOrigin);
-    const production = process.env.NODE_ENV === 'production';
+    const production = isProductionEnv();
 
     // 1. The configured APP_ORIGIN / NEXT_PUBLIC_APP_URL
-    const envAppOrigin = process.env.APP_ORIGIN || process.env.NEXT_PUBLIC_APP_URL;
+    const envAppOrigin = readTrimmedEnv('APP_ORIGIN') ?? readTrimmedEnv('NEXT_PUBLIC_APP_URL');
     if (envAppOrigin) {
       if (incomingUrl.origin === new URL(envAppOrigin).origin) {
         return true;
@@ -349,7 +350,7 @@ function rootLocaleAnswer(request: NextRequest): NextResponse {
  */
 function answerPageWithCsp(request: NextRequest, answer: (request: NextRequest) => NextResponse): NextResponse {
   const nonce = generatePageNonce();
-  const csp = buildPageCsp(nonce, process.env.NODE_ENV === 'development');
+  const csp = buildPageCsp(nonce, isDevelopmentEnv());
   const headers = new Headers(request.headers);
   headers.set(PAGE_NONCE_HEADER, nonce);
   headers.set('Content-Security-Policy', csp);
@@ -488,7 +489,7 @@ function handleApiMiddleware(request: NextRequest, pathname: string): NextRespon
     const config = loadClientIpConfig();
     // Production must choose a trust mode explicitly (TRUSTED_PROXIES=<CIDRs>|none, or TRUSTED_CDN). Refusing
     // to serve is louder than silently throttling every client as one.
-    if (process.env.NODE_ENV === 'production' && !isClientIpTrustDeclared(config)) {
+    if (isProductionEnv() && !isClientIpTrustDeclared(config)) {
       if (isHealthProbe) return NextResponse.next();
       warnTrustUnconfiguredOnce();
       return problemResponse(
