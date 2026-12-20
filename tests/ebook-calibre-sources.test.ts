@@ -239,22 +239,24 @@ describe.skipIf(calibreMissing)('the books of the real-world corpus and the fixt
   });
 
   describe('a book that is not what its name says, or that calibre cannot read', () => {
-    it('refuses a CHM without a start page with a typed error and no path of the worker', async (ctx) => {
+    it('refuses a CHM whose directory calibre cannot read with a typed error and no path of the worker', async (ctx) => {
       const { bytes } = await requireRealworldSample(ctx, 'mspack-encints-32bit-both.chm');
       const failure = await dispatchConversion(bytes, 'chm', 'epub', {}, 'book.chm').catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(ConversionFailedError);
-      expect((failure as Error).message).toBe('The .chm file names no start page: its default topic and contents file are missing, so it cannot be read as a book.');
+      expect((failure as Error).message).toMatch(/^calibre could not convert the \.chm file to \.epub: it exited with status \d+\.$/);
       expect((failure as Error).message).not.toMatch(/\/tmp\/|easyconvert-calibre/);
     }, CONVERSION_TIMEOUT_MS);
 
-    it('names a CHM that holds no pages and no start page in words, not as the AttributeError of calibre\'s reader', async () => {
-      // A three-file archive (a text file, a nested one, binary data) packed as a CHM: the sweep of 2026-11-20 answered it with
-      // "AttributeError: 'NoneType' object has no attribute 'lstrip'".
+    it('reads a CHM with no start page from its first file, as calibre 9.21 does', async () => {
+      // A three-file archive (a text file, a nested one, binary data) packed as a CHM: calibre 9.21 extracts it and uses its first
+      // file as the root page, where older readers stopped with "AttributeError: 'NoneType' object has no attribute 'lstrip'".
       const archive = fs.readFileSync(path.join(__dirname, 'fixtures', 'archive-sources', 'probe.chm'));
       for (const target of ['epub', 'txt'] as const) {
-        const failure = await dispatchConversion(archive, 'chm', target, {}, 'probe.chm').catch((error: unknown) => error);
-        expect(failure).toBeInstanceOf(ConversionFailedError);
-        expect((failure as Error).message).toBe('The .chm file names no start page: its default topic and contents file are missing, so it cannot be read as a book.');
+        const result = await dispatchConversion(archive, 'chm', target, {}, 'probe.chm');
+        expect(result.engineUsed, target).toBe('native-calibre');
+        const words = await wordsOfTarget(result.buffer, target);
+        expect(words, target).toContain('hello');
+        expect(words, target).toContain('archive');
       }
     }, CONVERSION_TIMEOUT_MS);
 

@@ -74,8 +74,9 @@ function toolsMissing(tools: readonly ExternalOracleTool[]): boolean {
 }
 
 /**
- * The bytes of an output that two conversions of one input must share. A PDF carries a random document id and the wall-clock time it was written, and an EPUB a random
- * book id (a UUID in its package and navigation files); those, and nothing else, are masked.
+ * The bytes of an output that two conversions of one input must share. A PDF carries a random document id and the wall-clock time it was written, an EPUB a random
+ * book id (a UUID in its package and navigation files), and a ZIP, including the page-image bundle of a multi-page jpg or png target, the wall-clock time of its
+ * headers; those, and nothing else, are masked.
  */
 async function comparable(target: string, output: Buffer): Promise<string> {
   if (target === 'pdf') {
@@ -93,7 +94,8 @@ async function comparable(target: string, output: Buffer): Promise<string> {
     const { gunzipSync } = await import('node:zlib');
     return gunzipSync(output).toString('base64');
   }
-  if (target !== 'epub' && target !== 'zip') return output.toString('base64');
+  const pageImageBundle = (target === 'jpg' || target === 'jpeg' || target === 'png') && output.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  if (target !== 'epub' && target !== 'zip' && !pageImageBundle) return output.toString('base64');
   const zip = await JSZip.loadAsync(output);
   const entries = await Promise.all(
     Object.keys(zip.files).sort().map(async (name) => `${name}\n${Buffer.from(await zip.files[name].async('uint8array')).toString('latin1').replace(/urn:uuid:[0-9a-f-]{36}/g, 'urn:uuid:masked')}`)

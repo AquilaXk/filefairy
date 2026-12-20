@@ -224,25 +224,25 @@ function checkAction(root, file, raw, errors) {
     errors.push(`${file}: action needs a runs mapping`);
     return;
   }
-  const using = doc.runs.using;
-  if (using === 'composite') {
+  const runtime = doc.runs.using;
+  if (runtime === 'composite') {
     checkSteps(root, file, doc.runs.steps, 'composite', errors);
     return;
   }
-  if (typeof using === 'string' && using.startsWith('node')) {
+  if (typeof runtime === 'string' && runtime.startsWith('node')) {
     const main = doc.runs.main;
     if (typeof main !== 'string' || !fs.existsSync(path.join(root, main))) {
       errors.push(`${file}: action main entry does not exist: ${JSON.stringify(main)}`);
     }
     return;
   }
-  if (using === 'docker') {
+  if (runtime === 'docker') {
     if (typeof doc.runs.image !== 'string' || doc.runs.image.trim() === '') {
       errors.push(`${file}: docker action needs an image`);
     }
     return;
   }
-  errors.push(`${file}: unsupported action runtime ${JSON.stringify(using)}`);
+  errors.push(`${file}: unsupported action runtime ${JSON.stringify(runtime)}`);
 }
 
 function listFiles(dir, suffix) {

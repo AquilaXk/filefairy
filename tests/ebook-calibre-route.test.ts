@@ -410,6 +410,13 @@ describe('the calibre route against a stand-in program', () => {
     expect(error).toMatchObject({ status: 422, message: 'The .mobi book is protected by DRM and cannot be converted.' });
   });
 
+  it('answers a CHM whose start page calibre cannot find with the typed error', async () => {
+    const program = fakeProgram(`process.stderr.write('Traceback...\\ncalibre.ebooks.chm.reader.CHMError: No default topic found in CHM file that has no HHC ToC either\\n'); process.exit(1);`);
+    const error = await convertWithCalibre(deps(), request('chm', 'epub', Buffer.from('ITSF-book')), program).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ConversionFailedError);
+    expect((error as Error).message).toBe('The .chm file has no usable start page: its default topic and contents file are missing or name no page in the archive, so it cannot be read as a book.');
+  });
+
   it('answers a failed run with a typed error that names the exit status, and keeps what calibre printed in the server log', async () => {
     const program = fakeProgram(`process.stderr.write('Traceback (most recent call last):\\n  File "x"\\nValueError: bad record at ' + input + '\\n'); process.exit(1);`);
     const log = captureEngineOutput();

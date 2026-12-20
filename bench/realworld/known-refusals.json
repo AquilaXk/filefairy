@@ -227,7 +227,7 @@
     "file": "mspack-encints-32bit-both.chm",
     "source": "chm",
     "detail": "^ConversionFailedError: calibre could not convert the \\.chm file to \\.[a-z0-9]+: it exited with status \\d+\\.$",
-    "reason": "The 4,292 bytes are a test file of the libmspack suite for 32-bit encoded integers in the directory: it names no start page and no contents file (`home` and `topics` of the CHM reader are `None`), and calibre's CHM reader stops on the missing name (`base.lstrip` of `None`, calibre 7.6.0 and 8.5.0 alike) before it reads a page. The route answers with the typed 400 error (tests/ebook-calibre-sources.test.ts).",
+    "reason": "The 4,292 bytes are a test file of the libmspack suite for 32-bit encoded integers in the directory: its directory header declares no listing chunk, and calibre 9.21's CHM reader stops with `CHM file has an invalid directory chunk number: 0` (calibre 7.6.0 and 8.5.0 read the directory and stopped on the missing start page, `base.lstrip` of `None`). The route answers with the typed 400 error (tests/ebook-calibre-sources.test.ts).",
     "issue": 783
   }
 ]
