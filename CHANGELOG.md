@@ -2,6 +2,29 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.14.0] - 2026-12-20
+
+### Added
+
+- Clean-room DWFx (ECMA-388 OpenXPS OPC) and DWF 6 ePlot writers in process for 2D CAD sources (`dxf`, `dwg`, `dgn`, `dws`, `dwt`, and `dwf`/`dwfx` cross-conversion), adding 12 pairs (3,149 total) with fail-closed geometry and layout bounds (policy 597).
+- Four-axis QA diversity corpus (52 deterministic fixtures across all 13 format categories covering size, encoding, boundary, and corrupt inputs expecting typed 4xx refusals), post-deploy full QA triggers, per-run credit budget caps with retry-safe settlement, and automated failure classification reports (policy 598).
+- Static workflow lint checks, action pin digest verification, and automatic re-runs for unacquired CI runner jobs.
+
+### Changed
+
+- Impact-scoped CI sharding on pushes and pull requests using declarative path filters and duration packing (1 to 6 dynamic shards, automatic full promotion on shared or workflow changes, and strict commit gates), while keeping daily scheduled and manual full sweeps including browser E2E (policy 600).
+- Deep review performance and architecture updates (P0 to P2): bounded LRU and async writes in shared object storage, async process-tree memory accounting with adaptive polling, memoized OpenAPI and sitemap generation with server-rendered API docs fields, single-RTT session reads and throttled key last-used writes, direct retained worker output without web re-PUT round trips, a shared Redis connection hub with pipelined heartbeats and graph/TUS operations, coordinated image thread budgeting, parallel GIF frame encoding, O(1) multiplexed job telemetry routing, bounded `Intl` formatter and worker-presence caches, parallel local checks (`npm run check`), and incremental anti-cheat caching.
+- Structural and performance hardening across 22 items: 100-file batch limits with per-worker concurrency slots, fail-fast sibling cancellation, cumulative output byte caps, safe filename deduplication, RFC 9457 error responses, off-event-loop encrypted archives, indexed user job listings, corrected resource-class queue routing and tenant fairness accounting, unified retry policies across queue, capture, and tool jobs, indexed webhook outbox relays with a Redis-backed distributed circuit breaker and DLQ fallback, and web tool option schemas aligned with OpenAPI.
+
+### Fixed
+
+- Idempotency and concurrency gaps across 31 items: atomic webhook outbox cleanup without key-delete races, unique graph delivery IDs with TTLs, graceful worker shutdown awaiting quota commits, idempotent billing checkout with per-user distributed locking and remote state reconciliation, out-of-order billing refund buffering, compare-and-swap API key and account erasure guards, `Idempotency-Key` enforcement on resource creation, secret rotation, and sync tool routes, idempotent retries in all generated SDKs and CLI, lock-loss fencing (HTTP 499 with artifact rollback) before quota commits and retained writes, and fail-closed HTTP 503 responses with `Retry-After` when queue concurrency stores are unavailable.
+- Nightly parity benchmarks now compare the pulled `:main` worker image against `HEAD` worker-runtime files and switch to the newest verified `sha-<commit>` worker image (matching both worker and web manifests and OCI revision labels) when `:main` is stale (policy 599).
+
+### Security
+
+- Queue payloads now seal conversion option secrets, batch error reports mask internal 5xx details, and edge reverse-proxy rules are tightened.
+
 ## [0.13.1] - 2026-12-20
 
 ### Fixed
@@ -134,6 +157,9 @@ The contents of the first production deploy (`v0.1.0`, a pre-release), summarise
 - Debian security packages refreshed in the image builds.
 
 [Unreleased]: https://github.com/AquilaXk/filefairy/commits/main
+[0.14.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.14.0
+[0.13.1]: https://github.com/AquilaXk/filefairy/releases/tag/v0.13.1
+[0.13.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.13.0
 [0.12.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.12.0
 [0.11.1]: https://github.com/AquilaXk/filefairy/releases/tag/v0.11.1
 [0.11.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.11.0
