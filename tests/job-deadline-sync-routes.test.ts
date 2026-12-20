@@ -155,8 +155,11 @@ describe.each(ROUTES)('$label', (route) => {
   });
 
   it('gives the conversion the job deadline and signal and drops the controls a client sent', async () => {
+    let abortedDuringRun: boolean | undefined;
     dispatch.mockImplementation((async (_input: unknown, _s: string, _t: string, options: Record<string, unknown>) => {
-      seen.push({ options, signal: options.signal as AbortSignal });
+      const signal = options.signal as AbortSignal;
+      abortedDuringRun = signal.aborted;
+      seen.push({ options, signal });
       throw new Error('stop after the options are captured');
     }) as never);
     const before = Date.now();
@@ -167,7 +170,9 @@ describe.each(ROUTES)('$label', (route) => {
     expect(options.timeoutMs).toBeUndefined();
     expect(Object.hasOwn(options, 'deadlineAt')).toBe(false);
     expect(seen[0].signal).toBeInstanceOf(AbortSignal);
-    expect(seen[0].signal.aborted).toBe(false);
+    expect(abortedDuringRun).toBe(false);
+    // Once the work throws, runUnderDeadline aborts the shared deadline signal so any sibling batch workers stop immediately.
+    expect(seen[0].signal.aborted).toBe(true);
     const deadlineAt = options[JOB_DEADLINE_AT as unknown as string] as number;
     expect(deadlineAt).toBeGreaterThanOrEqual(before + DEADLINE_MS - 50);
     expect(deadlineAt).toBeLessThanOrEqual(Date.now() + DEADLINE_MS);

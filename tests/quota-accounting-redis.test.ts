@@ -242,6 +242,7 @@ describe.skipIf(!REDIS_URL)('what a request is charged, on a real Redis server',
     form.append('files', new File([CSV], 'scores.csv'));
     form.append('files', new File([CSV], 'other.zzzz'));
     form.append('targetFormats', JSON.stringify({ default: 'json' }));
+    form.append('onError', 'continue');
 
     const res = await batchRoute(new NextRequest('http://localhost/api/convert/batch', { method: 'POST', headers: client.headers, body: form }));
 
@@ -670,7 +671,16 @@ describe.skipIf(!REDIS_URL)('what a request is charged, on a real Redis server',
       let drained = false;
       const unreadable = new Proxy(admin, {
         get(target, prop) {
-          if (prop === 'hgetall' && drained) return async () => Promise.reject(new Error('the connection dropped'));
+          if (drained && (prop === 'lrem' || prop === 'hgetall')) {
+            return async () => Promise.reject(new Error('the connection dropped'));
+          }
+          if (drained && prop === 'pipeline') {
+            return () => {
+              const pipe = target.pipeline();
+              pipe.exec = async () => Promise.reject(new Error('the connection dropped'));
+              return pipe;
+            };
+          }
           const value: unknown = Reflect.get(target, prop, target);
           return typeof value === 'function' ? value.bind(target) : value;
         },
@@ -777,7 +787,7 @@ describe.skipIf(!REDIS_URL)('what a request is charged, on a real Redis server',
         control.failNextStateRead = true;
         await scheduler.onNodeFailed(graphId, 'up', 'the upload is gone');
 
-        expect(cancelNode).toHaveBeenCalledWith(graphId, 'conv', expect.objectContaining({ op: 'convert' }), 'Graph failed due to node up');
+        expect(cancelNode).toHaveBeenCalledWith(graphId, 'conv', expect.objectContaining({ op: 'convert' }), 'Graph failed due to node up', undefined);
       } finally {
         await connection.quit();
       }

@@ -85,7 +85,10 @@ export class SharedQueueRedisHub {
         handlers.delete(handler);
         if (handlers.size === 0) {
           this.channels.delete(channel);
-          this.subClient?.unsubscribe(channel).catch(() => undefined);
+          const subStatus = (this.subClient as { status?: string } | null)?.status;
+          if (this.subClient && (subStatus === 'ready' || subStatus === undefined)) {
+            this.subClient.unsubscribe(channel).catch(() => undefined);
+          }
         }
       },
       release: async () => {

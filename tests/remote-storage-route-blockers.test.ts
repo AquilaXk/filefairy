@@ -148,7 +148,7 @@ describe('object-store routes after the final review', () => {
       const res = await POST(new NextRequest(`${BASE_URL}/api/v1/convert`, { method: 'POST', headers: cookie, body: csvForm() as never }));
       expect(res.status).toBe(HTTP_OK);
       expect(await usedToday(user.id)).toBe(1);
-      expect([...server.objects.keys()]).toEqual([expect.stringMatching(new RegExp(`^conversions/${user.id}/\\d+_scores\\.json$`))]);
+      expect([...server.objects.keys()]).toEqual([expect.stringMatching(new RegExp(`^conversions/${user.id}/\\d+_[0-9a-f]{12}_scores\\.json$`))]);
     });
 
     it('answers an archive inspection whose stored object cannot be read with 503', async () => {

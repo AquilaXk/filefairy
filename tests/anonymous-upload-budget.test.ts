@@ -364,10 +364,13 @@ describe('a budget store that cannot be reached', () => {
     expect((await initiate(visitor, MIB)).status).toBe(200);
   });
 
-  it('refuses to open an upload, since it cannot reserve the bytes', async () => {
+  it('refuses to open an upload with 503 when Redis is unreachable, without opening a storage session', async () => {
     down();
+    const initSpy = vi.spyOn(s3Storage, 'initiateMultipartUpload');
     const res = await initiate(from('203.0.113.65'), MIB);
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(503);
+    expect(res.headers.get('retry-after')).toBe('5');
+    expect(initSpy).not.toHaveBeenCalled();
   });
 });
 

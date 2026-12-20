@@ -4,7 +4,8 @@ import Redis from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { payloadLimitStatus } from '../src/lib/api/payload-limit';
 import { typedFailureProblem } from '../src/lib/api/typed-failure-response';
-import { DistributedBullMQAdapter, Worker, type Job } from '../src/lib/queue/bullmq-engine';
+import { DistributedBullMQAdapter, Queue, Worker, type Job } from '../src/lib/queue/bullmq-engine';
+import { DEFAULT_JOB_RETRY_OPTIONS, enqueueConversionJob } from '../src/lib/queue/enqueue';
 import { conversionQueue, resourceQueues } from '../src/lib/queue/conversion-queue';
 import { subscribeToJobTelemetry, type JobTelemetryEvent } from '../src/lib/queue/job-telemetry';
 import {
@@ -451,6 +452,49 @@ describe('wait-for-job failure fidelity, targetQueue polling, and abort settleme
     expect(missingStatusRes.status).toBe(500);
     const missingStatusBody = (await missingStatusRes.json()) as { detail: string };
     expect(missingStatusBody.detail).toBe('Internal conversion error');
+  });
+
+  it('defaults transientSyncWait queue-only jobs to attempts=1 while preserving DEFAULT_JOB_RETRY_OPTIONS for async jobs', async () => {
+    const queue = new Queue<ConversionJobData, ConversionJobResult>('test-sync-retry-guard');
+    try {
+      const syncJob = await enqueueConversionJob(
+        queue,
+        'convert',
+        {
+          jobId: '',
+          originalFilename: 'doc.docx',
+          sourceFormat: 'docx',
+          targetFormat: 'pdf',
+          fileSize: 64,
+          options: {},
+          userId: 'user_guard',
+          transientSyncWait: true,
+        },
+        { jobId: 'sync_retry_guard_1' },
+        { tier: 'paid', inputBytes: 64 }
+      );
+      expect(syncJob.opts.attempts).toBe(1);
+
+      const asyncJob = await enqueueConversionJob(
+        queue,
+        'convert',
+        {
+          jobId: '',
+          originalFilename: 'doc.docx',
+          sourceFormat: 'docx',
+          targetFormat: 'pdf',
+          fileSize: 64,
+          options: {},
+          userId: 'user_guard',
+        },
+        { jobId: 'async_retry_guard_1' },
+        { tier: 'paid', inputBytes: 64 }
+      );
+      expect(asyncJob.opts.attempts).toBe(DEFAULT_JOB_RETRY_OPTIONS.attempts);
+      expect(asyncJob.opts.backoff).toEqual(DEFAULT_JOB_RETRY_OPTIONS.backoff);
+    } finally {
+      await queue.close();
+    }
   });
 
   it('pollOnce queries non-default targetQueue directly without scanning conversionQueue when targetQueue holds the job', async () => {

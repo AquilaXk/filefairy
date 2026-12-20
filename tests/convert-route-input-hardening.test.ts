@@ -71,7 +71,7 @@ describe('the name that /api/v1/convert gives a stored result', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.fileName).toBe('scores.json');
-    expect(decodeURIComponent(body.downloadUrl)).toMatch(/^\/api\/storage\/file\/conversions\/[^/]+\/\d+_scores\.json$/);
+    expect(decodeURIComponent(body.downloadUrl)).toMatch(/^\/api\/storage\/file\/conversions\/[^/]+\/\d+_[0-9a-f]{12}_scores\.json$/);
   });
 });
 

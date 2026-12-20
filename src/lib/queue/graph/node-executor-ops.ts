@@ -496,8 +496,8 @@ interface StitchBufferState {
 }
 
 function assertMultiVolumeWithinLimits(totalBytes: number, maxMemBytes: number): void {
-  if (totalBytes > MAX_STITCH_BUFFER_SIZE) {
-    throw new MultiVolumeBufferOverflowError(totalBytes, MAX_STITCH_BUFFER_SIZE);
+  if (!Number.isFinite(totalBytes) || totalBytes < 0 || totalBytes > MAX_STITCH_BUFFER_SIZE) {
+    throw new MultiVolumeBufferOverflowError(Number.isFinite(totalBytes) ? totalBytes : MAX_STITCH_BUFFER_SIZE + 1, MAX_STITCH_BUFFER_SIZE);
   }
   if (totalBytes > maxMemBytes) {
     throw new PayloadTooLargeForMemoryError(undefined, { size: totalBytes, limit: maxMemBytes });
@@ -555,9 +555,10 @@ async function appendPartToStitchState(
   const stored = await storage.getObject(key);
   if (!stored) throw new Error(`Archive artifact "${key}" not found`);
   try {
-    assertMultiVolumeWithinLimits(state.offset + stored.size, maxMemBytes);
     const buf = stored.buffer;
-    if (buf.length > 0) copyIntoStitchState(state, buf, maxMemBytes);
+    const bufLen = buf instanceof Uint8Array ? buf.byteLength : (buf as { length?: number }).length ?? 0;
+    assertMultiVolumeWithinLimits(state.offset + Math.max(stored.size, bufLen), maxMemBytes);
+    if (bufLen > 0) copyIntoStitchState(state, buf, maxMemBytes);
   } finally {
     await stored.release?.().catch(() => undefined);
   }

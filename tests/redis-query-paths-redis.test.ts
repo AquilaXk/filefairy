@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RedisIdempotencyStore } from '../src/lib/api/idempotency';
 import { DistributedBullMQAdapter } from '../src/lib/queue/bullmq-engine';
 import { getMonotonicPriorityTimestamp } from '../src/lib/queue/bullmq-in-memory';
-import { forgetUserJobs, keepNewestEnded, removeStoredJob, scanEndedBefore, type QueueKeySpace } from '../src/lib/queue/ended-jobs';
+import { CLEANUP_EMPTY_USER_JOBS_INDEX_LUA_SCRIPT, forgetUserJobs, keepNewestEnded, removeStoredJob, scanEndedBefore, type QueueKeySpace } from '../src/lib/queue/ended-jobs';
 import { ensureQueueLuaLoaded } from '../src/lib/queue/eval-lua';
 import { POP_NEXT_WAITING_JOB_LUA_SCRIPT, REMOVE_JOB_DEAD_LETTERS_LUA_SCRIPT, REMOVE_JOB_LUA_SCRIPT } from '../src/lib/queue/lua-scripts';
 import { ownerOf } from '../src/lib/queue/stored-job';
@@ -256,14 +256,15 @@ describe.skipIf(!REDIS_URL)('the Redis query paths on a real Redis server', () =
       const client = connect();
       await ensureQueueLuaLoaded(client, REMOVE_JOB_LUA_SCRIPT);
       await ensureQueueLuaLoaded(client, REMOVE_JOB_DEAD_LETTERS_LUA_SCRIPT);
+      await ensureQueueLuaLoaded(client, CLEANUP_EMPTY_USER_JOBS_INDEX_LUA_SCRIPT);
       const trips = countTrips();
 
       await forgetUserJobs(client, keys, USER, new Set(jobs.map((job) => job.id)));
 
-      // The removal script gets the job, the six states and the index, not the dead-letter key; the letters of the 60 jobs go in one more
-      // script, which gets the dead-letter key alone and the ids of the jobs (the letter of the list is removed by a pipelined LREM).
+      // The removal script gets the job, the six states and the index (8 keys), not the dead-letter key; the letters of the 60 jobs go in one more
+      // script (1 key: dead-letter key), and emptying the user's index + 6 per-state sets runs atomically in one 7-key Lua cleanup script.
       expect(trips.evalKeyCounts.filter((count) => count === 8)).toHaveLength(60);
-      expect(trips.evalKeyCounts.filter((count) => count !== 8)).toEqual([1]);
+      expect(trips.evalKeyCounts.filter((count) => count !== 8)).toEqual([1, 7]);
     });
 
     it('takes the removed job out of the per-state sets of its owner and of no other user, without a third read of the job', async () => {

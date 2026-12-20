@@ -213,14 +213,21 @@ describe('F-26b: multi-volume archive.extract bounded concurrency and stitch byt
     expect(extracted?.buf.toString('utf8')).toBe('multi-volume-payload-ok');
 
     // Now simulate cumulative volume bytes exceeding MAX_STITCH_BUFFER_SIZE -> must reject fail-closed with MultiVolumeBufferOverflowError!
+    const hugePartSize = Math.floor(MAX_STITCH_BUFFER_SIZE / 2) + 1024;
     const hugeStorage = {
       ...fakeStorage,
-      getObject: async (key: string) => ({
+      stat: async (key: string) => ({
         key,
-        buffer: { length: Math.floor(MAX_STITCH_BUFFER_SIZE / 2) + 1024 } as Buffer,
         filename: path.basename(key),
         mimeType: 'application/octet-stream',
-        size: Math.floor(MAX_STITCH_BUFFER_SIZE / 2) + 1024,
+        size: hugePartSize,
+      }),
+      getObject: async (key: string) => ({
+        key,
+        buffer: { length: hugePartSize } as Buffer,
+        filename: path.basename(key),
+        mimeType: 'application/octet-stream',
+        size: hugePartSize,
       }),
     } as unknown as IStorageBackend;
 
@@ -253,6 +260,19 @@ describe('F-26b: multi-volume archive.extract bounded concurrency and stitch byt
     );
 
     await expect(processGraphNodeJob(jobOver, undefined, hugeStorage)).rejects.toBeInstanceOf(MultiVolumeBufferOverflowError);
+
+    // Regression guard: even if stat() under-reports part size, getObject() exceeding MAX_STITCH_BUFFER_SIZE must still fail closed with MultiVolumeBufferOverflowError.
+    const lyingStatStorage = {
+      ...fakeStorage,
+      getObject: async (key: string) => ({
+        key,
+        buffer: { length: MAX_STITCH_BUFFER_SIZE + 1024 } as Buffer,
+        filename: path.basename(key),
+        mimeType: 'application/octet-stream',
+        size: MAX_STITCH_BUFFER_SIZE + 1024,
+      }),
+    } as unknown as IStorageBackend;
+    await expect(processGraphNodeJob(jobOver, undefined, lyingStatStorage)).rejects.toBeInstanceOf(MultiVolumeBufferOverflowError);
   });
 });
 

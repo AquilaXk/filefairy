@@ -12,7 +12,7 @@ import { userStore } from '../src/lib/auth/user-store';
 import { DistributedBullMQAdapter, Queue } from '../src/lib/queue/bullmq-engine';
 import { acquireSyncSlot, mayEnqueue } from '../src/lib/queue/concurrency-limit';
 import { cancelJobAcrossQueues, conversionQueue, getJobAcrossQueues, resourceQueues } from '../src/lib/queue/conversion-queue';
-import { forgetUserJobs, type QueueKeySpace } from '../src/lib/queue/ended-jobs';
+import { CLEANUP_EMPTY_USER_JOBS_INDEX_LUA_SCRIPT, forgetUserJobs, type QueueKeySpace } from '../src/lib/queue/ended-jobs';
 import { CANCEL_GRAPH_LUA_SCRIPT, INIT_GRAPH_LUA_SCRIPT, NODE_COMPLETED_LUA_SCRIPT, NODE_FAILED_LUA_SCRIPT } from '../src/lib/queue/graph/lua-scripts';
 import { sealGraph } from '../src/lib/queue/graph/node-jobs';
 import { RedisGraphScheduler } from '../src/lib/queue/graph/redis-scheduler';
@@ -344,8 +344,9 @@ describe('Q-1: user job state secondary index & lightweight user job queries', (
     const removeEval = calls.find((c) => c.name === 'pipe:eval' && c.args[0] === REMOVE_JOB_LUA_SCRIPT);
     expect(removeEval?.args[1]).toBe(8);
 
-    const delCall = calls.find((c) => c.name === 'del');
-    expect(delCall?.args).toEqual([
+    const cleanupEval = calls.find((c) => c.name === 'eval' && c.args[0] === CLEANUP_EMPTY_USER_JOBS_INDEX_LUA_SCRIPT);
+    expect(cleanupEval?.args.slice(1)).toEqual([
+      7,
       'ec:{q}:user_jobs:u_del',
       ...ALL_JOB_STATES.map((st) => `ec:{q}:by_state:u_del:${st}`),
     ]);
@@ -414,6 +415,7 @@ describe('Q-3b: graph O(1) remainingNodes Lua transitions & drainOutbox batching
             },
       hget: async () => null,
       hmget: async () => [],
+      lrem: async () => 1,
       srem: async () => 1,
       del: async () => 1,
       zrem: async () => 1,

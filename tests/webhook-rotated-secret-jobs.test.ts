@@ -206,8 +206,16 @@ describe('the webhook of a graph that ends', () => {
     await scheduler.onNodeFailed(graphId, 'upload', 'upload failed');
 
     expect(dispatched.mock.calls.map((call) => call[1])).toEqual(['job.created', 'graph.failed']);
-    expect(dispatched.mock.calls[0][4]).toEqual({ ownerUserId: user.id, ownerKeyId: undefined });
-    expect(dispatched.mock.calls[1][4]).toEqual({ ownerUserId: user.id, ownerKeyId: undefined });
+    expect(dispatched.mock.calls[0][4]).toEqual({
+      ownerUserId: user.id,
+      ownerKeyId: undefined,
+      deliveryId: `wh_graph_${graphId}_job.created`,
+    });
+    expect(dispatched.mock.calls[1][4]).toEqual({
+      ownerUserId: user.id,
+      ownerKeyId: undefined,
+      deliveryId: `wh_graph_${graphId}_graph.failed`,
+    });
   });
 });
 

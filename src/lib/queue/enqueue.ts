@@ -80,10 +80,13 @@ function preparedConversionJob(
     inputBytes: owner.inputBytes,
   });
   const endedJobKeep = { age: endedJobRetentionMs() / 1000 };
+  const retryDefaults: Pick<JobOptions, 'attempts' | 'backoff'> = data.transientSyncWait
+    ? { attempts: 1 }
+    : DEFAULT_JOB_RETRY_OPTIONS;
   return {
     data: sealJobDataSecrets(data, opts.jobId),
     opts: {
-      ...DEFAULT_JOB_RETRY_OPTIONS,
+      ...retryDefaults,
       ...opts,
       timeout,
       removeOnComplete: endedJobKeep,

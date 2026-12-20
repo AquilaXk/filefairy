@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Redis } from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RedisKeyStore } from '../src/lib/api-keys/redis-key-store';
+import { SharedQueueRedisHub } from '../src/lib/queue/shared-redis-hub';
 import {
   REDIS_READY_WAIT_MS,
   REDIS_UNREACHABLE_HOLD_MS,
@@ -243,6 +244,7 @@ describe('Redis clients without an offline queue', () => {
   const OWN_CONNECTION_HANDLING = new Map<string, string>([
     ['lib/health/required-probes.ts', 'connects and awaits the connection before its single ping'],
     ['lib/queue/bullmq-engine.ts', 'waits for its own handshake before an enqueue (waitForRedisReady) and fails closed with QueueUnavailableError'],
+    ['lib/queue/shared-redis-hub.ts', 'shared command/PubSub hub for bullmq-engine.ts; defers subscriber duplication, subscribe, and unsubscribe until ready while callers gate commands through waitForRedisReady'],
   ]);
 
   it('are built through readyGatedRedis, so no command is sent before the connection is ready', () => {
@@ -253,5 +255,37 @@ describe('Redis clients without an offline queue', () => {
       .filter((file) => !fs.readFileSync(path.join(SRC_DIR, file), 'utf-8').includes('readyGatedRedis('));
 
     expect(ungated).toEqual([]);
+  });
+
+  it('SharedQueueRedisHub defers subscribe and skips unsubscribe while the subscriber client is not ready', async () => {
+    const subEmitter = new EventEmitter();
+    const subClient = Object.assign(subEmitter, {
+      status: 'connecting',
+      subscribe: vi.fn(async () => 1),
+      unsubscribe: vi.fn(async () => 0),
+      quit: vi.fn(async () => 'OK'),
+      disconnect: vi.fn(),
+    });
+    const cmdEmitter = new EventEmitter();
+    const cmdClient = Object.assign(cmdEmitter, {
+      status: 'ready',
+      setMaxListeners: vi.fn(),
+      connect: vi.fn(async () => undefined),
+      duplicate: vi.fn(() => subClient),
+      quit: vi.fn(async () => 'OK'),
+      disconnect: vi.fn(),
+    });
+
+    const hub = new SharedQueueRedisHub(() => cmdClient as unknown as Redis);
+    const handle = hub.acquire();
+    const listener = vi.fn();
+
+    handle.subscribe('ec:q:events', listener);
+    expect(subClient.subscribe).not.toHaveBeenCalled();
+
+    handle.unsubscribe('ec:q:events', listener);
+    expect(subClient.unsubscribe).not.toHaveBeenCalled();
+
+    await handle.release();
   });
 });

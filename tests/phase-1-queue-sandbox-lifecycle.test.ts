@@ -511,7 +511,7 @@ describe('Phase 1: Distributed BullMQ Queue Decoupling & Container Airgap Remedi
         'job.completed',
         expect.objectContaining({ status: 'completed', filename: 'out.pdf' }),
         'test-secret-key',
-        { ownerUserId: undefined }
+        { ownerUserId: undefined, ownerKeyId: undefined, deliveryId: expect.stringMatching(/^wh_/) }
       );
 
       await testWorker.close();
@@ -560,7 +560,7 @@ describe('Phase 1: Distributed BullMQ Queue Decoupling & Container Airgap Remedi
           originalFilename: 'broken.cad',
         }),
         'fail-secret-key',
-        { ownerUserId: undefined }
+        { ownerUserId: undefined, ownerKeyId: undefined, deliveryId: expect.stringMatching(/^wh_/) }
       );
 
       await testWorker.close();

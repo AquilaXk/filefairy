@@ -59,7 +59,16 @@ describe('routes reject conversion options that are not a JSON object', () => {
       form.append('options', raw);
       const res = await batchRoute(multipart('/api/convert/batch', form));
       expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ success: false, error: ROUTE_ERROR });
+      expect(res.headers.get('content-type')).toContain('application/problem+json');
+      expect(await res.json()).toEqual({
+        type: 'https://convert.aquilaxk.site/api-docs/errors#bad-request',
+        title: 'Bad Request',
+        status: 400,
+        detail: ROUTE_ERROR,
+        instance: '/api/convert/batch',
+        success: false,
+        error: ROUTE_ERROR,
+      });
     });
 
     it(`POST /api/queue/jobs (multipart) answers 400 for options=${raw}`, async () => {

@@ -58,7 +58,7 @@ describe('erasing an account that has a subscription', () => {
     expect(await subscriptionStore.userOfSubscription('sub_kept')).toBe(kept.id);
   });
 
-  it('deletes the record again when an event lands after the first deletion and before the account goes', async () => {
+  it('blocks a late subscription event via the erasingAt tombstone before the account goes and leaves no subscription behind', async () => {
     const user = await subscriber('sub_late');
     const plan = (await planAccountErasure(user.id))!;
     const deleteUser = redisUserStore.deleteUser.bind(redisUserStore);
@@ -69,7 +69,7 @@ describe('erasing an account that has a subscription', () => {
         userId: id,
         subscription: { provider: 'paddle', providerSubscriptionId: 'sub_late', providerCustomerId: 'ctm_sub_late', status: 'active', credits: 1000 },
       });
-      expect(late).toBe('applied');
+      expect(late).toBe('unknown_user');
       return deleteUser(id);
     });
     expect(await eraseAccount(plan, { drainMs: 0 })).toEqual({ runningJobIds: [] });

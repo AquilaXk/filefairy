@@ -94,10 +94,16 @@ function convertRequest(client: Visitor, fields: { name: string; content: string
   return new NextRequest('http://localhost/api/convert', { method: 'POST', headers: client.headers, body: form, signal });
 }
 
-function batchRequest(client: Visitor, files: Array<{ name: string; content: string }>, targetFormats?: string) {
+function batchRequest(
+  client: Visitor,
+  files: Array<{ name: string; content: string }>,
+  targetFormats?: string,
+  onError?: 'fail' | 'continue'
+) {
   const form = new FormData();
   for (const file of files) form.append('files', new File([file.content], file.name));
   if (targetFormats) form.append('targetFormats', targetFormats);
+  if (onError) form.append('onError', onError);
   return new NextRequest('http://localhost/api/convert/batch', { method: 'POST', headers: client.headers, body: form });
 }
 
@@ -617,7 +623,12 @@ describe('what a request is charged', () => {
       await client.spend((await client.remaining()) - 1);
 
       const res = await batchRoute(
-        batchRequest(client, [{ name: 'scores.csv', content: CSV }, { name: 'other.zzzz', content: CSV }], JSON.stringify({ default: 'json' }))
+        batchRequest(
+          client,
+          [{ name: 'scores.csv', content: CSV }, { name: 'other.zzzz', content: CSV }],
+          JSON.stringify({ default: 'json' }),
+          'continue'
+        )
       );
 
       expect(res.status).toBe(200);
@@ -635,11 +646,26 @@ describe('what a request is charged', () => {
             { name: 'scores.csv', content: CSV },
             { name: 'other.zzzz', content: CSV },
           ],
-          JSON.stringify({ default: 'json' })
+          JSON.stringify({ default: 'json' }),
+          'continue'
         )
       );
 
       expect(res.status).toBe(200);
+      expect(await client.remaining()).toBe(before - 1);
+
+      // Under default onError=fail, an unrecognized file is rejected with 400 and charges nothing.
+      const rejected = await batchRoute(
+        batchRequest(
+          client,
+          [
+            { name: 'scores.csv', content: CSV },
+            { name: 'other.zzzz', content: CSV },
+          ],
+          JSON.stringify({ default: 'json' })
+        )
+      );
+      expect(rejected.status).toBe(400);
       expect(await client.remaining()).toBe(before - 1);
     });
   });

@@ -108,13 +108,45 @@ describe('deep-review P1 fixes', () => {
       expect(info.legacyPythonBin).not.toBe(info.pythonBin);
     });
 
-    it('passes bash scripts/worktree-setup.sh --check on a bootstrapped worktree', () => {
-      const output = execFileSync('bash', [path.join(ROOT, 'scripts', 'worktree-setup.sh'), '--check'], {
+    it('passes bash scripts/worktree-setup.sh --check on a bootstrapped worktree and fails closed when dist/ bundles are missing', () => {
+      const rootOutput = execFileSync('bash', [path.join(ROOT, 'scripts', 'worktree-setup.sh'), '--check', '--skip-bundles'], {
         cwd: ROOT,
         encoding: 'utf8',
       });
-      expect(output).toMatch(/node_modules/);
-      expect(output).toMatch(/dist\/ bundles already present/);
+      expect(rootOutput).toMatch(/node_modules/);
+
+      const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-setup-check-'));
+      try {
+        execFileSync('git', ['init', '-q'], { cwd: tempRepo });
+        fs.copyFileSync(path.join(ROOT, 'package-lock.json'), path.join(tempRepo, 'package-lock.json'));
+        fs.mkdirSync(path.join(tempRepo, 'node_modules'));
+
+        let missingErr: Error | undefined;
+        try {
+          execFileSync('bash', [path.join(ROOT, 'scripts', 'worktree-setup.sh'), '--check'], {
+            cwd: tempRepo,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (err) {
+          missingErr = err as Error;
+        }
+        expect(missingErr).toBeDefined();
+        expect(String((missingErr as { stderr?: string }).stderr ?? missingErr?.message)).toMatch(/dist\/ worker bundles are missing/);
+
+        fs.mkdirSync(path.join(tempRepo, 'dist'));
+        for (const bundle of ['cpu-worker.js', 'raw-decode-worker.js', 'sandbox-launcher-child.js']) {
+          fs.writeFileSync(path.join(tempRepo, 'dist', bundle), '// bundle\n');
+        }
+        const bootstrappedOutput = execFileSync('bash', [path.join(ROOT, 'scripts', 'worktree-setup.sh'), '--check'], {
+          cwd: tempRepo,
+          encoding: 'utf8',
+        });
+        expect(bootstrappedOutput).toMatch(/node_modules/);
+        expect(bootstrappedOutput).toMatch(/dist\/ bundles already present/);
+      } finally {
+        fs.rmSync(tempRepo, { recursive: true, force: true });
+      }
     });
   });
 
@@ -426,7 +458,7 @@ describe('deep-review P1 fixes', () => {
 
       const deleted = await store.deleteSession(session.id);
       expect(deleted).toBe(true);
-      expect(pipeOps.at(-1)).toEqual(['del', 'del', 'zrem', 'hdel', 'srem']);
+      expect(pipeOps.at(-1)).toEqual(['del', 'del', 'del', 'zrem', 'hdel', 'srem']);
     });
 
     it('clamps staging TTL to MAX_REDIS_STAGED_TTL_SECONDS and enforces global staged byte budget', async () => {

@@ -66,7 +66,11 @@ describe('job.created webhook emission', () => {
     });
     expect(typeof (payload as Record<string, unknown>).createdAt).toBe('number');
     expect(secret).toBe('whsec_test_secret_1234567890');
-    expect(opts).toEqual({ ownerUserId: 'user_1', ownerKeyId: 'key_1' });
+    expect(opts).toEqual({
+      ownerUserId: 'user_1',
+      ownerKeyId: 'key_1',
+      deliveryId: expect.stringMatching(/^wh_/),
+    });
   });
 
   it('does not emit job.created for transientSyncWait jobs or jobs without webhookUrl', async () => {
@@ -175,7 +179,11 @@ describe('job.created webhook emission', () => {
       tag: 'graph-tag',
     });
     expect(secret).toBe('whsec_graph_secret');
-    expect(opts).toEqual({ ownerUserId: 'user_9', ownerKeyId: 'key_9' });
+    expect(opts).toEqual({
+      ownerUserId: 'user_9',
+      ownerKeyId: 'key_9',
+      deliveryId: `wh_graph_${graphId}_job.created`,
+    });
 
     // Even if enqueueDelivery rejects, graph creation still succeeds.
     enqueueSpy.mockRejectedValueOnce(new Error('redis down'));
