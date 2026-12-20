@@ -457,22 +457,19 @@ async function dispatchWatchedCandidates(params: {
 }): Promise<{ triggeredJobIds: string[]; skipped: number; stopError?: string; countFailure: boolean }> {
   const { watch, candidates, actionRes, sourceProvider, destProvider, owner, webhookSecret, store, renew } = params;
   const triggeredJobIds: string[] = [];
+  const skippedToMark: WatchedSourceListEntry[] = [];
   let skipped = 0;
   let stopError: string | undefined;
   let countFailure = false;
 
   for (const file of candidates) {
     if (triggeredJobIds.length >= MAX_JOBS_PER_WATCH_TICK) break;
-    if (renew && !(await renew())) {
-      stopError = 'Poll lock expired.';
-      break;
-    }
 
     const basename = sanitizeNodeOutputFilename(path.posix.basename(file.key), 'input');
     const sourceDef = detectUploadedSourceFormat(basename);
     if (!sourceDef || (actionRes.sourceFormatConstraint && sourceDef.id !== actionRes.sourceFormatConstraint)) {
       skipped += 1;
-      await store.markFilesSeen(watch.id, watch.userId, [file]);
+      skippedToMark.push(file);
       continue;
     }
 
@@ -488,12 +485,17 @@ async function dispatchWatchedCandidates(params: {
     });
     if (built.status === 'skip') {
       skipped += 1;
-      await store.markFilesSeen(watch.id, watch.userId, [file]);
+      skippedToMark.push(file);
       continue;
     }
     if (built.status === 'error') {
       stopError = built.detail;
       countFailure = true;
+      break;
+    }
+
+    if (renew && !(await renew())) {
+      stopError = 'Poll lock expired.';
       break;
     }
 
@@ -521,6 +523,14 @@ async function dispatchWatchedCandidates(params: {
       continue;
     }
     triggeredJobIds.push(dispatch.jobId);
+  }
+
+  if (skippedToMark.length > 0 && stopError !== 'Poll lock expired.') {
+    if (renew && !(await renew())) {
+      stopError = stopError ?? 'Poll lock expired.';
+    } else {
+      await store.markFilesSeen(watch.id, watch.userId, skippedToMark);
+    }
   }
 
   return { triggeredJobIds, skipped, stopError, countFailure };
@@ -634,7 +644,11 @@ async function runSingleWatchedPollLocked(
     };
   }
 
-  const seenMap = await store.listSeen(watch.id, watch.userId);
+  const seenMap = await store.listSeen(
+    watch.id,
+    watch.userId,
+    entries.map((entry) => entry.key)
+  );
   const candidates = entries.filter((entry) => seenMap.get(entry.key) !== entry.size);
   const alreadySeenCount = entries.length - candidates.length;
 

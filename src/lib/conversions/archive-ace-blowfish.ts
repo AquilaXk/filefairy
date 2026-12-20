@@ -243,37 +243,41 @@ export class AceBlowfish {
     return [r, l];
   }
 
-  private decryptBlock(left: number, right: number): [number, number] {
-    let l = left;
-    let r = right;
-    for (let i = 16; i > 0; i -= 2) {
-      l = (l ^ this.p[i + 1]) >>> 0;
-      r = (r ^ this.func(l)) >>> 0;
-      r = (r ^ this.p[i]) >>> 0;
-      l = (l ^ this.func(r)) >>> 0;
-    }
-    l = (l ^ this.p[1]) >>> 0;
-    r = (r ^ this.p[0]) >>> 0;
-    return [r, l];
-  }
-
   /** Decrypts complete blocks in CBC mode, carrying the last ciphertext block to the next call. */
   decrypt(data: Buffer): Buffer {
     if (data.length % BLOWFISH_BLOCK_BYTES !== 0) {
       throw new CorruptStreamError('Invalid ACE archive: truncated ciphertext block');
     }
     const output = Buffer.allocUnsafe(data.length);
+    const p = this.p;
+    const s0 = this.s[0];
+    const s1 = this.s[1];
+    const s2 = this.s[2];
+    const s3 = this.s[3];
+    let lastCl = this.lastCl;
+    let lastCr = this.lastCr;
+
     for (let offset = 0; offset < data.length; offset += BLOWFISH_BLOCK_BYTES) {
       const cipherLeft = data.readUInt32LE(offset);
       const cipherRight = data.readUInt32LE(offset + 4);
-      const [plainLeft, plainRight] = this.decryptBlock(cipherLeft, cipherRight);
-      const left = (plainLeft ^ this.lastCl) >>> 0;
-      const right = (plainRight ^ this.lastCr) >>> 0;
-      this.lastCl = cipherLeft;
-      this.lastCr = cipherRight;
-      output.writeUInt32LE(left, offset);
-      output.writeUInt32LE(right, offset + 4);
+      let l = cipherLeft;
+      let r = cipherRight;
+      for (let i = 16; i > 0; i -= 2) {
+        l = (l ^ p[i + 1]) >>> 0;
+        r = (r ^ (((((s0[l >>> 24] + s1[(l >>> 16) & 0xff]) >>> 0) ^ s2[(l >>> 8) & 0xff]) + s3[l & 0xff]) >>> 0)) >>> 0;
+        r = (r ^ p[i]) >>> 0;
+        l = (l ^ (((((s0[r >>> 24] + s1[(r >>> 16) & 0xff]) >>> 0) ^ s2[(r >>> 8) & 0xff]) + s3[r & 0xff]) >>> 0)) >>> 0;
+      }
+      const plainLeft = (r ^ p[0]) >>> 0;
+      const plainRight = (l ^ p[1]) >>> 0;
+      output.writeUInt32LE((plainLeft ^ lastCl) >>> 0, offset);
+      output.writeUInt32LE((plainRight ^ lastCr) >>> 0, offset + 4);
+      lastCl = cipherLeft;
+      lastCr = cipherRight;
     }
+
+    this.lastCl = lastCl;
+    this.lastCr = lastCr;
     return output;
   }
 }

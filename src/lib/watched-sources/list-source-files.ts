@@ -104,12 +104,13 @@ async function listViaCredentials(
 export async function listWatchedSourceFiles(
   source: WatchedSourceSourceConfig,
   userId: string,
-  maxFiles = MAX_FILES_PER_WATCH_LISTING
+  maxFiles = MAX_FILES_PER_WATCH_LISTING,
+  resolvedCredentials?: CustomerStorageCredentials
 ): Promise<{
   provider: ListableStorageProvider;
   entries: WatchedSourceListEntry[];
 }> {
-  const credentials = await credentialsVault.get(source.credentialId, userId);
+  const credentials = resolvedCredentials ?? (await credentialsVault.get(source.credentialId, userId));
   if (!credentials) {
     throw new Error(`Source credential "${source.credentialId}" was not found or has expired.`);
   }

@@ -627,7 +627,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     }
     await this.assertRedisConnected();
     const id = opts.jobId || generateJobId();
-    const rawUserId = (data as { transientSyncWait?: unknown; userId?: unknown })?.userId; const userId = !(data as { transientSyncWait?: unknown })?.transientSyncWait && rawUserId ? String(rawUserId) : '';
+    const rawUserId = ownerOf(data); const userId = !(data as { transientSyncWait?: unknown })?.transientSyncWait && rawUserId ? String(rawUserId) : '';
     const now = getMonotonicPriorityTimestamp();
     const isDelayed = Boolean(opts.delay && opts.delay > 0);
     const plan: AddPlan = {
@@ -860,7 +860,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
           tag: options.tag,
           exclude: (job) => {
             const data = job.data as { userId?: unknown; transientSyncWait?: unknown; tag?: unknown } | undefined;
-            if (String(data?.userId) !== userId) return true;
+            if (ownerOf(data) !== userId) return true;
             if (options.excludeGraphNodes === true && isGraphNode(job)) return true;
             if (data?.transientSyncWait) return true;
             if (options.tag !== undefined && data?.tag !== options.tag) return true;

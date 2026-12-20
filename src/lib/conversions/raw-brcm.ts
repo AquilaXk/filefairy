@@ -212,12 +212,21 @@ export function unpackMipiRaw(file: Buffer, frame: BrcmFrame): Uint16Array {
   return out;
 }
 
-/** Channel (0 R, 1 G, 2 B) of the colour-filter cell at (x, y). */
-function channelAt(bayer: BayerOrder, x: number, y: number): number {
-  const letter = bayer[(y & 1) * 2 + (x & 1)];
+/** Maps a single Bayer colour letter ('R'|'G'|'B') to its channel index (0|1|2). */
+function bayerLetterChannel(letter: string): number {
   if (letter === 'R') return 0;
   if (letter === 'G') return 1;
   return 2;
+}
+
+/** Precomputes the four 2x2 Bayer phase channel indices [top-left, top-right, bottom-left, bottom-right]. */
+function bayerPhaseChannels(bayer: BayerOrder): [number, number, number, number] {
+  return [
+    bayerLetterChannel(bayer[0]),
+    bayerLetterChannel(bayer[1]),
+    bayerLetterChannel(bayer[2]),
+    bayerLetterChannel(bayer[3]),
+  ];
 }
 
 /**
@@ -227,23 +236,41 @@ function channelAt(bayer: BayerOrder, x: number, y: number): number {
 function estimateWhiteBalance(black: Float32Array, whiteRange: number, width: number, height: number, bayer: BayerOrder): [number, number, number] {
   const low = WB_LOW_FRACTION * whiteRange;
   const high = WB_HIGH_FRACTION * whiteRange;
-  const sums = [0, 0, 0];
-  const counts = [0, 0, 0];
+  const [c00, c01, c10, c11] = bayerPhaseChannels(bayer);
+  const sums = new Float64Array(3);
+  const counts = new Int32Array(3);
   for (let y = 0; y + 1 < height; y += 2) {
+    const row0 = y * width;
+    const row1 = row0 + width;
     for (let x = 0; x + 1 < width; x += 2) {
-      const cell = [black[y * width + x], black[y * width + x + 1], black[(y + 1) * width + x], black[(y + 1) * width + x + 1]];
-      if (cell.some((value) => value < low || value > high)) continue;
-      for (let k = 0; k < cell.length; k += 1) {
-        const channel = channelAt(bayer, x + (k & 1), y + (k >> 1));
-        sums[channel] += cell[k];
-        counts[channel] += 1;
+      const v00 = black[row0 + x];
+      const v01 = black[row0 + x + 1];
+      const v10 = black[row1 + x];
+      const v11 = black[row1 + x + 1];
+      if (
+        v00 < low || v00 > high ||
+        v01 < low || v01 > high ||
+        v10 < low || v10 > high ||
+        v11 < low || v11 > high
+      ) {
+        continue;
       }
+      sums[c00] += v00;
+      counts[c00] += 1;
+      sums[c01] += v01;
+      counts[c01] += 1;
+      sums[c10] += v10;
+      counts[c10] += 1;
+      sums[c11] += v11;
+      counts[c11] += 1;
     }
   }
-  if (counts.some((count) => count === 0)) return [1, 1, 1];
-  const means = sums.map((sum, channel) => sum / counts[channel]);
-  const gain = (mean: number) => Math.min(WB_MAX_GAIN, Math.max(WB_MIN_GAIN, means[1] / mean));
-  return [gain(means[0]), 1, gain(means[2])];
+  if (counts[0] === 0 || counts[1] === 0 || counts[2] === 0) return [1, 1, 1];
+  const meanR = sums[0] / counts[0];
+  const meanG = sums[1] / counts[1];
+  const meanB = sums[2] / counts[2];
+  const gain = (mean: number) => Math.min(WB_MAX_GAIN, Math.max(WB_MIN_GAIN, meanG / mean));
+  return [gain(meanR), 1, gain(meanB)];
 }
 
 /** Reflects an index into [0, size) without changing its parity (size is even), keeping the Bayer phase. */
@@ -270,11 +297,19 @@ export function demosaicMalvarHeCutler(cfa: Uint16Array, width: number, height: 
     }
   }
 
+  const [c00, c01, c10, c11] = bayerPhaseChannels(bayer);
   const rgb = new Uint16Array(width * height * RGB_CHANNELS);
   const row2 = padded * 2;
   for (let y = 0; y < height; y += 1) {
+    const oddRow = (y & 1) !== 0;
+    const evenColColour = oddRow ? c10 : c00;
+    const oddColColour = oddRow ? c11 : c01;
+    const evenHorizIsRed = oddColColour === 0;
+    const oddHorizIsRed = evenColColour === 0;
+    const planeRowBase = (y + MHC_RADIUS) * padded + MHC_RADIUS;
+    let out = y * width * RGB_CHANNELS;
     for (let x = 0; x < width; x += 1) {
-      const c = (y + MHC_RADIUS) * padded + x + MHC_RADIUS;
+      const c = planeRowBase + x;
       const center = plane[c];
       const left = plane[c - 1];
       const right = plane[c + 1];
@@ -286,23 +321,23 @@ export function demosaicMalvarHeCutler(cfa: Uint16Array, width: number, height: 
       const down2 = plane[c + row2];
       const diagonals = plane[c - padded - 1] + plane[c - padded + 1] + plane[c + padded - 1] + plane[c + padded + 1];
       const cross = left + right + up + down;
-      const colour = channelAt(bayer, x, y);
-      const out = (y * width + x) * RGB_CHANNELS;
+      const isOddCol = (x & 1) !== 0;
+      const colour = isOddCol ? oddColColour : evenColColour;
       let r: number;
       let g: number;
       let b: number;
       if (colour === 1) {
         g = center;
-        const horizontalIsRed = channelAt(bayer, x + 1, y) === 0;
+        const horizontalIsRed = isOddCol ? oddHorizIsRed : evenHorizIsRed;
         const horizontalNeighbours =
-          (5 * center - diagonals + 0.5 * (up2 + down2) + 4 * (left + right) - left2 - right2) / 8;
+          (5 * center - diagonals + 0.5 * (up2 + down2) + 4 * (left + right) - left2 - right2) * 0.125;
         const verticalNeighbours =
-          (5 * center - diagonals + 0.5 * (left2 + right2) + 4 * (up + down) - up2 - down2) / 8;
+          (5 * center - diagonals + 0.5 * (left2 + right2) + 4 * (up + down) - up2 - down2) * 0.125;
         r = horizontalIsRed ? horizontalNeighbours : verticalNeighbours;
         b = horizontalIsRed ? verticalNeighbours : horizontalNeighbours;
       } else {
-        const greenAtCell = (4 * center + 2 * cross - left2 - right2 - up2 - down2) / 8;
-        const oppositeAtCell = (6 * center + 2 * diagonals - 1.5 * (left2 + right2 + up2 + down2)) / 8;
+        const greenAtCell = (4 * center + 2 * cross - left2 - right2 - up2 - down2) * 0.125;
+        const oppositeAtCell = (6 * center + 2 * diagonals - 1.5 * (left2 + right2 + up2 + down2)) * 0.125;
         g = greenAtCell;
         r = colour === 0 ? center : oppositeAtCell;
         b = colour === 2 ? center : oppositeAtCell;
@@ -310,6 +345,7 @@ export function demosaicMalvarHeCutler(cfa: Uint16Array, width: number, height: 
       rgb[out] = clamp16(r);
       rgb[out + 1] = clamp16(g);
       rgb[out + 2] = clamp16(b);
+      out += RGB_CHANNELS;
     }
   }
   return rgb;
@@ -338,12 +374,24 @@ export function decodeBrcmRaw(file: Buffer): DecodedRgb16 {
   for (let i = 0; i < raw.length; i += 1) levels[i] = Math.max(0, raw[i] - blackLevel);
 
   const gains = estimateWhiteBalance(levels, whiteRange, width, height, bayer);
+  const [c00, c01, c10, c11] = bayerPhaseChannels(bayer);
   const cfa = new Uint16Array(raw.length);
   const toFullScale = MAX_SAMPLE_16 / whiteRange;
+  const g00 = gains[c00] * toFullScale;
+  const g01 = gains[c01] * toFullScale;
+  const g10 = gains[c10] * toFullScale;
+  const g11 = gains[c11] * toFullScale;
   for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const index = y * width + x;
-      cfa[index] = clamp16(levels[index] * gains[channelAt(bayer, x, y)] * toFullScale);
+    const rowBase = y * width;
+    const evenGain = (y & 1) === 0 ? g00 : g10;
+    const oddGain = (y & 1) === 0 ? g01 : g11;
+    let x = 0;
+    for (; x + 1 < width; x += 2) {
+      cfa[rowBase + x] = clamp16(levels[rowBase + x] * evenGain);
+      cfa[rowBase + x + 1] = clamp16(levels[rowBase + x + 1] * oddGain);
+    }
+    if (x < width) {
+      cfa[rowBase + x] = clamp16(levels[rowBase + x] * evenGain);
     }
   }
   const exposure = sampledExposureScale(cfa);

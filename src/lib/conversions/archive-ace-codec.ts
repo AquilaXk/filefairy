@@ -39,7 +39,6 @@ const LZ77_MAXDISTATLEN3 = 8191;
 const LZ77_TYPECODE = 260 + LZ77_MAXDICBITS + 1;
 const LZ77_NUMMAINCODES = 260 + LZ77_MAXDICBITS + 2;
 const LZ77_NUMLENCODES = 255;
-const LZ77_DIST_HIST_SIZE = 4;
 
 const SOUND_RUNLENCODES = 32;
 const SOUND_TYPECODE = 256 + SOUND_RUNLENCODES;
@@ -90,15 +89,27 @@ interface AceMode {
 }
 
 class AceBitStream {
+  private readonly totalBits: number;
+  private readonly totalWords: number;
   private position = 0;
+  private wordIndex = 0;
+  private bitOffset = 0;
+  private curWord = 0;
+  private nextWord = 0;
   private steps = 0;
 
   constructor(private readonly data: Buffer, private readonly maxSteps: number) {
     if (data.length % 4 !== 0) throw malformed('compressed stream length is not a multiple of 4');
+    this.totalBits = data.length * 8;
+    this.totalWords = data.length >>> 2;
+    this.curWord = this.totalWords > 0 ? this.loadWord(0) : 0;
+    this.nextWord = this.totalWords > 1 ? this.loadWord(1) : 0;
   }
 
-  private get totalBits(): number {
-    return this.data.length * 8;
+  private loadWord(index: number): number {
+    const o = index << 2;
+    const d = this.data;
+    return (d[o]! | (d[o + 1]! << 8) | (d[o + 2]! << 16) | (d[o + 3]! << 24)) >>> 0;
   }
 
   step(): void {
@@ -106,27 +117,35 @@ class AceBitStream {
     if (this.steps > this.maxSteps) throw malformed('decoder work limit exceeded');
   }
 
-  private bitAt(position: number): number {
-    if (position >= this.totalBits) return 0;
-    const word = position >>> 5;
-    const offset = position & 31;
-    const byteIndex = (word << 2) + 3 - (offset >>> 3);
-    const bitIndex = 7 - (offset & 7);
-    return (this.data[byteIndex]! >>> bitIndex) & 1;
-  }
-
   peekBits(bits: number): number {
     if (bits < 0 || bits > 32) throw malformed('bit read width is out of range');
     if (bits === 0) return 0;
     if (this.position + bits > this.totalBits + 31) throw malformed('compressed stream is truncated');
-    let value = 0;
-    for (let i = 0; i < bits; i++) value = (value << 1) | this.bitAt(this.position + i);
-    return value >>> 0;
+    const shift = this.bitOffset;
+    const top32 =
+      shift === 0
+        ? this.curWord
+        : ((this.curWord << shift) | (this.nextWord >>> (32 - shift))) >>> 0;
+    return top32 >>> (32 - bits);
   }
 
   skipBits(bits: number): void {
     if (bits < 0 || this.position + bits > this.totalBits) throw malformed('compressed stream is truncated');
     this.position += bits;
+    let offset = this.bitOffset + bits;
+    if (offset >= 32) {
+      const advance = offset >>> 5;
+      this.wordIndex += advance;
+      offset &= 31;
+      if (advance === 1) {
+        this.curWord = this.nextWord;
+        this.nextWord = this.wordIndex + 1 < this.totalWords ? this.loadWord(this.wordIndex + 1) : 0;
+      } else {
+        this.curWord = this.wordIndex < this.totalWords ? this.loadWord(this.wordIndex) : 0;
+        this.nextWord = this.wordIndex + 1 < this.totalWords ? this.loadWord(this.wordIndex + 1) : 0;
+      }
+    }
+    this.bitOffset = offset;
   }
 
   readBits(bits: number): number {
@@ -167,8 +186,8 @@ function readMode(bs: AceBitStream): AceMode {
 
 class HuffmanTree {
   constructor(
-    readonly codes: number[],
-    readonly widths: number[],
+    readonly codes: Uint16Array,
+    readonly widths: Uint8Array,
     readonly maxWidth: number
   ) {}
 
@@ -236,17 +255,23 @@ function makeHuffmanTree(widths: number[], maxWidth: number): HuffmanTree {
   }
   sortedSymbols.length = used;
   sortedWidths.length = used;
-  const codes: number[] = [];
   const maxCodes = 1 << maxWidth;
+  let totalCodes = 0;
   for (let position = used - 1; position >= 0; position--) {
-    const symbol = sortedSymbols[position]!;
     const width = sortedWidths[position]!;
     if (width > maxWidth) throw malformed('Huffman code width exceeds maximum');
-    const repeat = 1 << (maxWidth - width);
-    if (codes.length + repeat > maxCodes) throw malformed('Huffman code table is too large');
-    for (let i = 0; i < repeat; i++) codes.push(symbol);
+    totalCodes += 1 << (maxWidth - width);
+    if (totalCodes > maxCodes) throw malformed('Huffman code table is too large');
   }
-  return new HuffmanTree(codes, widths, maxWidth);
+  const codes = new Uint16Array(totalCodes);
+  let cursor = 0;
+  for (let position = used - 1; position >= 0; position--) {
+    const symbol = sortedSymbols[position]!;
+    const repeat = 1 << (maxWidth - sortedWidths[position]!);
+    codes.fill(symbol, cursor, cursor + repeat);
+    cursor += repeat;
+  }
+  return new HuffmanTree(codes, Uint8Array.from(widths), maxWidth);
 }
 
 function readHuffmanTree(bs: AceBitStream, maxWidth: number, numCodes: number): HuffmanTree {
@@ -370,18 +395,39 @@ class Lz77Dictionary {
 }
 
 class Lz77DistanceHistory {
-  private readonly history = new Array<number>(LZ77_DIST_HIST_SIZE).fill(0);
+  private d0 = 0;
+  private d1 = 0;
+  private d2 = 0;
+  private d3 = 0;
 
   append(distance: number): void {
-    this.history.shift();
-    this.history.push(distance);
+    this.d0 = this.d1;
+    this.d1 = this.d2;
+    this.d2 = this.d3;
+    this.d3 = distance;
   }
 
   retrieve(offset: number): number {
-    const index = LZ77_DIST_HIST_SIZE - offset - 1;
-    const distance = this.history.splice(index, 1)[0]!;
-    this.history.push(distance);
-    return distance;
+    if (offset === 0) return this.d3;
+    if (offset === 1) {
+      const dist = this.d2;
+      this.d2 = this.d3;
+      this.d3 = dist;
+      return dist;
+    }
+    if (offset === 2) {
+      const dist = this.d1;
+      this.d1 = this.d2;
+      this.d2 = this.d3;
+      this.d3 = dist;
+      return dist;
+    }
+    const dist = this.d0;
+    this.d0 = this.d1;
+    this.d1 = this.d2;
+    this.d2 = this.d3;
+    this.d3 = dist;
+    return dist;
   }
 }
 
@@ -813,8 +859,8 @@ class PicEngine {
   private planes = 0;
   private errorModelPlane0 = new PicErrorModel();
   private errorModelPlane1 = new PicErrorModel();
-  private previousRow: number[] = [];
-  private leftover: number[] = [];
+  private previousRow = new Uint8Array(0);
+  private leftover = new Uint8Array(0);
 
   reinit(bs: AceBitStream): void {
     this.width = bs.readGolombRice(12, false);
@@ -823,16 +869,16 @@ class PicEngine {
     if (this.planes <= 0 || this.planes > MAX_PIC_PLANES) throw malformed('PIC plane count is out of range');
     this.errorModelPlane0 = new PicErrorModel();
     this.errorModelPlane1 = new PicErrorModel();
-    this.previousRow = new Array<number>(this.width + this.planes).fill(0);
-    this.leftover = [];
+    this.previousRow = new Uint8Array(this.width + this.planes);
+    this.leftover = new Uint8Array(0);
   }
 
   private previousAt(index: number): number {
     return index < 0 ? 0 : this.previousRow[index]!;
   }
 
-  private readRow(bs: AceBitStream): number[] {
-    const row = new Array<number>(this.width + this.planes).fill(0);
+  private readRow(bs: AceBitStream): Uint8Array {
+    const row = new Uint8Array(this.width + this.planes);
     for (let plane = 0; plane < this.planes; plane++) {
       const errorModel = plane === 0 ? this.errorModelPlane0 : this.errorModelPlane1;
       const decoder = plane === 0 ? new PicPixelDecoder0() : PicPixelDecoder.readFrom(bs);
@@ -847,28 +893,32 @@ class PicEngine {
       }
     }
     this.previousRow = row;
-    return row.slice(0, this.width);
+    return row.subarray(0, this.width);
   }
 
   read(bs: AceBitStream, wanted: number): { chunk: Buffer; nextMode: AceMode | null } {
-    const output: number[] = [];
+    const output = Buffer.allocUnsafe(wanted);
+    let outLen = 0;
     let nextMode: AceMode | null = null;
     if (this.leftover.length > 0) {
-      for (const value of this.leftover) output.push(value);
-      this.leftover = [];
+      const take = Math.min(wanted, this.leftover.length);
+      output.set(this.leftover.subarray(0, take), 0);
+      outLen = take;
+      this.leftover = take < this.leftover.length ? this.leftover.slice(take) : new Uint8Array(0);
     }
-    while (output.length < wanted) {
+    while (outLen < wanted) {
       bs.step();
       if (bs.readBits(1) === 0) {
         nextMode = readMode(bs);
         break;
       }
       const row = this.readRow(bs);
-      const count = Math.min(wanted - output.length, row.length);
-      for (let i = 0; i < count; i++) output.push(row[i]!);
+      const count = Math.min(wanted - outLen, row.length);
+      output.set(row.subarray(0, count), outLen);
+      outLen += count;
       if (count < row.length) this.leftover = row.slice(count);
     }
-    return { chunk: Buffer.from(output), nextMode };
+    return { chunk: outLen === wanted ? output : output.subarray(0, outLen), nextMode };
   }
 }
 
@@ -901,20 +951,25 @@ class BlockedDecoder {
     const distance = this.mode.deltaDist ?? 0;
     const length = this.mode.deltaLen ?? 0;
     if (distance <= 0 || length <= 0) throw malformed('DELTA block has an invalid size');
-    let delta: Buffer = Buffer.alloc(0);
+    const delta = Buffer.allocUnsafe(length);
+    let deltaLength = 0;
     let nextMode: AceMode | null = null;
-    while (delta.length < length) {
+    while (deltaLength < length) {
       this.signal?.throwIfAborted();
-      const result = this.lz77.read(bs, length - delta.length);
-      delta = delta.length === 0 ? result.chunk : Buffer.concat([delta, result.chunk]);
+      const result = this.lz77.read(bs, length - deltaLength);
+      if (result.chunk.length > 0) {
+        const take = Math.min(result.chunk.length, length - deltaLength);
+        result.chunk.copy(delta, deltaLength, 0, take);
+        deltaLength += take;
+      }
       if (result.nextMode !== null) {
         if (nextMode !== null) throw malformed('DELTA block clobbers a pending mode');
         nextMode = result.nextMode;
-        if (delta.length === 0) break;
+        if (deltaLength === 0) break;
       }
     }
-    if (delta.length === 0) return { chunk: Buffer.alloc(0), nextMode };
-    for (let i = 0; i < delta.length; i++) {
+    if (deltaLength === 0) return { chunk: Buffer.alloc(0), nextMode };
+    for (let i = 0; i < deltaLength; i++) {
       const value = unsignedByte(delta[i]! + this.lastDelta);
       delta[i] = value;
       this.lastDelta = value;

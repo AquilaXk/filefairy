@@ -143,15 +143,40 @@ interface Grid {
 
 const EMPTY_SPANS = new Float64Array(0);
 
-function mergeSpansAt(lines: Segment[], at: number, budget: LayoutBudget): Float64Array {
-  budget.tick(lines.length);
-  const near: Segment[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.to > line.from && Math.abs(line.at - at) <= LINE_TOLERANCE * 2) {
-      near.push(line);
-    }
+function lowerBoundAt(sortedLines: readonly Segment[], target: number): number {
+  let lo = 0;
+  let hi = sortedLines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sortedLines[mid].at < target) lo = mid + 1;
+    else hi = mid;
   }
+  return lo;
+}
+
+function upperBoundAt(sortedLines: readonly Segment[], target: number): number {
+  let lo = 0;
+  let hi = sortedLines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sortedLines[mid].at <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function mergeSpansAt(sortedLines: readonly Segment[], at: number, budget: LayoutBudget): Float64Array {
+  const tol = LINE_TOLERANCE * 2;
+  const start = lowerBoundAt(sortedLines, at - tol);
+  const near: Segment[] = [];
+  let scanned = 0;
+  for (let i = start; i < sortedLines.length; i++) {
+    const line = sortedLines[i];
+    if (line.at > at + tol) break;
+    scanned++;
+    if (line.to > line.from) near.push(line);
+  }
+  budget.tick(Math.max(1, scanned));
   if (near.length === 0) return EMPTY_SPANS;
   near.sort((a, b) => a.from - b.from);
   const pairs: number[] = [];
@@ -268,12 +293,99 @@ export interface LatticeResult {
 }
 
 function gridOf(xs: number[], ys: number[], horizontal: Segment[], vertical: Segment[], budget: LayoutBudget): Grid {
+  const hSorted = [...horizontal].sort((a, b) => a.at - b.at);
+  const vSorted = [...vertical].sort((a, b) => a.at - b.at);
   return {
     xs,
     ys,
-    horizontalSpans: ys.map((y) => mergeSpansAt(horizontal, y, budget)),
-    verticalSpans: xs.map((x) => mergeSpansAt(vertical, x, budget)),
+    horizontalSpans: ys.map((y) => mergeSpansAt(hSorted, y, budget)),
+    verticalSpans: xs.map((x) => mergeSpansAt(vSorted, x, budget)),
   };
+}
+
+/**
+ * Joins intersecting horizontal and vertical segments into `components` in O((H + V) log V) time
+ * via a Y sweep-line backed by a lazy-unified segment tree over vertical segments sorted by `x = at`.
+ */
+function connectIntersectingRules(
+  horizontal: readonly Segment[],
+  vertical: readonly Segment[],
+  components: Components,
+  budget: LayoutBudget
+): void {
+  const hCount = horizontal.length;
+  const vCount = vertical.length;
+  let leafBase = 1;
+  while (leafBase < vCount) leafBase <<= 1;
+  const activeCount = new Int32Array(leafBase << 1);
+  const unifiedRep = new Int32Array(leafBase << 1).fill(-1);
+
+  const setVerticalActive = (vi: number, active: boolean): void => {
+    const compId = hCount + vi;
+    let node = leafBase + vi;
+    if (active) {
+      activeCount[node] = 1;
+      unifiedRep[node] = compId;
+      for (node >>>= 1; node >= 1; node >>>= 1) {
+        activeCount[node]++;
+        unifiedRep[node] = -1;
+      }
+      return;
+    }
+    activeCount[node] = 0;
+    unifiedRep[node] = -1;
+    for (node >>>= 1; node >= 1; node >>>= 1) {
+      activeCount[node]--;
+      if (activeCount[node] === 0 || unifiedRep[node] === compId) {
+        unifiedRep[node] = -1;
+      }
+    }
+  };
+
+  const joinRange = (node: number, nl: number, nr: number, ql: number, qr: number, hi: number): number => {
+    if (activeCount[node] === 0 || nr < ql || nl > qr) return -1;
+    budget.tick();
+    const covered = ql <= nl && nr <= qr;
+    if (covered && unifiedRep[node] >= 0) {
+      components.join(hi, unifiedRep[node]);
+      return unifiedRep[node];
+    }
+    if (nl === nr) {
+      const compId = hCount + nl;
+      components.join(hi, compId);
+      unifiedRep[node] = compId;
+      return compId;
+    }
+    const mid = (nl + nr) >>> 1;
+    const leftRep = joinRange(node << 1, nl, mid, ql, qr, hi);
+    const rightRep = joinRange((node << 1) | 1, mid + 1, nr, ql, qr, hi);
+    const rep = leftRep >= 0 ? leftRep : rightRep;
+    if (covered && rep >= 0) unifiedRep[node] = rep;
+    return rep;
+  };
+
+  const addOrder = Array.from({ length: vCount }, (_, i) => i).sort((a, b) => vertical[a].from - vertical[b].from);
+  const removeOrder = Array.from({ length: vCount }, (_, i) => i).sort((a, b) => vertical[a].to - vertical[b].to);
+  let addCursor = 0;
+  let removeCursor = 0;
+
+  for (let hi = 0; hi < hCount; hi++) {
+    const h = horizontal[hi];
+    const y = h.at;
+    while (addCursor < vCount && vertical[addOrder[addCursor]].from - LINE_TOLERANCE <= y) {
+      setVerticalActive(addOrder[addCursor], true);
+      addCursor++;
+    }
+    while (removeCursor < vCount && vertical[removeOrder[removeCursor]].to + LINE_TOLERANCE < y) {
+      setVerticalActive(removeOrder[removeCursor], false);
+      removeCursor++;
+    }
+    const ql = lowerBoundAt(vertical, h.from - LINE_TOLERANCE);
+    const qr = upperBoundAt(vertical, h.to + LINE_TOLERANCE) - 1;
+    if (ql <= qr) {
+      joinRange(1, 0, leafBase - 1, ql, qr, hi);
+    }
+  }
 }
 
 /** Minimum photo dimension (points) for a page image to act as a foreground photo obstacle against false table grids. */
@@ -362,14 +474,8 @@ export function detectLatticeTables(
   const vertical = clusterByPosition(verticalRules);
   if (horizontal.length > MAX_RULES_PER_AXIS || vertical.length > MAX_RULES_PER_AXIS) return { tables: [], remaining: items };
 
-  budget.tick(horizontal.length * vertical.length);
   const components = new Components(horizontal.length + vertical.length);
-  horizontal.forEach((h, hi) => {
-    vertical.forEach((v, vi) => {
-      const touches = v.at >= h.from - LINE_TOLERANCE && v.at <= h.to + LINE_TOLERANCE && h.at >= v.from - LINE_TOLERANCE && h.at <= v.to + LINE_TOLERANCE;
-      if (touches) components.join(hi, horizontal.length + vi);
-    });
-  });
+  connectIntersectingRules(horizontal, vertical, components, budget);
   const groups = new Map<number, { h: Segment[]; v: Segment[] }>();
   horizontal.forEach((line, index) => {
     const root = components.find(index);

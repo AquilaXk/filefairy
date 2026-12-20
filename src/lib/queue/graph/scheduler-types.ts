@@ -190,8 +190,8 @@ export interface IGraphScheduler {
   cancelGraph(graphId: string, reason?: string): Promise<boolean>;
   /** The output keys of the nodes `nodeIds`, each key once. */
   getNodeOutputs(graphId: string, nodeIds: NodeId | NodeId[]): Promise<string[]>;
-  /** The ids of the graphs `userId` owns. */
-  graphsOfUser(userId: string): Promise<string[]>;
+  /** The ids of the graphs `userId` owns. Pass `{ preferIndex: true }` to read `user_graphs:{userId}` without a keyspace scan. */
+  graphsOfUser(userId: string, options?: { preferIndex?: boolean }): Promise<string[]>;
   /**
    * The newest `limit` graphs `userId` owns whose status is one of `statuses` (any when omitted), newest first, for a list the
    * client asks for. The Redis scheduler reads the per-user index once (at most `MAX_INDEXED_GRAPHS_PER_USER` graphs, the ones

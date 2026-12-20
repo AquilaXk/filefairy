@@ -3,10 +3,13 @@ import type { ConversionRefusalCode } from '../refusal-codes';
 import { pipelineReplies } from '../redis/pipeline-replies';
 import type { Job, JobState } from './bullmq-engine';
 
-/** The `userId` of job data, or undefined. */
+/** The owner user id of job data (`userId` or `options.ownerUserId`), or undefined. */
 export function ownerOf(data: unknown): string | undefined {
-  const userId = typeof data === 'object' && data !== null ? (data as { userId?: unknown }).userId : undefined;
-  return typeof userId === 'string' && userId !== '' ? userId : undefined;
+  if (typeof data !== 'object' || data === null) return undefined;
+  const record = data as { userId?: unknown; options?: { ownerUserId?: unknown } };
+  if (typeof record.userId === 'string' && record.userId !== '') return record.userId;
+  const ownerUserId = record.options?.ownerUserId;
+  return typeof ownerUserId === 'string' && ownerUserId !== '' ? ownerUserId : undefined;
 }
 
 /** Parses a JSON hash field; undefined when it is absent or damaged. */

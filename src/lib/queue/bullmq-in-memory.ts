@@ -431,7 +431,7 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
     job.timestamp = timestamp;
     this.jobs.set(id, job);
 
-    const userId = !(data as { transientSyncWait?: unknown })?.transientSyncWait ? (data as { userId?: unknown })?.userId : undefined;
+    const userId = !(data as { transientSyncWait?: unknown })?.transientSyncWait ? ownerOf(data) : undefined;
     if (userId && typeof userId === 'string') {
       const userList = this.userJobs.get(userId) || [];
       userList.push(id);

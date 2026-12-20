@@ -254,29 +254,10 @@ const LL_TRANS = buildTransitionTable(LL_DEFAULT_TABLE, 36, 64);
 const ML_TRANS = buildTransitionTable(ML_DEFAULT_TABLE, 53, 64);
 const OF_TRANS = buildTransitionTable(OF_DEFAULT_TABLE, 32, 32);
 
-const BITS_PER_BYTE = 8;
-const BYTE_BIT_MASK = 7;
-
-/**
- * Writes the low `bits` (up to 32) bits of `value` LSB-first at `bitPos`, whole bytes at a time,
- * so a field wider than 24 bits (offset codes of 22 and more) never loses its upper bits.
- * Arithmetic, not bit operators, splits the value, so it is exact up to 2^53. Returns the next bit position.
- */
-function writeBitField(out: Buffer, bitPos: number, value: number, bits: number): number {
-  let remaining = value;
-  let left = bits;
-  let position = bitPos;
-  while (left > 0) {
-    const shift = position & BYTE_BIT_MASK;
-    const take = Math.min(left, BITS_PER_BYTE - shift);
-    const radix = 2 ** take;
-    out[position >> 3] |= (remaining % radix) << shift;
-    remaining = Math.floor(remaining / radix);
-    position += take;
-    left -= take;
-  }
-  return position;
-}
+const DICT_HASH_BITS = 15;
+const DICT_HASH_SIZE = 1 << DICT_HASH_BITS;
+const DICT_HASH_SHIFT = 32 - DICT_HASH_BITS;
+const DICT_HASH_MULT = 0x1e35a7bd;
 
 /**
  * Encodes sequences into a backward-readable FSE bitstream per RFC 8878 Section 3.1.1.3.
@@ -285,85 +266,147 @@ export function encodeSequencesFSE(seqs: ZstdSequence[]): Buffer {
   const numSeq = seqs.length;
   if (numSeq === 0) return Buffer.alloc(0);
 
-  const llCodes = new Array(numSeq);
-  const mlCodes = new Array(numSeq);
-  const ofCodes = new Array(numSeq);
+  const llCode = new Uint8Array(numSeq);
+  const llExtra = new Uint32Array(numSeq);
+  const llExtraBits = new Uint8Array(numSeq);
+  const mlCode = new Uint8Array(numSeq);
+  const mlExtra = new Uint32Array(numSeq);
+  const mlExtraBits = new Uint8Array(numSeq);
+  const ofCode = new Uint8Array(numSeq);
+  const ofExtra = new Uint32Array(numSeq);
+  const ofExtraBits = new Uint8Array(numSeq);
+
+  let totalBits = 18; // initial states (6 + 5 + 6) + stop bit (1)
   for (let i = 0; i < numSeq; i++) {
-    llCodes[i] = getLLCode(seqs[i].litLen);
-    mlCodes[i] = getMLCode(seqs[i].matchLen);
-    ofCodes[i] = getOFCode(seqs[i].offset);
+    const seq = seqs[i]!;
+    const litLen = seq.litLen;
+    if (litLen <= 15) {
+      llCode[i] = litLen;
+    } else {
+      let c = 16;
+      while (c < 35 && litLen >= LL_BASELINE[c]! + (1 << LL_BITS[c]!)) c++;
+      llCode[i] = c;
+      llExtra[i] = litLen - LL_BASELINE[c]!;
+      const b = LL_BITS[c]!;
+      llExtraBits[i] = b;
+      totalBits += b;
+    }
+
+    const matchLen = seq.matchLen;
+    if (matchLen <= 34) {
+      mlCode[i] = matchLen - 3;
+    } else {
+      let c = 32;
+      while (c < 52 && matchLen >= ML_BASELINE[c]! + (1 << ML_BITS[c]!)) c++;
+      mlCode[i] = c;
+      mlExtra[i] = matchLen - ML_BASELINE[c]!;
+      const b = ML_BITS[c]!;
+      mlExtraBits[i] = b;
+      totalBits += b;
+    }
+
+    const offsetVal = (seq.offset + 3) >>> 0;
+    const oc = 31 - Math.clz32(offsetVal);
+    ofCode[i] = oc;
+    ofExtra[i] = (offsetVal - ((1 << oc) >>> 0)) >>> 0;
+    ofExtraBits[i] = oc;
+    totalBits += oc;
   }
 
-  const llStates = new Int32Array(numSeq);
-  const mlStates = new Int32Array(numSeq);
-  const ofStates = new Int32Array(numSeq);
+  let llState = LL_TRANS.initialStates[llCode[numSeq - 1]!]!;
+  let mlState = ML_TRANS.initialStates[mlCode[numSeq - 1]!]!;
+  let ofState = OF_TRANS.initialStates[ofCode[numSeq - 1]!]!;
 
-  llStates[numSeq - 1] = LL_TRANS.initialStates[llCodes[numSeq - 1].code];
-  mlStates[numSeq - 1] = ML_TRANS.initialStates[mlCodes[numSeq - 1].code];
-  ofStates[numSeq - 1] = OF_TRANS.initialStates[ofCodes[numSeq - 1].code];
-
-  const llDeltas = new Int32Array(numSeq - 1);
+  const llDeltas = new Int16Array(numSeq - 1);
   const llBits = new Uint8Array(numSeq - 1);
-  const mlDeltas = new Int32Array(numSeq - 1);
+  const mlDeltas = new Int16Array(numSeq - 1);
   const mlBits = new Uint8Array(numSeq - 1);
-  const ofDeltas = new Int32Array(numSeq - 1);
+  const ofDeltas = new Int16Array(numSeq - 1);
   const ofBits = new Uint8Array(numSeq - 1);
 
+  const llPrev = LL_TRANS.prevStates;
+  const llTransDelta = LL_TRANS.deltas;
+  const llTransBits = LL_TRANS.numBits;
+  const mlPrev = ML_TRANS.prevStates;
+  const mlTransDelta = ML_TRANS.deltas;
+  const mlTransBits = ML_TRANS.numBits;
+  const ofPrev = OF_TRANS.prevStates;
+  const ofTransDelta = OF_TRANS.deltas;
+  const ofTransBits = OF_TRANS.numBits;
+
   for (let i = numSeq - 2; i >= 0; i--) {
-    const nextLL = llStates[i + 1];
-    const llIdx = (llCodes[i].code << 6) | nextLL;
-    llStates[i] = LL_TRANS.prevStates[llIdx];
-    llDeltas[i] = LL_TRANS.deltas[llIdx];
-    llBits[i] = LL_TRANS.numBits[llIdx];
+    const llIdx = (llCode[i]! << 6) | llState;
+    llState = llPrev[llIdx]!;
+    llDeltas[i] = llTransDelta[llIdx]!;
+    const lb = llTransBits[llIdx]!;
+    llBits[i] = lb;
 
-    const nextML = mlStates[i + 1];
-    const mlIdx = (mlCodes[i].code << 6) | nextML;
-    mlStates[i] = ML_TRANS.prevStates[mlIdx];
-    mlDeltas[i] = ML_TRANS.deltas[mlIdx];
-    mlBits[i] = ML_TRANS.numBits[mlIdx];
+    const mlIdx = (mlCode[i]! << 6) | mlState;
+    mlState = mlPrev[mlIdx]!;
+    mlDeltas[i] = mlTransDelta[mlIdx]!;
+    const mb = mlTransBits[mlIdx]!;
+    mlBits[i] = mb;
 
-    const nextOF = ofStates[i + 1];
-    const ofIdx = (ofCodes[i].code << 5) | nextOF;
-    ofStates[i] = OF_TRANS.prevStates[ofIdx];
-    ofDeltas[i] = OF_TRANS.deltas[ofIdx];
-    ofBits[i] = OF_TRANS.numBits[ofIdx];
+    const ofIdx = (ofCode[i]! << 5) | ofState;
+    ofState = ofPrev[ofIdx]!;
+    ofDeltas[i] = ofTransDelta[ofIdx]!;
+    const ob = ofTransBits[ofIdx]!;
+    ofBits[i] = ob;
+
+    totalBits += lb + mb + ob;
   }
 
-  // Assemble bit chunks in chronological DECOMPRESSOR read order:
-  const chunks: { val: number; bits: number }[] = [];
-  chunks.push({ val: llStates[0], bits: 6 });
-  chunks.push({ val: ofStates[0], bits: 5 });
-  chunks.push({ val: mlStates[0], bits: 6 });
+  const outBuf = Buffer.allocUnsafe(((totalBits + 7) >>> 3) + 4);
+  let outBytePos = 0;
+  let bitBuf = 0;
+  let bitCount = 0;
 
-  for (let i = 0; i < numSeq; i++) {
-    if (ofCodes[i].bits > 0) chunks.push({ val: ofCodes[i].extra, bits: ofCodes[i].bits });
-    if (mlCodes[i].bits > 0) chunks.push({ val: mlCodes[i].extra, bits: mlCodes[i].bits });
-    if (llCodes[i].bits > 0) chunks.push({ val: llCodes[i].extra, bits: llCodes[i].bits });
-
-    if (i < numSeq - 1) {
-      if (llBits[i] > 0) chunks.push({ val: llDeltas[i], bits: llBits[i] });
-      if (mlBits[i] > 0) chunks.push({ val: mlDeltas[i], bits: mlBits[i] });
-      if (ofBits[i] > 0) chunks.push({ val: ofDeltas[i], bits: ofBits[i] });
+  const emitBits = (val: number, bits: number): void => {
+    if (bits === 0) return;
+    let v = (val >>> 0) & (0xffffffff >>> (32 - bits));
+    let left = bits;
+    if (bitCount + left >= 32) {
+      const first = 32 - bitCount;
+      bitBuf = (bitBuf | (v << bitCount)) >>> 0;
+      outBuf[outBytePos++] = bitBuf & 0xff;
+      outBuf[outBytePos++] = (bitBuf >>> 8) & 0xff;
+      outBuf[outBytePos++] = (bitBuf >>> 16) & 0xff;
+      outBuf[outBytePos++] = (bitBuf >>> 24) & 0xff;
+      v >>>= first;
+      left -= first;
+      bitBuf = 0;
+      bitCount = 0;
     }
+    if (left > 0) {
+      bitBuf = (bitBuf | (v << bitCount)) >>> 0;
+      bitCount += left;
+      while (bitCount >= 8) {
+        outBuf[outBytePos++] = bitBuf & 0xff;
+        bitBuf >>>= 8;
+        bitCount -= 8;
+      }
+    }
+  };
+
+  for (let i = numSeq - 1; i >= 0; i--) {
+    if (i < numSeq - 1) {
+      if (ofBits[i]! > 0) emitBits(ofDeltas[i]!, ofBits[i]!);
+      if (mlBits[i]! > 0) emitBits(mlDeltas[i]!, mlBits[i]!);
+      if (llBits[i]! > 0) emitBits(llDeltas[i]!, llBits[i]!);
+    }
+    if (llExtraBits[i]! > 0) emitBits(llExtra[i]!, llExtraBits[i]!);
+    if (mlExtraBits[i]! > 0) emitBits(mlExtra[i]!, mlExtraBits[i]!);
+    if (ofExtraBits[i]! > 0) emitBits(ofExtra[i]!, ofExtraBits[i]!);
   }
 
-  // Word-level bit writer into backward-readable bitstream
-  let totalBits = 0;
-  for (let i = 0; i < chunks.length; i++) totalBits += chunks[i].bits;
-  totalBits++; // Stop bit 1
-
-  const outBuf = Buffer.alloc(Math.ceil(totalBits / 8) + 2);
-  let bitPos = 0;
-  for (let i = chunks.length - 1; i >= 0; i--) {
-    const c = chunks[i];
-    if (c.bits === 0) continue;
-    bitPos = writeBitField(outBuf, bitPos, c.val, c.bits);
+  emitBits(mlState, 6);
+  emitBits(ofState, 5);
+  emitBits(llState, 6);
+  emitBits(1, 1);
+  if (bitCount > 0) {
+    outBuf[outBytePos++] = bitBuf & 0xff;
   }
-  // Stop bit 1 and alignment to byte boundary
-  outBuf[bitPos >> 3] |= 1 << (bitPos & 7);
-  bitPos++;
-  const numBytes = Math.ceil(bitPos / 8);
-  return outBuf.subarray(0, numBytes);
+  return outBuf.subarray(0, outBytePos);
 }
 
 /**
@@ -371,6 +414,20 @@ export function encodeSequencesFSE(seqs: ZstdSequence[]): Buffer {
  * candidate lists as long as the block and the search quadratic.
  */
 const DICTIONARY_MATCH_CANDIDATE_LIMIT = 32;
+/** Upper bound on total hash-chain hops per position so 15-bit hash collisions never degrade search to O(N^2). */
+const DICTIONARY_MATCH_CHAIN_STEP_LIMIT = DICTIONARY_MATCH_CANDIDATE_LIMIT * 4;
+
+function matchLengthFrom(a: Buffer, aPos: number, aEnd: number, b: Buffer, bPos: number, bEnd: number): number {
+  let len = 3;
+  const maxLen = Math.min(aEnd - aPos, bEnd - bPos);
+  while (len + 4 <= maxLen && a.readInt32LE(aPos + len) === b.readInt32LE(bPos + len)) {
+    len += 4;
+  }
+  while (len < maxLen && a[aPos + len] === b[bPos + len]) {
+    len++;
+  }
+  return len;
+}
 
 /**
  * Searches for repetitive match sequences against dictionary and previous uncompressed history.
@@ -380,71 +437,79 @@ export function findZstdDictionarySequences(
   rawDict: Buffer
 ): { seqs: ZstdSequence[]; literals: Buffer } {
   const minMatch = 3;
-  const dictTable = new Map<number, number[]>();
+  const inLen = input.length;
+  const dictLen = rawDict.length;
 
-  if (rawDict.length >= minMatch) {
-    for (let i = 0; i <= rawDict.length - minMatch; i++) {
-      const key = (rawDict[i] << 16) | (rawDict[i + 1] << 8) | rawDict[i + 2];
-      let arr = dictTable.get(key);
-      if (!arr) {
-        arr = [];
-        dictTable.set(key, arr);
-      }
-      arr.push(i);
+  let dictHead: Int32Array | null = null;
+  let dictPrev: Int32Array | null = null;
+  if (dictLen >= minMatch) {
+    dictHead = new Int32Array(DICT_HASH_SIZE).fill(-1);
+    dictPrev = new Int32Array(dictLen - minMatch + 1);
+    const dictLimit = dictLen - minMatch;
+    for (let i = 0; i <= dictLimit; i++) {
+      const key = (rawDict[i]! << 16) | (rawDict[i + 1]! << 8) | rawDict[i + 2]!;
+      const h = Math.imul(key, DICT_HASH_MULT) >>> DICT_HASH_SHIFT;
+      dictPrev[i] = dictHead[h]!;
+      dictHead[h] = i;
     }
   }
 
-  const inputTable = new Map<number, number[]>();
+  const inLimit = inLen - minMatch;
+  const inHead = inLimit >= 0 ? new Int32Array(DICT_HASH_SIZE).fill(-1) : null;
+  const inPrev = inLimit >= 0 ? new Int32Array(inLimit + 1) : null;
   const seqs: ZstdSequence[] = [];
-  const literals: Buffer[] = [];
+  const litRanges: number[] = [];
+  let totalLitLen = 0;
   let inPos = 0;
   let litStart = 0;
 
-  while (inPos <= input.length - minMatch) {
-    const key = (input[inPos] << 16) | (input[inPos + 1] << 8) | input[inPos + 2];
+  while (inPos <= inLimit && inHead !== null && inPrev !== null) {
+    const b0 = input[inPos]!;
+    const b1 = input[inPos + 1]!;
+    const b2 = input[inPos + 2]!;
+    const h = Math.imul((b0 << 16) | (b1 << 8) | b2, DICT_HASH_MULT) >>> DICT_HASH_SHIFT;
     let bestMatchLen = 0;
     let bestOffset = 0;
 
-    // Check prior input matches (newest first, bounded)
-    const inputMatches = inputTable.get(key);
-    if (inputMatches) {
-      for (let c = inputMatches.length - 1; c >= 0 && c >= inputMatches.length - DICTIONARY_MATCH_CANDIDATE_LIMIT; c--) {
-        const pos = inputMatches[c];
-        let len = 0;
-        while (inPos + len < input.length && input[pos + len] === input[inPos + len]) {
-          len++;
-        }
+    let pos = inHead[h]!;
+    let examined = 0;
+    let steps = 0;
+    while (pos >= 0 && examined < DICTIONARY_MATCH_CANDIDATE_LIMIT && steps < DICTIONARY_MATCH_CHAIN_STEP_LIMIT) {
+      steps++;
+      if (input[pos] === b0 && input[pos + 1] === b1 && input[pos + 2] === b2) {
+        examined++;
+        const len = matchLengthFrom(input, pos, inLen, input, inPos, inLen);
         if (len > bestMatchLen) {
           bestMatchLen = len;
           bestOffset = inPos - pos;
         }
       }
+      pos = inPrev[pos]!;
     }
 
-    // Check dictionary matches
-    const dictMatches = dictTable.get(key);
-    if (dictMatches) {
-      for (let c = dictMatches.length - 1; c >= 0 && c >= dictMatches.length - DICTIONARY_MATCH_CANDIDATE_LIMIT; c--) {
-        const pos = dictMatches[c];
-        let len = 0;
-        while (
-          inPos + len < input.length &&
-          pos + len < rawDict.length &&
-          rawDict[pos + len] === input[inPos + len]
-        ) {
-          len++;
+    if (dictHead !== null && dictPrev !== null) {
+      let dPos = dictHead[h]!;
+      let dictExamined = 0;
+      let dictSteps = 0;
+      while (dPos >= 0 && dictExamined < DICTIONARY_MATCH_CANDIDATE_LIMIT && dictSteps < DICTIONARY_MATCH_CHAIN_STEP_LIMIT) {
+        dictSteps++;
+        if (rawDict[dPos] === b0 && rawDict[dPos + 1] === b1 && rawDict[dPos + 2] === b2) {
+          dictExamined++;
+          const len = matchLengthFrom(rawDict, dPos, dictLen, input, inPos, inLen);
+          if (len > bestMatchLen) {
+            bestMatchLen = len;
+            bestOffset = inPos + (dictLen - dPos);
+          }
         }
-        if (len > bestMatchLen) {
-          bestMatchLen = len;
-          bestOffset = inPos + (rawDict.length - pos);
-        }
+        dPos = dictPrev[dPos]!;
       }
     }
 
     if (bestMatchLen >= minMatch) {
       const litLen = inPos - litStart;
       if (litLen > 0) {
-        literals.push(input.subarray(litStart, inPos));
+        litRanges.push(litStart, inPos);
+        totalLitLen += litLen;
       }
       seqs.push({
         litLen,
@@ -452,33 +517,36 @@ export function findZstdDictionarySequences(
         offset: bestOffset,
       });
 
-      for (let k = 0; k < bestMatchLen && inPos + k <= input.length - minMatch; k++) {
-        const kkey = (input[inPos + k] << 16) | (input[inPos + k + 1] << 8) | input[inPos + k + 2];
-        let arr = inputTable.get(kkey);
-        if (!arr) {
-          arr = [];
-          inputTable.set(kkey, arr);
-        }
-        arr.push(inPos + k);
+      const insertEnd = Math.min(inPos + bestMatchLen - 1, inLimit);
+      for (let p = inPos; p <= insertEnd; p++) {
+        const kh = Math.imul((input[p]! << 16) | (input[p + 1]! << 8) | input[p + 2]!, DICT_HASH_MULT) >>> DICT_HASH_SHIFT;
+        inPrev[p] = inHead[kh]!;
+        inHead[kh] = p;
       }
       inPos += bestMatchLen;
       litStart = inPos;
     } else {
-      let arr = inputTable.get(key);
-      if (!arr) {
-        arr = [];
-        inputTable.set(key, arr);
-      }
-      arr.push(inPos);
+      inPrev[inPos] = inHead[h]!;
+      inHead[h] = inPos;
       inPos++;
     }
   }
 
-  if (litStart < input.length) {
-    literals.push(input.subarray(litStart));
+  if (litStart < inLen) {
+    litRanges.push(litStart, inLen);
+    totalLitLen += inLen - litStart;
   }
 
-  return { seqs, literals: Buffer.concat(literals) };
+  const literals = Buffer.allocUnsafe(totalLitLen);
+  let litCursor = 0;
+  for (let i = 0; i < litRanges.length; i += 2) {
+    const start = litRanges[i]!;
+    const end = litRanges[i + 1]!;
+    input.copy(literals, litCursor, start, end);
+    litCursor += end - start;
+  }
+
+  return { seqs, literals };
 }
 
 /**
@@ -757,6 +825,7 @@ export class ZstdDictionaryStreamCompressor {
     // 3. Fast dictionary sequence finding with direct memory copy
     this.inputTable.fill(-1);
     const inputLen = chunk.length;
+    const windowSize = 2 ** this.windowLog;
     const seqs: ZstdSequence[] = [];
     const litRanges: number[] = [];
     let totalLitLen = 0;
@@ -776,7 +845,7 @@ export class ZstdDictionaryStreamCompressor {
       const dPos = this.dictIndex[h];
       if (
         dPos >= 0 &&
-        precedingBytes + inPos + (this.rawDict.length - dPos) <= 2 ** this.windowLog &&
+        precedingBytes + inPos + (this.rawDict.length - dPos) <= windowSize &&
         this.rawDict.readInt32LE(dPos) === v
       ) {
         let l = 4;

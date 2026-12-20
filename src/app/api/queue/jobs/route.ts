@@ -28,6 +28,7 @@ import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
 import { mayUseStorageKeyAsJobInput, STORAGE_OBJECT_NOT_FOUND } from '@/lib/api-keys/owner-access';
+import { createStatMemo } from '@/lib/api/v1/jobs-validation';
 import type { JobState } from '@/lib/queue/bullmq-engine';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { queueErrorResponse, withQueueErrors } from '@/lib/api/queue-error-response';
@@ -221,10 +222,16 @@ function spoofRefusalOrThrow(err: unknown): Response {
 }
 
 /** Refuses a missing remote object or one whose bytes do not match the format; null when it passes. */
-async function remoteObjectProblem(storageKey: string, sourceFormat: string, originalFilename: string): Promise<Response | null> {
-  const info = await storageProvider.stat(storageKey);
+async function remoteObjectProblem(
+  storageKey: string,
+  sourceFormat: string,
+  originalFilename: string,
+  statKey: (key: string) => ReturnType<typeof storageProvider.stat>,
+  prefetchedHeader?: Buffer | null
+): Promise<Response | null> {
+  const info = await statKey(storageKey);
   if (!info) return failJson(404, STORAGE_OBJECT_NOT_FOUND);
-  const header = await readObjectHeader(storageProvider, storageKey);
+  const header = prefetchedHeader !== undefined ? prefetchedHeader : await readObjectHeader(storageProvider, storageKey);
   if (!header) return failJson(400, 'Stored object is unavailable.');
   await assertNotSpoofedObject(storageProvider, storageKey, info.size, header, sourceFormat, originalFilename);
   return null;
@@ -259,13 +266,19 @@ async function localObjectProblem(storageKey: string, sourceFormat: string, orig
 }
 
 /** Holds inline bytes or a stored object to the format of its own name; null when it passes. */
-async function inputSpoofProblem(request: JobRequest, sourceFormat: string, inlineBuffer: Buffer | undefined): Promise<Response | null> {
+async function inputSpoofProblem(
+  request: JobRequest,
+  sourceFormat: string,
+  inlineBuffer: Buffer | undefined,
+  statKey: (key: string) => ReturnType<typeof storageProvider.stat>,
+  prefetchedHeader?: Buffer | null
+): Promise<Response | null> {
   const { storageKey, originalFilename } = request;
   try {
     // Check storageKey first whenever present, matching enqueue, so inline decoy bytes cannot hide a spoofed stored key.
     if (storageKey) {
       return storageProvider.kind === 'remote'
-        ? await remoteObjectProblem(storageKey, sourceFormat, originalFilename)
+        ? await remoteObjectProblem(storageKey, sourceFormat, originalFilename, statKey, prefetchedHeader)
         : await localObjectProblem(storageKey, sourceFormat, originalFilename);
     }
     if (inlineBuffer) {
@@ -334,7 +347,8 @@ async function resolveInlineBuffer(request: JobRequest, instanceUri: string): Pr
 /** Authorizes the stored key, validates the format pair, enforces the plan size limit, and runs the spoof check. */
 async function prepareJobInput(user: User, request: JobRequest, instanceUri: string): Promise<PreparedJobInput> {
   const { storageKey, inputBufferBase64 } = request;
-  if (storageKey && !(await mayUseStorageKeyAsJobInput(storageKey, user.id))) {
+  const statKey = createStatMemo((key) => storageProvider.stat(key));
+  if (storageKey && !(await mayUseStorageKeyAsJobInput(storageKey, user.id, statKey))) {
     return { refusal: failJson(404, STORAGE_OBJECT_NOT_FOUND) };
   }
   if (!request.originalFilename && storageKey) {
@@ -343,26 +357,35 @@ async function prepareJobInput(user: User, request: JobRequest, instanceUri: str
 
   let detected = detectUploadedSourceFormat(request.originalFilename, request.sourceFormat);
   if (!detected) return { refusal: unknownSourceProblem(request.originalFilename, instanceUri) };
+  let prefetchedHeader: Buffer | null | undefined;
   if (!request.sourceFormat && detected.id === 'xml') {
-    const prefix = await readQueueJobXmlPrefix(request);
-    detected = promoteAltoXmlSource(detected, undefined, request.targetFormat, prefix) ?? detected;
+    if (storageKey) {
+      prefetchedHeader = await readObjectHeader(storageProvider, storageKey).catch(() => undefined);
+      detected =
+        promoteAltoXmlSource(detected, undefined, request.targetFormat, prefetchedHeader?.subarray(0, ALTO_SNIFF_BYTES)) ??
+        detected;
+    } else {
+      const prefix = await readQueueJobXmlPrefix(request);
+      detected = promoteAltoXmlSource(detected, undefined, request.targetFormat, prefix) ?? detected;
+    }
   }
 
   const targetCheck = resolveSupportedTarget(detected, request.targetFormat);
   if ('refusal' in targetCheck) return targetCheck;
   request.targetFormat = targetCheck.targetFormat;
 
+  const knownStorageSize = storageKey ? (await statKey(storageKey))?.size : undefined;
   const inputBytes =
     !storageKey && request.inlineFile
       ? request.inlineFile.size
-      : await trustedInputBytes({ storageKey, inputBufferBase64 }, storageProvider);
+      : await trustedInputBytes({ storageKey, inputBufferBase64, knownStorageSize }, storageProvider);
   const oversize = fileSizeLimitProblem(user, inputBytes, instanceUri);
   if (oversize) return { refusal: oversize };
 
   const inline = await resolveInlineBuffer(request, instanceUri);
   if ('refusal' in inline) return inline;
 
-  const spoofed = await inputSpoofProblem(request, detected.id, inline.buffer);
+  const spoofed = await inputSpoofProblem(request, detected.id, inline.buffer, statKey, prefetchedHeader);
   if (spoofed) return { refusal: spoofed };
   const resolvedBytes = !storageKey && inline.buffer ? inline.buffer.length : inputBytes;
   return { sourceFormat: detected.id, inputBytes: resolvedBytes, inlineUploadBuffer: inline.buffer };

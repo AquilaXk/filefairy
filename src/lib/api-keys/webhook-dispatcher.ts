@@ -114,6 +114,8 @@ export interface WebhookJobData<T = unknown> {
   targetUrl: string;
   event: WebhookEvent;
   data: T;
+  /** Top-level owner id mirrored from `options.ownerUserId` so queue user indices track deliveries. */
+  userId?: string;
   /** The signing secret sealed for `deliveryId` (a retry is a new job with the same delivery id), or empty. */
   secret: string;
   /** Previous signing secret sealed for `deliveryId` during key rotation grace windows. */
@@ -1100,6 +1102,7 @@ export class WebhookDispatcher {
       targetUrl,
       event,
       data: redactForOutput(data),
+      ...(safeOptions.ownerUserId ? { userId: safeOptions.ownerUserId } : {}),
       secret: sealWebhookSecret(secret, deliveryId),
       ...(previousSecret ? { sealedPreviousSecret: sealWebhookSecret(previousSecret, deliveryId) } : {}),
       options: safeOptions,
@@ -1181,6 +1184,7 @@ export class WebhookDispatcher {
     const nextAttempt = attemptsMade + 1;
     const retryPayload: WebhookJobData = {
       ...job.data,
+      ...(job.data.options?.ownerUserId ? { userId: job.data.options.ownerUserId } : {}),
       attemptNumber: nextAttempt,
     };
     const retryJob = await retryQueue.add('webhook:delivery', retryPayload, {

@@ -364,4 +364,220 @@ describe.skipIf(!REDIS_URL)('distributed upload part admission in real Redis Lua
       await secondClient.quit();
     }
   });
+
+  it('reclaims more than 64 simultaneously expired inflight reservations instead of falsely refusing with 413', async () => {
+    const uploadId = newUploadId();
+    const { inflightKey } = distributedKeys(prefix, uploadId);
+
+    const pastExp = Date.now() - 10_000;
+    const pipe = admin.pipeline();
+    for (let i = 1; i <= 70; i++) {
+      pipe.hset(inflightKey, String(i), `tok${i}:15:${pastExp}`);
+    }
+    pipe.hset(inflightKey, '__meta__', `0:70:0:1050:${pastExp}`);
+    await pipe.exec();
+
+    const store = remoteStore();
+    const part = await receivePart(
+      store,
+      { uploadId, partNumber: 71, declaredBytes: 1050, totalSize: 1100, maxPartBytes: 1100, redisClient: client },
+      emptyBody()
+    );
+    expect(part.size).toBe(1050);
+    // All 70 expired inflight fields and settled part 71 must be cleared, leaving only the O(1) `__meta__` entry.
+    expect(await admin.hkeys(inflightKey)).toEqual(['__meta__']);
+    expect(await admin.hget(inflightKey, '__meta__')).toBe('1:0:1050:1050:0');
+  });
+
+  it('resyncs desynced meta aggregates when an expired target part is retried and never over-admits past totalSize', async () => {
+    const uploadId = newUploadId();
+    const { committedKey, inflightKey } = distributedKeys(prefix, uploadId);
+
+    const pastExp = Date.now() - 10_000;
+    await admin.hset(committedKey, '2', '600');
+    await admin.hset(inflightKey, '1', `tok1:500:${pastExp}`);
+    // Intentionally drift `__meta__` infCount=0 while inflightKey actually holds expired part 1.
+    await admin.hset(inflightKey, '__meta__', '1:0:600:600:0');
+
+    const store = remoteStore([{ partNumber: 2, size: 600 }]);
+    await expect(
+      receivePart(
+        store,
+        { uploadId, partNumber: 1, declaredBytes: 800, totalSize: 1000, maxPartBytes: 1000, redisClient: client },
+        emptyBody()
+      )
+    ).rejects.toMatchObject({ statusCode: 413 });
+
+    // A part that truly fits within the remaining 400 bytes succeeds after resync.
+    const valid = await receivePart(
+      store,
+      { uploadId, partNumber: 1, declaredBytes: 400, totalSize: 1000, maxPartBytes: 1000, redisClient: client },
+      emptyBody()
+    );
+    expect(valid.size).toBe(400);
+    expect(await admin.hget(inflightKey, '__meta__')).toBe('2:0:1000:1000:0');
+  });
+
+  it('re-seeds a committed part on the next request if SETTLE_REMOTE_PART_LUA returned 0 due to lock loss instead of over-admitting', async () => {
+    const uploadId = newUploadId();
+    const { committedKey, inflightKey } = distributedKeys(prefix, uploadId);
+
+    // Simulate lock expiration + sweep during uploadPartStream so SETTLE_REMOTE_PART_LUA returns 0 and skips HSET.
+    const store = remoteStore([], async ({ partNumber, maxPartBytes }) => {
+      if (partNumber === 1) {
+        await admin.hdel(inflightKey, '1');
+      }
+      return maxPartBytes;
+    });
+
+    const p1 = await receivePart(
+      store,
+      { uploadId, partNumber: 1, declaredBytes: 600, totalSize: 1000, maxPartBytes: 1000, redisClient: client },
+      emptyBody()
+    );
+    expect(p1.size).toBe(600);
+    // Settle saw no matching lock token, so committedKey['1'] was not written during settlement.
+    expect(await admin.hget(committedKey, '1')).toBeNull();
+
+    // Next request on the same worker must seed part 1 via HSETNX and refuse 600 more bytes (600 + 600 > 1000).
+    await expect(
+      receivePart(
+        store,
+        { uploadId, partNumber: 2, declaredBytes: 600, totalSize: 1000, maxPartBytes: 1000, redisClient: client },
+        emptyBody()
+      )
+    ).rejects.toMatchObject({ statusCode: 413 });
+    expect(await admin.hget(committedKey, '1')).toBe('600');
+
+    // A 400-byte part 2 fits within the remaining budget.
+    const p2 = await receivePart(
+      store,
+      { uploadId, partNumber: 2, declaredBytes: 400, totalSize: 1000, maxPartBytes: 1000, redisClient: client },
+      emptyBody()
+    );
+    expect(p2.size).toBe(400);
+    expect(await admin.hget(inflightKey, '__meta__')).toBe('2:0:1000:1000:0');
+  });
+
+  it('evicts expired inflight entries even when __meta__ carries a corrupted zero minExpMs for a different part', async () => {
+    const uploadId = newUploadId();
+    const { inflightKey } = distributedKeys(prefix, uploadId);
+
+    const pastExp = Date.now() - 10_000;
+    await admin.hset(inflightKey, '1', `tok1:600:${pastExp}`);
+    // Matching infCount=1 but corrupted minExpMs=0 while a different part (part 2) is admitted.
+    await admin.hset(inflightKey, '__meta__', '0:1:0:600:0');
+
+    const store = remoteStore();
+    const part = await receivePart(
+      store,
+      { uploadId, partNumber: 2, declaredBytes: 600, totalSize: 1000, maxPartBytes: 1000, redisClient: client },
+      emptyBody()
+    );
+    expect(part.size).toBe(600);
+    expect(await admin.hget(inflightKey, '1')).toBeNull();
+    expect(await admin.hget(inflightKey, '__meta__')).toBe('1:0:600:600:0');
+  });
+
+  it('computes exact boundTotal across needExpirySweep when committed overlaps exceed or trail expired inflight entries', async () => {
+    const uploadId = newUploadId();
+    const { committedKey, inflightKey } = distributedKeys(prefix, uploadId);
+
+    const pastExp = Date.now() - 10_000;
+    const futureExp = Date.now() + 60_000;
+    // Part 1: comm=300, expired inf=500 (delta -200); Part 2: comm=400, expired inf=200 (delta 0);
+    // Part 3: comm=0, expired inf=150 (delta -150); Part 4: comm=0, live inf=100 (kept).
+    // Initial: commTotal=700, boundTotal=max(300,500)+max(400,200)+150+100 = 1150.
+    // After sweep: commTotal=700, boundTotal=300+400+100 = 800, infCount=1, minExpMs=futureExp.
+    await admin.hset(committedKey, '1', '300', '2', '400');
+    await admin.hset(
+      inflightKey,
+      '1', `tok1:500:${pastExp}`,
+      '2', `tok2:200:${pastExp}`,
+      '3', `tok3:150:${pastExp}`,
+      '4', `tok4:100:${futureExp}`,
+      '__meta__', `2:4:700:1150:${pastExp}`
+    );
+
+    const store = remoteStore([
+      { partNumber: 1, size: 300 },
+      { partNumber: 2, size: 400 },
+    ]);
+
+    // 201 bytes exceeds remaining 200 (800 + 201 > 1000) -> 413, and sweep must still persist cleaned meta.
+    await expect(
+      receivePart(
+        store,
+        { uploadId, partNumber: 5, declaredBytes: 201, totalSize: 1000, maxPartBytes: 1000, redisClient: client },
+        emptyBody()
+      )
+    ).rejects.toMatchObject({ statusCode: 413 });
+    expect(await admin.hget(inflightKey, '__meta__')).toBe(`2:1:700:800:${futureExp}`);
+
+    // Exactly 200 bytes fits (800 + 200 = 1000).
+    let observedOtherStored = -1;
+    const p5 = await receivePart(
+      remoteStore(
+        [
+          { partNumber: 1, size: 300 },
+          { partNumber: 2, size: 400 },
+        ],
+        async ({ maxPartBytes, currentSessionBytes }) => {
+          observedOtherStored = currentSessionBytes;
+          return maxPartBytes;
+        }
+      ),
+      { uploadId, partNumber: 5, declaredBytes: 200, totalSize: 1000, maxPartBytes: 1000, redisClient: client },
+      emptyBody()
+    );
+    expect(p5.size).toBe(200);
+    expect(observedOtherStored).toBe(700);
+    expect(await admin.hget(inflightKey, '__meta__')).toBe(`3:1:900:1000:${futureExp}`);
+  });
+
+  it('does not issue a racing HSETNX pipeline for a part whose SETTLE_REMOTE_PART_LUA is still in flight', async () => {
+    const uploadId = newUploadId();
+    let releaseSettle!: () => void;
+    const settleHold = new Promise<void>((resolve) => {
+      releaseSettle = resolve;
+    });
+    let markSettleEntered!: () => void;
+    const settleEntered = new Promise<void>((resolve) => {
+      markSettleEntered = resolve;
+    });
+
+    const origEval = client.eval.bind(client);
+    const pipelineSpy = vi.spyOn(client, 'pipeline');
+    const evalSpy = vi.spyOn(client, 'eval').mockImplementation((async (...args: unknown[]) => {
+      const script = String(args[0]);
+      // Delay settlement of part 1 so part 2 starts while part 1 is settling.
+      if (script.includes('hasCommitted') && args[4] === '1') {
+        markSettleEntered();
+        await settleHold;
+      }
+      return (origEval as (...a: unknown[]) => Promise<unknown>)(...args);
+    }) as typeof client.eval);
+
+    const store = remoteStore();
+    const p1Promise = receivePart(
+      store,
+      { uploadId, partNumber: 1, declaredBytes: 100, totalSize: 1000, maxPartBytes: 500, redisClient: client },
+      emptyBody()
+    );
+    await settleEntered;
+
+    const p2 = await receivePart(
+      store,
+      { uploadId, partNumber: 2, declaredBytes: 100, totalSize: 1000, maxPartBytes: 500, redisClient: client },
+      emptyBody()
+    );
+    releaseSettle();
+    const p1 = await p1Promise;
+
+    expect(p1.size).toBe(100);
+    expect(p2.size).toBe(100);
+    // Neither part came from listParts; part 2 must not fire a spurious pipeline HSETNX for settling part 1.
+    expect(pipelineSpy).not.toHaveBeenCalled();
+    expect(evalSpy).toHaveBeenCalled();
+  });
 });

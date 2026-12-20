@@ -6,7 +6,6 @@ import { mapWithConcurrency } from '../conversions/ocr-page-batch';
 import { compareAndSetWithRetry } from '../redis/compare-and-set';
 import { pipelineReplies } from '../redis/pipeline-replies';
 import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
-import { scanClusterSafe } from '../redis/cluster-ops';
 import { readyGatedRedis } from '../redis/when-ready';
 import { GONE_RECORD_MS, isSweepDue, sweepAt, type RetentionRecord } from './result-retention';
 import { resolveLocalStorageDir } from './storage-config';
@@ -327,6 +326,7 @@ export class FileRetentionLedger implements RetentionLedger {
 export const RETENTION_REDIS_PREFIX = 'easyconvert:{retention}:';
 const REDIS_RECORD_PREFIX = `${RETENTION_REDIS_PREFIX}record:`;
 const REDIS_DUE_SET = `${RETENTION_REDIS_PREFIX}due`;
+const REDIS_KEYS_INDEX = `${RETENTION_REDIS_PREFIX}keys`;
 /** Attempts of a compare-and-set before an update gives up; each failed one means another instance just wrote. */
 const MAX_UPDATE_ATTEMPTS = 16;
 const MGET_BATCH = 100;
@@ -337,10 +337,11 @@ const REDIS_COMMAND_TIMEOUT_MS = 5_000;
  * Writes a record only when it still holds what the caller read (`ARGV[1]`, empty for none), and keeps the due set
  * in step: `ARGV[4]` is the due score, empty to leave the set.
  */
-/** Drops a record and its due entry together. */
+/** Drops a record and its index entries together. */
 const FORGET_LUA = `
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], ARGV[1])
+redis.call('ZREM', KEYS[3], ARGV[1])
 return 1
 `;
 
@@ -354,6 +355,7 @@ if ARGV[4] == '' then
 else
   redis.call('ZADD', KEYS[2], ARGV[4], ARGV[5])
 end
+redis.call('ZADD', KEYS[3], ARGV[6], ARGV[5])
 return 1
 `;
 
@@ -411,14 +413,16 @@ export class RedisRetentionLedger implements RetentionLedger {
         const keepUntil = (next.goneAt ?? sweepAt(next)) + GONE_RECORD_MS;
         const written = await this.redis.eval(
           COMPARE_AND_SET_LUA,
-          2,
+          3,
           this.recordKey(key),
           REDIS_DUE_SET,
+          REDIS_KEYS_INDEX,
           raw ?? '',
           JSON.stringify(next),
           String(Math.max(1, keepUntil - Date.now())),
           next.goneAt === undefined ? String(sweepAt(next)) : '',
-          key
+          key,
+          String(keepUntil)
         );
         return written === 1 ? { written: next } : 'conflict';
       },
@@ -427,11 +431,14 @@ export class RedisRetentionLedger implements RetentionLedger {
   }
 
   async forget(key: string): Promise<void> {
-    await this.redis.eval(FORGET_LUA, 2, this.recordKey(key), REDIS_DUE_SET, key);
+    await this.redis.eval(FORGET_LUA, 3, this.recordKey(key), REDIS_DUE_SET, REDIS_KEYS_INDEX, key);
   }
 
-  /** Redis expires the records of deleted results itself. */
+  /** Redis expires the records of deleted results itself; prune expired index entries on sweep ticks so `{retention}:keys` stays bounded. */
   async collectDue(now: number, limit: number): Promise<string[]> {
+    if (typeof (this.redis as { zremrangebyscore?: unknown }).zremrangebyscore === 'function') {
+      await this.redis.zremrangebyscore(REDIS_KEYS_INDEX, '-inf', Date.now() - 1).catch(() => 0);
+    }
     return this.redis.zrangebyscore(REDIS_DUE_SET, '-inf', now, 'LIMIT', 0, limit);
   }
 
@@ -448,10 +455,14 @@ export class RedisRetentionLedger implements RetentionLedger {
   }
 
   async allKeys(): Promise<string[]> {
-    const keys = new Set<string>(await this.redis.zrange(REDIS_DUE_SET, '0', '-1'));
-    for await (const batch of scanClusterSafe(this.redis, `${REDIS_RECORD_PREFIX}*`, 500)) {
-      for (const recordKey of batch) keys.add(recordKey.slice(REDIS_RECORD_PREFIX.length));
-    }
+    const now = Date.now();
+    await this.redis.zremrangebyscore(REDIS_KEYS_INDEX, '-inf', now).catch(() => 0);
+    const [dueKeys, indexedKeys] = await Promise.all([
+      this.redis.zrange(REDIS_DUE_SET, '0', '-1'),
+      this.redis.zrange(REDIS_KEYS_INDEX, '0', '-1'),
+    ]);
+    const keys = new Set<string>(dueKeys);
+    for (const key of indexedKeys) keys.add(key);
     return [...keys];
   }
 

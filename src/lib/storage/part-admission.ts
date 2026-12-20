@@ -32,10 +32,11 @@ export interface PartStore {
 
 interface SessionLedger {
   stored: Map<number, number>;
+  storedTotal: number;
+  seededToRedis: Set<number>;
   onTheWay: Map<number, number>;
   usedAt: number;
   loaded: Promise<void>;
-  seededToRedis: boolean;
 }
 
 const HTTP_PAYLOAD_TOO_LARGE = 413;
@@ -59,9 +60,9 @@ const INFLIGHT_META_FIELD = '__meta__';
  *   { -503, 0, 0 } when partNumber is already in flight
  *   { -413, projectedOrZero, 0 } when budget is exceeded
  *
- * Steady-state admission is strictly O(1): `__meta__` in `inflightKey` tracks `committedTotal`, `boundTotal`,
- * `commCount`, `infCount`, and `minExpMs`. As long as `nowMs < minExpMs` and no out-of-band hash writes changed
- * `HLEN`, neither `committedKey` nor `inflightKey` is scanned with `HGETALL`.
+ * Steady-state admission is strictly O(1) and touches only the two declared `KEYS`: `__meta__` in `inflightKey`
+ * tracks `committedTotal`, `boundTotal`, `commCount`, `infCount`, and `minExpMs`. As long as `nowMs < minExpMs` and
+ * no out-of-band hash writes changed `HLEN`, neither `committedKey` nor `inflightKey` is scanned with `HGETALL`.
  */
 const ADMIT_REMOTE_PART_LUA = `
 local committedKey = KEYS[1]
@@ -92,6 +93,14 @@ local function parseMeta(raw)
   return tonumber(a), tonumber(b), tonumber(c), tonumber(d), tonumber(e)
 end
 
+local curTargetInf = redis.call('HGET', inflightKey, targetPart)
+if curTargetInf then
+  local _, exp = parseInflight(curTargetInf)
+  if exp > nowMs then
+    return { -503, 0, 0 }
+  end
+end
+
 local commLen = redis.call('HLEN', committedKey)
 local rawInfLen = redis.call('HLEN', inflightKey)
 local metaRaw = redis.call('HGET', inflightKey, META_FIELD)
@@ -99,8 +108,18 @@ local hasMeta = metaRaw ~= false and metaRaw ~= nil
 local infLen = hasMeta and math.max(0, rawInfLen - 1) or rawInfLen
 local mCommCount, mInfCount, committedTotal, boundTotal, minExpMs = parseMeta(metaRaw)
 
-local needFullSync = (mCommCount == nil) or (mCommCount ~= commLen) or (mInfCount ~= infLen)
+local needFullSync = (mCommCount == nil)
+  or (mCommCount ~= commLen)
+  or (mInfCount ~= infLen)
+  or (committedTotal < 0)
+  or (boundTotal < committedTotal)
+  or (infLen > 0 and minExpMs <= 0)
+  or (infLen == 0 and boundTotal ~= committedTotal)
 local needExpirySweep = (not needFullSync) and (infLen > 0) and (minExpMs > 0) and (nowMs >= minExpMs)
+if curTargetInf and (not needFullSync) and (not needExpirySweep) then
+  -- Expired targetPart existed while minExpMs was stale or 0 (out-of-band overwrite); resync cleanly.
+  needFullSync = true
+end
 
 if needFullSync then
   committedTotal = 0
@@ -165,19 +184,9 @@ end
 local function persistMeta()
   redis.call('HSET', inflightKey, META_FIELD, tostring(commLen) .. ':' .. tostring(infLen) .. ':' .. tostring(committedTotal) .. ':' .. tostring(boundTotal) .. ':' .. tostring(minExpMs))
   redis.call('EXPIRE', inflightKey, ledgerTtlSec)
-end
-
-local curTargetInf = redis.call('HGET', inflightKey, targetPart)
-if curTargetInf then
-  local infBytes, exp = parseInflight(curTargetInf)
-  if exp > nowMs then
-    persistMeta()
-    return { -503, 0, 0 }
+  if commLen > 0 then
+    redis.call('EXPIRE', committedKey, ledgerTtlSec)
   end
-  redis.call('HDEL', inflightKey, targetPart)
-  infLen = math.max(0, infLen - 1)
-  local comm = tonumber(redis.call('HGET', committedKey, targetPart) or '0') or 0
-  boundTotal = math.max(0, boundTotal - (math.max(comm, infBytes) - comm))
 end
 
 local targetCommitted = tonumber(redis.call('HGET', committedKey, targetPart) or '0') or 0
@@ -201,7 +210,6 @@ infLen = infLen + 1
 boundTotal = otherPartsBound + math.max(targetCommitted, bytes)
 if minExpMs == 0 or expAt < minExpMs then minExpMs = expAt end
 persistMeta()
-redis.call('EXPIRE', committedKey, ledgerTtlSec)
 return { 1, bytes, otherStoredBytes }
 `;
 
@@ -225,11 +233,10 @@ if cur and string.sub(cur, 1, #token + 1) == (token .. ':') then
   local sep1 = string.find(cur, ':', 1, true)
   local sep2 = sep1 and string.find(cur, ':', sep1 + 1, true) or nil
   local oldInfBytes = (sep1 and sep2) and (tonumber(string.sub(cur, sep1 + 1, sep2 - 1)) or 0) or 0
-  local oldHadComm = redis.call('HEXISTS', committedKey, targetPart) == 1
-  local oldComm = oldHadComm and (tonumber(redis.call('HGET', committedKey, targetPart) or '0') or 0) or 0
+  local oldCommittedRaw = redis.call('HGET', committedKey, targetPart)
+  local oldHadComm = oldCommittedRaw ~= false and oldCommittedRaw ~= nil
+  local oldComm = oldHadComm and (tonumber(oldCommittedRaw) or 0) or 0
   local oldBound = math.max(oldComm, oldInfBytes)
-
-  redis.call('HDEL', inflightKey, targetPart)
 
   local metaRaw = redis.call('HGET', inflightKey, META_FIELD)
   local mCommCount, mInfCount, mCommTotal, mBoundTotal, mMinExp
@@ -241,7 +248,16 @@ if cur and string.sub(cur, 1, #token + 1) == (token .. ':') then
   end
 
   local preCommLen = redis.call('HLEN', committedKey)
-  local metaConsistent = mCommCount ~= nil and mCommCount == preCommLen
+  local rawInfLen = redis.call('HLEN', inflightKey)
+  local preInfLen = (metaRaw ~= false and metaRaw ~= nil) and math.max(0, rawInfLen - 1) or rawInfLen
+  local metaConsistent = mCommCount ~= nil
+    and mCommCount == preCommLen
+    and mInfCount == preInfLen
+    and mCommTotal >= 0
+    and mBoundTotal >= mCommTotal
+    and mMinExp > 0
+
+  redis.call('HDEL', inflightKey, targetPart)
 
   if hasCommitted then
     local newComm = tonumber(committedBytes) or 0
@@ -318,9 +334,15 @@ function sweepIdleLedgers(now: number): void {
   }
 }
 
-async function readStoredParts(storage: PartStore, uploadId: string, stored: Map<number, number>): Promise<void> {
+function setStoredPart(ledger: SessionLedger, partNumber: number, size: number): void {
+  const prev = ledger.stored.get(partNumber) ?? 0;
+  ledger.stored.set(partNumber, size);
+  ledger.storedTotal += size - prev;
+}
+
+async function readStoredParts(storage: PartStore, uploadId: string, ledger: SessionLedger): Promise<void> {
   const parts = (await storage.getUploadedParts(uploadId)) ?? [];
-  for (const part of parts) stored.set(part.partNumber, part.size);
+  for (const part of parts) setStoredPart(ledger, part.partNumber, part.size);
 }
 
 function ledgerOf(storage: PartStore, uploadId: string): SessionLedger {
@@ -329,17 +351,18 @@ function ledgerOf(storage: PartStore, uploadId: string): SessionLedger {
     known.usedAt = Date.now();
     return known;
   }
-  const stored = new Map<number, number>();
   const ledger: SessionLedger = {
-    stored,
+    stored: new Map(),
+    storedTotal: 0,
+    seededToRedis: new Set(),
     onTheWay: new Map(),
     usedAt: Date.now(),
-    loaded: readStoredParts(storage, uploadId, stored).catch((error: unknown) => {
-      if (ledgers.get(uploadId) === ledger) ledgers.delete(uploadId);
-      throw error;
-    }),
-    seededToRedis: false,
+    loaded: Promise.resolve(),
   };
+  ledger.loaded = readStoredParts(storage, uploadId, ledger).catch((error: unknown) => {
+    if (ledgers.get(uploadId) === ledger) ledgers.delete(uploadId);
+    throw error;
+  });
   ledgers.set(uploadId, ledger);
   return ledger;
 }
@@ -347,12 +370,6 @@ function ledgerOf(storage: PartStore, uploadId: string): SessionLedger {
 interface PartAdmission {
   maxBytes: number;
   otherStoredBytes: number;
-}
-
-function sumBesides(sizes: ReadonlyMap<number, number>, partNumber: number): number {
-  let bytes = 0;
-  for (const [number, size] of sizes) if (number !== partNumber) bytes += size;
-  return bytes;
 }
 
 function refusalForProjectedBytes(projectedBytes: number, totalSize: number): PartRefusedError {
@@ -376,14 +393,18 @@ function admitLocally(
   maxPartBytes: number
 ): PartAdmission | PartRefusedError {
   if (ledger.onTheWay.has(partNumber)) return new PartRefusedError(PART_IN_FLIGHT_STATUS, PART_IN_FLIGHT_DETAIL);
-  const largest = new Map(ledger.stored);
-  for (const [number, bytes] of ledger.onTheWay) largest.set(number, Math.max(largest.get(number) ?? 0, bytes));
-  const otherPartsBound = sumBesides(largest, partNumber);
+  const otherStoredBytes = ledger.storedTotal - (ledger.stored.get(partNumber) ?? 0);
+  let otherPartsBound = otherStoredBytes;
+  for (const [number, inflightBytes] of ledger.onTheWay) {
+    if (number === partNumber) continue;
+    const storedBytes = ledger.stored.get(number) ?? 0;
+    if (inflightBytes > storedBytes) otherPartsBound += inflightBytes - storedBytes;
+  }
   const bytes = declaredBytes ?? Math.min(maxPartBytes, totalSize - otherPartsBound);
   if (bytes <= 0) return refusalForProjectedBytes(0, totalSize);
   const projectedBytes = otherPartsBound + bytes;
   if (projectedBytes > totalSize) return refusalForProjectedBytes(projectedBytes, totalSize);
-  return { maxBytes: bytes, otherStoredBytes: sumBesides(ledger.stored, partNumber) };
+  return { maxBytes: bytes, otherStoredBytes };
 }
 
 export interface PartRequest {
@@ -398,39 +419,48 @@ export interface PartRequest {
 async function seedRedisCommittedFromListParts(
   redis: Redis,
   committedKey: string,
-  stored: ReadonlyMap<number, number>
-): Promise<boolean> {
-  if (stored.size === 0) return true;
+  ledger: SessionLedger
+): Promise<void> {
+  if (ledger.stored.size === 0) return;
+  const pending: Array<[number, number]> = [];
+  for (const [pn, sz] of ledger.stored) {
+    if (!ledger.seededToRedis.has(pn) && !ledger.onTheWay.has(pn)) pending.push([pn, sz]);
+  }
+  if (pending.length === 0) return;
+
   if (typeof (redis as { pipeline?: unknown }).pipeline === 'function') {
     const pipe = redis.pipeline();
-    for (const [pn, sz] of stored.entries()) {
+    for (const [pn, sz] of pending) {
       pipe.hsetnx(committedKey, String(pn), String(sz));
     }
     pipe.expire(committedKey, DISTRIBUTED_LEDGER_TTL_SECONDS);
-    try {
-      const results = await pipe.exec();
-      return Array.isArray(results) && results.every(([err]) => !err);
-    } catch {
-      return false;
+    const results = await pipe.exec().catch(() => null);
+    if (Array.isArray(results)) {
+      for (let i = 0; i < pending.length; i++) {
+        const entry = results[i];
+        if (Array.isArray(entry) && entry[0] == null) {
+          ledger.seededToRedis.add(pending[i]![0]);
+        }
+      }
     }
+    return;
   }
-  if (typeof (redis as { hsetnx?: unknown }).hsetnx !== 'function') return false;
-  let ok = true;
-  await Promise.all(
-    [...stored.entries()].map(([pn, sz]) =>
-      redis.hsetnx(committedKey, String(pn), String(sz)).catch(() => {
-        ok = false;
-        return 0;
-      })
+
+  if (typeof (redis as { hsetnx?: unknown }).hsetnx !== 'function') return;
+  const seeded = await Promise.all(
+    pending.map(([pn, sz]) =>
+      redis
+        .hsetnx(committedKey, String(pn), String(sz))
+        .then(() => pn)
+        .catch(() => null)
     )
   );
   if (typeof (redis as { expire?: unknown }).expire === 'function') {
-    await redis.expire(committedKey, DISTRIBUTED_LEDGER_TTL_SECONDS).catch(() => {
-      ok = false;
-      return 0;
-    });
+    await redis.expire(committedKey, DISTRIBUTED_LEDGER_TTL_SECONDS).catch(() => 0);
   }
-  return ok;
+  for (const pn of seeded) {
+    if (pn !== null) ledger.seededToRedis.add(pn);
+  }
 }
 
 function partAdmissionPrefix(): string {
@@ -448,9 +478,7 @@ export async function receivePart(storage: PartStore, request: PartRequest, body
   if (redis && typeof (redis as { eval?: unknown }).eval === 'function') {
     if (ledger.onTheWay.has(partNumber)) throw new PartRefusedError(PART_IN_FLIGHT_STATUS, PART_IN_FLIGHT_DETAIL);
     const { committedKey, inflightKey } = distributedKeysOf(partAdmissionPrefix(), uploadId);
-    if (!ledger.seededToRedis) {
-      ledger.seededToRedis = await seedRedisCommittedFromListParts(redis, committedKey, ledger.stored);
-    }
+    await seedRedisCommittedFromListParts(redis, committedKey, ledger);
 
     const token = crypto.randomBytes(16).toString('hex');
     const rawReply = (await redis.eval(
@@ -478,26 +506,32 @@ export async function receivePart(storage: PartStore, request: PartRequest, body
     let committedSize: number | undefined;
     try {
       const part = await storage.uploadPartStream(uploadId, partNumber, body, admission.maxBytes, totalSize, admission.otherStoredBytes);
-      ledger.stored.set(partNumber, part.size);
+      setStoredPart(ledger, partNumber, part.size);
       committedSize = part.size;
       return part;
     } finally {
-      ledger.onTheWay.delete(partNumber);
-      ledger.usedAt = Date.now();
-      sweepIdleLedgers(ledger.usedAt);
-      await redis
-        .eval(
-          SETTLE_REMOTE_PART_LUA,
-          2,
-          committedKey,
-          inflightKey,
-          String(partNumber),
-          token,
-          committedSize === undefined ? '0' : '1',
-          String(committedSize ?? 0),
-          String(DISTRIBUTED_LEDGER_TTL_SECONDS)
-        )
-        .catch(() => undefined);
+      try {
+        const settleResult = await redis
+          .eval(
+            SETTLE_REMOTE_PART_LUA,
+            2,
+            committedKey,
+            inflightKey,
+            String(partNumber),
+            token,
+            committedSize === undefined ? '0' : '1',
+            String(committedSize ?? 0),
+            String(DISTRIBUTED_LEDGER_TTL_SECONDS)
+          )
+          .catch(() => undefined);
+        if (committedSize !== undefined && Number(settleResult) === 1) {
+          ledger.seededToRedis.add(partNumber);
+        }
+      } finally {
+        ledger.onTheWay.delete(partNumber);
+        ledger.usedAt = Date.now();
+        sweepIdleLedgers(ledger.usedAt);
+      }
     }
   }
 
@@ -506,7 +540,7 @@ export async function receivePart(storage: PartStore, request: PartRequest, body
   ledger.onTheWay.set(partNumber, admission.maxBytes);
   try {
     const part = await storage.uploadPartStream(uploadId, partNumber, body, admission.maxBytes, totalSize, admission.otherStoredBytes);
-    ledger.stored.set(partNumber, part.size);
+    setStoredPart(ledger, partNumber, part.size);
     return part;
   } finally {
     ledger.onTheWay.delete(partNumber);

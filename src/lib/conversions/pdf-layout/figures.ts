@@ -356,37 +356,172 @@ function groupsOf(shapes: readonly PdfContentShape[]): Group[] {
 
 const isHost = (block: Block): block is ParagraphBlock | Extract<Block, { type: 'heading' }> => block.type === 'paragraph' || block.type === 'heading';
 
-/** The index of the first paragraph or heading of the page that the group lies over, or -1. */
-function hostOf(group: Group, pageNumber: number, model: readonly Block[], origins: readonly (BlockOrigin | null)[]): number {
-  return model.findIndex((block, index) => {
-    const origin = origins[index];
-    if (!origin || origin.pageNumber !== pageNumber || !isHost(block)) return false;
-    const height = origin.box.y1 - origin.box.y0;
-    const shared = Math.min(origin.box.y1, group.box.y1) - Math.max(origin.box.y0, group.box.y0);
-    return shared >= OVER_TEXT_SHARE * height && origin.box.x0 < group.box.x1 && group.box.x0 < origin.box.x1;
-  });
+interface PageBlockIndex {
+  byOriginPage: Map<number, number[]>;
+  byPageOf: Map<number, number[]>;
+  originMaxPages: Int32Array;
+  originPrefixMax: Int32Array;
+  pageOfMaxPages: Int32Array;
+  pageOfPrefixMax: Int32Array;
+}
+
+function buildPrefixMaxIndex(maxByPage: Map<number, number>): { pages: Int32Array; prefixMax: Int32Array } {
+  const pages = Int32Array.from(maxByPage.keys()).sort((a, b) => a - b);
+  const prefixMax = new Int32Array(pages.length);
+  let running = -1;
+  for (let i = 0; i < pages.length; i++) {
+    const idx = maxByPage.get(pages[i])!;
+    if (idx > running) running = idx;
+    prefixMax[i] = running;
+  }
+  return { pages, prefixMax };
+}
+
+function buildPageBlockIndex(origins: readonly (BlockOrigin | null)[], pageOf: readonly number[]): PageBlockIndex {
+  const byOriginPage = new Map<number, number[]>();
+  const byPageOf = new Map<number, number[]>();
+  const originMax = new Map<number, number>();
+  const pageOfMax = new Map<number, number>();
+
+  for (let i = 0; i < origins.length; i++) {
+    const origin = origins[i];
+    if (origin !== null) {
+      let list = byOriginPage.get(origin.pageNumber);
+      if (!list) {
+        list = [];
+        byOriginPage.set(origin.pageNumber, list);
+      }
+      list.push(i);
+      originMax.set(origin.pageNumber, i);
+    }
+  }
+  for (let i = 0; i < pageOf.length; i++) {
+    const page = pageOf[i];
+    let list = byPageOf.get(page);
+    if (!list) {
+      list = [];
+      byPageOf.set(page, list);
+    }
+    list.push(i);
+    pageOfMax.set(page, i);
+  }
+
+  const originPrefix = buildPrefixMaxIndex(originMax);
+  const pageOfPrefix = buildPrefixMaxIndex(pageOfMax);
+  return {
+    byOriginPage,
+    byPageOf,
+    originMaxPages: originPrefix.pages,
+    originPrefixMax: originPrefix.prefixMax,
+    pageOfMaxPages: pageOfPrefix.pages,
+    pageOfPrefixMax: pageOfPrefix.prefixMax,
+  };
 }
 
 /** Index immediately after the last block belonging to `pageNumber` (or an earlier page). */
-function afterPageIndex(pageNumber: number, origins: readonly (BlockOrigin | null)[], pageOf?: readonly number[]): number {
-  let last = -1;
-  if (pageOf) {
-    pageOf.forEach((page, index) => {
-      if (page <= pageNumber) last = index;
-    });
-    return last + 1;
+function afterIndexedPage(pages: Int32Array, prefixMax: Int32Array, pageNumber: number): number {
+  let lo = 0;
+  let hi = pages.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (pages[mid] <= pageNumber) lo = mid + 1;
+    else hi = mid;
   }
-  origins.forEach((origin, index) => {
-    if (origin !== null && origin.pageNumber <= pageNumber) last = index;
-  });
-  return last + 1;
+  return lo > 0 ? prefixMax[lo - 1] + 1 : 0;
+}
+
+/** The index of the first paragraph or heading of the page that the group lies over, or -1. */
+function hostOf(
+  group: Group,
+  pageIndices: readonly number[] | undefined,
+  model: readonly Block[],
+  origins: readonly (BlockOrigin | null)[]
+): number {
+  if (!pageIndices) return -1;
+  for (let i = 0; i < pageIndices.length; i++) {
+    const index = pageIndices[i];
+    const block = model[index];
+    const origin = origins[index];
+    if (!origin || !isHost(block)) continue;
+    const height = origin.box.y1 - origin.box.y0;
+    const shared = Math.min(origin.box.y1, group.box.y1) - Math.max(origin.box.y0, group.box.y0);
+    if (shared >= OVER_TEXT_SHARE * height && origin.box.x0 < group.box.x1 && group.box.x0 < origin.box.x1) {
+      return index;
+    }
+  }
+  return -1;
 }
 
 /** Where the paragraph of a figure goes: before the first block of the page that starts under the group, else after the page's last block. */
-function figureIndex(group: Group, pageNumber: number, origins: readonly (BlockOrigin | null)[]): number {
-  const below = origins.findIndex((origin) => origin !== null && origin.pageNumber === pageNumber && origin.box.y0 >= group.box.y1 - GROUP_GAP / 2);
-  if (below >= 0) return below;
-  return afterPageIndex(pageNumber, origins);
+function figureIndex(
+  group: Group,
+  pageNumber: number,
+  pageIndices: readonly number[] | undefined,
+  origins: readonly (BlockOrigin | null)[],
+  blockIndex: PageBlockIndex
+): number {
+  if (pageIndices) {
+    const threshold = group.box.y1 - GROUP_GAP / 2;
+    for (let i = 0; i < pageIndices.length; i++) {
+      const index = pageIndices[i];
+      const origin = origins[index];
+      if (origin !== null && origin.box.y0 >= threshold) return index;
+    }
+  }
+  return afterIndexedPage(blockIndex.originMaxPages, blockIndex.originPrefixMax, pageNumber);
+}
+
+interface PendingFigureInsertion {
+  index: number;
+  order: number;
+  block: ParagraphBlock;
+  columns: number;
+  page: number;
+}
+
+function findFirstHost(
+  pageIndices: readonly number[] | undefined,
+  model: readonly Block[],
+  allowFramed: boolean
+): number {
+  if (!pageIndices) return -1;
+  for (let i = 0; i < pageIndices.length; i++) {
+    const idx = pageIndices[i];
+    const block = model[idx];
+    if (isHost(block) && (allowFramed || !block.format?.frame)) return idx;
+  }
+  return -1;
+}
+
+function applyInsertionsInPlace(body: BodyBlocks, insertions: PendingFigureInsertion[]): void {
+  if (insertions.length === 0) return;
+  const { model, columnsOf, origins, pageOf } = body;
+  // Single O(B + K) backward merge in-place, preserving page order for groups sharing an insertion index.
+  insertions.sort((a, b) => a.index - b.index || a.order - b.order);
+  const oldLen = model.length;
+  const totalLen = oldLen + insertions.length;
+  model.length = totalLen;
+  columnsOf.length = totalLen;
+  origins.length = totalLen;
+  pageOf.length = totalLen;
+  let read = oldLen - 1;
+  let write = totalLen - 1;
+  for (let ins = insertions.length - 1; ins >= 0; ins--) {
+    const entry = insertions[ins];
+    while (read >= entry.index) {
+      model[write] = model[read];
+      columnsOf[write] = columnsOf[read];
+      origins[write] = origins[read];
+      pageOf[write] = pageOf[read];
+      read--;
+      write--;
+    }
+    model[write] = entry.block;
+    columnsOf[write] = entry.columns;
+    origins[write] = null;
+    pageOf[write] = entry.page;
+    write--;
+  }
 }
 
 /**
@@ -403,27 +538,29 @@ export function hangShapes(
   carried?: ReadonlyMap<number, ReadonlySet<PdfContentShape | PdfContentRule>>
 ): void {
   const { model, columnsOf, origins, pageOf } = body;
-  const insertions: { index: number; order: number; block: ParagraphBlock; columns: number; page: number }[] = [];
+  const blockIndex = buildPageBlockIndex(origins, pageOf);
+  const insertions: PendingFigureInsertion[] = [];
   if (keepPages) {
     for (const page of pages) {
       const decorations = decorationsOf(page, ink, grids.get(page.pageNumber) ?? [], carried?.get(page.pageNumber));
       if (decorations.length === 0) continue;
       const anchored = decorations.map((shape) => pageShapeOf(shape, hullOf(shape), null));
-      const host = model.findIndex((block, index) => pageOf[index] === page.pageNumber && isHost(block) && !block.format?.frame);
+      const host = findFirstHost(blockIndex.byPageOf.get(page.pageNumber), model, false);
       if (host >= 0) {
         const target = model[host] as ParagraphBlock | HeadingBlock;
         target.shapes = [...(target.shapes ?? []), ...anchored];
         continue;
       }
-      const index = afterPageIndex(page.pageNumber, origins, pageOf);
+      const index = afterIndexedPage(blockIndex.pageOfMaxPages, blockIndex.pageOfPrefixMax, page.pageNumber);
       const block: ParagraphBlock = { type: 'paragraph', runs: [], rtl: false, align: 'left', shapes: anchored, spacerPt: 0 };
       const columns = index > 0 && pageOf[index - 1] === page.pageNumber ? columnsOf[index - 1] : 1;
       insertions.push({ index, order: insertions.length, block, columns, page: page.pageNumber });
     }
   } else {
     for (const page of pages) {
+      const pageIndices = blockIndex.byOriginPage.get(page.pageNumber);
       for (const group of groupsOf(decorationsOf(page, ink, grids.get(page.pageNumber) ?? [], carried?.get(page.pageNumber)))) {
-        const host = hostOf(group, page.pageNumber, model, origins);
+        const host = hostOf(group, pageIndices, model, origins);
         if (host >= 0) {
           const block = model[host] as ParagraphBlock;
           const top = (origins[host] as BlockOrigin).box.y0;
@@ -433,24 +570,18 @@ export function hangShapes(
         const height = group.box.y1 - group.box.y0;
         if (height > FIGURE_MAX_SHARE * page.height) {
           // A frame or a backdrop holds no height open: it hangs on the first paragraph of its page and keeps its place on the page.
-          const first = model.findIndex((block, index) => isHost(block) && origins[index]?.pageNumber === page.pageNumber);
+          const first = findFirstHost(pageIndices, model, true);
           if (first >= 0) {
             const target = model[first] as ParagraphBlock;
             target.shapes = [...(target.shapes ?? []), ...group.shapes.map(({ shape, hull }) => pageShapeOf(shape, hull, null))];
           }
           continue;
         }
-        const index = figureIndex(group, page.pageNumber, origins);
+        const index = figureIndex(group, page.pageNumber, pageIndices, origins, blockIndex);
         const block: ParagraphBlock = { type: 'paragraph', runs: [], rtl: false, align: 'left', shapes: group.shapes.map(({ shape, hull }) => pageShapeOf(shape, hull, group.box.y0)), spacerPt: height };
         insertions.push({ index, order: insertions.length, block, columns: columnsOf[Math.min(index, columnsOf.length - 1)] ?? 1, page: page.pageNumber });
       }
     }
   }
-  // Inserted from the back, so that an index still names the block it was found for, and the groups of one index in reverse, so that they end up in page order.
-  for (const { index, block, columns, page } of insertions.sort((a, b) => b.index - a.index || b.order - a.order)) {
-    model.splice(index, 0, block);
-    columnsOf.splice(index, 0, columns);
-    origins.splice(index, 0, null);
-    pageOf.splice(index, 0, page);
-  }
+  applyInsertionsInPlace(body, insertions);
 }

@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
     }
 
     const listed = await runUnderDeadline(req, LIST_DEADLINE_MS, () =>
-      listWatchedSourceFiles({ credentialId, prefix }, auth.user!.id, maxFiles)
+      listWatchedSourceFiles({ credentialId, prefix }, auth.user!.id, maxFiles, owned)
     );
     return withRateLimitHeaders(
       NextResponse.json({

@@ -1,5 +1,6 @@
 import { redisKeyStore } from '../api-keys/redis-key-store';
 import { sandboxHashesKey } from '../api-keys/sandbox-hashes';
+import { mapWithConcurrency } from '../conversions/ocr-page-batch';
 import { deleteKeysClusterSafe, isClusterRedis } from '../redis/cluster-ops';
 import { billingMonthWindow, calendarMonthWindow, dayWindow } from '../api-keys/quota-window';
 import { allConversionQueues } from '../queue/conversion-queue';
@@ -24,6 +25,7 @@ const QUOTA_HISTORY_DAYS = 40;
 const QUOTA_HISTORY_MONTHS = 3;
 const UPLOAD_COMPLETION_PREFIX = 'upload-completion/';
 const RECEIPT_READ_BATCH = 50;
+const ERASURE_IO_CONCURRENCY = 16;
 
 type RedisClientLike = NonNullable<ReturnType<typeof redisKeyStore.getRedisClient>>;
 
@@ -136,7 +138,7 @@ async function addUploadBudgetCandidates(
 }
 
 function addQueueIndexCandidates(candidates: Set<string>, prefix: string, userId: string): void {
-  const queueNames = new Set(['conversions', ...allConversionQueues.map((q) => q.name)]);
+  const queueNames = new Set(['conversions', 'easyconvert-webhooks', ...allConversionQueues.map((q) => q.name)]);
   const queuePrefixes = new Set([DEFAULT_QUEUE_KEY_PREFIX, `${prefix}queue:`]);
   for (const qPrefix of queuePrefixes) {
     candidates.add(`${qPrefix}user_graphs:{${userId}}`);
@@ -293,13 +295,17 @@ export async function accountStoredKeys(
   ];
   const ledger = getRetentionLedger();
   const keys = ledgerKeys ?? (ledger.allKeys ? await ledger.allKeys() : (await ledger.liveRecords()).map((record) => record.key));
-  const owned = keys.filter((key) => prefixes.some((prefix) => key.startsWith(prefix)));
-  const named = (await redisKeyStore.listUserFiles(userId)).flatMap((file) => (file.storageKey ? [file.storageKey] : []));
-  const history: string[] = [];
-  for (const key of named) {
-    if (await Promise.resolve(storageProvider.stat(key)).catch(() => undefined)) history.push(key);
+  const owned = new Set(keys.filter((key) => prefixes.some((prefix) => key.startsWith(prefix))));
+  const named = [...new Set((await redisKeyStore.listUserFiles(userId)).flatMap((file) => (file.storageKey ? [file.storageKey] : [])))]
+    .filter((key) => !owned.has(key));
+  const historyChecks = await mapWithConcurrency(named, ERASURE_IO_CONCURRENCY, async (key) => {
+    const stat = await Promise.resolve(storageProvider.stat(key)).catch(() => undefined);
+    return stat ? key : null;
+  });
+  for (const key of historyChecks) {
+    if (key) owned.add(key);
   }
-  return [...new Set([...owned, ...history])].sort((a, b) => a.localeCompare(b));
+  return [...owned].sort((a, b) => a.localeCompare(b));
 }
 
 export async function forgetUploadCompletionReceipts(
@@ -313,10 +319,14 @@ export async function forgetUploadCompletionReceipts(
     const records = ledger.getMany
       ? await ledger.getMany(batch)
       : await Promise.all(batch.map((key) => ledger.get(key)));
+    const ownedReceipts: string[] = [];
     for (let i = 0; i < batch.length; i++) {
       if (records[i]?.completion?.ownerUserId === userId) {
-        await ledger.forget(batch[i]!);
+        ownedReceipts.push(batch[i]!);
       }
+    }
+    if (ownedReceipts.length > 0) {
+      await mapWithConcurrency(ownedReceipts, ERASURE_IO_CONCURRENCY, (key) => ledger.forget(key));
     }
   }
 }

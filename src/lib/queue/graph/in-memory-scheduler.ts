@@ -374,7 +374,7 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     return [...new Set(targetIds.flatMap((id) => data.state.nodes[id]?.outputs ?? []))];
   }
 
-  graphsOfUser(userId: string): Promise<string[]> {
+  graphsOfUser(userId: string, _options?: { preferIndex?: boolean }): Promise<string[]> {
     return Promise.resolve(
       [...this.graphs.values()]
         .filter((data) => data.state.ownerUserId === userId)

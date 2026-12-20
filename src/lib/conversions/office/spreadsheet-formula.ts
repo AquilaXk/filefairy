@@ -391,13 +391,33 @@ export class SpreadsheetDagEngine {
       );
     }
     const formulaMap = new Map<string, FormulaCellInfo>();
-    const formulaCoords: Array<{ ref: string; col: number; row: number }> = [];
+    const rawByCol = new Map<number, Array<{ row: number; ref: string }>>();
     for (const fc of formulaCells) {
       if (!fc.ref) continue;
       const cleanRef = fc.ref.toUpperCase();
       formulaMap.set(cleanRef, fc);
       const coord = parseCellCoord(cleanRef);
-      if (coord) formulaCoords.push({ ref: cleanRef, col: coord.col, row: coord.row });
+      if (coord) {
+        let bucket = rawByCol.get(coord.col);
+        if (!bucket) {
+          bucket = [];
+          rawByCol.set(coord.col, bucket);
+        }
+        bucket.push({ row: coord.row, ref: cleanRef });
+      }
+    }
+
+    const populatedCols = Int32Array.from(rawByCol.keys()).sort((a, b) => a - b);
+    const colIndex = new Map<number, { rows: Int32Array; refs: string[] }>();
+    for (const [col, entries] of rawByCol) {
+      entries.sort((a, b) => a.row - b.row);
+      const rows = new Int32Array(entries.length);
+      const refs = new Array<string>(entries.length);
+      for (let i = 0; i < entries.length; i++) {
+        rows[i] = entries[i]!.row;
+        refs[i] = entries[i]!.ref;
+      }
+      colIndex.set(col, { rows, refs });
     }
 
     const inDegree = new Map<string, number>();
@@ -421,7 +441,7 @@ export class SpreadsheetDagEngine {
             );
           }
         }
-        SpreadsheetDagEngine.collectCoordsInRange(formulaCoords, range, depsForCell);
+        SpreadsheetDagEngine.collectCoordsInRange(populatedCols, colIndex, range, depsForCell);
       }
       for (const r of depsForCell) {
         let rev = reverseDeps.get(r);
@@ -436,15 +456,34 @@ export class SpreadsheetDagEngine {
     return { formulaMap, inDegree, reverseDeps };
   }
 
+  private static lowerBoundInt32(sorted: Int32Array, target: number): number {
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (sorted[mid]! < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
   private static collectCoordsInRange(
-    formulaCoords: ReadonlyArray<{ ref: string; col: number; row: number }>,
+    populatedCols: Int32Array,
+    colIndex: ReadonlyMap<number, { rows: Int32Array; refs: string[] }>,
     range: { minC: number; maxC: number; minR: number; maxR: number },
     out: Set<string>,
   ): void {
-    for (let i = 0; i < formulaCoords.length; i++) {
-      const c = formulaCoords[i]!;
-      if (c.col >= range.minC && c.col <= range.maxC && c.row >= range.minR && c.row <= range.maxR) {
-        out.add(c.ref);
+    const startColIdx = SpreadsheetDagEngine.lowerBoundInt32(populatedCols, range.minC);
+    for (let ci = startColIdx; ci < populatedCols.length; ci++) {
+      const col = populatedCols[ci]!;
+      if (col > range.maxC) break;
+      const bucket = colIndex.get(col);
+      if (!bucket) continue;
+      const { rows, refs } = bucket;
+      const startRowIdx = SpreadsheetDagEngine.lowerBoundInt32(rows, range.minR);
+      for (let ri = startRowIdx; ri < rows.length; ri++) {
+        if (rows[ri]! > range.maxR) break;
+        out.add(refs[ri]!);
       }
     }
   }

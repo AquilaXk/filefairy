@@ -10,6 +10,7 @@ import type { SubscriptionRecord } from '../billing/types';
 import { getWebhookSecretStore } from '../api-keys/webhook-secret-store';
 import { webhookDispatcher } from '../api-keys/webhook-dispatcher';
 import { purgeMemoryWebhookOutboxForUser } from '../api-keys/webhook-outbox';
+import { mapWithConcurrency } from '../conversions/ocr-page-batch';
 import { conversionQueue } from '../queue/conversion-queue';
 import { graphScheduler } from '../queue/graph/scheduler';
 import { CANCELLABLE_JOB_STATES, HEARTBEAT_INTERVAL_MS, type JobState } from '../queue/bullmq-engine';
@@ -68,6 +69,7 @@ export const MAX_ERASURE_JOBS_PER_RUN = 10_000;
 const WEBHOOK_JOB_STATES: readonly JobState[] = ['waiting', 'active', 'delayed', 'completed', 'failed', 'cancelled'];
 const DEFAULT_DRAIN_MS = HEARTBEAT_INTERVAL_MS * 2;
 const CANCEL_ROUNDS = 5;
+const ERASURE_BATCH_CONCURRENCY = 16;
 
 async function findAccount(idOrEmail: string) {
   return idOrEmail.includes('@') ? redisUserStore.findByEmail(idOrEmail) : redisUserStore.findById(idOrEmail);
@@ -84,7 +86,7 @@ export async function planAccountErasure(idOrEmail: string): Promise<AccountEras
     presetStore.listIdsByUser(userId),
     watchedSourceStore.listIdsByUser(userId),
     signedUrlStore.listIdsByUser(userId),
-    graphScheduler.graphsOfUser(userId),
+    graphScheduler.graphsOfUser(userId, { preferIndex: true }),
     conversionQueue.getJobsByUser(userId, undefined, MAX_ERASURE_JOBS_PER_RUN, 0),
     webhookDispatcher.getDlqPage(userId, { includeExpired: true, limit: 1 }),
     subscriptionStore.findByUser(userId),
@@ -129,7 +131,7 @@ async function currentWork(plan: AccountErasurePlan): Promise<{ jobs: AccountEra
   const listed = await conversionQueue.getJobsByUser(plan.userId, undefined, MAX_ERASURE_JOBS_PER_RUN, 0);
   const jobs = new Map(plan.jobs.map((job) => [job.id, job]));
   for (const job of listed) jobs.set(job.id, { id: job.id, state: job.state });
-  const graphIds = new Set([...plan.graphIds, ...(await graphScheduler.graphsOfUser(plan.userId))]);
+  const graphIds = new Set([...plan.graphIds, ...(await graphScheduler.graphsOfUser(plan.userId, { preferIndex: true }))]);
   for (const job of listed) if (job.data.graphId) graphIds.add(job.data.graphId);
   return { jobs: [...jobs.values()], graphIds: [...graphIds].sort((a, b) => a.localeCompare(b)) };
 }
@@ -165,9 +167,13 @@ async function cancelAllWork(plan: AccountErasurePlan, drainMs: number): Promise
 
 async function removeWebhookDeliveries(userId: string): Promise<string[]> {
   const queue = webhookDispatcher.getQueue();
+  const jobs =
+    typeof queue.getJobsByUser === 'function'
+      ? await queue.getJobsByUser(userId, undefined, MAX_ERASURE_JOBS_PER_RUN, 0)
+      : await queue.getJobs([...WEBHOOK_JOB_STATES]);
   const remaining: string[] = [];
-  for (const job of await queue.getJobs([...WEBHOOK_JOB_STATES])) {
-    if (job.data.options?.ownerUserId !== userId) continue;
+  for (const job of jobs) {
+    if (job.data.options?.ownerUserId !== userId && job.data.userId !== userId) continue;
     if (job.state === 'active' && typeof queue.cancelJob === 'function') {
       await queue.cancelJob(job.id, 'The account was deleted').catch(() => undefined);
     }
@@ -207,22 +213,24 @@ async function purgeStoredArtifactsAndLedger(
   userId: string,
   work: { jobs: AccountErasurePlan['jobs']; graphIds: string[] }
 ): Promise<void> {
-  for (const graphId of work.graphIds) {
+  await mapWithConcurrency(work.graphIds, ERASURE_BATCH_CONCURRENCY, async (graphId) => {
     await graphScheduler.deleteGraph(graphId);
     await storageProvider.deleteByPrefix?.(`results/${graphId}/`);
     await storageProvider.deleteByPrefix?.(`intermediate/${graphId}/`);
-  }
+  });
   const erasedTools = await eraseUserToolJobs(userId);
   const ledger = getRetentionLedger();
   const ledgerKeys = ledger.allKeys ? await ledger.allKeys() : (await ledger.liveRecords()).map((record) => record.key);
-  const storedKeys = new Set([
-    ...(await accountStoredKeys(userId, work.jobs.map((job) => job.id), work.graphIds, ledgerKeys)),
-    ...erasedTools.storageKeys,
-  ]);
-  for (const key of storedKeys) {
+  const storedKeys = [
+    ...new Set([
+      ...(await accountStoredKeys(userId, work.jobs.map((job) => job.id), work.graphIds, ledgerKeys)),
+      ...erasedTools.storageKeys,
+    ]),
+  ];
+  await mapWithConcurrency(storedKeys, ERASURE_BATCH_CONCURRENCY, async (key) => {
     await Promise.resolve(storageProvider.deleteObject(key)).catch(() => false);
     await ledger.forget(key);
-  }
+  });
   await forgetUploadCompletionReceipts(ledger, ledgerKeys, userId);
   await storageProvider.deleteByPrefix?.(userConversionPrefix(userId));
   await storageProvider.deleteByPrefix?.(userUploadPrefix(userId));

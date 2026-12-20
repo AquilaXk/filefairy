@@ -502,15 +502,38 @@ export class WatchedSourceStore {
     }
   }
 
-  async listSeen(id: string, userId: string): Promise<Map<string, number>> {
+  async listSeen(id: string, userId: string, keys?: readonly string[]): Promise<Map<string, number>> {
+    if (keys !== undefined && keys.length === 0) return new Map();
     const redis = this.getRedis();
     if (!redis) {
       const map = this.seenMaps.get(id);
-      return map ? new Map(map) : new Map();
+      if (!map) return new Map();
+      if (keys === undefined) return new Map(map);
+      const out = new Map<string, number>();
+      for (const key of keys) {
+        const size = map.get(key);
+        if (size !== undefined) out.set(key, size);
+      }
+      return out;
     }
     try {
-      const raw = await redis.hgetall(watchedSourceSeenKey(userId, id));
+      const seenKey = watchedSourceSeenKey(userId, id);
       const out = new Map<string, number>();
+      if (keys !== undefined) {
+        const uniqueKeys = [...new Set(keys)];
+        for (let i = 0; i < uniqueKeys.length; i += SEEN_BATCH_SIZE) {
+          const batch = uniqueKeys.slice(i, i + SEEN_BATCH_SIZE);
+          const values = await redis.hmget(seenKey, ...batch);
+          for (let j = 0; j < batch.length; j += 1) {
+            const raw = values[j];
+            if (raw === null || raw === undefined) continue;
+            const size = Number(raw);
+            if (Number.isFinite(size)) out.set(batch[j]!, size);
+          }
+        }
+        return out;
+      }
+      const raw = await redis.hgetall(seenKey);
       for (const [key, value] of Object.entries(raw)) {
         const size = Number(value);
         if (Number.isFinite(size)) out.set(key, size);
@@ -519,6 +542,10 @@ export class WatchedSourceStore {
     } catch (err) {
       failClosed('listSeen', err);
     }
+  }
+
+  async listSeenForKeys(id: string, userId: string, keys: readonly string[]): Promise<Map<string, number>> {
+    return this.listSeen(id, userId, keys);
   }
 
   async markFilesSeen(

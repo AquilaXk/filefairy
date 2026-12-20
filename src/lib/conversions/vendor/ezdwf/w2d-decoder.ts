@@ -488,7 +488,7 @@ class Decoder {
     const end = this.position + size;
     let value: string;
     try {
-      value = new TextDecoder('utf-8', { fatal: true }).decode(this.data.subarray(this.position, end));
+      value = UTF8_FATAL_DECODER.decode(this.data.subarray(this.position, end));
     } catch {
       throw this.errorAt(start, `${label} is not UTF-8`);
     }
@@ -1135,7 +1135,7 @@ class Decoder {
     if (end > raw.length) throw this.errorAt(start, `truncated ${label}`);
     let value: string;
     try {
-      value = new TextDecoder('utf-8', { fatal: true }).decode(raw.subarray(cursor.position, end));
+      value = UTF8_FATAL_DECODER.decode(raw.subarray(cursor.position, end));
     } catch {
       throw this.errorAt(start, `${label} is not UTF-8`);
     }
@@ -1413,7 +1413,7 @@ class Decoder {
     const length = this.readCount();
     this.checkStringSize(length, start);
     const name = this.readAsciiBytes(length, start);
-    this.rendition.font.name = new TextDecoder('utf-8', { fatal: false }).decode(name);
+    this.rendition.font.name = UTF8_LOSSY_DECODER.decode(name);
     const style = this.readU8();
     this.rendition.font.bold = (style & 0x01) !== 0;
     this.rendition.font.italic = (style & 0x02) !== 0;
@@ -1712,7 +1712,7 @@ class Decoder {
 
   readI16(): number {
     const at = this.readBytes(2);
-    return new DataView(this.data.buffer, this.data.byteOffset + at, 2).getInt16(0, true);
+    return ((this.data[at] | (this.data[at + 1] << 8)) << 16) >> 16;
   }
 
   readU16(): number {
@@ -1722,12 +1722,14 @@ class Decoder {
 
   readI32(): number {
     const at = this.readBytes(4);
-    return new DataView(this.data.buffer, this.data.byteOffset + at, 4).getInt32(0, true);
+    const d = this.data;
+    return (d[at] | (d[at + 1] << 8) | (d[at + 2] << 16) | (d[at + 3] << 24)) | 0;
   }
 
   readU32(): number {
     const at = this.readBytes(4);
-    return new DataView(this.data.buffer, this.data.byteOffset + at, 4).getUint32(0, true);
+    const d = this.data;
+    return (d[at] | (d[at + 1] << 8) | (d[at + 2] << 16) | (d[at + 3] << 24)) >>> 0;
   }
 
   readCount(): number {
@@ -1753,23 +1755,24 @@ class Decoder {
     if (!Number.isSafeInteger(x)) throw this.errorAt(offset, 'relative x coordinate overflow');
     const y = this.currentPoint.y + dy;
     if (!Number.isSafeInteger(y)) throw this.errorAt(offset, 'relative y coordinate overflow');
-    this.currentPoint = { x, y };
+    this.currentPoint.x = x;
+    this.currentPoint.y = y;
     return { x, y };
   }
 
   readRelativePointsI16(count: number, offset: number): W2dPoint[] {
     this.checkEntityPoints(count, offset);
     this.ensureRemaining(count * 4);
-    const points: W2dPoint[] = [];
-    for (let index = 0; index < count; index += 1) points.push(this.readRelativePointI16());
+    const points = new Array<W2dPoint>(count);
+    for (let index = 0; index < count; index += 1) points[index] = this.readRelativePointI16();
     return points;
   }
 
   readRelativePointsI32(count: number, offset: number): W2dPoint[] {
     this.checkEntityPoints(count, offset);
     this.ensureRemaining(count * 8);
-    const points: W2dPoint[] = [];
-    for (let index = 0; index < count; index += 1) points.push(this.readRelativePointI32());
+    const points = new Array<W2dPoint>(count);
+    for (let index = 0; index < count; index += 1) points[index] = this.readRelativePointI32();
     return points;
   }
 
@@ -1813,21 +1816,27 @@ class Decoder {
     const first = this.peek();
     if (first === 0x27) {
       this.position += 1;
-      const output: number[] = [];
+      const contentStart = this.position;
+      let output: number[] | null = null;
       let escaped = false;
       for (let byte = this.peek(); byte !== undefined; byte = this.peek()) {
         this.position += 1;
         if (escaped) {
-          output.push(byte);
+          output!.push(byte);
           escaped = false;
         } else if (byte === 0x5c) {
+          if (output === null) {
+            output = Array.from(this.data.subarray(contentStart, this.position - 1));
+          }
           escaped = true;
         } else if (byte === 0x27) {
-          return new TextDecoder('utf-8', { fatal: false }).decode(Uint8Array.from(output));
-        } else {
+          return UTF8_LOSSY_DECODER.decode(
+            output === null ? this.data.subarray(contentStart, this.position - 1) : Uint8Array.from(output)
+          );
+        } else if (output !== null) {
           output.push(byte);
         }
-        this.checkStringSize(output.length, start);
+        this.checkStringSize(output === null ? this.position - contentStart : output.length, start);
       }
       throw this.errorAt(start, 'unterminated quoted W2D string');
     }
@@ -1846,9 +1855,15 @@ class Decoder {
       const digits = this.data.subarray(digitsStart, this.position);
       this.position += 1;
       if (digits.length % 4 !== 0) throw this.errorAt(start, 'Unicode hex string length is not divisible by four');
-      const units = new Uint16Array(digits.length / 4);
-      for (let index = 0; index < units.length; index += 1) {
-        units[index] = Number.parseInt(Buffer.from(digits.subarray(4 * index, 4 * index + 4)).toString('latin1'), 16);
+      const unitCount = digits.length >>> 2;
+      const units = new Uint16Array(unitCount);
+      for (let index = 0; index < unitCount; index += 1) {
+        const o = index << 2;
+        units[index] =
+          (hexNibble(digits[o])! << 12) |
+          (hexNibble(digits[o + 1])! << 8) |
+          (hexNibble(digits[o + 2])! << 4) |
+          hexNibble(digits[o + 3])!;
       }
       return utf16Lossy(units);
     }
@@ -1870,7 +1885,7 @@ class Decoder {
         this.checkStringSize(this.position - start, start);
       }
       if (this.position === start) throw this.errorAt(sourceOffset, 'expected a W2D string operand');
-      return new TextDecoder('utf-8', { fatal: false }).decode(this.data.subarray(start, this.position));
+      return UTF8_LOSSY_DECODER.decode(this.data.subarray(start, this.position));
     }
     throw this.errorAt(sourceOffset, 'missing W2D string operand');
   }
@@ -1881,9 +1896,13 @@ class Decoder {
 
   readU32At(offset: number): number {
     if (offset + 4 > this.data.length) throw this.errorAt(offset, 'truncated 32-bit operand');
-    return new DataView(this.data.buffer, this.data.byteOffset + offset, 4).getUint32(0, true);
+    const d = this.data;
+    return (d[offset] | (d[offset + 1] << 8) | (d[offset + 2] << 16) | (d[offset + 3] << 24)) >>> 0;
   }
 }
+
+const UTF8_LOSSY_DECODER = new TextDecoder('utf-8', { fatal: false });
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
 
 /** `String::from_utf16_lossy`. */
 function utf16Lossy(units: Uint16Array): string {
@@ -1936,7 +1955,7 @@ function extendedName(raw: Uint8Array): string | null {
     }
   }
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(raw.subarray(start, end));
+    return UTF8_FATAL_DECODER.decode(raw.subarray(start, end));
   } catch {
     return null;
   }

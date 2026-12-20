@@ -632,10 +632,28 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     return [...new Set(values.flatMap((v) => (v ? parseStoredList<string>(graphId, 'a node output list', v) : [])))];
   }
 
-  async graphsOfUser(userId: string): Promise<string[]> {
+  async graphsOfUser(userId: string, options?: { preferIndex?: boolean }): Promise<string[]> {
+    const cluster = isClusterRedis(this.redisClient);
+    if (options?.preferIndex) {
+      const indexed = await this.redisClient.zrange(this.userGraphsKey(userId), '0', '-1');
+      if (indexed.length === 0) return [];
+      const graphKeys = indexed.map((id) => this.graphKeys(id).graph);
+      let owners: Array<string | null>;
+      if (cluster) {
+        owners = await Promise.all(graphKeys.map((key) => this.redisClient.hget(key, 'owner')));
+      } else {
+        const pipeline = this.redisClient.pipeline();
+        for (const key of graphKeys) pipeline.hget(key, 'owner');
+        owners = (await this.execFailClosed(pipeline, graphKeys.length)) as Array<string | null>;
+      }
+      const owned: string[] = [];
+      for (let i = 0; i < indexed.length; i++) {
+        if (owners[i] === userId) owned.push(indexed[i]!);
+      }
+      return [...new Set(owned)].sort((a, b) => a.localeCompare(b));
+    }
     const prefix = `${this.keyPrefix}graph:{`;
     const graphIds = new Set<string>();
-    const cluster = isClusterRedis(this.redisClient);
     for await (const keys of scanClusterSafe(this.redisClient, `${prefix}*}`, 500)) {
       const validKeys = keys.filter((key) => key.endsWith('}'));
       if (validKeys.length === 0) continue;
