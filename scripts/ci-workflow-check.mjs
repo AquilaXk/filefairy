@@ -19,6 +19,7 @@ const LIGHTWEIGHT_JOBS = new Set([
   'deploy-docs.yml:deploy',
   'deploy-oci.yml:gate',
   'deploy-oci.yml:purge-edge-cache',
+  'deploy-oci.yml:dispatch-probe',
   'nightly.yml:licenses',
   'nightly.yml:libreoffice-backports',
   'nightly.yml:realworld-gate',

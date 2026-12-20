@@ -526,60 +526,134 @@ describe('failure auto-classification and signature clustering', () => {
 
 describe('post-deploy and weekly full QA workflow automation', () => {
   const workflowPath = path.join(ROOT, '.github', 'workflows', 'production-probe.yml');
+  const deployWorkflowPath = path.join(ROOT, '.github', 'workflows', 'deploy-oci.yml');
   const workflow = parse(fs.readFileSync(workflowPath, 'utf8')) as {
-    on: { workflow_run?: { workflows: string[]; types: string[]; branches: string[] } };
+    on: { workflow_run?: unknown; workflow_dispatch?: { inputs?: Record<string, unknown> } };
     env: Record<string, string>;
-    jobs: { probe: { steps: Array<{ name: string; run?: string; env?: Record<string, string> }> } };
+    jobs: { probe: { steps: Array<{ name: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> }> } };
+  };
+  const deployWorkflow = parse(fs.readFileSync(deployWorkflowPath, 'utf8')) as {
+    jobs: Record<
+      string,
+      {
+        needs?: string | string[];
+        if?: string;
+        'runs-on'?: string;
+        'timeout-minutes'?: number;
+        permissions?: Record<string, string>;
+        steps: Array<{ name: string; run?: string; env?: Record<string, string> }>;
+      }
+    >;
   };
   const steps = workflow.jobs.probe.steps;
   const byName = (name: string) => steps.find((step) => step.name === name)!;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-wf-'));
   afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
-  it('triggers on completed Deploy to the OCI host runs on main and declares per-mode credit budgets', () => {
-    expect(workflow.on.workflow_run).toEqual({
-      workflows: ['Deploy to the OCI host'],
-      types: ['completed'],
-      branches: ['main'],
-    });
+  it('avoids dangerous workflow_run triggers in production-probe.yml and declares per-mode credit budgets', () => {
+    expect(workflow.on.workflow_run).toBeUndefined();
+    expect(workflow.on.workflow_dispatch?.inputs).toHaveProperty('mode');
+    expect(byName('Checkout').with?.['persist-credentials']).toBe(false);
     expect(Number(workflow.env.DAILY_CREDIT_BUDGET)).toBe(DEFAULT_CREDIT_BUDGET.daily);
     expect(Number(workflow.env.WEEKLY_CREDIT_BUDGET)).toBe(DEFAULT_CREDIT_BUDGET.weekly);
   });
 
-  it('runs weekly mode only after a successful workflow_dispatch deploy, skipping push builds and failed deploys', () => {
-    const script = byName('Choose the mode').run ?? '';
-    let counter = 0;
-    const runPlan = (wfEvent: string, conclusion: string): string => {
-      const out = path.join(scratch, `out-${counter++}`);
+  it('dispatches production-probe.yml via workflow_dispatch from deploy-oci.yml only after successful main deploys and edge purge', () => {
+    const dispatchJob = deployWorkflow.jobs['dispatch-probe'];
+    expect(dispatchJob).toBeDefined();
+    expect(dispatchJob.needs).toEqual(['deploy', 'purge-edge-cache']);
+    expect(dispatchJob.if).toBe(
+      "needs.deploy.result == 'success' && needs.purge-edge-cache.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    );
+    expect(dispatchJob['runs-on']).toBe('ubuntu-24.04');
+    expect(dispatchJob['timeout-minutes']).toBeLessThanOrEqual(10);
+    expect(dispatchJob.permissions).toEqual({ actions: 'write' });
+    expect(JSON.stringify(dispatchJob)).not.toContain('secrets.');
+
+    const step = dispatchJob.steps[0];
+    expect(step?.env).toEqual({
+      GH_TOKEN: '${{ github.token }}',
+      GITHUB_REPOSITORY: '${{ github.repository }}',
+    });
+    const script = step?.run ?? '';
+
+    const runDispatch = (failCount: number) => {
+      const caseDir = fs.mkdtempSync(path.join(scratch, 'dispatch-'));
+      const binDir = path.join(caseDir, 'bin');
+      const logFile = path.join(caseDir, 'gh-calls.log');
+      const countFile = path.join(caseDir, 'count');
+      fs.mkdirSync(binDir);
+      const fakeGh = path.join(binDir, 'gh');
+      fs.writeFileSync(
+        fakeGh,
+        `#!/usr/bin/env bash
+set -euo pipefail
+count=0
+if [ -f "${countFile}" ]; then count="$(cat "${countFile}")"; fi
+count=$((count + 1))
+printf '%s' "$count" > "${countFile}"
+body="$(cat)"
+printf 'CALL=%s ARGS=%s BODY=%s\\n' "$count" "$*" "$body" >> "${logFile}"
+if [ "$count" -le ${failCount} ]; then
+  echo "simulated transient error" >&2
+  exit 1
+fi
+`,
+        { mode: 0o755 }
+      );
       const res = spawnSync('bash', ['-c', script], {
         encoding: 'utf8',
         env: {
           ...process.env,
-          EVENT: 'workflow_run',
-          SCHEDULE: '',
-          INPUT_MODE: '',
-          WORKFLOW_RUN_EVENT: wfEvent,
-          WORKFLOW_RUN_CONCLUSION: conclusion,
-          WEEKLY_CRON: '41 17 * * 0',
-          GITHUB_OUTPUT: out,
+          PATH: `${binDir}:${process.env.PATH ?? ''}`,
+          GH_TOKEN: 'stub-token',
+          GITHUB_REPOSITORY: 'AquilaXk/easyconvert',
+          DISPATCH_RETRY_DELAY_SECONDS: '0',
         },
       });
-      expect(res.status, res.stderr).toBe(0);
-      return fs.readFileSync(out, 'utf8').trim();
+      const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
+      return { status: res.status, stdout: res.stdout, stderr: res.stderr, log };
     };
-    expect(runPlan('workflow_dispatch', 'success')).toBe('mode=weekly');
-    expect(runPlan('push', 'success')).toBe('mode=skip');
-    expect(runPlan('workflow_dispatch', 'failure')).toBe('mode=skip');
-    expect(runPlan('workflow_dispatch', 'cancelled')).toBe('mode=skip');
+
+    const ok = runDispatch(0);
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.log).toContain('repos/AquilaXk/easyconvert/actions/workflows/production-probe.yml/dispatches');
+    expect(ok.log).toContain('BODY={"ref":"main","inputs":{"mode":"weekly"}}');
+    expect(ok.log.trim().split('\n')).toHaveLength(1);
+
+    const retried = runDispatch(2);
+    expect(retried.status, retried.stderr).toBe(0);
+    expect(retried.log.trim().split('\n')).toHaveLength(3);
+
+    const exhausted = runDispatch(3);
+    expect(exhausted.status).toBe(1);
+    expect(exhausted.stdout).toContain('::error::failed to dispatch production-probe.yml after 3 attempts');
+    expect(exhausted.log.trim().split('\n')).toHaveLength(3);
   });
 
-  it('skips cleanly in Check for the API key when MODE=skip, passes --credit-budget and --include-diversity, and summarizes failure-classification.md', () => {
+  it('runs weekly mode on workflow_dispatch mode=weekly, passes --credit-budget and --include-diversity, and summarizes failure-classification.md', () => {
+    const planScript = byName('Choose the mode').run ?? '';
+    const planOut = path.join(scratch, 'plan-dispatch-weekly');
+    const planRes = spawnSync('bash', ['-c', planScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        EVENT: 'workflow_dispatch',
+        SCHEDULE: '',
+        INPUT_MODE: 'weekly',
+        WEEKLY_CRON: '41 17 * * 0',
+        GITHUB_OUTPUT: planOut,
+      },
+    });
+    expect(planRes.status, planRes.stderr).toBe(0);
+    expect(fs.readFileSync(planOut, 'utf8').trim()).toBe('mode=weekly');
+
     const keyScript = byName('Check for the API key').run ?? '';
-    const out = path.join(scratch, 'key-skip-out');
-    const summary = path.join(scratch, 'key-skip-summary');
+    const out = path.join(scratch, 'key-missing-out');
+    const summary = path.join(scratch, 'key-missing-summary');
     const res = spawnSync('bash', ['-c', keyScript], {
       encoding: 'utf8',
-      env: { ...process.env, MODE: 'skip', EASYCONVERT_PROD_PROBE_API_KEY: KEY, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary },
+      env: { ...process.env, EASYCONVERT_PROD_PROBE_API_KEY: '', GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary },
     });
     expect(res.status, res.stderr).toBe(0);
     expect(fs.readFileSync(out, 'utf8').trim()).toBe('present=false');
