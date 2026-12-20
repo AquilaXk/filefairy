@@ -1,0 +1,799 @@
+1
+00:00:00,000 --> 00:00:02,000
+Cue line 1 for sustained subtitle timing verification.
+
+2
+00:00:03,000 --> 00:00:05,000
+Cue line 2 for sustained subtitle timing verification.
+
+3
+00:00:06,000 --> 00:00:08,000
+Cue line 3 for sustained subtitle timing verification.
+
+4
+00:00:09,000 --> 00:00:11,000
+Cue line 4 for sustained subtitle timing verification.
+
+5
+00:00:12,000 --> 00:00:14,000
+Cue line 5 for sustained subtitle timing verification.
+
+6
+00:00:15,000 --> 00:00:17,000
+Cue line 6 for sustained subtitle timing verification.
+
+7
+00:00:18,000 --> 00:00:20,000
+Cue line 7 for sustained subtitle timing verification.
+
+8
+00:00:21,000 --> 00:00:23,000
+Cue line 8 for sustained subtitle timing verification.
+
+9
+00:00:24,000 --> 00:00:26,000
+Cue line 9 for sustained subtitle timing verification.
+
+10
+00:00:27,000 --> 00:00:29,000
+Cue line 10 for sustained subtitle timing verification.
+
+11
+00:00:30,000 --> 00:00:32,000
+Cue line 11 for sustained subtitle timing verification.
+
+12
+00:00:33,000 --> 00:00:35,000
+Cue line 12 for sustained subtitle timing verification.
+
+13
+00:00:36,000 --> 00:00:38,000
+Cue line 13 for sustained subtitle timing verification.
+
+14
+00:00:39,000 --> 00:00:41,000
+Cue line 14 for sustained subtitle timing verification.
+
+15
+00:00:42,000 --> 00:00:44,000
+Cue line 15 for sustained subtitle timing verification.
+
+16
+00:00:45,000 --> 00:00:47,000
+Cue line 16 for sustained subtitle timing verification.
+
+17
+00:00:48,000 --> 00:00:50,000
+Cue line 17 for sustained subtitle timing verification.
+
+18
+00:00:51,000 --> 00:00:53,000
+Cue line 18 for sustained subtitle timing verification.
+
+19
+00:00:54,000 --> 00:00:56,000
+Cue line 19 for sustained subtitle timing verification.
+
+20
+00:00:57,000 --> 00:00:59,000
+Cue line 20 for sustained subtitle timing verification.
+
+21
+00:01:00,000 --> 00:01:02,000
+Cue line 21 for sustained subtitle timing verification.
+
+22
+00:01:03,000 --> 00:01:05,000
+Cue line 22 for sustained subtitle timing verification.
+
+23
+00:01:06,000 --> 00:01:08,000
+Cue line 23 for sustained subtitle timing verification.
+
+24
+00:01:09,000 --> 00:01:11,000
+Cue line 24 for sustained subtitle timing verification.
+
+25
+00:01:12,000 --> 00:01:14,000
+Cue line 25 for sustained subtitle timing verification.
+
+26
+00:01:15,000 --> 00:01:17,000
+Cue line 26 for sustained subtitle timing verification.
+
+27
+00:01:18,000 --> 00:01:20,000
+Cue line 27 for sustained subtitle timing verification.
+
+28
+00:01:21,000 --> 00:01:23,000
+Cue line 28 for sustained subtitle timing verification.
+
+29
+00:01:24,000 --> 00:01:26,000
+Cue line 29 for sustained subtitle timing verification.
+
+30
+00:01:27,000 --> 00:01:29,000
+Cue line 30 for sustained subtitle timing verification.
+
+31
+00:01:30,000 --> 00:01:32,000
+Cue line 31 for sustained subtitle timing verification.
+
+32
+00:01:33,000 --> 00:01:35,000
+Cue line 32 for sustained subtitle timing verification.
+
+33
+00:01:36,000 --> 00:01:38,000
+Cue line 33 for sustained subtitle timing verification.
+
+34
+00:01:39,000 --> 00:01:41,000
+Cue line 34 for sustained subtitle timing verification.
+
+35
+00:01:42,000 --> 00:01:44,000
+Cue line 35 for sustained subtitle timing verification.
+
+36
+00:01:45,000 --> 00:01:47,000
+Cue line 36 for sustained subtitle timing verification.
+
+37
+00:01:48,000 --> 00:01:50,000
+Cue line 37 for sustained subtitle timing verification.
+
+38
+00:01:51,000 --> 00:01:53,000
+Cue line 38 for sustained subtitle timing verification.
+
+39
+00:01:54,000 --> 00:01:56,000
+Cue line 39 for sustained subtitle timing verification.
+
+40
+00:01:57,000 --> 00:01:59,000
+Cue line 40 for sustained subtitle timing verification.
+
+41
+00:02:00,000 --> 00:02:02,000
+Cue line 41 for sustained subtitle timing verification.
+
+42
+00:02:03,000 --> 00:02:05,000
+Cue line 42 for sustained subtitle timing verification.
+
+43
+00:02:06,000 --> 00:02:08,000
+Cue line 43 for sustained subtitle timing verification.
+
+44
+00:02:09,000 --> 00:02:11,000
+Cue line 44 for sustained subtitle timing verification.
+
+45
+00:02:12,000 --> 00:02:14,000
+Cue line 45 for sustained subtitle timing verification.
+
+46
+00:02:15,000 --> 00:02:17,000
+Cue line 46 for sustained subtitle timing verification.
+
+47
+00:02:18,000 --> 00:02:20,000
+Cue line 47 for sustained subtitle timing verification.
+
+48
+00:02:21,000 --> 00:02:23,000
+Cue line 48 for sustained subtitle timing verification.
+
+49
+00:02:24,000 --> 00:02:26,000
+Cue line 49 for sustained subtitle timing verification.
+
+50
+00:02:27,000 --> 00:02:29,000
+Cue line 50 for sustained subtitle timing verification.
+
+51
+00:02:30,000 --> 00:02:32,000
+Cue line 51 for sustained subtitle timing verification.
+
+52
+00:02:33,000 --> 00:02:35,000
+Cue line 52 for sustained subtitle timing verification.
+
+53
+00:02:36,000 --> 00:02:38,000
+Cue line 53 for sustained subtitle timing verification.
+
+54
+00:02:39,000 --> 00:02:41,000
+Cue line 54 for sustained subtitle timing verification.
+
+55
+00:02:42,000 --> 00:02:44,000
+Cue line 55 for sustained subtitle timing verification.
+
+56
+00:02:45,000 --> 00:02:47,000
+Cue line 56 for sustained subtitle timing verification.
+
+57
+00:02:48,000 --> 00:02:50,000
+Cue line 57 for sustained subtitle timing verification.
+
+58
+00:02:51,000 --> 00:02:53,000
+Cue line 58 for sustained subtitle timing verification.
+
+59
+00:02:54,000 --> 00:02:56,000
+Cue line 59 for sustained subtitle timing verification.
+
+60
+00:02:57,000 --> 00:02:59,000
+Cue line 60 for sustained subtitle timing verification.
+
+61
+00:03:00,000 --> 00:03:02,000
+Cue line 61 for sustained subtitle timing verification.
+
+62
+00:03:03,000 --> 00:03:05,000
+Cue line 62 for sustained subtitle timing verification.
+
+63
+00:03:06,000 --> 00:03:08,000
+Cue line 63 for sustained subtitle timing verification.
+
+64
+00:03:09,000 --> 00:03:11,000
+Cue line 64 for sustained subtitle timing verification.
+
+65
+00:03:12,000 --> 00:03:14,000
+Cue line 65 for sustained subtitle timing verification.
+
+66
+00:03:15,000 --> 00:03:17,000
+Cue line 66 for sustained subtitle timing verification.
+
+67
+00:03:18,000 --> 00:03:20,000
+Cue line 67 for sustained subtitle timing verification.
+
+68
+00:03:21,000 --> 00:03:23,000
+Cue line 68 for sustained subtitle timing verification.
+
+69
+00:03:24,000 --> 00:03:26,000
+Cue line 69 for sustained subtitle timing verification.
+
+70
+00:03:27,000 --> 00:03:29,000
+Cue line 70 for sustained subtitle timing verification.
+
+71
+00:03:30,000 --> 00:03:32,000
+Cue line 71 for sustained subtitle timing verification.
+
+72
+00:03:33,000 --> 00:03:35,000
+Cue line 72 for sustained subtitle timing verification.
+
+73
+00:03:36,000 --> 00:03:38,000
+Cue line 73 for sustained subtitle timing verification.
+
+74
+00:03:39,000 --> 00:03:41,000
+Cue line 74 for sustained subtitle timing verification.
+
+75
+00:03:42,000 --> 00:03:44,000
+Cue line 75 for sustained subtitle timing verification.
+
+76
+00:03:45,000 --> 00:03:47,000
+Cue line 76 for sustained subtitle timing verification.
+
+77
+00:03:48,000 --> 00:03:50,000
+Cue line 77 for sustained subtitle timing verification.
+
+78
+00:03:51,000 --> 00:03:53,000
+Cue line 78 for sustained subtitle timing verification.
+
+79
+00:03:54,000 --> 00:03:56,000
+Cue line 79 for sustained subtitle timing verification.
+
+80
+00:03:57,000 --> 00:03:59,000
+Cue line 80 for sustained subtitle timing verification.
+
+81
+00:04:00,000 --> 00:04:02,000
+Cue line 81 for sustained subtitle timing verification.
+
+82
+00:04:03,000 --> 00:04:05,000
+Cue line 82 for sustained subtitle timing verification.
+
+83
+00:04:06,000 --> 00:04:08,000
+Cue line 83 for sustained subtitle timing verification.
+
+84
+00:04:09,000 --> 00:04:11,000
+Cue line 84 for sustained subtitle timing verification.
+
+85
+00:04:12,000 --> 00:04:14,000
+Cue line 85 for sustained subtitle timing verification.
+
+86
+00:04:15,000 --> 00:04:17,000
+Cue line 86 for sustained subtitle timing verification.
+
+87
+00:04:18,000 --> 00:04:20,000
+Cue line 87 for sustained subtitle timing verification.
+
+88
+00:04:21,000 --> 00:04:23,000
+Cue line 88 for sustained subtitle timing verification.
+
+89
+00:04:24,000 --> 00:04:26,000
+Cue line 89 for sustained subtitle timing verification.
+
+90
+00:04:27,000 --> 00:04:29,000
+Cue line 90 for sustained subtitle timing verification.
+
+91
+00:04:30,000 --> 00:04:32,000
+Cue line 91 for sustained subtitle timing verification.
+
+92
+00:04:33,000 --> 00:04:35,000
+Cue line 92 for sustained subtitle timing verification.
+
+93
+00:04:36,000 --> 00:04:38,000
+Cue line 93 for sustained subtitle timing verification.
+
+94
+00:04:39,000 --> 00:04:41,000
+Cue line 94 for sustained subtitle timing verification.
+
+95
+00:04:42,000 --> 00:04:44,000
+Cue line 95 for sustained subtitle timing verification.
+
+96
+00:04:45,000 --> 00:04:47,000
+Cue line 96 for sustained subtitle timing verification.
+
+97
+00:04:48,000 --> 00:04:50,000
+Cue line 97 for sustained subtitle timing verification.
+
+98
+00:04:51,000 --> 00:04:53,000
+Cue line 98 for sustained subtitle timing verification.
+
+99
+00:04:54,000 --> 00:04:56,000
+Cue line 99 for sustained subtitle timing verification.
+
+100
+00:04:57,000 --> 00:04:59,000
+Cue line 100 for sustained subtitle timing verification.
+
+101
+00:05:00,000 --> 00:05:02,000
+Cue line 101 for sustained subtitle timing verification.
+
+102
+00:05:03,000 --> 00:05:05,000
+Cue line 102 for sustained subtitle timing verification.
+
+103
+00:05:06,000 --> 00:05:08,000
+Cue line 103 for sustained subtitle timing verification.
+
+104
+00:05:09,000 --> 00:05:11,000
+Cue line 104 for sustained subtitle timing verification.
+
+105
+00:05:12,000 --> 00:05:14,000
+Cue line 105 for sustained subtitle timing verification.
+
+106
+00:05:15,000 --> 00:05:17,000
+Cue line 106 for sustained subtitle timing verification.
+
+107
+00:05:18,000 --> 00:05:20,000
+Cue line 107 for sustained subtitle timing verification.
+
+108
+00:05:21,000 --> 00:05:23,000
+Cue line 108 for sustained subtitle timing verification.
+
+109
+00:05:24,000 --> 00:05:26,000
+Cue line 109 for sustained subtitle timing verification.
+
+110
+00:05:27,000 --> 00:05:29,000
+Cue line 110 for sustained subtitle timing verification.
+
+111
+00:05:30,000 --> 00:05:32,000
+Cue line 111 for sustained subtitle timing verification.
+
+112
+00:05:33,000 --> 00:05:35,000
+Cue line 112 for sustained subtitle timing verification.
+
+113
+00:05:36,000 --> 00:05:38,000
+Cue line 113 for sustained subtitle timing verification.
+
+114
+00:05:39,000 --> 00:05:41,000
+Cue line 114 for sustained subtitle timing verification.
+
+115
+00:05:42,000 --> 00:05:44,000
+Cue line 115 for sustained subtitle timing verification.
+
+116
+00:05:45,000 --> 00:05:47,000
+Cue line 116 for sustained subtitle timing verification.
+
+117
+00:05:48,000 --> 00:05:50,000
+Cue line 117 for sustained subtitle timing verification.
+
+118
+00:05:51,000 --> 00:05:53,000
+Cue line 118 for sustained subtitle timing verification.
+
+119
+00:05:54,000 --> 00:05:56,000
+Cue line 119 for sustained subtitle timing verification.
+
+120
+00:05:57,000 --> 00:05:59,000
+Cue line 120 for sustained subtitle timing verification.
+
+121
+00:06:00,000 --> 00:06:02,000
+Cue line 121 for sustained subtitle timing verification.
+
+122
+00:06:03,000 --> 00:06:05,000
+Cue line 122 for sustained subtitle timing verification.
+
+123
+00:06:06,000 --> 00:06:08,000
+Cue line 123 for sustained subtitle timing verification.
+
+124
+00:06:09,000 --> 00:06:11,000
+Cue line 124 for sustained subtitle timing verification.
+
+125
+00:06:12,000 --> 00:06:14,000
+Cue line 125 for sustained subtitle timing verification.
+
+126
+00:06:15,000 --> 00:06:17,000
+Cue line 126 for sustained subtitle timing verification.
+
+127
+00:06:18,000 --> 00:06:20,000
+Cue line 127 for sustained subtitle timing verification.
+
+128
+00:06:21,000 --> 00:06:23,000
+Cue line 128 for sustained subtitle timing verification.
+
+129
+00:06:24,000 --> 00:06:26,000
+Cue line 129 for sustained subtitle timing verification.
+
+130
+00:06:27,000 --> 00:06:29,000
+Cue line 130 for sustained subtitle timing verification.
+
+131
+00:06:30,000 --> 00:06:32,000
+Cue line 131 for sustained subtitle timing verification.
+
+132
+00:06:33,000 --> 00:06:35,000
+Cue line 132 for sustained subtitle timing verification.
+
+133
+00:06:36,000 --> 00:06:38,000
+Cue line 133 for sustained subtitle timing verification.
+
+134
+00:06:39,000 --> 00:06:41,000
+Cue line 134 for sustained subtitle timing verification.
+
+135
+00:06:42,000 --> 00:06:44,000
+Cue line 135 for sustained subtitle timing verification.
+
+136
+00:06:45,000 --> 00:06:47,000
+Cue line 136 for sustained subtitle timing verification.
+
+137
+00:06:48,000 --> 00:06:50,000
+Cue line 137 for sustained subtitle timing verification.
+
+138
+00:06:51,000 --> 00:06:53,000
+Cue line 138 for sustained subtitle timing verification.
+
+139
+00:06:54,000 --> 00:06:56,000
+Cue line 139 for sustained subtitle timing verification.
+
+140
+00:06:57,000 --> 00:06:59,000
+Cue line 140 for sustained subtitle timing verification.
+
+141
+00:07:00,000 --> 00:07:02,000
+Cue line 141 for sustained subtitle timing verification.
+
+142
+00:07:03,000 --> 00:07:05,000
+Cue line 142 for sustained subtitle timing verification.
+
+143
+00:07:06,000 --> 00:07:08,000
+Cue line 143 for sustained subtitle timing verification.
+
+144
+00:07:09,000 --> 00:07:11,000
+Cue line 144 for sustained subtitle timing verification.
+
+145
+00:07:12,000 --> 00:07:14,000
+Cue line 145 for sustained subtitle timing verification.
+
+146
+00:07:15,000 --> 00:07:17,000
+Cue line 146 for sustained subtitle timing verification.
+
+147
+00:07:18,000 --> 00:07:20,000
+Cue line 147 for sustained subtitle timing verification.
+
+148
+00:07:21,000 --> 00:07:23,000
+Cue line 148 for sustained subtitle timing verification.
+
+149
+00:07:24,000 --> 00:07:26,000
+Cue line 149 for sustained subtitle timing verification.
+
+150
+00:07:27,000 --> 00:07:29,000
+Cue line 150 for sustained subtitle timing verification.
+
+151
+00:07:30,000 --> 00:07:32,000
+Cue line 151 for sustained subtitle timing verification.
+
+152
+00:07:33,000 --> 00:07:35,000
+Cue line 152 for sustained subtitle timing verification.
+
+153
+00:07:36,000 --> 00:07:38,000
+Cue line 153 for sustained subtitle timing verification.
+
+154
+00:07:39,000 --> 00:07:41,000
+Cue line 154 for sustained subtitle timing verification.
+
+155
+00:07:42,000 --> 00:07:44,000
+Cue line 155 for sustained subtitle timing verification.
+
+156
+00:07:45,000 --> 00:07:47,000
+Cue line 156 for sustained subtitle timing verification.
+
+157
+00:07:48,000 --> 00:07:50,000
+Cue line 157 for sustained subtitle timing verification.
+
+158
+00:07:51,000 --> 00:07:53,000
+Cue line 158 for sustained subtitle timing verification.
+
+159
+00:07:54,000 --> 00:07:56,000
+Cue line 159 for sustained subtitle timing verification.
+
+160
+00:07:57,000 --> 00:07:59,000
+Cue line 160 for sustained subtitle timing verification.
+
+161
+00:08:00,000 --> 00:08:02,000
+Cue line 161 for sustained subtitle timing verification.
+
+162
+00:08:03,000 --> 00:08:05,000
+Cue line 162 for sustained subtitle timing verification.
+
+163
+00:08:06,000 --> 00:08:08,000
+Cue line 163 for sustained subtitle timing verification.
+
+164
+00:08:09,000 --> 00:08:11,000
+Cue line 164 for sustained subtitle timing verification.
+
+165
+00:08:12,000 --> 00:08:14,000
+Cue line 165 for sustained subtitle timing verification.
+
+166
+00:08:15,000 --> 00:08:17,000
+Cue line 166 for sustained subtitle timing verification.
+
+167
+00:08:18,000 --> 00:08:20,000
+Cue line 167 for sustained subtitle timing verification.
+
+168
+00:08:21,000 --> 00:08:23,000
+Cue line 168 for sustained subtitle timing verification.
+
+169
+00:08:24,000 --> 00:08:26,000
+Cue line 169 for sustained subtitle timing verification.
+
+170
+00:08:27,000 --> 00:08:29,000
+Cue line 170 for sustained subtitle timing verification.
+
+171
+00:08:30,000 --> 00:08:32,000
+Cue line 171 for sustained subtitle timing verification.
+
+172
+00:08:33,000 --> 00:08:35,000
+Cue line 172 for sustained subtitle timing verification.
+
+173
+00:08:36,000 --> 00:08:38,000
+Cue line 173 for sustained subtitle timing verification.
+
+174
+00:08:39,000 --> 00:08:41,000
+Cue line 174 for sustained subtitle timing verification.
+
+175
+00:08:42,000 --> 00:08:44,000
+Cue line 175 for sustained subtitle timing verification.
+
+176
+00:08:45,000 --> 00:08:47,000
+Cue line 176 for sustained subtitle timing verification.
+
+177
+00:08:48,000 --> 00:08:50,000
+Cue line 177 for sustained subtitle timing verification.
+
+178
+00:08:51,000 --> 00:08:53,000
+Cue line 178 for sustained subtitle timing verification.
+
+179
+00:08:54,000 --> 00:08:56,000
+Cue line 179 for sustained subtitle timing verification.
+
+180
+00:08:57,000 --> 00:08:59,000
+Cue line 180 for sustained subtitle timing verification.
+
+181
+00:09:00,000 --> 00:09:02,000
+Cue line 181 for sustained subtitle timing verification.
+
+182
+00:09:03,000 --> 00:09:05,000
+Cue line 182 for sustained subtitle timing verification.
+
+183
+00:09:06,000 --> 00:09:08,000
+Cue line 183 for sustained subtitle timing verification.
+
+184
+00:09:09,000 --> 00:09:11,000
+Cue line 184 for sustained subtitle timing verification.
+
+185
+00:09:12,000 --> 00:09:14,000
+Cue line 185 for sustained subtitle timing verification.
+
+186
+00:09:15,000 --> 00:09:17,000
+Cue line 186 for sustained subtitle timing verification.
+
+187
+00:09:18,000 --> 00:09:20,000
+Cue line 187 for sustained subtitle timing verification.
+
+188
+00:09:21,000 --> 00:09:23,000
+Cue line 188 for sustained subtitle timing verification.
+
+189
+00:09:24,000 --> 00:09:26,000
+Cue line 189 for sustained subtitle timing verification.
+
+190
+00:09:27,000 --> 00:09:29,000
+Cue line 190 for sustained subtitle timing verification.
+
+191
+00:09:30,000 --> 00:09:32,000
+Cue line 191 for sustained subtitle timing verification.
+
+192
+00:09:33,000 --> 00:09:35,000
+Cue line 192 for sustained subtitle timing verification.
+
+193
+00:09:36,000 --> 00:09:38,000
+Cue line 193 for sustained subtitle timing verification.
+
+194
+00:09:39,000 --> 00:09:41,000
+Cue line 194 for sustained subtitle timing verification.
+
+195
+00:09:42,000 --> 00:09:44,000
+Cue line 195 for sustained subtitle timing verification.
+
+196
+00:09:45,000 --> 00:09:47,000
+Cue line 196 for sustained subtitle timing verification.
+
+197
+00:09:48,000 --> 00:09:50,000
+Cue line 197 for sustained subtitle timing verification.
+
+198
+00:09:51,000 --> 00:09:53,000
+Cue line 198 for sustained subtitle timing verification.
+
+199
+00:09:54,000 --> 00:09:56,000
+Cue line 199 for sustained subtitle timing verification.
+
+200
+00:09:57,000 --> 00:09:59,000
+Cue line 200 for sustained subtitle timing verification.

@@ -1,4 +1,5 @@
 /** Shared shapes of the production probe: a planned job, what one job recorded, and the report of a run. */
+import type { DiversityAxis, DiversityExpectation } from '../corpus/diversity';
 import type { ProbeMode } from './config';
 
 /**
@@ -15,10 +16,16 @@ export type Verdict = 'ok' | 'refused' | 'bad-output' | 'server-error' | 'timeou
 export const BROKEN_VERDICTS: ReadonlySet<Verdict> = new Set<Verdict>(['bad-output', 'server-error', 'timeout']);
 
 export interface SampleRef {
-  /** The corpus manifest id, or the repository path of a committed fixture. */
+  /** The corpus manifest id, diversity fixture id, or repository path of a committed fixture. */
   id: string;
-  origin: 'corpus' | 'fixture';
+  origin: 'corpus' | 'fixture' | 'diversity';
   bytes: number;
+  /** Diversity variation axis when `origin === 'diversity'`. */
+  axis?: DiversityAxis;
+  /** Expected outcome when `origin === 'diversity'` (`typed-error` for corrupt inputs). */
+  expectOutcome?: DiversityExpectation;
+  /** Allowed 4xx HTTP statuses when `expectOutcome === 'typed-error'`. */
+  expectedHttpStatuses?: number[];
 }
 
 export interface PlannedJob {
@@ -29,6 +36,8 @@ export interface PlannedJob {
   sample: SampleRef;
   /** The corpus manifest marks the sample as having no content, so zero bytes are its right output. */
   emptyInput: boolean;
+  /** Expected 4xx HTTP statuses for negative (`corrupt`) diversity inputs. */
+  expectedHttpStatuses?: number[];
 }
 
 export interface Timing {
@@ -81,7 +90,7 @@ export interface UnavailableSample {
   reason: string;
 }
 
-export type StopReason = 'time-cap' | 'consecutive-5xx' | 'unhealthy' | 'credits' | 'auth' | 'rate-limit-too-long';
+export type StopReason = 'time-cap' | 'consecutive-5xx' | 'unhealthy' | 'credits' | 'credit-budget' | 'auth' | 'rate-limit-too-long';
 
 export interface RunReport {
   schema: number;
@@ -90,6 +99,10 @@ export interface RunReport {
   commit: string;
   startedAt: string;
   elapsedMs: number;
+  /** Cumulative credits spent by completed jobs in this run, when tracked. */
+  creditsSpent?: number;
+  /** Hard per-run credit spend cap enforced by the governor, when configured. */
+  creditBudget?: number;
   /** Pairs the run planned (every pair with a sample), and those among them left unrun because the run stopped. */
   planned: number;
   notRun: string[];

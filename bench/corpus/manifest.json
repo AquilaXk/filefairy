@@ -1,5 +1,5 @@
 {
-  "totalBytes": 4100098,
+  "totalBytes": 4316591,
   "files": [
     {
       "file": "cad/plate-basic.dxf",
@@ -50,6 +50,266 @@
       "file": "data/table.xlsx",
       "bytes": 147030,
       "sha256": "a51e76f195bd0ee876515cd178b23a85d27dbcfb7e86a73d1c5605db3cfda55d"
+    },
+    {
+      "file": "diversity/archive/gz-corrupt-stream.gz",
+      "bytes": 22,
+      "sha256": "d8d757755537114314fb4b6b56619d25930e46b27a490cbafd9fbe37ee7e4523"
+    },
+    {
+      "file": "diversity/archive/zip-boundary-empty-member.zip",
+      "bytes": 116,
+      "sha256": "2b81b94fcebd2dd7e1132470bd52a1e89ecb827bde024ba9a9e5f9e8c48bded4"
+    },
+    {
+      "file": "diversity/archive/zip-encoding-utf8.zip",
+      "bytes": 299,
+      "sha256": "442b40fbc324a3ab3626cf06c3294cac47e7591ac637d556a946529b63c526b2"
+    },
+    {
+      "file": "diversity/archive/zip-size-20entries.zip",
+      "bytes": 3073,
+      "sha256": "967565e1d16787f352412ef01360315f0b88e4025395a8cc6edcabc48b078c39"
+    },
+    {
+      "file": "diversity/audio/wav-boundary-100ms-silence.wav",
+      "bytes": 1644,
+      "sha256": "c726d333dd159a31423f3480dbb1c5c4a9dfcd30efe1f7e12ade390dc92e8908"
+    },
+    {
+      "file": "diversity/audio/wav-corrupt-header.wav",
+      "bytes": 20,
+      "sha256": "c424baad44187e9445aeb1b6d938186687fe7e75aafc03520992a694510da775"
+    },
+    {
+      "file": "diversity/audio/wav-encoding-8bit-stereo.wav",
+      "bytes": 8044,
+      "sha256": "ac31b9bf697d515eb238180be959a49801a15a4422eeeace03e5fb16b54335c7"
+    },
+    {
+      "file": "diversity/audio/wav-size-1s.wav",
+      "bytes": 32044,
+      "sha256": "865c410f13bbb9c7864d320cd4f9ade3d10c8bb94c0d0a5b30cefe8966fb0142"
+    },
+    {
+      "file": "diversity/cad/dxf-encoding-crlf.dxf",
+      "bytes": 230,
+      "sha256": "4f8121a272527e8689f316a241786938330bbb59bb86c4b017289de5da315b72"
+    },
+    {
+      "file": "diversity/cad/dxf-size-200entities.dxf",
+      "bytes": 7444,
+      "sha256": "7baf4aed27fe116a8346dec162603f4855bc218e24159b88acac4cd5599b7136"
+    },
+    {
+      "file": "diversity/cad/stl-boundary-1triangle.stl",
+      "bytes": 141,
+      "sha256": "563f1c6027dac93f80312beae1a776919412fba706d1795d81c78b3a5ed33776"
+    },
+    {
+      "file": "diversity/cad/stl-corrupt-facets.stl",
+      "bytes": 88,
+      "sha256": "684d93b2320b4acd282fa74f698443f308141eb836a69f5cc49b1566260dbe81"
+    },
+    {
+      "file": "diversity/data/csv-encoding-utf8-bom.csv",
+      "bytes": 178,
+      "sha256": "abf1822dd8190c60168c35b1af1bc1e493601445e79bb0d35aae32d707a7553d"
+    },
+    {
+      "file": "diversity/data/csv-size-500rows.csv",
+      "bytes": 32730,
+      "sha256": "2e6ea579515914f4e0c220205a87306b7a2c25cdae6f6c265efa24fe30c07711"
+    },
+    {
+      "file": "diversity/data/json-boundary-edge.json",
+      "bytes": 228,
+      "sha256": "e5144260e73ac1745065c45e8123557c050b64385b6717cbc5899fc4c96290ec"
+    },
+    {
+      "file": "diversity/data/json-corrupt-unclosed.json",
+      "bytes": 39,
+      "sha256": "7ff9b364b332f8df9c1541fa603aadf0b9533007bcd7b5d977f35b9d7c0b8b39"
+    },
+    {
+      "file": "diversity/document/html-size-multisection.html",
+      "bytes": 13340,
+      "sha256": "c8c4f40a2790392504efd95ee6641dcd19dde8d380daa90ec8dde7fa22b259f4"
+    },
+    {
+      "file": "diversity/document/pdf-boundary-blank-page.pdf",
+      "bytes": 420,
+      "sha256": "c57394c48a123decbc57635729ca966ff73fb1c2b392166bd67095ad2b4639f6"
+    },
+    {
+      "file": "diversity/document/pdf-corrupt-xref.pdf",
+      "bytes": 49,
+      "sha256": "08d13a1641b7e8e60cf155288ee93f1d7b43615d68f4b1b7ac40dd82f499f7c8"
+    },
+    {
+      "file": "diversity/document/txt-encoding-utf16le-bom.txt",
+      "bytes": 158,
+      "sha256": "90823d8ec4ab022081aa5913d43af405bc8470d7ba127a1b87451ba2d46248e2"
+    },
+    {
+      "file": "diversity/ebook/epub-corrupt-container.epub",
+      "bytes": 287,
+      "sha256": "d9db861c9bcfc10f9ebc3c5a1aafe7b65770c335460185f82e431b4c99f02801"
+    },
+    {
+      "file": "diversity/ebook/fb2-boundary-minimal.fb2",
+      "bytes": 319,
+      "sha256": "3cd47e941598ef32302501e2fffb0f3d5b65bf7da80d6e91caaeb41dbd9e181d"
+    },
+    {
+      "file": "diversity/ebook/fb2-encoding-windows1251.fb2",
+      "bytes": 464,
+      "sha256": "28691f4e7823fd4a966e0327bfd49a682c2f2dc86b2e0d69edcd295cee491ef4"
+    },
+    {
+      "file": "diversity/ebook/fb2-size-12chapters.fb2",
+      "bytes": 11734,
+      "sha256": "105df9b60bcb6fffa033384555109cba76b391302e3e0968bd55ccf929410cf3"
+    },
+    {
+      "file": "diversity/font/svgfont-boundary-single.svgfont",
+      "bytes": 362,
+      "sha256": "2589b80db2c32a26964652f650d06810b11f62bb3c8578003e2894a58bf5301d"
+    },
+    {
+      "file": "diversity/font/svgfont-encoding-multiscript.svgfont",
+      "bytes": 463,
+      "sha256": "380db5bc52f08504e756594bfcfbdac054a693d1872785e017059bef9575839c"
+    },
+    {
+      "file": "diversity/font/svgfont-size-64glyphs.svgfont",
+      "bytes": 4082,
+      "sha256": "9b1638da93136a1e9f82bcadc21dc4fdfd14344444e408fa4275def8668f0099"
+    },
+    {
+      "file": "diversity/font/ttf-corrupt-sfnt.ttf",
+      "bytes": 20,
+      "sha256": "d061b447dd4770dc99411ca9bb941bdfbcccb7882ac7911493d4ac6561b04eea"
+    },
+    {
+      "file": "diversity/image/png-boundary-1x1.png",
+      "bytes": 67,
+      "sha256": "ad104ca802c078ad72a3e23f684dc323e9e06959182f918d7695b1ba23266c63"
+    },
+    {
+      "file": "diversity/image/png-corrupt-ihdr.png",
+      "bytes": 20,
+      "sha256": "1e8859db06009764eb44bd96d99365def99a924096cffc9a89e5e2cb9c720f69"
+    },
+    {
+      "file": "diversity/image/png-encoding-16bit-rgba.png",
+      "bytes": 849,
+      "sha256": "dea058350d6a12b9090d872dd5d66331f3029a380e5602d62033c0359dc16574"
+    },
+    {
+      "file": "diversity/image/png-size-256x256.png",
+      "bytes": 1261,
+      "sha256": "d210225a52c6c9f2cf34a88c82a651ff4d671d1b5938172022711aa54acc21bb"
+    },
+    {
+      "file": "diversity/presentation/pptx-boundary-blank.pptx",
+      "bytes": 1620,
+      "sha256": "b795f726a6e4324cf4faba6928a9f5d546cafd32830c6553453dc5e372761f4a"
+    },
+    {
+      "file": "diversity/presentation/pptx-corrupt-package.pptx",
+      "bytes": 289,
+      "sha256": "827a2595f915995ff1b76e8d326c19fd3057de72840e0b4339394474456ea55d"
+    },
+    {
+      "file": "diversity/presentation/pptx-encoding-intl.pptx",
+      "bytes": 1833,
+      "sha256": "4c72f3dbcaf5d1381210ee6a26e2c27ea33ae605cb578e6a2534a35cfba0f7ea"
+    },
+    {
+      "file": "diversity/presentation/pptx-size-5slides.pptx",
+      "bytes": 3727,
+      "sha256": "193e6aaebc338c3ab960b87546c4d13351386d0c83daa4bc0792bf8c0199ed13"
+    },
+    {
+      "file": "diversity/spreadsheet/slk-boundary-1cell.slk",
+      "bytes": 18,
+      "sha256": "cc4f4e9d58098475472ba40f396f4fffd376ac03360a0f2572db71e7be0f0394"
+    },
+    {
+      "file": "diversity/spreadsheet/slk-encoding-utf8-bom.slk",
+      "bytes": 100,
+      "sha256": "9dd64039ed4ae699065c8fe5b048fb1cdce423464d50b4a7a190e7e14cca9e14"
+    },
+    {
+      "file": "diversity/spreadsheet/slk-size-200rows.slk",
+      "bytes": 16320,
+      "sha256": "90e92b609eef6a48e8f9bfbc7def56e9e25b5f2899d227babec902b5f7b3e5dc"
+    },
+    {
+      "file": "diversity/spreadsheet/xlsx-corrupt-zip.xlsx",
+      "bytes": 16,
+      "sha256": "2e6cfedc17c7f61626ea65866a5e89d75b7f44a7cef5aad5d3ac5c476a3276b9"
+    },
+    {
+      "file": "diversity/subtitle/srt-encoding-bom-intl.srt",
+      "bytes": 143,
+      "sha256": "8d0d4ad58030eeceeb3f39987855efd2d65d89e7672332665b3e1987c092e061"
+    },
+    {
+      "file": "diversity/subtitle/srt-size-200cues.srt",
+      "bytes": 18183,
+      "sha256": "4d72d842a160b73a079c349220ed433b1a3a17c333a93042e526046bfb7ae0fb"
+    },
+    {
+      "file": "diversity/subtitle/vtt-boundary-1ms.vtt",
+      "bytes": 40,
+      "sha256": "5482151c25d8572b65049f17baa7bdd635710c9a2a9504298795d37a78c94890"
+    },
+    {
+      "file": "diversity/subtitle/vtt-corrupt-header.vtt",
+      "bytes": 52,
+      "sha256": "76b806b5738f88622b13d30cac120b334303b60cfc291df8aec7de46dfa8f0f6"
+    },
+    {
+      "file": "diversity/vector/svg-boundary-1x1.svg",
+      "bytes": 126,
+      "sha256": "a627a823d391db0d2504486fb85fbc5227754db85405b9cf1b8aaa1daea61962"
+    },
+    {
+      "file": "diversity/vector/svg-corrupt-xml.svg",
+      "bytes": 88,
+      "sha256": "f124d05219db21a43373fa6b96cbcf7f7fbff2a84ba3b55eb2113ecfcd686ac1"
+    },
+    {
+      "file": "diversity/vector/svg-encoding-bom-cdata.svg",
+      "bytes": 316,
+      "sha256": "39b039e133e5d0b9876b897105ae27b43346a622db9a7b7a538d43b57d5faa34"
+    },
+    {
+      "file": "diversity/vector/svg-size-200primitives.svg",
+      "bytes": 12751,
+      "sha256": "41e53edcff6ee0eaf06edf7793dd0496709a1680e54ba2a1ca6d0d7d04694bf4"
+    },
+    {
+      "file": "diversity/video/avi-boundary-1frame.avi",
+      "bytes": 1024,
+      "sha256": "fef313793c4352c15cadc87025f20bef39344757606bf6a89548ad289f93a304"
+    },
+    {
+      "file": "diversity/video/avi-encoding-bgra32.avi",
+      "bytes": 4424,
+      "sha256": "7c95f2b10e181d24d77cfe69f4319bea74c62965d9bcbb49b731e7807c672ec7"
+    },
+    {
+      "file": "diversity/video/avi-size-15frames.avi",
+      "bytes": 35152,
+      "sha256": "656118d284872a300decf857c2a86e4eb7f573c6183d6a746ba428919277212b"
+    },
+    {
+      "file": "diversity/video/mp4-corrupt-moov.mp4",
+      "bytes": 36,
+      "sha256": "e79a5f15c49029ee09457c69da77c383cfc2bcbdec235ab3c57d4bac28ea1cc2"
     },
     {
       "file": "ebooks/book.epub",

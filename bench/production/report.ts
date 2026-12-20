@@ -1,5 +1,6 @@
 /** The report of a run: the JSON the workflow keeps as an artifact and the markdown it shows in the job summary. */
 import { median } from '../stats';
+import { isExpectedTypedError } from './classify';
 import type { Baseline, GateResult } from './gate';
 import type { JobRecord, RunReport } from './types';
 
@@ -23,19 +24,28 @@ const failureRows = (jobs: readonly JobRecord[]): string[][] =>
 
 export function renderMarkdown(report: RunReport, gate: GateResult, baseline: Baseline): string {
   const ok = report.jobs.filter((job) => job.verdict === 'ok');
-  const notOk = report.jobs.filter((job) => job.verdict !== 'ok');
+  const expectedTypedErrors = report.jobs.filter(isExpectedTypedError);
+  const notOk = report.jobs.filter((job) => job.verdict !== 'ok' && !isExpectedTypedError(job));
+  const hasDiversity = report.jobs.some((job) => job.input.origin === 'diversity');
   const deleted = report.jobs.filter((job) => job.deletion === 'deleted').length;
   const kept = report.jobs.filter((job) => job.deletion === 'kept').length;
+  const bootstrapNote = hasDiversity
+    ? ' (no baseline pairs: completeness, corpus reachability, and diversity expectations were judged)'
+    : ' (no baseline pairs: only completeness and corpus reachability were judged)';
+  const typedNote = expectedTypedErrors.length > 0 ? `, ${expectedTypedErrors.length} expected typed errors` : '';
   const lines = [
     `# Production probe: ${report.mode}`,
     '',
-    `Gate: **${gate.pass ? 'pass' : 'fail'}**${gate.bootstrap ? ' (no baseline pairs: only completeness and corpus reachability were judged)' : ''}`,
+    `Gate: **${gate.pass ? 'pass' : 'fail'}**${gate.bootstrap ? bootstrapNote : ''}`,
     '',
     `- Target: ${report.baseUrl}, commit ${report.commit.slice(0, 12)}, started ${report.startedAt}, ${(report.elapsedMs / 60_000).toFixed(1)} min`,
-    `- Jobs: ${report.jobs.length} run of ${report.planned} planned, ${ok.length} ok, ${notOk.length} not ok, ${gate.throttled.length} throttled`,
+    `- Jobs: ${report.jobs.length} run of ${report.planned} planned, ${ok.length} ok${typedNote}, ${notOk.length} not ok, ${gate.throttled.length} throttled`,
     `- Results deleted on the server after download: ${deleted} of ${report.jobs.length}${kept > 0 ? `, ${kept} left to the retention sweep` : ''}`,
     `- Baseline: ${baseline.updatedAt === null ? 'none' : `${Object.keys(baseline.pairs).length} pairs, updated ${baseline.updatedAt}`}`,
   ];
+  if (report.creditsSpent !== undefined || report.creditBudget !== undefined) {
+    lines.push(`- Credits spent: ${report.creditsSpent ?? 0}${report.creditBudget === undefined ? '' : ` / ${report.creditBudget} budget`}`);
+  }
   if (report.stopped !== null) lines.push(`- **Stopped**: ${report.stopped.reason}: ${report.stopped.message}`);
   if (report.notAdvertised.length > 0) lines.push(`- Not advertised by the catalogue: ${report.notAdvertised.join(', ')}`);
   lines.push(`- No sample for ${report.noSample.length} advertised pairs; ${report.unavailable.length} sample files unreachable (${report.unreachableFormats.length} formats without any)`, '');

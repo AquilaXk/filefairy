@@ -561,3 +561,64 @@ Both addresses timed out again from a GitHub-hosted runner on 2026-11-22 (parity
 | `doc-gov-000429.html` | real-world | HTML page from a government server; `govdocs1`; `LicenseRef-govdocs1` |
 | `doc-gov-000824.html` | real-world | HTML page from a government server; `govdocs1`; `LicenseRef-govdocs1` |
 | `doc-gov-001709.html` | real-world | HTML page from a government server; `govdocs1`; `LicenseRef-govdocs1` |
+
+## Diversity corpus (`bench/corpus/diversity/`, `diversity-manifest.json`)
+
+Generated deterministically in pure Node.js by `bench/corpus/generate-diversity.ts` (zero third-party source code or media; released under `CC0-1.0` and the repository `Apache-2.0` licence). Every one of the 13 format categories carries four variation axes: `size` (non-trivial multi-record/multi-slide/larger valid input), `encoding` (alternate bit depths, charsets, BOM, CRLF, UTF-8 ZIP flag 11, multi-script text), `corrupt` (malformed or truncated inputs expected to fail closed with a typed 4xx refusal — `400`, `413`, `415`, or `422`), and `boundary` (minimal legal dimensions, 0-byte archive member, 1-ms cue, blank slide, or deep nesting).
+
+Pattern provenance (behaviour only, no code copied): AFL++ (`AFLplusplus/AFLplusplus`, Apache-2.0) and LLVM libFuzzer (`llvm/llvm-project`, Apache-2.0 with LLVM-exception) seed-corpus variation-axis design, and Project Wycheproof (`C2SP/wycheproof`, Apache-2.0) explicit `valid` / `typed-error` test-vector expectations.
+
+| File | Category | Axis | Expected | Licence |
+|---|---|---|---|---|
+| `diversity/archive/gz-corrupt-stream.gz` | archive | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/archive/zip-boundary-empty-member.zip` | archive | boundary | valid | `CC0-1.0` |
+| `diversity/archive/zip-encoding-utf8.zip` | archive | encoding | valid | `CC0-1.0` |
+| `diversity/archive/zip-size-20entries.zip` | archive | size | valid | `CC0-1.0` |
+| `diversity/audio/wav-boundary-100ms-silence.wav` | audio | boundary | valid | `CC0-1.0` |
+| `diversity/audio/wav-corrupt-header.wav` | audio | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/audio/wav-encoding-8bit-stereo.wav` | audio | encoding | valid | `CC0-1.0` |
+| `diversity/audio/wav-size-1s.wav` | audio | size | valid | `CC0-1.0` |
+| `diversity/cad/dxf-encoding-crlf.dxf` | cad | encoding | valid | `CC0-1.0` |
+| `diversity/cad/dxf-size-200entities.dxf` | cad | size | valid | `CC0-1.0` |
+| `diversity/cad/stl-boundary-1triangle.stl` | cad | boundary | valid | `CC0-1.0` |
+| `diversity/cad/stl-corrupt-facets.stl` | cad | corrupt | typed-error (400/413/415/422) | `CC0-1.0` |
+| `diversity/data/csv-encoding-utf8-bom.csv` | data | encoding | valid | `CC0-1.0` |
+| `diversity/data/csv-size-500rows.csv` | data | size | valid | `CC0-1.0` |
+| `diversity/data/json-boundary-edge.json` | data | boundary | valid | `CC0-1.0` |
+| `diversity/data/json-corrupt-unclosed.json` | data | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/document/html-size-multisection.html` | document | size | valid | `CC0-1.0` |
+| `diversity/document/pdf-boundary-blank-page.pdf` | document | boundary | valid | `CC0-1.0` |
+| `diversity/document/pdf-corrupt-xref.pdf` | document | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/document/txt-encoding-utf16le-bom.txt` | document | encoding | valid | `CC0-1.0` |
+| `diversity/ebook/epub-corrupt-container.epub` | ebook | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/ebook/fb2-boundary-minimal.fb2` | ebook | boundary | valid | `CC0-1.0` |
+| `diversity/ebook/fb2-encoding-windows1251.fb2` | ebook | encoding | valid | `CC0-1.0` |
+| `diversity/ebook/fb2-size-12chapters.fb2` | ebook | size | valid | `CC0-1.0` |
+| `diversity/font/svgfont-boundary-single.svgfont` | font | boundary | valid | `CC0-1.0` |
+| `diversity/font/svgfont-encoding-multiscript.svgfont` | font | encoding | valid | `CC0-1.0` |
+| `diversity/font/svgfont-size-64glyphs.svgfont` | font | size | valid | `CC0-1.0` |
+| `diversity/font/ttf-corrupt-sfnt.ttf` | font | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/image/png-boundary-1x1.png` | image | boundary | valid | `CC0-1.0` |
+| `diversity/image/png-corrupt-ihdr.png` | image | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/image/png-encoding-16bit-rgba.png` | image | encoding | valid | `CC0-1.0` |
+| `diversity/image/png-size-256x256.png` | image | size | valid | `CC0-1.0` |
+| `diversity/presentation/pptx-boundary-blank.pptx` | presentation | boundary | valid | `CC0-1.0` |
+| `diversity/presentation/pptx-corrupt-package.pptx` | presentation | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/presentation/pptx-encoding-intl.pptx` | presentation | encoding | valid | `CC0-1.0` |
+| `diversity/presentation/pptx-size-5slides.pptx` | presentation | size | valid | `CC0-1.0` |
+| `diversity/spreadsheet/slk-boundary-1cell.slk` | spreadsheet | boundary | valid | `CC0-1.0` |
+| `diversity/spreadsheet/slk-encoding-utf8-bom.slk` | spreadsheet | encoding | valid | `CC0-1.0` |
+| `diversity/spreadsheet/slk-size-200rows.slk` | spreadsheet | size | valid | `CC0-1.0` |
+| `diversity/spreadsheet/xlsx-corrupt-zip.xlsx` | spreadsheet | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/subtitle/srt-encoding-bom-intl.srt` | subtitle | encoding | valid | `CC0-1.0` |
+| `diversity/subtitle/srt-size-200cues.srt` | subtitle | size | valid | `CC0-1.0` |
+| `diversity/subtitle/vtt-boundary-1ms.vtt` | subtitle | boundary | valid | `CC0-1.0` |
+| `diversity/subtitle/vtt-corrupt-header.vtt` | subtitle | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/vector/svg-boundary-1x1.svg` | vector | boundary | valid | `CC0-1.0` |
+| `diversity/vector/svg-corrupt-xml.svg` | vector | corrupt | typed-error (400/415/422) | `CC0-1.0` |
+| `diversity/vector/svg-encoding-bom-cdata.svg` | vector | encoding | valid | `CC0-1.0` |
+| `diversity/vector/svg-size-200primitives.svg` | vector | size | valid | `CC0-1.0` |
+| `diversity/video/avi-boundary-1frame.avi` | video | boundary | valid | `CC0-1.0` |
+| `diversity/video/avi-encoding-bgra32.avi` | video | encoding | valid | `CC0-1.0` |
+| `diversity/video/avi-size-15frames.avi` | video | size | valid | `CC0-1.0` |
+| `diversity/video/mp4-corrupt-moov.mp4` | video | corrupt | typed-error (400/415/422) | `CC0-1.0` |

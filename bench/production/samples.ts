@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getFormatByExtension } from '../../src/lib/registry';
+import type { DiversityAxis, DiversityExpectation, DiversityManifest } from '../corpus/diversity';
 import { ToolRunError } from '../errors';
 import { ensureCached } from '../realworld/fetch';
 import { runTool } from '../tools';
@@ -28,6 +29,35 @@ export interface SampleCandidate extends SampleRef {
   path?: string;
 }
 
+export interface DiversitySampleSpec {
+  id: string;
+  category: string;
+  source: string;
+  target: string;
+  axis: DiversityAxis;
+  expectOutcome: DiversityExpectation;
+  expectedHttpStatuses?: number[];
+  bytes: number;
+  path: string;
+}
+
+const CORPUS_DIR = path.join(REPO_ROOT, 'bench', 'corpus');
+
+/** Diversity corpus fixtures (size, encoding, corrupt, boundary) loaded from bench/corpus/diversity-manifest.json. */
+export function diversityCandidates(manifest: DiversityManifest, corpusDir: string = CORPUS_DIR): DiversitySampleSpec[] {
+  return manifest.entries.map((entry) => ({
+    id: entry.id,
+    category: entry.category,
+    source: entry.format,
+    target: entry.sampleTarget,
+    axis: entry.axis,
+    expectOutcome: entry.expectOutcome,
+    ...(entry.expectedHttpStatuses === undefined ? {} : { expectedHttpStatuses: [...entry.expectedHttpStatuses] }),
+    bytes: entry.bytes,
+    path: path.join(corpusDir, entry.file),
+  }));
+}
+
 /** The registry id of a file name's extension, trying the two-part extensions (`tar.gz`) first; undefined for a name the registry does not know. */
 export function formatOfName(name: string): string | undefined {
   const parts = name.toLowerCase().split('.').slice(1);
@@ -43,15 +73,17 @@ function walk(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
 }
 
-/** The committed files that can stand in for a format, by registry id. */
+/** The committed files that can stand in for a format, by registry id (excludes diversity/ negative & edge fixtures). */
 export function fixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
   const found: SampleCandidate[] = [];
   for (const base of FIXTURE_ROOTS) {
     for (const file of walk(path.join(root, base))) {
+      const rel = path.relative(root, file).split(path.sep).join('/');
+      if (rel.startsWith('bench/corpus/diversity/')) continue;
       const name = path.basename(file);
       const format = NOT_A_SAMPLE.test(name) ? undefined : formatOfName(name);
       if (format === undefined) continue;
-      found.push({ id: path.relative(root, file).split(path.sep).join('/'), origin: 'fixture', bytes: fs.statSync(file).size, format, emptyInput: false, path: file });
+      found.push({ id: rel, origin: 'fixture', bytes: fs.statSync(file).size, format, emptyInput: false, path: file });
     }
   }
   return found;

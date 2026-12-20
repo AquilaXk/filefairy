@@ -14,6 +14,7 @@
  */
 import { median } from '../stats';
 import { MAX_UNAVAILABLE_FILES, MAX_UNAVAILABLE_SHARE } from '../realworld/report';
+import { isExpectedTypedError } from './classify';
 import { BASELINE_SCHEMA, MIN_PAIRS_PER_FAMILY, PASS_RATE_TOLERANCE, QUALITY_TOLERANCE, SLOWDOWN_FACTOR, SLOWDOWN_SLACK_MS } from './config';
 import type { JobRecord, Quality, RunReport, Verdict } from './types';
 
@@ -73,10 +74,10 @@ function summariseFamilies(pairs: Record<string, BaselinePair>): Record<string, 
   );
 }
 
-/** The baseline after `report`: pairs it ran take their new state, the others keep the old one. */
+/** The baseline after `report`: pairs it ran take their new state, the others keep the old one (diversity fixtures never pollute the baseline). */
 export function updateBaseline(previous: Baseline, report: RunReport): Baseline {
   const pairs: Record<string, BaselinePair> = { ...previous.pairs };
-  for (const job of report.jobs.filter(counted)) {
+  for (const job of report.jobs.filter((entry) => entry.input.origin !== 'diversity' && counted(entry))) {
     const before = pairs[job.pair];
     const samples = job.verdict === 'ok' && job.timing !== null ? [...(before?.samplesMs ?? []), Math.round(job.timing.convertMs)].slice(-BASELINE_SAMPLES) : (before?.samplesMs ?? []);
     pairs[job.pair] = { verdict: job.verdict, family: job.family, samplesMs: samples, quality: job.verdict === 'ok' ? job.quality : null };
@@ -85,7 +86,7 @@ export function updateBaseline(previous: Baseline, report: RunReport): Baseline 
   return { schema: BASELINE_SCHEMA, commit: report.commit, updatedAt: report.startedAt, pairs: sorted, families: summariseFamilies(sorted) };
 }
 
-export type FailureKind = 'regression' | 'slower' | 'quality' | 'pass-rate' | 'incomplete' | 'samples';
+export type FailureKind = 'regression' | 'slower' | 'quality' | 'pass-rate' | 'incomplete' | 'samples' | 'diversity';
 
 export interface GateFailure {
   kind: FailureKind;
@@ -158,12 +159,45 @@ function checkFamily(family: string, jobs: JobRecord[], baseline: Baseline): { o
   return { outcome, failures };
 }
 
+function checkDiversityJob(job: JobRecord): GateFailure[] {
+  if (!counted(job)) return [];
+  const subject = `${job.pair} [${job.input.id}]`;
+  if (job.input.expectOutcome === 'typed-error') {
+    if (isExpectedTypedError(job)) return [];
+    const expected = job.input.expectedHttpStatuses?.join('/') ?? '400/413/415/422';
+    return [
+      {
+        kind: 'diversity',
+        subject,
+        message: `corrupt fixture expected a typed ${expected} refusal, got ${job.verdict}${job.httpStatus === null ? '' : ` (HTTP ${job.httpStatus})`}: ${job.detail ?? ''}`.trim(),
+      },
+    ];
+  }
+  if (job.verdict !== 'ok') {
+    return [
+      {
+        kind: 'diversity',
+        subject,
+        message: `diversity fixture (${job.input.axis ?? 'unknown'}) expected ok, got ${job.verdict}${job.httpStatus === null ? '' : ` (HTTP ${job.httpStatus})`}: ${job.detail ?? ''}`.trim(),
+      },
+    ];
+  }
+  return [];
+}
+
 export function evaluateGate(report: RunReport, baseline: Baseline): GateResult {
   const bootstrap = Object.keys(baseline.pairs).length === 0;
   const failures: GateFailure[] = [];
   const families: FamilyOutcome[] = [];
   const byFamily = new Map<string, JobRecord[]>();
-  for (const job of report.jobs) byFamily.set(job.family, [...(byFamily.get(job.family) ?? []), job]);
+  const diversityJobs: JobRecord[] = [];
+  for (const job of report.jobs) {
+    if (job.input.origin === 'diversity') {
+      diversityJobs.push(job);
+    } else {
+      byFamily.set(job.family, [...(byFamily.get(job.family) ?? []), job]);
+    }
+  }
   for (const [family, jobs] of [...byFamily].sort(([a], [b]) => a.localeCompare(b))) {
     if (bootstrap) {
       families.push({ family, pairs: jobs.length, ...familyStats(jobs), medianRatio: null });
@@ -174,6 +208,7 @@ export function evaluateGate(report: RunReport, baseline: Baseline): GateResult 
     families.push(checked.outcome);
     failures.push(...checked.failures);
   }
+  for (const job of diversityJobs) failures.push(...checkDiversityJob(job));
   if (report.stopped !== null) failures.push({ kind: 'incomplete', subject: report.stopped.reason, message: report.stopped.message });
   else if (report.notRun.length > 0) failures.push({ kind: 'incomplete', subject: 'not-run', message: `${report.notRun.length} planned pairs did not run` });
   const bound = sampleBound(report.unreachableFormats.length, report.sourceFormats);

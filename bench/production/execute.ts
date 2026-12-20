@@ -7,7 +7,7 @@
  */
 import fs from 'node:fs';
 import { SYNC_CONVERSION_MAX_BYTES } from '../../src/lib/api/file-size-limit';
-import { baseCredits } from '../../src/lib/billing/credits';
+import { baseCredits, minuteSurcharge } from '../../src/lib/billing/credits';
 import { JOB_POLL_INTERVAL_MS, JOB_POLL_TIMEOUT_MS, MAX_BUSY_RETRIES } from './config';
 import { type ProbeClient, type Reply, TransportError } from './client';
 import { type Governor, systemClock, type Clock } from './protect';
@@ -82,23 +82,36 @@ function storedOf(body: Record<string, unknown> | null): Stored | null {
 }
 
 /** Sends the upload, waiting out a 429 or a 503 as often as MAX_BUSY_RETRIES allows. Returns the final reply and how many requests it took. */
-async function sendUpload(job: PlannedJob, bytes: Buffer, async: boolean, deps: ExecuteDeps): Promise<{ reply: Reply | null; failure?: string; attempts: number }> {
+async function sendUpload(
+  job: PlannedJob,
+  bytes: Buffer,
+  async: boolean,
+  cost: number,
+  deps: ExecuteDeps
+): Promise<{ reply: Reply | null; failure?: string; attempts: number; reserved: boolean }> {
   const { client, governor } = deps;
-  for (let attempts = 1; ; attempts++) {
-    await governor.admit(baseCredits(job.source, job.target));
-    let reply: Reply;
-    try {
-      reply = await client.convert({ bytes, filename: `sample.${job.source}`, sourceFormat: job.source, targetFormat: job.target, respondAsync: async });
-    } catch (error) {
-      if (!(error instanceof TransportError)) throw error;
-      governor.serverFailed(error.message);
-      return { reply: null, failure: error.message, attempts };
+  let reserved = false;
+  try {
+    for (let attempts = 1; ; attempts++) {
+      await governor.admit(cost, { retry: attempts > 1 });
+      if (attempts === 1) reserved = true;
+      let reply: Reply;
+      try {
+        reply = await client.convert({ bytes, filename: `sample.${job.source}`, sourceFormat: job.source, targetFormat: job.target, respondAsync: async });
+      } catch (error) {
+        if (!(error instanceof TransportError)) throw error;
+        governor.serverFailed(error.message);
+        return { reply: null, failure: error.message, attempts, reserved };
+      }
+      if (reply.status === 401 || reply.status === 403) governor.rejectedKey(reply.status);
+      const waits = reply.status === 429 || (reply.status === 503 && !isEngineRefusal(reply));
+      if (!waits) return { reply, attempts, reserved };
+      if (attempts > MAX_BUSY_RETRIES) return { reply, attempts, reserved };
+      governor.busy(reply.status, reply.headers.get('retry-after'), attempts - 1);
     }
-    if (reply.status === 401 || reply.status === 403) governor.rejectedKey(reply.status);
-    const waits = reply.status === 429 || (reply.status === 503 && !isEngineRefusal(reply));
-    if (!waits) return { reply, attempts };
-    if (attempts > MAX_BUSY_RETRIES) return { reply, attempts };
-    governor.busy(reply.status, reply.headers.get('retry-after'), attempts - 1);
+  } catch (error) {
+    if (reserved) governor.settle(cost, false);
+    throw error;
   }
 }
 
@@ -130,30 +143,39 @@ async function awaitJob(jobId: string, deps: ExecuteDeps): Promise<{ stored: Sto
 
 async function convertSample(job: PlannedJob, bytes: Buffer, deps: ExecuteDeps): Promise<Converted> {
   const async = deps.forceAsync || bytes.length > SYNC_CONVERSION_MAX_BYTES;
-  const sent = await sendUpload(job, bytes, async, deps);
-  if (sent.reply === null) return { ok: false, verdict: 'server-error', status: null, detail: sent.failure ?? 'no answer', attempts: sent.attempts, credits: null };
-  const { reply, attempts } = sent;
-  const credits = creditsOf(reply);
-  const fail = (verdict: Verdict, detail: string, status: number | null = reply.status): Converted => ({ ok: false, verdict, status, detail, attempts, credits });
-  if (reply.status === 429) return fail('throttled', describe(reply, deps));
-  if (reply.status >= 500 && !isEngineRefusal(reply)) {
-    deps.governor.serverFailed(`HTTP ${reply.status}`);
-    return fail(verdictOfStatus(reply.status), describe(reply, deps));
+  const cost = baseCredits(job.source, job.target);
+  const sent = await sendUpload(job, bytes, async, cost, deps);
+  let chargedCredits = 0;
+  try {
+    if (sent.reply === null) return { ok: false, verdict: 'server-error', status: null, detail: sent.failure ?? 'no answer', attempts: sent.attempts, credits: null };
+    const { reply, attempts } = sent;
+    const credits = creditsOf(reply);
+    const fail = (verdict: Verdict, detail: string, status: number | null = reply.status): Converted => ({ ok: false, verdict, status, detail, attempts, credits });
+    if (reply.status === 429) return fail('throttled', describe(reply, deps));
+    if (reply.status >= 500 && !isEngineRefusal(reply)) {
+      deps.governor.serverFailed(`HTTP ${reply.status}`);
+      return fail(verdictOfStatus(reply.status), describe(reply, deps));
+    }
+    deps.governor.succeeded(credits);
+    if (reply.status === HTTP_ACCEPTED) {
+      const jobId = parseJson(reply)?.jobId;
+      if (typeof jobId !== 'string') return fail('bad-output', 'the 202 answer names no job');
+      const awaited = await awaitJob(jobId, deps);
+      if (!('stored' in awaited)) return fail(awaited.verdict, awaited.detail, awaited.status);
+      const processingMs = awaited.stored.serverMs ?? awaited.waitedMs;
+      chargedCredits = cost + minuteSurcharge(processingMs);
+      return { ok: true, stored: awaited.stored, timing: { uploadMs: reply.ms, convertMs: awaited.waitedMs }, status: HTTP_ACCEPTED, credits, attempts };
+    }
+    if (isEngineRefusal(reply)) return fail('refused', describe(reply, deps));
+    if (reply.status !== HTTP_OK) return fail(verdictOfStatus(reply.status), describe(reply, deps));
+    const stored = storedOf(parseJson(reply));
+    if (stored === null) return fail('bad-output', 'the answer names no download path');
+    const serverMs = Math.min(stored.serverMs ?? reply.ms, reply.ms);
+    chargedCredits = cost + minuteSurcharge(stored.serverMs ?? reply.ms);
+    return { ok: true, stored, timing: { uploadMs: reply.ms - serverMs, convertMs: serverMs }, status: HTTP_OK, credits, attempts };
+  } finally {
+    if (sent.reserved) deps.governor.settle(cost, chargedCredits);
   }
-  deps.governor.succeeded(credits);
-  if (reply.status === HTTP_ACCEPTED) {
-    const jobId = parseJson(reply)?.jobId;
-    if (typeof jobId !== 'string') return fail('bad-output', 'the 202 answer names no job');
-    const awaited = await awaitJob(jobId, deps);
-    if (!('stored' in awaited)) return fail(awaited.verdict, awaited.detail, awaited.status);
-    return { ok: true, stored: awaited.stored, timing: { uploadMs: reply.ms, convertMs: awaited.waitedMs }, status: HTTP_ACCEPTED, credits, attempts };
-  }
-  if (isEngineRefusal(reply)) return fail('refused', describe(reply, deps));
-  if (reply.status !== HTTP_OK) return fail(verdictOfStatus(reply.status), describe(reply, deps));
-  const stored = storedOf(parseJson(reply));
-  if (stored === null) return fail('bad-output', 'the answer names no download path');
-  const serverMs = Math.min(stored.serverMs ?? reply.ms, reply.ms);
-  return { ok: true, stored, timing: { uploadMs: reply.ms - serverMs, convertMs: serverMs }, status: HTTP_OK, credits, attempts };
 }
 
 async function removeResult(downloadUrl: string, deps: ExecuteDeps): Promise<Deletion> {
@@ -190,6 +212,11 @@ async function readBack(job: PlannedJob, bytes: Buffer, done: Extract<Converted,
   if (downloaded.status === 401 || downloaded.status === 403) deps.governor.rejectedKey(downloaded.status);
   const timing: Timing = { ...done.timing, downloadMs: downloaded.ms, totalMs: done.timing.uploadMs + done.timing.convertMs + downloaded.ms };
   const common = { timing, outputBytes: downloaded.body.length, mimeType: stored.mimeType, deletion };
+  if (job.sample.expectOutcome === 'typed-error') {
+    const expected = job.expectedHttpStatuses?.join('/') ?? '4xx';
+    const problem = `corrupt input accepted with HTTP ${done.status} instead of a typed ${expected} refusal`;
+    return { ...common, verdict: 'bad-output', validation: { problem }, quality: null, detail: problem };
+  }
   if (downloaded.status !== HTTP_OK) return { ...common, verdict: verdictOfStatus(downloaded.status) === 'server-error' ? 'server-error' : 'bad-output', validation: null, quality: null, detail: `download ${describe(downloaded, deps)}` };
   if (stored.size !== null && stored.size !== downloaded.body.length) {
     return { ...common, verdict: 'bad-output', validation: { problem: `the download is ${downloaded.body.length} bytes, the answer said ${stored.size}` }, quality: null };

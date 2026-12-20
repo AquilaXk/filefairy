@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>prose</genre><author><first-name>Иван</first-name><last-name>Тестов</last-name></author><book-title>Проверка кодировки</book-title><lang>ru</lang></title-info></description><body><section><title><p>Глава первая</p></title><p>Текст книги в кодировке Windows-1251 для проверки конвертера.</p></section></body></FictionBook>

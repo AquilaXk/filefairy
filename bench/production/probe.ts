@@ -7,8 +7,8 @@ import { type ProbeMode, REPORT_SCHEMA, SAMPLE_CANDIDATES } from './config';
 import type { ProbeClient } from './client';
 import { executeJob } from './execute';
 import { Governor, runLimited, type StopRun, type Clock } from './protect';
-import { indexCandidates, loadSample, needsSoundCheck, type LoadedSample, type SampleCandidate } from './samples';
-import { CatalogueError, type CatalogueFormat, familyOf, parseCatalogue, selectPairs, splitPair } from './select';
+import { indexCandidates, loadSample, needsSoundCheck, type DiversitySampleSpec, type LoadedSample, type SampleCandidate } from './samples';
+import { advertisedPairs, CatalogueError, type CatalogueFormat, familyOf, pairName, parseCatalogue, selectPairs, splitPair } from './select';
 import type { JobRecord, PlannedJob, RunReport, UnavailableSample } from './types';
 import type { ProbeTools } from './validate';
 
@@ -22,6 +22,10 @@ export interface ProbeOptions {
   forceAsync: boolean;
   cacheDir: string;
   creditReserve: number;
+  /** Optional hard ceiling on cumulative credits spent during one run. */
+  creditBudget?: number;
+  /** When true, appends the diversity corpus fixtures (size, encoding, corrupt, boundary) to the run. */
+  includeDiversity?: boolean;
   timeCapMs: number;
   pollIntervalMs?: number;
 }
@@ -30,6 +34,8 @@ export interface ProbeDeps {
   client: ProbeClient;
   tools: ProbeTools;
   candidates: readonly SampleCandidate[];
+  /** Optional diversity corpus fixtures used when `options.includeDiversity` is true. */
+  diversity?: readonly DiversitySampleSpec[];
   commit: string;
   clock?: Clock;
   log?: (line: string) => void;
@@ -102,6 +108,48 @@ async function resolveSamples(pairs: readonly string[], options: ProbeOptions, d
   return { jobs, files, noSample, unavailable, unreachableFormats, sourceFormats: withCandidates.size };
 }
 
+function resolveDiversityJobs(
+  catalogue: readonly CatalogueFormat[],
+  specs: readonly DiversitySampleSpec[],
+  filter: { allowedPairs?: ReadonlySet<string>; limit?: number }
+): { jobs: PlannedJob[]; files: Map<string, string>; unavailable: UnavailableSample[] } {
+  const advertised = new Set(advertisedPairs(catalogue));
+  const jobs: PlannedJob[] = [];
+  const files = new Map<string, string>();
+  const unavailable: UnavailableSample[] = [];
+  for (const spec of specs) {
+    if (filter.limit !== undefined && jobs.length >= filter.limit) break;
+    const pair = pairName(spec.source, spec.target);
+    if (!advertised.has(pair)) continue;
+    if (filter.allowedPairs !== undefined && !filter.allowedPairs.has(pair)) continue;
+    try {
+      fs.accessSync(spec.path, fs.constants.R_OK);
+    } catch (error) {
+      unavailable.push({ file: spec.id, reason: error instanceof Error ? error.message : String(error) });
+      continue;
+    }
+    const key = `${pair}#${spec.id}`;
+    files.set(key, spec.path);
+    const expectedStatuses = spec.expectedHttpStatuses === undefined ? undefined : [...spec.expectedHttpStatuses];
+    jobs.push({
+      pair,
+      source: spec.source,
+      target: spec.target,
+      emptyInput: false,
+      ...(expectedStatuses === undefined ? {} : { expectedHttpStatuses: expectedStatuses }),
+      sample: {
+        id: spec.id,
+        origin: 'diversity',
+        bytes: spec.bytes,
+        axis: spec.axis,
+        expectOutcome: spec.expectOutcome,
+        ...(expectedStatuses === undefined ? {} : { expectedHttpStatuses: expectedStatuses }),
+      },
+    });
+  }
+  return { jobs, files, unavailable };
+}
+
 /** Runs the probe against the service `deps.client` points at and returns the report; the gate is judged by the caller. */
 export async function runProbe(options: ProbeOptions, deps: ProbeDeps): Promise<RunReport> {
   const log = deps.log ?? (() => undefined);
@@ -110,11 +158,24 @@ export async function runProbe(options: ProbeOptions, deps: ProbeDeps): Promise<
   const selection = selectPairs(catalogue, { mode: options.mode, pairs: options.pairs, limit: options.limit });
   const categoryOf = (format: string): string => catalogue.find((entry) => entry.id === format)?.category ?? 'unknown';
   const resolved = await resolveSamples(selection.pairs, options, deps, categoryOf);
-  log(`${resolved.jobs.length} jobs planned of ${selection.pairs.length} pairs (${resolved.noSample.length} without a sample), concurrency ${options.concurrency}`);
+  const diversity =
+    options.includeDiversity === true && deps.diversity !== undefined && deps.diversity.length > 0
+      ? resolveDiversityJobs(catalogue, deps.diversity, {
+          allowedPairs: options.pairs === undefined ? undefined : new Set(selection.pairs),
+          limit: options.limit,
+        })
+      : { jobs: [], files: new Map<string, string>(), unavailable: [] };
+  const allJobs = [...resolved.jobs, ...diversity.jobs];
+  const fileFor = (job: PlannedJob): string =>
+    job.sample.origin === 'diversity' ? diversity.files.get(`${job.pair}#${job.sample.id}`)! : resolved.files.get(job.pair)!;
+  log(
+    `${allJobs.length} jobs planned (${resolved.jobs.length} standard of ${selection.pairs.length} pairs, ${diversity.jobs.length} diversity, ${resolved.noSample.length} without a sample), concurrency ${options.concurrency}${options.creditBudget === undefined ? '' : `, credit budget ${options.creditBudget}`}`
+  );
 
   const governor = new Governor({
     timeCapMs: options.timeCapMs,
     creditReserve: options.creditReserve,
+    creditBudget: options.creditBudget,
     healthy: async () => {
       try {
         return (await deps.client.health()).status === HTTP_OK;
@@ -126,8 +187,8 @@ export async function runProbe(options: ProbeOptions, deps: ProbeDeps): Promise<
   });
   const started = performance.now();
   let done = 0;
-  const { results, rest } = await runLimited(resolved.jobs, options.concurrency, async (job): Promise<JobRecord> => {
-    const record = await executeJob(job, fs.readFileSync(resolved.files.get(job.pair)!), {
+  const { results, rest } = await runLimited(allJobs, options.concurrency, async (job): Promise<JobRecord> => {
+    const record = await executeJob(job, fs.readFileSync(fileFor(job)), {
       client: deps.client,
       governor,
       tools: deps.tools,
@@ -138,7 +199,8 @@ export async function runProbe(options: ProbeOptions, deps: ProbeDeps): Promise<
       pollIntervalMs: options.pollIntervalMs,
     });
     done += 1;
-    log(`[${done}/${resolved.jobs.length}] ${record.pair} ${record.verdict}${record.timing === null ? '' : ` ${Math.round(record.timing.convertMs)} ms`}${record.detail === undefined ? '' : `: ${record.detail}`}`);
+    const tag = job.sample.axis === undefined ? '' : ` [${job.sample.axis}]`;
+    log(`[${done}/${allJobs.length}] ${record.pair}${tag} ${record.verdict}${record.timing === null ? '' : ` ${Math.round(record.timing.convertMs)} ms`}${record.detail === undefined ? '' : `: ${record.detail}`}`);
     return record;
   });
   const stop: StopRun | null = governor.stop;
@@ -149,13 +211,15 @@ export async function runProbe(options: ProbeOptions, deps: ProbeDeps): Promise<
     commit: deps.commit,
     startedAt: startedAt.toISOString(),
     elapsedMs: Math.round(performance.now() - started),
-    planned: resolved.jobs.length,
-    notRun: rest.map((job) => job.pair),
+    creditsSpent: governor.creditsSpent,
+    ...(options.creditBudget === undefined ? {} : { creditBudget: options.creditBudget }),
+    planned: allJobs.length,
+    notRun: rest.map((job) => (job.sample.origin === 'diversity' ? `${job.pair}#${job.sample.id}` : job.pair)),
     notAdvertised: selection.notAdvertised,
     noSample: resolved.noSample,
     sourceFormats: resolved.sourceFormats,
     unreachableFormats: resolved.unreachableFormats,
-    unavailable: resolved.unavailable,
+    unavailable: [...resolved.unavailable, ...diversity.unavailable],
     stopped: stop === null ? null : { reason: stop.reason, message: stop.message },
     tools: Object.fromEntries(Object.entries(deps.tools).map(([name, file]) => [name, file === '' ? 'missing' : file])),
     jobs: results,

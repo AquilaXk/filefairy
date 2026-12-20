@@ -35,6 +35,8 @@ export const systemClock: Clock = { now: () => Date.now(), sleep: (ms) => new Pr
 export interface GovernorOptions {
   timeCapMs: number;
   creditReserve: number;
+  /** Optional hard ceiling on cumulative credits spent in one run. */
+  creditBudget?: number;
   /** Whether the service's readiness route answers healthy. */
   healthy: () => Promise<boolean>;
   clock?: Clock;
@@ -47,6 +49,8 @@ export class Governor {
   private consecutive5xx = 0;
   private jobsSinceHealth = HEALTH_EVERY_JOBS;
   private credits: number | null = null;
+  private spentCredits = 0;
+  private pendingCredits = 0;
   private checking: Promise<void> | null = null;
   private stopped: StopRun | null = null;
 
@@ -59,18 +63,46 @@ export class Governor {
     return this.stopped;
   }
 
+  /** Cumulative credits spent by settled billable jobs in this run. */
+  get creditsSpent(): number {
+    return this.spentCredits;
+  }
+
   /** Waits until a job may start, or throws StopRun. `cost` is the credits the job will take. */
-  async admit(cost: number): Promise<void> {
+  async admit(cost: number, options?: { retry?: boolean }): Promise<void> {
     this.throwIfStopped();
     if (this.clock.now() - this.startedAt >= this.options.timeCapMs) this.halt('time-cap', `the time cap of ${Math.round(this.options.timeCapMs / 60_000)} min is spent`);
     if (this.credits !== null && this.credits < this.options.creditReserve + cost) {
       this.halt('credits', `${this.credits} credits left, below the reserve of ${this.options.creditReserve} plus the ${cost} of the next job`);
     }
-    const wait = this.blockedUntil - this.clock.now();
-    if (wait > 0) await this.clock.sleep(wait);
-    if (this.jobsSinceHealth >= HEALTH_EVERY_JOBS) await this.checkHealth();
-    this.jobsSinceHealth += 1;
-    this.throwIfStopped();
+    const reserveNow = options?.retry !== true;
+    if (reserveNow && this.options.creditBudget !== undefined && this.spentCredits + this.pendingCredits + cost > this.options.creditBudget) {
+      this.halt(
+        'credit-budget',
+        `spending ${cost} credits would exceed the run budget of ${this.options.creditBudget} (spent ${this.spentCredits}, in-flight ${this.pendingCredits})`
+      );
+    }
+    if (reserveNow) this.pendingCredits += cost;
+    try {
+      const wait = this.blockedUntil - this.clock.now();
+      if (wait > 0) await this.clock.sleep(wait);
+      if (this.jobsSinceHealth >= HEALTH_EVERY_JOBS) await this.checkHealth();
+      this.jobsSinceHealth += 1;
+      this.throwIfStopped();
+    } catch (error) {
+      if (reserveNow) this.pendingCredits = Math.max(0, this.pendingCredits - cost);
+      throw error;
+    }
+  }
+
+  /** Releases a job's in-flight credit reservation and adds its settled spend (boolean or explicit credit count including surcharges). */
+  settle(reserved: number, charged: boolean | number): void {
+    this.pendingCredits = Math.max(0, this.pendingCredits - reserved);
+    if (typeof charged === 'number') {
+      if (Number.isFinite(charged) && charged > 0) this.spentCredits += charged;
+    } else if (charged) {
+      this.spentCredits += reserved;
+    }
   }
 
   /** Records a finished request that was not a 5xx; `creditsRemaining` is what the account reported, when it did. */

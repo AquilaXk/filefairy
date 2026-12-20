@@ -646,6 +646,7 @@ Security
 595. [A JSON or YAML array or scalar asked for TOML is refused with the value kind named, not wrapped under an invented key](#595-a-json-or-yaml-array-or-scalar-asked-for-toml-is-refused-with-the-value-kind-named-not-wrapped-under-an-invented-key)
 596. [Presentation Markdown falls back to the in-process slide text when the rendered PDF carries no words](#596-presentation-markdown-falls-back-to-the-in-process-slide-text-when-the-rendered-pdf-carries-no-words)
 597. [Write DWFx (ECMA-388 OpenXPS OPC) and DWF 6 ePlot packages in process for all 2D CAD sources](#597-write-dwfx-ecma-388-openxps-opc-and-dwf-6-eplot-packages-in-process-for-all-2d-cad-sources)
+598. [Add four-axis diversity corpus fixtures, post-deploy full QA trigger, per-run credit budget cap, and failure auto-classification](#598-add-four-axis-diversity-corpus-fixtures-post-deploy-full-qa-trigger-per-run-credit-budget-cap-and-failure-auto-classification)
 
 ---
 
@@ -17408,3 +17409,27 @@ Security
   - **Rasterizing drawings into image-only DWFx pages**: loses vector sharpness, text searchability, and CAD geometry fidelity.
 - **Verified by**: `tests/cad-dwf-writer.test.ts`, `tests/cad-dwf.test.ts`, `tests/cad-metafile-registry.test.ts`, `tests/readme-registry-drift.test.ts`, `tests/parity-audit.test.ts`, `tests/ci-conformance-parts.test.ts`, `tests/realpage-compress-edge-og.test.ts`, `npm run guard:policy-decisions`, `npm run sdk:check`, `npm run check`, and `npm run ci:local-check`.
 - **Revisit when**: DWFx 3D (`eModel` / W3D) export or binary W2D compression for very large plots becomes required.
+
+---
+
+## 598. Add four-axis diversity corpus fixtures, post-deploy full QA trigger, per-run credit budget cap, and failure auto-classification
+
+- **Status**: Implemented, decided 2026-12-20 (QA request: close the single-sample-per-format and manual-execution gaps after full-catalogue QA passed all advertised pairs).
+- **Decision**:
+  1. **Four-axis diversity corpus (`bench/corpus/diversity.ts`, `bench/corpus/generate-diversity.ts`, `bench/corpus/diversity-manifest.json`)**: Commit 52 deterministic pure-Node.js fixtures (`CC0-1.0`, ~216 KiB total, keeping `bench/corpus/manifest.json` under the 5 MiB budget) covering all 13 format categories across four axes: `size`, `encoding`, `corrupt` (`expectOutcome: 'typed-error'`, expecting explicit 4xx statuses from `400/413/415/422`), and `boundary`. Parse the manifest fail-closed with byte (2 MiB) and entry (2,000) ceilings, path traversal checks, and SHA-256 verification. Exclude `bench/corpus/diversity/` from default valid `fixtureCandidates()` so corrupt fixtures never stand in as standard samples.
+  2. **Post-deploy and weekly full QA automation (`.github/workflows/production-probe.yml`)**: Add a `workflow_run` trigger on `Deploy to the OCI host` (`types: [completed]`, `branches: [main]`). Run the full advertised catalogue plus `--include-diversity` when `workflow_run` follows a successful `workflow_dispatch` deployment (skipping `push` image builds and failed/cancelled deploys without consuming credits), in addition to the existing Sunday weekly and daily schedules.
+  3. **Per-run credit budget ceiling (`bench/production/protect.ts`, `config.ts`, `args.ts`, `execute.ts`)**: Enforce an explicit cumulative per-run spend cap (`--credit-budget`, defaults `120` daily and `4000` weekly/manual, overridable via `vars.PROD_PROBE_CREDIT_BUDGET`) with race-free in-flight reservation and retry-safe settlement (including `minuteSurcharge` for conversions over 60 s) alongside the existing account `creditReserve`. Exceeding the cap halts the run cleanly with `StopReason = 'credit-budget'`.
+  4. **Failure auto-classification report artifact (`bench/production/classify.ts`, `gate.ts`, `run.ts`)**: Classify every job into deterministic root-cause classes (`corrupt-input-accepted`, `corrupt-input-crashed`, `server-crash`, `infra-timeout`, `infra-network`, `engine-unavailable`, `output-invalid`, `unexpected-refusal`, `infra-rate-limit`, `expected-typed-error`), cluster actionable failures by normalized error signature, isolate diversity jobs from `baseline.json` while gating diversity violations (`kind: 'diversity'`), and write `probe-results/failure-classification.json` and `probe-results/failure-classification.md` (uploaded in the run artifact and appended to `$GITHUB_STEP_SUMMARY`).
+- **Why**:
+  - Passing all advertised pairs on one happy-path sample per format does not catch charset/BOM/bit-depth regressions, minimal-dimension edge cases, or corrupt inputs that crash workers or slip through as HTTP 200.
+  - Relying solely on manual QA runs or an account-level credit reserve leaves post-deploy regressions undetected until Sunday and allows a runaway run to burn an account with a large credit balance.
+  - Flat tables of thousands of pair rows slow down triage when one upstream engine or timeout breaks dozens of pairs at once.
+- **Trade-offs**:
+  - Adding 52 committed fixtures uses ~216 KiB of the 5 MiB `bench/corpus` budget; larger multi-megabyte real-world variants stay in the un-committed `bench/realworld/manifest.json` cache.
+  - A successful production deploy now consumes up to the configured weekly credit budget (default 4,000, ~3,300 actual credits for all pairs + diversity fixtures) unless `vars.PROD_PROBE_CREDIT_BUDGET` lowers the ceiling.
+- **Alternatives rejected**:
+  - **Mixing corrupt fixtures into `fixtureCandidates()`**: would corrupt baseline runs by substituting malformed files for valid source samples.
+  - **Adding a second workflow file**: would duplicate runner setup, secret handling, and concurrency locking against the shared QA credit account.
+  - **Charging credits on every retry attempt**: would double-count 429/503 retries against the per-run budget even though only completed conversions spend credits.
+- **Verified by**: `tests/qa-diversity-automation.test.ts`, `tests/bench-corpus.test.ts`, `tests/production-probe-protect.test.ts`, `tests/production-probe-gate.test.ts`, `tests/production-probe-run.test.ts`, `tests/production-probe-select.test.ts`, `tests/ci-workflows.test.ts`, `npm run guard:policy-decisions`, `npm run sdk:check`, and `npm run ci:local-check`.
+- **Revisit when**: the catalogue exceeds 4,000 base credits per full run or post-deploy full QA needs sharding across multiple accounts to fit under the 150-minute wall-clock cap.

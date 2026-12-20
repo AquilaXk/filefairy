@@ -39,6 +39,8 @@ export const HEALTH_BACKOFF_START_MS = 30_000;
 export const HEALTH_BACKOFF_TRIES = 4;
 /** The run stops, as not finished, when the credits left are below this reserve plus the next job's cost. */
 export const DEFAULT_CREDIT_RESERVE = 50;
+/** Hard ceiling on cumulative credits a single run may spend, regardless of how many credits remain on the account. */
+export const DEFAULT_CREDIT_BUDGET: Readonly<Record<ProbeMode, number>> = { daily: 120, weekly: 4_000, manual: 4_000 };
 
 /** Daily set: format categories with 4 to 6 pairs each (pairs.ts); about 50 to 80 jobs. */
 export const DAILY_MIN_PAIRS = 50;
@@ -57,3 +59,4 @@ export const QUALITY_TOLERANCE: Readonly<Record<string, number>> = { ssim: 0.02,
 
 export const REPORT_SCHEMA = 1;
 export const BASELINE_SCHEMA = 1;
+export const CLASSIFICATION_SCHEMA = 1;

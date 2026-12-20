@@ -2,7 +2,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { ArgumentError, flag, positiveInt } from '../realworld/cli';
-import { DEFAULT_CONCURRENCY, DEFAULT_CREDIT_RESERVE, MAX_IN_FLIGHT, PRODUCTION_BASE_URL, type ProbeMode, TIME_CAP_MS } from './config';
+import { DEFAULT_CONCURRENCY, DEFAULT_CREDIT_BUDGET, DEFAULT_CREDIT_RESERVE, MAX_IN_FLIGHT, PRODUCTION_BASE_URL, type ProbeMode, TIME_CAP_MS } from './config';
 import type { ProbeOptions } from './probe';
 import { parsePairList } from './select';
 
@@ -33,12 +33,14 @@ export function parseCommand(args: string[]): ProbeCommand {
   const forceAsync = args.includes('--async');
   const update = args.includes('--update-baseline');
   const strict = args.includes('--strict-tools');
-  const rest = args.filter((arg) => !['--async', '--update-baseline', '--strict-tools'].includes(arg));
+  const includeDiversity = args.includes('--include-diversity');
+  const rest = args.filter((arg) => !['--async', '--update-baseline', '--strict-tools', '--include-diversity'].includes(arg));
   const baseUrl = flag(rest, '--base-url') ?? PRODUCTION_BASE_URL;
   const out = flag(rest, '--out') ?? 'probe-results';
   const baselineFile = flag(rest, '--baseline') ?? DEFAULT_BASELINE;
   const cacheDir = flag(rest, '--cache') ?? process.env.REALWORLD_CACHE ?? DEFAULT_CACHE;
   const creditReserve = positiveInt(flag(rest, '--credit-reserve'), DEFAULT_CREDIT_RESERVE, '--credit-reserve');
+  const creditBudget = positiveInt(flag(rest, '--credit-budget'), DEFAULT_CREDIT_BUDGET[mode], '--credit-budget');
   if (rest.length > 0) throw new ArgumentError(`unknown arguments: ${rest.join(' ')}`);
   const options: ProbeOptions = {
     mode,
@@ -48,6 +50,8 @@ export function parseCommand(args: string[]): ProbeCommand {
     forceAsync,
     cacheDir,
     creditReserve,
+    creditBudget,
+    includeDiversity,
     timeCapMs: TIME_CAP_MS[mode],
   };
   return { options, baseUrl, out, baselineFile, update, strict };

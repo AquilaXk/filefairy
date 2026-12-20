@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
+import { generateDiversityCorpus } from './generate-diversity';
 import { makeBook, makeTable } from './generate-text';
 
 const CORPUS_DIR = __dirname;
@@ -249,6 +250,9 @@ const STEPS: Readonly<Record<string, () => void | Promise<void>>> = {
   records: makeRecords,
   table: () => makeTable(CORPUS_DIR),
   book: () => makeBook(CORPUS_DIR),
+  diversity: () => {
+    generateDiversityCorpus();
+  },
   assets: makeAssets,
 };
 

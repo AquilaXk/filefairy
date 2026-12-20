@@ -5,17 +5,25 @@ name: Production probe
 # (docs/policy-decisions.md, entry 516). Nothing here deploys or changes the service: it is a client, like any API user.
 #
 #   - Every day at 19:13 UTC (04:13 KST): the daily set, 4 to 6 pairs for each of the 13 format categories, one request at a time.
-#   - Every Sunday at 17:41 UTC (Monday 02:41 KST): every pair the production catalogue advertises, one sample input per source
-#     format, two requests at a time at most.
+#   - Every Sunday at 17:41 UTC (Monday 02:41 KST): every pair the production catalogue advertises plus the 52-fixture diversity
+#     corpus (size, encoding, corrupt typed-error, boundary axes), two requests at a time at most.
+#   - After a successful production deployment (`Deploy to the OCI host` via `workflow_dispatch`): runs the full weekly + diversity
+#     suite automatically (push image builds and failed/cancelled deploys are skipped without spending credits).
 #   - By hand: the mode, and for a trial a list of pairs and a limit.
 #
 # The run protects the service (bench/production/protect.ts): never more than 2 requests in flight, a pause for each Retry-After of a
 # 429 or 503, a readiness check with a doubling wait, a stop after 5 answers of 5xx in a row, a stop when the credits fall to a
-# reserve, and a time cap. Without the secret EASYCONVERT_PROD_PROBE_API_KEY the run is skipped with a notice, not failed.
+# reserve, a hard per-run credit spend budget (`--credit-budget`), and a time cap. Every run writes both the raw probe report and an
+# automatic failure classification artifact (`failure-classification.json` / `.md`). Without the secret
+# EASYCONVERT_PROD_PROBE_API_KEY the run is skipped with a notice, not failed.
 on:
   schedule:
     - cron: '13 19 * * *'
     - cron: '41 17 * * 0'
+  workflow_run:
+    workflows: ['Deploy to the OCI host']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       mode:
@@ -43,6 +51,9 @@ concurrency:
 env:
   # The schedule entry that starts the weekly run.
   WEEKLY_CRON: '41 17 * * 0'
+  # Hard per-run credit spend caps enforced by Governor (bench/production/config.ts); overridable via vars.PROD_PROBE_CREDIT_BUDGET.
+  DAILY_CREDIT_BUDGET: '120'
+  WEEKLY_CREDIT_BUDGET: '4000'
 
 jobs:
   probe:
@@ -56,9 +67,17 @@ jobs:
           EVENT: ${{ github.event_name }}
           SCHEDULE: ${{ github.event.schedule }}
           INPUT_MODE: ${{ inputs.mode }}
+          WORKFLOW_RUN_EVENT: ${{ github.event.workflow_run.event }}
+          WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           if [ "$EVENT" = "workflow_dispatch" ]; then
             mode="$INPUT_MODE"
+          elif [ "$EVENT" = "workflow_run" ]; then
+            if [ "$WORKFLOW_RUN_EVENT" = "workflow_dispatch" ] && [ "$WORKFLOW_RUN_CONCLUSION" = "success" ]; then
+              mode=weekly
+            else
+              mode=skip
+            fi
           elif [ "$SCHEDULE" = "$WEEKLY_CRON" ]; then
             mode=weekly
           else
@@ -71,8 +90,14 @@ jobs:
         id: key
         env:
           EASYCONVERT_PROD_PROBE_API_KEY: ${{ secrets.EASYCONVERT_PROD_PROBE_API_KEY }}
+          MODE: ${{ steps.plan.outputs.mode }}
         run: |
-          if [ -z "$EASYCONVERT_PROD_PROBE_API_KEY" ]; then
+          if [ "$MODE" = "skip" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Production probe skipped::Upstream deploy workflow run was not a successful workflow_dispatch deploy."
+            echo "## Production probe skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "The upstream \`Deploy to the OCI host\` run was not a successful \`workflow_dispatch\` deployment, so nothing was converted." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -z "$EASYCONVERT_PROD_PROBE_API_KEY" ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=Production probe skipped::The secret EASYCONVERT_PROD_PROBE_API_KEY is not set, so nothing was converted."
             echo "## Production probe skipped" >> "$GITHUB_STEP_SUMMARY"
@@ -119,11 +144,19 @@ jobs:
           MODE: ${{ steps.plan.outputs.mode }}
           INPUT_PAIRS: ${{ inputs.pairs }}
           INPUT_LIMIT: ${{ inputs.limit }}
+          OVERRIDE_CREDIT_BUDGET: ${{ vars.PROD_PROBE_CREDIT_BUDGET }}
         run: |
           args=(--strict-tools --out probe-results)
           if [ -n "$INPUT_PAIRS" ]; then args+=(--pairs "$INPUT_PAIRS"); fi
           if [ -n "$INPUT_LIMIT" ]; then args+=(--limit "$INPUT_LIMIT"); fi
           if [ -z "$INPUT_PAIRS" ]; then args+=(--mode "$MODE"); fi
+          if [ "$MODE" = "weekly" ]; then
+            budget="${OVERRIDE_CREDIT_BUDGET:-$WEEKLY_CREDIT_BUDGET}"
+            args+=(--credit-budget "$budget" --include-diversity)
+          else
+            budget="${OVERRIDE_CREDIT_BUDGET:-$DAILY_CREDIT_BUDGET}"
+            args+=(--credit-budget "$budget")
+          fi
           npx tsx bench/production/run.ts "${args[@]}"
 
       - name: Show the report in the job summary
@@ -133,6 +166,10 @@ jobs:
             cat probe-results/production-probe.md >> "$GITHUB_STEP_SUMMARY"
           else
             echo "The probe wrote no report (it stopped before the run started; see the log of the step above)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f probe-results/failure-classification.md ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            cat probe-results/failure-classification.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Keep the report
