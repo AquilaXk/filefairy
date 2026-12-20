@@ -40,7 +40,13 @@ describe('the web tool routes in the OpenAPI document', () => {
 
   it('answers an archive in the media type of each format it can write', async () => {
     const content = (await operations())['archive-create'].responses['200'].content ?? {};
-    expect(Object.keys(content).sort()).toEqual(['application/gzip', 'application/x-7z-compressed', 'application/zip']);
+    expect(Object.keys(content).sort()).toEqual([
+      'application/gzip',
+      'application/x-7z-compressed',
+      'application/x-bzip2',
+      'application/x-tar',
+      'application/zip',
+    ]);
   });
 
   it('names the offline quota store among the answers, as /api/convert does', async () => {

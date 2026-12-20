@@ -32,6 +32,12 @@ export interface JobDeadlineOwner {
 
 export type ConversionJobOptions = Omit<JobOptions, 'timeout' | 'removeOnComplete' | 'removeOnFail' | 'removeDataOnFinish'>;
 
+/** Standard retry schedule shared by every asynchronous conversion, tool, capture, and graph job route. */
+export const DEFAULT_JOB_RETRY_OPTIONS = {
+  attempts: 3,
+  backoff: { type: 'exponential' as const, delay: 1000 },
+} as const;
+
 const DATA_DROPPED_ON_FINISH: readonly (keyof ConversionJobData)[] = ['inputBufferBase64', 'webhookSecret', 'captureJob'];
 
 /**
@@ -77,6 +83,7 @@ function preparedConversionJob(
   return {
     data: sealJobDataSecrets(data, opts.jobId),
     opts: {
+      ...DEFAULT_JOB_RETRY_OPTIONS,
       ...opts,
       timeout,
       removeOnComplete: endedJobKeep,

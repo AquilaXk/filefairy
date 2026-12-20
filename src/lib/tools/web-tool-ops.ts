@@ -19,6 +19,12 @@ import { writeMetadata } from '../jobs/metadata/write';
 import { dispatchEngine } from '../queue/dispatch-engine';
 import { thumbnailPlan } from '../queue/graph/thumbnail-node';
 import { getFormatByExtension } from '../registry';
+import {
+  MAX_REDACT_OVERLAY_TEXT_LENGTH,
+  MAX_REDACT_PATTERNS,
+  MAX_REDACT_REGIONS,
+  MAX_SIGN_TEXT_LENGTH,
+} from '../api/contracts/pdf-operation-schemas';
 import type { MediaPackagingOptions, PdfRedactOptions, PdfRedactRegion, PdfSignOptions, PdfWatermarkOptions } from '../types';
 import type { MetadataEditsMap, WebToolOptions } from './tool-names';
 
@@ -64,12 +70,16 @@ const VALID_FRAME_TIME_RE = /^(?:\d+(?:\.\d+)?|\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/;
 const FORBIDDEN_META_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 const DATA_URI_IMAGE_PREFIX_RE = /^data:image\/(png|jpeg|jpg);base64,/i;
 const ANY_DATA_URI_RE = /^data:/i;
+const PDF_COLOR_RE = /^(#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})|rgb\(\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*\))$/;
 
 const MAX_P12_BASE64_CHARS = Math.ceil(MAX_P12_DECODED_BYTES / 3) * 4 + 8;
 const MAX_WATERMARK_IMAGE_BASE64_CHARS = 7_200_000;
-const MAX_REDACT_PATTERNS = 100;
-const MAX_REDACT_PATTERN_CHARS = 256;
-const MAX_REDACT_REGIONS = 500;
+const MAX_REDACT_PATTERN_CHARS = MAX_SIGN_TEXT_LENGTH;
+const MIN_REDACT_DPI = 150;
+const MAX_REDACT_DPI = 300;
+const MAX_COORDINATE_VALUE = 100_000;
+const MIN_SIGN_FONT_SIZE = 4;
+const MAX_SIGN_FONT_SIZE = 72;
 const MAX_METADATA_FIELDS = 64;
 const MAX_METADATA_KEY_CHARS = 128;
 const MAX_METADATA_VALUE_CHARS = 8192;
@@ -145,17 +155,72 @@ function readBoundedOptionalString(
   return value;
 }
 
+function readBoundedOptionalColor(
+  value: unknown,
+  label: string,
+  refuse: RefuseOptionsFn
+): string | undefined {
+  const color = readBoundedOptionalString(value, label, 32, refuse);
+  if (color === undefined) return undefined;
+  if (!PDF_COLOR_RE.test(color)) {
+    refuse(`"${label}" must be a #rgb, #rrggbb, or rgb(r,g,b) color.`);
+  }
+  return color;
+}
+
+function readOptionalFiniteBound(
+  value: unknown,
+  label: string,
+  min: number,
+  max: number,
+  exclusiveMin: boolean,
+  refuse: RefuseOptionsFn
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    refuse(`"${label}" must be a finite number.`);
+  }
+  if ((exclusiveMin ? value <= min : value < min) || value > max) {
+    refuse(`"${label}" must be ${exclusiveMin ? `> ${min}` : `>= ${min}`} and <= ${max}.`);
+  }
+  return value;
+}
+
 function parseVisibleSignBox(raw: unknown, refuse: RefuseOptionsFn): PdfSignOptions['visible'] {
   if (raw === undefined) return undefined;
   if (!isPlainRecord(raw)) refuse('"sign.visible" must be an object.');
+  let page: number | undefined;
+  if (raw.page !== undefined) {
+    if (typeof raw.page !== 'number' || !Number.isInteger(raw.page) || raw.page < 1 || raw.page > MAX_COORDINATE_VALUE) {
+      refuse(`"sign.visible.page" must be an integer between 1 and ${MAX_COORDINATE_VALUE}.`);
+    }
+    page = raw.page;
+  }
+  const x = readOptionalFiniteBound(raw.x, 'sign.visible.x', 0, MAX_COORDINATE_VALUE, false, refuse);
+  const y = readOptionalFiniteBound(raw.y, 'sign.visible.y', 0, MAX_COORDINATE_VALUE, false, refuse);
+  const width = readOptionalFiniteBound(raw.width, 'sign.visible.width', 0, MAX_COORDINATE_VALUE, true, refuse);
+  const height = readOptionalFiniteBound(raw.height, 'sign.visible.height', 0, MAX_COORDINATE_VALUE, true, refuse);
   const text = readBoundedOptionalString(raw.text, 'sign.visible.text', MAX_VISIBLE_TEXT_CHARS, refuse);
+  const fontSize = readOptionalFiniteBound(
+    raw.fontSize,
+    'sign.visible.fontSize',
+    MIN_SIGN_FONT_SIZE,
+    MAX_SIGN_FONT_SIZE,
+    false,
+    refuse
+  );
+  const borderColor = readBoundedOptionalColor(raw.borderColor, 'sign.visible.borderColor', refuse);
+  const backgroundColor = readBoundedOptionalColor(raw.backgroundColor, 'sign.visible.backgroundColor', refuse);
   return {
-    ...(typeof raw.page === 'number' && Number.isInteger(raw.page) ? { page: raw.page } : {}),
-    ...(typeof raw.x === 'number' && Number.isFinite(raw.x) ? { x: raw.x } : {}),
-    ...(typeof raw.y === 'number' && Number.isFinite(raw.y) ? { y: raw.y } : {}),
-    ...(typeof raw.width === 'number' && Number.isFinite(raw.width) ? { width: raw.width } : {}),
-    ...(typeof raw.height === 'number' && Number.isFinite(raw.height) ? { height: raw.height } : {}),
+    ...(page !== undefined ? { page } : {}),
+    ...(x !== undefined ? { x } : {}),
+    ...(y !== undefined ? { y } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
     ...(text ? { text } : {}),
+    ...(fontSize !== undefined ? { fontSize } : {}),
+    ...(borderColor ? { borderColor } : {}),
+    ...(backgroundColor ? { backgroundColor } : {}),
   };
 }
 
@@ -237,11 +302,11 @@ function parseRedactRegions(raw: unknown, refuse: RefuseOptionsFn): PdfRedactReg
     if (!isPlainRecord(item)) refuse(`"redact.regions[${idx}]" must be an object.`);
     const { page, x, y, width, height } = item;
     if (
-      typeof page !== 'number' || !Number.isInteger(page) || page < 1 ||
-      typeof x !== 'number' || !Number.isFinite(x) ||
-      typeof y !== 'number' || !Number.isFinite(y) ||
-      typeof width !== 'number' || !Number.isFinite(width) || width <= 0 ||
-      typeof height !== 'number' || !Number.isFinite(height) || height <= 0
+      typeof page !== 'number' || !Number.isInteger(page) || page < 1 || page > MAX_COORDINATE_VALUE ||
+      typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > MAX_COORDINATE_VALUE ||
+      typeof y !== 'number' || !Number.isFinite(y) || y < 0 || y > MAX_COORDINATE_VALUE ||
+      typeof width !== 'number' || !Number.isFinite(width) || width <= 0 || width > MAX_COORDINATE_VALUE ||
+      typeof height !== 'number' || !Number.isFinite(height) || height <= 0 || height > MAX_COORDINATE_VALUE
     ) {
       refuse(`"redact.regions[${idx}]" requires valid page, x, y, width, and height.`);
     }
@@ -249,11 +314,43 @@ function parseRedactRegions(raw: unknown, refuse: RefuseOptionsFn): PdfRedactReg
   });
 }
 
+function parseRedactPatterns(raw: unknown, refuse: RefuseOptionsFn): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length > MAX_REDACT_PATTERNS) {
+    refuse(`"redact.patterns" must be an array of at most ${MAX_REDACT_PATTERNS} patterns.`);
+  }
+  return raw
+    .map((item, idx) => {
+      if (typeof item !== 'string') refuse(`"redact.patterns[${idx}]" must be a string.`);
+      if (item.length > MAX_REDACT_PATTERN_CHARS) refuse(`"redact.patterns[${idx}]" is too long.`);
+      return item.trim();
+    })
+    .filter(Boolean);
+}
+
+function parseOptionalEnum<T extends string>(
+  raw: unknown,
+  valid: ReadonlySet<string>,
+  message: string,
+  refuse: RefuseOptionsFn,
+  allowEmpty = false
+): T | undefined {
+  if (raw === undefined || (allowEmpty && raw === '')) return undefined;
+  if (typeof raw !== 'string' || !valid.has(raw)) refuse(message);
+  return raw as T;
+}
+
 function parseRedactDpi(raw: unknown, refuse: RefuseOptionsFn): number | undefined {
   if (raw === undefined) return undefined;
-  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 150 || raw > 300) {
-    refuse('"redact.dpi" must be an integer between 150 and 300.');
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < MIN_REDACT_DPI || raw > MAX_REDACT_DPI) {
+    refuse(`"redact.dpi" must be an integer between ${MIN_REDACT_DPI} and ${MAX_REDACT_DPI}.`);
   }
+  return raw;
+}
+
+function parseOptionalBoolean(raw: unknown, label: string, refuse: RefuseOptionsFn): boolean | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'boolean') refuse(`"${label}" must be a boolean.`);
   return raw;
 }
 
@@ -263,39 +360,25 @@ export function redactPdfOptionsOf(
   pageSpec: PageSpecFn,
   refuse: RefuseOptionsFn
 ): WebToolOptions {
-  let patterns: string[] | undefined;
-  if (target.patterns !== undefined) {
-    if (!Array.isArray(target.patterns) || target.patterns.length > MAX_REDACT_PATTERNS) {
-      refuse(`"redact.patterns" must be an array of at most ${MAX_REDACT_PATTERNS} patterns.`);
-    }
-    patterns = target.patterns
-      .map((item, idx) => {
-        if (typeof item !== 'string') refuse(`"redact.patterns[${idx}]" must be a string.`);
-        if (item.length > MAX_REDACT_PATTERN_CHARS) refuse(`"redact.patterns[${idx}]" is too long.`);
-        return item.trim();
-      })
-      .filter(Boolean);
-  }
-
-  let preset: PdfRedactOptions['preset'];
-  if (target.preset !== undefined && target.preset !== '') {
-    if (typeof target.preset !== 'string' || !VALID_REDACT_PRESETS.has(target.preset)) {
-      refuse('"redact.preset" must be "pii" or "strict".');
-    }
-    preset = target.preset as PdfRedactOptions['preset'];
-  }
-
-  let mode: PdfRedactOptions['mode'];
-  if (target.mode !== undefined) {
-    if (typeof target.mode !== 'string' || !VALID_REDACT_MODES.has(target.mode)) {
-      refuse('"redact.mode" must be "auto", "stream", or "rasterize".');
-    }
-    mode = target.mode as PdfRedactOptions['mode'];
-  }
-
+  const patterns = parseRedactPatterns(target.patterns, refuse);
+  const preset = parseOptionalEnum<NonNullable<PdfRedactOptions['preset']>>(
+    target.preset,
+    VALID_REDACT_PRESETS,
+    '"redact.preset" must be "pii" or "strict".',
+    refuse,
+    true
+  );
+  const mode = parseOptionalEnum<NonNullable<PdfRedactOptions['mode']>>(
+    target.mode,
+    VALID_REDACT_MODES,
+    '"redact.mode" must be "auto", "stream", or "rasterize".',
+    refuse
+  );
   const dpi = parseRedactDpi(target.dpi, refuse);
-
+  const caseSensitive = parseOptionalBoolean(target.caseSensitive, 'redact.caseSensitive', refuse);
+  const stripMetadata = parseOptionalBoolean(target.stripMetadata, 'redact.stripMetadata', refuse);
   const regions = parseRedactRegions(target.regions, refuse);
+
   if ((!patterns || patterns.length === 0) && !preset && (!regions || regions.length === 0)) {
     refuse('Redaction requires at least one pattern, preset, or region.');
   }
@@ -305,11 +388,11 @@ export function redactPdfOptionsOf(
       ...(patterns && patterns.length > 0 ? { patterns } : {}),
       ...(preset ? { preset } : {}),
       ...(regions && regions.length > 0 ? { regions } : {}),
-      ...(typeof target.caseSensitive === 'boolean' ? { caseSensitive: target.caseSensitive } : {}),
+      ...(caseSensitive !== undefined ? { caseSensitive } : {}),
       pages: pageSpec(target.pages, 'redact.pages'),
-      color: readBoundedOptionalString(target.color, 'redact.color', 32, refuse),
-      overlayText: readBoundedOptionalString(target.overlayText, 'redact.overlayText', 128, refuse),
-      ...(typeof target.stripMetadata === 'boolean' ? { stripMetadata: target.stripMetadata } : {}),
+      color: readBoundedOptionalColor(target.color, 'redact.color', refuse),
+      overlayText: readBoundedOptionalString(target.overlayText, 'redact.overlayText', MAX_REDACT_OVERLAY_TEXT_LENGTH, refuse),
+      ...(stripMetadata !== undefined ? { stripMetadata } : {}),
       ...(mode ? { mode } : {}),
       ...(dpi !== undefined ? { dpi } : {}),
       ...(access.password !== undefined ? { password: access.password } : {}),

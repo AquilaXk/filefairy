@@ -1,13 +1,17 @@
 import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { scanClusterSafe } from '../redis/cluster-ops';
+import { withRedisLeaderLock } from '../redis/leader-lock';
 import { redactForOutput, redactText } from '../security/redact';
 import { openWebhookSecretOrLog, sealWebhookSecret } from '../security/sealed-webhook-secret';
 import type { GraphExecutionState } from '../queue/graph/scheduler-types';
+import { redisKeyStore } from './redis-key-store';
 import type { WebhookEvent } from './webhook-dispatcher';
 
 /** Suffix appended to the key of the job or graph a webhook belongs to; both keys stay in the source's cluster slot. */
 export const WEBHOOK_OUTBOX_SUFFIX = ':webhook_outbox';
+/** Suffix of the Redis set indexing pending outbox keys so the relay avoids full-keyspace scans on regular ticks. */
+export const WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX = 'webhook_outbox:pending';
 /** The reason a dead letter carries when no signing secret could be opened. */
 export const MISSING_WEBHOOK_SECRET_REASON = 'missing_webhook_secret';
 /** Attempts at moving an outbox event into the delivery queue before it goes to the dead letters. */
@@ -16,6 +20,9 @@ export const WEBHOOK_OUTBOX_MAX_ATTEMPTS = 6;
 export const WEBHOOK_OUTBOX_RETRY_SCHEDULE_MS = [30_000, 120_000, 600_000, 3_600_000, 21_600_000, 86_400_000] as const;
 /** How often a process drains the outbox records other processes wrote before a crash. */
 export const WEBHOOK_OUTBOX_SWEEP_INTERVAL_MS = 30_000;
+/** How often the leader runs a fallback full-keyspace reconciliation scan for orphaned graph outbox markers. */
+export const WEBHOOK_OUTBOX_FULL_SCAN_INTERVAL_MS = 10 * 60_000;
+const WEBHOOK_OUTBOX_RELAY_LOCK_NAME = 'webhook-outbox-relay';
 
 export type WebhookOutboxSource = 'job' | 'graph';
 
@@ -77,6 +84,29 @@ export function jobWebhookOutboxKey(jobKey: string): string {
 
 export function graphWebhookOutboxKey(graphKey: string): string {
   return `${graphKey}${WEBHOOK_OUTBOX_SUFFIX}`;
+}
+
+export function webhookOutboxPendingKey(prefix: string = redisKeyStore.getPrefix()): string {
+  return `${prefix}${WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX}`;
+}
+
+function queuePendingIndexKeyForOutbox(outboxKey: string): string | null {
+  const match = /^(.*?):job:.+:webhook_outbox$/.exec(outboxKey);
+  return match ? `${match[1]}:${WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX}` : null;
+}
+
+async function addPendingOutboxIndex(client: Redis, outboxKey: string): Promise<void> {
+  if (typeof client.sadd !== 'function') return;
+  await client.sadd(webhookOutboxPendingKey(), outboxKey).catch(() => undefined);
+}
+
+async function removePendingOutboxIndex(client: Redis, outboxKey: string): Promise<void> {
+  if (typeof client.srem !== 'function') return;
+  await client.srem(webhookOutboxPendingKey(), outboxKey).catch(() => undefined);
+  const queueIndex = queuePendingIndexKeyForOutbox(outboxKey);
+  if (queueIndex) {
+    await client.srem(queueIndex, outboxKey).catch(() => undefined);
+  }
 }
 
 function newDeliveryId(): string {
@@ -308,6 +338,7 @@ async function getOutboxHandler(): Promise<OutboxDeliveryHandler> {
   outboxHandler = {
     enqueue: (record, secret) =>
       webhookDispatcher.enqueueDelivery(record.targetUrl, record.event, record.payload ?? {}, secret, {
+        deliveryId: record.deliveryId,
         ownerUserId: record.ownerUserId,
         ownerKeyId: record.ownerKeyId,
       }),
@@ -513,6 +544,7 @@ export async function writeRedisWebhookOutboxRecord(
   record: WebhookOutboxRecord
 ): Promise<void> {
   await client.hset(outboxKey, record.id, JSON.stringify(record));
+  await addPendingOutboxIndex(client, outboxKey);
 }
 
 async function drainRedisOnce(client: Redis, outboxKey: string, options: DrainOptions): Promise<void> {
@@ -523,21 +555,36 @@ async function drainRedisOnce(client: Redis, outboxKey: string, options: DrainOp
     console.error(`[WebhookOutbox] Could not read the outbox ${outboxKey}:`, err);
     return;
   }
-  const records = Object.values(raw)
+  const allRecords = Object.values(raw)
     .map(parseOutboxRecord)
-    .filter((record): record is WebhookOutboxRecord => record !== undefined)
-    .filter((record) => options.force || (record.nextAttemptAt ?? 0) <= (options.now ?? Date.now()))
+    .filter((record): record is WebhookOutboxRecord => record !== undefined);
+  if (allRecords.length === 0) {
+    await removePendingOutboxIndex(client, outboxKey);
+    return;
+  }
+  const now = options.now ?? Date.now();
+  const records = allRecords
+    .filter((record) => options.force || (record.nextAttemptAt ?? 0) <= now)
     .sort(compareOutboxRecords);
-  if (records.length === 0) return;
+  if (records.length === 0) {
+    await addPendingOutboxIndex(client, outboxKey);
+    return;
+  }
+  let emptied = false;
   const ops: OutboxStoreOps = {
     update: async (record) => {
       await client.hset(outboxKey, record.id, JSON.stringify(record));
+      await addPendingOutboxIndex(client, outboxKey);
     },
     remove: async (id) => {
       await client.hdel(outboxKey, id);
       if (typeof client.hlen === 'function') {
         const remaining = await client.hlen(outboxKey);
-        if (Number(remaining) === 0 && typeof client.del === 'function') await client.del(outboxKey);
+        if (Number(remaining) === 0) {
+          if (typeof client.del === 'function') await client.del(outboxKey);
+          await removePendingOutboxIndex(client, outboxKey);
+          emptied = true;
+        }
       }
     },
     readGraphState: async (sourceKey) => {
@@ -547,6 +594,9 @@ async function drainRedisOnce(client: Redis, outboxKey: string, options: DrainOp
   };
   for (const record of records) {
     await processOutboxRecord(record, ops, options);
+  }
+  if (!emptied && records.length < allRecords.length) {
+    await addPendingOutboxIndex(client, outboxKey);
   }
 }
 
@@ -564,10 +614,46 @@ export function drainRedisWebhookOutbox(client: Redis, outboxKey: string, option
   return tracked;
 }
 
-/** Drains every outbox key in the Redis database; the relay uses it after a restart and between live events. */
-export async function drainAllWebhookOutbox(client: Redis, options: DrainOptions = {}): Promise<void> {
+export interface DrainAllWebhookOutboxOptions extends DrainOptions {
+  /** Whether to run a fallback cluster-safe SCAN after draining indexed pending sets (defaults to true). */
+  scanFallback?: boolean;
+  /** Additional queue-local pending outbox index keys to drain before any scan fallback. */
+  extraPendingIndexKeys?: readonly string[];
+}
+
+async function readIndexedOutboxKeys(client: Redis, indexKeys: readonly string[]): Promise<string[]> {
+  if (typeof client.smembers !== 'function') return [];
+  const discovered = new Set<string>();
+  for (const indexKey of indexKeys) {
+    try {
+      const members = await client.smembers(indexKey);
+      for (const member of members) {
+        if (member) discovered.add(member);
+      }
+    } catch {
+      // Ignore single index read error; subsequent ticks or scan fallback recover it.
+    }
+  }
+  return [...discovered];
+}
+
+/** Drains pending outbox keys from the pending index sets and, when `scanFallback` is enabled, any unindexed keys. */
+export async function drainAllWebhookOutbox(
+  client: Redis,
+  options: DrainAllWebhookOutboxOptions = {}
+): Promise<void> {
+  const indexKeys = [webhookOutboxPendingKey(), ...(options.extraPendingIndexKeys ?? [])];
+  const indexedKeys = await readIndexedOutboxKeys(client, indexKeys);
+  const seen = new Set<string>();
+  for (const key of indexedKeys) {
+    seen.add(key);
+    await drainRedisWebhookOutbox(client, key, options);
+  }
+  if (options.scanFallback === false) return;
   for await (const keys of scanClusterSafe(client, `*${WEBHOOK_OUTBOX_SUFFIX}`, 500)) {
     for (const key of keys) {
+      if (seen.has(key)) continue;
+      seen.add(key);
       await drainRedisWebhookOutbox(client, key, options);
     }
   }
@@ -585,19 +671,49 @@ export async function emitJobCreatedWebhook(params: JobCreatedWebhookParams): Pr
   }
 }
 
+export interface StartWebhookOutboxRelayOptions {
+  /** Supplies queue-local pending outbox index keys (same hash slot as each queue). */
+  extraPendingIndexKeys?: () => readonly string[];
+  /** Interval between fallback full-keyspace reconciliation scans by the leader. */
+  fullScanIntervalMs?: number;
+}
+
 let outboxRelayTimer: NodeJS.Timeout | null = null;
 let outboxRelayRunning = false;
+let lastFullScanAt = 0;
 
-/** Starts the periodic relay that drains memory and Redis outbox records, including those a dead process left. */
-export function startWebhookOutboxRelay(redisClient: () => Redis | null, intervalMs: number = WEBHOOK_OUTBOX_SWEEP_INTERVAL_MS): void {
+/** Starts the periodic relay that drains memory and Redis outbox records under a distributed leader lock. */
+export function startWebhookOutboxRelay(
+  redisClient: () => Redis | null,
+  intervalMs: number = WEBHOOK_OUTBOX_SWEEP_INTERVAL_MS,
+  options: StartWebhookOutboxRelayOptions = {}
+): void {
   if (outboxRelayTimer) return;
+  const fullScanIntervalMs = options.fullScanIntervalMs ?? WEBHOOK_OUTBOX_FULL_SCAN_INTERVAL_MS;
+  const leaseMs = Math.max(WEBHOOK_OUTBOX_SWEEP_INTERVAL_MS, intervalMs * 2);
+  const holdMs = Math.max(0, Math.floor(intervalMs * 0.8));
+
   const run = (): void => {
     if (outboxRelayRunning) return;
     outboxRelayRunning = true;
     void (async () => {
       await drainMemoryWebhookOutbox();
       const client = redisClient();
-      if (client) await drainAllWebhookOutbox(client);
+      if (!client) return;
+      await withRedisLeaderLock(WEBHOOK_OUTBOX_RELAY_LOCK_NAME, leaseMs, holdMs, async () => {
+        const now = Date.now();
+        const shouldRunFullScan = lastFullScanAt > 0 && now - lastFullScanAt >= fullScanIntervalMs;
+        if (lastFullScanAt === 0) {
+          lastFullScanAt = now;
+        }
+        await drainAllWebhookOutbox(client, {
+          scanFallback: shouldRunFullScan,
+          extraPendingIndexKeys: options.extraPendingIndexKeys?.() ?? [],
+        });
+        if (shouldRunFullScan) {
+          lastFullScanAt = Date.now();
+        }
+      });
     })()
       .catch((err: unknown) => console.error('[WebhookOutbox] The relay failed:', err))
       .finally(() => {
@@ -612,4 +728,5 @@ export function startWebhookOutboxRelay(redisClient: () => Redis | null, interva
 export function stopWebhookOutboxRelay(): void {
   if (outboxRelayTimer) clearInterval(outboxRelayTimer);
   outboxRelayTimer = null;
+  lastFullScanAt = 0;
 }

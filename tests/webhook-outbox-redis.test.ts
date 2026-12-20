@@ -9,6 +9,9 @@ import { RedisGraphScheduler } from '../src/lib/queue/graph';
 import { sealGraph } from '../src/lib/queue/graph/node-jobs';
 import { NODE_COMPLETED_LUA_SCRIPT } from '../src/lib/queue/graph/lua-scripts';
 import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
+import { WebhookCircuitBreaker, circuitRedisKey } from '../src/lib/api-keys/webhook-circuit-breaker';
+import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
+import { sealWebhookSecret } from '../src/lib/security/sealed-webhook-secret';
 import { drainAllWebhookOutbox, readPendingMemoryWebhookOutbox } from '../src/lib/api-keys/webhook-outbox';
 import { STALLED_JOB_FAILURE_REASON } from '../src/lib/queue/bullmq-constants';
 import { ADD_JOB_LUA_SCRIPT } from '../src/lib/queue/lua-scripts';
@@ -131,7 +134,7 @@ describe.skipIf(!REDIS_URL)('webhook outbox on a real Redis server', () => {
       const [url, event, payload, secret, options] = enqueue.mock.calls[1];
       expect([url, event, secret]).toEqual(['https://hooks.example.com/redis-outbox', 'job.completed', 'whsec_redis_outbox']);
       expect(payload).toMatchObject({ jobId: job.id, status: 'completed' });
-      expect(options).toEqual({ ownerUserId: 'user_redis_outbox', ownerKeyId: 'key_redis' });
+      expect(options).toEqual({ deliveryId: expect.stringMatching(/^wh_/), ownerUserId: 'user_redis_outbox', ownerKeyId: 'key_redis' });
       expect(await admin.exists(outboxKey)).toBe(0);
       expect((await adapter.getJob(job.id))?.state).toBe('completed');
     } finally {
@@ -165,7 +168,7 @@ describe.skipIf(!REDIS_URL)('webhook outbox on a real Redis server', () => {
     const [url, event, payload, secret, options] = enqueue.mock.calls[0];
     expect([url, event, secret]).toEqual(['https://hooks.example.com/crash', 'job.completed', 'whsec_crash']);
     expect(payload).toMatchObject({ jobId, status: 'completed', filename: 'out.pdf' });
-    expect(options).toEqual({ ownerUserId: 'user_outbox_crash', ownerKeyId: undefined });
+    expect(options).toEqual({ deliveryId: expect.stringMatching(/^wh_/), ownerUserId: 'user_outbox_crash', ownerKeyId: undefined });
     expect(await admin.exists(outboxKey)).toBe(0);
   });
 
@@ -202,7 +205,7 @@ describe.skipIf(!REDIS_URL)('webhook outbox on a real Redis server', () => {
       targetFormat: 'pdf',
       originalFilename: 'crash.txt',
     });
-    expect(options).toEqual({ ownerUserId: 'user_outbox_crash', ownerKeyId: undefined });
+    expect(options).toEqual({ deliveryId: expect.stringMatching(/^wh_/), ownerUserId: 'user_outbox_crash', ownerKeyId: undefined });
     expect(await admin.exists(outboxKey)).toBe(0);
   });
 
@@ -217,7 +220,7 @@ describe.skipIf(!REDIS_URL)('webhook outbox on a real Redis server', () => {
       const [url, event, payload, , options] = enqueue.mock.calls[0];
       expect([url, event]).toEqual(['https://hooks.example.com/created', 'job.created']);
       expect(payload).toMatchObject({ jobId: job.id, status: 'waiting', createdAt: job.timestamp, originalFilename: 'new.txt' });
-      expect(options).toEqual({ ownerUserId: 'user_created_outbox', ownerKeyId: 'key_created' });
+      expect(options).toEqual({ deliveryId: expect.stringMatching(/^wh_/), ownerUserId: 'user_created_outbox', ownerKeyId: 'key_created' });
       const jobKey = keyOf(keyPrefix, queueName, `job:${job.id}`);
       expect(await admin.exists(`${jobKey}:webhook_outbox`)).toBe(0);
       // The flag asks for the record; it is not stored with the job.
@@ -319,7 +322,7 @@ describe.skipIf(!REDIS_URL)('webhook outbox on a real Redis server', () => {
     const [url, event, payload, secret, options] = enqueue.mock.calls[0];
     expect([url, event, secret]).toEqual(['https://hooks.example.com/crash', 'job.failed', 'whsec_crash']);
     expect(payload).toEqual({ jobId, error: STALLED_JOB_FAILURE_REASON, originalFilename: 'crash.txt' });
-    expect(options).toEqual({ ownerUserId: 'user_outbox_crash', ownerKeyId: undefined });
+    expect(options).toEqual({ deliveryId: expect.stringMatching(/^wh_/), ownerUserId: 'user_outbox_crash', ownerKeyId: undefined });
     expect(await admin.exists(outboxKey)).toBe(0);
   });
 
@@ -423,7 +426,142 @@ describe.skipIf(!REDIS_URL)('webhook outbox on a real Redis server', () => {
       nodes: { up: { status: 'completed', outputs: ['uploads/outbox/a.csv'] } },
     });
     expect(graphCall?.[3]).toBe('whsec_graph_outbox');
-    expect(graphCall?.[4]).toEqual({ ownerUserId: 'user_graph_outbox', ownerKeyId: 'key_graph' });
+    expect(graphCall?.[4]).toEqual({ deliveryId: expect.stringMatching(/^wh_/), ownerUserId: 'user_graph_outbox', ownerKeyId: 'key_graph' });
     expect(await admin.exists(outboxKey)).toBe(0);
+  });
+
+  it('indexes Lua-written job outbox records in the queue pending SET and drains them without SCAN', async () => {
+    const queueName = 'outbox-indexed-drain';
+    const adapter = new DistributedBullMQAdapter<ConversionJobData, ConversionJobResult>(queueName, {
+      url: REDIS_URL,
+      keyPrefix,
+    });
+    const enqueue = vi.spyOn(webhookDispatcher, 'enqueueDelivery').mockResolvedValue({ id: 'job_spy' } as never);
+    const scanSpy = vi.spyOn(admin, 'scan');
+    try {
+      const pendingKey = adapter.getWebhookOutboxPendingKey();
+      expect(pendingKey).toBe(keyOf(keyPrefix, queueName, 'webhook_outbox:pending'));
+
+      const jobId = `job_idx_${crypto.randomBytes(4).toString('hex')}`;
+      const jobKey = keyOf(keyPrefix, queueName, `job:${jobId}`);
+      const outboxKey = `${jobKey}:webhook_outbox`;
+      const recordId = `outbox:job:${jobId}:job.created`;
+      const createdRecord = {
+        id: recordId,
+        deliveryId: `wh_idx_${crypto.randomBytes(4).toString('hex')}`,
+        event: 'job.created',
+        targetUrl: 'https://hooks.example.com/indexed',
+        payload: { jobId, status: 'waiting' },
+        sealedSecret: sealWebhookSecret('whsec_indexed_secret', recordId),
+        source: 'job',
+        sourceId: jobId,
+        createdAt: Date.now(),
+        attempts: 0,
+        nextAttemptAt: 0,
+      };
+      // Execute ADD_JOB_LUA_SCRIPT directly (simulating process crash right after atomic Lua write before JS drain)
+      await admin.eval(
+        ADD_JOB_LUA_SCRIPT,
+        4,
+        jobKey,
+        keyOf(keyPrefix, queueName, 'waiting'),
+        keyOf(keyPrefix, queueName, 'delayed'),
+        '',
+        jobId,
+        '0',
+        '0',
+        String(Date.now()),
+        String(Date.now()),
+        '',
+        `${keyPrefix}${queueName}:events`,
+        `${keyPrefix}${queueName}:job:${jobId}:events`,
+        JSON.stringify(createdRecord),
+        'id',
+        jobId,
+        'name',
+        'convert',
+        'state',
+        'waiting',
+        'data',
+        '{}',
+        'opts',
+        '{}'
+      );
+
+      expect(await admin.smembers(pendingKey)).toContain(outboxKey);
+      expect(await admin.exists(outboxKey)).toBe(1);
+
+      await drainAllWebhookOutbox(admin, {
+        scanFallback: false,
+        extraPendingIndexKeys: [pendingKey],
+      });
+
+      expect(scanSpy).not.toHaveBeenCalled();
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(enqueue.mock.calls[0]?.[4]).toMatchObject({ deliveryId: createdRecord.deliveryId });
+      expect(await admin.exists(outboxKey)).toBe(0);
+      expect(await admin.smembers(pendingKey)).not.toContain(outboxKey);
+    } finally {
+      await adapter.close();
+    }
+  });
+
+  it('executes RECORD_CIRCUIT_FAILURE_LUA on real Redis without split-brain or premature close during long cooldowns', async () => {
+    const savedRedis = redisKeyStore.getRedisClient();
+    redisKeyStore.setRedisClient(admin);
+    const endpoint = `https://hooks.example.com/real-redis-cb-${crypto.randomBytes(4).toString('hex')}`;
+    const cbKey = circuitRedisKey(endpoint);
+    try {
+      const workerA = new WebhookCircuitBreaker();
+      const workerB = new WebhookCircuitBreaker();
+      const t0 = 1_700_000_000_000;
+
+      // Worker B records 2 failures, Worker A records 3 -> trips on 5th failure (tripCount=1, cooldown=60s)
+      await workerB.recordFailure(endpoint, t0);
+      await workerB.recordFailure(endpoint, t0 + 10);
+      expect(await workerB.getOpenRemainingMs(endpoint, t0 + 20)).toBe(0);
+
+      await workerA.recordFailure(endpoint, t0 + 30);
+      await workerA.recordFailure(endpoint, t0 + 40);
+      await workerA.recordFailure(endpoint, t0 + 50);
+
+      const rem1 = await workerB.getOpenRemainingMs(endpoint, t0 + 60);
+      expect(rem1).toBeGreaterThan(50_000);
+
+      // Half-open re-trips: trip 2 (2m), trip 3 (4m), trip 4 (8m > 5m failure window)
+      const tTrip2 = t0 + 60_100;
+      await workerA.recordFailure(endpoint, tTrip2);
+      const tTrip3 = tTrip2 + 120_100;
+      await workerA.recordFailure(endpoint, tTrip3);
+      const tTrip4 = tTrip3 + 240_100;
+      await workerA.recordFailure(endpoint, tTrip4);
+      const stateAtTrip4 = await workerB.readState(endpoint, tTrip4 + 100);
+      expect(stateAtTrip4?.tripCount).toBe(4);
+      expect(stateAtTrip4?.openUntil).toBe(tTrip4 + 8 * 60_000);
+
+      // In-flight failure arrives 6 minutes later (past 5m failure window, but STILL inside 8m cooldown!)
+      const tDuringLongCooldown = tTrip4 + 6 * 60_000;
+      await workerB.recordFailure(endpoint, tDuringLongCooldown);
+      const stateAfterLateFailure = await workerA.readState(endpoint, tDuringLongCooldown + 100);
+      expect(stateAfterLateFailure?.tripCount).toBe(4);
+      expect(stateAfterLateFailure?.openUntil).toBe(tTrip4 + 8 * 60_000);
+      expect(await workerA.getOpenRemainingMs(endpoint, tDuringLongCooldown + 100)).toBeGreaterThan(100_000);
+
+      // Half-open probe fails after 8m cooldown -> trip 5 (15m max cooldown) and Redis TTL exceeds 15m
+      const tTrip5 = tTrip4 + 8 * 60_000 + 100;
+      await workerA.recordFailure(endpoint, tTrip5);
+      const stateAtTrip5 = await workerB.readState(endpoint, tTrip5 + 100);
+      expect(stateAtTrip5?.tripCount).toBe(5);
+      expect(stateAtTrip5?.openUntil).toBe(tTrip5 + 15 * 60_000);
+      const pttl = await admin.pttl(cbKey);
+      expect(pttl).toBeGreaterThan(15 * 60_000);
+
+      // Success clears Redis key and Worker B immediately sees closed circuit
+      await workerA.recordSuccess(endpoint);
+      expect(await workerB.getOpenRemainingMs(endpoint, tTrip5 + 200)).toBe(0);
+    } finally {
+      await admin.del(cbKey);
+      redisKeyStore.setRedisClient(savedRedis);
+    }
   });
 });

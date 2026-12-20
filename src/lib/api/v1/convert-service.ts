@@ -6,7 +6,7 @@ import type { User } from '@/lib/auth/types';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
-import { handOffConversionJob, trustedInputBytes } from '@/lib/queue/enqueue';
+import { DEFAULT_JOB_RETRY_OPTIONS, handOffConversionJob, trustedInputBytes } from '@/lib/queue/enqueue';
 import { resolveResourceClass, tierToPriority } from '@/lib/queue/resource-class';
 import { bindJobLimits, stripEngineControls } from '@/lib/conversions/job-time';
 import { conversionDeadlineMs, syncDeadlineMs } from '@/lib/queue/job-deadline';
@@ -132,8 +132,7 @@ export async function queueReservedConversion(c: ReservedConversion, unit: Reser
       sandbox: c.sandbox,
     },
     {
-      attempts: 3,
-      backoff: { type: 'exponential', delay: 1000 },
+      ...DEFAULT_JOB_RETRY_OPTIONS,
       priority: tierToPriority(user.tier),
     },
     { tier: user.tier, inputBytes }

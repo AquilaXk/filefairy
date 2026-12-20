@@ -80,6 +80,7 @@ export interface WebToolOptions {
     text?: string;
     fontSize?: number;
     fontColor?: string;
+    fontFamily?: string;
     image?: string;
     imageType?: 'png' | 'jpeg';
     scale?: number;

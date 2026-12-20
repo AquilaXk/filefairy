@@ -3,7 +3,7 @@ import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import type { User } from '@/lib/auth/types';
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
 import { generateJobId } from '@/lib/queue/bullmq-engine';
-import { handOffConversionJob, trustedInputBytes } from '@/lib/queue/enqueue';
+import { DEFAULT_JOB_RETRY_OPTIONS, handOffConversionJob, trustedInputBytes } from '@/lib/queue/enqueue';
 import { resolveGraphNodeResourceClass, resolveResourceClass, tierToPriority } from '@/lib/queue/resource-class';
 import { assertLiveQueueWorker } from '@/lib/queue/wait-for-job';
 import { isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
@@ -207,7 +207,7 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
         sandbox: submission.sandbox,
         ...(submission.tag ? { tag: submission.tag } : {}),
       },
-      { attempts: 3, backoff: { type: 'exponential', delay: 1000 }, priority: tierToPriority(user.tier) },
+      { ...DEFAULT_JOB_RETRY_OPTIONS, priority: tierToPriority(user.tier) },
       { tier: user.tier, inputBytes }
     );
 

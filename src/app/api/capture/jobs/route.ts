@@ -21,7 +21,7 @@ import { isPlainRecord } from '@/lib/type-guards';
 import { captureUrlProblem } from '@/lib/jobs/capture-url';
 import { acquireEnqueueLease, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
-import { handOffConversionJob } from '@/lib/queue/enqueue';
+import { DEFAULT_JOB_RETRY_OPTIONS, handOffConversionJob } from '@/lib/queue/enqueue';
 import { tierToPriority } from '@/lib/queue/resource-class';
 import { hasLiveQueueWorker, isQueueOnlyWebMode, waitForRecyclingWorker } from '@/lib/queue/worker-presence';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
@@ -396,7 +396,7 @@ async function startCaptureJob(req: NextRequest, caller: User, instanceUri: stri
         },
         {
           jobId,
-          attempts: 1,
+          ...DEFAULT_JOB_RETRY_OPTIONS,
           priority: tierToPriority(caller.tier),
         },
         { tier: caller.tier }

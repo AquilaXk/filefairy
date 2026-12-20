@@ -13,7 +13,7 @@ import { redisKeyStore } from './redis-key-store';
 import { redisUserStore } from '../auth/redis-user-store';
 import { getWebhookSecretStore, requireWebhookTargetId } from './webhook-secret-store';
 import { decryptSecret, encryptSecret } from './secret-encryption';
-import { openWebhookSecret, sealWebhookSecret } from '../security/sealed-webhook-secret';
+import { openWebhookSecret, openWebhookSecretOrLog, sealWebhookSecret } from '../security/sealed-webhook-secret';
 import {
   createQueueEngine,
   Worker,
@@ -21,6 +21,7 @@ import {
   type Job,
 } from '../queue/bullmq-engine';
 import { MISSING_WEBHOOK_SECRET_REASON, setWebhookOutboxHandler } from './webhook-outbox';
+import { normalizeCircuitEndpoint, WebhookCircuitBreaker } from './webhook-circuit-breaker';
 
 export { MISSING_WEBHOOK_SECRET_REASON };
 
@@ -96,12 +97,17 @@ export interface WebhookDispatchResult {
 const WEBHOOK_COMPLETED_JOB_KEEP_SECONDS = 3600;
 const WEBHOOK_FAILED_JOB_KEEP_SECONDS = 24 * 3600;
 
-/** What every delivery job gets: ended jobs expire, and the signing secret leaves the stored job when it ends. */
+/** What every delivery job gets: single queue attempt (retries use explicit delayed jobs), bounded retention, and secret stripping on finish. */
 const WEBHOOK_JOB_OPTIONS = {
+  attempts: 1,
   removeOnComplete: { age: WEBHOOK_COMPLETED_JOB_KEEP_SECONDS },
   removeOnFail: { age: WEBHOOK_FAILED_JOB_KEEP_SECONDS },
   removeDataOnFinish: ['secret', 'sealedPreviousSecret'],
 } as const;
+
+function webhookAttemptJobId(deliveryId: string, attemptNumber: number): string {
+  return `job_wh_${deliveryId}_a${attemptNumber}`;
+}
 
 export interface WebhookJobData<T = unknown> {
   deliveryId: string;
@@ -243,11 +249,6 @@ function leadingSecret(callerSecret: string, record: { primary: string; previous
   return !callerSecret || callerSecret === record.primary || callerSecret === record.previous ? record.primary : callerSecret;
 }
 
-const CIRCUIT_FAILURE_THRESHOLD = 5;
-const CIRCUIT_FAILURE_WINDOW_MS = 5 * 60_000;
-const CIRCUIT_BASE_COOLDOWN_MS = 60_000;
-const CIRCUIT_MAX_COOLDOWN_MS = 15 * 60_000;
-const CIRCUIT_MAX_ENDPOINTS = 5_000;
 const DLQ_REPLAY_LOCK_TTL_MS = 15_000;
 const DLQ_REPLAY_UNLOCK_LUA = `
 if redis.call('GET', KEYS[1]) == ARGV[1] then
@@ -255,27 +256,6 @@ if redis.call('GET', KEYS[1]) == ARGV[1] then
 end
 return 0
 `;
-
-interface EndpointCircuitState {
-  consecutiveFailures: number;
-  windowStartedAt: number;
-  openUntil: number;
-  tripCount: number;
-}
-
-function normalizeCircuitEndpoint(targetUrl: string): string {
-  try {
-    const parsed = new URL(targetUrl);
-    return `${parsed.origin}${parsed.pathname}`;
-  } catch {
-    return targetUrl.split('?')[0];
-  }
-}
-
-function circuitRedisKey(endpointKey: string): string {
-  const hash = crypto.createHash('sha256').update(endpointKey).digest('hex').slice(0, 24);
-  return `${redisKeyStore.getPrefix()}wh:cb:${hash}`;
-}
 
 function skippedReplayResult(
   id: string,
@@ -301,7 +281,7 @@ export class WebhookDispatcher {
   private readonly inMemoryDlq = new Map<string, WebhookDlqEntry>();
   private readonly dlq = new WebhookDlqStore(this.inMemoryDlq, () => redisKeyStore.getRedisClient(), WEBHOOK_DLQ_RETENTION_MS);
   private readonly retryAfterByResult = new WeakMap<WebhookDispatchResult, string>();
-  private readonly circuitBreakers = new Map<string, EndpointCircuitState>();
+  private readonly circuitBreaker = new WebhookCircuitBreaker();
   private readonly replayingDlqIds = new Set<string>();
   private readonly ssrfAgent: Agent;
   private customFetch?: typeof undiciFetch;
@@ -1021,12 +1001,61 @@ export class WebhookDispatcher {
   }
 
   public getWorker(): Worker<WebhookJobData, WebhookDispatchResult> {
-    this.queueWorker ??= new Worker<WebhookJobData, WebhookDispatchResult>(
-      this.getQueue(),
-      async (job) => this.processQueuedJob(job),
-      { concurrency: 10 }
-    );
+    if (!this.queueWorker) {
+      const worker = new Worker<WebhookJobData, WebhookDispatchResult>(
+        this.getQueue(),
+        async (job) => this.processQueuedJob(job),
+        { concurrency: 10 }
+      );
+      worker.on('failed', (job, err) => {
+        void this.handleUnhandledJobFailure(job, err).catch((dlqErr: unknown) => {
+          console.error('[WebhookDispatcher] Fallback dead-letter recording failed:', dlqErr);
+        });
+      });
+      this.queueWorker = worker;
+    }
     return this.queueWorker;
+  }
+
+  private async handleUnhandledJobFailure(
+    job: Job<WebhookJobData, WebhookDispatchResult>,
+    err: unknown
+  ): Promise<void> {
+    const jobData = job?.data;
+    if (!jobData?.deliveryId || !jobData.targetUrl || !jobData.event) return;
+    const options = jobData.options ?? {};
+    if (options.skipDlq || (await this.isOwnerErased(options))) return;
+    const dlqId = `dlq_${jobData.deliveryId}`;
+    const existing = await this.dlq.get(dlqId).catch(() => null);
+    if (existing) return;
+    const secret = jobData.secret
+      ? (openWebhookSecretOrLog(jobData.secret, jobData.deliveryId, `webhook job ${jobData.deliveryId}`) ?? '')
+      : '';
+    const errMsg = err instanceof Error ? err.message : String(err ?? 'Webhook worker job failed');
+    const attemptsMade = Math.max(1, jobData.attemptNumber || 1);
+    const dlqEntry: WebhookDlqEntry = {
+      id: dlqId,
+      originalDeliveryId: jobData.deliveryId,
+      targetUrl: jobData.targetUrl,
+      event: jobData.event,
+      payload: {
+        id: jobData.deliveryId,
+        event: jobData.event,
+        timestamp: Math.floor(Date.now() / 1000),
+        data: redactForOutput(jobData.data),
+      },
+      secret,
+      failedAt: Date.now(),
+      errorMessage: errMsg,
+      retryCount: attemptsMade,
+      status: 'failed',
+      ownerUserId: options.ownerUserId,
+      ownerKeyId: options.ownerKeyId,
+    };
+    await this.saveToDlq(dlqEntry).catch(() => {});
+    if (await this.isOwnerErased(options)) {
+      await this.dlq.remove([{ id: dlqEntry.id, ownerUserId: dlqEntry.ownerUserId }]).catch(() => {});
+    }
   }
 
   public async enqueueDelivery<T = Record<string, unknown>>(
@@ -1056,7 +1085,10 @@ export class WebhookDispatcher {
       createdAt: Date.now(),
     };
 
-    return queue.add('webhook:delivery', jobData, { ...WEBHOOK_JOB_OPTIONS });
+    return queue.add('webhook:delivery', jobData, {
+      ...WEBHOOK_JOB_OPTIONS,
+      jobId: webhookAttemptJobId(deliveryId, 1),
+    });
   }
 
   /** Whether the delivery belongs to an account that was erased: it is neither sent nor kept as a dead letter. */
@@ -1064,76 +1096,16 @@ export class WebhookDispatcher {
     return ownerUserId !== undefined && (await redisUserStore.findById(ownerUserId)) === null;
   }
 
-  private touchCircuitMemory(endpointKey: string, state: EndpointCircuitState): void {
-    this.circuitBreakers.delete(endpointKey);
-    if (this.circuitBreakers.size >= CIRCUIT_MAX_ENDPOINTS) {
-      const oldestKey = this.circuitBreakers.keys().next().value;
-      if (oldestKey !== undefined) this.circuitBreakers.delete(oldestKey);
-    }
-    this.circuitBreakers.set(endpointKey, state);
+  private getCircuitOpenRemainingMs(endpointKey: string, now: number = Date.now()): Promise<number> {
+    return this.circuitBreaker.getOpenRemainingMs(endpointKey, now);
   }
 
-  private async readCircuitState(endpointKey: string, now: number = Date.now()): Promise<EndpointCircuitState | null> {
-    const local = this.circuitBreakers.get(endpointKey);
-    if (local) {
-      if (now - local.windowStartedAt > CIRCUIT_FAILURE_WINDOW_MS && local.openUntil <= now) {
-        this.circuitBreakers.delete(endpointKey);
-      } else {
-        this.touchCircuitMemory(endpointKey, local);
-        return local;
-      }
-    }
-    const redis = redisKeyStore.getRedisClient();
-    if (!redis || typeof redis.get !== 'function') return null;
-    try {
-      const raw = await redis.get(circuitRedisKey(endpointKey));
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as EndpointCircuitState;
-      this.touchCircuitMemory(endpointKey, parsed);
-      return parsed;
-    } catch {
-      return null;
-    }
+  private recordCircuitSuccess(endpointKey: string): Promise<void> {
+    return this.circuitBreaker.recordSuccess(endpointKey);
   }
 
-  private async getCircuitOpenRemainingMs(endpointKey: string, now: number = Date.now()): Promise<number> {
-    const state = await this.readCircuitState(endpointKey, now);
-    if (!state || state.openUntil <= now) return 0;
-    return state.openUntil - now;
-  }
-
-  private async recordCircuitSuccess(endpointKey: string): Promise<void> {
-    this.circuitBreakers.delete(endpointKey);
-    const redis = redisKeyStore.getRedisClient();
-    if (redis && typeof redis.del === 'function') {
-      await redis.del(circuitRedisKey(endpointKey)).catch(() => undefined);
-    }
-  }
-
-  private async recordCircuitFailure(endpointKey: string, now: number = Date.now()): Promise<void> {
-    const prev = await this.readCircuitState(endpointKey, now);
-    const inWindow = prev && now - prev.windowStartedAt <= CIRCUIT_FAILURE_WINDOW_MS;
-    const isHalfOpenReTrip = Boolean(prev && prev.tripCount > 0 && prev.openUntil <= now);
-    const consecutiveFailures = inWindow ? prev!.consecutiveFailures + 1 : 1;
-    let tripCount = isHalfOpenReTrip || inWindow ? prev!.tripCount : 0;
-    let openUntil = inWindow ? prev!.openUntil : 0;
-    if ((isHalfOpenReTrip || consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) && openUntil <= now) {
-      tripCount += 1;
-      const cooldown = Math.min(CIRCUIT_MAX_COOLDOWN_MS, CIRCUIT_BASE_COOLDOWN_MS * (2 ** Math.min(tripCount - 1, 4)));
-      openUntil = now + cooldown;
-    }
-    const next: EndpointCircuitState = {
-      consecutiveFailures,
-      windowStartedAt: inWindow ? prev.windowStartedAt : now,
-      openUntil,
-      tripCount,
-    };
-    this.touchCircuitMemory(endpointKey, next);
-    const redis = redisKeyStore.getRedisClient();
-    if (redis && typeof redis.set === 'function') {
-      const ttlMs = Math.max(CIRCUIT_FAILURE_WINDOW_MS, CIRCUIT_MAX_COOLDOWN_MS);
-      await redis.set(circuitRedisKey(endpointKey), JSON.stringify(next), 'PX', ttlMs).catch(() => undefined);
-    }
+  private recordCircuitFailure(endpointKey: string, now: number = Date.now()): Promise<void> {
+    return this.circuitBreaker.recordFailure(endpointKey, now);
   }
 
   private async deadLetterJob(
@@ -1141,11 +1113,14 @@ export class WebhookDispatcher {
     secret: string,
     attemptResult: WebhookDispatchResult,
     missingSecretAbort: boolean,
-    attemptsMade: number
+    attemptsMade: number,
+    overrideError?: string
   ): Promise<void> {
     const { targetUrl, event, data, options = {} } = job.data;
     if (options.skipDlq || (await this.isOwnerErased(options))) return;
-    const lastError = missingSecretAbort ? MISSING_WEBHOOK_SECRET_REASON : (job.data.attempts.at(-1)?.error ?? 'Circuit breaker open');
+    const lastError =
+      overrideError ??
+      (missingSecretAbort ? MISSING_WEBHOOK_SECRET_REASON : (job.data.attempts.at(-1)?.error ?? 'Circuit breaker open'));
     const dlqEntry: WebhookDlqEntry = {
       id: `dlq_${job.data.deliveryId}`,
       originalDeliveryId: job.data.deliveryId,
@@ -1178,9 +1153,33 @@ export class WebhookDispatcher {
     delayMs: number
   ): Promise<void> {
     const retryQueue = this.getQueue();
-    const retryJob = await retryQueue.add('webhook:delivery', job.data, { ...WEBHOOK_JOB_OPTIONS, delay: delayMs });
+    const nextAttempt = attemptsMade + 1;
+    const retryPayload: WebhookJobData = {
+      ...job.data,
+      attemptNumber: nextAttempt,
+    };
+    const retryJob = await retryQueue.add('webhook:delivery', retryPayload, {
+      ...WEBHOOK_JOB_OPTIONS,
+      jobId: webhookAttemptJobId(job.data.deliveryId, nextAttempt),
+      delay: delayMs,
+    });
     if (await this.isOwnerErased(job.data.options ?? {})) {
       await retryQueue.remove(retryJob.id).catch(() => {});
+    }
+  }
+
+  private async enqueueNextRetryOrDeadLetter(
+    job: Job<WebhookJobData, WebhookDispatchResult>,
+    secret: string,
+    attemptResult: WebhookDispatchResult,
+    attemptsMade: number,
+    delayMs: number
+  ): Promise<void> {
+    try {
+      await this.enqueueNextRetry(job, attemptsMade, delayMs);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      await this.deadLetterJob(job, secret, attemptResult, false, attemptsMade, `Retry scheduling failed: ${errMsg}`);
     }
   }
 
@@ -1209,7 +1208,6 @@ export class WebhookDispatcher {
         attempts: [],
       };
       const attemptsMade = job.data.attemptNumber;
-      job.data.attemptNumber += 1;
       if (attemptsMade >= maxRetries) {
         await this.deadLetterJob(job, secret, skippedResult, false, attemptsMade);
         return { ...skippedResult, totalAttempts: attemptsMade, attempts: job.data.attempts };
@@ -1218,7 +1216,7 @@ export class WebhookDispatcher {
         return { ...skippedResult, totalAttempts: attemptsMade, attempts: job.data.attempts };
       }
       const delayMs = Math.max(computeRetryDelay(attemptsMade, undefined, options.retrySchedule), circuitRemainingMs);
-      await this.enqueueNextRetry(job, attemptsMade, delayMs);
+      await this.enqueueNextRetryOrDeadLetter(job, secret, skippedResult, attemptsMade, delayMs);
       return { ...skippedResult, totalAttempts: attemptsMade, attempts: job.data.attempts };
     }
 
@@ -1241,7 +1239,6 @@ export class WebhookDispatcher {
       }
     }
     const attemptsMade = job.data.attemptNumber;
-    job.data.attemptNumber += 1;
 
     if (attemptResult.success) {
       await this.recordCircuitSuccess(circuitKey);
@@ -1281,7 +1278,7 @@ export class WebhookDispatcher {
 
     const retryHeaders = retryAfterHeader ? { 'retry-after': retryAfterHeader } : undefined;
     const delayMs = computeRetryDelay(attemptsMade, retryHeaders, options.retrySchedule);
-    await this.enqueueNextRetry(job, attemptsMade, delayMs);
+    await this.enqueueNextRetryOrDeadLetter(job, secret, attemptResult, attemptsMade, delayMs);
     return {
       ...attemptResult,
       totalAttempts: attemptsMade,
@@ -1319,6 +1316,7 @@ export const webhookDispatcher = new WebhookDispatcher();
 setWebhookOutboxHandler({
   enqueue: (record, secret) =>
     webhookDispatcher.enqueueDelivery(record.targetUrl, record.event, record.payload ?? {}, secret, {
+      deliveryId: record.deliveryId,
       ownerUserId: record.ownerUserId,
       ownerKeyId: record.ownerKeyId,
     }),

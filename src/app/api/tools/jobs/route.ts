@@ -16,10 +16,10 @@ import type { User } from '@/lib/auth/types';
 import { storageProvider as s3Storage } from '@/lib/storage';
 import { isUploadKey, stagedInputKey } from '@/lib/storage/key-namespace';
 import { JobCancelledError } from '@/lib/queue/bullmq-engine';
-import { JobTimeoutError, QueueUnavailableError } from '@/lib/types';
+import { JobTimeoutError, QueueUnavailableError, UnsupportedOptionError } from '@/lib/types';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
-import { handOffConversionJob } from '@/lib/queue/enqueue';
+import { DEFAULT_JOB_RETRY_OPTIONS, handOffConversionJob } from '@/lib/queue/enqueue';
 import {
   resolveResourceClass,
   tierToPriority,
@@ -286,12 +286,15 @@ async function dispatchQueuedToolJob(input: QueuedToolDispatchInput): Promise<Ne
             cleanupUploadKeys: cleanupKeys,
           },
         },
-        { jobId, priority: tierToPriority(caller.tier) },
+        { jobId, ...DEFAULT_JOB_RETRY_OPTIONS, priority: tierToPriority(caller.tier) },
         { tier: caller.tier, inputBytes: totalBytes }
       );
     });
 
-    return NextResponse.json({ success: true, id: jobId, status: 'queued' }, { status: 201 });
+    return NextResponse.json(
+      { success: true, id: jobId, jobId, status: 'queued', statusUrl: `/api/tools/jobs/${jobId}` },
+      { status: 201 }
+    );
   } catch (err: unknown) {
     await Promise.all(stagedInlineKeys.map((key) => removeStagedInput(s3Storage, key).catch(() => undefined)));
     if (!(err instanceof JobCancelledError)) {
@@ -463,6 +466,9 @@ async function parseValidatedToolJobRequest(
     if (err instanceof WebToolRefusal) {
       return { response: codedRefusal(err.status, err.code, err.message) };
     }
+    if (err instanceof UnsupportedOptionError) {
+      return { response: typedFailureProblem(err, instanceUri) };
+    }
     throw err;
   }
 }
@@ -573,7 +579,10 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
       reservationId: unit.reservationId,
       releaseSlot: releaseSlotOnce ?? (() => undefined),
     });
-    return NextResponse.json({ success: true, id: jobId, status: 'queued' }, { status: 201 });
+    return NextResponse.json(
+      { success: true, id: jobId, jobId, status: 'queued', statusUrl: `/api/tools/jobs/${jobId}` },
+      { status: 201 }
+    );
   } catch (err: unknown) {
     releaseSlotOnce?.();
     const queueProblem = queueErrorResponse(err, instanceUri);

@@ -59,6 +59,8 @@ import {
   drainRedisWebhookOutbox,
   jobWebhookOutboxKey,
   markJobWebhookOutboxRecorded,
+  WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX,
+  writeRedisWebhookOutboxRecord,
   type WebhookJobSourceData,
   type WebhookOutboxRecord,
 } from '../api-keys/webhook-outbox';
@@ -289,6 +291,10 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
 
   getUserJobsKey(userId: string): string {
     return `${this.keyPrefix}{${this.name}}:user_jobs:${userId}`;
+  }
+
+  getWebhookOutboxPendingKey(): string {
+    return `${this.keyPrefix}{${this.name}}:${WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX}`;
   }
 
   private setupConnectionTracking(client: Redis): void {
@@ -706,7 +712,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     const createdRecord = plan.recordCreatedWebhook ? this.createdWebhookRecord(job, plan.isDelayed) : null;
     const outboxKey = jobWebhookOutboxKey(this.getJobKey(id));
     if (createdRecord) {
-      await this.redisOp(() => redis.hset(outboxKey, createdRecord.id, JSON.stringify(createdRecord)));
+      await this.redisOp(() => writeRedisWebhookOutboxRecord(redis, outboxKey, createdRecord));
     }
 
     if (plan.isDelayed) {

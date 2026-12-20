@@ -93,7 +93,11 @@ describe('durable webhook outbox', () => {
       const [targetUrl, event, payload, secret, options] = enqueue.mock.calls[1];
       expect([targetUrl, event, secret]).toEqual([HOOK_URL, 'job.completed', HOOK_SECRET]);
       expect(payload).toMatchObject({ jobId: job.id, status: 'completed', filename: 'out.pdf' });
-      expect(options).toEqual({ ownerUserId: 'user_outbox', ownerKeyId: 'key_outbox' });
+      expect(options).toEqual({
+        deliveryId: expect.stringMatching(/^wh_/),
+        ownerUserId: 'user_outbox',
+        ownerKeyId: 'key_outbox',
+      });
       expect(readPendingMemoryWebhookOutbox()).toEqual([]);
     } finally {
       await worker.close();

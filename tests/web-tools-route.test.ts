@@ -693,10 +693,15 @@ describe('the options of a run', () => {
     expect(await client.remaining()).toBe(before);
   });
 
-  it('refuses a list of rotations of any length, as the web tool takes one rotation and its pages', async () => {
-    const res = await runRaw(visitor(), 'rotate', [{ name: 'book.pdf', content: await pdfWith(2) }], JSON.stringify({ rotate: { rotations: [{ rotation: 90 }] } }));
-    expect(res.status).toBe(400);
-    expect((await res.json()).code).toBe('invalid_options');
+  it('accepts SSOT rotations list with rotation degrees and refuses empty or conflicting rotations', async () => {
+    const okRes = await runRaw(visitor(), 'rotate', [{ name: 'book.pdf', content: await pdfWith(2) }], JSON.stringify({ rotate: { rotations: [{ rotation: 90, pages: '1' }] } }));
+    expect(okRes.status).toBe(200);
+    const emptyRes = await runRaw(visitor(), 'rotate', [{ name: 'book.pdf', content: await pdfWith(2) }], JSON.stringify({ rotate: { rotations: [] } }));
+    expect(emptyRes.status).toBe(400);
+    expect((await emptyRes.json()).code).toBe('invalid_options');
+    const bothRes = await runRaw(visitor(), 'rotate', [{ name: 'book.pdf', content: await pdfWith(2) }], JSON.stringify({ rotate: { rotation: 90, rotations: [{ rotation: 90 }] } }));
+    expect(bothRes.status).toBe(400);
+    expect((await bothRes.json()).code).toBe('invalid_options');
   });
 
   it('copies only the keys of the tool: an engine control or a key of another tool never reaches an engine', () => {

@@ -22,7 +22,7 @@ import { getFormatByExtension } from '@/lib/registry';
 import { detectUploadedSourceFormat } from '@/lib/uploaded-source-format';
 import { assertNotSpoofedFile, spoofCheckRefusal } from '@/lib/security/file-guard';
 import { maskServerText } from '@/lib/security/server-paths';
-import { refusalCodeOf, type ConversionRefusalCode } from '@/lib/refusal-codes';
+import { refusalCodeOf } from '@/lib/refusal-codes';
 import { storageProvider } from '@/lib/storage';
 import { eraseOwnedFile } from '@/lib/storage/retention-service';
 import {
@@ -40,7 +40,7 @@ import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
 import type { User } from '@/lib/auth/types';
-import { codedRefusal, createProblemDetailsResponse, createPdfPostprocessResponse } from '@/lib/api/problem-details';
+import { createProblemDetailsResponse, createPdfPostprocessResponse } from '@/lib/api/problem-details';
 import { DOWNLOAD_SECURITY_HEADERS } from '@/lib/api/content-disposition';
 import { loggingOutcomes, type ConversionTrace } from '@/lib/api/conversion-outcome-log';
 import { typedFailureProblem } from '@/lib/api/typed-failure-response';
@@ -91,12 +91,12 @@ function parseBatchOptions(optionsRaw: string | null, instanceUri: string): { op
     return {
       problem:
         parsed.kind === 'invalid_json'
-          ? NextResponse.json({ success: false, error: 'Invalid JSON for options.' }, { status: 400 })
+          ? createProblemDetailsResponse(400, 'Invalid JSON for options.', instanceUri, 'Bad Request')
           : boundedJsonFieldProblem('options', parsed.kind, instanceUri),
     };
   }
   if (!isConversionOptionsObject(parsed.value)) {
-    return { problem: NextResponse.json({ success: false, error: 'The "options" field must be a JSON object.' }, { status: 400 }) };
+    return { problem: createProblemDetailsResponse(400, 'The "options" field must be a JSON object.', instanceUri, 'Bad Request') };
   }
   const problem = legacyOptionsProblem(parsed.value, instanceUri);
   return problem ? { problem } : { options: parsed.value };
@@ -110,7 +110,7 @@ function parseTargetFormats(raw: string | null, instanceUri: string): { map: Map
     return {
       problem:
         parsed.kind === 'invalid_json'
-          ? NextResponse.json({ success: false, error: 'Invalid JSON for targetFormats map.' }, { status: 400 })
+          ? createProblemDetailsResponse(400, 'Invalid JSON for targetFormats map.', instanceUri, 'Bad Request')
           : boundedJsonFieldProblem('targetFormats', parsed.kind, instanceUri),
     };
   }
@@ -119,7 +119,14 @@ function parseTargetFormats(raw: string | null, instanceUri: string): { map: Map
       ? Object.entries(parsed.value)
       : undefined;
   if (!entries || entries.some(([, format]) => typeof format !== 'string')) {
-    return { problem: NextResponse.json({ success: false, error: 'The "targetFormats" field must be a JSON object whose values are strings.' }, { status: 400 }) };
+    return {
+      problem: createProblemDetailsResponse(
+        400,
+        'The "targetFormats" field must be a JSON object whose values are strings.',
+        instanceUri,
+        'Bad Request'
+      ),
+    };
   }
   return { map: new Map(entries as Array<[string, string]>) };
 }
@@ -147,14 +154,19 @@ async function readBatchForm(
   }
   const files = body.form.getAll('files').filter((entry): entry is File => entry instanceof Blob);
   if (files.length === 0) {
-    return { refusal: NextResponse.json({ success: false, error: 'No files provided for batch conversion.' }, { status: 400 }) };
+    return { refusal: createProblemDetailsResponse(400, 'No files provided for batch conversion.', instanceUri, 'Bad Request') };
   }
   if (files.length > MAX_BATCH_FILES) {
     return {
-      refusal: codedRefusal<ConversionRefusalCode>(
+      refusal: createProblemDetailsResponse(
         400,
-        'too_many_files',
-        `At most ${MAX_BATCH_FILES} files may be submitted in a single batch; the request has ${files.length}.`
+        `At most ${MAX_BATCH_FILES} files may be submitted in a single batch; the request has ${files.length}.`,
+        instanceUri,
+        'Bad Request',
+        undefined,
+        undefined,
+        undefined,
+        { code: 'too_many_files' }
       ),
     };
   }
@@ -167,7 +179,14 @@ async function readBatchForm(
     } else if (val === 'fail') {
       onError = 'fail';
     } else {
-      return { refusal: NextResponse.json({ success: false, error: 'The "onError" field must be either "fail" or "continue".' }, { status: 400 }) };
+      return {
+        refusal: createProblemDetailsResponse(
+          400,
+          'The "onError" field must be either "fail" or "continue".',
+          instanceUri,
+          'Bad Request'
+        ),
+      };
     }
   }
   return {
@@ -187,9 +206,11 @@ function normalizeTargetFormat(raw: string): string {
 function validateBatchFileSizes(files: readonly File[], user: User, instanceUri: string): NextResponse | null {
   for (const file of files) {
     if (file.size === 0) {
-      return NextResponse.json(
-        { success: false, error: `Batch payload contains empty file "${file.name}". File buffer has 0 bytes.` },
-        { status: 400 }
+      return createProblemDetailsResponse(
+        400,
+        `Batch payload contains empty file "${file.name}". File buffer has 0 bytes.`,
+        instanceUri,
+        'Bad Request'
       );
     }
     const oversize = fileSizeLimitProblem(user, file.size, instanceUri);
@@ -315,14 +336,18 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
 
     const { planned, planningFailures, skippedCount } = planBatchFiles(files, parsedTargets.map, defaultOptions, onError);
     if (planned.length === 0) {
-      return NextResponse.json(
+      return createProblemDetailsResponse(
+        400,
+        'No convertible files matched the target format.',
+        instanceUri,
+        'Bad Request',
+        undefined,
+        undefined,
+        undefined,
         {
-          success: false,
           code: 'unsupported_pair',
-          error: 'No convertible files matched the target format.',
           ...(planningFailures.length > 0 ? { failures: planningFailures } : {}),
-        },
-        { status: 400 }
+        }
       );
     }
 
@@ -691,9 +716,15 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
     );
 
     if (entries.length === 0) {
-      return NextResponse.json(
-        { success: false, error: 'No files were successfully converted in batch.', failures },
-        { status: 400 }
+      return createProblemDetailsResponse(
+        400,
+        'No files were successfully converted in batch.',
+        req.nextUrl?.pathname || '/api/convert/batch',
+        'Bad Request',
+        undefined,
+        undefined,
+        undefined,
+        { failures }
       );
     }
 

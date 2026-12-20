@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
 import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
-import { handOffConversionJob, trustedInputBytes } from '@/lib/queue/enqueue';
+import { DEFAULT_JOB_RETRY_OPTIONS, handOffConversionJob, trustedInputBytes } from '@/lib/queue/enqueue';
 import { resolveResourceClass, tierToPriority } from '@/lib/queue/resource-class';
 import { assertLiveQueueWorker } from '@/lib/queue/wait-for-job';
 import { isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
@@ -426,8 +426,7 @@ async function enqueuePreparedJob(
       resourceClass: resClass,
     },
     {
-      attempts: 2,
-      backoff: { type: 'fixed', delay: 1500 },
+      ...DEFAULT_JOB_RETRY_OPTIONS,
       priority: tierToPriority(user.tier),
     },
     { tier: user.tier, inputBytes: prepared.inputBytes }

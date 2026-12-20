@@ -20,6 +20,7 @@ import { extractGraphArchiveEntries } from '../queue/graph/node-executor';
 import { sanitizeNodeOutputFilename } from '../queue/graph/node-jobs';
 import { SINGLE_REQUEST_FILE_MAX_BYTES } from '../plan-limits';
 import { getFormatByExtension } from '../registry';
+import { MAX_PASSWORD_LENGTH } from '../api/contracts/pdf-operation-schemas';
 import { assertNotSpoofedFile } from '../security/file-guard';
 import {
   isWatermarkTool,
@@ -53,6 +54,7 @@ import {
 import type { ConversionRefusalCode } from '../refusal-codes';
 import {
   ConversionFailedError,
+  UnsupportedOptionError,
   type PdfProtectOptions,
   type PdfReorderOptions,
   type PdfRotateOptions,
@@ -301,6 +303,24 @@ function refuseOptions(message: string): never {
   throw new WebToolRefusal(HTTP_BAD_REQUEST, 'invalid_options', message);
 }
 
+const VALID_WATERMARK_POSITIONS: ReadonlySet<string> = new Set([
+  'tile',
+  'top-left',
+  'top-center',
+  'top-right',
+  'center-left',
+  'center',
+  'center-right',
+  'bottom-left',
+  'bottom-center',
+  'bottom-right',
+]);
+const WATERMARK_COLOR_RE = /^(#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})|rgb\(\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*\))$/;
+const WATERMARK_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const VALID_PROTECT_PRINT: ReadonlySet<string> = new Set(['none', 'low', 'full']);
+const VALID_PROTECT_MODIFY: ReadonlySet<string> = new Set(['none', 'assembly', 'annotate', 'form', 'all']);
+const VALID_PROTECT_PERMISSION_KEYS: ReadonlySet<string> = new Set(['print', 'modify', 'extract', 'annotate']);
+
 /** A page specification the engines read: text, of a length the options field already bounds. */
 function pageSpecOf(value: unknown, name: string): string | undefined {
   if (value === undefined) return undefined;
@@ -308,43 +328,67 @@ function pageSpecOf(value: unknown, name: string): string | undefined {
   return value;
 }
 
+function optionalBoundedPassword(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') refuseOptions(`"${label}" must be a string.`);
+  if (value.length > MAX_PASSWORD_LENGTH) {
+    refuseOptions(`"${label}" exceeds maximum length (${MAX_PASSWORD_LENGTH} characters).`);
+  }
+  return value;
+}
+
 function splitOptionsOf(value: unknown, top: Record<string, unknown>): WebToolOptions {
   if (value !== undefined && !isPlainObject(value)) refuseOptions('"split" must be an object.');
   const target = isPlainObject(value) ? value : top;
   const { ranges, everyNPages } = target;
-  if (everyNPages !== undefined && (typeof everyNPages !== 'number' || !Number.isInteger(everyNPages))) {
-    refuseOptions('"split.everyNPages" must be a whole number.');
+  if (everyNPages !== undefined && (typeof everyNPages !== 'number' || !Number.isInteger(everyNPages) || everyNPages < 1)) {
+    refuseOptions('"split.everyNPages" must be a whole number >= 1.');
   }
   const result: WebToolOptions = {
     split: { ranges: pageSpecOf(ranges, 'split.ranges'), everyNPages: everyNPages as number | undefined },
   };
-  if (typeof top.password === 'string') result.password = top.password;
+  const password = optionalBoundedPassword(top.password, 'password');
+  if (password !== undefined) result.password = password;
   if (top.confirmEditRights === true) result.confirmEditRights = true;
   return result;
 }
 
-function parseRotationsList(list: unknown[]): Array<{ rotation: PdfRotationDegrees; pages?: string }> {
-  return list.map((item, idx) => {
-    if (!isPlainObject(item)) refuseOptions(`"rotate.rotations[${idx}]" must be an object.`);
-    if (typeof item.angle !== 'number') {
-      refuseOptions('The web tool takes one rotation and its pages.');
-    }
-    const rot = item.angle;
-    if (rot !== 90 && rot !== 180 && rot !== 270) {
-      refuseOptions(`"rotate.rotations[${idx}].angle" must be 90, 180 or 270.`);
-    }
-    return { rotation: rot as PdfRotationDegrees, pages: pageSpecOf(item.pages, `rotate.rotations[${idx}].pages`) };
-  });
+function parseRotationEntry(item: unknown, idx: number): { rotation: PdfRotationDegrees; pages?: string } {
+  if (!isPlainObject(item)) refuseOptions(`"rotate.rotations[${idx}]" must be an object.`);
+  const hasRotation = item.rotation !== undefined;
+  const hasAngle = item.angle !== undefined;
+  if (!hasRotation && !hasAngle) {
+    refuseOptions(`"rotate.rotations[${idx}].rotation" must be 90, 180 or 270.`);
+  }
+  if (hasRotation && hasAngle && item.rotation !== item.angle) {
+    refuseOptions(`"rotate.rotations[${idx}]" must not specify conflicting "rotation" and "angle" values.`);
+  }
+  const rot = hasRotation ? item.rotation : item.angle;
+  if (rot !== 90 && rot !== 180 && rot !== 270) {
+    refuseOptions(`"rotate.rotations[${idx}].rotation" must be 90, 180 or 270.`);
+  }
+  return { rotation: rot as PdfRotationDegrees, pages: pageSpecOf(item.pages, `rotate.rotations[${idx}].pages`) };
+}
+
+function parseRotationsList(list: unknown): Array<{ rotation: PdfRotationDegrees; pages?: string }> {
+  if (!Array.isArray(list) || list.length === 0) {
+    refuseOptions('"rotate.rotations" must be a non-empty array.');
+  }
+  return list.map((item, idx) => parseRotationEntry(item, idx));
 }
 
 function rotateOptionsOf(value: unknown, top: Record<string, unknown>): WebToolOptions {
   if (value !== undefined && !isPlainObject(value)) refuseOptions('"rotate" must be an object.');
   const target = isPlainObject(value) ? value : top;
-  if (Array.isArray(target.rotations)) {
+  const password = optionalBoundedPassword(top.password, 'password');
+  if (target.rotations !== undefined) {
+    if (target.rotation !== undefined) {
+      refuseOptions('Give either "rotate.rotation" or "rotate.rotations", not both.');
+    }
     const result: WebToolOptions = {
       rotate: { rotations: parseRotationsList(target.rotations) },
     };
-    if (typeof top.password === 'string') result.password = top.password;
+    if (password !== undefined) result.password = password;
     if (top.confirmEditRights === true) result.confirmEditRights = true;
     return result;
   }
@@ -355,42 +399,123 @@ function rotateOptionsOf(value: unknown, top: Record<string, unknown>): WebToolO
   const result: WebToolOptions = {
     rotate: { rotation: rotation as PdfRotationDegrees, pages: pageSpecOf(target.pages, 'rotate.pages') },
   };
-  if (typeof top.password === 'string') result.password = top.password;
+  if (password !== undefined) result.password = password;
   if (top.confirmEditRights === true) result.confirmEditRights = true;
   return result;
 }
 
+function parseProtectPermissions(raw: unknown): PdfProtectOptions['permissions'] {
+  if (raw === undefined) return undefined;
+  if (!isPlainObject(raw)) refuseOptions('"protect.permissions" must be an object.');
+  for (const key of Object.keys(raw)) {
+    if (!VALID_PROTECT_PERMISSION_KEYS.has(key)) {
+      refuseOptions(`Unknown "protect.permissions" property "${key}".`);
+    }
+  }
+  if (raw.print !== undefined && (typeof raw.print !== 'string' || !VALID_PROTECT_PRINT.has(raw.print))) {
+    refuseOptions('"protect.permissions.print" must be "none", "low", or "full".');
+  }
+  if (raw.modify !== undefined && (typeof raw.modify !== 'string' || !VALID_PROTECT_MODIFY.has(raw.modify))) {
+    refuseOptions('"protect.permissions.modify" must be "none", "assembly", "annotate", "form", or "all".');
+  }
+  if (raw.extract !== undefined && typeof raw.extract !== 'boolean') {
+    refuseOptions('"protect.permissions.extract" must be a boolean.');
+  }
+  if (raw.annotate !== undefined && typeof raw.annotate !== 'boolean') {
+    refuseOptions('"protect.permissions.annotate" must be a boolean.');
+  }
+  return {
+    ...(raw.print !== undefined ? { print: raw.print as NonNullable<PdfProtectOptions['permissions']>['print'] } : {}),
+    ...(raw.modify !== undefined ? { modify: raw.modify as NonNullable<PdfProtectOptions['permissions']>['modify'] } : {}),
+    ...(raw.extract !== undefined ? { extract: raw.extract } : {}),
+    ...(raw.annotate !== undefined ? { annotate: raw.annotate } : {}),
+  };
+}
+
 function protectOptionsOf(value: unknown, top: Record<string, unknown>): WebToolOptions {
+  if (value !== undefined && !isPlainObject(value)) refuseOptions('"protect" must be an object.');
   const target = isPlainObject(value) ? value : top;
   const keyLength = target.keyLength ?? 256;
   if (keyLength !== 128 && keyLength !== 256) refuseOptions('"protect.keyLength" must be 128 or 256.');
   return {
     protect: {
-      userPassword: typeof target.userPassword === 'string' ? target.userPassword : undefined,
-      ownerPassword: typeof target.ownerPassword === 'string' ? target.ownerPassword : undefined,
+      userPassword: optionalBoundedPassword(target.userPassword, 'protect.userPassword'),
+      ownerPassword: optionalBoundedPassword(target.ownerPassword, 'protect.ownerPassword'),
       keyLength: keyLength as 128 | 256,
-      permissions: isPlainObject(target.permissions) ? (target.permissions as PdfProtectOptions['permissions']) : undefined,
+      permissions: parseProtectPermissions(target.permissions),
     },
-    password: typeof top.password === 'string' ? top.password : undefined,
+    password: optionalBoundedPassword(top.password, 'password'),
     confirmEditRights: top.confirmEditRights === true,
   };
 }
 
 function pdfAccessOptionsOf(target: Record<string, unknown>, top: Record<string, unknown>): { password: string | undefined; confirmEditRights: boolean } {
-  let password: string | undefined;
-  if (typeof target.password === 'string') {
-    password = target.password;
-  } else if (typeof top.password === 'string') {
-    password = top.password;
-  }
+  const rawPassword = target.password !== undefined ? target.password : top.password;
+  const password = optionalBoundedPassword(rawPassword, 'password');
   const confirmEditRights = target.confirmEditRights === true || top.confirmEditRights === true;
   return { password, confirmEditRights };
 }
 
 function unlockOptionsOf(value: unknown, top: Record<string, unknown>): WebToolOptions {
+  if (value !== undefined && !isPlainObject(value)) refuseOptions('"unlock" must be an object.');
   const target = isPlainObject(value) ? value : top;
   const { password, confirmEditRights } = pdfAccessOptionsOf(target, top);
   return { unlock: { password, confirmEditRights }, password, confirmEditRights };
+}
+
+function parseWatermarkNumber(value: unknown, label: string, min?: number, max?: number): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    refuseOptions(`"${label}" must be a finite number.`);
+  }
+  if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
+    refuseOptions(`"${label}" must be between ${min} and ${max}.`);
+  }
+  return value;
+}
+
+function parseWatermarkTextFields(target: Record<string, unknown>, fallbackText: string | undefined) {
+  if (target.text !== undefined && typeof target.text !== 'string') {
+    refuseOptions('"watermark.text" must be a string.');
+  }
+  if (target.fontColor !== undefined) {
+    if (typeof target.fontColor !== 'string') {
+      refuseOptions('"watermark.fontColor" must be a string.');
+    }
+    if (!WATERMARK_COLOR_RE.test(target.fontColor)) {
+      throw new UnsupportedOptionError('"watermark.fontColor" must be a #rgb, #rrggbb, or rgb(r,g,b) color.');
+    }
+  }
+  if (
+    target.fontFamily !== undefined &&
+    (typeof target.fontFamily !== 'string' ||
+      target.fontFamily.trim().length === 0 ||
+      target.fontFamily.length > 128 ||
+      WATERMARK_CONTROL_CHAR_RE.test(target.fontFamily))
+  ) {
+    refuseOptions('"watermark.fontFamily" must be a non-empty string up to 128 characters.');
+  }
+  return {
+    text: typeof target.text === 'string' ? target.text : fallbackText,
+    fontSize: parseWatermarkNumber(target.fontSize, 'watermark.fontSize', 6, 200),
+    fontColor: typeof target.fontColor === 'string' ? target.fontColor : undefined,
+    ...(typeof target.fontFamily === 'string' ? { fontFamily: target.fontFamily } : {}),
+  };
+}
+
+function parseWatermarkPlacementFields(target: Record<string, unknown>) {
+  if (target.position !== undefined && (typeof target.position !== 'string' || !VALID_WATERMARK_POSITIONS.has(target.position))) {
+    refuseOptions('"watermark.position" must be a supported position.');
+  }
+  if (target.layer !== undefined && target.layer !== 'over' && target.layer !== 'under') {
+    refuseOptions('"watermark.layer" must be "over" or "under".');
+  }
+  return {
+    opacity: parseWatermarkNumber(target.opacity, 'watermark.opacity', 0, 1),
+    rotation: parseWatermarkNumber(target.rotation, 'watermark.rotation'),
+    position: typeof target.position === 'string' ? (target.position as PdfWatermarkOptions['position']) : undefined,
+    layer: (target.layer ?? 'over') as 'over' | 'under',
+  };
 }
 
 function watermarkOptionsOf(
@@ -418,13 +543,8 @@ function watermarkOptionsOf(
   return {
     watermark: {
       ...imageFields,
-      text: typeof target.text === 'string' ? target.text : fallbackText,
-      fontSize: typeof target.fontSize === 'number' ? target.fontSize : undefined,
-      fontColor: typeof target.fontColor === 'string' ? target.fontColor : undefined,
-      opacity: typeof target.opacity === 'number' ? target.opacity : undefined,
-      rotation: typeof target.rotation === 'number' ? target.rotation : undefined,
-      position: typeof target.position === 'string' ? (target.position as PdfWatermarkOptions['position']) : undefined,
-      layer: target.layer === 'under' ? 'under' : 'over',
+      ...parseWatermarkTextFields(target, fallbackText),
+      ...parseWatermarkPlacementFields(target),
       pages: pageSpecOf(target.pages, 'watermark.pages'),
       ...(password !== undefined ? { password } : {}),
       ...(confirmEditRights ? { confirmEditRights } : {}),
@@ -519,8 +639,14 @@ const TOOL_OPTION_PARSERS: Record<WebTool, ToolOptionParser> = {
     const target = resolveParsedTarget(parsed.packaging ?? parsed['media-package'], parsed, 'packaging');
     return mediaPackageOptionsOf(target, refuseOptions);
   },
-  'archive-extract': (parsed) => (typeof parsed.password === 'string' ? { password: parsed.password } : {}),
-  merge: (parsed) => (typeof parsed.password === 'string' ? { password: parsed.password } : {}),
+  'archive-extract': (parsed) => {
+    const password = optionalBoundedPassword(parsed.password, 'password');
+    return password !== undefined ? { password } : {};
+  },
+  merge: (parsed) => {
+    const password = optionalBoundedPassword(parsed.password, 'password');
+    return password !== undefined ? { password } : {};
+  },
 };
 
 /** Reads an optional `watermarkImage` multipart file part under the 5 MiB binary cap. */

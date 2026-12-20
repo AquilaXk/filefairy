@@ -292,6 +292,8 @@ export interface IQueueEngine<T = unknown, R = unknown> extends EventEmitter {
   getDlqEntries?(): Promise<DlqEntry<T>[]>;
   moveToDlq?(job: Job<T, R>, reason: string): Promise<void>;
   purgeDlq?(): Promise<number>;
+  /** Distributed engines: Redis set key in this queue's hash slot indexing pending job webhook outbox keys. */
+  getWebhookOutboxPendingKey?(): string;
   /** Distributed engines: moves the dead letters of the list of the earlier layout to the new one (`apply`), or only counts them. */
   migrateDeadLetters?(apply: boolean): Promise<DeadLetterMigration>;
   /**
@@ -1323,7 +1325,9 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
     }
     job.state = 'failed';
     job.finishedOn = Date.now();
-    if (queue.moveToDlq) {
+    const isDeterministicClientRejection =
+      !failure.retryable && failure.status !== undefined && failure.status >= 400 && failure.status < 500;
+    if (queue.moveToDlq && !isDeterministicClientRejection) {
       await queue.moveToDlq(job, errorMessage);
     }
     this.emit('failed', job, err);

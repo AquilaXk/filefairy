@@ -153,7 +153,12 @@ for i = 10, #ARGV, 64 do
 end
 
 if outboxRecord and outboxRecord.id then
-  redis.call('HSET', KEYS[1] .. ':webhook_outbox', outboxRecord.id, ARGV[9])
+  local outboxKey = KEYS[1] .. ':webhook_outbox'
+  redis.call('HSET', outboxKey, outboxRecord.id, ARGV[9])
+  if string.sub(KEYS[2], -8) == ':waiting' then
+    local queuePrefix = string.sub(KEYS[2], 1, #KEYS[2] - 8)
+    redis.call('SADD', queuePrefix .. ':webhook_outbox:pending', outboxKey)
+  end
 end
 
 local queuePrefix = queuePrefixFromSuffixKey(KEYS[2], ':waiting')
@@ -618,7 +623,11 @@ redis.call('DEL', KEYS[4])
 if ARGV[7] and ARGV[7] ~= '' then
   local outboxRecord = cjson.decode(ARGV[7])
   if outboxRecord and outboxRecord.id then
-    redis.call('HSET', KEYS[1] .. ':webhook_outbox', outboxRecord.id, ARGV[7])
+    local outboxKey = KEYS[1] .. ':webhook_outbox'
+    redis.call('HSET', outboxKey, outboxRecord.id, ARGV[7])
+    if queuePrefix then
+      redis.call('SADD', queuePrefix .. ':webhook_outbox:pending', outboxKey)
+    end
   end
 end
 if ARGV[5] == '1' then
@@ -662,7 +671,11 @@ redis.call('DEL', KEYS[4])
 if ARGV[11] and ARGV[11] ~= '' then
   local outboxRecord = cjson.decode(ARGV[11])
   if outboxRecord and outboxRecord.id then
-    redis.call('HSET', KEYS[1] .. ':webhook_outbox', outboxRecord.id, ARGV[11])
+    local outboxKey = KEYS[1] .. ':webhook_outbox'
+    redis.call('HSET', outboxKey, outboxRecord.id, ARGV[11])
+    if queuePrefix then
+      redis.call('SADD', queuePrefix .. ':webhook_outbox:pending', outboxKey)
+    end
   end
 end
 if ARGV[6] == '1' then
@@ -853,7 +866,11 @@ for _, jobId in ipairs(activeIds) do
         syncByState(queuePrefix, jobKey, jobId, 'active', 'failed')
         local outboxRecord = stalledFailureRecord(jobKey, jobId, ARGV[2], ARGV[1])
         if outboxRecord then
-          redis.call('HSET', jobKey .. ':webhook_outbox', 'outbox:job:' .. jobId .. ':job.failed', outboxRecord)
+          local outboxKey = jobKey .. ':webhook_outbox'
+          redis.call('HSET', outboxKey, 'outbox:job:' .. jobId .. ':job.failed', outboxRecord)
+          if queuePrefix then
+            redis.call('SADD', queuePrefix .. ':webhook_outbox:pending', outboxKey)
+          end
         end
         table.insert(failed, jobId)
       end

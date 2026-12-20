@@ -1,4 +1,4 @@
-import { Queue, Worker, Job, createQueueEngine, IQueueEngine, WorkerOptions, type JobState, type UserJobsOptions } from './bullmq-engine';
+import { Queue, Worker, Job, createQueueEngine, DEFAULT_QUEUE_KEY_PREFIX, IQueueEngine, WorkerOptions, type JobState, type UserJobsOptions } from './bullmq-engine';
 import type { ConversionJobData, ConversionJobResult, ResourceClass } from '../types';
 import { storageProvider } from '../storage';
 import { releaseResultHold } from '../storage/retention-service';
@@ -15,6 +15,7 @@ import {
   recordMemoryWebhookOutbox,
   startWebhookOutboxRelay,
   stopWebhookOutboxRelay,
+  WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX,
   type WebhookJobSourceData,
 } from '../api-keys/webhook-outbox';
 import { processNodeJob } from './node-processor';
@@ -590,7 +591,14 @@ export function startEndedRecordSweep(): void {
   run();
   endedRecordSweepTimer = setInterval(run, ENDED_RECORD_SWEEP_INTERVAL_MS);
   endedRecordSweepTimer.unref();
-  startWebhookOutboxRelay(() => redisKeyStore.getRedisClient());
+  startWebhookOutboxRelay(() => redisKeyStore.getRedisClient(), undefined, {
+    extraPendingIndexKeys: () =>
+      allConversionQueues.map(
+        (queue) =>
+          queue.getWebhookOutboxPendingKey?.() ??
+          `${DEFAULT_QUEUE_KEY_PREFIX}{${queue.name}}:${WEBHOOK_OUTBOX_PENDING_INDEX_SUFFIX}`
+      ),
+  });
 }
 
 export function stopEndedRecordSweep(): void {
