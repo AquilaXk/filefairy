@@ -3,8 +3,10 @@ import { isProcessRunning } from './helpers/process-state';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PHASE_PRODUCTION_SERVER } from 'next/constants.js';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import nextConfigFactory from '../next.config.mjs';
 import { isPublicApiCorsPath } from '../src/lib/api/v1-cors';
 
 /**
@@ -569,7 +571,7 @@ describe('nginx site file', () => {
       '^~ /api/storage/file/',
       '^~ /api/v1/archives/inspect',
       '^~ /api/v1/uploads',
-      '^~ /api/v1/signed-urls/',
+      '^~ /api/v1/signed-urls',
       '^~ /api/storage/byos/',
       '^~ /api/storage/multipart',
     ]) {
@@ -651,8 +653,8 @@ describe('nginx site file', () => {
 
   it('applies dedicated rate and connection zones to signed-urls, watched-sources, byos, multipart, auth, and og while keeping the general API limit', () => {
     const dedicated: Array<{ prefix: string; zone: string; rate: string; burst: number; connZone: string; conn: number }> = [
-      { prefix: '/api/v1/signed-urls/', zone: 'easyconvert_signed_urls', rate: '10r/s', burst: 30, connZone: 'easyconvert_signed_urls_conn', conn: 10 },
-      { prefix: '/api/v1/watched-sources/', zone: 'easyconvert_watched_sources', rate: '5r/s', burst: 15, connZone: 'easyconvert_watched_sources_conn', conn: 5 },
+      { prefix: '/api/v1/signed-urls', zone: 'easyconvert_signed_urls', rate: '10r/s', burst: 30, connZone: 'easyconvert_signed_urls_conn', conn: 10 },
+      { prefix: '/api/v1/watched-sources', zone: 'easyconvert_watched_sources', rate: '5r/s', burst: 15, connZone: 'easyconvert_watched_sources_conn', conn: 5 },
       { prefix: '/api/storage/byos/', zone: 'easyconvert_byos', rate: '2r/s', burst: 10, connZone: 'easyconvert_byos_conn', conn: 4 },
       { prefix: '/api/storage/multipart', zone: 'easyconvert_multipart', rate: '10r/s', burst: 30, connZone: 'easyconvert_multipart_conn', conn: 4 },
       { prefix: '/api/auth/', zone: 'easyconvert_auth', rate: '5r/s', burst: 15, connZone: 'easyconvert_auth_conn', conn: 5 },
@@ -752,6 +754,136 @@ describe('nginx site file', () => {
         expect(block!.body, entry.name).toContain(`add_header Retry-After ${entry.retryAfter} always;`);
       }
     }
+  });
+
+  it('prevents nginx trailing-slash 301 vs Next.js trailingSlash 308 redirect loops on App Router endpoints', async () => {
+    // Under ngx_http_core_module, a prefix location ending with '/' that delegates via proxy_pass (or another *_pass)
+    // automatically emits HTTP 301 to `<uri>/` when a client requests `<uri>` without a trailing slash, unless an exact
+    // `= <uri>` or non-slash prefix `<uri>` location matches first. With Next.js default `trailingSlash: false`, Next.js
+    // responds to `<uri>/` with HTTP 308 back to `<uri>`, creating an infinite 301 <-> 308 loop.
+    const nextConfig = await nextConfigFactory(PHASE_PRODUCTION_SERVER);
+    expect(Boolean((nextConfig as { trailingSlash?: boolean }).trailingSlash)).toBe(false);
+
+    interface ParsedLocation {
+      modifier: '' | '^~' | '=' | '~' | '~*' | '@';
+      target: string;
+      body: string;
+    }
+
+    const parseAppLocations = (configText: string): ParsedLocation[] => {
+      const appServer = configText.split(/^server \{$/m).find((block) => block.includes('server_name convert.aquilaxk.site;'));
+      expect(appServer).toBeDefined();
+      const parsed: ParsedLocation[] = [];
+      for (const match of appServer!.matchAll(/^\s*location\s+([^{]+)\{([^}]*)\}/gm)) {
+        const spec = match[1].trim();
+        const body = match[2];
+        if (spec.startsWith('@')) {
+          parsed.push({ modifier: '@', target: spec, body });
+          continue;
+        }
+        const parts = spec.split(/\s+/);
+        if (parts.length === 2 && (parts[0] === '^~' || parts[0] === '=' || parts[0] === '~' || parts[0] === '~*')) {
+          parsed.push({ modifier: parts[0], target: parts[1], body });
+        } else {
+          parsed.push({ modifier: '', target: spec, body });
+        }
+      }
+      return parsed;
+    };
+
+    const PASS_DIRECTIVE = /\b(?:proxy|fastcgi|uwsgi|scgi|memcached|grpc)_pass\b/;
+
+    const trailingSlashAutoRedirectPaths = (configText: string): string[] => {
+      const locations = parseAppLocations(configText);
+      const exactOrBarePrefixes = new Set(
+        locations
+          .filter((loc) => loc.modifier === '=' || loc.modifier === '^~' || loc.modifier === '')
+          .map((loc) => loc.target)
+      );
+      const autoRedirected: string[] = [];
+      for (const loc of locations) {
+        if (loc.modifier !== '' && loc.modifier !== '^~') continue;
+        if (loc.target.length <= 1 || !loc.target.endsWith('/')) continue;
+        if (!PASS_DIRECTIVE.test(loc.body)) continue;
+        const bare = loc.target.slice(0, -1);
+        if (exactOrBarePrefixes.has(bare)) continue;
+        autoRedirected.push(bare);
+      }
+      return autoRedirected.sort();
+    };
+
+    const collectStaticAppRouterPaths = (appRoot: string): Set<string> => {
+      const routes = new Set<string>();
+      const ENTRY_FILE = /^(?:route|page)\.(?:ts|tsx|js|jsx|mjs)$/;
+      const OPTIONAL_CATCH_ALL = /^\[\[\.\.\.[^/\]]+\]\]$/;
+      const ROUTE_GROUP = /^\([^/)]+\)$/;
+      const DYNAMIC_SEGMENT = /^\[[^/\]]+\]$/;
+
+      const walk = (dir: string, segments: string[]): void => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isDirectory()) {
+            walk(path.join(dir, entry.name), [...segments, entry.name]);
+            continue;
+          }
+          if (!ENTRY_FILE.test(entry.name)) continue;
+          const isPage = entry.name.startsWith('page.');
+          let cleaned = segments.filter((seg) => !ROUTE_GROUP.test(seg));
+          if (isPage && cleaned[0] === '[locale]') {
+            cleaned = cleaned.slice(1);
+          }
+          if (cleaned.length > 0 && OPTIONAL_CATCH_ALL.test(cleaned[cleaned.length - 1])) {
+            cleaned = cleaned.slice(0, -1);
+          }
+          if (cleaned.some((seg) => DYNAMIC_SEGMENT.test(seg))) continue;
+          routes.add(cleaned.length === 0 ? '/' : `/${cleaned.join('/')}`);
+        }
+      };
+
+      walk(appRoot, []);
+      return routes;
+    };
+
+    const longestPrefixMatch = (locations: ParsedLocation[], uri: string): ParsedLocation | undefined => {
+      const exact = locations.find((loc) => loc.modifier === '=' && loc.target === uri);
+      if (exact) return exact;
+      return locations
+        .filter((loc) => (loc.modifier === '' || loc.modifier === '^~') && uri.startsWith(loc.target))
+        .sort((a, b) => b.target.length - a.target.length)[0];
+    };
+
+    const staticAppRoutes = collectStaticAppRouterPaths(path.join(ROOT, 'src', 'app'));
+    expect(staticAppRoutes.has('/api/v1/signed-urls')).toBe(true);
+    expect(staticAppRoutes.has('/api/v1/watched-sources')).toBe(true);
+    expect(staticAppRoutes.has('/api/v1/uploads')).toBe(true);
+    expect(staticAppRoutes.has('/api/v1/jobs')).toBe(true);
+
+    const autoRedirected = trailingSlashAutoRedirectPaths(withoutComments);
+    const conflictingRoutes = autoRedirected.filter((barePath) => staticAppRoutes.has(barePath));
+    expect(conflictingRoutes).toEqual([]);
+    expect(autoRedirected).not.toContain('/api/v1/signed-urls');
+    expect(autoRedirected).not.toContain('/api/v1/watched-sources');
+
+    // Verify both collection roots and nested sub-paths match their dedicated blocks directly without 301.
+    const locations = parseAppLocations(withoutComments);
+    for (const [uri, expectedTarget] of [
+      ['/api/v1/signed-urls', '/api/v1/signed-urls'],
+      ['/api/v1/signed-urls/su_123', '/api/v1/signed-urls'],
+      ['/api/v1/signed-urls/su_123/run', '/api/v1/signed-urls'],
+      ['/api/v1/watched-sources', '/api/v1/watched-sources'],
+      ['/api/v1/watched-sources/ws_123', '/api/v1/watched-sources'],
+      ['/api/v1/watched-sources/ws_123/poll', '/api/v1/watched-sources'],
+    ] as const) {
+      const matched = longestPrefixMatch(locations, uri);
+      expect(matched?.modifier, uri).toBe('^~');
+      expect(matched?.target, uri).toBe(expectedTarget);
+    }
+
+    // Self-check: restoring trailing slashes on either collection route must be caught by the guard.
+    const regressedConfig = withoutComments
+      .replace('location ^~ /api/v1/signed-urls {', 'location ^~ /api/v1/signed-urls/ {')
+      .replace('location ^~ /api/v1/watched-sources {', 'location ^~ /api/v1/watched-sources/ {');
+    const regressedConflicts = trailingSlashAutoRedirectPaths(regressedConfig).filter((barePath) => staticAppRoutes.has(barePath));
+    expect(regressedConflicts).toEqual(['/api/v1/signed-urls', '/api/v1/watched-sources']);
   });
 });
 
