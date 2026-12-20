@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { redisKeyStore } from '../api-keys/redis-key-store';
 import { ENGINE_IDS, ENGINE_NAMES, isEngineId, type EngineId } from '../conversions/engine-ids';
+import { isClusterRedis } from '../redis/cluster-ops';
 import { QueueUnavailableError } from '../types';
 
 /**
@@ -142,23 +143,41 @@ export async function publishLiveWorkerEngines(
   const redis = redisKeyStore.getRedisClient();
   if (!redis || typeof (redis as { hset?: unknown }).hset !== 'function') return;
   const key = liveWorkerEnginesKey();
+  const payload = JSON.stringify(snapshot);
   try {
-    await redis.hset(key, workerId, JSON.stringify(snapshot));
-    if (typeof (redis as { pexpire?: unknown }).pexpire === 'function') {
-      await redis.pexpire(key, staleMs * 2);
-    }
+    let count = 0;
+    const pipe =
+      !isClusterRedis(redis) && typeof (redis as { pipeline?: unknown }).pipeline === 'function'
+        ? redis.pipeline()
+        : null;
     if (
-      typeof (redis as { hlen?: unknown }).hlen === 'function' &&
-      typeof (redis as { hgetall?: unknown }).hgetall === 'function'
+      pipe &&
+      typeof pipe.hset === 'function' &&
+      typeof pipe.pexpire === 'function' &&
+      typeof pipe.hlen === 'function' &&
+      typeof pipe.exec === 'function'
     ) {
-      const count = await (redis as { hlen: (k: string) => Promise<number> }).hlen(key);
-      if (Number(count) > PRUNE_ENGINE_HASH_THRESHOLD) {
-        const rawMap = await redis.hgetall(key);
-        const staleIds = Object.keys(rawMap ?? {})
-          .slice(0, MAX_ENGINE_HASH_SCAN)
-          .filter((id) => parseStoredWorkerEngines(rawMap[id], minUpdatedAt) === null);
-        await pruneStaleEngineFields(redis, key, staleIds);
+      pipe.hset(key, workerId, payload);
+      pipe.pexpire(key, staleMs * 2);
+      pipe.hlen(key);
+      const replies = await pipe.exec();
+      const hlenReply = Array.isArray(replies) ? replies[2] : undefined;
+      count = hlenReply && !hlenReply[0] ? Number(hlenReply[1]) : 0;
+    } else {
+      await redis.hset(key, workerId, payload);
+      if (typeof (redis as { pexpire?: unknown }).pexpire === 'function') {
+        await redis.pexpire(key, staleMs * 2);
       }
+      if (typeof (redis as { hlen?: unknown }).hlen === 'function') {
+        count = Number(await (redis as { hlen: (k: string) => Promise<number> }).hlen(key));
+      }
+    }
+    if (count > PRUNE_ENGINE_HASH_THRESHOLD && typeof (redis as { hgetall?: unknown }).hgetall === 'function') {
+      const rawMap = await redis.hgetall(key);
+      const staleIds = Object.keys(rawMap ?? {})
+        .slice(0, MAX_ENGINE_HASH_SCAN)
+        .filter((id) => parseStoredWorkerEngines(rawMap[id], minUpdatedAt) === null);
+      await pruneStaleEngineFields(redis, key, staleIds);
     }
   } catch {
     // Non-fatal during transient Redis reconnect.
@@ -227,15 +246,34 @@ export async function registerLiveWorkerHeartbeat(
   const staleMs = workerStaleWindowMs();
   const key = liveWorkersKey();
   try {
-    await redis.zadd(key, String(now), workerId);
-    if (typeof (redis as { zremrangebyscore?: unknown }).zremrangebyscore === 'function') {
-      await redis.zremrangebyscore(key, '-inf', String(now - staleMs));
-    }
-    if (typeof (redis as { pexpire?: unknown }).pexpire === 'function') {
-      await redis.pexpire(key, staleMs * 2);
-    }
-    if (typeof (redis as { del?: unknown }).del === 'function') {
-      await redis.del(recyclingWorkerKey());
+    const pipe =
+      !isClusterRedis(redis) && typeof (redis as { pipeline?: unknown }).pipeline === 'function'
+        ? redis.pipeline()
+        : null;
+    if (
+      pipe &&
+      typeof pipe.zadd === 'function' &&
+      typeof pipe.zremrangebyscore === 'function' &&
+      typeof pipe.pexpire === 'function' &&
+      typeof pipe.del === 'function' &&
+      typeof pipe.exec === 'function'
+    ) {
+      pipe.zadd(key, String(now), workerId);
+      pipe.zremrangebyscore(key, '-inf', String(now - staleMs));
+      pipe.pexpire(key, staleMs * 2);
+      pipe.del(recyclingWorkerKey());
+      await pipe.exec();
+    } else {
+      await redis.zadd(key, String(now), workerId);
+      if (typeof (redis as { zremrangebyscore?: unknown }).zremrangebyscore === 'function') {
+        await redis.zremrangebyscore(key, '-inf', String(now - staleMs));
+      }
+      if (typeof (redis as { pexpire?: unknown }).pexpire === 'function') {
+        await redis.pexpire(key, staleMs * 2);
+      }
+      if (typeof (redis as { del?: unknown }).del === 'function') {
+        await redis.del(recyclingWorkerKey());
+      }
     }
   } catch {
     // Non-fatal during transient Redis reconnect; local worker set still tracks in-process state.
@@ -343,11 +381,26 @@ export async function unregisterLiveWorkerHeartbeat(
   const redis = redisKeyStore.getRedisClient();
   if (!redis) return;
   try {
-    if (typeof (redis as { zrem?: unknown }).zrem === 'function') {
-      await redis.zrem(liveWorkersKey(), workerId);
-    }
-    if (typeof (redis as { hdel?: unknown }).hdel === 'function') {
-      await redis.hdel(liveWorkerEnginesKey(), workerId);
+    const pipe =
+      !isClusterRedis(redis) && typeof (redis as { pipeline?: unknown }).pipeline === 'function'
+        ? redis.pipeline()
+        : null;
+    if (
+      pipe &&
+      typeof pipe.zrem === 'function' &&
+      typeof pipe.hdel === 'function' &&
+      typeof pipe.exec === 'function'
+    ) {
+      pipe.zrem(liveWorkersKey(), workerId);
+      pipe.hdel(liveWorkerEnginesKey(), workerId);
+      await pipe.exec();
+    } else {
+      if (typeof (redis as { zrem?: unknown }).zrem === 'function') {
+        await redis.zrem(liveWorkersKey(), workerId);
+      }
+      if (typeof (redis as { hdel?: unknown }).hdel === 'function') {
+        await redis.hdel(liveWorkerEnginesKey(), workerId);
+      }
     }
   } catch {
     // Best-effort cleanup on shutdown.

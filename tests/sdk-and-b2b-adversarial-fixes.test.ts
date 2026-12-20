@@ -47,6 +47,7 @@ import { POST as fetchUrlPost } from '../src/app/api/fetch-url/route';
 import { POST as bundlePost } from '../src/app/api/storage/bundle/route';
 import { POST as splitToolPost } from '../src/app/api/tools/split/route';
 import { WebhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
+import { resolvePythonGeneratorVenv } from '../scripts/lib/sdk-venv';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
 import { createSessionToken } from '../src/lib/auth/session';
@@ -276,8 +277,9 @@ describe('P0-2: Official TypeScript & Python SDKs + Hygiene', () => {
   });
 
   it('verifies Python SDK DEFAULT_BASE_URL, chunked BinaryIO streaming in upload_tus & upload_multipart, UTF-8 Korean filename, archives/inspect, download_stream, idempotency_key, and Standard Webhooks verification', () => {
-    const venvPython = path.resolve(__dirname, '../node_modules/.cache/easyconvert-sdk-python-generator/bin/python');
-    const pythonBins = fs.existsSync(venvPython) ? [venvPython, 'python3'] : ['python3'];
+    const venvInfo = resolvePythonGeneratorVenv(path.resolve(__dirname, '..'));
+    const pythonBins = [venvInfo.pythonBin, venvInfo.legacyPythonBin].filter((p) => fs.existsSync(p));
+    pythonBins.push('python3');
 
     const deliveryId = 'wh_py_delivery_1';
     const ts = Math.floor(Date.now() / 1000);

@@ -528,7 +528,8 @@ export async function dispatchSyncRouteConversion(
       throw new ConversionFailedError('Worker completed conversion without a readable output object.');
     }
     try {
-      const outputBuffer = Buffer.from(stored.buffer);
+      // Read the lazy getter before `finally` releases any staged temp file; `release()` only unlinks disk state and never mutates the buffer.
+      const outputBuffer = stored.buffer;
       signal?.throwIfAborted();
       if (retainedDirectly) retainCompletedResult = true;
       return buildSyncRouteResult(
@@ -635,11 +636,12 @@ export async function dispatchSyncWebTool(params: {
         throw new ConversionFailedError('Worker tool output file could not be read.');
       }
       try {
+        const outputBuffer = stored.buffer;
         return {
           kind: 'file',
           filename: toolResult.file.name,
           mimeType: completed.mimeType || stored.mimeType,
-          buffer: Buffer.from(stored.buffer),
+          buffer: outputBuffer,
         };
       } finally {
         await stored.release?.().catch(() => undefined);

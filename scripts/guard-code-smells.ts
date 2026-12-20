@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -120,11 +121,51 @@ function lineAndColumnToPosition(sourceFile: ts.SourceFile, line: number, column
   return sourceFile.getPositionOfLineAndCharacter(line - 1, column - 1);
 }
 
+function smellCacheLocation(root: string): string | undefined {
+  if (process.env.GUARD_SMELLS_NO_CACHE === '1') return undefined;
+  const nmDir = path.join(root, 'node_modules');
+  if (!fs.existsSync(nmDir)) return undefined;
+  const resolvedRoot = fs.realpathSync(root);
+  const rootHash = createHash('sha256').update(resolvedRoot).digest('hex').slice(0, 8);
+  const pkgVersion = (pkg: string): string => {
+    try {
+      const p = require.resolve(`${pkg}/package.json`);
+      return (JSON.parse(fs.readFileSync(p, 'utf8')) as { version?: string }).version ?? 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  };
+  const configHash = createHash('sha256')
+    .update(
+      JSON.stringify({
+        rules: SMELL_RULES,
+        vendor: VENDORED_CODE_PATTERNS,
+        noInlineConfig: true,
+        eslint: pkgVersion('eslint'),
+        tsParser: pkgVersion('@typescript-eslint/parser'),
+        tsPlugin: pkgVersion('@typescript-eslint/eslint-plugin'),
+      })
+    )
+    .digest('hex')
+    .slice(0, 12);
+  const cacheDir = path.join(nmDir, '.cache', 'eslint-smells');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  return path.join(cacheDir, `cache-${rootHash}-${configHash}.json`);
+}
+
 async function collectFindings(root: string): Promise<Finding[]> {
+  const cacheLocation = smellCacheLocation(root);
   const eslint = new ESLint({
     cwd: root,
     overrideConfigFile: true,
     errorOnUnmatchedPattern: false,
+    ...(cacheLocation
+      ? {
+          cache: true,
+          cacheStrategy: 'content',
+          cacheLocation,
+        }
+      : {}),
     overrideConfig: [
       {
         ignores: VENDORED_CODE_PATTERNS,

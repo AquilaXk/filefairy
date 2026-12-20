@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import Redis from 'ioredis';
-import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { hasConfiguredRedis } from '../redis/client-factory';
+import { acquireSharedQueueRedis, type SharedQueueRedisHandle } from './shared-redis-hub';
 import { redactForOutput, redactText } from '../security/redact';
 import { maskFailure, maskServerText } from '../security/server-paths';
 import { refusalCodeOf, type ConversionRefusalCode } from '../refusal-codes';
@@ -212,6 +213,9 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
   private memoryFallback: Queue<T, R>;
   private redisClient: Redis | null = null;
   private subClient: Redis | null = null;
+  private sharedRedisHandle: SharedQueueRedisHandle | null = null;
+  private sharedMessageHandler: ((msg: string) => void) | null = null;
+  private detachConnectionListeners: (() => void) | null = null;
   private redisConnected: boolean = false;
   private keyPrefix: string = DEFAULT_QUEUE_KEY_PREFIX;
   private eventsChannel: string;
@@ -263,7 +267,17 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       };
       if (connectionOpts?.url) initClient(() => new Redis(connectionOpts.url!, baseOpts));
       else if (connectionOpts?.host) initClient(() => new Redis({ host: connectionOpts.host, port, ...baseOpts }));
-      else if (hasConfiguredRedis()) initClient(() => createConfiguredRedisClient(baseOpts));
+      else if (hasConfiguredRedis()) {
+        try {
+          const handle = acquireSharedQueueRedis();
+          this.sharedRedisHandle = handle;
+          this.redisClient = handle.client;
+          this.setupConnectionTracking(this.redisClient);
+          this.initPubSub();
+        } catch {
+          this.redisConnected = false;
+        }
+      }
     }
   }
 
@@ -276,6 +290,9 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
   }
 
   private setupConnectionTracking(client: Redis): void {
+    this.detachConnectionListeners?.();
+    this.detachConnectionListeners = null;
+
     const status = client.status;
     if (typeof status === 'string') {
       this.redisConnected = status === 'ready' || status === 'connecting' || status === 'connect';
@@ -284,27 +301,76 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     }
 
     if (typeof client.on === 'function') {
-      client.on('ready', () => {
+      const onReady = () => {
         this.redisConnected = true;
         this.initPubSub();
-      });
-      client.on('connect', () => {
+      };
+      const onConnect = () => {
         const s = client.status;
         if (s === 'ready' || s === 'connect' || s === 'connecting') {
           this.redisConnected = true;
         }
-      });
-      client.on('close', () => { this.redisConnected = false; });
-      client.on('end', () => { this.redisConnected = false; });
-      client.on('error', (_err) => {
+      };
+      const onClosed = () => { this.redisConnected = false; };
+      const onError = () => {
         const s = client.status;
         if (s === 'close' || s === 'end') this.redisConnected = false;
-      });
+      };
+      client.on('ready', onReady);
+      client.on('connect', onConnect);
+      client.on('close', onClosed);
+      client.on('end', onClosed);
+      client.on('error', onError);
+      this.detachConnectionListeners = () => {
+        client.off?.('ready', onReady);
+        client.off?.('connect', onConnect);
+        client.off?.('close', onClosed);
+        client.off?.('end', onClosed);
+        client.off?.('error', onError);
+      };
     }
+  }
+
+  private handlePubSubMessage(msg: string): void {
+    try {
+      const payload = JSON.parse(msg);
+      if (this.localRecentEvents.has(`${payload.event}:${payload.jobId}`)) return;
+      if (payload.event === 'waiting') {
+        this.emit('waiting');
+        return;
+      }
+      if (payload.event === 'cancelled' && typeof payload.jobId === 'string') {
+        this.abortLocalActiveJob(payload.jobId, String(payload.reason ?? ''));
+        this.emit(`telemetry:${payload.jobId}`, { event: 'cancelled', data: { jobId: payload.jobId, state: 'cancelled', error: payload.reason } });
+        return;
+      }
+      if (!payload.jobId) return;
+      const localJob = this.localActiveJobs.get(payload.jobId);
+      if (payload.event === 'progress') {
+        if (localJob && (localJob.signal?.aborted || TERMINAL_JOB_STATES.has(localJob.state))) return;
+        const prog = Number(payload.progress || 0);
+        if (localJob) localJob.progress = prog;
+        this.emit('progress', localJob ?? { id: payload.jobId, progress: prog, state: 'active' }, prog);
+      } else if (payload.event === 'completed') {
+        if (localJob) Object.assign(localJob, { state: 'completed', progress: 100, returnvalue: payload.result });
+        this.emit('completed', localJob ?? { id: payload.jobId, state: 'completed', progress: 100, returnvalue: payload.result }, payload.result);
+      } else if (payload.event === 'failed') {
+        const failedPatch = { state: 'failed' as const, failedReason: payload.error, ...failedTelemetryFieldsFromPayload(payload) };
+        if (localJob) Object.assign(localJob, failedPatch);
+        this.emit('failed', localJob ?? { id: payload.jobId, ...failedPatch }, payload.error);
+      }
+    } catch {}
   }
 
   private initPubSub(): void {
     if (!this.redisClient) return;
+    if (this.sharedRedisHandle) {
+      if (!this.sharedMessageHandler) {
+        this.sharedMessageHandler = (msg: string) => this.handlePubSubMessage(msg);
+        this.sharedRedisHandle.subscribe(this.eventsChannel, this.sharedMessageHandler);
+      }
+      return;
+    }
     try {
       if (typeof this.redisClient.duplicate === 'function') {
         if (!this.subClient) {
@@ -318,36 +384,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
           } else if (subStatus === 'ready' || subStatus === undefined) {
             subscribeEvents();
           }
-          this.subClient.on('message', (_chan, msg) => {
-            try {
-              const payload = JSON.parse(msg);
-              if (this.localRecentEvents.has(`${payload.event}:${payload.jobId}`)) return;
-              if (payload.event === 'waiting') {
-                this.emit('waiting');
-                return;
-              }
-              if (payload.event === 'cancelled' && typeof payload.jobId === 'string') {
-                this.abortLocalActiveJob(payload.jobId, String(payload.reason ?? ''));
-                this.emit(`telemetry:${payload.jobId}`, { event: 'cancelled', data: { jobId: payload.jobId, state: 'cancelled', error: payload.reason } });
-                return;
-              }
-              if (!payload.jobId) return;
-              const localJob = this.localActiveJobs.get(payload.jobId);
-              if (payload.event === 'progress') {
-                if (localJob && (localJob.signal?.aborted || TERMINAL_JOB_STATES.has(localJob.state))) return;
-                const prog = Number(payload.progress || 0);
-                if (localJob) localJob.progress = prog;
-                this.emit('progress', localJob ?? { id: payload.jobId, progress: prog, state: 'active' }, prog);
-              } else if (payload.event === 'completed') {
-                if (localJob) Object.assign(localJob, { state: 'completed', progress: 100, returnvalue: payload.result });
-                this.emit('completed', localJob ?? { id: payload.jobId, state: 'completed', progress: 100, returnvalue: payload.result }, payload.result);
-              } else if (payload.event === 'failed') {
-                const failedPatch = { state: 'failed' as const, failedReason: payload.error, ...failedTelemetryFieldsFromPayload(payload) };
-                if (localJob) Object.assign(localJob, failedPatch);
-                this.emit('failed', localJob ?? { id: payload.jobId, ...failedPatch }, payload.error);
-              }
-            } catch {}
-          });
+          this.subClient.on('message', (_chan, msg) => this.handlePubSubMessage(msg));
         }
       }
     } catch {
@@ -398,6 +435,17 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
   }
 
   setRedisClient(client: Redis | null): void {
+    this.detachConnectionListeners?.();
+    this.detachConnectionListeners = null;
+    if (this.sharedRedisHandle) {
+      if (this.sharedMessageHandler) {
+        this.sharedRedisHandle.unsubscribe(this.eventsChannel, this.sharedMessageHandler);
+        this.sharedMessageHandler = null;
+      }
+      const oldHandle = this.sharedRedisHandle;
+      this.sharedRedisHandle = null;
+      void oldHandle.release().catch(() => undefined);
+    }
     this.redisClient = client;
     if (client) {
       this.setupConnectionTracking(client);
@@ -956,17 +1004,30 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
   }
 
   async close(): Promise<void> {
-    if (this.subClient) {
-      try {
-        await this.subClient.quit();
-      } catch {}
-      this.subClient = null;
-    }
-    if (this.redisClient) {
-      try {
-        await this.redisClient.quit();
-      } catch {}
+    this.detachConnectionListeners?.();
+    this.detachConnectionListeners = null;
+    if (this.sharedRedisHandle) {
+      if (this.sharedMessageHandler) {
+        this.sharedRedisHandle.unsubscribe(this.eventsChannel, this.sharedMessageHandler);
+        this.sharedMessageHandler = null;
+      }
+      const handle = this.sharedRedisHandle;
+      this.sharedRedisHandle = null;
       this.redisClient = null;
+      await handle.release();
+    } else {
+      if (this.subClient) {
+        try {
+          await this.subClient.quit();
+        } catch {}
+        this.subClient = null;
+      }
+      if (this.redisClient) {
+        try {
+          await this.redisClient.quit();
+        } catch {}
+        this.redisClient = null;
+      }
     }
     this.redisConnected = false;
     this.localActiveJobs.clear();

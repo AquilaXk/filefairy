@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildOpenApiDocument } from '../src/lib/api/openapi';
 import { normalizeOpenApiForSdk } from './lib/sdk-openapi';
+import { resolvePythonGeneratorVenv } from './lib/sdk-venv';
 
 /**
  * Writes the generated parts of the SDKs from the OpenAPI document that `GET /api/v1/openapi.json` serves:
@@ -20,14 +21,77 @@ const TS_GENERATED_DIR = path.join(ROOT_DIR, 'sdk', 'typescript', 'src', 'genera
 const PY_GENERATED_DIR = path.join(ROOT_DIR, 'sdk', 'python', 'filefairy', '_generated');
 const PY_REQUIREMENTS = path.join(ROOT_DIR, 'sdk', 'python', 'generator-requirements.txt');
 const PY_CONFIG = path.join(ROOT_DIR, 'sdk', 'python', 'generator-config.yml');
-const PY_VENV_DIR = path.join(ROOT_DIR, 'node_modules', '.cache', 'easyconvert-sdk-python-generator');
-const VENV_STAMP = 'requirements.sha256';
 const CHECK_FLAG = '--check';
 const IGNORED_DIRECTORY = '__pycache__';
 const SOURCE_NOTE = 'from the OpenAPI document of GET /api/v1/openapi.json (scripts/generate-sdk.ts). Do not edit; run npm run sdk:generate.';
+const VENV_LOCK_WAIT_MS = 300_000;
+const VENV_LOCK_POLL_MS = 200;
+const VENV_LOCK_STALE_MS = 600_000;
+const VENV_LOCK_NO_OWNER_GRACE_MS = 10_000;
 
-function sha256(content: Buffer | string): string {
-  return createHash('sha256').update(content).digest('hex');
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function tryBreakStaleLock(lockDir: string): void {
+  try {
+    const stat = fs.statSync(lockDir);
+    const ageMs = Date.now() - stat.mtimeMs;
+    const ownerPath = path.join(lockDir, 'owner');
+    const hasOwner = fs.existsSync(ownerPath);
+    const rawOwner = hasOwner ? fs.readFileSync(ownerPath, 'utf8').trim() : '';
+    const rawPid = Number(rawOwner.split(':')[0]);
+    const isStaleByAge = ageMs > VENV_LOCK_STALE_MS;
+    const isAbandonedWithoutOwner = !hasOwner && ageMs > VENV_LOCK_NO_OWNER_GRACE_MS;
+    const isOwnerDead = Number.isInteger(rawPid) && rawPid > 0 && !isProcessAlive(rawPid);
+    if (isStaleByAge || isAbandonedWithoutOwner || isOwnerDead) {
+      fs.rmSync(lockDir, { recursive: true, force: true });
+    }
+  } catch {
+    // Another process may have already removed the lock.
+  }
+}
+
+function withDirectoryLock<T>(lockDir: string, fn: () => T): T {
+  fs.mkdirSync(path.dirname(lockDir), { recursive: true });
+  const ownerToken = `${process.pid}:${crypto.randomUUID()}`;
+  const ownerPath = path.join(lockDir, 'owner');
+  const deadline = Date.now() + VENV_LOCK_WAIT_MS;
+  while (true) {
+    try {
+      fs.mkdirSync(lockDir);
+      fs.writeFileSync(ownerPath, ownerToken, 'utf8');
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      tryBreakStaleLock(lockDir);
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for SDK Python virtualenv lock: ${lockDir}`);
+      }
+      sleepSync(VENV_LOCK_POLL_MS);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      if (fs.existsSync(ownerPath) && fs.readFileSync(ownerPath, 'utf8').trim() === ownerToken) {
+        fs.rmSync(lockDir, { recursive: true, force: true });
+      }
+    } catch {
+      // Lock was already released or replaced.
+    }
+  }
 }
 
 function npmGeneratorVersion(name: string): string {
@@ -58,21 +122,24 @@ function generateTypeScript(specFile: string, outDir: string): void {
   fs.writeFileSync(outFile, header + fs.readFileSync(outFile, 'utf8'));
 }
 
-/** Installs the hashed requirements into the cached virtual environment unless it already holds exactly this file. */
+/** Installs the hashed requirements into the hash-isolated virtual environment unless it already holds exactly this file. */
 function ensurePythonGeneratorEnvironment(): string {
-  const wanted = sha256(fs.readFileSync(PY_REQUIREMENTS));
-  const stampFile = path.join(PY_VENV_DIR, VENV_STAMP);
-  const binDir = path.join(PY_VENV_DIR, 'bin');
-  if (fs.existsSync(stampFile) && fs.readFileSync(stampFile, 'utf8') === wanted) return binDir;
-  fs.rmSync(PY_VENV_DIR, { recursive: true, force: true });
-  execFileSync('python3', ['-m', 'venv', PY_VENV_DIR], { stdio: 'inherit' });
-  execFileSync(
-    path.join(binDir, 'python'),
-    ['-m', 'pip', 'install', '--quiet', '--require-hashes', '--no-deps', '--disable-pip-version-check', '-r', PY_REQUIREMENTS],
-    { stdio: 'inherit' },
-  );
-  fs.writeFileSync(stampFile, wanted);
-  return binDir;
+  const { requirementsHash, venvDir, binDir, stampFile } = resolvePythonGeneratorVenv(ROOT_DIR);
+  const isReady = (): boolean => fs.existsSync(stampFile) && fs.readFileSync(stampFile, 'utf8') === requirementsHash;
+  if (isReady()) return binDir;
+
+  return withDirectoryLock(`${venvDir}.lock`, () => {
+    if (isReady()) return binDir;
+    fs.rmSync(venvDir, { recursive: true, force: true });
+    execFileSync('python3', ['-m', 'venv', venvDir], { stdio: 'inherit' });
+    execFileSync(
+      path.join(binDir, 'python'),
+      ['-m', 'pip', 'install', '--quiet', '--require-hashes', '--no-deps', '--disable-pip-version-check', '-r', PY_REQUIREMENTS],
+      { stdio: 'inherit' },
+    );
+    fs.writeFileSync(stampFile, requirementsHash);
+    return binDir;
+  });
 }
 
 function generatePython(specFile: string, outDir: string): void {

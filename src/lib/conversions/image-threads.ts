@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { availableCpus, availableMemoryBytes, parseCgroupCpuMax, parseCgroupV1CpuQuota } from '../workers/available-cpus';
+import { type CpuThreadBudget, sharedCpuThreadBudget } from '../workers/cpu-thread-budget';
 
 export { availableCpus, parseCgroupCpuMax, parseCgroupV1CpuQuota };
 
@@ -100,35 +101,114 @@ export function pipelineThreadsFor(cores: number, memoryBytes: number = Number.P
   return Math.max(baseImageThreads(env), Math.min(IMAGE_PIPELINE_THREADS, imageThreadsFor(cores, memoryBytes, env)));
 }
 
-/** The thread counts of the encodes in flight that hold the lease, and the count the image library was last set to for them (0: none). */
-const activeLeases: number[] = [];
+interface ActiveImageLease {
+  requested: number;
+  explicit: boolean;
+  budget: CpuThreadBudget;
+  claimed: number;
+}
+
+/** Active libvips thread leases in flight, and the concurrency last applied to sharp (0: none). */
+const activeLeases: ActiveImageLease[] = [];
 let appliedThreads = 0;
 
-/** Sets the image library to the largest count that a lease in flight asks for, or to the base count when none is. */
+/**
+ * Recomputes process-wide `sharp.concurrency()` from active leases and cooperative `CpuThreadBudget` contention.
+ * - Uncontended single jobs receive their full requested thread count (preserving single-job latency).
+ * - Contended budgeted jobs divide remaining non-external budget capacity across active budgeted image leases
+ *   (`max(1, floor(max(1, capacity - externalClaimed) / budgetedImageLeases))`), preventing both image-vs-image
+ *   and image-vs-FFmpeg/LibreOffice thread oversubscription under Linux CFS quotas.
+ * - Explicit caller overrides (`threads` argument) and operator `VIPS_CONCURRENCY` remain honoured.
+ */
 function applyLeasedThreads(): void {
-  const target = activeLeases.length > 0 ? Math.max(...activeLeases) : 0;
+  if (activeLeases.length === 0) {
+    if (appliedThreads === 0) return;
+    appliedThreads = 0;
+    sharp.concurrency(baseImageThreads());
+    return;
+  }
+
+  let explicitTarget = 0;
+  let budgetedTarget = 0;
+  const operatorPinned = requestedThreads(process.env) !== null;
+  const imageClaimedByBudget = new Map<CpuThreadBudget, number>();
+  const budgetedCountByBudget = new Map<CpuThreadBudget, number>();
+  for (const lease of activeLeases) {
+    imageClaimedByBudget.set(lease.budget, (imageClaimedByBudget.get(lease.budget) ?? 0) + lease.claimed);
+    if (!lease.explicit) {
+      budgetedCountByBudget.set(lease.budget, (budgetedCountByBudget.get(lease.budget) ?? 0) + 1);
+    }
+  }
+
+  for (const lease of activeLeases) {
+    if (lease.explicit) {
+      if (lease.requested > explicitTarget) explicitTarget = lease.requested;
+      continue;
+    }
+    if (operatorPinned) {
+      if (lease.requested > budgetedTarget) budgetedTarget = lease.requested;
+      continue;
+    }
+    const stats = lease.budget.stats;
+    const budgetedCount = budgetedCountByBudget.get(lease.budget) ?? 1;
+    const contended = Math.max(budgetedCount, stats.activeLeases);
+    const externalClaimed = Math.max(0, stats.claimedTokens - (imageClaimedByBudget.get(lease.budget) ?? 0));
+    const availableForImage = Math.max(1, stats.capacity - externalClaimed);
+    const effective =
+      contended <= 1
+        ? lease.requested
+        : Math.min(lease.requested, Math.max(1, Math.floor(availableForImage / budgetedCount)));
+    if (effective > budgetedTarget) budgetedTarget = effective;
+  }
+
+  const target = Math.max(explicitTarget, budgetedTarget);
   if (target === appliedThreads) return;
   appliedThreads = target;
   sharp.concurrency(target > 0 ? target : baseImageThreads());
 }
 
-/**
- * Runs `encode` with the image library on `threads` threads (`imageThreadsFor` unless the caller names a count). The count is process-wide,
- * so concurrent encodes share it: it is the largest count that an encode in flight asks for, so a lease that asks for more raises it for
- * all and drops it again when that lease ends, not when the last one does; the last to end puts the base count back, whether they end or fail.
- */
-export async function withImageThreads<T>(encode: () => Promise<T>, threads: number = imageThreadsFor(availableCpus(), memoryLimitBytes())): Promise<T> {
-  activeLeases.push(threads);
+async function runWithImageThreads<T>(
+  encode: () => Promise<T>,
+  requested: number,
+  explicit: boolean,
+  budget: CpuThreadBudget
+): Promise<T> {
+  const claimedBefore = budget.stats.claimedTokens;
+  const cpuLease = budget.acquire(requested);
+  const claimed = Math.max(0, budget.stats.claimedTokens - claimedBefore);
+  const entry: ActiveImageLease = { requested, explicit, budget, claimed };
+  activeLeases.push(entry);
   applyLeasedThreads();
   try {
     return await encode();
   } finally {
-    activeLeases.splice(activeLeases.indexOf(threads), 1);
+    const idx = activeLeases.indexOf(entry);
+    if (idx !== -1) activeLeases.splice(idx, 1);
+    cpuLease.release();
     applyLeasedThreads();
   }
 }
 
+/**
+ * Runs `encode` with the image library on leased threads coordinated through `CpuThreadBudget`.
+ * Single uncontended jobs get full `imageThreadsFor(...)`; concurrent jobs share `budget.capacity`
+ * to avoid libvips thread oversubscription under Linux CFS quotas. Passing an explicit `threads`
+ * count preserves that exact floor while still registering a cooperative token lease.
+ */
+export async function withImageThreads<T>(
+  encode: () => Promise<T>,
+  threads?: number,
+  budget: CpuThreadBudget = sharedCpuThreadBudget
+): Promise<T> {
+  const explicit = threads !== undefined;
+  const requested = explicit ? threads : imageThreadsFor(availableCpus(), memoryLimitBytes());
+  return runWithImageThreads(encode, requested, explicit, budget);
+}
+
 /** `withImageThreads` for the pipeline of a JPEG encode. */
-export function withPipelineThreads<T>(encode: () => Promise<T>): Promise<T> {
-  return withImageThreads(encode, pipelineThreadsFor(availableCpus(), memoryLimitBytes()));
+export function withPipelineThreads<T>(
+  encode: () => Promise<T>,
+  budget: CpuThreadBudget = sharedCpuThreadBudget
+): Promise<T> {
+  return runWithImageThreads(encode, pipelineThreadsFor(availableCpus(), memoryLimitBytes()), false, budget);
 }

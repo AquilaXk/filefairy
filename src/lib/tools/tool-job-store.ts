@@ -406,6 +406,56 @@ function collectToolJobStorageKeys(job: ToolJobState | null, into: Set<string>):
   }
 }
 
+const TOOL_JOB_ERASE_BATCH_SIZE = 256;
+
+function parseStoredToolJob(raw: string | null | undefined): ToolJobState | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as ToolJobState;
+  } catch {
+    return null;
+  }
+}
+
+async function readToolJobsBatch(
+  redis: ReturnType<typeof redisKeyStore.getRedisClient>,
+  jobIds: readonly string[]
+): Promise<(ToolJobState | null)[]> {
+  if (!redis) {
+    return jobIds.map((jobId) => localStore().get(jobId) ?? null);
+  }
+  const keys = jobIds.map((jobId) => redisKeyOf(jobId));
+  if (!isClusterRedis(redis) && typeof (redis as { mget?: unknown }).mget === 'function') {
+    const raws = await redis.mget(...keys);
+    return raws.map((raw, idx) => parseStoredToolJob(raw) ?? localStore().get(jobIds[idx]) ?? null);
+  }
+  if (!isClusterRedis(redis) && typeof (redis as { pipeline?: unknown }).pipeline === 'function') {
+    const pipe = redis.pipeline();
+    if (typeof (pipe as { get?: unknown }).get === 'function') {
+      for (const key of keys) pipe.get(key);
+      const replies = await pipe.exec();
+      return jobIds.map((jobId, idx) => {
+        const reply = replies?.[idx];
+        const raw = reply && !reply[0] ? (reply[1] as string | null) : null;
+        return parseStoredToolJob(raw) ?? localStore().get(jobId) ?? null;
+      });
+    }
+  }
+  return Promise.all(jobIds.map(async (jobId) => (await getToolJob(jobId)) ?? localStore().get(jobId) ?? null));
+}
+
+async function deleteToolJobsBatch(
+  redis: ReturnType<typeof redisKeyStore.getRedisClient>,
+  keys: readonly string[]
+): Promise<void> {
+  if (!redis || keys.length === 0 || typeof (redis as { del?: unknown }).del !== 'function') return;
+  if (!isClusterRedis(redis)) {
+    await redis.del(...keys);
+    return;
+  }
+  await Promise.all(keys.map((key) => redis.del(key)));
+}
+
 export async function eraseUserToolJobs(userId: string): Promise<{ jobIds: string[]; storageKeys: string[] }> {
   if (!userId || isAnonymousUserId(userId)) {
     return { jobIds: [], storageKeys: [] };
@@ -426,17 +476,28 @@ export async function eraseUserToolJobs(userId: string): Promise<{ jobIds: strin
     if (owner === userId) ids.add(id);
   }
 
-  const collectedKeys = new Set<string>();
-  for (const jobId of ids) {
+  const jobIds = [...ids];
+  for (const jobId of jobIds) {
     abortLocalToolJob(jobId, 'The account was deleted');
-    collectToolJobStorageKeys(await getToolJob(jobId), collectedKeys);
-    if (redis && typeof (redis as { del?: unknown }).del === 'function') {
-      await redis.del(redisKeyOf(jobId));
+  }
+
+  const collectedKeys = new Set<string>();
+  for (let start = 0; start < jobIds.length; start += TOOL_JOB_ERASE_BATCH_SIZE) {
+    const chunk = jobIds.slice(start, start + TOOL_JOB_ERASE_BATCH_SIZE);
+    const jobs = await readToolJobsBatch(redis, chunk);
+    for (const job of jobs) {
+      collectToolJobStorageKeys(job, collectedKeys);
     }
-    localStore().delete(jobId);
+    await deleteToolJobsBatch(
+      redis,
+      chunk.map((jobId) => redisKeyOf(jobId))
+    );
+    for (const jobId of chunk) {
+      localStore().delete(jobId);
+    }
   }
   if (redis && hasSetSupport) {
     await redis.del(indexKey);
   }
-  return { jobIds: [...ids], storageKeys: [...collectedKeys] };
+  return { jobIds, storageKeys: [...collectedKeys] };
 }

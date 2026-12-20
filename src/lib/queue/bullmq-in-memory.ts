@@ -832,6 +832,9 @@ export interface WorkerOptions<T = unknown, R = unknown> {
   maxTenantConcurrency?: number;
 }
 
+const WORKER_IDLE_POLL_MIN_MS = 500;
+const WORKER_IDLE_POLL_MAX_MS = 1_500;
+
 export const DEFAULT_STUCK_PROCESSOR_MS = 30_000;
 export type Processor<T, R> = (job: Job<T, R>) => Promise<R>;
 
@@ -859,6 +862,8 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
   /** Slots of this worker held per owner. */
   private readonly tenantActive = new Map<string, number>();
   private isRunning: boolean = true;
+  private readonly hasDistributedQueue: boolean;
+  private idlePollDelayMs: number = 500;
   private pollingTimer?: NodeJS.Timeout;
   private stalledSweepTimer?: NodeJS.Timeout;
   private waitingListeners: Map<IQueueEngine<T, R>, () => void> = new Map();
@@ -891,19 +896,20 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
     this.defaultTimeoutMs = opts.defaultTimeoutMs;
     this.stuckProcessorMs = opts.stuckProcessorMs ?? DEFAULT_STUCK_PROCESSOR_MS;
 
+    this.hasDistributedQueue = this.queues.some((q) => q.isDistributed);
+
     // Listen for new jobs arriving in any of the subscribed queues
     for (const q of this.queues) {
-      const listener = () => { void this.checkAndProcess(); };
+      const listener = () => {
+        this.idlePollDelayMs = WORKER_IDLE_POLL_MIN_MS;
+        if (this.pollingTimer) {
+          clearTimeout(this.pollingTimer);
+          this.pollingTimer = undefined;
+        }
+        void this.checkAndProcess();
+      };
       q.on('waiting', listener);
       this.waitingListeners.set(q, listener);
-    }
-
-    // Start background interval polling if any queue is distributed across processes
-    if (this.queues.some((q) => q.isDistributed)) {
-      this.pollingTimer = setInterval(() => { void this.checkAndProcess(); }, 500);
-      if (typeof this.pollingTimer.unref === 'function') {
-        this.pollingTimer.unref();
-      }
     }
 
     // Recover jobs whose worker process died mid-attempt (distributed engines only)
@@ -916,8 +922,24 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
       }
     }
 
-    // Start initial polling loop
+    // Start initial polling loop (distributed idle polling backs off 500ms -> 1000ms -> 1500ms when empty
+    // and wakes immediately on Pub/Sub `waiting` events or job completion)
     void this.checkAndProcess();
+  }
+
+  private scheduleIdlePoll(): void {
+    if (!this.isRunning || !this.hasDistributedQueue) return;
+    if (this.pollingTimer) {
+      clearTimeout(this.pollingTimer);
+      this.pollingTimer = undefined;
+    }
+    this.pollingTimer = setTimeout(() => {
+      this.pollingTimer = undefined;
+      void this.checkAndProcess();
+    }, this.idlePollDelayMs);
+    if (typeof this.pollingTimer.unref === 'function') {
+      this.pollingTimer.unref();
+    }
   }
 
   private isProcessing: boolean = false;
@@ -980,6 +1002,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
       return;
     }
     this.isProcessing = true;
+    let poppedAny = false;
 
     try {
       do {
@@ -987,6 +1010,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
         while (this.isRunning && this.activeCount < this.concurrency) {
           const picked = await this.popNextEligibleJob();
           if (!picked) break;
+          poppedAny = true;
 
           this.activeCount++;
           if (picked.isHeavy) this.heavyActiveCount++;
@@ -1002,12 +1026,24 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
               this.activeCount--;
               if (isHeavy) this.heavyActiveCount--;
               releaseTenantSlot();
+              this.idlePollDelayMs = WORKER_IDLE_POLL_MIN_MS;
               void this.checkAndProcess();
             });
         }
       } while (this.hasPendingCheck && this.isRunning && this.activeCount < this.concurrency);
     } finally {
       this.isProcessing = false;
+      if (this.hasDistributedQueue && this.isRunning) {
+        if (poppedAny) {
+          this.idlePollDelayMs = WORKER_IDLE_POLL_MIN_MS;
+        }
+        if (this.activeCount < this.concurrency) {
+          this.scheduleIdlePoll();
+          if (!poppedAny) {
+            this.idlePollDelayMs = Math.min(WORKER_IDLE_POLL_MAX_MS, this.idlePollDelayMs * 2);
+          }
+        }
+      }
     }
 
     if (this.activeCount === 0) {
@@ -1200,7 +1236,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
   pause(): void {
     this.isRunning = false;
     if (this.pollingTimer) {
-      clearInterval(this.pollingTimer);
+      clearTimeout(this.pollingTimer);
       this.pollingTimer = undefined;
     }
     if (this.stalledSweepTimer) {

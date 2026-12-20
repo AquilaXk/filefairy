@@ -27,6 +27,20 @@ import {
   rollbackIncompleteRemoteChunk,
   type RemoteMultipartContext,
 } from './tus-remote-multipart';
+import {
+  MAX_REDIS_STAGED_TTL_SECONDS,
+  MAX_TOTAL_REDIS_STAGED_BYTES,
+  TUS_RELEASE_LOCK_LUA,
+  TUS_RENEW_LOCK_LUA,
+  clampRedisStagedTtl,
+  deleteTusSessionFromRedis,
+  releaseRedisStagedBudget,
+  reserveRedisStagedBudget,
+  writeTusSessionToRedis,
+  type RedisTusSessionStoreOptions,
+} from './tus-redis-staging';
+
+export { MAX_REDIS_STAGED_TTL_SECONDS, MAX_TOTAL_REDIS_STAGED_BYTES, type RedisTusSessionStoreOptions };
 
 export class TusOffsetMismatchError extends Error {
   constructor(public readonly expectedOffset: number) {
@@ -220,30 +234,23 @@ export const TUS_REMOTE_PART_BYTES = 8 * 1024 * 1024;
 export const MAX_REDIS_STAGED_UPLOAD_BYTES = TUS_REMOTE_PART_BYTES;
 const TUS_MAGIC_PROBE_BYTES = 64 * 1024;
 
-const TUS_RENEW_LOCK_LUA = `
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
-end
-return 0
-`;
-
-const TUS_RELEASE_LOCK_LUA = `
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-  return redis.call('DEL', KEYS[1])
-end
-return 0
-`;
-
 export class RedisTusSessionStore implements TusSessionStore {
   private readonly redis: Redis;
   private readonly prefix: string = 'tus:session:';
+  private readonly skipLegacyOwnerScan: boolean;
+  private readonly maxTotalStagedBytes: number;
+  private readonly maxStagedTtlSeconds: number;
 
-  constructor(redisClient?: Redis) {
+  constructor(redisClient?: Redis, options?: RedisTusSessionStoreOptions) {
     if (redisClient) {
       this.redis = redisClient;
     } else {
       this.redis = readyGatedRedis(createConfiguredRedisClient({ maxRetriesPerRequest: 2, enableOfflineQueue: false }));
     }
+    this.skipLegacyOwnerScan =
+      options?.skipLegacyOwnerScan ?? process.env.TUS_SKIP_LEGACY_OWNER_SCAN === 'true';
+    this.maxTotalStagedBytes = options?.maxTotalStagedBytes ?? MAX_TOTAL_REDIS_STAGED_BYTES;
+    this.maxStagedTtlSeconds = options?.maxStagedTtlSeconds ?? MAX_REDIS_STAGED_TTL_SECONDS;
   }
 
   private ownerIndexKey(ownerUserId: string): string { return `tus:owner:${ownerUserId}`; }
@@ -307,35 +314,46 @@ export class RedisTusSessionStore implements TusSessionStore {
     }
     const chunksKey = this.stageChunksKey(id);
     const lenKey = this.stageLengthKey(id);
-    const effectiveTtl = Math.max(60, Math.floor(ttlSeconds));
-    const currentLen = Number((await this.redis.get(lenKey)) || '0');
-    const needsReset = previousOffset === 0 || currentLen !== previousOffset;
-    const encodedSlices: string[] = [];
-    let cursor = needsReset ? 0 : previousOffset;
-    const handle = await fs.promises.open(binPath, 'r');
-    try {
-      while (cursor < newOffset) {
-        const sliceLen = Math.min(TUS_STAGE_SLICE_BYTES, newOffset - cursor);
-        const buf = Buffer.allocUnsafe(sliceLen);
-        const { bytesRead } = await handle.read(buf, 0, sliceLen, cursor);
-        if (bytesRead <= 0) break;
-        const payload = bytesRead === sliceLen ? buf : buf.subarray(0, bytesRead);
-        encodedSlices.push(payload.toString('base64'));
-        cursor += bytesRead;
-      }
-    } finally {
-      await handle.close();
-    }
-    if (!isClusterRedis(this.redis) && typeof (this.redis as { pipeline?: unknown }).pipeline === 'function') {
-      const pipeline = this.redis.pipeline();
-      if (needsReset) pipeline.del(chunksKey, lenKey);
-      if (encodedSlices.length > 0) pipeline.rpush(chunksKey, ...encodedSlices);
-      pipeline.set(lenKey, String(cursor), 'EX', effectiveTtl);
-      if (cursor > 0) pipeline.expire(chunksKey, effectiveTtl);
-      await pipelineReplies(pipeline);
+    const effectiveTtl = clampRedisStagedTtl(ttlSeconds, this.maxStagedTtlSeconds);
+    const withinBudget = await reserveRedisStagedBudget(
+      this.redis,
+      id,
+      newOffset,
+      effectiveTtl,
+      this.maxTotalStagedBytes
+    );
+    if (!withinBudget) {
+      await this.deleteStagedBytes(id);
       return;
     }
     try {
+      const currentLen = Number((await this.redis.get(lenKey)) || '0');
+      const needsReset = previousOffset === 0 || currentLen !== previousOffset;
+      const encodedSlices: string[] = [];
+      let cursor = needsReset ? 0 : previousOffset;
+      const handle = await fs.promises.open(binPath, 'r');
+      try {
+        while (cursor < newOffset) {
+          const sliceLen = Math.min(TUS_STAGE_SLICE_BYTES, newOffset - cursor);
+          const buf = Buffer.allocUnsafe(sliceLen);
+          const { bytesRead } = await handle.read(buf, 0, sliceLen, cursor);
+          if (bytesRead <= 0) break;
+          const payload = bytesRead === sliceLen ? buf : buf.subarray(0, bytesRead);
+          encodedSlices.push(payload.toString('base64'));
+          cursor += bytesRead;
+        }
+      } finally {
+        await handle.close();
+      }
+      if (!isClusterRedis(this.redis) && typeof (this.redis as { pipeline?: unknown }).pipeline === 'function') {
+        const pipeline = this.redis.pipeline();
+        if (needsReset) pipeline.del(chunksKey, lenKey);
+        if (encodedSlices.length > 0) pipeline.rpush(chunksKey, ...encodedSlices);
+        pipeline.set(lenKey, String(cursor), 'EX', effectiveTtl);
+        if (cursor > 0) pipeline.expire(chunksKey, effectiveTtl);
+        await pipelineReplies(pipeline);
+        return;
+      }
       if (needsReset) await this.redis.del(chunksKey, lenKey);
       for (const slice of encodedSlices) await this.redis.rpush(chunksKey, slice);
       await this.redis.set(lenKey, String(cursor), 'EX', effectiveTtl);
@@ -343,7 +361,7 @@ export class RedisTusSessionStore implements TusSessionStore {
         await this.redis.expire(chunksKey, effectiveTtl);
       }
     } catch (err) {
-      await this.redis.del(chunksKey, lenKey).catch(() => undefined);
+      await this.deleteStagedBytes(id);
       throw err;
     }
   }
@@ -353,24 +371,35 @@ export class RedisTusSessionStore implements TusSessionStore {
     const chunksKey = this.stageChunksKey(id);
     const lenKey = this.stageLengthKey(id);
     if (tail.length === 0 || tail.length > MAX_REDIS_STAGED_UPLOAD_BYTES || typeof (this.redis as { rpush?: unknown }).rpush !== 'function') {
-      await this.redis.del(chunksKey, lenKey);
+      await this.deleteStagedBytes(id);
       return;
     }
-    const effectiveTtl = Math.max(60, Math.floor(ttlSeconds));
-    const encodedSlices: string[] = [];
-    for (let cursor = 0; cursor < tail.length; cursor += TUS_STAGE_SLICE_BYTES) {
-      encodedSlices.push(tail.subarray(cursor, Math.min(tail.length, cursor + TUS_STAGE_SLICE_BYTES)).toString('base64'));
-    }
-    if (!isClusterRedis(this.redis) && typeof (this.redis as { pipeline?: unknown }).pipeline === 'function') {
-      const pipeline = this.redis.pipeline();
-      pipeline.del(chunksKey, lenKey);
-      pipeline.rpush(chunksKey, ...encodedSlices);
-      pipeline.set(lenKey, String(tail.length), 'EX', effectiveTtl);
-      pipeline.expire(chunksKey, effectiveTtl);
-      await pipelineReplies(pipeline);
+    const effectiveTtl = clampRedisStagedTtl(ttlSeconds, this.maxStagedTtlSeconds);
+    const withinBudget = await reserveRedisStagedBudget(
+      this.redis,
+      id,
+      tail.length,
+      effectiveTtl,
+      this.maxTotalStagedBytes
+    );
+    if (!withinBudget) {
+      await this.deleteStagedBytes(id);
       return;
     }
     try {
+      const encodedSlices: string[] = [];
+      for (let cursor = 0; cursor < tail.length; cursor += TUS_STAGE_SLICE_BYTES) {
+        encodedSlices.push(tail.subarray(cursor, Math.min(tail.length, cursor + TUS_STAGE_SLICE_BYTES)).toString('base64'));
+      }
+      if (!isClusterRedis(this.redis) && typeof (this.redis as { pipeline?: unknown }).pipeline === 'function') {
+        const pipeline = this.redis.pipeline();
+        pipeline.del(chunksKey, lenKey);
+        pipeline.rpush(chunksKey, ...encodedSlices);
+        pipeline.set(lenKey, String(tail.length), 'EX', effectiveTtl);
+        pipeline.expire(chunksKey, effectiveTtl);
+        await pipelineReplies(pipeline);
+        return;
+      }
       await this.redis.del(chunksKey, lenKey);
       for (const slice of encodedSlices) await this.redis.rpush(chunksKey, slice);
       await this.redis.set(lenKey, String(tail.length), 'EX', effectiveTtl);
@@ -378,7 +407,7 @@ export class RedisTusSessionStore implements TusSessionStore {
         await this.redis.expire(chunksKey, effectiveTtl);
       }
     } catch (err) {
-      await this.redis.del(chunksKey, lenKey).catch(() => undefined);
+      await this.deleteStagedBytes(id);
       throw err;
     }
   }
@@ -445,6 +474,7 @@ export class RedisTusSessionStore implements TusSessionStore {
     if (typeof (this.redis as { del?: unknown }).del === 'function') {
       await this.redis.del(this.stageChunksKey(id), this.stageLengthKey(id)).catch(() => undefined);
     }
+    await releaseRedisStagedBudget(this.redis, id);
   }
 
   private async readManyValues(keys: readonly string[]): Promise<(string | null)[]> {
@@ -458,38 +488,23 @@ export class RedisTusSessionStore implements TusSessionStore {
   }
 
   async saveSession(session: TusSession, ttlSeconds: number = 86400): Promise<void> {
-    const key = `${this.prefix}${session.id}`;
     const ttl = Math.max(1, Math.floor((session.expiresAt - Date.now()) / 1000));
     const effectiveTtl = ttl || ttlSeconds;
-    await this.redis.set(key, JSON.stringify(session), 'EX', effectiveTtl);
-    if (session.remoteUploadId) {
-      const remoteKey = this.remoteRecordKey(session.id);
-      if (session.completed) {
-        await this.redis.del(remoteKey).catch(() => undefined);
-        if (typeof (this.redis as { zrem?: unknown }).zrem === 'function') {
-          await this.redis.zrem(this.remoteExpiryKey, session.id).catch(() => undefined);
-        }
-      } else {
-        await this.redis
-          .set(
-            remoteKey,
-            JSON.stringify({ remoteUploadId: session.remoteUploadId, key: session.key, expiresAt: session.expiresAt }),
-            'EX',
-            effectiveTtl + 7200
-          )
-          .catch(() => undefined);
-        if (typeof (this.redis as { zadd?: unknown }).zadd === 'function') {
-          await this.redis.zadd(this.remoteExpiryKey, session.expiresAt, session.id).catch(() => undefined);
-        }
-      }
-    }
-    if (session.ownerUserId && typeof (this.redis as { sadd?: unknown }).sadd === 'function') {
-      const ownerKey = this.ownerIndexKey(session.ownerUserId);
-      await this.redis.sadd(ownerKey, session.id);
-      if (typeof (this.redis as { expire?: unknown }).expire === 'function') {
-        await this.redis.expire(ownerKey, Math.max(86400, effectiveTtl));
-      }
-    }
+    await writeTusSessionToRedis({
+      redis: this.redis,
+      sessionKey: `${this.prefix}${session.id}`,
+      serialized: JSON.stringify(session),
+      effectiveTtl,
+      sessionId: session.id,
+      remoteRecordKey: session.remoteUploadId ? this.remoteRecordKey(session.id) : undefined,
+      remoteExpiryKey: this.remoteExpiryKey,
+      remotePayload: session.remoteUploadId
+        ? JSON.stringify({ remoteUploadId: session.remoteUploadId, key: session.key, expiresAt: session.expiresAt })
+        : undefined,
+      remoteCompleted: Boolean(session.completed),
+      expiresAt: session.expiresAt,
+      ownerIndexKey: session.ownerUserId ? this.ownerIndexKey(session.ownerUserId) : undefined,
+    });
   }
 
   async peekSession(id: string): Promise<TusSession | null> {
@@ -526,16 +541,16 @@ export class RedisTusSessionStore implements TusSessionStore {
     } catch {
       // ignore malformed record
     }
-    const res = await this.redis.del(key);
-    await this.redis.del(this.remoteRecordKey(id)).catch(() => undefined);
-    if (typeof (this.redis as { zrem?: unknown }).zrem === 'function') {
-      await this.redis.zrem(this.remoteExpiryKey, id).catch(() => undefined);
-    }
-    await this.deleteStagedBytes(id);
-    if (ownerUserId && typeof (this.redis as { srem?: unknown }).srem === 'function') {
-      await this.redis.srem(this.ownerIndexKey(ownerUserId), id).catch(() => undefined);
-    }
-    return res > 0;
+    return deleteTusSessionFromRedis({
+      redis: this.redis,
+      sessionKey: key,
+      sessionId: id,
+      remoteRecordKey: this.remoteRecordKey(id),
+      remoteExpiryKey: this.remoteExpiryKey,
+      stageChunksKey: this.stageChunksKey(id),
+      stageLengthKey: this.stageLengthKey(id),
+      ownerIndexKey: ownerUserId ? this.ownerIndexKey(ownerUserId) : undefined,
+    });
   }
 
   /**
@@ -572,9 +587,15 @@ export class RedisTusSessionStore implements TusSessionStore {
       }
     }
 
+    if (this.skipLegacyOwnerScan) {
+      return indexedIds;
+    }
+
+    const indexedKeySet = new Set(indexedIds.map((id) => `${this.prefix}${id}`));
     const ids: string[] = [];
     for await (const keys of scanClusterSafe(this.redis, `${this.prefix}*`, 500)) {
-      for (const raw of await this.readManyValues(keys)) {
+      const unindexedKeys = keys.filter((key) => !indexedKeySet.has(key));
+      for (const raw of await this.readManyValues(unindexedKeys)) {
         if (!raw) continue;
         try {
           const session = JSON.parse(raw) as TusSession;

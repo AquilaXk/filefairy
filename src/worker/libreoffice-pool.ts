@@ -451,8 +451,15 @@ export class LibreOfficePoolManager {
       lastUsedAt: Date.now(),
     };
 
-    // Pre-warm user profile if binary is configured and exists or custom executor is set
-    if (this.sofficePath && (fs.existsSync(this.sofficePath) || !this.usesDefaultExecutor())) {
+    // Pre-warm user profile only before a readiness-probe profileTemplate exists; once profileTemplate is ready,
+    // convert() resets every slot's profile from that template before each job, making `--help` warm-up dead work.
+    const hasReusableProfileTemplate =
+      this.profileTemplate !== null && this.profileTemplate.sofficePath === this.sofficePath;
+    if (
+      !hasReusableProfileTemplate &&
+      this.sofficePath &&
+      (fs.existsSync(this.sofficePath) || !this.usesDefaultExecutor())
+    ) {
       try {
         const warmArgs = [
           '--headless',
@@ -850,7 +857,16 @@ export class LibreOfficePoolManager {
     const inputOutputPath = input && !Buffer.isBuffer(input) ? input.outputPath : undefined;
     const persistedPath = inputOutputPath || options?.outputPath || stagedOutputPath(targetFormat);
     assertRegularFileSync(tempOutputPath);
-    fs.copyFileSync(tempOutputPath, persistedPath);
+    try {
+      fs.renameSync(tempOutputPath, persistedPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'EXDEV' || code === 'EPERM' || code === 'EACCES') {
+        fs.copyFileSync(tempOutputPath, persistedPath);
+      } else {
+        throw err;
+      }
+    }
 
     const stat = fs.statSync(persistedPath);
     let cachedBuffer: Buffer | null = null;
@@ -908,7 +924,8 @@ export class LibreOfficePoolManager {
       // what one job changed in the profile (or a macro or link setting a document managed to set) does not reach the next.
       await this.resetProfile(worker.userProfileDir);
 
-      const timeout = sizedStageTimeoutMs(options, officeInputBytes(inputPath), OFFICE_STAGE);
+      const inputBytes = officeInputBytes(inputPath);
+      const timeout = sizedStageTimeoutMs(options, inputBytes, OFFICE_STAGE);
       const maxBuffer = Math.min(options.maxBufferBytes || 100 * 1024 * 1024, 500 * 1024 * 1024);
 
       const convertArgs = [
@@ -925,7 +942,7 @@ export class LibreOfficePoolManager {
         inputPath,
       ];
 
-      const diskBudgetBytes = libreOfficeDiskBudgetBytes(officeInputBytes(inputPath));
+      const diskBudgetBytes = libreOfficeDiskBudgetBytes(inputBytes);
       const pipeScope = libreOfficeSandboxPipeScope(jobSubdir, {
         usesDefaultExecutor: this.usesDefaultExecutor(),
       });

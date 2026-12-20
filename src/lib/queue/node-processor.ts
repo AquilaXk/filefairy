@@ -413,7 +413,7 @@ async function runPipelineTasks(params: {
   onProduced: (result: EngineResult) => void;
 }): Promise<EngineResult> {
   const { job, engine, inputPayload, tasks, startTime, attemptSignal, intermediateFilePaths, onProduced } = params;
-  await job.log(`[${engine.name}] Executing ${tasks.length}-stage pipeline chaining...`);
+  await logJobIfAsync(job, `[${engine.name}] Executing ${tasks.length}-stage pipeline chaining...`);
   let currentPayload: Buffer | VfsPayload = inputPayload;
   let currentSourceFormat = job.data.sourceFormat;
   let currentFilename = job.data.originalFilename;
@@ -428,7 +428,8 @@ async function runPipelineTasks(params: {
     );
     const stageTarget = resolveStageTarget(task, job.data.targetFormat);
 
-    await job.log(
+    await logJobIfAsync(
+      job,
       `[${engine.name}] [Stage ${i + 1}/${tasks.length}] Task "${task.name}" (${task.operation}): ${currentSourceFormat} -> ${stageTarget}`
     );
     throwIfAttemptAborted(job.id, attemptSignal, lastResult, intermediateFilePaths);
@@ -468,11 +469,11 @@ async function runPipelineTasks(params: {
       : stageResult.buffer;
     currentSourceFormat = stageTarget;
     currentFilename = stageResult.filename;
-    if (i === tasks.length - 1) {
+    if (i === tasks.length - 1 && job.data.transientSyncWait !== true) {
       await logConversionDiagnostics(job, engine.name, stageResult, startTime, attemptSignal);
       throwIfAttemptAborted(job.id, attemptSignal, stageResult, intermediateFilePaths);
     }
-    await job.updateProgress(taskProgress);
+    await updateProgressIfAsync(job, taskProgress);
   }
 
   if (!lastResult) {
@@ -487,6 +488,45 @@ async function runPipelineTasks(params: {
   return lastResult;
 }
 
+async function logJobIfAsync(
+  job: Job<ConversionJobData, ConversionJobResult>,
+  message: string
+): Promise<void> {
+  if (job.data.transientSyncWait === true) return;
+  await job.log(message);
+}
+
+async function updateProgressIfAsync(
+  job: Job<ConversionJobData, ConversionJobResult>,
+  progress: number
+): Promise<void> {
+  if (job.data.transientSyncWait === true) return;
+  await job.updateProgress(progress);
+}
+
+async function resolveStoredObjectSize(
+  storage: IStorageBackend,
+  storageKey: string,
+  storedSize: number | undefined,
+  declaredFileSize: number | undefined
+): Promise<number> {
+  const hasStoredSize = typeof storedSize === 'number' && Number.isFinite(storedSize) && storedSize >= 0;
+  const declaredExceedsStoredAndLimit =
+    typeof declaredFileSize === 'number' &&
+    Number.isFinite(declaredFileSize) &&
+    declaredFileSize > getMaxInMemoryBytes() &&
+    (!hasStoredSize || declaredFileSize > storedSize);
+
+  if (hasStoredSize && !declaredExceedsStoredAndLimit) {
+    return storedSize;
+  }
+  const stat = typeof storage.stat === 'function' ? await storage.stat(storageKey) : undefined;
+  if (typeof stat?.size === 'number' && Number.isFinite(stat.size) && stat.size >= 0) {
+    return hasStoredSize ? Math.max(storedSize, stat.size) : stat.size;
+  }
+  return hasStoredSize ? storedSize : 0;
+}
+
 async function logOutputSavedAndFinishProgress(params: {
   job: Job<ConversionJobData, ConversionJobResult>;
   engineName: string;
@@ -496,6 +536,7 @@ async function logOutputSavedAndFinishProgress(params: {
   attemptSignal: AbortSignal | undefined;
 }): Promise<void> {
   const { job, engineName, downloadUrl, undeliveredTtlMs, durationMs, attemptSignal } = params;
+  if (job.data.transientSyncWait === true) return;
   if (!attemptSignal?.aborted) {
     await job.log(
       `[${engineName}] Output saved for ${Math.round(undeliveredTtlMs / 1000)} s until downloaded. Download URL ready. Available at: ${downloadUrl} (took ${durationMs}ms)`
@@ -595,11 +636,12 @@ export async function processNodeJob(
   const startTime = Date.now();
   const attemptSignal = job.signal;
   throwIfAttemptAborted(job.id, attemptSignal);
-  await job.log(
+  await logJobIfAsync(
+    job,
     `[${engine.name}] Picked up conversion job for file: "${job.data.originalFilename}" (${job.data.sourceFormat} -> ${job.data.targetFormat})`
   );
   throwIfAttemptAborted(job.id, attemptSignal);
-  await job.updateProgress(10);
+  await updateProgressIfAsync(job, 10);
 
   let inputPayload: Buffer | VfsPayload | undefined;
   let inputBufferForShredding: Buffer | null = null;
@@ -619,8 +661,12 @@ export async function processNodeJob(
       if (!stored) {
         throw new Error(`Storage object not found for key: "${job.data.storageKey}"`);
       }
-      const stat = typeof storage.stat === 'function' ? await storage.stat(job.data.storageKey) : undefined;
-      const objectSize = stat?.size ?? stored.size;
+      const objectSize = await resolveStoredObjectSize(
+        storage,
+        job.data.storageKey,
+        stored.size,
+        job.data.fileSize
+      );
 
       // Objects streamed from disk bypass the limit for engines that read the file path; an object
       // held in memory, or any object given to the in-process engine, is bound by it.
@@ -633,7 +679,7 @@ export async function processNodeJob(
       }
 
       // Zero-heap optimization: if stored object has a disk filePath, pass it directly
-      if (stored.filePath && fs.existsSync(stored.filePath)) {
+      if (streamsFromDisk && stored.filePath) {
         inputPayload = { inputPath: stored.filePath };
       } else {
         inputPayload = stored.buffer;
@@ -656,9 +702,9 @@ export async function processNodeJob(
     await verifySandboxNodePayload(job.data.sandbox, job.data.userId, inputPayload);
 
     throwIfAttemptAborted(job.id, attemptSignal);
-    await job.log(`[${engine.name}] Loaded input context. Dispatching to conversion engine...`);
+    await logJobIfAsync(job, `[${engine.name}] Loaded input context. Dispatching to conversion engine...`);
     throwIfAttemptAborted(job.id, attemptSignal);
-    await job.updateProgress(PIPELINE_INPUT_LOADED_PROGRESS);
+    await updateProgressIfAsync(job, PIPELINE_INPUT_LOADED_PROGRESS);
 
     // 2. Execute conversion (Pipeline tasks chaining or single-target conversion)
     const finalResult: EngineResult =
@@ -690,9 +736,11 @@ export async function processNodeJob(
             );
             lastProducedResult = result;
             throwIfAttemptAborted(job.id, attemptSignal, result);
-            await logConversionDiagnostics(job, engine.name, result, startTime, attemptSignal);
+            if (job.data.transientSyncWait !== true) {
+              await logConversionDiagnostics(job, engine.name, result, startTime, attemptSignal);
+            }
             throwIfAttemptAborted(job.id, attemptSignal, result);
-            await job.updateProgress(75);
+            await updateProgressIfAsync(job, 75);
             return result;
           })();
 

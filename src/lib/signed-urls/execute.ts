@@ -184,10 +184,11 @@ async function persistSignedCacheOutput(
         throw new Error('Signed URL output object is missing after execution.');
       }
       try {
+        const outputBuffer = stored.buffer;
         saved = await Promise.resolve(
           storageProvider.saveObject(
             cacheStorageKey,
-            Buffer.from(stored.buffer),
+            outputBuffer,
             stored.mimeType || mimeType,
             stored.filename || filename,
             cacheTtlMs
@@ -216,7 +217,7 @@ async function readUncachedSignedOutput(sourceKey: string): Promise<SignedUrlExe
     throw new Error('Signed URL output object is missing after execution.');
   }
   try {
-    const buffer = Buffer.from(stored.buffer);
+    const buffer = stored.buffer;
     return {
       buffer,
       etag: stored.etag || strongEtagFromBuffer(buffer),

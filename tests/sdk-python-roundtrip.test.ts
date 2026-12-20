@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { resolvePythonGeneratorVenv } from '../scripts/lib/sdk-venv';
 import { verifySignedUrlSignature } from '../src/lib/signed-urls/verify';
 
 /**
@@ -14,12 +15,12 @@ import { verifySignedUrlSignature } from '../src/lib/signed-urls/verify';
 
 const ROOT = path.resolve(__dirname, '..');
 const SDK_PYTHON_DIR = path.join(ROOT, 'sdk', 'python');
-const GENERATOR_PYTHON = path.join(ROOT, 'node_modules', '.cache', 'easyconvert-sdk-python-generator', 'bin', 'python');
+const VENV_INFO = resolvePythonGeneratorVenv(ROOT);
 const API_KEY = 'ec_live_test_dummy_key_1234567890';
 const RESULT_BYTES = Buffer.from([1, 2, 3]);
 
 function usablePython(): string | undefined {
-  for (const python of [GENERATOR_PYTHON, 'python3']) {
+  for (const python of [VENV_INFO.pythonBin, VENV_INFO.legacyPythonBin, 'python3']) {
     try {
       execFileSync(python, ['-I', '-c', 'import httpx2, attrs'], { stdio: 'pipe' });
       return python;

@@ -16,7 +16,7 @@ import { acquireSyncSlot, concurrencyLimitResponse } from '@/lib/queue/concurren
 import { jobDeadlineMs, syncDeadlineMs } from '@/lib/queue/job-deadline';
 import { MAX_EXTRACTED_ENTRIES } from '@/lib/tools/tool-names';
 import { consumeBundleTicket, createBundleTicket } from '@/lib/storage/bundle-ticket-store';
-import { deleteResult, recordServed, resultAvailability } from '@/lib/storage/retention-service';
+import { deleteResult, recordServed, resultAvailabilities, type ResultAvailability } from '@/lib/storage/retention-service';
 import { isRetainedKey, type RetentionReason } from '@/lib/storage/result-retention';
 import { streamZipReadable, type StreamingZipEntry } from '@/lib/archive/streaming-zip';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
@@ -107,7 +107,8 @@ function checkOwnerAccess(
 
 async function verifySingleBundleKey(
   key: string,
-  auth: ApiAuthResult
+  auth: ApiAuthResult,
+  availability: ResultAvailability | undefined
 ): Promise<VerifiedKeyCheck> {
   const notFoundFailure = (): VerifiedKeyCheck => ({
     ok: false,
@@ -125,7 +126,6 @@ async function verifySingleBundleKey(
     return notFoundFailure();
   }
   const stat = await s3Storage.stat(key);
-  const availability = await resultAvailability(key);
   if (availability?.state === 'deleted') {
     if (stat) {
       await deleteResult(s3Storage, key).catch((error: unknown) => {
@@ -247,13 +247,16 @@ async function verifyBundleFiles(
   auth: ApiAuthResult
 ): Promise<{ verifiedFiles: VerifiedBundleFile[]; totalBytes: number } | { response: NextResponse }> {
   const uniqueKeys = [...new Set(files.map((item) => item.key))];
+  const availabilities = await resultAvailabilities(uniqueKeys);
   const verifiedByKey = new Map<string, number>();
   const unavailableKeys: string[] = [];
   let firstUnavailable: UnavailableKeyFailure | undefined;
 
   for (let start = 0; start < uniqueKeys.length; start += VERIFICATION_BATCH_CONCURRENCY) {
     const batch = uniqueKeys.slice(start, start + VERIFICATION_BATCH_CONCURRENCY);
-    const checks = await Promise.all(batch.map((key) => verifySingleBundleKey(key, auth)));
+    const checks = await Promise.all(
+      batch.map((key, idx) => verifySingleBundleKey(key, auth, availabilities[start + idx]))
+    );
     for (let i = 0; i < batch.length; i++) {
       const result = checks[i];
       if (result.ok) {

@@ -107,6 +107,43 @@ function failClosedRedis(client: Redis): Redis {
   });
 }
 
+function resolveInitialReadyNodes(
+  graphId: string,
+  rawReady: unknown,
+  nodes: ReadonlyArray<{ id: NodeId; inDegree: number }>
+): string[] {
+  if (rawReady === '{}') return [];
+  if (typeof rawReady === 'string' && rawReady.length > 0) {
+    return parseStoredList<string>(graphId, 'the initial ready node list', rawReady);
+  }
+  return nodes.filter((node) => node.inDegree === 0).map((node) => node.id);
+}
+
+function buildInitialGraphExecutionState(
+  graphId: string,
+  fields: Record<string, string>,
+  nodes: ReadonlyArray<{ id: NodeId; op: GraphNode['op']; inDegree: number }>
+): { initialMeta: ReturnType<typeof parseGraphMeta>; initialState: GraphExecutionState } {
+  const initialMeta = parseGraphMeta(graphId, {
+    ...fields,
+    graphId,
+    status: 'running',
+    completedNodes: '0',
+    failedNodes: '0',
+    remainingNodes: String(nodes.length),
+  });
+  const initialNodes: GraphExecutionState['nodes'] = {};
+  for (const node of nodes) {
+    initialNodes[node.id] = {
+      id: node.id,
+      op: node.op,
+      status: node.inDegree === 0 ? 'waiting' : 'pending',
+      outputs: [],
+    };
+  }
+  return { initialMeta, initialState: { ...initialMeta, nodes: initialNodes } };
+}
+
 export class RedisGraphScheduler implements IGraphScheduler, StartingGraphScheduler {
   private readonly redisClient: Redis;
   private readonly keyPrefix: string;
@@ -214,7 +251,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
         })
       : null;
 
-    await evalQueueLua(
+    const rawReady = await evalQueueLua(
       this.redisClient,
       INIT_GRAPH_LUA_SCRIPT,
       6,
@@ -234,15 +271,16 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     if (!meta.transientSyncWait) {
       await this.indexGraph(graphId, meta.ownerUserId, createdAt);
     }
-    await this.drainOutbox(graphId);
-    const state = await this.getGraphState(graphId);
-    if (!state) {
-      throw new Error(`Failed to retrieve newly initialized graph: ${graphId}`);
-    }
+
+    const { initialMeta, initialState } = buildInitialGraphExecutionState(graphId, fields, nodes);
+    const readyFromLua = resolveInitialReadyNodes(graphId, rawReady, nodes);
+
+    await this.drainOutbox(graphId, { ready: readyFromLua, record: initialMeta });
+
     // Renewed after the last step, so a start that throws leaves the reservation on the provisional lease.
     if (meta.reservationId) await leaseToHandedOffWork(meta.reservationId);
     if (createdRecord) await drainRedisWebhookOutbox(this.redisClient, graphWebhookOutboxKey(k.graph));
-    return state;
+    return initialState;
   }
 
   /** Queues the ready nodes of graph `graphId` by draining its outbox. */
@@ -254,14 +292,17 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
    * Moves ready nodes from the graph outbox onto their queues. An entry leaves the outbox only
    * after its enqueue succeeded; enqueue is idempotent by job ID, so a replay after a crash is safe.
    */
-  async drainOutbox(graphId: string): Promise<number> {
+  async drainOutbox(
+    graphId: string,
+    prefetched?: { ready: readonly string[]; record: ReturnType<typeof parseGraphMeta> }
+  ): Promise<number> {
     const k = this.graphKeys(graphId);
-    const ready = await this.redisClient.lrange(k.outbox, 0, -1);
+    const ready = prefetched ? [...prefetched.ready] : await this.redisClient.lrange(k.outbox, 0, -1);
     if (ready.length === 0) {
       return 0;
     }
     // A damaged record fails the graph here; a ready node is never skipped or dropped from the outbox.
-    const record = parseGraphMeta(graphId, await this.redisClient.hgetall(k.graph));
+    const record = prefetched?.record ?? parseGraphMeta(graphId, await this.redisClient.hgetall(k.graph));
     const graph = record.graph;
     const graphMeta = graphNodeJobMetadata(record);
 
@@ -465,13 +506,30 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
 
   async getGraphState(graphId: string): Promise<GraphExecutionState | undefined> {
     const k = this.graphKeys(graphId);
-    const rawGraph = await this.redisClient.hgetall(k.graph);
+    let rawGraph: Record<string, string> | null;
+    let rawNodes: Record<string, string> | null;
+    if (!isClusterRedis(this.redisClient) && typeof this.redisClient.pipeline === 'function') {
+      const pipe = this.redisClient.pipeline();
+      pipe.hgetall(k.graph);
+      pipe.hgetall(k.nodes);
+      const [graphReply, nodesReply] = (await this.execFailClosed(pipe, 2)) as [
+        Record<string, string> | null,
+        Record<string, string> | null,
+      ];
+      rawGraph = graphReply;
+      rawNodes = nodesReply;
+    } else {
+      [rawGraph, rawNodes] = await Promise.all([
+        this.redisClient.hgetall(k.graph),
+        this.redisClient.hgetall(k.nodes),
+      ]);
+    }
     if (!rawGraph || Object.keys(rawGraph).length === 0) {
       return undefined;
     }
 
     const meta = parseGraphMeta(graphId, rawGraph);
-    const nodes = parseNodeStates(graphId, await this.redisClient.hgetall(k.nodes), meta.totalNodes);
+    const nodes = parseNodeStates(graphId, rawNodes ?? {}, meta.totalNodes);
     return { ...meta, nodes };
   }
 
