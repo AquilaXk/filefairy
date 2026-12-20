@@ -395,11 +395,18 @@ export interface SyncConversionDispatchParams {
     defaultExtension: string;
     needBuffer: 'always' | 'within-data-uri';
   };
+  /**
+   * When true in `WEB_EXECUTION_MODE=queue-only`, leaves the completed worker output in storage and returns its
+   * `transientResultKey` with an empty buffer. The caller must delete `transientResultKey` once consumed.
+   */
+  deferOutputRead?: boolean;
 }
 
 export type SyncRouteConversionResult = WorkerConversionResult & {
   /** Final retained storage key already saved and registered by the worker when `retainOutput` was honored. */
   retainedStorageKey?: string;
+  /** Transient worker output key left in storage when `deferOutputRead` is true; caller owns cleanup. */
+  transientResultKey?: string;
 };
 
 export async function assertLiveQueueWorker(params: {
@@ -418,7 +425,8 @@ function buildSyncRouteResult(
   jobResult: ConversionJobResult,
   buffer: Buffer,
   size: number,
-  retainedStorageKey?: string
+  retainedStorageKey?: string,
+  transientResultKey?: string
 ): SyncRouteConversionResult {
   return {
     buffer,
@@ -433,6 +441,7 @@ function buildSyncRouteResult(
     sourceFrameCount: jobResult.sourceFrameCount,
     frameUsed: jobResult.frameUsed,
     ...(retainedStorageKey ? { retainedStorageKey } : {}),
+    ...(transientResultKey ? { transientResultKey } : {}),
     metadata: {
       ...(jobResult.warnings ? { warnings: jobResult.warnings } : {}),
       ...(jobResult.droppedStreams ? { droppedStreams: jobResult.droppedStreams } : {}),
@@ -513,6 +522,11 @@ export async function dispatchSyncRouteConversion(
     });
     resultKeyToErase = jobResult.resultKey;
     const retainedDirectly = Boolean(retainedPrefix && jobResult.resultKey.startsWith(retainedPrefix));
+    if (params.deferOutputRead && !retainedDirectly) {
+      signal?.throwIfAborted();
+      retainCompletedResult = true;
+      return buildSyncRouteResult(jobResult, Buffer.alloc(0), jobResult.size, undefined, jobResult.resultKey);
+    }
     const shouldReadBuffer =
       !retainedDirectly ||
       params.retainOutput?.needBuffer === 'always' ||

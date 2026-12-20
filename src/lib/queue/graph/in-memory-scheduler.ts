@@ -4,6 +4,7 @@ import { getNodeAllDependencies, getNodeInputs } from './validate-graph';
 import {
   normalizeNodeCompletionEngine,
   type GraphExecutionState,
+  type GraphListOptions,
   type GraphMetadata,
   type GraphNodeJobMetadata,
   type GraphNodeState,
@@ -348,17 +349,44 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     );
   }
 
-  listGraphsOfUser(userId: string, limit: number, statuses?: readonly GraphStatus[]): Promise<GraphExecutionState[]> {
+  listGraphsOfUser(
+    userId: string,
+    limit: number,
+    statuses?: readonly GraphStatus[],
+    options?: GraphListOptions
+  ): Promise<GraphExecutionState[]> {
+    const before = options?.before;
+    const tag = options?.tag;
     const owned = [...this.graphs.values()]
       .map((data) => data.state)
-      .filter((state) => state.ownerUserId === userId && !state.transientSyncWait && (!statuses || statuses.includes(state.status)))
-      .sort((a, b) => b.createdAt - a.createdAt)
+      .filter((state) => {
+        if (state.ownerUserId !== userId || state.transientSyncWait) return false;
+        if (statuses && !statuses.includes(state.status)) return false;
+        if (tag !== undefined && state.tag !== tag) return false;
+        if (before) {
+          if (state.createdAt > before.createdAt) return false;
+          if (state.createdAt === before.createdAt && state.graphId >= before.id) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const dt = b.createdAt - a.createdAt;
+        if (dt !== 0) return dt;
+        if (b.graphId > a.graphId) return 1;
+        if (b.graphId < a.graphId) return -1;
+        return 0;
+      })
       .slice(0, Math.max(0, limit));
     return Promise.resolve(JSON.parse(JSON.stringify(owned)) as GraphExecutionState[]);
   }
 
-  listGraphSummariesOfUser(userId: string, limit: number, statuses?: readonly GraphStatus[]): Promise<GraphExecutionState[]> {
-    return this.listGraphsOfUser(userId, limit, statuses);
+  listGraphSummariesOfUser(
+    userId: string,
+    limit: number,
+    statuses?: readonly GraphStatus[],
+    options?: GraphListOptions
+  ): Promise<GraphExecutionState[]> {
+    return this.listGraphsOfUser(userId, limit, statuses, options);
   }
 
   deleteGraph(graphId: string): Promise<boolean> {

@@ -135,6 +135,14 @@ declare const sealedGraph: unique symbol;
 /** A graph whose nodes carry their secrets sealed under their job ids (`sealGraph` in node-jobs.ts): the only graph a scheduler stores. */
 export type SealedJobGraph = JobGraph & { readonly [sealedGraph]: true };
 
+/** Optional keyset cursor and tag filters pushed down into per-user graph listing queries. */
+export interface GraphListOptions {
+  /** Keyset boundary in `(createdAt DESC, id DESC)` order. */
+  before?: { createdAt: number; id: string };
+  /** Exact tag filter evaluated before loading full node states. */
+  tag?: string;
+}
+
 export interface IGraphScheduler {
   initGraph(graphId: string, graph: SealedJobGraph, meta?: GraphMetadata): Promise<GraphExecutionState>;
   /**
@@ -176,12 +184,22 @@ export interface IGraphScheduler {
    * client asks for. The Redis scheduler reads the per-user index once (at most `MAX_INDEXED_GRAPHS_PER_USER` graphs, the ones
    * created within the retention of graph state) and then a graph at a time until the page is full, never scanning the keys.
    */
-  listGraphsOfUser(userId: string, limit: number, statuses?: readonly GraphStatus[]): Promise<GraphExecutionState[]>;
+  listGraphsOfUser(
+    userId: string,
+    limit: number,
+    statuses?: readonly GraphStatus[],
+    options?: GraphListOptions
+  ): Promise<GraphExecutionState[]>;
   /**
    * Lightweight listing variant for `listVisibleWork`: reads windowed index chunks and scalar summary fields via `HMGET`,
    * avoiding transfer/decryption of `webhookSecret`, `tasks`, and full `graph` JSON unless `namedTasks` is set.
    */
-  listGraphSummariesOfUser?(userId: string, limit: number, statuses?: readonly GraphStatus[]): Promise<GraphExecutionState[]>;
+  listGraphSummariesOfUser?(
+    userId: string,
+    limit: number,
+    statuses?: readonly GraphStatus[],
+    options?: GraphListOptions
+  ): Promise<GraphExecutionState[]>;
   /** Removes every stored record of `graphId`. */
   deleteGraph(graphId: string): Promise<boolean>;
 }

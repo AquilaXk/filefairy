@@ -2,7 +2,7 @@ import type { ConversionJobData, ConversionJobResult } from '../types';
 import type { Job, JobState } from './bullmq-engine';
 import { conversionQueue } from './conversion-queue';
 import { graphScheduler } from './graph/scheduler';
-import type { GraphExecutionState, GraphStatus } from './graph/scheduler-types';
+import type { GraphExecutionState, GraphListOptions, GraphStatus } from './graph/scheduler-types';
 
 /**
  * The newest `limit` jobs of `userId` in `states` that a client lists. A graph is run, charged and cancelled as one job, so
@@ -10,8 +10,18 @@ import type { GraphExecutionState, GraphStatus } from './graph/scheduler-types';
  * nodes still gets a full page); the graph is read and cancelled by its own id. A Redis queue reads the ids of the caller's jobs
  * once and their jobs until the page is full.
  */
-export async function listVisibleJobs(userId: string, states: JobState[], limit: number): Promise<Job<ConversionJobData, ConversionJobResult>[]> {
-  return conversionQueue.getJobsByUser(userId, states, limit, 0, { excludeGraphNodes: true, summaryOnly: true });
+export async function listVisibleJobs(
+  userId: string,
+  states: JobState[],
+  limit: number,
+  options: ListVisibleWorkOptions = {}
+): Promise<Job<ConversionJobData, ConversionJobResult>[]> {
+  return conversionQueue.getJobsByUser(userId, states, limit, 0, {
+    excludeGraphNodes: true,
+    summaryOnly: true,
+    ...(options.cursor ? { before: options.cursor } : {}),
+    ...(options.tag !== undefined ? { tag: options.tag } : {}),
+  });
 }
 
 /** One entry of a list a client reads: a queue job, or a graph, which has no queue job of its own. */
@@ -36,7 +46,6 @@ export interface ListedWorkPage {
 
 const MAX_CURSOR_LENGTH = 512;
 const MAX_CURSOR_ID_LENGTH = 128;
-const MAX_SCAN_WINDOW = 500;
 
 /** Encodes a keyset pagination cursor for `(createdAt DESC, id DESC)` ordering. */
 export function encodeJobListCursor(cursor: JobListCursor): string {
@@ -98,13 +107,14 @@ export function graphProcessedOn(graph: GraphExecutionState): number | undefined
 async function listMatchingGraphs(
   userId: string,
   limit: number,
-  graphStatuses: GraphStatus[]
+  graphStatuses: GraphStatus[],
+  options?: GraphListOptions
 ): Promise<GraphExecutionState[]> {
   if (graphStatuses.length === 0) return [];
   if (graphScheduler.listGraphSummariesOfUser) {
-    return graphScheduler.listGraphSummariesOfUser(userId, limit, graphStatuses);
+    return graphScheduler.listGraphSummariesOfUser(userId, limit, graphStatuses, options);
   }
-  return graphScheduler.listGraphsOfUser(userId, limit, graphStatuses);
+  return graphScheduler.listGraphsOfUser(userId, limit, graphStatuses, options);
 }
 
 /**
@@ -117,12 +127,21 @@ export async function listVisibleWorkPage(
   limit: number,
   options: ListVisibleWorkOptions = {}
 ): Promise<ListedWorkPage> {
+  if (limit <= 0) {
+    return { items: [], nextCursor: null };
+  }
   const graphStatuses = graphStatusesOf(states);
-  const needsScan = Boolean(options.tag || options.cursor);
-  const fetchLimit = needsScan ? MAX_SCAN_WINDOW : Math.min(MAX_SCAN_WINDOW, limit + 1);
+  const fetchLimit = limit + 1;
+  const graphOptions: GraphListOptions | undefined =
+    options.cursor || options.tag !== undefined
+      ? {
+          ...(options.cursor ? { before: options.cursor } : {}),
+          ...(options.tag !== undefined ? { tag: options.tag } : {}),
+        }
+      : undefined;
   const [jobs, graphs] = await Promise.all([
-    listVisibleJobs(userId, states, fetchLimit),
-    listMatchingGraphs(userId, fetchLimit, graphStatuses),
+    listVisibleJobs(userId, states, fetchLimit, options),
+    listMatchingGraphs(userId, fetchLimit, graphStatuses, graphOptions),
   ]);
   let work: ListedWork[] = [
     ...jobs.map((job): ListedWork => ({

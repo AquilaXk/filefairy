@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DistributedBullMQAdapter, Queue } from '../src/lib/queue/bullmq-engine';
 import { RedisGraphScheduler } from '../src/lib/queue/graph';
 import { sealGraph } from '../src/lib/queue/graph/node-jobs';
+import { QueueUnavailableError } from '../src/lib/types';
 
 /**
  * The jobs of a user are listed from the ids of the user's index in windows, newest first: the hash of a job that is not wanted (another
@@ -212,5 +213,174 @@ describe.skipIf(!REDIS_URL)('the windowed list of a user\'s jobs in Redis', () =
     expect(await scheduler.deleteGraph(graphId)).toBe(true);
     expect(await scheduler.getGraphState(graphId)).toBeUndefined();
     expect(await admin.zscore(scheduler.userGraphsKey(user), graphId)).toBeNull();
+  });
+
+  it('seeks via ZREVRANGEBYSCORE for keyset cursor and pushes tag filter into Redis without 500-item truncation', async () => {
+    const total = 40;
+    for (let n = 0; n < total; n++) {
+      const id = `job-cur-${String(n).padStart(4, '0')}`;
+      const ts = 1_700_000_000_000 + Math.floor(n / 2) * 1000;
+      const tag = n % 3 === 0 ? 'alpha' : 'beta';
+      await queue.add('convert', { userId: user, name: `n${n}`, tag }, { jobId: id });
+      await admin.hset(jobKey(id), 'timestamp', String(ts), 'state', 'completed');
+      await admin.zadd(queue.getUserJobsKey(user), ts, id);
+      await admin.zadd(`${keyPrefix}{lists}:by_state:${user}:completed`, ts, id);
+      await admin.zrem(`${keyPrefix}{lists}:by_state:${user}:waiting`, id);
+    }
+
+    const firstPage = await queue.getJobsByUser(user, ['completed'], 5, 0, { summaryOnly: true, tag: 'alpha' });
+    expect(firstPage).toHaveLength(5);
+    expect(firstPage.every((j) => j.data.tag === 'alpha')).toBe(true);
+
+    const last = firstPage[firstPage.length - 1];
+    const secondPage = await queue.getJobsByUser(user, ['completed'], 5, 0, {
+      summaryOnly: true,
+      tag: 'alpha',
+      before: { createdAt: last.timestamp, id: last.id },
+    });
+    expect(secondPage).toHaveLength(5);
+    expect(secondPage.every((j) => j.data.tag === 'alpha')).toBe(true);
+    expect(secondPage.every((j) => j.timestamp < last.timestamp || (j.timestamp === last.timestamp && j.id < last.id))).toBe(true);
+
+    // Multi-state cursor + tag query exercises LIST_USER_JOBS_BY_STATE_LUA_SCRIPT with ZREVRANGEBYSCORE.
+    const multiPage = await queue.getJobsByUser(user, ['waiting', 'completed'], 5, 0, {
+      summaryOnly: true,
+      tag: 'alpha',
+      before: { createdAt: last.timestamp, id: last.id },
+    });
+    expect(multiPage.map((j) => j.id)).toEqual(secondPage.map((j) => j.id));
+
+    // Unfiltered cursor query exercises LIST_USER_JOBS_CURSOR_LUA_SCRIPT on user_jobs.
+    const unfilteredSecond = await queue.getJobsByUser(user, undefined, 5, 0, {
+      summaryOnly: true,
+      before: { createdAt: last.timestamp, id: last.id },
+    });
+    expect(unfilteredSecond).toHaveLength(5);
+    expect(
+      unfilteredSecond.every((j) => j.timestamp < last.timestamp || (j.timestamp === last.timestamp && j.id < last.id))
+    ).toBe(true);
+
+    // RedisGraphScheduler.listGraphSummariesOfUser pushes cursor + tag before loading node hashes.
+    const scheduler = new RedisGraphScheduler({
+      redisClient: client,
+      keyPrefix,
+      enqueueNode: async () => undefined,
+    });
+    const graphIds: string[] = [];
+    const baseGraphTs = Date.now() - 10_000;
+    for (let i = 0; i < 6; i++) {
+      const gid = `g_cur_${String(i).padStart(2, '0')}`;
+      await scheduler.initGraph(
+        gid,
+        sealGraph(gid, { nodes: { src: { op: 'import.upload', storageKey: `uploads/${user}/g_${i}.txt` } } }),
+        {
+          ownerUserId: user,
+          tag: i % 2 === 0 ? 'g-even' : 'g-odd',
+          createdAt: baseGraphTs + Math.floor(i / 2) * 1000,
+        }
+      );
+      graphIds.push(gid);
+    }
+    const gPage1 = await scheduler.listGraphSummariesOfUser(user, 2, undefined, { tag: 'g-even' });
+    expect(gPage1.map((g) => g.graphId)).toEqual(['g_cur_04', 'g_cur_02']);
+    const gPage2 = await scheduler.listGraphSummariesOfUser(user, 2, undefined, {
+      tag: 'g-even',
+      before: { createdAt: gPage1[1].createdAt, id: gPage1[1].graphId },
+    });
+    expect(gPage2.map((g) => g.graphId)).toEqual(['g_cur_00']);
+  });
+
+  it('paginates cleanly across >1024 non-matching tags and interleaved stale keys without duplicates or gaps', async () => {
+    const userKey = queue.getUserJobsKey(user);
+    const completedKey = `${keyPrefix}{lists}:by_state:${user}:completed`;
+    const baseTs = 1_700_100_000_000;
+    const expectedHits: string[] = [];
+
+    // Seed 1,150 entries via pipeline: 1,140 non-matching (100 of them stale/missing hashes) + 10 target-tagged jobs deep in the ZSET.
+    const pipe = admin.pipeline();
+    for (let n = 0; n < 1150; n++) {
+      const id = `stress-${String(n).padStart(4, '0')}`;
+      const ts = baseTs + n;
+      const isHit = n < 10;
+      const isStale = !isHit && n % 11 === 0;
+      pipe.zadd(userKey, ts, id);
+      pipe.zadd(completedKey, ts, id);
+      if (!isStale) {
+        pipe.hset(jobKey(id), {
+          id,
+          name: 'convert',
+          state: 'completed',
+          progress: '100',
+          timestamp: String(ts),
+          userId: user,
+          isGraphNode: '0',
+          isTransientSync: '0',
+          tag: isHit ? 'needle' : '',
+          data: JSON.stringify({ userId: user, name: id, ...(isHit ? { tag: 'needle' } : {}) }),
+        });
+      }
+      if (isHit) expectedHits.push(id);
+    }
+    await pipe.exec();
+    expectedHits.reverse(); // descending
+
+    // 1. Unfiltered path (LIST_USER_JOBS_CURSOR_LUA_SCRIPT) crosses MAX_SCAN=1024 boundary with stale removal.
+    const unfilteredP1 = await queue.getJobsByUser(user, undefined, 4, 0, { summaryOnly: true, tag: 'needle' });
+    expect(unfilteredP1.map((j) => j.id)).toEqual(expectedHits.slice(0, 4));
+    const unfilteredP2 = await queue.getJobsByUser(user, undefined, 4, 0, {
+      summaryOnly: true,
+      tag: 'needle',
+      before: { createdAt: unfilteredP1[3].timestamp, id: unfilteredP1[3].id },
+    });
+    expect(unfilteredP2.map((j) => j.id)).toEqual(expectedHits.slice(4, 8));
+    const unfilteredP3 = await queue.getJobsByUser(user, undefined, 4, 0, {
+      summaryOnly: true,
+      tag: 'needle',
+      before: { createdAt: unfilteredP2[3].timestamp, id: unfilteredP2[3].id },
+    });
+    expect(unfilteredP3.map((j) => j.id)).toEqual(expectedHits.slice(8, 10));
+
+    // 2. Multi-state path (LIST_USER_JOBS_BY_STATE_LUA_SCRIPT) returns the exact same sequence.
+    const multiP1 = await queue.getJobsByUser(user, ['waiting', 'completed'], 6, 0, { summaryOnly: true, tag: 'needle' });
+    expect(multiP1.map((j) => j.id)).toEqual(expectedHits.slice(0, 6));
+    const multiP2 = await queue.getJobsByUser(user, ['waiting', 'completed'], 6, 0, {
+      summaryOnly: true,
+      tag: 'needle',
+      before: { createdAt: multiP1[5].timestamp, id: multiP1[5].id },
+    });
+    expect(multiP2.map((j) => j.id)).toEqual(expectedHits.slice(6, 10));
+  });
+
+  it('wraps zrevrangebyscore failures as QueueUnavailableError and does not skip graphs after a corrupt summary entry', async () => {
+    const scheduler = new RedisGraphScheduler({
+      redisClient: client,
+      keyPrefix,
+      enqueueNode: async () => undefined,
+    });
+    const baseTs = Date.now() - 20_000;
+    for (let i = 0; i < 6; i++) {
+      const gid = `g_corr_${String(i).padStart(2, '0')}`;
+      await scheduler.initGraph(
+        gid,
+        sealGraph(gid, { nodes: { src: { op: 'import.upload', storageKey: `uploads/${user}/c_${i}.txt` } } }),
+        { ownerUserId: user, createdAt: baseTs + i * 1000 }
+      );
+    }
+    // Corrupt g_corr_04's node JSON so it throws GraphStateCorruptError after matching meta filter (limit=3, page=50).
+    await admin.hset(`${keyPrefix}graph:{g_corr_04}:nodes`, 'src', '{not-json');
+
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const listed = await scheduler.listGraphSummariesOfUser(user, 3);
+      // Should return g_corr_05, g_corr_03, g_corr_02 without skipping g_corr_02..g_corr_00!
+      expect(listed.map((g) => g.graphId)).toEqual(['g_corr_05', 'g_corr_03', 'g_corr_02']);
+    } finally {
+      consoleSpy.mockRestore();
+    }
+
+    vi.spyOn(client, 'zrevrangebyscore').mockRejectedValueOnce(new Error('Connection is closed.'));
+    await expect(
+      scheduler.listGraphSummariesOfUser(user, 2, undefined, { before: { createdAt: baseTs + 5000, id: 'g_corr_05' } })
+    ).rejects.toBeInstanceOf(QueueUnavailableError);
   });
 });

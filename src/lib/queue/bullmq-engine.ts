@@ -115,6 +115,7 @@ import {
   Queue,
   type DlqEntry,
   type IQueueEngine,
+  type JobListKeysetCursor,
   type PopOptions,
   type UserJobsOptions,
 } from './bullmq-in-memory';
@@ -130,6 +131,7 @@ export {
   type DlqEntry,
   type IQueueEngine,
   type IQueueWorker,
+  type JobListKeysetCursor,
   type PopOptions,
   type Processor,
   type UserJobsOptions,
@@ -848,7 +850,20 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
           // The index names the user's jobs; a job that says it is another user's (a damaged index) is never listed.
           excludeGraphNodes: options.excludeGraphNodes,
           summaryOnly: options.summaryOnly,
-          exclude: (job) => String((job.data as { userId?: unknown } | undefined)?.userId) !== userId || (options.excludeGraphNodes === true && isGraphNode(job)) || Boolean((job.data as { transientSyncWait?: unknown } | undefined)?.transientSyncWait),
+          before: options.before,
+          tag: options.tag,
+          exclude: (job) => {
+            const data = job.data as { userId?: unknown; transientSyncWait?: unknown; tag?: unknown } | undefined;
+            if (String(data?.userId) !== userId) return true;
+            if (options.excludeGraphNodes === true && isGraphNode(job)) return true;
+            if (data?.transientSyncWait) return true;
+            if (options.tag !== undefined && data?.tag !== options.tag) return true;
+            if (options.before) {
+              if (job.timestamp > options.before.createdAt) return true;
+              if (job.timestamp === options.before.createdAt && job.id >= options.before.id) return true;
+            }
+            return false;
+          },
         });
       } catch (err) {
         throw this.toQueueUnavailable(err);

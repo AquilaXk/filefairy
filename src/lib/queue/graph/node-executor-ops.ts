@@ -1,11 +1,20 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import type { Readable } from 'node:stream';
 import type { Job } from '../bullmq-engine';
 import type { IStorageBackend, StoredObject } from '../../storage/types';
 import { PayloadTooLargeForMemoryError, getMaxInMemoryBytes } from '../../storage/errors';
 import type { ConversionEnginePort, EngineResult, VfsPayload } from '../engine-port';
 import { nodeOutputKey, sanitizeNodeOutputFilename } from './node-jobs';
 import { applyPdfWatermark, create7zArchiveAsync, createTarArchive, createZipArchive } from '../../conversions';
+import {
+  MAX_STITCH_BUFFER_SIZE,
+  MultiVolumeBufferOverflowError,
+  isSplitArchive,
+  validateAndSortSplitParts,
+  validateMultiVolumeSequence,
+} from '../../conversions/archive-split';
 import type { PdfAccess } from '../../conversions/pdf-access';
 import { applyImageWatermark, IMAGE_WATERMARK_FORMATS } from '../../conversions/image-watermark';
 import { applyVideoWatermark, VIDEO_WATERMARK_FORMATS } from '../../conversions/video-watermark';
@@ -300,6 +309,99 @@ async function runPdfMergeNode(runtime: NodeOpRuntime, node: GraphNode & { op: '
   return [outKey];
 }
 
+async function writeAllToHandle(handle: fs.promises.FileHandle, chunk: Buffer): Promise<void> {
+  let offset = 0;
+  while (offset < chunk.length) {
+    const { bytesWritten } = await handle.write(chunk, offset, chunk.length - offset);
+    if (bytesWritten <= 0) {
+      throw new Error('Failed to write merged text output to disk.');
+    }
+    offset += bytesWritten;
+  }
+}
+
+async function runTextMergeNode(
+  runtime: NodeOpRuntime,
+  node: GraphNode & { op: 'merge' },
+  targetFmt: string
+): Promise<string[]> {
+  const maxMemBytes = getMaxInMemoryBytes();
+  const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'easyconvert-text-merge-'));
+  await fs.promises.chmod(tempDir, 0o700).catch(() => undefined);
+  const outFilename = resolveNodeFilename(node.filename, `merged.${targetFmt}`, targetFmt);
+  const mergedPath = path.join(tempDir, 'merged.out');
+  const separatorBuf = Buffer.from('\n\n', 'utf-8');
+  let totalInputBytes = 0;
+  let totalOutputBytes = 0;
+  let handle: fs.promises.FileHandle | undefined;
+
+  try {
+    handle = await fs.promises.open(mergedPath, 'wx', 0o600);
+    for (const [index, inputKey] of runtime.inputArtifacts.entries()) {
+      runtime.attemptSignal.throwIfAborted();
+      const stored = await runtime.storage.getObject(inputKey);
+      if (!stored) throw new Error(`Input artifact "${inputKey}" not found in storage`);
+      try {
+        const inputExt = runtime.artifactExtension(stored.filename, inputKey, node.inputFormat);
+        if (inputExt !== targetFmt) {
+          throw new ConversionFailedError(`Merge node "${runtime.nodeId}" received a "${inputExt}" input; expected "${targetFmt}"`);
+        }
+        if (stored.size > maxMemBytes) {
+          throw new PayloadTooLargeForMemoryError(undefined, { size: stored.size, limit: maxMemBytes });
+        }
+        if (stored.size === 0) {
+          throw new ConversionFailedError(`Merge node "${runtime.nodeId}" input "${inputKey}" is empty`);
+        }
+        totalInputBytes += stored.size;
+        if (totalInputBytes > maxMemBytes) {
+          throw new PayloadTooLargeForMemoryError(undefined, { size: totalInputBytes, limit: maxMemBytes });
+        }
+        const rawBuf = stored.buffer;
+        if (rawBuf.length === 0) {
+          throw new ConversionFailedError(`Merge node "${runtime.nodeId}" input "${inputKey}" is empty`);
+        }
+        const decodedBuf = Buffer.from(decodeTextInput(rawBuf), 'utf-8');
+        const addedBytes = (index > 0 ? separatorBuf.length : 0) + decodedBuf.length;
+        totalOutputBytes += addedBytes;
+        if (totalOutputBytes > maxMemBytes) {
+          throw new PayloadTooLargeForMemoryError(undefined, { size: totalOutputBytes, limit: maxMemBytes });
+        }
+        if (index > 0) {
+          await writeAllToHandle(handle, separatorBuf);
+        }
+        await writeAllToHandle(handle, decodedBuf);
+      } finally {
+        await stored.release?.().catch(() => undefined);
+      }
+    }
+
+    await handle.close();
+    handle = undefined;
+
+    const outKey = nodeOutputKey('intermediate', runtime.graphId, runtime.nodeId, 0, outFilename);
+    const mimeType = registryMimeType(targetFmt);
+    if (typeof runtime.storage.saveObjectFromFile === 'function') {
+      await runtime.storage.saveObjectFromFile(
+        outKey,
+        mergedPath,
+        mimeType,
+        outFilename,
+        NODE_INTERMEDIATE_TTL_MS,
+        runtime.attemptSignal
+      );
+    } else {
+      const mergedBuf = await fs.promises.readFile(mergedPath);
+      await runtime.storage.saveObject(outKey, mergedBuf, mimeType, outFilename, NODE_INTERMEDIATE_TTL_MS);
+    }
+    return [outKey];
+  } finally {
+    if (handle) {
+      await handle.close().catch(() => undefined);
+    }
+    await fs.promises.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 export async function runMergeNode(runtime: NodeOpRuntime, node: GraphNode & { op: 'merge' }): Promise<string[]> {
   if (runtime.inputArtifacts.length === 0) {
     throw new Error(`Node "${runtime.nodeId}" has no input artifacts from upstream`);
@@ -311,29 +413,7 @@ export async function runMergeNode(runtime: NodeOpRuntime, node: GraphNode & { o
   if (targetFmt === 'pdf') {
     return runPdfMergeNode(runtime, node);
   }
-  const inputs = await Promise.all(
-    runtime.inputArtifacts.map(async (inputKey) => {
-      const stored = await runtime.storage.getObject(inputKey);
-      if (!stored) throw new Error(`Input artifact "${inputKey}" not found in storage`);
-      const inputExt = runtime.artifactExtension(stored.filename, inputKey, node.inputFormat);
-      if (inputExt !== targetFmt) {
-        throw new ConversionFailedError(`Merge node "${runtime.nodeId}" received a "${inputExt}" input; expected "${targetFmt}"`);
-      }
-      if (stored.buffer.length === 0) {
-        throw new ConversionFailedError(`Merge node "${runtime.nodeId}" input "${inputKey}" is empty`);
-      }
-      return stored;
-    })
-  );
-  try {
-    const mergedBuf = Buffer.from(inputs.map((stored) => decodeTextInput(stored.buffer)).join('\n\n'), 'utf-8');
-    const outFilename = resolveNodeFilename(node.filename, `merged.${targetFmt}`, targetFmt);
-    const outKey = nodeOutputKey('intermediate', runtime.graphId, runtime.nodeId, 0, outFilename);
-    await runtime.storage.saveObject(outKey, mergedBuf, registryMimeType(targetFmt), outFilename, NODE_INTERMEDIATE_TTL_MS);
-    return [outKey];
-  } finally {
-    await Promise.all(inputs.map((stored) => stored.release?.().catch(() => undefined)));
-  }
+  return runTextMergeNode(runtime, node, targetFmt);
 }
 
 export async function runArchiveCreateNode(
@@ -358,11 +438,18 @@ export async function runArchiveCreateNode(
     const stored = await runtime.storage.getObject(inputKey);
     if (!stored) throw new Error(`Artifact "${inputKey}" not found in storage`);
     try {
-      totalInputBytes += stored.buffer.length;
+      if (stored.size > maxMemBytes) {
+        throw new PayloadTooLargeForMemoryError(undefined, { size: stored.size, limit: maxMemBytes });
+      }
+      if (totalInputBytes + stored.size > maxMemBytes) {
+        throw new PayloadTooLargeForMemoryError(undefined, { size: totalInputBytes + stored.size, limit: maxMemBytes });
+      }
+      const buf = stored.buffer;
+      totalInputBytes += buf.length;
       if (totalInputBytes > maxMemBytes) {
         throw new PayloadTooLargeForMemoryError(undefined, { size: totalInputBytes, limit: maxMemBytes });
       }
-      filesToArchive.push({ filename: stored.filename || path.basename(inputKey), buffer: stored.buffer });
+      filesToArchive.push({ filename: stored.filename || path.basename(inputKey), buffer: buf });
     } finally {
       await stored.release?.().catch(() => undefined);
     }
@@ -394,4 +481,161 @@ export async function runArchiveCreateNode(
   await runtime.storage.saveObject(outKey, archiveBuf, registryMimeType(targetFmt), outFilename, NODE_INTERMEDIATE_TTL_MS);
   await job.log(`Created archive with ${filesToArchive.length} file(s): ${outKey}`);
   return [outKey];
+}
+
+interface ArchivePartMeta {
+  key: string;
+  filename: string;
+  sizeBytes: number;
+}
+
+interface StitchBufferState {
+  buf: Buffer;
+  offset: number;
+}
+
+function assertMultiVolumeWithinLimits(totalBytes: number, maxMemBytes: number): void {
+  if (totalBytes > MAX_STITCH_BUFFER_SIZE) {
+    throw new MultiVolumeBufferOverflowError(totalBytes, MAX_STITCH_BUFFER_SIZE);
+  }
+  if (totalBytes > maxMemBytes) {
+    throw new PayloadTooLargeForMemoryError(undefined, { size: totalBytes, limit: maxMemBytes });
+  }
+}
+
+async function inspectArchivePartMeta(key: string, storage: IStorageBackend): Promise<ArchivePartMeta> {
+  if (typeof storage.stat === 'function') {
+    const stat = await storage.stat(key);
+    if (!stat) throw new Error(`Archive artifact "${key}" not found`);
+    return { key, filename: stat.filename || path.basename(key), sizeBytes: stat.size };
+  }
+  const stored = await storage.getObject(key);
+  if (!stored) throw new Error(`Archive artifact "${key}" not found`);
+  try {
+    return { key, filename: stored.filename || path.basename(key), sizeBytes: stored.size };
+  } finally {
+    await stored.release?.().catch(() => undefined);
+  }
+}
+
+function copyIntoStitchState(state: StitchBufferState, chunk: Uint8Array, maxMemBytes: number): void {
+  const nextOffset = state.offset + chunk.byteLength;
+  assertMultiVolumeWithinLimits(nextOffset, maxMemBytes);
+  if (nextOffset > state.buf.length) {
+    const grown = Buffer.allocUnsafe(nextOffset);
+    state.buf.copy(grown, 0, 0, state.offset);
+    state.buf = grown;
+  }
+  Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).copy(state.buf, state.offset);
+  state.offset = nextOffset;
+}
+
+async function appendPartToStitchState(
+  key: string,
+  storage: IStorageBackend,
+  state: StitchBufferState,
+  maxMemBytes: number,
+  signal?: AbortSignal
+): Promise<void> {
+  if (typeof storage.openReadStream === 'function') {
+    const stream = (await storage.openReadStream(key)) as Readable | null;
+    if (!stream) throw new Error(`Archive artifact "${key}" not found`);
+    try {
+      for await (const raw of stream) {
+        signal?.throwIfAborted();
+        const chunk = raw instanceof Uint8Array ? raw : Buffer.from(raw);
+        if (chunk.byteLength > 0) copyIntoStitchState(state, chunk, maxMemBytes);
+      }
+    } finally {
+      (stream as { destroy?: () => void }).destroy?.();
+    }
+    return;
+  }
+  const stored = await storage.getObject(key);
+  if (!stored) throw new Error(`Archive artifact "${key}" not found`);
+  try {
+    assertMultiVolumeWithinLimits(state.offset + stored.size, maxMemBytes);
+    const buf = stored.buffer;
+    if (buf.length > 0) copyIntoStitchState(state, buf, maxMemBytes);
+  } finally {
+    await stored.release?.().catch(() => undefined);
+  }
+}
+
+/**
+ * Loads one archive artifact or stitches a multi-volume sequence with fail-closed metadata size pre-checks,
+ * sequence validation before reading buffers, single-buffer sequential stitching, and deterministic release.
+ */
+export async function loadBoundedArchiveExtractSource(
+  inputArtifacts: string[],
+  storage: IStorageBackend,
+  signal?: AbortSignal
+): Promise<{ archiveBuffer: Buffer; effectiveFilename: string }> {
+  const maxMemBytes = getMaxInMemoryBytes();
+
+  if (inputArtifacts.length > 1) {
+    const specs: ArchivePartMeta[] = [];
+    const keyByFilename = new Map<string, string>();
+    let declaredTotal = 0;
+
+    for (const key of inputArtifacts) {
+      signal?.throwIfAborted();
+      const meta = await inspectArchivePartMeta(key, storage);
+      declaredTotal += meta.sizeBytes;
+      assertMultiVolumeWithinLimits(declaredTotal, maxMemBytes);
+      specs.push(meta);
+      if (!keyByFilename.has(meta.filename)) {
+        keyByFilename.set(meta.filename, key);
+      }
+    }
+
+    const { sortedParts, metadata } = validateAndSortSplitParts(
+      specs.map((spec) => ({ filename: spec.filename, sizeBytes: spec.sizeBytes }))
+    );
+
+    const state: StitchBufferState = {
+      buf: declaredTotal > 0 ? Buffer.allocUnsafe(declaredTotal) : Buffer.alloc(0),
+      offset: 0,
+    };
+    for (const part of sortedParts) {
+      signal?.throwIfAborted();
+      const key = keyByFilename.get(part.filename);
+      if (!key) throw new Error(`Archive artifact for part "${part.filename}" not found`);
+      await appendPartToStitchState(key, storage, state, maxMemBytes, signal);
+    }
+    return {
+      archiveBuffer: state.offset === state.buf.length ? state.buf : state.buf.subarray(0, state.offset),
+      effectiveFilename: metadata.baseFilename,
+    };
+  }
+
+  signal?.throwIfAborted();
+  const archiveKey = inputArtifacts[0];
+  if (typeof storage.stat === 'function') {
+    const stat = await storage.stat(archiveKey);
+    if (!stat) throw new Error(`Archive artifact "${archiveKey}" not found`);
+    if (stat.size > maxMemBytes) {
+      throw new PayloadTooLargeForMemoryError(undefined, { size: stat.size, limit: maxMemBytes });
+    }
+  }
+  const stored = await storage.getObject(archiveKey);
+  if (!stored) {
+    throw new Error(`Archive artifact "${archiveKey}" not found`);
+  }
+  try {
+    if (stored.size > maxMemBytes) {
+      throw new PayloadTooLargeForMemoryError(undefined, { size: stored.size, limit: maxMemBytes });
+    }
+    const effectiveFilename = stored.filename || archiveKey;
+    if (isSplitArchive(effectiveFilename)) {
+      validateMultiVolumeSequence([effectiveFilename]);
+    }
+    const archiveBuffer = stored.buffer;
+    if (archiveBuffer.length > maxMemBytes) {
+      throw new PayloadTooLargeForMemoryError(undefined, { size: archiveBuffer.length, limit: maxMemBytes });
+    }
+    return { archiveBuffer, effectiveFilename };
+  } finally {
+    await stored.release?.().catch(() => undefined);
+  }
 }

@@ -134,4 +134,67 @@ describe('the lists of jobs and the graphs of a caller', () => {
     for (const read of queueReads) expect(read).toHaveBeenCalledTimes(2);
     vi.restoreAllMocks();
   });
+
+  it('paginates cleanly past 500 items with keyset cursor without 500-item truncation or over-fetching (F-10)', async () => {
+    const totalJobs = 560;
+    const baseTs = 1_700_000_000_000;
+    const expectedIds: string[] = [];
+    for (let i = 0; i < totalJobs; i++) {
+      const jobId = `job_f10_${String(i).padStart(4, '0')}`;
+      const job = await conversionQueue.add(
+        'convert',
+        {
+          jobId,
+          originalFilename: `f_${i}.csv`,
+          sourceFormat: 'csv',
+          targetFormat: 'json',
+          fileSize: 4,
+          options: {},
+          userId: user.id,
+          tag: i % 2 === 0 ? 'even' : 'odd',
+        },
+        { jobId, attempts: 1 }
+      );
+      job.timestamp = baseTs + Math.floor(i / 4) * 1000;
+      expectedIds.push(jobId);
+    }
+
+    const queueSpy = vi.spyOn(conversionQueue, 'getJobsByUser');
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let pageNo = 0; pageNo < 20; pageNo++) {
+      const qs = cursor ? `?limit=50&cursor=${encodeURIComponent(cursor)}` : '?limit=50';
+      const body = await api(qs);
+      for (const item of body.jobs as Array<{ jobId: string }>) {
+        seen.push(item.jobId);
+      }
+      cursor = body.nextCursor;
+      if (!cursor) break;
+    }
+
+    expect(seen).toHaveLength(totalJobs);
+    expect(new Set(seen).size).toBe(totalJobs);
+    expect(seen).toContain('job_f10_0000');
+    expect(seen).toContain('job_f10_0559');
+    // Every page requested limit + 1 (51), never a 500-item scan window.
+    for (const call of queueSpy.mock.calls) {
+      expect(call[2]).toBe(51);
+    }
+
+    // Tag pagination also traverses all 280 matching items past the old 500-item boundary.
+    const taggedSeen: string[] = [];
+    let tagCursor: string | null = null;
+    for (let pageNo = 0; pageNo < 10; pageNo++) {
+      const qs = tagCursor ? `?limit=50&tag=even&cursor=${encodeURIComponent(tagCursor)}` : '?limit=50&tag=even';
+      const body = await api(qs);
+      for (const item of body.jobs as Array<{ jobId: string }>) {
+        taggedSeen.push(item.jobId);
+      }
+      tagCursor = body.nextCursor;
+      if (!tagCursor) break;
+    }
+    expect(taggedSeen).toHaveLength(totalJobs / 2);
+    expect(taggedSeen).toContain('job_f10_0000');
+    vi.restoreAllMocks();
+  });
 });

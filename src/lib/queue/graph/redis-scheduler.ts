@@ -6,6 +6,7 @@ import {
   MAX_INDEXED_GRAPHS_PER_USER,
   normalizeNodeCompletionEngine,
   type GraphExecutionState,
+  type GraphListOptions,
   type GraphMetadata,
   type GraphStatus,
   type IGraphScheduler,
@@ -79,6 +80,7 @@ const SCHEDULER_REDIS_COMMANDS: ReadonlySet<PropertyKey> = new Set([
   'hget',
   'scan',
   'zrevrange',
+  'zrevrangebyscore',
   'zrem',
 ]);
 const SCHEDULER_QUEUE_NAME = 'graph-scheduler';
@@ -599,10 +601,19 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     return [...graphIds].sort((a, b) => a.localeCompare(b));
   }
 
-  async listGraphsOfUser(userId: string, limit: number, statuses?: readonly GraphStatus[]): Promise<GraphExecutionState[]> {
+  async listGraphsOfUser(
+    userId: string,
+    limit: number,
+    statuses?: readonly GraphStatus[],
+    options?: GraphListOptions
+  ): Promise<GraphExecutionState[]> {
     if (limit <= 0) return [];
     const index = this.userGraphsKey(userId);
-    const ids = await this.redisClient.zrevrange(index, 0, MAX_INDEXED_GRAPHS_PER_USER - 1);
+    const before = options?.before;
+    const tag = options?.tag;
+    const ids = before
+      ? await this.redisClient.zrevrangebyscore(index, before.createdAt, '-inf', 'LIMIT', 0, MAX_INDEXED_GRAPHS_PER_USER)
+      : await this.redisClient.zrevrange(index, 0, MAX_INDEXED_GRAPHS_PER_USER - 1);
     const listed: GraphExecutionState[] = [];
     const vanished: string[] = [];
     // The index knows no status, so a page that a filter thins reads the next graphs, a page at a time, until it is full.
@@ -612,8 +623,17 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       const wanted = statuses && new Set(statuses).size < GRAPH_STATUS_COUNT ? await this.idsOfStatus(page, userId, statuses, vanished) : page;
       const states = await this.readIndexedGraphs(wanted);
       states.forEach((state, position) => {
-        if (state === undefined) vanished.push(wanted[position]);
-        else if (state && state.ownerUserId === userId && (!statuses || statuses.includes(state.status))) listed.push(state);
+        if (state === undefined) {
+          vanished.push(wanted[position]);
+          return;
+        }
+        if (!state || state.ownerUserId !== userId) return;
+        if (statuses && !statuses.includes(state.status)) return;
+        if (tag !== undefined && state.tag !== tag) return;
+        if (before && (state.createdAt > before.createdAt || (state.createdAt === before.createdAt && state.graphId >= before.id))) {
+          return;
+        }
+        listed.push(state);
       });
     }
     // A graph whose state expired leaves the index; the index is also pruned whenever a graph is added.
@@ -621,40 +641,78 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     return listed.slice(0, limit);
   }
 
+  private matchesGraphSummaryFilter(
+    graphId: string,
+    values: readonly (string | null)[],
+    filter: {
+      userId: string;
+      statusSet: ReadonlySet<GraphStatus> | null;
+      tag?: string;
+      before?: { createdAt: number; id: string };
+      tagIdx: number;
+      createdAtIdx: number;
+    }
+  ): boolean {
+    if (values[3] !== filter.userId) return false;
+    if (filter.statusSet && !filter.statusSet.has(values[1] as GraphStatus)) return false;
+    if (filter.tag !== undefined && values[filter.tagIdx] !== filter.tag) return false;
+    if (filter.before) {
+      const createdAt = Number(values[filter.createdAtIdx]);
+      if (
+        Number.isFinite(createdAt) &&
+        (createdAt > filter.before.createdAt || (createdAt === filter.before.createdAt && graphId >= filter.before.id))
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   async listGraphSummariesOfUser(
     userId: string,
     limit: number,
-    statuses?: readonly GraphStatus[]
+    statuses?: readonly GraphStatus[],
+    options?: GraphListOptions
   ): Promise<GraphExecutionState[]> {
     if (limit <= 0) return [];
     const index = this.userGraphsKey(userId);
     const statusSet = statuses && new Set(statuses).size < GRAPH_STATUS_COUNT ? new Set(statuses) : null;
+    const before = options?.before;
+    const filter = {
+      userId,
+      statusSet,
+      tag: options?.tag,
+      before,
+      tagIdx: SUMMARY_META_FIELDS.indexOf('tag'),
+      createdAtIdx: SUMMARY_META_FIELDS.indexOf('createdAt'),
+    };
+    const namedTasksIdx = SUMMARY_META_FIELDS.indexOf('namedTasks');
     const listed: GraphExecutionState[] = [];
     const vanished: string[] = [];
     let cursor = 0;
     let window = Math.min(MAX_INDEXED_GRAPHS_PER_USER, Math.max(limit, 50));
 
     while (cursor < MAX_INDEXED_GRAPHS_PER_USER && listed.length < limit) {
-      const endRank = Math.min(MAX_INDEXED_GRAPHS_PER_USER - 1, cursor + window - 1);
-      const page = await this.redisClient.zrevrange(index, cursor, endRank);
+      const fetchCount = Math.min(window, MAX_INDEXED_GRAPHS_PER_USER - cursor);
+      const page = before
+        ? await this.redisClient.zrevrangebyscore(index, before.createdAt, '-inf', 'LIMIT', cursor, fetchCount)
+        : await this.redisClient.zrevrange(index, cursor, cursor + fetchCount - 1);
       if (page.length === 0) break;
 
       const metaReplies = await this.readGraphSummaryMetaBatch(page);
 
       const matched: { graphId: string; values: (string | null)[]; needsGraphDef: boolean }[] = [];
+      let examined = 0;
       for (let i = 0; i < page.length; i++) {
+        examined = i + 1;
         const graphId = page[i];
         const values = metaReplies[i] ?? [];
         if (values.every((v) => v === null)) {
           vanished.push(graphId);
           continue;
         }
-        const status = values[1];
-        const owner = values[3];
-        if (owner !== userId || (statusSet && !statusSet.has(status as GraphStatus))) {
-          continue;
-        }
-        matched.push({ graphId, values, needsGraphDef: values[11] === '1' });
+        if (!this.matchesGraphSummaryFilter(graphId, values, filter)) continue;
+        matched.push({ graphId, values, needsGraphDef: values[namedTasksIdx] === '1' });
         if (listed.length + matched.length >= limit) break;
       }
 
@@ -674,8 +732,8 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
         }
       }
 
-      if (page.length < endRank - cursor + 1) break;
-      cursor = endRank + 1;
+      if (examined === page.length && page.length < fetchCount) break;
+      cursor += examined;
       window = Math.min(MAX_INDEXED_GRAPHS_PER_USER, window * 4);
     }
 

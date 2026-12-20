@@ -225,14 +225,24 @@ interface FairScan {
   readonly stale: number[];
 }
 
+/** Keyset pagination boundary in `(createdAt DESC, id DESC)` order. */
+export interface JobListKeysetCursor {
+  createdAt: number;
+  id: string;
+}
+
 /**
  * What a list of the jobs of a user leaves out:
  * - `excludeGraphNodes` drops the node jobs of graphs before `offset` and `limit` apply.
  * - `summaryOnly` reads scalar summary fields via `HMGET` instead of `HGETALL`, skipping inline payloads, logs, and stacktraces.
+ * - `before` restricts results to jobs strictly after `(createdAt DESC, id DESC)` in descending order.
+ * - `tag` restricts results to jobs whose `data.tag` equals `tag`.
  */
 export interface UserJobsOptions {
   excludeGraphNodes?: boolean;
   summaryOnly?: boolean;
+  before?: JobListKeysetCursor;
+  tag?: string;
 }
 
 export function isGraphNode(job: { data?: unknown }): boolean {
@@ -483,7 +493,16 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
         staleIds.push(ids[i]);
         continue;
       }
-      if ((!validStates || validStates.has(job.state)) && !(options.excludeGraphNodes && isGraphNode(job)) && !(job.data as { transientSyncWait?: unknown } | undefined)?.transientSyncWait) {
+      const jobData = job.data as { transientSyncWait?: unknown; tag?: unknown } | undefined;
+      const matchesState = !validStates || validStates.has(job.state);
+      const matchesGraph = !(options.excludeGraphNodes && isGraphNode(job));
+      const matchesTransient = !jobData?.transientSyncWait;
+      const matchesTag = options.tag === undefined || jobData?.tag === options.tag;
+      const matchesCursor =
+        !options.before ||
+        job.timestamp < options.before.createdAt ||
+        (job.timestamp === options.before.createdAt && job.id < options.before.id);
+      if (matchesState && matchesGraph && matchesTransient && matchesTag && matchesCursor) {
         matching.push(job);
       }
     }
@@ -496,7 +515,13 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
         this.userJobs.set(userId, remaining);
       }
     }
-    matching.sort((a, b) => b.timestamp - a.timestamp);
+    matching.sort((a, b) => {
+      const dt = b.timestamp - a.timestamp;
+      if (dt !== 0) return dt;
+      if (b.id > a.id) return 1;
+      if (b.id < a.id) return -1;
+      return 0;
+    });
     return matching.slice(offset, offset + limit);
   }
 

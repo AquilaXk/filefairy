@@ -4,11 +4,17 @@ import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
 import type { Job } from '@/lib/queue/bullmq-engine';
 import type { ConversionJobData, ConversionJobResult } from '@/lib/types';
-import { ConversionFailedError } from '@/lib/types';
+import { ConversionFailedError, DecompressionLimitError } from '@/lib/types';
 import { processGraphNodeJob } from '@/lib/queue/graph/node-executor';
+import { loadBoundedArchiveExtractSource } from '@/lib/queue/graph/node-executor-ops';
 import { graphScheduler } from '@/lib/queue/graph/scheduler';
 import type { ConversionEnginePort } from '@/lib/queue/engine-port';
+import { createZipArchive } from '@/lib/conversions/archive';
+import { MAX_STITCH_BUFFER_SIZE, MultiVolumeBufferOverflowError } from '@/lib/conversions/archive-split';
+import * as storageErrors from '@/lib/storage/errors';
+import { PayloadTooLargeForMemoryError } from '@/lib/storage/errors';
 import { s3Storage } from '@/lib/storage/s3-storage';
+import type { IStorageBackend, StoredObject } from '@/lib/storage/types';
 
 const ARTIFACT_TTL_MS = 60 * 60 * 1000;
 const FIRST_PAGE_SIZE: [number, number] = [400, 400];
@@ -220,6 +226,179 @@ describe('queue node executor operations', () => {
       await expect(processGraphNodeJob(nodeJob({ op }, [png]), undefined, s3Storage)).rejects.toThrow(
         new RegExp(`Unsupported graph node operation: ${op.replace('/', '\\/')}`)
       );
+    });
+  });
+
+  describe('memory bounds and streaming for merge and archive.extract (NEW-03)', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('rejects non-PDF text merge exceeding getMaxInMemoryBytes before touching stored.buffer and releases opened objects', async () => {
+      vi.spyOn(storageErrors, 'getMaxInMemoryBytes').mockReturnValue(64);
+      let secondBufferTouched = false;
+      let firstReleased = false;
+      let secondReleased = false;
+
+      const fakeStorage = {
+        getObject: vi.fn(async (key: string) => {
+          if (key === 'k1') {
+            return {
+              key,
+              filename: 'a.txt',
+              mimeType: 'text/plain',
+              size: 40,
+              etag: 'e1',
+              uploadedAt: 0,
+              expiresAt: 0,
+              buffer: Buffer.alloc(40, 'a'),
+              release: async () => {
+                firstReleased = true;
+              },
+            } as StoredObject;
+          }
+          return {
+            key,
+            filename: 'b.txt',
+            mimeType: 'text/plain',
+            size: 40,
+            etag: 'e2',
+            uploadedAt: 0,
+            expiresAt: 0,
+            get buffer() {
+              secondBufferTouched = true;
+              return Buffer.alloc(40, 'b');
+            },
+            release: async () => {
+              secondReleased = true;
+            },
+          } as StoredObject;
+        }),
+        saveObject: vi.fn(),
+        stat: vi.fn(),
+      } as unknown as IStorageBackend;
+
+      await expect(
+        processGraphNodeJob(nodeJob({ op: 'merge', targetFormat: 'txt' }, ['k1', 'k2']), undefined, fakeStorage)
+      ).rejects.toBeInstanceOf(PayloadTooLargeForMemoryError);
+      expect(secondBufferTouched).toBe(false);
+      expect(firstReleased).toBe(true);
+      expect(secondReleased).toBe(true);
+    });
+
+    it('pre-checks multi-volume archive stat sizes before reading any part buffer or stream', async () => {
+      const getObjectSpy = vi.fn();
+      const openReadStreamSpy = vi.fn();
+      const fakeStorage = {
+        stat: vi.fn(async (key: string) => ({
+          size: Math.floor(MAX_STITCH_BUFFER_SIZE / 2) + 1024,
+          etag: 'e',
+          mimeType: 'application/octet-stream',
+          filename: key.endsWith('1') ? 'archive.zip.001' : 'archive.zip.002',
+        })),
+        getObject: getObjectSpy,
+        openReadStream: openReadStreamSpy,
+      } as unknown as IStorageBackend;
+
+      await expect(
+        loadBoundedArchiveExtractSource(['part1', 'part2'], fakeStorage)
+      ).rejects.toBeInstanceOf(MultiVolumeBufferOverflowError);
+      expect(getObjectSpy).not.toHaveBeenCalled();
+      expect(openReadStreamSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects single-volume archive exceeding getMaxInMemoryBytes before touching stored.buffer', async () => {
+      vi.spyOn(storageErrors, 'getMaxInMemoryBytes').mockReturnValue(128);
+      const getObjectSpy = vi.fn();
+      const fakeStorage = {
+        stat: vi.fn(async () => ({
+          size: 512,
+          etag: 'e',
+          mimeType: 'application/zip',
+          filename: 'big.zip',
+        })),
+        getObject: getObjectSpy,
+      } as unknown as IStorageBackend;
+
+      await expect(
+        loadBoundedArchiveExtractSource(['big-key'], fakeStorage)
+      ).rejects.toBeInstanceOf(PayloadTooLargeForMemoryError);
+      expect(getObjectSpy).not.toHaveBeenCalled();
+    });
+
+    it('streams unencrypted ZIP extraction entry-by-entry and enforces getMaxInMemoryBytes on uncompressed output', async () => {
+      const zip = await createZipArchive(
+        [
+          { filename: 'one.txt', buffer: Buffer.from('hello one', 'utf-8') },
+          { filename: 'two.txt', buffer: Buffer.from('hello two', 'utf-8') },
+        ],
+        {},
+        'bundle.zip'
+      );
+      const key = await seed('bundle.zip', zip.buffer, 'application/zip');
+
+      const result = await processGraphNodeJob(
+        nodeJob({ op: 'archive.extract' }, [key]),
+        undefined,
+        s3Storage
+      );
+      expect(result.resultKey).toMatch(/\/n1\/0\/one\.txt$/);
+      expect(storedOutput(result.resultKey).toString('utf-8')).toBe('hello one');
+
+      // Tightening getMaxInMemoryBytes below total uncompressed bytes rejects fail-closed.
+      vi.spyOn(storageErrors, 'getMaxInMemoryBytes').mockReturnValue(10);
+      // Keep the archive itself readable by returning a small archive size check only if archive <= limit:
+      // here archiveBuffer > 10 triggers PayloadTooLargeForMemoryError before extraction; test uncompressed cap directly with larger limit.
+      vi.restoreAllMocks();
+      const compressibleZip = await createZipArchive(
+        [{ filename: 'big.txt', buffer: Buffer.alloc(4096, 'A') }],
+        {},
+        'compressible.zip'
+      );
+      const compKey = await seed('compressible.zip', compressibleZip.buffer, 'application/zip');
+      vi.spyOn(storageErrors, 'getMaxInMemoryBytes').mockReturnValue(compressibleZip.buffer.length + 100);
+      await expect(
+        processGraphNodeJob(nodeJob({ op: 'archive.extract' }, [compKey]), undefined, s3Storage)
+      ).rejects.toBeInstanceOf(DecompressionLimitError);
+    });
+
+    it('cleans up partially saved outputs when streaming ZIP extraction fails mid-archive on CRC mismatch', async () => {
+      const zip = await createZipArchive(
+        [
+          { filename: 'good.txt', buffer: Buffer.from('valid first entry', 'utf-8') },
+          { filename: 'corrupt.txt', buffer: Buffer.from('second entry bytes', 'utf-8') },
+        ],
+        {},
+        'corrupt.zip'
+      );
+      // Corrupt one payload byte of the second entry while leaving headers intact so entry 0 saves and entry 1 fails CRC-32.
+      const patched = Buffer.from(zip.buffer);
+      const secondPos = patched.indexOf(Buffer.from('second entry bytes', 'utf-8'));
+      expect(secondPos).toBeGreaterThan(0);
+      patched[secondPos] ^= 0xff;
+
+      const key = await seed('corrupt.zip', patched, 'application/zip');
+      const savedKeys: string[] = [];
+      const deletedKeys: string[] = [];
+      const saveSpy = vi.spyOn(s3Storage, 'saveObject').mockImplementation(async (outKey, ...rest) => {
+        savedKeys.push(outKey);
+        return Object.getPrototypeOf(s3Storage).saveObject.call(s3Storage, outKey, ...rest);
+      });
+      const delSpy = vi.spyOn(s3Storage, 'deleteObject').mockImplementation((outKey) => {
+        deletedKeys.push(outKey);
+        return Object.getPrototypeOf(s3Storage).deleteObject.call(s3Storage, outKey) as boolean;
+      });
+      try {
+        await expect(
+          processGraphNodeJob(nodeJob({ op: 'archive.extract' }, [key]), undefined, s3Storage)
+        ).rejects.toThrow(/CRC-32/i);
+        expect(savedKeys).toHaveLength(1);
+        expect(deletedKeys).toContain(savedKeys[0]);
+        expect(await s3Storage.getObject(savedKeys[0])).toBeUndefined();
+      } finally {
+        saveSpy.mockRestore();
+        delSpy.mockRestore();
+      }
     });
   });
 });

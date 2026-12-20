@@ -70,6 +70,7 @@ export async function runUnderDeadline<T>(
     return await Promise.race([work, stopped]);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
+    controller.abort(error);
     throw error;
   } finally {
     clearTimeout(timer);

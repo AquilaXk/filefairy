@@ -497,7 +497,13 @@ conversionQueue.getJobsByUser = async (userId: string, states?: JobState[], limi
     ...Object.values(resourceQueues).map((q) => q.getJobsByUser(userId, states, limit + offset, 0, options)),
   ]);
   const flattened = direct.concat(...otherLists);
-  flattened.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  flattened.sort((a, b) => {
+    const dt = (b.timestamp || 0) - (a.timestamp || 0);
+    if (dt !== 0) return dt;
+    if (b.id > a.id) return 1;
+    if (b.id < a.id) return -1;
+    return 0;
+  });
   const seen = new Set<string>();
   const unique: Job<ConversionJobData, ConversionJobResult>[] = [];
   for (const job of flattened) {

@@ -29,14 +29,10 @@ import {
   enforceSandboxNodeInputs,
 } from '../../api-keys/sandbox-hashes';
 import { mapWithConcurrency } from '../../conversions/ocr-page-batch';
-import { MAX_STITCH_BUFFER_SIZE, MultiVolumeBufferOverflowError } from '../../conversions/archive-split';
 import {
   extractTarArchive,
   extractZipArchive,
   extractRarArchive,
-  validateMultiVolumeSequence,
-  stitchMultiVolumeArchive,
-  isSplitArchive,
   applyPdfWatermark,
   protectPdf,
   unlockPdf,
@@ -64,6 +60,7 @@ import {
   extract7zArchiveAsync,
   gunzipStreamingWithLimits,
 } from '../../conversions/archive';
+import { streamZipArchiveEntries } from '../../conversions/archive-common';
 import {
   ConversionFailedError,
   type ConversionOptions,
@@ -90,6 +87,7 @@ import {
 import {
   NODE_INTERMEDIATE_TTL_MS,
   bundleMultipleExportArtifacts,
+  loadBoundedArchiveExtractSource,
   lookupRegistryMimeTypeOfFilename,
   registryMimeType,
   resolveNodeFilename,
@@ -943,6 +941,18 @@ async function runPdfPostprocessNode(
   }
 }
 
+function isPlainZipExtension(ext: string): boolean {
+  return (
+    !TAR_GZ_EXTS.has(ext) &&
+    !isWrapperSource(ext) &&
+    !XZ_EXTS.has(ext) &&
+    !ZSTD_EXTS.has(ext) &&
+    ext !== '7z' &&
+    ext !== 'tar.7z' &&
+    ext !== 'rar'
+  );
+}
+
 async function runArchiveExtractNode(
   context: NodeContext,
   node: GraphNode & { op: 'archive.extract' },
@@ -952,18 +962,57 @@ async function runArchiveExtractNode(
   if (inputArtifacts.length === 0) {
     throw new Error(`archive.extract node "${nodeId}" has no input artifact`);
   }
-  const { archiveBuffer, effectiveFilename } = await loadArchiveExtractSource(inputArtifacts, storage);
-  const extractName = node.inputFormat ? `archive.${node.inputFormat}` : effectiveFilename;
-  const extracted = await extractGraphArchiveEntries(extractName, archiveBuffer, node.entries, undefined, archiveExtractOptionsOf(node, attemptSignal));
+  const extractLimits: ArchiveExtractionLimits = {
+    ...ARCHIVE_SECURITY_LIMITS,
+    MAX_UNCOMPRESSED_SIZE: Math.min(ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE, getMaxInMemoryBytes()),
+  };
+  const extractOpts = archiveExtractOptionsOf(node, attemptSignal);
   const outputKeys: string[] = [];
-  for (const [index, f] of extracted.entries()) {
-    const entryName = sanitizeNodeOutputFilename(f.filename, `extracted_${index}.bin`);
+  const saveExtractedEntry = async (index: number, filename: string, buffer: Buffer): Promise<void> => {
+    attemptSignal.throwIfAborted();
+    const entryName = sanitizeNodeOutputFilename(filename, `extracted_${index}.bin`);
     const outKey = nodeOutputKey('intermediate', graphId, nodeId, index, entryName);
-    await storage.saveObject(outKey, f.buffer, archiveEntryMimeType(entryName), entryName, INTERMEDIATE_TTL_MS);
+    await storage.saveObject(outKey, buffer, archiveEntryMimeType(entryName), entryName, INTERMEDIATE_TTL_MS);
     outputKeys.push(outKey);
+  };
+
+  try {
+    let extracted: { filename: string; buffer: Buffer }[] | null = null;
+    {
+      const { archiveBuffer, effectiveFilename } = await loadBoundedArchiveExtractSource(inputArtifacts, storage, attemptSignal);
+      const extractName = node.inputFormat ? `archive.${node.inputFormat}` : effectiveFilename;
+      const ext = artifactExtension(extractName, extractName);
+      let streamed = false;
+      if (isPlainZipExtension(ext)) {
+        let nextIndex = 0;
+        streamed = await streamZipArchiveEntries(
+          archiveBuffer,
+          { ...extractOpts, limits: extractLimits },
+          async (entry) => {
+            await saveExtractedEntry(nextIndex++, entry.filename, entry.buffer);
+          }
+        );
+      }
+      if (!streamed) {
+        extracted = await extractGraphArchiveEntries(extractName, archiveBuffer, node.entries, extractLimits, extractOpts);
+      }
+    }
+
+    if (extracted) {
+      for (let index = 0; index < extracted.length; index++) {
+        const f = extracted[index];
+        await saveExtractedEntry(index, f.filename, f.buffer);
+        f.buffer = Buffer.alloc(0);
+      }
+    }
+    await job.log(`Extracted ${outputKeys.length} artifact(s) from archive`);
+    return outputKeys;
+  } catch (err) {
+    if (outputKeys.length > 0 && typeof storage.deleteObject === 'function') {
+      await Promise.all(outputKeys.map((key) => Promise.resolve(storage.deleteObject(key)).catch(() => undefined)));
+    }
+    throw err;
   }
-  await job.log(`Extracted ${outputKeys.length} artifact(s) from archive`);
-  return outputKeys;
 }
 
 async function dispatchGraphNodeOperation(params: {
@@ -1318,37 +1367,6 @@ export interface GraphArchiveExtractOptions {
   collisionPolicy?: 'error' | 'overwrite' | 'rename';
   entries?: string[];
   signal?: AbortSignal;
-}
-
-async function loadArchiveExtractSource(
-  inputArtifacts: string[],
-  storage: IStorageBackend
-): Promise<{ archiveBuffer: Buffer; effectiveFilename: string }> {
-  if (inputArtifacts.length > 1) {
-    let cumulativeBytes = 0;
-    const parts = await mapWithConcurrency(inputArtifacts, 4, async (k) => {
-      const st = await storage.getObject(k);
-      if (!st) throw new Error(`Archive artifact "${k}" not found`);
-      cumulativeBytes += st.buffer.length;
-      if (cumulativeBytes > MAX_STITCH_BUFFER_SIZE) {
-        throw new MultiVolumeBufferOverflowError(cumulativeBytes, MAX_STITCH_BUFFER_SIZE);
-      }
-      return { filename: st.filename || path.basename(k), buffer: st.buffer };
-    });
-    validateMultiVolumeSequence(parts.map((p) => p.filename));
-    const stitched = stitchMultiVolumeArchive(parts);
-    return { archiveBuffer: stitched.buffer, effectiveFilename: stitched.baseFilename };
-  }
-  const archiveKey = inputArtifacts[0];
-  const stored = await storage.getObject(archiveKey);
-  if (!stored) {
-    throw new Error(`Archive artifact "${archiveKey}" not found`);
-  }
-  const effectiveFilename = stored.filename || archiveKey;
-  if (isSplitArchive(effectiveFilename)) {
-    validateMultiVolumeSequence([effectiveFilename]);
-  }
-  return { archiveBuffer: stored.buffer, effectiveFilename };
 }
 
 function archiveExtractOptionsOf(

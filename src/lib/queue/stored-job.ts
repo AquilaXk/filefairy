@@ -65,10 +65,10 @@ export function serializeJobToHash<T, R>(job: Job<T, R>): Record<string, string>
     stacktrace: JSON.stringify(job.stacktrace || []),
     logs: JSON.stringify(job.logs || []),
   };
+  hash.tag = typeof rawData.tag === 'string' ? rawData.tag : '';
   if (typeof rawData.sourceFormat === 'string') hash.sourceFormat = rawData.sourceFormat;
   if (typeof rawData.targetFormat === 'string') hash.targetFormat = rawData.targetFormat;
   if (typeof rawData.originalFilename === 'string') hash.originalFilename = rawData.originalFilename;
-  if (typeof rawData.tag === 'string' && rawData.tag.length > 0) hash.tag = rawData.tag;
   if (typeof rawData.fileSize === 'number' && Number.isFinite(rawData.fileSize)) {
     hash.fileSize = String(rawData.fileSize);
   }

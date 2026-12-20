@@ -66,6 +66,27 @@ local function isTransientSyncJob(jobKey)
   return data ~= false and string.find(data, '"transientSyncWait":true', 1, true) ~= nil
 end
 
+local function matchesTag(jobKey, wantedTag)
+  if not wantedTag or wantedTag == '' then
+    return true
+  end
+  local tag = redis.call('HGET', jobKey, 'tag')
+  if tag ~= false then
+    return tag == wantedTag
+  end
+  local data = redis.call('HGET', jobKey, 'data')
+  if not data or not string.find(data, '"tag"', 1, true) then return false end
+  local ok, decoded = pcall(cjson.decode, data)
+  return ok and type(decoded) == 'table' and decoded.tag == wantedTag
+end
+
+local function isAfterKeysetCursor(score, id, beforeTs, beforeId)
+  if not beforeTs then return true end
+  if score < beforeTs then return true end
+  if score > beforeTs then return false end
+  return id < beforeId
+end
+
 local function readJobRecord(jobKey, summaryOnly)
   if not summaryOnly then
     return redis.call('HGETALL', jobKey)
@@ -165,11 +186,95 @@ return jobs
 `;
 
 /**
+ * Cursor/tag-aware descending scan of a single user ZSET (`user_jobs` or `by_state`). Uses `ZREVRANGEBYSCORE`
+ * when `beforeTs` is provided so keyset pagination seeks directly to the cursor timestamp in O(log N), removes
+ * stale entries atomically without skipping live records, and yields after `MAX_SCAN` entries per call.
+ * KEYS[1]: zsetKey  KEYS[2]: job key prefix
+ * ARGV[1]: bitmask flags  ARGV[2]: targetCount  ARGV[3]: cursor (0-based offset)
+ * ARGV[4]: beforeTs ('' when absent)  ARGV[5]: beforeId ('' when absent)  ARGV[6]: wantedTag ('' when absent)
+ * ARGV[7..#ARGV]: optional wanted state names
+ */
+export const LIST_USER_JOBS_CURSOR_LUA_SCRIPT = `
+${USER_INDEX_LUA_HELPERS}
+local skipGraphNodes, summaryOnly = decodeListFlags(ARGV[1])
+local targetCount = tonumber(ARGV[2]) or 50
+local cursor = tonumber(ARGV[3]) or 0
+local beforeTs = ARGV[4] or ''
+local beforeTsNum = beforeTs ~= '' and tonumber(beforeTs) or nil
+local beforeId = ARGV[5] or ''
+local wantedTag = ARGV[6] or ''
+local wanted = {}
+local filtered = #ARGV > 6
+for i = 7, #ARGV do wanted[ARGV[i]] = true end
+
+if targetCount <= 0 then
+  return { 'done', {}, cursor }
+end
+
+local jobs = {}
+local BATCH = 64
+local MAX_SCAN = 1024
+local scanned = 0
+local reachedEnd = false
+
+while #jobs < targetCount and scanned < MAX_SCAN do
+  local raw
+  if beforeTsNum then
+    raw = redis.call('ZREVRANGEBYSCORE', KEYS[1], beforeTs, '-inf', 'WITHSCORES', 'LIMIT', cursor, BATCH)
+  else
+    raw = redis.call('ZREVRANGE', KEYS[1], cursor, cursor + BATCH - 1, 'WITHSCORES')
+  end
+  if #raw == 0 then
+    reachedEnd = true
+    break
+  end
+  local pairCount = #raw / 2
+  for r = 1, #raw, 2 do
+    local id = raw[r]
+    local score = tonumber(raw[r + 1]) or 0
+    scanned = scanned + 1
+    local key = KEYS[2] .. id
+    local state = redis.call('HGET', key, 'state')
+    if not state and redis.call('EXISTS', key) == 0 then
+      removeStaleId(KEYS[1], id)
+    else
+      cursor = cursor + 1
+      if (not filtered or wanted[state or 'waiting'])
+        and isAfterKeysetCursor(score, id, beforeTsNum, beforeId)
+        and not isGraphNodeJob(key, id, skipGraphNodes)
+        and not isTransientSyncJob(key)
+        and matchesTag(key, wantedTag) then
+        jobs[#jobs + 1] = readJobRecord(key, summaryOnly)
+        if #jobs >= targetCount then break end
+      end
+    end
+    if scanned >= MAX_SCAN then break end
+  end
+  if #jobs >= targetCount or scanned >= MAX_SCAN then break end
+  if pairCount < BATCH then
+    reachedEnd = true
+    break
+  end
+end
+
+local hasMore = false
+if not reachedEnd then
+  if beforeTsNum then
+    hasMore = #redis.call('ZREVRANGEBYSCORE', KEYS[1], beforeTs, '-inf', 'LIMIT', cursor, 1) > 0
+  else
+    hasMore = #redis.call('ZREVRANGE', KEYS[1], cursor, cursor) > 0
+  end
+end
+return { hasMore and 'more' or 'done', jobs, cursor }
+`;
+
+/**
  * Cursor-based k-way descending read across `{queue}:by_state:{userId}:{state}` ZSETs, with automatic fallback to `user_jobs`
  * for pre-migration keys or tests that mutate job hash states directly.
  * KEYS[1]: user_jobs:<uid>  KEYS[2]: job key prefix
  * ARGV[1]: bitmask flags (1 = skipGraphNodes, 2 = summaryOnly)  ARGV[2]: targetCount  ARGV[3]: K wanted states
  * ARGV[4..3+K]: wanted state names  ARGV[4+K]: userCursor (0-based rank)  ARGV[5+K..4+2*K]: stateCursors[1..K] (0-based ranks)
+ * ARGV[5+2*K]: optional beforeTs  ARGV[6+2*K]: optional beforeId  ARGV[7+2*K]: optional wantedTag
  * Returns: { 'done'|'more', flats, newUserCursor, ...newStateCursors }
  */
 export const LIST_USER_JOBS_BY_STATE_LUA_SCRIPT = `
@@ -189,6 +294,10 @@ local stateCursors = {}
 for i = 1, stateCount do
   stateCursors[i] = tonumber(ARGV[4 + stateCount + i]) or 0
 end
+local beforeTs = ARGV[5 + 2 * stateCount] or ''
+local beforeTsNum = beforeTs ~= '' and tonumber(beforeTs) or nil
+local beforeId = ARGV[6 + 2 * stateCount] or ''
+local wantedTag = ARGV[7 + 2 * stateCount] or ''
 
 local function packResult(status, jobs)
   local res = { status, jobs, userCursor }
@@ -205,6 +314,8 @@ local prefix, uid = string.match(KEYS[1], '^(.*):user_jobs:(.*)$')
 local useByState, wantedTotal = canUseByStateIndex(KEYS[1], KEYS[2], prefix, uid, userTotal, wanted)
 local jobs = {}
 local BATCH = 64
+local MAX_SCAN = 1024
+local scanned = 0
 
 if useByState then
   if wantedTotal == 0 then
@@ -224,7 +335,12 @@ if useByState then
   local function ensureHead(i)
     if pos[i] <= #heads[i] then return true end
     if exhausted[i] then return false end
-    local raw = redis.call('ZREVRANGE', stateKeys[i], stateCursors[i], stateCursors[i] + BATCH - 1, 'WITHSCORES')
+    local raw
+    if beforeTsNum then
+      raw = redis.call('ZREVRANGEBYSCORE', stateKeys[i], beforeTs, '-inf', 'WITHSCORES', 'LIMIT', stateCursors[i], BATCH)
+    else
+      raw = redis.call('ZREVRANGE', stateKeys[i], stateCursors[i], stateCursors[i] + BATCH - 1, 'WITHSCORES')
+    end
     heads[i] = {}
     pos[i] = 1
     if #raw == 0 then
@@ -247,7 +363,7 @@ if useByState then
   end
 
   local seen = {}
-  while #jobs < targetCount do
+  while #jobs < targetCount and scanned < MAX_SCAN do
     local bestIdx = nil
     local bestCand = nil
     for i = 1, stateCount do
@@ -266,13 +382,19 @@ if useByState then
     if wasTail and pos[bestIdx] > #heads[bestIdx] then exhausted[bestIdx] = true end
 
     local id = bestCand.id
+    scanned = scanned + 1
     local key = KEYS[2] .. id
     local state = redis.call('HGET', key, 'state')
     if not state and redis.call('EXISTS', key) == 0 then
       removeStaleId(stateKeys[bestIdx], id)
     else
       stateCursors[bestIdx] = stateCursors[bestIdx] + 1
-      if not seen[id] and wanted[state or 'waiting'] and not isGraphNodeJob(key, id, skipGraphNodes) and not isTransientSyncJob(key) then
+      if not seen[id]
+        and wanted[state or 'waiting']
+        and isAfterKeysetCursor(bestCand.score, id, beforeTsNum, beforeId)
+        and not isGraphNodeJob(key, id, skipGraphNodes)
+        and not isTransientSyncJob(key)
+        and matchesTag(key, wantedTag) then
         seen[id] = true
         jobs[#jobs + 1] = readJobRecord(key, summaryOnly)
       end
@@ -291,33 +413,54 @@ end
 
 -- Fallback: scan user_jobs index chunk-by-chunk until targetCount matched jobs or end of ZSET.
 local reachedEnd = false
-while #jobs < targetCount do
-  local chunk = redis.call('ZREVRANGE', KEYS[1], userCursor, userCursor + BATCH - 1)
-  if #chunk == 0 then
+while #jobs < targetCount and scanned < MAX_SCAN do
+  local raw
+  if beforeTsNum then
+    raw = redis.call('ZREVRANGEBYSCORE', KEYS[1], beforeTs, '-inf', 'WITHSCORES', 'LIMIT', userCursor, BATCH)
+  else
+    raw = redis.call('ZREVRANGE', KEYS[1], userCursor, userCursor + BATCH - 1, 'WITHSCORES')
+  end
+  if #raw == 0 then
     reachedEnd = true
     break
   end
-  for _, id in ipairs(chunk) do
+  local pairCount = #raw / 2
+  for r = 1, #raw, 2 do
+    local id = raw[r]
+    local score = tonumber(raw[r + 1]) or 0
+    scanned = scanned + 1
     local key = KEYS[2] .. id
     local state = redis.call('HGET', key, 'state')
     if not state and redis.call('EXISTS', key) == 0 then
       removeStaleId(KEYS[1], id)
     else
       userCursor = userCursor + 1
-      if wanted[state or 'waiting'] and not isGraphNodeJob(key, id, skipGraphNodes) and not isTransientSyncJob(key) then
+      if wanted[state or 'waiting']
+        and isAfterKeysetCursor(score, id, beforeTsNum, beforeId)
+        and not isGraphNodeJob(key, id, skipGraphNodes)
+        and not isTransientSyncJob(key)
+        and matchesTag(key, wantedTag) then
         jobs[#jobs + 1] = readJobRecord(key, summaryOnly)
         if #jobs >= targetCount then break end
       end
     end
+    if scanned >= MAX_SCAN then break end
   end
-  if #jobs >= targetCount then break end
-  if #chunk < BATCH then
+  if #jobs >= targetCount or scanned >= MAX_SCAN then break end
+  if pairCount < BATCH then
     reachedEnd = true
     break
   end
 end
 
-local hasMore = not reachedEnd and (#redis.call('ZREVRANGE', KEYS[1], userCursor, userCursor) > 0)
+local hasMore = false
+if not reachedEnd then
+  if beforeTsNum then
+    hasMore = #redis.call('ZREVRANGEBYSCORE', KEYS[1], beforeTs, '-inf', 'LIMIT', userCursor, 1) > 0
+  else
+    hasMore = #redis.call('ZREVRANGE', KEYS[1], userCursor, userCursor) > 0
+  end
+end
 return packResult(hasMore and 'more' or 'done', jobs)
 `;
 
@@ -420,6 +563,10 @@ export interface UserJobListOptions<J> {
   excludeGraphNodes?: boolean;
   /** Reads lightweight scalar summary fields via HMGET instead of transferring full HGETALL payloads/logs/stacktraces. */
   summaryOnly?: boolean;
+  /** Keyset cursor boundary in `(createdAt DESC, id DESC)` order; enables `ZREVRANGEBYSCORE` seek. */
+  before?: { createdAt: number; id: string };
+  /** Exact tag filter applied inside Lua before transferring job hashes. */
+  tag?: string;
   /** Whether a job is left out of the list; the exact test, where the script only saves the transfer of the jobs it can tell. */
   exclude?: (job: J) => boolean;
 }
@@ -518,6 +665,69 @@ async function readZsetWindowed<J>(
   return matched.slice(options.offset, wanted);
 }
 
+function flatReplyJobId(flat: readonly string[]): string | undefined {
+  for (let i = 0; i + 1 < flat.length; i += 2) {
+    if (flat[i] === 'id') return flat[i + 1] || undefined;
+  }
+  return undefined;
+}
+
+async function readZsetWithCursor<J>(
+  redis: Redis,
+  zsetKey: string,
+  options: UserJobListOptions<J>,
+  filterStates: readonly string[]
+): Promise<J[]> {
+  const wanted = Math.max(0, options.offset + options.limit);
+  const matched: J[] = [];
+  const seenIds = new Set<string>();
+  let cursor = 0;
+  let targetCount = Math.min(MAX_WINDOW, Math.max(1, wanted));
+  const beforeTs = options.before ? String(options.before.createdAt) : '';
+  const beforeId = options.before ? options.before.id : '';
+  const wantedTag = options.tag ?? '';
+
+  while (matched.length < wanted) {
+    const reply = (await evalQueueLua(
+      redis,
+      LIST_USER_JOBS_CURSOR_LUA_SCRIPT,
+      2,
+      zsetKey,
+      options.jobKeyPrefix,
+      encodeListFlags(options.excludeGraphNodes, options.summaryOnly),
+      String(targetCount),
+      String(cursor),
+      beforeTs,
+      beforeId,
+      wantedTag,
+      ...filterStates
+    )) as [string, string[][], number];
+
+    const [status, flats, nextCursor] = reply;
+    cursor = Number(nextCursor) || 0;
+    let added = 0;
+    for (const flat of flats) {
+      const id = flatReplyJobId(flat);
+      if (id !== undefined) {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+      }
+      const job = options.toJob(flat);
+      if (!options.exclude?.(job)) {
+        matched.push(job);
+        added += 1;
+      }
+    }
+    if (status === 'done') break;
+    const remaining = Math.max(1, wanted - matched.length);
+    targetCount =
+      flats.length > 0 && added < flats.length
+        ? Math.min(MAX_WINDOW, Math.max(remaining, targetCount * WINDOW_GROWTH))
+        : Math.min(MAX_WINDOW, remaining);
+  }
+  return matched.slice(options.offset, wanted);
+}
+
 async function readViaByStateOrFallback<J>(
   redis: Redis,
   options: UserJobListOptions<J>,
@@ -525,12 +735,18 @@ async function readViaByStateOrFallback<J>(
 ): Promise<J[]> {
   const wanted = Math.max(0, options.offset + options.limit);
   const matched: J[] = [];
+  const seenIds = new Set<string>();
   let userCursor = 0;
   let stateCursors = states.map(() => 0);
+  const hasServerFilters = Boolean(options.before || options.tag !== undefined);
   let targetCount = Math.min(
     MAX_WINDOW,
-    options.exclude ? Math.max(MIN_WINDOW, wanted) : Math.max(1, wanted)
+    !hasServerFilters && options.exclude ? Math.max(MIN_WINDOW, wanted) : Math.max(1, wanted)
   );
+  const beforeTs = options.before ? String(options.before.createdAt) : '';
+  const beforeId = options.before ? options.before.id : '';
+  const wantedTag = options.tag ?? '';
+  const filterTail = hasServerFilters ? [beforeTs, beforeId, wantedTag] : [];
 
   while (matched.length < wanted) {
     const reply = (await evalQueueLua(
@@ -544,19 +760,33 @@ async function readViaByStateOrFallback<J>(
       String(states.length),
       ...states,
       String(userCursor),
-      ...stateCursors.map(String)
+      ...stateCursors.map(String),
+      ...filterTail
     )) as [string, string[][], number, ...number[]];
 
     const [status, flats, nextUserCursor, ...nextStateCursors] = reply;
     userCursor = Number(nextUserCursor) || 0;
     stateCursors = nextStateCursors.map((n) => Number(n) || 0);
 
+    let added = 0;
     for (const flat of flats) {
+      const id = flatReplyJobId(flat);
+      if (id !== undefined) {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+      }
       const job = options.toJob(flat);
-      if (!options.exclude?.(job)) matched.push(job);
+      if (!options.exclude?.(job)) {
+        matched.push(job);
+        added += 1;
+      }
     }
     if (status === 'done') break;
-    targetCount = Math.min(MAX_WINDOW, targetCount * WINDOW_GROWTH);
+    const remaining = Math.max(1, wanted - matched.length);
+    targetCount =
+      flats.length > 0 && added < flats.length
+        ? Math.min(MAX_WINDOW, Math.max(remaining, targetCount * WINDOW_GROWTH))
+        : Math.min(MAX_WINDOW, remaining);
   }
   return matched.slice(options.offset, wanted);
 }
@@ -572,13 +802,17 @@ export async function readUserJobs<J>(redis: Redis, options: UserJobListOptions<
 
   const wanted = Math.max(0, options.offset + options.limit);
   const initialWindow = Math.min(MAX_WINDOW, Math.max(MIN_WINDOW, wanted));
+  const hasCursorOrTag = Boolean(options.before || options.tag !== undefined);
 
   if (!filtered || known.length >= ALL_JOB_STATES.length) {
+    if (hasCursorOrTag) {
+      return readZsetWithCursor(redis, options.indexKey, options, []);
+    }
     const firstChunk = await redis.zrevrange(options.indexKey, 0, initialWindow - 1);
     return readZsetWindowed(redis, options.indexKey, firstChunk, initialWindow, options, []);
   }
 
-  if (known.length === 1) {
+  if (known.length === 1 && !hasCursorOrTag) {
     const byStateKey = userByStateKey(options.indexKey, known[0]);
     const firstChunk = await redis.zrevrange(byStateKey, 0, initialWindow - 1);
     if (firstChunk.length > 0) {

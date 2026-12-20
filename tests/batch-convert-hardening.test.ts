@@ -13,6 +13,10 @@ vi.mock('@/lib/conversions/dispatch', async (importOriginal) => {
 
 import { POST as convertPost } from '../src/app/api/convert/route';
 import { POST as batchPost } from '../src/app/api/convert/batch/route';
+import { runUnderDeadline } from '../src/lib/api/sync-deadline';
+import { BatchScratchWorkspace, MAX_BATCH_OUTPUT_BYTES, deduplicateBatchFilename } from '../src/lib/api/batch-zip';
+import * as waitForJob from '../src/lib/queue/wait-for-job';
+import { storageProvider } from '../src/lib/storage';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { create7zArchive, create7zArchiveAsync, createZipArchive, extractZipArchive } from '../src/lib/conversions/archive';
 import { sevenZipReadPasswordInput } from '../src/lib/conversions/archive-password';
@@ -497,5 +501,350 @@ describe('async encrypted archive creation off the event loop', () => {
         path.basename(path.dirname(dir)).startsWith('easyconvert-7z-create-')
     );
     expect(stagingCall?.[1]).toEqual({ recursive: true, mode: 0o700 });
+  });
+});
+
+describe('/api/convert/batch fail-fast abort, output budget, and filename safety (F-05, F-06, F-15)', () => {
+  it('aborts sibling workers on onError=fail and waits for all siblings to settle before releasing sync slots', async () => {
+    const caller = await createCaller('free');
+    const siblingAborted: string[] = [];
+    const siblingSettled: string[] = [];
+    let siblingSlotsWhenSettling = -1;
+    let started = 0;
+
+    dispatchMock.mockImplementation(async (_buf, _src, _tgt, opts, originalFilename) => {
+      started += 1;
+      const name = originalFilename ?? '';
+      if (name === 'item_0.csv') {
+        const waitUntil = Date.now() + 2_000;
+        while (started < 3 && Date.now() < waitUntil) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        throw new ConversionFailedError('boom on item_0');
+      }
+      await new Promise<void>((resolve) => {
+        const onAbort = () => {
+          siblingAborted.push(name);
+          setTimeout(() => {
+            siblingSlotsWhenSettling = syncSlotsInUse();
+            siblingSettled.push(name);
+            resolve();
+          }, 25);
+        };
+        if (opts?.signal?.aborted) onAbort();
+        else opts?.signal?.addEventListener('abort', onAbort, { once: true });
+      });
+      throw new Error('aborted sibling');
+    });
+
+    const res = await batchPost(postBatch(makeCsvBatchForm(3, 'fail'), caller.key));
+    expect(res.status).toBe(400);
+    expect(siblingAborted.sort()).toEqual(['item_1.csv', 'item_2.csv']);
+    expect(siblingSettled.sort()).toEqual(['item_1.csv', 'item_2.csv']);
+    expect(siblingSlotsWhenSettling).toBeGreaterThanOrEqual(2);
+    expect(syncSlotsInUse()).toBe(0);
+  });
+
+  it('runUnderDeadline aborts limits.signal when work rejects before the deadline', async () => {
+    const reqAbort = new AbortController();
+    let capturedSignal: AbortSignal | undefined;
+    await expect(
+      runUnderDeadline({ signal: reqAbort.signal }, 10_000, async (limits) => {
+        capturedSignal = limits.signal;
+        throw new Error('early failure');
+      })
+    ).rejects.toThrow('early failure');
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
+  it('cleans up batch scratch directories after reading the streamed ZIP response', async () => {
+    const isolatedTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'batch-stream-tmp-'));
+    vi.stubEnv('TMPDIR', isolatedTmp);
+    try {
+      const caller = await createCaller('paid');
+      const res = await batchPost(postBatch(makeCsvBatchForm(3, 'fail'), caller.key));
+      expect(res.status).toBe(200);
+      const zipBuffer = Buffer.from(await res.arrayBuffer());
+      const entries = await extractZipArchive(zipBuffer);
+      expect(entries).toHaveLength(3);
+      const leftover = fs.readdirSync(isolatedTmp).filter((name) => name.startsWith('easyconvert-batch-'));
+      expect(leftover).toEqual([]);
+    } finally {
+      fs.rmSync(isolatedTmp, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a batch whose cumulative converted output exceeds MAX_BATCH_OUTPUT_BYTES with HTTP 413', async () => {
+    const caller = await createCaller('paid');
+    const oversizeBuffer = {
+      length: MAX_BATCH_OUTPUT_BYTES + 1,
+    } as unknown as Buffer;
+
+    dispatchMock.mockImplementation(async (_buf, _src, _tgt, _opts, originalFilename) => {
+      if (originalFilename === 'item_1.csv') {
+        return {
+          buffer: oversizeBuffer,
+          size: oversizeBuffer.length,
+          mimeType: 'application/json',
+          filename: 'item_1.json',
+          engineUsed: 'internal-fallback',
+          executionTimeMs: 1,
+        };
+      }
+      return {
+        buffer: Buffer.from('{"ok":true}'),
+        size: 11,
+        mimeType: 'application/json',
+        filename: (originalFilename ?? 'item.csv').replace(/\.csv$/, '.json'),
+        engineUsed: 'internal-fallback',
+        executionTimeMs: 1,
+      };
+    });
+
+    const res = await batchPost(postBatch(makeCsvBatchForm(2, 'fail'), caller.key));
+    expect(res.status).toBe(413);
+    expect(syncSlotsInUse()).toBe(0);
+  });
+
+  it('reports unrecognized and unsupported files in _failures.json on onError=continue and rejects unrecognized files on onError=fail', async () => {
+    const caller = await createCaller('paid');
+
+    const failForm = new FormData();
+    failForm.append('files', new Blob(['mystery'], { type: 'application/octet-stream' }), 'mystery.zzzunknown');
+    failForm.append('files', new Blob([CSV_BODY], { type: 'text/csv' }), 'ok.csv');
+    failForm.append('targetFormats', JSON.stringify({ default: 'json' }));
+    failForm.append('onError', 'fail');
+    const failRes = await batchPost(postBatch(failForm, caller.key));
+    expect(failRes.status).toBe(400);
+    const failBody = await failRes.json();
+    expect(failBody.code).toBe('unsupported_pair');
+
+    const continueForm = new FormData();
+    continueForm.append('files', new Blob(['mystery'], { type: 'application/octet-stream' }), 'mystery.zzzunknown');
+    continueForm.append('files', new Blob(['ID3\x03\x00\x00\x00\x00\x00\x00'], { type: 'audio/mpeg' }), 'clip.mp3');
+    continueForm.append('files', new Blob([CSV_BODY], { type: 'text/csv' }), 'ok.csv');
+    continueForm.append('targetFormats', JSON.stringify({ default: 'json' }));
+    continueForm.append('onError', 'continue');
+
+    const continueRes = await batchPost(postBatch(continueForm, caller.key));
+    expect(continueRes.status).toBe(200);
+    expect(continueRes.headers.get('X-Batch-Failed-Count')).toBe('2');
+    const entries = await extractZipArchive(Buffer.from(await continueRes.arrayBuffer()));
+    const failuresEntry = entries.find((entry) => entry.filename === '_failures.json');
+    expect(failuresEntry).toBeDefined();
+    const failures = JSON.parse(failuresEntry!.buffer.toString('utf-8')) as Array<{ filename: string; error: string }>;
+    expect(failures.map((f) => f.filename)).toEqual(['mystery.zzzunknown', 'clip.mp3']);
+  });
+
+  it('preserves compound archive extensions when deduplicating and avoids colliding with _failures.json / _warnings.json', async () => {
+    const used = new Set<string>();
+    expect(deduplicateBatchFilename('backup.tar.gz', used)).toBe('backup.tar.gz');
+    expect(deduplicateBatchFilename('backup.tar.gz', used)).toBe('backup (1).tar.gz');
+    expect(deduplicateBatchFilename('bundle.tar.zst', used)).toBe('bundle.tar.zst');
+    expect(deduplicateBatchFilename('bundle.tar.zst', used)).toBe('bundle (1).tar.zst');
+
+    const caller = await createCaller('paid');
+    dispatchMock.mockImplementation(async (_buf, _src, _tgt, _opts, originalFilename) => {
+      if (originalFilename === 'bad.csv') {
+        throw new ConversionFailedError('bad input');
+      }
+      if (originalFilename === '_warnings.csv') {
+        return {
+          buffer: Buffer.from('{"user":"warnings"}'),
+          size: 19,
+          mimeType: 'application/json',
+          filename: '_warnings.json',
+          engineUsed: 'internal-fallback',
+          executionTimeMs: 1,
+          metadata: { warnings: ['Dropped unsupported column'] },
+        };
+      }
+      return {
+        buffer: Buffer.from('{"user":"failures"}'),
+        size: 19,
+        mimeType: 'application/json',
+        filename: '_failures.json',
+        engineUsed: 'internal-fallback',
+        executionTimeMs: 1,
+      };
+    });
+
+    const res = await batchPost(
+      postBatch(makeNamedCsvBatchForm(['_failures.csv', '_warnings.csv', 'bad.csv'], 'continue'), caller.key)
+    );
+    expect(res.status).toBe(200);
+    const entries = await extractZipArchive(Buffer.from(await res.arrayBuffer()));
+    const names = entries.map((e) => e.filename).sort();
+    expect(names).toEqual(['_failures (1).json', '_failures.json', '_warnings (1).json', '_warnings.json']);
+    const manifestFailures = JSON.parse(entries.find((e) => e.filename === '_failures.json')!.buffer.toString('utf-8'));
+    expect(manifestFailures).toEqual([{ filename: 'bad.csv', error: 'bad input' }]);
+    const userFailuresFile = JSON.parse(entries.find((e) => e.filename === '_failures (1).json')!.buffer.toString('utf-8'));
+    expect(userFailuresFile).toEqual({ user: 'failures' });
+  });
+
+  it('preserves dotted directory prefixes and normalizes leading ./ when deduplicating batch filenames', () => {
+    const used = new Set<string>(['_warnings.json', 'dir.v1/README']);
+    expect(deduplicateBatchFilename('dir.v1/README', used)).toBe('dir.v1/README (1)');
+    expect(deduplicateBatchFilename('./_warnings.json', used)).toBe('_warnings (1).json');
+    expect(deduplicateBatchFilename('dir.v1/archive.tar.gz', used)).toBe('dir.v1/archive.tar.gz');
+    expect(deduplicateBatchFilename('dir.v1/archive.tar.gz', used)).toBe('dir.v1/archive (1).tar.gz');
+  });
+
+  it('rejects onError=continue batches exceeding MAX_BATCH_OUTPUT_BYTES with HTTP 413 and stops remaining workers', async () => {
+    const caller = await createCaller('paid');
+    const oversizeBuffer = { length: MAX_BATCH_OUTPUT_BYTES + 1 } as unknown as Buffer;
+    let calls = 0;
+
+    dispatchMock.mockImplementation(async (_buf, _src, _tgt, _opts, originalFilename) => {
+      calls += 1;
+      if (originalFilename === 'item_0.csv') {
+        return {
+          buffer: oversizeBuffer,
+          size: oversizeBuffer.length,
+          mimeType: 'application/json',
+          filename: 'item_0.json',
+          engineUsed: 'internal-fallback',
+          executionTimeMs: 1,
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return {
+        buffer: Buffer.from('{"ok":true}'),
+        size: 11,
+        mimeType: 'application/json',
+        filename: (originalFilename ?? 'item.csv').replace(/\.csv$/, '.json'),
+        engineUsed: 'internal-fallback',
+        executionTimeMs: 1,
+      };
+    });
+
+    const res = await batchPost(postBatch(makeCsvBatchForm(12, 'continue'), caller.key));
+    expect(res.status).toBe(413);
+    expect(calls).toBeLessThan(12);
+    expect(syncSlotsInUse()).toBe(0);
+  });
+
+  it('returns HTTP 413 (not 500) when a password-protected batch exceeds MAX_IN_MEMORY_BYTES', async () => {
+    vi.stubEnv('MAX_IN_MEMORY_BYTES', '16');
+    const caller = await createCaller('paid');
+    const form = makeCsvBatchForm(2, 'fail');
+    form.append('options', JSON.stringify({ password: 'secret-batch-password' }));
+
+    const res = await batchPost(postBatch(form, caller.key));
+    expect(res.status).toBe(413);
+    expect(syncSlotsInUse()).toBe(0);
+  });
+
+  it('prevents BatchScratchWorkspace from leaking temp dirs when disposed concurrently with staging', async () => {
+    const isolatedTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'batch-dispose-race-'));
+    vi.stubEnv('TMPDIR', isolatedTmp);
+    try {
+      const workspace = new BatchScratchWorkspace();
+      await workspace.stageBuffer(0, Buffer.from('first'));
+      await workspace.cleanup();
+      await expect(workspace.stageBuffer(1, Buffer.from('late'))).rejects.toThrow(/disposed/i);
+      const leftover = fs.readdirSync(isolatedTmp).filter((name) => name.startsWith('easyconvert-batch-'));
+      expect(leftover).toEqual([]);
+    } finally {
+      fs.rmSync(isolatedTmp, { recursive: true, force: true });
+    }
+  });
+
+  it('streams queue-only deferOutputRead outputs from storage and erases transient keys on success and client abort', async () => {
+    const isolatedTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'batch-queue-only-'));
+    vi.stubEnv('TMPDIR', isolatedTmp);
+    const createdKeys: string[] = [];
+    const caller = await createCaller('paid');
+
+    try {
+      const spy = vi.spyOn(waitForJob, 'dispatchSyncRouteConversion').mockImplementation(async (params) => {
+        expect(params.deferOutputRead).toBe(true);
+        const key = `conversions/${params.userId}/transient_${crypto.randomUUID()}.json`;
+        const payload = Buffer.from(JSON.stringify({ file: params.originalFilename }), 'utf-8');
+        await storageProvider.saveObject(key, payload, 'application/json', 'out.json');
+        createdKeys.push(key);
+        return {
+          buffer: Buffer.alloc(0),
+          size: payload.length,
+          mimeType: 'application/json',
+          filename: params.originalFilename.replace(/\.csv$/, '.json'),
+          engineUsed: 'internal-fallback',
+          executionTimeMs: 1,
+          transientResultKey: key,
+        };
+      });
+
+      const okRes = await batchPost(postBatch(makeCsvBatchForm(2, 'fail'), caller.key));
+      expect(okRes.status).toBe(200);
+      const entries = await extractZipArchive(Buffer.from(await okRes.arrayBuffer()));
+      expect(entries.map((e) => e.filename).sort()).toEqual(['item_0.json', 'item_1.json']);
+      for (const key of createdKeys) {
+        expect(await storageProvider.getObject(key)).toBeUndefined();
+      }
+      expect(fs.readdirSync(isolatedTmp).filter((name) => name.startsWith('easyconvert-batch-'))).toEqual([]);
+
+      // Now abort mid-batch while one item already completed and a late worker completes right after abort.
+      createdKeys.length = 0;
+      const clientAbort = new AbortController();
+      let releaseLateWorker!: () => void;
+      const lateWorkerDone = new Promise<void>((resolve) => {
+        releaseLateWorker = resolve;
+      });
+      let workerStarted = 0;
+      spy.mockImplementation(async (params) => {
+        workerStarted += 1;
+        const key = `conversions/${params.userId}/abort_${crypto.randomUUID()}.json`;
+        const payload = Buffer.from(JSON.stringify({ file: params.originalFilename }), 'utf-8');
+        if (params.originalFilename === 'item_0.csv') {
+          await storageProvider.saveObject(key, payload, 'application/json', 'out.json');
+          createdKeys.push(key);
+          return {
+            buffer: Buffer.alloc(0),
+            size: payload.length,
+            mimeType: 'application/json',
+            filename: 'item_0.json',
+            engineUsed: 'internal-fallback',
+            executionTimeMs: 1,
+            transientResultKey: key,
+          };
+        }
+        // Trigger client disconnect once second worker starts, then finish late after disconnect.
+        if (workerStarted >= 2) {
+          queueMicrotask(() => clientAbort.abort());
+        }
+        await lateWorkerDone;
+        await storageProvider.saveObject(key, payload, 'application/json', 'out.json');
+        createdKeys.push(key);
+        return {
+          buffer: Buffer.alloc(0),
+          size: payload.length,
+          mimeType: 'application/json',
+          filename: 'item_1.json',
+          engineUsed: 'internal-fallback',
+          executionTimeMs: 1,
+          transientResultKey: key,
+        };
+      });
+
+      const abortReq = new NextRequest(`${BASE_URL}/api/convert/batch`, {
+        method: 'POST',
+        headers: { 'X-API-Key': caller.key },
+        body: makeCsvBatchForm(2, 'fail'),
+        signal: clientAbort.signal,
+      });
+      const abortRes = await batchPost(abortReq);
+      expect(abortRes.status).toBe(499);
+      releaseLateWorker();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      expect(createdKeys.length).toBeGreaterThanOrEqual(2);
+      for (const key of createdKeys) {
+        expect(await storageProvider.getObject(key)).toBeUndefined();
+      }
+      expect(fs.readdirSync(isolatedTmp).filter((name) => name.startsWith('easyconvert-batch-'))).toEqual([]);
+      expect(syncSlotsInUse()).toBe(0);
+    } finally {
+      fs.rmSync(isolatedTmp, { recursive: true, force: true });
+    }
   });
 });

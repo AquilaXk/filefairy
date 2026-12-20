@@ -21,7 +21,7 @@ import { gunzipWithLimits } from './archive-gunzip';
 import { assertArchivePasswordSafe } from './archive-password';
 import { matchArchiveGlob } from './archive-glob';
 import { readSandboxOutput } from '../security/sandbox-output';
-import { readZipDirectory, readZipFiles, zipDirectoryHasEncryptedEntry, type ZipDirectory } from './archive-zip-reader';
+import { forEachZipFile, readZipDirectory, readZipFiles, zipDirectoryHasEncryptedEntry, type ZipDirectory } from './archive-zip-reader';
 import type { ZipEntryInput } from './zip-writer';
 
 const PATH_SLASH_CHAR_CODE = 0x2f;
@@ -41,7 +41,7 @@ export function trimTrailingSlashes(value: string): string {
  * - 'error': throws ArchiveEntryCollisionError on any duplicate relative path.
  * - 'overwrite': keeps the last occurrence of the conflicting entry.
  */
-export function resolveArchiveEntryCollisions<T extends { filename: string; buffer: Buffer }>(
+export function resolveArchiveEntryCollisions<T extends { filename: string }>(
   files: T[],
   policy: ArchiveCollisionPolicy = 'rename'
 ): T[] {
@@ -271,6 +271,45 @@ export async function extractZipArchive(
     onSkippedLinks: options.onSkippedLinks,
   });
   return resolveArchiveEntryCollisions(files, options.collisionPolicy || 'rename');
+}
+
+/**
+ * Streams unencrypted ZIP archive entries one at a time into `onEntry` without holding every extracted file in RAM.
+ * Returns `false` when the archive is encrypted (the caller should delegate to `extractZipArchive`).
+ */
+export async function streamZipArchiveEntries(
+  zipBuffer: Buffer,
+  options: {
+    password?: string;
+    entries?: string[];
+    skipLinks?: boolean;
+    onSkippedLinks?: (names: string[]) => void;
+    collisionPolicy?: ArchiveCollisionPolicy;
+    limits?: ArchiveExtractionLimits;
+    signal?: AbortSignal;
+  },
+  onEntry: (entry: { filename: string; buffer: Buffer }) => Promise<void> | void
+): Promise<boolean> {
+  assertArchivePasswordSafe(options.password);
+  const limits = limitsOrDefault(options.limits);
+  if (isZipBufferEncrypted(zipBuffer)) return false;
+  const directory = readZipDirectory(zipBuffer, limits);
+  if (zipDirectoryHasEncryptedEntry(directory)) return false;
+  const collisionPolicy = options.collisionPolicy || 'rename';
+  await forEachZipFile(
+    zipBuffer,
+    directory,
+    {
+      limits,
+      select: (name) => matchArchiveGlob(name, options.entries),
+      skipLinks: options.skipLinks,
+      onSkippedLinks: options.onSkippedLinks,
+      signal: options.signal,
+      resolveOrder: (items) => resolveArchiveEntryCollisions(items, collisionPolicy),
+    },
+    onEntry
+  );
+  return true;
 }
 
 

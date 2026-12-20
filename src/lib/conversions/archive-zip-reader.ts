@@ -728,21 +728,24 @@ export async function readValidatedZipEntry(
   return { filename, isDirectory: false, buffer: bytes, mode: unixPermissionsOf(entry), mtimeMs: modifiedMsOf(entry) };
 }
 
-/**
- * The entries of a ZIP archive in central directory order, duplicates included, directories only when asked for. The
- * checks are those of {@link readZipFiles}: this is its body, and it returns the same files in the same order.
- */
-export async function readZipEntries(
+interface SelectedZipEntry {
+  entry: ZipDirectoryEntry;
+  data: EntryData;
+  filename: string;
+  isDirectory: boolean;
+}
+
+function selectValidatedZipEntries(
   buf: Buffer,
   directory: ZipDirectory,
   options: ZipReadOptions & { includeDirectories?: boolean }
-): Promise<ZipArchiveEntry[]> {
+): SelectedZipEntry[] {
   const { limits } = options;
   const entries = directory.entries;
   const validated = validateZipArchive(buf, directory, options);
   options.onSkippedLinks?.(validated.skippedLinks);
 
-  const selected: Array<{ entry: ZipDirectoryEntry; data: EntryData; filename: string; isDirectory: boolean }> = [];
+  const selected: SelectedZipEntry[] = [];
   let declaredTotal = 0;
   entries.forEach((entry, index) => {
     const listed = validated.listing[index];
@@ -767,7 +770,19 @@ export async function readZipEntries(
       `Archive bomb detected: compression ratio (${(declaredTotal / buf.length).toFixed(1)}:1) exceeds ${limits.MAX_RATIO}:1 limit`
     );
   }
+  return selected;
+}
 
+/**
+ * The entries of a ZIP archive in central directory order, duplicates included, directories only when asked for. The
+ * checks are those of {@link readZipFiles}: this is its body, and it returns the same files in the same order.
+ */
+export async function readZipEntries(
+  buf: Buffer,
+  directory: ZipDirectory,
+  options: ZipReadOptions & { includeDirectories?: boolean }
+): Promise<ZipArchiveEntry[]> {
+  const selected = selectValidatedZipEntries(buf, directory, options);
   const files: ZipArchiveEntry[] = [];
   for (const { entry, data, filename, isDirectory } of selected) {
     if (isDirectory) {
@@ -779,6 +794,29 @@ export async function readZipEntries(
     files.push({ filename, isDirectory, buffer: bytes, mode: unixPermissionsOf(entry), mtimeMs: modifiedMsOf(entry) });
   }
   return files;
+}
+
+/**
+ * Validates every entry in `directory` up front, optionally resolves filename collisions on metadata before inflating,
+ * and delivers each regular file one at a time to `onFile` so peak memory stays bounded to one entry at a time.
+ */
+export async function forEachZipFile(
+  buf: Buffer,
+  directory: ZipDirectory,
+  options: ZipReadOptions & {
+    signal?: AbortSignal;
+    resolveOrder?: <T extends { filename: string }>(items: T[]) => T[];
+  },
+  onFile: (file: { filename: string; buffer: Buffer }) => Promise<void> | void
+): Promise<void> {
+  const selected = selectValidatedZipEntries(buf, directory, options);
+  const resolved = options.resolveOrder ? options.resolveOrder(selected) : selected;
+  for (const { entry, data, filename } of resolved) {
+    options.signal?.throwIfAborted();
+    const bytes = await inflateEntry(buf.subarray(data.start, data.end), entry);
+    if (zlib.crc32(bytes) !== entry.crc) throw malformed(`'${entry.name}' does not match its CRC-32`);
+    await onFile({ filename, buffer: bytes });
+  }
 }
 
 /**

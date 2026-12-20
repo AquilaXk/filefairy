@@ -1,12 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
-import { createZipArchive } from '@/lib/conversions';
+import {
+  BatchScratchWorkspace,
+  MAX_BATCH_OUTPUT_BYTES,
+  buildBatchZipArchive,
+  createAutoCleanupFileStream,
+  deduplicateBatchFilename,
+  type BatchManifestEntry,
+  type BatchZipEntry,
+  type StagedBatchPayload,
+} from '@/lib/api/batch-zip';
 import { canConvertPair } from '@/lib/conversions/dispatch';
 import { dispatchSyncRouteConversion } from '@/lib/queue/wait-for-job';
 import { conversionDeadlineMs, syncDeadlineMs, tierMaxDeadlineMs } from '@/lib/queue/job-deadline';
 import { acquireSyncSlot, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { bindJobLimits } from '@/lib/conversions/job-time';
-import { deadlineErrorResponse, runUnderDeadline } from '@/lib/api/sync-deadline';
+import { deadlineErrorResponse, runUnderDeadline, type DeadlineLimits } from '@/lib/api/sync-deadline';
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
 import { fileSizeLimitProblem, withinSingleRequest } from '@/lib/api/file-size-limit';
 import { getFormatByExtension } from '@/lib/registry';
@@ -14,9 +23,12 @@ import { detectUploadedSourceFormat } from '@/lib/uploaded-source-format';
 import { assertNotSpoofedFile, spoofCheckRefusal } from '@/lib/security/file-guard';
 import { maskServerText } from '@/lib/security/server-paths';
 import { refusalCodeOf, type ConversionRefusalCode } from '@/lib/refusal-codes';
+import { storageProvider } from '@/lib/storage';
+import { eraseOwnedFile } from '@/lib/storage/retention-service';
 import {
   ConversionOptions,
   ArchiveEntryCollisionError,
+  PayloadLimitError,
   PdfPostprocessError,
   UnsupportedTargetError,
   WorkerOutputMissingError,
@@ -39,6 +51,34 @@ import { isMultipartBody, readMultipartForm, releaseMultipartForm } from '@/lib/
 import { conversionWarningsFields } from '@/lib/api/conversion-warnings';
 
 export const dynamic = 'force-dynamic';
+
+const MAX_BATCH_FILES = 100;
+const HTTP_INTERNAL_SERVER_ERROR = 500;
+const INTERNAL_ITEM_ERROR = 'Internal conversion error';
+const BATCH_CONCURRENCY = 4;
+const WARNINGS_MANIFEST_NAME = '_warnings.json';
+const FAILURES_MANIFEST_NAME = '_failures.json';
+
+interface BatchFailure {
+  filename: string;
+  error: string;
+}
+
+interface PlannedFile {
+  file: File;
+  extension: string;
+  targetFormat: string;
+}
+
+interface BatchPlanResult {
+  planned: PlannedFile[];
+  planningFailures: BatchFailure[];
+  skippedCount: number;
+}
+
+type FileConversionResult =
+  | { status: 'success'; filename: string; payload: StagedBatchPayload; durationMs: number; warnings: string[]; emptyOutput: boolean }
+  | { status: 'failed'; filename: string; error: string };
 
 /**
  * The options every file of the batch is converted with, from the multipart `options` field, or the 400 that refuses
@@ -83,10 +123,6 @@ function parseTargetFormats(raw: string | null, instanceUri: string): { map: Map
   }
   return { map: new Map(entries as Array<[string, string]>) };
 }
-
-const MAX_BATCH_FILES = 100;
-const HTTP_INTERNAL_SERVER_ERROR = 500;
-const INTERNAL_ITEM_ERROR = 'Internal conversion error';
 
 /** Masks server faults and untyped crashes on batch items while keeping masked 4xx client refusal details. */
 function formatBatchItemError(error: unknown): string {
@@ -165,18 +201,32 @@ function validateBatchFileSizes(files: readonly File[], user: User, instanceUri:
 function planBatchFiles(
   files: readonly File[],
   targetFormatsMap: ReadonlyMap<string, string>,
-  defaultOptions: ConversionOptions
-): PlannedFile[] {
+  defaultOptions: ConversionOptions,
+  onError: 'fail' | 'continue'
+): BatchPlanResult {
   const planned: PlannedFile[] = [];
+  const planningFailures: BatchFailure[] = [];
+  let skippedCount = 0;
+
   for (const file of files) {
     const detected = detectUploadedSourceFormat(file.name);
-    if (!detected) continue;
+    if (!detected) {
+      const message = `Unsupported or unrecognized file format for "${file.name}".`;
+      if (onError === 'continue') {
+        planningFailures.push({ filename: file.name, error: message });
+        continue;
+      }
+      throw new UnsupportedTargetError(message);
+    }
     if (targetFormatsMap.has(file.name)) {
       const targetFormat = normalizeTargetFormat(targetFormatsMap.get(file.name) ?? '');
       if (!targetFormat || !canConvertPair(detected.extension, targetFormat, defaultOptions)) {
-        throw new UnsupportedTargetError(
-          `Unsupported conversion from .${detected.extension} to .${targetFormat || '(empty)'}: the pair is not offered`
-        );
+        const message = `Unsupported conversion from .${detected.extension} to .${targetFormat || '(empty)'}: the pair is not offered`;
+        if (onError === 'continue') {
+          planningFailures.push({ filename: file.name, error: message });
+          continue;
+        }
+        throw new UnsupportedTargetError(message);
       }
       planned.push({ file, extension: detected.extension, targetFormat });
       continue;
@@ -185,9 +235,18 @@ function planBatchFiles(
     const targetFormat = normalizeTargetFormat(fallbackRaw);
     if (targetFormat && canConvertPair(detected.extension, targetFormat, defaultOptions)) {
       planned.push({ file, extension: detected.extension, targetFormat });
+      continue;
+    }
+    if (onError === 'continue') {
+      planningFailures.push({
+        filename: file.name,
+        error: `Unsupported conversion from .${detected.extension} to .${targetFormat || '(empty)'}: the pair is not offered`,
+      });
+    } else {
+      skippedCount += 1;
     }
   }
-  return planned;
+  return { planned, planningFailures, skippedCount };
 }
 
 export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('convert/batch', async function POST(req: NextRequest, trace: ConversionTrace) {
@@ -195,6 +254,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
   // At most five conversions in flight for an anonymous or free caller (the slot is held until the request ends).
   let releaseSlot: (() => void) | undefined;
   let running: Promise<unknown> = Promise.resolve();
+  let runningDone = true;
 
   try {
     // 1. Guard check: Authenticate API key/session or enforce the anonymous IP rate limit BEFORE reading the multipart body.
@@ -253,10 +313,15 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
     const defaultOptions = parsedOptions.options;
     trace.keepPrivate(files.map((f) => f.name), defaultOptions);
 
-    const planned = planBatchFiles(files, parsedTargets.map, defaultOptions);
+    const { planned, planningFailures, skippedCount } = planBatchFiles(files, parsedTargets.map, defaultOptions, onError);
     if (planned.length === 0) {
       return NextResponse.json(
-        { success: false, code: 'unsupported_pair', error: 'No convertible files matched the target format.' },
+        {
+          success: false,
+          code: 'unsupported_pair',
+          error: 'No convertible files matched the target format.',
+          ...(planningFailures.length > 0 ? { failures: planningFailures } : {}),
+        },
         { status: 400 }
       );
     }
@@ -269,12 +334,18 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
         req,
         caller,
         planned,
+        planningFailures,
+        skippedCount,
         defaultOptions,
         unit: reserved,
         trace,
         onErrorPolicy: onError,
         onRunningWork: (work) => {
+          runningDone = false;
           running = work.catch(() => undefined);
+        },
+        onRunningDone: () => {
+          runningDone = true;
         },
       })
     );
@@ -283,9 +354,14 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
     return batchErrorResponse(error, instanceUri);
   } finally {
     if (releaseSlot) {
-      void running.then(releaseSlot, releaseSlot);
+      if (runningDone) releaseSlot();
+      else void running.then(releaseSlot, releaseSlot);
     }
-    await releaseMultipartForm(req);
+    if (runningDone) {
+      await releaseMultipartForm(req);
+    } else {
+      void running.then(() => releaseMultipartForm(req), () => releaseMultipartForm(req));
+    }
   }
 })));
 
@@ -321,18 +397,6 @@ function batchErrorResponse(error: unknown, instanceUri: string): NextResponse {
   return typedFailureProblem(error, instanceUri);
 }
 
-interface PlannedFile {
-  file: File;
-  extension: string;
-  targetFormat: string;
-}
-
-type FileConversionResult =
-  | { status: 'success'; filename: string; buffer: Buffer; durationMs: number; warnings: string[]; emptyOutput: boolean }
-  | { status: 'failed'; filename: string; error: string };
-
-const BATCH_CONCURRENCY = 4;
-
 /** The credits a batch reserves: the cost of the class of each planned file. */
 function plannedCredits(planned: readonly PlannedFile[]): number {
   return planned.reduce((total, item) => total + baseCredits(item.extension, item.targetFormat), 0);
@@ -342,11 +406,230 @@ interface ConvertPlannedContext {
   req: NextRequest;
   caller: User;
   planned: PlannedFile[];
+  planningFailures: BatchFailure[];
+  skippedCount: number;
   defaultOptions: ConversionOptions;
   unit: ReservedUnit;
   trace: ConversionTrace;
   onErrorPolicy: 'fail' | 'continue';
   onRunningWork?: (work: Promise<unknown>) => void;
+  onRunningDone?: () => void;
+}
+
+interface BatchWorkerRunContext {
+  limits: DeadlineLimits;
+  caller: User;
+  planned: readonly PlannedFile[];
+  defaultOptions: ConversionOptions;
+  onErrorPolicy: 'fail' | 'continue';
+  workspace: BatchScratchWorkspace;
+  transientKeys: Set<string>;
+  results: FileConversionResult[];
+  onRunningWork?: (work: Promise<unknown>) => void;
+  onRunningDone?: () => void;
+}
+
+async function deleteTransientKeys(keys: Set<string>): Promise<void> {
+  if (keys.size === 0) return;
+  const list = [...keys];
+  keys.clear();
+  await Promise.all(list.map((key) => eraseOwnedFile(storageProvider, key).catch(() => undefined)));
+}
+
+async function runBatchWorkers(ctx: BatchWorkerRunContext): Promise<void> {
+  const { limits, caller, planned, defaultOptions, onErrorPolicy, workspace, transientKeys, results, onRunningWork, onRunningDone } = ctx;
+  const batchAbort = new AbortController();
+  const onParentAbort = () => {
+    if (!batchAbort.signal.aborted) batchAbort.abort(limits.signal.reason);
+  };
+  if (limits.signal.aborted) {
+    batchAbort.abort(limits.signal.reason);
+  } else {
+    limits.signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  const itemLimits: DeadlineLimits = {
+    timeoutMs: limits.timeoutMs,
+    deadlineAt: limits.deadlineAt,
+    signal: batchAbort.signal,
+  };
+
+  let nextIndex = 0;
+  let totalOutputBytes = 0;
+  let abortError: unknown = null;
+
+  const worker = async () => {
+    while (nextIndex < planned.length) {
+      if (abortError !== null || batchAbort.signal.aborted) return;
+      const idx = nextIndex++;
+      const { file, extension, targetFormat } = planned[idx];
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        if (abortError !== null || batchAbort.signal.aborted) return;
+        const inputBuffer = Buffer.from(arrayBuffer);
+
+        assertNotSpoofedFile(inputBuffer, extension, file.name);
+
+        const startedAt = Date.now();
+        const result = await dispatchSyncRouteConversion({
+          inputBuffer,
+          sourceFormat: extension,
+          targetFormat,
+          options: bindJobLimits(defaultOptions, itemLimits),
+          originalFilename: file.name,
+          userId: caller.id,
+          tier: caller.tier,
+          deferOutputRead: true,
+        });
+        if (abortError !== null || batchAbort.signal.aborted) {
+          if (result.transientResultKey) {
+            await eraseOwnedFile(storageProvider, result.transientResultKey).catch(() => undefined);
+          }
+          return;
+        }
+
+        const itemBytes = result.transientResultKey ? result.size : result.buffer.length;
+        if (totalOutputBytes + itemBytes > MAX_BATCH_OUTPUT_BYTES) {
+          if (result.transientResultKey) {
+            await eraseOwnedFile(storageProvider, result.transientResultKey).catch(() => undefined);
+          }
+          const budgetErr = new PayloadLimitError(
+            `Total batch output size exceeds the ${MAX_BATCH_OUTPUT_BYTES} byte limit.`
+          );
+          if (abortError === null) abortError = budgetErr;
+          if (!batchAbort.signal.aborted) batchAbort.abort(budgetErr);
+          return;
+        }
+        totalOutputBytes += itemBytes;
+        if (result.transientResultKey) {
+          transientKeys.add(result.transientResultKey);
+        }
+
+        const payload: StagedBatchPayload = result.transientResultKey
+          ? { kind: 'storage', key: result.transientResultKey, size: itemBytes }
+          : await workspace.stageBuffer(idx, result.buffer);
+        const warnings = conversionWarningsFields(result).warnings ?? [];
+        results[idx] = {
+          status: 'success',
+          filename: result.filename,
+          payload,
+          durationMs: Date.now() - startedAt,
+          warnings,
+          emptyOutput: warnings.includes('emptyOutput'),
+        };
+      } catch (itemErr: unknown) {
+        if (limits.signal.aborted || batchAbort.signal.aborted) return;
+        if (onErrorPolicy === 'fail') {
+          if (abortError === null) abortError = itemErr;
+          if (!batchAbort.signal.aborted) batchAbort.abort(itemErr);
+          return;
+        }
+        results[idx] = {
+          status: 'failed',
+          filename: file.name,
+          error: formatBatchItemError(itemErr),
+        };
+      }
+    }
+  };
+
+  const desiredExtra = Math.max(0, Math.min(BATCH_CONCURRENCY, planned.length) - 1);
+  const extraReleases: Array<() => void> = [];
+  let workStarted = false;
+  let extrasReleased = false;
+  const releaseExtras = () => {
+    if (extrasReleased) return;
+    extrasReleased = true;
+    while (extraReleases.length > 0) extraReleases.pop()!();
+  };
+
+  try {
+    for (let i = 0; i < desiredExtra; i++) {
+      limits.signal.throwIfAborted();
+      const extra = await acquireSyncSlot(caller.id, caller.tier);
+      if (!extra.granted) break;
+      extraReleases.push(extra.release);
+      limits.signal.throwIfAborted();
+    }
+    limits.signal.throwIfAborted();
+
+    const workerCount = 1 + extraReleases.length;
+    const work = Promise.allSettled(Array.from({ length: workerCount }, () => worker())).finally(() => {
+      limits.signal.removeEventListener('abort', onParentAbort);
+      releaseExtras();
+    });
+    workStarted = true;
+    onRunningWork?.(work);
+    await work;
+    onRunningDone?.();
+  } finally {
+    if (!workStarted) {
+      limits.signal.removeEventListener('abort', onParentAbort);
+      releaseExtras();
+    }
+  }
+
+  if (limits.signal.aborted) {
+    throw limits.signal.reason;
+  }
+  if (abortError !== null) {
+    throw abortError;
+  }
+}
+
+function assembleBatchOutputs(
+  planned: readonly PlannedFile[],
+  results: readonly FileConversionResult[],
+  planningFailures: readonly BatchFailure[]
+): {
+  entries: BatchZipEntry[];
+  manifests: BatchManifestEntry[];
+  failures: BatchFailure[];
+  successfulPlanned: PlannedFile[];
+  processingMs: number[];
+} {
+  const hasWarnings = results.some((res) => res?.status === 'success' && res.warnings.length > 0);
+  const hasFailures = planningFailures.length > 0 || results.some((res) => res?.status === 'failed');
+
+  const usedNames = new Set<string>();
+  if (hasWarnings) usedNames.add(WARNINGS_MANIFEST_NAME);
+  if (hasFailures) usedNames.add(FAILURES_MANIFEST_NAME);
+
+  const entries: BatchZipEntry[] = [];
+  const failures: BatchFailure[] = [...planningFailures];
+  const warningEntries: { filename: string; warnings: string[]; emptyOutput: boolean }[] = [];
+  const processingMs: number[] = [];
+  const successfulPlanned: PlannedFile[] = [];
+
+  for (let i = 0; i < planned.length; i++) {
+    const res = results[i];
+    if (!res) continue;
+    if (res.status === 'success') {
+      const finalName = deduplicateBatchFilename(res.filename, usedNames);
+      entries.push({ filename: finalName, payload: res.payload });
+      warningEntries.push({ filename: finalName, warnings: res.warnings, emptyOutput: res.emptyOutput });
+      successfulPlanned.push(planned[i]);
+      processingMs.push(res.durationMs);
+    } else {
+      failures.push({ filename: res.filename, error: res.error });
+    }
+  }
+
+  const manifests: BatchManifestEntry[] = [];
+  if (hasWarnings) {
+    manifests.push({
+      filename: WARNINGS_MANIFEST_NAME,
+      buffer: Buffer.from(JSON.stringify(warningEntries, null, 2)),
+    });
+  }
+  if (failures.length > 0) {
+    manifests.push({
+      filename: FAILURES_MANIFEST_NAME,
+      buffer: Buffer.from(JSON.stringify(failures, null, 2)),
+    });
+  }
+
+  return { entries, manifests, failures, successfulPlanned, processingMs };
 }
 
 /**
@@ -355,7 +638,7 @@ interface ConvertPlannedContext {
  * planned, so it reserved nothing.
  */
 async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse> {
-  const { req, caller, planned, defaultOptions, unit, trace, onErrorPolicy, onRunningWork } = ctx;
+  const { req, caller, planned, planningFailures, skippedCount, defaultOptions, unit, trace, onErrorPolicy, onRunningWork, onRunningDone } = ctx;
   // One deadline for the whole batch: the files' deadlines added up, never above the maximum of the tier.
   const batchDeadlineMs = syncDeadlineMs(Math.min(
     planned.reduce(
@@ -372,167 +655,96 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
     tierMaxDeadlineMs(caller.tier)
   ));
 
+  const workspace = new BatchScratchWorkspace();
+  const transientKeys = new Set<string>();
   const results: FileConversionResult[] = new Array(planned.length);
+  let workerDrain: Promise<unknown> = Promise.resolve();
+  let workersSettled = true;
 
-  // Nothing to convert needs no deadline, and the route answers it below.
-  await runUnderDeadline(req, Math.max(batchDeadlineMs, 1), async (limits) => {
-    let nextIndex = 0;
-    let abortError: unknown = null;
-
-    const worker = async () => {
-      while (nextIndex < planned.length) {
-        if (abortError !== null) return;
-        limits.signal.throwIfAborted();
-        const idx = nextIndex++;
-        const { file, extension, targetFormat } = planned[idx];
-
-        try {
-          const arrayBuffer = await file.arrayBuffer();
-          const inputBuffer = Buffer.from(arrayBuffer);
-
-          assertNotSpoofedFile(inputBuffer, extension, file.name);
-
-          const startedAt = Date.now();
-          const result = await dispatchSyncRouteConversion({
-            inputBuffer,
-            sourceFormat: extension,
-            targetFormat,
-            options: bindJobLimits(defaultOptions, limits),
-            originalFilename: file.name,
-            userId: caller.id,
-            tier: caller.tier,
-          });
-          const warnings = conversionWarningsFields(result).warnings ?? [];
-          results[idx] = {
-            status: 'success',
-            filename: result.filename,
-            buffer: result.buffer,
-            durationMs: Date.now() - startedAt,
-            warnings,
-            emptyOutput: warnings.includes('emptyOutput'),
-          };
-        } catch (itemErr: unknown) {
-          if (onErrorPolicy === 'fail') {
-            abortError = itemErr;
-            throw itemErr;
-          }
-          results[idx] = {
-            status: 'failed',
-            filename: file.name,
-            error: formatBatchItemError(itemErr),
-          };
-        }
-      }
-    };
-
-    const desiredExtra = Math.max(0, Math.min(BATCH_CONCURRENCY, planned.length) - 1);
-    const extraReleases: Array<() => void> = [];
-    let workStarted = false;
-    let extrasReleased = false;
-    const releaseExtras = () => {
-      if (extrasReleased) return;
-      extrasReleased = true;
-      while (extraReleases.length > 0) extraReleases.pop()!();
-    };
-
-    try {
-      for (let i = 0; i < desiredExtra; i++) {
-        limits.signal.throwIfAborted();
-        const extra = await acquireSyncSlot(caller.id, caller.tier);
-        if (!extra.granted) break;
-        extraReleases.push(extra.release);
-        limits.signal.throwIfAborted();
-      }
-      limits.signal.throwIfAborted();
-
-      const workerCount = 1 + extraReleases.length;
-      const work = Promise.all(Array.from({ length: workerCount }, () => worker()));
-      workStarted = true;
-      void work.then(releaseExtras, releaseExtras);
-      onRunningWork?.(work);
-      try {
-        await work;
-      } finally {
-        releaseExtras();
-      }
-    } finally {
-      if (!workStarted) releaseExtras();
-    }
-  });
-
-  const convertedFiles: { filename: string; buffer: Buffer }[] = [];
-  const failures: { filename: string; error: string }[] = [];
-  const warningEntries: { filename: string; warnings: string[]; emptyOutput: boolean }[] = [];
-  const usedNames = new Set<string>();
-  const processingMs: number[] = [];
-  const successfulPlanned: PlannedFile[] = [];
-
-  for (let i = 0; i < planned.length; i++) {
-    const res = results[i];
-    if (!res) continue;
-    if (res.status === 'success') {
-      let finalName = res.filename;
-      let counter = 1;
-      while (usedNames.has(finalName)) {
-        const ext = finalName.includes('.') ? `.${finalName.split('.').pop()}` : '';
-        const nameWithoutExt = finalName.replace(/\.[^/.]+$/, '');
-        finalName = `${nameWithoutExt} (${counter})${ext}`;
-        counter++;
-      }
-      usedNames.add(finalName);
-
-      convertedFiles.push({ filename: finalName, buffer: res.buffer });
-      warningEntries.push({ filename: finalName, warnings: res.warnings, emptyOutput: res.emptyOutput });
-      successfulPlanned.push(planned[i]);
-      processingMs.push(res.durationMs);
-    } else {
-      failures.push({ filename: res.filename, error: res.error });
-    }
-  }
-
-  if (convertedFiles.length === 0) {
-    return NextResponse.json(
-      { success: false, error: 'No files were successfully converted in batch.', failures },
-      { status: 400 }
+  try {
+    await runUnderDeadline(req, Math.max(batchDeadlineMs, 1), (limits) =>
+      runBatchWorkers({
+        limits,
+        caller,
+        planned,
+        defaultOptions,
+        onErrorPolicy,
+        workspace,
+        transientKeys,
+        results,
+        onRunningWork: (work) => {
+          workersSettled = false;
+          workerDrain = work.catch(() => undefined);
+          onRunningWork?.(work);
+        },
+        onRunningDone: () => {
+          workersSettled = true;
+          onRunningDone?.();
+        },
+      })
     );
-  }
 
-  if (warningEntries.some((entry) => entry.warnings.length > 0)) {
-    convertedFiles.push({
-      filename: '_warnings.json',
-      buffer: Buffer.from(JSON.stringify(warningEntries, null, 2)),
+    const { entries, manifests, failures, successfulPlanned, processingMs } = assembleBatchOutputs(
+      planned,
+      results,
+      planningFailures
+    );
+
+    if (entries.length === 0) {
+      return NextResponse.json(
+        { success: false, error: 'No files were successfully converted in batch.', failures },
+        { status: 400 }
+      );
+    }
+
+    const built = await buildBatchZipArchive(workspace, entries, manifests, defaultOptions);
+    await deleteTransientKeys(transientKeys);
+    await workspace.removeStagedItems();
+
+    // Charge credits only for successfully converted files (refunding unused held units on partial failures)
+    const batchCharge = { kind: 'batch' as const, base: plannedCredits(successfulPlanned), processingMs, apiKeyId: trace.apiKeyId, requestId: trace.requestId };
+    if (failures.length > 0) {
+      await unit.settle(batchCharge);
+    } else {
+      await unit.commit(batchCharge);
+    }
+
+    const headers = new Headers({
+      'Content-Type': 'application/zip',
+      ...DOWNLOAD_SECURITY_HEADERS,
+      'Content-Disposition': 'attachment; filename="filefairy_batch.zip"',
+      'Content-Length': built.size.toString(),
     });
-  }
+    if (failures.length > 0) {
+      headers.set('X-Batch-Failed-Count', String(failures.length));
+    }
+    if (skippedCount > 0) {
+      headers.set('X-Batch-Skipped-Count', String(skippedCount));
+    }
 
-  if (failures.length > 0) {
-    convertedFiles.push({
-      filename: '_failures.json',
-      buffer: Buffer.from(JSON.stringify(failures, null, 2)),
+    if (built.kind === 'file') {
+      const cleanupDir = workspace.takeDirectoryOwnership();
+      if (!cleanupDir) {
+        throw new Error('Batch scratch workspace lost directory ownership before response streaming.');
+      }
+      return new NextResponse(createAutoCleanupFileStream(built.zipPath, cleanupDir) as unknown as BodyInit, {
+        status: 200,
+        headers,
+      });
+    }
+
+    return new NextResponse(new Uint8Array(built.buffer), {
+      status: 200,
+      headers,
     });
+  } finally {
+    await deleteTransientKeys(transientKeys);
+    await workspace.cleanup();
+    if (!workersSettled) {
+      void workerDrain.finally(async () => {
+        await deleteTransientKeys(transientKeys);
+        await workspace.cleanup();
+      });
+    }
   }
-
-  const zipResult = await createZipArchive(convertedFiles, defaultOptions, 'filefairy_batch.zip');
-
-  // Charge credits only for successfully converted files (refunding unused held units on partial failures)
-  const batchCharge = { kind: 'batch' as const, base: plannedCredits(successfulPlanned), processingMs, apiKeyId: trace.apiKeyId, requestId: trace.requestId };
-  if (failures.length > 0) {
-    await unit.settle(batchCharge);
-  } else {
-    await unit.commit(batchCharge);
-  }
-
-  const headers = new Headers({
-    'Content-Type': 'application/zip',
-    ...DOWNLOAD_SECURITY_HEADERS,
-    'Content-Disposition': 'attachment; filename="filefairy_batch.zip"',
-    'Content-Length': zipResult.size.toString(),
-  });
-  if (failures.length > 0) {
-    headers.set('X-Batch-Failed-Count', String(failures.length));
-  }
-
-  return new NextResponse(new Uint8Array(zipResult.buffer), {
-    status: 200,
-    headers,
-  });
 }
