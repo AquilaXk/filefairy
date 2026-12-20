@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
+  ACQUIRE_SYNC_SLOT_LUA,
   acquireEnqueueLease,
   acquireSyncSlot,
   mayEnqueue,
@@ -8,6 +9,9 @@ import {
   concurrencyLimitFor,
   type ConversionSlot,
 } from '../src/lib/queue/concurrency-limit';
+import { conversionQueue } from '../src/lib/queue/conversion-queue';
+import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
+import { QueueUnavailableError } from '../src/lib/types';
 import type Redis from 'ioredis';
 
 describe('Redis ZSET Sync Concurrency Lease', () => {
@@ -193,6 +197,64 @@ describe('Redis ZSET Sync Concurrency Lease', () => {
     expect(rejectedMem).toHaveLength(20 - limit);
     for (const slot of grantedMem) {
       if (slot.granted) slot.release();
+    }
+  });
+
+  it('uses Redis server TIME in ACQUIRE_SYNC_SLOT_LUA and fails closed when configured Redis is unavailable or errors', async () => {
+    expect(ACQUIRE_SYNC_SLOT_LUA).toContain("redis.call('TIME')");
+
+    // Non-ready Redis client must fail closed with QueueUnavailableError instead of falling back to memory.
+    const notReadyEval = vi.fn();
+    setSyncSlotRedisClient({ status: 'connecting', eval: notReadyEval, zcard: vi.fn() } as unknown as Redis);
+    const notReadyErr = await acquireSyncSlot(userId, tier).catch((e: unknown) => e);
+    expect(notReadyErr).toBeInstanceOf(QueueUnavailableError);
+    expect((notReadyErr as QueueUnavailableError).engineName).toBe('queue:concurrency-limit');
+    expect(notReadyEval).not.toHaveBeenCalled();
+    await expect(mayEnqueue(userId, tier)).rejects.toBeInstanceOf(QueueUnavailableError);
+
+    // Eval failure on a ready Redis client must also fail closed.
+    setSyncSlotRedisClient({
+      status: 'ready',
+      eval: vi.fn().mockRejectedValue(new Error('redis down')),
+      zremrangebyscore: vi.fn().mockRejectedValue(new Error('redis down')),
+      zcard: vi.fn(),
+    } as unknown as Redis);
+    const evalErr = await acquireSyncSlot(userId, tier).catch((e: unknown) => e);
+    expect(evalErr).toBeInstanceOf(QueueUnavailableError);
+    expect((evalErr as QueueUnavailableError).reason).toContain('redis down');
+    await expect(mayEnqueue(userId, tier)).rejects.toBeInstanceOf(QueueUnavailableError);
+
+    // Configured REDIS_URL with no ready client fails closed rather than falling back to local memory.
+    setSyncSlotRedisClient(null);
+    const getClientSpy = vi.spyOn(redisKeyStore, 'getRedisClient').mockReturnValue(null);
+    const disabledSpy = vi.spyOn(redisKeyStore, 'isRedisExplicitlyDisabled').mockReturnValue(false);
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:6379');
+    try {
+      const envErr = await acquireSyncSlot(userId, tier).catch((e: unknown) => e);
+      expect(envErr).toBeInstanceOf(QueueUnavailableError);
+      expect((envErr as QueueUnavailableError).engineName).toBe('queue:concurrency-limit');
+      await expect(mayEnqueue(userId, tier)).rejects.toBeInstanceOf(QueueUnavailableError);
+    } finally {
+      getClientSpy.mockRestore();
+      disabledSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('rolls back acquired slot when concurrent queued jobs grow past the limit during handoff', async () => {
+    const limit = concurrencyLimitFor(tier);
+    let countCalls = 0;
+    const countSpy = vi.spyOn(conversionQueue, 'countJobsByUser').mockImplementation(async () => {
+      countCalls += 1;
+      // First check sees limit - 1 queued; post-acquire recheck sees limit queued.
+      return countCalls === 1 ? limit - 1 : limit;
+    });
+    try {
+      const slot = await acquireSyncSlot(userId, tier);
+      expect(slot.granted).toBe(false);
+      expect(await mockRedis.zcard(syncSlotKey(userId))).toBe(0);
+    } finally {
+      countSpy.mockRestore();
     }
   });
 });

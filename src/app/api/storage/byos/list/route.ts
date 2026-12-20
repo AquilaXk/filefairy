@@ -68,10 +68,12 @@ export async function POST(req: NextRequest) {
       ? Math.min(rawMax, MAX_BYOS_LIST_FILES)
       : MAX_BYOS_LIST_FILES;
 
-  const slot = await acquireSyncSlot(auth.user.id, auth.user.tier);
-  if (!slot.granted) return withRateLimitHeaders(concurrencyLimitResponse(slot.limit, instanceUri), auth.rateLimit);
-
+  let releaseSlot: (() => void) | undefined;
   try {
+    const slot = await acquireSyncSlot(auth.user.id, auth.user.tier);
+    if (!slot.granted) return withRateLimitHeaders(concurrencyLimitResponse(slot.limit, instanceUri), auth.rateLimit);
+    releaseSlot = slot.release;
+
     const owned = await credentialsVault.get(credentialId, auth.user.id);
     if (!owned) {
       return withRateLimitHeaders(
@@ -100,6 +102,6 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     return withRateLimitHeaders(byosErrorResponse(error, instanceUri), auth.rateLimit);
   } finally {
-    slot.release();
+    releaseSlot?.();
   }
 }

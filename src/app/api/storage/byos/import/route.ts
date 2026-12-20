@@ -65,17 +65,20 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
     );
   }
 
-  const slot = await acquireSyncSlot(auth.user.id, auth.user.tier);
-  if (!slot.granted) return withRateLimitHeaders(concurrencyLimitResponse(slot.limit, instanceUri), auth.rateLimit);
+  let releaseSlot: (() => void) | undefined;
   let streamHandedOff = false;
   let slotReleased = false;
   const releaseSlotOnce = () => {
-    if (slotReleased) return;
+    if (slotReleased || !releaseSlot) return;
     slotReleased = true;
-    slot.release();
+    releaseSlot();
   };
 
   try {
+    const slot = await acquireSyncSlot(auth.user.id, auth.user.tier);
+    if (!slot.granted) return withRateLimitHeaders(concurrencyLimitResponse(slot.limit, instanceUri), auth.rateLimit);
+    releaseSlot = slot.release;
+
     const credentials = await credentialsVault.get(credentialId, auth.user.id);
     if (!credentials) {
       return withRateLimitHeaders(

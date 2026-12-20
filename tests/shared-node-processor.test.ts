@@ -23,6 +23,7 @@ import { restoreIsolatedRetentionLedger } from './helpers/isolated-retention-led
 import { sweepRetention } from '../src/lib/storage/retention-service';
 import { resolveRetentionPolicy } from '../src/lib/storage/result-retention';
 import { sealGraph } from '../src/lib/queue/graph/node-jobs';
+import { processGraphNodeJob } from '../src/lib/queue/graph/node-executor';
 
 describe('WP-32: Unified Shared Node Processor', () => {
   let queue: Queue<ConversionJobData, ConversionJobResult>;
@@ -531,6 +532,62 @@ describe('WP-32: Unified Shared Node Processor', () => {
         restoreIsolatedRetentionLedger();
         fs.rmSync(ledgerDir, { recursive: true, force: true });
       }
+    });
+
+    it('isolates result storage keys per attemptToken so retries never overwrite each other', async () => {
+      const engine: ConversionEnginePort = {
+        name: 'mock-token-engine',
+        async convert() {
+          return { buffer: Buffer.from('token-out'), size: 9, mimeType: 'text/plain', filename: 'out.txt' };
+        },
+      };
+      const job = await queue.add('convert', {
+        jobId: 'job_attempt_isolation',
+        sourceFormat: 'txt',
+        targetFormat: 'txt',
+        originalFilename: 'input.txt',
+        fileSize: 5,
+        options: {},
+        inputBufferBase64: Buffer.from('hello').toString('base64'),
+      });
+      job._attemptToken = 'tok_attempt_a1';
+      const resA = await processNodeJob(job, engine, s3Storage);
+      job._attemptToken = 'tok_attempt_b2';
+      const resB = await processNodeJob(job, engine, s3Storage);
+
+      expect(resA.resultKey).toBe(`results/${job.id}/tok_attempt_a1/out.txt`);
+      expect(resB.resultKey).toBe(`results/${job.id}/tok_attempt_b2/out.txt`);
+      expect(resA.resultKey).not.toBe(resB.resultKey);
+      s3Storage.deleteObject(resA.resultKey);
+      s3Storage.deleteObject(resB.resultKey);
+    });
+
+    it('isolates intermediate graph node outputs per attemptToken across non-convert operations (import.base64)', async () => {
+      const graphId = `graph_tok_${Date.now()}`;
+      const job = await queue.add('graph-node', {
+        jobId: `${graphId}:imp`,
+        graphId,
+        graphNodeId: 'imp',
+        graphNode: {
+          op: 'import.base64',
+          file: Buffer.from('inline-payload').toString('base64'),
+          filename: 'note.txt',
+        },
+        sourceFormat: 'txt',
+        targetFormat: 'txt',
+        originalFilename: 'note.txt',
+        fileSize: 14,
+        options: {},
+      });
+      job._attemptToken = 'att_one';
+      const outA = await processGraphNodeJob(job, tsEngine, s3Storage, undefined, { skipScheduler: true });
+      job._attemptToken = 'att_two';
+      const outB = await processGraphNodeJob(job, tsEngine, s3Storage, undefined, { skipScheduler: true });
+
+      expect(outA.resultKey).toBe(`intermediate/${graphId}/imp/0/att_one/note.txt`);
+      expect(outB.resultKey).toBe(`intermediate/${graphId}/imp/0/att_two/note.txt`);
+      s3Storage.deleteObject(outA.resultKey);
+      s3Storage.deleteObject(outB.resultKey);
     });
   });
 });

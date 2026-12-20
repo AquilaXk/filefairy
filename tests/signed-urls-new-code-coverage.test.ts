@@ -31,7 +31,7 @@ import {
 } from '../src/lib/signed-urls/store';
 import { SandboxHashStore } from '../src/lib/api-keys/sandbox-hashes';
 import { storageProvider } from '../src/lib/storage';
-import { JobTimeoutError, RequestAbortedError } from '../src/lib/types';
+import { JobTimeoutError, QueueUnavailableError, RequestAbortedError } from '../src/lib/types';
 
 const ORIGIN = 'https://easyconvert.app';
 const CACHED_STAT = {
@@ -284,6 +284,71 @@ describe('Signed URL new-code coverage (SonarCloud gate, v0.10.80 baseline)', ()
       const leader = await leaderPromise;
       expect(leader.role).toBe('leader');
       expect(leader.result.etag).toBe('"survivor"');
+    });
+
+    it('fails closed with QueueUnavailableError when Redis is configured or non-ready instead of running uncoordinated leader', async () => {
+      const cacheKey = uniqueCacheKey('redis_not_ready');
+      const storageKey = signedUrlCacheStorageKey('user_cov_1', `su_${'d'.repeat(32)}`, cacheKey);
+      vi.spyOn(storageProvider, 'stat').mockReturnValue(null);
+      const clientSpy = mockRedisClient(mockRedis({ status: 'connecting' }));
+      let leaderCalls = 0;
+      try {
+        await expect(
+          runSignedUrlSingleflight({
+            ownerUserId: 'user_cov_1',
+            baseId: `su_${'d'.repeat(32)}`,
+            cacheKey,
+            cacheStorageKey: storageKey,
+            runLeader: async () => {
+              leaderCalls += 1;
+              return { etag: '"x"', size: 1, mimeType: 'text/plain', filename: 'x.txt' };
+            },
+          })
+        ).rejects.toBeInstanceOf(QueueUnavailableError);
+        expect(leaderCalls).toBe(0);
+      } finally {
+        clientSpy.mockRestore();
+      }
+    });
+
+    it('aborts leader execution when singleflight lock renewal reports lock loss', async () => {
+      vi.useFakeTimers();
+      const cacheKey = uniqueCacheKey('lock_lost');
+      const storageKey = signedUrlCacheStorageKey('user_cov_1', `su_${'9'.repeat(32)}`, cacheKey);
+      vi.spyOn(storageProvider, 'stat').mockReturnValue(null);
+      const evalSpy = vi.fn(async () => 0);
+      const clientSpy = mockRedisClient(mockRedis({ eval: evalSpy }));
+      let sawAbort = false;
+      try {
+        const runPromise = runSignedUrlSingleflight({
+          ownerUserId: 'user_cov_1',
+          baseId: `su_${'9'.repeat(32)}`,
+          cacheKey,
+          cacheStorageKey: storageKey,
+          runLeader: async (leaderSignal) =>
+            await new Promise((_, reject) => {
+              leaderSignal.addEventListener(
+                'abort',
+                () => {
+                  sawAbort = true;
+                  // Even if a downstream helper maps any signal abort to RequestAbortedError (499),
+                  // singleflight lock loss must still surface as QueueUnavailableError (503).
+                  reject(new RequestAbortedError());
+                },
+                { once: true }
+              );
+            }),
+        });
+        const settled = runPromise.catch((err: unknown) => err);
+        await vi.advanceTimersByTimeAsync(11_000);
+        const error = await settled;
+        expect(sawAbort).toBe(true);
+        expect(error).toBeInstanceOf(QueueUnavailableError);
+        expect(evalSpy).toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+        clientSpy.mockRestore();
+      }
     });
   });
 

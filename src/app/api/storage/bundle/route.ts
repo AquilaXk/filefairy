@@ -10,13 +10,14 @@ import type { User, UserTier } from '@/lib/auth/types';
 import { CLIENT_IP_CONFIG_RETRY_AFTER_SECONDS, ClientIpError, rateLimitKey } from '@/lib/security/client-ip';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
 import { createProblemDetailsResponse, SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { deliveryTrackedStream } from '@/lib/api/delivery-stream';
 import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
 import { acquireSyncSlot, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { jobDeadlineMs, syncDeadlineMs } from '@/lib/queue/job-deadline';
 import { MAX_EXTRACTED_ENTRIES } from '@/lib/tools/tool-names';
-import { consumeBundleTicket, createBundleTicket } from '@/lib/storage/bundle-ticket-store';
+import { consumeBundleTicket, createBundleTicket, peekBundleTicket } from '@/lib/storage/bundle-ticket-store';
 import { deleteResult, recordServed, resultAvailabilities, type ResultAvailability } from '@/lib/storage/retention-service';
 import { isRetainedKey, type RetentionReason } from '@/lib/storage/result-retention';
 import { streamZipReadable, type StreamingZipEntry } from '@/lib/archive/streaming-zip';
@@ -563,6 +564,7 @@ interface RunBundleInput {
   callerTier: UserTier;
   verifyAuth: ApiAuthResult;
   prepareOnly: boolean;
+  ticketToConsume?: string;
 }
 
 async function runBundleWithSlot({
@@ -573,6 +575,7 @@ async function runBundleWithSlot({
   callerTier,
   verifyAuth,
   prepareOnly,
+  ticketToConsume,
 }: RunBundleInput): Promise<NextResponse> {
   const instanceUri = req.nextUrl?.pathname || '/api/storage/bundle';
   let releaseSlotRaw: (() => void) | undefined;
@@ -583,13 +586,13 @@ async function runBundleWithSlot({
     releaseSlotRaw?.();
   };
 
-  const slot = await acquireSyncSlot(callerUserId, callerTier);
-  if (!slot.granted) {
-    return concurrencyLimitResponse(slot.limit, instanceUri);
-  }
-  releaseSlotRaw = slot.release;
-
   try {
+    const slot = await acquireSyncSlot(callerUserId, callerTier);
+    if (!slot.granted) {
+      return concurrencyLimitResponse(slot.limit, instanceUri);
+    }
+    releaseSlotRaw = slot.release;
+
     const verified = await verifyBundleFiles(files, verifyAuth);
     if ('response' in verified) {
       releaseSlotOnce();
@@ -608,19 +611,28 @@ async function runBundleWithSlot({
         { status: 200, headers: { 'Cache-Control': PRIVATE_NO_STORE } }
       );
     }
+    if (ticketToConsume !== undefined) {
+      const consumed = await consumeBundleTicket(ticketToConsume);
+      if (!consumed) {
+        releaseSlotOnce();
+        return invalidTicketResponse();
+      }
+    }
     const streamDeadlineMs = syncDeadlineMs(
       jobDeadlineMs({ tier: callerTier, family: 'bytes', inputBytes: verified.totalBytes })
     );
     return createBundleZipResponse(req, verified.verifiedFiles, archiveName, streamDeadlineMs, releaseSlotOnce);
   } catch (err) {
     releaseSlotOnce();
+    const queueProblem = queueErrorResponse(err, instanceUri);
+    if (queueProblem) return queueProblem;
     throw err;
   }
 }
 
 export async function GET(req: NextRequest) {
   const ticket = req.nextUrl?.searchParams?.get('ticket') ?? '';
-  const record = await consumeBundleTicket(ticket);
+  const record = await peekBundleTicket(ticket);
   if (!record) {
     return invalidTicketResponse();
   }
@@ -638,6 +650,7 @@ export async function GET(req: NextRequest) {
     callerTier: record.callerTier,
     verifyAuth: verifiedCaller.auth,
     prepareOnly: false,
+    ticketToConsume: ticket,
   });
 }
 

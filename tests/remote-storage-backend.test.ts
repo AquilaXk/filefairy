@@ -620,4 +620,66 @@ describe('RemoteStorageBackend (IStorageBackend over an S3-compatible object sto
       expect(server.objects.has('uploads/s1.bin')).toBe(true);
     });
   });
+
+  describe('attempt fencing, abort propagation, and lost-completion recovery', () => {
+    it('deletes an object with deleteObjectIfUnchanged only while its ETag and uploadedAt still match', async () => {
+      const first = await backend.saveObject('results/fence/out.bin', Buffer.from('attempt-1'), 'application/octet-stream', 'out.bin');
+      const second = await backend.saveObject('results/fence/out.bin', Buffer.from('attempt-2-newer'), 'application/octet-stream', 'out.bin');
+
+      // Stale attempt 1 must not delete attempt 2's object.
+      expect(await backend.deleteObjectIfUnchanged('results/fence/out.bin', first)).toBe(false);
+      expect(server.objects.get('results/fence/out.bin')?.body.toString()).toBe('attempt-2-newer');
+
+      // Matching attempt 2 deletes cleanly.
+      expect(await backend.deleteObjectIfUnchanged('results/fence/out.bin', second)).toBe(true);
+      expect(server.objects.has('results/fence/out.bin')).toBe(false);
+    });
+
+    it('recovers a lost multipart completion when listParts returns NoSuchUpload on retry', async () => {
+      const payload = Buffer.from('multipart-lost-completion-payload');
+      const init = await backend.initiateMultipartUpload('lost.bin', 'application/octet-stream', payload.length, 'user-recover');
+      const uploaded = await backend.uploadPart(init.uploadId, 1, payload);
+
+      // First complete succeeds on the store (closing the session and writing the object).
+      const firstComplete = await backend.completeMultipartUpload(init.uploadId, [
+        { partNumber: 1, etag: uploaded.etag },
+      ]);
+
+      // Retry after a lost response hits listParts -> NoSuchUpload and recovers via HEAD size + multipart ETag.
+      const recovered = await backend.completeMultipartUpload(init.uploadId, [
+        { partNumber: 1, etag: uploaded.etag },
+      ]);
+      expect(recovered).toEqual(firstComplete);
+
+      // Mismatched expected part ETag must not falsely recover and must rethrow NoSuchUpload.
+      await expect(
+        backend.completeMultipartUpload(init.uploadId, [{ partNumber: 1, etag: '"00000000000000000000000000000000"' }])
+      ).rejects.toThrow();
+    });
+
+    it('propagates AbortSignal into saveObjectFromFile stream upload so aborted attempts stop before committing', async () => {
+      const file = path.join(scratchDir, 'abort-upload.bin');
+      fs.writeFileSync(file, Buffer.alloc(64 * 1024, 0x61));
+      const controller = new AbortController();
+      const abortReason = new Error('attempt cancelled mid-upload');
+
+      server.faults.push({
+        match: (req) => req.method === 'PUT' && req.key === 'results/abort-stream/out.bin',
+        delayMs: 200,
+        status: 200,
+        times: 1,
+      });
+
+      const uploadPromise = backend.saveObjectFromFile(
+        'results/abort-stream/out.bin',
+        file,
+        'application/octet-stream',
+        'out.bin',
+        60_000,
+        controller.signal
+      );
+      setTimeout(() => controller.abort(abortReason), 20);
+      await expect(uploadPromise).rejects.toBe(abortReason);
+    });
+  });
 });

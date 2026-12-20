@@ -19,6 +19,7 @@ import {
   type FormatDefinition,
   isUnprocessableInputError,
   PdfPostprocessError,
+  RequestAbortedError,
   typedFailureOf,
   WorkerOutputMissingError,
   WORKER_OUTPUT_MISSING_DETAIL,
@@ -39,6 +40,13 @@ import {
   createEngineUnavailableResponse,
   createPdfPostprocessResponse,
 } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
+import {
+  acquireIdempotency,
+  releaseKey,
+  replyUnderKey,
+  type IdempotencyContext,
+} from '@/lib/api/with-idempotency';
 import { frameMetadataHeaders } from '@/lib/api/frame-headers';
 import { conversionWarningsHeaders } from '@/lib/api/conversion-warnings';
 import { droppedStreamsHeaders } from '@/lib/api/dropped-streams';
@@ -74,7 +82,12 @@ function payloadLimitProblemResponse(error: unknown, instanceUri: string): NextR
 }
 
 function outerConvertErrorResponse(error: unknown, instanceUri: string): NextResponse {
-  return deadlineErrorResponse(error, instanceUri) ?? payloadLimitProblemResponse(error, instanceUri) ?? serverFaultAnswer();
+  return (
+    queueErrorResponse(error, instanceUri) ??
+    deadlineErrorResponse(error, instanceUri) ??
+    payloadLimitProblemResponse(error, instanceUri) ??
+    serverFaultAnswer()
+  );
 }
 
 /** The answer for an error a conversion threw: its problem type, or the status and code its class declares. */
@@ -170,9 +183,35 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
 
   const caller = auth.user;
   trace.apiKeyId = auth.apiKey?.id;
-  const unit = await reserveConversionUnit(caller);
-  if (!unit.reserved) return refusedUnitResponse(req, unit.refusal, instanceUri);
-  return withReservedUnit(unit.reservationId, (reserved) => convertFile(req, caller, reserved, instanceUri, startTime, trace));
+
+  let idempotencyCtx: IdempotencyContext | undefined;
+  try {
+    const rawIdempotencyKey = req.headers.get('idempotency-key');
+    if (rawIdempotencyKey !== null) {
+      const acquired = await acquireIdempotency(req, caller.id, rawIdempotencyKey, instanceUri);
+      if (acquired.response) return acquired.response;
+      idempotencyCtx = acquired.context;
+    }
+
+    const unit = await reserveConversionUnit(caller);
+    if (!unit.reserved) {
+      return await replyUnderKey(idempotencyCtx, await refusedUnitResponse(req, unit.refusal, instanceUri), instanceUri);
+    }
+    const response = await withReservedUnit(unit.reservationId, (reserved) =>
+      convertFile(req, caller, reserved, {
+        instanceUri,
+        startTime,
+        trace,
+        lockLostSignal: idempotencyCtx?.lockLostSignal,
+      })
+    );
+    return await replyUnderKey(idempotencyCtx, response, instanceUri);
+  } catch (error) {
+    await releaseKey(idempotencyCtx, instanceUri);
+    throw error;
+  } finally {
+    await releaseMultipartForm(req);
+  }
 })));
 
 /**
@@ -209,8 +248,24 @@ function parseWebConvertOptions(
   return { options: parsed.value };
 }
 
+interface ConvertFileMeta {
+  instanceUri: string;
+  startTime: number;
+  trace: ConversionTrace;
+  lockLostSignal?: AbortSignal;
+}
+
+function assertIdempotencyLockHeld(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new RequestAbortedError();
+}
+
 /** Converts the file of an authenticated request whose unit is reserved; the unit is charged only once the conversion succeeded. */
-async function convertFile(req: NextRequest, caller: User, unit: ReservedUnit, instanceUri: string, startTime: number, trace: ConversionTrace): Promise<NextResponse> {
+async function convertFile(
+  req: NextRequest,
+  caller: User,
+  unit: ReservedUnit,
+  { instanceUri, startTime, trace, lockLostSignal }: ConvertFileMeta
+): Promise<NextResponse> {
   // At most five conversions in flight for an anonymous or free caller (the slot is held until the request ends).
   let releaseSlot: (() => void) | undefined;
   try {
@@ -306,8 +361,11 @@ async function convertFile(req: NextRequest, caller: User, unit: ReservedUnit, i
     );
     let result: Awaited<ReturnType<typeof dispatchSyncRouteConversion>>;
     const conversionStartedAt = Date.now();
+    const deadlineRequest = lockLostSignal
+      ? { signal: AbortSignal.any([req.signal, lockLostSignal]) }
+      : req;
     try {
-      result = await runUnderDeadline(req, deadlineMs, (limits) =>
+      result = await runUnderDeadline(deadlineRequest, deadlineMs, (limits) =>
         dispatchSyncRouteConversion({
           inputBuffer,
           sourceFormat: detectedDef.id,
@@ -322,6 +380,8 @@ async function convertFile(req: NextRequest, caller: User, unit: ReservedUnit, i
       trace.cause = error;
       return conversionErrorResponse(error, instanceUri);
     }
+
+    assertIdempotencyLockHeld(lockLostSignal);
 
     // Past the conversion every error is a fault of the server, whatever its words say. The answer is built before the unit is
     // committed, so an answer that cannot be built is not charged.

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { redisKeyStore } from '../api-keys/redis-key-store';
+import { hasConfiguredRedis } from './client-factory';
 
 /**
  * Lightweight Redis leader lock for periodic background sweeps (retention, ended-job cleanup) across
@@ -36,14 +37,18 @@ export async function withRedisLeaderLock(
   const token = crypto.randomUUID();
   const now = Date.now();
   const redis = redisKeyStore.getRedisClient();
-
   const redisStatus = (redis as { status?: string } | null)?.status;
-  if (
-    !redis ||
-    (redisStatus !== undefined && redisStatus !== 'ready') ||
-    typeof (redis as { set?: unknown }).set !== 'function' ||
-    typeof (redis as { eval?: unknown }).eval !== 'function'
-  ) {
+  const redisUsable =
+    redis !== null &&
+    (redisStatus === undefined || redisStatus === 'ready') &&
+    typeof (redis as { set?: unknown }).set === 'function' &&
+    typeof (redis as { eval?: unknown }).eval === 'function';
+
+  if (!redisUsable) {
+    // Fail closed whenever Redis is configured (unless explicitly disabled via setRedisClient(null) in tests) or a non-ready Redis client exists so replicas never split-brain.
+    if (redis !== null || (hasConfiguredRedis() && !redisKeyStore.isRedisExplicitlyDisabled())) {
+      return false;
+    }
     const existing = localSweepLocks.get(lockName);
     if (existing && existing.until > now) return false;
     localSweepLocks.set(lockName, { token, until: now + leaseTtlMs });
@@ -71,15 +76,25 @@ export async function withRedisLeaderLock(
   }
 
   const key = `${redisKeyStore.getPrefix()}sweep_lock:${lockName}`;
-  const acquired = await redis.set(key, token, 'PX', Math.max(1000, Math.floor(leaseTtlMs)), 'NX');
+  const leaseMs = Math.max(1000, Math.floor(leaseTtlMs));
+  let acquired: unknown;
+  try {
+    acquired = await redis.set(key, token, 'PX', leaseMs, 'NX');
+  } catch {
+    return false;
+  }
   if (acquired !== 'OK') {
     return false;
   }
 
   let succeeded = false;
-  const leaseMs = Math.max(1000, Math.floor(leaseTtlMs));
-  const renewRedis: RenewLease = async () =>
-    Number(await redis.eval(RENEW_LOCK_LUA, 1, key, token, String(leaseMs))) === 1;
+  const renewRedis: RenewLease = async () => {
+    try {
+      return Number(await redis.eval(RENEW_LOCK_LUA, 1, key, token, String(leaseMs))) === 1;
+    } catch {
+      return false;
+    }
+  };
   try {
     await task(renewRedis);
     succeeded = true;

@@ -1446,6 +1446,246 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
     }
   });
 
+  it('deduplicates watched file dispatch via deterministic graphId when markFilesSeen fails without double-charging credits', async () => {
+    const owner = await createAccount('watch-dedup');
+    const srcCred = await credentialsVault.store(owner.user.id, {
+      type: 's3',
+      bucket: 'src-dedup',
+      accessKeyId: 'AKIADEDUP1',
+      secretAccessKey: 'secret-dedup-1',
+      region: 'us-east-1',
+    });
+    const destCred = await credentialsVault.store(owner.user.id, {
+      type: 's3',
+      bucket: 'dst-dedup',
+      accessKeyId: 'AKIADEDUP2',
+      secretAccessKey: 'secret-dedup-2',
+      region: 'us-east-1',
+    });
+    const ws = await watchedSourceStore.create(owner.user.id, {
+      name: 'Dedup Watch',
+      enabled: true,
+      seedExisting: false,
+      source: { credentialId: srcCred, prefix: 'in/' },
+      action: { targetFormat: 'json' },
+      destination: { credentialId: destCred, prefix: 'out/' },
+      pollIntervalSeconds: 60,
+    });
+
+    const files = [{ key: 'in/report.csv', size: 120 }];
+    const quotaBefore = await redisKeyStore.getQuotaUsage(owner.user.id);
+    const markSpy = vi.spyOn(watchedSourceStore, 'markFilesSeen').mockRejectedValueOnce(new Error('transient mark failure'));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const firstPoll = await pollWatchedSource(ws.id, owner.user.id, {
+      listFiles: async () => ({ provider: 's3', entries: files }),
+    });
+    expect(firstPoll?.triggeredJobIds).toHaveLength(1);
+    const firstJobId = firstPoll!.triggeredJobIds[0]!;
+    expect(firstJobId).toMatch(/^job_ws_[a-f0-9]{32}$/);
+    const quotaAfterFirst = await redisKeyStore.getQuotaUsage(owner.user.id);
+    expect(quotaAfterFirst.remaining).toBe(quotaBefore.remaining - 1);
+
+    markSpy.mockRestore();
+
+    // Second poll sees the same (key, size) because markFilesSeen failed, but deterministic graphId prevents a duplicate graph or second credit hold.
+    const secondPoll = await pollWatchedSource(ws.id, owner.user.id, {
+      listFiles: async () => ({ provider: 's3', entries: files }),
+    });
+    expect(secondPoll?.triggeredJobIds).toEqual([]);
+    expect(secondPoll?.skipped).toBe(1);
+    const quotaAfterSecond = await redisKeyStore.getQuotaUsage(owner.user.id);
+    expect(quotaAfterSecond.remaining).toBe(quotaAfterFirst.remaining);
+
+    // Changing file size produces a new deterministic graphId and dispatches a new graph.
+    const thirdPoll = await pollWatchedSource(ws.id, owner.user.id, {
+      listFiles: async () => ({ provider: 's3', entries: [{ key: 'in/report.csv', size: 240 }] }),
+    });
+    expect(thirdPoll?.triggeredJobIds).toHaveLength(1);
+    expect(thirdPoll!.triggeredJobIds[0]).not.toBe(firstJobId);
+  });
+
+  it('prevents zombie resurrection and lost updates in Redis CAS when delete or disable races with recordPollOutcome', async () => {
+    const kv = new Map<string, string>();
+    const sets = new Map<string, Set<string>>();
+    const zsets = new Map<string, Map<string, number>>();
+    let hookOnNextCas: (() => void) | null = null;
+
+    const fakeRedis = {
+      status: 'ready',
+      async get(key: string) {
+        return kv.get(key) ?? null;
+      },
+      async zadd(key: string, score: number, member: string) {
+        let z = zsets.get(key);
+        if (!z) {
+          z = new Map();
+          zsets.set(key, z);
+        }
+        z.set(member, score);
+        return 1;
+      },
+      async zrem(key: string, ...members: string[]) {
+        const z = zsets.get(key);
+        if (!z) return 0;
+        let removed = 0;
+        for (const m of members) {
+          if (z.delete(m)) removed += 1;
+        }
+        return removed;
+      },
+      async eval(script: string, numKeys: number, ...rest: string[]) {
+        const keys = rest.slice(0, numKeys);
+        const args = rest.slice(numKeys);
+        if (script.includes('SCARD')) {
+          const [userKey, itemKey] = keys;
+          const [id, payload, maxStr] = args;
+          let s = sets.get(userKey);
+          if (!s) {
+            s = new Set();
+            sets.set(userKey, s);
+          }
+          if (s.size >= Number(maxStr)) return 0;
+          s.add(id);
+          kv.set(itemKey, payload);
+          return 1;
+        }
+        if (script.includes('expectedRaw')) {
+          if (hookOnNextCas) {
+            const fn = hookOnNextCas;
+            hookOnNextCas = null;
+            fn();
+          }
+          const [itemKey] = keys;
+          const [expectedRaw, nextRaw] = args;
+          const current = kv.get(itemKey);
+          if (current === undefined) return -1;
+          if (current !== expectedRaw) return 0;
+          kv.set(itemKey, nextRaw);
+          return 1;
+        }
+        if (script.includes('SREM')) {
+          const [userKey, itemKey, seenKey, orderKey] = keys;
+          const [id] = args;
+          sets.get(userKey)?.delete(id);
+          const existed = kv.delete(itemKey) ? 1 : 0;
+          kv.delete(seenKey);
+          kv.delete(orderKey);
+          return existed;
+        }
+        return 0;
+      },
+    };
+
+    const userId = 'user_cas_race';
+    watchedSourceStore.setRedisClient(fakeRedis as unknown as Redis);
+    try {
+      const created = await watchedSourceStore.create(userId, {
+        name: 'CAS Watch',
+        enabled: true,
+        seedExisting: false,
+        source: { credentialId: 'cred_1', prefix: 'in/' },
+        action: { targetFormat: 'json' },
+        destination: { credentialId: 'cred_2', prefix: 'out/' },
+        pollIntervalSeconds: 60,
+      });
+
+      // 1. Concurrent disable via update() while recordPollOutcome() is between GET and CAS:
+      // CAS retries, merges poll outcome onto the disabled record, and keeps enabled=false & removed from watched:active.
+      const itemKey = `watched:src:{${encodeURIComponent(userId)}}:${created.id}`;
+      hookOnNextCas = () => {
+        const cur = JSON.parse(kv.get(itemKey)!);
+        cur.enabled = false;
+        cur.name = 'Disabled By User';
+        kv.set(itemKey, JSON.stringify(cur));
+      };
+      const outcomeAfterDisable = await watchedSourceStore.recordPollOutcome(created.id, userId, {
+        now: Date.now() + 1000,
+        seeded: true,
+        triggeredAny: true,
+        countAsFailure: false,
+      });
+      expect(outcomeAfterDisable?.enabled).toBe(false);
+      expect(outcomeAfterDisable?.name).toBe('Disabled By User');
+      expect(outcomeAfterDisable?.seeded).toBe(true);
+      expect(zsets.get('watched:active')?.size ?? 0).toBe(0);
+
+      // 2. Concurrent delete() while recordPollOutcome() is between GET and CAS:
+      // CAS sees missing key (-1), returns null, and does NOT resurrect itemKey or watched:active.
+      hookOnNextCas = () => {
+        kv.delete(itemKey);
+        zsets.get('watched:active')?.clear();
+      };
+      const outcomeAfterDelete = await watchedSourceStore.recordPollOutcome(created.id, userId, {
+        now: Date.now() + 2000,
+        seeded: true,
+        triggeredAny: false,
+        countAsFailure: false,
+      });
+      expect(outcomeAfterDelete).toBeNull();
+      expect(kv.has(itemKey)).toBe(false);
+      expect(zsets.get('watched:active')?.size ?? 0).toBe(0);
+    } finally {
+      watchedSourceStore.setRedisClient(null);
+    }
+  });
+
+  it('checks graph ownership before recoverStart so a racing poll cannot cancel another poll graph', async () => {
+    const owner = await createAccount('race-owner');
+    await redisKeyStore.creditPackage(owner.user.id, {
+      transactionId: `tx_race_owner_${crypto.randomUUID()}`,
+      credits: 50,
+      paid: '100',
+      at: Date.now(),
+    });
+    const credA = await storeS3Cred(owner.user.id, 'race-src');
+    const credB = await storeS3Cred(owner.user.id, 'race-dst');
+    const ws = await watchedSourceStore.create(owner.user.id, {
+      name: 'Race Watch',
+      enabled: true,
+      seedExisting: false,
+      source: { credentialId: credA, prefix: 'in/' },
+      action: { targetFormat: 'json' },
+      destination: { credentialId: credB, prefix: 'out/' },
+      pollIntervalSeconds: 60,
+    });
+    const file = { key: 'in/report.csv', size: 123 };
+
+    const first = await pollWatchedSource(ws.id, owner.user.id, {
+      listFiles: async () => ({ provider: 's3', entries: [file] }),
+    });
+    expect(first?.triggeredJobIds).toHaveLength(1);
+    const winningGraphId = first!.triggeredJobIds[0]!;
+
+    // Simulate a racing poll whose pre-check missed the graph (returns null once) and then loses initGraph.
+    const realGetGraphState = graphScheduler.getGraphState.bind(graphScheduler);
+    let getCalls = 0;
+    const getStateSpy = vi.spyOn(graphScheduler, 'getGraphState').mockImplementation(async (gid) => {
+      getCalls += 1;
+      if (gid === winningGraphId && getCalls === 1) return undefined;
+      return realGetGraphState(gid);
+    });
+    const recoverSpy = vi.spyOn(graphScheduler, 'recoverStart');
+    const listSeenSpy = vi.spyOn(watchedSourceStore, 'listSeen').mockResolvedValue(new Map());
+
+    try {
+      const creditsBefore = (await redisKeyStore.getQuotaUsage(owner.user.id)).remaining;
+      const racing = await pollWatchedSource(ws.id, owner.user.id, {
+        listFiles: async () => ({ provider: 's3', entries: [file] }),
+      });
+      expect(racing?.triggeredJobIds).toEqual([]);
+      expect(racing?.skipped).toBe(1);
+      // Ownership check in recover() must short-circuit BEFORE recoverStart so winner's graph is never touched/cancelled.
+      expect(recoverSpy).not.toHaveBeenCalled();
+      expect((await redisKeyStore.getQuotaUsage(owner.user.id)).remaining).toBe(creditsBefore);
+      expect((await realGetGraphState(winningGraphId))?.status).not.toBe('cancelled');
+    } finally {
+      listSeenSpy.mockRestore();
+      recoverSpy.mockRestore();
+      getStateSpy.mockRestore();
+    }
+  });
+
   // skip-ok: mode selection. Executes live Redis Lua/ZSET scripts when REDIS_URL is set.
   it.skipIf(!process.env.REDIS_URL)(
     'executes Lua creation limits, 10000-entry seen eviction, ZRANGEBYSCORE polling, and Redis account erasure',
@@ -1502,6 +1742,30 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
 
         const due = await watchedSourceStore.listDueActiveSources(Date.now() + 1000, 10);
         expect(due.some((entry) => entry.id === ws.id)).toBe(true);
+
+        // Verify CAS Lua update + recordPollOutcome + disable/re-enable in real Redis.
+        const [updatedWs, polledWs] = await Promise.all([
+          watchedSourceStore.update(ws.id, user.id, {
+            name: 'Redis Watch Renamed',
+            enabled: true,
+            seedExisting: true,
+            source: { credentialId: credA, prefix: 'in/' },
+            action: { presetId: p.id },
+            destination: { credentialId: credB, prefix: 'out/' },
+            pollIntervalSeconds: 60,
+          }),
+          watchedSourceStore.recordPollOutcome(ws.id, user.id, {
+            now: Date.now(),
+            seeded: true,
+            triggeredAny: false,
+            countAsFailure: false,
+          }),
+        ]);
+        expect(updatedWs).not.toBeNull();
+        expect(polledWs).not.toBeNull();
+        const latestWs = await watchedSourceStore.get(ws.id, user.id);
+        expect(latestWs?.name).toBe('Redis Watch Renamed');
+        expect(latestWs?.seeded).toBe(true);
 
         const plan = await planAccountErasure(user.id);
         expect(plan?.presetIds).toEqual([p.id]);

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { resetLocalSweepLocksForTests, withRedisLeaderLock } from '../src/lib/redis/leader-lock';
 
@@ -59,5 +59,43 @@ describe('renewing the lease of a leader lock', () => {
     });
     expect(holderRan).toBe(true);
     expect(lost).toBe(false);
+  });
+
+  it('fails closed without running task when Redis is configured or a Redis client is not ready', async () => {
+    let ran = false;
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:6379');
+    const getClientSpy = vi.spyOn(redisKeyStore, 'getRedisClient').mockReturnValue(null);
+    try {
+      const acquiredNoClient = await withRedisLeaderLock(name, LEASE_MS, 0, async () => {
+        ran = true;
+      });
+      expect(acquiredNoClient).toBe(false);
+      expect(ran).toBe(false);
+
+      getClientSpy.mockReturnValue({
+        status: 'reconnecting',
+        set: vi.fn(),
+        eval: vi.fn(),
+      } as never);
+      const acquiredNotReady = await withRedisLeaderLock(name, LEASE_MS, 0, async () => {
+        ran = true;
+      });
+      expect(acquiredNotReady).toBe(false);
+      expect(ran).toBe(false);
+
+      getClientSpy.mockReturnValue({
+        status: 'ready',
+        set: vi.fn().mockRejectedValue(new Error('ETIMEDOUT')),
+        eval: vi.fn(),
+      } as never);
+      const acquiredSetError = await withRedisLeaderLock(name, LEASE_MS, 0, async () => {
+        ran = true;
+      });
+      expect(acquiredSetError).toBe(false);
+      expect(ran).toBe(false);
+    } finally {
+      getClientSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

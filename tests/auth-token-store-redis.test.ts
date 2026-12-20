@@ -3,8 +3,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   AUTH_TOKEN_TTL_SECONDS,
   consumeAuthToken,
+  consumeAuthTokenByHash,
   deleteAuthTokensOfUser,
   issueAuthToken,
+  peekAuthToken,
 } from '../src/lib/auth/auth-email-token-store';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import { createSessionToken, getSessionFromRequest, revokeAllUserSessions, SESSION_COOKIE_NAME } from '../src/lib/auth/session';
@@ -110,6 +112,23 @@ describe.skipIf(!process.env.REDIS_URL)('mailed-link tokens in Redis', () => {
     expect(await consumeAuthToken('verify', verify)).toBeNull();
     const client = redisUserStore.getRedisClient()!;
     expect(await client.keys(`${redisUserStore.getKeyPrefix()}auth_token_user:*:${userId}`)).toEqual([]);
+  });
+
+  it('peeks a verify token without consuming it and consumes via CONSUME_BY_HASH_LUA while guarding pointer ownership', async () => {
+    const { userId, email } = await account();
+    const client = redisUserStore.getRedisClient()!;
+    const token = await issueAuthToken('verify', { userId, email });
+
+    const peeked1 = await peekAuthToken('verify', token);
+    const peeked2 = await peekAuthToken('verify', token);
+    expect(peeked1?.subject).toEqual({ userId, email });
+    expect(peeked2?.subject).toEqual({ userId, email });
+    expect(peeked1?.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(peeked2?.hash).toBe(peeked1!.hash);
+
+    await consumeAuthTokenByHash('verify', peeked1!.hash, userId);
+    expect(await peekAuthToken('verify', token)).toBeNull();
+    expect(await client.exists(`${redisUserStore.getKeyPrefix()}auth_token_user:verify:${userId}`)).toBe(0);
   });
 
   it('ends the sessions of an account the first time they are revoked, as well as the second', async () => {

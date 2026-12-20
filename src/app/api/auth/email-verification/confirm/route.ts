@@ -3,7 +3,7 @@ import { authStoreUnavailableRefusal, codedRefusal, serverFault } from '@/lib/ap
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import { readJsonObject } from '@/lib/api/json-body';
 import { confirmationFields } from '@/lib/auth/email-verified';
-import { consumeAuthToken, isAuthTokenShape } from '@/lib/auth/auth-email-token-store';
+import { consumeAuthTokenByHash, isAuthTokenShape, peekAuthToken } from '@/lib/auth/auth-email-token-store';
 import { authRateLimitRefusal, consumeMailLinkRateLimit, resolveAuthClientIp } from '@/lib/auth/login-rate-limiter';
 import { isAuthMailEnabled } from '@/lib/auth/mail-config';
 import { redisUserStore } from '@/lib/auth/redis-user-store';
@@ -33,15 +33,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const subject = isAuthTokenShape(body.token) ? await consumeAuthToken('verify', body.token) : null;
-    const record = subject ? await redisUserStore.findById(subject.userId) : null;
-    if (!subject || !record || record.email !== subject.email) {
+    const found = isAuthTokenShape(body.token) ? await peekAuthToken('verify', body.token) : null;
+    const record = found ? await redisUserStore.findById(found.subject.userId) : null;
+    if (!found || !record || record.email !== found.subject.email) {
       return refusal(400, 'invalid_token', 'This link is not valid or has expired.');
     }
     // `null` is an account that was erased since the token was made.
-    if (!(await redisUserStore.updateUser(record.id, confirmationFields(record)))) {
+    const updated = await redisUserStore.updateUser(record.id, confirmationFields(record));
+    if (!updated) {
+      await consumeAuthTokenByHash('verify', found.hash, record.id).catch(() => undefined);
       return refusal(400, 'invalid_token', 'This link is not valid or has expired.');
     }
+    // Consume the verification token only after the verified state is persisted so transient 503s remain retryable.
+    await consumeAuthTokenByHash('verify', found.hash, record.id).catch(() => undefined);
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     if (err instanceof AuthStoreUnavailableError) return authStoreUnavailableRefusal(err);

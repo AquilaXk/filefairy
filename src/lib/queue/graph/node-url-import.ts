@@ -52,7 +52,7 @@ export async function importUrlWithinBudget(
   const limitBytes = Math.min(urlImportMaxBytes(), maxFileBytes(plan));
   const deadlineMs = job.opts.timeout ?? tierMaxDeadlineMs(tier);
   const imported = await withLinkImportMeter({ owner, plan, limitBytes, deadlineMs }, (meter) =>
-    importUrlArtifact({ storage, graphId, nodeId, url, headers, signal: job.signal, meter, limitBytes, plan })
+    importUrlArtifact({ storage, graphId, nodeId, url, headers, signal: job.signal, attemptToken: job._attemptToken, meter, limitBytes, plan })
   );
   if ('refusal' in imported) throw new ImportBudgetExceededError(budgetRefusalDetail(imported.refusal, plan));
   return imported.result;
@@ -109,11 +109,12 @@ async function importUrlArtifact(request: {
   url: string;
   headers: Record<string, string> | undefined;
   signal: AbortSignal;
+  attemptToken?: string;
   meter: LinkImportMeter;
   limitBytes: number;
   plan: Plan;
 }): Promise<string> {
-  const { storage, graphId, nodeId, url, headers, signal, meter, limitBytes, plan } = request;
+  const { storage, graphId, nodeId, url, headers, signal, attemptToken, meter, limitBytes, plan } = request;
   assertSafeCustomHeaders(headers);
   const response = await safeFetch(url, { headers, signal });
   if (!response.ok || !response.body) {
@@ -133,10 +134,10 @@ async function importUrlArtifact(request: {
 
   const urlName = path.basename(new URL(url).pathname);
   const filename = sanitizeNodeOutputFilename(urlName && urlName !== '/' ? urlName : `${nodeId}.bin`, `${nodeId}.bin`);
-  const key = nodeOutputKey('intermediate', graphId, nodeId, 0, filename);
+  const key = nodeOutputKey('intermediate', graphId, nodeId, 0, filename, attemptToken);
   const mimeType = response.headers.get('content-type') || 'application/octet-stream';
   try {
-    await storage.saveObjectFromStream(key, limited, { filename, mimeType }, INTERMEDIATE_TTL_MS);
+    await storage.saveObjectFromStream(key, limited, { filename, mimeType }, INTERMEDIATE_TTL_MS, signal);
   } catch (err) {
     throw stopReason() ?? err;
   }

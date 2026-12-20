@@ -580,12 +580,14 @@ async function verifySandboxNodePayload(
 }
 
 const ZIP_MIME_TYPE = 'application/zip';
-const RETAINED_STAMP_SUFFIX = /^\d+_$/;
+const RETAINED_STAMP_SUFFIX = /^\d+_(?:[0-9a-f]+_)?$/;
+const SAFE_ATTEMPT_TOKEN_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 function resolveNodeResultTarget(
   jobData: ConversionJobData,
   jobId: string,
-  finalResult: EngineResult
+  finalResult: EngineResult,
+  attemptToken?: string
 ): { resultKey: string; filename: string } {
   const prefix = jobData.retainedOutputKeyPrefix;
   const expectedOwnerPrefix =
@@ -610,8 +612,9 @@ function resolveNodeResultTarget(
       filename: outFileName,
     };
   }
+  const safeToken = attemptToken && SAFE_ATTEMPT_TOKEN_PATTERN.test(attemptToken) ? attemptToken : undefined;
   return {
-    resultKey: `results/${jobId}/${finalResult.filename}`,
+    resultKey: safeToken ? `results/${jobId}/${safeToken}/${finalResult.filename}` : `results/${jobId}/${finalResult.filename}`,
     filename: finalResult.filename,
   };
 }
@@ -746,7 +749,7 @@ export async function processNodeJob(
 
     // 3. Save the output with the undelivered time as its lifetime: it is deleted soon after its first complete download.
     throwIfAttemptAborted(job.id, attemptSignal, lastProducedResult, intermediateFilePaths);
-    const { resultKey, filename: storedFilename } = resolveNodeResultTarget(job.data, job.id, finalResult);
+    const { resultKey, filename: storedFilename } = resolveNodeResultTarget(job.data, job.id, finalResult, job._attemptToken);
     const { undeliveredTtlMs } = resolveRetentionPolicy();
 
     const written =

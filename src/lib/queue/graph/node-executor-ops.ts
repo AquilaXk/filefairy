@@ -133,6 +133,7 @@ export interface NodeOpRuntime {
   storage: IStorageBackend;
   engine: ConversionEnginePort;
   attemptSignal: AbortSignal;
+  attemptToken?: string;
   fileDurations: number[];
   artifactExtension: (filename: string | undefined, key: string, overrideFormat?: string) => string;
   resolveInputPayload: (stored: StoredObject, engineName: string) => Buffer | VfsPayload;
@@ -197,7 +198,7 @@ export async function runWatermarkNode(
         index,
         runtime.inputArtifacts.length
       );
-      const outKey = nodeOutputKey('intermediate', runtime.graphId, runtime.nodeId, index, outFilename);
+      const outKey = nodeOutputKey('intermediate', runtime.graphId, runtime.nodeId, index, outFilename, runtime.attemptToken);
       const outMimeType =
         stored.mimeType && stored.mimeType !== 'application/octet-stream'
           ? stored.mimeType
@@ -304,7 +305,7 @@ async function runPdfMergeNode(runtime: NodeOpRuntime, node: GraphNode & { op: '
     names: inputNames,
   });
   const outFilename = resolveNodeFilename(node.filename, 'merged.pdf', 'pdf');
-  const outKey = nodeOutputKey('intermediate', runtime.graphId, runtime.nodeId, 0, outFilename);
+  const outKey = nodeOutputKey('intermediate', runtime.graphId, runtime.nodeId, 0, outFilename, runtime.attemptToken);
   await runtime.storage.saveObject(outKey, mergedBuf, registryMimeType('pdf'), outFilename, NODE_INTERMEDIATE_TTL_MS);
   return [outKey];
 }
@@ -378,7 +379,7 @@ async function runTextMergeNode(
     await handle.close();
     handle = undefined;
 
-    const outKey = nodeOutputKey('intermediate', runtime.graphId, runtime.nodeId, 0, outFilename);
+    const outKey = nodeOutputKey('intermediate', runtime.graphId, runtime.nodeId, 0, outFilename, runtime.attemptToken);
     const mimeType = registryMimeType(targetFmt);
     if (typeof runtime.storage.saveObjectFromFile === 'function') {
       await runtime.storage.saveObjectFromFile(
@@ -477,7 +478,7 @@ export async function runArchiveCreateNode(
   }
 
   const outFilename = resolveNodeFilename(node.filename, `bundle.${targetFmt}`, targetFmt);
-  const outKey = nodeOutputKey('intermediate', runtime.graphId, runtime.nodeId, 0, outFilename);
+  const outKey = nodeOutputKey('intermediate', runtime.graphId, runtime.nodeId, 0, outFilename, runtime.attemptToken);
   await runtime.storage.saveObject(outKey, archiveBuf, registryMimeType(targetFmt), outFilename, NODE_INTERMEDIATE_TTL_MS);
   await job.log(`Created archive with ${filesToArchive.length} file(s): ${outKey}`);
   return [outKey];

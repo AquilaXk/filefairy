@@ -30,14 +30,14 @@ import { stripEtagQuotes } from './etag';
 import { assertRegularFile } from './temp-file';
 import { multipartUploadKey, userConversionPrefix } from './key-namespace';
 import { MAX_UPLOAD_ID_LENGTH } from './upload-id';
-import { buildPutOptions, isObjectExpired, isValidContentType, limitFilename, toStoredObjectMetadata } from './object-attributes';
+import { META_UPLOADED_AT, buildPutOptions, isObjectExpired, isValidContentType, limitFilename, toStoredObjectMetadata } from './object-attributes';
 import type {
   IStorageBackend,
   PresignedUrlResult,
   StoredObject,
   UploadSessionInfo,
 } from './types';
-import type { GetObjectResult, ListedUpload, ObjectHead, S3ObjectClient } from './s3-object-client';
+import type { GetObjectResult, ListedPart, ListedUpload, ObjectHead, S3ObjectClient } from './s3-object-client';
 
 /**
  * Job storage on an S3-compatible object store (OCI Object Storage in production): the
@@ -321,12 +321,54 @@ export class RemoteStorageBackend implements IStorageBackend {
     return this.uploadPart(uploadId, partNumber, Buffer.concat(chunks, total));
   }
 
+  private validatedExpectedPartsForRecovery(
+    expectedParts?: { partNumber: number; etag?: string }[]
+  ): Array<{ partNumber: number; etag: string }> | null {
+    if (!Array.isArray(expectedParts) || expectedParts.length === 0) return null;
+    const seen = new Set<number>();
+    const normalized: Array<{ partNumber: number; etag: string }> = [];
+    for (const part of expectedParts) {
+      if (
+        !Number.isInteger(part?.partNumber) ||
+        part.partNumber < 1 ||
+        part.partNumber > S3_MAX_PARTS ||
+        seen.has(part.partNumber) ||
+        typeof part.etag !== 'string' ||
+        part.etag.length === 0
+      ) {
+        return null;
+      }
+      seen.add(part.partNumber);
+      normalized.push({ partNumber: part.partNumber, etag: part.etag });
+    }
+    normalized.sort((a, b) => a.partNumber - b.partNumber);
+    return normalized;
+  }
+
   async completeMultipartUpload(
     uploadId: string,
     expectedParts?: { partNumber: number; etag?: string }[]
   ): Promise<MultipartUploadComplete> {
     const session = this.requireSession(uploadId);
-    const listed = await this.client.listParts(session.k, session.u);
+    let listed: ListedPart[];
+    try {
+      listed = await this.client.listParts(session.k, session.u);
+    } catch (err) {
+      const recoveryParts =
+        err instanceof StorageServiceError && err.code === NO_SUCH_UPLOAD_CODE
+          ? this.validatedExpectedPartsForRecovery(expectedParts)
+          : null;
+      if (recoveryParts) {
+        const recoveredEtag = await this.recoverLostCompletion(session.k, recoveryParts, session.t, err);
+        return {
+          location: `/api/storage/file/${encodeURIComponent(session.k)}`,
+          key: session.k,
+          size: session.t,
+          etag: `"${recoveredEtag}"`,
+        };
+      }
+      throw err;
+    }
     if (listed.length === 0) {
       throw new StorageInputError(`Cannot complete empty multipart upload session: ${uploadId}`, this.providerName);
     }
@@ -516,7 +558,7 @@ export class RemoteStorageBackend implements IStorageBackend {
     );
   }
 
-  /** Uploads the regular file at `filePath`; an attempt aborted before the upload starts uploads nothing. */
+  /** Uploads the regular file at `filePath`; an aborted signal stops the upload stream before completion. */
   async saveObjectFromFile(
     key: string,
     filePath: string,
@@ -528,15 +570,26 @@ export class RemoteStorageBackend implements IStorageBackend {
     await assertRegularFile(filePath);
     signal?.throwIfAborted();
     const { size } = await fs.promises.stat(filePath);
-    return this.saveObjectFromStream(key, fs.createReadStream(filePath), { filename, mimeType, size }, ttlMs);
+    const fileStream = fs.createReadStream(filePath);
+    const onAbort = () => {
+      if (!fileStream.destroyed) fileStream.destroy();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      return await this.saveObjectFromStream(key, fileStream, { filename, mimeType, size }, ttlMs, signal);
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
   }
 
   async saveObjectFromStream(
     key: string,
     stream: NodeJS.ReadableStream,
     meta: { filename: string; mimeType: string; size?: number },
-    ttlMs: number = REMOTE_DEFAULT_OBJECT_TTL_MS
+    ttlMs: number = REMOTE_DEFAULT_OBJECT_TTL_MS,
+    signal?: AbortSignal
   ): Promise<StoredObject> {
+    signal?.throwIfAborted();
     const now = Date.now();
     const options = buildPutOptions(
       this.providerName,
@@ -544,11 +597,26 @@ export class RemoteStorageBackend implements IStorageBackend {
       { contentType: meta.mimeType, filename: meta.filename, ttlSeconds: Math.ceil(ttlMs / MS_PER_SECOND) },
       now
     );
-    const result = await this.client.putStream(key, stream, { ...options, size: meta.size });
+    const result = await this.client.putStream(key, stream, { ...options, size: meta.size, signal });
     return this.toStoredObject(
       { key, size: result.size, etag: result.etag, contentType: meta.mimeType, lastModified: new Date(now), metadata: options.metadata ?? {} },
       {}
     );
+  }
+
+  /** Removes `key` only while its stored ETag and upload timestamp still match `written`. */
+  async deleteObjectIfUnchanged(
+    key: string,
+    written: Pick<StoredObject, 'etag' | 'uploadedAt'>
+  ): Promise<boolean> {
+    const head = await this.client.headObject(key).catch(() => null);
+    if (!head) return false;
+    if (stripEtagQuotes(head.etag) !== stripEtagQuotes(written.etag)) return false;
+    const storedUploadedAt = head.metadata[META_UPLOADED_AT];
+    if (storedUploadedAt !== undefined && Number(storedUploadedAt) !== written.uploadedAt) {
+      return false;
+    }
+    return this.client.deleteObject(key);
   }
 
   /** Metadata of a live (not expired) object, or undefined. */

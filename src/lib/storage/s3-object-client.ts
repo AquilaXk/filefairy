@@ -218,6 +218,8 @@ interface S3Request {
   streamBody?: boolean;
   /** Read the XML answer (an `<Error>` inside a 2xx is a failure) and return its text. */
   readBody?: boolean;
+  /** Optional caller abort signal that cancels the in-flight HTTP upload/request immediately. */
+  signal?: AbortSignal;
 }
 
 interface RequestDeadlines {
@@ -450,13 +452,21 @@ export class S3ObjectClient {
     });
   }
 
-  private startDeadlines(): RequestDeadlines {
+  private startDeadlines(callerSignal?: AbortSignal): RequestDeadlines {
     const controller = new AbortController();
     let timedOutAfterMs: number | undefined;
     const abortAfter = (ms: number) => () => {
       timedOutAfterMs ??= ms;
       controller.abort();
     };
+    const onCallerAbort = () => {
+      controller.abort(callerSignal?.reason);
+    };
+    if (callerSignal?.aborted) {
+      controller.abort(callerSignal.reason);
+    } else if (callerSignal) {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
     const onInactive = abortAfter(this.requestTimeoutMs);
     let timer = setTimeout(onInactive, this.requestTimeoutMs);
     const ceiling = setTimeout(abortAfter(this.maxRequestDurationMs), this.maxRequestDurationMs);
@@ -469,6 +479,7 @@ export class S3ObjectClient {
       clear: () => {
         clearTimeout(timer);
         clearTimeout(ceiling);
+        callerSignal?.removeEventListener('abort', onCallerAbort);
       },
       signal: controller.signal,
       timedOutAfterMs: () => timedOutAfterMs,
@@ -568,8 +579,9 @@ export class S3ObjectClient {
     request: S3Request,
     address: { origin: string; path: string }
   ): Promise<{ ok: S3Response } | { error: StorageAdapterError }> {
+    request.signal?.throwIfAborted();
     const signed = this.sign(request, address);
-    const deadlines = this.startDeadlines();
+    const deadlines = this.startDeadlines(request.signal);
     let res: Response;
     try {
       res = (await undiciFetch(signed.url, {
@@ -582,6 +594,9 @@ export class S3ObjectClient {
       } as UndiciRequestInit)) as unknown as Response;
     } catch (err) {
       deadlines.clear();
+      if (request.signal?.aborted) {
+        request.signal.throwIfAborted();
+      }
       return { error: this.mapTransportError(err, deadlines.timedOutAfterMs()) };
     }
 
@@ -594,6 +609,9 @@ export class S3ObjectClient {
       }
       return outcome;
     } catch (err) {
+      if (request.signal?.aborted) {
+        request.signal.throwIfAborted();
+      }
       return { error: this.mapTransportError(err, deadlines.timedOutAfterMs()) };
     } finally {
       if (!handedOver) deadlines.clear();
@@ -620,8 +638,10 @@ export class S3ObjectClient {
     const address = this.address(request.key);
     let lastError: StorageAdapterError | null = null;
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
+      request.signal?.throwIfAborted();
       if (attempt > 1) {
         await sleep(this.retryDelay(attempt - 1));
+        request.signal?.throwIfAborted();
       }
       const outcome = await this.attemptOnce(request, address);
       if ('ok' in outcome) {
@@ -828,21 +848,26 @@ export class S3ObjectClient {
   async putStream(
     key: string,
     stream: NodeJS.ReadableStream | ReadableStream<Uint8Array>,
-    options: PutObjectOptions & { size?: number } = {}
+    options: PutObjectOptions & { size?: number; signal?: AbortSignal } = {}
   ): Promise<PutObjectResult> {
     this.assertKey(key);
     const contentType = options.contentType || DEFAULT_CONTENT_TYPE;
     const size = options.size;
+    const signal = options.signal;
     if (size !== undefined && (!Number.isSafeInteger(size) || size < 0)) {
       throw new StorageInputError(`Invalid upload size: ${size}`, this.providerName);
     }
     const source = toNodeReadable(stream);
+    if (signal?.aborted) {
+      if (!source.destroyed) source.destroy();
+      signal.throwIfAborted();
+    }
     const metadata = this.metadataHeaders(options.metadata);
 
     if (size !== undefined && size <= this.partSizeBytes) {
-      return this.putSizedStream(key, source, size, contentType, metadata);
+      return this.putSizedStream(key, source, size, contentType, metadata, signal);
     }
-    return this.putChunkedStream(key, source, contentType, metadata, this.partSizeFor(size));
+    return this.putChunkedStream(key, source, contentType, metadata, this.partSizeFor(size), signal);
   }
 
   /** Part size that keeps an upload of `size` bytes within 10,000 parts. */
@@ -861,7 +886,8 @@ export class S3ObjectClient {
     source: Readable,
     size: number,
     contentType: string,
-    metadata: Record<string, string>
+    metadata: Record<string, string>,
+    signal?: AbortSignal
   ): Promise<PutObjectResult> {
     const { res } = await this.send({
       method: 'PUT',
@@ -870,6 +896,7 @@ export class S3ObjectClient {
       body: size === 0 ? Buffer.alloc(0) : source,
       payloadHash: UNSIGNED_PAYLOAD,
       replayable: false,
+      signal,
     });
     if (size === 0) source.resume();
     return { size, etag: stripQuotes(res.headers.get('etag')) ?? '', contentType };
@@ -880,20 +907,27 @@ export class S3ObjectClient {
     source: Readable,
     contentType: string,
     metadata: Record<string, string>,
-    partSize: number
+    partSize: number,
+    signal?: AbortSignal
   ): Promise<PutObjectResult> {
     const chunks = readChunks(source, partSize);
     try {
+      signal?.throwIfAborted();
       const first = await chunks.next();
+      signal?.throwIfAborted();
       if (first.done) {
-        return await this.sendBufferWithMetadata(key, Buffer.alloc(0), contentType, metadata);
+        return await this.sendBufferWithMetadata(key, Buffer.alloc(0), contentType, metadata, signal);
       }
       const second = await chunks.next();
+      signal?.throwIfAborted();
       if (second.done) {
-        return await this.sendBufferWithMetadata(key, first.value, contentType, metadata);
+        return await this.sendBufferWithMetadata(key, first.value, contentType, metadata, signal);
       }
-      return await this.multipartFromChunks(key, contentType, metadata, [first.value, second.value], chunks);
+      return await this.multipartFromChunks(key, contentType, metadata, [first.value, second.value], chunks, signal);
     } catch (err) {
+      if (signal?.aborted) {
+        signal.throwIfAborted();
+      }
       throw wrapSourceError(err, this.providerName);
     } finally {
       await chunks.return(undefined);
@@ -904,7 +938,8 @@ export class S3ObjectClient {
     key: string,
     body: Buffer,
     contentType: string,
-    metadata: Record<string, string>
+    metadata: Record<string, string>,
+    signal?: AbortSignal
   ): Promise<PutObjectResult> {
     const { res } = await this.send({
       method: 'PUT',
@@ -913,6 +948,7 @@ export class S3ObjectClient {
       body,
       payloadHash: sha256Hex(body),
       replayable: true,
+      signal,
     });
     return { size: body.length, etag: stripQuotes(res.headers.get('etag')) ?? '', contentType };
   }
@@ -922,18 +958,21 @@ export class S3ObjectClient {
     contentType: string,
     metadata: Record<string, string>,
     initialParts: Buffer[],
-    rest: AsyncGenerator<Buffer>
+    rest: AsyncGenerator<Buffer>,
+    signal?: AbortSignal
   ): Promise<PutObjectResult> {
-    const uploadId = await this.createMultipartUploadRaw(key, contentType, metadata);
+    signal?.throwIfAborted();
+    const uploadId = await this.createMultipartUploadRaw(key, contentType, metadata, signal);
     const parts: MultipartPartRef[] = [];
     let total = 0;
     try {
       const upload = async (body: Buffer): Promise<void> => {
+        signal?.throwIfAborted();
         const partNumber = parts.length + 1;
         if (partNumber > S3_MAX_PARTS) {
           throw new StorageInputError(`Upload exceeds ${S3_MAX_PARTS} parts`, this.providerName);
         }
-        const { etag } = await this.uploadPart(key, uploadId, partNumber, body);
+        const { etag } = await this.uploadPart(key, uploadId, partNumber, body, undefined, signal);
         parts.push({ partNumber, etag });
         total += body.length;
       };
@@ -945,13 +984,21 @@ export class S3ObjectClient {
       }
     } catch (err) {
       await this.abortMultipartUpload(key, uploadId).catch(() => undefined);
+      if (signal?.aborted) {
+        signal.throwIfAborted();
+      }
       throw wrapSourceError(err, this.providerName);
     }
 
     try {
-      const { etag } = await this.completeMultipartUpload(key, uploadId, parts);
+      signal?.throwIfAborted();
+      const { etag } = await this.completeMultipartUpload(key, uploadId, parts, signal);
       return { size: total, etag, contentType };
     } catch (err) {
+      if (signal?.aborted) {
+        await this.abortMultipartUpload(key, uploadId).catch(() => undefined);
+        signal.throwIfAborted();
+      }
       if (isAmbiguousCompletion(err)) {
         const verifiedEtag = await this.verifyCompletion(
           key,
@@ -1149,7 +1196,8 @@ export class S3ObjectClient {
   private async createMultipartUploadRaw(
     key: string,
     contentType: string,
-    metadata: Record<string, string>
+    metadata: Record<string, string>,
+    signal?: AbortSignal
   ): Promise<string> {
     const { text } = await this.send({
       method: 'POST',
@@ -1160,6 +1208,7 @@ export class S3ObjectClient {
       // Not idempotent: a replay could open a second, orphaned upload.
       replayable: false,
       readBody: true,
+      signal,
     });
     const uploadId = text ? readXmlElement(text, 'UploadId') : undefined;
     if (!uploadId) {
@@ -1179,7 +1228,8 @@ export class S3ObjectClient {
     uploadId: string,
     partNumber: number,
     body: Buffer | NodeJS.ReadableStream,
-    contentLength?: number
+    contentLength?: number,
+    signal?: AbortSignal
   ): Promise<{ etag: string }> {
     this.assertKey(key);
     this.assertUploadId(uploadId);
@@ -1203,6 +1253,7 @@ export class S3ObjectClient {
       body: isBuffer ? body : toNodeReadable(body as NodeJS.ReadableStream),
       payloadHash: isBuffer ? sha256Hex(body) : UNSIGNED_PAYLOAD,
       replayable: isBuffer,
+      signal,
     });
     const etag = res.headers.get('etag');
     if (!etag) {
@@ -1266,7 +1317,8 @@ export class S3ObjectClient {
   async completeMultipartUpload(
     key: string,
     uploadId: string,
-    parts: readonly MultipartPartRef[]
+    parts: readonly MultipartPartRef[],
+    signal?: AbortSignal
   ): Promise<{ etag: string }> {
     this.assertKey(key);
     this.assertUploadId(uploadId);
@@ -1298,6 +1350,7 @@ export class S3ObjectClient {
       headers: { 'content-type': 'application/xml' },
       body,
       payloadHash: sha256Hex(body),
+      signal,
       replayable: true,
       readBody: true,
     });

@@ -244,7 +244,7 @@ describe.skipIf(!REDIS_URL)('distributed upload part admission in real Redis Lua
     expect(await admin.hget(inflightKey, '1')).toBeNull();
     expect(await admin.hget(committedKey, '1')).toBeNull();
 
-    // Token-ownership guard in SETTLE_REMOTE_PART_LUA: if another replica overwrote inflight, our settle must not delete it.
+    // Token-ownership guard in SETTLE_REMOTE_PART_LUA: if another replica overwrote inflight, our settle must neither delete it nor overwrite committed bytes.
     const hijackedLock = `newer-replica-token:${2 * MIB}:${Date.now() + 60_000}`;
     const hijackedStore = remoteStore([], async () => {
       await admin.hset(inflightKey, '2', hijackedLock);
@@ -264,7 +264,7 @@ describe.skipIf(!REDIS_URL)('distributed upload part admission in real Redis Lua
       emptyBody()
     );
     expect(await admin.hget(inflightKey, '2')).toBe(hijackedLock);
-    expect(await admin.hget(committedKey, '2')).toBe(String(2 * MIB));
+    expect(await admin.hget(committedKey, '2')).toBeNull();
   });
 
   it('deletes both Redis hash keys when forgetUploadParts is called with a ready shared Redis client', async () => {

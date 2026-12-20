@@ -142,6 +142,7 @@ export class RedisKeyStore extends KeyStore {
   private redisLedger: { client: Redis; ledger: RedisReservationLedger } | undefined;
   private readonly keyPrefix: string;
   private redisClient: Redis | null = null;
+  private explicitInMemoryOverride = false;
   /** The history of converted files in Redis, made once for the client it was made with. */
   private fileHistoryOf: { client: Redis; history: RedisUserFileHistory } | undefined;
   private nextTokenBucketSweepAt = 0;
@@ -207,8 +208,14 @@ export class RedisKeyStore extends KeyStore {
 
   public setRedisClient(client: Redis | null): void {
     this.redisClient = client;
+    this.explicitInMemoryOverride = client === null;
     this.clearStandingCache();
     this.lastUsedWriteAt.clear();
+  }
+
+  /** True only when a caller (tests) explicitly called `setRedisClient(null)` to run in process memory. */
+  public isRedisExplicitlyDisabled(): boolean {
+    return this.explicitInMemoryOverride;
   }
 
   public getPrefix(): string {

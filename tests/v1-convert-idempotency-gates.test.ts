@@ -439,6 +439,65 @@ describe.each([
     expect(res2.status).toBe(200);
     expect(res2.headers.get('idempotent-replayed')).toBeNull();
   });
+
+  it('re-checks idempotency store before refusing with 429 when a concurrent duplicate took the last slot', async () => {
+    const key = trackKey(`toctou-slot-${Date.now()}`);
+    const scopedKey = buildScopedKey(userId, ROUTE_URI, key);
+
+    // Fill all free-tier concurrency slots so acquireSyncSlot rejects the second request.
+    const heldSlots: ConversionSlot[] = [];
+    for (let i = 0; i < DEFAULT_FREE_CONCURRENCY; i++) {
+      const slot = await acquireSyncSlot(userId, 'free');
+      expect(slot.granted).toBe(true);
+      heldSlots.push(slot);
+    }
+
+    // Simulate Request 2 seeing null on the initial hasExistingIdempotencyRecord check,
+    // then Request 1 inserting an in_flight record before Request 2's acquireSyncSlot fails.
+    const origGetRecord = store.getRecord!.bind(store);
+    let getCount = 0;
+    const { contentType, bytes } = await serializeCsvForm(CSV_A);
+    const form = new FormData();
+    form.append('file', new File([new Uint8Array(CSV_A)], 'scores.csv', { type: 'text/csv' }));
+    form.append('targetFormat', 'json');
+    const fileSha = crypto.createHash('sha256').update(CSV_A).digest('hex');
+    const fp = computeFingerprint(
+      'POST',
+      ROUTE_URI,
+      { _file: { name: 'scores.csv', type: 'text/csv', size: CSV_A.length }, targetFormat: 'json' },
+      fileSha,
+      false
+    );
+    const spy = vi.spyOn(store, 'getRecord').mockImplementation(async (k: string) => {
+      getCount += 1;
+      if (getCount === 1) {
+        // After first miss, peer request acquires the key.
+        await store.acquire(scopedKey, fp, 60_000, 'peer-tok');
+        return null;
+      }
+      return origGetRecord(k);
+    });
+
+    try {
+      const req = new NextRequest(ROUTE_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKeySecret}`,
+          'Content-Type': contentType,
+          'Idempotency-Key': key,
+        },
+        body: bytes,
+      });
+      const res = await v1ConvertPost(req);
+      expect(res.status).toBe(409);
+      expect(res.headers.get('retry-after')).toBe('1');
+    } finally {
+      spy.mockRestore();
+      for (const s of heldSlots) {
+        if (s.granted) s.release();
+      }
+    }
+  });
 });
 
 describe('idempotency header and record helpers', () => {

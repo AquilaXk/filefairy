@@ -52,7 +52,11 @@ export async function processQueuedCaptureJob(
     throw new JobCancelledError('Website capture job cancelled before storing result.');
   }
 
-  const resultKey = `results/${job.id}/${captured.filename}`;
+  const safeToken =
+    job._attemptToken && /^[a-zA-Z0-9_-]{1,64}$/.test(job._attemptToken) ? job._attemptToken : undefined;
+  const resultKey = safeToken
+    ? `results/${job.id}/${safeToken}/${captured.filename}`
+    : `results/${job.id}/${captured.filename}`;
   await saveRetainedResult(rootStorage, resultKey, captured.buffer, captured.mimeType, captured.filename);
 
   if (attemptSignal?.aborted) {

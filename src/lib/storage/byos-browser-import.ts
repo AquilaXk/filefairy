@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { NextResponse } from 'next/server';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { deadlineErrorResponse } from '@/lib/api/sync-deadline';
 import { JobTimeoutError, RequestAbortedError } from '@/lib/types';
 import {
@@ -257,6 +258,8 @@ export async function openBoundedNodeWebStream(
 
 /** Maps customer storage adapter errors to clean RFC 9457 Problem Details responses without leaking secrets. */
 export function byosErrorResponse(error: unknown, instanceUri: string): NextResponse {
+  const queue = queueErrorResponse(error, instanceUri);
+  if (queue) return queue;
   const deadline = deadlineErrorResponse(error, instanceUri);
   if (deadline) return deadline;
   if (error instanceof StorageSizeLimitError) {

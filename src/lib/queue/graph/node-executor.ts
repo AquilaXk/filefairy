@@ -161,7 +161,7 @@ async function describePrimaryOutput(
 }
 
 async function processIntermediatePdfArtifacts(
-  target: { graphId: string; nodeId: string; requestedFilename?: string },
+  target: { graphId: string; nodeId: string; requestedFilename?: string; attemptToken?: string },
   inputKeys: string[],
   storage: IStorageBackend,
   attemptSignal: AbortSignal,
@@ -183,7 +183,7 @@ async function processIntermediatePdfArtifacts(
     );
     return saveIntermediateNodeOutput(
       storage,
-      { graphId: target.graphId, nodeId: target.nodeId, index },
+      { graphId: target.graphId, nodeId: target.nodeId, index, attemptToken: target.attemptToken },
       {
         buffer: transformedBuf,
         mimeType: registryMimeType('pdf'),
@@ -203,11 +203,11 @@ interface PdfNodeOutput {
 
 async function saveIntermediateNodeOutput(
   storage: IStorageBackend,
-  location: { graphId: string; nodeId: string; index: number },
+  location: { graphId: string; nodeId: string; index: number; attemptToken?: string },
   artifact: { buffer: Buffer; mimeType: string; filename: string; fallbackFilename: string }
 ): Promise<string> {
   const safeName = sanitizeNodeOutputFilename(artifact.filename, artifact.fallbackFilename);
-  const outKey = nodeOutputKey('intermediate', location.graphId, location.nodeId, location.index, safeName);
+  const outKey = nodeOutputKey('intermediate', location.graphId, location.nodeId, location.index, safeName, location.attemptToken);
   await storage.saveObject(outKey, artifact.buffer, artifact.mimeType, safeName, INTERMEDIATE_TTL_MS);
   return outKey;
 }
@@ -220,6 +220,7 @@ interface NodeContext {
   storage: IStorageBackend;
   engine: ConversionEnginePort;
   attemptSignal: AbortSignal;
+  attemptToken?: string;
   fileDurations?: number[];
   warnings: string[];
 }
@@ -243,14 +244,14 @@ function discardEngineOutputFile(filePath: string | undefined, keptPath?: string
 
 async function saveIntermediateEngineOutput(
   storage: IStorageBackend,
-  location: { graphId: string; nodeId: string; index: number },
+  location: { graphId: string; nodeId: string; index: number; attemptToken?: string },
   convRes: EngineResult,
   spec: { mimeTypeOverride?: string; outputFilenameOverride?: string; fallbackFilename: string },
   signal: AbortSignal
 ): Promise<string> {
   const mimeType = spec.mimeTypeOverride ?? convRes.mimeType;
   const safeName = sanitizeNodeOutputFilename(spec.outputFilenameOverride ?? convRes.filename, spec.fallbackFilename);
-  const outKey = nodeOutputKey('intermediate', location.graphId, location.nodeId, location.index, safeName);
+  const outKey = nodeOutputKey('intermediate', location.graphId, location.nodeId, location.index, safeName, location.attemptToken);
   let keptPath: string | undefined;
   try {
     if (convRes.filePath && fs.existsSync(convRes.filePath) && typeof storage.saveObjectFromFile === 'function') {
@@ -322,7 +323,7 @@ async function convertGraphNodeInputs(
       keys.push(
         await saveIntermediateEngineOutput(
           context.storage,
-          { graphId: context.graphId, nodeId: context.nodeId, index },
+          { graphId: context.graphId, nodeId: context.nodeId, index, attemptToken: context.attemptToken },
           convRes,
           { ...spec, ...(resolvedFilename ? { outputFilenameOverride: resolvedFilename } : {}) },
           context.attemptSignal
@@ -393,7 +394,7 @@ async function runCaptureNode(context: NodeContext, node: GraphNode & { op: 'cap
   return [
     await saveIntermediateNodeOutput(
       context.storage,
-      { graphId: context.graphId, nodeId: context.nodeId, index: 0 },
+      { graphId: context.graphId, nodeId: context.nodeId, index: 0, attemptToken: context.attemptToken },
       { buffer: result.buffer, mimeType: result.mimeType, filename: outFilename, fallbackFilename: `capture.${node.targetFormat}` }
     ),
   ];
@@ -407,7 +408,7 @@ async function runMetadataNode(context: NodeContext, node: { filename?: string }
   const stored = await requireStoredInput(context.storage, inputKey);
   const report = await readMetadata(stored.buffer, stored.filename || path.basename(inputKey), context.attemptSignal);
   const outFilename = resolveNodeFilename(node.filename, 'metadata.json', 'json');
-  const outKey = nodeOutputKey('intermediate', context.graphId, context.nodeId, 0, outFilename);
+  const outKey = nodeOutputKey('intermediate', context.graphId, context.nodeId, 0, outFilename, context.attemptToken);
   await context.storage.saveObject(outKey, Buffer.from(JSON.stringify(report, null, 2), 'utf-8'), registryMimeType('json'), outFilename, INTERMEDIATE_TTL_MS);
   return [outKey];
 }
@@ -427,7 +428,7 @@ async function runMetadataWriteNode(context: NodeContext, node: { options?: Conv
     keys.push(
       await saveIntermediateNodeOutput(
         context.storage,
-        { graphId: context.graphId, nodeId: context.nodeId, index },
+        { graphId: context.graphId, nodeId: context.nodeId, index, attemptToken: context.attemptToken },
         { buffer: written.buffer, mimeType: written.mimeType, filename: outFilename, fallbackFilename: 'metadata-written' }
       )
     );
@@ -443,7 +444,7 @@ async function runPdfSignNode(
   assertHasInputs(context, 'pdf.sign');
   const signOpts = pickPdfOpOptions(node.options, 'sign') as NonNullable<ConversionOptions['sign']>;
   const processedKeys = await processIntermediatePdfArtifacts(
-    { graphId: context.graphId, nodeId: context.nodeId, requestedFilename: node.filename },
+    { graphId: context.graphId, nodeId: context.nodeId, requestedFilename: node.filename, attemptToken: context.attemptToken },
     context.inputArtifacts,
     context.storage,
     context.attemptSignal,
@@ -461,7 +462,7 @@ async function runPdfRedactNode(
   assertHasInputs(context, 'pdf.redact');
   const redactOpts = pickPdfOpOptions(node.options, 'redact') as NonNullable<ConversionOptions['redact']>;
   const processedKeys = await processIntermediatePdfArtifacts(
-    { graphId: context.graphId, nodeId: context.nodeId, requestedFilename: node.filename },
+    { graphId: context.graphId, nodeId: context.nodeId, requestedFilename: node.filename, attemptToken: context.attemptToken },
     context.inputArtifacts,
     context.storage,
     context.attemptSignal,
@@ -485,8 +486,7 @@ const NODE_RUNNERS: Readonly<Record<string, NodeRunner>> = {
 
 /** Like processIntermediatePdfArtifacts for a node that names its own output file. */
 async function processIntermediatePdfParts(
-  graphId: string,
-  nodeId: string,
+  target: { graphId: string; nodeId: string; attemptToken?: string },
   inputKeys: string[],
   storage: IStorageBackend,
   attemptSignal: AbortSignal,
@@ -502,7 +502,7 @@ async function processIntermediatePdfParts(
     const output = await transformFn(stored.buffer, safeInputName);
     return saveIntermediateNodeOutput(
       storage,
-      { graphId, nodeId, index },
+      { graphId: target.graphId, nodeId: target.nodeId, index, attemptToken: target.attemptToken },
       {
         buffer: output.buffer,
         mimeType: registryMimeType(output.formatId),
@@ -795,7 +795,7 @@ async function runOptimizeNode(
         index,
         context.inputArtifacts.length
       );
-      const outKey = nodeOutputKey('intermediate', context.graphId, context.nodeId, index, outFilename);
+      const outKey = nodeOutputKey('intermediate', context.graphId, context.nodeId, index, outFilename, context.attemptToken);
       if (gained || keepModified) {
         await context.storage.saveObject(outKey, optRes.buffer, stored.mimeType, outFilename, INTERMEDIATE_TTL_MS);
       } else if (stored.filePath && fs.existsSync(stored.filePath) && typeof context.storage.saveObjectFromFile === 'function') {
@@ -829,7 +829,7 @@ export interface ProcessGraphNodeRuntimeOptions {
 
 async function runInlineImportNode(
   storage: IStorageBackend,
-  job: Pick<Job<ConversionJobData, ConversionJobResult>, 'log'> & { data: ConversionJobData },
+  job: Pick<Job<ConversionJobData, ConversionJobResult>, 'log' | '_attemptToken'> & { data: ConversionJobData },
   params: { graphId: string; nodeId: string; op: 'import.base64' | 'import.raw'; file: unknown; filename?: string }
 ): Promise<string[]> {
   const buffer = decodeInlineImportBuffer(params.nodeId, params.op, params.file);
@@ -837,7 +837,7 @@ async function runInlineImportNode(
     await assertSandboxBufferAllowed(job.data.userId, buffer);
   }
   const safeFilename = sanitizeNodeOutputFilename(params.filename || '', 'input.bin');
-  const outKey = nodeOutputKey('intermediate', params.graphId, params.nodeId, 0, safeFilename);
+  const outKey = nodeOutputKey('intermediate', params.graphId, params.nodeId, 0, safeFilename, job._attemptToken);
   const mimeType = lookupRegistryMimeTypeOfFilename(safeFilename) ?? NO_OUTPUT_MIME_TYPE;
   await storage.saveObject(outKey, buffer, mimeType, safeFilename, INTERMEDIATE_TTL_MS);
   await job.log(
@@ -854,13 +854,13 @@ async function runPdfPostprocessNode(
   node: GraphNode,
   job: Pick<Job<ConversionJobData, ConversionJobResult>, 'log'>
 ): Promise<string[] | null> {
-  const { graphId, nodeId, inputArtifacts, storage, attemptSignal } = context;
+  const { graphId, nodeId, inputArtifacts, storage, attemptSignal, attemptToken } = context;
   switch (node.op) {
     case 'pdf.watermark': {
       assertHasInputs(context, node.op);
       const watermarkOpts = (node.options?.watermark || node.options || {}) as PdfWatermarkOpts;
       const keys = await processIntermediatePdfArtifacts(
-        { graphId, nodeId, requestedFilename: node.filename },
+        { graphId, nodeId, requestedFilename: node.filename, attemptToken },
         inputArtifacts,
         storage,
         attemptSignal,
@@ -873,7 +873,7 @@ async function runPdfPostprocessNode(
       assertHasInputs(context, node.op);
       const protectOpts = (node.options?.protect || node.options || {}) as PdfProtectOpts;
       const keys = await processIntermediatePdfArtifacts(
-        { graphId, nodeId, requestedFilename: node.filename },
+        { graphId, nodeId, requestedFilename: node.filename, attemptToken },
         inputArtifacts,
         storage,
         attemptSignal,
@@ -885,7 +885,7 @@ async function runPdfPostprocessNode(
     case 'pdf.unlock': {
       assertHasInputs(context, node.op);
       const keys = await processIntermediatePdfArtifacts(
-        { graphId, nodeId, requestedFilename: node.filename },
+        { graphId, nodeId, requestedFilename: node.filename, attemptToken },
         inputArtifacts,
         storage,
         attemptSignal,
@@ -896,7 +896,7 @@ async function runPdfPostprocessNode(
     }
     case 'pdf.split-pages': {
       assertHasInputs(context, node.op);
-      const keys = await processIntermediatePdfParts(graphId, nodeId, inputArtifacts, storage, attemptSignal, async (buf, inputFilename) => {
+      const keys = await processIntermediatePdfParts({ graphId, nodeId, attemptToken }, inputArtifacts, storage, attemptSignal, async (buf, inputFilename) => {
         const baseName = path.basename(inputFilename, path.extname(inputFilename));
         return {
           buffer: await splitPdfPages(buf, node.options?.split, pdfAccessOf(node.options, attemptSignal), baseName),
@@ -927,7 +927,7 @@ async function runPdfPostprocessNode(
         }
       };
       const keys = await processIntermediatePdfArtifacts(
-        { graphId, nodeId, requestedFilename: node.filename },
+        { graphId, nodeId, requestedFilename: node.filename, attemptToken },
         inputArtifacts,
         storage,
         attemptSignal,
@@ -958,7 +958,7 @@ async function runArchiveExtractNode(
   node: GraphNode & { op: 'archive.extract' },
   job: Pick<Job<ConversionJobData, ConversionJobResult>, 'log'>
 ): Promise<string[]> {
-  const { graphId, nodeId, inputArtifacts, storage, attemptSignal } = context;
+  const { graphId, nodeId, inputArtifacts, storage, attemptSignal, attemptToken } = context;
   if (inputArtifacts.length === 0) {
     throw new Error(`archive.extract node "${nodeId}" has no input artifact`);
   }
@@ -971,7 +971,7 @@ async function runArchiveExtractNode(
   const saveExtractedEntry = async (index: number, filename: string, buffer: Buffer): Promise<void> => {
     attemptSignal.throwIfAborted();
     const entryName = sanitizeNodeOutputFilename(filename, `extracted_${index}.bin`);
-    const outKey = nodeOutputKey('intermediate', graphId, nodeId, index, entryName);
+    const outKey = nodeOutputKey('intermediate', graphId, nodeId, index, entryName, attemptToken);
     await storage.saveObject(outKey, buffer, archiveEntryMimeType(entryName), entryName, INTERMEDIATE_TTL_MS);
     outputKeys.push(outKey);
   };
@@ -1095,9 +1095,9 @@ async function dispatchGraphNodeOperation(params: {
     case 'archive.extract':
       return runArchiveExtractNode(nodeContext, node, job);
     case 'export.url':
-      return exportNodeToUrl(storage, node, { graphId, nodeId, inputArtifacts, signal: attemptSignal });
+      return exportNodeToUrl(storage, node, { graphId, nodeId, inputArtifacts, signal: attemptSignal, attemptToken: job._attemptToken });
     case 'export.internal': {
-      const keys = await promoteResults(storage, node, { graphId, nodeId, inputArtifacts, signal: attemptSignal });
+      const keys = await promoteResults(storage, node, { graphId, nodeId, inputArtifacts, signal: attemptSignal, attemptToken: job._attemptToken });
       await job.log(`Promoted ${keys.length} result(s) for download`);
       return keys;
     }
@@ -1145,7 +1145,7 @@ export async function processGraphNodeJob(
     attemptSignal.throwIfAborted();
     const inputArtifacts = await resolveInputArtifacts(graphId, node, job.data.inputArtifacts);
     await holdUnitsForInputs(graphId, nodeId, node, inputArtifacts.length, runtimeOptions?.reservationId);
-    const nodeContext: NodeContext = { graphId, nodeId, inputArtifacts, storage: effectiveStorage, engine: effectiveEngine, attemptSignal, warnings: nodeWarnings };
+    const nodeContext: NodeContext = { graphId, nodeId, inputArtifacts, storage: effectiveStorage, engine: effectiveEngine, attemptSignal, attemptToken: job._attemptToken, warnings: nodeWarnings };
     const opRuntime: NodeOpRuntime = {
       ...nodeContext,
       fileDurations,
@@ -1226,13 +1226,13 @@ export async function processGraphNodeJob(
 async function exportNodeToUrl(
   storage: IStorageBackend,
   node: ExportUrlNode,
-  run: { graphId: string; nodeId: string; inputArtifacts: string[]; signal: AbortSignal }
+  run: { graphId: string; nodeId: string; inputArtifacts: string[]; signal: AbortSignal; attemptToken?: string }
 ): Promise<string[]> {
   const destination = openUrlNodeSecrets(node, graphNodeJobId(run.graphId, run.nodeId));
   if (node.archiveMultipleFiles && run.inputArtifacts.length > 1) {
     const zipFilename = resolveNodeFilename(node.filename, 'archive.zip', 'zip');
     const zipBuf = await bundleMultipleExportArtifacts(storage, run.inputArtifacts, run.signal, zipFilename);
-    const outKey = nodeOutputKey('intermediate', run.graphId, run.nodeId, 0, zipFilename);
+    const outKey = nodeOutputKey('intermediate', run.graphId, run.nodeId, 0, zipFilename, run.attemptToken);
     await storage.saveObject(outKey, zipBuf, registryMimeType('zip'), zipFilename, INTERMEDIATE_TTL_MS);
     await exportArtifactToUrl(storage, outKey, destination.url, node.method || 'PUT', destination.headers, run.signal);
     return [outKey];
@@ -1248,12 +1248,12 @@ async function exportNodeToUrl(
 async function promoteResults(
   storage: IStorageBackend,
   graphNode: ExportInternalNode,
-  run: { graphId: string; nodeId: string; inputArtifacts: string[]; signal: AbortSignal }
+  run: { graphId: string; nodeId: string; inputArtifacts: string[]; signal: AbortSignal; attemptToken?: string }
 ): Promise<string[]> {
   if (graphNode.archiveMultipleFiles && run.inputArtifacts.length > 1) {
     const zipFilename = resolveNodeFilename(graphNode.filename, 'archive.zip', 'zip');
     const zipBuf = await bundleMultipleExportArtifacts(storage, run.inputArtifacts, run.signal, zipFilename);
-    const promotedKey = nodeOutputKey('results', run.graphId, run.nodeId, 0, zipFilename);
+    const promotedKey = nodeOutputKey('results', run.graphId, run.nodeId, 0, zipFilename, run.attemptToken);
     await saveRetainedResult(storage, promotedKey, zipBuf, registryMimeType('zip'), zipFilename);
     return [promotedKey];
   }
@@ -1273,7 +1273,7 @@ async function promoteResults(
         index,
         run.inputArtifacts.length
       );
-      const promotedKey = nodeOutputKey('results', run.graphId, run.nodeId, index, safeFilename);
+      const promotedKey = nodeOutputKey('results', run.graphId, run.nodeId, index, safeFilename, run.attemptToken);
       await saveRetainedResultFromStored(storage, inputKey, stored, promotedKey, safeFilename, run.signal);
       keys.push(promotedKey);
     } finally {

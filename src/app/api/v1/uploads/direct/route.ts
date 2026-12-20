@@ -8,6 +8,7 @@ import type { User } from '@/lib/auth/types';
 import { UPLOAD_PART_MAX_BYTES } from '@/lib/plan-limits';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { reserveSessionBudget, undoOpening } from '@/lib/api/upload-session-budget';
+import { respondOnce } from '@/lib/api/with-idempotency';
 import { MAX_PREGENERATED_PART_URLS, PART_URL_TTL_SECONDS } from '@/lib/storage/presign-limits';
 import { storageProvider } from '@/lib/storage';
 
@@ -104,9 +105,7 @@ function validateDirectUploadBody(
 }
 
 async function postDirectUploadAuthorized(req: NextRequest, instanceUri: string, user: User) {
-  const auth = { user };
-
-  // 2. Parse request body
+  // 2. Parse request body once so respondOnce can fingerprint without re-reading the body stream
   let rawBody: unknown;
   try {
     rawBody = await req.json();
@@ -116,7 +115,23 @@ async function postDirectUploadAuthorized(req: NextRequest, instanceUri: string,
   if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
     return createProblemDetailsResponse(400, 'Expected a JSON object request body.', instanceUri, 'Bad Request');
   }
-  const validated = validateDirectUploadBody(rawBody as DirectUploadInitiateBody, auth.user, instanceUri);
+
+  return respondOnce(
+    req,
+    user.id,
+    instanceUri,
+    () => initiateDirectUploadSession(rawBody as DirectUploadInitiateBody, instanceUri, user),
+    { parsedBody: rawBody, afterFailedRecord: 'keep-lock' }
+  );
+}
+
+async function initiateDirectUploadSession(
+  rawBody: DirectUploadInitiateBody,
+  instanceUri: string,
+  user: User
+): Promise<NextResponse> {
+  const auth = { user };
+  const validated = validateDirectUploadBody(rawBody, auth.user, instanceUri);
   if ('response' in validated) return validated.response;
   const { filename, mimeType, totalSize, chosenPartSize, totalParts } = validated;
 

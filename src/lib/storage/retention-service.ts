@@ -355,7 +355,8 @@ export async function saveRetainedResultFromStored(
       targetKey,
       stream,
       { filename, mimeType: stored.mimeType, size: stored.size },
-      ttlMs
+      ttlMs,
+      signal
     );
     if (signal?.aborted) {
       await storage.deleteObjectIfUnchanged?.(targetKey, written);

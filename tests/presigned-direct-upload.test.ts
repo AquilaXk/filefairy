@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 import {
@@ -22,6 +22,9 @@ import { POST as directCompletePostHandler } from '../src/app/api/v1/uploads/dir
 import { DELETE as directDeleteHandler } from '../src/app/api/v1/uploads/direct/[id]/route';
 
 import { s3Storage } from '../src/lib/storage/s3-storage';
+import { storageProvider } from '../src/lib/storage';
+import { setDiskProbe } from '../src/lib/storage/retention-service';
+import * as uploadCompletionMod from '../src/lib/storage/upload-completion';
 import { userStore } from '../src/lib/auth/user-store';
 import { createSessionToken } from '../src/lib/auth/session';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
@@ -60,8 +63,14 @@ describe('Presigned Direct Multipart Upload (WP-22)', () => {
   let userB: User;
 
   beforeEach(async () => {
+    setDiskProbe(async () => 0);
     userA = await createTestUser('alice');
     userB = await createTestUser('bob');
+  });
+
+  afterEach(() => {
+    setDiskProbe(undefined);
+    vi.restoreAllMocks();
   });
 
   describe('1. Differential Oracle Verification against Official AWS SigV4 Test Vectors', () => {
@@ -1154,6 +1163,176 @@ describe('Presigned Direct Multipart Upload (WP-22)', () => {
       expect(quotedComplete.status).toBe(200);
       const quotedBody = (await quotedComplete.json()) as { key: string };
       s3Storage.deleteObject(quotedBody.key);
+    });
+
+    it('supports Idempotency-Key on /direct and /direct/complete and recalls completion receipt after session ends', async () => {
+      const auth = await apiKeyHeaders(userA, ['convert:write']);
+      const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
+      const initKey = `direct-init-${uniqueSuffix()}`;
+      const initPayload = JSON.stringify({
+        filename: 'invoice.pdf',
+        mimeType: 'application/pdf',
+        totalSize: pdfBytes.length,
+      });
+
+      const init1 = await directPostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': initKey, ...auth },
+          body: initPayload,
+        })
+      );
+      expect(init1.status).toBe(200);
+      const init1Body = (await init1.json()) as { uploadId: string; key: string; parts: Array<{ uploadUrl: string }> };
+
+      const init2 = await directPostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': initKey, ...auth },
+          body: initPayload,
+        })
+      );
+      expect(init2.status).toBe(200);
+      expect(init2.headers.get('idempotent-replayed')).toBe('true');
+      const init2Body = (await init2.json()) as { uploadId: string; key: string };
+      expect(init2Body.uploadId).toBe(init1Body.uploadId);
+      expect(init2Body.key).toBe(init1Body.key);
+
+      const partUrl = init1Body.parts[0].uploadUrl.startsWith('http')
+        ? init1Body.parts[0].uploadUrl
+        : `${BASE_URL}${init1Body.parts[0].uploadUrl}`;
+      const partRes = await directPartPutHandler(
+        createStreamRequest(partUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: pdfBytes,
+        })
+      );
+      expect(partRes.status).toBe(200);
+      const partEtag = partRes.headers.get('etag')!;
+
+      const completeKey = `direct-complete-${uniqueSuffix()}`;
+      const completeBody = JSON.stringify({
+        uploadId: init1Body.uploadId,
+        parts: [{ partNumber: 1, etag: partEtag }],
+      });
+
+      const comp1 = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': completeKey, ...auth },
+          body: completeBody,
+        })
+      );
+      expect(comp1.status).toBe(200);
+      const comp1Json = (await comp1.json()) as { key: string; etag: string; size: number };
+
+      // Replay with same Idempotency-Key returns cached 200 with Idempotent-Replayed header.
+      const compReplay = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': completeKey, ...auth },
+          body: completeBody,
+        })
+      );
+      expect(compReplay.status).toBe(200);
+      expect(compReplay.headers.get('idempotent-replayed')).toBe('true');
+      expect(await compReplay.json()).toEqual(comp1Json);
+
+      // Retry without Idempotency-Key (after session was already consumed) recalls the stored completion receipt.
+      const compRecalled = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: completeBody,
+        })
+      );
+      expect(compRecalled.status).toBe(200);
+      expect(await compRecalled.json()).toEqual(comp1Json);
+
+      // Retry with a different parts list fails with 400.
+      const compMismatch = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: JSON.stringify({
+            uploadId: init1Body.uploadId,
+            parts: [{ partNumber: 1, etag: '"deadbeef"' }],
+          }),
+        })
+      );
+      expect(compMismatch.status).toBe(400);
+
+      // Transient receipt store error returns 503 with Retry-After rather than 404.
+      const recallSpy = vi
+        .spyOn(uploadCompletionMod, 'recallUploadCompletion')
+        .mockRejectedValueOnce(new Error('redis receipt read timeout'));
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const compReceiptUnavailable = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: completeBody,
+        })
+      );
+      expect(recallSpy).toHaveBeenCalledTimes(1);
+      expect(compReceiptUnavailable.status).toBe(503);
+      expect(compReceiptUnavailable.headers.get('retry-after')).toBeTruthy();
+
+      // Transient storage stat error during receipt verification returns 503 with Retry-After.
+      const statSpy = vi.spyOn(storageProvider, 'stat').mockRejectedValueOnce(new Error('s3 head timeout'));
+      const compStatUnavailable = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: completeBody,
+        })
+      );
+      expect(statSpy).toHaveBeenCalledWith(comp1Json.key);
+      expect(compStatUnavailable.status).toBe(503);
+      expect(compStatUnavailable.headers.get('retry-after')).toBeTruthy();
+
+      // Once the completed object is deleted, receipt recall refuses 200 replay and returns 404
+      // for both matching and mismatched parts lists (does not leak completed state for deleted objects).
+      s3Storage.deleteObject(comp1Json.key);
+      const compAfterDelete = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: completeBody,
+        })
+      );
+      expect(compAfterDelete.status).toBe(404);
+
+      const compAfterDeleteDiffParts = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: JSON.stringify({
+            uploadId: init1Body.uploadId,
+            parts: [{ partNumber: 1, etag: '"deadbeef"' }],
+          }),
+        })
+      );
+      expect(compAfterDeleteDiffParts.status).toBe(404);
+
+      // Invalid-shape uploadId with Idempotency-Key bypasses idempotency key scoping and returns 404 cleanly.
+      const invalidShapeUploadId = `bad upload id\n${'x'.repeat(32)}`;
+      const compBadShape = await directCompletePostHandler(
+        new NextRequest(`${BASE_URL}/api/v1/uploads/direct/complete`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': `direct-complete-bad-shape-${uniqueSuffix()}`,
+            ...auth,
+          },
+          body: JSON.stringify({
+            uploadId: invalidShapeUploadId,
+            parts: [{ partNumber: 1, etag: partEtag }],
+          }),
+        })
+      );
+      expect(compBadShape.status).toBe(404);
     });
   });
 });

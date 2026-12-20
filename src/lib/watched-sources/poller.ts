@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { reserveConversionUnit, withReservedUnit } from '../api-keys/guard';
 import { redisKeyStore } from '../api-keys/redis-key-store';
@@ -9,7 +10,6 @@ import { normalizeGraphNodes, validateJobGraph, type JobGraph, type TaskNode } f
 import { graphReservationUnits } from '../jobs/graph-operations';
 import { namedTasksToJobGraph, type NamedTask, type NamedTaskMap } from '../jobs/named-tasks';
 import { deepMergePresetOptions, presetStore, terminalNamedTaskNames, type PresetRecord } from '../presets';
-import { generateJobId } from '../queue/bullmq-engine';
 import { sanitizeNodeOutputFilename, sealGraph } from '../queue/graph/node-jobs';
 import { graphScheduler } from '../queue/graph/scheduler';
 import type { JobGraph as SchedulerJobGraph } from '../queue/graph/types';
@@ -343,6 +343,12 @@ function buildAndValidateWatchGraph(params: {
   return { status: 'ok', graph, targetFormat, creditsNeeded };
 }
 
+/** Deterministic graph ID for one watched file version `(watchId, fileKey, size)` so retries and overlapping polls cannot duplicate graphs or double-charge credits. */
+export function watchedFileGraphId(watchId: string, fileKey: string, fileSize: number): string {
+  const digest = crypto.createHash('sha256').update(`${watchId}\0${fileKey}\0${fileSize}`).digest('hex').slice(0, 32);
+  return `job_ws_${digest}`;
+}
+
 async function dispatchWatchedFileJob(params: {
   watch: WatchedSourceRecord;
   file: WatchedSourceListEntry;
@@ -354,7 +360,10 @@ async function dispatchWatchedFileJob(params: {
   webhookSecret?: string;
   owner: User;
   store: WatchedSourceStore;
-}): Promise<{ ok: true; jobId: string } | { ok: false; error: string; countFailure: 'always' | 'if_none' | 'never' }> {
+}): Promise<
+  | { ok: true; jobId: string; deduplicated?: boolean }
+  | { ok: false; error: string; countFailure: 'always' | 'if_none' | 'never' }
+> {
   const { watch, file, basename, sourceFormat, graph, targetFormat, creditsNeeded, webhookSecret, owner, store } = params;
   if (watch.webhookUrl) {
     if (!webhookSecret) {
@@ -367,13 +376,19 @@ async function dispatchWatchedFileJob(params: {
     }
   }
 
+  const graphId = watchedFileGraphId(watch.id, file.key, file.size);
+  const existingGraph = await graphScheduler.getGraphState(graphId).catch(() => null);
+  if (existingGraph) {
+    await markWatchedFileSeenBestEffort(store, watch, file, graphId);
+    return { ok: true, jobId: graphId, deduplicated: true };
+  }
+
   const reservation = await reserveConversionUnit(owner, creditsNeeded);
   if (!reservation.reserved) {
     const err = reservation.refusal.reason === 'used-up' ? 'Quota exhausted' : sanitizeErrorReason(reservation.refusal.error);
     return { ok: false, error: err, countFailure: 'never' };
   }
 
-  const graphId = generateJobId();
   try {
     await withReservedUnit(reservation.reservationId, async (reserved) => {
       const sealed = sealGraph(graphId, graph as unknown as SchedulerJobGraph);
@@ -388,13 +403,39 @@ async function dispatchWatchedFileJob(params: {
             sourceFormat,
             targetFormat,
           }),
-        recover: () => graphScheduler.recoverStart(graphId),
+        recover: async () => {
+          // Check graph ownership BEFORE recoverStart so a racing duplicate poll never touches or cancels another poll's live graph.
+          const existing = await graphScheduler.getGraphState(graphId).catch(() => undefined);
+          if (existing && existing.reservationId !== reservation.reservationId) {
+            return { status: 'not-started' };
+          }
+          const recovered = await graphScheduler.recoverStart(graphId);
+          if (recovered.status === 'started' && recovered.work.reservationId !== reservation.reservationId) {
+            return { status: 'not-started' };
+          }
+          return recovered;
+        },
       });
     });
   } catch (err) {
+    const racedGraph = await graphScheduler.getGraphState(graphId).catch(() => null);
+    if (racedGraph && racedGraph.reservationId !== reservation.reservationId) {
+      await markWatchedFileSeenBestEffort(store, watch, file, graphId);
+      return { ok: true, jobId: graphId, deduplicated: true };
+    }
     return { ok: false, error: sanitizeErrorReason(err), countFailure: 'if_none' };
   }
 
+  await markWatchedFileSeenBestEffort(store, watch, file, graphId);
+  return { ok: true, jobId: graphId };
+}
+
+async function markWatchedFileSeenBestEffort(
+  store: WatchedSourceStore,
+  watch: WatchedSourceRecord,
+  file: WatchedSourceListEntry,
+  graphId: string
+): Promise<void> {
   try {
     await store.markFilesSeen(watch.id, watch.userId, [file]);
   } catch (err) {
@@ -403,7 +444,88 @@ async function dispatchWatchedFileJob(params: {
       sanitizeErrorReason(err)
     );
   }
-  return { ok: true, jobId: graphId };
+}
+
+async function dispatchWatchedCandidates(params: {
+  watch: WatchedSourceRecord;
+  candidates: readonly WatchedSourceListEntry[];
+  actionRes: Extract<Awaited<ReturnType<typeof resolveActionForPoll>>, { ok: true }>;
+  sourceProvider: ListableStorageProvider;
+  destProvider: ListableStorageProvider;
+  owner: User;
+  webhookSecret?: string;
+  store: WatchedSourceStore;
+  renew?: RenewLease;
+}): Promise<{ triggeredJobIds: string[]; skipped: number; stopError?: string; countFailure: boolean }> {
+  const { watch, candidates, actionRes, sourceProvider, destProvider, owner, webhookSecret, store, renew } = params;
+  const triggeredJobIds: string[] = [];
+  let skipped = 0;
+  let stopError: string | undefined;
+  let countFailure = false;
+
+  for (const file of candidates) {
+    if (triggeredJobIds.length >= MAX_JOBS_PER_WATCH_TICK) break;
+    if (renew && !(await renew())) {
+      stopError = 'Poll lock expired.';
+      break;
+    }
+
+    const basename = sanitizeNodeOutputFilename(path.posix.basename(file.key), 'input');
+    const sourceDef = detectUploadedSourceFormat(basename);
+    if (!sourceDef || (actionRes.sourceFormatConstraint && sourceDef.id !== actionRes.sourceFormatConstraint)) {
+      skipped += 1;
+      await store.markFilesSeen(watch.id, watch.userId, [file]);
+      continue;
+    }
+
+    const built = buildAndValidateWatchGraph({
+      watch,
+      actionRes,
+      sourceProvider,
+      destProvider,
+      sourceFormat: sourceDef.id,
+      fileKey: file.key,
+      basename,
+      ownerTier: owner.tier,
+    });
+    if (built.status === 'skip') {
+      skipped += 1;
+      await store.markFilesSeen(watch.id, watch.userId, [file]);
+      continue;
+    }
+    if (built.status === 'error') {
+      stopError = built.detail;
+      countFailure = true;
+      break;
+    }
+
+    const dispatch = await dispatchWatchedFileJob({
+      watch,
+      file,
+      basename,
+      sourceFormat: sourceDef.id,
+      graph: built.graph,
+      targetFormat: built.targetFormat,
+      creditsNeeded: built.creditsNeeded,
+      webhookSecret,
+      owner,
+      store,
+    });
+    if (!dispatch.ok) {
+      stopError = dispatch.error;
+      if (dispatch.countFailure === 'always' || (dispatch.countFailure === 'if_none' && triggeredJobIds.length === 0)) {
+        countFailure = true;
+      }
+      break;
+    }
+    if (dispatch.deduplicated) {
+      skipped += 1;
+      continue;
+    }
+    triggeredJobIds.push(dispatch.jobId);
+  }
+
+  return { triggeredJobIds, skipped, stopError, countFailure };
 }
 
 async function resolveActiveWatchOwner(
@@ -516,69 +638,20 @@ async function runSingleWatchedPollLocked(
 
   const seenMap = await store.listSeen(watch.id, watch.userId);
   const candidates = entries.filter((entry) => seenMap.get(entry.key) !== entry.size);
-  let skipped = entries.length - candidates.length;
+  const alreadySeenCount = entries.length - candidates.length;
 
-  const triggeredJobIds: string[] = [];
-  let stopError: string | undefined;
-  let countFailure = false;
-
-  for (const file of candidates) {
-    if (triggeredJobIds.length >= MAX_JOBS_PER_WATCH_TICK) break;
-    if (renew && !(await renew())) {
-      stopError = 'Poll lock expired.';
-      break;
-    }
-
-    const basename = sanitizeNodeOutputFilename(path.posix.basename(file.key), 'input');
-    const sourceDef = detectUploadedSourceFormat(basename);
-    if (!sourceDef || (actionRes.sourceFormatConstraint && sourceDef.id !== actionRes.sourceFormatConstraint)) {
-      skipped += 1;
-      await store.markFilesSeen(watch.id, watch.userId, [file]);
-      continue;
-    }
-
-    const built = buildAndValidateWatchGraph({
-      watch,
-      actionRes,
-      sourceProvider,
-      destProvider,
-      sourceFormat: sourceDef.id,
-      fileKey: file.key,
-      basename,
-      ownerTier: owner.tier,
-    });
-    if (built.status === 'skip') {
-      skipped += 1;
-      await store.markFilesSeen(watch.id, watch.userId, [file]);
-      continue;
-    }
-    if (built.status === 'error') {
-      stopError = built.detail;
-      countFailure = true;
-      break;
-    }
-
-    const dispatch = await dispatchWatchedFileJob({
-      watch,
-      file,
-      basename,
-      sourceFormat: sourceDef.id,
-      graph: built.graph,
-      targetFormat: built.targetFormat,
-      creditsNeeded: built.creditsNeeded,
-      webhookSecret: secretRes.secret,
-      owner,
-      store,
-    });
-    if (!dispatch.ok) {
-      stopError = dispatch.error;
-      if (dispatch.countFailure === 'always' || (dispatch.countFailure === 'if_none' && triggeredJobIds.length === 0)) {
-        countFailure = true;
-      }
-      break;
-    }
-    triggeredJobIds.push(dispatch.jobId);
-  }
+  const { triggeredJobIds, skipped: candidateSkipped, stopError, countFailure } = await dispatchWatchedCandidates({
+    watch,
+    candidates,
+    actionRes,
+    sourceProvider,
+    destProvider,
+    owner,
+    webhookSecret: secretRes.secret,
+    store,
+    renew,
+  });
+  const skipped = alreadySeenCount + candidateSkipped;
 
   await store.recordPollOutcome(watch.id, watch.userId, {
     now,

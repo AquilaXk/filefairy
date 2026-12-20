@@ -108,13 +108,27 @@ export function sanitizeNodeOutputFilename(rawFilename: string, fallback = 'outp
   return `${truncatedStem}${ext}`;
 }
 
+const SAFE_NODE_ATTEMPT_TOKEN = /^[a-zA-Z0-9_-]{1,64}$/;
+
 /**
  * The key of what node `nodeId` of graph `graphId` made of its input number `index` (0 for a node that makes one file of all
  * its inputs): each node and each input in a folder of its own, so two outputs that share a file name never overwrite each
- * other, and each keeps its readable name.
+ * other, and each keeps its readable name. When `attemptToken` is present, each attempt writes under its own subpath so a
+ * stalled earlier attempt cannot overwrite a later attempt's output.
  */
-export function nodeOutputKey(area: NodeOutputArea, graphId: string, nodeId: NodeId, index: number, filename: string): string {
-  return `${area}/${graphId}/${nodeId}/${index}/${sanitizeNodeOutputFilename(filename)}`;
+export function nodeOutputKey(
+  area: NodeOutputArea,
+  graphId: string,
+  nodeId: NodeId,
+  index: number,
+  filename: string,
+  attemptToken?: string
+): string {
+  const safeName = sanitizeNodeOutputFilename(filename);
+  const safeToken = attemptToken && SAFE_NODE_ATTEMPT_TOKEN.test(attemptToken) ? attemptToken : undefined;
+  return safeToken
+    ? `${area}/${graphId}/${nodeId}/${index}/${safeToken}/${safeName}`
+    : `${area}/${graphId}/${nodeId}/${index}/${safeName}`;
 }
 
 /** The metadata the node jobs of a graph carry: exactly the fields a node job reads, so nothing else reaches the queue. */

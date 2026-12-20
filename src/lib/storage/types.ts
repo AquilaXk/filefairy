@@ -100,7 +100,8 @@ export interface IStorageBackend {
     key: string,
     stream: NodeJS.ReadableStream,
     meta: { filename: string; mimeType: string; size?: number },
-    ttlMs?: number
+    ttlMs?: number,
+    signal?: AbortSignal
   ): Promise<StoredObject>;
   getObject(key: string): MaybePromise<StoredObject | undefined>;
   /** Size, ETag, type and name of an object without reading it. */

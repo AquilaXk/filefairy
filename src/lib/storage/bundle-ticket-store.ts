@@ -86,21 +86,44 @@ export async function createBundleTicket(
   return ticket;
 }
 
+function parseLiveTicketRecord(raw: string): BundleTicketRecord | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isValidTicketRecord(parsed)) return null;
+    if (Date.now() - parsed.createdAt > BUNDLE_TICKET_TTL_MS) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads a bundle ticket without consuming it so callers can verify authorization and capacity first. */
+export async function peekBundleTicket(ticket: string): Promise<BundleTicketRecord | null> {
+  if (!TICKET_HEX_PATTERN.test(ticket)) return null;
+
+  const redis = redisKeyStore.getRedisClient();
+  if (redis) {
+    const raw = await redis.get(ticketRedisKey(ticket));
+    return typeof raw === 'string' && raw ? parseLiveTicketRecord(raw) : null;
+  }
+
+  const store = localStore();
+  const entry = store.get(ticket);
+  if (!entry) return null;
+  if (Date.now() - entry.createdAt > BUNDLE_TICKET_TTL_MS) {
+    store.delete(ticket);
+    return null;
+  }
+  return entry;
+}
+
 export async function consumeBundleTicket(ticket: string): Promise<BundleTicketRecord | null> {
   if (!TICKET_HEX_PATTERN.test(ticket)) return null;
 
   const redis = redisKeyStore.getRedisClient();
   if (redis) {
     const raw = await redis.eval(CONSUME_BUNDLE_TICKET_LUA_SCRIPT, 1, ticketRedisKey(ticket));
-    if (typeof raw !== 'string' || !raw) return null;
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (!isValidTicketRecord(parsed)) return null;
-      if (Date.now() - parsed.createdAt > BUNDLE_TICKET_TTL_MS) return null;
-      return parsed;
-    } catch {
-      return null;
-    }
+    return typeof raw === 'string' && raw ? parseLiveTicketRecord(raw) : null;
   }
 
   const store = localStore();

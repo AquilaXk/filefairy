@@ -758,7 +758,7 @@ export class KeyStore {
     let downloadUrl = data.downloadUrl;
     let storageKey = data.storageKey;
     if (downloadUrl?.startsWith('data:')) {
-      storageKey = `conversions/${data.userId}/${Date.now()}_${encodeURIComponent(data.fileName)}`;
+      storageKey = `conversions/${data.userId}/${Date.now()}_${crypto.randomBytes(6).toString('hex')}_${encodeURIComponent(data.fileName)}`;
       try {
         const matches = /^data:([^;]+);base64,(.*)$/.exec(downloadUrl);
         if (matches) {

@@ -225,6 +225,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
       startTime,
       reply,
       trace,
+      lockLostSignal: idempotencyCtx?.lockLostSignal,
     };
     return await withReservedUnit(unit.reservationId, (reserved) => convertReserved(conversion, reserved));
   } catch (err: unknown) {

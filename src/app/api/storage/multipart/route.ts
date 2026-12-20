@@ -10,6 +10,7 @@ import { isUploadKey } from '@/lib/storage/key-namespace';
 import { validateApiAccess, authErrorHeaders, getQuotaUsage, PERIOD_WORDS } from '@/lib/api-keys/guard';
 import { UNRECORDED_UPLOAD_DETAIL } from '@/lib/api/completed-upload';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { isNoSuchUploadError, uploadSessionNotFoundResponse } from '@/lib/api/storage-error-response';
 import { STORAGE_OBJECT_NOT_FOUND, resolveObjectOwnership } from '@/lib/api-keys/owner-access';
 import { fileSizeLimitProblem, partBodyProblem } from '@/lib/api/file-size-limit';
@@ -644,6 +645,10 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
   try {
     return await spec.run({ req, storage: storageProvider, user: auth.user, instanceUri, body: spec.streamsBody ? {} : await readJson(req) });
   } catch (error: unknown) {
-    return uploadErrorResponse(error, instanceUri, { sessionBound: spec.sessionBound }) ?? unexpectedFailure(error, action, spec.sessionBound, instanceUri);
+    return (
+      queueErrorResponse(error, instanceUri) ??
+      uploadErrorResponse(error, instanceUri, { sessionBound: spec.sessionBound }) ??
+      unexpectedFailure(error, action, spec.sessionBound, instanceUri)
+    );
   }
 }, isNewMultipartUpload);

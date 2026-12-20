@@ -10,6 +10,12 @@ import { SMALL_REQUEST_BODY_MAX_BYTES, TOOL_JOB_JSON_BODY_MAX_BYTES } from '@/li
 import { isMultipartBody, readMultipartForm, releaseMultipartForm, formText } from '@/lib/api/multipart-body';
 import { codedRefusal, createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { queueErrorResponse } from '@/lib/api/queue-error-response';
+import {
+  acquireIdempotency,
+  releaseKey,
+  replyUnderKey,
+  type IdempotencyContext,
+} from '@/lib/api/with-idempotency';
 import { refusalCodeOf } from '@/lib/refusal-codes';
 import { STORAGE_OBJECT_NOT_FOUND, mayUseStorageKeyAsJobInput } from '@/lib/api-keys/owner-access';
 import type { User } from '@/lib/auth/types';
@@ -515,22 +521,34 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
     return codedRefusal(415, 'unsupported_media_type', 'Expected application/json or multipart/form-data.');
   }
 
+  let idempotencyCtx: IdempotencyContext | undefined;
   let releaseSlotOnce: (() => void) | undefined;
   try {
+    const rawIdempotencyKey = req.headers.get('idempotency-key');
+    if (rawIdempotencyKey !== null) {
+      const acquired = await acquireIdempotency(req, caller.id, rawIdempotencyKey, instanceUri, {
+        lockTtlMs: 60_000,
+      });
+      if (acquired.response) return acquired.response;
+      idempotencyCtx = acquired.context;
+    }
+
+    const reply = (res: NextResponse | Response) => replyUnderKey(idempotencyCtx, res, instanceUri);
+
     const validated = await parseValidatedToolJobRequest(req, caller, instanceUri);
-    if ('response' in validated) return validated.response;
+    if ('response' in validated) return await reply(validated.response);
     const { parsed, options } = validated;
 
     const queueOnly = isQueueOnlyWebMode();
     const liveWorker = await checkLiveToolWorker(parsed, options, queueOnly, req.signal);
     const capacity = await acquireToolJobCapacity(caller, parsed, queueOnly, liveWorker, instanceUri);
-    if ('response' in capacity) return capacity.response;
+    if ('response' in capacity) return await reply(capacity.response);
     releaseSlotOnce = capacity.releaseSlotOnce;
 
     const unit = await reserveConversionUnit(caller, 1);
     if (!unit.reserved) {
       releaseSlotOnce?.();
-      return conversionRefusalResponse(unit.refusal, instanceUri);
+      return await reply(conversionRefusalResponse(unit.refusal, instanceUri));
     }
 
     const jobId = crypto.randomUUID();
@@ -555,16 +573,18 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
 
     if (queueOnly || liveWorker) {
       try {
-        return await dispatchQueuedToolJob({
-          caller,
-          jobId,
-          parsed,
-          options,
-          reservationId: unit.reservationId,
-          queueOnly,
-          liveWorker,
-          instanceUri,
-        });
+        return await reply(
+          await dispatchQueuedToolJob({
+            caller,
+            jobId,
+            parsed,
+            options,
+            reservationId: unit.reservationId,
+            queueOnly,
+            liveWorker,
+            instanceUri,
+          })
+        );
       } finally {
         releaseSlotOnce?.();
       }
@@ -579,12 +599,15 @@ export const POST = withinSingleRequest(admittingNewFiles(async function POST(re
       reservationId: unit.reservationId,
       releaseSlot: releaseSlotOnce ?? (() => undefined),
     });
-    return NextResponse.json(
-      { success: true, id: jobId, jobId, status: 'queued', statusUrl: `/api/tools/jobs/${jobId}` },
-      { status: 201 }
+    return await reply(
+      NextResponse.json(
+        { success: true, id: jobId, jobId, status: 'queued', statusUrl: `/api/tools/jobs/${jobId}` },
+        { status: 201 }
+      )
     );
   } catch (err: unknown) {
     releaseSlotOnce?.();
+    await releaseKey(idempotencyCtx, instanceUri);
     const queueProblem = queueErrorResponse(err, instanceUri);
     if (queueProblem) return queueProblem;
     throw err;

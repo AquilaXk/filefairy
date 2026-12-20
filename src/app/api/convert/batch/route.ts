@@ -30,6 +30,7 @@ import {
   ArchiveEntryCollisionError,
   PayloadLimitError,
   PdfPostprocessError,
+  RequestAbortedError,
   UnsupportedTargetError,
   WorkerOutputMissingError,
   WORKER_OUTPUT_MISSING_DETAIL,
@@ -41,6 +42,13 @@ import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
 import type { User } from '@/lib/auth/types';
 import { createProblemDetailsResponse, createPdfPostprocessResponse } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
+import {
+  acquireIdempotency,
+  releaseKey,
+  replyUnderKey,
+  type IdempotencyContext,
+} from '@/lib/api/with-idempotency';
 import { DOWNLOAD_SECURITY_HEADERS } from '@/lib/api/content-disposition';
 import { loggingOutcomes, type ConversionTrace } from '@/lib/api/conversion-outcome-log';
 import { typedFailureProblem } from '@/lib/api/typed-failure-response';
@@ -276,6 +284,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
   let releaseSlot: (() => void) | undefined;
   let running: Promise<unknown> = Promise.resolve();
   let runningDone = true;
+  let idempotencyCtx: IdempotencyContext | undefined;
 
   try {
     // 1. Guard check: Authenticate API key/session or enforce the anonymous IP rate limit BEFORE reading the multipart body.
@@ -297,13 +306,24 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
     }
     trace.apiKeyId = auth.apiKey?.id;
 
+    const rawIdempotencyKey = req.headers.get('idempotency-key');
+    if (rawIdempotencyKey !== null) {
+      const acquired = await acquireIdempotency(req, auth.user.id, rawIdempotencyKey, instanceUri);
+      if (acquired.response) return acquired.response;
+      idempotencyCtx = acquired.context;
+    }
+
+    const reply = (res: NextResponse | Response) => replyUnderKey(idempotencyCtx, res, instanceUri);
+
     if (!isMultipartBody(req)) {
-      return createProblemDetailsResponse(415, 'Content-Type must be multipart/form-data.', instanceUri, 'Unsupported Media Type');
+      return await reply(
+        createProblemDetailsResponse(415, 'Content-Type must be multipart/form-data.', instanceUri, 'Unsupported Media Type')
+      );
     }
 
     const slot = await acquireSyncSlot(auth.user.id, auth.user.tier);
     if (!slot.granted) {
-      return concurrencyLimitResponse(slot.limit, instanceUri);
+      return await reply(concurrencyLimitResponse(slot.limit, instanceUri));
     }
     let slotReleased = false;
     releaseSlot = () => {
@@ -314,47 +334,49 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
 
     const form = await readBatchForm(req, instanceUri);
     if ('refusal' in form) {
-      return form.refusal;
+      return await reply(form.refusal);
     }
     const { files, targetFormatsRaw, optionsRaw, onError } = form;
     trace.bytes = files.reduce((total, f) => total + f.size, 0);
 
     const sizeProblem = validateBatchFileSizes(files, auth.user, instanceUri);
-    if (sizeProblem) return sizeProblem;
+    if (sizeProblem) return await reply(sizeProblem);
 
     const parsedTargets = parseTargetFormats(targetFormatsRaw, instanceUri);
     if ('problem' in parsedTargets) {
-      return parsedTargets.problem;
+      return await reply(parsedTargets.problem);
     }
 
     const parsedOptions = parseBatchOptions(optionsRaw, instanceUri);
     if ('problem' in parsedOptions) {
-      return parsedOptions.problem;
+      return await reply(parsedOptions.problem);
     }
     const defaultOptions = parsedOptions.options;
     trace.keepPrivate(files.map((f) => f.name), defaultOptions);
 
     const { planned, planningFailures, skippedCount } = planBatchFiles(files, parsedTargets.map, defaultOptions, onError);
     if (planned.length === 0) {
-      return createProblemDetailsResponse(
-        400,
-        'No convertible files matched the target format.',
-        instanceUri,
-        'Bad Request',
-        undefined,
-        undefined,
-        undefined,
-        {
-          code: 'unsupported_pair',
-          ...(planningFailures.length > 0 ? { failures: planningFailures } : {}),
-        }
+      return await reply(
+        createProblemDetailsResponse(
+          400,
+          'No convertible files matched the target format.',
+          instanceUri,
+          'Bad Request',
+          undefined,
+          undefined,
+          undefined,
+          {
+            code: 'unsupported_pair',
+            ...(planningFailures.length > 0 ? { failures: planningFailures } : {}),
+          }
+        )
       );
     }
 
     const unit = await reserveConversionUnit(auth.user, plannedCredits(planned));
-    if (!unit.reserved) return conversionRefusalResponse(unit.refusal, instanceUri);
+    if (!unit.reserved) return await reply(conversionRefusalResponse(unit.refusal, instanceUri));
     const caller = auth.user;
-    return await withReservedUnit(unit.reservationId, (reserved) =>
+    const response = await withReservedUnit(unit.reservationId, (reserved) =>
       convertPlanned({
         req,
         caller,
@@ -365,6 +387,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
         unit: reserved,
         trace,
         onErrorPolicy: onError,
+        lockLostSignal: idempotencyCtx?.lockLostSignal,
         onRunningWork: (work) => {
           runningDone = false;
           running = work.catch(() => undefined);
@@ -374,8 +397,10 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
         },
       })
     );
+    return await reply(response);
   } catch (error: unknown) {
     trace.cause = error;
+    await releaseKey(idempotencyCtx, instanceUri);
     return batchErrorResponse(error, instanceUri);
   } finally {
     if (releaseSlot) {
@@ -391,6 +416,8 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
 })));
 
 function batchErrorResponse(error: unknown, instanceUri: string): NextResponse {
+  const queueProblem = queueErrorResponse(error, instanceUri);
+  if (queueProblem) return queueProblem;
   const deadlineProblem = deadlineErrorResponse(error, instanceUri);
   if (deadlineProblem) return deadlineProblem;
   const spoofRefusal = spoofCheckRefusal(error);
@@ -437,6 +464,7 @@ interface ConvertPlannedContext {
   unit: ReservedUnit;
   trace: ConversionTrace;
   onErrorPolicy: 'fail' | 'continue';
+  lockLostSignal?: AbortSignal;
   onRunningWork?: (work: Promise<unknown>) => void;
   onRunningDone?: () => void;
 }
@@ -663,7 +691,7 @@ function assembleBatchOutputs(
  * planned, so it reserved nothing.
  */
 async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse> {
-  const { req, caller, planned, planningFailures, skippedCount, defaultOptions, unit, trace, onErrorPolicy, onRunningWork, onRunningDone } = ctx;
+  const { req, caller, planned, planningFailures, skippedCount, defaultOptions, unit, trace, onErrorPolicy, lockLostSignal, onRunningWork, onRunningDone } = ctx;
   // One deadline for the whole batch: the files' deadlines added up, never above the maximum of the tier.
   const batchDeadlineMs = syncDeadlineMs(Math.min(
     planned.reduce(
@@ -687,7 +715,10 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
   let workersSettled = true;
 
   try {
-    await runUnderDeadline(req, Math.max(batchDeadlineMs, 1), (limits) =>
+    const deadlineRequest = lockLostSignal
+      ? { signal: AbortSignal.any([req.signal, lockLostSignal]) }
+      : req;
+    await runUnderDeadline(deadlineRequest, Math.max(batchDeadlineMs, 1), (limits) =>
       runBatchWorkers({
         limits,
         caller,
@@ -708,6 +739,10 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
         },
       })
     );
+
+    if (lockLostSignal?.aborted) {
+      throw new RequestAbortedError();
+    }
 
     const { entries, manifests, failures, successfulPlanned, processingMs } = assembleBatchOutputs(
       planned,
@@ -731,6 +766,10 @@ async function convertPlanned(ctx: ConvertPlannedContext): Promise<NextResponse>
     const built = await buildBatchZipArchive(workspace, entries, manifests, defaultOptions);
     await deleteTransientKeys(transientKeys);
     await workspace.removeStagedItems();
+
+    if (lockLostSignal?.aborted) {
+      throw new RequestAbortedError();
+    }
 
     // Charge credits only for successfully converted files (refunding unused held units on partial failures)
     const batchCharge = { kind: 'batch' as const, base: plannedCredits(successfulPlanned), processingMs, apiKeyId: trace.apiKeyId, requestId: trace.requestId };

@@ -292,7 +292,7 @@ async function importAttempt(
   storage: IStorageBackend,
   file: RemoteFile,
   store: CustomerStore,
-  target: { key: string; filename: string; mimeType: string },
+  target: { key: string; filename: string; mimeType: string; signal: AbortSignal },
   budget: ImportBudget,
   meter: LinkImportMeter
 ): Promise<void> {
@@ -322,7 +322,7 @@ async function importAttempt(
       : new ImportBudgetExceededError(dailyLimitReachedDetail(budget.plan))
   );
   try {
-    await storage.saveObjectFromStream(target.key, stream, { filename: target.filename, mimeType: target.mimeType }, INTERMEDIATE_TTL_MS);
+    await storage.saveObjectFromStream(target.key, stream, { filename: target.filename, mimeType: target.mimeType }, INTERMEDIATE_TTL_MS, target.signal);
   } catch (err) {
     // the storage backend wraps the error of the stream it consumed in its own: what stopped the stream is what failed the file
     throw stopReason() ?? (sourceError === undefined ? err : sourceFailure(sourceError));
@@ -340,7 +340,7 @@ async function importFile(
 ): Promise<void> {
   const mimeType = detectFormatFromFilename(target.filename)?.mimeType ?? 'application/octet-stream';
   await withTransientRetry(signal, async () => {
-    const imported = await withLinkImportMeter(budget, (meter) => importAttempt(storage, file, store, { ...target, mimeType }, budget, meter));
+    const imported = await withLinkImportMeter(budget, (meter) => importAttempt(storage, file, store, { ...target, mimeType, signal }, budget, meter));
     if ('refusal' in imported) throw new ImportBudgetExceededError(budgetRefusalDetail(imported.refusal, budget.plan));
   });
 }
@@ -369,7 +369,7 @@ export async function importFromCustomerStorage(
   for (const [index, file] of files.entries()) {
     signal.throwIfAborted();
     const filename = sanitizeNodeOutputFilename(file.name, `${nodeId}-${index}.bin`);
-    const key = nodeOutputKey('intermediate', graphId, nodeId, index, filename);
+    const key = nodeOutputKey('intermediate', graphId, nodeId, index, filename, job._attemptToken);
     await importFile(storage, file, store, { key, filename }, budget, signal);
     keys.push(key);
   }

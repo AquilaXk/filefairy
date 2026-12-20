@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { dashboardRefusal as refusal, resolveDashboardCaller } from '@/lib/api/dashboard-refusal';
 import { serverFault } from '@/lib/api/problem-details';
+import { respondOnce } from '@/lib/api/with-idempotency';
 import type { DashboardRefusalCode } from '@/lib/refusal-codes';
 import { listAccountApiKeys } from '@/lib/api-keys/account-keys';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
@@ -106,33 +107,42 @@ function parseKeyCreationPayload(body: Record<string, unknown> | null | undefine
 }
 
 export async function POST(req: NextRequest) {
+  const instanceUri = req.nextUrl?.pathname || '/api/keys';
   const auth = await resolveDashboardCaller(req, MANAGE_KEYS);
   if ('refused' in auth) return auth.refused;
 
   try {
     const body = await req.json().catch(() => ({}));
-    const termsRefused = termsRefusal(body?.acceptedTermsVersion);
-    if (termsRefused) return refusal(400, termsRefused, termsRefusalText(termsRefused));
-    const parsed = parseKeyCreationPayload(body);
-    if (parsed.error) return refusal(400, 'invalid_key_settings', parsed.error);
+    return await respondOnce(
+      req,
+      auth.user.id,
+      instanceUri,
+      async () => {
+        const termsRefused = termsRefusal(body?.acceptedTermsVersion);
+        if (termsRefused) return refusal(400, termsRefused, termsRefusalText(termsRefused));
+        const parsed = parseKeyCreationPayload(body);
+        if (parsed.error) return refusal(400, 'invalid_key_settings', parsed.error);
 
-    const result = await redisKeyStore.generateApiKey(auth.user.id, parsed.keyName, {
-      allowedIps: parsed.allowedIps,
-      webhookUrl: parsed.webhookUrl,
-      webhookSecret: parsed.webhookSecret,
-      scopes: parsed.scopes,
-      expiresAt: parsed.expiresAt,
-      acceptedTermsVersion: TERMS_VERSION,
-      maxActiveKeys: MAX_ACTIVE_API_KEYS,
-      sandbox: parsed.sandbox,
-    });
+        const result = await redisKeyStore.generateApiKey(auth.user.id, parsed.keyName, {
+          allowedIps: parsed.allowedIps,
+          webhookUrl: parsed.webhookUrl,
+          webhookSecret: parsed.webhookSecret,
+          scopes: parsed.scopes,
+          expiresAt: parsed.expiresAt,
+          acceptedTermsVersion: TERMS_VERSION,
+          maxActiveKeys: MAX_ACTIVE_API_KEYS,
+          sandbox: parsed.sandbox,
+        });
 
-    return NextResponse.json({
-      success: true,
-      key: toPublicApiKey(result.key),
-      secretKey: result.secretKey,
-      warning: 'Please copy your API key now. You will not be able to see it again.',
-    });
+        return NextResponse.json({
+          success: true,
+          key: toPublicApiKey(result.key),
+          secretKey: result.secretKey,
+          warning: 'Please copy your API key now. You will not be able to see it again.',
+        });
+      },
+      { parsedBody: body, afterFailedRecord: 'keep-lock' }
+    );
   } catch (err: unknown) {
     if (err instanceof ApiKeyLimitError) {
       return refusal(HTTP_CONFLICT, 'key_limit_reached', KEY_LIMIT_MESSAGE);

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { ReservedUnit } from '../api-keys/hand-off';
 import { redisKeyStore } from '../api-keys/redis-key-store';
+import { hasConfiguredRedis } from '../redis/client-factory';
 import { OPTIMIZERS } from '../conversions/optimizers';
 import type { TaskNode } from '../jobs/graph';
 import type { Job } from '../queue/bullmq-engine';
@@ -759,6 +760,12 @@ async function runWithRedisSingleflight(params: {
   const { sfKeyHash, cacheStorageKey, signal, runLeader } = params;
   const redis = redisKeyStore.getRedisClient();
   if (!isReadySingleflightRedis(redis)) {
+    if (redis !== null || (hasConfiguredRedis() && !redisKeyStore.isRedisExplicitlyDisabled())) {
+      throw new QueueUnavailableError(
+        'singleflight',
+        'Redis is temporarily unavailable for distributed signed URL coordination.'
+      );
+    }
     return { cacheHit: false, result: await runLeader(signal) };
   }
 
@@ -786,31 +793,24 @@ async function runWithRedisSingleflight(params: {
       };
     }
 
-    const acquired = await redis.set(lockKey, token, 'PX', REDIS_SINGLEFLIGHT_LEASE_MS, 'NX');
+    let acquired: unknown;
+    try {
+      acquired = await redis.set(lockKey, token, 'PX', REDIS_SINGLEFLIGHT_LEASE_MS, 'NX');
+    } catch (err) {
+      throw new QueueUnavailableError(
+        'singleflight',
+        err instanceof Error ? err.message : 'Failed to acquire signed URL singleflight lock.'
+      );
+    }
     if (acquired === 'OK') {
-      const renewTimer = setInterval(() => {
-        void redis.eval(RENEW_REDIS_LOCK_LUA, 1, lockKey, token, String(REDIS_SINGLEFLIGHT_LEASE_MS)).catch(() => undefined);
-      }, REDIS_SINGLEFLIGHT_RENEW_MS);
-      renewTimer.unref?.();
-      try {
-        const cachedAfterLock = await Promise.resolve(storageProvider.stat(cacheStorageKey)).catch(() => null);
-        if (cachedAfterLock) {
-          return {
-            cacheHit: true,
-            result: {
-              storageKey: cacheStorageKey,
-              etag: cachedAfterLock.etag,
-              size: cachedAfterLock.size,
-              mimeType: cachedAfterLock.mimeType || 'application/octet-stream',
-              filename: cachedAfterLock.filename || 'output.bin',
-            },
-          };
-        }
-        return { cacheHit: false, result: await runLeader(signal) };
-      } finally {
-        clearInterval(renewTimer);
-        await redis.eval(RELEASE_REDIS_LOCK_LUA, 1, lockKey, token).catch(() => undefined);
-      }
+      return await runSingleflightAsRedisLeader({
+        redis,
+        lockKey,
+        token,
+        cacheStorageKey,
+        signal,
+        runLeader,
+      });
     }
 
     await new Promise<void>((resolve) => {
@@ -820,6 +820,87 @@ async function runWithRedisSingleflight(params: {
   }
 
   throw new JobTimeoutError(SIGNED_URL_EXEC_TIMEOUT_MS);
+}
+
+async function runSingleflightAsRedisLeader(params: {
+  redis: NonNullable<ReturnType<typeof redisKeyStore.getRedisClient>>;
+  lockKey: string;
+  token: string;
+  cacheStorageKey: string;
+  signal: AbortSignal;
+  runLeader: (leaderSignal: AbortSignal) => Promise<SignedUrlExecutionResult>;
+}): Promise<SingleflightOutcome> {
+  const { redis, lockKey, token, cacheStorageKey, signal, runLeader } = params;
+  const leaderController = new AbortController();
+  const onParentAbort = () => leaderController.abort(signal.reason);
+  if (signal.aborted) {
+    leaderController.abort(signal.reason);
+  } else {
+    signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
+  let lockLostError: QueueUnavailableError | null = null;
+  let consecutiveRenewErrors = 0;
+  let renewTimer: ReturnType<typeof setInterval> | null = null;
+  const abortLockLost = (detail: string) => {
+    if (lockLostError) return;
+    if (renewTimer) {
+      clearInterval(renewTimer);
+      renewTimer = null;
+    }
+    lockLostError = new QueueUnavailableError('singleflight', detail);
+    leaderController.abort(lockLostError);
+  };
+
+  renewTimer = setInterval(() => {
+    if (lockLostError) return;
+    void redis
+      .eval(RENEW_REDIS_LOCK_LUA, 1, lockKey, token, String(REDIS_SINGLEFLIGHT_LEASE_MS))
+      .then((renewed) => {
+        if (Number(renewed) === 1) {
+          consecutiveRenewErrors = 0;
+          return;
+        }
+        abortLockLost('Lost distributed signed URL singleflight lock before completion.');
+      })
+      .catch(() => {
+        consecutiveRenewErrors += 1;
+        if (consecutiveRenewErrors >= 2) {
+          abortLockLost('Failed to renew distributed signed URL singleflight lock.');
+        }
+      });
+  }, REDIS_SINGLEFLIGHT_RENEW_MS);
+  renewTimer.unref?.();
+
+  try {
+    const cachedAfterLock = await Promise.resolve(storageProvider.stat(cacheStorageKey)).catch(() => null);
+    if (cachedAfterLock) {
+      return {
+        cacheHit: true,
+        result: {
+          storageKey: cacheStorageKey,
+          etag: cachedAfterLock.etag,
+          size: cachedAfterLock.size,
+          mimeType: cachedAfterLock.mimeType || 'application/octet-stream',
+          filename: cachedAfterLock.filename || 'output.bin',
+        },
+      };
+    }
+    const result = await runLeader(leaderController.signal);
+    if (lockLostError) {
+      throw lockLostError;
+    }
+    return { cacheHit: false, result };
+  } catch (err) {
+    if (lockLostError) {
+      throw lockLostError;
+    }
+    throw err;
+  } finally {
+    if (renewTimer) clearInterval(renewTimer);
+    signal.removeEventListener('abort', onParentAbort);
+    await redis.eval(RELEASE_REDIS_LOCK_LUA, 1, lockKey, token).catch(() => undefined);
+  }
 }
 
 function releaseSingleflightWaiter(sfKeyHash: string, entry: SingleflightEntry, reason: unknown): void {

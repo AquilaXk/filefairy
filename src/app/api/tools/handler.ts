@@ -15,6 +15,7 @@ import { formText, isMultipartBody, readMultipartForm, releaseMultipartForm } fr
 import { refusalCodeOf } from '@/lib/refusal-codes';
 import { typedFailureProblem } from '@/lib/api/typed-failure-response';
 import { codedRefusal, createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import type { User } from '@/lib/auth/types';
 import { storageProvider as s3Storage } from '@/lib/storage';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
@@ -82,6 +83,8 @@ function isInsufficientStorageError(error: unknown): boolean {
 /** The answer for an error a tool run threw: its own refusal, else what the convert routes answer for the same error. */
 function toolErrorResponse(error: unknown, instanceUri: string): NextResponse {
   if (error instanceof WebToolRefusal) return codedRefusal(error.status, error.code, error.message);
+  const queueProblem = queueErrorResponse(error, instanceUri);
+  if (queueProblem) return queueProblem;
   const deadlineProblem = deadlineErrorResponse(error, instanceUri);
   if (deadlineProblem) return deadlineProblem;
   const storageProblem = storageErrorResponse(error, instanceUri);

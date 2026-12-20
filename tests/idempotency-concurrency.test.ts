@@ -1,8 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 import Redis from 'ioredis';
 import { POST as jobsPostHandler } from '../src/app/api/v1/jobs/route';
 import { POST as convertPostHandler } from '../src/app/api/v1/convert/route';
+import { POST as webConvertPostHandler } from '../src/app/api/convert/route';
+import { POST as batchConvertPostHandler } from '../src/app/api/convert/batch/route';
+import { POST as keysPostHandler } from '../src/app/api/keys/route';
+import { POST as toolJobsPostHandler } from '../src/app/api/tools/jobs/route';
+import { createSessionToken, SESSION_COOKIE_NAME } from '../src/lib/auth/session';
+import { TERMS_VERSION } from '../src/lib/legal/documents';
 import { conversionQueue } from '../src/lib/queue/conversion-queue';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
@@ -14,7 +20,7 @@ import {
   buildScopedKey,
   canonicalJSON,
 } from '../src/lib/api/idempotency';
-import { respondOnce } from '../src/lib/api/with-idempotency';
+import { acquireIdempotency, respondOnce } from '../src/lib/api/with-idempotency';
 import { setDiskProbe } from '../src/lib/storage/retention-service';
 
 const DEFAULT_REDIS_URL = 'redis://127.0.0.1:6379';
@@ -508,6 +514,151 @@ describe.each([
     const res2 = await send();
     expect(res2.status).toBe(204);
     expect(res2.headers.get('idempotent-replayed')).toBe('true');
+  });
+
+  it('invokes afterFailedRecord and logs warning when store.complete returns false (LOCK_LOST)', async () => {
+    const keepLock = vi.fn(async () => true);
+    const customStore: IdempotencyStore = {
+      acquire: async () => ({ status: 'acquired' }),
+      complete: async () => false,
+      releaseLock: async () => true,
+      keepLock,
+    };
+    setIdempotencyStore(customStore);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const res = await respondOnce(
+        new NextRequest('http://localhost:3000/api/v1/lock-lost-test', {
+          method: 'POST',
+          headers: { 'Idempotency-Key': 'lock-lost-key-1' },
+        }),
+        testUser.id,
+        '/api/v1/lock-lost-test',
+        async () => NextResponse.json({ ok: true }),
+        { afterFailedRecord: 'keep-lock' }
+      );
+      expect(res.status).toBe(200);
+      expect(keepLock).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('lock was lost or the key was superseded'));
+    } finally {
+      warnSpy.mockRestore();
+      setIdempotencyStore(store);
+    }
+  });
+
+  it('aborts context.lockLostSignal when heartbeat extendLock returns false', async () => {
+    vi.useFakeTimers();
+    const extendLock = vi.fn(async () => false);
+    const customStore: IdempotencyStore = {
+      acquire: async () => ({ status: 'acquired' }),
+      complete: async () => true,
+      extendLock,
+      releaseLock: async () => true,
+      keepLock: async () => true,
+    };
+    try {
+      const acquired = await acquireIdempotency(
+        new NextRequest('http://localhost:3000/api/v1/heartbeat-test', { method: 'POST' }),
+        testUser.id,
+        'hb-key-1',
+        '/api/v1/heartbeat-test',
+        { store: customStore, parsedBody: {} }
+      );
+      expect(acquired.context?.lockLostSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(extendLock).toHaveBeenCalledTimes(1);
+      expect(acquired.context?.lockLostSignal?.aborted).toBe(true);
+      await acquired.context?.abort();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('supports Idempotency-Key replay on POST /api/keys, POST /api/convert, and POST /api/tools/jobs', async () => {
+    const sessionCookie = `${SESSION_COOKIE_NAME}=${createSessionToken(testUser)}`;
+    const keyIdem = `keys-idem-${Date.now()}`;
+    const makeKeyReq = () =>
+      new NextRequest('http://localhost:3000/api/keys', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          cookie: sessionCookie,
+          'Idempotency-Key': keyIdem,
+        },
+        body: JSON.stringify({ name: 'Idem Key', acceptedTermsVersion: TERMS_VERSION }),
+      });
+    const k1 = await keysPostHandler(makeKeyReq());
+    expect(k1.status).toBe(200);
+    const k1Body = await k1.json();
+    const k2 = await keysPostHandler(makeKeyReq());
+    expect(k2.status).toBe(200);
+    expect(k2.headers.get('idempotent-replayed')).toBe('true');
+    const k2Body = await k2.json();
+    expect(k2Body.key.id).toBe(k1Body.key.id);
+    expect(k2Body.secretKey).toBe(k1Body.secretKey);
+
+    const convIdem = `web-convert-idem-${Date.now()}`;
+    const makeConvertReq = () => {
+      const form = new FormData();
+      form.append('file', new File(['a,b\n1,2\n'], 'data.csv', { type: 'text/csv' }));
+      form.append('targetFormat', 'json');
+      return new NextRequest('http://localhost:3000/api/convert', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey.secretKey}`, 'Idempotency-Key': convIdem },
+        body: form,
+      });
+    };
+    const quotaBeforeConv = await redisKeyStore.getQuotaUsage(testUser.id);
+    const c1 = await webConvertPostHandler(makeConvertReq());
+    expect(c1.status).toBe(200);
+    const c1Text = await c1.text();
+    const c2 = await webConvertPostHandler(makeConvertReq());
+    expect(c2.status).toBe(200);
+    expect(c2.headers.get('idempotent-replayed')).toBe('true');
+    expect(await c2.text()).toBe(c1Text);
+    const quotaAfterConv = await redisKeyStore.getQuotaUsage(testUser.id);
+    expect(quotaAfterConv.remaining).toBe(quotaBeforeConv.remaining - 1);
+
+    const toolIdem = `tool-job-idem-${Date.now()}`;
+    const makeToolReq = () => {
+      const form = new FormData();
+      form.append('tool', 'invalid-nonexistent-tool');
+      return new NextRequest('http://localhost:3000/api/tools/jobs', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey.secretKey}`, 'Idempotency-Key': toolIdem },
+        body: form,
+      });
+    };
+    const t1 = await toolJobsPostHandler(makeToolReq());
+    expect(t1.status).toBe(400);
+    const t2 = await toolJobsPostHandler(makeToolReq());
+    expect(t2.status).toBe(400);
+    expect(t2.headers.get('idempotent-replayed')).toBe('true');
+
+    const batchIdem = `batch-convert-idem-${Date.now()}`;
+    const makeBatchReq = () => {
+      const form = new FormData();
+      form.append('files', new File(['x,y\n1,2\n'], 'a.csv', { type: 'text/csv' }));
+      form.append('files', new File(['p,q\n3,4\n'], 'b.csv', { type: 'text/csv' }));
+      form.append('targetFormats', JSON.stringify({ csv: 'json' }));
+      return new NextRequest('http://localhost:3000/api/convert/batch', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey.secretKey}`, 'Idempotency-Key': batchIdem },
+        body: form,
+      });
+    };
+    const quotaBeforeBatch = await redisKeyStore.getQuotaUsage(testUser.id);
+    const b1 = await batchConvertPostHandler(makeBatchReq());
+    expect(b1.status).toBe(200);
+    const b1Bytes = Buffer.from(await b1.arrayBuffer());
+    expect(b1Bytes.subarray(0, 2).toString('ascii')).toBe('PK');
+    const b2 = await batchConvertPostHandler(makeBatchReq());
+    expect(b2.status).toBe(200);
+    expect(b2.headers.get('idempotent-replayed')).toBe('true');
+    const b2Bytes = Buffer.from(await b2.arrayBuffer());
+    expect(b2Bytes.equals(b1Bytes)).toBe(true);
+    const quotaAfterBatch = await redisKeyStore.getQuotaUsage(testUser.id);
+    expect(quotaAfterBatch.remaining).toBe(quotaBeforeBatch.remaining - 2);
   });
 });
 

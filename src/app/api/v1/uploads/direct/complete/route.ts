@@ -3,11 +3,17 @@ import { validateApiAccess, authErrorHeaders } from '@/lib/api-keys/guard';
 import { recordCompletedUpload } from '@/lib/api/completed-upload';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
+import { uploadUnavailableResponse } from '@/lib/api/part-response';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { closeSessionBudget } from '@/lib/api/upload-session-budget';
+import { respondOnce } from '@/lib/api/with-idempotency';
 import { storageProvider } from '@/lib/storage';
+import { StorageNotFoundError, StorageServiceError } from '@/lib/storage/adapters/adapter-interface';
+import { NO_SUCH_UPLOAD_CODE } from '@/lib/storage/adapters/s3';
 import { readObjectHeader } from '@/lib/storage/object-header';
 import { forgetUploadParts } from '@/lib/storage/part-admission';
+import { digestOfPartList, recallUploadCompletion, rememberUploadCompletion } from '@/lib/storage/upload-completion';
+import { isUploadIdShape } from '@/lib/storage/upload-id';
 import { assertNotSpoofedObject } from '@/lib/security/file-guard';
 import { UNKNOWN_FORMAT_PROBLEM_TYPE, UnknownDeclaredFormatError, resolveDeclaredFormat } from '@/lib/storage/declared-format';
 
@@ -54,10 +60,60 @@ export async function POST(req: NextRequest) {
   return withRateLimitHeaders(await postDirectCompleteAuthorized(req, instanceUri, auth.user.id), auth.rateLimit);
 }
 
-async function postDirectCompleteAuthorized(req: NextRequest, instanceUri: string, userId: string) {
-  const auth = { user: { id: userId } };
+function isNoSuchUploadError(error: unknown): boolean {
+  return error instanceof StorageServiceError && error.code === NO_SUCH_UPLOAD_CODE;
+}
 
-  // 2. Parse payload
+function directCompleteJsonResponse(completedObject: { location: string; key: string; size: number; etag: string }): NextResponse {
+  return NextResponse.json(
+    {
+      location: completedObject.location,
+      key: completedObject.key,
+      size: completedObject.size,
+      etag: completedObject.etag,
+      storageKey: completedObject.key,
+    },
+    { status: 200 }
+  );
+}
+
+async function recallCompletedDirectUpload(
+  uploadId: string,
+  userId: string,
+  parts: Array<{ partNumber: number; etag: string }>,
+  instanceUri: string
+): Promise<NextResponse | null> {
+  if (!isUploadIdShape(uploadId)) return null;
+  let completion;
+  try {
+    completion = await recallUploadCompletion(uploadId);
+  } catch (error) {
+    console.error('[v1/uploads/direct/complete] Could not read the receipt of a completed upload:', error);
+    return uploadUnavailableResponse(instanceUri);
+  }
+  if (!completion || completion.ownerUserId !== userId) return null;
+  try {
+    if (!(await storageProvider.stat(completion.result.key))) return null;
+  } catch (error) {
+    if (error instanceof StorageNotFoundError) return null;
+    const mapped = storageErrorResponse(error, instanceUri);
+    if (mapped) return mapped;
+    console.error('[v1/uploads/direct/complete] Could not verify the completed upload object:', error);
+    return uploadUnavailableResponse(instanceUri);
+  }
+  if (completion.partsDigest !== digestOfPartList(parts)) {
+    return createProblemDetailsResponse(
+      400,
+      'This upload was already completed with a different parts list.',
+      instanceUri,
+      'Bad Request'
+    );
+  }
+  return directCompleteJsonResponse(completion.result);
+}
+
+async function postDirectCompleteAuthorized(req: NextRequest, instanceUri: string, userId: string) {
+  // 2. Parse payload once for respondOnce fingerprinting
   const body: DirectUploadCompleteBody = await req.json().catch(() => ({}));
   const { uploadId, parts } = body;
 
@@ -79,6 +135,27 @@ async function postDirectCompleteAuthorized(req: NextRequest, instanceUri: strin
     );
   }
 
+  if (!isUploadIdShape(uploadId)) {
+    return finishDirectUploadCompletion(uploadId, parts, instanceUri, userId);
+  }
+
+  return respondOnce(
+    req,
+    `${userId}:${uploadId}`,
+    instanceUri,
+    () => finishDirectUploadCompletion(uploadId, parts, instanceUri, userId),
+    { parsedBody: body, afterFailedRecord: 'release' }
+  );
+}
+
+async function finishDirectUploadCompletion(
+  uploadId: string,
+  parts: Array<{ partNumber: number; etag: string }>,
+  instanceUri: string,
+  userId: string
+): Promise<NextResponse> {
+  const auth = { user: { id: userId } };
+
   if (!storageProvider.getUploadSession) {
     return createProblemDetailsResponse(
       501,
@@ -96,6 +173,8 @@ async function postDirectCompleteAuthorized(req: NextRequest, instanceUri: strin
     return storageErrorResponse(err, instanceUri) ?? internalError(instanceUri);
   }
   if (!session) {
+    const recalled = await recallCompletedDirectUpload(uploadId, auth.user.id, parts, instanceUri);
+    if (recalled) return recalled;
     return createProblemDetailsResponse(
       404,
       `Upload session "${uploadId}" not found or has expired.`,
@@ -122,6 +201,10 @@ async function postDirectCompleteAuthorized(req: NextRequest, instanceUri: strin
   try {
     completedObject = await storageProvider.completeMultipartUpload(uploadId, parts);
   } catch (err: unknown) {
+    if (isNoSuchUploadError(err)) {
+      const recalled = await recallCompletedDirectUpload(uploadId, auth.user.id, parts, instanceUri);
+      if (recalled) return recalled;
+    }
     const message = err instanceof Error && err.message ? err.message : 'Failed to complete multipart assembly.';
     return (
       storageErrorResponse(err, instanceUri) ??
@@ -192,14 +275,13 @@ async function postDirectCompleteAuthorized(req: NextRequest, instanceUri: strin
   const unrecorded = await recordCompletedUpload(storageProvider, completedObject.key, instanceUri);
   if (unrecorded) return unrecorded;
 
-  return NextResponse.json(
-    {
-      location: completedObject.location,
-      key: completedObject.key,
-      size: completedObject.size,
-      etag: completedObject.etag,
-      storageKey: completedObject.key,
-    },
-    { status: 200 }
-  );
+  await rememberUploadCompletion(uploadId, {
+    ownerUserId: auth.user.id,
+    partsDigest: digestOfPartList(parts),
+    result: completedObject,
+  }).catch((err: unknown) => {
+    console.warn('[v1/uploads/direct/complete] Could not keep completion receipt; retries rely on Idempotency-Key:', err);
+  });
+
+  return directCompleteJsonResponse(completedObject);
 }

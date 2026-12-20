@@ -288,8 +288,13 @@ export class S3ObjectStorageService implements IStorageBackend {
     key: string,
     stream: NodeJS.ReadableStream,
     meta: { filename: string; mimeType: string; size?: number },
-    ttlMs: number = DEFAULT_OBJECT_TTL_MS
+    ttlMs: number = DEFAULT_OBJECT_TTL_MS,
+    signal?: AbortSignal
   ): Promise<StoredObject> {
+    if (signal?.aborted) {
+      (stream as { destroy?: () => void }).destroy?.();
+      signal.throwIfAborted();
+    }
     const record = await this.multipart.putStream(key, stream, { filename: meta.filename, contentType: meta.mimeType, ttlSeconds: ttlMs / 1000 });
     return globalSharedObjects.registerCommitted(record);
   }

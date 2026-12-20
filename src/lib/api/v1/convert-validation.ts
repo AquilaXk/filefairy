@@ -285,6 +285,9 @@ async function admitFreshConvert(
   const { rateLimitHeaders } = state;
 
   if (!options.sandbox && quota.remaining <= 0) {
+    if (rawIdempotencyKey !== null && (await hasExistingIdempotencyRecord(user.id, instanceUri, rawIdempotencyKey))) {
+      return admitExistingIdempotentConvert({ ...options, rawIdempotencyKey, quota });
+    }
     return { response: await usedUpResponse(options) };
   }
 
@@ -300,6 +303,9 @@ async function admitFreshConvert(
 
   const slot = await acquireSyncSlot(user.id, user.tier);
   if (!slot.granted) {
+    if (rawIdempotencyKey !== null && (await hasExistingIdempotencyRecord(user.id, instanceUri, rawIdempotencyKey))) {
+      return admitExistingIdempotentConvert({ ...options, rawIdempotencyKey, quota });
+    }
     return { response: concurrencyLimitResponse(slot.limit, instanceUri, rateLimitHeaders) };
   }
   state.releaseSlot = slot.release;

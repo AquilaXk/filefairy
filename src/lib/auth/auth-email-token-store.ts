@@ -61,6 +61,13 @@ end
 return 0
 `;
 
+const CONSUME_BY_HASH_LUA = `
+-- KEYS[1]: token key, KEYS[2]: pointer key; ARGV[1]: token hash
+redis.call('DEL', KEYS[1])
+if redis.call('GET', KEYS[2]) == ARGV[1] then redis.call('DEL', KEYS[2]) end
+return 1
+`;
+
 const memoryTokens = new Map<string, MemoryToken>();
 const memoryPointers = new Map<string, string>();
 
@@ -149,6 +156,62 @@ async function consumeHash(purpose: AuthTokenPurpose, hash: string): Promise<Aut
   memoryTokens.delete(key);
   if (memoryPointers.get(pointerKey(purpose, entry.userId)) === hash) memoryPointers.delete(pointerKey(purpose, entry.userId));
   return Date.now() < entry.expiresAt ? { userId: entry.userId, email: entry.email } : null;
+}
+
+/** Reads a valid token without deleting it so idempotent actions can consume it only after persisting the update. */
+export async function peekAuthToken(
+  purpose: AuthTokenPurpose,
+  token: string
+): Promise<{ subject: AuthTokenSubject; hash: string } | null> {
+  if (!isAuthTokenShape(token)) return null;
+  const redis = redisUserStore.getRedisClient();
+  for (const hash of pepperHashes(purpose, token)) {
+    const key = tokenKey(purpose, hash);
+    if (redis) {
+      let raw: string | null;
+      try {
+        raw = await redis.get(key);
+      } catch (error) {
+        return failClosed('AuthEmailTokenStore', 'peekAuthToken', error);
+      }
+      const subject = typeof raw === 'string' ? parseSubject(raw) : null;
+      if (subject) return { subject, hash };
+      continue;
+    }
+    const entry = memoryTokens.get(key);
+    if (!entry) continue;
+    if (Date.now() < entry.expiresAt) {
+      return { subject: { userId: entry.userId, email: entry.email }, hash };
+    }
+    memoryTokens.delete(key);
+    if (memoryPointers.get(pointerKey(purpose, entry.userId)) === hash) {
+      memoryPointers.delete(pointerKey(purpose, entry.userId));
+    }
+  }
+  return null;
+}
+
+/** Deletes a previously peeked token and clears its per-user pointer if it still points to this hash. */
+export async function consumeAuthTokenByHash(
+  purpose: AuthTokenPurpose,
+  hash: string,
+  userId: string
+): Promise<void> {
+  const key = tokenKey(purpose, hash);
+  const pointer = pointerKey(purpose, userId);
+  const redis = redisUserStore.getRedisClient();
+  if (redis) {
+    try {
+      await redis.eval(CONSUME_BY_HASH_LUA, 2, key, pointer, hash);
+      return;
+    } catch (error) {
+      return failClosed('AuthEmailTokenStore', 'consumeAuthTokenByHash', error);
+    }
+  }
+  memoryTokens.delete(key);
+  if (memoryPointers.get(pointer) === hash) {
+    memoryPointers.delete(pointer);
+  }
 }
 
 /** Uses up the token: the account it was issued for, or null when it is unknown, used or expired. A token works once. */

@@ -263,17 +263,19 @@ describe('part admission policy guards (`src/lib/storage/part-admission.ts`)', (
       )
     ).rejects.toThrow(/120 bytes/);
 
-    // 4. Non-ready Redis client falls back to local admission instead of calling eval.
+    // 4. Non-ready Redis client on remote storage fails closed (503) instead of calling eval or falling back locally.
     const notReadyRedis = { status: 'connecting', eval: vi.fn(), del: vi.fn() } as unknown as Redis;
     vi.spyOn(redisKeyStore, 'getRedisClient').mockReturnValue(notReadyRedis);
     const fallbackUploadId = freshUploadId('not-ready');
     const localFallbackStore = createMemoryPartStore({ kind: 'remote' });
-    const fallbackRes = await receivePart(
-      localFallbackStore,
-      { uploadId: fallbackUploadId, partNumber: 1, declaredBytes: 25, totalSize: 100, maxPartBytes: 80 },
-      streamOf(new Uint8Array(25))
-    );
-    expect(fallbackRes.size).toBe(25);
+    await expect(
+      receivePart(
+        localFallbackStore,
+        { uploadId: fallbackUploadId, partNumber: 1, declaredBytes: 25, totalSize: 100, maxPartBytes: 80 },
+        streamOf(new Uint8Array(25))
+      )
+    ).rejects.toMatchObject({ statusCode: 503 });
+    expect(localFallbackStore.uploads).toHaveLength(0);
     expect((notReadyRedis as unknown as { eval: ReturnType<typeof vi.fn> }).eval).not.toHaveBeenCalled();
 
     // 5. forgetUploadParts deletes Redis keys only when Redis is ready (or statusless).
@@ -283,5 +285,25 @@ describe('part admission policy guards (`src/lib/storage/part-admission.ts`)', (
     vi.spyOn(redisKeyStore, 'getRedisClient').mockReturnValue(fakeRedis);
     forgetUploadParts(uploadId);
     expect(del).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed with 503 for remote storage when REDIS_URL is configured and Redis is not ready', async () => {
+    const uploadId = freshUploadId('remote-fail-closed');
+    const notReadyRedis = { status: 'reconnecting', eval: vi.fn(), del: vi.fn() } as unknown as Redis;
+    vi.spyOn(redisKeyStore, 'getRedisClient').mockReturnValue(notReadyRedis);
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:6379');
+    try {
+      const store = createMemoryPartStore({ kind: 'remote' });
+      await expect(
+        receivePart(
+          store,
+          { uploadId, partNumber: 1, declaredBytes: 25, totalSize: 100, maxPartBytes: 80 },
+          streamOf(new Uint8Array(25))
+        )
+      ).rejects.toMatchObject({ statusCode: 503 });
+      expect(store.uploads).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

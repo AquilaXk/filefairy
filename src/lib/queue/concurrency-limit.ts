@@ -8,6 +8,8 @@ import { conversionQueue } from './conversion-queue';
 import { evalQueueLua } from './eval-lua';
 import { currentJobDeadlineSettings, readIntegerSetting } from './job-deadline';
 import { redisKeyStore } from '../api-keys/redis-key-store';
+import { hasConfiguredRedis } from '../redis/client-factory';
+import { QueueUnavailableError } from '../types';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 
 /**
@@ -44,11 +46,16 @@ export const SYNC_SLOT_LEASE_MS = getSyncSlotLeaseMs();
 
 export const ACQUIRE_SYNC_SLOT_LUA = `
 local key = KEYS[1]
-local now = tonumber(ARGV[1])
-local expiresAt = tonumber(ARGV[2])
+local clientNow = tonumber(ARGV[1]) or 0
+local clientExpiresAt = tonumber(ARGV[2]) or 0
 local slotId = ARGV[3]
 local limit = tonumber(ARGV[4])
 local queued = tonumber(ARGV[5]) or 0
+
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local leaseMs = math.max(1000, clientExpiresAt - clientNow)
+local expiresAt = now + leaseMs
 
 redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
 local current = redis.call('ZCARD', key)
@@ -56,7 +63,7 @@ if (current + queued) >= limit then
   return 0
 end
 redis.call('ZADD', key, expiresAt, slotId)
-local keyTtl = math.max(3600000, expiresAt - now + 60000)
+local keyTtl = math.max(3600000, leaseMs + 60000)
 if redis.call('PTTL', key) < keyTtl then
   redis.call('PEXPIRE', key, keyTtl)
 end
@@ -76,6 +83,32 @@ export function setSyncSlotRedisClient(client: Redis | null): void {
 
 function resolveRedisClient(): Redis | null {
   return customRedisClient ?? redisKeyStore.getRedisClient();
+}
+
+function isRedisReady(redis: Redis | null): redis is Redis {
+  if (!redis) return false;
+  const status = (redis as { status?: string }).status;
+  return status === undefined || status === 'ready';
+}
+
+function shouldFailClosedWithoutRedis(): boolean {
+  return customRedisClient !== null || (hasConfiguredRedis() && !redisKeyStore.isRedisExplicitlyDisabled());
+}
+
+async function redisNowMs(redis: Redis): Promise<number> {
+  if (typeof (redis as { time?: unknown }).time === 'function') {
+    const raw = (await redis.time()) as [string | number, string | number];
+    const secs = Number(raw[0]);
+    const micros = Number(raw[1]);
+    if (Number.isFinite(secs) && Number.isFinite(micros)) {
+      return secs * 1000 + Math.floor(micros / 1000);
+    }
+  }
+  return Date.now();
+}
+
+function concurrencyStoreUnavailable(reason: string): QueueUnavailableError {
+  return new QueueUnavailableError('concurrency-limit', reason);
 }
 
 /** The limit for a caller of `tier`: a missing or unknown tier is an anonymous or free caller's. */
@@ -125,8 +158,16 @@ export async function acquireSyncSlot(
   const limit = concurrencyLimitFor(tier);
   const redis = resolveRedisClient();
 
-  if (redis) {
-    const queued = await queuedJobs(userId, limit);
+  if (redis || shouldFailClosedWithoutRedis()) {
+    if (!isRedisReady(redis)) {
+      throw concurrencyStoreUnavailable('Redis client is not ready for concurrency slot admission.');
+    }
+
+    const queuedBefore = await queuedJobs(userId, limit);
+    if (queuedBefore >= limit) {
+      return { granted: false, limit };
+    }
+
     const now = Date.now();
     const effectiveLeaseMs =
       Number.isFinite(leaseMs) && leaseMs > 0 ? Math.min(Math.ceil(leaseMs), MAX_SYNC_SLOT_LEASE_MS) : getSyncSlotLeaseMs();
@@ -134,8 +175,9 @@ export async function acquireSyncSlot(
     const slotId = `${now}_${crypto.randomUUID()}`;
     const key = syncSlotKey(userId);
 
+    let res: number;
     try {
-      const res = (await evalQueueLua(
+      res = (await evalQueueLua(
         redis,
         ACQUIRE_SYNC_SLOT_LUA,
         1,
@@ -144,26 +186,43 @@ export async function acquireSyncSlot(
         String(expiresAt),
         slotId,
         String(limit),
-        String(queued)
+        String(queuedBefore)
       )) as number;
-
-      if (res === 0) {
-        return { granted: false, limit };
-      }
-
-      let released = false;
-      const release = () => {
-        if (released) return;
-        released = true;
-        redis.zrem(key, slotId).catch(() => {});
-      };
-      return { granted: true, release };
-    } catch {
-      // If Redis eval fails, fall back to in-memory slot
+    } catch (err) {
+      throw concurrencyStoreUnavailable(err instanceof Error ? err.message : String(err));
     }
+
+    if (res === 0) {
+      return { granted: false, limit };
+    }
+
+    // Close the lease-to-queued handoff race: if queued jobs grew while acquiring, verify combined count.
+    try {
+      const queuedAfter = await queuedJobs(userId, limit);
+      if (queuedAfter > queuedBefore) {
+        const activeSlots = await redis.zcard(key);
+        if (activeSlots + queuedAfter > limit) {
+          await redis.zrem(key, slotId).catch(() => undefined);
+          return { granted: false, limit };
+        }
+      }
+    } catch (err) {
+      await redis.zrem(key, slotId).catch(() => undefined);
+      throw err instanceof QueueUnavailableError
+        ? err
+        : concurrencyStoreUnavailable(err instanceof Error ? err.message : String(err));
+    }
+
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      redis.zrem(key, slotId).catch(() => {});
+    };
+    return { granted: true, release };
   }
 
-  // In-memory fallback
+  // In-memory fallback (only when Redis is not configured)
   const release = takeSyncSlot(userId);
   try {
     const mine = syncInFlight.get(userId) ?? 1;
@@ -197,14 +256,17 @@ export async function mayEnqueue(userId: string, tier: string | undefined): Prom
   const redis = resolveRedisClient();
   let syncCount = syncInFlight.get(userId) ?? 0;
 
-  if (redis) {
+  if (redis || shouldFailClosedWithoutRedis()) {
+    if (!isRedisReady(redis)) {
+      throw concurrencyStoreUnavailable('Redis client is not ready for enqueue admission check.');
+    }
     try {
-      const now = Date.now();
+      const now = await redisNowMs(redis);
       const key = syncSlotKey(userId);
       await redis.zremrangebyscore(key, '-inf', now);
       syncCount = await redis.zcard(key);
-    } catch {
-      // fallback to memory
+    } catch (err) {
+      throw concurrencyStoreUnavailable(err instanceof Error ? err.message : String(err));
     }
   }
 

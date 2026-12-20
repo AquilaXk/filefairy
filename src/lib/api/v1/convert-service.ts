@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
@@ -22,6 +23,7 @@ import { describeStorageError } from '@/lib/api/storage-error-response';
 import { pipeStreamToStorageMultipart } from '@/lib/streaming/large-payload-streamer';
 import { recordCompletedUpload } from '@/lib/api/completed-upload';
 import { spoofRefusalProblem } from '@/lib/api/typed-failure-response';
+import { RequestAbortedError } from '@/lib/types';
 import type { ValidatedConvertInput } from './convert-validation';
 import { buildAsyncAcceptedResponse, type ConversionAnswer } from './convert-response';
 
@@ -41,10 +43,14 @@ export interface ReservedConversion extends ValidatedConvertInput {
   startTime: number;
   reply: (res: NextResponse | Response) => Promise<NextResponse | Response>;
   trace: ConversionTrace;
+  lockLostSignal?: AbortSignal;
 }
 
 /** Hands a large or `respond-async` conversion to the queue: its job owns the unit once queued, and commits it or gives it back. */
 export async function queueReservedConversion(c: ReservedConversion, unit: ReservedUnit): Promise<NextResponse | Response> {
+  if (c.lockLostSignal?.aborted) {
+    throw new RequestAbortedError();
+  }
   const { file, sourceDef, targetDef, options, user, rateLimitHeaders, instanceUri, reply, trace } = c;
   const safeFilename = sanitizeNodeOutputFilename(file.name, 'upload');
   // Asynchronous zero-heap streaming handoff: pipe stream directly to storage multipart upload
@@ -100,11 +106,15 @@ export async function queueReservedConversion(c: ReservedConversion, unit: Reser
     targetQueue = getQueueForResourceClass(resClass);
 
     if (isQueueOnlyWebMode()) {
+      const waitSignal = c.lockLostSignal ? AbortSignal.any([c.req.signal, c.lockLostSignal]) : c.req.signal;
       await assertLiveQueueWorker({
-        signal: c.req.signal,
+        signal: waitSignal,
         queueName: targetQueue.name,
         detail: `No live conversion worker is available to process queue "${targetQueue.name}".`,
       });
+    }
+    if (c.lockLostSignal?.aborted) {
+      throw new RequestAbortedError();
     }
   } catch (err: unknown) {
     await eraseOwnedFile(storageProvider, uploadedStorageKey).catch(() => undefined);
@@ -195,7 +205,10 @@ export async function executeSyncConversion(
   const baseName = safeFilename.replace(/\.[^/.]+$/, '');
   const defaultExtension = targetDef.extension || targetDef.id;
   const conversionStartedAt = Date.now();
-  const conversionResult = await runUnderDeadline(req, deadlineMs, (limits) =>
+  const deadlineRequest = c.lockLostSignal
+    ? { signal: AbortSignal.any([req.signal, c.lockLostSignal]) }
+    : req;
+  const conversionResult = await runUnderDeadline(deadlineRequest, deadlineMs, (limits) =>
     dispatchSyncRouteConversion({
       inputBuffer,
       sourceFormat: sourceDef.id,
@@ -212,6 +225,13 @@ export async function executeSyncConversion(
     })
   );
 
+  if (c.lockLostSignal?.aborted) {
+    if (conversionResult.retainedStorageKey) {
+      await eraseOwnedFile(storageProvider, conversionResult.retainedStorageKey).catch(() => undefined);
+    }
+    throw new RequestAbortedError();
+  }
+
   const durationMs = Date.now() - startTime;
   const processingMs = Date.now() - conversionStartedAt;
   const outputBuffer = conversionResult.buffer;
@@ -226,15 +246,21 @@ export async function executeSyncConversion(
   // rolls the reservation back, so the user is not charged for a result they cannot download.
   // In queue-only mode the worker may have already written and registered the final retained key.
   let storageKey: string;
+  let savedRetainedLocally = false;
   if (conversionResult.retainedStorageKey) {
     storageKey = conversionResult.retainedStorageKey;
   } else {
-    storageKey = `conversions/${user.id}/${Date.now()}_${outFileName}`;
+    storageKey = `conversions/${user.id}/${Date.now()}_${crypto.randomBytes(6).toString('hex')}_${outFileName}`;
     await saveRetainedResult(storageProvider, storageKey, outputBuffer, conversionResult.mimeType, outFileName);
+    savedRetainedLocally = true;
   }
 
   let committed = false;
+  let recordedFileId: string | undefined;
   try {
+    if (c.lockLostSignal?.aborted) {
+      throw new RequestAbortedError();
+    }
     // Record in user's file conversion history
     const stored = { storageKey, downloadUrl: `/api/storage/file/${encodeURIComponent(storageKey)}` };
 
@@ -246,6 +272,7 @@ export async function executeSyncConversion(
       size: outputSize,
       ...stored,
     });
+    recordedFileId = userFile.id;
 
     const answer = formatAnswer(req, {
       conversionResult,
@@ -258,13 +285,21 @@ export async function executeSyncConversion(
       targetFormat: targetDef.id,
       rateLimitHeaders,
     });
+    if (c.lockLostSignal?.aborted) {
+      throw new RequestAbortedError();
+    }
     // Phase 2: Commit reserved quota unit upon SUCCESSFUL conversion; `reply` answers whatever the idempotency store does.
     await unit.commit({ from: sourceDef.id, to: targetDef.id, base: baseCredits(sourceDef.id, targetDef.id), processingMs, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
     committed = true;
     return reply(answer);
   } catch (err) {
-    if (!committed && conversionResult.retainedStorageKey) {
-      await eraseOwnedFile(storageProvider, conversionResult.retainedStorageKey).catch(() => undefined);
+    if (!committed) {
+      if (recordedFileId) {
+        await redisKeyStore.deleteUserFile(user.id, recordedFileId).catch(() => undefined);
+      }
+      if (conversionResult.retainedStorageKey || savedRetainedLocally) {
+        await eraseOwnedFile(storageProvider, storageKey).catch(() => undefined);
+      }
     }
     throw err;
   }

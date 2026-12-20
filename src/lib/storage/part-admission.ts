@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { redisKeyStore } from '../api-keys/redis-key-store';
+import { hasConfiguredRedis } from '../redis/client-factory';
 import type { UploadedPart } from '../types';
 import { PART_IN_FLIGHT_STATUS } from '../part-in-flight';
 import type { MaybePromise } from './types';
@@ -42,6 +43,8 @@ const LEDGER_SWEEP_INTERVAL_MS = 60 * 1000;
 const DISTRIBUTED_PART_LOCK_TTL_MS = 10 * 60 * 1000;
 const DISTRIBUTED_LEDGER_TTL_SECONDS = 86_400;
 const PART_IN_FLIGHT_DETAIL = 'This part is still being received from an earlier request. Send it again once that request ends.';
+const DISTRIBUTED_ADMISSION_UNAVAILABLE_DETAIL =
+  'Upload coordination storage is temporarily unavailable. Retry this part shortly.';
 
 /**
  * KEYS[1] = `{mp:<digest>}:committed` (Hash: partNumber -> bytes)
@@ -61,7 +64,8 @@ local declaredBytes = tonumber(ARGV[3])
 local totalSize = tonumber(ARGV[4])
 local maxPartBytes = tonumber(ARGV[5])
 local token = ARGV[6]
-local nowMs = tonumber(ARGV[7])
+local t = redis.call('TIME')
+local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local lockTtlMs = tonumber(ARGV[8])
 local ledgerTtlSec = tonumber(ARGV[9])
 
@@ -140,12 +144,13 @@ local ledgerTtlSec = tonumber(ARGV[5])
 local cur = redis.call('HGET', inflightKey, targetPart)
 if cur and string.sub(cur, 1, #token + 1) == (token .. ':') then
   redis.call('HDEL', inflightKey, targetPart)
+  if hasCommitted then
+    redis.call('HSET', committedKey, targetPart, committedBytes)
+    redis.call('EXPIRE', committedKey, ledgerTtlSec)
+  end
+  return 1
 end
-if hasCommitted then
-  redis.call('HSET', committedKey, targetPart, committedBytes)
-  redis.call('EXPIRE', committedKey, ledgerTtlSec)
-end
-return 1
+return 0
 `;
 
 function uploadSessionDigest(uploadId: string): string {
@@ -165,7 +170,12 @@ function resolveDistributedRedis(storage: PartStore, override?: Redis | null): R
   if ((storage as { kind?: string }).kind !== 'remote') return null;
   const client = redisKeyStore.getRedisClient();
   const status = (client as { status?: string } | null)?.status;
-  if (status !== undefined && status !== 'ready') return null;
+  if (!client || (status !== undefined && status !== 'ready')) {
+    if (client !== null || (hasConfiguredRedis() && !redisKeyStore.isRedisExplicitlyDisabled())) {
+      throw new PartRefusedError(PART_IN_FLIGHT_STATUS, DISTRIBUTED_ADMISSION_UNAVAILABLE_DETAIL);
+    }
+    return null;
+  }
   return client;
 }
 

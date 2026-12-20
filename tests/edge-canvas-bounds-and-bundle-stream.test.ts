@@ -13,7 +13,7 @@ import {
 import { convertPureCanvas } from '../src/lib/edge/pure/pure-canvas';
 import { tryProcessClientEdge } from '../src/lib/client-converter';
 import { EdgeUnsupportedError } from '../src/lib/edge/workers/worker-errors';
-import type { ConversionQueueItem } from '../src/lib/types';
+import { QueueUnavailableError, type ConversionQueueItem } from '../src/lib/types';
 import {
   BUNDLE_TICKET_TTL_SECONDS,
   MAX_LOCAL_BUNDLE_TICKETS,
@@ -952,6 +952,68 @@ describe('P1-13: Canvas 2D pixel/side bounds, ImageBitmap cleanup, PNG tail meta
       expect(sameIpGet.status).toBe(200);
       const anonZip = new AdmZip(Buffer.from(await sameIpGet.arrayBuffer()));
       expect(anonZip.readAsText('anon.txt')).toBe('anon-bundle');
+
+      // Unauthorized attempts and 429 concurrency refusals must NOT consume the ticket before the owner downloads.
+      const intactPrep = await bundlePost(
+        new NextRequest('http://localhost/api/storage/bundle?prepare=1', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${ownerKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ archiveName: 'intact.zip', files: [{ key: k1, name: 'one.txt' }] }),
+        })
+      );
+      const intactBody = (await intactPrep.json()) as { downloadUrl: string };
+      expect(
+        (await bundleGet(new NextRequest(`http://localhost${intactBody.downloadUrl}`))).status
+      ).toBe(404);
+      expect(
+        (
+          await bundleGet(
+            new NextRequest(`http://localhost${intactBody.downloadUrl}`, {
+              headers: { Authorization: `Bearer ${strangerKey}` },
+            })
+          )
+        ).status
+      ).toBe(404);
+
+      slotSpy.mockResolvedValueOnce({ granted: false, limit: 5 });
+      expect(
+        (
+          await bundleGet(
+            new NextRequest(`http://localhost${intactBody.downloadUrl}`, {
+              headers: { cookie: `easyconvert_session=${createSessionToken(owner)}` },
+            })
+          )
+        ).status
+      ).toBe(429);
+
+      // Concurrency store 503 must also return 503 Problem Details without consuming the ticket.
+      slotSpy.mockRejectedValueOnce(new QueueUnavailableError('concurrency-limit', 'redis unavailable'));
+      expect(
+        (
+          await bundleGet(
+            new NextRequest(`http://localhost${intactBody.downloadUrl}`, {
+              headers: { cookie: `easyconvert_session=${createSessionToken(owner)}` },
+            })
+          )
+        ).status
+      ).toBe(503);
+
+      // Owner can still download after failed auth, 429, and 503, and only this successful download consumes the ticket.
+      const ownerFinal = await bundleGet(
+        new NextRequest(`http://localhost${intactBody.downloadUrl}`, {
+          headers: { cookie: `easyconvert_session=${createSessionToken(owner)}` },
+        })
+      );
+      expect(ownerFinal.status).toBe(200);
+      expect(
+        (
+          await bundleGet(
+            new NextRequest(`http://localhost${intactBody.downloadUrl}`, {
+              headers: { cookie: `easyconvert_session=${createSessionToken(owner)}` },
+            })
+          )
+        ).status
+      ).toBe(404);
     });
 
     it('checks all remaining bundle keys on 404/410, triggers deleteResult for every expired key, and returns unavailableKeys', async () => {

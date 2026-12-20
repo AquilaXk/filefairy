@@ -500,7 +500,7 @@ export async function dispatchSyncRouteConversion(
   const tempInputKey = stagedInputKey(params.userId, `${jobId}_${safeName}`);
   await storageProvider.saveObject(tempInputKey, params.inputBuffer, 'application/octet-stream', safeName);
   const retainedPrefix = params.retainOutput
-    ? `${userConversionPrefix(params.userId)}${Date.now()}_`
+    ? `${userConversionPrefix(params.userId)}${Date.now()}_${crypto.randomBytes(6).toString('hex')}_`
     : undefined;
   const jobData: ConversionJobData = {
     jobId,

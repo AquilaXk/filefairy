@@ -289,6 +289,7 @@ async function readBoundedBinaryBody(res: Response): Promise<{ base64: string; b
 
 /**
  * Stores a successful or client-error response in the idempotency store.
+ * Returns false when the lock was lost or another record superseded this key.
  */
 export async function storeCompletedResponse(
   store: IdempotencyStore,
@@ -296,7 +297,7 @@ export async function storeCompletedResponse(
   fingerprint: string,
   res: NextResponse | Response,
   lockToken?: string
-): Promise<void> {
+): Promise<boolean> {
   const contentType = res.headers.get('content-type') || '';
   const isBinary =
     !contentType.includes('json') &&
@@ -326,7 +327,7 @@ export async function storeCompletedResponse(
     }
   });
 
-  await store.complete(
+  return store.complete(
     scopedKey,
     fingerprint,
     {
@@ -343,7 +344,10 @@ export interface IdempotencyContext {
   scopedKey: string;
   fingerprint: string;
   store: IdempotencyStore;
-  complete: (res: NextResponse | Response) => Promise<void>;
+  /** Signal aborted immediately if background lock renewal detects lock loss or exceeds the lease horizon. */
+  lockLostSignal?: AbortSignal;
+  /** Records the response; returns false if the lock was lost or the key was superseded. */
+  complete: (res: NextResponse | Response) => Promise<boolean>;
   /** Removes the lock of this call, and nothing else: the lock of a later run that took the key, or a recorded answer, stays. */
   abort: () => Promise<void>;
   /** Marks the lock of this call as kept until it ends, so a repeat that meets it is turned away like one that meets a running request. */
@@ -445,6 +449,8 @@ export async function acquireIdempotency(
   }
 
   const acquiredAt = Date.now();
+  const lockLostController = new AbortController();
+  let consecutiveExtendErrors = 0;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   const stopHeartbeat = () => {
     if (heartbeatTimer) {
@@ -452,15 +458,33 @@ export async function acquireIdempotency(
       heartbeatTimer = null;
     }
   };
+  const markLockLost = (reason: string) => {
+    stopHeartbeat();
+    if (!lockLostController.signal.aborted) {
+      lockLostController.abort(new Error(reason));
+    }
+  };
   if (typeof activeStore.extendLock === 'function') {
     heartbeatTimer = setInterval(() => {
       if (Date.now() - acquiredAt >= maxHorizonMs) {
-        stopHeartbeat();
+        markLockLost('Idempotency lock exceeded maximum lease horizon.');
         return;
       }
-      void activeStore.extendLock?.(scopedKey, lockToken, effectiveLockTtlMs).then((extended) => {
-        if (!extended) stopHeartbeat();
-      }).catch(() => undefined);
+      void activeStore
+        .extendLock?.(scopedKey, lockToken, effectiveLockTtlMs)
+        .then((extended) => {
+          if (!extended) {
+            markLockLost('Idempotency lock was lost while processing.');
+            return;
+          }
+          consecutiveExtendErrors = 0;
+        })
+        .catch(() => {
+          consecutiveExtendErrors += 1;
+          if (consecutiveExtendErrors >= 2) {
+            markLockLost('Idempotency lock renewal failed repeatedly.');
+          }
+        });
     }, HEARTBEAT_INTERVAL_MS);
     heartbeatTimer.unref?.();
   }
@@ -470,13 +494,14 @@ export async function acquireIdempotency(
       scopedKey,
       fingerprint,
       store: activeStore,
+      lockLostSignal: lockLostController.signal,
       complete: async (res: NextResponse | Response) => {
         stopHeartbeat();
         if (res.status >= 500) {
           await activeStore.releaseLock(scopedKey, lockToken);
-        } else {
-          await storeCompletedResponse(activeStore, scopedKey, fingerprint, res, lockToken);
+          return true;
         }
+        return storeCompletedResponse(activeStore, scopedKey, fingerprint, res, lockToken);
       },
       abort: async () => {
         stopHeartbeat();
@@ -521,7 +546,7 @@ export async function respondOnce(
   req: NextRequest | Request,
   scopeUserId: string,
   instanceUri: string,
-  handler: () => Promise<Response>,
+  handler: (lockLostSignal?: AbortSignal) => Promise<Response>,
   { parsedBody, afterFailedRecord }: RespondOnceOptions
 ): Promise<Response> {
   const rawKey = req.headers.get('idempotency-key');
@@ -533,7 +558,7 @@ export async function respondOnce(
   if (!context) return response as Response;
   let res: Response;
   try {
-    res = await handler();
+    res = await handler(context.lockLostSignal);
   } catch (error) {
     await settleLock(context, 'release', instanceUri);
     throw error;
@@ -574,13 +599,17 @@ export async function releaseKey(context: IdempotencyContext | undefined, instan
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Asks the store to record `res` up to RECORD_ATTEMPTS times; false, with the last error logged, when none took it. */
+/** Asks the store to record `res` up to RECORD_ATTEMPTS times; false when lock was lost, key superseded, or all attempts threw. */
 async function recordAnswer(context: IdempotencyContext, res: Response, instanceUri: string): Promise<boolean> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= RECORD_ATTEMPTS; attempt++) {
     try {
-      await context.complete(res);
-      return true;
+      const recorded = await context.complete(res);
+      if (recorded) return true;
+      console.warn(
+        `[idempotency] Refused to record the answer of ${instanceUri}: lock was lost or the key was superseded.`
+      );
+      return false;
     } catch (error) {
       lastError = error;
       if (attempt < RECORD_ATTEMPTS) await delay(RECORD_RETRY_DELAY_MS * attempt);

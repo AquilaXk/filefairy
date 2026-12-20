@@ -21,6 +21,7 @@ import { declaredBodyBytes, withLinkImportMeter, type DeclaredOverflow, type Lin
 import { isUnattributedAnonymous } from '@/lib/auth/anonymous-identity';
 import { attachmentContentDisposition, parseContentDispositionFilename } from '@/lib/api/content-disposition';
 import { codedRefusal, createProblemDetailsResponse, serverFault } from '@/lib/api/problem-details';
+import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { readJsonObject } from '@/lib/api/json-body';
 import { deadlineErrorResponse, runUnderDeadline } from '@/lib/api/sync-deadline';
 import { importDayReachedResponse, importLargerThanLeftResponse, unattributedTransferRefusal, uploadBudgetRefusalResponse } from '@/lib/api/upload-budget-response';
@@ -388,11 +389,13 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
   // slot held until the request ends, the caller's daily byte budget, and the synchronous deadline. Visitors no proxy
   // attributes would share one budget, so they are refused as their uploads are.
   if (isUnattributedAnonymous(caller.id)) return unattributedTransferRefusal(instanceUri);
-  const slot = await acquireSyncSlot(caller.id, caller.tier);
-  if (!slot.granted) return concurrencyLimitResponse(slot.limit, instanceUri);
-
+  let releaseSlot: (() => void) | undefined;
   const ssrfAgent = createSsrfSafeAgent();
   try {
+    const slot = await acquireSyncSlot(caller.id, caller.tier);
+    if (!slot.granted) return concurrencyLimitResponse(slot.limit, instanceUri);
+    releaseSlot = slot.release;
+
     const target = await importTarget(req);
     if ('status' in target) return target;
     const importer: ImportCaller = { caller, plan: planOfCaller(caller), instanceUri };
@@ -406,10 +409,12 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
     );
     return 'refusal' in imported ? uploadBudgetRefusalResponse(imported.refusal, instanceUri, importer.plan) : imported.result;
   } catch (err: unknown) {
+    const queueProblem = queueErrorResponse(err, instanceUri);
+    if (queueProblem) return queueProblem;
     if (err instanceof JobTimeoutError) return importTimedOut(err.timeoutMs);
     return deadlineErrorResponse(err, instanceUri) ?? serverFault<UrlImportErrorCode>('fetch-url', err, 'Failed to fetch remote URL', 'fetch_failed');
   } finally {
     ssrfAgent.close().catch(() => {});
-    slot.release();
+    releaseSlot?.();
   }
 });

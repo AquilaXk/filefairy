@@ -21,6 +21,7 @@ const WATCH_SEEN_PREFIX = 'watched:seen:';
 const WATCH_SEEN_ORDER_PREFIX = 'watched:seen-order:';
 const WATCH_ACTIVE_INDEX_KEY = 'watched:active';
 const SEEN_BATCH_SIZE = 500;
+const WATCH_CAS_MAX_ATTEMPTS = 8;
 
 const CREATE_WATCH_LUA = `
 local userKey = KEYS[1]
@@ -33,6 +34,21 @@ if redis.call('SCARD', userKey) >= maxCount then
 end
 redis.call('SADD', userKey, id)
 redis.call('SET', itemKey, payload)
+return 1
+`;
+
+const CAS_SET_WATCH_LUA = `
+local itemKey = KEYS[1]
+local expectedRaw = ARGV[1]
+local nextRaw = ARGV[2]
+local current = redis.call('GET', itemKey)
+if not current then
+  return -1
+end
+if current ~= expectedRaw then
+  return 0
+end
+redis.call('SET', itemKey, nextRaw, 'XX')
 return 1
 `;
 
@@ -51,6 +67,10 @@ return deleted
 const MARK_SEEN_LUA = `
 local seenKey = KEYS[1]
 local orderKey = KEYS[2]
+local itemKey = KEYS[3]
+if itemKey and redis.call('EXISTS', itemKey) == 0 then
+  return 0
+end
 local maxSeen = tonumber(ARGV[1])
 local top = redis.call('ZREVRANGE', orderKey, 0, 0, 'WITHSCORES')
 local seq = (#top == 2) and (tonumber(top[2]) + 1) or 1
@@ -210,7 +230,8 @@ export class WatchedSourceStore {
     const member = activeScheduleMember(record.userId, record.id);
     const redis = this.getRedis();
     if (!redis) {
-      if (record.enabled) {
+      const current = this.records.get(record.id);
+      if (current && current.userId === record.userId && current.enabled) {
         this.activeSchedule.set(member, nextPollAtMs);
       } else {
         this.activeSchedule.delete(member);
@@ -219,8 +240,60 @@ export class WatchedSourceStore {
     }
     if (record.enabled) {
       await redis.zadd(WATCH_ACTIVE_INDEX_KEY, nextPollAtMs, member);
+      // Guard against concurrent delete or disable finishing between CAS write and ZADD.
+      const latest = parseStoredWatch(await redis.get(watchedSourceItemKey(record.userId, record.id)));
+      if (!latest || latest.userId !== record.userId || !latest.enabled) {
+        await redis.zrem(WATCH_ACTIVE_INDEX_KEY, member);
+      }
     } else {
       await redis.zrem(WATCH_ACTIVE_INDEX_KEY, member);
+      // Guard against concurrent re-enable finishing between CAS write and ZREM.
+      const latest = parseStoredWatch(await redis.get(watchedSourceItemKey(record.userId, record.id)));
+      if (latest && latest.userId === record.userId && latest.enabled) {
+        const dueAt =
+          latest.lastPolledAt !== undefined
+            ? latest.lastPolledAt + latest.pollIntervalSeconds * 1000
+            : Date.now();
+        await redis.zadd(WATCH_ACTIVE_INDEX_KEY, dueAt, member);
+      }
+    }
+  }
+
+  private async mutateRecordAtomically(
+    id: string,
+    userId: string,
+    stepName: string,
+    transform: (existing: WatchedSourceRecord) => { updated: WatchedSourceRecord; nextPollAtMs: number }
+  ): Promise<WatchedSourceRecord | null> {
+    const redis = this.getRedis();
+    if (!redis) {
+      const existing = this.records.get(id);
+      if (!existing || existing.userId !== userId) return null;
+      const { updated, nextPollAtMs } = transform(cloneWatch(existing));
+      this.records.set(id, cloneWatch(updated));
+      await this.syncActiveIndex(updated, nextPollAtMs);
+      return cloneWatch(updated);
+    }
+
+    const itemKey = watchedSourceItemKey(userId, id);
+    try {
+      for (let attempt = 0; attempt < WATCH_CAS_MAX_ATTEMPTS; attempt++) {
+        const expectedRaw = await redis.get(itemKey);
+        const existing = parseStoredWatch(expectedRaw);
+        if (!expectedRaw || !existing || existing.userId !== userId) return null;
+
+        const { updated, nextPollAtMs } = transform(existing);
+        const nextRaw = JSON.stringify(updated);
+        const casResult = Number(await redis.eval(CAS_SET_WATCH_LUA, 1, itemKey, expectedRaw, nextRaw));
+        if (casResult === -1) return null;
+        if (casResult === 1) {
+          await this.syncActiveIndex(updated, nextPollAtMs);
+          return cloneWatch(updated);
+        }
+      }
+      throw new Error(`Exceeded ${WATCH_CAS_MAX_ATTEMPTS} CAS attempts updating watched source ${id}`);
+    } catch (err) {
+      failClosed(stepName, err);
     }
   }
 
@@ -334,47 +407,33 @@ export class WatchedSourceStore {
     options?: { resetFailures?: boolean }
   ): Promise<WatchedSourceRecord | null> {
     if (!userId || !WATCHED_SOURCE_ID_PATTERN.test(id)) return null;
-    const existing = await this.get(id, userId);
-    if (!existing) return null;
-
     const resetFailures = Boolean(options?.resetFailures && next.enabled);
     const now = Date.now();
-    const storedSecret = resolveStoredWebhookSecret(userId, existing.id, next);
-    const updated: WatchedSourceRecord = cloneWatch({
-      id: existing.id,
-      userId,
-      name: next.name,
-      enabled: next.enabled,
-      seedExisting: next.seedExisting,
-      source: next.source,
-      action: next.action,
-      destination: next.destination,
-      pollIntervalSeconds: next.pollIntervalSeconds,
-      ...(next.webhookUrl !== undefined ? { webhookUrl: next.webhookUrl } : {}),
-      ...(storedSecret !== undefined ? { webhookSecret: storedSecret } : {}),
-      seeded: existing.seeded,
-      ...(existing.lastPolledAt !== undefined ? { lastPolledAt: existing.lastPolledAt } : {}),
-      ...(existing.lastTriggeredAt !== undefined ? { lastTriggeredAt: existing.lastTriggeredAt } : {}),
-      ...(!resetFailures && existing.lastError !== undefined ? { lastError: existing.lastError } : {}),
-      consecutiveFailures: resetFailures ? 0 : existing.consecutiveFailures,
-      createdAt: existing.createdAt,
-      updatedAt: now,
+    const storedSecret = resolveStoredWebhookSecret(userId, id, next);
+
+    return this.mutateRecordAtomically(id, userId, 'update', (existing) => {
+      const updated: WatchedSourceRecord = cloneWatch({
+        id: existing.id,
+        userId,
+        name: next.name,
+        enabled: next.enabled,
+        seedExisting: next.seedExisting,
+        source: next.source,
+        action: next.action,
+        destination: next.destination,
+        pollIntervalSeconds: next.pollIntervalSeconds,
+        ...(next.webhookUrl !== undefined ? { webhookUrl: next.webhookUrl } : {}),
+        ...(storedSecret !== undefined ? { webhookSecret: storedSecret } : {}),
+        seeded: existing.seeded,
+        ...(existing.lastPolledAt !== undefined ? { lastPolledAt: existing.lastPolledAt } : {}),
+        ...(existing.lastTriggeredAt !== undefined ? { lastTriggeredAt: existing.lastTriggeredAt } : {}),
+        ...(!resetFailures && existing.lastError !== undefined ? { lastError: existing.lastError } : {}),
+        consecutiveFailures: resetFailures ? 0 : existing.consecutiveFailures,
+        createdAt: existing.createdAt,
+        updatedAt: now,
+      });
+      return { updated, nextPollAtMs: now };
     });
-
-    const redis = this.getRedis();
-    if (!redis) {
-      this.records.set(id, updated);
-      await this.syncActiveIndex(updated, now);
-      return cloneWatch(updated);
-    }
-
-    try {
-      await redis.set(watchedSourceItemKey(userId, id), JSON.stringify(updated));
-      await this.syncActiveIndex(updated, now);
-      return cloneWatch(updated);
-    } catch (err) {
-      failClosed('update', err);
-    }
   }
 
   async recordPollOutcome(
@@ -388,43 +447,28 @@ export class WatchedSourceStore {
       countAsFailure: boolean;
     }
   ): Promise<WatchedSourceRecord | null> {
-    const existing = await this.get(id, userId);
-    if (!existing) return null;
-
-    const nextFailures = outcome.countAsFailure ? existing.consecutiveFailures + 1 : 0;
-    const shouldPause = outcome.countAsFailure && nextFailures >= MAX_CONSECUTIVE_FAILURES;
+    if (!userId || !WATCHED_SOURCE_ID_PATTERN.test(id)) return null;
     const safeError = outcome.lastError ? outcome.lastError.slice(0, MAX_WATCH_ERROR_LENGTH) : undefined;
 
-    const updated: WatchedSourceRecord = {
-      ...existing,
-      seeded: existing.seeded || outcome.seeded,
-      enabled: shouldPause ? false : existing.enabled,
-      lastPolledAt: outcome.now,
-      lastTriggeredAt: outcome.triggeredAny ? outcome.now : existing.lastTriggeredAt,
-      consecutiveFailures: nextFailures,
-      updatedAt: outcome.now,
-    };
-    if (safeError !== undefined) {
-      updated.lastError = safeError;
-    } else {
-      delete updated.lastError;
-    }
-
-    const nextPollAt = outcome.now + updated.pollIntervalSeconds * 1000;
-    const redis = this.getRedis();
-    if (!redis) {
-      this.records.set(id, cloneWatch(updated));
-      await this.syncActiveIndex(updated, nextPollAt);
-      return cloneWatch(updated);
-    }
-
-    try {
-      await redis.set(watchedSourceItemKey(userId, id), JSON.stringify(updated));
-      await this.syncActiveIndex(updated, nextPollAt);
-      return cloneWatch(updated);
-    } catch (err) {
-      failClosed('recordPollOutcome', err);
-    }
+    return this.mutateRecordAtomically(id, userId, 'recordPollOutcome', (existing) => {
+      const nextFailures = outcome.countAsFailure ? existing.consecutiveFailures + 1 : 0;
+      const shouldPause = outcome.countAsFailure && nextFailures >= MAX_CONSECUTIVE_FAILURES;
+      const updated: WatchedSourceRecord = {
+        ...existing,
+        seeded: existing.seeded || outcome.seeded,
+        enabled: shouldPause ? false : existing.enabled,
+        lastPolledAt: outcome.now,
+        lastTriggeredAt: outcome.triggeredAny ? outcome.now : existing.lastTriggeredAt,
+        consecutiveFailures: nextFailures,
+        updatedAt: outcome.now,
+      };
+      if (safeError !== undefined) {
+        updated.lastError = safeError;
+      } else {
+        delete updated.lastError;
+      }
+      return { updated, nextPollAtMs: outcome.now + updated.pollIntervalSeconds * 1000 };
+    });
   }
 
   async delete(id: string, userId: string): Promise<boolean> {
@@ -441,7 +485,7 @@ export class WatchedSourceStore {
     }
 
     try {
-      await redis.zrem(WATCH_ACTIVE_INDEX_KEY, activeScheduleMember(userId, id));
+      // Delete the item first so concurrent CAS mutations fail closed before pruning the active index.
       const removed = await redis.eval(
         DELETE_WATCH_LUA,
         4,
@@ -451,6 +495,7 @@ export class WatchedSourceStore {
         watchedSourceSeenOrderKey(userId, id),
         id
       );
+      await redis.zrem(WATCH_ACTIVE_INDEX_KEY, activeScheduleMember(userId, id));
       return Number(removed) > 0;
     } catch (err) {
       failClosed('delete', err);
@@ -485,6 +530,8 @@ export class WatchedSourceStore {
     if (entries.length === 0) return 0;
     const redis = this.getRedis();
     if (!redis) {
+      const existing = this.records.get(id);
+      if (!existing || existing.userId !== userId) return 0;
       let map = this.seenMaps.get(id);
       if (!map) {
         map = new Map();
@@ -513,9 +560,10 @@ export class WatchedSourceStore {
         finalCount = Number(
           await redis.eval(
             MARK_SEEN_LUA,
-            2,
+            3,
             watchedSourceSeenKey(userId, id),
             watchedSourceSeenOrderKey(userId, id),
+            watchedSourceItemKey(userId, id),
             ...args
           )
         );
@@ -596,10 +644,6 @@ export class WatchedSourceStore {
       return ids;
     }
     try {
-      if (ids.length > 0) {
-        const activeMembers = ids.map((id) => activeScheduleMember(userId, id));
-        await redis.zrem(WATCH_ACTIVE_INDEX_KEY, ...activeMembers);
-      }
       const keysToDelete: string[] = [watchedUserIndexKey(userId)];
       for (const id of ids) {
         keysToDelete.push(
@@ -610,6 +654,10 @@ export class WatchedSourceStore {
       }
       if (keysToDelete.length > 0) {
         await redis.del(...keysToDelete);
+      }
+      if (ids.length > 0) {
+        const activeMembers = ids.map((id) => activeScheduleMember(userId, id));
+        await redis.zrem(WATCH_ACTIVE_INDEX_KEY, ...activeMembers);
       }
       return ids;
     } catch (err) {

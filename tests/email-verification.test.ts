@@ -19,6 +19,7 @@ import { issueAuthToken, resetAuthTokenMemory } from '../src/lib/auth/auth-email
 import { isEmailVerified } from '../src/lib/auth/account-mail';
 import { MAIL_LINK_MAX_PER_SUBJECT, resetLoginRateLimiterStore } from '../src/lib/auth/login-rate-limiter';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
+import { AuthStoreUnavailableError } from '../src/lib/auth/store-unavailable';
 import { createSessionToken, SESSION_COOKIE_NAME } from '../src/lib/auth/session';
 import { TERMS_VERSION } from '../src/lib/legal/documents';
 import {
@@ -245,5 +246,26 @@ describe('the confirm route', () => {
     expect((await confirmVerification(jsonPost(CONFIRM_URL, { token: reset }))).status).toBe(400);
     const token = await issueAuthToken('verify', { userId: record.id, email: record.email });
     expect((await confirmVerification(jsonPost(CONFIRM_URL, { token }, { ip: freshClientIp() }))).status).toBe(200);
+  });
+
+  it('keeps the verification token intact when updateUser fails with transient 503 so retry succeeds', async () => {
+    const record = await passwordAccount('retryable');
+    const token = await issueAuthToken('verify', { userId: record.id, email: record.email });
+    const updateSpy = vi
+      .spyOn(redisUserStore, 'updateUser')
+      .mockRejectedValueOnce(new AuthStoreUnavailableError('transient outage'));
+
+    const failed = await confirmVerification(jsonPost(CONFIRM_URL, { token }, { ip: freshClientIp() }));
+    expect(failed.status).toBe(503);
+    expect(isEmailVerified((await redisUserStore.findById(record.id))!)).toBe(false);
+    updateSpy.mockRestore();
+
+    const retried = await confirmVerification(jsonPost(CONFIRM_URL, { token }, { ip: freshClientIp() }));
+    expect(retried.status).toBe(200);
+    expect(isEmailVerified((await redisUserStore.findById(record.id))!)).toBe(true);
+
+    // Once persisted, subsequent replay is rejected with 400.
+    const replay = await confirmVerification(jsonPost(CONFIRM_URL, { token }, { ip: freshClientIp() }));
+    expect(replay.status).toBe(400);
   });
 });
