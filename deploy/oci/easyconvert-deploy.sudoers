@@ -8,5 +8,7 @@
 # SOURCE_DIR and DOCKER_CONFIG are omitted from env_keep and always_set_home resets HOME to /root so sudo deployments read only
 # the root-owned /opt/easyconvert/source tree and create a root-owned ephemeral DOCKER_CONFIG directory for GHCR login.
 # ENV_FILE and GHCR_TOKEN_FILE must be canonical regular non-symlink mode 0600/0400 files owned by the invoking SUDO_UID.
+# stage is not granted: the runner owns its checkout, so staging from it would let the runner overwrite the sudoers-permitted
+# /opt/easyconvert/bin/deploy.sh as root. A root operator stages host manifests; deploy.sh itself refuses easyconvert-deploy.
 Defaults!/opt/easyconvert/bin/deploy.sh !setenv, env_reset, always_set_home, env_keep="ENV_FILE ANONYMOUS_DAILY_LIMIT GHCR_TOKEN_FILE GHCR_USERNAME"
-easyconvert-deploy ALL=(root) NOPASSWD: /opt/easyconvert/bin/deploy.sh stage *, /opt/easyconvert/bin/deploy.sh deploy *, /opt/easyconvert/bin/deploy.sh rollback, /opt/easyconvert/bin/deploy.sh reconcile
+easyconvert-deploy ALL=(root) NOPASSWD: /opt/easyconvert/bin/deploy.sh deploy *, /opt/easyconvert/bin/deploy.sh rollback, /opt/easyconvert/bin/deploy.sh reconcile

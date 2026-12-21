@@ -155,7 +155,7 @@ describe('Batch Concurrency & Fetch-URL Custom Headers', () => {
   });
 
   describe('deploy/oci/easyconvert-deploy.sudoers subcommand matching', () => {
-    it('allows no-arg rollback and reconcile without requiring a trailing argument token', () => {
+    it('allows no-arg rollback and reconcile without requiring a trailing argument token, and never stage', () => {
       const sudoers = fs.readFileSync(
         path.resolve(__dirname, '..', 'deploy', 'oci', 'easyconvert-deploy.sudoers'),
         'utf-8'
@@ -163,6 +163,7 @@ describe('Batch Concurrency & Fetch-URL Custom Headers', () => {
       expect(sudoers).toContain('/opt/easyconvert/bin/deploy.sh deploy *');
       expect(sudoers).toContain('/opt/easyconvert/bin/deploy.sh rollback,');
       expect(sudoers).toMatch(/\/opt\/easyconvert\/bin\/deploy\.sh reconcile\s*$/m);
+      expect(sudoers).not.toContain('/opt/easyconvert/bin/deploy.sh stage');
       expect(sudoers).not.toContain('rollback *');
       expect(sudoers).not.toContain('reconcile *');
     });

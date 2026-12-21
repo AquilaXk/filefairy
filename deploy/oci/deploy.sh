@@ -7,9 +7,9 @@
 #
 #   deploy.sh filter-env  < raw-env            keep only the keys of deploy/oci/env-allowlist.txt (dropped lines are named by number on stderr)
 #   deploy.sh budget                           print the per-service limits derived from the two budget knobs
-#   deploy.sh stage <checkout-dir>             root command (also permitted to easyconvert-deploy via sudoers from $EASYCONVERT_HOME/bin/deploy.sh):
-#                                              stage deploy scripts and host manifests into $EASYCONVERT_HOME/{bin,source} with root:root
-#                                              ownership and safe permissions (excluding .env and secrets)
+#   deploy.sh stage <checkout-dir>             root-only operator command (refuses easyconvert-deploy): stage deploy scripts and
+#                                              host manifests into $EASYCONVERT_HOME/{bin,source} with root:root ownership and safe
+#                                              permissions (excluding .env and secrets)
 #   deploy.sh check-staged <checkout-dir>      unprivileged preflight: fail closed if staged files under $EASYCONVERT_HOME/{bin,source} differ from checkout
 #   deploy.sh guard                            exit 1 and log a warning when the scratch mount is missing or a disk is nearly full
 #   deploy.sh sweep                            delete stale top-level /tmp entries across active worker scratch dirs and job staging
@@ -1003,37 +1003,24 @@ ghcr_login_end() {
   DOCKER_CFG_DIR=""
 }
 
-# Stages deploy scripts into $HOME_DIR/bin and host manifests into $HOME_DIR/source with root:root ownership and
-# non-group/world-writable modes (never touching .env, secrets, or release directories). When invoked via sudo by
-# easyconvert-deploy, enforces the same $HOME_DIR ownership checks, lock, canonical checkout path, and caller file
-# ownership checks used for deploy/rollback so symlinks and root-owned files are refused fail-closed.
+# Root-only operator staging: installs deploy scripts into $HOME_DIR/bin and host manifests into $HOME_DIR/source with
+# root:root ownership and non-group/world-writable modes (never touching .env, secrets, or release directories). The runner
+# user easyconvert-deploy is refused on purpose: it owns its checkout, so letting it stage would overwrite the
+# sudoers-permitted $HOME_DIR/bin/deploy.sh with root-owned attacker content and turn a runner compromise into root code
+# execution. The workflow's check-staged guard fails closed until an operator stages the approved commit as root.
 stage_manifests() { # stage_manifests <checkout-dir>
-  local src="${1:-}" spec name mode rel src_file dst_file dir resolved
+  local src="${1:-}" spec name mode rel src_file dst_file dir
   [ "$(id -u)" -eq 0 ] || die "stage must be run as root"
-  if [ "${SUDO_USER:-}" = "easyconvert-deploy" ]; then
-    verify_sudo_bin_ownership
-    acquire_lock
-    src="$(normalize_abs_path "$src")"
-    resolved="$(readlink -f "$src" 2>/dev/null || true)"
-    if [ -z "$resolved" ] || [ "$resolved" != "$src" ] || [ ! -d "$src" ]; then
-      die "checkout directory $src must be a canonical non-symlink directory under sudo"
-    fi
-  fi
+  [ "${SUDO_USER:-}" != "easyconvert-deploy" ] || die "easyconvert-deploy is not permitted to stage root-owned manifests"
   [ -n "$src" ] && [ -d "$src" ] || die "checkout directory $src must exist"
   for spec in "${BIN_MANIFEST_SPECS[@]}"; do
     name="${spec%%:*}"
     src_file="$src/deploy/oci/$name"
     [ ! -L "$src_file" ] && [ -f "$src_file" ] || die "missing or symlinked checkout file: $src_file"
-    if [ "${SUDO_USER:-}" = "easyconvert-deploy" ]; then
-      verify_caller_file "$src_file" "stage source $src_file" 0
-    fi
   done
   for rel in "${SOURCE_DATA_MANIFESTS[@]}" "${SOURCE_FILE_MANIFESTS[@]}"; do
     src_file="$src/$rel"
     [ ! -L "$src_file" ] && [ -f "$src_file" ] || die "missing or symlinked checkout file: $src_file"
-    if [ "${SUDO_USER:-}" = "easyconvert-deploy" ]; then
-      verify_caller_file "$src_file" "stage source $src_file" 0
-    fi
   done
   for dir in "$HOME_DIR" "$HOME_DIR/bin" "$HOME_DIR/releases" "$HOME_DIR/source" \
     "$HOME_DIR/source/docker" "$HOME_DIR/source/deploy" "$HOME_DIR/source/deploy/oci"; do
