@@ -411,7 +411,9 @@ describe('Deep Review 2 — P1-01 through P1-12 fixes', () => {
       expect(sigHeader?.description.includes('whsec_')).toBe(true);
       expect(sigHeader?.description.includes('without base64 decoding')).toBe(true);
 
-      const secret = 'whsec_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      const { generateWebhookSecret } = await import('../src/lib/api-keys/webhook-secret-store');
+      const secret = generateWebhookSecret();
+      expect(secret).toMatch(/^whsec_[a-f0-9]{64}$/);
       const now = Math.floor(Date.now() / 1000);
       const body = '{"event":"job.completed"}';
       const { WebhookDispatcher } = await import('../src/lib/api-keys/webhook-dispatcher');

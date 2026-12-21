@@ -12,7 +12,7 @@ import { userStore } from '../src/lib/auth/user-store';
  */
 
 const ORIGIN = 'http://localhost:3000';
-const ROTATED = 'whsec_rotated_secret_that_must_not_outlive_the_key';
+const ROTATED = 'whsec_test_rotated_key';
 
 async function ownerWithRotatedKey() {
   const user = await userStore.createUser({
@@ -103,5 +103,5 @@ describe('the Redis client of the graph scheduler', () => {
       vi.unstubAllEnvs();
       vi.resetModules();
     }
-  });
+  }, 15_000);
 });

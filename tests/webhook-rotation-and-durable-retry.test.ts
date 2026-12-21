@@ -112,7 +112,7 @@ describe('WP-12 Enterprise Webhooks: Rotating Secrets, Multi-Signature Headers &
     });
 
     it('encrypts secret with AES-256-GCM envelope prefix enc:wh:v1:', () => {
-      const plainSecret = 'whsec_fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+      const plainSecret = generateWebhookSecret();
       const cipherText = encryptWebhookSecret(plainSecret);
 
       expect(cipherText.startsWith('enc:wh:v1:')).toBe(true);
@@ -123,7 +123,7 @@ describe('WP-12 Enterprise Webhooks: Rotating Secrets, Multi-Signature Headers &
     });
 
     it('accurately decrypts encrypted secret and fails closed upon tampering with ciphertext or auth tag', () => {
-      const plainSecret = 'whsec_11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff';
+      const plainSecret = generateWebhookSecret();
       const cipherText = encryptWebhookSecret(plainSecret);
       const decrypted = decryptWebhookSecret(cipherText);
       expect(decrypted).toBe(plainSecret);
@@ -154,7 +154,7 @@ describe('WP-12 Enterprise Webhooks: Rotating Secrets, Multi-Signature Headers &
     it('emits standard Webhook-Id, Webhook-Timestamp, Webhook-Signature and legacy headers matching independent HMAC oracle', async () => {
       mockFetchWithHandler(() => new Response(JSON.stringify({ status: 'ok' }), { status: 200 }));
 
-      const secret = 'whsec_primary_secret_0123456789abcdef0123456789abcdef0123456789abcdef01';
+      const secret = generateWebhookSecret();
       const event: WebhookEvent = 'conversion.completed';
       const payloadData = { jobId: 'job_sample_42', format: 'pdf', bytes: 1048576 };
 

@@ -135,13 +135,14 @@ describe('what a named key must be', () => {
   });
 
   it('does not let an endpoint rotation rewrite the secret of the key named beside it', async () => {
-    const admin = await redisKeyStore.generateApiKey(owner.id, 'Admin key', { scopes: ['*'], webhookUrl: 'https://93.184.215.14/hook', webhookSecret: 'whsec_the_secret_of_the_key_0123456789' });
+    const existingSecret = 'whsec_test_key_secret';
+    const admin = await redisKeyStore.generateApiKey(owner.id, 'Admin key', { scopes: ['*'], webhookUrl: 'https://93.184.215.14/hook', webhookSecret: existingSecret });
 
     const res = await rotateAs({ bearer: admin.secretKey }, { endpointId: 'ep_billing', apiKeyId: admin.key.id });
 
     expect(res.status).toBe(HTTP_OK);
     const stored = (await redisKeyStore.listApiKeys(owner.id)).find((key) => key.id === admin.key.id);
-    expect(stored?.webhookSecret).toBe('whsec_the_secret_of_the_key_0123456789');
+    expect(stored?.webhookSecret).toBe(existingSecret);
   });
 });
 

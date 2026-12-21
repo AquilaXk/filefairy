@@ -1227,4 +1227,75 @@ it('uses the helper', () => {
       expect(res.output).not.toContain('G7b');
     });
   });
+
+  // =========================================================================
+  // 8. G8: hardcoded secret-like literals that trip external secret scanners
+  // =========================================================================
+  describe('Rule G8: hardcoded secret-like literal detection', () => {
+    function guardWithFiles(files: Record<string, string>): { status: number; output: string } {
+      let outcome = { status: 0, output: '' };
+      withTempDir((dir) => {
+        for (const [relPath, content] of Object.entries(files)) {
+          const full = path.join(dir, relPath);
+          fs.mkdirSync(path.dirname(full), { recursive: true });
+          fs.writeFileSync(full, content);
+        }
+        const res = runGuardSubprocess(dir, ['--strict']);
+        outcome = { status: res.status, output: res.stderr + res.stdout };
+      });
+      return outcome;
+    }
+
+    it('flags webhook signing secret literals that match external scanners and redacts the value in output (positive case)', () => {
+      const fakeHexSecret = ['whsec', '0123456789abcdef'.repeat(4)].join('_');
+      const res = guardWithFiles({
+        'tests/webhook-dummy.test.ts': `export const secret = '${fakeHexSecret}';\n`,
+      });
+      expect(res.status).not.toBe(0);
+      expect(res.output).toContain('G8-SECRET-LITERAL');
+      expect(res.output).toContain('webhook-signing-secret');
+      expect(res.output).not.toContain(fakeHexSecret);
+    });
+
+    it('flags long underscore-separated whsec_ literals and non-example AWS access key IDs (positive case)', () => {
+      const longUnderscoreSecret = ['whsec', 'primary', 'secret', '0123456789abcdef'.repeat(2)].join('_');
+      const fakeAwsKey = ['AKIA', '1234567890123456'].join('');
+      const res = guardWithFiles({
+        'tests/secrets.test.ts': `export const a = '${longUnderscoreSecret}';\nexport const b = '${fakeAwsKey}';\n`,
+      });
+      expect(res.status).not.toBe(0);
+      expect(res.output).toContain('webhook-signing-secret');
+      expect(res.output).toContain('aws-access-key-id');
+      expect(res.output).not.toContain(longUnderscoreSecret);
+      expect(res.output).not.toContain(fakeAwsKey);
+    });
+
+    it('flags provider API keys and GitHub token literals (positive case)', () => {
+      const fakePaymentKey = ['sk', 'live', 'a1b2c3d4e5f6g7h8i9j0k1l2m3n4'].join('_');
+      const fakeGhToken = ['ghp', 'a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8'].join('_');
+      const res = guardWithFiles({
+        'src/leak.ts': `export const p = '${fakePaymentKey}';\nexport const g = '${fakeGhToken}';\n`,
+      });
+      expect(res.status).not.toBe(0);
+      expect(res.output).toContain('payment-api-key');
+      expect(res.output).toContain('github-token');
+      expect(res.output).not.toContain(fakePaymentKey);
+      expect(res.output).not.toContain(fakeGhToken);
+    });
+
+    it('permits dynamic secret generation, short obvious whsec_ test labels, and AWS example keys (negative case)', () => {
+      const res = guardWithFiles({
+        'tests/clean-secrets.test.ts': [
+          `import crypto from 'node:crypto';`,
+          `export const dynamic = ['whsec', crypto.randomBytes(32).toString('hex')].join('_');`,
+          `export const shortLabel = 'whsec_test_local';`,
+          `export const awsExample = 'AKIAIOSFODNN7EXAMPLE';`,
+          `export const awsStub = 'AKIASTUBEXAMPLE00001';`,
+          `export const pemStub = '-----BEGIN PRIVATE KEY-----\\nAA==\\n-----END PRIVATE KEY-----';`,
+        ].join('\n'),
+      });
+      expect(res.status).toBe(0);
+      expect(res.output).not.toContain('G8-SECRET-LITERAL');
+    });
+  });
 });

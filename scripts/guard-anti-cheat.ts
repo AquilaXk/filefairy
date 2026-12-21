@@ -17,6 +17,8 @@ import ts from 'typescript';
  * 5. Governance (G5, G6): Automation reaching external hosts and built-in imports without the node: prefix.
  * 7. Absolute time bounds (G7, G7b): a measured time compared with a fixed bound in a file the pull request gate runs, and a
  *    hang-guard constant under the floor that makes it a hang guard.
+ * 8. Secret-like literals (G8): hardcoded tokens matching external secret scanners (webhook signing secrets, provider API keys,
+ *    non-example AWS access key IDs, PEM private key blocks) that belong behind dynamic generation or obvious test placeholders.
  * 6. Ratchet Baseline: Baseline violation tracking with strict ratcheting down.
  */
 
@@ -53,11 +55,14 @@ const EXCLUDED_DIRS = new Set([
   'coverage',
   '.cache',
   '.worktrees',
+  '.venv',
+  '__pycache__',
 ]);
 
 const SUPPORTED_EXTENSIONS = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
+const SECRET_SCAN_EXTENSIONS = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|java|cs|php|rb|sh|md|mdx|json|yml|yaml)$/;
 
-type AntiCheatGateKey = 'g1' | 'g1b' | 'g2' | 'g2c' | 'g3' | 'g4' | 'g56' | 'g7';
+type AntiCheatGateKey = 'g1' | 'g1b' | 'g2' | 'g2c' | 'g3' | 'g4' | 'g56' | 'g7' | 'g8';
 
 interface FileGateCacheEntry {
   hash: string;
@@ -1966,6 +1971,143 @@ function checkGovernance(targetDir?: string): Violation[] {
 }
 
 // ============================================================================
+// Gate 8: Secret-like literals that trigger external secret scanners
+// ============================================================================
+interface SecretLiteralRule {
+  id: string;
+  regex: RegExp;
+  allow?: (match: string) => boolean;
+  advice: string;
+}
+
+const SECRET_SCAN_DIR_NAMES: readonly string[] = [
+  'src',
+  'tests',
+  'scripts',
+  'sdk',
+  'e2e',
+  'bench',
+  'docs',
+  'docs-site',
+  'deploy',
+];
+
+const AWS_EXAMPLE_MARKER = /(?:EXAMPLE|TEST|STUB|IGNORED|FALLBACK|DUMMY|FAKE|SAMPLE)/;
+
+const SECRET_LITERAL_PRECHECK =
+  /whsec_|(?:sk|rk|pk)_(?:live|test)_|(?:gh[pousr]|github_pat)_|(?:AKIA|ASIA)|AIza|xox[baprs]-|hooks\.slack\.com\/services\/|SG\.|npm_|pypi-|sk-(?:ant|proj)-|BEGIN [A-Z ]*PRIVATE KEY/;
+
+const SECRET_LITERAL_RULES: readonly SecretLiteralRule[] = [
+  {
+    id: 'webhook-signing-secret',
+    regex: /\bwhsec_(?:[0-9A-Za-z]{24,}|[0-9A-Za-z_-]{32,})\b/g,
+    advice: 'Generate webhook test secrets dynamically (generateWebhookSecret()) or use a short placeholder such as "whsec_test".',
+  },
+  {
+    id: 'payment-api-key',
+    regex: /\b(?:sk|rk|pk)_(?:live|test)_[0-9A-Za-z]{24,}\b/g,
+    advice: 'Use a non-secret placeholder or dynamic test helper instead of a provider API key literal.',
+  },
+  {
+    id: 'github-token',
+    regex: /\b(?:(?:ghp|gho|ghu|ghs|ghr)_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z]{22}_[0-9A-Za-z]{59})\b/g,
+    advice: 'Never commit GitHub token literals; construct synthetic test tokens dynamically.',
+  },
+  {
+    id: 'aws-access-key-id',
+    regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+    allow: (match) => AWS_EXAMPLE_MARKER.test(match),
+    advice: 'Use an explicit AWS example/stub key ID (such as AKIAIOSFODNN7EXAMPLE) for tests.',
+  },
+  {
+    id: 'google-api-key',
+    regex: /\bAIza[0-9A-Za-z_-]{35}\b/g,
+    advice: 'Never commit Google API key literals; use a short stub string in tests.',
+  },
+  {
+    id: 'slack-token',
+    regex: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g,
+    advice: 'Never commit Slack token literals; construct synthetic test values dynamically.',
+  },
+  {
+    id: 'slack-webhook',
+    regex: /https:\/\/hooks\.slack\.com\/services\/T[0-9A-Z]+\/B[0-9A-Z]+\/[0-9A-Za-z]+/g,
+    advice: 'Never commit Slack webhook URLs; use an example.test URL in tests.',
+  },
+  {
+    id: 'sendgrid-api-key',
+    regex: /\bSG\.[0-9A-Za-z_-]{22}\.[0-9A-Za-z_-]{43}\b/g,
+    advice: 'Never commit SendGrid API key literals.',
+  },
+  {
+    id: 'npm-token',
+    regex: /\bnpm_[0-9A-Za-z]{36}\b/g,
+    advice: 'Never commit npm token literals.',
+  },
+  {
+    id: 'pypi-token',
+    regex: /\bpypi-[0-9A-Za-z_-]{40,}\b/g,
+    advice: 'Never commit PyPI token literals.',
+  },
+  {
+    id: 'ai-provider-key',
+    regex: /\b(?:sk-ant-[0-9A-Za-z_-]{20,}|sk-proj-[0-9A-Za-z_-]{20,})\b/g,
+    advice: 'Never commit API key literals; load credentials from environment variables.',
+  },
+  {
+    id: 'private-key-pem',
+    regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\n|\r?\n)[A-Za-z0-9+/=\s\\n]{64,}-----END [A-Z ]*PRIVATE KEY-----/g,
+    advice: 'Generate private keys dynamically in tests (node:crypto) or use minimal non-key stubs.',
+  },
+];
+
+function redactSecretValue(value: string): string {
+  const prefix = value.slice(0, Math.min(8, value.length));
+  return `${prefix}***[len=${value.length}]`;
+}
+
+function checkSecretLiterals(targetDir?: string): Violation[] {
+  const violations: Violation[] = [];
+  const scanDirs = targetDir ? [targetDir] : SECRET_SCAN_DIR_NAMES.map((dir) => path.join(ROOT_DIR, dir));
+  const files = scanDirs
+    .flatMap((dir) => scanDirectory(dir, SECRET_SCAN_EXTENSIONS))
+    .filter((f) => !f.endsWith('guard-anti-cheat.ts') && !f.endsWith('guard-anti-cheat-rules.test.ts'));
+
+  for (const file of files) {
+    const cached = getCachedGateViolations(file, 'g8');
+    if (cached !== undefined) {
+      violations.push(...cached);
+      continue;
+    }
+    const fileViolations: Violation[] = [];
+    const content = readCachedFile(file);
+    if (SECRET_LITERAL_PRECHECK.test(content)) {
+      const relFile = path.relative(ROOT_DIR, file);
+      for (const rule of SECRET_LITERAL_RULES) {
+        rule.regex.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = rule.regex.exec(content)) !== null) {
+          if (rule.allow?.(match[0])) continue;
+          const { line, snippet } = getLineAndSnippet(content, match.index, match[0].length);
+          const safeSnippet = snippet.split(match[0]).join(redactSecretValue(match[0]));
+          fileViolations.push({
+            file: relFile,
+            line,
+            rule: 'G8-SECRET-LITERAL',
+            symbol: rule.id,
+            snippet: safeSnippet,
+            message: `Hardcoded secret-like literal matching "${rule.id}" (${redactSecretValue(match[0])}). ${rule.advice}`,
+          });
+        }
+      }
+    }
+    setCachedGateViolations(file, 'g8', fileViolations);
+    violations.push(...fileViolations);
+  }
+  return violations;
+}
+
+// ============================================================================
 // Main Execution & Ratchet Baseline Engine
 // ============================================================================
 export function runAntiCheatGuard(options: {
@@ -1989,6 +2131,7 @@ export function runAntiCheatGuard(options: {
       ...checkHollowAssertions(options.targetDir),
       ...checkGovernance(options.targetDir),
       ...checkAbsoluteTimeBounds(options.targetDir),
+      ...checkSecretLiterals(options.targetDir),
     ];
     saveDiskCache(currentCache);
   } finally {

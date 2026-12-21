@@ -183,7 +183,7 @@ describe('Phase 1-A: API Key Scope Integrity, Redis Revocation Sync & Rotation',
 
   describe('3. Webhook Secret AES-256-GCM Encryption at Rest', () => {
     it('authentically encrypts and decrypts secrets with AES-256-GCM', () => {
-      const plaintext = 'whsec_sensitive_webhook_signing_secret_999';
+      const plaintext = 'whsec_test_aes_gcm_999';
       const encrypted = encryptSecret(plaintext);
 
       expect(encrypted).toBeDefined();

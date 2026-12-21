@@ -12,7 +12,7 @@ import type { User } from '../src/lib/auth/types';
  */
 
 const WEBHOOK_URL = 'https://93.184.215.14/hook';
-const OLD_SECRET = 'whsec_old_secret_of_the_key_0123456789';
+const OLD_SECRET = 'whsec_test_old_key_secret';
 
 let user: User;
 

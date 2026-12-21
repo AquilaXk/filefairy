@@ -6,6 +6,7 @@ import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
 import {
   InMemoryWebhookSecretStore,
   WebhookTargetRequiredError,
+  generateWebhookSecret,
   getWebhookSecretStore,
   setWebhookSecretStore,
 } from '../src/lib/api-keys/webhook-secret-store';
@@ -27,7 +28,7 @@ const DEFAULT_SLOT = 'default';
 const HTTP_OK = 200;
 const HTTP_BAD_REQUEST = 400;
 const GRACE_SECONDS = 3600;
-const CALLER_SECRET = 'whsec_caller_supplied_secret_0123456789abcdef0123456789abcdef01234567';
+const CALLER_SECRET = generateWebhookSecret();
 
 describe('webhook target ids are explicit', () => {
   let user: User;

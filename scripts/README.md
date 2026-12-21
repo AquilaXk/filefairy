@@ -15,7 +15,7 @@ This directory contains build tools, CI guards, native-engine installers, fixtur
 
 ## CI guards and quality gates
 
-- `guard-anti-cheat.ts` + `anti-cheat-baseline.json`: Static AST and regex guard enforcing test integrity, no circular mocks, no silent passes, no `node:`-free built-in imports, and strict baseline ratcheting (`npm run guard:anti-cheat`).
+- `guard-anti-cheat.ts` + `anti-cheat-baseline.json`: Static AST and regex guard enforcing test integrity, no circular mocks, no silent passes, no `node:`-free built-in imports, no scanner-triggering secret literals (`G8-SECRET-LITERAL`), and strict baseline ratcheting (`npm run guard:anti-cheat`).
 - `guard-code-smells.ts`: ESLint-based code-smell ratchet against `.github/code-smell-baseline.json` (`npm run guard:code-smells`).
 - `guard-lockfile-and-licenses.mjs`: Verifies `package-lock.json` integrity and allowed dependency licenses (`npm run guard:lockfile`).
 - `guard-policy-decisions.mjs`: Enforces formatting and numbering invariants in `docs/policy-decisions.md` (`npm run guard:policy-decisions`).

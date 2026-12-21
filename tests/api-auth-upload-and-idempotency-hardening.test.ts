@@ -294,7 +294,7 @@ describe('Row 45: separate encryption keys in production and JWT kid + JWT_SECRE
     const creds = {
       type: 's3' as const,
       bucket: 'b',
-      accessKeyId: 'AKIA1234567890123456',
+      accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
       secretAccessKey: 'secret-access-key-0123456789abcdef',
     };
 

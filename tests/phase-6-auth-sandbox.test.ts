@@ -73,8 +73,8 @@ describe('Phase 6: Distributed Auth & Worker Sandbox Hardening', () => {
         AWS_SECRET_ACCESS_KEY: 'super-secret-aws-key',
         REDIS_URL: 'redis://:password@10.0.0.1:6379',
         DATABASE_URL: 'postgres://admin:secret@db:5432/main',
-        GITHUB_TOKEN: 'ghp_secret_token_12345',
-        STRIPE_SECRET_KEY: 'sk_live_secret_key',
+        GITHUB_TOKEN: 'dummy-github-token-value',
+        STRIPE_SECRET_KEY: 'dummy-payment-secret-value',
         USER_ID: 'user-normal-123',
         CUSTOM_OPTION: 'safe-value',
       };

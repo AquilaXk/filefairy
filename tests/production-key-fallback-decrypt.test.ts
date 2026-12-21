@@ -198,7 +198,7 @@ describe('Production vault reads never depend on STORAGE_VAULT_KEY being set', (
   const creds = {
     type: 's3' as const,
     bucket: 'b',
-    accessKeyId: 'AKIA1234567890123456',
+    accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
     secretAccessKey: 'secret-access-key-0123456789abcdef',
   };
 
@@ -375,7 +375,7 @@ describe('AES-256-GCM IV and authentication tag length pinning', () => {
     const creds = {
       type: 's3' as const,
       bucket: 'b',
-      accessKeyId: 'AKIA1234567890123456',
+      accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
       secretAccessKey: 'secret-access-key-0123456789abcdef',
     };
     const vault = new CredentialsVault();
