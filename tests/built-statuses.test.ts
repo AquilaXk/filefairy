@@ -10,7 +10,8 @@ import { testMessages } from './helpers/intl-messages';
  * The check of a running server (docs/policy-decisions.md, entry 145) is run against servers that answer as the site does and
  * as a regression would: a junk path answered 200, a file path or an API prefix answered 500, a prefixed path redirected to a
  * page, a 404 under /ko with the home page's title in its head or only in the payload the browser hydrates from, a 404 that no
- * crawler is told to skip, and a page that exists answered 404.
+ * crawler is told to skip, a page that exists answered 404, a guarded dashboard page answered without a redirect to the login
+ * page, and an API of the dashboard answered 200 instead of 401.
  */
 
 const SCRIPT = path.resolve(__dirname, '..', 'scripts', 'check-built-statuses.mjs');
@@ -18,17 +19,25 @@ const run = promisify(execFile);
 const servers: Server[] = [];
 
 const PAGES = new Set(['/robots.txt', '/sitemap.xml', '/pdf-to-jpg', '/ko/pdf-to-jpg', '/api-docs', '/pricing', '/auth']);
-// The account page redirects to the dashboard, and the dashboard sends a visitor without a session to the login page.
-const REDIRECTS = new Set(['/account', '/dashboard/api-keys']);
+// The account page redirects before it renders. The dashboard pages sit behind their loading boundary, so they answer 200 with
+// Next.js's meta refresh to the login page once it has streamed, or 307 with Location if the redirect lands before the stream.
+const REDIRECTS: Record<string, string> = { '/account': '/dashboard' };
+const GUARDED = new Set(['/dashboard', '/dashboard/api-keys']);
+const LOGIN_PATH = '/auth';
 
 const titles = (pathname: string) => testMessages(/^\/ko\//i.test(pathname) ? 'ko' : 'en').meta;
 
-const html = (title: string, robots: boolean, payload = '') =>
-  `<!DOCTYPE html><html><head><title>${title}</title>${robots ? '<meta name="robots" content="noindex"/>' : ''}</head><body>${payload}</body></html>`;
+const html = (title: string, robots: boolean, payload = '', head = '') =>
+  `<!DOCTYPE html><html><head><title>${title}</title>${robots ? '<meta name="robots" content="noindex"/>' : ''}${head}</head><body>${payload}</body></html>`;
+const metaRefresh = (target: string) => `<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=${target}"/>`;
 
 interface Faults {
   /** The status a path answers instead of its own, by the path as requested. */
   answers?: Record<string, number>;
+  /** The Location header a 307 carries, or null for none; defaults to the login page. */
+  locations?: Record<string, string | null>;
+  /** The meta refresh a guarded 200 carries, or null for none; defaults to the login page. */
+  streamedRedirects?: Record<string, string | null>;
   homeTitle?: boolean;
   payloadTitle?: boolean;
   noRobots?: boolean;
@@ -47,13 +56,32 @@ async function serve(faults: Faults = {}): Promise<string> {
       response.end('Bad Request');
       return;
     }
-    const exists = (PAGES.has(pathname) && !faults.pageGone) || REDIRECTS.has(pathname);
-    const status = faults.answers?.[pathname] ?? (REDIRECTS.has(pathname) ? 307 : exists ? 200 : 404);
+    if (pathname === '/api/keys' && faults.answers?.[pathname] === undefined) {
+      response.writeHead(401, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ success: false, error: 'Unauthorized' }));
+      return;
+    }
+    const guarded = GUARDED.has(pathname);
+    const redirects = Object.hasOwn(REDIRECTS, pathname);
+    const exists = (PAGES.has(pathname) && !faults.pageGone) || redirects || guarded;
+    const status = faults.answers?.[pathname] ?? (redirects ? 307 : exists ? 200 : 404);
     const { notFound, site } = titles(pathname);
-    response.writeHead(status, { 'content-type': 'text/html' });
+    if (status === 307 && (redirects || guarded)) {
+      const locations = faults.locations ?? {};
+      const location = pathname in locations ? locations[pathname] : redirects ? REDIRECTS[pathname] : LOGIN_PATH;
+      const headers: Record<string, string> = { 'content-type': 'text/html' };
+      if (location !== null) headers.location = location;
+      response.writeHead(status, headers);
+      response.end(html(site.title, false));
+      return;
+    }
+    const streamedRedirects = faults.streamedRedirects;
+    const refreshTarget = streamedRedirects && pathname in streamedRedirects ? streamedRedirects[pathname] : LOGIN_PATH;
+    const head = guarded && status === 200 && refreshTarget ? metaRefresh(refreshTarget) : '';
     const missing = status === 404;
     const payload = missing && faults.payloadTitle ? `<script>self.__next_f.push([1,"{\\"title\\":\\"${site.title}\\"}"])</script>` : '';
-    response.end(html(missing && !faults.homeTitle ? notFound.title : site.title, missing && !faults.noRobots, payload));
+    response.writeHead(status, { 'content-type': 'text/html' });
+    response.end(html(missing && !faults.homeTitle ? notFound.title : site.title, missing && !faults.noRobots, payload, head));
   });
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -77,6 +105,13 @@ afterEach(async () => {
 describe('the built server answers a path the site does not offer with 404 and a page that exists with 200', () => {
   it('passes a server that answers as the site does', async () => {
     const result = await check(await serve());
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it('passes a dashboard that redirects before its loading boundary streams, with Location to the login page', async () => {
+    const result = await check(
+      await serve({ answers: { '/dashboard': 307, '/dashboard/api-keys': 307 } })
+    );
     expect(result.status, result.stderr).toBe(0);
   });
 
@@ -106,6 +141,14 @@ describe('the built server answers a path the site does not offer with 404 and a
     ['a page that exists answered 404', { pageGone: true }, '/pdf-to-jpg'],
     ['a route of the app answered 404', { pageGone: true }, '/api-docs'],
     ['the account page answered 200 instead of its redirect', { answers: { '/account': 200 } }, '/account'],
+    ['the account redirect lost its Location', { locations: { '/account': null } }, '/account'],
+    ['the account redirect named another page', { locations: { '/account': '/auth' } }, '/account'],
+    ['the dashboard streamed 200 without its redirect', { streamedRedirects: { '/dashboard/api-keys': null } }, '/dashboard/api-keys'],
+    ['the dashboard redirected to another page', { streamedRedirects: { '/dashboard/api-keys': '/dashboard' } }, '/dashboard/api-keys'],
+    ['the dashboard redirect before streaming lost its Location', { answers: { '/dashboard/api-keys': 307 }, locations: { '/dashboard/api-keys': null } }, '/dashboard/api-keys'],
+    ['the dashboard redirect before streaming named another page', { answers: { '/dashboard/api-keys': 307 }, locations: { '/dashboard/api-keys': '/dashboard' } }, '/dashboard/api-keys'],
+    ['the API keys route answered 200 instead of 401', { answers: { '/api/keys': 200 } }, '/api/keys'],
+    ['the API keys route redirected instead of 401', { answers: { '/api/keys': 307 } }, '/api/keys'],
   ] as const)('fails %s and names the path', async (_label, faults, named) => {
     const result = await check(await serve(faults));
     expect(result.status).toBe(1);
