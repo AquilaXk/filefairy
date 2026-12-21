@@ -17,6 +17,7 @@ let seededAccount: ViewerAccount | null = null;
 /** The newest read of the session that has not ended, which overlapping callers share. */
 let reading: Promise<void> | undefined;
 let latestRead = 0;
+let appliedServerSeedKey: string | null = null;
 const listeners = new Set<() => void>();
 
 export function getViewerPlan(): Plan {
@@ -97,6 +98,14 @@ export interface SessionUser {
   tier?: string;
 }
 
+/** What the server read for the page request, applied by the first client paint before any session request answers. */
+export interface ViewerSessionSeed {
+  readonly user: SessionUser | null;
+  readonly paidPlansOnSale: boolean;
+  /** False when the server could not check the session, so the browser reads it itself. */
+  readonly known: boolean;
+}
+
 /** Stable `ViewerAccount` projection of `user` for SSR and client hydration snapshots. */
 export function viewerAccountOf(user: SessionUser): ViewerAccount {
   const name = user.name ?? '';
@@ -162,4 +171,29 @@ export function applySessionChange(user: SessionUser | null): void {
   reading = undefined;
   const viewer = user ? viewerOf(user) : SIGNED_OUT;
   setViewer(viewer.plan, viewer.account);
+}
+
+function seedKeyOf(seed: ViewerSessionSeed): string {
+  const user = seed.user;
+  return `${seed.known}|${seed.paidPlansOnSale}|${user?.id ?? ''}|${user?.name ?? ''}|${user?.tier ?? ''}`;
+}
+
+/**
+ * Applies the server's read of the session once per seed, so the first paint has the account and plan before the
+ * browser asks the session endpoint. A later page mount does not reapply an older seed over a sign-in or sign-out
+ * the page itself made. `user` defaults to the seed's account and lets a page with a fuller snapshot name the person.
+ */
+export function applyServerViewerSession(
+  seed: ViewerSessionSeed,
+  user: SessionUser | null = seed.user
+): boolean {
+  const key = seedKeyOf(seed);
+  if (appliedServerSeedKey === key) return false;
+  appliedServerSeedKey = key;
+  latestRead++;
+  reading = undefined;
+  setPaidPlansOnSale(seed.paidPlansOnSale);
+  const viewer = user ? viewerOf(user) : SIGNED_OUT;
+  setViewer(viewer.plan, viewer.account);
+  return true;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from '#intl';
 import { useRouter } from '@/i18n/navigation';
@@ -57,6 +57,21 @@ export function projectAuthSubmissionState(status: AuthSubmissionState): AuthSub
   }
 }
 
+/** The tab a URL asks for: register only when its query names it, login otherwise. */
+export function resolveAuthTab(tabParam: string | null): AuthTab {
+  return tabParam === 'register' ? 'register' : 'login';
+}
+
+export interface AuthTabChoice {
+  readonly tab: AuthTab;
+  readonly forUrlTab: AuthTab;
+}
+
+/** A tab chosen in the page applies to the URL it was chosen on; a new URL tab shows without waiting for an effect. */
+export function resolveVisibleAuthTab(urlTab: AuthTab, choice: AuthTabChoice): AuthTab {
+  return choice.forUrlTab === urlTab ? choice.tab : urlTab;
+}
+
 export function useAuthController() {
   const t = useTranslations('auth');
   const locale = useLocale();
@@ -69,35 +84,22 @@ export function useAuthController() {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get('tab');
   const urlError = searchParams.get('error');
+  const urlTab = resolveAuthTab(tabParam);
 
-  const [activeTab, setActiveTab] = useState<AuthTab>(
-    tabParam === 'register' ? 'register' : 'login'
-  );
+  const [tabChoice, setTabChoice] = useState<AuthTabChoice>(() => ({ tab: urlTab, forUrlTab: urlTab }));
+  const activeTab = resolveVisibleAuthTab(urlTab, tabChoice);
+  const [dismissedUrlError, setDismissedUrlError] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [name, setName] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [submission, setSubmission] = useState<AuthSubmissionState>(() => {
-    const initialError = oauthErrorMessage(urlError);
-    return initialError ? { phase: 'error', message: initialError } : { phase: 'idle' };
-  });
-
-  useEffect(() => {
-    setActiveTab(tabParam === 'register' ? 'register' : 'login');
-  }, [tabParam]);
-
-  useEffect(() => {
-    const key = resolveOAuthErrorKey(urlError);
-    setSubmission((prev) => {
-      if (key) return { phase: 'error', message: t(`oauthErrors.${key}`) };
-      return prev.phase === 'error' ? { phase: 'idle' } : prev;
-    });
-  }, [urlError, t]);
+  const [submission, setSubmission] = useState<AuthSubmissionState>({ phase: 'idle' });
 
   const handleTabSwitch = (tab: AuthTab) => {
-    setActiveTab(tab);
+    setTabChoice({ tab, forUrlTab: urlTab });
+    setDismissedUrlError(urlError);
     setSubmission({ phase: 'idle' });
   };
 
@@ -106,6 +108,7 @@ export function useAuthController() {
       setSubmission({ phase: 'error', message: authErrorWording({ code: 'terms_not_accepted' }, 400) });
       return;
     }
+    setDismissedUrlError(urlError);
     setSubmission({ phase: 'google-redirecting' });
     try {
       const query = new URLSearchParams({ locale });
@@ -142,6 +145,7 @@ export function useAuthController() {
       }
     }
 
+    setDismissedUrlError(urlError);
     setSubmission({ phase: 'submitting' });
 
     try {
@@ -182,7 +186,10 @@ export function useAuthController() {
     }
   };
 
-  const { isLoading, isGoogleLoading, error, successMessage, registeredEmail } = projectAuthSubmissionState(submission);
+  const view = projectAuthSubmissionState(submission);
+  const { isLoading, isGoogleLoading, successMessage, registeredEmail } = view;
+  const urlErrorMessage = urlError && dismissedUrlError !== urlError ? oauthErrorMessage(urlError) : null;
+  const error = view.error ?? urlErrorMessage;
 
   return {
     activeTab,

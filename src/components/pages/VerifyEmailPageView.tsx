@@ -41,7 +41,16 @@ export default function VerifyEmailPageView() {
     setConfirming(false);
   };
 
-  if (!ready) return <AuthShell heading={t('heading')}>{null}</AuthShell>;
+  if (!ready) {
+    return (
+      <AuthShell heading={t('heading')}>
+        <output aria-live="polite" className="py-10 flex items-center justify-center">
+          <Loader2 aria-hidden="true" className="w-6 h-6 animate-spin text-accent-ink" />
+          <span className="sr-only">{tAuth('loading')}</span>
+        </output>
+      </AuthShell>
+    );
+  }
 
   // The heading is the state: the page asks, then says the address is confirmed. A failure is a plain line of text.
   const heading = done ? t('confirmedHeading') : t('heading');

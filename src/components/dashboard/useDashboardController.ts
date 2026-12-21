@@ -350,23 +350,26 @@ export function useDashboardController(initial?: DashboardSnapshot) {
   const clearActionError = useCallback(() => setActionError(null), []);
 
   const fetchProfile = useCallback(async () => {
+    const signOutAndLeave = () => {
+      setSession((prev) => (prev.phase === 'unauthenticated' ? prev : { phase: 'unauthenticated' }));
+      routerRef.current.push('/auth');
+    };
     try {
       const res = await fetch('/api/auth/me');
-      if (!res.ok) {
-        setSession((prev) => (prev.phase === 'unauthenticated' ? prev : { phase: 'unauthenticated' }));
-        routerRef.current.push('/auth');
+      // A store that cannot answer is not a signed-out person: keep the page waiting instead of sending them to sign in.
+      if (res.status === 401 || res.status === 403) {
+        signOutAndLeave();
         return;
       }
+      if (!res.ok) return;
       const data = await res.json();
       if (data.success && data.user) {
         setSession({ phase: 'authenticated', user: data.user });
       } else {
-        setSession((prev) => (prev.phase === 'unauthenticated' ? prev : { phase: 'unauthenticated' }));
-        routerRef.current.push('/auth');
+        signOutAndLeave();
       }
-    } catch {
-      setSession((prev) => (prev.phase === 'unauthenticated' ? prev : { phase: 'unauthenticated' }));
-      routerRef.current.push('/auth');
+    } catch (error) {
+      warnBrowserFailure('Reading the dashboard session failed', error);
     }
   }, []);
 

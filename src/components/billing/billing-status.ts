@@ -38,22 +38,32 @@ async function readBillingStatus(): Promise<BillingStatus | null> {
   }
 }
 
-/**
- * The status of billing, null until the route answers and after a failure. Every use of it treats null as "not on sale", so
- * a page that has not heard, or cannot hear, never offers a purchase; the prerendered pages carry that state.
- */
-export function useBillingStatus(): BillingStatus | null {
-  const [status, setStatus] = useState<BillingStatus | null>(null);
+export interface BillingStatusState {
+  readonly loading: boolean;
+  readonly status: BillingStatus | null;
+}
+
+/** The billing status with whether the route has answered yet, so a button does not name another state before it does. */
+export function useBillingStatusState(): BillingStatusState {
+  const [state, setState] = useState<BillingStatusState>({ loading: true, status: null });
   useEffect(() => {
     let current = true;
     void readBillingStatus().then((read) => {
-      if (current) setStatus(read);
+      if (current) setState({ loading: false, status: read });
     });
     return () => {
       current = false;
     };
   }, []);
-  return status;
+  return state;
+}
+
+/**
+ * The status of billing, null until the route answers and after a failure. Every use of it treats null as "not on sale", so
+ * a page that has not heard, or cannot hear, never offers a purchase; the prerendered pages carry that state.
+ */
+export function useBillingStatus(): BillingStatus | null {
+  return useBillingStatusState().status;
 }
 
 /** Asks for a link to the provider's portal and goes there; resolves with the refusal's answer when there is none. */

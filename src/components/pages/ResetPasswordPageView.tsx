@@ -53,7 +53,16 @@ export default function ResetPasswordPageView() {
     setSaving(false);
   };
 
-  if (!ready) return <AuthShell heading={t('heading')}>{null}</AuthShell>;
+  if (!ready) {
+    return (
+      <AuthShell heading={t('heading')}>
+        <output aria-live="polite" className="py-10 flex items-center justify-center">
+          <Loader2 aria-hidden="true" className="w-6 h-6 animate-spin text-accent-ink" />
+          <span className="sr-only">{tAuth('loading')}</span>
+        </output>
+      </AuthShell>
+    );
+  }
 
   if (done) {
     return (

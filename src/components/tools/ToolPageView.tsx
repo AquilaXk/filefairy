@@ -16,7 +16,7 @@ import { useFileTooLargeMessage, useFormatBytes } from '@/components/i18n/format
 import { useConversionFailureWording } from '@/components/i18n/error-wording';
 import { useDownloadHref } from '@/hooks/useDownloadHref';
 import { isSingleFileTool, useToolRun, type ToolFileItem } from '@/hooks/useToolRun';
-import { useRefreshViewerPlan, useViewerPlan } from '@/hooks/useViewerPlan';
+import { useViewerPlan, useViewerSessionSync } from '@/hooks/useViewerPlan';
 import { warnBrowserFailure } from '@/lib/browser-failure';
 import { downloadUrlsAsZipStream, requestPreparedServerBundle } from '@/lib/client-bundle';
 import type { ConversionFailure } from '@/lib/conversion-failure';
@@ -366,7 +366,7 @@ export default function ToolPageView({ tool, operation, title, description, dail
   const t = useTranslations('tools');
   const run = useToolRun(tool);
   const upload = useHeroUpload((files) => run.add(files), undefined, operation, !isSingleFileTool(tool));
-  useRefreshViewerPlan();
+  useViewerSessionSync();
   const plan = useViewerPlan();
   const formatBytes = useFormatBytes();
   const fileTooLarge = useFileTooLargeMessage();

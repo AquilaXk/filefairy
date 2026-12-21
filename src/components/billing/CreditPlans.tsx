@@ -12,7 +12,7 @@ import { createIdempotencyKey } from '@/lib/idempotency-key';
 import { refreshViewerPlan } from '@/lib/viewer-plan';
 import { useBillingErrorWording } from '../i18n/error-wording';
 import { useFormatBytes } from '../i18n/format';
-import { openBillingPortal, useBillingStatus } from './billing-status';
+import { openBillingPortal, useBillingStatusState } from './billing-status';
 import { onCheckoutCompleted, openCheckout, previewPrices, type PlanPrice } from './paddle-checkout';
 
 /** How long after a paid checkout the page asks for the session again: the credits arrive when Paddle's event does. */
@@ -352,8 +352,16 @@ function SubscriberButton({
   coordinator,
 }: Readonly<{ credits: SubscriptionSize; status: PublicBillingConfig; coordinator: CheckoutCoordinator }>) {
   const t = useTranslations('billing');
-  const billing = useBillingStatus();
+  const { loading, status: billing } = useBillingStatusState();
   const { disabled, error, run } = useBillingAction(coordinator);
+  if (loading) {
+    return (
+      <button type="button" disabled aria-disabled="true" aria-busy="true" className={BUTTON}>
+        <span aria-hidden="true" className="block h-4 w-24 rounded-xs bg-canvas/40 animate-pulse" />
+        <span className="sr-only">{t('checking')}</span>
+      </button>
+    );
+  }
   const held = billing?.enabled ? billing.subscription : null;
   const holds = held?.active ? held.credits : undefined;
   if (holds === undefined) return <ProductButton product={{ kind: 'subscription', credits }} status={status} coordinator={coordinator} />;

@@ -10,7 +10,9 @@ import { siteMetadataBase } from '@/i18n/metadata';
 import { INPUT_MODALITY_SCRIPT } from '@/lib/input-modality';
 import { websiteCaptureEnabled } from '@/lib/capture/capture-enabled';
 import { PAGE_NONCE_HEADER } from '@/lib/security/page-csp';
+import { readViewerSessionFromCookieHeader } from '@/lib/auth/viewer-session';
 import { CaptureAvailabilityProvider } from '@/components/CaptureAvailabilityProvider';
+import { ViewerSessionProvider } from '@/components/ViewerSessionProvider';
 import '../globals.css';
 
 // One OFL sans for Latin and Hangul, cut from Pretendard Variable into two files by scripts/subset-web-font.py and vendored
@@ -62,7 +64,12 @@ export default async function LocaleLayout({ children, params }: Readonly<Locale
   const { locale } = await params;
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
-  const [t, messages, requestHeaders] = await Promise.all([getTranslations('layout'), getMessages(), headers()]);
+  const requestHeaders = await headers();
+  const [t, messages, viewerSession] = await Promise.all([
+    getTranslations('layout'),
+    getMessages(),
+    readViewerSessionFromCookieHeader(requestHeaders.get('cookie')),
+  ]);
   // The nonce of the request (src/middleware.ts). Reading a request header also renders every page per request, which a nonce needs.
   // A browser hides the value of a nonce attribute once the script has run, so the scripts below say so to React's hydration check.
   const nonce = requestHeaders.get(PAGE_NONCE_HEADER) ?? undefined;
@@ -91,15 +98,17 @@ export default async function LocaleLayout({ children, params }: Readonly<Locale
       </head>
       <body className="min-h-screen flex flex-col antialiased font-sans">
         <NextIntlClientProvider messages={clientMessages(messages, 'layout')}>
-          <CaptureAvailabilityProvider enabled={websiteCaptureEnabled()}>
-            <a
-              href="#main-content"
-              className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2.5 focus:rounded-sm focus:bg-accent focus:text-on-accent focus:text-sm focus:font-semibold"
-            >
-              {t('skipToContent')}
-            </a>
-            {children}
-          </CaptureAvailabilityProvider>
+          <ViewerSessionProvider seed={viewerSession}>
+            <CaptureAvailabilityProvider enabled={websiteCaptureEnabled()}>
+              <a
+                href="#main-content"
+                className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2.5 focus:rounded-sm focus:bg-accent focus:text-on-accent focus:text-sm focus:font-semibold"
+              >
+                {t('skipToContent')}
+              </a>
+              {children}
+            </CaptureAvailabilityProvider>
+          </ViewerSessionProvider>
         </NextIntlClientProvider>
       </body>
     </html>

@@ -24,7 +24,7 @@ import {
 import { warnBrowserFailure } from '@/lib/browser-failure';
 import { getViewerMaxFileBytes } from '@/lib/viewer-plan';
 import type { HeroOperation } from '@/components/hero/useHeroUpload';
-import { useRefreshViewerPlan, useViewerPlan } from './useViewerPlan';
+import { useViewerPlan, useViewerSessionSync } from './useViewerPlan';
 import {
   getPasswordValidationError,
   sanitizeOptionsForPair,
@@ -632,7 +632,7 @@ export function releaseStoredResultUrl(url?: string): void {
 }
 
 export function useClientQueue(options?: UseClientQueueOptions) {
-  useRefreshViewerPlan();
+  useViewerSessionSync();
   useViewerPlan();
   const persistScope = options?.bundlePrefix || 'workbench';
   const [queue, setQueue] = useState<ConversionQueueItem[]>([]);
