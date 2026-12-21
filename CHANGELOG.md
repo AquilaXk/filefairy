@@ -2,6 +2,18 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.15.1] - 2026-12-22
+
+### Changed
+
+- Feature packages own their sources and the app imports them through npm workspaces (policy 605), replacing the reverse re-export structure.
+
+### Fixed
+
+- Auth navigation flicker between sign-in, sign-up, and the dashboard: route-level loading states and render-time tab selection stop the previous screen standing in during transitions.
+- All 23 failing pairs from the v0.15.0 full QA sweep (policy 606): valid probe samples for empty-template CAD, SVG fonts, empty-sheet spreadsheets, and TOML-shaped JSON/YAML, plus direct comic-page OCR that halves large comic OCR time.
+- Deploy and boot checks: nginx site drift fails closed before deploy, the boot check accepts the streamed auth redirect, sets trusted proxies for its own environment, and the OCR helper confinement allows workspace package sources.
+
 ## [0.15.0] - 2026-12-21
 
 ### Added
@@ -180,6 +192,7 @@ The contents of the first production deploy (`v0.1.0`, a pre-release), summarise
 - Debian security packages refreshed in the image builds.
 
 [Unreleased]: https://github.com/AquilaXk/filefairy/commits/main
+[0.15.1]: https://github.com/AquilaXk/filefairy/releases/tag/v0.15.1
 [0.15.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.15.0
 [0.14.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.14.0
 [0.13.1]: https://github.com/AquilaXk/filefairy/releases/tag/v0.13.1
