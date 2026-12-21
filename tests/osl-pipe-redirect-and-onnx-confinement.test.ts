@@ -213,6 +213,37 @@ describe('LibreOffice OSL_PIPE and ONNX OCR readDirs confinement scope', () => {
       expect(entryScope.readDirs.length).toBeLessThanOrEqual(8);
     }
   });
+
+  it('lets the source-mode ONNX helper read its workspace package imports without opening the repository root', () => {
+    const resolved = resolveChildEntry();
+    expect(resolved).not.toBeNull();
+    if (!resolved) return;
+    const sourceMode = resolved.args.some((arg) => arg.includes('tsx'));
+    if (!sourceMode) return;
+
+    const modelDir = path.join(ROOT, 'tests', 'fixtures');
+    const scope = onnxHelperReadScope(resolved, modelDir);
+    const packagesRoot = fs.realpathSync(path.join(ROOT, 'packages'));
+    expect(scope.readDirs).toContain(packagesRoot);
+    expect(scope.readDirs).not.toContain(fs.realpathSync(ROOT));
+
+    const tsconfig = JSON.parse(fs.readFileSync(path.join(ROOT, 'tsconfig.json'), 'utf8')) as {
+      compilerOptions: { paths: Record<string, string[]> };
+    };
+    const readable = (file: string): boolean =>
+      scope.readDirs.some((dir) => {
+        const rel = path.relative(dir, fs.realpathSync(file));
+        return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+      });
+    const workspaceTargets = Object.values(tsconfig.compilerOptions.paths)
+      .flat()
+      .filter((target) => target.startsWith('./packages/') && !target.includes('*'));
+    expect(workspaceTargets.length).toBeGreaterThan(0);
+    for (const target of workspaceTargets) {
+      expect(readable(path.resolve(ROOT, target)), `${target} is inside the helper read scope`).toBe(true);
+    }
+    expect(readable(path.join(ROOT, 'README.md'))).toBe(false);
+  });
 });
 
 // skip-ok: Landlock confinement checks require Linux 6.2+, user namespaces, and a C compiler; ORACLE_STRICT_MODE=1 fails if absent.

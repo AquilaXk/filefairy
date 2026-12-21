@@ -451,6 +451,8 @@ jobs:
             Dockerfile.worker
             docker
             native
+            packages
+            scripts/build-feature-package.mjs
             ':(glob)scripts/install-*.sh'
             ':(glob)scripts/*-patches/**'
             ':(glob)scripts/*-pixels/**'

@@ -289,8 +289,9 @@ function existingPathArgTargets(args: readonly string[]): string[] {
 
 /**
  * Computes the narrowest readable Landlock scope and environment for an ONNX OCR helper process: the model directory,
- * the child entrypoint bundle (or `src` + `tsconfig.json` + `tsx` in source mode), `node_modules` (`NODE_PATH`), and the
- * single `package.json` file needed by Node's module package-config check, never widening to `process.cwd()`.
+ * the child entrypoint bundle (or `src` + workspace `packages` + `tsconfig.json` + `tsx` in source mode), `node_modules`
+ * (`NODE_PATH`), and the single `package.json` file needed by Node's module package-config check, never widening to
+ * `process.cwd()`.
  */
 export function onnxHelperReadScope(
   entry: ChildEntry,
@@ -353,9 +354,11 @@ export function resolveOnnxChildEntry(childFile: string = CHILD_FILE): ChildEntr
     const realSource = safeRealpath(source);
     const realTsxApi = safeRealpath(tsxApi);
     const srcRoot = path.dirname(path.dirname(path.dirname(realSource)));
+    const workspacePackagesRoot = path.join(path.dirname(srcRoot), 'packages');
     const runtime = resolveWorkspaceRuntimePaths([path.dirname(realSource)]);
     const readDirs = dedupePaths([
       fs.existsSync(srcRoot) ? srcRoot : path.dirname(realSource),
+      ...(matchesEntryKind(workspacePackagesRoot, 'dir') ? [safeRealpath(workspacePackagesRoot)] : []),
       ...(runtime.tsconfigJson ? [runtime.tsconfigJson] : []),
       ...(runtime.nodeModules ? [runtime.nodeModules] : []),
       ...(!runtime.nodeModules || !isInsideDirectory(realTsxApi, runtime.nodeModules) ? [realTsxApi] : []),
