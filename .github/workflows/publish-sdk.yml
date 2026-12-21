@@ -241,9 +241,6 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && (inputs.target == 'all' || inputs.target == 'pypi'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment:
-      name: ${{ inputs.pypi_target == 'testpypi' && 'testpypi' || 'pypi' }}
-      url: ${{ inputs.pypi_target == 'testpypi' && 'https://test.pypi.org/p/filefairy-sdk' || 'https://pypi.org/p/filefairy-sdk' }}
     permissions:
       id-token: write
     steps:
