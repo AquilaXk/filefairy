@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import {
   FILE_OVERHEAD_SECONDS,
   MAX_SHARDS,
+  MAX_UNRECORDED_SHARE,
   ShardPlanError,
+  assertDurationTableCoverage,
   dropUnshardedEntries,
   listShardedTests,
   loadDurations,
@@ -197,13 +199,6 @@ describe('files without a recorded duration', () => {
 });
 
 describe('how complete the duration table is', () => {
-  /**
-   * Files that may wait for the next refresh from the CI reports before the plan is judged stale. At 5% a table 52 files short passed, and two of
-   * them (the document and presentation pairs, about 4 minutes each alone and 8 when they share a runner) were planned at the median and landed in one shard, which
-   * the 15-minute limit of the job then cancelled on every run.
-   */
-  const MAX_UNRECORDED_SHARE = 0.02;
-
   it('lists the files that have no entry', () => {
     expect(unrecordedFiles(['tests/a.test.ts', 'tests/b.test.ts'], { 'tests/a.test.ts': 3 })).toEqual(['tests/b.test.ts']);
   });
@@ -216,6 +211,20 @@ describe('how complete the duration table is', () => {
         'download the test-report-* artifacts of a recent main run and run `node scripts/ci-test-shards.mjs --update <reports>`:\n' +
         missing.join('\n')
     ).toBeLessThanOrEqual(Math.floor(FILES.length * MAX_UNRECORDED_SHARE));
+  });
+
+  it('exposes --check and assertDurationTableCoverage so local gates catch stale duration tables early', () => {
+    const check = spawnSync('node', [PLANNER, '--check'], { encoding: 'utf-8' });
+    expect(check.status, check.stderr).toBe(0);
+    expect(check.stdout).toMatch(/test-durations ok:/);
+
+    const extra = spawnSync('node', [PLANNER, '--check', 'extra'], { encoding: 'utf-8' });
+    expect(extra.status).toBe(1);
+    expect(extra.stderr).toMatch(/usage: ci-test-shards\.mjs --check/);
+
+    const syntheticFiles = Array.from({ length: 100 }, (_, i) => `tests/f-${i}.test.ts`);
+    const staleDurations = Object.fromEntries(syntheticFiles.slice(0, 97).map((f) => [f, 1]));
+    expect(() => assertDurationTableCoverage(syntheticFiles, staleDurations)).toThrow(ShardPlanError);
   });
 
   it('drops the entries of files the job no longer runs when the table is updated', () => {

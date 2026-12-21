@@ -30,6 +30,7 @@
     "guard:code-smells": "tsx scripts/guard-code-smells.ts",
     "guard:lockfile": "node scripts/guard-lockfile-and-licenses.mjs",
     "guard:policy-decisions": "node scripts/guard-policy-decisions.mjs",
+    "guard:test-durations": "node scripts/ci-test-shards.mjs --check",
     "canary:public": "node scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public",
     "fixtures:raw": "node scripts/fetch-raw-fixtures.mjs",
     "test": "vitest run",

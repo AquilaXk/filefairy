@@ -126,8 +126,29 @@ describe('DX-4: guard-anti-cheat incremental disk cache and G2c dependency inval
     const second = runAntiCheatGuard({ targetDir: dir, strict: true, cachePath: cacheFile });
     expect(second.success).toBe(true);
     expect(second.violations).toEqual([]);
-    // Unchanged tree should not rewrite the cache file.
+    // Unchanged tree should not rewrite the cache file or index the cache file itself under G8 (.json).
     expect(fs.statSync(cacheFile).mtimeMs).toBe(firstCacheMtime);
+    const cachePayload = JSON.parse(fs.readFileSync(cacheFile, 'utf-8')) as { entries: Record<string, unknown> };
+    expect(Object.keys(cachePayload.entries).some((k) => k.endsWith('anti-cheat-cache.json'))).toBe(false);
+    const third = runAntiCheatGuard({ targetDir: dir, strict: true, cachePath: cacheFile });
+    expect(third.success).toBe(true);
+    expect(fs.statSync(cacheFile).mtimeMs).toBe(firstCacheMtime);
+
+    // Scanning the same tree via a symlinked targetDir must still exclude the canonical cacheFile.
+    const symlinkTarget = path.join(os.tmpdir(), `guard-cache-symlink-${process.pid}-${Date.now()}`);
+    fs.symlinkSync(fs.realpathSync(dir), symlinkTarget);
+    try {
+      const viaSymlink = runAntiCheatGuard({
+        targetDir: symlinkTarget,
+        strict: true,
+        cachePath: fs.realpathSync(cacheFile),
+      });
+      expect(viaSymlink.success).toBe(true);
+      const symlinkPayload = JSON.parse(fs.readFileSync(cacheFile, 'utf-8')) as { entries: Record<string, unknown> };
+      expect(Object.keys(symlinkPayload.entries).some((k) => k.endsWith('anti-cheat-cache.json'))).toBe(false);
+    } finally {
+      fs.rmSync(symlinkTarget, { force: true });
+    }
 
     // Mutate only the imported helper so it no longer fails under ORACLE_STRICT_MODE=1;
     // sample.test.ts itself is untouched, yet its G2c cache entry must invalidate.

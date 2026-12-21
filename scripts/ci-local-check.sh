@@ -115,6 +115,7 @@ run_workflow_static() {
   command -v node > /dev/null 2>&1 || fail "node is required for the workflow static check"
   node "$ROOT/scripts/ci-workflow-check.mjs" || fail "workflow static check failed"
   node "$ROOT/scripts/ci-pin-digest-check.mjs" || fail "pin-digest check failed"
+  node "$ROOT/scripts/ci-test-shards.mjs" --check || fail "test-durations coverage check failed"
 
   if bash_for_syntax="$(find_bash4)"; then
     :

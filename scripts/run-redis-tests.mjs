@@ -68,19 +68,200 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function hasRedisModeGate(source) {
-  if (DIRECT_REDIS_GATE.test(source)) return true;
-  for (const match of source.matchAll(POSITIVE_ALIAS_DECL)) {
+const REGEX_PREFIX_KEYWORDS = new Set([
+  'return', 'case', 'throw', 'in', 'of', 'typeof', 'void', 'delete', 'new', 'yield', 'await', 'else', 'do', 'default',
+]);
+const CONTROL_HEADER_KEYWORDS = new Set(['if', 'while', 'for', 'with']);
+const REGEX_PREFIX_TOKENS = new Set([
+  '=', '(', '[', '{', '}', ',', ';', ':', '!', '&', '|', '?', '+', '-', '*', '%', '^', '~', '<', '>', 'control)',
+]);
+
+function skipQuotedLiteral(source, start, quote) {
+  let i = start + 1;
+  while (i < source.length) {
+    if (source[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (source[i] === quote) return i + 1;
+    i += 1;
+  }
+  return source.length;
+}
+
+function skipRegexLiteral(source, start) {
+  let i = start + 1;
+  let inClass = false;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '[') inClass = true;
+    else if (ch === ']') inClass = false;
+    else if (ch === '/' && !inClass) return i + 1;
+    else if (ch === '\n' || ch === '\r') return i;
+    i += 1;
+  }
+  return source.length;
+}
+
+function canStartRegex(prevToken, prevWord) {
+  if (!prevToken) return true;
+  if (REGEX_PREFIX_TOKENS.has(prevToken)) return true;
+  return REGEX_PREFIX_KEYWORDS.has(prevWord);
+}
+
+function consumeTemplateSegment(source, start, templateBraceDepths) {
+  let i = start;
+  let chunk = ' ';
+  while (i < source.length) {
+    if (source[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (source[i] === '`') {
+      return { nextIndex: i + 1, chunk, enteredExpr: false };
+    }
+    if (source[i] === '$' && source[i + 1] === '{') {
+      templateBraceDepths.push(0);
+      return { nextIndex: i + 2, chunk: `${chunk} `, enteredExpr: true };
+    }
+    if (source[i] === '\n') chunk += '\n';
+    i += 1;
+  }
+  return { nextIndex: source.length, chunk, enteredExpr: false };
+}
+
+/**
+ * Strips comments and string/template/regex literal contents from JS/TS source while preserving code tokens and newlines,
+ * so fixture strings quoting `skipIf(!process.env.REDIS_URL)` are never mistaken for live Redis mode gates.
+ * Must stay zero-dependency because `scripts/ci-paths-filter.mjs` imports this module before `npm ci`.
+ */
+export function stripStringsAndComments(source) {
+  let out = '';
+  let i = 0;
+  let prevToken = '';
+  let prevWord = '';
+  const templateBraceDepths = [];
+  const parenIsControl = [];
+
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (ch === '/' && next === '/') {
+      const nl = source.indexOf('\n', i + 2);
+      if (nl === -1) break;
+      out += '\n';
+      i = nl + 1;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      const stop = end === -1 ? source.length : end + 2;
+      out += source.slice(i, stop).replace(/[^\n]/g, ' ');
+      i = stop;
+      continue;
+    }
+
+    if (ch === '\'' || ch === '"') {
+      out += ' ';
+      prevToken = ch;
+      prevWord = '';
+      i = skipQuotedLiteral(source, i, ch);
+      continue;
+    }
+
+    if (ch === '`') {
+      const res = consumeTemplateSegment(source, i + 1, templateBraceDepths);
+      out += res.chunk;
+      prevToken = res.enteredExpr ? '{' : '`';
+      prevWord = '';
+      i = res.nextIndex;
+      continue;
+    }
+
+    if (ch === '/' && canStartRegex(prevToken, prevWord)) {
+      out += ' ';
+      prevToken = '/';
+      prevWord = '';
+      i = skipRegexLiteral(source, i);
+      continue;
+    }
+
+    if ((ch === '+' && next === '+') || (ch === '-' && next === '-')) {
+      out += ch + next;
+      prevToken = ch + next;
+      prevWord = '';
+      i += 2;
+      continue;
+    }
+
+    if (ch === '(') {
+      parenIsControl.push(CONTROL_HEADER_KEYWORDS.has(prevWord));
+      out += ch;
+      prevToken = '(';
+      prevWord = '';
+      i += 1;
+      continue;
+    }
+
+    if (ch === ')') {
+      const isControl = parenIsControl.length > 0 ? parenIsControl.pop() : false;
+      out += ch;
+      prevToken = isControl ? 'control)' : ')';
+      prevWord = '';
+      i += 1;
+      continue;
+    }
+
+    if (templateBraceDepths.length > 0 && ch === '{') {
+      templateBraceDepths[templateBraceDepths.length - 1] += 1;
+    } else if (templateBraceDepths.length > 0 && ch === '}') {
+      const top = templateBraceDepths[templateBraceDepths.length - 1];
+      if (top === 0) {
+        templateBraceDepths.pop();
+        const res = consumeTemplateSegment(source, i + 1, templateBraceDepths);
+        out += res.chunk;
+        prevToken = res.enteredExpr ? '{' : '`';
+        prevWord = '';
+        i = res.nextIndex;
+        continue;
+      }
+      templateBraceDepths[templateBraceDepths.length - 1] = top - 1;
+    }
+
+    out += ch;
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      prevWord = prevToken.length === 1 && /[A-Za-z0-9_$]/.test(prevToken) ? prevWord + ch : ch;
+      prevToken = ch;
+    } else if (!/\s/.test(ch)) {
+      prevToken = ch;
+      prevWord = '';
+    }
+    i += 1;
+  }
+  return out;
+}
+
+export function hasRedisModeGate(source) {
+  if (!source.includes('REDIS_URL')) return false;
+  const code = stripStringsAndComments(source);
+  if (DIRECT_REDIS_GATE.test(code)) return true;
+  for (const match of code.matchAll(POSITIVE_ALIAS_DECL)) {
     const id = escapeRegex(match[1]);
     const positiveGate = new RegExp(
       String.raw`\bskipIf\(\s*!\s*(?:${id}|Boolean\(\s*${id}\s*\))\s*\)|\brunIf\(\s*(?:(?:!!\s*)?${id}|Boolean\(\s*${id}\s*\))\s*\)`
     );
-    if (positiveGate.test(source)) return true;
+    if (positiveGate.test(code)) return true;
   }
-  for (const match of source.matchAll(NEGATED_ALIAS_DECL)) {
+  for (const match of code.matchAll(NEGATED_ALIAS_DECL)) {
     const id = escapeRegex(match[1]);
     const negatedGate = new RegExp(String.raw`\bskipIf\(\s*${id}\s*\)|\brunIf\(\s*!\s*${id}\s*\)`);
-    if (negatedGate.test(source)) return true;
+    if (negatedGate.test(code)) return true;
   }
   return false;
 }

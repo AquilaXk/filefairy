@@ -33,6 +33,7 @@ import { fetchJsonSafe, isAbortError, reportClientFetchError } from '../src/lib/
 import { verifyWebConfiguration } from '../src/lib/config/web-startup';
 import { FileFairyClient } from '../sdk/typescript/src/client';
 import { resolvePythonGeneratorVenv } from '../scripts/lib/sdk-venv';
+import { BUNDLE_MANIFEST } from '../scripts/build-bundles.mjs';
 import { asWarningRules, SMELL_RULES } from '../scripts/lib/smell-rules.mjs';
 import { SMELL_RULES as GUARD_SMELL_RULES } from '../scripts/guard-code-smells';
 
@@ -656,13 +657,59 @@ print("PY_OK")
       expect(worktreeScript.includes('BUNDLE_MANIFEST')).toBe(true);
       expect(worktreeScript.includes('dist/ocr-layout-onnx-child.js')).toBe(true);
 
+      const webBundles = Object.values(BUNDLE_MANIFEST)
+        .filter((spec) => spec.groups.includes('web'))
+        .map((spec) => spec.outfile);
+      expect(webBundles.length).toBeGreaterThanOrEqual(7);
+      // Guard: fallback bundle list inside worktree-setup.sh must stay in sync with BUNDLE_MANIFEST web group.
+      for (const bundle of webBundles) {
+        expect(worktreeScript, `worktree-setup.sh fallback missing ${bundle}`).toContain(`"${bundle}"`);
+      }
+
       const isolatedScript = fs.readFileSync(isolatedPath, 'utf8');
       expect(isolatedScript.includes('shasum -a 256')).toBe(true);
 
       const syntaxOut = execFileSync('bash', ['-n', worktreePath], { encoding: 'utf8' });
       expect(syntaxOut).toBe('');
-      const checkOut = execFileSync('bash', [worktreePath, '--check'], { cwd: ROOT_DIR, encoding: 'utf8' });
-      expect(checkOut.includes('7 verified')).toBe(true);
+      // Root checkout may not have built dist/ yet (e.g. clean CI tests job), so verify node_modules check only there.
+      const skipBundlesOut = execFileSync('bash', [worktreePath, '--check', '--skip-bundles'], {
+        cwd: ROOT_DIR,
+        encoding: 'utf8',
+      });
+      expect(skipBundlesOut).toMatch(/node_modules/);
+
+      // Hermetically test full --check against BUNDLE_MANIFEST in a temp git repo so CI does not depend on prebuilt dist/.
+      const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-setup-manifest-'));
+      try {
+        execFileSync('git', ['init', '-q'], { cwd: tempRepo });
+        fs.copyFileSync(path.join(ROOT_DIR, 'package-lock.json'), path.join(tempRepo, 'package-lock.json'));
+        fs.symlinkSync(path.join(ROOT_DIR, 'node_modules'), path.join(tempRepo, 'node_modules'));
+        fs.mkdirSync(path.join(tempRepo, 'scripts'), { recursive: true });
+        fs.copyFileSync(path.join(ROOT_DIR, 'scripts', 'build-bundles.mjs'), path.join(tempRepo, 'scripts', 'build-bundles.mjs'));
+        fs.mkdirSync(path.join(tempRepo, 'dist'), { recursive: true });
+
+        for (const bundle of webBundles.slice(0, -1)) {
+          fs.writeFileSync(path.join(tempRepo, bundle), '// bundle\n');
+        }
+        let partialErr: Error | undefined;
+        try {
+          execFileSync('bash', [worktreePath, '--check'], {
+            cwd: tempRepo,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (err) {
+          partialErr = err as Error;
+        }
+        expect(partialErr).toBeDefined();
+        expect(String((partialErr as { stderr?: string }).stderr ?? partialErr?.message)).toMatch(/dist\/ worker bundles are missing/);
+
+        fs.writeFileSync(path.join(tempRepo, webBundles[webBundles.length - 1]), '// bundle\n');
+        const checkOut = execFileSync('bash', [worktreePath, '--check'], { cwd: tempRepo, encoding: 'utf8' });
+        expect(checkOut.includes(`${webBundles.length} verified`)).toBe(true);
+      } finally {
+        fs.rmSync(tempRepo, { recursive: true, force: true });
+      }
     });
 
     it('provides AbortError-aware fetchJsonSafe and reportClientFetchError helpers', async () => {

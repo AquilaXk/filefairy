@@ -2,7 +2,12 @@ import { afterAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ALL_REGISTERED_REDIS_SUITES } from '../scripts/run-redis-tests.mjs';
+import {
+  ALL_REGISTERED_REDIS_SUITES,
+  REDIS_TEST_SUITES,
+  hasRedisModeGate,
+  stripStringsAndComments,
+} from '../scripts/run-redis-tests.mjs';
 
 /**
  * A suite that requires REDIS_URL runs only where REDIS_URL is set. The shards run without it, so the Redis-mode
@@ -14,22 +19,6 @@ const REPO_ROOT = path.resolve(TESTS_DIR, '..');
 const SELF_RELATIVE = path.relative(REPO_ROOT, __filename).split(path.sep).join('/');
 /** Files that quote the gate as text (fixtures of the guard's self-test) rather than use it. */
 const GATE_FIXTURE_FILES = new Set(['tests/guard-anti-cheat-rules.test.ts']);
-
-const REDIS_URL_REF = String.raw`(?:process\.env\.)?REDIS_URL`;
-const DIRECT_REDIS_GATE = new RegExp(
-  [
-    String.raw`\bskipIf\(\s*!\s*(?:${REDIS_URL_REF}|Boolean\(\s*${REDIS_URL_REF}\s*\))\s*\)`,
-    String.raw`\brunIf\(\s*(?:(?:!!\s*)?${REDIS_URL_REF}|Boolean\(\s*${REDIS_URL_REF}\s*\))\s*\)`,
-  ].join('|')
-);
-const POSITIVE_ALIAS_DECL = new RegExp(
-  String.raw`\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:(?:!!\s*)?process\.env\.REDIS_URL|Boolean\(\s*${REDIS_URL_REF}\s*\))\s*;`,
-  'g'
-);
-const NEGATED_ALIAS_DECL = new RegExp(
-  String.raw`\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*!\s*(?:${REDIS_URL_REF}|Boolean\(\s*${REDIS_URL_REF}\s*\))\s*;`,
-  'g'
-);
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -52,25 +41,15 @@ function collectTestFiles(dir: string, root: string): string[] {
   return found.sort();
 }
 
-/** Returns true when `source` gates a test or suite on REDIS_URL being set (skipIf absent or runIf present). */
-function hasRedisModeGate(source: string): boolean {
-  if (DIRECT_REDIS_GATE.test(source)) return true;
+const STATIC_CREATE_USER_EMAIL_RE =
+  /\b(?:redisUserStore|userStore|[A-Za-z_$][\w$]*Store)\.createUser\(\s*\{[\s\S]{0,240}?email:\s*(?:['"][^'"]+['"]|`[^`$]*`)/;
 
-  for (const match of source.matchAll(POSITIVE_ALIAS_DECL)) {
-    const id = escapeRegex(match[1]);
-    const positiveGate = new RegExp(
-      String.raw`\bskipIf\(\s*!\s*(?:${id}|Boolean\(\s*${id}\s*\))\s*\)|\brunIf\(\s*(?:(?:!!\s*)?${id}|Boolean\(\s*${id}\s*\))\s*\)`
-    );
-    if (positiveGate.test(source)) return true;
-  }
-
-  for (const match of source.matchAll(NEGATED_ALIAS_DECL)) {
-    const id = escapeRegex(match[1]);
-    const negatedGate = new RegExp(String.raw`\bskipIf\(\s*${id}\s*\)|\brunIf\(\s*!\s*${id}\s*\)`);
-    if (negatedGate.test(source)) return true;
-  }
-
-  return false;
+/** Returns true when a Redis test suite calls createUser with a static email literal without live Redis cleanup. */
+function hasUncleanedStaticCreateUser(source: string): boolean {
+  const withoutComments = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+  if (!STATIC_CREATE_USER_EMAIL_RE.test(withoutComments)) return false;
+  const codeOnly = stripStringsAndComments(source);
+  return !/\b(?:deleteUser|flushdb|flushall)\b/.test(codeOnly);
 }
 
 /** Checks that `relativePath` appears as a whole whitespace-delimited token in `script`. */
@@ -114,10 +93,36 @@ describe('Redis-mode suites', () => {
       expect(hasRedisModeGate('const NO_REDIS = !process.env.REDIS_URL;\ndescribe.skipIf(NO_REDIS)("a", () => {});')).toBe(true);
     });
 
-    it('ignores inverse in-memory-only gates and default localhost fallback suites', () => {
+    it('ignores inverse in-memory-only gates, default localhost fallback suites, and gates quoted in strings or comments', () => {
       expect(hasRedisModeGate('it.skipIf(Boolean(process.env.REDIS_URL))("mem", () => {});')).toBe(false);
       expect(hasRedisModeGate('const IN_MEMORY_MODE = !process.env.REDIS_URL;\ndescribe.skipIf(!IN_MEMORY_MODE)("mem", () => {});')).toBe(false);
       expect(hasRedisModeGate("const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';")).toBe(false);
+      expect(hasRedisModeGate("fs.writeFileSync(p, 'describe.skipIf(!process.env.REDIS_URL)(\"r\", () => {});\\n');")).toBe(false);
+      expect(hasRedisModeGate('const fixture = `it.runIf(process.env.REDIS_URL)("r", () => {});`;')).toBe(false);
+      expect(hasRedisModeGate('// describe.skipIf(!process.env.REDIS_URL)("commented", () => {});\nexport {};')).toBe(false);
+      expect(hasRedisModeGate('/* it.runIf(process.env.REDIS_URL)("block", () => {}); */\nexport {};')).toBe(false);
+      // Regex vs division edge cases must never swallow subsequent live Redis gates.
+      expect(hasRedisModeGate(`if (ok) /'/.test(x);\ndescribe.skipIf(!process.env.REDIS_URL)("real", () => {});`)).toBe(true);
+      expect(hasRedisModeGate(`const a = i++ / b; describe.skipIf(!process.env.REDIS_URL)("real", () => {}); const c = 1 / 2;`)).toBe(true);
+      expect(hasRedisModeGate(`if (x) { foo(); } /'/.test(y);\ndescribe.skipIf(!process.env.REDIS_URL)("real", () => {});`)).toBe(true);
+      expect(REDIS_TEST_SUITES).not.toContain('tests/deep-review-2-p2.test.ts');
+    });
+
+    it('guards against static-email createUser collisions without Redis cleanup in registered suites', () => {
+      expect(hasUncleanedStaticCreateUser(`redisUserStore.createUser({ email: 'static@test.com', name: 'A' });`)).toBe(true);
+      expect(hasUncleanedStaticCreateUser("userStore.createUser({ email: `static@test.com`, name: 'A' }); // deleteUser")).toBe(true);
+      expect(hasUncleanedStaticCreateUser("userStore.createUser({ email: `u-${id}@test.com`, name: 'A' });")).toBe(false);
+      expect(hasUncleanedStaticCreateUser(`redisUserStore.createUser({ email: 'static@test.com' }); await redisUserStore.deleteUser(u.id);`)).toBe(false);
+
+      const unsafeSuites: string[] = [];
+      for (const relative of ALL_REGISTERED_REDIS_SUITES) {
+        const source = fs.readFileSync(path.join(REPO_ROOT, relative), 'utf-8');
+        if (hasUncleanedStaticCreateUser(source)) unsafeSuites.push(relative);
+      }
+      expect(
+        unsafeSuites,
+        'Registered Redis suites calling createUser with a static email must clean up with deleteUser/flushdb or use unique emails per test'
+      ).toEqual([]);
     });
 
     it('discovers nested test files recursively and checks whole-token script registration', () => {

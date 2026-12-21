@@ -7,6 +7,7 @@
 //
 //   node scripts/ci-test-shards.mjs <index> <count>      prints the test files of shard <index> (1-based), one per line
 //   node scripts/ci-test-shards.mjs --summary <count>    prints the planned load of every shard
+//   node scripts/ci-test-shards.mjs --check              fails closed when unrecorded test files exceed MAX_UNRECORDED_SHARE
 //   node scripts/ci-test-shards.mjs --update <report>... merges vitest JSON reports (--reporter=json) into the table
 //
 // Durations live in .github/ci/test-durations.json (seconds per file). A file without an entry is planned with the
@@ -40,6 +41,8 @@ const EXCLUDED_FILES = new Set([
 ]);
 /** Upper bound on the shard count: a larger value is a typo, not a plan. */
 export const MAX_SHARDS = 64;
+/** Maximum share of sharded test files allowed to lack a recorded CI duration before failing closed. */
+export const MAX_UNRECORDED_SHARE = 0.02;
 /**
  * Fixed per-file Vitest worker overhead in seconds (transform, setup, import, and environment cost).
  * Measured from CI runner logs to stop 0 s files from piling onto one shard (docs/policy-decisions.md, entry 544).
@@ -55,6 +58,23 @@ export class ShardPlanError extends Error {}
 /** The sharded files that have no entry in the table: each is planned at the median, whatever it really takes. */
 export function unrecordedFiles(files, durations) {
   return files.filter((file) => !Object.hasOwn(durations, file));
+}
+
+/**
+ * Verifies that unrecorded sharded test files stay within `maxShare` of `files.length`.
+ * Throws `ShardPlanError` with an actionable refresh command when the duration table is stale.
+ */
+export function assertDurationTableCoverage(files, durations, maxShare = MAX_UNRECORDED_SHARE) {
+  const missing = unrecordedFiles(files, durations);
+  const limit = Math.floor(files.length * maxShare);
+  if (missing.length > limit) {
+    throw new ShardPlanError(
+      `${missing.length} of ${files.length} sharded files have no recorded duration (limit ${limit}); ` +
+        'download the test-report-* artifacts of a recent main run and run `node scripts/ci-test-shards.mjs --update <reports>`:\n' +
+        missing.join('\n')
+    );
+  }
+  return { missing, total: files.length, limit };
 }
 
 /** The table without the entries of files the sharded job does not run (deleted, renamed or moved out of the shards). */
@@ -197,6 +217,14 @@ async function main(argv) {
   }
   const files = listShardedTests();
   const durations = loadDurations();
+  if (first === '--check') {
+    if (rest.length !== 0) {
+      throw new ShardPlanError(`usage: ci-test-shards.mjs --check, got ${argv.join(' ')}`);
+    }
+    const { missing, total, limit } = assertDurationTableCoverage(files, durations);
+    console.log(`test-durations ok: ${missing.length}/${total} sharded files unrecorded (limit ${limit})`);
+    return;
+  }
   if (first === '--summary') {
     if (rest.length !== 1) {
       throw new ShardPlanError(`usage: ci-test-shards.mjs --summary <count>, got ${argv.join(' ')}`);

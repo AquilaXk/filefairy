@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import type Redis from 'ioredis';
@@ -289,16 +290,30 @@ describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware',
   });
 
   describe('Multipart Authentication & Tier Limits', () => {
-    let testUser: User;
+    let testUser: User | undefined;
+    let uploadIdsToAbort: string[] = [];
 
     beforeEach(async () => {
+      testUser = undefined;
+      uploadIdsToAbort = [];
       redisUserStore.resetStore();
       testUser = await redisUserStore.createUser({
         emailVerified: true,
-        email: 'tier@test.com',
+        email: `tier-${crypto.randomUUID()}@test.com`,
         name: 'Tier Test User',
         tier: 'free',
       });
+    });
+
+    afterEach(async () => {
+      for (const uploadId of uploadIdsToAbort) {
+        await s3Storage.abortMultipartUpload(uploadId);
+      }
+      uploadIdsToAbort = [];
+      if (testUser?.id) {
+        await redisUserStore.deleteUser(testUser.id);
+        testUser = undefined;
+      }
     });
 
     it('opens an upload for an anonymous caller within the anonymous limit, and refuses one past it', async () => {
@@ -320,7 +335,7 @@ describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware',
       const res = await multipartHandler(req);
       expect(res.status).toBe(200);
       const { uploadId } = await res.json();
-      s3Storage.abortMultipartUpload(uploadId);
+      uploadIdsToAbort.push(uploadId);
 
       const tooLarge = await multipartHandler(
         new NextRequest('http://localhost:3000/api/storage/multipart?action=initiate', {
@@ -333,7 +348,7 @@ describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware',
     });
 
     it('permits authenticated multipart upload initiation within tier limit', async () => {
-      const token = createSessionToken(testUser);
+      const token = createSessionToken(testUser!);
       const req = new NextRequest('http://localhost:3000/api/storage/multipart?action=initiate', {
         method: 'POST',
         headers: {
@@ -352,10 +367,11 @@ describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware',
       const json = await res.json();
       expect(json.success).toBe(true);
       expect(json.uploadId).toBeDefined();
+      uploadIdsToAbort.push(json.uploadId);
     });
 
     it('rejects multipart upload exceeding the free plan 1 GB limit with 413 Payload Too Large', async () => {
-      const token = createSessionToken(testUser);
+      const token = createSessionToken(testUser!);
       const req = new NextRequest('http://localhost:3000/api/storage/multipart?action=initiate', {
         method: 'POST',
         headers: {

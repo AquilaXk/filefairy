@@ -503,6 +503,59 @@ describe('P2-04: bounded queue queries, DLQ step cap, windowed graph listing, an
     expect(hgetallKeys).toHaveLength(4);
   });
 
+  it('breaks the redis-scheduler -> scheduler circular import under REDIS_URL and preserves proxy invariants', async () => {
+    try {
+      // 1) Importing redis-scheduler before scheduler while REDIS_URL is set must not throw
+      //    `TypeError: RedisGraphScheduler is not a constructor` or eagerly dial Redis.
+      vi.resetModules();
+      vi.stubEnv('REDIS_MODE', 'standalone');
+      vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
+      vi.stubEnv('REDIS_HOST', '');
+      const redisMod = await import('@/lib/queue/graph/redis-scheduler');
+      const schedMod = await import('@/lib/queue/graph/scheduler');
+      const queueMod = await import('@/lib/queue/conversion-queue');
+      expect(typeof redisMod.RedisGraphScheduler).toBe('function');
+      expect(typeof schedMod.getGraphScheduler).toBe('function');
+      await Promise.all(queueMod.allConversionQueues.map((q) => q.close?.().catch(() => undefined)));
+
+      // 2) Under in-memory mode, the lazy proxy preserves method identity, vi.spyOn (mocked + passthrough),
+      //    explicit .bind(), instanceof, and non-configurable descriptor inspection.
+      vi.resetModules();
+      vi.stubEnv('REDIS_MODE', 'standalone');
+      vi.stubEnv('REDIS_URL', '');
+      vi.stubEnv('REDIS_HOST', '');
+      const { graphScheduler, getGraphScheduler, InMemoryGraphScheduler } = await import('@/lib/queue/graph/scheduler');
+
+      expect(graphScheduler instanceof InMemoryGraphScheduler).toBe(true);
+      const firstGetRef = graphScheduler.getGraphState;
+      const secondGetRef = graphScheduler.getGraphState;
+      expect(firstGetRef).toBe(secondGetRef);
+
+      const fakeState = { graphId: 'spy-graph', status: 'running' } as unknown as Awaited<
+        ReturnType<typeof graphScheduler.getGraphState>
+      >;
+      const spy = vi.spyOn(graphScheduler, 'getGraphState').mockResolvedValueOnce(fakeState);
+      expect(vi.isMockFunction(graphScheduler.getGraphState)).toBe(true);
+      expect(await graphScheduler.getGraphState('spy-graph')).toBe(fakeState);
+      expect(spy).toHaveBeenCalledWith('spy-graph');
+      spy.mockRestore();
+
+      const passthroughSpy = vi.spyOn(graphScheduler, 'getGraphState');
+      expect(await graphScheduler.getGraphState('missing-graph')).toBeUndefined();
+      expect(passthroughSpy).toHaveBeenCalledWith('missing-graph');
+      passthroughSpy.mockRestore();
+
+      const boundGet = graphScheduler.getGraphState.bind(graphScheduler);
+      expect(await boundGet('nonexistent-graph')).toBeUndefined();
+
+      Object.defineProperty(getGraphScheduler(), 'nonConfigInvariantCheck', { value: 7, configurable: false });
+      expect(Object.getOwnPropertyDescriptor(graphScheduler, 'nonConfigInvariantCheck')?.value).toBe(7);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it('maintains per-user file index in KeyStore across record, list/prune, delete, forgetUsage, and reset', async () => {
     const store = new KeyStore(true);
     const f1 = await store.recordUserFile({

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BUNDLE_MANIFEST } from '../scripts/build-bundles.mjs';
 import { CHECK_GATES, parseConcurrency } from '../scripts/run-check.mjs';
 import { resolvePythonGeneratorVenv } from '../scripts/lib/sdk-venv';
 import { withImageThreads, withPipelineThreads, baseImageThreads, IMAGE_BASE_THREADS } from '../src/lib/conversions/image-threads';
@@ -134,16 +135,19 @@ describe('deep-review P1 fixes', () => {
         expect(missingErr).toBeDefined();
         expect(String((missingErr as { stderr?: string }).stderr ?? missingErr?.message)).toMatch(/dist\/ worker bundles are missing/);
 
+        const webBundles = Object.values(BUNDLE_MANIFEST)
+          .filter((spec) => spec.groups.includes('web'))
+          .map((spec) => spec.outfile);
         fs.mkdirSync(path.join(tempRepo, 'dist'));
-        for (const bundle of ['cpu-worker.js', 'raw-decode-worker.js', 'sandbox-launcher-child.js']) {
-          fs.writeFileSync(path.join(tempRepo, 'dist', bundle), '// bundle\n');
+        for (const bundle of webBundles) {
+          fs.writeFileSync(path.join(tempRepo, bundle), '// bundle\n');
         }
         const bootstrappedOutput = execFileSync('bash', [path.join(ROOT, 'scripts', 'worktree-setup.sh'), '--check'], {
           cwd: tempRepo,
           encoding: 'utf8',
         });
         expect(bootstrappedOutput).toMatch(/node_modules/);
-        expect(bootstrappedOutput).toMatch(/dist\/ bundles already present/);
+        expect(bootstrappedOutput).toContain(`dist/ bundles already present (${webBundles.length} verified)`);
       } finally {
         fs.rmSync(tempRepo, { recursive: true, force: true });
       }

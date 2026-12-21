@@ -21,6 +21,7 @@ const NPM_BIN = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 export const CHECK_GATES = [
   { name: 'guard:policy-decisions', script: 'guard:policy-decisions' },
   { name: 'guard:lockfile', script: 'guard:lockfile' },
+  { name: 'guard:test-durations', script: 'guard:test-durations' },
   { name: 'ci:local-check', script: 'ci:local-check' },
   { name: 'typecheck', script: 'typecheck' },
   { name: 'lint', script: 'lint' },

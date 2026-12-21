@@ -76,6 +76,11 @@ interface DiskScanCachePayload {
   entries: Record<string, FileGateCacheEntry>;
 }
 
+interface ExcludedCacheMatcher {
+  basename: string;
+  paths: string[];
+}
+
 interface GuardScanCache {
   dirs: Map<string, string[]>;
   files: Map<string, string>;
@@ -84,6 +89,7 @@ interface GuardScanCache {
   skipSources: Map<string, ts.SourceFile | null>;
   diskCacheEnabled: boolean;
   diskCachePath?: string;
+  excludedCache: ExcludedCacheMatcher | null;
   diskConfigHash: string;
   diskEntries: Map<string, FileGateCacheEntry>;
   nextDiskEntries: Map<string, FileGateCacheEntry>;
@@ -172,6 +178,54 @@ function saveDiskCache(cache: GuardScanCache): void {
   }
 }
 
+function canonicalizePath(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  const tail: string[] = [];
+  let cursor = resolved;
+  while (!fs.existsSync(cursor)) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor) return resolved;
+    tail.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+  try {
+    return path.join(fs.realpathSync(cursor), ...tail);
+  } catch {
+    return resolved;
+  }
+}
+
+function resolveExcludedCacheMatcher(diskCachePath: string | undefined): ExcludedCacheMatcher | null {
+  if (!diskCachePath) return null;
+  const resolved = path.resolve(diskCachePath);
+  const canonical = canonicalizePath(resolved);
+  return {
+    basename: path.basename(resolved),
+    paths: canonical === resolved ? [resolved] : [resolved, canonical],
+  };
+}
+
+function isExcludedCacheFile(filePath: string, matcher: ExcludedCacheMatcher | null): boolean {
+  if (!matcher) return false;
+  const base = path.basename(filePath);
+  if (base !== matcher.basename && !base.startsWith(`${matcher.basename}.tmp.`)) {
+    return false;
+  }
+  const resolved = path.resolve(filePath);
+  const canonical = canonicalizePath(resolved);
+  for (const cachePath of matcher.paths) {
+    if (
+      resolved === cachePath ||
+      canonical === cachePath ||
+      resolved.startsWith(`${cachePath}.tmp.`) ||
+      canonical.startsWith(`${cachePath}.tmp.`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function createScanCache(options: { targetDir?: string; cachePath?: string; useCache?: boolean } = {}): GuardScanCache {
   const diskConfigHash = computeGuardConfigHash();
   const diskCachePath = resolveDiskCachePath(options);
@@ -185,6 +239,7 @@ function createScanCache(options: { targetDir?: string; cachePath?: string; useC
     skipSources: new Map(),
     diskCacheEnabled,
     diskCachePath,
+    excludedCache: resolveExcludedCacheMatcher(diskCachePath),
     diskConfigHash,
     diskEntries,
     nextDiskEntries: new Map(),
@@ -281,6 +336,7 @@ function parseCachedSourceFile(filePath: string, content?: string): ts.SourceFil
 
 function walkDirectory(dir: string, extension: RegExp, fileList: string[]): void {
   if (!fs.existsSync(dir)) return;
+  const excludedCache = activeScanCache?.excludedCache ?? null;
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   for (const entry of entries) {
     const fullPath = path.join(dir, entry.name);
@@ -289,6 +345,9 @@ function walkDirectory(dir: string, extension: RegExp, fileList: string[]): void
         walkDirectory(fullPath, extension, fileList);
       }
     } else if (entry.isFile() && extension.test(entry.name)) {
+      if (isExcludedCacheFile(fullPath, excludedCache)) {
+        continue;
+      }
       fileList.push(fullPath);
     }
   }
