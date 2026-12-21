@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ToolRunError } from '../bench/errors';
-import { loadSample, needsSoundCheck, type SampleCandidate } from '../bench/production/samples';
+import { corpusCandidates, DAMAGED_PROBE_SAMPLES, loadSample, needsSoundCheck, needsVideoCheck, type SampleCandidate } from '../bench/production/samples';
 import { runTool } from '../bench/tools';
 import { requireOracleTool } from './helpers/differential-oracle';
 
@@ -101,5 +101,32 @@ describe('loading a sample that suits its pairs', () => {
     expect(result.sample?.candidate.id).toBe('fallback-sound.mp4');
     expect(result.unavailable).toEqual([]);
     expect(result.unsuitable).toEqual([{ file: 'corrupt.swf', reason: 'unreadable by ffprobe' }]);
+  });
+
+  it('passes every file in needsVideoCheck when ffprobe is absent, and distinguishes audio-only clips from clips with video', () => {
+    expect(needsVideoCheck('')).toBeUndefined();
+    const ffmpeg = requireOracleTool('ffmpeg');
+    const check = needsVideoCheck(requireOracleTool('ffprobe'))!;
+    const audioOnly = path.join(dir, 'audio-only.mpg');
+    const withVideo = path.join(dir, 'with-video.mpg');
+    execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=d=0.5', '-f', 'mpeg', audioOnly]);
+    execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=64x64:d=0.5', '-f', 'mpeg', withVideo]);
+    expect(check(audioOnly)).toBe('no video stream for a video or image target');
+    expect(check(withVideo)).toBeNull();
+  });
+
+  it('excludes known-damaged probe samples and caller-supplied excluded IDs in corpusCandidates', () => {
+    const manifest = {
+      schema: 1,
+      sources: [{ id: 's', description: 'd', licence: 'MIT' }],
+      files: [
+        { id: 'ffs-01200.m2ts', source: 's', origin: { kind: 'file' as const, url: 'https://example.org/a' }, format: 'm2ts', size: 2048, sha256: 'a'.repeat(64) },
+        { id: 'custom-bad.chm', source: 's', origin: { kind: 'file' as const, url: 'https://example.org/b' }, format: 'chm', size: 2048, sha256: 'b'.repeat(64) },
+        { id: 'good.chm', source: 's', origin: { kind: 'file' as const, url: 'https://example.org/c' }, format: 'chm', size: 4096, sha256: 'c'.repeat(64) },
+      ],
+    };
+    expect(DAMAGED_PROBE_SAMPLES.has('ffs-01200.m2ts')).toBe(true);
+    const out = corpusCandidates(manifest, new Set(['custom-bad.chm']));
+    expect(out.map((c) => c.id)).toEqual(['good.chm']);
   });
 });

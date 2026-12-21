@@ -24,11 +24,14 @@ pyarrow, openpyxl, fontTools and calibre, and DejaVu Sans on the machine).
 | `screenshot.png` | screenshot-like UI (PNG, 1024x640) | `convert -draw`/`-annotate` with DejaVu fonts (Bitstream Vera licence) |
 | `lineart.png` | line art (PNG, 640x640) | anti-aliased circles, spokes and a polygon drawn with `convert -draw` |
 | `clip.mp4` | short video (H.264, 320x240, 24 fps, 2 s, no audio) | ffmpeg `mandelbrot` source encoded with x264 at CRF 14 |
+| `clip.m2ts` | short BDAV transport stream (H.264, 320x240, 24 fps, 1 s + 44.1 kHz stereo AAC audio) | ffmpeg `testsrc2` + `sine` muxed with `-mpegts_m2ts_mode 1` |
 | `speech.wav` | speech (16 kHz mono PCM, 7.9 s) | ffmpeg `flite` filter (voice `slt`) reading a pangram text |
 | `music.wav` | music (44.1 kHz stereo PCM, 4 s) | ffmpeg `aevalsrc` plucked-note chords (sums of decaying sines) |
 | `scan.png` + `scan.gt.txt` | scanned page for OCR (grey PNG) | text of `scan.gt.txt` rendered with `convert`, rotated 0.6 degrees, blurred, noise added (a deliberately poor scan, 16 pt text) |
+| `scan.jpeg` | scanned page for OCR and vectorization (non-truncated JPEG, 840x260) | JPEG quality 92 encoding of `scan.png` written by `generate.ts --only probeSamples` |
 | `report.docx` + `report.gt.txt` | office document | built with jszip from the text of `report.gt.txt`: headings, paragraphs and a table, fixed timestamps |
 | `data/records.jsonl` | compressible structured data | seeded generator (mulberry32) of 5000 JSON-lines log records |
+| `data/table.dif` | VisiCalc Data Interchange Format spreadsheet (24 data rows + header, 4 columns) | deterministic DIF writer in `generate.ts --only probeSamples` |
 | `data/table.jsonl` + `data/table.csv` | typed table, 2,500 rows, 9 columns (JSON lines; RFC 4180 CSV written from the same records) | seeded generator; commas, quotes and line breaks inside cells, digit strings with leading zeros, strings that read as exponents (`1e4`), empty cells, East Asian and Cyrillic text, emoji, ISO timestamps, booleans, floats |
 | `data/table.parquet` | the table as Apache Parquet | pyarrow, Snappy, row groups of 1,000, timestamps as `timestamp[ms, UTC]` |
 | `data/table.xlsx` | the table as a workbook | openpyxl write-only workbook, one sheet, fixed document properties |

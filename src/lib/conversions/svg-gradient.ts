@@ -1,4 +1,4 @@
-import { UnsupportedOptionError } from '../types';
+import { CadGeometryUnavailableError, UnsupportedOptionError } from '../types';
 import type { AffineMatrix } from './svg-geometry';
 import { resolvePaint, type RgbColor } from './svg-paint';
 import { buildRamp, colourAt, compositeRampOver, isOpaqueOver, MAX_STEPS, stepsBetween, zeroOpacityOpaqueSpan, type Ramp, type RampStop, type Steps } from './svg-gradient-ramp';
@@ -40,6 +40,9 @@ export interface SteppedElement {
 }
 
 const GRADIENT_URL_PATTERN = /^url\(\s*#([^)\s"']+)\s*\)$/;
+const GRADIENT_HREF_PATTERN = /^#([^)\s"']+)$/;
+/** Upper bound on gradient `href` / `xlink:href` template hops (SVG 1.1 section 13.2.2) so crafted chains fail closed. */
+const MAX_GRADIENT_HREF_DEPTH = 16;
 const PLAIN_NUMBER_PATTERN = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 /** How far a polygon that stands for a circle may lie inside it, in device pixels: the tolerance the path reader flattens curves to. */
 const TOLERANCE_PIXELS = 0.25;
@@ -141,26 +144,88 @@ function readStops(node: GradientNode, value: string): RampStop[] {
   return stops;
 }
 
+/** Resolves the `href` / `xlink:href` template chain of a gradient (SVG 1.1 sections 13.2.2 and 13.2.3), failing closed on missing, non-gradient, cyclic or overly deep targets. */
+function resolveGradientChain(root: GradientNode, rootId: string, value: string, ids: ReadonlyMap<string, GradientNode>): GradientNode[] {
+  const chain: GradientNode[] = [root];
+  const visited = new Set<string>([rootId]);
+  let current = root;
+  while (true) {
+    const rawHref = current.attrs.get('href') ?? current.attrs.get('xlink:href');
+    if (rawHref === undefined) return chain;
+    if (chain.length > MAX_GRADIENT_HREF_DEPTH) {
+      throw new CadGeometryUnavailableError(`SVG gradient "${value.slice(0, 80)}" href chain exceeds the depth limit of ${MAX_GRADIENT_HREF_DEPTH}.`);
+    }
+    const targetId = GRADIENT_HREF_PATTERN.exec(rawHref.trim())?.[1];
+    if (targetId === undefined) throw refusal(value, 'its href is not a local fragment reference');
+    if (visited.has(targetId)) {
+      throw new CadGeometryUnavailableError(`SVG gradient "${value.slice(0, 80)}" href chain is cyclic.`);
+    }
+    const target = ids.get(targetId);
+    if (target === undefined || (target.name !== 'linearGradient' && target.name !== 'radialGradient')) {
+      throw refusal(value, 'it takes its stops or its box from another gradient');
+    }
+    visited.add(targetId);
+    chain.push(target);
+    current = target;
+  }
+}
+
+/** Merges attributes and `<stop>` children along a resolved gradient chain (child takes precedence; geometry attributes inherit from same-kind templates). */
+function mergeGradientChain(chain: readonly GradientNode[]): GradientNode {
+  if (chain.length === 1) return chain[0];
+  const root = chain[0];
+  const attrs = new Map<string, string>();
+  const sharedKeys = ['gradientUnits', 'gradientTransform', 'spreadMethod'];
+  const geomKeys = root.name === 'linearGradient' ? ['x1', 'y1', 'x2', 'y2'] : ['cx', 'cy', 'r', 'fx', 'fy', 'fr'];
+  for (const key of sharedKeys) {
+    for (const node of chain) {
+      const val = node.attrs.get(key);
+      if (val !== undefined) {
+        attrs.set(key, val);
+        break;
+      }
+    }
+  }
+  for (const key of geomKeys) {
+    for (const node of chain) {
+      if (node.name !== root.name) continue;
+      const val = node.attrs.get(key);
+      if (val !== undefined) {
+        attrs.set(key, val);
+        break;
+      }
+    }
+  }
+  let children: readonly GradientNode[] = root.children;
+  for (const node of chain) {
+    if (node.children.some((child) => child.name === 'stop')) {
+      children = node.children;
+      break;
+    }
+  }
+  return { name: root.name, attrs, children };
+}
+
 function assertSimple(node: GradientNode, value: string): void {
   const units = node.attrs.get('gradientUnits')?.trim();
   if (units !== 'userSpaceOnUse') throw refusal(value, 'its units are relative to the box of the shape');
   const spread = node.attrs.get('spreadMethod')?.trim();
   if (spread !== undefined && spread !== 'pad') throw refusal(value, `its spread is ${spread.slice(0, 20)}, not pad`);
-  if (node.attrs.has('href') || node.attrs.has('xlink:href')) throw refusal(value, 'it takes its stops or its box from another gradient');
 }
 
-function readGradient(node: GradientNode, value: string, transformOf: GradientReader['transformOf']): Gradient {
-  assertSimple(node, value);
-  const ramp = buildRamp(readStops(node, value));
-  const transform = transformOf(node.attrs.get('gradientTransform') ?? '');
-  if (node.name === 'linearGradient') {
-    const [x, y] = [numberOf(node, 'x1', value), numberOf(node, 'y1', value)];
-    return { kind: 'linear', x, y, vx: numberOf(node, 'x2', value) - x, vy: numberOf(node, 'y2', value) - y, ramp, transform };
+function readGradient(node: GradientNode, id: string, value: string, reader: GradientReader): Gradient {
+  const effective = mergeGradientChain(resolveGradientChain(node, id, value, reader.ids));
+  assertSimple(effective, value);
+  const ramp = buildRamp(readStops(effective, value));
+  const transform = reader.transformOf(effective.attrs.get('gradientTransform') ?? '');
+  if (effective.name === 'linearGradient') {
+    const [x, y] = [numberOf(effective, 'x1', value), numberOf(effective, 'y1', value)];
+    return { kind: 'linear', x, y, vx: numberOf(effective, 'x2', value) - x, vy: numberOf(effective, 'y2', value) - y, ramp, transform };
   }
-  const [cx, cy] = [numberOf(node, 'cx', value), numberOf(node, 'cy', value)];
-  const r = numberOf(node, 'r', value);
-  if (node.attrs.has('fr') && numberOf(node, 'fr', value) !== 0) throw refusal(value, 'its focal circle has a radius');
-  const [fx, fy] = [numberOf(node, 'fx', value, cx), numberOf(node, 'fy', value, cy)];
+  const [cx, cy] = [numberOf(effective, 'cx', value), numberOf(effective, 'cy', value)];
+  const r = numberOf(effective, 'r', value);
+  if (effective.attrs.has('fr') && numberOf(effective, 'fr', value) !== 0) throw refusal(value, 'its focal circle has a radius');
+  const [fx, fy] = [numberOf(effective, 'fx', value, cx), numberOf(effective, 'fy', value, cy)];
   if (Math.hypot(cx - fx, cy - fy) >= r * (1 - FOCUS_ON_CIRCLE) && r > 0) throw refusal(value, 'its focal point is not inside its circle');
   return { kind: 'radial', cx, cy, r, fx, fy, ramp, transform };
 }
@@ -281,7 +346,7 @@ export class GradientPaints {
     const id = GRADIENT_URL_PATTERN.exec(value.trim())?.[1] ?? '';
     let gradient = this.gradients.get(id);
     if (gradient === undefined) {
-      gradient = readGradient(this.reader.ids.get(id) as GradientNode, value, this.reader.transformOf);
+      gradient = readGradient(this.reader.ids.get(id) as GradientNode, id, value, this.reader);
       this.gradients.set(id, gradient);
     }
     const toDevice = multiply(ctm, gradient.transform);

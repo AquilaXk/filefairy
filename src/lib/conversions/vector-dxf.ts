@@ -238,7 +238,7 @@ function readSvgPage(svg: Buffer, bitmapGlyphs: BitmapGlyphs, leftOut: PicturePa
     throw new CadGeometryUnavailableError('DXF encoding failed: input is not an SVG document.');
   }
   const pictures = new LeftOutPictures();
-  const parsed = refusingUnsupported(() => parseSvgGeometries(text, { bitmapGlyphs, pens: 'centre-line', pictures }));
+  const parsed = refusingUnsupported(() => parseSvgGeometries(text, { bitmapGlyphs, pens: 'centre-line', pictures, paintServers: 'outline-only' }));
   if (pictures.count === 0) return { parsed, picturesLeftOut: false };
   leftOut.add(page);
   return { parsed, picturesLeftOut: true };

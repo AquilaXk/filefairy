@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
+import sharp from 'sharp';
 import { generateDiversityCorpus } from './generate-diversity';
 import { makeBook, makeTable } from './generate-text';
 
@@ -239,6 +240,47 @@ function makeAssets(): void {
   execFileSync('/usr/bin/python3', ['-I', path.join(CORPUS_DIR, 'generate-assets.py')], { stdio: ['ignore', 'inherit', 'inherit'], timeout: TOOL_TIMEOUT_MS });
 }
 
+async function makeProbeSamples(): Promise<void> {
+  // 1. Clean BDAV MPEG-2 Transport Stream (.m2ts) with valid H.264 video + 44.1 kHz stereo AAC audio (~40-80 KB).
+  run('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=24:d=1',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=1',
+    '-c:v', 'libx264', '-crf', '26', '-preset', 'medium', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '96k', '-ac', '2',
+    '-mpegts_m2ts_mode', '1', '-f', 'mpegts',
+    '-bitexact', '-fflags', '+bitexact', '-map_metadata', '-1',
+    out('clip.m2ts'),
+  ]);
+  // 2. Clean, non-truncated JPEG document scan (.jpeg) derived from scan.png for OCR (alto/hocr) and vectorization (svg).
+  await sharp(out('scan.png')).jpeg({ quality: 92, mozjpeg: false }).toFile(out('scan.jpeg'));
+  // 3. Valid VisiCalc Data Interchange Format (.dif) spreadsheet (>= 1 KiB) with TABLE/VECTORS/TUPLES/DATA sections.
+  const rows: Array<[string, number, number, string]> = Array.from({ length: 24 }, (_, idx) => {
+    const n = idx + 1;
+    return [`Station ${String(n).padStart(2, '0')}`, 300 + n * 15, Number((5.2 + (n % 5) * 0.3).toFixed(1)), n % 2 === 0 ? 'Active' : 'Standby'];
+  });
+  const difLines: string[] = [
+    'TABLE', '0,1', '"HARBOUR_READINGS"',
+    'VECTORS', '0,4', '""',
+    'TUPLES', `0,${rows.length + 1}`, '""',
+    'DATA', '0,0', '""',
+    '-1,0', 'BOT',
+    '1,0', '"Station"', '1,0', '"FlowRate"', '1,0', '"Pressure"', '1,0', '"Status"',
+  ];
+  for (const [station, flow, pressure, status] of rows) {
+    difLines.push(
+      '-1,0', 'BOT',
+      '1,0', `"${station}"`,
+      `0,${flow}`, 'V',
+      `0,${pressure}`, 'V',
+      '1,0', `"${status}"`
+    );
+  }
+  difLines.push('-1,0', 'EOD', '');
+  fs.mkdirSync(out('data'), { recursive: true });
+  fs.writeFileSync(out('data/table.dif'), difLines.join('\r\n'), 'utf8');
+}
+
 const STEPS: Readonly<Record<string, () => void | Promise<void>>> = {
   photos: makePhotos,
   screenshot: makeScreenshot,
@@ -247,6 +289,7 @@ const STEPS: Readonly<Record<string, () => void | Promise<void>>> = {
   docx: makeDocx,
   audio: makeAudio,
   video: makeVideo,
+  probeSamples: makeProbeSamples,
   records: makeRecords,
   table: () => makeTable(CORPUS_DIR),
   book: () => makeBook(CORPUS_DIR),

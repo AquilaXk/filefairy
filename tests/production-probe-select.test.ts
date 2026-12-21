@@ -8,10 +8,11 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { getAvailableTargetFormats, getFormatByExtension } from '../src/lib/registry';
 import { readRemoteManifest } from '../bench/corpora';
 import { readManifest } from '../bench/realworld/manifest';
+import { readKnownRefusals } from '../bench/realworld/report';
 import { parseCommand } from '../bench/production/args';
 import { DAILY_MAX_PAIRS, DAILY_MIN_PAIRS, MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES } from '../bench/production/config';
 import { DAILY_PAIRS, dailyPairList } from '../bench/production/pairs';
-import { corpusCandidates, fixtureCandidates, formatOfName, indexCandidates, loadSample, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
+import { corpusCandidates, DAMAGED_PROBE_SAMPLES, fixtureCandidates, formatOfName, indexCandidates, loadSample, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
 import { advertisedPairs, CatalogueError, familyOf, parseCatalogue, parsePairList, selectPairs, splitPair } from '../bench/production/select';
 
 /** Pair selection, sample choice and the command line of the production probe. */
@@ -177,6 +178,42 @@ describe('the choice of sample', () => {
         expect(best!.bytes, `${format} within ${mode} cap`).toBeLessThanOrEqual(MAX_SAMPLE_BYTES[mode]);
       }
     }
+  });
+
+  it('excludes DAMAGED_PROBE_SAMPLES and caller-supplied excludeIds in remoteManifestCandidates', () => {
+    const remote = readRemoteManifest();
+    const firstDgn = remote.samples.find((entry) => entry.id === 'dgn-gdal-smalltest.dgn');
+    expect(firstDgn).toBeDefined();
+    const syntheticDamaged = { ...firstDgn!, id: 'ffs-01200.m2ts', meta: { format: 'm2ts' } };
+    const filtered = remoteManifestCandidates({ ...remote, samples: [syntheticDamaged, ...remote.samples] }, new Set(['dgn-gdal-smalltest.dgn']));
+    const ids = new Set(filtered.map((entry) => entry.id));
+    expect(ids.has('ffs-01200.m2ts')).toBe(false);
+    expect(ids.has('dgn-gdal-smalltest.dgn')).toBe(false);
+    expect(ids.has('dgn-gdal-test_dgnv8.dgn')).toBe(true);
+  });
+
+  it('keeps daily pairs and merged coverage formats healthy when whole-file known-refusals exclusions are applied', () => {
+    const excluded = new Set(readKnownRefusals().filter((entry) => entry.target === undefined).map((entry) => entry.file));
+    const all = [...corpusCandidates(readManifest(), excluded), ...remoteManifestCandidates(readRemoteManifest(), excluded), ...fixtureCandidates()];
+    const allIds = new Set(all.map((entry) => entry.id));
+    for (const bad of DAMAGED_PROBE_SAMPLES.keys()) expect(allIds.has(bad), `damaged sample ${bad}`).toBe(false);
+    for (const refused of excluded) expect(allIds.has(refused), `known refusal ${refused}`).toBe(false);
+
+    const dailyIndex = indexCandidates(all, 'daily');
+    for (const pair of dailyPairList()) {
+      const { source } = splitPair(pair);
+      expect(dailyIndex.get(source)?.[0], `daily sample for ${pair}`).toBeDefined();
+    }
+    for (const mode of ['daily', 'weekly'] as const) {
+      const index = indexCandidates(all, mode);
+      for (const format of ['cavs', 'dgn', 'pcd', 'azw4', 'spx', 'bin', 'm2ts', 'jpeg', 'dif', 'chm', 'ape'] as const) {
+        expect(index.get(format)?.[0], `${mode} sample for ${format}`).toBeDefined();
+      }
+      expect(index.get('m2ts')?.[0]?.id).toBe('bench/corpus/clip.m2ts');
+      expect(index.get('jpeg')?.[0]?.id).toBe('bench/corpus/scan.jpeg');
+      expect(index.get('dif')?.[0]?.id).toBe('bench/corpus/data/table.dif');
+    }
+    expect(indexCandidates(all, 'weekly').get('dmg')?.[0]?.id).toBeDefined();
   });
 });
 

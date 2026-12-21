@@ -9,6 +9,7 @@ import {
   type ContainedTree,
 } from '../lib/conversions/archive-extraction-safety';
 import { LINK_TOLERANT_SOURCES, PACKAGE_SOURCES, extractPackagePayload } from '../lib/conversions/archive-package-payload';
+import { extractClassicHfsToDir, isClassicHfsFile } from '../lib/conversions/archive-hfs-reader';
 import { memberNameFor } from '../lib/conversions/archive-stream';
 import { classifyUnpacked } from '../lib/conversions/archive-stream-route';
 import type { WorkerEngineOptions } from './worker-types';
@@ -90,6 +91,14 @@ export async function extractSourceArchive(params: ExtractArchiveParams, src: st
     const payload = await extractPackagePayload(request, src === 'deb' ? 'deb' : 'rpm');
     const { entryCount, skippedLinks, alternateStreams } = payload.tree;
     return { entryCount, skippedLinks, alternateStreams, root: payload.root, mayBeEmpty: true };
+  }
+  if ((src === 'img' || src === 'dmg') && isClassicHfsFile(inputPath)) {
+    const extracted = extractClassicHfsToDir(inputPath, extractDir, {
+      limits: ARCHIVE_SECURITY_LIMITS,
+      entries: includePatterns,
+      collisionPolicy: options?.collisionPolicy,
+    });
+    return { ...extracted, mayBeEmpty: true };
   }
   const tree = await extractArchiveContained(request);
   if (isWrapper) return unwrapStreamPayload(request, tree, includePatterns);

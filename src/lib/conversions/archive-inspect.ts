@@ -38,6 +38,7 @@ import { readZipCentralDirectoryLocation, trySalvageZipLocalHeader } from './arc
 import { isAlzArchive, readAlzArchive } from './archive-alz-reader';
 import { isArcArchive, readArcArchive } from './archive-arc-reader';
 import { isAceArchive, readAceArchive } from './archive-ace-reader';
+import { isClassicHfsBuffer, readClassicHfsVolume } from './archive-hfs-reader';
 import { safeCanonicalArchivePath } from './archive-entry-path';
 import { ZSTD_MAGIC_LE } from './zstd';
 import { decompressZstdNative } from './zstd-native';
@@ -986,6 +987,27 @@ async function inspectArchiveEntries(
   if (isAlzArchive(archiveBuffer)) return inspectAlzBuffer(archiveBuffer);
   if (isArcArchive(archiveBuffer)) return inspectArcBuffer(archiveBuffer);
   if (isAceArchive(archiveBuffer)) return inspectAceBuffer(archiveBuffer);
+  if (isClassicHfsBuffer(archiveBuffer)) {
+    const volume = readClassicHfsVolume(archiveBuffer, ARCHIVE_SECURITY_LIMITS);
+    const entries: ArchiveEntryMetadata[] = volume.entries.map((e) => ({
+      name: e.name,
+      uncompressedSize: e.size,
+      compressedSize: e.size,
+      isDirectory: false,
+      isEncrypted: false,
+      modifiedAt: e.mtimeMs > 0 ? new Date(e.mtimeMs).toISOString() : undefined,
+    }));
+    const totalUncompressedBytes = entries.reduce((sum, e) => sum + e.uncompressedSize, 0);
+    const format = options.filename?.toLowerCase().endsWith('.dmg') ? 'dmg' : 'img';
+    return {
+      format,
+      totalEntries: entries.length,
+      totalUncompressedBytes,
+      totalCompressedBytes: archiveBuffer.length,
+      isEncrypted: false,
+      entries,
+    };
+  }
   if (isSevenZipArchive(archiveBuffer)) return await inspect7zBuffer(archiveBuffer, options.password, options.signal, options.filename);
   if (isRarArchive(archiveBuffer)) return await inspectRarBuffer(archiveBuffer, options.password, options.signal, options.filename);
 

@@ -98,6 +98,7 @@ import { repairZipArchive } from './archive-inspect';
 import { extractAlzArchive, isAlzArchive, readAlzArchive } from './archive-alz-reader';
 import { extractArcArchive, isArcArchive, readArcArchive } from './archive-arc-reader';
 import { extractAceArchive, isAceArchive, readAceArchive } from './archive-ace-reader';
+import { extractClassicHfsArchive, isClassicHfsBuffer, readClassicHfsVolume } from './archive-hfs-reader';
 
 export {
   ARCHIVE_SECURITY_LIMITS,
@@ -563,6 +564,13 @@ function isValidEmptyArchive(format: string, buffer: Buffer): boolean {
       return false;
     }
   }
+  if ((format === 'img' || format === 'dmg') && isClassicHfsBuffer(buffer)) {
+    try {
+      return readClassicHfsVolume(buffer).entries.length === 0;
+    } catch {
+      return false;
+    }
+  }
   return false;
 }
 
@@ -642,6 +650,43 @@ async function extractCompressedStreamSource(
   return null;
 }
 
+async function extractCustomContainerSource(
+  src: string,
+  effectiveBuffer: Buffer,
+  effectiveFilename: string,
+  options: ConversionOptions
+): Promise<{ filename: string; buffer: Buffer }[] | null> {
+  const common = {
+    password: options.password,
+    entries: options.entries,
+    collisionPolicy: options.collisionPolicy,
+    signal: options.signal,
+  };
+  if (src === 'alz' || src === 'arc' || src === 'ace') {
+    const label = src.toUpperCase();
+    try {
+      if (src === 'alz') return await extractAlzArchive(effectiveBuffer, common);
+      if (src === 'arc') return await extractArcArchive(effectiveBuffer, common);
+      return await extractAceArchive(effectiveBuffer, common);
+    } catch (err) {
+      if (isPassThroughFailure(err, options.signal)) throw err;
+      throw new ConversionFailedError(`Failed to extract ${label} archive '${effectiveFilename}': ${errorMessageOf(err)}`);
+    }
+  }
+  if ((src === 'img' || src === 'dmg') && isClassicHfsBuffer(effectiveBuffer)) {
+    try {
+      return extractClassicHfsArchive(effectiveBuffer, {
+        entries: options.entries,
+        collisionPolicy: options.collisionPolicy,
+      }).files;
+    } catch (err) {
+      if (isTypedArchiveFailure(err)) throw err;
+      throw new ConversionFailedError(`Failed to extract classic HFS disk image '${effectiveFilename}': ${errorMessageOf(err)}`);
+    }
+  }
+  return null;
+}
+
 async function extractSourceArchiveEntries(
   src: string,
   effectiveBuffer: Buffer,
@@ -663,48 +708,8 @@ async function extractSourceArchiveEntries(
       throw new ConversionFailedError(`Failed to extract ZIP archive '${effectiveFilename}': ${errorMessageOf(err)}`);
     }
   }
-  if (src === 'alz') {
-    try {
-      const files = await extractAlzArchive(effectiveBuffer, {
-        password: options.password,
-        entries: options.entries,
-        collisionPolicy: options.collisionPolicy,
-        signal: options.signal,
-      });
-      return { files, skippedLinks };
-    } catch (err) {
-      if (isPassThroughFailure(err, options.signal)) throw err;
-      throw new ConversionFailedError(`Failed to extract ALZ archive '${effectiveFilename}': ${errorMessageOf(err)}`);
-    }
-  }
-  if (src === 'arc') {
-    try {
-      const files = await extractArcArchive(effectiveBuffer, {
-        password: options.password,
-        entries: options.entries,
-        collisionPolicy: options.collisionPolicy,
-        signal: options.signal,
-      });
-      return { files, skippedLinks };
-    } catch (err) {
-      if (isPassThroughFailure(err, options.signal)) throw err;
-      throw new ConversionFailedError(`Failed to extract ARC archive '${effectiveFilename}': ${errorMessageOf(err)}`);
-    }
-  }
-  if (src === 'ace') {
-    try {
-      const files = await extractAceArchive(effectiveBuffer, {
-        password: options.password,
-        entries: options.entries,
-        collisionPolicy: options.collisionPolicy,
-        signal: options.signal,
-      });
-      return { files, skippedLinks };
-    } catch (err) {
-      if (isPassThroughFailure(err, options.signal)) throw err;
-      throw new ConversionFailedError(`Failed to extract ACE archive '${effectiveFilename}': ${errorMessageOf(err)}`);
-    }
-  }
+  const customFiles = await extractCustomContainerSource(src, effectiveBuffer, effectiveFilename, options);
+  if (customFiles !== null) return { files: customFiles, skippedLinks };
   if (src === 'tar') {
     try {
       return { files: extractTarArchive(effectiveBuffer, options), skippedLinks };

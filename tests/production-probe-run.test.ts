@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -282,6 +282,119 @@ describe('a service that refuses or fails', () => {
   });
 });
 
+const MAX_CLI_DIAGNOSTIC_CHARS = 64 * 1024;
+const CLI_TERMINATE_GRACE_MS = 2_000;
+const CLI_FORCE_KILL_WAIT_MS = 2_000;
+const CLI_ESRCH_FLUSH_MS = 200;
+
+function appendTail(current: string, chunk: string): string {
+  const combined = current + chunk;
+  return combined.length <= MAX_CLI_DIAGNOSTIC_CHARS ? combined : combined.slice(-MAX_CLI_DIAGNOSTIC_CHARS);
+}
+
+function signalProcessTree(proc: ChildProcess, signal: NodeJS.Signals, detached: boolean): boolean {
+  if (proc.pid === undefined) return false;
+  if (detached) {
+    try {
+      process.kill(-proc.pid, signal);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    }
+  }
+  try {
+    return proc.kill(signal);
+  } catch {
+    return false;
+  }
+}
+
+async function runCliProcess(
+  command: string,
+  args: readonly string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const detached = process.platform !== 'win32';
+  const proc = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ['ignore', 'pipe', 'pipe'], detached });
+  let stdout = '';
+  let stderr = '';
+  let closed = false;
+  proc.stdout.setEncoding('utf8');
+  proc.stderr.setEncoding('utf8');
+  proc.stdout.on('data', (chunk: string) => { stdout = appendTail(stdout, chunk); });
+  proc.stderr.on('data', (chunk: string) => { stderr = appendTail(stderr, chunk); });
+
+  const waitClose = (ms: number): Promise<boolean> =>
+    new Promise((resolve) => {
+      if (closed) {
+        resolve(true);
+        return;
+      }
+      let done = false;
+      const onClose = (): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(waitTimer);
+        resolve(true);
+      };
+      const waitTimer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        proc.off('close', onClose);
+        resolve(false);
+      }, ms);
+      waitTimer.unref();
+      proc.once('close', onClose);
+    });
+
+  let onError: ((err: Error) => void) | null = null;
+  proc.once('close', () => {
+    closed = true;
+    if (onError !== null) proc.off('error', onError);
+  });
+
+  try {
+    const code = await new Promise<number | null>((resolve, reject) => {
+      let settled = false;
+      const finish = (fn: () => void): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        proc.off('close', onClose);
+        fn();
+      };
+      const onClose = (exitCode: number | null): void => finish(() => resolve(exitCode));
+      onError = (err: Error): void => finish(() => reject(err));
+      const timer = setTimeout(() => {
+        const label = [path.basename(command), ...args.slice(0, 3)].join(' ');
+        finish(() => reject(new Error(`${label} timed out\n${[stderr, stdout].filter(Boolean).join('\n')}`)));
+      }, options.timeoutMs);
+      timer.unref();
+      proc.on('error', onError);
+      proc.once('close', onClose);
+    });
+    return { code, stdout, stderr };
+  } finally {
+    if (!closed) {
+      if (proc.pid === undefined) {
+        proc.stdout?.destroy();
+        proc.stderr?.destroy();
+      } else {
+        const signaled = signalProcessTree(proc, 'SIGTERM', detached);
+        const exitedGracefully = await waitClose(signaled ? CLI_TERMINATE_GRACE_MS : CLI_ESRCH_FLUSH_MS);
+        if (!exitedGracefully && !closed) {
+          const killed = signalProcessTree(proc, 'SIGKILL', detached);
+          const exitedAfterKill = await waitClose(killed ? CLI_FORCE_KILL_WAIT_MS : CLI_ESRCH_FLUSH_MS);
+          if (!exitedAfterKill && !closed) {
+            proc.stdout?.destroy();
+            proc.stderr?.destroy();
+          }
+        }
+      }
+    }
+  }
+}
+
 describe('the pairs of a run', () => {
   it('lists a pair the catalogue does not advertise instead of sending it, and a pair with no sample as such', async () => {
     const { report, service: seen } = await probe(undefined, { pairs: ['png->jpg', 'png->gif', 'jpg2->png'] });
@@ -294,4 +407,53 @@ describe('the pairs of a run', () => {
     const { report } = await probe(undefined, { pairs: ['png->jpg', 'png->pdf', 'jpg->png'], limit: 2 });
     expect(report.jobs.map((job) => job.pair)).toEqual(['png->jpg', 'png->pdf']);
   });
+
+  it('runs bench/production/run.ts end-to-end against a loopback service with merged fixture and exclusion selection', async () => {
+    const cliFormats: FakeFormat[] = [
+      { id: 'jpeg', category: 'image', targetFormats: ['png'] },
+      { id: 'm2ts', category: 'video', targetFormats: ['jpg'] },
+      { id: 'pcd', category: 'image', targetFormats: ['png'] },
+      { id: 'azw4', category: 'ebook', targetFormats: ['pdf'] },
+      { id: 'png', category: 'image', targetFormats: [] },
+      { id: 'jpg', category: 'image', targetFormats: [] },
+      { id: 'pdf', category: 'document', targetFormats: [] },
+    ];
+    service = await startFakeService({ formats: cliFormats, apiKey: KEY });
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prodprobe-cli-out-'));
+    try {
+      const { code, stdout, stderr } = await runCliProcess(
+        process.execPath,
+        [
+          '--import',
+          'tsx',
+          'bench/production/run.ts',
+          '--pairs',
+          'jpeg->png,m2ts->jpg,pcd->png,azw4->pdf',
+          '--base-url',
+          service.url,
+          '--out',
+          outDir,
+          '--baseline',
+          path.join(outDir, 'baseline.json'),
+          '--cache',
+          path.join(outDir, 'cache'),
+        ],
+        { cwd: path.resolve(__dirname, '..'), env: { ...process.env, [API_KEY_ENV]: KEY }, timeoutMs: 120_000 }
+      );
+      expect(code, [stderr, stdout].filter(Boolean).join('\n')).toBe(0);
+      const saved = JSON.parse(fs.readFileSync(path.join(outDir, 'production-probe.json'), 'utf8')) as {
+        gate: { pass: boolean };
+        report: { jobs: Array<{ pair: string; verdict: string; input: { id: string } }> };
+      };
+      expect(saved.gate.pass).toBe(true);
+      expect(saved.report.jobs.map((job) => [job.pair, job.verdict, job.input.id])).toEqual([
+        ['jpeg->png', 'ok', 'bench/corpus/scan.jpeg'],
+        ['m2ts->jpg', 'ok', 'bench/corpus/clip.m2ts'],
+        ['pcd->png', 'ok', 'tests/fixtures/golden/media/photo-cd.pcd'],
+        ['azw4->pdf', 'ok', 'tests/fixtures/golden/document/print-replica.azw4'],
+      ]);
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 130_000);
 });

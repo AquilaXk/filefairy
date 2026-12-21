@@ -7,7 +7,7 @@ import { type ProbeMode, REPORT_SCHEMA, SAMPLE_CANDIDATES } from './config';
 import type { ProbeClient } from './client';
 import { executeJob } from './execute';
 import { Governor, runLimited, type StopRun, type Clock } from './protect';
-import { indexCandidates, loadSample, needsSoundCheck, type DiversitySampleSpec, type LoadedSample, type SampleCandidate } from './samples';
+import { indexCandidates, loadSample, needsSoundCheck, needsVideoCheck, type DiversitySampleSpec, type LoadedSample, type SampleCandidate } from './samples';
 import { advertisedPairs, CatalogueError, type CatalogueFormat, familyOf, pairName, parseCatalogue, selectPairs, splitPair } from './select';
 import type { JobRecord, PlannedJob, RunReport, UnavailableSample } from './types';
 import type { ProbeTools } from './validate';
@@ -63,11 +63,16 @@ interface Resolved {
 }
 
 /** The jobs of `pairs` that have a sample, with the sample files fetched (digest-checked) before anything is sent to the service. */
-/** Where a pair takes its sample from: its source format, or the source format's files that have sound when the target is audio. */
+/** Where a pair takes its sample from: its source format, or a stream-checked slot when a video source targets audio, image or video. */
 function sampleSlot(source: string, target: string, categoryOf: (format: string) => string): string {
-  return categoryOf(source) === 'video' && categoryOf(target) === 'audio' ? `${source}${SOUND_SLOT}` : source;
+  if (categoryOf(source) !== 'video') return source;
+  const targetCat = categoryOf(target);
+  if (targetCat === 'audio') return `${source}${SOUND_SLOT}`;
+  if (targetCat === 'image' || targetCat === 'video') return `${source}${VIDEO_SLOT}`;
+  return source;
 }
 const SOUND_SLOT = '+sound';
+const VIDEO_SLOT = '+video';
 
 async function resolveSamples(pairs: readonly string[], options: ProbeOptions, deps: ProbeDeps, categoryOf: (format: string) => string): Promise<Resolved> {
   const index = indexCandidates(deps.candidates, options.mode);
@@ -76,19 +81,22 @@ async function resolveSamples(pairs: readonly string[], options: ProbeOptions, d
   const unavailable: UnavailableSample[] = [];
   const unreachableFormats: string[] = [];
   const soundCheck = needsSoundCheck(deps.tools.ffprobe);
+  const videoCheck = needsVideoCheck(deps.tools.ffprobe);
   const withCandidates = new Set<string>();
   for (const slot of slots) {
     const sound = slot.endsWith(SOUND_SLOT);
-    const source = sound ? slot.slice(0, -SOUND_SLOT.length) : slot;
+    const video = !sound && slot.endsWith(VIDEO_SLOT);
+    const source = sound ? slot.slice(0, -SOUND_SLOT.length) : video ? slot.slice(0, -VIDEO_SLOT.length) : slot;
     const candidates = index.get(source);
     if (candidates === undefined) {
       loaded.set(slot, null);
       continue;
     }
     withCandidates.add(source);
-    const result = await loadSample(candidates, { cacheDir: options.cacheDir, attempts: SAMPLE_CANDIDATES, unsuitable: sound ? soundCheck : undefined });
+    const unsuitable = sound ? soundCheck : video ? videoCheck : undefined;
+    const result = await loadSample(candidates, { cacheDir: options.cacheDir, attempts: SAMPLE_CANDIDATES, unsuitable });
     unavailable.push(...result.unavailable);
-    // A slot whose candidates were all read but none suits (no video with sound) has no sample; only unread ones make it unreachable.
+    // A slot whose candidates were all read but none suits (no video with sound/video) has no sample; only unread ones make it unreachable.
     if (result.sample === null && result.unavailable.length > 0) unreachableFormats.push(slot);
     loaded.set(slot, result.sample);
   }

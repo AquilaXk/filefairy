@@ -70,6 +70,11 @@ export interface SvgReadOptions {
   rasterRegions?: RasterRegions;
   /** Caller-supplied device-pixel picture extents seeded into `rasterRegions` before rendering so backdrop checks see them. */
   extraRegions?: readonly PixelRect[];
+  /**
+   * How `url(#id)` paint servers (gradients, patterns) are handled: `'expand'` steps them into metafile polygons (default for `metafile`),
+   * `'outline-only'` treats defined paint servers as painted outlines without stepping (for DXF, which holds no fill paint), and `'refuse'` rejects them (default for `centre-line`).
+   */
+  paintServers?: 'expand' | 'outline-only' | 'refuse';
 }
 
 /**
@@ -1098,6 +1103,7 @@ interface RenderState {
   gradients: GradientPaints | undefined;
   /** The tiling patterns a metafile writer expands into clipped vector tiles; none for a DXF. */
   patterns: PatternPaints | undefined;
+  paintServers: 'expand' | 'outline-only' | 'refuse';
 }
 
 /** Upper bound on rendered nodes, so nested <use> fan-out cannot explode. */
@@ -1184,7 +1190,7 @@ function emitShape(node: SvgNode, ctx: StyleContext, state: RenderState): void {
   const hiding = state.clips.hiding(deviceSubpaths, node.name !== 'line' && ctx.fill.trim() !== 'none' ? fillRule : null);
   const lengthScale = matrixLengthScale(ctx.ctm);
   requireFinite(strokeWidth * lengthScale, `<${node.name}> device stroke width`);
-  const stroke = strokeWidth > 0 ? resolvePaint(ctx.stroke, ctx.color, 'stroke') : null;
+  const stroke = strokeWidth > 0 ? resolveElementPaint(ctx.stroke, ctx.color, 'stroke', state) : null;
   if (stroke && state.pens === 'metafile' && !isUniformScale(ctx.ctm)) {
     throw new UnsupportedOptionError(
       `Stroked SVG <${node.name}> under a non-uniform scale or skew is not supported: a metafile pen has one width.`
@@ -1195,7 +1201,7 @@ function emitShape(node: SvgNode, ctx: StyleContext, state: RenderState): void {
     subpaths: deviceSubpaths,
     isClosed: shape.isClosed,
     fillable: node.name !== 'line',
-    fill: paintServer ? GRADIENT_PLACEHOLDER_FILL : resolvePaint(ctx.fill, ctx.color, 'fill'),
+    fill: paintServer ? GRADIENT_PLACEHOLDER_FILL : resolveElementPaint(ctx.fill, ctx.color, 'fill', state),
     fillRule,
     stroke,
     strokeWidth: strokeWidth * lengthScale,
@@ -1209,8 +1215,19 @@ function emitShape(node: SvgNode, ctx: StyleContext, state: RenderState): void {
   state.elements.push(...(paintServer ? drawn.flatMap((part) => (part.fill ? paintServer(part) : [part])) : drawn));
 }
 
-/** The fill of an element whose paint is a paint server, until the expanded pieces replace it. */
 const GRADIENT_PLACEHOLDER_FILL: RgbColor = { r: 0, g: 0, b: 0 };
+const PAINT_SERVER_URL = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)(?:\s+.*)?$/;
+const PAINT_SERVER_ELEMENTS = new Set(['linearGradient', 'radialGradient', 'pattern']);
+
+function resolveElementPaint(value: string, color: string, property: 'fill' | 'stroke', state: RenderState): RgbColor | null {
+  if (state.paintServers === 'outline-only') {
+    const match = PAINT_SERVER_URL.exec(value.trim());
+    const raw = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim();
+    const target = raw.startsWith('#') ? state.ids.get(raw.slice(1)) : undefined;
+    if (target !== undefined && PAINT_SERVER_ELEMENTS.has(target.name)) return GRADIENT_PLACEHOLDER_FILL;
+  }
+  return resolvePaint(value, color, property);
+}
 
 function subpathsBox(subpaths: readonly (readonly { x: number; y: number }[])[]): PixelRect {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -1412,7 +1429,7 @@ function renderNodeAtDepth(node: SvgNode, parent: StyleContext, state: RenderSta
  */
 export function parseSvgGeometries(
   svgContent: string,
-  { bitmapGlyphs = new BitmapGlyphs(), pens = 'metafile', pictures, rasterRegions, extraRegions }: SvgReadOptions = {}
+  { bitmapGlyphs = new BitmapGlyphs(), pens = 'metafile', pictures, rasterRegions, extraRegions, paintServers }: SvgReadOptions = {}
 ): ParsedSvgVectorDocument {
   if (svgContent.length > MAX_SVG_INPUT_CHARS) {
     throw new CadGeometryUnavailableError(`SVG input exceeds the ${MAX_SVG_INPUT_CHARS}-character limit.`);
@@ -1449,9 +1466,10 @@ export function parseSvgGeometries(
     pens,
     work
   );
-  const gradients = pens === 'metafile' ? new GradientPaints({ ids, transformOf: (value) => (value.trim() === '' ? IDENTITY_MATRIX : parseSvgTransform(value)) }, vertices, work) : undefined;
+  const paintServerMode = paintServers ?? (pens === 'metafile' ? 'expand' : 'refuse');
+  const gradients = paintServerMode === 'expand' ? new GradientPaints({ ids, transformOf: (value) => (value.trim() === '' ? IDENTITY_MATRIX : parseSvgTransform(value)) }, vertices, work) : undefined;
   const patterns =
-    pens === 'metafile'
+    paintServerMode === 'expand'
       ? new PatternPaints(
           {
             ids,
@@ -1463,8 +1481,17 @@ export function parseSvgGeometries(
           work
         )
       : undefined;
-  const state: RenderState = { elements: [], ids, useChain: [], bitmapGlyphs, renderedNodes: 0, vertices, shapeCache: new Map(), sheet, depth: 0, pens, pictures, rasterRegions, clipsNothing, clips, gradients, patterns };
+  const state: RenderState = { elements: [], ids, useChain: [], bitmapGlyphs, renderedNodes: 0, vertices, shapeCache: new Map(), sheet, depth: 0, pens, pictures, rasterRegions, clipsNothing, clips, gradients, patterns, paintServers: paintServerMode };
   indexIds(root, state.ids, parents);
   if (declared.get('display') !== 'none') renderChildren(root, rootCtx, state);
   return { width: viewport.width, height: viewport.height, unitPx: rootUnitPx(root.attrs), elements: state.elements };
+}
+
+/** Indexes parsed SVG element `id` attributes to their tag names (ignoring comments, CDATA, and text). */
+export function collectSvgElementTagsById(svgContent: string): Map<string, string> {
+  const root = svgContent.length <= MAX_SVG_INPUT_CHARS ? buildSvgTree(svgContent) : null;
+  if (!root) return new Map();
+  const ids = new Map<string, SvgNode>();
+  indexIds(root, ids, new Map());
+  return new Map(Array.from(ids, ([id, node]) => [id, node.name]));
 }

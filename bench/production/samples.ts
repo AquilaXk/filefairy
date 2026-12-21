@@ -92,15 +92,31 @@ export function fixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
   return found;
 }
 
-export function corpusCandidates(manifest: CorpusManifest): SampleCandidate[] {
-  return manifest.files.map((file) => ({ id: file.id, origin: 'corpus', bytes: file.size, format: file.format, emptyInput: file.emptyInput === true, corpus: file }));
+/**
+ * Corpus files retained in bench/realworld/manifest.json for refusal/recovery regression tests,
+ * which are damaged or malformed inputs and must not be chosen as healthy representatives by the production probe.
+ */
+export const DAMAGED_PROBE_SAMPLES: ReadonlyMap<string, string> = new Map([
+  ['ffs-01200.m2ts', 'corrupted AAC audio stream (sample_rate 0); clean BDAV stream is bench/corpus/clip.m2ts'],
+  ['mspack-encints-32bit-both.chm', 'libmspack directory-encoding test CHM with no default topic/TOC'],
+  ['tika-test-documents.dmg', 'internal testPPT.ppt entry has a 7-Zip data error'],
+  ['fate-luckynight_cover.ape', 'corrupted APE audio packets'],
+  ['lo-tdf138950.jpeg', 'intentionally truncated JPEG regression sample; clean scan is bench/corpus/scan.jpeg'],
+  ['tika-brwnims_2014.dif', 'NASA GCMD metadata text file rather than VisiCalc DIF; clean spreadsheet is bench/corpus/data/table.dif'],
+]);
+
+export function corpusCandidates(manifest: CorpusManifest, excludeIds?: ReadonlySet<string>): SampleCandidate[] {
+  return manifest.files
+    .filter((file) => !DAMAGED_PROBE_SAMPLES.has(file.id) && !(excludeIds?.has(file.id) ?? false))
+    .map((file) => ({ id: file.id, origin: 'corpus', bytes: file.size, format: file.format, emptyInput: file.emptyInput === true, corpus: file }));
 }
 
 /** Pinned public samples from bench/corpus/remote-manifest.json whose format is a registry format (e.g. DGN). */
-export function remoteManifestCandidates(manifest: RemoteManifest): SampleCandidate[] {
+export function remoteManifestCandidates(manifest: RemoteManifest, excludeIds?: ReadonlySet<string>): SampleCandidate[] {
   const known = new Set(getAllFormats().map((def) => def.id));
   const found: SampleCandidate[] = [];
   for (const sample of manifest.samples) {
+    if (DAMAGED_PROBE_SAMPLES.has(sample.id) || (excludeIds?.has(sample.id) ?? false)) continue;
     const format = remoteFormatOf(sample, known);
     if (format === null) continue;
     found.push({ id: sample.id, origin: 'corpus', bytes: sample.bytes, format, emptyInput: false, remote: sample });
@@ -195,16 +211,50 @@ export async function loadSample(candidates: readonly SampleCandidate[], options
 }
 
 /**
- * A check that a file has a sound stream, for the pairs whose target is an audio format: a video without one (a Dolby Vision test
- * clip) cannot give an MP3, and the service rightly refuses it, which the probe would count against the service. Without ffprobe
- * every file passes.
+ * A check that a file has a decodable sound stream, for the pairs whose target is an audio format: a video without one (a Dolby Vision test
+ * clip) or with an undecodable sample_rate=0 stream cannot give an MP3, and the service rightly refuses it, which the probe would count
+ * against the service. Without ffprobe every file passes.
  */
 export function needsSoundCheck(ffprobe: string): ((file: string) => string | null) | undefined {
   if (ffprobe === '') return undefined;
   return (file) => {
     try {
-      const run = runTool(ffprobe, ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', file]);
-      return run.stdout.toString('utf8').trim() === '' ? 'no audio stream for an audio target' : null;
+      const run = runTool(ffprobe, ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index,sample_rate', '-of', 'csv=p=0', file]);
+      const lines = run.stdout.toString('utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (lines.length === 0) return 'no audio stream for an audio target';
+      const hasValidRate = lines.some((line) => {
+        const parts = line.split(',');
+        if (parts.length < 2 || parts[1] === '' || parts[1] === 'N/A') return true;
+        const rate = Number(parts[1]);
+        return Number.isFinite(rate) && rate > 0;
+      });
+      return hasValidRate ? null : 'no decodable audio stream for an audio target';
+    } catch (error) {
+      if (error instanceof ToolRunError) return 'unreadable by ffprobe';
+      throw error;
+    }
+  };
+}
+
+/**
+ * A check that a file has a decodable video stream, for video-source pairs whose target is an image or video format: an audio-only
+ * MPEG or RMVB clip cannot give a GIF or WebP, and the service rightly refuses it. Without ffprobe every file passes.
+ */
+export function needsVideoCheck(ffprobe: string): ((file: string) => string | null) | undefined {
+  if (ffprobe === '') return undefined;
+  return (file) => {
+    try {
+      const run = runTool(ffprobe, ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=index,width,height', '-of', 'csv=p=0', file]);
+      const lines = run.stdout.toString('utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (lines.length === 0) return 'no video stream for a video or image target';
+      const hasValidFrame = lines.some((line) => {
+        const parts = line.split(',');
+        if (parts.length < 3) return true;
+        const w = Number(parts[1]);
+        const h = Number(parts[2]);
+        return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0;
+      });
+      return hasValidFrame ? null : 'no decodable video stream for a video or image target';
     } catch (error) {
       if (error instanceof ToolRunError) return 'unreadable by ffprobe';
       throw error;

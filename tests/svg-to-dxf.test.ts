@@ -1,8 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { convertFile } from '../src/lib/conversions';
+import { findRsvgConvert } from '../src/lib/conversions/svg-text-outlines';
 import { convertVectorCad, svgToDxf } from '../src/lib/conversions/vector-cad';
 import { CadGeometryUnavailableError, ConversionFailedError } from '../src/lib/types';
 import { readDxf, type DxfEntityRecord } from './helpers/dxf-reader';
+import { skipUnless } from './helpers/strict-skip';
 
 /**
  * SVG to DXF draws what the SVG draws, in DXF's upward Y axis, and nothing else. The DXF is read back with the
@@ -136,4 +140,31 @@ describe('svgToDxf', () => {
     expect(failure).toBeInstanceOf(CadGeometryUnavailableError);
     expect((failure as Error).message).toBe('Unsupported CAD format: DWG binary encoder unavailable');
   });
+
+  it('writes a single outline for shapes filled with a defined linearGradient (including quoted and fallback syntax) and refuses dangling paint servers', () => {
+    const defs = '<defs><linearGradient id="g"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>';
+    for (const fill of ['url(#g)', "url('#g')", 'url(#g) #ff0000']) {
+      const gradSvg = wrap(`${defs}<rect x="10" y="20" width="40" height="30" fill="${fill}" stroke="#000"/>`);
+      const { entities } = readDxf(svgToDxf(gradSvg));
+      expect(entities, fill).toHaveLength(1);
+      expect(entities[0].type, fill).toBe('POLYLINE');
+      expect(entities[0].closed, fill).toBe(true);
+    }
+
+    for (const badFill of ['url(#missing)', "url('#missing')", 'url(#missing) #ff0000']) {
+      const dangling = wrap(`<rect x="10" y="20" width="40" height="30" fill="${badFill}"/>`);
+      expect(() => svgToDxf(dangling), badFill).toThrow(ConversionFailedError);
+    }
+  });
+
+  it.skipIf(skipUnless('rsvg-convert (librsvg2-bin)', findRsvgConvert() !== null))(
+    'outlines SVG <text> elements via convertFile for svg -> dxf',
+    async () => {
+      const label = fs.readFileSync(path.join(__dirname, '..', 'bench', 'corpus', 'vector', 'label.svg'));
+      const converted = await convertFile(label, 'svg', 'dxf', {}, 'label.svg');
+      const { entities } = readDxf(converted.buffer.toString('utf-8'));
+      expect(entities.length).toBeGreaterThan(20);
+    },
+    60_000
+  );
 });

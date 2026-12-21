@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { UnsupportedOptionError } from '../src/lib/types';
 import { parseSvgGeometries, type RgbColor, type SvgGeometryElement } from '../src/lib/conversions/svg-geometry';
 import { RasterRegions } from '../src/lib/conversions/svg-raster-regions';
 import { readMetafilePage } from '../src/lib/conversions/vector-metafile';
 import { buildRamp, colourAt, isOpaqueOver, LEVELS_PER_STEP, MAX_STEPS, stepsBetween } from '../src/lib/conversions/svg-gradient-ramp';
 import { cutByDisc, cutByHalfPlane, cutWithPolygon, halfPlaneCorners, newScratch, sidesWithin, type FlatRing } from '../src/lib/conversions/svg-gradient-cut';
+import { requireRealworldSample } from './helpers/realworld-sample';
 
 /**
  * Gradients as stepped polygons (policy 478). A gradient that is the fill of a shape is the shape in the first step's colour and then, in
@@ -362,6 +364,88 @@ describe('a page of gradients written by the metafile writers', () => {
       expect(() => parseSvgGeometries(page('<rect x="0" y="0" width="20" height="20" fill="url(#deg)"/>', deg))).toThrow(/paint server/);
       const overBg = parseSvgGeometries(page('<rect x="0" y="0" width="20" height="20" fill="#ffffff"/><rect x="0" y="0" width="20" height="20" fill="url(#deg)"/>', deg));
       expectWithinSteps(paintedAt(overBg.elements, 10, 10), [127.5, 127.5, 255]);
+    }
+  });
+
+  it('inherits stops and attributes along valid href/xlink:href gradient chains and fails closed on cycles or excessive depth', () => {
+    const chainedDefs =
+      '<linearGradient id="stops"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient>' +
+      '<linearGradient id="coords" xlink:href="#stops" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="180" y2="0"/>' +
+      '<linearGradient id="g" href="#coords"/>';
+    const doc = parseSvgGeometries(page('<rect x="20" y="10" width="160" height="80" fill="url(#g)"/>', chainedDefs));
+    expectWithinSteps(paintedAt(doc.elements, 21, 50), [254, 0, 1]);
+    expectWithinSteps(paintedAt(doc.elements, 100, 50), [128, 0, 128]);
+    expectWithinSteps(paintedAt(doc.elements, 179, 50), [1, 0, 254]);
+
+    // Cyclic href chain fails closed.
+    const cyclic =
+      '<linearGradient id="a" xlink:href="#b" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0"/>' +
+      '<linearGradient id="b" xlink:href="#a"/>';
+    expect(() => parseSvgGeometries(page('<rect x="0" y="0" width="100" height="50" fill="url(#a)"/>', cyclic))).toThrow(/cyclic/);
+
+    // Chain deeper than 16 hops fails closed.
+    const deep: string[] = ['<linearGradient id="g0"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient>'];
+    for (let i = 1; i <= 18; i++) {
+      deep.push(`<linearGradient id="g${i}" href="#g${i - 1}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0"/>`);
+    }
+    expect(() => parseSvgGeometries(page('<rect x="0" y="0" width="100" height="50" fill="url(#g18)"/>', deep.join('')))).toThrow(/depth limit/);
+  });
+
+  it('converts real svgz okular-checkmark.svgz (xlink:href + semi-transparent gradient) to emf, wmf, and dxf', async (ctx) => {
+    const { bytes } = await requireRealworldSample(ctx, 'okular-checkmark.svgz');
+    for (const tgt of ['emf', 'wmf', 'dxf'] as const) {
+      const res = await dispatchConversion(bytes, 'svgz', tgt, {}, 'okular-checkmark.svgz');
+      expect(res.size, `svgz->${tgt}`).toBeGreaterThan(1000);
+    }
+  });
+
+  it('keeps svg -> emf/wmf fail-closed on comment-spoofed IDs, non-paint-server targets, and cyclic/dangling/deep gradient hrefs', async () => {
+    const cases: Array<[string, string, RegExp]> = [
+      ['comment-spoofed id', page('<!-- id="missing" --><rect x="0" y="0" width="50" height="50" fill="url(#missing)"/>'), /url\(#missing\)/],
+      ['non-paint-server id', page('<rect id="notgrad" x="0" y="0" width="10" height="10"/><rect x="0" y="0" width="50" height="50" fill="url(#notgrad)"/>'), /url\(#notgrad\)/],
+      [
+        'cyclic href',
+        page(
+          '<rect x="0" y="0" width="50" height="50" fill="url(#a)"/>',
+          '<linearGradient id="a" xlink:href="#b" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0"/><linearGradient id="b" xlink:href="#a"/>'
+        ),
+        /cyclic/,
+      ],
+      [
+        'cyclic href after valid semi-transparent rect',
+        page(
+          '<rect x="0" y="0" width="20" height="20" fill="rgba(255,0,0,0.5)"/><rect x="30" y="0" width="50" height="50" fill="url(#a)"/>',
+          '<linearGradient id="a" xlink:href="#b" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0"/><linearGradient id="b" xlink:href="#a"/>'
+        ),
+        /cyclic/,
+      ],
+      [
+        'dangling href',
+        page(
+          '<rect x="0" y="0" width="50" height="50" fill="url(#a)"/>',
+          '<linearGradient id="a" xlink:href="#missing" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0"/>'
+        ),
+        /another gradient/,
+      ],
+      [
+        'excessive href depth',
+        page(
+          '<rect x="0" y="0" width="50" height="50" fill="url(#g18)"/>',
+          '<linearGradient id="g0"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient>' +
+            Array.from({ length: 18 }, (_, i) => `<linearGradient id="g${i + 1}" href="#g${i}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0"/>`).join('')
+        ),
+        /depth limit/,
+      ],
+    ];
+    for (const [label, svg, expectedPattern] of cases) {
+      for (const tgt of ['emf', 'wmf'] as const) {
+        const err = await dispatchConversion(Buffer.from(svg), 'svg', tgt, {}, 'bad.svg').then(
+          () => null,
+          (caught: unknown) => caught as Error
+        );
+        expect(err, `${label} -> ${tgt}`).toBeInstanceOf(Error);
+        expect(err!.message, `${label} -> ${tgt}`).toMatch(expectedPattern);
+      }
     }
   });
 });

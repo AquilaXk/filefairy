@@ -1,5 +1,5 @@
 {
-  "totalBytes": 4316591,
+  "totalBytes": 4460601,
   "files": [
     {
       "file": "cad/plate-basic.dxf",
@@ -22,6 +22,11 @@
       "sha256": "cc408da867baf15bb88aeed15ded1ab0a8134e7f79d890cf6473c762c0446f09"
     },
     {
+      "file": "clip.m2ts",
+      "bytes": 49152,
+      "sha256": "124ba87a6e38e535976c1e5e64e8bda1aaf5c36ae6e76bcf0bdffb9fc2a8e164"
+    },
+    {
       "file": "clip.mp4",
       "bytes": 374912,
       "sha256": "0c15e7bfe55b4b4b971e8bf29051d46f01cbc89eeb9e9fe7d4fac55dd433d347"
@@ -35,6 +40,11 @@
       "file": "data/table.csv",
       "bytes": 228903,
       "sha256": "b49d4a69f210683567238102ae8aa3aa98aaffb055c2bef84480a0e047ccc225"
+    },
+    {
+      "file": "data/table.dif",
+      "bytes": 1742,
+      "sha256": "9c1b3b35ee48902d3524272ad7193f0e49db9829799c118b24ad0df943b44101"
     },
     {
       "file": "data/table.jsonl",
@@ -385,6 +395,11 @@
       "file": "scan.gt.txt",
       "bytes": 639,
       "sha256": "7f6eddca4578650caf6b8e125d648e5c5cc281014980974ebff62e869b4f46b6"
+    },
+    {
+      "file": "scan.jpeg",
+      "bytes": 93116,
+      "sha256": "ac9e14ff7a900b6b5ce0e3adb3960dd24a82023c0f60bf077fdd5a6d6c375ed5"
     },
     {
       "file": "scan.png",

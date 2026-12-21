@@ -1,7 +1,7 @@
 import sharp, { type ResizeOptions, type Sharp } from 'sharp';
 import PDFDocument from 'pdfkit';
 import zlib from 'node:zlib';
-import { ConversionOptions, ConversionResult, ConversionFailedError, CadGeometryUnavailableError, EngineUnavailableError, PayloadLimitError, UnsupportedTargetError } from '../types';
+import { ConversionOptions, ConversionResult, ConversionFailedError, CadGeometryUnavailableError, EngineUnavailableError, PayloadLimitError, UnsupportedOptionError, UnsupportedTargetError } from '../types';
 import { assertOutputPixels, outputSideOf } from './image-limits';
 import { AVIF_EFFORT, AVIF_TUNE, convertImage, encodeBmp, encodePostscript } from './image';
 import { buildTiffOptions } from './image-tiff-options';
@@ -50,6 +50,8 @@ import { isSvg, sanitizeSvgDocument } from '../security/svg-sanitizer';
 import { assertReadableInProcess } from './office/office-suite-sources';
 import { sketchToMetafileSvgs, sketchToSvg } from './sketch';
 import { writeMetafilePageWithPictures, type PageRasterRun } from '../../worker/metafile-raster-fallback';
+import { collectSvgElementTagsById } from './svg-geometry';
+import { refusalKindOf, type RefusalKind } from './svg-raster-regions';
 
 export {
   evaluateCubicBezier,
@@ -511,6 +513,63 @@ interface WrittenSvg {
   pngCompressionLevel?: number;
 }
 
+const ERROR_URL_ID_PATTERN = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/;
+const MALFORMED_GRADIENT_HREF_PATTERN =
+  /its href is not a local fragment reference|it takes its stops or its box from another gradient/;
+const EXPECTED_REF_TAGS: Readonly<Partial<Record<RefusalKind, ReadonlySet<string>>>> = {
+  'paint-server': new Set(['linearGradient', 'radialGradient', 'pattern']),
+  clip: new Set(['clipPath']),
+  mask: new Set(['mask']),
+  filter: new Set(['filter']),
+};
+
+/** Whether an SVG metafile refusal is a valid visual feature (not a dangling, mistyped, or malformed `url(#...)` reference) eligible for region bitmap fallback. */
+function canFallbackSvgMetafileError(error: unknown, svgText: string): boolean {
+  if (!(error instanceof UnsupportedOptionError)) return false;
+  const kind = refusalKindOf(error);
+  if (kind === 'other') return false;
+  if (MALFORMED_GRADIENT_HREF_PATTERN.test(error.message)) return false;
+  const match = ERROR_URL_ID_PATTERN.exec(error.message);
+  if (!match) return true;
+  const rawRef = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+  if (!rawRef.startsWith('#')) return false;
+  const refId = rawRef.slice(1);
+  if (!refId) return false;
+  const tag = collectSvgElementTagsById(svgText).get(refId);
+  if (tag === undefined) return false;
+  const allowedTags = EXPECTED_REF_TAGS[kind];
+  return allowedTags === undefined || allowedTags.has(tag);
+}
+
+async function convertSvgToDxfResult(inputBuffer: Buffer, options: ConversionOptions, baseName: string): Promise<ConversionResult> {
+  const svgText = inputBuffer.toString('utf-8');
+  const geometry = hasSvgText(svgText) ? await outlineSvgText(normalizeSvgBufferForRendering(inputBuffer), options.signal) : inputBuffer;
+  const buffer = Buffer.from(svgToDxf(geometry.toString('utf-8')), 'utf-8');
+  return { buffer, mimeType: 'image/vnd.dxf', filename: `${baseName}.dxf`, size: buffer.length };
+}
+
+async function convertSvgToVectorOrMetafile(
+  inputBuffer: Buffer,
+  tgt: string,
+  options: ConversionOptions,
+  baseName: string
+): Promise<ConversionResult | null> {
+  const needsOutlines = (tgt === 'emf' || tgt === 'wmf') && hasSvgText(inputBuffer.toString('utf-8'));
+  const geometry = needsOutlines ? await outlineSvgText(normalizeSvgBufferForRendering(inputBuffer), options.signal) : inputBuffer;
+  if (tgt === 'emf' || tgt === 'wmf') {
+    try {
+      return svgToVectorTarget(geometry, tgt, baseName);
+    } catch (error) {
+      if (!canFallbackSvgMetafileError(error, geometry.toString('utf-8'))) throw error;
+      const normalized = normalizeSvgBufferForRendering(inputBuffer);
+      const draw: PageRasterRun = async (_page, dpi) => openLimitedSharp(normalized, { density: (dpi * SVG_USER_UNIT_DPI) / CSS_PX_PER_INCH }).png().toBuffer();
+      const buffer = await writeMetafilePageWithPictures(geometry, tgt, 1, draw);
+      return { buffer, mimeType: `image/${tgt}`, filename: `${baseName}.${tgt}`, size: buffer.length };
+    }
+  }
+  return svgToVectorTarget(geometry, tgt, baseName);
+}
+
 async function convertSvgSource(
   inputBuffer: Buffer,
   tgt: string,
@@ -518,27 +577,10 @@ async function convertSvgSource(
   baseName: string,
   written?: WrittenSvg
 ): Promise<ConversionResult> {
-  // SVG -> DXF
-  if (tgt === 'dxf') {
-    const dxfString = svgToDxf(inputBuffer.toString('utf-8'));
-    const buffer = Buffer.from(dxfString, 'utf-8');
-    return {
-      buffer,
-      mimeType: 'image/vnd.dxf',
-      filename: `${baseName}.dxf`,
-      size: buffer.length,
-    };
-  }
+  if (tgt === 'dxf') return convertSvgToDxfResult(inputBuffer, options, baseName);
+  if (tgt === 'dwg') dxfToDwg(svgToDxf(inputBuffer.toString('utf-8')));
 
-  // SVG -> DWG
-  if (tgt === 'dwg') {
-    dxfToDwg(svgToDxf(inputBuffer.toString('utf-8')));
-  }
-
-  // Vector targets are written from the SVG geometry and never rasterize it. EMF and WMF carry no text, so the text of the drawing is outlines first.
-  const needsOutlines = (tgt === 'emf' || tgt === 'wmf') && hasSvgText(inputBuffer.toString('utf-8'));
-  const geometry = needsOutlines ? await outlineSvgText(normalizeSvgBufferForRendering(inputBuffer), options.signal) : inputBuffer;
-  const vectorOutput = svgToVectorTarget(geometry, tgt, baseName);
+  const vectorOutput = await convertSvgToVectorOrMetafile(inputBuffer, tgt, options, baseName);
   if (vectorOutput) return vectorOutput;
 
   // The encoded rasters (icon, Photoshop, drawing package) are written by the shared image writer from the PNG this drawing renders to.

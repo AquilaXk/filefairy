@@ -19,6 +19,7 @@ import { ArgumentError, commit, EXIT_ERROR, EXIT_GATE, EXIT_PASS, flag } from '.
 import { readRemoteManifest } from '../corpora';
 import { readDiversityManifest } from '../corpus/diversity';
 import { readManifest } from '../realworld/manifest';
+import { readKnownRefusals } from '../realworld/report';
 import { REPORT_SCHEMA } from './config';
 import { DEFAULT_BASELINE, parseCommand } from './args';
 import { classifyFailures, renderClassificationMarkdown } from './classify';
@@ -58,7 +59,8 @@ async function runCommand(args: string[]): Promise<number> {
     if (strict) throw new ArgumentError(`--strict-tools: ${missing.join(', ')} not installed`);
     console.warn(`warning: not installed, so these checks are skipped: ${missing.join(', ')}`);
   }
-  const candidates = [...corpusCandidates(readManifest()), ...remoteManifestCandidates(readRemoteManifest()), ...fixtureCandidates()];
+  const excluded = new Set(readKnownRefusals().filter((entry) => entry.target === undefined).map((entry) => entry.file));
+  const candidates = [...corpusCandidates(readManifest(), excluded), ...remoteManifestCandidates(readRemoteManifest(), excluded), ...fixtureCandidates()];
   const diversity = options.includeDiversity === true ? diversityCandidates(readDiversityManifest()) : undefined;
   const report = await runProbe(options, { client: new ProbeClient(baseUrl, apiKey), tools, candidates, diversity, commit: commit(), log: (line) => console.log(line) });
   const baseline = readBaselineFile(baselineFile);
