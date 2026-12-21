@@ -930,3 +930,24 @@ export function sanitizeLeafFilename(name: string): string {
   }
   return leaf;
 }
+
+/**
+ * Selective-extraction patterns travel as command-line arguments, so they are bounded in count and total
+ * size (the OS caps the argument block) and must not carry NUL or line breaks.
+ */
+export function assertEntryFilterSafe(patterns: string[] | undefined): void {
+  if (patterns === undefined) return;
+  if (patterns.length > MAX_ENTRY_FILTER_PATTERNS) {
+    throw new UnsafeArchiveError('invalid-entry-filter', `At most ${MAX_ENTRY_FILTER_PATTERNS} entry patterns are accepted.`);
+  }
+  let totalBytes = 0;
+  for (const pattern of patterns) {
+    if (pattern === '' || ENTRY_FILTER_FORBIDDEN_CHARACTERS.test(pattern)) {
+      throw new UnsafeArchiveError('invalid-entry-filter', 'Entry patterns must be non-empty and free of NUL and line breaks.');
+    }
+    totalBytes += Buffer.byteLength(pattern);
+    if (totalBytes > MAX_ENTRY_FILTER_TOTAL_BYTES) {
+      throw new UnsafeArchiveError('invalid-entry-filter', 'The entry patterns are too long.');
+    }
+  }
+}

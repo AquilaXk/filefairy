@@ -1,0 +1,59 @@
+{
+  "name": "filefairy-subtitles",
+  "version": "1.0.0",
+  "description": "Zero-dependency subtitle structure parser, header sniffer, cue counter, and format metadata for SRT, WebVTT, ASS, SSA, and MicroDVD.",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-feature-package.mjs filefairy-subtitles",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "filefairy",
+    "subtitles",
+    "srt",
+    "vtt",
+    "webvtt",
+    "ass",
+    "ssa",
+    "microdvd",
+    "parser"
+  ],
+  "author": "FileFairy Engineering",
+  "license": "Apache-2.0",
+  "homepage": "https://convert.aquilaxk.site",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AquilaXk/filefairy.git",
+    "directory": "packages/filefairy-subtitles"
+  },
+  "bugs": {
+    "url": "https://github.com/AquilaXk/filefairy/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "registry": "https://registry.npmjs.org/"
+  }
+}

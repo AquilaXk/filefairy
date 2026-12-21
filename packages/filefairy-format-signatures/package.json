@@ -1,0 +1,60 @@
+{
+  "name": "filefairy-format-signatures",
+  "version": "1.0.0",
+  "description": "Zero-dependency fail-closed magic-byte MIME sniffer, container signature rules, OLE2 compound-file inspector, and extension-spoof detector.",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-feature-package.mjs filefairy-format-signatures",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "filefairy",
+    "magic-bytes",
+    "mime",
+    "file-type",
+    "sniff",
+    "signatures",
+    "security",
+    "spoof-detection",
+    "cfbf",
+    "ole2"
+  ],
+  "author": "FileFairy Engineering",
+  "license": "Apache-2.0",
+  "homepage": "https://convert.aquilaxk.site",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AquilaXk/filefairy.git",
+    "directory": "packages/filefairy-format-signatures"
+  },
+  "bugs": {
+    "url": "https://github.com/AquilaXk/filefairy/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "registry": "https://registry.npmjs.org/"
+  }
+}

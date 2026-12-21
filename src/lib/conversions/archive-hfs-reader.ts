@@ -22,8 +22,8 @@ import {
   exceedsArchiveRatio,
   type ArchiveExtractionLimits,
   type ListedArchiveEntry,
-} from './archive-extraction-safety';
-import { ARCHIVE_SECURITY_LIMITS, resolveArchiveEntryCollisions } from './archive-common';
+} from './archive-extraction-policy';
+import { ARCHIVE_SECURITY_LIMITS, resolveArchiveEntryCollisions } from './archive-entry-collisions';
 import { matchArchiveGlob } from './archive-glob';
 
 const MDB_OFFSET = 1024;

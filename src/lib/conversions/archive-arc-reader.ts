@@ -37,10 +37,10 @@ import {
   exceedsArchiveRatio,
   type ArchiveExtractionLimits,
   type ListedArchiveEntry,
-} from './archive-extraction-safety';
-import { resolveArchiveEntryCollisions } from './archive-common';
+} from './archive-extraction-policy';
+import { resolveArchiveEntryCollisions } from './archive-entry-collisions';
 import { canonicalEntryPath } from './archive-entry-path';
-import { assertArchivePasswordSafe } from './archive-password';
+import { assertArchivePasswordSafe } from './archive-password-validation';
 import { matchArchiveGlob } from './archive-glob';
 
 const MAGIC = 0x1a;

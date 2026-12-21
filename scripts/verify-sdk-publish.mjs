@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 /**
  * Verifies version synchronization and npm/PyPI publish metadata invariants across:
- *   - sdk/typescript/package.json (filefairy-sdk on npm)
- *   - sdk/cli/package.json        (filefairy-cli on npm)
- *   - sdk/python/pyproject.toml   (filefairy-sdk on PyPI)
+ *   - sdk/typescript/package.json                 (filefairy-sdk on npm)
+ *   - sdk/cli/package.json                        (filefairy-cli on npm)
+ *   - sdk/python/pyproject.toml                   (filefairy-sdk on PyPI)
  *   - sdk/python/filefairy/__init__.py
+ *   - packages/filefairy-archive/package.json     (filefairy-archive on npm)
+ *   - packages/filefairy-format-signatures/package.json (filefairy-format-signatures on npm)
+ *   - packages/filefairy-subtitles/package.json   (filefairy-subtitles on npm)
  *
  * Usage:
- *   node scripts/verify-sdk-publish.mjs [--tag <sdk-vX.Y.Z|refs/tags/sdk-vX.Y.Z>]
+ *   node scripts/verify-sdk-publish.mjs [--tag <sdk-vX.Y.Z|packages-vX.Y.Z|refs/tags/...>]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +21,8 @@ const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const EXPECTED_REPO_GIT_URL = 'git+https://github.com/AquilaXk/filefairy.git';
 const EXPECTED_REPO_WEB_URL = 'https://github.com/AquilaXk/filefairy';
 const EXPECTED_NPM_REGISTRY = 'https://registry.npmjs.org/';
-const TAG_PREFIX = 'sdk-v';
+const SDK_TAG_PREFIX = 'sdk-v';
+const PACKAGES_TAG_PREFIX = 'packages-v';
 
 function readJson(relPath) {
   return JSON.parse(fs.readFileSync(path.join(ROOT, relPath), 'utf8'));
@@ -156,6 +160,37 @@ export function verifySdkPublishMetadata(tagArg = null) {
   );
   const pyVersion = checkPythonPackage(errors);
 
+  const archiveVersion = checkNpmPackage(
+    'packages/filefairy-archive',
+    {
+      name: 'filefairy-archive',
+      requiredFiles: ['dist', 'README.md', 'LICENSE', 'NOTICE'],
+      requiredStaticPaths: ['README.md', 'LICENSE', 'NOTICE'],
+      forbidDependencies: false,
+    },
+    errors
+  );
+  const signaturesVersion = checkNpmPackage(
+    'packages/filefairy-format-signatures',
+    {
+      name: 'filefairy-format-signatures',
+      requiredFiles: ['dist', 'README.md', 'LICENSE'],
+      requiredStaticPaths: ['README.md', 'LICENSE'],
+      forbidDependencies: true,
+    },
+    errors
+  );
+  const subtitlesVersion = checkNpmPackage(
+    'packages/filefairy-subtitles',
+    {
+      name: 'filefairy-subtitles',
+      requiredFiles: ['dist', 'README.md', 'LICENSE'],
+      requiredStaticPaths: ['README.md', 'LICENSE'],
+      forbidDependencies: true,
+    },
+    errors
+  );
+
   const versions = new Map([
     ['sdk/typescript/package.json', tsVersion],
     ['sdk/cli/package.json', cliVersion],
@@ -167,22 +202,46 @@ export function verifySdkPublishMetadata(tagArg = null) {
     errors.push(`SDK package versions are out of sync: ${detail}`);
   }
 
+  const featureVersions = new Map([
+    ['packages/filefairy-archive/package.json', archiveVersion],
+    ['packages/filefairy-format-signatures/package.json', signaturesVersion],
+    ['packages/filefairy-subtitles/package.json', subtitlesVersion],
+  ]);
+  const distinctFeature = new Set([...featureVersions.values()].filter(Boolean));
+  const syncedFeatureVersion = distinctFeature.size === 1 ? [...distinctFeature][0] : null;
+
   const syncedVersion = distinct.size === 1 ? [...distinct][0] : null;
   if (tagArg !== null) {
     const normalizedTag = tagArg.startsWith('refs/tags/') ? tagArg.slice('refs/tags/'.length) : tagArg;
-    if (!normalizedTag.startsWith(TAG_PREFIX)) {
-      errors.push(`Release tag "${normalizedTag}" must start with "${TAG_PREFIX}"`);
-    } else {
-      const tagVersion = normalizedTag.slice(TAG_PREFIX.length);
+    if (normalizedTag.startsWith(SDK_TAG_PREFIX)) {
+      const tagVersion = normalizedTag.slice(SDK_TAG_PREFIX.length);
       if (!SEMVER_RE.test(tagVersion)) {
         errors.push(`Release tag "${normalizedTag}" does not contain a valid semver version`);
       } else if (syncedVersion && tagVersion !== syncedVersion) {
         errors.push(`Release tag version (${tagVersion}) does not match SDK package version (${syncedVersion})`);
       }
+    } else if (normalizedTag.startsWith(PACKAGES_TAG_PREFIX)) {
+      const tagVersion = normalizedTag.slice(PACKAGES_TAG_PREFIX.length);
+      if (!SEMVER_RE.test(tagVersion)) {
+        errors.push(`Release tag "${normalizedTag}" does not contain a valid semver version`);
+      } else {
+        for (const [file, ver] of featureVersions.entries()) {
+          if (ver && ver !== tagVersion) {
+            errors.push(`Release tag version (${tagVersion}) does not match ${file} (${ver})`);
+          }
+        }
+      }
+    } else {
+      errors.push(`Release tag "${normalizedTag}" must start with "${SDK_TAG_PREFIX}" or "${PACKAGES_TAG_PREFIX}"`);
     }
   }
 
-  return { ok: errors.length === 0, version: syncedVersion, errors };
+  return {
+    ok: errors.length === 0,
+    version: syncedVersion,
+    featurePackagesVersion: syncedFeatureVersion,
+    errors,
+  };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -195,7 +254,8 @@ if (isMain) {
       process.exitCode = 1;
     } else {
       console.log(
-        `verify-sdk-publish: ok (version=${result.version}, packages=filefairy-sdk[npm], filefairy-cli[npm], filefairy-sdk[PyPI])`
+        `verify-sdk-publish: ok (version=${result.version}, featurePackagesVersion=${result.featurePackagesVersion ?? 'mixed'}, ` +
+          'packages=filefairy-sdk[npm], filefairy-cli[npm], filefairy-sdk[PyPI], filefairy-archive[npm], filefairy-format-signatures[npm], filefairy-subtitles[npm])'
       );
     }
   } catch (err) {

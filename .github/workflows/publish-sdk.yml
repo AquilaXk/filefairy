@@ -1,12 +1,14 @@
 name: Publish SDKs (npm & PyPI)
 
-# Verifies, builds, and publishes the TypeScript SDK (filefairy-sdk), CLI (filefairy-cli), and Python SDK (filefairy-sdk).
+# Verifies, builds, and publishes the TypeScript SDK (filefairy-sdk), CLI (filefairy-cli), Python SDK (filefairy-sdk),
+# and standalone feature packages (filefairy-archive, filefairy-format-signatures, filefairy-subtitles).
 # Uses OIDC Trusted Publishing + Sigstore provenance for npm and OIDC Trusted Publishing + PEP 740 attestations for PyPI.
 # Manual runs default to dry_run=true so packaging can be validated in CI without touching public registries.
 on:
   push:
     tags:
       - "sdk-v*"
+      - "packages-v*"
   workflow_dispatch:
     inputs:
       target:
@@ -19,6 +21,10 @@ on:
           - npm-ts
           - npm-cli
           - pypi
+          - packages-all
+          - npm-archive
+          - npm-format-signatures
+          - npm-subtitles
       dry_run:
         description: "Run verification and dry-run packaging only (do not publish)"
         required: true
@@ -77,7 +83,7 @@ jobs:
       - name: Verify OpenAPI generated SDKs are up to date
         run: npm run sdk:check
 
-      - name: Run SDK and CLI test suites
+      - name: Run SDK, CLI, and feature package test suites
         env:
           EASYCONVERT_SDK_PYTHON_REQUIRED: "1"
         run: |
@@ -85,17 +91,26 @@ jobs:
             tests/sdk-compatibility-and-coverage.test.ts \
             tests/filefairy-cli.test.ts \
             tests/sdk-python-roundtrip.test.ts \
+            tests/feature-packages.test.ts \
             --maxWorkers=2
 
-      - name: Build TypeScript SDK and dry-run npm pack
+      - name: Build npm SDKs and feature packages and dry-run npm pack
         run: |
           export PATH="$PWD/node_modules/.bin:$PATH"
           npm --prefix sdk/typescript run build
+          npm --prefix packages/filefairy-archive run build
+          npm --prefix packages/filefairy-format-signatures run build
+          npm --prefix packages/filefairy-subtitles run build
           mkdir -p dist/npm
-          npm pack ./sdk/typescript --dry-run
-          npm pack ./sdk/typescript --pack-destination dist/npm
-          npm pack ./sdk/cli --dry-run
-          npm pack ./sdk/cli --pack-destination dist/npm
+          for pkg_dir in \
+            ./sdk/typescript \
+            ./sdk/cli \
+            ./packages/filefairy-archive \
+            ./packages/filefairy-format-signatures \
+            ./packages/filefairy-subtitles; do
+            npm pack "$pkg_dir" --dry-run
+            npm pack "$pkg_dir" --pack-destination dist/npm
+          done
           ls -lh dist/npm
 
       - name: Build Python SDK distributions and validate metadata
@@ -225,6 +240,183 @@ jobs:
           # Only set NPM_TOKEN temporarily if bootstrapping a brand-new package via CI.
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            cfg="$(mktemp)"
+            chmod 600 "$cfg"
+            trap 'rm -f "$cfg"' EXIT
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$cfg"
+            export NPM_CONFIG_USERCONFIG="$cfg"
+          fi
+          npm publish --provenance --access public
+
+  publish-npm-archive:
+    name: Publish filefairy-archive to npm
+    needs: verify-and-build
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/packages-v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && (inputs.target == 'all' || inputs.target == 'packages-all' || inputs.target == 'npm-archive'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/filefairy-archive
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Verify npm CLI supports OIDC Trusted Publishing (>= 11.5.1)
+        run: |
+          node -e '
+            const ver = require("node:child_process").execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [maj, min, pat] = ver.split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            if (!ok) { console.error(`npm >= 11.5.1 is required for OIDC Trusted Publishing, got ${ver}`); process.exit(1); }
+            console.log(`npm ${ver} supports OIDC Trusted Publishing and provenance.`);
+          '
+
+      - name: Install build tooling and build filefairy-archive
+        run: |
+          npm ci --ignore-scripts
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          npm --prefix packages/filefairy-archive run build
+
+      - name: Publish filefairy-archive to npm with provenance
+        working-directory: packages/filefairy-archive
+        env:
+          # Leave NPM_TOKEN unset when npm Trusted Publishing (OIDC) is configured.
+          # Only set NPM_TOKEN temporarily if bootstrapping a brand-new package via CI.
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            cfg="$(mktemp)"
+            chmod 600 "$cfg"
+            trap 'rm -f "$cfg"' EXIT
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$cfg"
+            export NPM_CONFIG_USERCONFIG="$cfg"
+          fi
+          npm publish --provenance --access public
+
+  publish-npm-format-signatures:
+    name: Publish filefairy-format-signatures to npm
+    needs: verify-and-build
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/packages-v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && (inputs.target == 'all' || inputs.target == 'packages-all' || inputs.target == 'npm-format-signatures'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/filefairy-format-signatures
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Verify npm CLI supports OIDC Trusted Publishing (>= 11.5.1)
+        run: |
+          node -e '
+            const ver = require("node:child_process").execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [maj, min, pat] = ver.split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            if (!ok) { console.error(`npm >= 11.5.1 is required for OIDC Trusted Publishing, got ${ver}`); process.exit(1); }
+            console.log(`npm ${ver} supports OIDC Trusted Publishing and provenance.`);
+          '
+
+      - name: Install build tooling and build filefairy-format-signatures
+        run: |
+          npm ci --ignore-scripts
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          npm --prefix packages/filefairy-format-signatures run build
+
+      - name: Publish filefairy-format-signatures to npm with provenance
+        working-directory: packages/filefairy-format-signatures
+        env:
+          # Leave NPM_TOKEN unset when npm Trusted Publishing (OIDC) is configured.
+          # Only set NPM_TOKEN temporarily if bootstrapping a brand-new package via CI.
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            cfg="$(mktemp)"
+            chmod 600 "$cfg"
+            trap 'rm -f "$cfg"' EXIT
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$cfg"
+            export NPM_CONFIG_USERCONFIG="$cfg"
+          fi
+          npm publish --provenance --access public
+
+  publish-npm-subtitles:
+    name: Publish filefairy-subtitles to npm
+    needs: verify-and-build
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/packages-v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && (inputs.target == 'all' || inputs.target == 'packages-all' || inputs.target == 'npm-subtitles'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/filefairy-subtitles
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Verify npm CLI supports OIDC Trusted Publishing (>= 11.5.1)
+        run: |
+          node -e '
+            const ver = require("node:child_process").execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [maj, min, pat] = ver.split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            if (!ok) { console.error(`npm >= 11.5.1 is required for OIDC Trusted Publishing, got ${ver}`); process.exit(1); }
+            console.log(`npm ${ver} supports OIDC Trusted Publishing and provenance.`);
+          '
+
+      - name: Install build tooling and build filefairy-subtitles
+        run: |
+          npm ci --ignore-scripts
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          npm --prefix packages/filefairy-subtitles run build
+
+      - name: Publish filefairy-subtitles to npm with provenance
+        working-directory: packages/filefairy-subtitles
+        env:
+          # Leave NPM_TOKEN unset when npm Trusted Publishing (OIDC) is configured.
+          # Only set NPM_TOKEN temporarily if bootstrapping a brand-new package via CI.
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
           if [ -n "${NPM_TOKEN:-}" ]; then
             cfg="$(mktemp)"
             chmod 600 "$cfg"

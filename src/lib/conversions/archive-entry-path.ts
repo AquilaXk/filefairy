@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { archiveEntryNameError, type UnsafeArchiveError } from './archive-extraction-safety';
+import { archiveEntryNameError, type UnsafeArchiveError } from './archive-extraction-policy';
 
 const PATH_DOT_CHAR_CODE = 0x2e;
 const BACKSLASH_CHAR = '\\';

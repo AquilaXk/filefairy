@@ -1,5 +1,5 @@
 import { CorruptStreamError, DecompressionLimitError } from '../types';
-import { decompressBzip2 } from './bzip2';
+import { decompressBzip2 } from './bzip2-decode';
 
 /**
  * RZ long-distance match stream (the format the `.rz` extension names), read in process.

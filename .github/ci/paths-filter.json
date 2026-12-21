@@ -8,7 +8,7 @@
     ],
     "markdownPattern": "\\.md$",
     "markdownInputDirectories": [
-      "^(tests|src|bench|scripts|docker|public)/"
+      "^(tests|src|bench|scripts|docker|public|packages)/"
     ],
     "generatedCodeDocs": [
       "^(THIRD_PARTY_NOTICES\\.md|docs/configuration\\.md|docs/configuration\\.example\\.env|docs/licensing\\.md|docs/legal/.*)$"
@@ -62,6 +62,15 @@
       "match": "^(sdk/|scripts/generate-sdk\\.ts$)",
       "testPatterns": [
         "^tests/(sdk-[^/]*|filefairy-cli|openapi-[^/]*|ci-pin-digest-check|lockfile-and-license-guard)\\.test\\.ts$"
+      ],
+      "runConformance": false,
+      "runIntegration": false
+    },
+    {
+      "name": "feature-packages",
+      "match": "^(packages/|scripts/build-feature-package\\.mjs$)",
+      "testPatterns": [
+        "^tests/(feature-packages|lockfile-and-license-guard)\\.test\\.ts$"
       ],
       "runConformance": false,
       "runIntegration": false

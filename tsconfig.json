@@ -25,5 +25,5 @@
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules", "sdk", "docs-site", ".worktrees", "ab-base"]
+  "exclude": ["node_modules", "sdk", "packages/*/dist", "docs-site", ".worktrees", "ab-base"]
 }

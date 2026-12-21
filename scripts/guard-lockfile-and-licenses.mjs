@@ -575,6 +575,38 @@ function checkSdkManifests(root, lock, failures) {
   if (!/^requires-python\s*=\s*"[^"]+"/m.test(pyText)) {
     failures.push('sdk/python/pyproject.toml: missing requires-python pin');
   }
+
+  const packagesDir = node_path.join(root, 'packages');
+  if (node_fs.existsSync(packagesDir)) {
+    const entries = node_fs
+      .readdirSync(packagesDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort(compareCodeUnits);
+    for (const dirName of entries) {
+      const manifestRel = `packages/${dirName}/package.json`;
+      const manifestAbs = node_path.join(root, manifestRel);
+      if (!node_fs.existsSync(manifestAbs)) continue;
+      const pkg = readBoundedJson(manifestAbs, MAX_MANIFEST_BYTES, GuardInputError, manifestRel);
+      if (pkg.license !== 'Apache-2.0') {
+        failures.push(`${manifestRel}: license must be "Apache-2.0", found "${String(pkg.license)}"`);
+      }
+      const pkgDeps = pkg.dependencies ?? {};
+      if (pkgDeps === null || typeof pkgDeps !== 'object' || Array.isArray(pkgDeps)) {
+        throw new GuardInputError(`${manifestRel} "dependencies" must be an object`);
+      }
+      for (const [name, version] of Object.entries(pkgDeps).sort(([a], [b]) => compareCodeUnits(a, b))) {
+        if (typeof version !== 'string' || !EXACT_SEMVER_PATTERN.test(version)) {
+          failures.push(`${manifestRel}: dependency ${name} must use an exact semver pin, found "${String(version)}"`);
+          continue;
+        }
+        const lockEntry = lock.packages[`${NODE_MODULES_SEGMENT}${name}`];
+        if (!lockEntry || lockEntry.version !== version) {
+          failures.push(`${manifestRel}: ${name}@${version} does not match package-lock.json (${String(lockEntry?.version)})`);
+        }
+      }
+    }
+  }
 }
 
 function run(argv) {

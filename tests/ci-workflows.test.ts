@@ -715,7 +715,7 @@ describe('the runner image of every workflow job', () => {
     'e2e-browser.yml': { runner: 1, reusable: 0 },
     'nightly.yml': { runner: 12, reusable: 1 },
     'production-probe.yml': { runner: 1, reusable: 0 },
-    'publish-sdk.yml': { runner: 4, reusable: 0 },
+    'publish-sdk.yml': { runner: 7, reusable: 0 },
     'regression-corpus.yml': { runner: 3, reusable: 1 },
     'rerun-unacquired.yml': { runner: 1, reusable: 0 },
     'restore-drill.yml': { runner: 1, reusable: 0 },
@@ -724,7 +724,7 @@ describe('the runner image of every workflow job', () => {
     'uptime.yml': { runner: 1, reusable: 0 },
   };
 
-  it('reads every job of every workflow file: 46 on a runner and 3 that call a reusable workflow', () => {
+  it('reads every job of every workflow file: 49 on a runner and 3 that call a reusable workflow', () => {
     const actualByFile: Record<string, { runner: number; reusable: number }> = {};
     for (const { where, job } of jobs) {
       const file = where.split(' ')[0];
@@ -733,8 +733,8 @@ describe('the runner image of every workflow job', () => {
       if (job.uses !== undefined) actualByFile[file].reusable += 1;
     }
     expect(actualByFile).toEqual(EXPECTED_JOBS_PER_WORKFLOW);
-    expect(jobs).toHaveLength(49);
-    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(46);
+    expect(jobs).toHaveLength(52);
+    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(49);
     expect(jobs.filter(({ job }) => job.uses !== undefined)).toHaveLength(3);
   });
 
@@ -1459,17 +1459,45 @@ describe('the browser E2E workflow triggers', () => {
 });
 
 describe('the SDK publish workflow', () => {
-  it('starts with empty permissions and runs the four expected publish pipeline jobs', () => {
+  it('starts with empty permissions and runs the seven expected publish pipeline jobs', () => {
     expect(publishSdkWorkflow.permissions).toEqual({});
-    expect(Object.keys(publishSdkWorkflow.jobs)).toEqual(['verify-and-build', 'publish-npm-ts', 'publish-npm-cli', 'publish-pypi']);
+    expect(Object.keys(publishSdkWorkflow.jobs)).toEqual([
+      'verify-and-build',
+      'publish-npm-ts',
+      'publish-npm-cli',
+      'publish-npm-archive',
+      'publish-npm-format-signatures',
+      'publish-npm-subtitles',
+      'publish-pypi',
+    ]);
   });
 
   it('disables setup-node caching on every Node.js job to prevent cache poisoning in tag-triggered publishing', () => {
     const setupNodeSteps = stepsOf(publishSdkWorkflow).filter(({ step }) => String(step.uses ?? '').startsWith('actions/setup-node@'));
-    expect(setupNodeSteps).toHaveLength(3);
+    expect(setupNodeSteps).toHaveLength(6);
     for (const { job, step } of setupNodeSteps) {
       expect(step.with?.cache, `${job}: cache must not be enabled`).toBeUndefined();
       expect(step.with?.['package-manager-cache'], `${job}: package-manager-cache must be false`).toBe(false);
     }
+  });
+
+  it('enforces OIDC Trusted Publishing, provenance, npm environment, and verify-and-build dependency on every npm publish job', () => {
+    const npmJobs = [
+      'publish-npm-ts',
+      'publish-npm-cli',
+      'publish-npm-archive',
+      'publish-npm-format-signatures',
+      'publish-npm-subtitles',
+    ] as const;
+    for (const jobName of npmJobs) {
+      const job = publishSdkWorkflow.jobs[jobName];
+      expect(job.needs, jobName).toBe('verify-and-build');
+      expect(job.environment?.name, jobName).toBe('npm');
+      expect(job.permissions, jobName).toEqual({ contents: 'read', 'id-token': 'write' });
+      const publishStep = job.steps.find((step) => (step.run ?? '').includes('npm publish'));
+      expect(publishStep?.run, `${jobName}: npm publish command`).toContain('npm publish --provenance --access public');
+    }
+    const pushTags = (publishSdkWorkflow.on.push as { tags?: string[] } | undefined)?.tags ?? [];
+    expect(pushTags).toEqual(expect.arrayContaining(['sdk-v*', 'packages-v*']));
   });
 });

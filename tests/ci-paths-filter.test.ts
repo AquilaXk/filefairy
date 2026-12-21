@@ -209,6 +209,20 @@ describe('domain impact scoping and job gating', () => {
     expect(sdk.shardCount).toBe(1);
     expect(sdk.testFiles).toContain('tests/sdk-compatibility-and-coverage.test.ts');
 
+    for (const pkgPath of [
+      'packages/filefairy-archive/src/index.ts',
+      'packages/filefairy-archive/README.md',
+      'packages/filefairy-subtitles/package.json',
+      'scripts/build-feature-package.mjs',
+    ]) {
+      const pkgScope = classify([pkgPath]);
+      expect(pkgScope.code, pkgPath).toBe(true);
+      expect(pkgScope.scope, pkgPath).toBe('scoped');
+      expect(pkgScope.conformanceRun, pkgPath).toBe(false);
+      expect(pkgScope.integrationRun, pkgPath).toBe(false);
+      expect(pkgScope.testFiles, pkgPath).toContain('tests/feature-packages.test.ts');
+    }
+
     const deploy = classify(['deploy/oci/nginx-easyconvert.conf', 'docker-compose.prod.yml']);
     expect(deploy.scope).toBe('scoped');
     expect(deploy.conformanceRun).toBe(false);

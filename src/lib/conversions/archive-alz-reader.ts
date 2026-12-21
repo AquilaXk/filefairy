@@ -38,11 +38,11 @@ import {
   exceedsArchiveRatio,
   type ArchiveExtractionLimits,
   type ListedArchiveEntry,
-} from './archive-extraction-safety';
-import { resolveArchiveEntryCollisions } from './archive-common';
+} from './archive-extraction-policy';
+import { resolveArchiveEntryCollisions } from './archive-entry-collisions';
 import { canonicalEntryPath } from './archive-entry-path';
-import { assertArchivePasswordSafe } from './archive-password';
-import { decodeBzip2BlockProbe } from './bzip2';
+import { assertArchivePasswordSafe } from './archive-password-validation';
+import { decodeBzip2BlockProbe } from './bzip2-decode';
 import { matchArchiveGlob } from './archive-glob';
 import { multiVolumeMessage } from './archive-refusal-reasons';
 

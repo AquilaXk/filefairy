@@ -65,7 +65,7 @@ jobs:
       # Markdown the tests, benchmarks and scripts read as input.
       DOCS_ONLY_DIRECTORY: '^docs/'
       DOCS_ONLY_MARKDOWN: '\.md$'
-      MARKDOWN_INPUT_DIRECTORIES: '^(tests|src|bench|scripts|docker|public)/'
+      MARKDOWN_INPUT_DIRECTORIES: '^(tests|src|bench|scripts|docker|public|packages)/'
       # Generated files that drift tests compare with their generators, and the legal texts that the web build imports and the web image
       # copies: changing one alone is a code change.
       GENERATED_DOCS: '^(THIRD_PARTY_NOTICES\.md|docs/configuration\.md|docs/configuration\.example\.env|docs/licensing\.md|docs/legal/.*)$'
