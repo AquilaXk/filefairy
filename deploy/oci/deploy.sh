@@ -386,6 +386,24 @@ check_profile() { # check_profile [source-dir]
     || die "$WEB_APPARMOR_INSTALLED is missing or differs from deploy/oci/apparmor-easyconvert-web: install the profile again (docs/deploy-oci.md, first-time setup, step 7)"
 }
 
+# The host nginx site file is installed by hand outside $HOME_DIR (docs/deploy-oci.md, first-time setup, step 8), so a deploy
+# could pass its public smoke checks while keeping an older edge rule that no smoke covers, such as the trailing-slash
+# redirect loop on API collection routes. Deploy fails closed when the readable host site file differs from the release copy;
+# guard keeps its non-blocking advisory warning for unprivileged runs that may not read /etc/nginx.
+check_nginx_site() { # check_nginx_site [source-dir]
+  local repo_conf="$SCRIPT_DIR/nginx-easyconvert.conf"
+  if [ -n "${1:-}" ] && [ -r "$1/deploy/oci/nginx-easyconvert.conf" ]; then
+    repo_conf="$1/deploy/oci/nginx-easyconvert.conf"
+  fi
+  if [ -L "$NGINX_SITE_FILE" ]; then
+    die "$NGINX_SITE_FILE must be a regular file, not a symlink: install deploy/oci/nginx-easyconvert.conf and reload nginx (docs/deploy-oci.md, first-time setup, step 8)"
+  fi
+  if [ -r "$NGINX_SITE_FILE" ] && [ -r "$repo_conf" ] && ! cmp -s "$NGINX_SITE_FILE" "$repo_conf"; then
+    die "$NGINX_SITE_FILE differs from deploy/oci/nginx-easyconvert.conf: install the release site file and reload nginx (docs/deploy-oci.md, first-time setup, step 8)"
+  fi
+  return 0
+}
+
 healthy() {
   local remaining="$HEALTH_ATTEMPTS"
   while [ "$remaining" -gt 0 ]; do
@@ -1119,6 +1137,7 @@ deploy() {
   host_settings "$FILTERED_ENV" >> "$FILTERED_ENV"
   guard "$FILTERED_ENV"
   check_profile "$source_dir"
+  check_nginx_site "$source_dir"
   budget_env="$(budget "$(env_value "$FILTERED_ENV" EASYCONVERT_BUDGET_CPUS)" "$(env_value "$FILTERED_ENV" EASYCONVERT_BUDGET_MEMORY_GB)")" \
     || die "the budget in the env secret cannot be used"
   [ -n "$(env_value "$FILTERED_ENV" REDIS_URL)" ] || [ -n "$(env_value "$FILTERED_ENV" REDIS_PASSWORD)" ] \

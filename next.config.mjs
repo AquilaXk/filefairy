@@ -4,6 +4,9 @@ import { PHASE_PRODUCTION_SERVER } from 'next/constants.js';
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Explicit so API collection routes answer at the bare path without a 308 redirect; the nginx site uses matching
+  // non-trailing-slash ^~ locations for /api/v1/signed-urls and /api/v1/watched-sources (tests/oci-deploy.test.ts).
+  trailingSlash: false,
   // Next 15 loads src/instrumentation.ts at server start without a flag, so storage misconfiguration stops the server.
   // harfbuzzjs loads its WebAssembly module from beside its own files, so it must not be bundled. tesseract.js starts its
   // worker from a path beside its own files too (src/worker-script/node): bundled, that path points into .next and the

@@ -652,6 +652,7 @@ Security
 601. [Resolve all 50 v0.14.0 QA failing conversion pairs (MTX EOT, Classic HFS, SVG gradient/text DXF/metafile, and production probe sample hygiene)](#601-resolve-all-50-v0140-qa-failing-conversion-pairs-mtx-eot-classic-hfs-svg-gradienttext-dxfmetafile-and-production-probe-sample-hygiene)
 602. [Remove the file-level max-lines limit and demote max-lines-per-function to a non-blocking warning](#602-remove-the-file-level-max-lines-limit-and-demote-max-lines-per-function-to-a-non-blocking-warning)
 603. [Remove the max-lines-per-function advisory warning](#603-remove-the-max-lines-per-function-advisory-warning)
+604. [Fail closed on host nginx site drift at deploy and lock Next.js trailingSlash false](#604-fail-closed-on-host-nginx-site-drift-at-deploy-and-lock-nextjs-trailingslash-false)
 
 ---
 
@@ -17550,3 +17551,24 @@ Security
   - **Keeping `max-lines-per-function` at 250 lines as a non-blocking warning (entry 602)**: Rejected per QA request so both file-level and function-level line-count rules are consistently absent.
 - **Verified by**: `tests/guard-code-smells.test.ts`, `tests/deep-review-2-p1-a.test.ts`, `tests/deep-review-p1-fixes.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, and `npm run check`.
 - **Revisit when**: Code reviews repeatedly find overly long sequential functions that slip past `complexity`, `max-depth`, and `max-params` and warrant a dedicated lint rule.
+
+---
+
+## 604. Fail closed on host nginx site drift at deploy and lock Next.js trailingSlash false
+
+- **Status**: Implemented, decided 2026-12-21 (QA request: stop the 301/308 redirect loop on `/api/v1/signed-urls` and `/api/v1/watched-sources` from surviving a deploy when the host nginx site file is stale). Extends entries 324, 587 and the deploy preflight of entry 122.
+- **Decision**:
+  1. **Explicit `trailingSlash: false` (`next.config.mjs`)**: Set the option explicitly so the App Router's bare collection routes keep their contract instead of relying on a framework default; `tests/oci-deploy.test.ts` asserts the strict `false` value together with matching non-trailing-slash `^~` nginx locations for `/api/v1/signed-urls` and `/api/v1/watched-sources` and a self-check that restoring the trailing slash fails the guard.
+  2. **Fail-closed host nginx drift check at deploy (`deploy/oci/deploy.sh` `check_nginx_site`)**: Before pulling any image, `deploy()` compares the readable `/etc/nginx/sites-available/easyconvert` (`NGINX_SITE_FILE`) with the release's `deploy/oci/nginx-easyconvert.conf` and refuses a symlink or a differing file with the install-and-reload instruction (`docs/deploy-oci.md`, first-time setup, step 8). The hourly `guard` keeps its non-blocking advisory warning for unprivileged runs that may not read `/etc/nginx`.
+  3. **Host install stays manual**: `deploy.sh` still never installs or reloads the site file on the shared host; the root operator stages the commit, installs the site file, runs `sudo nginx -t && sudo systemctl reload nginx` and verifies the two routes no longer answer 301.
+- **Why**:
+  - Commit `0a900fa4` removed the trailing slashes from the two nginx prefix locations, but the v0.15.0 deploy passed while the host site file was still the older copy with trailing slashes, so production kept the 301 to `<route>/` against Next.js's 308 back to `<route>`. The AppArmor profiles already fail a deploy on host drift (`check_profile`); the nginx site file belongs under the same fail-closed preflight rather than an advisory warning that scrolls past.
+  - Setting `trailingSlash: false` explicitly makes the framework side of the nginx/Next contract visible in `next.config.mjs` and fails on a future framework default change.
+- **Trade-offs**:
+  - A deploy fails until the operator installs a changed site file on the host even when the app images are fine; the check is skipped when the host file is absent or unreadable, where the public `/api/health*` probe still catches a misdirected nginx.
+  - Host nginx installation remains a manual root action on the shared host (docs/deploy-oci.md, step 8).
+- **Alternatives rejected**:
+  - **Letting `deploy.sh` install and reload the site file automatically**: Rejected because the shared host's nginx is outside the stack's path boundary and a reload can fail on a changed `limit_req_zone` key; the deploy script keeps its "never touches the nginx site" rule and only fails closed on drift.
+  - **Keeping only the advisory `guard` warning**: Rejected because the stale site file passed every existing deploy check while two production API routes stayed in a redirect loop.
+- **Verified by**: `tests/oci-deploy.test.ts` (nginx trailing-slash loop guard with Next `trailingSlash` strict false, and deploy refused on drifted or symlinked `NGINX_SITE_FILE` before any pull).
+- **Revisit when**: host nginx installation is automated through a reviewed root operator path, or a deploy-time HTTP probe covers API collection routes in addition to `/api/health*`.

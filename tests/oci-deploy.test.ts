@@ -762,7 +762,7 @@ describe('nginx site file', () => {
     // `= <uri>` or non-slash prefix `<uri>` location matches first. With Next.js default `trailingSlash: false`, Next.js
     // responds to `<uri>/` with HTTP 308 back to `<uri>`, creating an infinite 301 <-> 308 loop.
     const nextConfig = await nextConfigFactory(PHASE_PRODUCTION_SERVER);
-    expect(Boolean((nextConfig as { trailingSlash?: boolean }).trailingSlash)).toBe(false);
+    expect((nextConfig as { trailingSlash?: boolean }).trailingSlash).toBe(false);
 
     interface ParsedLocation {
       modifier: '' | '^~' | '=' | '~' | '~*' | '@';
@@ -1977,6 +1977,7 @@ exit 0`
     HEALTH_INTERVAL: '0',
     SOURCE_DIR: ROOT,
     ENV_FILE: envFile,
+    NGINX_SITE_FILE: path.join(ROOT, 'deploy', 'oci', 'nginx-easyconvert.conf'),
     ...extra,
   });
   const calls = (): string[] => readFileSync(log, 'utf-8').split('\n').filter(Boolean);
@@ -2571,6 +2572,23 @@ exit 0`
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('differs from deploy/oci/apparmor-easyconvert-web');
     }
+    expect(calls().filter((call) => call.startsWith('docker pull'))).toEqual([]);
+  });
+
+  it('refuses to deploy when the host nginx site file differs from the checkout or is a symlink, before it pulls anything', () => {
+    const drifted = path.join(sandbox, 'nginx-drifted.conf');
+    writeFileSync(drifted, `${read('deploy/oci/nginx-easyconvert.conf')}\n# drifted\n`);
+    const result = run(['deploy', 'main'], { env: hostEnv({ NGINX_SITE_FILE: drifted }) });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('differs from deploy/oci/nginx-easyconvert.conf');
+    expect(result.stderr).toContain('docs/deploy-oci.md');
+    expect(calls().filter((call) => call.startsWith('docker pull'))).toEqual([]);
+
+    const linked = path.join(sandbox, 'nginx-linked.conf');
+    symlinkSync(path.join(ROOT, 'deploy', 'oci', 'nginx-easyconvert.conf'), linked);
+    const linkedResult = run(['deploy', 'main'], { env: hostEnv({ NGINX_SITE_FILE: linked }) });
+    expect(linkedResult.status).toBe(1);
+    expect(linkedResult.stderr).toContain('must be a regular file, not a symlink');
     expect(calls().filter((call) => call.startsWith('docker pull'))).toEqual([]);
   });
 
