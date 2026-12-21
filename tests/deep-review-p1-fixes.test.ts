@@ -80,7 +80,7 @@ describe('deep-review P1 fixes', () => {
       expect(parseConcurrency(['--concurrency=2'])).toBe(2);
     });
 
-    it('ignores worktrees/dist/sdk/docs-site and drops duplicate smell warn rules in eslint.config.mjs', async () => {
+    it('ignores worktrees/dist/sdk/docs-site, omits max-lines, keeps max-lines-per-function as warning, and drops duplicate guard rules in eslint.config.mjs', async () => {
       const { ESLint } = require('eslint') as {
         ESLint: new (opts: { cwd: string }) => {
           isPathIgnored(filePath: string): Promise<boolean>;
@@ -93,10 +93,17 @@ describe('deep-review P1 fixes', () => {
       }
       const srcConfig = await eslint.calculateConfigForFile(path.join(ROOT, 'src/lib/sitemap.ts'));
       const rules = srcConfig.rules ?? {};
-      expect(rules['max-lines-per-function']).toBeUndefined();
+      expect(rules['max-lines']).toBeUndefined();
+      expect(rules['max-lines-per-function']).toEqual([1, { max: 250, skipBlankLines: true, skipComments: true }]);
+      expect(rules['complexity']).toBeUndefined();
       expect(rules['no-nested-ternary']).toBeUndefined();
       expect(rules['max-depth']).toBeUndefined();
       expect(rules['max-params']).toBeUndefined();
+
+      const vendorConfig = await eslint.calculateConfigForFile(path.join(ROOT, 'src/lib/conversions/vendor/clipper2/Engine.ts'));
+      const vendorRules = vendorConfig.rules ?? {};
+      expect(vendorRules['max-lines']).toBeUndefined();
+      expect(vendorRules['max-lines-per-function']).toBeUndefined();
     });
 
     it('isolates the Python SDK generator venv directory by generator-requirements.txt SHA-256 prefix', () => {

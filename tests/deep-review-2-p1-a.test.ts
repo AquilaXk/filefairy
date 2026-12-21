@@ -34,8 +34,8 @@ import { verifyWebConfiguration } from '../src/lib/config/web-startup';
 import { FileFairyClient } from '../sdk/typescript/src/client';
 import { resolvePythonGeneratorVenv } from '../scripts/lib/sdk-venv';
 import { BUNDLE_MANIFEST } from '../scripts/build-bundles.mjs';
-import { asWarningRules, SMELL_RULES } from '../scripts/lib/smell-rules.mjs';
-import { SMELL_RULES as GUARD_SMELL_RULES } from '../scripts/guard-code-smells';
+import { ADVISORY_SMELL_RULES, asWarningRules, SMELL_RULES } from '../scripts/lib/smell-rules.mjs';
+import { ADVISORY_SMELL_RULES as GUARD_ADVISORY_SMELL_RULES, SMELL_RULES as GUARD_SMELL_RULES } from '../scripts/guard-code-smells';
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 
@@ -645,6 +645,13 @@ print("PY_OK")
   describe('P1-07, P1-08, P1-09, P1-10: internal DX scripts, shared smell rules, client fetch, local startup', () => {
     it('shares SMELL_RULES cleanly between smell-rules.mjs and guard-code-smells.ts', () => {
       expect(GUARD_SMELL_RULES).toEqual(SMELL_RULES);
+      expect(GUARD_ADVISORY_SMELL_RULES).toEqual(ADVISORY_SMELL_RULES);
+      expect('max-lines' in SMELL_RULES).toBe(false);
+      expect('max-lines' in ADVISORY_SMELL_RULES).toBe(false);
+      expect('max-lines-per-function' in SMELL_RULES).toBe(false);
+      expect(ADVISORY_SMELL_RULES).toEqual({
+        'max-lines-per-function': ['warn', { max: 250, skipBlankLines: true, skipComments: true }],
+      });
       const warnings = asWarningRules(SMELL_RULES) as Record<string, unknown>;
       expect(warnings.complexity).toEqual(['warn', 30]);
       expect(warnings['no-nested-ternary']).toBe('warn');

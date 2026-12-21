@@ -21,6 +21,7 @@ describe('code smell ratchet guard (#774)', () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'smell-guard-'));
     fs.mkdirSync(path.join(root, 'src'), { recursive: true });
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
 
@@ -32,6 +33,7 @@ describe('code smell ratchet guard (#774)', () => {
   const writeSource = (name: string, content: string): void => fs.writeFileSync(path.join(root, 'src', name), content);
   const run = (update = false, allowGrowth = false): Promise<number> => runCodeSmellGuard({ root, update, allowGrowth });
   const readBaseline = (): SmellEntry[] => JSON.parse(fs.readFileSync(path.join(root, BASELINE_FILE), 'utf-8'));
+  const warnOutput = (): string => vi.mocked(console.warn).mock.calls.map((call) => call.join(' ')).join('\n');
   const errorOutput = (): string => vi.mocked(console.error).mock.calls.map((call) => call.join(' ')).join('\n');
 
   async function baselineWith(source: string): Promise<void> {
@@ -131,10 +133,58 @@ describe('code smell ratchet guard (#774)', () => {
     expect(readBaseline()).toEqual([{ file: 'src/a.ts', rule: 'max-params', function: 'wide', count: 1, maxValue: 7, reason: 'hot codec loop' }]);
   });
 
-  it('reports a file above the line limit as a module-level entry', async () => {
+  it('allows files above 1500 lines without max-lines errors, warnings, or baseline entries', async () => {
     writeSource('big.ts', 'export const x = 1;\n'.repeat(1501));
     expect(await run(true, true)).toBe(0);
-    expect(readBaseline()).toEqual([{ file: 'src/big.ts', rule: 'max-lines', function: '<module>', count: 1, maxValue: 1501 }]);
+    expect(readBaseline()).toEqual([]);
+    expect(await run()).toBe(0);
+    expect(warnOutput()).toBe('');
+    expect(errorOutput()).toBe('');
+  });
+
+  it('warns on functions above 250 lines without failing or recording them in the baseline, while still blocking structural smells', async () => {
+    const body = Array.from({ length: 260 }, (_, idx) => `  total += ${idx};`).join('\n');
+    writeSource('flat-long.ts', `export function flatLong(seed: number): number {\n  let total = seed;\n${body}\n  return total;\n}\n`);
+    expect(await run(true, true)).toBe(0);
+    expect(readBaseline()).toEqual([]);
+    expect(await run()).toBe(0);
+    expect(warnOutput()).toMatch(/\[WARN\][\s\S]*src\/flat-long\.ts :: flatLong :: max-lines-per-function \(count 1, worst measured \d+\)/);
+
+    writeSource(
+      'deep.ts',
+      'export function deep(a: boolean) { if (a) { if (a) { if (a) { if (a) { if (a) { if (a) { return 1; } } } } } } return 0; }\n'
+    );
+    expect(await run()).toBe(1);
+    expect(errorOutput()).toMatch(/NEW {2}src\/deep\.ts :: deep :: max-depth/);
+  });
+
+  it('does not enforce max-lines in eslint.config.mjs and keeps max-lines-per-function as a non-blocking warning', async () => {
+    const { ESLint } = require('eslint') as {
+      ESLint: new (opts: { cwd: string }) => {
+        lintText(
+          code: string,
+          opts: { filePath: string }
+        ): Promise<Array<{ errorCount: number; warningCount: number; messages: Array<{ ruleId: string | null; severity: number }> }>>;
+      };
+    };
+    const repoRoot = path.resolve(__dirname, '..');
+    const eslint = new ESLint({ cwd: repoRoot });
+
+    const longFile = 'export const n = 1;\n'.repeat(1501);
+    const [fileRes] = await eslint.lintText(longFile, { filePath: path.join(repoRoot, 'src/lib/__synthetic-long-file.ts') });
+    expect(fileRes.errorCount).toBe(0);
+    expect(fileRes.messages.filter((m) => m.ruleId === 'max-lines')).toEqual([]);
+
+    const longFnBody = Array.from({ length: 251 }, (_, idx) => `  total += ${idx};`).join('\n');
+    const longFn = `export function syntheticLong(seed: number): number {\n  let total = seed;\n${longFnBody}\n  return total;\n}\n`;
+    const [fnRes] = await eslint.lintText(longFn, { filePath: path.join(repoRoot, 'src/lib/__synthetic-long-fn.ts') });
+    expect(fnRes.errorCount).toBe(0);
+    expect(fnRes.messages).toContainEqual(expect.objectContaining({ ruleId: 'max-lines-per-function', severity: 1 }));
+
+    const [vendorRes] = await eslint.lintText(longFn, {
+      filePath: path.join(repoRoot, 'src/lib/vendor/__synthetic-vendor-long.ts'),
+    });
+    expect(vendorRes.messages.filter((m) => m.ruleId === 'max-lines-per-function')).toEqual([]);
   });
 
   describe('comparison with the base branch baseline', () => {

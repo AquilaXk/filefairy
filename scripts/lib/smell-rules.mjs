@@ -1,16 +1,24 @@
 /**
- * Shared code-smell ESLint rule definitions used by both `eslint.config.mjs` (IDE / `npm run lint` visibility)
- * and `scripts/guard-code-smells.ts` (strict ratchet against `.github/code-smell-baseline.json`).
+ * Shared code-smell ESLint rule definitions used by `scripts/guard-code-smells.ts`
+ * (strict ratchet against `.github/code-smell-baseline.json`) and `eslint.config.mjs`.
+ *
+ * Structural complexity and type-safety rules are ratcheted strictly as errors in `SMELL_RULES`.
+ * File-level `max-lines` is intentionally omitted (neither error nor warning).
+ * `max-lines-per-function` stays in `ADVISORY_SMELL_RULES` as a non-blocking warning only so
+ * long functions remain visible in ESLint and `guard:code-smells` without blocking CI or
+ * churning `.github/code-smell-baseline.json`.
  */
 
 export const SMELL_RULES = {
   complexity: ['error', 30],
   'max-depth': ['error', 5],
-  'max-lines-per-function': ['error', { max: 250, skipBlankLines: true, skipComments: true }],
   'max-params': ['error', 6],
   'no-nested-ternary': 'error',
   '@typescript-eslint/no-explicit-any': 'error',
-  'max-lines': ['error', { max: 1500 }],
+};
+
+export const ADVISORY_SMELL_RULES = {
+  'max-lines-per-function': ['warn', { max: 250, skipBlankLines: true, skipComments: true }],
 };
 
 /** Code copied unmodified from another project (PROVENANCE.md next to it): the upstream's structure is not ours to ratchet. */

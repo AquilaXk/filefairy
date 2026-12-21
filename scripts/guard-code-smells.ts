@@ -2,11 +2,16 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { SMELL_RULES as SHARED_SMELL_RULES, VENDORED_CODE_PATTERNS } from './lib/smell-rules.mjs';
+import {
+  ADVISORY_SMELL_RULES as SHARED_ADVISORY_SMELL_RULES,
+  SMELL_RULES as SHARED_SMELL_RULES,
+  VENDORED_CODE_PATTERNS,
+} from './lib/smell-rules.mjs';
 
 /** The slice of the ESLint API used here; `@types/eslint` is not a dependency. */
 interface LintMessage {
   ruleId: string | null;
+  severity?: 0 | 1 | 2;
   fatal?: boolean;
   message: string;
   line: number;
@@ -48,6 +53,7 @@ export interface SmellEntry {
 }
 
 export const SMELL_RULES: Record<string, unknown> = SHARED_SMELL_RULES;
+export const ADVISORY_SMELL_RULES: Record<string, unknown> = SHARED_ADVISORY_SMELL_RULES;
 
 const BASELINE_RELATIVE_PATH = path.join('.github', 'code-smell-baseline.json');
 const MODULE_LEVEL = '<module>';
@@ -129,6 +135,7 @@ function smellCacheLocation(root: string): string | undefined {
     .update(
       JSON.stringify({
         rules: SMELL_RULES,
+        advisoryRules: ADVISORY_SMELL_RULES,
         vendor: VENDORED_CODE_PATTERNS,
         noInlineConfig: true,
         eslint: pkgVersion('eslint'),
@@ -143,7 +150,12 @@ function smellCacheLocation(root: string): string | undefined {
   return path.join(cacheDir, `cache-${rootHash}-${configHash}.json`);
 }
 
-async function collectFindings(root: string): Promise<Finding[]> {
+interface CollectedFindings {
+  errors: Finding[];
+  warnings: Finding[];
+}
+
+async function collectFindings(root: string): Promise<CollectedFindings> {
   const cacheLocation = smellCacheLocation(root);
   const eslint = new ESLint({
     cwd: root,
@@ -174,12 +186,13 @@ async function collectFindings(root: string): Promise<Finding[]> {
         linterOptions: {
           noInlineConfig: true,
         },
-        rules: SMELL_RULES,
+        rules: { ...SMELL_RULES, ...ADVISORY_SMELL_RULES },
       },
     ],
   });
   const results = await eslint.lintFiles(['src/**/*.{ts,tsx}']);
-  const findings: Finding[] = [];
+  const errors: Finding[] = [];
+  const warnings: Finding[] = [];
   for (const result of results) {
     if (result.messages.length === 0) continue;
     const file = path.relative(root, result.filePath).split(path.sep).join('/');
@@ -191,22 +204,23 @@ async function collectFindings(root: string): Promise<Finding[]> {
       // Inline directives are ignored on purpose (noInlineConfig), which ESLint reports as rule-less warnings.
       if (message.ruleId === null) continue;
       const measured = MEASURED_VALUE.exec(message.message);
-      const isFileRule = message.ruleId === 'max-lines';
-      let enclosing = MODULE_LEVEL;
-      if (!isFileRule) {
-        sourceFile ??= ts.createSourceFile(result.filePath, fs.readFileSync(result.filePath, 'utf-8'), ts.ScriptTarget.Latest, true);
-        enclosing = enclosingFunctionName(sourceFile, lineAndColumnToPosition(sourceFile, message.line, message.column));
-      }
-      findings.push({
+      sourceFile ??= ts.createSourceFile(result.filePath, fs.readFileSync(result.filePath, 'utf-8'), ts.ScriptTarget.Latest, true);
+      const enclosing = enclosingFunctionName(sourceFile, lineAndColumnToPosition(sourceFile, message.line, message.column));
+      const finding: Finding = {
         file,
         rule: message.ruleId,
         function: enclosing,
         line: message.line,
         value: measured === null ? undefined : Number(measured[1]),
-      });
+      };
+      if (message.severity === 1) {
+        warnings.push(finding);
+      } else {
+        errors.push(finding);
+      }
     }
   }
-  return findings;
+  return { errors, warnings };
 }
 
 export function aggregate(findings: readonly Finding[]): SmellEntry[] {
@@ -360,8 +374,14 @@ export interface GuardOptions {
 export async function runCodeSmellGuard(options: GuardOptions): Promise<number> {
   const baselinePath = path.join(options.root, BASELINE_RELATIVE_PATH);
   const baseline = readBaseline(baselinePath);
-  const current = aggregate(await collectFindings(options.root));
+  const { errors, warnings } = await collectFindings(options.root);
+  const current = aggregate(errors);
+  const advisory = aggregate(warnings);
   const { grown, shrunk } = compare(baseline, current);
+
+  if (advisory.length > 0) {
+    console.warn(`[WARN] ${advisory.length} advisory code smell(s) (non-blocking):\n  ${advisory.map(describeEntry).join('\n  ')}`);
+  }
 
   if (options.update) {
     if (grown.length > 0 && !options.allowGrowth) {

@@ -650,6 +650,7 @@ Security
 599. [Switch bench-parity-office-image from stale main to the newest verified sha-commit worker image matching HEAD runtime files](#599-switch-bench-parity-office-image-from-stale-main-to-the-newest-verified-sha-commit-worker-image-matching-head-runtime-files)
 600. [Scope push and pull request CI shards by changed-path impact while keeping full daily scheduled and manual sweeps](#600-scope-push-and-pull-request-ci-shards-by-changed-path-impact-while-keeping-full-daily-scheduled-and-manual-sweeps)
 601. [Resolve all 50 v0.14.0 QA failing conversion pairs (MTX EOT, Classic HFS, SVG gradient/text DXF/metafile, and production probe sample hygiene)](#601-resolve-all-50-v0140-qa-failing-conversion-pairs-mtx-eot-classic-hfs-svg-gradienttext-dxfmetafile-and-production-probe-sample-hygiene)
+602. [Remove the file-level max-lines limit and demote max-lines-per-function to a non-blocking warning](#602-remove-the-file-level-max-lines-limit-and-demote-max-lines-per-function-to-a-non-blocking-warning)
 
 ---
 
@@ -17509,3 +17510,24 @@ Security
   - Classic HFS extraction writes regular file data forks and counts resource forks as `alternateStreams` (matching 7-Zip's HFS+ handling) rather than emitting AppleDouble sidecar files.
 - **Verified by**: `tests/font-eot-flags.test.ts` (including independent `fontTools` 4.57.0 and `harfbuzzjs` verification of both IBM Plex Sans Arabic MTX EOT fonts), `tests/archive-refusal-reasons.test.ts` (all 3 real Classic HFS images + synthetic multi-extent/MacRoman/hostile tests), `tests/svg-gradient.test.ts`, `tests/svg-to-dxf.test.ts`, `tests/svg-text-metafile.test.ts`, `tests/svg-metafile-geometry.test.ts`, `tests/production-probe-samples-sound.test.ts`, `tests/production-probe-run.test.ts`, `tests/bench-corpus.test.ts`, `tests/ci-parity-families.test.ts`, `npm run sdk:check`, and `npm run check`.
 - **Revisit when**: Callers need Classic HFS resource forks materialized as AppleDouble entries or MTX encoding (TTF to compressed EOT) is requested.
+
+---
+
+## 602. Remove the file-level max-lines limit and demote max-lines-per-function to a non-blocking warning
+
+- **Status**: Implemented (follow-up to entries 32 and 567), decided 2026-12-21 (QA request: remove the hard file-level `max-lines` cap in line with large open-source repositories while preserving structural code-smell guards).
+- **Decision**:
+  1. **Remove `max-lines` completely (`scripts/lib/smell-rules.mjs`, `scripts/guard-code-smells.ts`, `eslint.config.mjs`)**: Drop `'max-lines'` (previously 1,500 lines) from both `SMELL_RULES` and ESLint configuration — neither a hard error nor a warning — and remove the now-unused `max-lines` module-level branch in `scripts/guard-code-smells.ts`.
+  2. **Demote `max-lines-per-function` (250 lines) to a non-blocking advisory warning (`ADVISORY_SMELL_RULES`)**: Move `'max-lines-per-function'` (`skipBlankLines: true, skipComments: true`) out of `SMELL_RULES` into `ADVISORY_SMELL_RULES` at severity `'warn'`. `eslint.config.mjs` applies `ADVISORY_SMELL_RULES` to `src/**/*.{ts,tsx}` excluding `VENDORED_CODE_PATTERNS`, and `scripts/guard-code-smells.ts` reports severity-1 findings via `[WARN]` without failing CI or recording them in `.github/code-smell-baseline.json`.
+  3. **Keep all structural and type-safety ratchet rules unchanged**: `complexity` (30), `max-depth` (5), `max-params` (6), `no-nested-ternary`, and `@typescript-eslint/no-explicit-any` remain strictly ratcheted against `.github/code-smell-baseline.json` (which already held 44 `max-params` entries and zero `max-lines` or `max-lines-per-function` entries).
+- **Why**:
+  - Large production TypeScript, media, and document-processing open-source repositories do not enforce file-level `max-lines` caps; cohesive domain modules, codec tables, and schema registries suffer artificial fragmentation when split solely for a raw line count.
+  - Real maintainability hazards in functions — deep nesting, branching complexity, wide parameter lists, nested ternaries, and `any` — are already enforced strictly by the five remaining ratchet rules. Keeping `max-lines-per-function` (250) as a non-blocking warning preserves review visibility for unusually long functions without failing CI on flat sequential builders or hot codec loops.
+- **Trade-offs**:
+  - Single files can grow past 1,500 lines without failing `guard:code-smells` or emitting `max-lines` ESLint warnings; module cohesion relies on code review and the structural complexity guards.
+  - Functions over 250 non-blank, non-comment lines with low complexity (`<= 30`) and shallow nesting (`<= 5`) emit warnings in ESLint and `guard:code-smells` rather than failing CI.
+- **Alternatives rejected**:
+  - **Keeping `max-lines` as a warning (e.g. 1,000 lines) or retaining a 1,500-line ratchet**: Rejected per QA request to remove file-level `max-lines` completely rather than leaving warning noise.
+  - **Deleting `max-lines-per-function` completely**: Rejected because the QA request specifically targeted `max-lines`; keeping `max-lines-per-function` as a non-blocking warning avoids hard CI blocks while retaining a lightweight signal (with zero warnings on the current codebase).
+- **Verified by**: `tests/guard-code-smells.test.ts`, `tests/deep-review-2-p1-a.test.ts`, `tests/deep-review-p1-fixes.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, and `npm run check`.
+- **Revisit when**: Code reviews repeatedly find overly long sequential functions that would benefit from a tighter advisory threshold or dedicated domain lint rules.
