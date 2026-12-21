@@ -9,7 +9,7 @@ import {
   type ContainedTree,
 } from '../lib/conversions/archive-extraction-safety';
 import { LINK_TOLERANT_SOURCES, PACKAGE_SOURCES, extractPackagePayload } from '../lib/conversions/archive-package-payload';
-import { extractClassicHfsToDir, isClassicHfsFile } from '../lib/conversions/archive-hfs-reader';
+import { extractClassicHfsToDir, isClassicHfsFile } from 'filefairy-archive';
 import { TAR_DEFAULT_MTIME_SECONDS } from '../lib/conversions/archive-tar';
 import { memberNameFor } from '../lib/conversions/archive-stream';
 import { classifyUnpacked } from '../lib/conversions/archive-stream-route';

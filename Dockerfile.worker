@@ -18,6 +18,10 @@ WORKDIR /app
 
 # Copy dependency manifests
 COPY package*.json ./
+COPY packages/internal/package.json ./packages/internal/
+COPY packages/filefairy-archive/package.json ./packages/filefairy-archive/
+COPY packages/filefairy-format-signatures/package.json ./packages/filefairy-format-signatures/
+COPY packages/filefairy-subtitles/package.json ./packages/filefairy-subtitles/
 
 # Install dependencies (ignoring lifecycle scripts for supply-chain security)
 RUN npm ci --include=dev --ignore-scripts
@@ -25,8 +29,10 @@ RUN npm ci --include=dev --ignore-scripts
 # Copy configuration and source files
 COPY tsconfig.json ./
 COPY src/ ./src/
-COPY scripts/build-bundles.mjs scripts/erase-account.ts scripts/backfill-dlq-index.ts scripts/set-account-tier.ts scripts/confirm-account-email.ts scripts/grant-test-credits.ts scripts/set-account-suspension.ts scripts/cancel-job.ts scripts/count-accounts.ts scripts/grant-event-credits.ts ./scripts/
+COPY packages/ ./packages/
+COPY scripts/build-feature-package.mjs scripts/build-bundles.mjs scripts/erase-account.ts scripts/backfill-dlq-index.ts scripts/set-account-tier.ts scripts/confirm-account-email.ts scripts/grant-test-credits.ts scripts/set-account-suspension.ts scripts/cancel-job.ts scripts/count-accounts.ts scripts/grant-event-credits.ts ./scripts/
 
+RUN npm run build:packages
 RUN npm run build:worker
 
 # Prune devDependencies to ship production dependencies only
@@ -837,6 +843,7 @@ WORKDIR /app
 # 2. Copy artifacts from builder with explicit non-root ownership (production dependencies only)
 COPY --from=builder --chown=easyconvert:easyconvert /app/node_modules ./node_modules
 COPY --from=builder --chown=easyconvert:easyconvert /app/package*.json ./
+COPY --from=builder --chown=easyconvert:easyconvert /app/packages ./packages
 COPY --from=builder --chown=easyconvert:easyconvert /app/dist ./dist
 # sharp's libvips from the sharplibvips stage, over the copy of its npm package. The stage is mounted whole, so the build fails
 # unless it holds exactly the library and its digest file, as the CI build of it does (docker/sharp-libvips/check-build-output.sh);

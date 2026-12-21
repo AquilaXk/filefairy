@@ -3,7 +3,7 @@ import { AV_DOC_FORMAT_DEFINITIONS } from './registry-formats-av-doc';
 import { OFFICE_MEDIA_FORMAT_DEFINITIONS } from './registry-formats-office-media';
 import { ARCHIVE_EXTENDED_FORMAT_DEFINITIONS } from './registry-formats-archive-extended';
 import { LOTUS_RELEASE3_DEFINITIONS } from './registry-lotus';
-import { SUBTITLE_DEFINITIONS } from './registry-subtitles';
+import { SUBTITLE_DEFINITIONS } from 'filefairy-subtitles';
 
 export const FORMAT_REGISTRY: Record<string, FormatDefinition> = Object.assign(
   Object.create(null) as Record<string, FormatDefinition>,
@@ -92,4 +92,4 @@ export {
   FileExtensionSpoofError,
   isFormatCompatibleWithMagicBytes,
   sniffMimeTypeFromMagicBytes,
-} from './registry-sniff';
+} from 'filefairy-format-signatures';

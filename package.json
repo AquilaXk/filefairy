@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
+  "workspaces": [
+    "packages/*"
+  ],
   "imports": {
     "#intl": {
       "react-server": "./src/lib/i18n/react-server.tsx",
@@ -17,10 +20,11 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "dev": "next dev",
-    "build": "next build && node scripts/build-bundles.mjs --group web",
+    "dev": "npm run build:packages && next dev",
+    "build": "npm run build:packages && next build && node scripts/build-bundles.mjs --group web",
+    "build:packages": "node scripts/build-feature-package.mjs --all",
     "start": "next start",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "npm run build:packages && tsc --noEmit",
     "lint": "next lint",
     "check": "node scripts/run-check.mjs",
     "ci:local-check": "bash scripts/ci-local-check.sh --changed",
@@ -33,7 +37,7 @@
     "guard:test-durations": "node scripts/ci-test-shards.mjs --check",
     "canary:public": "node scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public",
     "fixtures:raw": "node scripts/fetch-raw-fixtures.mjs",
-    "test": "vitest run",
+    "test": "npm run build:packages && vitest run",
     "test:watch": "vitest",
     "test:e2e:stubbed": "playwright test e2e/stubbed.spec.ts",
     "test:e2e:a11y": "playwright test e2e/a11y.spec.ts",
@@ -74,6 +78,10 @@
     "bidi-js": "^1.1.0",
     "chardet": "^2.2.0",
     "chevrotain": "^7.1.2",
+    "filefairy-archive": "*",
+    "filefairy-format-signatures": "*",
+    "filefairy-internal": "*",
+    "filefairy-subtitles": "*",
     "harfbuzzjs": "^1.6.3",
     "iconv-lite": "^0.7.3",
     "ioredis": "^6.0.0",

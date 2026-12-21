@@ -49,6 +49,9 @@ const RELEVANT_PATHS = [
   'docker-compose.prod.yml',
   'scripts/verify-worker-container.sh',
   'src/lib/security/process-sandbox.ts',
+  'packages/filefairy-archive/src/archive-ace-reader.ts',
+  'packages/internal/src/conversion-errors.ts',
+  'scripts/build-feature-package.mjs',
   '.github/workflows/ci.yml',
   '.github/actions/ci-setup/action.yml',
   'native/cad-convert/cad-convert.cpp',
@@ -109,7 +112,7 @@ describe('container job in .github/workflows/ci.yml', () => {
     // The sources are compiled by the unit and integration jobs; what the image build adds is the native tools, the install scripts and
     // their patches, the sandbox and the policy files. A copy that the pattern misses would let a change to it skip the image build
     // and the hardening checks (policy entry 243).
-    const COMPILED_OR_TESTED_ELSEWHERE = [/^package(-lock)?\.json$|^package\*\.json$/, /^tsconfig\.json$/, /^src\//, /^THIRD_PARTY_NOTICES\.md$/, /^scripts\/(erase-account|backfill-dlq-index|set-account-tier|confirm-account-email|grant-test-credits|set-account-suspension|cancel-job|count-accounts|grant-event-credits)\.ts$/];
+    const COMPILED_OR_TESTED_ELSEWHERE = [/^package(-lock)?\.json$|^package\*\.json$/, /^tsconfig\.json$/, /^src\//, /^packages\//, /^THIRD_PARTY_NOTICES\.md$/, /^scripts\/(erase-account|backfill-dlq-index|set-account-tier|confirm-account-email|grant-test-credits|set-account-suspension|cancel-job|count-accounts|grant-event-credits)\.ts$/];
     const copies = readFileSync(path.join(ROOT, 'Dockerfile.worker'), 'utf-8')
       .split('\n')
       .filter((line) => /^COPY\b/.test(line) && !line.includes('--from='))

@@ -653,6 +653,7 @@ Security
 602. [Remove the file-level max-lines limit and demote max-lines-per-function to a non-blocking warning](#602-remove-the-file-level-max-lines-limit-and-demote-max-lines-per-function-to-a-non-blocking-warning)
 603. [Remove the max-lines-per-function advisory warning](#603-remove-the-max-lines-per-function-advisory-warning)
 604. [Fail closed on host nginx site drift at deploy and lock Next.js trailingSlash false](#604-fail-closed-on-host-nginx-site-drift-at-deploy-and-lock-nextjs-trailingslash-false)
+605. [Feature packages own their sources and the app imports them through npm workspaces](#605-feature-packages-own-their-sources-and-the-app-imports-them-through-npm-workspaces)
 
 ---
 
@@ -17572,3 +17573,19 @@ Security
   - **Keeping only the advisory `guard` warning**: Rejected because the stale site file passed every existing deploy check while two production API routes stayed in a redirect loop.
 - **Verified by**: `tests/oci-deploy.test.ts` (nginx trailing-slash loop guard with Next `trailingSlash` strict false, and deploy refused on drifted or symlinked `NGINX_SITE_FILE` before any pull).
 - **Revisit when**: host nginx installation is automated through a reviewed root operator path, or a deploy-time HTTP probe covers API collection routes in addition to `/api/health*`.
+
+---
+
+## 605. Feature packages own their sources and the app imports them through npm workspaces
+
+- **Status**: Implemented, decided 2026-12-22 (QA approval: turn the feature packages from wrappers over app sources into the source owners and have the app consume them as workspace packages). Package versions stay at 1.0.0.
+- **Decision**:
+  1. **Workspace ownership**: the root `package.json` declares `"workspaces": ["packages/*"]` and depends on `filefairy-archive`, `filefairy-format-signatures`, `filefairy-subtitles` and the private `filefairy-internal`. `packages/internal/src` owns the shared modules `conversion-errors`, `refusal-codes`, `public-origin`, `pdf-postprocess-types`, `subtitle-structure` and `format-definition-types`; the three published packages own their archive readers, signature rules and subtitle registry sources under `packages/<name>/src`. Feature packages bundle the internal workspace sources into their own builds (`scripts/build-feature-package.mjs`) and keep their existing public exports, types and dependency rules (zero runtime dependencies except `iconv-lite` in `filefairy-archive`).
+  2. **App imports**: app modules import the package names directly where they use the public API, and thin re-export shims remain at the old `src/lib` paths for untouched callers and existing tests. `tsconfig.json`, `vitest.config.ts`, `next.config` path resolution (via tsconfig paths) and `scripts/build-bundles.mjs` resolve the workspace package names to their sources, so one class identity is shared by app and tests; `npm run build:packages` builds the publishable dist files before `dev`, `build`, `typecheck` and the feature package tests.
+  3. **Lockfile guard and licence tooling**: `scripts/guard-lockfile-and-licenses.mjs` accepts a `node_modules/<name>` link only when it resolves to the matching `packages/<dir>` declared by root `workspaces` and the lockfile `packages/<dir>` entry matches that manifest's version and dependency map; every other link and entry outside `node_modules/` still fails. `scripts/third-party-notices.mjs` skips first-party workspace entries.
+  4. **Coverage, CI and images**: Vitest coverage and Sonar sources include `packages/*/src`, `scripts/ci-merge-lcov.mjs` accepts `packages/<dir>/src/...` LCOV paths with the same path checks as `src/`, `.github/ci/paths-filter.json` keeps full-scope triggers for the moved core modules and the feature-packages domain still selects its tests, and both Dockerfiles copy workspace manifests before `npm ci`, build the packages before the app/worker build, and keep the packages for the runtime workspace links.
+- **Why**: the published packages were shells around app sources, so a package could not be built or published on its own and app source edits changed package output without a declared dependency. Owning sources in packages makes the published packages the canonical implementation and lets CI, coverage and images follow the same dependency direction.
+- **Trade-offs**: moving files changes internal import paths and requires workspace-aware lockfile auditing; old `src/lib` paths remain as shims until a later cleanup. The internal workspace package stays private and is bundled rather than published, so the public package dependency contract does not change.
+- **Alternatives rejected**: publishing `filefairy-internal` as a fourth package would change the public API and dependency contract; keeping app sources as the owners would leave the reverse dependency and split ownership.
+- **Verified by**: `tests/feature-packages.test.ts`, `tests/lockfile-and-license-guard.test.ts`, `tests/ci-merge-lcov.test.ts`, `tests/third-party-notices.test.ts`, `tests/ci-paths-filter.test.ts`, `tests/container-ci-job.test.ts`, `npm run sdk:check`, `npm run ci:local-check` and `npm run check`.
+- **Revisit when**: individual packages need independent release cadences or the compatibility shims have no remaining callers.

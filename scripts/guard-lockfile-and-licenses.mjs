@@ -237,10 +237,89 @@ function checkDevLicense(devPkg, allowlist, failures) {
   }
 }
 
+const WORKSPACE_DIR_PATTERN = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
+/** Reads the root package.json workspaces (only `packages/*` and exact safe relative directories) into name -> manifest data. */
+function loadWorkspacePackages(root, rootPkg) {
+  const rawWorkspaces = rootPkg.workspaces;
+  if (rawWorkspaces === undefined) return new Map();
+  const patterns = Array.isArray(rawWorkspaces)
+    ? rawWorkspaces
+    : rawWorkspaces !== null && typeof rawWorkspaces === 'object' && Array.isArray(rawWorkspaces.packages)
+      ? rawWorkspaces.packages
+      : null;
+  if (patterns === null) throw new GuardInputError('package.json "workspaces" must be an array or an object with a packages array');
+
+  const byName = new Map();
+  const seenDirs = new Set();
+  const register = (dir) => {
+    if (seenDirs.has(dir)) return;
+    const manifestRel = `${dir}/package.json`;
+    const manifestAbs = node_path.join(root, manifestRel);
+    if (!node_fs.existsSync(manifestAbs)) return;
+    seenDirs.add(dir);
+    const manifest = readBoundedJson(manifestAbs, MAX_MANIFEST_BYTES, GuardInputError, manifestRel);
+    if (typeof manifest.name !== 'string' || !PACKAGE_NAME_PATTERN.test(manifest.name)) {
+      throw new GuardInputError(`${manifestRel}: workspace package has an invalid name`);
+    }
+    if (typeof manifest.version !== 'string' || manifest.version === '') {
+      throw new GuardInputError(`${manifestRel}: workspace package has no version`);
+    }
+    if (byName.has(manifest.name)) {
+      throw new GuardInputError(`${manifestRel}: duplicate workspace package name "${manifest.name}"`);
+    }
+    byName.set(manifest.name, { dir, manifestRel, manifest });
+  };
+
+  for (const pattern of patterns) {
+    if (typeof pattern !== 'string' || pattern.trim() === '') {
+      throw new GuardInputError('package.json "workspaces" entries must be non-empty strings');
+    }
+    if (pattern === 'packages/*') {
+      const packagesDir = node_path.join(root, 'packages');
+      if (!node_fs.existsSync(packagesDir)) continue;
+      for (const entry of node_fs.readdirSync(packagesDir, { withFileTypes: true })) {
+        if (entry.isDirectory()) register(`packages/${entry.name}`);
+      }
+      continue;
+    }
+    if (!WORKSPACE_DIR_PATTERN.test(pattern) || pattern.split('/').some((part) => part === '.' || part === '..')) {
+      throw new GuardInputError(`unsupported package.json workspaces pattern "${pattern}"`);
+    }
+    register(pattern);
+  }
+  return byName;
+}
+
+function isAllowedWorkspaceLink(key, entry, workspacePackages) {
+  if (!key.startsWith(NODE_MODULES_SEGMENT)) return false;
+  const name = key.slice(NODE_MODULES_SEGMENT.length);
+  if (key !== `${NODE_MODULES_SEGMENT}${name}`) return false;
+  const workspace = workspacePackages.get(name);
+  return workspace !== undefined && entry.resolved === workspace.dir;
+}
+
+function auditWorkspaceEntry(lockLabel, key, entry, workspacePackages, failures) {
+  const workspace = [...workspacePackages.values()].find((candidate) => candidate.dir === key);
+  if (workspace === undefined) {
+    failures.push(`${lockLabel} "${key}": entry outside node_modules/ is not allowed`);
+    return false;
+  }
+  if (typeof entry.version !== 'string' || entry.version !== workspace.manifest.version) {
+    failures.push(
+      `${lockLabel} "${key}": workspace version ${String(entry.version)} differs from ${workspace.manifestRel} (${workspace.manifest.version})`
+    );
+  }
+  compareDependencyMaps(lockLabel, `workspace ${key} dependencies`, workspace.manifest.dependencies, entry.dependencies, failures);
+  compareDependencyMaps(lockLabel, `workspace ${key} optionalDependencies`, workspace.manifest.optionalDependencies, entry.optionalDependencies, failures);
+  return true;
+}
+
 /**
  * Audits one npm lockfile: manifest agreement, registry host, digests. Dev packages are collected into
  * `devPackages` (shared by every lockfile) so the licence list is applied once to all of them.
- * `dir` is '' for the root and DOCS_SITE_DIR for the project page.
+ * `dir` is '' for the root and DOCS_SITE_DIR for the project page. Root lockfiles may link workspace
+ * packages declared in package.json workspaces; other links and entries outside node_modules/ stay refused.
  */
 function checkNpmLockfile(root, dir, devPackages, failures) {
   const lockLabel = dir === '' ? 'package-lock.json' : `${dir}/package-lock.json`;
@@ -264,17 +343,20 @@ function checkNpmLockfile(root, dir, devPackages, failures) {
   compareDependencyMaps(lockLabel, 'devDependencies', pkg.devDependencies, lockRoot.devDependencies, failures);
   compareDependencyMaps(lockLabel, 'optionalDependencies', pkg.optionalDependencies, lockRoot.optionalDependencies, failures);
 
+  const workspacePackages = dir === '' ? loadWorkspacePackages(root, pkg) : new Map();
   let auditedCount = 0;
 
   for (const [key, entry] of entries) {
     if (key === '') continue;
     if (entry === null || typeof entry !== 'object') throw new GuardInputError(`${lockLabel} entry "${key}" is not an object`);
     if (entry.link === true) {
-      failures.push(`${lockLabel} "${key}": link/workspace entries are not allowed`);
+      if (!isAllowedWorkspaceLink(key, entry, workspacePackages)) {
+        failures.push(`${lockLabel} "${key}": link/workspace entries are not allowed`);
+      }
       continue;
     }
     if (!key.startsWith(NODE_MODULES_SEGMENT)) {
-      failures.push(`${lockLabel} "${key}": entry outside node_modules/ is not allowed`);
+      if (auditWorkspaceEntry(lockLabel, key, entry, workspacePackages, failures)) auditedCount += 1;
       continue;
     }
     const name = key.slice(key.lastIndexOf(NODE_MODULES_SEGMENT) + NODE_MODULES_SEGMENT.length);

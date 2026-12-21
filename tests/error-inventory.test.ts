@@ -16,18 +16,34 @@ import { testMessages } from './helpers/intl-messages';
  * statuses src raises, and to the rendered page.
  */
 
-const SRC = path.resolve(__dirname, '..', 'src');
+const ROOT = path.resolve(__dirname, '..');
+const SRC = path.join(ROOT, 'src');
+const PACKAGES = path.join(ROOT, 'packages');
 const SITE = 'https://convert.aquilaxk.site';
 
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(full);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === 'dist') return [];
+      return sourceFiles(full);
+    }
     return /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts') ? [full] : [];
   });
 }
 
-const sources = sourceFiles(SRC).map((file) => ({ file: path.relative(SRC, file), text: fs.readFileSync(file, 'utf-8') }));
+function packageSourceFiles(): string[] {
+  if (!fs.existsSync(PACKAGES)) return [];
+  return fs
+    .readdirSync(PACKAGES, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(PACKAGES, entry.name, 'src')))
+    .flatMap((entry) => sourceFiles(path.join(PACKAGES, entry.name, 'src')));
+}
+
+const sources = [...sourceFiles(SRC), ...packageSourceFiles()].map((file) => ({
+  file: path.relative(ROOT, file).split(path.sep).join('/'),
+  text: fs.readFileSync(file, 'utf-8'),
+}));
 
 describe('the problem type URI', () => {
   it('is an anchor of the errors page on the public site', () => {
@@ -42,8 +58,10 @@ describe('the problem type URI', () => {
     expect(problemNameOfType('about:blank')).toBeUndefined();
   });
 
-  it('is built from the shared base only: no file of src but the base itself names the old host', () => {
-    expect(sources.filter(({ text }) => text.includes('api.easyconvert.io')).map(({ file }) => file)).toEqual(['lib/refusal-codes.ts']);
+  it('is built from the shared base only: no file of src or packages but the base itself names the old host', () => {
+    expect(sources.filter(({ text }) => text.includes('api.easyconvert.io')).map(({ file }) => file)).toEqual([
+      'packages/internal/src/refusal-codes.ts',
+    ]);
   });
 });
 

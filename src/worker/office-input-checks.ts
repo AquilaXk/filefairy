@@ -12,7 +12,7 @@ import { officeReadingFormat } from '../lib/conversions/office/office-suite-sour
 import { stripOfficeMacros } from '../lib/conversions/office-macro-strip';
 import { ZIP_LOCAL_HEADER_SIGNATURE, assertPackageEntryCount, startsWithBytes } from '../lib/conversions/package-access';
 import { MAX_ZIP_MEDIA_BYTES, readZipEntryBytes, scanZipEntry } from '../lib/conversions/zip-entry-reader';
-import { CFBF_MAGIC, sniffFixedSignature } from '../lib/format-signatures';
+import { CFBF_MAGIC, sniffFixedSignature } from 'filefairy-format-signatures';
 import { getMaxInMemoryBytes } from '../lib/storage/errors';
 import { CompoundFileStructureError, ConversionFailedError, PayloadLimitError } from '../lib/types';
 import type { WorkerVfsPayload } from './worker-types';

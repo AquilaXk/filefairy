@@ -189,6 +189,113 @@ describe('P1-4 lockfile integrity, pin digests, and dev dependency licence guard
     expect(res.stdout).toContain('3 npm entries (2 dev), 2 Python hash pins, 3 Cargo crates, 2 Dockerfile image digests.');
   });
 
+  it('accepts root workspace links and workspace package entries declared in package.json workspaces', () => {
+    const dir = createFixtureWorkspace({
+      packageJson: {
+        name: 'fixture-app',
+        version: '1.0.0',
+        workspaces: ['packages/*'],
+        dependencies: { alpha: '^1.0.0', 'demo-ws': '*' },
+        devDependencies: { 'openapi-fetch': '0.17.0', 'dev-helper': '^2.0.0' },
+      },
+      lockfile: {
+        name: 'fixture-app',
+        lockfileVersion: 3,
+        packages: {
+          '': {
+            name: 'fixture-app',
+            version: '1.0.0',
+            dependencies: { alpha: '^1.0.0', 'demo-ws': '*' },
+            devDependencies: { 'openapi-fetch': '0.17.0', 'dev-helper': '^2.0.0' },
+          },
+          'node_modules/alpha': {
+            version: '1.0.0',
+            resolved: 'https://registry.npmjs.org/alpha/-/alpha-1.0.0.tgz',
+            integrity: VALID_SHA512,
+            license: 'MIT',
+          },
+          'node_modules/demo-ws': { resolved: 'packages/demo-ws', link: true },
+          'packages/demo-ws': { version: '1.0.0', license: 'Apache-2.0', dependencies: { alpha: '1.0.0' } },
+          'node_modules/openapi-fetch': {
+            version: '0.17.0',
+            resolved: 'https://registry.npmjs.org/openapi-fetch/-/openapi-fetch-0.17.0.tgz',
+            integrity: VALID_SHA512,
+            dev: true,
+            license: 'MIT',
+          },
+          'node_modules/dev-helper': {
+            version: '2.0.0',
+            resolved: 'https://registry.npmjs.org/dev-helper/-/dev-helper-2.0.0.tgz',
+            integrity: VALID_SHA512,
+            dev: true,
+            license: '(MIT OR GPL-3.0-or-later)',
+          },
+        },
+      },
+    });
+    writeFileEnsureDir(
+      path.join(dir, 'packages/demo-ws/package.json'),
+      JSON.stringify({ name: 'demo-ws', version: '1.0.0', license: 'Apache-2.0', dependencies: { alpha: '1.0.0' } }, null, 2)
+    );
+    const res = runGuard(dir);
+    expect(res.stderr).toBe('');
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain('4 npm entries (2 dev),');
+  });
+
+  it('fails closed on a workspace-named link to another path or a workspace entry whose version or dependencies drift', () => {
+    const dir = createFixtureWorkspace({
+      packageJson: {
+        name: 'fixture-app',
+        version: '1.0.0',
+        workspaces: ['packages/*'],
+        dependencies: { alpha: '^1.0.0', 'demo-ws': '*' },
+        devDependencies: { 'openapi-fetch': '0.17.0', 'dev-helper': '^2.0.0' },
+      },
+      lockfile: {
+        name: 'fixture-app',
+        lockfileVersion: 3,
+        packages: {
+          '': {
+            dependencies: { alpha: '^1.0.0', 'demo-ws': '*' },
+            devDependencies: { 'openapi-fetch': '0.17.0', 'dev-helper': '^2.0.0' },
+          },
+          'node_modules/alpha': {
+            version: '1.0.0',
+            resolved: 'https://registry.npmjs.org/alpha/-/alpha-1.0.0.tgz',
+            integrity: VALID_SHA512,
+            license: 'MIT',
+          },
+          'node_modules/demo-ws': { resolved: 'file:../../evil', link: true },
+          'packages/demo-ws': { version: '2.0.0', license: 'Apache-2.0', dependencies: { alpha: '^1.0.0' } },
+          'node_modules/openapi-fetch': {
+            version: '0.17.0',
+            resolved: 'https://registry.npmjs.org/openapi-fetch/-/openapi-fetch-0.17.0.tgz',
+            integrity: VALID_SHA512,
+            dev: true,
+            license: 'MIT',
+          },
+          'node_modules/dev-helper': {
+            version: '2.0.0',
+            resolved: 'https://registry.npmjs.org/dev-helper/-/dev-helper-2.0.0.tgz',
+            integrity: VALID_SHA512,
+            dev: true,
+            license: 'MIT',
+          },
+        },
+      },
+    });
+    writeFileEnsureDir(
+      path.join(dir, 'packages/demo-ws/package.json'),
+      JSON.stringify({ name: 'demo-ws', version: '1.0.0', license: 'Apache-2.0', dependencies: { alpha: '1.0.0' } }, null, 2)
+    );
+    const res = runGuard(dir);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('node_modules/demo-ws": link/workspace entries are not allowed');
+    expect(res.stderr).toContain('packages/demo-ws": workspace version 2.0.0 differs from packages/demo-ws/package.json (1.0.0)');
+    expect(res.stderr).toContain('root workspace packages/demo-ws dependencies.alpha (^1.0.0) differs from package.json (1.0.0)');
+  });
+
   it('fails closed on non-HTTPS, non-npmjs, credentialed, or missing resolved URLs and weak/missing integrity hashes', () => {
     const dir = createFixtureWorkspace({
       lockfile: {

@@ -7,7 +7,7 @@ import {
   assertSafeArchiveListing,
   type ListedArchiveEntry,
 } from './archive-extraction-safety';
-import { hasRar4Marker, readStoredRar4 } from './archive-rar-stored';
+import { hasRar4Marker, readStoredRar4 } from 'filefairy-archive';
 import {
   DEFAULT_DIRECTORY_MODE,
   DEFAULT_FILE_MODE,

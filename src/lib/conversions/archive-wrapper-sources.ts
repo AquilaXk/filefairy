@@ -8,7 +8,7 @@ import { classifyUnpacked } from './archive-stream-route';
 import { decompressBzip2 } from './bzip2';
 import { decompressLzip } from './lzip';
 import { decompressLzop } from './lzop';
-import { decompressRz } from './rz';
+import { decompressRz } from 'filefairy-archive';
 
 /**
  * The single-stream sources the in-process engine decompresses itself: bzip2 (`bz2`, `bz` and the tarballs `tar.bz2`, `tbz2`,

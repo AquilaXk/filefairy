@@ -32,7 +32,22 @@ import { resolveArchiveCompressionLevel } from './archive-compression-level';
 import { singleStreamPayload } from './archive-single-stream';
 import { RAR4_FILE_FLAG_UNICODE, decodeRar4FileName, readRar4BlockHeader } from './archive-rar4-name';
 import { extractRarWithSevenZipOr } from './archive-rar-seven-zip';
-import { canonicalEntryPath } from './archive-entry-path';
+import {
+  canonicalEntryPath,
+  extractAceArchive,
+  extractAlzArchive,
+  extractArcArchive,
+  extractClassicHfsArchive,
+  isAceArchive,
+  isAlzArchive,
+  isArcArchive,
+  isClassicHfsBuffer,
+  matchArchiveGlob,
+  readAceArchive,
+  readAlzArchive,
+  readArcArchive,
+  readClassicHfsVolume,
+} from 'filefairy-archive';
 import { gzipInBlocks } from './deflate-blocks';
 import { createZipBuffer, deflaterRunningAhead } from './zip-writer';
 import { parseZstdFrameHeader, ZSTD_MAGIC_LE } from './zstd';
@@ -73,7 +88,6 @@ import {
   type ZstdDictionaryStreamOptions,
 } from './zstd-dict';
 import { readSandboxOutput } from '../security/sandbox-output';
-import { matchArchiveGlob } from './archive-glob';
 import {
   ARCHIVE_SECURITY_LIMITS,
   ZIP_PACKAGE_SOURCES,
@@ -95,10 +109,6 @@ import {
   prepareEncryptedArchiveInput,
 } from './archive-sevenzip';
 import { repairZipArchive } from './archive-inspect';
-import { extractAlzArchive, isAlzArchive, readAlzArchive } from './archive-alz-reader';
-import { extractArcArchive, isArcArchive, readArcArchive } from './archive-arc-reader';
-import { extractAceArchive, isAceArchive, readAceArchive } from './archive-ace-reader';
-import { extractClassicHfsArchive, isClassicHfsBuffer, readClassicHfsVolume } from './archive-hfs-reader';
 
 export {
   ARCHIVE_SECURITY_LIMITS,

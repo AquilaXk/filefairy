@@ -291,6 +291,31 @@ describe('standalone feature packages metadata and publish verification', () => 
   });
 });
 
+describe('feature package source ownership', () => {
+  it('keeps workspace package sources free of reverse imports into the app', () => {
+    const packageDirs = fs
+      .readdirSync(PACKAGES_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(PACKAGES_DIR, entry.name, 'src'))
+      .filter((dir) => fs.existsSync(dir));
+    expect(packageDirs.length).toBeGreaterThanOrEqual(4);
+    const reverseImport = /from\s+['"](?:\.\.\/)+src\/|from\s+['"]@\//;
+    for (const dir of packageDirs) {
+      const walk = (current: string): void => {
+        for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+          const full = path.join(current, entry.name);
+          if (entry.isDirectory()) walk(full);
+          else if (entry.isFile() && entry.name.endsWith('.ts')) {
+            const content = fs.readFileSync(full, 'utf8');
+            expect(content, `${path.relative(ROOT, full)} must not import app sources`).not.toMatch(reverseImport);
+          }
+        }
+      };
+      walk(dir);
+    }
+  });
+});
+
 describe('filefairy-subtitles packed tarball verification', () => {
   it('packs cleanly with zero dependencies and executes identically in CJS, ESM, and NodeNext TypeScript', async () => {
     const spec = PACKAGES[2];

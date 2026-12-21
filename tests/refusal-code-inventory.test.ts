@@ -11,7 +11,9 @@ import { WEB_TOOL_REFUSAL_CODES, WebToolRefusal, type WebToolRefusalCode } from 
  * answers, written out, so a new class or a changed parent fails here until the table names what the class answers.
  */
 
-const SRC = path.resolve(__dirname, '..', 'src');
+const ROOT = path.resolve(__dirname, '..');
+const SRC = path.join(ROOT, 'src');
+const PACKAGES = path.join(ROOT, 'packages');
 
 const EXPECTED_CODES: Record<string, ConversionRefusalCode> = {
   ArchiveEntryCollisionError: 'archive_entry_collision',
@@ -225,9 +227,20 @@ interface ScannedClass {
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(full);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === 'dist') return [];
+      return sourceFiles(full);
+    }
     return /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts') ? [full] : [];
   });
+}
+
+function packageSourceFiles(): string[] {
+  if (!fs.existsSync(PACKAGES)) return [];
+  return fs
+    .readdirSync(PACKAGES, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(PACKAGES, entry.name, 'src')))
+    .flatMap((entry) => sourceFiles(path.join(PACKAGES, entry.name, 'src')));
 }
 
 /** A class with a parent, at any indentation, exported or not, `default` or `abstract`; its body ends at the brace of its own indentation. */
@@ -235,7 +248,7 @@ const CLASS_DECLARATION = /^([ \t]*)(export (?:default )?)?(?:abstract )?class (
 /** A `refusalCode` field or getter of a class: a member at the start of a line that is assigned or computed, not an optional type field. */
 const CODE_DECLARATION = /^[ \t]*(?:(?:public|protected|private|override|readonly|static|declare)[ \t]+)*(?:refusalCode\b[^;\n=]*=(?!=)|get[ \t]+refusalCode[ \t]*\()/gm;
 
-const sources = sourceFiles(SRC).map((file) => ({ file, text: fs.readFileSync(file, 'utf-8') }));
+const sources = [...sourceFiles(SRC), ...packageSourceFiles()].map((file) => ({ file, text: fs.readFileSync(file, 'utf-8') }));
 
 function scanClasses(): { classes: Map<string, ScannedClass>; declarationsInClasses: number } {
   const classes = new Map<string, ScannedClass>();
@@ -294,13 +307,13 @@ describe('every coded error class answers the code the table names', () => {
     }
   }, MODULE_IMPORT_TIMEOUT_MS);
 
-  it('finds every refusalCode declaration in src inside a scanned class', () => {
+  it('finds every refusalCode declaration in src and packages inside a scanned class', () => {
     const declarations = sources.reduce((count, { text }) => count + (text.match(CODE_DECLARATION)?.length ?? 0), 0);
     expect(declarations).toBeGreaterThan(30);
     expect(declarationsInClasses).toBe(declarations);
   });
 
-  it('the table lists exactly the coded classes in src', () => {
+  it('the table lists exactly the coded classes in src and packages', () => {
     const staticNames = Object.keys(EXPECTED_CODES);
     const dynamicNames = Object.keys(EXPECTED_DYNAMIC_CODES);
     expect(staticNames.filter((name) => name in EXPECTED_DYNAMIC_CODES)).toEqual([]);

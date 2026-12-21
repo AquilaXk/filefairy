@@ -6,7 +6,7 @@ import { withConversionWarnings } from '../lib/conversions/conversion-warnings';
 import { openMediaInput, mediaInputArgs, runFfmpeg } from '../lib/conversions/media-process';
 import { MAX_SUBTITLE_BYTES, isSubtitlePair, prepareSubtitleInput, repairSubtitleOutput, subtitleFfmpegArguments } from '../lib/conversions/subtitle';
 
-import { countSubtitleCues, isSubtitleFormat } from '../lib/subtitle-structure';
+import { countSubtitleCues, isSubtitleFormat } from 'filefairy-subtitles';
 import { EngineUnavailableError, InvalidConversionOutputError, InvalidSubtitleInputError, PayloadLimitError } from '../lib/types';
 import { rethrowSandboxUnavailable, SandboxedProcessError } from './sandbox';
 import { readSandboxOutputIfPresent, writeSandboxOutput } from '../lib/security/sandbox-output';

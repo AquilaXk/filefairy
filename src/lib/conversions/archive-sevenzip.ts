@@ -34,7 +34,7 @@ import {
 } from './archive-extraction-safety';
 import { withExtractionNotes } from './archive-alternate-streams';
 import { resolveArchiveCompressionLevel } from './archive-compression-level';
-import { canonicalEntryPath, safeCanonicalArchivePath } from './archive-entry-path';
+import { canonicalEntryPath, matchArchiveGlob, safeCanonicalArchivePath } from 'filefairy-archive';
 import { decodeLzma, decodeLzma2 } from './lzma-decoder';
 import { packXzStream, unpackXzStream } from './xz-format';
 import { AesKeyCache, AesKeyMissingError, aesKeyRequestOf } from './archive-sevenzip-aes';
@@ -68,7 +68,6 @@ import {
 import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { assertCreatedArchiveEncrypted, createEncryptedArchiveVia7z, createEncryptedArchiveVia7zAsync, resolveEncryptedStagingEntries } from './archive-encrypted';
 import { readSandboxOutputAsync, readSandboxOutputIfPresent } from '../security/sandbox-output';
-import { matchArchiveGlob } from './archive-glob';
 import { ARCHIVE_SECURITY_LIMITS, get7zBinaryPath, limitsOrDefault, resolveArchiveEntryCollisions } from './archive-common';
 
 // ============================================================================

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'src/**'
+      - 'packages/**'
       - 'messages/**'
       - 'public/**'
       - 'docs/legal/**'
@@ -23,6 +24,7 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'src/**'
+      - 'packages/**'
       - 'messages/**'
       - 'public/**'
       - 'docs/legal/**'

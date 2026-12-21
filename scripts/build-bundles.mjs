@@ -16,6 +16,12 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const WORKSPACE_ALIAS = {
+  'filefairy-archive': path.join(REPO_ROOT, 'packages', 'filefairy-archive', 'src', 'index.ts'),
+  'filefairy-format-signatures': path.join(REPO_ROOT, 'packages', 'filefairy-format-signatures', 'src', 'index.ts'),
+  'filefairy-internal': path.join(REPO_ROOT, 'packages', 'internal', 'src', 'index.ts'),
+  'filefairy-subtitles': path.join(REPO_ROOT, 'packages', 'filefairy-subtitles', 'src', 'index.ts'),
+};
 
 export const BUNDLE_MANIFEST = {
   // Child-process bundles shared by both web (`npm run build`) and worker (`npm run build:worker`) images.
@@ -162,6 +168,7 @@ export async function buildBundles(targetNames) {
         target: 'node24',
         outfile: path.join(REPO_ROOT, spec.outfile),
         packages: 'external',
+        alias: WORKSPACE_ALIAS,
         metafile: Boolean(spec.metafile),
       });
       if (spec.metafile && result.metafile) {
@@ -197,6 +204,7 @@ export async function watchBundles(targetNames) {
         target: 'node24',
         outfile: path.join(REPO_ROOT, spec.outfile),
         packages: 'external',
+        alias: WORKSPACE_ALIAS,
         metafile: Boolean(spec.metafile),
         plugins,
       });

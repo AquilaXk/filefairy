@@ -133,6 +133,8 @@ describe('docs-only and fail-open invariants', () => {
       ['ci.yml', classify(['.github/workflows/ci.yml'])],
       ['ci-setup action', classify(['.github/actions/ci-setup/install-tools.sh'])],
       ['registry.ts', classify(['src/lib/registry.ts'])],
+      ['packages/internal/src/conversion-errors.ts', classify(['packages/internal/src/conversion-errors.ts'])],
+      ['packages/filefairy-format-signatures/src/format-signatures.ts', classify(['packages/filefairy-format-signatures/src/format-signatures.ts'])],
       ['dispatch.ts', classify(['src/lib/conversions/dispatch.ts'])],
       ['output-check.ts', classify(['src/lib/conversions/output-check.ts'])],
       ['process-sandbox.ts', classify(['src/lib/security/process-sandbox.ts'])],

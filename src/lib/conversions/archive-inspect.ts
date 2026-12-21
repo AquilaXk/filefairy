@@ -35,11 +35,17 @@ import { InflateBudget, inflateRawSalvage } from './bounded-inflate';
 import { RAR4_FILE_FLAG_UNICODE, decodeRar4FileName, readRar4BlockHeader } from './archive-rar4-name';
 import { createZipBuffer, ZIP_DEFAULT_LEVEL } from './zip-writer';
 import { readZipCentralDirectoryLocation, trySalvageZipLocalHeader } from './archive-zip-reader';
-import { isAlzArchive, readAlzArchive } from './archive-alz-reader';
-import { isArcArchive, readArcArchive } from './archive-arc-reader';
-import { isAceArchive, readAceArchive } from './archive-ace-reader';
-import { isClassicHfsBuffer, readClassicHfsVolume } from './archive-hfs-reader';
-import { safeCanonicalArchivePath } from './archive-entry-path';
+import {
+  isAceArchive,
+  isAlzArchive,
+  isArcArchive,
+  isClassicHfsBuffer,
+  readAceArchive,
+  readAlzArchive,
+  readArcArchive,
+  readClassicHfsVolume,
+  safeCanonicalArchivePath,
+} from 'filefairy-archive';
 import { ZSTD_MAGIC_LE } from './zstd';
 import { decompressZstdNative } from './zstd-native';
 import { SandboxedBufferLimitError, execFileSyncConfined, getSanitizedEnvironment, resolveSandboxedCommand } from '../security/process-sandbox';

@@ -3,8 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { cleanupDirectoryTree, extractArchiveContainedSync, type ArchiveExtractionLimits } from './archive-extraction-safety';
-import { canonicalEntryPath } from './archive-entry-path';
-import { matchArchiveGlob } from './archive-glob';
+import { canonicalEntryPath, matchArchiveGlob } from 'filefairy-archive';
 import { readSandboxOutput } from '../security/sandbox-output';
 import { ConversionFailedError, UnsupportedArchiveMethodError } from '../types';
 

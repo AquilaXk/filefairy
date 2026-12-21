@@ -8,7 +8,9 @@ import path from 'node:path';
  * `readZipEntryText`, and a zlib stream decoder may only live in the files that count its output and stop at a cap.
  */
 
-const SRC_DIR = path.resolve(__dirname, '..', 'src');
+const ROOT = path.resolve(__dirname, '..');
+const SRC_DIR = path.join(ROOT, 'src');
+const PACKAGES_DIR = path.join(ROOT, 'packages');
 const ONE_SHOT_INFLATE = /\b(?:inflateSync|inflateRawSync|gunzipSync|unzipSync|brotliDecompressSync|zstdDecompressSync)\s*\(/g;
 const JSZIP_ASYNC_READ = /\.async\s*\(/g;
 const STREAM_DECODER = /\b(?:createGunzip|createInflate|createInflateRaw|createUnzip|createBrotliDecompress)\s*\(|new\s+DecompressionStream\s*\(/g;
@@ -18,6 +20,7 @@ const STREAM_DECODER_FILES = new Set([
   'lib/conversions/archive-gunzip.ts', // gunzipWithLimits, moved out of archive.ts: the caller's limits and ratio
   'lib/conversions/archive-zip-reader.ts', // inflateLargeDeflate: maxOutputLength and declared-size cap
   'lib/conversions/archive-alz-reader.ts', // inflateDeflateAlz: maxOutputLength and declared-size cap
+  'packages/filefairy-archive/src/archive-alz-reader.ts', // inflateDeflateAlz: maxOutputLength and declared-size cap
   'lib/conversions/png-scanlines.ts', // scanRows: stops the decoder after the image's last row
   'lib/conversions/bounded-inflate.ts', // inflateRawSalvage: stream cap and document budget
   'lib/edge/workers/opfs-archive.ts', // createGunzipTarTransformer: maxOutputBytes
@@ -74,15 +77,36 @@ export function scanSource(file: string, source: string): Finding[] {
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(full);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === 'dist') return [];
+      return sourceFiles(full);
+    }
     return /\.(?:ts|tsx|mts|js|mjs)$/.test(entry.name) ? [full] : [];
   });
 }
 
-describe('no decompression without an output cap in src/', () => {
+function packageSourceDirs(): string[] {
+  if (!fs.existsSync(PACKAGES_DIR)) return [];
+  return fs
+    .readdirSync(PACKAGES_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(PACKAGES_DIR, entry.name, 'src')))
+    .map((entry) => path.join(PACKAGES_DIR, entry.name, 'src'));
+}
+
+describe('no decompression without an output cap in src/ and packages/*/src/', () => {
   it('finds no unbounded inflate, JSZip read or stream decoder', () => {
-    const findings = sourceFiles(SRC_DIR).flatMap((full) =>
-      scanSource(path.relative(SRC_DIR, full).split(path.sep).join('/'), fs.readFileSync(full, 'utf-8'))
+    const srcFiles = sourceFiles(SRC_DIR).map((full) => ({
+      file: path.relative(SRC_DIR, full).split(path.sep).join('/'),
+      full,
+    }));
+    const packageFiles = packageSourceDirs().flatMap((dir) =>
+      sourceFiles(dir).map((full) => ({
+        file: `packages/${path.basename(path.dirname(dir))}/src/${path.relative(dir, full).split(path.sep).join('/')}`,
+        full,
+      }))
+    );
+    const findings = [...srcFiles, ...packageFiles].flatMap(({ file, full }) =>
+      scanSource(file, fs.readFileSync(full, 'utf-8'))
     );
     expect(findings).toEqual([]);
   });

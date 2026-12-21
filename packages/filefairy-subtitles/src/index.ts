@@ -6,8 +6,8 @@ import {
   isSubtitleFormat as _isSubtitleFormat,
   isSubtitleHead as _isSubtitleHead,
   subtitleTextOfBytes as _subtitleTextOfBytes,
-} from '../../../src/lib/subtitle-structure';
-import { SUBTITLE_DEFINITIONS as _SUBTITLE_DEFINITIONS } from '../../../src/lib/registry-subtitles';
+} from 'filefairy-internal';
+import { SUBTITLE_DEFINITIONS as _SUBTITLE_DEFINITIONS } from './registry-subtitles';
 
 /** The five text subtitle formats recognized by FileFairy. */
 export type SubtitleFormat = 'srt' | 'vtt' | 'ass' | 'ssa' | 'sub';

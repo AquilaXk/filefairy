@@ -18,7 +18,7 @@ import {
 import { OOXML_VARIANT_FAMILY } from '../conversions/ooxml-variants';
 import { EncryptedOfficeDocumentError, isUnprocessableInputError } from '../types';
 import { refusalCodeOf, type ConversionRefusalCode } from '../refusal-codes';
-import { CFBF_MAGIC, COMPOUND_FILE_ONLY_EXTENSIONS, isMachO, startsWithBytes } from '../format-signatures';
+import { CFBF_MAGIC, COMPOUND_FILE_ONLY_EXTENSIONS, isMachO, startsWithBytes } from 'filefairy-format-signatures';
 
 const OOXML_EXTENSIONS: ReadonlySet<string> = new Set(['docx', 'xlsx', 'pptx', 'potx', ...Object.keys(OOXML_VARIANT_FAMILY)]);
 /** The two entries under the root of the compound file that holds an encrypted Office Open XML package ([MS-OFFCRYPTO] 2.1). */

@@ -18,6 +18,8 @@ const ts = require('typescript');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKAGES_DIR = path.join(ROOT, 'packages');
+const INTERNAL_ENTRY = path.join(PACKAGES_DIR, 'internal', 'src', 'index.ts');
+const WORKSPACE_ALIAS = { 'filefairy-internal': INTERNAL_ENTRY };
 
 export const FEATURE_PACKAGES = [
   { dir: 'filefairy-archive', platform: 'node' },
@@ -29,6 +31,7 @@ const PACKAGE_BY_DIR = new Map(FEATURE_PACKAGES.map((spec) => [spec.dir, spec]))
 const FORBIDDEN_DTS_IMPORT = /(?:from\s+['"]\.|import\(\s*['"]\.|\/\/\/\s*<reference|src\/lib\/)/;
 /** App-level subtrees and heavy server/web dependencies that standalone feature packages must never pull into their compile graph. */
 const FORBIDDEN_GRAPH_SEGMENTS = [
+  'src/lib/',
   'src/lib/types.ts',
   'src/lib/jobs/',
   'src/lib/queue/',
@@ -166,6 +169,7 @@ export async function buildFeaturePackage(dirName) {
     target: 'node24',
     sourcemap: false,
     legalComments: 'inline',
+    alias: WORKSPACE_ALIAS,
     external: spec.platform === 'node' ? [...external, 'node:*'] : external,
   };
 

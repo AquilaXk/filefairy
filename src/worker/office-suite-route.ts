@@ -29,7 +29,7 @@ import { HWP3_SIGNATURE } from '../lib/conversions/hwp-version';
 import { ARCHIVE_TARGET_FORMATS } from './native-route-formats';
 import { metafileFrameDocument } from '../lib/conversions/office/metafile-frame-document';
 import { isEmptyMetafile, metafileLeadingBytes, readMetafilePage, type MetafileFormat } from '../lib/conversions/office/metafile-page-frame';
-import { CFBF_MAGIC, PRE_OLE2_WORD_SIGNATURES, isBiffStream, isLotusRelease3Bof } from '../lib/format-signatures';
+import { CFBF_MAGIC, PRE_OLE2_WORD_SIGNATURES, isBiffStream, isLotusRelease3Bof } from 'filefairy-format-signatures';
 import { startsWithBytes } from '../lib/conversions/package-access';
 import { XmlSaxParser, type XmlSaxTagNS } from '../lib/xml/sax-parser';
 import { assertTextSourceHead } from '../lib/conversions/office/text-source';

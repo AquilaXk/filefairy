@@ -25,6 +25,7 @@
     "^scripts/(install-[^/]*\\.sh$|[^/]*-patches/|vtracer-pixels/|vtracer-notices/|oxipng-notices/|pandoc-notices/|quantizr-pixels/|avifenc/|cjpegli/|lib/djvulibre-gates\\.sh$)",
     "^src/middleware\\.ts$",
     "^src/lib/(types|registry[^/]*|conversion-errors|conversion-failure|engine-output|refusal-codes|error-inventory|plan-limits|format-[^/]*)\\.ts$",
+    "^packages/[^/]+/src/(conversion-errors|refusal-codes|format-[^/]*|registry[^/]*)\\.ts$",
     "^src/lib/(config|workers)/",
     "^src/lib/conversions/(dispatch|index|route-formats|engine-errors|engine-ids|options-guard|job-time|conversion-warnings|output-check|wasm-import-wrappers)\\.ts$",
     "^src/lib/security/(process-sandbox|sandbox-launcher[^/]*|sandbox-output|helper-process)\\.ts$",

@@ -35,13 +35,13 @@ import {
   sniffZipPackage as _sniffZipPackage,
   startsWithBytes as _startsWithBytes,
   xmlRootElementName as _xmlRootElementName,
-} from '../../../src/lib/format-signatures';
+} from './format-signatures';
 import {
   FileExtensionSpoofError as _FileExtensionSpoofError,
   assertNotSpoofedFile as _assertNotSpoofedFile,
   isFormatCompatibleWithMagicBytes as _isFormatCompatibleWithMagicBytes,
   sniffMimeTypeFromMagicBytes as _sniffMimeTypeFromMagicBytes,
-} from '../../../src/lib/registry-sniff';
+} from './registry-sniff';
 import {
   compoundFileVerdict as _compoundFileVerdict,
   compoundFileVerdictFrom as _compoundFileVerdictFrom,
@@ -51,11 +51,11 @@ import {
   readCompoundFileRoot as _readCompoundFileRoot,
   readCompoundFileRootFrom as _readCompoundFileRootFrom,
   readCompoundFileRootFromAsync as _readCompoundFileRootFromAsync,
-} from '../../../src/lib/compound-file-kind';
+} from './compound-file-kind';
 import {
   isUtf16LeText as _isUtf16LeText,
   looksUcs16LittleEndian as _looksUcs16LittleEndian,
-} from '../../../src/lib/utf16-text-signature';
+} from './utf16-text-signature';
 
 /** Error thrown when an input buffer's magic bytes mismatch its declared extension or format ID. */
 export interface FileExtensionSpoofError extends Error {

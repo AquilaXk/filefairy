@@ -1,8 +1,7 @@
 import { ConversionFailedError, ConversionOptions, ConversionResult, DecompressionLimitError, UnsupportedOptionError } from '../types';
 import { type ArchiveExtractionLimits, type ListedArchiveEntry, exceedsArchiveRatio } from './archive-extraction-safety';
 import { parsePaxDecimal, parsePaxInteger, parsePaxRecords, tarReadError } from './archive-tar-pax';
-import { canonicalEntryPath, safeCanonicalArchivePath, validateEntryPath } from './archive-entry-path';
-import { matchArchiveGlob } from './archive-glob';
+import { canonicalEntryPath, matchArchiveGlob, safeCanonicalArchivePath, validateEntryPath } from 'filefairy-archive';
 import { limitsOrDefault, resolveArchiveEntryCollisions, trimTrailingSlashes } from './archive-common';
 
 // ---------------------------------------------------------------------------

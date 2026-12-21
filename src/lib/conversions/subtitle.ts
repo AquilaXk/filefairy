@@ -6,8 +6,8 @@ import {
   isSubtitleFormat,
   subtitleTextOfBytes,
   type SubtitleFormat,
-} from '../subtitle-structure';
-import { HEADER_WINDOW_BYTES } from '../format-signatures';
+} from 'filefairy-subtitles';
+import { HEADER_WINDOW_BYTES } from 'filefairy-format-signatures';
 import { reportConversionWarning } from './conversion-warnings';
 import { decodeTextInput } from './text-input';
 

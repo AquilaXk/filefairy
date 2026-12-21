@@ -101,7 +101,9 @@ function parseArgs(argv) {
 // ---------------------------------------------------------------------------------------------------------
 // Inputs
 
-/** Production packages from the lockfile: every entry except the root and `dev: true`, deduplicated by name@version. */
+const FIRST_PARTY_WORKSPACE_KEY = /^packages\/[A-Za-z0-9._-]+$/;
+
+/** Production packages from the lockfile: registry entries except the root, `dev: true`, links included in this package, and first-party workspace entries. */
 function readProductionPackages(lockfilePath) {
   const lock = readBoundedJson(lockfilePath, MAX_LOCKFILE_BYTES, LockfileError, 'lockfile');
   if (lock === null || typeof lock !== 'object' || lock.lockfileVersion !== SUPPORTED_LOCKFILE_VERSION) {
@@ -119,6 +121,7 @@ function readProductionPackages(lockfilePath) {
     if (entry === null || typeof entry !== 'object') throw new LockfileError(`entry "${key}" is not an object`);
     if (entry.dev === true || entry.link === true) continue;
     if (!key.startsWith(NODE_MODULES_SEGMENT)) {
+      if (FIRST_PARTY_WORKSPACE_KEY.test(key)) continue;
       throw new LockfileError(`entry "${key}" is outside node_modules; workspaces are not supported`);
     }
     const name = key.slice(key.lastIndexOf(NODE_MODULES_SEGMENT) + NODE_MODULES_SEGMENT.length);

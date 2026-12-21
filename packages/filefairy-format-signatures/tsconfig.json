@@ -10,7 +10,7 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "paths": {
-      "@/*": ["../../src/*"]
+      "filefairy-internal": ["../internal/src/index.ts"]
     }
   },
   "include": [

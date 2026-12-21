@@ -2,46 +2,46 @@ import {
   extractAceArchive as _extractAceArchive,
   isAceArchive as _isAceArchive,
   readAceArchive as _readAceArchive,
-} from '../../../src/lib/conversions/archive-ace-reader';
+} from './archive-ace-reader';
 import {
   extractAlzArchive as _extractAlzArchive,
   isAlzArchive as _isAlzArchive,
   readAlzArchive as _readAlzArchive,
-} from '../../../src/lib/conversions/archive-alz-reader';
+} from './archive-alz-reader';
 import {
   extractArcArchive as _extractArcArchive,
   isArcArchive as _isArcArchive,
   readArcArchive as _readArcArchive,
-} from '../../../src/lib/conversions/archive-arc-reader';
+} from './archive-arc-reader';
 import {
   extractClassicHfsArchive as _extractClassicHfsArchive,
   extractClassicHfsToDir as _extractClassicHfsToDir,
   isClassicHfsBuffer as _isClassicHfsBuffer,
   isClassicHfsFile as _isClassicHfsFile,
   readClassicHfsVolume as _readClassicHfsVolume,
-} from '../../../src/lib/conversions/archive-hfs-reader';
-import { decompressRz as _decompressRz } from '../../../src/lib/conversions/rz';
+} from './archive-hfs-reader';
+import { decompressRz as _decompressRz } from './rz';
 import {
   hasRar4Marker as _hasRar4Marker,
   readStoredRar4 as _readStoredRar4,
-} from '../../../src/lib/conversions/archive-rar-stored';
+} from './archive-rar-stored';
 import {
   ARCHIVE_SECURITY_LIMITS as _ARCHIVE_SECURITY_LIMITS,
   resolveArchiveEntryCollisions as _resolveArchiveEntryCollisions,
-} from '../../../src/lib/conversions/archive-entry-collisions';
+} from './archive-entry-collisions';
 import {
   canonicalArchivePath as _canonicalArchivePath,
   canonicalEntryPath as _canonicalEntryPath,
   safeCanonicalArchivePath as _safeCanonicalArchivePath,
   validateEntryPath as _validateEntryPath,
-} from '../../../src/lib/conversions/archive-entry-path';
+} from './archive-entry-path';
 import {
   UnreadableArchiveError as _UnreadableArchiveError,
   UnsafeArchiveError as _UnsafeArchiveError,
   assertSafeArchiveEntryName as _assertSafeArchiveEntryName,
-} from '../../../src/lib/conversions/archive-extraction-policy';
-import { matchArchiveGlob as _matchArchiveGlob } from '../../../src/lib/conversions/archive-glob';
-import { assertArchivePasswordSafe as _assertArchivePasswordSafe } from '../../../src/lib/conversions/archive-password-validation';
+} from './archive-extraction-policy';
+import { matchArchiveGlob as _matchArchiveGlob } from './archive-glob';
+import { assertArchivePasswordSafe as _assertArchivePasswordSafe } from './archive-password-validation';
 import {
   ArchiveEntryCollisionError as _ArchiveEntryCollisionError,
   ArchiveInputUnprocessableError as _ArchiveInputUnprocessableError,
@@ -52,7 +52,7 @@ import {
   InvalidArchivePasswordError as _InvalidArchivePasswordError,
   MissingVolumeError as _MissingVolumeError,
   UnsupportedArchiveMethodError as _UnsupportedArchiveMethodError,
-} from '../../../src/lib/conversion-errors';
+} from 'filefairy-internal';
 
 // ---------------------------------------------------------------------------------------------
 // Shared archive safety types & collision policy

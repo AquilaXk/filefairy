@@ -29,6 +29,7 @@ interface LockEntry {
   license?: string;
   dev?: boolean;
   optional?: boolean;
+  link?: boolean;
 }
 
 interface Oracle {
@@ -38,13 +39,13 @@ interface Oracle {
   optional: Set<string>;
 }
 
-/** Independent lockfile reader: production = every entry except the root and `dev: true`. */
+/** Independent lockfile reader: production = every registry entry except the root, `dev: true`, link entries, and first-party workspace entries. */
 function readOracle(): Oracle {
   const lock = JSON.parse(node_fs.readFileSync(LOCKFILE_PATH, 'utf8')) as { packages: Record<string, LockEntry> };
   const licences = new Map<string, string>();
   const optional = new Set<string>();
   for (const [key, entry] of Object.entries(lock.packages)) {
-    if (key === '' || entry.dev === true) continue;
+    if (key === '' || entry.dev === true || entry.link === true || !key.startsWith(NODE_MODULES_SEGMENT)) continue;
     const name = key.slice(key.lastIndexOf(NODE_MODULES_SEGMENT) + NODE_MODULES_SEGMENT.length);
     const id = `${name}@${entry.version}`;
     licences.set(id, entry.license ?? '');

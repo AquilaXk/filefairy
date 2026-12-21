@@ -113,6 +113,25 @@ function parseStrictNonNegativeInt(raw, label) {
   return value;
 }
 
+const PACKAGE_DIR_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+/** Splits an allowed source path (`src/...` or `packages/<dir>/src/...`) into its root prefix and file segments, else null. */
+function sourceRootOf(relPosix) {
+  const segments = relPosix.split('/');
+  if (segments[0] === 'src' && segments.length >= 2) {
+    return { baseSegments: ['src'], fileSegments: segments.slice(1) };
+  }
+  if (
+    segments[0] === 'packages' &&
+    segments.length >= 4 &&
+    PACKAGE_DIR_SEGMENT.test(segments[1]) &&
+    segments[2] === 'src'
+  ) {
+    return { baseSegments: ['packages', segments[1], 'src'], fileSegments: segments.slice(3) };
+  }
+  return null;
+}
+
 function validateRelativeSrcPath(relPosix, rawLabel) {
   if (relPosix.length === 0 || relPosix.length > MAX_PATH_LENGTH) {
     throw new LcovMergeError(`invalid SF path length: "${rawLabel}"`);
@@ -126,8 +145,8 @@ function validateRelativeSrcPath(relPosix, rawLabel) {
       throw new LcovMergeError(`SF path contains unsafe segment "${segment}": "${rawLabel}"`);
     }
   }
-  if (segments[0] !== 'src' || segments.length < 2) {
-    throw new OutsideSrcPathError(`SF path must be under src/: "${rawLabel}"`);
+  if (sourceRootOf(relPosix) === null) {
+    throw new OutsideSrcPathError(`SF path must be under src/ or packages/<package>/src/: "${rawLabel}"`);
   }
   return relPosix;
 }
@@ -137,6 +156,8 @@ function isPosixAbsolute(posixPath) {
 }
 
 function isRegularFileInsideSrc(root, srcRealPath, relPosix) {
+  const rootInfo = sourceRootOf(relPosix);
+  if (rootInfo === null) return false;
   const candidate = path.resolve(root, relPosix);
   let stat;
   try {
@@ -146,12 +167,17 @@ function isRegularFileInsideSrc(root, srcRealPath, relPosix) {
   }
   if (!stat.isFile() || stat.isSymbolicLink()) return false;
   let realCandidate;
+  let realBase;
   try {
     realCandidate = fs.realpathSync(candidate);
+    realBase =
+      rootInfo.baseSegments.length === 1 && rootInfo.baseSegments[0] === 'src' && srcRealPath !== null
+        ? srcRealPath
+        : fs.realpathSync(path.join(root, ...rootInfo.baseSegments));
   } catch {
     return false;
   }
-  const expectedReal = path.join(srcRealPath, ...relPosix.split('/').slice(1));
+  const expectedReal = path.join(realBase, ...rootInfo.fileSegments);
   return realCandidate === expectedReal;
 }
 
@@ -200,35 +226,37 @@ export function normalizeSourcePath(
     relPosix = stripped;
   } else {
     const candidates = [];
-    let searchFrom = 0;
-    while (true) {
-      const idx = posix.indexOf('/src/', searchFrom);
-      if (idx === -1) break;
+    for (let idx = posix.indexOf('/packages/'); idx !== -1; idx = posix.indexOf('/packages/', idx + 1)) {
       candidates.push(posix.slice(idx + 1));
-      searchFrom = idx + 1;
+    }
+    for (let idx = posix.indexOf('/src/'); idx !== -1; idx = posix.indexOf('/src/', idx + 1)) {
+      candidates.push(posix.slice(idx + 1));
     }
     if (candidates.length === 0) {
-      throw new LcovMergeError(`SF path does not resolve under src/: "${rawPath}"`);
+      throw new LcovMergeError(`SF path does not resolve under src/ or packages/<package>/src/: "${rawPath}"`);
     }
-    if (verifyPaths && resolvedSrcReal !== null) {
+    const acceptable = (candidate) => {
+      try {
+        validateRelativeSrcPath(candidate, rawPath);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (verifyPaths) {
       relPosix =
         candidates.find((candidate) => {
-          try {
-            validateRelativeSrcPath(candidate, rawPath);
-          } catch {
-            return false;
-          }
-          return isRegularFileInsideSrc(root, resolvedSrcReal, candidate);
-        }) ?? candidates[0];
+          return acceptable(candidate) && isRegularFileInsideSrc(root, resolvedSrcReal, candidate);
+        }) ?? candidates.find(acceptable) ?? candidates[0];
     } else {
-      relPosix = candidates[0];
+      relPosix = candidates.find(acceptable) ?? candidates[0];
     }
   }
 
   const normalized = validateRelativeSrcPath(relPosix, rawPath);
   if (verifyPaths) {
-    if (resolvedSrcReal === null || !isRegularFileInsideSrc(root, resolvedSrcReal, normalized)) {
-      throw new LcovMergeError(`SF path does not match a regular file under ${root}/src: "${normalized}"`, EXIT_POLICY_FAILURE);
+    if (!isRegularFileInsideSrc(root, resolvedSrcReal, normalized)) {
+      throw new LcovMergeError(`SF path does not match a regular file under ${root}/src or ${root}/packages/<package>/src: "${normalized}"`, EXIT_POLICY_FAILURE);
     }
   }
   return normalized;
