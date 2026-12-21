@@ -80,7 +80,7 @@ describe('deep-review P1 fixes', () => {
       expect(parseConcurrency(['--concurrency=2'])).toBe(2);
     });
 
-    it('ignores worktrees/dist/sdk/docs-site, omits max-lines, keeps max-lines-per-function as warning, and drops duplicate guard rules in eslint.config.mjs', async () => {
+    it('ignores worktrees/dist/sdk/docs-site, omits max-lines and max-lines-per-function, and drops duplicate guard rules in eslint.config.mjs', async () => {
       const { ESLint } = require('eslint') as {
         ESLint: new (opts: { cwd: string }) => {
           isPathIgnored(filePath: string): Promise<boolean>;
@@ -94,7 +94,7 @@ describe('deep-review P1 fixes', () => {
       const srcConfig = await eslint.calculateConfigForFile(path.join(ROOT, 'src/lib/sitemap.ts'));
       const rules = srcConfig.rules ?? {};
       expect(rules['max-lines']).toBeUndefined();
-      expect(rules['max-lines-per-function']).toEqual([1, { max: 250, skipBlankLines: true, skipComments: true }]);
+      expect(rules['max-lines-per-function']).toBeUndefined();
       expect(rules['complexity']).toBeUndefined();
       expect(rules['no-nested-ternary']).toBeUndefined();
       expect(rules['max-depth']).toBeUndefined();

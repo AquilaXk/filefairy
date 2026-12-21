@@ -142,13 +142,14 @@ describe('code smell ratchet guard (#774)', () => {
     expect(errorOutput()).toBe('');
   });
 
-  it('warns on functions above 250 lines without failing or recording them in the baseline, while still blocking structural smells', async () => {
+  it('allows functions above 250 lines without errors, warnings, or baseline entries, while still blocking structural smells', async () => {
     const body = Array.from({ length: 260 }, (_, idx) => `  total += ${idx};`).join('\n');
     writeSource('flat-long.ts', `export function flatLong(seed: number): number {\n  let total = seed;\n${body}\n  return total;\n}\n`);
     expect(await run(true, true)).toBe(0);
     expect(readBaseline()).toEqual([]);
     expect(await run()).toBe(0);
-    expect(warnOutput()).toMatch(/\[WARN\][\s\S]*src\/flat-long\.ts :: flatLong :: max-lines-per-function \(count 1, worst measured \d+\)/);
+    expect(warnOutput()).toBe('');
+    expect(errorOutput()).toBe('');
 
     writeSource(
       'deep.ts',
@@ -158,7 +159,7 @@ describe('code smell ratchet guard (#774)', () => {
     expect(errorOutput()).toMatch(/NEW {2}src\/deep\.ts :: deep :: max-depth/);
   });
 
-  it('does not enforce max-lines in eslint.config.mjs and keeps max-lines-per-function as a non-blocking warning', async () => {
+  it('does not enforce max-lines or max-lines-per-function in eslint.config.mjs (errors or warnings)', async () => {
     const { ESLint } = require('eslint') as {
       ESLint: new (opts: { cwd: string }) => {
         lintText(
@@ -173,17 +174,21 @@ describe('code smell ratchet guard (#774)', () => {
     const longFile = 'export const n = 1;\n'.repeat(1501);
     const [fileRes] = await eslint.lintText(longFile, { filePath: path.join(repoRoot, 'src/lib/__synthetic-long-file.ts') });
     expect(fileRes.errorCount).toBe(0);
+    expect(fileRes.warningCount).toBe(0);
     expect(fileRes.messages.filter((m) => m.ruleId === 'max-lines')).toEqual([]);
 
     const longFnBody = Array.from({ length: 251 }, (_, idx) => `  total += ${idx};`).join('\n');
     const longFn = `export function syntheticLong(seed: number): number {\n  let total = seed;\n${longFnBody}\n  return total;\n}\n`;
     const [fnRes] = await eslint.lintText(longFn, { filePath: path.join(repoRoot, 'src/lib/__synthetic-long-fn.ts') });
     expect(fnRes.errorCount).toBe(0);
-    expect(fnRes.messages).toContainEqual(expect.objectContaining({ ruleId: 'max-lines-per-function', severity: 1 }));
+    expect(fnRes.warningCount).toBe(0);
+    expect(fnRes.messages.filter((m) => m.ruleId === 'max-lines-per-function')).toEqual([]);
 
     const [vendorRes] = await eslint.lintText(longFn, {
       filePath: path.join(repoRoot, 'src/lib/vendor/__synthetic-vendor-long.ts'),
     });
+    expect(vendorRes.errorCount).toBe(0);
+    expect(vendorRes.warningCount).toBe(0);
     expect(vendorRes.messages.filter((m) => m.ruleId === 'max-lines-per-function')).toEqual([]);
   });
 

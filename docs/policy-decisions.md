@@ -651,6 +651,7 @@ Security
 600. [Scope push and pull request CI shards by changed-path impact while keeping full daily scheduled and manual sweeps](#600-scope-push-and-pull-request-ci-shards-by-changed-path-impact-while-keeping-full-daily-scheduled-and-manual-sweeps)
 601. [Resolve all 50 v0.14.0 QA failing conversion pairs (MTX EOT, Classic HFS, SVG gradient/text DXF/metafile, and production probe sample hygiene)](#601-resolve-all-50-v0140-qa-failing-conversion-pairs-mtx-eot-classic-hfs-svg-gradienttext-dxfmetafile-and-production-probe-sample-hygiene)
 602. [Remove the file-level max-lines limit and demote max-lines-per-function to a non-blocking warning](#602-remove-the-file-level-max-lines-limit-and-demote-max-lines-per-function-to-a-non-blocking-warning)
+603. [Remove the max-lines-per-function advisory warning](#603-remove-the-max-lines-per-function-advisory-warning)
 
 ---
 
@@ -17531,3 +17532,21 @@ Security
   - **Deleting `max-lines-per-function` completely**: Rejected because the QA request specifically targeted `max-lines`; keeping `max-lines-per-function` as a non-blocking warning avoids hard CI blocks while retaining a lightweight signal (with zero warnings on the current codebase).
 - **Verified by**: `tests/guard-code-smells.test.ts`, `tests/deep-review-2-p1-a.test.ts`, `tests/deep-review-p1-fixes.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, and `npm run check`.
 - **Revisit when**: Code reviews repeatedly find overly long sequential functions that would benefit from a tighter advisory threshold or dedicated domain lint rules.
+
+---
+
+## 603. Remove the max-lines-per-function advisory warning
+
+- **Status**: Implemented (follow-up to entries 32, 567, and 602), decided 2026-12-21 (QA request: remove the remaining 250-line `max-lines-per-function` advisory warning so neither file-level nor function-level raw line-count limits or warnings are enforced). Supersedes the `max-lines-per-function` advisory warning clause of entry 602.
+- **Decision**:
+  1. **Remove `max-lines-per-function` and `ADVISORY_SMELL_RULES` (`scripts/lib/smell-rules.mjs`, `scripts/guard-code-smells.ts`, `eslint.config.mjs`)**: Delete `ADVISORY_SMELL_RULES` from `scripts/lib/smell-rules.mjs` and its re-export, severity split, and `[WARN]` reporting path from `scripts/guard-code-smells.ts`. Restore `eslint.config.mjs` to only attach the `src/**/*.{ts,tsx}` smell-warning override when `ESLINT_INCLUDE_SMELL_WARNINGS=1` is set.
+  2. **Keep all five structural and type-safety ratchet rules unchanged**: `complexity` (30), `max-depth` (5), `max-params` (6), `no-nested-ternary`, and `@typescript-eslint/no-explicit-any` remain strictly ratcheted against `.github/code-smell-baseline.json` (unchanged; 44 `max-params` entries).
+- **Why**:
+  - Large production TypeScript, media, and document-processing open-source repositories enforce neither file-level `max-lines` nor function-level `max-lines-per-function` line-count caps or warnings.
+  - Real maintainability hazards in functions — branching complexity, deep nesting, wide parameter lists, nested ternaries, and `any` — are already strictly ratcheted by the five remaining rules in `SMELL_RULES`, so a raw 250-line function warning adds lint noise without catching structural defects.
+- **Trade-offs**:
+  - Flat sequential functions longer than 250 lines no longer emit ESLint or `guard:code-smells` warnings; function length discipline relies on code review and the structural complexity rules (`complexity` <= 30, `max-depth` <= 5, `max-params` <= 6).
+- **Alternatives rejected**:
+  - **Keeping `max-lines-per-function` at 250 lines as a non-blocking warning (entry 602)**: Rejected per QA request so both file-level and function-level line-count rules are consistently absent.
+- **Verified by**: `tests/guard-code-smells.test.ts`, `tests/deep-review-2-p1-a.test.ts`, `tests/deep-review-p1-fixes.test.ts`, `tests/policy-decisions-numbering.test.ts`, `npm run sdk:check`, and `npm run check`.
+- **Revisit when**: Code reviews repeatedly find overly long sequential functions that slip past `complexity`, `max-depth`, and `max-params` and warrant a dedicated lint rule.
