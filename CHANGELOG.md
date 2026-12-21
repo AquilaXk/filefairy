@@ -2,6 +2,29 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.15.0] - 2026-12-21
+
+### Added
+
+- Clean-room MicroType Express (MTX) EOT font decompressor (`font-eot-mtx.ts`, following the W3C MTX specification) with XOR-0x50 decryption and strict stream, table, glyph, and point bounds, alongside a clean-room Classic HFS disk image reader (`archive-hfs-reader.ts`) with B-tree cycle and node caps, MacRoman filename decoding, resource-fork stream counting, and empty-volume packing (policy 601).
+- Full QA coverage for all 62 previously untested format pairs via committed golden fixtures (`pcd`, `spx`, `azw4`, and MacBinary font `bin`), a pinned `cavs` sample, and remote-manifest fallback selection in the production probe.
+- Static anti-cheat guard rule `G8-SECRET-LITERAL` to reject secret-shaped literals in source and test files with redacted diagnostics.
+
+### Changed
+
+- Deep review 2 API, DX, and client updates across 46 items (17 P0, 23 P1, 6 P2): self-contained normalized `/api/openapi.json` and `/api/v1/openapi.json` documents, top-level `sourceUrl` on `POST /api/v1/jobs`, unified upload responses and structured error contracts, `X-Request-Id` propagation, case-insensitive `Bearer` parsing, fail-closed environment parsing with a direct `process.env` ratchet, cross-SDK and CLI parity (TUS offset validation, retry routing, `204 No Content` handling, response typing, and options), lazy i18n loading, auto-discovered Redis test suites, and URL/TLS/AUTH support in `worker-healthcheck.js`.
+- Deep review 2 store, queue, and engine optimizations: eliminated redundant per-request quota and user lookups, lightweight `/api/v1/jobs/[id]/wait` polling, bounded quota Lua loops with O(1) holds and capped charge logs, pipelined multipart part admission, batched watched-source `HMGET` and deduplicated remote `stat` calls, O(1) `findApiKeyById`, split TUS session storage with batched remote sweeps, parallel webhook outbox draining, coalesced `CredentialsVault` and sharded `RedisKeyStore`, bounded queue/DLQ/graph queries, `qpdf-runner` bounded drain and exact scratch wiping, and inner-loop optimizations across spreadsheet DAGs, PDF layout and redaction, ACE Blowfish, Zstd dictionary matching, Parquet, RAW10 demosaicing, TOML, Bzip2, font outlines, PPTX scenes, text shaping, format signatures, and XML SAX parsing.
+
+### Fixed
+
+- Production QA defects on deploy and edge routing (2 items): `deploy-oci.yml` and `deploy/oci/deploy.sh` now synchronize root-staged host manifests under `/opt/easyconvert/{bin,source}` from the deploy commit before running `check-staged` on both deploy and rollback to prevent stage drift, and `deploy/oci/nginx-easyconvert.conf` drops trailing slashes on `/api/v1/signed-urls` and `/api/v1/watched-sources` prefix locations to stop 301/308 redirect loops.
+- All 50 previously failing QA format pairs (policy 601): MTX-compressed EOT fonts, Classic HFS disk images, SVG/SVGZ `href`/`xlink:href` gradient template chains (bounded to 16 hops with cycle detection), `emf`/`wmf` picture-region fallback for valid visual features, `dxf` `<text>` outlining and outline-only paint servers while keeping dangling `url(#missing)` references fail-closed, deterministic clean corpus samples (`clip.m2ts`, `scan.jpeg`, `table.dif`), video stream suitability and `sample_rate=0` audio checks in the production probe, and exclusion of known-damaged regression fixtures from probe selection.
+- Deep review 2 correctness defects: CORS `Idempotent-Replayed` header typo and 14 exposed/allowed v1 CORS headers, signed-URL origin and status alignment, strict query and payload validation, webhook queue owner resolution across nested `options.ownerUserId`, and retention ledger real-time expiry pruning.
+
+### Security
+
+- Replaced secret-shaped dummy values across test suites with non-matching placeholders so automated secret scans do not emit false positives, enforced by the `G8-SECRET-LITERAL` static guard.
+
 ## [0.14.0] - 2026-12-20
 
 ### Added
@@ -157,6 +180,7 @@ The contents of the first production deploy (`v0.1.0`, a pre-release), summarise
 - Debian security packages refreshed in the image builds.
 
 [Unreleased]: https://github.com/AquilaXk/filefairy/commits/main
+[0.15.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.15.0
 [0.14.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.14.0
 [0.13.1]: https://github.com/AquilaXk/filefairy/releases/tag/v0.13.1
 [0.13.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.13.0
