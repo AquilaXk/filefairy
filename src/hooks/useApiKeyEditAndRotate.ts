@@ -5,13 +5,7 @@ import { useTranslations } from '#intl';
 import type { ApiKeyEditPayload } from '@/components/dashboard/ApiKeyDialogs';
 import { useDashboardErrorWording } from '@/components/i18n/error-wording';
 import { warnBrowserFailure } from '@/lib/browser-failure';
-
-function createIdempotencyKey(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID();
-  }
-  return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
-}
+import { createIdempotencyKey } from '@/lib/idempotency-key';
 
 export function useApiKeyEditAndRotate({
   fetchKeysAndQuota,
@@ -70,7 +64,7 @@ export function useApiKeyEditAndRotate({
   const confirmRotate = async (id: string, gracePeriodSeconds: number) => {
     const signature = `${id}:${gracePeriodSeconds}`;
     if (!rotateIdempotencyRef.current || rotateIdempotencyRef.current.signature !== signature) {
-      rotateIdempotencyRef.current = { signature, key: createIdempotencyKey() };
+      rotateIdempotencyRef.current = { signature, key: createIdempotencyKey('idem') };
     }
     const idempotencyKey = rotateIdempotencyRef.current.key;
     setRotatePending(true);

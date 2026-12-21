@@ -13,6 +13,7 @@ import { serverRefusal } from '../../conversion-failure';
 import { sanitizeDownloadLeafFilename } from '../../download-filename';
 import { resolveConversionTier, TierResolution, EdgeCapabilities } from '../tier-router';
 import { CONVERSION_WARNINGS_HEADER, parseConversionWarningsHeader } from '../../api/conversion-warnings';
+import { createIdempotencyKey } from '../../idempotency-key';
 
 /**
  * Custom error thrown when client-edge execution is strictly mandated but unavailable.
@@ -93,10 +94,7 @@ const FALLBACK_BASE_DELAY_MS = 400;
 const FALLBACK_MAX_DELAY_MS = 10_000;
 
 function createFallbackIdempotencyKey(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID();
-  }
-  return `conv_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+  return createIdempotencyKey('conv');
 }
 
 function parseRetryDelayMs(headerValue: string | null | undefined, attempt: number): number {

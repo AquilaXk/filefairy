@@ -44,9 +44,11 @@ const OPC_RELS_NS = 'http://schemas.openxmlformats.org/package/2006/relationship
 const FIXED_REP_REL = 'http://schemas.microsoft.com/xps/2005/06/fixedrepresentation';
 const REQUIRED_RESOURCE_REL = 'http://schemas.microsoft.com/xps/2005/06/required-resource';
 const CORE_PROPS_REL = 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties';
-const DWFX_DOC_SEQ_REL = 'http://schemas.autodesk.com/dwfx/2007/relationships/documentsequence';
-const DWFX_DOC_REL = 'http://schemas.autodesk.com/dwfx/2007/relationships/document';
-const DWFX_DOC_SEQ_NS = 'http://schemas.dwf.autodesk.com/dwfx/2006/11';
+// DWFx package relationship types and XML namespace identifiers defined by the format specs. These are opaque identifiers,
+// never fetched over the network; switching http:// to https:// changes the identifier and breaks DWFx readers.
+const DWFX_DOC_SEQ_REL = 'http://schemas.autodesk.com/dwfx/2007/relationships/documentsequence'; // NOSONAR
+const DWFX_DOC_REL = 'http://schemas.autodesk.com/dwfx/2007/relationships/document'; // NOSONAR
+const DWFX_DOC_SEQ_NS = 'http://schemas.dwf.autodesk.com/dwfx/2006/11'; // NOSONAR
 const DWFX_DOC_SEQ_CONTENT_TYPE = 'application/vnd.adsk-package.dwfx-dwfdocumentsequence+xml';
 const EPLOT_INTERFACE_ID = '715941D4-1AC2-4545-8185-BC40E053B551';
 const FONT_CONTENT_TYPE = 'application/vnd.ms-package.obfuscated-opentype';

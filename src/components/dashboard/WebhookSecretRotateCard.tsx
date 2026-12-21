@@ -5,6 +5,7 @@ import { Check, Copy, Loader2, RotateCw, X } from 'lucide-react';
 import { useFormatter, useTranslations } from '#intl';
 import type { ApiKey } from '@/lib/api-keys/types';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { createIdempotencyKey } from '@/lib/idempotency-key';
 import { useDashboardErrorWording } from '../i18n/error-wording';
 
 const GRACE_CHOICES: ReadonlyArray<{ seconds: number; key: 'oneHour' | 'oneDay' | 'sevenDays' }> = [
@@ -52,10 +53,7 @@ export function WebhookSecretRotateCard({ apiKeys = [] }: Readonly<{ apiKeys?: A
         : { endpointId: endpointId.trim(), graceSeconds };
     const signature = JSON.stringify(payload);
     if (!idempotencyRef.current || idempotencyRef.current.signature !== signature) {
-      const key =
-        typeof globalThis.crypto?.randomUUID === 'function'
-          ? globalThis.crypto.randomUUID()
-          : `idem_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+      const key = createIdempotencyKey('idem');
       idempotencyRef.current = { signature, key };
     }
     const idempotencyKey = idempotencyRef.current.key;

@@ -8,6 +8,7 @@ import { useViewerAccount } from '@/hooks/useViewerPlan';
 import { PACKAGE_SIZES, SUBSCRIPTION_SIZES, type PackageSize, type Product, type SubscriptionSize } from '@/lib/billing/credits';
 import type { PublicBillingConfig } from '@/lib/billing/types';
 import { PLAN_CONCURRENCY, PLAN_MAX_FILE_BYTES, PLAN_PROCESSING_MINUTES } from '@/lib/plan-limits';
+import { createIdempotencyKey } from '@/lib/idempotency-key';
 import { refreshViewerPlan } from '@/lib/viewer-plan';
 import { useBillingErrorWording } from '../i18n/error-wording';
 import { useFormatBytes } from '../i18n/format';
@@ -108,10 +109,7 @@ function PriceLines({ price, credits, once }: Readonly<{ price: PlanPrice | unde
 }
 
 function generateIdempotencyKey(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID();
-  }
-  return `ck_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+  return createIdempotencyKey('ck');
 }
 
 interface CheckoutCoordinator {
