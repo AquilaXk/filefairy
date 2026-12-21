@@ -15,6 +15,9 @@
 # page, a converter, the API docs, the legal text and pricing in both languages and requires one canonical URL and hreflang alternates,
 # x-default included, as absolute URLs on the origin the container was given (BOOT_ORIGIN): the pages render per request (entry 370), so
 # the build no longer holds them.
+# The published loopback port has no reverse proxy in front, so the container declares direct exposure with TRUSTED_PROXIES=none:
+# without a declared trust mode the production edge answers API requests with 503, and /api/keys must answer 401. Forwarding headers
+# are never trusted and the production compose file keeps its own pinned proxy list.
 # Docker picks a free port on the loopback address, so the check never collides with another server on the runner.
 set -euo pipefail
 
@@ -48,6 +51,7 @@ docker run --detach --name "$NAME" \
   --env WEB_EXECUTION_MODE=hybrid \
   --env APP_URL=http://127.0.0.1:3000 \
   --env "APP_ORIGIN=$BOOT_ORIGIN" \
+  --env TRUSTED_PROXIES=none \
   --env STORAGE_DRIVER=local \
   --env EASYCONVERT_STORAGE_DIR=/shared/storage \
   --env STRICT_SANDBOX=true \

@@ -1398,6 +1398,11 @@ printf '{"config":{"Labels":{"org.opencontainers.image.revision":"%s"}}}\\n' "${
     expect(webService.security_opt?.some((option) => option.startsWith('seccomp='))).toBe(false);
     expect(boot).not.toContain('seccomp-worker.json');
     expect(boot).toContain('--env WEB_EXECUTION_MODE=hybrid');
+    // The boot container is published on loopback with no proxy in front, so it must declare direct exposure itself: without a
+    // trust mode production refuses API requests with 503, while the production compose file keeps its own pinned proxy list.
+    expect(boot).toMatch(/^\s+--env TRUSTED_PROXIES=none \\$/m);
+    expect(boot).not.toMatch(/TRUSTED_PROXIES=[^\s]*(?:0\.0\.0\.0\/0|::\/0)/);
+    expect(webService.environment?.TRUSTED_PROXIES).toBe('127.0.0.1/32,172.30.240.1/32');
     for (const mount of ['/tmp', '/home/easyconvert', '/app/.next/cache']) {
       expect(boot, mount).toMatch(new RegExp(`--tmpfs ${mount.replaceAll('/', '\\/').replaceAll('.', '\\.')}:[^ ]*\\bnoexec\\b`));
     }

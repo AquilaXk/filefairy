@@ -149,6 +149,7 @@ describe('the built server answers a path the site does not offer with 404 and a
     ['the dashboard redirect before streaming named another page', { answers: { '/dashboard/api-keys': 307 }, locations: { '/dashboard/api-keys': '/dashboard' } }, '/dashboard/api-keys'],
     ['the API keys route answered 200 instead of 401', { answers: { '/api/keys': 200 } }, '/api/keys'],
     ['the API keys route redirected instead of 401', { answers: { '/api/keys': 307 } }, '/api/keys'],
+    ['the API keys route answered 503 because the trust mode was unset', { answers: { '/api/keys': 503 } }, '/api/keys'],
   ] as const)('fails %s and names the path', async (_label, faults, named) => {
     const result = await check(await serve(faults));
     expect(result.status).toBe(1);
