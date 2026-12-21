@@ -6,10 +6,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFormatByExtension } from '../../src/lib/registry';
+import { getAllFormats, getFormatByExtension } from '../../src/lib/registry';
+import { ensureSample, type RemoteManifest, type RemoteSample } from '../corpora';
 import type { DiversityAxis, DiversityExpectation, DiversityManifest } from '../corpus/diversity';
 import { ToolRunError } from '../errors';
 import { ensureCached } from '../realworld/fetch';
+import { remoteFormatOf } from '../realworld/format-coverage';
 import { runTool } from '../tools';
 import type { CorpusFile, CorpusManifest } from '../realworld/manifest';
 import { MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES, type ProbeMode } from './config';
@@ -24,8 +26,9 @@ const NOT_A_SAMPLE = /(truth|reference-decoded|manifest|provenance)/i;
 export interface SampleCandidate extends SampleRef {
   format: string;
   emptyInput: boolean;
-  /** The corpus file to fetch, or the path of the fixture. */
+  /** The real-world corpus file to fetch, remote benchmark sample to fetch, or path of the committed fixture. */
   corpus?: CorpusFile;
+  remote?: RemoteSample;
   path?: string;
 }
 
@@ -93,13 +96,28 @@ export function corpusCandidates(manifest: CorpusManifest): SampleCandidate[] {
   return manifest.files.map((file) => ({ id: file.id, origin: 'corpus', bytes: file.size, format: file.format, emptyInput: file.emptyInput === true, corpus: file }));
 }
 
+/** Pinned public samples from bench/corpus/remote-manifest.json whose format is a registry format (e.g. DGN). */
+export function remoteManifestCandidates(manifest: RemoteManifest): SampleCandidate[] {
+  const known = new Set(getAllFormats().map((def) => def.id));
+  const found: SampleCandidate[] = [];
+  for (const sample of manifest.samples) {
+    const format = remoteFormatOf(sample, known);
+    if (format === null) continue;
+    found.push({ id: sample.id, origin: 'corpus', bytes: sample.bytes, format, emptyInput: false, remote: sample });
+  }
+  return found;
+}
+
 /** A minimised fuzzer test case: real, but a file nobody would convert, so it is used only when nothing better of the format exists. */
 const FUZZER_CASE = /fuzz|minimi[sz]ed/i;
+/** Fallback rank offset for remote-manifest samples so they never displace real-world corpus files or committed fixtures. */
+const REMOTE_FALLBACK_OFFSET = 8;
 
-/** Rank of a candidate, lower first: a corpus file of a representative size, then a fixture of one, then fuzzer cases, then files under a kilobyte. */
+/** Rank of a candidate, lower first: real-world corpus or committed fixture (representative size, then fuzzer, then <1 KB), then pinned remote-manifest fallbacks. */
 function rank(candidate: SampleCandidate): number {
   const representative = candidate.bytes >= MIN_REPRESENTATIVE_BYTES;
-  return (representative ? 0 : 4) + (FUZZER_CASE.test(candidate.id) ? 2 : 0) + (candidate.origin === 'fixture' ? 1 : 0);
+  const base = (representative ? 0 : 4) + (FUZZER_CASE.test(candidate.id) ? 2 : 0) + (candidate.origin === 'fixture' ? 1 : 0);
+  return candidate.remote !== undefined ? REMOTE_FALLBACK_OFFSET + base : base;
 }
 
 /** The candidates of every format that fit `mode`'s size cap, best first: not empty, better rank, then smaller. */
@@ -123,6 +141,8 @@ export interface LoadedSample {
 
 export interface SampleLoaderOptions {
   cacheDir: string;
+  /** Optional cache directory for bench/corpus/remote-manifest.json samples (defaults to `<cacheDir>/remote`). */
+  remoteCacheDir?: string;
   /** How many candidates of a format are tried before the format counts as unreachable. */
   attempts: number;
   /** Why a read file does not suit the pairs it is loaded for (a video with no sound for an audio target), or null when it does. */
@@ -156,7 +176,12 @@ export async function loadSample(candidates: readonly SampleCandidate[], options
     if (unavailable.length >= options.attempts || unsuitable.length >= MAX_UNSUITABLE_CANDIDATES) break;
     let file: string;
     try {
-      file = candidate.corpus !== undefined ? await ensureCached(candidate.corpus, options.cacheDir) : candidate.path!;
+      file =
+        candidate.corpus !== undefined
+          ? await ensureCached(candidate.corpus, options.cacheDir)
+          : candidate.remote !== undefined
+            ? await ensureSample(candidate.remote, { cacheDir: options.remoteCacheDir ?? path.join(options.cacheDir, 'remote') })
+            : candidate.path!;
       fs.accessSync(file, fs.constants.R_OK);
     } catch (error) {
       unavailable.push({ file: candidate.id, reason: error instanceof Error ? error.message : String(error) });

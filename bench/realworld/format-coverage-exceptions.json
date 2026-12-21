@@ -81,9 +81,9 @@
       ]
     },
     "cavs": {
-      "reason": "Chinese AVS streams are published only inside MPEG program streams (FATE cavs.mpg), not as files with the .cavs extension.",
+      "reason": "One Chinese AVS sample is pinned (FATE cavs.mpg, an MPEG-PS stream with progressive AVS1-P2 JiZhun video and MP2 audio); the other FATE cavs/ bitstreams use AVS+ or field-coded profiles that FFmpeg's cavs decoder cannot decode cleanly to frames, so the corpus has one sample rather than three.",
       "searched": [
-        "FFmpeg FATE suite (cavs/ directory)",
+        "FFmpeg FATE suite (cavs/ directory: cavs.mpg pinned; field-coded and AVS+ .avs streams fail to decode to frames in FFmpeg cavs)",
         "file lists of Tika, VLC and mpv test data at pinned commits"
       ]
     },
@@ -151,10 +151,10 @@
       ]
     },
     "spx": {
-      "reason": "Speex streams are published wrapped in Ogg and named .ogg; no collection searched holds a file with the .spx extension.",
+      "reason": "The only public .spx file found (samples.ffmpeg.org A-codecs/speex/talk109-q5.spx) is a 27-minute talk (5.9 MB) that decodes to a 149 MB WAV, exceeding the 64 MiB response limit; other Speex streams in open test suites are wrapped as .ogg, so a short golden fixture covers the conversion path instead.",
       "searched": [
-        "xiph/speex repository file list at a pinned commit",
-        "FFmpeg FATE suite and samples.ffmpeg.org ogg listing",
+        "xiph/speex repository file list at a pinned commit and speex.org/samples (WAV only)",
+        "FFmpeg FATE suite and samples.ffmpeg.org A-codecs/speex listing (talk109-q5.spx is 27 minutes / 149 MB PCM)",
         "file lists of Tika, KDE KFileMetaData, VLC and mpv test data at pinned commits"
       ]
     },

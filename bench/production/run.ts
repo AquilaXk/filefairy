@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ArgumentError, commit, EXIT_ERROR, EXIT_GATE, EXIT_PASS, flag } from '../realworld/cli';
+import { readRemoteManifest } from '../corpora';
 import { readDiversityManifest } from '../corpus/diversity';
 import { readManifest } from '../realworld/manifest';
 import { REPORT_SCHEMA } from './config';
@@ -25,7 +26,7 @@ import { ProbeClient, readApiKey } from './client';
 import { type Baseline, emptyBaseline, evaluateGate, parseBaseline, updateBaseline } from './gate';
 import { runProbe } from './probe';
 import { renderMarkdown } from './report';
-import { corpusCandidates, diversityCandidates, fixtureCandidates } from './samples';
+import { corpusCandidates, diversityCandidates, fixtureCandidates, remoteManifestCandidates } from './samples';
 import type { RunReport } from './types';
 import { missingTools, resolveTools } from './validate';
 
@@ -57,7 +58,7 @@ async function runCommand(args: string[]): Promise<number> {
     if (strict) throw new ArgumentError(`--strict-tools: ${missing.join(', ')} not installed`);
     console.warn(`warning: not installed, so these checks are skipped: ${missing.join(', ')}`);
   }
-  const candidates = [...corpusCandidates(readManifest()), ...fixtureCandidates()];
+  const candidates = [...corpusCandidates(readManifest()), ...remoteManifestCandidates(readRemoteManifest()), ...fixtureCandidates()];
   const diversity = options.includeDiversity === true ? diversityCandidates(readDiversityManifest()) : undefined;
   const report = await runProbe(options, { client: new ProbeClient(baseUrl, apiKey), tools, candidates, diversity, commit: commit(), log: (line) => console.log(line) });
   const baseline = readBaselineFile(baselineFile);

@@ -6,11 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { getAvailableTargetFormats, getFormatByExtension } from '../src/lib/registry';
+import { readRemoteManifest } from '../bench/corpora';
 import { readManifest } from '../bench/realworld/manifest';
 import { parseCommand } from '../bench/production/args';
 import { DAILY_MAX_PAIRS, DAILY_MIN_PAIRS, MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES } from '../bench/production/config';
 import { DAILY_PAIRS, dailyPairList } from '../bench/production/pairs';
-import { corpusCandidates, fixtureCandidates, formatOfName, indexCandidates, loadSample, type SampleCandidate } from '../bench/production/samples';
+import { corpusCandidates, fixtureCandidates, formatOfName, indexCandidates, loadSample, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
 import { advertisedPairs, CatalogueError, familyOf, parseCatalogue, parsePairList, selectPairs, splitPair } from '../bench/production/select';
 
 /** Pair selection, sample choice and the command line of the production probe. */
@@ -133,8 +134,49 @@ describe('the choice of sample', () => {
   it('finds committed files for formats the corpus lacks, and never a test measurement', () => {
     const fixtures = fixtureCandidates();
     const formats = new Set(fixtures.map((fixture) => fixture.format));
-    for (const format of ['epub', 'svg', 'ttf', 'flac', 'dxf']) expect(formats.has(format), format).toBe(true);
-    expect(fixtures.some((fixture) => /truth|reference-decoded|manifest/i.test(fixture.id))).toBe(false);
+    for (const format of ['epub', 'svg', 'ttf', 'flac', 'dxf', 'pcd', 'azw4', 'spx', 'bin']) expect(formats.has(format), format).toBe(true);
+    expect(fixtures.some((fixture) => /truth|reference-decoded|manifest|provenance/i.test(fixture.id))).toBe(false);
+  });
+
+  it('includes pinned remote-manifest samples (such as DGN) strictly as fallbacks after real-world corpus files and committed fixtures', () => {
+    const remote = remoteManifestCandidates(readRemoteManifest());
+    const dgn = remote.filter((entry) => entry.format === 'dgn');
+    expect(dgn.map((entry) => entry.id)).toEqual(expect.arrayContaining(['dgn-gdal-smalltest.dgn', 'dgn-gdal-test_dgnv8.dgn']));
+    const ordered = indexCandidates(
+      [
+        candidate('tiny-fixture', MIN_REPRESENTATIVE_BYTES - 1, { origin: 'fixture' }),
+        candidate('fixture-doc', 1500, { origin: 'fixture' }),
+        candidate('remote-doc', 1600, { remote: dgn[0].remote }),
+        candidate('realworld-doc', 2500, { corpus: { id: 'realworld-doc', source: 's', origin: { kind: 'file', url: 'https://example.org/a.docx' }, format: 'docx', size: 2500, sha256: '0'.repeat(64) } }),
+      ],
+      'daily'
+    ).get('docx')!;
+    expect(ordered.map((entry) => entry.id)).toEqual(['realworld-doc', 'fixture-doc', 'tiny-fixture', 'remote-doc']);
+  });
+
+  it('never displaces the top sample of any format already covered by the real-world corpus or committed fixtures', () => {
+    const existing = [...corpusCandidates(readManifest()), ...fixtureCandidates()];
+    const withRemote = [...existing, ...remoteManifestCandidates(readRemoteManifest())];
+    for (const mode of ['daily', 'weekly'] as const) {
+      const before = indexCandidates(existing, mode);
+      const after = indexCandidates(withRemote, mode);
+      for (const [format, list] of before) {
+        expect(after.get(format)?.[0]?.id, `${mode} sample for ${format}`).toBe(list[0].id);
+      }
+    }
+  });
+
+  it('resolves representative samples within the weekly and daily caps for cavs, dgn, pcd, azw4, spx and bin', () => {
+    const all = [...corpusCandidates(readManifest()), ...remoteManifestCandidates(readRemoteManifest()), ...fixtureCandidates()];
+    for (const mode of ['daily', 'weekly'] as const) {
+      const index = indexCandidates(all, mode);
+      for (const format of ['cavs', 'dgn', 'pcd', 'azw4', 'spx', 'bin'] as const) {
+        const best = index.get(format)?.[0];
+        expect(best, `${mode} sample for ${format}`).toBeDefined();
+        expect(best!.bytes, `${format} representative bytes`).toBeGreaterThanOrEqual(MIN_REPRESENTATIVE_BYTES);
+        expect(best!.bytes, `${format} within ${mode} cap`).toBeLessThanOrEqual(MAX_SAMPLE_BYTES[mode]);
+      }
+    }
   });
 });
 
@@ -174,6 +216,34 @@ describe('loading a sample', () => {
       const changed = await loadSample([corpus('corpus-2', sha256)], { cacheDir: dir, attempts: 1 });
       expect(changed.sample).toBeNull();
       expect(changed.unavailable).toEqual([{ file: 'corpus-2', reason: expect.stringContaining('manifest says') }]);
+
+      const defaultRemotePath = path.join(dir, 'remote', 'cad', sha256);
+      fs.mkdirSync(path.dirname(defaultRemotePath), { recursive: true });
+      fs.writeFileSync(defaultRemotePath, bytes);
+      const remoteCandidate = (id: string, digest: string, size: number = bytes.length): SampleCandidate => ({
+        id,
+        origin: 'corpus',
+        bytes: size,
+        format: 'dgn',
+        emptyInput: false,
+        remote: {
+          id,
+          family: 'cad',
+          class: 'dgn-v7',
+          set: 'gdal-dgn-test-data',
+          description: 'Test remote DGN fixture',
+          licence: 'MIT',
+          origin: { kind: 'file', url },
+          bytes: size,
+          sha256: digest,
+          meta: { format: 'dgn' },
+        },
+      });
+      expect((await loadSample([remoteCandidate('remote-1.dgn', sha256)], { cacheDir: dir, attempts: 1 })).sample?.file).toBe(defaultRemotePath);
+
+      const remoteChanged = await loadSample([remoteCandidate('remote-2.dgn', 'f'.repeat(64), 'other bytes entirely'.length)], { cacheDir: dir, attempts: 1 });
+      expect(remoteChanged.sample).toBeNull();
+      expect(remoteChanged.unavailable).toEqual([{ file: 'remote-2.dgn', reason: expect.stringContaining('the manifest pins') }]);
     } finally {
       server.close();
     }
