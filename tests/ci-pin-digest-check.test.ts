@@ -280,4 +280,41 @@ jobs:
     expect(res.stderr).toContain('job checks service redis: image must be pinned by @sha256 digest');
     expect(res.stderr).toContain('job realworld-gate: timeout-minutes must be an integer from 1 to 10');
   });
+
+  it('rejects setup-node caching or missing package-manager-cache: false in tag-triggered publishing workflows', () => {
+    const dir = makeMinimalValidRepo({
+      '.github/workflows/publish-demo.yml': `name: Publish Demo
+on:
+  push:
+    tags:
+      - "sdk-v*"
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Setup with npm cache
+        uses: actions/setup-node@${GOOD_SHA1} # v4.4.0
+        with:
+          node-version: "24"
+          cache: "npm"
+      - name: Setup omitting package-manager-cache
+        uses: actions/setup-node@${GOOD_SHA1} # v4.4.0
+        with:
+          node-version: "24"
+      - name: Setup safe
+        uses: actions/setup-node@${GOOD_SHA1} # v4.4.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+`,
+    });
+    const res = spawnSync(process.execPath, [WORKFLOW_CHECK, '--root', dir], { encoding: 'utf8' });
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('Setup with npm cache): actions/setup-node must not enable cache in a publishing workflow');
+    expect(res.stderr).toContain('Setup with npm cache): actions/setup-node must set package-manager-cache: false in a publishing workflow');
+    expect(res.stderr).toContain('Setup omitting package-manager-cache): actions/setup-node must set package-manager-cache: false in a publishing workflow');
+    expect(res.stderr).not.toContain('Setup safe');
+  });
 });

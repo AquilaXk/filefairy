@@ -59,6 +59,7 @@ const regressionText = read(path.join(WORKFLOWS, 'regression-corpus.yml'));
 const uptimeText = read(path.join(WORKFLOWS, 'uptime.yml'));
 const docsText = read(path.join(WORKFLOWS, 'deploy-docs.yml'));
 const probeText = read(path.join(WORKFLOWS, 'production-probe.yml'));
+const publishSdkText = read(path.join(WORKFLOWS, 'publish-sdk.yml'));
 const rerunText = read(path.join(WORKFLOWS, 'rerun-unacquired.yml'));
 const setupText = read(SETUP_ACTION);
 const TEST_SAMPLES_ACTION = './.github/actions/test-samples';
@@ -75,6 +76,7 @@ const regression = parse(regressionText) as Workflow;
 const uptimeWorkflow = parse(uptimeText) as Workflow;
 const docsWorkflow = parse(docsText) as Workflow & { on: { push: { branches: string[]; paths: string[] } } };
 const probeWorkflow = parse(probeText) as Workflow;
+const publishSdkWorkflow = parse(publishSdkText) as Workflow;
 const rerunWorkflow = parse(rerunText) as Workflow;
 const setup = parse(setupText) as { inputs?: Record<string, { default?: string; required?: boolean }>; runs: { steps: Step[] } };
 
@@ -118,6 +120,7 @@ describe.each([
   ['ci.yml', ci, MAX_JOB_TIMEOUT_MINUTES],
   ['e2e-browser.yml', e2e, MAX_JOB_TIMEOUT_MINUTES],
   ['nightly.yml', nightly, MAX_JOB_TIMEOUT_MINUTES],
+  ['publish-sdk.yml', publishSdkWorkflow, MAX_JOB_TIMEOUT_MINUTES],
   ['regression-corpus.yml', regression, MAX_REGRESSION_JOB_TIMEOUT_MINUTES],
   ['rerun-unacquired.yml', rerunWorkflow, MAX_JOB_TIMEOUT_MINUTES],
 ])('jobs of %s', (_name, workflow, maxTimeoutMinutes) => {
@@ -672,6 +675,7 @@ describe('third-party actions', () => {
     ...stepsOf(uptimeWorkflow).map(({ job, step }) => ({ where: `uptime.yml ${job}`, uses: step.uses })),
     ...stepsOf(docsWorkflow).map(({ job, step }) => ({ where: `deploy-docs.yml ${job}`, uses: step.uses })),
     ...stepsOf(probeWorkflow).map(({ job, step }) => ({ where: `production-probe.yml ${job}`, uses: step.uses })),
+    ...stepsOf(publishSdkWorkflow).map(({ job, step }) => ({ where: `publish-sdk.yml ${job}`, uses: step.uses })),
     ...stepsOf(rerunWorkflow).map(({ job, step }) => ({ where: `rerun-unacquired.yml ${job}`, uses: step.uses })),
     ...setup.runs.steps.map((step) => ({ where: 'ci-setup', uses: step.uses })),
   ].filter((entry): entry is { where: string; uses: string } => typeof entry.uses === 'string' && !entry.uses.startsWith('./'));
@@ -686,7 +690,7 @@ describe('third-party actions', () => {
   });
 
   it('carry the version they pin in a comment', () => {
-    for (const text of [ciText, e2eText, nightlyText, regressionText, uptimeText, docsText, probeText, rerunText, setupText]) {
+    for (const text of [ciText, e2eText, nightlyText, regressionText, uptimeText, docsText, probeText, publishSdkText, rerunText, setupText]) {
       const pinned = text.split('\n').map((line) => line.trim().replace(/^- /, '')).filter((line) => line.startsWith('uses:') && !line.startsWith('uses: ./'));
       expect(pinned.length).toBeGreaterThan(0);
       for (const line of pinned) expect(line).toMatch(SHA_PINNED_COMMENT);
@@ -704,9 +708,33 @@ describe('the runner image of every workflow job', () => {
       return Object.entries(workflow.jobs).map(([id, job]) => ({ where: `${file} ${id}`, job }));
     });
 
-  it('reads every job of every workflow file: 42 on a runner and 3 that call a reusable workflow', () => {
-    expect(jobs).toHaveLength(45);
-    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(42);
+  const EXPECTED_JOBS_PER_WORKFLOW: Record<string, { runner: number; reusable: number }> = {
+    'ci.yml': { runner: 11, reusable: 1 },
+    'deploy-docs.yml': { runner: 2, reusable: 0 },
+    'deploy-oci.yml': { runner: 6, reusable: 0 },
+    'e2e-browser.yml': { runner: 1, reusable: 0 },
+    'nightly.yml': { runner: 12, reusable: 1 },
+    'production-probe.yml': { runner: 1, reusable: 0 },
+    'publish-sdk.yml': { runner: 4, reusable: 0 },
+    'regression-corpus.yml': { runner: 3, reusable: 1 },
+    'rerun-unacquired.yml': { runner: 1, reusable: 0 },
+    'restore-drill.yml': { runner: 1, reusable: 0 },
+    'sharp-libvips.yml': { runner: 1, reusable: 0 },
+    'soak-test.yml': { runner: 2, reusable: 0 },
+    'uptime.yml': { runner: 1, reusable: 0 },
+  };
+
+  it('reads every job of every workflow file: 46 on a runner and 3 that call a reusable workflow', () => {
+    const actualByFile: Record<string, { runner: number; reusable: number }> = {};
+    for (const { where, job } of jobs) {
+      const file = where.split(' ')[0];
+      actualByFile[file] ??= { runner: 0, reusable: 0 };
+      if (job['runs-on'] !== undefined) actualByFile[file].runner += 1;
+      if (job.uses !== undefined) actualByFile[file].reusable += 1;
+    }
+    expect(actualByFile).toEqual(EXPECTED_JOBS_PER_WORKFLOW);
+    expect(jobs).toHaveLength(49);
+    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(46);
     expect(jobs.filter(({ job }) => job.uses !== undefined)).toHaveLength(3);
   });
 
@@ -1427,5 +1455,21 @@ describe('the browser E2E workflow triggers', () => {
     );
     expect(scheduleTrigger).toEqual([{ cron: '47 4 * * *' }]);
     expect('workflow_dispatch' in e2e.on).toBe(true);
+  });
+});
+
+describe('the SDK publish workflow', () => {
+  it('starts with empty permissions and runs the four expected publish pipeline jobs', () => {
+    expect(publishSdkWorkflow.permissions).toEqual({});
+    expect(Object.keys(publishSdkWorkflow.jobs)).toEqual(['verify-and-build', 'publish-npm-ts', 'publish-npm-cli', 'publish-pypi']);
+  });
+
+  it('disables setup-node caching on every Node.js job to prevent cache poisoning in tag-triggered publishing', () => {
+    const setupNodeSteps = stepsOf(publishSdkWorkflow).filter(({ step }) => String(step.uses ?? '').startsWith('actions/setup-node@'));
+    expect(setupNodeSteps).toHaveLength(3);
+    for (const { job, step } of setupNodeSteps) {
+      expect(step.with?.cache, `${job}: cache must not be enabled`).toBeUndefined();
+      expect(step.with?.['package-manager-cache'], `${job}: package-manager-cache must be false`).toBe(false);
+    }
   });
 });

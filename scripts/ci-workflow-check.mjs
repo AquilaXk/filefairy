@@ -209,6 +209,34 @@ function checkRunner(file, job, name, errors) {
   }
 }
 
+function hasReleaseTrigger(triggers) {
+  if (!isMapping(triggers)) return triggers === 'release' || (Array.isArray(triggers) && triggers.includes('release'));
+  if ('release' in triggers) return true;
+  if (!isMapping(triggers.push)) return false;
+  if (triggers.push.tags !== undefined || triggers.push['tags-ignore'] !== undefined) return true;
+  const branches = triggers.push.branches;
+  return Array.isArray(branches) && branches.some((branch) => String(branch).toLowerCase().includes('release'));
+}
+
+function checkPublishSetupNodeCache(file, jobName, steps, isReleaseWorkflow, errors) {
+  if (!Array.isArray(steps)) return;
+  const publishesArtifacts =
+    isReleaseWorkflow ||
+    steps.some((step) => isMapping(step) && typeof step.uses === 'string' && step.uses.startsWith('pypa/gh-action-pypi-publish@'));
+  if (!publishesArtifacts) return;
+  steps.forEach((step, index) => {
+    if (!isMapping(step) || typeof step.uses !== 'string' || !step.uses.startsWith('actions/setup-node@')) return;
+    const label = `job ${jobName} step ${index + 1}${step.name ? ` (${step.name})` : ''}`;
+    const withMap = isMapping(step.with) ? step.with : {};
+    if (withMap.cache !== undefined && withMap.cache !== false && withMap.cache !== '') {
+      errors.push(`${file}: ${label}: actions/setup-node must not enable cache in a publishing workflow`);
+    }
+    if (withMap['package-manager-cache'] !== false) {
+      errors.push(`${file}: ${label}: actions/setup-node must set package-manager-cache: false in a publishing workflow`);
+    }
+  });
+}
+
 function checkWorkflow(root, file, raw, errors) {
   const doc = normalizeWorkflow(raw);
   if (!isMapping(doc)) {
@@ -217,6 +245,7 @@ function checkWorkflow(root, file, raw, errors) {
   }
   if (typeof doc.name !== 'string' || doc.name.trim() === '') errors.push(`${file}: workflow needs a name`);
   checkTriggers(file, doc.on, errors);
+  const isReleaseWorkflow = hasReleaseTrigger(doc.on);
   checkPermissions(file, doc.permissions, 'workflow permissions', errors);
   if (!isMapping(doc.jobs) || Object.keys(doc.jobs).length === 0) {
     errors.push(`${file}: workflow needs a non-empty jobs mapping`);
@@ -258,6 +287,7 @@ function checkWorkflow(root, file, raw, errors) {
       }
     }
     checkSteps(root, file, job.steps, `job ${name}`, errors);
+    checkPublishSetupNodeCache(file, name, job.steps, isReleaseWorkflow, errors);
   }
 }
 
