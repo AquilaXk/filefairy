@@ -260,12 +260,12 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
 
   it('keeps npm and PyPI publish metadata and versions synchronized across sdk/typescript, sdk/cli, and sdk/python', () => {
     const verifyScript = path.join(ROOT, 'scripts', 'verify-sdk-publish.mjs');
-    const okOut = execFileSync(process.execPath, [verifyScript, '--tag', 'refs/tags/sdk-v2.0.0'], {
+    const okOut = execFileSync(process.execPath, [verifyScript, '--tag', 'refs/tags/sdk-v1.0.0'], {
       cwd: ROOT,
       encoding: 'utf8',
     });
     expect(okOut).toContain('verify-sdk-publish: ok');
-    expect(okOut).toContain('version=2.0.0');
+    expect(okOut).toContain('version=1.0.0');
 
     let mismatchExitCode = 0;
     try {
