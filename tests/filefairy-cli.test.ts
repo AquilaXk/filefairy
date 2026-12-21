@@ -67,10 +67,24 @@ describe('FileFairy zero-dependency CLI (sdk/cli)', () => {
     const pkgText = execFileSync(process.execPath, ['-e', `console.log(require('fs').readFileSync('${path.join(CLI_ROOT, 'package.json')}', 'utf8'))`], {
       encoding: 'utf8',
     });
-    const pkg = JSON.parse(pkgText) as { name: string; type: string; dependencies?: Record<string, string> };
+    const pkg = JSON.parse(pkgText) as {
+      name: string;
+      version: string;
+      type: string;
+      files?: string[];
+      publishConfig?: { access?: string; provenance?: boolean; registry?: string };
+      dependencies?: Record<string, string>;
+    };
     expect(pkg.name).toBe('filefairy-cli');
+    expect(pkg.version).toBe('2.0.0');
     expect(pkg.type).toBe('module');
     expect(pkg.dependencies).toBeUndefined();
+    expect(pkg.files).toEqual(expect.arrayContaining(['bin', 'src', 'README.md', 'LICENSE']));
+    expect(pkg.publishConfig).toEqual({
+      access: 'public',
+      provenance: true,
+      registry: 'https://registry.npmjs.org/',
+    });
 
     const helpOut = execFileSync(process.execPath, [path.join(CLI_ROOT, 'bin/filefairy.mjs'), '--help'], {
       encoding: 'utf8',

@@ -19,8 +19,12 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=neutral --packages=external --outfile=dist/index.mjs && node -e \"const fs=require('fs');fs.cpSync('src/generated','dist/generated',{recursive:true});const dts=fs.readFileSync('dist/index.d.ts','utf8').replace(/(from\\s+['\\\"]\\.\\/[^'\\\"]+?)(?<!\\.js)(['\\\"])/g,(_,p,q)=>p+'.js'+q);fs.writeFileSync('dist/index.d.mts',dts);\"",
     "prepublishOnly": "npm run build"
@@ -36,6 +40,20 @@
   ],
   "author": "FileFairy Engineering",
   "license": "Apache-2.0",
+  "homepage": "https://convert.aquilaxk.site",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AquilaXk/filefairy.git",
+    "directory": "sdk/typescript"
+  },
+  "bugs": {
+    "url": "https://github.com/AquilaXk/filefairy/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "registry": "https://registry.npmjs.org/"
+  },
   "dependencies": {
     "openapi-fetch": "0.17.0"
   }
