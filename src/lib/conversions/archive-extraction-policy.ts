@@ -5,7 +5,7 @@ import {
   ConversionFailedError,
   EngineUnavailableError,
   type ArchiveCollisionPolicy,
-} from '../types';
+} from '../conversion-errors';
 import type { ConversionRefusalCode } from '../refusal-codes';
 
 /**

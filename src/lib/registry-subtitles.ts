@@ -1,4 +1,4 @@
-import type { FormatDefinition } from './types';
+import type { FormatDefinition } from './format-definition-types';
 
 /**
  * The subtitle formats of the registry (docs/policy-decisions.md, entry 188): text cues that FFmpeg reads and writes in the

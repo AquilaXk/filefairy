@@ -94,8 +94,13 @@ describe('S3ObjectStorageService.saveObjectFromFile on the local driver', () => 
       releaseCopy = resolve;
     });
     let copyStarted = false;
+    let signalCopyStarted!: () => void;
+    const copyHasStarted = new Promise<void>((resolve) => {
+      signalCopyStarted = resolve;
+    });
     vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (from, to, mode) => {
       copyStarted = true;
+      signalCopyStarted();
       await copy(from, to, mode);
       await copyMayEnd;
     });
@@ -104,21 +109,33 @@ describe('S3ObjectStorageService.saveObjectFromFile on the local driver', () => 
 
     const saving = Promise.resolve(storageProvider.saveObjectFromFile!(KEY, sourcePath, 'application/octet-stream', 'result.bin'));
     let settled = false;
-    void saving.then(() => {
-      settled = true;
-    });
-    let timerFired = false;
-    await new Promise<void>((resolve) =>
-      setTimeout(() => {
-        timerFired = true;
-        resolve();
-      }, 20)
+    void saving.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      }
     );
 
-    expect(copyStarted, 'the copy has begun').toBe(true);
-    expect(timerFired, 'the loop ran during the copy').toBe(true);
-    expect(settled, 'the save waits for the copy').toBe(false);
-    releaseCopy();
+    try {
+      // Wait for the async copy to actually begin (or fail fast if save settles before copying), rather than racing prior I/O against a fixed timer.
+      await Promise.race([copyHasStarted, saving]);
+      expect(copyStarted, 'the copy has begun').toBe(true);
+
+      let timerFired = false;
+      await new Promise<void>((resolve) =>
+        setTimeout(() => {
+          timerFired = true;
+          resolve();
+        }, 20)
+      );
+
+      expect(timerFired, 'the loop ran during the copy').toBe(true);
+      expect(settled, 'the save waits for the copy').toBe(false);
+    } finally {
+      releaseCopy();
+    }
     const stored = await saving;
     expect(fs.readFileSync(stored.filePath!).equals(CONTENT)).toBe(true);
     expect(syncCopy).not.toHaveBeenCalled();

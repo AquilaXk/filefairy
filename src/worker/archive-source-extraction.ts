@@ -10,6 +10,7 @@ import {
 } from '../lib/conversions/archive-extraction-safety';
 import { LINK_TOLERANT_SOURCES, PACKAGE_SOURCES, extractPackagePayload } from '../lib/conversions/archive-package-payload';
 import { extractClassicHfsToDir, isClassicHfsFile } from '../lib/conversions/archive-hfs-reader';
+import { TAR_DEFAULT_MTIME_SECONDS } from '../lib/conversions/archive-tar';
 import { memberNameFor } from '../lib/conversions/archive-stream';
 import { classifyUnpacked } from '../lib/conversions/archive-stream-route';
 import type { WorkerEngineOptions } from './worker-types';
@@ -33,6 +34,40 @@ const COMPRESSED_STREAM_FORMATS = new Set([
   'xz', 'txz', 'tar.xz',
   'lzma', 'z', 'tar.z', 'taz', 'tlz', 'tz',
 ]);
+
+/** Single-stream wrappers whose wire format carries no modification time, so `7z x` assigns extraction wall-clock time. */
+const TIMESTAMPLESS_STREAM_FORMATS = new Set([
+  'bz2', 'bzip2', 'tbz2', 'tar.bz2',
+  'xz', 'txz', 'tar.xz',
+  'lzma', 'tlz', 'z', 'tar.z', 'taz', 'tz',
+]);
+
+/** Gzip stream wrappers whose RFC 1952 header carries a 32-bit MTIME where `0` means no timestamp is stored. */
+const GZIP_STREAM_FORMATS = new Set(['gz', 'gzip', 'tgz', 'tar.gz']);
+const GZIP_HEADER_MIN_BYTES = 8;
+const GZIP_MAGIC_0 = 0x1f;
+const GZIP_MAGIC_1 = 0x8b;
+const GZIP_MTIME_OFFSET = 4;
+const MS_PER_SECOND = 1000;
+
+/** True when the compressed stream carries no modification time, so `7z x` would stamp the unpacked file with wall-clock time. */
+function hasNoStreamMtime(src: string, archivePath: string): boolean {
+  if (TIMESTAMPLESS_STREAM_FORMATS.has(src)) return true;
+  if (!GZIP_STREAM_FORMATS.has(src)) return false;
+  const fd = fs.openSync(archivePath, 'r');
+  try {
+    const header = Buffer.alloc(GZIP_HEADER_MIN_BYTES);
+    const bytesRead = fs.readSync(fd, header, 0, GZIP_HEADER_MIN_BYTES, 0);
+    return (
+      bytesRead === GZIP_HEADER_MIN_BYTES &&
+      header[0] === GZIP_MAGIC_0 &&
+      header[1] === GZIP_MAGIC_1 &&
+      header.readUInt32LE(GZIP_MTIME_OFFSET) === 0
+    );
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 export interface SourceExtraction {
   entryCount: number;
@@ -101,7 +136,7 @@ export async function extractSourceArchive(params: ExtractArchiveParams, src: st
     return { ...extracted, mayBeEmpty: true };
   }
   const tree = await extractArchiveContained(request);
-  if (isWrapper) return unwrapStreamPayload(request, tree, includePatterns);
+  if (isWrapper) return unwrapStreamPayload(request, tree, includePatterns, src);
   return { entryCount: tree.entryCount, skippedLinks: tree.skippedLinks, alternateStreams: tree.alternateStreams };
 }
 
@@ -114,7 +149,12 @@ export async function extractSourceArchive(params: ExtractArchiveParams, src: st
  * name; a selection that leaves nothing leaves an empty tree. The ratio of the tar is measured against the upload. A
  * wrapper that did not unpack to exactly one file is not a shape this route knows, and is refused.
  */
-async function unwrapStreamPayload(request: ContainedExtractionRequest, wrapper: ContainedTree, includePatterns: string[] | undefined): Promise<SourceExtraction> {
+async function unwrapStreamPayload(
+  request: ContainedExtractionRequest,
+  wrapper: ContainedTree,
+  includePatterns: string[] | undefined,
+  src: string
+): Promise<SourceExtraction> {
   if (wrapper.files.length !== 1) {
     throw new UnreadableArchiveError(`The compressed file unpacked to ${wrapper.files.length} files where one was expected.`);
   }
@@ -125,6 +165,10 @@ async function unwrapStreamPayload(request: ContainedExtractionRequest, wrapper:
     if (selected) {
       const member = path.join(path.dirname(payload), memberName);
       if (member !== payload) fs.renameSync(payload, member);
+      if (hasNoStreamMtime(src, request.archivePath)) {
+        const epoch = new Date(TAR_DEFAULT_MTIME_SECONDS * MS_PER_SECOND);
+        fs.utimesSync(member, epoch, epoch);
+      }
     } else {
       fs.rmSync(payload, { force: true });
     }

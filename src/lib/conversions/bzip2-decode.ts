@@ -3,7 +3,7 @@
  * Zero external dependencies, in-memory, bounded-resource and fail-closed on malformed input.
  */
 
-import { CorruptStreamError, DecompressionLimitError } from '../types';
+import { CorruptStreamError, DecompressionLimitError } from '../conversion-errors';
 import { computeBzBlockCrc } from './bzip2-crc';
 
 const BZ_BLOCK_UNIT = 100_000;

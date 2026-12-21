@@ -52,7 +52,7 @@ import {
   InvalidArchivePasswordError as _InvalidArchivePasswordError,
   MissingVolumeError as _MissingVolumeError,
   UnsupportedArchiveMethodError as _UnsupportedArchiveMethodError,
-} from '../../../src/lib/types';
+} from '../../../src/lib/conversion-errors';
 
 // ---------------------------------------------------------------------------------------------
 // Shared archive safety types & collision policy

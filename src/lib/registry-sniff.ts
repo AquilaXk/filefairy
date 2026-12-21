@@ -1,7 +1,7 @@
 /**
  * Fail-closed magic-byte MIME sniffing and format compatibility verification.
  */
-import { FileExtensionSpoofError } from './types';
+import { FileExtensionSpoofError } from './conversion-errors';
 import {
   CFBF_MAGIC,
   COMPOUND_FILE_ONLY_EXTENSIONS,

@@ -27,6 +27,18 @@ export const FEATURE_PACKAGES = [
 
 const PACKAGE_BY_DIR = new Map(FEATURE_PACKAGES.map((spec) => [spec.dir, spec]));
 const FORBIDDEN_DTS_IMPORT = /(?:from\s+['"]\.|import\(\s*['"]\.|\/\/\/\s*<reference|src\/lib\/)/;
+/** App-level subtrees and heavy server/web dependencies that standalone feature packages must never pull into their compile graph. */
+const FORBIDDEN_GRAPH_SEGMENTS = [
+  'src/lib/types.ts',
+  'src/lib/jobs/',
+  'src/lib/queue/',
+  'src/app/',
+  'src/components/',
+  'src/worker/',
+  'node_modules/next/',
+  'node_modules/pdfjs-dist/',
+  'node_modules/ioredis/',
+];
 
 function formatDiagnostics(diagnostics) {
   return diagnostics
@@ -60,6 +72,15 @@ function emitSelfContainedDeclaration(pkgDir, entryAbs, distDir) {
     outDir: distDir,
   };
   const program = ts.createProgram([entryAbs], options);
+  const leakedFiles = program
+    .getSourceFiles()
+    .map((sf) => path.relative(ROOT, sf.fileName).replace(/\\/g, '/'))
+    .filter((rel) => FORBIDDEN_GRAPH_SEGMENTS.some((seg) => rel === seg || rel.includes(seg)));
+  if (leakedFiles.length > 0) {
+    throw new Error(
+      `Standalone package ${path.basename(pkgDir)} pulled forbidden monorepo/app modules into its TypeScript program: ${leakedFiles.slice(0, 5).join(', ')}`
+    );
+  }
   const preEmitDiagnostics = ts.getPreEmitDiagnostics(program);
   if (preEmitDiagnostics.length > 0) {
     throw new Error(`TypeScript check failed:\n${formatDiagnostics(preEmitDiagnostics)}`);

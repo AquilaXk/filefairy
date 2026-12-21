@@ -30,7 +30,7 @@ import {
   MissingVolumeError,
   UnsupportedArchiveMethodError,
   type ArchiveCollisionPolicy,
-} from '../types';
+} from '../conversion-errors';
 import {
   UnsafeArchiveError,
   assertSafeArchiveEntryName,

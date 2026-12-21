@@ -22,7 +22,7 @@
  *
  * Copyright (c) 2017-2026, Daniel Roethlisberger and contributors. All rights reserved.
  */
-import { CorruptStreamError } from '../types';
+import { CorruptStreamError } from '../conversion-errors';
 
 const SHA1_A = 0x67452301;
 const SHA1_B = 0xefcdab89;

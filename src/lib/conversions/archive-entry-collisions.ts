@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { ArchiveEntryCollisionError, type ArchiveCollisionPolicy } from '../types';
+import { ArchiveEntryCollisionError, type ArchiveCollisionPolicy } from '../conversion-errors';
 import type { ArchiveExtractionLimits } from './archive-extraction-policy';
 
 const PATH_SLASH_CHAR_CODE = 0x2f;

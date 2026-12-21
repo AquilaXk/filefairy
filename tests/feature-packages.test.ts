@@ -57,7 +57,7 @@ function makeScratch(prefix: string): string {
   return dir;
 }
 
-function unpackBuiltPackage(spec: PackageSpec): { scratch: string; installedDir: string; packedFiles: string[] } {
+async function unpackBuiltPackage(spec: PackageSpec): Promise<{ scratch: string; installedDir: string; packedFiles: string[] }> {
   const scratch = makeScratch(`ff-pkg-${spec.dir}-`);
   const pkgSrcDir = path.join(PACKAGES_DIR, spec.dir);
   const buildEnv = {
@@ -65,9 +65,9 @@ function unpackBuiltPackage(spec: PackageSpec): { scratch: string; installedDir:
     PATH: `${path.join(ROOT, 'node_modules', '.bin')}${path.delimiter}${process.env.PATH ?? ''}`,
   };
 
-  execFileSync('npm', ['--prefix', pkgSrcDir, 'run', 'build'], { cwd: ROOT, stdio: 'pipe', env: buildEnv });
+  await execFileAsync('npm', ['--prefix', pkgSrcDir, 'run', 'build'], { cwd: ROOT, env: buildEnv });
 
-  const packOut = execFileSync('npm', ['pack', pkgSrcDir, '--pack-destination', scratch], {
+  const { stdout: packOut } = await execFileAsync('npm', ['pack', pkgSrcDir, '--pack-destination', scratch], {
     cwd: ROOT,
     encoding: 'utf8',
     env: buildEnv,
@@ -83,7 +83,7 @@ function unpackBuiltPackage(spec: PackageSpec): { scratch: string; installedDir:
   const tgzPath = path.join(scratch, tgzName);
   const extractStage = path.join(scratch, 'extracted');
   fs.mkdirSync(extractStage, { recursive: true });
-  execFileSync('tar', ['-xzf', tgzPath, '-C', extractStage], { stdio: 'pipe' });
+  await execFileAsync('tar', ['-xzf', tgzPath, '-C', extractStage]);
 
   const installedDir = path.join(scratch, 'node_modules', spec.name);
   fs.mkdirSync(path.dirname(installedDir), { recursive: true });
@@ -92,7 +92,9 @@ function unpackBuiltPackage(spec: PackageSpec): { scratch: string; installedDir:
   if (spec.hasDependencies) {
     fs.symlinkSync(path.join(ROOT, 'node_modules', 'iconv-lite'), path.join(scratch, 'node_modules', 'iconv-lite'));
   }
-  fs.symlinkSync(path.join(ROOT, 'node_modules', '@types'), path.join(scratch, 'node_modules', '@types'));
+  const typesDir = path.join(scratch, 'node_modules', '@types');
+  fs.mkdirSync(typesDir, { recursive: true });
+  fs.symlinkSync(path.join(ROOT, 'node_modules', '@types', 'node'), path.join(typesDir, 'node'));
 
   const packedFiles: string[] = [];
   const walk = (base: string, rel = ''): void => {
@@ -117,7 +119,17 @@ function assertNoLeakedMapsOrLegacyStrings(installedDir: string, packedFiles: st
   }
 }
 
-function typecheckWithoutNodeTypes(scratch: string, pkgName: string, code: string): void {
+async function runTsc(cwd: string): Promise<void> {
+  try {
+    await execFileAsync(TSC_BIN, ['-p', 'tsconfig.json'], { cwd, encoding: 'utf8' });
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string; message?: string };
+    const output = [e.stdout, e.stderr].filter((s) => typeof s === 'string' && s.trim().length > 0).join('\n');
+    throw new Error(output ? `tsc failed in ${cwd}:\n${output}` : e.message ?? String(err));
+  }
+}
+
+async function typecheckWithoutNodeTypes(scratch: string, pkgName: string, code: string): Promise<void> {
   const isolated = makeScratch(`ff-nonode-${pkgName}-`);
   fs.mkdirSync(path.join(isolated, 'node_modules'), { recursive: true });
   fs.symlinkSync(path.join(scratch, 'node_modules', pkgName), path.join(isolated, 'node_modules', pkgName));
@@ -140,7 +152,7 @@ function typecheckWithoutNodeTypes(scratch: string, pkgName: string, code: strin
     'utf8'
   );
   fs.writeFileSync(path.join(isolated, 'index.ts'), code, 'utf8');
-  execFileSync(TSC_BIN, ['-p', 'tsconfig.json'], { cwd: isolated, stdio: 'pipe' });
+  await runTsc(isolated);
 }
 
 function buildMinimalHfsImage(macRomanNameBytes: Buffer, payload: Buffer): Buffer {
@@ -216,34 +228,38 @@ function buildMinimalHfsImage(macRomanNameBytes: Buffer, payload: Buffer): Buffe
   return img;
 }
 
-function typecheckConsumerAndReadme(scratch: string, readmePath: string, consumerCode: string): void {
+async function typecheckConsumerAndReadme(scratch: string, readmePath: string, consumerCode: string): Promise<void> {
   const readme = fs.readFileSync(readmePath, 'utf8');
   const readmeMatch = /```ts\n([\s\S]*?)```/.exec(readme);
   expect(readmeMatch, `${readmePath} must include a \`\`\`ts usage snippet`).not.toBeNull();
 
-  fs.writeFileSync(path.join(scratch, 'consumer.ts'), consumerCode, 'utf8');
-  fs.writeFileSync(path.join(scratch, 'readme-example.ts'), `${readmeMatch![1].trim()}\n`, 'utf8');
-  fs.writeFileSync(
-    path.join(scratch, 'tsconfig.json'),
-    JSON.stringify({
-      compilerOptions: {
-        module: 'NodeNext',
-        moduleResolution: 'NodeNext',
-        target: 'ES2022',
-        strict: true,
-        esModuleInterop: true,
-        noEmit: true,
-        skipLibCheck: false,
-      },
-      include: ['consumer.ts', 'readme-example.ts'],
-    }),
-    'utf8'
-  );
+  const readmeExample = `${readmeMatch![1].trim()}\n`;
+  const tsconfig = JSON.stringify({
+    compilerOptions: {
+      module: 'NodeNext',
+      moduleResolution: 'NodeNext',
+      target: 'ES2022',
+      lib: ['ES2022'],
+      types: ['node'],
+      strict: true,
+      esModuleInterop: true,
+      noEmit: true,
+      skipLibCheck: false,
+    },
+    include: ['consumer.ts', 'readme-example.ts'],
+  });
 
-  for (const consumerType of ['module', 'commonjs'] as const) {
-    fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ name: 'pkg-consumer', type: consumerType }), 'utf8');
-    execFileSync(TSC_BIN, ['-p', 'tsconfig.json'], { cwd: scratch, stdio: 'pipe' });
-  }
+  await Promise.all(
+    (['module', 'commonjs'] as const).map(async (consumerType) => {
+      const checkDir = path.join(scratch, `typecheck-${consumerType}`);
+      fs.mkdirSync(checkDir, { recursive: true });
+      fs.writeFileSync(path.join(checkDir, 'package.json'), JSON.stringify({ name: 'pkg-consumer', type: consumerType }), 'utf8');
+      fs.writeFileSync(path.join(checkDir, 'tsconfig.json'), tsconfig, 'utf8');
+      fs.writeFileSync(path.join(checkDir, 'consumer.ts'), consumerCode, 'utf8');
+      fs.writeFileSync(path.join(checkDir, 'readme-example.ts'), readmeExample, 'utf8');
+      await runTsc(checkDir);
+    })
+  );
 }
 
 describe('standalone feature packages metadata and publish verification', () => {
@@ -278,7 +294,7 @@ describe('standalone feature packages metadata and publish verification', () => 
 describe('filefairy-subtitles packed tarball verification', () => {
   it('packs cleanly with zero dependencies and executes identically in CJS, ESM, and NodeNext TypeScript', async () => {
     const spec = PACKAGES[2];
-    const { scratch, installedDir, packedFiles } = unpackBuiltPackage(spec);
+    const { scratch, installedDir, packedFiles } = await unpackBuiltPackage(spec);
 
     for (const required of spec.requiredFiles) {
       expect(packedFiles, `missing ${required}`).toContain(required);
@@ -323,45 +339,42 @@ describe('filefairy-subtitles packed tarball verification', () => {
       guardFalse: false,
     };
 
-    const { stdout: cjsOut } = await execFileAsync(
-      process.execPath,
-      ['-e', `const api = require('filefairy-subtitles');\n${checkScript}`],
-      { cwd: scratch, encoding: 'utf8' }
-    );
+    const [{ stdout: cjsOut }, { stdout: esmOut }] = await Promise.all([
+      execFileAsync(process.execPath, ['-e', `const api = require('filefairy-subtitles');\n${checkScript}`], {
+        cwd: scratch,
+        encoding: 'utf8',
+      }),
+      execFileAsync(process.execPath, ['--input-type=module', '-e', `import * as api from 'filefairy-subtitles';\n${checkScript}`], {
+        cwd: scratch,
+        encoding: 'utf8',
+      }),
+      typecheckConsumerAndReadme(
+        scratch,
+        path.join(installedDir, 'README.md'),
+        [
+          `import { SUBTITLE_DEFINITIONS, SUBTITLE_FORMATS, countSubtitleCues, hasSubtitleHeader, isSubtitleFormat, isSubtitleHead, type SubtitleFormat } from 'filefairy-subtitles';`,
+          `const fmt: SubtitleFormat = 'srt';`,
+          `const def = SUBTITLE_DEFINITIONS[fmt];`,
+          `const n: number = countSubtitleCues(fmt, '1\\n00:00:01,000 --> 00:00:02,000\\nHi\\n');`,
+          `const ok: boolean = hasSubtitleHeader(fmt, '') && isSubtitleHead(fmt, new Uint8Array(0)) && isSubtitleFormat('vtt');`,
+          `void SUBTITLE_FORMATS; void def.mimeType; void n; void ok;`,
+        ].join('\n')
+      ),
+      typecheckWithoutNodeTypes(
+        scratch,
+        spec.name,
+        `import { isSubtitleHead, countSubtitleCues } from 'filefairy-subtitles';\nvoid isSubtitleHead('vtt', new Uint8Array(0));\nvoid countSubtitleCues('srt', '');\n`
+      ),
+    ]);
     expect(JSON.parse(cjsOut)).toEqual(expected);
-
-    const { stdout: esmOut } = await execFileAsync(
-      process.execPath,
-      ['--input-type=module', '-e', `import * as api from 'filefairy-subtitles';\n${checkScript}`],
-      { cwd: scratch, encoding: 'utf8' }
-    );
     expect(JSON.parse(esmOut)).toEqual(expected);
-
-    typecheckConsumerAndReadme(
-      scratch,
-      path.join(installedDir, 'README.md'),
-      [
-        `import { SUBTITLE_DEFINITIONS, SUBTITLE_FORMATS, countSubtitleCues, hasSubtitleHeader, isSubtitleFormat, isSubtitleHead, type SubtitleFormat } from 'filefairy-subtitles';`,
-        `const fmt: SubtitleFormat = 'srt';`,
-        `const def = SUBTITLE_DEFINITIONS[fmt];`,
-        `const n: number = countSubtitleCues(fmt, '1\\n00:00:01,000 --> 00:00:02,000\\nHi\\n');`,
-        `const ok: boolean = hasSubtitleHeader(fmt, '') && isSubtitleHead(fmt, new Uint8Array(0)) && isSubtitleFormat('vtt');`,
-        `void SUBTITLE_FORMATS; void def.mimeType; void n; void ok;`,
-      ].join('\n')
-    );
-
-    typecheckWithoutNodeTypes(
-      scratch,
-      spec.name,
-      `import { isSubtitleHead, countSubtitleCues } from 'filefairy-subtitles';\nvoid isSubtitleHead('vtt', new Uint8Array(0));\nvoid countSubtitleCues('srt', '');\n`
-    );
   }, 30_000);
 });
 
 describe('filefairy-format-signatures packed tarball verification', () => {
   it('packs cleanly with zero dependencies and executes identically in CJS, ESM, and NodeNext TypeScript', async () => {
     const spec = PACKAGES[1];
-    const { scratch, installedDir, packedFiles } = unpackBuiltPackage(spec);
+    const { scratch, installedDir, packedFiles } = await unpackBuiltPackage(spec);
 
     for (const required of spec.requiredFiles) {
       expect(packedFiles, `missing ${required}`).toContain(required);
@@ -424,55 +437,53 @@ describe('filefairy-format-signatures packed tarball verification', () => {
       emptyErrCode: 'spoofed_file',
     };
 
-    const { stdout: cjsOut } = await execFileAsync(
-      process.execPath,
-      ['-e', `const api = require('filefairy-format-signatures');\n${checkScript}`],
-      { cwd: scratch, encoding: 'utf8' }
-    );
+    const [{ stdout: cjsOut }, { stdout: esmOut }] = await Promise.all([
+      execFileAsync(process.execPath, ['-e', `const api = require('filefairy-format-signatures');\n${checkScript}`], {
+        cwd: scratch,
+        encoding: 'utf8',
+      }),
+      execFileAsync(
+        process.execPath,
+        ['--input-type=module', '-e', `import * as api from 'filefairy-format-signatures';\n${checkScript}`],
+        { cwd: scratch, encoding: 'utf8' }
+      ),
+      typecheckConsumerAndReadme(
+        scratch,
+        path.join(installedDir, 'README.md'),
+        [
+          `import { FileExtensionSpoofError, assertNotSpoofedFile, isFormatCompatibleWithMagicBytes, readCompoundFileRoot, sniffMimeTypeFromMagicBytes, type CompoundFileRoot } from 'filefairy-format-signatures';`,
+          `const buf = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);`,
+          `const mime: string | undefined = sniffMimeTypeFromMagicBytes(buf);`,
+          `const ok: boolean = isFormatCompatibleWithMagicBytes(buf, 'png');`,
+          `const root: CompoundFileRoot = readCompoundFileRoot(buf);`,
+          `assertNotSpoofedFile(buf, 'png', 'a.png');`,
+          `const err = new FileExtensionSpoofError('mismatch');`,
+          `const nodeBuf = Buffer.from(buf);`,
+          `void sniffMimeTypeFromMagicBytes(nodeBuf);`,
+          `void mime; void ok; void root; void err.refusalCode;`,
+        ].join('\n')
+      ),
+      typecheckWithoutNodeTypes(
+        scratch,
+        spec.name,
+        [
+          `import { assertNotSpoofedFile, isFormatCompatibleWithMagicBytes, sniffMimeTypeFromMagicBytes } from 'filefairy-format-signatures';`,
+          `const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);`,
+          `void sniffMimeTypeFromMagicBytes(bytes);`,
+          `void isFormatCompatibleWithMagicBytes(bytes, 'png');`,
+          `assertNotSpoofedFile(bytes, 'png', 'a.png');`,
+        ].join('\n')
+      ),
+    ]);
     expect(JSON.parse(cjsOut)).toEqual(expected);
-
-    const { stdout: esmOut } = await execFileAsync(
-      process.execPath,
-      ['--input-type=module', '-e', `import * as api from 'filefairy-format-signatures';\n${checkScript}`],
-      { cwd: scratch, encoding: 'utf8' }
-    );
     expect(JSON.parse(esmOut)).toEqual(expected);
-
-    typecheckConsumerAndReadme(
-      scratch,
-      path.join(installedDir, 'README.md'),
-      [
-        `import { FileExtensionSpoofError, assertNotSpoofedFile, isFormatCompatibleWithMagicBytes, readCompoundFileRoot, sniffMimeTypeFromMagicBytes, type CompoundFileRoot } from 'filefairy-format-signatures';`,
-        `const buf = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);`,
-        `const mime: string | undefined = sniffMimeTypeFromMagicBytes(buf);`,
-        `const ok: boolean = isFormatCompatibleWithMagicBytes(buf, 'png');`,
-        `const root: CompoundFileRoot = readCompoundFileRoot(buf);`,
-        `assertNotSpoofedFile(buf, 'png', 'a.png');`,
-        `const err = new FileExtensionSpoofError('mismatch');`,
-        `const nodeBuf = Buffer.from(buf);`,
-        `void sniffMimeTypeFromMagicBytes(nodeBuf);`,
-        `void mime; void ok; void root; void err.refusalCode;`,
-      ].join('\n')
-    );
-
-    typecheckWithoutNodeTypes(
-      scratch,
-      spec.name,
-      [
-        `import { assertNotSpoofedFile, isFormatCompatibleWithMagicBytes, sniffMimeTypeFromMagicBytes } from 'filefairy-format-signatures';`,
-        `const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);`,
-        `void sniffMimeTypeFromMagicBytes(bytes);`,
-        `void isFormatCompatibleWithMagicBytes(bytes, 'png');`,
-        `assertNotSpoofedFile(bytes, 'png', 'a.png');`,
-      ].join('\n')
-    );
   }, 30_000);
 });
 
 describe('filefairy-archive packed tarball verification', () => {
   it('packs cleanly with NOTICE and iconv-lite only, and executes identically in CJS, ESM, and NodeNext TypeScript', async () => {
     const spec = PACKAGES[0];
-    const { scratch, installedDir, packedFiles } = unpackBuiltPackage(spec);
+    const { scratch, installedDir, packedFiles } = await unpackBuiltPackage(spec);
 
     for (const required of spec.requiredFiles) {
       expect(packedFiles, `missing ${required}`).toContain(required);
@@ -676,42 +687,41 @@ describe('filefairy-archive packed tarball verification', () => {
       renamed: ['a.txt', 'a-1.txt'],
     };
 
-    const { stdout: cjsOut } = await execFileAsync(
-      process.execPath,
-      ['-e', `const api = require('filefairy-archive');\n${checkScript}`],
-      { cwd: scratch, encoding: 'utf8' }
-    );
+    const [{ stdout: cjsOut }, { stdout: esmOut }] = await Promise.all([
+      execFileAsync(process.execPath, ['-e', `const api = require('filefairy-archive');\n${checkScript}`], {
+        cwd: scratch,
+        encoding: 'utf8',
+      }),
+      execFileAsync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); import * as api from 'filefairy-archive';\n${checkScript}`,
+        ],
+        { cwd: scratch, encoding: 'utf8' }
+      ),
+      typecheckConsumerAndReadme(
+        scratch,
+        path.join(installedDir, 'README.md'),
+        [
+          `import { ARCHIVE_SECURITY_LIMITS, CorruptStreamError, DecompressionLimitError, UnsafeArchiveError, decompressRz, extractAceArchive, extractAlzArchive, extractArcArchive, extractClassicHfsArchive, isAceArchive, isAlzArchive, isArcArchive, isClassicHfsBuffer, readStoredRar4, type ArchiveExtractionLimits, type ExtractedArchiveFile } from 'filefairy-archive';`,
+          `async function check(buf: Buffer): Promise<ExtractedArchiveFile[]> {`,
+          `  const limits: ArchiveExtractionLimits = ARCHIVE_SECURITY_LIMITS;`,
+          `  if (isAceArchive(buf)) return extractAceArchive(buf, { limits });`,
+          `  if (isAlzArchive(buf)) return extractAlzArchive(buf, { limits });`,
+          `  if (isArcArchive(buf)) return extractArcArchive(buf, { limits });`,
+          `  if (isClassicHfsBuffer(buf)) return extractClassicHfsArchive(buf, { limits }).files;`,
+          `  const limitErr = new DecompressionLimitError('over limit');`,
+          `  const status: number = limitErr.status;`,
+          `  void decompressRz; void readStoredRar4; void CorruptStreamError; void UnsafeArchiveError; void status;`,
+          `  return [];`,
+          `}`,
+          `void check;`,
+        ].join('\n')
+      ),
+    ]);
     expect(JSON.parse(cjsOut)).toEqual(expected);
-
-    const { stdout: esmOut } = await execFileAsync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); import * as api from 'filefairy-archive';\n${checkScript}`,
-      ],
-      { cwd: scratch, encoding: 'utf8' }
-    );
     expect(JSON.parse(esmOut)).toEqual(expected);
-
-    typecheckConsumerAndReadme(
-      scratch,
-      path.join(installedDir, 'README.md'),
-      [
-        `import { ARCHIVE_SECURITY_LIMITS, CorruptStreamError, DecompressionLimitError, UnsafeArchiveError, decompressRz, extractAceArchive, extractAlzArchive, extractArcArchive, extractClassicHfsArchive, isAceArchive, isAlzArchive, isArcArchive, isClassicHfsBuffer, readStoredRar4, type ArchiveExtractionLimits, type ExtractedArchiveFile } from 'filefairy-archive';`,
-        `async function check(buf: Buffer): Promise<ExtractedArchiveFile[]> {`,
-        `  const limits: ArchiveExtractionLimits = ARCHIVE_SECURITY_LIMITS;`,
-        `  if (isAceArchive(buf)) return extractAceArchive(buf, { limits });`,
-        `  if (isAlzArchive(buf)) return extractAlzArchive(buf, { limits });`,
-        `  if (isArcArchive(buf)) return extractArcArchive(buf, { limits });`,
-        `  if (isClassicHfsBuffer(buf)) return extractClassicHfsArchive(buf, { limits }).files;`,
-        `  const limitErr = new DecompressionLimitError('over limit');`,
-        `  const status: number = limitErr.status;`,
-        `  void decompressRz; void readStoredRar4; void CorruptStreamError; void UnsafeArchiveError; void status;`,
-        `  return [];`,
-        `}`,
-        `void check;`,
-      ].join('\n')
-    );
   }, 30_000);
 });

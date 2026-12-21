@@ -22,7 +22,7 @@
  *
  * Copyright (c) 2017-2026, Daniel Roethlisberger and contributors. All rights reserved.
  */
-import { CorruptStreamError } from '../types';
+import { CorruptStreamError } from '../conversion-errors';
 
 export const ACE_METHOD_STORED = 0;
 export const ACE_METHOD_LZ77 = 1;

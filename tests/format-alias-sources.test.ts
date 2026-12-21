@@ -75,8 +75,8 @@ function toolsMissing(tools: readonly ExternalOracleTool[]): boolean {
 
 /**
  * The bytes of an output that two conversions of one input must share. A PDF carries a random document id and the wall-clock time it was written, an EPUB a random
- * book id (a UUID in its package and navigation files), and a ZIP, including the page-image bundle of a multi-page jpg or png target, the wall-clock time of its
- * headers; those, and nothing else, are masked.
+ * book id (a UUID in its package and navigation files) and a `dcterms:modified` timestamp, DOCX/ODT/RTF carry wall-clock creation timestamps, and a ZIP, including
+ * the page-image bundle of a multi-page jpg or png target, the wall-clock time of its headers; those, and nothing else, are masked.
  */
 async function comparable(target: string, output: Buffer): Promise<string> {
   if (target === 'pdf') {
@@ -84,6 +84,11 @@ async function comparable(target: string, output: Buffer): Promise<string> {
       .toString('latin1')
       .replace(/\/ID \[<[0-9a-f]+> <[0-9a-f]+>\]/, '/ID [<masked> <masked>]')
       .replace(/\(D:\d{14}[^)]*\)/g, '(D:masked)');
+  }
+  if (target === 'rtf') {
+    return output
+      .toString('latin1')
+      .replace(/\\(creatim|revtim)\\yr\d+\\mo\d+\\dy\d+\\hr\d+\\min\d+(?:\\sec\d+)?/g, '\\$1\\masked');
   }
   if (target === '7z') {
     const body = await inspectArchive(output, { filename: 'sample.7z' });
@@ -95,10 +100,23 @@ async function comparable(target: string, output: Buffer): Promise<string> {
     return gunzipSync(output).toString('base64');
   }
   const pageImageBundle = (target === 'jpg' || target === 'jpeg' || target === 'png') && output.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
-  if (target !== 'epub' && target !== 'zip' && !pageImageBundle) return output.toString('base64');
+  const zipContainer = target === 'epub' || target === 'zip' || target === 'docx' || target === 'odt' || pageImageBundle;
+  if (!zipContainer) return output.toString('base64');
   const zip = await JSZip.loadAsync(output);
   const entries = await Promise.all(
-    Object.keys(zip.files).sort().map(async (name) => `${name}\n${Buffer.from(await zip.files[name].async('uint8array')).toString('latin1').replace(/urn:uuid:[0-9a-f-]{36}/g, 'urn:uuid:masked')}`)
+    Object.keys(zip.files).sort().map(async (name) => {
+      let body = Buffer.from(await zip.files[name].async('uint8array'))
+        .toString('latin1')
+        .replace(/urn:uuid:[0-9a-f-]{36}/g, 'urn:uuid:masked');
+      if (target === 'epub' && name.endsWith('.opf')) {
+        body = body.replace(/<meta property="dcterms:modified">[^<]+<\/meta>/g, '<meta property="dcterms:modified">masked</meta>');
+      } else if (target === 'docx' && name === 'docProps/core.xml') {
+        body = body.replace(/<dcterms:(created|modified)([^>]*)>[^<]+<\/dcterms:\1>/g, '<dcterms:$1$2>masked</dcterms:$1>');
+      } else if (target === 'odt' && name === 'meta.xml') {
+        body = body.replace(/<(meta:creation-date|dc:date)>[^<]+<\/\1>/g, '<$1>masked</$1>');
+      }
+      return `${name}\n${body}`;
+    })
   );
   return entries.join('\n--\n');
 }
@@ -202,4 +220,40 @@ describe('a real file read under the name of an alias converts as it does under 
       expect(await comparable(target, asAlias.buffer)).toBe(await comparable(target, asCanonical.buffer));
     });
   });
+
+  // skip-ok: toolsMissing is built with skipUnless, so strict mode throws instead of skipping
+  it.skipIf(toolsMissing(['7z']))(
+    'writes deterministic Unix epoch mtime into TAR headers when unwrapping timestamp-less LZMA streams',
+    { timeout: ENGINE_TIMEOUT_MS },
+    async () => {
+      const bytes = fs.readFileSync(path.join(__dirname, 'fixtures/archive-sources/long.txt.lzma'));
+      const asAlias = await dispatchConversion(bytes, 'tlz', 'tar', {}, 'sample.tlz');
+      const asCanonical = await dispatchConversion(bytes, 'lzma', 'tar', {}, 'sample.tlz');
+      expect(asAlias.buffer.subarray(136, 148).toString('ascii')).toBe('00000000000\0');
+      expect(asCanonical.buffer.subarray(136, 148).toString('ascii')).toBe('00000000000\0');
+      expect(asAlias.buffer.equals(asCanonical.buffer)).toBe(true);
+    }
+  );
+
+  // skip-ok: toolsMissing is built with skipUnless, so strict mode throws instead of skipping
+  it.skipIf(toolsMissing(['7z']))(
+    'normalizes RFC 1952 MTIME=0 gzip streams to Unix epoch mtime while preserving non-zero gzip timestamps',
+    { timeout: ENGINE_TIMEOUT_MS },
+    async () => {
+      const { gzipSync } = await import('node:zlib');
+      const payload = Buffer.from('gzip mtime determinism probe\n'.repeat(64));
+      const noMtimeGz = gzipSync(payload);
+      expect(noMtimeGz.readUInt32LE(4)).toBe(0);
+
+      // Selecting entries forces the 7-Zip extract-then-pack path (unwrapStreamPayload).
+      const noMtimeTar = await dispatchConversion(noMtimeGz, 'gz', 'tar', { entries: ['sample'] }, 'sample.gz');
+      expect(noMtimeTar.buffer.subarray(136, 148).toString('ascii')).toBe('00000000000\0');
+
+      const stampedGz = Buffer.from(noMtimeGz);
+      const stampedEpoch = 1_700_000_000;
+      stampedGz.writeUInt32LE(stampedEpoch, 4);
+      const stampedTar = await dispatchConversion(stampedGz, 'gz', 'tar', { entries: ['sample'] }, 'sample.gz');
+      expect(stampedTar.buffer.subarray(136, 148).toString('ascii')).toBe(`${stampedEpoch.toString(8).padStart(11, '0')}\0`);
+    }
+  );
 });

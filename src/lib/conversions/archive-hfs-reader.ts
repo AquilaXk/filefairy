@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import iconv from 'iconv-lite';
-import type { ArchiveCollisionPolicy } from '../types';
+import type { ArchiveCollisionPolicy } from '../conversion-errors';
 import {
   UnreadableArchiveError,
   assertEntryFilterSafe,

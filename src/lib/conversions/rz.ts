@@ -1,4 +1,4 @@
-import { CorruptStreamError, DecompressionLimitError } from '../types';
+import { CorruptStreamError, DecompressionLimitError } from '../conversion-errors';
 import { decompressBzip2 } from './bzip2-decode';
 
 /**

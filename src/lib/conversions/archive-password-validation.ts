@@ -1,4 +1,4 @@
-import { ConversionFailedError, UnsupportedOptionError } from '../types';
+import { ConversionFailedError, UnsupportedOptionError } from '../conversion-errors';
 
 /** Longest password accepted, in UTF-8 bytes. p7zip 16.02 loses long console input at 4096 bytes. */
 export const MAX_ARCHIVE_PASSWORD_BYTES = 1024;
