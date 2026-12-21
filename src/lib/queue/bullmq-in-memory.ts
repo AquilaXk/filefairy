@@ -480,7 +480,9 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
   }
 
   async getJobWaitSnapshot(id: string): Promise<JobWaitSnapshot<R> | undefined> {
-    const job = await this.getJob(id);
+    // Read the backing map directly instead of calling `this.getJob(id)` so cross-queue
+    // wrappers on `conversionQueue.getJob` are never re-entered during wait-loop polling.
+    const job = this.jobs.get(id);
     if (!job) return undefined;
     const state =
       typeof job.getState === 'function' ? await Promise.resolve(job.getState()) : job.state;

@@ -425,6 +425,10 @@ describe('P0-03 & P0-05 follow-up verification', () => {
         const rel = path.relative(REPO_ROOT, file);
         if (ALLOWED_DIRECT_PROCESS_ENV_FILES.has(rel)) continue;
         const source = fs.readFileSync(file, 'utf-8');
+        // Sound prefilter: a TypeScript AST node matching `process.env` must contain both substrings
+        // `process` and `env` unless written with a Unicode identifier escape (`\u`). Skipping files
+        // that lack either avoids parsing >1,000 unrelated files under CI coverage instrumentation.
+        if ((!source.includes('process') || !source.includes('env')) && !source.includes('\\u')) continue;
         const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
         const visit = (node: ts.Node): void => {
           if (

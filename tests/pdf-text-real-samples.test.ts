@@ -200,15 +200,15 @@ describe.skipIf(toolsMissing)('a page whose Type 3 glyphs outnumber its text (re
 });
 
 describe.skipIf(toolsMissing)('PDFs that open with the empty password (real files)', () => {
-  it('qpdf-enc-r3-v2.pdf: converts to hOCR and ALTO with the words the reference reader finds', async (ctx) => {
-    const { bytes } = await requireRealworldSample(ctx, 'qpdf-enc-r3-v2.pdf');
-    const words = pdftotext(bytes).split(/\s+/).filter((word) => /^\p{L}{5,}$/u.test(word)).slice(0, 8);
-    expect(words.length).toBeGreaterThanOrEqual(8);
-    for (const target of ['hocr', 'alto'] as const) {
+  for (const target of ['hocr', 'alto'] as const) {
+    it(`qpdf-enc-r3-v2.pdf: converts to ${target.toUpperCase()} with the words the reference reader finds`, async (ctx) => {
+      const { bytes } = await requireRealworldSample(ctx, 'qpdf-enc-r3-v2.pdf');
+      const words = pdftotext(bytes).split(/\s+/).filter((word) => /^\p{L}{5,}$/u.test(word)).slice(0, 8);
+      expect(words.length).toBeGreaterThanOrEqual(8);
       const output = (await convertFile(bytes, 'pdf', target, {}, 'sample.pdf')).buffer.toString('utf8');
       for (const word of words) expect(output, `${target} holds "${word}"`).toContain(word);
-    }
-  }, CONVERSION_TIMEOUT_MS);
+    }, CONVERSION_TIMEOUT_MS);
+  }
 
   it('pdfjs-pr6531_2.pdf: opens with the empty password, which is its owner password, as the reference reader opens it', async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, 'pdfjs-pr6531_2.pdf');

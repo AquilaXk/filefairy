@@ -15,9 +15,9 @@ import { getFormatByExtension } from '../src/lib/registry';
 import { resolveResourceClass } from '../src/lib/queue/resource-class';
 import { CadExpansionLimitError, CadGeometryError, UnprocessableCadInputError } from '../src/lib/types';
 import type { NormalizedSheet } from '../src/lib/conversions/vendor/ezdwf/normalized';
-import { getOracleToolPath } from './helpers/differential-oracle';
+import { getOracleToolPath, requireOracleTool } from './helpers/differential-oracle';
 import { requireRealworldSample } from './helpers/realworld-sample';
-import { skipUnless } from './helpers/strict-skip';
+import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
 
 const TIMEOUT_MS = 120_000;
 
@@ -224,18 +224,27 @@ describe('DXF -> DWFx writer (OPC / ECMA-388 OpenXPS + DWFx manifest)', () => {
     expect(channels[0].stdev).toBeGreaterThan(1);
   }, TIMEOUT_MS);
 
-  const missingGxps = skipUnless('gxps', getOracleToolPath('gxps') !== null);
+  const missingGxps = skipWithoutTools('gxps', 'pdftoppm');
   it.skipIf(missingGxps)('renders generated DWFx (paths, rotated text, Unicode CJK, and embedded ImageBrush) cleanly in GhostXPS', async () => {
-    const gxps = getOracleToolPath('gxps')!;
+    const gxps = requireOracleTool('gxps');
+    const pdftoppm = requireOracleTool('pdftoppm');
+    const renderDwfxPagePng = (dwfxPath: string, prefix: string, dpi: number): string => {
+      const pdfPath = `${prefix}.pdf`;
+      execFileSync(gxps, ['-dNOPAUSE', '-dBATCH', '-sDEVICE=pdfwrite', `-sOutputFile=${pdfPath}`, dwfxPath], {
+        stdio: 'pipe',
+      });
+      execFileSync(pdftoppm, ['-png', '-r', String(dpi), '-f', '1', '-l', '1', '-singlefile', pdfPath, prefix], {
+        stdio: 'pipe',
+      });
+      return `${prefix}.png`;
+    };
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dwfx-gxps-'));
     try {
       const richDwfx = await convertFile(RICH_DXF, 'dxf', 'dwfx', {}, 'floorplan.dxf');
       const richPath = path.join(tmp, 'rich.dwfx');
       fs.writeFileSync(richPath, richDwfx.buffer);
-      execFileSync(gxps, ['-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', '-r150', `-sOutputFile=${path.join(tmp, 'rich-%d.png')}`, richPath], {
-        stdio: 'pipe',
-      });
-      const richStats = await sharp(path.join(tmp, 'rich-1.png')).greyscale().stats();
+      const richPng = renderDwfxPagePng(richPath, path.join(tmp, 'rich'), 150);
+      const richStats = await sharp(richPng).greyscale().stats();
       expect(richStats.channels[0].min).toBeLessThan(128);
       expect(richStats.channels[0].stdev).toBeGreaterThan(5);
 
@@ -306,10 +315,8 @@ describe('DXF -> DWFx writer (OPC / ECMA-388 OpenXPS + DWFx manifest)', () => {
       const imgDwfx = await sheetsToDwfx([imgSheet], 'raster');
       const imgPath = path.join(tmp, 'img.dwfx');
       fs.writeFileSync(imgPath, imgDwfx);
-      execFileSync(gxps, ['-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', '-r72', `-sOutputFile=${path.join(tmp, 'img-%d.png')}`, imgPath], {
-        stdio: 'pipe',
-      });
-      const rgbStats = await sharp(path.join(tmp, 'img-1.png')).stats();
+      const imgPng = renderDwfxPagePng(imgPath, path.join(tmp, 'img'), 72);
+      const rgbStats = await sharp(imgPng).stats();
       expect(rgbStats.channels[0].mean).toBeGreaterThan(240);
       expect(rgbStats.channels[1].mean).toBeLessThan(150);
     } finally {
@@ -655,4 +662,33 @@ describe('fail-closed error handling and security limits', () => {
     expect(MAX_DWFX_PATH_SEGMENTS).toBe(10_000_000);
     await expect(dxfDrawingToDwfx(hugePoly, 'huge')).rejects.toBeInstanceOf(CadExpansionLimitError);
   }, TIMEOUT_MS);
+
+  it('uses only GhostXPS devices compiled by scripts/install-ghostxps.sh (--with-drivers=PS)', () => {
+    // Hardened CI/worker gxps (scripts/install-ghostxps.sh --with-drivers=PS) omits png16m, and fpng writes
+    // non-standard streams that libpng rejects; render via pdfwrite + pdftoppm instead.
+    const ALLOWED_GXPS_DEVICES = new Set(['bbox', 'eps2write', 'pdfwrite', 'ps2write', 'txtwrite', 'nullpage']);
+    const repoRoot = path.resolve(__dirname, '..');
+    const bad: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+          continue;
+        }
+        if (!/\.(?:ts|tsx|mjs|cjs)$/.test(entry.name)) continue;
+        const source = fs.readFileSync(full, 'utf8');
+        if (!source.includes('gxps') || !source.includes('-sDEVICE=')) continue;
+        for (const match of source.matchAll(/\bgxps\b[^\n;]*-sDEVICE=([A-Za-z0-9_]+)/g)) {
+          const device = match[1];
+          if (!ALLOWED_GXPS_DEVICES.has(device)) {
+            bad.push(`${path.relative(repoRoot, full)}: -sDEVICE=${device}`);
+          }
+        }
+      }
+    };
+    walk(path.join(repoRoot, 'src'));
+    walk(path.join(repoRoot, 'tests'));
+    expect(bad).toEqual([]);
+  });
 });

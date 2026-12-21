@@ -566,6 +566,27 @@ describe('Deep Review 2 — P0-01..P0-09 fixes', () => {
       expect(getJobSpy.mock.calls.length).toBeLessThanOrEqual(2);
     });
 
+    it('conversionQueue.getJobWaitSnapshot reads directly without re-entering conversionQueue.getJob', async () => {
+      const { user } = await createAuthedApiKey('wait-snap-direct');
+      const job = await conversionQueue.add('convert', {
+        jobId: `job_snap_direct_${Date.now()}`,
+        userId: user.id,
+        sourceFormat: 'md',
+        targetFormat: 'html',
+        originalFilename: 'direct.md',
+        fileSize: 10,
+        options: {},
+      });
+      const getJobSpy = vi.spyOn(conversionQueue, 'getJob');
+      try {
+        const snap = await conversionQueue.getJobWaitSnapshot?.(job.id);
+        expect(snap?.state).toBe('waiting');
+        expect(getJobSpy).not.toHaveBeenCalled();
+      } finally {
+        getJobSpy.mockRestore();
+      }
+    });
+
     it('keeps polling queue-backed graphs whose graph metadata omits ownerUserId while rejecting unowned standalone graphs', async () => {
       const { user, secretKey } = await createAuthedApiKey('wait-qgraph');
       const jobId = `job_qgraph_${Date.now()}`;

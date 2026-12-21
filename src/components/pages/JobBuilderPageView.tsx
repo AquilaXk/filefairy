@@ -428,7 +428,6 @@ export default function JobBuilderPageView() {
         intervalMs: 1000,
         maxAttempts: 60,
         signal: controller.signal,
-        errorLabel: 'Polling job builder status failed',
         onUpdate: ({ status, body }) => {
           setRunState({ phase: 'polling', jobId, status, downloadUrls: collectDownloadUrls(body) });
         },

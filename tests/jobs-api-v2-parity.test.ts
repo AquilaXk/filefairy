@@ -220,18 +220,21 @@ describe('Jobs API v2 parity', () => {
 
     // Bounded timeout returns 202 with timedOut: true while still waiting, without 150 ms status polling
     const getJobSpy = vi.spyOn(conversionQueue, 'getJob');
-    const timeoutRes = await waitJobHandler(
-      new NextRequest(`https://easyconvert.app/api/v1/jobs/${job.id}/wait?timeout=0.08`, {
-        headers: { Authorization: `Bearer ${ownerKey.secretKey}` },
-      }),
-      { params: Promise.resolve({ id: job.id }) }
-    );
-    expect(timeoutRes.status).toBe(202);
-    const timeoutBody = await timeoutRes.json();
-    expect(timeoutBody.timedOut).toBe(true);
-    expect(timeoutBody.status).toBe('waiting');
-    expect(getJobSpy.mock.calls.filter(([id]) => id === job.id).length).toBeLessThanOrEqual(2);
-    getJobSpy.mockRestore();
+    try {
+      const timeoutRes = await waitJobHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${job.id}/wait?timeout=0.08`, {
+          headers: { Authorization: `Bearer ${ownerKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: job.id }) }
+      );
+      expect(timeoutRes.status).toBe(202);
+      const timeoutBody = await timeoutRes.json();
+      expect(timeoutBody.timedOut).toBe(true);
+      expect(timeoutBody.status).toBe('waiting');
+      expect(getJobSpy.mock.calls.filter(([id]) => id === job.id).length).toBeLessThanOrEqual(2);
+    } finally {
+      getJobSpy.mockRestore();
+    }
 
     // AbortSignal cancels wait immediately with 499
     const controller = new AbortController();

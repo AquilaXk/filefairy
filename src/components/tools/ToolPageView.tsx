@@ -167,8 +167,7 @@ async function downloadEntriesBundle(entries: readonly ToolResultFile[]): Promis
   if (hasKeys) {
     await requestPreparedServerBundle(
       entries.map((e) => ({ key: e.key!, name: e.name })),
-      'files.zip',
-      { fallbackErrorPrefix: 'Could not bundle files' }
+      'files.zip'
     );
     return;
   }

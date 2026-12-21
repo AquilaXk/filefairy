@@ -45,6 +45,8 @@ const NOT_ABOUT_THE_WORKER = new Set([
   // The preset and watched-source stores (Redis) are down: 503 store errors that fail closed (policy 547), not missing worker tools.
   'PresetStoreUnavailableError',
   'WatchedSourceStoreUnavailableError',
+  // Browser-side error thrown when `/api/storage/bundle?prepare=1` reports 404/410 for expired or missing user file keys, not a missing worker tool.
+  'BundleUnavailableKeysError',
 ]);
 
 function sourceFiles(directory: string): string[] {

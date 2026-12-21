@@ -248,7 +248,7 @@ describe('POST /api/convert', () => {
 });
 
 describe('POST /api/v1/convert', () => {
-  it('logs a refusal with the problem type as its code', async () => {
+  it('logs a refusal with its structured refusal code when the problem body carries one', async () => {
     const user = await userStore.createUser({
       name: 'Outcome Log Tester',
       email: `outcome_${Date.now()}_${Math.random().toString(36).slice(2)}@easyconvert.local`,
@@ -262,8 +262,29 @@ describe('POST /api/v1/convert', () => {
 
     expect(res.status).toBe(400);
     const [line] = outcomesOf(warn, '[v1/convert] refusal ');
-    expect(line.outcome).toMatchObject({ status: 400, code: 'bad-request', source: 'pdf', target: 'mp3', bytes: PDF.length });
+    expect(line.outcome).toMatchObject({ status: 400, code: 'unsupported_pair', source: 'pdf', target: 'mp3', bytes: PDF.length });
     expect(line.raw).not.toContain(PRIVATE_NAME);
+  });
+
+  it('falls back to the problem type name when a refusal body has no explicit code', async () => {
+    const user = await userStore.createUser({
+      name: 'Outcome Problem Type Tester',
+      email: `problem_type_${Date.now()}_${Math.random().toString(36).slice(2)}@easyconvert.local`,
+      tier: 'paid',
+    });
+    const { secretKey } = await redisKeyStore.generateApiKey(user.id, 'Problem Type Key', { scopes: ['convert:write'] });
+
+    const res = await v1ConvertRoute(
+      new NextRequest('http://localhost/api/v1/convert', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetFormat: 'mp3' }),
+      })
+    );
+
+    expect(res.status).toBe(415);
+    const [line] = outcomesOf(warn, '[v1/convert] refusal ');
+    expect(line.outcome).toMatchObject({ status: 415, code: 'unsupported-media-type' });
   });
 
   it('logs the target of the registry the same way', async () => {

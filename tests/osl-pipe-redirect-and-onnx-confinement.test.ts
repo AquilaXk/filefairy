@@ -152,13 +152,18 @@ describe('LibreOffice OSL_PIPE and ONNX OCR readDirs confinement scope', () => {
       enabled: true,
       executor,
       readinessProbe: true,
-      minWorkers: 0,
+      minWorkers: 1,
       maxWorkers: 1,
     });
     try {
+      // Pre-warm a slot before the first convert() builds profileTemplate so all three invocation paths
+      // (profile warm-up, readiness probe, and document conversion) are exercised and checked.
+      await pool.init();
       const result = await pool.convert(Buffer.from('Hello'), 'txt', 'pdf', {}, 'hello.txt');
       expect(result?.engineUsed).toBe('native-soffice-pool');
-      expect(calls.length).toBeGreaterThanOrEqual(3); // readiness probe + warm-up + convert
+      expect(calls.length).toBeGreaterThanOrEqual(3); // warm-up + readiness probe + convert
+      expect(calls.some((call) => call.args.includes('--help'))).toBe(true);
+      expect(calls.some((call) => call.args.includes('--convert-to'))).toBe(true);
       for (const call of calls) {
         expect(call.socketDirs).toBeUndefined();
         expect(call.env?.TMPDIR).toBeDefined();

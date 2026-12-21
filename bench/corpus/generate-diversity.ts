@@ -11,7 +11,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import {
   DIVERSITY_AXES,
   DIVERSITY_MANIFEST_SCHEMA,
@@ -68,6 +67,51 @@ function crc32(data: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+const ADLER32_MOD = 65521;
+const DEFLATE_STORED_MAX_BLOCK = 0xffff;
+
+/** Deterministic RFC 1950 Adler-32 checksum. */
+function adler32(data: Buffer): number {
+  let s1 = 1;
+  let s2 = 0;
+  for (let i = 0; i < data.length; i++) {
+    s1 = (s1 + data[i]) % ADLER32_MOD;
+    s2 = (s2 + s1) % ADLER32_MOD;
+  }
+  return ((s2 << 16) | s1) >>> 0;
+}
+
+/**
+ * Pure-JS RFC 1951 stored-block raw DEFLATE encoder.
+ * Avoids platform- and zlib-version-dependent compression heuristics (e.g. zlib 1.2 vs 1.3 / zlib-ng)
+ * so generated PNG/ZIP fixtures are byte-for-byte identical across macOS, Linux, and Node versions.
+ */
+function deflateRawStored(data: Buffer): Buffer {
+  if (data.length === 0) {
+    return Buffer.from([0x01, 0x00, 0x00, 0xff, 0xff]);
+  }
+  const chunks: Buffer[] = [];
+  for (let offset = 0; offset < data.length; offset += DEFLATE_STORED_MAX_BLOCK) {
+    const len = Math.min(DEFLATE_STORED_MAX_BLOCK, data.length - offset);
+    const isFinal = offset + len >= data.length;
+    const header = Buffer.alloc(5);
+    header[0] = isFinal ? 0x01 : 0x00;
+    header.writeUInt16LE(len, 1);
+    header.writeUInt16LE((~len) & 0xffff, 3);
+    chunks.push(header, data.subarray(offset, offset + len));
+  }
+  return Buffer.concat(chunks);
+}
+
+/** Pure-JS RFC 1950 zlib stream wrapping RFC 1951 stored blocks (CMF=0x78, FLG=0x01). */
+function zlibStored(data: Buffer): Buffer {
+  const header = Buffer.from([0x78, 0x01]);
+  const body = deflateRawStored(data);
+  const trailer = Buffer.alloc(4);
+  trailer.writeUInt32BE(adler32(data), 0);
+  return Buffer.concat([header, body, trailer]);
+}
+
 function pngChunk(type: string, payload: Buffer): Buffer {
   const typeBuf = Buffer.from(type, 'ascii');
   const lenBuf = Buffer.alloc(4);
@@ -98,7 +142,7 @@ function buildPng(options: {
   for (const [k, v] of options.textChunks ?? []) {
     chunks.push(pngChunk('tEXt', Buffer.concat([Buffer.from(k, 'latin1'), Buffer.from([0]), Buffer.from(v, 'latin1')])));
   }
-  chunks.push(pngChunk('IDAT', zlib.deflateSync(options.rawScanlines, { level: 9 })));
+  chunks.push(pngChunk('IDAT', zlibStored(options.rawScanlines)));
   chunks.push(pngChunk('IEND', Buffer.alloc(0)));
   return Buffer.concat(chunks);
 }
@@ -121,7 +165,7 @@ function buildZip(members: readonly ZipMember[]): Buffer {
   for (const member of members) {
     const nameBuf = Buffer.from(member.name, 'utf8');
     const method = member.store === true ? 0 : 8;
-    const body = method === 0 ? member.data : zlib.deflateRawSync(member.data, { level: 9 });
+    const body = method === 0 ? member.data : deflateRawStored(member.data);
     const crc = crc32(member.data);
     const flags = member.utf8Flag === true ? 0x0800 : 0x0000;
 

@@ -89,6 +89,11 @@ describe('diversity corpus manifest and fixtures', () => {
     }
   });
 
+  it('keeps generate-diversity.ts free of native node:zlib compression so fixture bytes stay identical across zlib builds', () => {
+    const generatorSource = fs.readFileSync(path.join(CORPUS_DIR, 'generate-diversity.ts'), 'utf8');
+    expect(generatorSource).not.toMatch(/from\s+['"](?:node:)?zlib['"]|require\(['"](?:node:)?zlib['"]\)/);
+  });
+
   it('excludes diversity/ fixtures from standard fixtureCandidates so corrupt inputs never stand in as normal samples', () => {
     const standard = fixtureCandidates();
     expect(standard.some((candidate) => candidate.id.startsWith('bench/corpus/diversity/'))).toBe(false);

@@ -760,7 +760,8 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
 
   /**
    * Lightweight status-only read for synchronous waiters: uses one `HMGET` of 6 scalar fields in Redis
-   * (avoiding full `HGETALL` payloads and `LRANGE` log fetches) and delegates to `getJob` in-memory.
+   * (avoiding full `HGETALL` payloads and `LRANGE` log fetches) and delegates directly to
+   * `memoryFallback.getJobWaitSnapshot` in-memory without re-entering monkey-patched `this.getJob`.
    */
   async getJobWaitSnapshot(id: string): Promise<JobWaitSnapshot<R> | undefined> {
     if (this.redisClient) {
@@ -769,19 +770,20 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       if (typeof (redis as { hmget?: unknown }).hmget === 'function') {
         return this.redisOp(() => readStoredJobWaitSnapshot<R>(redis, this.getJobKey(id)));
       }
+      const job = await this.redisOp(() => readStoredJobWithLogs(redis, this.getJobKey(id), MAX_JOB_LOGS, (raw) => this.hashToJob(raw)));
+      if (!job) return undefined;
+      const state =
+        typeof job.getState === 'function' ? await Promise.resolve(job.getState()) : job.state;
+      return {
+        state,
+        returnvalue: job.returnvalue,
+        failedReason: job.failedReason,
+        failedCode: job.failedCode,
+        failedStatus: job.failedStatus,
+        failedRefusalCode: job.failedRefusalCode,
+      };
     }
-    const job = await this.getJob(id);
-    if (!job) return undefined;
-    const state =
-      typeof job.getState === 'function' ? await Promise.resolve(job.getState()) : job.state;
-    return {
-      state,
-      returnvalue: job.returnvalue,
-      failedReason: job.failedReason,
-      failedCode: job.failedCode,
-      failedStatus: job.failedStatus,
-      failedRefusalCode: job.failedRefusalCode,
-    };
+    return this.memoryFallback.getJobWaitSnapshot(id);
   }
 
   private get stateKeysForQueries(): QueueStateKeys {
