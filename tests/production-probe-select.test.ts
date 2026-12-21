@@ -12,7 +12,8 @@ import { readKnownRefusals } from '../bench/realworld/report';
 import { parseCommand } from '../bench/production/args';
 import { DAILY_MAX_PAIRS, DAILY_MIN_PAIRS, MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES } from '../bench/production/config';
 import { DAILY_PAIRS, dailyPairList } from '../bench/production/pairs';
-import { corpusCandidates, DAMAGED_PROBE_SAMPLES, fixtureCandidates, formatOfName, indexCandidates, loadSample, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
+import { corpusCandidates, DAMAGED_PROBE_SAMPLES, fixtureCandidates, formatOfName, indexCandidates, loadSample, needsJsonArrayRoot, needsTomlRepresentable, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
+import { sampleSlot } from '../bench/production/probe';
 import { advertisedPairs, CatalogueError, familyOf, parseCatalogue, parsePairList, selectPairs, splitPair } from '../bench/production/select';
 
 /** Pair selection, sample choice and the command line of the production probe. */
@@ -190,6 +191,49 @@ describe('the choice of sample', () => {
     expect(ids.has('ffs-01200.m2ts')).toBe(false);
     expect(ids.has('dgn-gdal-smalltest.dgn')).toBe(false);
     expect(ids.has('dgn-gdal-test_dgnv8.dgn')).toBe(true);
+  });
+
+  it('routes content-specific pairs to samples that suit them: svg fonts, TOML objects and tabular JSON', () => {
+    const categoryOf = (id: string): string => (id === 'svg' || id === 'svgfont' ? 'vector' : id === 'json' || id === 'yml' || id === 'yaml' ? 'data' : 'image');
+    expect(sampleSlot('svg', 'ttf', categoryOf)).toBe('svg+font');
+    expect(sampleSlot('svg', 'png', categoryOf)).toBe('svg');
+    expect(sampleSlot('json', 'toml', categoryOf)).toBe('json+toml');
+    expect(sampleSlot('json', 'xlsx', categoryOf)).toBe('json+array');
+    expect(sampleSlot('yml', 'toml', categoryOf)).toBe('yml+toml');
+    expect(sampleSlot('yaml', 'xlsx', categoryOf)).toBe('yaml');
+  });
+
+  it('chooses a convertable sample for DWT and leaves the blank templates out of the probe', () => {
+    const index = indexCandidates(corpusCandidates(readManifest()), 'weekly');
+    for (const blank of ['autocad-mcp-ansi-b-mech.dwt', 'autocad-mcp-ansi-d-arch.dwt', 'autocad-mcp-iso-a1-arch.dwt']) {
+      expect(DAMAGED_PROBE_SAMPLES.has(blank), blank).toBe(true);
+    }
+    expect(index.get('dwt')?.[0]?.id).toBe('autocad-mcp-iso-a3-mech.dwt');
+  });
+
+  it('marks a file as a TOML sample only when it has an object root and no null, and checks JSON array roots', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prodprobe-toml-'));
+    try {
+      const write = (name: string, text: string): string => {
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, text);
+        return file;
+      };
+      const objectJson = write('object.json', '{"a": 1, "b": {"c": [2, 3]}}');
+      const arrayJson = write('array.json', '[{"a": 1}]');
+      const nullJson = write('null.json', '{"a": null}');
+      const objectYaml = write('object.yaml', 'a: 1\nb:\n  c: [2, 3]\n');
+      const nullYaml = write('null.yaml', 'a:\non: push\n');
+      expect(needsTomlRepresentable('json')(objectJson)).toBeNull();
+      expect(needsTomlRepresentable('json')(arrayJson)).toMatch(/top-level|array/);
+      expect(needsTomlRepresentable('json')(nullJson)).toMatch(/null/);
+      expect(needsTomlRepresentable('yaml')(objectYaml)).toBeNull();
+      expect(needsTomlRepresentable('yaml')(nullYaml)).toMatch(/null/);
+      expect(needsJsonArrayRoot()(arrayJson)).toBeNull();
+      expect(needsJsonArrayRoot()(objectJson)).toMatch(/not an array/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('keeps daily pairs and merged coverage formats healthy when whole-file known-refusals exclusions are applied', () => {

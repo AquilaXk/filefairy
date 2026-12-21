@@ -947,7 +947,7 @@ describe('empty inputs in the manifest', () => {
     expect(() => parseManifest(file({ emptyInputReason: 'x' }))).toThrow(ManifestError);
   });
 
-  it('marks exactly the 60 corpus files that hold no content, each with the reason read from the file', () => {
+  it('marks exactly the 61 corpus files that hold no content, each with the reason read from the file', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'bench', 'realworld', 'manifest.json'), 'utf8')) as CorpusManifest;
     const marked = manifest.files.filter((f) => f.emptyInput === true).map((f) => f.id).sort();
     expect(marked).toEqual([
@@ -982,6 +982,7 @@ describe('empty inputs in the manifest', () => {
       'office-spreadsheet-45565.xls',
       'office-spreadsheet-47034.xls',
       'office-spreadsheet-47504.xlsx',
+      'office-spreadsheet-48325.xls',
       'office-spreadsheet-49237.xls',
       'office-spreadsheet-51675.xls',
       'office-spreadsheet-53972.xls',

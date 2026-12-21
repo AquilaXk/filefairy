@@ -484,4 +484,12 @@ describe.skipIf(missingDwg2dxf)('DWS and DWT are DWG containers read through the
     expect(pdf.mimeType).toBe('application/pdf');
     expect(pdf.buffer.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   });
+
+  it('refuses a blank AutoCAD template whose DXF holds no drawable entities, with a typed 400', async (ctx) => {
+    const { bytes } = await requireRealworldSample(ctx, 'autocad-mcp-ansi-b-mech.dwt');
+    const run = convertFile(bytes, 'dwt', 'pdf', {}, 'blank.dwt');
+    await expect(run).rejects.toBeInstanceOf(ConversionFailedError);
+    await expect(run).rejects.toMatchObject({ refusalCode: 'conversion_failed' });
+    await expect(run).rejects.toThrow(/holds no drawable entities/);
+  });
 });

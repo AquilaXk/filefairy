@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { getAllFormats, getFormatByExtension } from '../../src/lib/registry';
 import { ensureSample, type RemoteManifest, type RemoteSample } from '../corpora';
 import type { DiversityAxis, DiversityExpectation, DiversityManifest } from '../corpus/diversity';
@@ -103,6 +104,18 @@ export const DAMAGED_PROBE_SAMPLES: ReadonlyMap<string, string> = new Map([
   ['fate-luckynight_cover.ape', 'corrupted APE audio packets'],
   ['lo-tdf138950.jpeg', 'intentionally truncated JPEG regression sample; clean scan is bench/corpus/scan.jpeg'],
   ['tika-brwnims_2014.dif', 'NASA GCMD metadata text file rather than VisiCalc DIF; clean spreadsheet is bench/corpus/data/table.dif'],
+  [
+    'autocad-mcp-ansi-b-mech.dwt',
+    'blank AutoCAD template: dwg2dxf writes an empty ENTITIES section, which the DXF reader rightly refuses; the probe uses autocad-mcp-iso-a3-mech.dwt',
+  ],
+  [
+    'autocad-mcp-ansi-d-arch.dwt',
+    'blank AutoCAD template: dwg2dxf writes an empty ENTITIES section, which the DXF reader rightly refuses; the probe uses autocad-mcp-iso-a3-mech.dwt',
+  ],
+  [
+    'autocad-mcp-iso-a1-arch.dwt',
+    'blank AutoCAD template: dwg2dxf writes an empty ENTITIES section, which the DXF reader rightly refuses; the probe uses autocad-mcp-iso-a3-mech.dwt',
+  ],
 ]);
 
 export function corpusCandidates(manifest: CorpusManifest, excludeIds?: ReadonlySet<string>): SampleCandidate[] {
@@ -258,6 +271,47 @@ export function needsVideoCheck(ffprobe: string): ((file: string) => string | nu
     } catch (error) {
       if (error instanceof ToolRunError) return 'unreadable by ffprobe';
       throw error;
+    }
+  };
+}
+
+function containsNullish(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (Array.isArray(value)) return value.some(containsNullish);
+  if (typeof value === 'object') return Object.values(value as Record<string, unknown>).some(containsNullish);
+  return false;
+}
+
+/**
+ * A check that a JSON or YAML file can become a TOML document: the root must be a table (object/mapping), and no value
+ * may be null because TOML has no null. The probe uses this to pick an object-root sample for `-> toml` pairs without
+ * changing the array-root sample that the tabular targets of JSON are probed with.
+ */
+export function needsTomlRepresentable(source: 'json' | 'yaml'): (file: string) => string | null {
+  return (file) => {
+    let value: unknown;
+    try {
+      const text = fs.readFileSync(file, 'utf8');
+      value = source === 'json' ? JSON.parse(text) : parseYaml(text);
+    } catch (error) {
+      return `unreadable as ${source.toUpperCase()}: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      return 'top-level value is not an object, which a TOML table root requires';
+    }
+    if (containsNullish(value)) return 'holds a null value, which TOML cannot represent';
+    return null;
+  };
+}
+
+/** A JSON document for the tabular targets (CSV, XLSX, ODS, PDF): its root must be an array of rows. */
+export function needsJsonArrayRoot(): (file: string) => string | null {
+  return (file) => {
+    try {
+      const value = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+      return Array.isArray(value) ? null : 'top-level JSON value is not an array, which tabular targets require';
+    } catch (error) {
+      return `unreadable as JSON: ${error instanceof Error ? error.message : String(error)}`;
     }
   };
 }

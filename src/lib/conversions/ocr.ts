@@ -273,6 +273,78 @@ export async function recognizeRenderedPdfPages(
   }
 }
 
+/** One already-encoded page image read lazily by the encoded-page OCR path. */
+export interface EncodedOcrPage {
+  pageNumber: number;
+  /** Loads the encoded image bytes for this page; called once per page when its OCR slot starts. */
+  read: () => Promise<Buffer>;
+}
+
+export interface EncodedPagesOcrOptions {
+  language?: string;
+  detectOrientation?: boolean;
+  /** Passed to the page reading (see OcrRecognitionOptions.parallelBands); `false` reads each page whole. */
+  parallelBands?: boolean;
+  /** The job's own deadline in milliseconds, when it has one. */
+  jobDeadlineMs?: number;
+  /** The job's signal: when it fires (deadline, cancel) the pages in flight stop and their processes are killed. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Recognizes a sequence of encoded page images with the same work budget, page concurrency, orientation retry and
+ * document-level ONNX switch as `recognizeRenderedPdfPages`, without rendering a PDF around them. Each page is loaded
+ * and decoded only when its slot starts, so the pages in flight rather than the whole archive are held in memory.
+ * @throws OcrWorkLimitError (413) when the pages take longer than the document's work budget, or one page takes
+ * longer than its own limit.
+ */
+export async function recognizeEncodedImagePages(
+  pages: ReadonlyArray<EncodedOcrPage>,
+  options: EncodedPagesOcrOptions = {}
+): Promise<Map<number, OcrResult>> {
+  if (pages.length === 0) return new Map();
+  const concurrency = ocrPageConcurrency();
+  const bandsAllowed = pages.length < 2 && options.parallelBands !== false && concurrency > 1;
+  const budget = new OcrWorkBudget(pages.length, options.jobDeadlineMs, options.signal);
+  const requested = resolveOcrLanguages(options.language);
+  let canSwitchDocument =
+    pages.length > OCR_DOCUMENT_ONNX_SWITCH_PAGES &&
+    onnxSecondReadingRecognizer(requested.traineddata) !== null &&
+    onnxEnglishSecondReadingOn();
+  let switchToOnnx = false;
+  const tesseractScores = new Array<number | null | undefined>(pages.length);
+  const readPage = (page: EncodedOcrPage, index: number) =>
+    budget.guardPage(page.pageNumber, async (signal, rescue) => {
+      const image = await page.read();
+      signal.throwIfAborted();
+      const recognizedPage = await recognizePage(image, options.language, {
+        steps: OCR_PREPROCESS_STEPS,
+        detectOrientation: options.detectOrientation,
+        parallelBands: bandsAllowed,
+        signal,
+        rescue,
+        preferOnnx: switchToOnnx && canSwitchDocument,
+      });
+      if (recognizedPage.onnxDeclined) canSwitchDocument = false;
+      if (recognizedPage.tesseractQuality !== undefined) {
+        tesseractScores[index] = recognizedPage.tesseractQuality;
+        if (!switchToOnnx && canSwitchDocument && shouldSwitchDocumentToOnnx(tesseractScores)) {
+          switchToOnnx = true;
+        }
+      }
+      const result = calibrateOcrResult(recognizedPage.result, recognizedPage.enginePath);
+      signal.throwIfAborted();
+      return { pageNumber: page.pageNumber, result };
+    });
+  const recognized = canSwitchDocument
+    ? [
+        ...(await mapWithConcurrency(pages.slice(0, OCR_DOCUMENT_ONNX_SWITCH_PAGES), concurrency, readPage)),
+        ...(await mapWithConcurrency(pages.slice(OCR_DOCUMENT_ONNX_SWITCH_PAGES), concurrency, readPage)),
+      ]
+    : await mapWithConcurrency(pages, concurrency, readPage);
+  return new Map(recognized.map((entry) => [entry.pageNumber, entry.result]));
+}
+
 /**
  * The native engine's own hOCR or ALTO of a page, for checking the product exports against it. The page is read
  * as submitted (EXIF orientation applied, nothing else prepared), so its boxes are in the pixels of `imageBuffer`.

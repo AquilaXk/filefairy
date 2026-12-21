@@ -33,6 +33,7 @@ const EMPTY_WORKBOOKS = [
   'office-spreadsheet-44643.xls',
   'office-spreadsheet-45565.xls',
   'office-spreadsheet-47034.xls',
+  'office-spreadsheet-48325.xls',
   'office-spreadsheet-49237.xls',
   'office-spreadsheet-51675.xls',
   'office-spreadsheet-53972.xls',

@@ -8,7 +8,7 @@ import { readFb2Model } from '../fb2-model';
 import { readMobiModel } from '../mobi-model';
 import { readMobiText } from './mobi-reader';
 import PDFDocument from 'pdfkit';
-import { bindComicPagesToPdf, comicPagesToEpub, readCbcPages, readComicPages, type ComicSource } from '../comic-book';
+import { bindComicPagesToPdf, comicPagesToEpub, comicPagesToText, readCbcPages, readComicPages, type ComicPage, type ComicSource } from '../comic-book';
 import { readEpubText } from './text-extraction';
 import { writeEbookTargetFromText } from './convert-generic';
 import { convertModelTarget } from './convert-docx';
@@ -295,10 +295,11 @@ function comicTextFailure(err: unknown, format: string, tgt: string): never {
   throw err;
 }
 
-/** Delivers the bound pages of a comic to its text targets, with OCR failures named for the comic source. */
-async function viaPdfOfComic(pdf: Buffer, tgt: string, options: ConversionOptions, baseName: string, format: string): Promise<ConversionResult> {
+/** Delivers a comic's text targets from its pages directly, with OCR failures named for the comic source. */
+async function comicTextResult(pages: ComicPage[], tgt: string, options: ConversionOptions, baseName: string, format: string): Promise<ConversionResult> {
   try {
-    return await viaPdf(pdf, tgt, options, baseName);
+    const text = await comicPagesToText(pages, format, options);
+    return writeEbookTargetFromText(text, 'pdf', tgt, options, baseName);
   } catch (err) {
     comicTextFailure(err, format, tgt);
   }
@@ -322,8 +323,9 @@ export async function convertComicSource(
   const format = src.toUpperCase();
   const pages = await readComicPages(inputBuffer, src as ComicSource);
   if (tgt === 'epub') return comicPagesToEpub(pages, format, baseName, options);
+  if (tgt === 'txt' || tgt === 'rtf') return comicTextResult(pages, tgt, options, baseName, format);
   const pdf = await bindComicPagesToPdf(pages, format, baseName);
-  return viaPdfOfComic(pdf.buffer, tgt, options, baseName, format);
+  return viaPdf(pdf.buffer, tgt, options, baseName);
 }
 
 /**
@@ -340,6 +342,7 @@ export async function convertCbcSource(
 ): Promise<ConversionResult> {
   const pages = await readCbcPages(inputBuffer);
   if (tgt === 'epub') return comicPagesToEpub(pages, 'CBC', baseName, options);
+  if (tgt === 'txt' || tgt === 'rtf') return comicTextResult(pages, tgt, options, baseName, 'CBC');
   const pdf = await bindComicPagesToPdf(pages, 'CBC', baseName);
-  return viaPdfOfComic(pdf.buffer, tgt, options, baseName, 'CBC');
+  return viaPdf(pdf.buffer, tgt, options, baseName);
 }

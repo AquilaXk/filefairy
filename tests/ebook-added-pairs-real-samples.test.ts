@@ -132,3 +132,18 @@ describe.each(COMICS)('the real comic archive $id', ({ id, source }) => {
     }
   }, CONVERSION_TIMEOUT_MS * 2);
 });
+
+describe('the real large comic archive ia-gene-autry-four-color-66.cbr to text', () => {
+  const unrarMissing = skipWithoutTools('unrar');
+  // The 27 scanned pages are about 790 by 1130 pixels. OCR reads their encoded images directly instead of rendering
+  // them into 300 dpi A4 pages, so the comic's text targets finish inside the synchronous job's OCR budget.
+  it.skipIf(unrarMissing)('reads the lettering of every page to txt and rtf within the OCR budget', async (ctx) => {
+    const { bytes } = await requireRealworldSample(ctx, 'ia-gene-autry-four-color-66.cbr');
+    const txt = await convertFile(bytes, 'cbr', 'txt', {}, 'comic.cbr');
+    expect(txt.buffer.toString('utf-8').trim().length).toBeGreaterThan(1_000);
+    const rtf = await convertFile(bytes, 'cbr', 'rtf', {}, 'comic.cbr');
+    expect(rtf.filename).toBe('comic.rtf');
+    expect(rtf.buffer.toString('utf-8').startsWith('{\\rtf1')).toBe(true);
+    expect(rtf.buffer.length).toBeGreaterThan(1_000);
+  }, CONVERSION_TIMEOUT_MS);
+});

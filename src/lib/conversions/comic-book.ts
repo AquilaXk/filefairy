@@ -9,6 +9,8 @@ import { documentToEpub } from './document-model/epub';
 import type { DocumentImage, ImageBlock } from './document-model/model';
 import { decodeBmp } from './image';
 import { openInputImage, openLimitedSharp, rethrowInputPixelLimit } from './image-input-limits';
+import { remainingJobMs } from './job-time';
+import { recognizeEncodedImagePages } from './ocr';
 import { openPackage, readPackageEntry } from './package-access';
 import { readZipEntryBytes, readZipEntryText } from './zip-entry-reader';
 
@@ -222,6 +224,36 @@ export async function readCbcPages(input: Buffer): Promise<ComicPage[]> {
     if (pages.length > CBZ_MAX_PAGES) throw new ConversionFailedError(`The CBC collection holds more than the ${CBZ_MAX_PAGES} page limit.`);
   }
   return pages;
+}
+
+/**
+ * Reads the lettering of a comic's pages with OCR directly from their encoded images, in page order. Going through a
+ * bound A4 PDF would render every page at 300 dpi (about ten times the pixels of a typical scanned comic page) and
+ * spend the job's OCR budget before the lettering is read. Each page is decoded and recognized only while it is in
+ * flight, under the same OCR work budget and document deadline as a scanned PDF. A comic whose pages hold no
+ * recognizable lettering is refused with the same PDF-OCR failure the text targets map to a comic-named 400.
+ */
+export async function comicPagesToText(pages: ComicPage[], format: string, options: ConversionOptions): Promise<string> {
+  assertPageCount(pages, format);
+  const encodedPages = pages.map((comicPage, index) => ({
+    pageNumber: index + 1,
+    read: async () => decodeComicPage(await comicPage.read(), comicPage.name, format),
+  }));
+  const recognized = await recognizeEncodedImagePages(encodedPages, {
+    language: options.ocrLanguage,
+    detectOrientation: options.ocrDetectOrientation,
+    jobDeadlineMs: remainingJobMs(options),
+    signal: options.signal,
+  });
+  const text = [...recognized]
+    .sort(([left], [right]) => left - right)
+    .map(([, page]) => page.text.trim())
+    .filter((page) => page !== '')
+    .join('\n\n');
+  if (text === '') {
+    throw new ConversionFailedError('PDF OCR failed: Optical character recognition failed to detect readable text.');
+  }
+  return text;
 }
 
 /** Proves that a page decodes and returns bytes pdfkit can embed (PNG and JPEG as stored). */
