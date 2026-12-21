@@ -310,6 +310,22 @@ describe('the task list and its limits', () => {
     expect(worstPull + value.S3_RUN_TIMEOUT_SECONDS + worstHealth + worstSignature).toBeLessThanOrEqual(value.limit);
   });
 
+  it.skipIf(skipUnless(NEEDS, canRunSetup))('gives the S3 image load, save and container start enough headroom for parallel setup contention', () => {
+    const outcome = runSourced(
+      'for name in S3_PULL_ATTEMPTS S3_PULL_TIMEOUT_SECONDS S3_PULL_BACKOFF_SECONDS S3_LOAD_TIMEOUT_SECONDS S3_SAVE_TIMEOUT_SECONDS S3_RUN_TIMEOUT_SECONDS S3_HEALTH_ATTEMPTS S3_HEALTH_INTERVAL_SECONDS S3_HEALTH_CURL_TIMEOUT_SECONDS S3_SIGV4_CURL_TIMEOUT_SECONDS; do echo "$name=${!name}"; done; echo "limit=${task_limit_seconds[s3]}"'
+    );
+    expect(outcome.status, outcome.stderr).toBe(0);
+    const value = Object.fromEntries(outcome.stdout.trim().split('\n').map((line) => line.split('=')).map(([key, raw]) => [key, Number(raw)]));
+    expect(value.S3_RUN_TIMEOUT_SECONDS).toBeGreaterThanOrEqual(90);
+    expect(value.S3_LOAD_TIMEOUT_SECONDS).toBeGreaterThanOrEqual(45);
+    expect(value.S3_SAVE_TIMEOUT_SECONDS).toBeGreaterThanOrEqual(45);
+    const backoff = value.S3_PULL_BACKOFF_SECONDS * ((value.S3_PULL_ATTEMPTS * (value.S3_PULL_ATTEMPTS - 1)) / 2);
+    const worstPull = value.S3_PULL_ATTEMPTS * value.S3_PULL_TIMEOUT_SECONDS + backoff;
+    const worstHealth = value.S3_HEALTH_ATTEMPTS * (value.S3_HEALTH_CURL_TIMEOUT_SECONDS + value.S3_HEALTH_INTERVAL_SECONDS);
+    const worstSignature = 2 * value.S3_SIGV4_CURL_TIMEOUT_SECONDS;
+    expect(worstPull + value.S3_LOAD_TIMEOUT_SECONDS + value.S3_SAVE_TIMEOUT_SECONDS + value.S3_RUN_TIMEOUT_SECONDS + worstHealth + worstSignature).toBeLessThanOrEqual(value.limit);
+  });
+
   it('keeps the work of every task behind the same bounded runner', () => {
     const script = readFileSync(SCRIPT, 'utf-8');
     expect(script).toMatch(/timeout --kill-after="\$\{KILL_GRACE_SECONDS\}s" "\$\{task_limit_seconds\[\$task\]\}s" bash -uo pipefail -c "task_\$task"/);
@@ -327,10 +343,23 @@ echo "docker $*" >> "$STUB_LOG"
 case "$1" in
   pull) if [ -n "\${STUB_PULL_FAILS:-}" ]; then echo "toomanyrequests" >&2; exit 1; fi; exit 0 ;;
   load) if [ -n "\${STUB_LOAD_FAILS:-}" ]; then echo "load failed" >&2; exit 1; fi; exit 0 ;;
-  save) shift; while [ $# -gt 0 ]; do if [ "$1" = -o ]; then printf 'image-bytes' > "$2"; fi; shift; done; exit 0 ;;
+  save)
+    shift
+    while [ $# -gt 0 ]; do if [ "$1" = -o ]; then printf 'image-bytes' > "$2"; fi; shift; done
+    if [ -n "\${STUB_SAVE_STATUS:-}" ]; then exit "$STUB_SAVE_STATUS"; fi
+    exit 0 ;;
   image) exit 0 ;;
   tag) exit 0 ;;
-  run) echo container-id; exit 0 ;;
+  run)
+    if [ -n "\${STUB_RUN_HANG_SECONDS:-}" ]; then /bin/sleep "$STUB_RUN_HANG_SECONDS"; exit 0; fi
+    if [ -n "\${STUB_RUN_STATUS:-}" ]; then
+      if [ -n "\${STUB_RUN_STDERR:-}" ]; then echo "$STUB_RUN_STDERR" >&2; fi
+      exit "$STUB_RUN_STATUS"
+    fi
+    echo container-id
+    exit 0 ;;
+  ps) echo "stub ps output"; exit 0 ;;
+  rm) exit 0 ;;
   logs) echo "stub server log"; exit 0 ;;
 esac
 exit 0
@@ -446,6 +475,76 @@ exit 0
     expect(signed[0]).toContain('/signature-check');
     expect(signed[1]).toContain('test-id:test-secret');
     expect(signed[1]).toContain('/test-bucket');
+  });
+
+  it.skipIf(skipUnless(NEEDS, canRunSetup))('starts the container with --pull=never and exports s3_start_container', () => {
+    const exported = runSourced('bash -c "declare -F s3_start_container > /dev/null"');
+    expect(exported.status, exported.stderr).toBe(0);
+    const stub = stubBin();
+    const outcome = runTask(stub);
+    expect(outcome.status, outcome.stderr + outcome.stdout).toBe(0);
+    const run = outcome.calls.find((call) => call.startsWith('docker run '));
+    expect(run).toContain('--pull=never');
+  });
+
+  it.skipIf(skipUnless(NEEDS, canRunSetup))('logs timeout diagnostics, cleans up the container, and returns 1 when docker run times out', () => {
+    const stub = stubBin();
+    const outcome = runTask(stub, { STUB_RUN_STATUS: '124' });
+    expect(outcome.status).toBe(1);
+    expect(outcome.stderr + outcome.stdout).toContain('docker run for s3-test-server timed out after');
+    expect(outcome.stderr + outcome.stdout).toContain('stub ps output');
+    expect(outcome.stderr + outcome.stdout).toContain('stub server log');
+    expect(outcome.calls.some((call) => call.startsWith('docker ps -a '))).toBe(true);
+    expect(outcome.calls.some((call) => call === 'docker logs s3-test-server')).toBe(true);
+    expect(outcome.calls.some((call) => call === 'docker rm -f s3-test-server')).toBe(true);
+    expect(outcome.calls.some((call) => call.includes('minio/health/live'))).toBe(false);
+  });
+
+  it.skipIf(skipUnless(NEEDS, canRunSetup))('falls back to pulling when loading the cached image fails or times out', () => {
+    const stub = stubBin();
+    expect(runTask(stub).status).toBe(0);
+    const second = runTask(stub, { STUB_LOAD_FAILS: '1' });
+    expect(second.status, second.stderr + second.stdout).toBe(0);
+    expect(second.stderr + second.stdout).toContain('docker load for cached S3 image failed with status 1');
+    expect(second.stdout).toContain('cached image is unusable');
+    expect(second.calls.filter((call) => call.startsWith('docker pull'))).toEqual([`docker pull ${pin}`]);
+  });
+
+  it.skipIf(skipUnless(NEEDS, canRunSetup))('logs diagnostics and cleans up partial cache when docker save times out', () => {
+    const stub = stubBin();
+    const outcome = runTask(stub, { STUB_SAVE_STATUS: '124' });
+    expect(outcome.status).toBe(1);
+    expect(outcome.stderr + outcome.stdout).toContain('docker save for easyconvert-s3-test-server:pinned timed out after');
+    expect(existsSync(path.join(stub.cache, 'image.tar.partial'))).toBe(false);
+    expect(existsSync(path.join(stub.cache, 'image.tar'))).toBe(false);
+  });
+
+  it.skipIf(skipUnless(NEEDS, canRunSetup))('cuts a hanging docker run via real timeout inside run_bounded and reports status 1 without misreporting the outer task limit', () => {
+    const RUN_TIMEOUT_HANG_GUARD_MS = 15_000;
+    const stub = stubBin();
+    expect(runTask(stub).status).toBe(0);
+    writeFileSync(stub.log, '');
+    const outcome = runSourced(
+      'configure; S3_RUN_TIMEOUT_SECONDS=1; KILL_GRACE_SECONDS=1; run_bounded s3',
+      {
+        S3_TEST_SERVER: 'true',
+        STORAGE_TEST_S3_ENDPOINT: 'http://127.0.0.1:9000',
+        STORAGE_TEST_S3_ACCESS_KEY_ID: 'test-id',
+        STORAGE_TEST_S3_SECRET_ACCESS_KEY: 'test-secret',
+        STORAGE_TEST_S3_BUCKET: 'test-bucket',
+        S3_IMAGE_CACHE_DIR: stub.cache,
+        STUB_LOG: stub.log,
+        STUB_RUN_HANG_SECONDS: String(SLEEP_PAST_LIMIT_SECONDS),
+      },
+      stub.bin
+    );
+    expect(outcome.status).toBe(1);
+    expect(outcome.elapsedMs).toBeLessThan(RUN_TIMEOUT_HANG_GUARD_MS);
+    expect(outcome.stderr + outcome.stdout).toContain('docker run for s3-test-server timed out after 1s');
+    expect(outcome.stdout).toContain('task s3 failed with status 1');
+    expect(outcome.stdout).not.toContain('exceeded its limit');
+    const calls = readFileSync(stub.log, 'utf-8').split('\n').filter(Boolean);
+    expect(calls).toContain('docker rm -f s3-test-server');
   });
 });
 

@@ -9,8 +9,8 @@
 # CI-related paths: .github/**, scripts/ci-*.sh, scripts/ci-*.mjs, scripts/install-*.sh.
 # The workflow check validates YAML and workflow/action invariants with no external linter binary.
 # The isolated setup check runs .github/actions/ci-setup/install-tools.sh in a temporary directory inside a
-# container when Docker is available (else under bash 4+ on this host) and exercises task_calibre with stub
-# binaries for cold fetch, cache hit, retry, size limit, exhausted retries, digest mismatch and budget capping.
+# container when Docker is available (else under bash 4+ on this host) and exercises task_calibre and task_s3
+# with stub binaries for cold fetch/pull, cache hit, retries, size limits, checksums, timeouts, diagnostics and cleanup.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -221,6 +221,76 @@ run_live_probe() {
     "$(elapsed_since "$started" "$ended")" "$total" "$max_bytes" "$size" "$curl_time"
 }
 
+run_live_s3_probe() {
+  local started ended pin_file pin ref digest repo first_seg registry manifest_url accept_hdr
+  local probe_dir headers http_code auth_hdr auth_url token_json token
+  started="$(now_seconds)"
+  command -v curl > /dev/null 2>&1 || fail "--live needs curl"
+  command -v node > /dev/null 2>&1 || fail "--live needs node"
+  pin_file="$ROOT/.github/actions/ci-setup/s3-test-server-image.txt"
+  [ -f "$pin_file" ] || fail "missing $pin_file"
+  pin="$(tr -d '[:space:]' < "$pin_file")"
+  [[ "$pin" =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] \
+    || fail "invalid S3 image pin in $pin_file: '$pin'"
+  ref="${pin%@sha256:*}"
+  digest="sha256:${pin#*@sha256:}"
+  repo="${ref%:*}"
+  first_seg="${repo%%/*}"
+  if [[ "$repo" == */* ]] && [[ "$first_seg" == *.* || "$first_seg" == *:* || "$first_seg" == localhost ]]; then
+    registry="$first_seg"
+    repo="${repo#*/}"
+  else
+    registry="registry-1.docker.io"
+    if [[ "$repo" != */* ]]; then
+      repo="library/$repo"
+    fi
+  fi
+  if [ "$registry" = "docker.io" ] || [ "$registry" = "index.docker.io" ]; then
+    registry="registry-1.docker.io"
+  fi
+  manifest_url="https://${registry}/v2/${repo}/manifests/${digest}"
+  accept_hdr="application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json"
+  probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/ci-local-s3-live.XXXXXX")"
+  headers="$probe_dir/headers"
+  http_code="$(curl -sS --proto '=https' --proto-redir '=https' --tlsv1.2 \
+    --connect-timeout 15 --max-time "${CI_LOCAL_LIVE_MAX_TIME:-30}" \
+    -I -D "$headers" -o /dev/null -w '%{http_code}' \
+    -H "Accept: $accept_hdr" \
+    "$manifest_url")" || { rm -rf "$probe_dir"; fail "live S3 manifest probe failed for $pin"; }
+  if [ "$http_code" = "401" ]; then
+    auth_hdr="$(tr -d '\r' < "$headers" | awk 'tolower($1) == "www-authenticate:" { sub(/^[^:]*:[[:space:]]*/, ""); print; exit }')"
+    auth_url="$(printf '%s' "$auth_hdr" | node -e "
+      const hdr = require('fs').readFileSync(0, 'utf8').trim();
+      if (!/^Bearer\\s+/i.test(hdr)) process.exit(1);
+      const params = {};
+      for (const m of hdr.matchAll(/([a-z_]+)=\"([^\"]*)\"/gi)) params[m[1].toLowerCase()] = m[2];
+      if (!params.realm || !params.realm.startsWith('https://')) process.exit(1);
+      const u = new URL(params.realm);
+      if (params.service) u.searchParams.set('service', params.service);
+      if (params.scope) u.searchParams.set('scope', params.scope);
+      process.stdout.write(u.toString());
+    ")" || { rm -rf "$probe_dir"; fail "live S3 registry returned unsupported 401 challenge for $pin"; }
+    token_json="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+      --connect-timeout 15 --max-time "${CI_LOCAL_LIVE_MAX_TIME:-30}" \
+      --max-filesize 65536 "$auth_url")" \
+      || { rm -rf "$probe_dir"; fail "live S3 registry token probe failed for $repo"; }
+    token="$(printf '%s' "$token_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(String(d.token || d.access_token || ''));")" \
+      || { rm -rf "$probe_dir"; fail "live S3 registry token response was not valid JSON for $repo"; }
+    [ -n "$token" ] || { rm -rf "$probe_dir"; fail "live S3 registry token response was empty for $repo"; }
+    http_code="$(curl -sS --proto '=https' --proto-redir '=https' --tlsv1.2 \
+      --connect-timeout 15 --max-time "${CI_LOCAL_LIVE_MAX_TIME:-30}" \
+      -I -o /dev/null -w '%{http_code}' \
+      -H "Authorization: Bearer $token" \
+      -H "Accept: $accept_hdr" \
+      "$manifest_url")" || { rm -rf "$probe_dir"; fail "live S3 manifest probe failed for $pin"; }
+  fi
+  rm -rf "$probe_dir"
+  [ "$http_code" = "200" ] || fail "live S3 manifest probe returned HTTP $http_code for $pin"
+  ended="$(now_seconds)"
+  printf 'ci-local-check: live S3 image digest probe passed in %ss (%s -> HTTP %s)\n' \
+    "$(elapsed_since "$started" "$ended")" "$pin" "$http_code"
+}
+
 TOTAL_STARTED="$(now_seconds)"
 
 if [ "$MODE" = "changed" ]; then
@@ -250,6 +320,7 @@ run_workflow_static
 run_setup_isolated
 if [ "$LIVE" -eq 1 ]; then
   run_live_probe
+  run_live_s3_probe
 fi
 TOTAL_ENDED="$(now_seconds)"
 printf 'ci-local-check: ALL PASSED in %ss\n' "$(elapsed_since "$TOTAL_STARTED" "$TOTAL_ENDED")"

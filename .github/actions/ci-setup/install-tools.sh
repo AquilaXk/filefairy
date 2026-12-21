@@ -42,11 +42,15 @@ set -a
 # Seconds `timeout` waits after the termination signal before it kills a task that is still running.
 KILL_GRACE_SECONDS=10
 # The S3 test server: a pull is retried a few times, because anonymous registry pulls are rate limited, and every
-# wait is counted, so the worst case of the task is the sum of these and fits its limit.
+# wait is counted, so the worst case of the task is the sum of these and fits its limit. Both `docker load`/`save`
+# and `docker run` share the runner's root disk with the parallel apt/calibre/Rust setup tasks, so their timeouts
+# must absorb peak I/O contention instead of cutting off a slow daemon response.
 S3_PULL_ATTEMPTS=3
 S3_PULL_TIMEOUT_SECONDS=45
 S3_PULL_BACKOFF_SECONDS=10
-S3_RUN_TIMEOUT_SECONDS=30
+S3_LOAD_TIMEOUT_SECONDS=60
+S3_SAVE_TIMEOUT_SECONDS=60
+S3_RUN_TIMEOUT_SECONDS=120
 S3_HEALTH_ATTEMPTS=20
 S3_HEALTH_INTERVAL_SECONDS=2
 S3_HEALTH_CURL_TIMEOUT_SECONDS=3
@@ -74,11 +78,12 @@ set +a
 
 # Seconds each task may run. The whole step of a job took 119 s at most over the last 64 successful runs, with the
 # package install the slowest part; a limit is two to three times what a part can need, and the longest one, s3,
-# covers its counted worst case (315 s: 165 pull, 30 start, 100 wait, 20 signature checks). The DjVu renderer builds
+# covers its counted worst case (525 s: 60 load, 165 pull, 60 save, 120 start, 100 wait, 20 signature checks, plus
+# 45 s reserve for checksum verification and tagging). The DjVu renderer builds
 # only when its cache misses, after the other parts: its cold task took 120 to 157 s on the x64 runners, so 300 s is about
 # twice the slowest. calibre shares apt's 420 s: a cold fetch may spend up to 300 s on the 250 MB archive and then extract it;
-# with the cached archive the fetch is skipped and only verification and unpacking remain. The job timeout is 15 minutes, so
-# the step, at most 420 s and then 300 s, never leaves a job less than three.
+# with the cached archive the fetch is skipped and only verification and unpacking remain. The integration job timeout is
+# 20 minutes, so even a cold s3 setup plus dependent builds leaves ample margin.
 declare -A task_limit_seconds=(
   [apt]=420
   [djvulibre]=300
@@ -100,7 +105,7 @@ declare -A task_limit_seconds=(
   [onnxocr]=120
   [libreoffice]=240
   [raw]=240
-  [s3]=360
+  [s3]=570
 )
 
 # Reads the settings of the job. A switch that is not exactly true or false, or a missing setting of a job that starts
@@ -486,11 +491,14 @@ task_onnxocr() {
 
 # Pulls the pinned image, trying a bounded number of times: anonymous registry pulls are rate limited.
 s3_pull_image() {
-  local attempt
+  local attempt status
   for ((attempt = 1; attempt <= S3_PULL_ATTEMPTS; attempt++)); do
-    if timeout "${S3_PULL_TIMEOUT_SECONDS}s" docker pull "$S3_TEST_SERVER_IMAGE"; then
+    status=0
+    timeout --kill-after="${KILL_GRACE_SECONDS}s" "${S3_PULL_TIMEOUT_SECONDS}s" docker pull "$S3_TEST_SERVER_IMAGE" || status=$?
+    if [ "$status" -eq 0 ]; then
       return 0
     fi
+    echo "docker pull attempt $attempt/$S3_PULL_ATTEMPTS for $S3_TEST_SERVER_IMAGE failed (status $status)" >&2
     if [ "$attempt" -lt "$S3_PULL_ATTEMPTS" ]; then
       sleep $((attempt * S3_PULL_BACKOFF_SECONDS))
     fi
@@ -500,23 +508,69 @@ s3_pull_image() {
 }
 
 # Leaves the pinned image available under the local tag. The cache directory is keyed on the pinned digest, so a
-# tarball in it is that image; its checksum guards against a truncated file, and an unusable tarball is replaced by
-# a fresh pull. The cache action saves the directory only after a job that had to pull, and only when the job succeeds.
+# tarball in it is that image; its checksum guards against a truncated file, and an unusable or stalled tarball
+# load is replaced by a fresh pull. The cache action saves the directory only after a job that had to pull, and
+# only when the job succeeds.
 s3_obtain_image() {
-  local tarball="$S3_IMAGE_CACHE_DIR/image.tar" checksum=image.tar.sha256
+  local tarball="$S3_IMAGE_CACHE_DIR/image.tar" checksum=image.tar.sha256 started="$SECONDS" status
   if [ -f "$tarball" ] && [ -f "$S3_IMAGE_CACHE_DIR/$checksum" ]; then
-    if (cd "$S3_IMAGE_CACHE_DIR" && sha256sum --check --strict "$checksum") &&
-      docker load -i "$tarball" && docker image inspect "$S3_LOCAL_IMAGE_TAG" > /dev/null; then
-      echo "loaded $S3_TEST_SERVER_IMAGE from the cached image"
-      return 0
+    if (cd "$S3_IMAGE_CACHE_DIR" && sha256sum --check --strict "$checksum"); then
+      status=0
+      timeout --kill-after="${KILL_GRACE_SECONDS}s" "${S3_LOAD_TIMEOUT_SECONDS}s" docker load -i "$tarball" || status=$?
+      if [ "$status" -eq 0 ] && docker image inspect "$S3_LOCAL_IMAGE_TAG" > /dev/null; then
+        echo "loaded $S3_TEST_SERVER_IMAGE from the cached image in $((SECONDS - started))s"
+        return 0
+      fi
+      if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+        echo "docker load for cached S3 image timed out after ${S3_LOAD_TIMEOUT_SECONDS}s (status $status)" >&2
+      elif [ "$status" -ne 0 ]; then
+        echo "docker load for cached S3 image failed with status $status" >&2
+      else
+        echo "cached S3 image did not provide local tag $S3_LOCAL_IMAGE_TAG" >&2
+      fi
     fi
     echo "the cached image is unusable; pulling it again"
   fi
   rm -rf "$S3_IMAGE_CACHE_DIR" && mkdir -p "$S3_IMAGE_CACHE_DIR" || return 1
   s3_pull_image || return 1
   docker tag "$S3_TEST_SERVER_IMAGE" "$S3_LOCAL_IMAGE_TAG" || return 1
-  docker save -o "$tarball.partial" "$S3_LOCAL_IMAGE_TAG" || return 1
+  status=0
+  timeout --kill-after="${KILL_GRACE_SECONDS}s" "${S3_SAVE_TIMEOUT_SECONDS}s" docker save -o "$tarball.partial" "$S3_LOCAL_IMAGE_TAG" || status=$?
+  if [ "$status" -ne 0 ]; then
+    rm -f "$tarball.partial"
+    if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+      echo "docker save for $S3_LOCAL_IMAGE_TAG timed out after ${S3_SAVE_TIMEOUT_SECONDS}s (status $status)" >&2
+    else
+      echo "docker save for $S3_LOCAL_IMAGE_TAG failed with status $status" >&2
+    fi
+    return 1
+  fi
   mv "$tarball.partial" "$tarball" && (cd "$S3_IMAGE_CACHE_DIR" && sha256sum image.tar > "$checksum")
+}
+
+# Starts the pinned local image without ever touching a remote registry, under a bounded timeout.
+# If `timeout` stops the CLI before dockerd replies, inspect and clean up any leftover container
+# so the failure log names the exact cause and state without misreporting the outer task timeout.
+s3_start_container() {
+  local started="$SECONDS" status=0
+  timeout --kill-after="${KILL_GRACE_SECONDS}s" "${S3_RUN_TIMEOUT_SECONDS}s" \
+    docker run -d --pull=never --name s3-test-server -p 127.0.0.1:9000:9000 \
+      -e MINIO_ROOT_USER="$STORAGE_TEST_S3_ACCESS_KEY_ID" \
+      -e MINIO_ROOT_PASSWORD="$STORAGE_TEST_S3_SECRET_ACCESS_KEY" \
+      "$S3_LOCAL_IMAGE_TAG" || status=$?
+  if [ "$status" -eq 0 ]; then
+    echo "started s3-test-server in $((SECONDS - started))s"
+    return 0
+  fi
+  if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+    echo "docker run for s3-test-server timed out after ${S3_RUN_TIMEOUT_SECONDS}s (status $status)" >&2
+  else
+    echo "docker run for s3-test-server failed with status $status after $((SECONDS - started))s" >&2
+  fi
+  timeout --kill-after="${KILL_GRACE_SECONDS}s" 10s docker ps -a --filter 'name=^/s3-test-server$' >&2 || true
+  timeout --kill-after="${KILL_GRACE_SECONDS}s" 10s docker logs s3-test-server >&2 || true
+  timeout --kill-after="${KILL_GRACE_SECONDS}s" 10s docker rm -f s3-test-server > /dev/null 2>&1 || true
+  return 1
 }
 
 s3_wait_live() {
@@ -528,7 +582,7 @@ s3_wait_live() {
     sleep "$S3_HEALTH_INTERVAL_SECONDS"
   done
   echo "S3 test server did not become live after $S3_HEALTH_ATTEMPTS attempts" >&2
-  docker logs s3-test-server >&2
+  timeout --kill-after="${KILL_GRACE_SECONDS}s" 10s docker logs s3-test-server >&2 || true
   return 1
 }
 
@@ -551,7 +605,7 @@ s3_check_signatures() {
   created=$(s3_sign "$STORAGE_TEST_S3_SECRET_ACCESS_KEY" "$STORAGE_TEST_S3_BUCKET")
   if [ "$created" != 200 ]; then
     echo "expected 200 creating $STORAGE_TEST_S3_BUCKET, got $created" >&2
-    docker logs s3-test-server >&2
+    timeout --kill-after="${KILL_GRACE_SECONDS}s" 10s docker logs s3-test-server >&2 || true
     return 1
   fi
 }
@@ -562,17 +616,14 @@ s3_check_signatures() {
 # is removed.
 task_s3() {
   s3_obtain_image || return 1
-  timeout "${S3_RUN_TIMEOUT_SECONDS}s" docker run -d --name s3-test-server -p 127.0.0.1:9000:9000 \
-    -e MINIO_ROOT_USER="$STORAGE_TEST_S3_ACCESS_KEY_ID" \
-    -e MINIO_ROOT_PASSWORD="$STORAGE_TEST_S3_SECRET_ACCESS_KEY" \
-    "$S3_LOCAL_IMAGE_TAG" || return 1
+  s3_start_container || return 1
   s3_wait_live || return 1
   s3_check_signatures
 }
 
 # Each task runs in a `bash -c` of its own under `timeout`, which signals the whole process group of the task when
 # the limit passes and kills what is left after the grace period. The task functions are exported for that shell.
-export -f task_pip task_apt task_djvulibre task_verapdf task_epubcheck task_calibre task_libredwg task_cadkit task_libraw task_ghostxps task_vtracer task_oxipng task_pandoc task_vmaf task_quantizr task_avifenc task_cjpegli task_onnxocr task_libreoffice task_raw task_s3 s3_pull_image s3_obtain_image s3_wait_live s3_sign s3_check_signatures
+export -f task_pip task_apt task_djvulibre task_verapdf task_epubcheck task_calibre task_libredwg task_cadkit task_libraw task_ghostxps task_vtracer task_oxipng task_pandoc task_vmaf task_quantizr task_avifenc task_cjpegli task_onnxocr task_libreoffice task_raw task_s3 s3_pull_image s3_obtain_image s3_start_container s3_wait_live s3_sign s3_check_signatures
 
 # Runs one task and ends its log with what happened to it and how long it took.
 run_bounded() {
