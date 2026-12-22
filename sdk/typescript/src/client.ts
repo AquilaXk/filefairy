@@ -51,6 +51,15 @@ export type ListStorageCredentialsResponse = {
 };
 export type WebhookSecretRotateRequest = Schemas['WebhookSecretRotateRequest'];
 export type WebhookSecretRotateResponse = Schemas['WebhookSecretRotateResponse'];
+export type QuotaUsageResponse = paths['/api/keys/usage']['get']['responses'][200]['content']['application/json'];
+export type WebhookDlqListResponse = paths['/api/webhooks/dlq']['get']['responses'][200]['content']['application/json'];
+export type WebhookDlqClearResponse = paths['/api/webhooks/dlq']['delete']['responses'][200]['content']['application/json'];
+export type WebhookDlqEntryResponse = paths['/api/webhooks/dlq/{id}']['get']['responses'][200]['content']['application/json'];
+export type WebhookDlqReplayResponse = paths['/api/webhooks/dlq/{id}/replay']['post']['responses'][200]['content']['application/json'];
+export interface WebhookDlqListParams {
+  limit?: number;
+  offset?: number;
+}
 
 export const DEFAULT_BASE_URL = 'https://convert.aquilaxk.site';
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -164,8 +173,8 @@ function* iterMultipartPartNumbers(
 
 const RETRYABLE_HTTP_STATUSES = new Set([409, 429, 502, 503, 504]);
 const RETRYABLE_NO_CONFLICT_STATUSES = new Set([429, 502, 503, 504]);
-const DEFAULT_RETRY_BASE_DELAY_MS = 250;
-const MAX_RETRY_DELAY_MS = 30_000;
+export const DEFAULT_RETRY_BASE_DELAY_MS = 250;
+export const MAX_RETRY_DELAY_MS = 30_000;
 
 function generateIdempotencyKey(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -174,18 +183,46 @@ function generateIdempotencyKey(): string {
   return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
-function parseRetryAfterMs(headerValue: string | null | undefined, attempt: number, baseDelayMs: number): number {
-  if (headerValue) {
-    const trimmed = headerValue.trim();
-    if (/^\d+$/.test(trimmed)) {
-      return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, Number.parseInt(trimmed, 10) * 1000));
-    }
-    const parsedDate = Date.parse(trimmed);
-    if (!Number.isNaN(parsedDate)) {
-      return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, parsedDate - Date.now()));
-    }
+/** Parses an HTTP Retry-After header (delta-seconds or HTTP-date) into a bounded millisecond delay, or undefined when absent/invalid. */
+export function parseRetryAfterHeaderMs(headerValue: string | null | undefined): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (trimmed === '') return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, Number.parseInt(trimmed, 10) * 1000));
   }
-  return Math.min(MAX_RETRY_DELAY_MS, baseDelayMs * 2 ** attempt);
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, parsedDate - Date.now()));
+  }
+  return undefined;
+}
+
+/** Returns the delay before the next retry: Retry-After when valid, else capped exponential backoff from `baseDelayMs`. */
+export function parseRetryAfterMs(
+  headerValue: string | null | undefined,
+  attempt = 0,
+  baseDelayMs = DEFAULT_RETRY_BASE_DELAY_MS,
+): number {
+  const headerDelay = parseRetryAfterHeaderMs(headerValue);
+  if (headerDelay !== undefined) return headerDelay;
+  return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, baseDelayMs) * 2 ** Math.max(0, attempt));
+}
+
+function validateTusChunkSize(chunkSize: unknown): number {
+  if (typeof chunkSize !== 'number' || !Number.isSafeInteger(chunkSize) || chunkSize <= 0) {
+    throw new Error(`Invalid TUS chunkSize: ${String(chunkSize)}`);
+  }
+  return chunkSize;
+}
+
+function validateDlqParams(params: WebhookDlqListParams): void {
+  if (params.limit !== undefined && (!Number.isSafeInteger(params.limit) || params.limit < 1)) {
+    throw new Error(`Invalid DLQ limit: ${String(params.limit)}`);
+  }
+  if (params.offset !== undefined && (!Number.isSafeInteger(params.offset) || params.offset < 0)) {
+    throw new Error(`Invalid DLQ offset: ${String(params.offset)}`);
+  }
 }
 
 function sleepMs(ms: number): Promise<void> {
@@ -576,6 +613,7 @@ export class FileFairyClient {
     file: Blob,
     options: { filename?: string; mimeType?: string; chunkSize?: number } = {},
   ): Promise<{ uploadId: string; storageKey?: string; location: string }> {
+    const chunkSize = validateTusChunkSize(options.chunkSize ?? 5 * 1024 * 1024);
     const totalSize = file.size;
     const metadataParts: string[] = [];
     const filename = options.filename ?? (file instanceof File ? file.name : 'upload.bin');
@@ -609,7 +647,6 @@ export class FileFairyClient {
     const uploadId = location.replace(/\/+$/, '').split('/').pop() || '';
     let storageKey = extractTusStorageKey(initRes.headers);
 
-    const chunkSize = options.chunkSize ?? 5 * 1024 * 1024;
     let offset = 0;
     while (offset < totalSize) {
       const end = Math.min(offset + chunkSize, totalSize);
@@ -639,9 +676,9 @@ export class FileFairyClient {
         trimmedOffset !== undefined && trimmedOffset !== ''
           ? (/^\d+$/.test(trimmedOffset) ? Number(trimmedOffset) : Number.NaN)
           : end;
-      if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset || nextOffset > totalSize) {
+      if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset || nextOffset > end) {
         throw new Error(
-          `Invalid TUS Upload-Offset progression: expected (${offset}, ${totalSize}], received ${JSON.stringify(newOffsetHeader)}`,
+          `Invalid TUS Upload-Offset progression: expected (${offset}, ${end}], received ${JSON.stringify(newOffsetHeader)}`,
         );
       }
       offset = nextOffset;
@@ -1084,6 +1121,71 @@ export class FileFairyClient {
     return this.jsonRequest<FormatsResponse>('GET', `/api/formats${qs ? `?${qs}` : ''}`);
   }
 
+  /** Returns the account's credits, window limits, and newest charges (`GET /api/keys/usage`). */
+  async getUsage(): Promise<QuotaUsageResponse> {
+    return this.jsonRequest<QuotaUsageResponse>('GET', '/api/keys/usage');
+  }
+
+  /** Alias of `getUsage` matching the OpenAPI operation name. */
+  async getQuotaUsage(): Promise<QuotaUsageResponse> {
+    return this.getUsage();
+  }
+
+  /** Lists the account's failed webhook deliveries from the dead-letter queue. */
+  async listDlqEntries(params: WebhookDlqListParams = {}): Promise<WebhookDlqListResponse> {
+    validateDlqParams(params);
+    const search = new URLSearchParams();
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.offset !== undefined) search.set('offset', String(params.offset));
+    const qs = search.toString();
+    return this.jsonRequest<WebhookDlqListResponse>('GET', `/api/webhooks/dlq${qs ? `?${qs}` : ''}`);
+  }
+
+  /** Returns one dead-lettered webhook entry and its delivery attempts. */
+  async getDlqEntry(id: string): Promise<WebhookDlqEntryResponse> {
+    return this.jsonRequest<WebhookDlqEntryResponse>('GET', `/api/webhooks/dlq/${encodeURIComponent(id)}`);
+  }
+
+  /** Replays one dead-lettered webhook with a fresh signature. */
+  async replayDlqEntry(id: string): Promise<WebhookDlqReplayResponse> {
+    return this.jsonRequest<WebhookDlqReplayResponse>('POST', `/api/webhooks/dlq/${encodeURIComponent(id)}/replay`);
+  }
+
+  /** Deletes one dead-lettered webhook entry. */
+  async deleteDlqEntry(id: string): Promise<void> {
+    return this.deleteRequest(`/api/webhooks/dlq/${encodeURIComponent(id)}`);
+  }
+
+  /** Purges every dead-lettered webhook entry of the account. */
+  async clearDlq(): Promise<WebhookDlqClearResponse> {
+    return this.jsonRequest<WebhookDlqClearResponse>('DELETE', '/api/webhooks/dlq');
+  }
+
+  /** Alias of `listDlqEntries` matching the OpenAPI operation name. */
+  async listWebhookDlq(params: WebhookDlqListParams = {}): Promise<WebhookDlqListResponse> {
+    return this.listDlqEntries(params);
+  }
+
+  /** Alias of `getDlqEntry` matching the OpenAPI operation name. */
+  async getWebhookDlqEntry(id: string): Promise<WebhookDlqEntryResponse> {
+    return this.getDlqEntry(id);
+  }
+
+  /** Alias of `replayDlqEntry` matching the OpenAPI operation name. */
+  async replayWebhookDlq(id: string): Promise<WebhookDlqReplayResponse> {
+    return this.replayDlqEntry(id);
+  }
+
+  /** Alias of `deleteDlqEntry` matching the OpenAPI operation name. */
+  async deleteWebhookDlqEntry(id: string): Promise<void> {
+    return this.deleteDlqEntry(id);
+  }
+
+  /** Alias of `clearDlq` matching the OpenAPI operation name. */
+  async clearWebhookDlq(): Promise<WebhookDlqClearResponse> {
+    return this.clearDlq();
+  }
+
   private async deleteRequest(path: string): Promise<void> {
     const res = await this.fetchWithRetry(
       new URL(path, this.baseUrl),
@@ -1148,17 +1250,22 @@ export class FileFairyClient {
     body?: Record<string, unknown>,
     idempotencyKey?: string,
   ): Promise<T> {
+    const methodName = method.toUpperCase();
+    const isDelete = methodName === 'DELETE';
     const headers: Record<string, string> = { Authorization: this.authorization };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
     const res = await this.fetchWithRetry(
       new URL(path, this.baseUrl),
       {
-        method,
+        method: methodName,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
       },
-      { retryable: method === 'GET' || Boolean(idempotencyKey) },
+      {
+        retryable: methodName === 'GET' || isDelete || Boolean(idempotencyKey),
+        retryStatuses: isDelete ? RETRYABLE_NO_CONFLICT_STATUSES : RETRYABLE_HTTP_STATUSES,
+      },
     );
     if (!res.ok) {
       const problem = (await res.json().catch(() => undefined)) as ProblemDetails | undefined;

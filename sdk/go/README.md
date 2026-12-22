@@ -5,7 +5,7 @@ Go 1.22 or newer. Uses only the Go standard library (`net/http`, `mime/multipart
 ## Install
 
 ```bash
-go get github.com/AquilaXk/easyconvert/sdk/go
+go get github.com/AquilaXk/filefairy/sdk/go
 ```
 
 ## Quickstart
@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"log"
 
-	filefairy "github.com/AquilaXk/easyconvert/sdk/go"
+	filefairy "github.com/AquilaXk/filefairy/sdk/go"
 )
 
 func main() {

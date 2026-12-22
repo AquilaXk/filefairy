@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseArgs, runCli, signSignedUrl } from '../sdk/cli/src/cli.mjs';
+import { parseArgs, parseCliRetryDelayMs, runCli, signSignedUrl } from '../sdk/cli/src/cli.mjs';
 import { verifySignedUrlSignature } from '../src/lib/signed-urls/verify';
 
 const CLI_ROOT = path.resolve(__dirname, '../sdk/cli');
@@ -449,5 +449,120 @@ describe('FileFairy zero-dependency CLI (sdk/cli)', () => {
 
     expect(seen.some((r) => r.method === 'POST' && r.path === '/api/v1/watched-sources/ws_1/poll')).toBe(true);
     expect(seen.some((r) => r.method === 'GET' && r.path === '/api/v1/ocr/languages')).toBe(true);
+  });
+
+  it('exposes Retry-After delay parsing and honors Retry-After on retries', async () => {
+    expect(parseCliRetryDelayMs('3')).toBe(3000);
+    expect(parseCliRetryDelayMs('999')).toBe(30_000);
+    expect(parseCliRetryDelayMs('0')).toBe(0);
+    expect(parseCliRetryDelayMs('not-a-date', 2, 250)).toBe(1000);
+    expect(parseCliRetryDelayMs(null, 10, 250)).toBe(30_000);
+    const futureDelay = parseCliRetryDelayMs(new Date(Date.now() + 5_000).toUTCString());
+    expect(futureDelay).toBeGreaterThan(0);
+    expect(futureDelay).toBeLessThanOrEqual(30_000);
+
+    const apiKey = 'ec_live_cliretry001';
+    let attempts = 0;
+    await startStubServer((req, res) => {
+      const u = new URL(req.url || '/', baseUrl);
+      if (req.method === 'GET' && u.pathname === '/api/keys/usage') {
+        attempts += 1;
+        if (attempts === 1) {
+          res.writeHead(429, { 'Content-Type': 'application/problem+json', 'Retry-After': '0' });
+          res.end(JSON.stringify({ title: 'Too Many Requests', status: 429, detail: 'Slow down' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, usage: { tier: 'free', remaining: 3 }, charges: [] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end('Not Found');
+    });
+
+    const env = { FILEFAIRY_API_KEY: apiKey, FILEFAIRY_BASE_URL: baseUrl };
+    const retried = await invokeCli(['usage', '--max-retries', '1'], env);
+    expect(retried.exitCode).toBe(0);
+    expect(JSON.parse(retried.stdout).usage.remaining).toBe(3);
+    expect(attempts).toBe(2);
+    expect(receivedRequests).toHaveLength(2);
+  });
+
+  it('executes usage and dlq subcommands against HTTP endpoints', async () => {
+    const apiKey = 'ec_live_clidlq001';
+    const seen: Array<{ method: string; path: string; query: string }> = [];
+
+    await startStubServer((req, res) => {
+      const u = new URL(req.url || '/', baseUrl);
+      seen.push({ method: req.method || '', path: u.pathname, query: u.search });
+      if (req.method === 'GET' && u.pathname === '/api/keys/usage') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, usage: { tier: 'free', remaining: 9 }, charges: [] }));
+        return;
+      }
+      if (req.method === 'GET' && u.pathname === '/api/webhooks/dlq') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, total: 1, entries: [{ id: 'dlq/1' }] }));
+        return;
+      }
+      if (req.method === 'GET' && u.pathname === '/api/webhooks/dlq/dlq%2F1') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, entry: { id: 'dlq/1', status: 'failed' } }));
+        return;
+      }
+      if (req.method === 'POST' && u.pathname === '/api/webhooks/dlq/dlq%2F1/replay') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, deliveryId: 'dlq/1', statusCode: 200 }));
+        return;
+      }
+      if (req.method === 'DELETE' && u.pathname === '/api/webhooks/dlq') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, message: 'cleared' }));
+        return;
+      }
+      if (req.method === 'DELETE' && u.pathname === '/api/webhooks/dlq/dlq%2F1') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, message: 'deleted' }));
+        return;
+      }
+      res.writeHead(404);
+      res.end('Not Found');
+    });
+
+    const env = { FILEFAIRY_API_KEY: apiKey, FILEFAIRY_BASE_URL: baseUrl };
+    const usageRes = await invokeCli(['usage'], env);
+    expect(usageRes.exitCode).toBe(0);
+    expect(JSON.parse(usageRes.stdout).usage.remaining).toBe(9);
+
+    const listRes = await invokeCli(['dlq', 'list', '--limit', '5', '--offset', '1'], env);
+    expect(listRes.exitCode).toBe(0);
+    expect(JSON.parse(listRes.stdout).total).toBe(1);
+    expect(seen.find((r) => r.path === '/api/webhooks/dlq')?.query).toBe('?limit=5&offset=1');
+
+    const aliasRes = await invokeCli(['webhooks', 'dlq', 'list'], env);
+    expect(aliasRes.exitCode).toBe(0);
+
+    const getRes = await invokeCli(['dlq', 'get', 'dlq/1'], env);
+    expect(getRes.exitCode).toBe(0);
+    expect(JSON.parse(getRes.stdout).entry.id).toBe('dlq/1');
+
+    const replayRes = await invokeCli(['dlq', 'replay', 'dlq/1'], env);
+    expect(replayRes.exitCode).toBe(0);
+    expect(JSON.parse(replayRes.stdout).statusCode).toBe(200);
+
+    const deleteRes = await invokeCli(['dlq', 'delete', 'dlq/1'], env);
+    expect(deleteRes.exitCode).toBe(0);
+
+    const clearRes = await invokeCli(['dlq', 'clear'], env);
+    expect(clearRes.exitCode).toBe(0);
+    expect(JSON.parse(clearRes.stdout).message).toBe('cleared');
+
+    const invalidLimit = await invokeCli(['dlq', 'list', '--limit', '0'], env);
+    expect(invalidLimit.exitCode).toBe(1);
+    expect(invalidLimit.stderr).toContain('--limit');
+
+    expect(seen.some((r) => r.method === 'DELETE' && r.path === '/api/webhooks/dlq')).toBe(true);
+    expect(seen.some((r) => r.method === 'POST' && r.path === '/api/webhooks/dlq/dlq%2F1/replay')).toBe(true);
+    expect(receivedRequests.every((r) => r.auth === `Bearer ${apiKey}`)).toBe(true);
   });
 });

@@ -26,3 +26,17 @@ if (!done.result?.downloadUrl) {
 }
 const output = await client.download(done.result.downloadUrl);
 ```
+
+## Retries, usage, and webhook DLQ
+
+Set `maxRetries` (and optionally `retryBaseDelayMs`) to retry idempotent requests on `409/429/502/503/504` and network failures. Responses that send `Retry-After` (delta-seconds or HTTP-date) wait for that bounded delay; otherwise the client uses capped exponential backoff. `parseRetryAfterMs(header, attempt, baseDelayMs)` and `parseRetryAfterHeaderMs(header)` are exported for custom retry loops.
+
+```ts
+const usage = await client.getUsage();
+const dlq = await client.listDlqEntries({ limit: 50 });
+if (dlq.entries?.[0]?.id) {
+  await client.replayDlqEntry(dlq.entries[0].id);
+}
+```
+
+`getDlqEntry(id)`, `replayDlqEntry(id)`, `deleteDlqEntry(id)`, and `clearDlq()` cover the rest of the webhook dead-letter queue.

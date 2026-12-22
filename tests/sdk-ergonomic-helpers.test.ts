@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
-import { EasyConvertClient, FileFairyClient } from '../sdk/typescript/src/client';
+import {
+  EasyConvertClient,
+  FileFairyApiError,
+  FileFairyClient,
+  parseRetryAfterHeaderMs,
+  parseRetryAfterMs,
+} from '../sdk/typescript/src/client';
 import { verifySignedUrlSignature } from '../src/lib/signed-urls/verify';
 import crypto from 'node:crypto';
 
@@ -842,6 +848,147 @@ describe('SDK Ergonomic Helpers', () => {
           exp: 'not-a-timestamp',
         })
       ).rejects.toThrow(/epoch/i);
+    });
+  });
+
+  describe('Retry-After backoff helper', () => {
+    it('parses delta-seconds, HTTP-date, clamps to 30s, and falls back to capped exponential backoff', () => {
+      expect(parseRetryAfterHeaderMs('3')).toBe(3000);
+      expect(parseRetryAfterHeaderMs('999')).toBe(30_000);
+      expect(parseRetryAfterHeaderMs('0')).toBe(0);
+      expect(parseRetryAfterHeaderMs('not-a-date')).toBeUndefined();
+      expect(parseRetryAfterHeaderMs(null)).toBeUndefined();
+      const futureDelay = parseRetryAfterHeaderMs(new Date(Date.now() + 5_000).toUTCString());
+      expect(futureDelay).toBeGreaterThan(0);
+      expect(futureDelay).toBeLessThanOrEqual(30_000);
+      expect(parseRetryAfterMs('2', 3, 250)).toBe(2000);
+      expect(parseRetryAfterMs(null, 2, 250)).toBe(1000);
+      expect(parseRetryAfterMs('bogus', 10, 250)).toBe(30_000);
+    });
+
+    it('honors Retry-After and exponential backoff when maxRetries is enabled', async () => {
+      const mockFetch = vi.fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ title: 'Too Many Requests', status: 429 }), {
+            status: 429,
+            headers: { 'content-type': 'application/problem+json', 'retry-after': '0' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ success: true, usage: { tier: 'free' }, charges: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        );
+      const client = new FileFairyClient({
+        apiKey: API_KEY,
+        baseUrl: BASE_URL,
+        fetch: mockFetch,
+        maxRetries: 2,
+        retryBaseDelayMs: 0,
+      });
+      const usage = await client.getUsage();
+      expect(usage.usage?.tier).toBe('free');
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries transient 503 responses even without a Retry-After header', async () => {
+      const mockFetch = vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ title: 'Unavailable', status: 503 }), { status: 503 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, total: 0, entries: [] }), { status: 200 }));
+      const client = new FileFairyClient({
+        apiKey: API_KEY,
+        baseUrl: BASE_URL,
+        fetch: mockFetch,
+        maxRetries: 1,
+        retryBaseDelayMs: 0,
+      });
+      const dlq = await client.listDlqEntries();
+      expect(dlq.total).toBe(0);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('Usage and webhook DLQ helpers', () => {
+    it('calls usage and DLQ routes with method, query, encoding, and authorization', async () => {
+      const calls: Array<{ method: string; url: string; auth: string | null }> = [];
+      const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input instanceof URL ? input.toString() : String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const headers = new Headers(init?.headers);
+        calls.push({ method, url, auth: headers.get('authorization') });
+        if (url === `${BASE_URL}/api/keys/usage` && method === 'GET') {
+          return new Response(JSON.stringify({ success: true, usage: { tier: 'free', remaining: 7 }, charges: [] }), { status: 200 });
+        }
+        if (url === `${BASE_URL}/api/webhooks/dlq?limit=10&offset=5` && method === 'GET') {
+          return new Response(JSON.stringify({ success: true, total: 1, entries: [{ id: 'dlq_1' }] }), { status: 200 });
+        }
+        if (url === `${BASE_URL}/api/webhooks/dlq/dlq%2F1` && method === 'GET') {
+          return new Response(JSON.stringify({ success: true, entry: { id: 'dlq/1', status: 'failed' } }), { status: 200 });
+        }
+        if (url === `${BASE_URL}/api/webhooks/dlq/dlq%2F1/replay` && method === 'POST') {
+          return new Response(JSON.stringify({ success: true, deliveryId: 'dlq/1', statusCode: 200 }), { status: 200 });
+        }
+        if (url === `${BASE_URL}/api/webhooks/dlq/dlq%2F1` && method === 'DELETE') {
+          return new Response(null, { status: 204 });
+        }
+        if (url === `${BASE_URL}/api/webhooks/dlq` && method === 'DELETE') {
+          return new Response(JSON.stringify({ success: true, message: 'cleared' }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ title: 'Not Found', status: 404, detail: 'missing' }), { status: 404 });
+      });
+
+      const client = new FileFairyClient({ apiKey: API_KEY, baseUrl: BASE_URL, fetch: mockFetch });
+      expect((await client.getUsage()).usage?.remaining).toBe(7);
+      expect((await client.listDlqEntries({ limit: 10, offset: 5 })).entries?.[0]?.id).toBe('dlq_1');
+      expect((await client.getDlqEntry('dlq/1')).entry?.id).toBe('dlq/1');
+      expect((await client.replayDlqEntry('dlq/1')).statusCode).toBe(200);
+      await expect(client.deleteDlqEntry('dlq/1')).resolves.toBeUndefined();
+      expect((await client.clearDlq()).message).toBe('cleared');
+
+      expect(calls.map((entry) => `${entry.method} ${entry.url.replace(BASE_URL, '')}`)).toEqual([
+        'GET /api/keys/usage',
+        'GET /api/webhooks/dlq?limit=10&offset=5',
+        'GET /api/webhooks/dlq/dlq%2F1',
+        'POST /api/webhooks/dlq/dlq%2F1/replay',
+        'DELETE /api/webhooks/dlq/dlq%2F1',
+        'DELETE /api/webhooks/dlq',
+      ]);
+      expect(calls.every((entry) => entry.auth === `Bearer ${API_KEY}`)).toBe(true);
+
+      await expect(client.listDlqEntries({ limit: 0 })).rejects.toThrow(/limit/i);
+      await expect(client.listDlqEntries({ offset: -1 })).rejects.toThrow(/offset/i);
+      await expect(client.getDlqEntry('missing')).rejects.toMatchObject({ name: 'FileFairyApiError', status: 404 });
+      await expect(client.getDlqEntry('missing')).rejects.toBeInstanceOf(FileFairyApiError);
+    });
+  });
+
+  describe('TUS Upload-Offset monotonic guard', () => {
+    it('rejects non-positive chunk sizes and offsets that skip beyond the uploaded chunk', async () => {
+      const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input instanceof URL ? input.toString() : String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (method === 'POST' && url.endsWith('/api/v1/uploads')) {
+          return new Response(null, {
+            status: 201,
+            headers: { Location: '/api/v1/uploads/tus_skip', 'Tus-Resumable': '1.0.0' },
+          });
+        }
+        if (method === 'PATCH' && url.endsWith('/api/v1/uploads/tus_skip')) {
+          return new Response(null, {
+            status: 204,
+            headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': '10' },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+      const client = new FileFairyClient({ apiKey: API_KEY, baseUrl: BASE_URL, fetch: mockFetch });
+      const file = new Blob(['0123456789']);
+
+      await expect(client.uploadTus(file, { filename: 'bad.bin', chunkSize: 0 })).rejects.toThrow(/chunkSize/i);
+      await expect(client.uploadTus(file, { filename: 'bad.bin', chunkSize: -1 })).rejects.toThrow(/chunkSize/i);
+      await expect(client.uploadTus(file, { filename: 'skip.bin', chunkSize: 4 })).rejects.toThrow(/Upload-Offset progression/i);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
     });
   });
 });

@@ -11,6 +11,7 @@ import math
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
+from datetime import timezone
 from email.utils import parsedate_to_datetime
 from io import BytesIO
 from typing import Any, BinaryIO
@@ -55,17 +56,51 @@ _DEFAULT_RETRY_BASE_DELAY_SECONDS = 0.25
 _MAX_RETRY_DELAY_SECONDS = 30.0
 
 
+def parse_retry_after_seconds(header_value: str | None) -> float | None:
+    """Parses an HTTP Retry-After header (delta-seconds or HTTP-date) into a bounded delay in seconds."""
+    if not header_value:
+        return None
+    trimmed = header_value.strip()
+    if not trimmed:
+        return None
+    if trimmed.isascii() and trimmed.isdigit():
+        return min(_MAX_RETRY_DELAY_SECONDS, max(0.0, float(int(trimmed))))
+    try:
+        dt = parsedate_to_datetime(trimmed)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return min(_MAX_RETRY_DELAY_SECONDS, max(0.0, dt.timestamp() - time.time()))
+
+
+def compute_retry_delay_seconds(
+    header_value: str | None,
+    attempt: int = 0,
+    base_delay: float = _DEFAULT_RETRY_BASE_DELAY_SECONDS,
+) -> float:
+    """Returns the delay before the next retry: Retry-After when valid, else capped exponential backoff."""
+    parsed = parse_retry_after_seconds(header_value)
+    if parsed is not None:
+        return parsed
+    return min(_MAX_RETRY_DELAY_SECONDS, max(0.0, float(base_delay)) * (2 ** max(0, int(attempt))))
+
+
 def _parse_retry_after_seconds(header_value: str | None, attempt: int, base_delay: float) -> float:
-    if header_value:
-        trimmed = header_value.strip()
-        if trimmed.isdigit():
-            return min(_MAX_RETRY_DELAY_SECONDS, max(0.0, float(int(trimmed))))
-        try:
-            dt = parsedate_to_datetime(trimmed)
-            return min(_MAX_RETRY_DELAY_SECONDS, max(0.0, dt.timestamp() - time.time()))
-        except Exception:
-            pass
-    return min(_MAX_RETRY_DELAY_SECONDS, base_delay * (2**attempt))
+    return compute_retry_delay_seconds(header_value, attempt, base_delay)
+
+
+def _validate_tus_chunk_size(chunk_size: Any) -> int:
+    if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
+        raise ValueError(f"Invalid TUS chunkSize: {chunk_size!r}")
+    return chunk_size
+
+
+def _validate_dlq_pagination(limit: Any, offset: Any) -> None:
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+        raise ValueError(f"Invalid DLQ limit: {limit!r}")
+    if offset is not None and (isinstance(offset, bool) or not isinstance(offset, int) or offset < 0):
+        raise ValueError(f"Invalid DLQ offset: {offset!r}")
 
 
 def _is_replayed_headers(headers: Any) -> bool:
@@ -642,6 +677,7 @@ class FileFairyClient:
         chunk_size: int = 5 * 1024 * 1024,
     ) -> dict[str, Any]:
         """Resumable upload via TUS 1.0 protocol, reading seekable BinaryIO in bounded chunks."""
+        chunk_size = _validate_tus_chunk_size(chunk_size)
         client = self.generated.get_httpx_client()
         start_pos, total_size = _stream_bounds(file)
 
@@ -671,7 +707,7 @@ class FileFairyClient:
             to_read = min(chunk_size, total_size - offset)
             chunk = _read_exact_slice(file, start_pos, offset, to_read)
             if not chunk:
-                break
+                raise ValueError("TUS upload stream ended before the declared Upload-Length")
             patch_res = self._request_with_retry(
                 lambda c=chunk, off=offset: client.patch(
                     location,
@@ -695,9 +731,10 @@ class FileFairyClient:
                 next_offset = int(raw_off)
             else:
                 next_offset = offset + len(chunk)
-            if next_offset <= offset or next_offset > total_size:
+            end_offset = offset + len(chunk)
+            if next_offset <= offset or next_offset > end_offset:
                 raise ValueError(
-                    f"Invalid TUS Upload-Offset progression: expected ({offset}, {total_size}], got {next_offset}"
+                    f"Invalid TUS Upload-Offset progression: expected ({offset}, {end_offset}], got {next_offset}"
                 )
             offset = next_offset
             patch_key = _extract_tus_storage_key(patch_res.headers)
@@ -1139,6 +1176,97 @@ class FileFairyClient:
         if res.status_code >= HTTP_ERROR_FLOOR:
             raise FileFairyApiError(res.status_code, _problem(res))
         return res.json()
+
+    def get_usage(self) -> dict[str, Any]:
+        """Returns the account's credits, window limits, and newest charges (``GET /api/keys/usage``)."""
+        client = self.generated.get_httpx_client()
+        res = self._request_with_retry(lambda: client.get("/api/keys/usage"), retryable=True)
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def get_quota_usage(self) -> dict[str, Any]:
+        """Alias of ``get_usage`` matching the OpenAPI operation name."""
+        return self.get_usage()
+
+    def list_dlq_entries(self, *, limit: int | None = None, offset: int | None = None) -> dict[str, Any]:
+        """Lists the account's failed webhook deliveries from the dead-letter queue."""
+        _validate_dlq_pagination(limit, offset)
+        client = self.generated.get_httpx_client()
+        params: dict[str, int] = {}
+        if limit is not None:
+            params["limit"] = limit
+        if offset is not None:
+            params["offset"] = offset
+        res = self._request_with_retry(
+            lambda: client.get("/api/webhooks/dlq", params=params or None),
+            retryable=True,
+        )
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def get_dlq_entry(self, entry_id: str) -> dict[str, Any]:
+        """Returns one dead-lettered webhook entry and its delivery attempts."""
+        client = self.generated.get_httpx_client()
+        res = self._request_with_retry(
+            lambda: client.get(f"/api/webhooks/dlq/{quote(entry_id, safe='')}"),
+            retryable=True,
+        )
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def replay_dlq_entry(self, entry_id: str) -> dict[str, Any]:
+        """Replays one dead-lettered webhook with a fresh signature."""
+        client = self.generated.get_httpx_client()
+        res = client.post(f"/api/webhooks/dlq/{quote(entry_id, safe='')}/replay")
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def delete_dlq_entry(self, entry_id: str) -> None:
+        """Deletes one dead-lettered webhook entry."""
+        client = self.generated.get_httpx_client()
+        res = self._request_with_retry(
+            lambda: client.delete(f"/api/webhooks/dlq/{quote(entry_id, safe='')}"),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+
+    def clear_dlq(self) -> dict[str, Any]:
+        """Purges every dead-lettered webhook entry of the account."""
+        client = self.generated.get_httpx_client()
+        res = self._request_with_retry(
+            lambda: client.delete("/api/webhooks/dlq"),
+            retryable=True,
+            retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+        )
+        if res.status_code >= HTTP_ERROR_FLOOR:
+            raise FileFairyApiError(res.status_code, _problem(res))
+        return res.json()
+
+    def list_webhook_dlq(self, *, limit: int | None = None, offset: int | None = None) -> dict[str, Any]:
+        """Alias of ``list_dlq_entries`` matching the OpenAPI operation name."""
+        return self.list_dlq_entries(limit=limit, offset=offset)
+
+    def get_webhook_dlq_entry(self, entry_id: str) -> dict[str, Any]:
+        """Alias of ``get_dlq_entry`` matching the OpenAPI operation name."""
+        return self.get_dlq_entry(entry_id)
+
+    def replay_webhook_dlq(self, entry_id: str) -> dict[str, Any]:
+        """Alias of ``replay_dlq_entry`` matching the OpenAPI operation name."""
+        return self.replay_dlq_entry(entry_id)
+
+    def delete_webhook_dlq_entry(self, entry_id: str) -> None:
+        """Alias of ``delete_dlq_entry`` matching the OpenAPI operation name."""
+        self.delete_dlq_entry(entry_id)
+
+    def clear_webhook_dlq(self) -> dict[str, Any]:
+        """Alias of ``clear_dlq`` matching the OpenAPI operation name."""
+        return self.clear_dlq()
 
     def get_tus_upload_offset(self, upload_id: str) -> dict[str, int]:
         """Queries HEAD /api/v1/uploads/{id} and returns the received byte offset (and optional length)."""

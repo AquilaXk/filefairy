@@ -409,7 +409,7 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
     const goClient = fs.readFileSync(path.join(SDK_ROOT, 'go', 'client.go'), 'utf8')
       + fs.readFileSync(path.join(SDK_ROOT, 'go', 'uploads.go'), 'utf8')
       + fs.readFileSync(path.join(SDK_ROOT, 'go', 'crypto.go'), 'utf8');
-    expect(goMod).toContain('module github.com/AquilaXk/easyconvert/sdk/go');
+    expect(goMod).toContain('module github.com/AquilaXk/filefairy/sdk/go');
     expect(goMod).not.toContain('require ');
     for (const sym of [
       'func NewClient(', 'func (c *Client) Convert(', 'func (c *Client) CreateJob(',

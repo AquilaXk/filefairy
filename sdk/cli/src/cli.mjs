@@ -24,6 +24,13 @@ Usage:
   filefairy sandbox-hashes list|register <md5|sha256> [--label <text>]|delete <md5|sha256>
   filefairy archives inspect [<file>|--storage-key <key>] [--password <pw>]
   filefairy ocr-languages
+  filefairy usage
+  filefairy dlq list [--limit <n>] [--offset <n>]
+  filefairy dlq get <id>
+  filefairy dlq replay <id>
+  filefairy dlq delete <id>
+  filefairy dlq clear
+  filefairy webhooks dlq list|get <id>|replay <id>|delete <id>|clear
   filefairy signed-url sign --base-id <id> --secret <secret> --job <json> [--cache-key <k>] [--exp <ts>] [--inline]
   filefairy formats [--category <cat>] [--from <fmt>] [--to <fmt>] [--engine <eng>]
 
@@ -163,18 +170,20 @@ function resolveCliIdempotencyKey(ctx) {
   return ctx.maxRetries > 0 ? crypto.randomUUID() : undefined;
 }
 
-function parseCliRetryDelayMs(retryAfter, attempt, baseDelayMs) {
+export function parseCliRetryDelayMs(retryAfter, attempt = 0, baseDelayMs = CLI_RETRY_BASE_DELAY_MS) {
   if (retryAfter) {
-    const trimmed = retryAfter.trim();
-    if (/^\d+$/.test(trimmed)) {
-      return Math.min(CLI_RETRY_MAX_DELAY_MS, Math.max(0, Number.parseInt(trimmed, 10) * 1000));
-    }
-    const parsedDate = Date.parse(trimmed);
-    if (!Number.isNaN(parsedDate)) {
-      return Math.min(CLI_RETRY_MAX_DELAY_MS, Math.max(0, parsedDate - Date.now()));
+    const trimmed = String(retryAfter).trim();
+    if (trimmed !== '') {
+      if (/^\d+$/.test(trimmed)) {
+        return Math.min(CLI_RETRY_MAX_DELAY_MS, Math.max(0, Number.parseInt(trimmed, 10) * 1000));
+      }
+      const parsedDate = Date.parse(trimmed);
+      if (!Number.isNaN(parsedDate)) {
+        return Math.min(CLI_RETRY_MAX_DELAY_MS, Math.max(0, parsedDate - Date.now()));
+      }
     }
   }
-  return Math.min(CLI_RETRY_MAX_DELAY_MS, baseDelayMs * 2 ** attempt);
+  return Math.min(CLI_RETRY_MAX_DELAY_MS, Math.max(0, baseDelayMs) * 2 ** Math.max(0, attempt));
 }
 
 async function fetchWithCliRetry(ctx, url, initOrFactory, retryable) {
@@ -784,6 +793,104 @@ async function handleOcrLanguages(ctx) {
   return 0;
 }
 
+function parseDlqPagination(flags) {
+  const params = new URLSearchParams();
+  if (flags.limit !== undefined) {
+    const raw = String(flags.limit).trim();
+    const parsed = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(parsed) || parsed < 1 || parsed > 500) {
+      throw new Error('--limit must be an integer between 1 and 500');
+    }
+    params.set('limit', String(parsed));
+  }
+  if (flags.offset !== undefined) {
+    const raw = String(flags.offset).trim();
+    const parsed = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(parsed) || parsed < 0) {
+      throw new Error('--offset must be a non-negative integer');
+    }
+    params.set('offset', String(parsed));
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+}
+
+async function handleUsage(ctx) {
+  const apiKey = requireApiKey(ctx.apiKey);
+  const data = await fetchJsonOrThrow(
+    ctx.fetch,
+    `${ctx.baseUrl}/api/keys/usage`,
+    { method: 'GET', headers: buildAuthHeaders(apiKey) },
+    ctx,
+    true
+  );
+  ctx.stdout(formatJson(data));
+  return 0;
+}
+
+async function handleDlq(ctx) {
+  const sub = ctx.positionals[1];
+  const apiKey = requireApiKey(ctx.apiKey);
+  const endpoint = `${ctx.baseUrl}/api/webhooks/dlq`;
+
+  if (sub === 'list') {
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      `${endpoint}${parseDlqPagination(ctx.flags)}`,
+      { method: 'GET', headers: buildAuthHeaders(apiKey) },
+      ctx,
+      true
+    );
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  if (sub === 'clear') {
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      endpoint,
+      { method: 'DELETE', headers: buildAuthHeaders(apiKey) },
+      ctx,
+      true
+    );
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  if (sub === 'get' || sub === 'replay' || sub === 'delete') {
+    const id = ctx.positionals[2];
+    if (!id) throw new Error(`dlq ${sub} requires <id>`);
+    const itemUrl = `${endpoint}/${encodeURIComponent(id)}`;
+    if (sub === 'get') {
+      const data = await fetchJsonOrThrow(
+        ctx.fetch,
+        itemUrl,
+        { method: 'GET', headers: buildAuthHeaders(apiKey) },
+        ctx,
+        true
+      );
+      ctx.stdout(formatJson(data));
+      return 0;
+    }
+    if (sub === 'replay') {
+      const data = await fetchJsonOrThrow(ctx.fetch, `${itemUrl}/replay`, {
+        method: 'POST',
+        headers: buildAuthHeaders(apiKey),
+      });
+      ctx.stdout(formatJson(data));
+      return 0;
+    }
+    const data = await fetchJsonOrThrow(
+      ctx.fetch,
+      itemUrl,
+      { method: 'DELETE', headers: buildAuthHeaders(apiKey) },
+      ctx,
+      true
+    );
+    ctx.stdout(formatJson(data));
+    return 0;
+  }
+  throw new Error(`Unknown dlq subcommand "${sub || ''}"`);
+}
+
 /** Runs the FileFairy CLI entrypoint with injectable IO/env/fetch for isolated unit testing. */
 export async function runCli(argv, io = {}) {
   const stdout = io.stdout ?? ((chunk) => process.stdout.write(chunk));
@@ -828,6 +935,12 @@ export async function runCli(argv, io = {}) {
     if (cmd === 'sandbox-hashes') return await handleSandboxHashes(ctx);
     if (cmd === 'archives') return await handleArchives(ctx);
     if (cmd === 'ocr-languages') return await handleOcrLanguages(ctx);
+    if (cmd === 'usage') return await handleUsage(ctx);
+    if (cmd === 'dlq') return await handleDlq(ctx);
+    if (cmd === 'webhooks') {
+      if (positionals[1] !== 'dlq') throw new Error(`Unknown webhooks subcommand "${positionals[1] || ''}"`);
+      return await handleDlq({ ...ctx, positionals: ['dlq', ...positionals.slice(2)] });
+    }
     if (cmd === 'signed-url') return handleSignedUrl(ctx);
     if (cmd === 'formats') return await handleFormats(ctx);
     throw new Error(`Unknown command "${cmd}"`);

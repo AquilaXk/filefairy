@@ -138,7 +138,7 @@ func (c *Client) UploadTus(ctx context.Context, data []byte, opts *TusUploadOpti
 			}
 			nextOffset = parsedOff
 		}
-		if nextOffset <= offset || nextOffset > len(data) {
+		if nextOffset <= offset || nextOffset > end {
 			return nil, fmt.Errorf("filefairy: invalid TUS Upload-Offset progression %d from %d", nextOffset, offset)
 		}
 		offset = nextOffset

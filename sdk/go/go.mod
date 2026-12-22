@@ -1,3 +1,3 @@
-module github.com/AquilaXk/easyconvert/sdk/go
+module github.com/AquilaXk/filefairy/sdk/go
 
 go 1.22

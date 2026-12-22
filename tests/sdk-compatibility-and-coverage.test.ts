@@ -239,6 +239,13 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
       ['updateWatchedSource(', 'def update_watched_source('],
       ['deleteWatchedSource(', 'def delete_watched_source('],
       ['pollWatchedSource(', 'def poll_watched_source('],
+      ['getUsage(', 'def get_usage('],
+      ['listDlqEntries(', 'def list_dlq_entries('],
+      ['getDlqEntry(', 'def get_dlq_entry('],
+      ['replayDlqEntry(', 'def replay_dlq_entry('],
+      ['deleteDlqEntry(', 'def delete_dlq_entry('],
+      ['clearDlq(', 'def clear_dlq('],
+      ['parseRetryAfterMs(', 'def compute_retry_delay_seconds('],
       ['verifyWebhookSignature(', 'def verify_webhook_signature('],
     ];
     for (const [tsMethod, pyMethod] of parityPairs) {

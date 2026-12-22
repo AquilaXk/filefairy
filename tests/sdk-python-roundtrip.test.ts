@@ -503,4 +503,126 @@ print(json.dumps({
       }).ok
     ).toBe(true);
   }, 60_000);
+
+  it('exposes Retry-After helpers, usage/DLQ helpers, and stricter TUS offset guards', async () => {
+    const helperScript = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import httpx2
+from filefairy import FileFairyClient, compute_retry_delay_seconds, parse_retry_after_seconds
+
+assert parse_retry_after_seconds("3") == 3.0
+assert parse_retry_after_seconds("999") == 30.0
+assert parse_retry_after_seconds("bogus") is None
+assert compute_retry_delay_seconds("2", 3, 0.25) == 2.0
+assert compute_retry_delay_seconds(None, 2, 0.25) == 1.0
+assert compute_retry_delay_seconds("bogus", 10, 0.25) == 30.0
+
+calls = []
+attempts = {"usage": 0}
+
+def handler(req):
+    calls.append([req.method, req.url.path, dict(req.url.params)])
+    if req.method == "GET" and req.url.path == "/api/keys/usage":
+        attempts["usage"] += 1
+        if attempts["usage"] == 1:
+            return httpx2.Response(429, headers={"retry-after": "0"}, json={"title": "Too Many Requests", "status": 429})
+        return httpx2.Response(200, json={"success": True, "usage": {"tier": "free", "remaining": 7}, "charges": []})
+    if req.method == "GET" and req.url.path == "/api/webhooks/dlq":
+        return httpx2.Response(200, json={"success": True, "total": 1, "entries": [{"id": "dlq_1"}]})
+    if req.method == "GET" and req.url.path == "/api/webhooks/dlq/dlq_1":
+        return httpx2.Response(200, json={"success": True, "entry": {"id": "dlq_1", "status": "failed"}})
+    if req.method == "POST" and req.url.path == "/api/webhooks/dlq/dlq_1/replay":
+        return httpx2.Response(200, json={"success": True, "deliveryId": "dlq_1", "statusCode": 200})
+    if req.method == "DELETE" and req.url.path == "/api/webhooks/dlq/dlq_1":
+        return httpx2.Response(200, json={"success": True, "message": "deleted"})
+    if req.method == "DELETE" and req.url.path == "/api/webhooks/dlq":
+        return httpx2.Response(200, json={"success": True, "message": "cleared"})
+    return httpx2.Response(404, json={"title": "Not Found", "status": 404})
+
+client = FileFairyClient(
+    api_key="ec_live_test",
+    base_url="https://convert.aquilaxk.site",
+    max_retries=1,
+    retry_base_delay=0,
+)
+client.generated.set_httpx_client(httpx2.Client(base_url="https://convert.aquilaxk.site", transport=httpx2.MockTransport(handler)))
+
+usage = client.get_usage()
+dlq = client.list_dlq_entries(limit=10, offset=5)
+entry = client.get_dlq_entry("dlq_1")
+replay = client.replay_dlq_entry("dlq_1")
+client.delete_dlq_entry("dlq_1")
+cleared = client.clear_dlq()
+
+bad_limit = False
+try:
+    client.list_dlq_entries(limit=0)
+except ValueError:
+    bad_limit = True
+
+bad_chunk = False
+try:
+    client.upload_tus(b"abc", chunk_size=0)
+except ValueError:
+    bad_chunk = True
+
+def tus_handler(req):
+    if req.method == "POST" and req.url.path == "/api/v1/uploads":
+        return httpx2.Response(201, headers={"Location": "/api/v1/uploads/tus_skip", "Tus-Resumable": "1.0.0"})
+    if req.method == "PATCH" and req.url.path == "/api/v1/uploads/tus_skip":
+        return httpx2.Response(204, headers={"Tus-Resumable": "1.0.0", "Upload-Offset": "10"})
+    return httpx2.Response(404)
+
+tus_client = FileFairyClient(api_key="ec_live_test", base_url="https://convert.aquilaxk.site")
+tus_client.generated.set_httpx_client(httpx2.Client(base_url="https://convert.aquilaxk.site", transport=httpx2.MockTransport(tus_handler)))
+skip_rejected = False
+try:
+    tus_client.upload_tus(b"0123456789", chunk_size=4)
+except ValueError:
+    skip_rejected = True
+
+print(json.dumps({
+    "usage": usage["usage"]["remaining"],
+    "dlq_total": dlq["total"],
+    "entry": entry["entry"]["id"],
+    "replay": replay["statusCode"],
+    "cleared": cleared["message"],
+    "usage_attempts": attempts["usage"],
+    "list_params": [c for c in calls if c[1] == "/api/webhooks/dlq"][0][2],
+    "methods": [c[0] + " " + c[1] for c in calls],
+    "bad_limit": bad_limit,
+    "bad_chunk": bad_chunk,
+    "skip_rejected": skip_rejected,
+}))
+`;
+    const { stdout } = await promisify(execFile)(python!, ['-I', '-B', '-c', helperScript, SDK_PYTHON_DIR]);
+    const parsed = JSON.parse(stdout) as {
+      usage: number;
+      dlq_total: number;
+      entry: string;
+      replay: number;
+      cleared: string;
+      usage_attempts: number;
+      list_params: Record<string, string>;
+      methods: string[];
+      bad_limit: boolean;
+      bad_chunk: boolean;
+      skip_rejected: boolean;
+    };
+    expect(parsed).toMatchObject({
+      usage: 7,
+      dlq_total: 1,
+      entry: 'dlq_1',
+      replay: 200,
+      cleared: 'cleared',
+      usage_attempts: 2,
+      list_params: { limit: '10', offset: '5' },
+      bad_limit: true,
+      bad_chunk: true,
+      skip_rejected: true,
+    });
+    expect(parsed.methods).toContain('POST /api/webhooks/dlq/dlq_1/replay');
+    expect(parsed.methods).toContain('DELETE /api/webhooks/dlq');
+  }, 60_000);
 });

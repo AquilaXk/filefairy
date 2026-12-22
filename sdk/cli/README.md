@@ -37,9 +37,19 @@ filefairy formats --from pdf
 filefairy jobs status <job-id>
 filefairy jobs wait <job-id>
 
+# Check credits and usage
+filefairy usage
+
+# Inspect or replay failed webhook deliveries
+filefairy dlq list --limit 50
+filefairy dlq replay <entry-id>
+filefairy dlq clear
+
 # Generate a local HMAC-SHA256 Signed URL
 filefairy signed-url sign --base-id <id> --secret <secret> --job '<json>'
 ```
+
+Pass `--max-retries <n>` to retry `409/429/502/503/504` responses and network errors. `Retry-After` headers (delta-seconds or HTTP-date) are honored up to 30 seconds; otherwise retries use capped exponential backoff. `webhooks dlq list|get|replay|delete|clear` is an alias of `dlq`.
 
 Run `filefairy --help` for the full command reference.
 
