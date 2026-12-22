@@ -617,6 +617,6 @@ export const config = {
   // 404 without reaching `src/app/[locale]/page.tsx` with an unknown `locale` parameter (`NoFallbackError`).
   matcher: [
     '/api/:path*',
-    '/((?!api/|_next/|_vercel/|fonts/|format-icons/|favicon\\.ico$|icon\\.svg$|apple-icon\\.png$|og\\.png$|filefairy-logo\\.webp$|sample\\.pdf$|robots\\.txt$|sitemap\\.xml$|sitemap/|\\.well-known/security\\.txt$).*)',
+    '/((?!api/|_next/|_vercel/|fonts/|format-icons/|favicon\\.ico$|icon\\.svg$|apple-icon\\.png$|manifest\\.webmanifest$|og\\.png$|filefairy-logo\\.webp$|sample\\.pdf$|robots\\.txt$|sitemap\\.xml$|sitemap/|\\.well-known/security\\.txt$).*)',
   ],
 };

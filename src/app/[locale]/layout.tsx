@@ -7,6 +7,7 @@ import { getMessages, getTranslations, setRequestLocale } from '#intl/server';
 import { clientMessages } from '@/i18n/client-messages';
 import { routing } from '@/i18n/routing';
 import { siteMetadataBase } from '@/i18n/metadata';
+import { THEME_COLOR_META } from '@/lib/theme';
 import { INPUT_MODALITY_SCRIPT } from '@/lib/input-modality';
 import { websiteCaptureEnabled } from '@/lib/capture/capture-enabled';
 import { PAGE_NONCE_HEADER } from '@/lib/security/page-csp';
@@ -78,6 +79,9 @@ export default async function LocaleLayout({ children, params }: Readonly<Locale
     <html lang={locale} className={`${latinFont.variable} ${hangulFont.variable}`} suppressHydrationWarning>
       <head>
         <meta name="color-scheme" content="light dark" />
+        {THEME_COLOR_META.map((entry) => (
+          <meta key={entry.media} name="theme-color" media={entry.media} content={entry.color} />
+        ))}
         <script
           nonce={nonce}
           suppressHydrationWarning

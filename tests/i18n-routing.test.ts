@@ -254,7 +254,7 @@ describe('API routes are not locale routed', () => {
     for (const pathname of ['/', '/ko', '/png-to-jpg', '/ko/png-to-jpg', '/api-docs', '/ko/api-docs', '/api/health', '/api/v1/jobs']) {
       expect(matched(pathname), pathname).toBe(true);
     }
-    const assets = ['/_next/static/chunks/main.js', '/_vercel/insights', '/favicon.ico', '/icon.svg', '/apple-icon.png', '/robots.txt', '/sitemap.xml', '/sitemap/0.xml'];
+    const assets = ['/_next/static/chunks/main.js', '/_vercel/insights', '/favicon.ico', '/icon.svg', '/apple-icon.png', '/manifest.webmanifest', '/robots.txt', '/sitemap.xml', '/sitemap/0.xml'];
     for (const pathname of [...assets, ...publicPaths()]) {
       expect(matched(pathname), pathname).toBe(false);
     }
