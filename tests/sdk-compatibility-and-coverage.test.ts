@@ -217,6 +217,7 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
       ['getJob(', 'def get_job('],
       ['listJobs(', 'def list_jobs('],
       ['cancelJob(', 'def cancel_job('],
+      ['retryJob(', 'def retry_job('],
       ['waitForJob(', 'def wait_for_job('],
       ['rotateWebhookSecret(', 'def rotate_webhook_secret('],
       ['download(', 'def download('],

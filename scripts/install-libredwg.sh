@@ -113,18 +113,23 @@ source_dir="$work/libredwg-${LIBREDWG_VERSION}"
 
 # The archive has no .git directory, so configure builds it with the settings of an official release (no unstable objects,
 # no unknown versions) without --enable-release, which since 0.15 also demands GNU plotutils for the `dwgplot` program.
-# The writer stays enabled (the default): `dxf2dwg` needs it.
-# Bindings, documentation and shared libraries are not needed for two command-line programs.
+# The writer stays enabled (the default): `dxf2dwg` needs it. Bindings, documentation and shared libraries are not needed
+# for two command-line programs. JSON and GeoJSON in/out modules are not used by `dwg2dxf` or `dxf2dwg` and the two targets
+# are built in one pass, so dependency tracking and libtool's lock are unnecessary. -O1 keeps the same hardening flags while
+# cutting the cold build under the CI setup time limit; the cache misses once per pin and script change.
 cd "$source_dir"
 ./configure \
   --prefix="$INSTALL_DIR" \
   --disable-bindings \
   --disable-docs \
   --disable-python \
+  --disable-json \
   --disable-shared \
   --enable-static \
+  --disable-dependency-tracking \
+  --disable-libtool-lock \
   --without-libiconv-prefix \
-  CFLAGS="-O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong" \
+  CFLAGS="-O1 -D_FORTIFY_SOURCE=2 -fstack-protector-strong" \
   > "$work/configure.log" 2>&1 || { tail -n 40 "$work/configure.log" >&2; exit 1; }
 jobs="$(nproc 2> /dev/null || echo 2)"
 { make -j"$jobs" -C src && make -C programs dwg2dxf dxf2dwg; } > "$work/make.log" 2>&1 || { tail -n 40 "$work/make.log" >&2; exit 1; }

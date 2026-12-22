@@ -83,7 +83,8 @@ set +a
 # only when its cache misses, after the other parts: its cold task took 120 to 157 s on the x64 runners, so 300 s is about
 # twice the slowest. calibre shares apt's 420 s: a cold fetch may spend up to 300 s on the 250 MB archive and then extract it;
 # with the cached archive the fetch is skipped and only verification and unpacking remain. libredwg shares cadkit's 480 s:
-# the pinned release compiles slowly under the parallel setup load on a cache miss, and the restored archive keeps the
+# the pinned release compiles slowly under the parallel setup load on a cache miss, so it runs after the parallel tasks
+# (run_dependent_tasks) without the other builds competing for the runner's cores; the restored archive keeps the
 # download out of the build budget. The integration job timeout is
 # 20 minutes, so even a cold s3 setup plus dependent builds leaves ample margin.
 declare -A task_limit_seconds=(
@@ -170,7 +171,7 @@ configure() {
 
 # The tasks of this job; the S3 test server only when the job runs tests that read it.
 select_tasks() {
-  tasks=(apt pip verapdf epubcheck calibre libredwg cadkit libraw ghostxps vtracer oxipng pandoc vmaf quantizr avifenc onnxocr raw)
+  tasks=(apt pip verapdf epubcheck calibre cadkit libraw ghostxps vtracer oxipng pandoc vmaf quantizr avifenc onnxocr raw)
   if [ "$libreoffice_suite" = true ]; then
     tasks+=(libreoffice)
   fi
@@ -735,9 +736,11 @@ verify_bench_python_modules() {
 }
 
 # Runs the tasks that need what the others installed, under the same limits: the jpegli build runs CMake's pkg_check_modules, which
-# needs the pkg-config that the apt task installs (built beside it, it failed on a runner image without one).
+# needs the pkg-config that the apt task installs (built beside it, it failed on a runner image without one). libredwg's cold
+# compile is large generated C: run it after those, alone, so the parallel setup builds do not starve it past its limit.
 run_dependent_tasks() {
-  run_tasks djvulibre cjpegli
+  run_tasks djvulibre cjpegli || return 1
+  run_tasks libredwg
 }
 
 main() {

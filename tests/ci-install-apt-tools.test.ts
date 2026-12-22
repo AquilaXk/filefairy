@@ -178,7 +178,7 @@ describe('the committed package list and scripts', () => {
 
   it('starts every part of the setup in the background and fails the step when any part failed', () => {
     const script = readFileSync(path.join(ACTION_DIR, 'install-tools.sh'), 'utf-8');
-    expect(script).toContain('tasks=(apt pip verapdf epubcheck calibre libredwg cadkit libraw ghostxps vtracer oxipng pandoc vmaf quantizr avifenc onnxocr raw)');
+    expect(script).toContain('tasks=(apt pip verapdf epubcheck calibre cadkit libraw ghostxps vtracer oxipng pandoc vmaf quantizr avifenc onnxocr raw)');
     expect(script).toContain('tasks+=(s3)');
     expect(script).toContain('run_bounded "$task" > "$task_logs/$task.log" 2>&1 &');
     expect(script).toContain('failed+=("$task")');
@@ -196,11 +196,16 @@ describe('the committed package list and scripts', () => {
     expect(check).toBeLessThan(script.indexOf('unzip -q "$archive"'));
   });
 
-  it('builds the DWG reader from a pinned release archive over HTTPS only, checks its digest before unpacking it, and caches the build and download by the install script', () => {
+  it('builds the DWG reader from a pinned release archive over HTTPS only, checks its digest before unpacking it, keeps its cold build short, and caches the build and download', () => {
     const tools = readFileSync(path.join(ACTION_DIR, 'install-tools.sh'), 'utf-8');
     const install = readFileSync(path.join(ROOT, 'scripts', 'install-libredwg.sh'), 'utf-8');
     expect(install).toMatch(/^LIBREDWG_VERSION="\d+\.\d+(?:\.\d+)?"$/m);
     expect(install).toMatch(/^LIBREDWG_SHA256="[0-9a-f]{64}"$/m);
+    // The two programs do not use the JSON/GeoJSON modules; reduce the generated-C compile work while keeping hardening.
+    for (const flag of ['--disable-json', '--disable-dependency-tracking', '--disable-libtool-lock']) {
+      expect(install, flag).toContain(flag);
+    }
+    expect(install).toContain('CFLAGS="-O1 -D_FORTIFY_SOURCE=2 -fstack-protector-strong"');
     expect(install).toContain("--proto '=https'");
     expect(install).toContain("--proto-redir '=https'");
     expect(install).toContain('--max-filesize "$MAX_DOWNLOAD_BYTES"');
@@ -222,7 +227,8 @@ describe('the committed package list and scripts', () => {
     expect(action).toMatch(/key: libredwg-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ hashFiles\('scripts\/install-libredwg\.sh'\) \}\}/);
     expect(action).toContain('LIBREDWG_CACHE_HIT: ${{ steps.libredwg-cache.outputs.cache-hit }}');
     expect(action).toContain('LIBREDWG_DOWNLOADS: ${{ runner.temp }}/release-downloads/libredwg');
-    expect(action).toMatch(/key: libredwg-downloads-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ hashFiles\('scripts\/install-libredwg\.sh'\) \}\}/);
+    expect(action).toMatch(/key: libredwg-downloads-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ steps\.release-pins\.outputs\.libredwg \}\}/);
+    expect(action).toContain("grep -E '^LIBREDWG_(VERSION|SHA256)=' \"$ACTION_PATH/../../../scripts/install-libredwg.sh\"");
   });
 
   it('installs veraPDF from a pinned HTTPS archive with bounded timeouts, byte limits, and pre-unpack digest verification', () => {

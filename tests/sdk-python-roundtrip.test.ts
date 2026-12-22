@@ -223,6 +223,14 @@ def handler(req: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, json={"jobs": [{"jobId": "job_a", "status": "waiting"}], "count": 1})
     if req.method == "DELETE" and req.url.path == "/api/v1/jobs/job_a":
         return httpx2.Response(200, json={"jobId": "job_a", "status": "cancelled", "message": "Job cancelled"})
+    if req.method == "POST" and req.url.path == "/api/v1/jobs/job_failed/retry":
+        return httpx2.Response(202, json={
+            "success": True,
+            "jobId": "job_retried",
+            "status": "waiting",
+            "statusUrl": "/api/v1/jobs/job_retried",
+            "retriedFrom": "job_failed",
+        })
     if req.method == "POST" and req.url.path == "/api/v1/webhooks/secrets/rotate":
         body = json.loads(req.content.decode())
         assert body["apiKeyId"] == "key_1"
@@ -250,6 +258,7 @@ client.generated.set_httpx_client(httpx2.Client(base_url="https://convert.aquila
 
 listed = client.list_jobs(status="waiting,active", limit=10)
 cancelled = client.cancel_job("job_a")
+retried = client.retry_job("job_failed")
 rotated = client.rotate_webhook_secret(api_key_id="key_1", grace_seconds=3600)
 failed_job = client.wait_for_job("job_failed", interval=0.01, timeout=1.0)
 timed_out = False
@@ -266,6 +275,7 @@ except FileFairyApiError as err:
 print(json.dumps({
     "listed_count": len(listed.jobs) if listed.jobs else 0,
     "cancelled_status": cancelled.status,
+    "retried": [retried.job_id, retried.status, retried.retried_from],
     "rotated_secret": rotated.secret,
     "failed_status": failed_job.status.value,
     "timed_out": timed_out,
@@ -276,6 +286,7 @@ print(json.dumps({
     expect(JSON.parse(stdout)).toEqual({
       listed_count: 1,
       cancelled_status: 'cancelled',
+      retried: ['job_retried', 'waiting', 'job_failed'],
       rotated_secret: 'whsec_new_123',
       failed_status: 'failed',
       timed_out: true,

@@ -93,13 +93,17 @@ runs:
       run: |
         calibre_pins="$(grep -E '^CALIBRE_(VERSION|SHA256)=' "$ACTION_PATH/install-tools.sh" | LC_ALL=C sort)"
         epubcheck_pins="$(grep -E '^EPUBCHECK_(VERSION|SHA256)=' "$ACTION_PATH/install-tools.sh" | LC_ALL=C sort)"
+        libredwg_pins="$(grep -E '^LIBREDWG_(VERSION|SHA256)=' "$ACTION_PATH/../../../scripts/install-libredwg.sh" | LC_ALL=C sort)"
         [ "$(printf '%s\n' "$calibre_pins" | wc -l)" -eq 2 ] || { echo "expected 2 CALIBRE pin lines" >&2; exit 1; }
         [ "$(printf '%s\n' "$epubcheck_pins" | wc -l)" -eq 2 ] || { echo "expected 2 EPUBCHECK pin lines" >&2; exit 1; }
+        [ "$(printf '%s\n' "$libredwg_pins" | wc -l)" -eq 2 ] || { echo "expected 2 LIBREDWG pin lines" >&2; exit 1; }
         calibre_hash="$(printf '%s\n' "$calibre_pins" | sha256sum | cut -c1-16)"
         epubcheck_hash="$(printf '%s\n' "$epubcheck_pins" | sha256sum | cut -c1-16)"
+        libredwg_hash="$(printf '%s\n' "$libredwg_pins" | sha256sum | cut -c1-16)"
         {
           echo "calibre=${calibre_hash}"
           echo "epubcheck=${epubcheck_hash}"
+          echo "libredwg=${libredwg_hash}"
         } >> "$GITHUB_OUTPUT"
 
     - name: Restore the cached calibre download
@@ -132,14 +136,15 @@ runs:
         path: ${{ runner.temp }}/release-downloads/cli
         key: cli-release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-vtracer.sh', 'scripts/install-oxipng.sh', 'scripts/install-vmaf.sh') }}
 
-    # The DWG reader is built from the release archive pinned in scripts/install-libredwg.sh, so its hash is the key.
+    # The DWG download is keyed on the release pin, not the install script, so a build-flag edit keeps the 14 MB archive.
+    # The build stays keyed on the install script because the script sets the configure flags and compiler options.
     - name: Restore the cached LibreDWG download
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ runner.temp }}/release-downloads/libredwg
-        key: libredwg-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-libredwg.sh') }}
+        key: libredwg-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.release-pins.outputs.libredwg }}
 
-    # The DWG reader build is cached by the same script hash.
+    # The DWG reader build is cached by the install script hash.
     - name: Prepare the DWG reader directory
       shell: bash
       run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/libredwg

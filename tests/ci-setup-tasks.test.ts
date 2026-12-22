@@ -31,9 +31,11 @@ const FAST_FAIL_BUDGET_MS = 15_000;
 const SLEEP_PAST_LIMIT_SECONDS = 31;
 const CHILD_STOP_BOUND_MS = 10_000;
 const MAX_TASK_LIMIT_SECONDS = 600;
-const EXPECTED_TASKS = ['apt', 'pip', 'verapdf', 'epubcheck', 'calibre', 'libredwg', 'cadkit', 'libraw', 'ghostxps', 'vtracer', 'oxipng', 'pandoc', 'vmaf', 'quantizr', 'avifenc', 'onnxocr', 'raw'];
+const EXPECTED_TASKS = ['apt', 'pip', 'verapdf', 'epubcheck', 'calibre', 'cadkit', 'libraw', 'ghostxps', 'vtracer', 'oxipng', 'pandoc', 'vmaf', 'quantizr', 'avifenc', 'onnxocr', 'raw'];
 /** The tasks that need what the others install, run once those are done. */
 const DEPENDENT_TASKS = ['djvulibre', 'cjpegli'];
+/** Heavy source builds that run after the parallel set, one stage later, so parallel setup load cannot starve them. */
+const LATE_TASKS = ['libredwg'];
 /** The tasks only a job that asks for them runs: the S3 test server, and the office suite of the worker image. */
 const OPT_IN_TASKS = ['s3', 'libreoffice'];
 const SUITE_PIN = path.join(ACTION_DIR, 'libreoffice-suite.env');
@@ -182,16 +184,16 @@ run_tasks slow
 
 describe('the task list and its limits', () => {
   it.skipIf(skipUnless(NEEDS, canRunSetup))('hands every task to the shell that runs it: each task function is exported', () => {
-    const tasks = [...EXPECTED_TASKS, ...OPT_IN_TASKS, ...DEPENDENT_TASKS];
+    const tasks = [...EXPECTED_TASKS, ...OPT_IN_TASKS, ...DEPENDENT_TASKS, ...LATE_TASKS];
     const outcome = runSourced(`for task in ${tasks.join(' ')}; do bash -c "declare -F task_$task > /dev/null" || echo "missing $task"; done`);
     expect(outcome.status, outcome.stderr).toBe(0);
     expect(outcome.stdout.trim()).toBe('');
   });
 
-  it.skipIf(skipUnless(NEEDS, canRunSetup))('runs the dependent tasks by name and leaves the task list of the job as it was', () => {
+  it.skipIf(skipUnless(NEEDS, canRunSetup))('runs the dependent tasks by name and then the late builds, leaving the job task list as it was', () => {
     const outcome = runSourced('configure; select_tasks; run_tasks() { echo "ran $*"; }; run_dependent_tasks; echo "tasks ${tasks[*]}"', { S3_TEST_SERVER: 'false' });
     expect(outcome.status, outcome.stderr).toBe(0);
-    expect(outcome.stdout.trim().split('\n')).toEqual([`ran ${DEPENDENT_TASKS.join(' ')}`, `tasks ${EXPECTED_TASKS.join(' ')}`]);
+    expect(outcome.stdout.trim().split('\n')).toEqual([`ran ${DEPENDENT_TASKS.join(' ')}`, `ran ${LATE_TASKS.join(' ')}`, `tasks ${EXPECTED_TASKS.join(' ')}`]);
   });
 
   it.skipIf(skipUnless(NEEDS, canRunSetup))('leaves the S3 test server out unless the job asked for it', () => {
@@ -285,10 +287,10 @@ describe('the task list and its limits', () => {
   });
 
   it.skipIf(skipUnless(NEEDS, canRunSetup))('gives every task a limit that is positive and below ten minutes', () => {
-    const outcome = runSourced(`for task in ${[...EXPECTED_TASKS, ...OPT_IN_TASKS, ...DEPENDENT_TASKS].join(' ')}; do echo "$task=\${task_limit_seconds[$task]:-missing}"; done`);
+    const outcome = runSourced(`for task in ${[...EXPECTED_TASKS, ...OPT_IN_TASKS, ...DEPENDENT_TASKS, ...LATE_TASKS].join(' ')}; do echo "$task=\${task_limit_seconds[$task]:-missing}"; done`);
     expect(outcome.status, outcome.stderr).toBe(0);
     const limits = Object.fromEntries(outcome.stdout.trim().split('\n').map((line) => line.split('=')));
-    expect(Object.keys(limits).sort()).toEqual([...EXPECTED_TASKS, ...OPT_IN_TASKS, ...DEPENDENT_TASKS].sort());
+    expect(Object.keys(limits).sort()).toEqual([...EXPECTED_TASKS, ...OPT_IN_TASKS, ...DEPENDENT_TASKS, ...LATE_TASKS].sort());
     for (const [task, value] of Object.entries(limits)) {
       const seconds = Number(value);
       expect(Number.isInteger(seconds), `${task}: ${value}`).toBe(true);

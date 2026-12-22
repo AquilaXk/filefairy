@@ -838,6 +838,7 @@ describe('the tool setup', () => {
     expect(pins.id).toBe('release-pins');
     expect(pins.run).toContain('CALIBRE_(VERSION|SHA256)=');
     expect(pins.run).toContain('EPUBCHECK_(VERSION|SHA256)=');
+    expect(pins.run).toContain('LIBREDWG_(VERSION|SHA256)=');
 
     const expectedCaches: Array<[string, string, string]> = [
       ['Restore the cached calibre download', '${{ runner.temp }}/release-downloads/calibre', 'calibre-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.release-pins.outputs.calibre }}'],
@@ -845,7 +846,7 @@ describe('the tool setup', () => {
       ['Restore the cached ONNX OCR downloads', '${{ runner.temp }}/release-downloads/onnx-ocr', "onnx-ocr-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-onnx-ocr-models.sh') }}"],
       ['Restore the cached pandoc download', '${{ runner.temp }}/release-downloads/pandoc', "pandoc-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-pandoc.sh') }}"],
       ['Restore the cached CLI release downloads', '${{ runner.temp }}/release-downloads/cli', "cli-release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-vtracer.sh', 'scripts/install-oxipng.sh', 'scripts/install-vmaf.sh') }}"],
-      ['Restore the cached LibreDWG download', '${{ runner.temp }}/release-downloads/libredwg', "libredwg-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-libredwg.sh') }}"],
+      ['Restore the cached LibreDWG download', '${{ runner.temp }}/release-downloads/libredwg', 'libredwg-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.release-pins.outputs.libredwg }}'],
     ];
     for (const [name, expectedPath, expectedKey] of expectedCaches) {
       const step = byName(name);
