@@ -11,6 +11,7 @@ from ..models.pair_engine_id import PairEngineId
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.conversion_option_schema import ConversionOptionSchema
     from ..models.engine_version import EngineVersion
 
 
@@ -29,6 +30,10 @@ class PairEngine:
             the default, and it is listed first.
         available (bool): Whether the program is installed here. A named engine that is not available answers 503 with
             the code `engine_unavailable`.
+        options_schema (ConversionOptionSchema): JSON Schema (draft 2020-12) of the `options` object a conversion
+            accepts, narrowed to the pair and engine. `properties` describes the accepted keys with their types, ranges and
+            enums; `additionalProperties` stays true because the API ignores unknown keys. For one engine,
+            `properties.engine` is fixed to that engine id.
         version (str | Unset): The default installed version of the engine.
     """
 
@@ -37,6 +42,7 @@ class PairEngine:
     versions: list[EngineVersion]
     default: bool
     available: bool
+    options_schema: ConversionOptionSchema
     version: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -54,6 +60,8 @@ class PairEngine:
 
         available = self.available
 
+        options_schema = self.options_schema.to_dict()
+
         version = self.version
 
         field_dict: dict[str, Any] = {}
@@ -65,6 +73,7 @@ class PairEngine:
                 "versions": versions,
                 "default": default,
                 "available": available,
+                "optionsSchema": options_schema,
             }
         )
         if version is not UNSET:
@@ -74,6 +83,7 @@ class PairEngine:
 
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.conversion_option_schema import ConversionOptionSchema
         from ..models.engine_version import EngineVersion
 
         d = dict(src_dict)
@@ -92,6 +102,8 @@ class PairEngine:
 
         available = d.pop("available")
 
+        options_schema = ConversionOptionSchema.from_dict(d.pop("optionsSchema"))
+
         version = d.pop("version", UNSET)
 
         pair_engine = cls(
@@ -100,6 +112,7 @@ class PairEngine:
             versions=versions,
             default=default,
             available=available,
+            options_schema=options_schema,
             version=version,
         )
 

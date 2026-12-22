@@ -28,6 +28,8 @@ from .complete_direct_upload_v1_body_parts_item import (
 )
 from .complete_direct_upload_v1_response_200 import CompleteDirectUploadV1Response200
 from .conformance_of_pdfa import ConformanceOfPdfa
+from .conversion_option_schema import ConversionOptionSchema
+from .conversion_option_schema_properties import ConversionOptionSchemaProperties
 from .conversion_options import ConversionOptions
 from .conversion_options_aspect_ratio_type_1 import ConversionOptionsAspectRatioType1
 from .conversion_options_aspect_ratio_type_1_mode import (
@@ -361,6 +363,9 @@ from .range_ import Range
 from .register_sandbox_hash_v1_response_201 import RegisterSandboxHashV1Response201
 from .replay_webhook_dlq_response_200 import ReplayWebhookDlqResponse200
 from .resampler_of_audio import ResamplerOfAudio
+from .retry_job_v1_response_202 import RetryJobV1Response202
+from .retry_job_v1_response_429 import RetryJobV1Response429
+from .retry_job_v1_response_429_period import RetryJobV1Response429Period
 from .rotate_api_key_body import RotateApiKeyBody
 from .rotate_api_key_response_200 import RotateApiKeyResponse200
 from .rotate_of_video import RotateOfVideo
@@ -432,6 +437,8 @@ __all__ = (
     "CompleteDirectUploadV1BodyPartsItem",
     "CompleteDirectUploadV1Response200",
     "ConformanceOfPdfa",
+    "ConversionOptionSchema",
+    "ConversionOptionSchemaProperties",
     "ConversionOptions",
     "ConversionOptionsAspectRatioType1",
     "ConversionOptionsAspectRatioType1Mode",
@@ -699,6 +706,9 @@ __all__ = (
     "RegisterSandboxHashV1Response201",
     "ReplayWebhookDlqResponse200",
     "ResamplerOfAudio",
+    "RetryJobV1Response202",
+    "RetryJobV1Response429",
+    "RetryJobV1Response429Period",
     "RotateApiKeyBody",
     "RotateApiKeyResponse200",
     "RotateOfVideo",

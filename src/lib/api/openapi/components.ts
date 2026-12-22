@@ -287,9 +287,22 @@ export const components = {
         },
       },
     },
+    ConversionOptionSchema: {
+      type: 'object',
+      description:
+        'JSON Schema (draft 2020-12) of the `options` object a conversion accepts, narrowed to the pair and engine. `properties` describes the accepted keys with their types, ranges and enums; `additionalProperties` stays true because the API ignores unknown keys. For one engine, `properties.engine` is fixed to that engine id.',
+      required: ['type', 'description', 'properties'],
+      properties: {
+        type: { type: 'string', const: 'object' },
+        description: { type: 'string' },
+        additionalProperties: { type: 'boolean' },
+        properties: { type: 'object', additionalProperties: true, description: 'The option properties, each a JSON Schema fragment.' },
+      },
+      additionalProperties: true,
+    },
     PairEngine: {
       type: 'object',
-      required: ['id', 'name', 'versions', 'default', 'available'],
+      required: ['id', 'name', 'versions', 'default', 'available', 'optionsSchema'],
       properties: {
         id: { type: 'string', enum: [...ENGINE_IDS] },
         name: { type: 'string' },
@@ -301,14 +314,16 @@ export const components = {
         },
         default: { type: 'boolean', description: 'Whether this engine converts the pair when a request names none. Exactly one engine of a pair is the default, and it is listed first.' },
         available: { type: 'boolean', description: 'Whether the program is installed here. A named engine that is not available answers 503 with the code `engine_unavailable`.' },
+        optionsSchema: { $ref: '#/components/schemas/ConversionOptionSchema', description: 'The options the pair accepts when this engine converts it; `engine` is fixed to this engine id and engine-specific options are kept or left out.' },
       },
     },
     PairEngines: {
       type: 'object',
-      required: ['source', 'target', 'engines'],
+      required: ['source', 'target', 'optionsSchema', 'engines'],
       properties: {
         source: { type: 'string', description: 'Source format id.' },
         target: { type: 'string', description: 'Target format id.' },
+        optionsSchema: { $ref: '#/components/schemas/ConversionOptionSchema', description: 'The options the pair accepts with any of its engines; `engine` accepts the ids listed in `engines`.' },
         engines: { type: 'array', items: { $ref: '#/components/schemas/PairEngine' }, description: 'The engines that convert the pair, the default first.' },
       },
     },

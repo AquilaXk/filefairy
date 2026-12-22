@@ -24,6 +24,7 @@ from ._generated.api.default import (
     create_job_v1,
     get_job_status_v1,
     list_jobs_v1,
+    retry_job_v1,
     rotate_webhook_secret_v1,
 )
 from ._generated.client import AuthenticatedClient
@@ -36,6 +37,7 @@ from ._generated.models.create_job_v1_response_202 import CreateJobV1Response202
 from ._generated.models.job_details import JobDetails
 from ._generated.models.list_jobs_v1_response_200 import ListJobsV1Response200
 from ._generated.models.problem_details import ProblemDetails
+from ._generated.models.retry_job_v1_response_202 import RetryJobV1Response202
 from ._generated.models.webhook_secret_rotate_request import WebhookSecretRotateRequest
 from ._generated.models.webhook_secret_rotate_response import WebhookSecretRotateResponse
 from ._generated.types import UNSET, File, Response
@@ -443,6 +445,15 @@ class FileFairyClient:
                 lambda: cancel_job_v1.sync_detailed(job_id, client=self.generated),
                 retryable=True,
                 retry_statuses=_RETRYABLE_NO_CONFLICT_STATUS_CODES,
+            )
+        )
+
+    def retry_job(self, job_id: str) -> RetryJobV1Response202:
+        """Queues a failed conversion job again with its stored input and returns the new job id and status URL."""
+        return _checked(
+            self._run_detailed_with_retry(
+                lambda: retry_job_v1.sync_detailed(job_id, client=self.generated),
+                retryable=False,
             )
         )
 

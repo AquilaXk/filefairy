@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 if TYPE_CHECKING:
+    from ..models.conversion_option_schema import ConversionOptionSchema
     from ..models.pair_engine import PairEngine
 
 
@@ -20,11 +21,16 @@ class PairEngines:
     Attributes:
         source (str): Source format id.
         target (str): Target format id.
+        options_schema (ConversionOptionSchema): JSON Schema (draft 2020-12) of the `options` object a conversion
+            accepts, narrowed to the pair and engine. `properties` describes the accepted keys with their types, ranges and
+            enums; `additionalProperties` stays true because the API ignores unknown keys. For one engine,
+            `properties.engine` is fixed to that engine id.
         engines (list[PairEngine]): The engines that convert the pair, the default first.
     """
 
     source: str
     target: str
+    options_schema: ConversionOptionSchema
     engines: list[PairEngine]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -32,6 +38,8 @@ class PairEngines:
         source = self.source
 
         target = self.target
+
+        options_schema = self.options_schema.to_dict()
 
         engines = []
         for engines_item_data in self.engines:
@@ -44,6 +52,7 @@ class PairEngines:
             {
                 "source": source,
                 "target": target,
+                "optionsSchema": options_schema,
                 "engines": engines,
             }
         )
@@ -52,12 +61,15 @@ class PairEngines:
 
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.conversion_option_schema import ConversionOptionSchema
         from ..models.pair_engine import PairEngine
 
         d = dict(src_dict)
         source = d.pop("source")
 
         target = d.pop("target")
+
+        options_schema = ConversionOptionSchema.from_dict(d.pop("optionsSchema"))
 
         engines = []
         _engines = d.pop("engines")
@@ -69,6 +81,7 @@ class PairEngines:
         pair_engines = cls(
             source=source,
             target=target,
+            options_schema=options_schema,
             engines=engines,
         )
 

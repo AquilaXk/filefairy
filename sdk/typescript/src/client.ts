@@ -9,6 +9,7 @@ export type JobSummary = Schemas['JobSummary'];
 export type ProblemDetails = Schemas['ProblemDetails'];
 export type ListJobsResponse = paths['/api/v1/jobs']['get']['responses'][200]['content']['application/json'];
 export type CancelJobResponse = paths['/api/v1/jobs/{id}']['delete']['responses'][200]['content']['application/json'];
+export type RetryJobResponse = paths['/api/v1/jobs/{id}/retry']['post']['responses'][202]['content']['application/json'];
 export type ArchiveInspectResponse = Schemas['ArchiveInspectResponse'];
 export type OcrLanguageEntry = Schemas['OcrLanguageEntry'];
 export type OcrLanguagesResponse = Schemas['OcrLanguagesResponse'];
@@ -415,6 +416,13 @@ export class FileFairyClient {
   /** Cancels a waiting, delayed, or active conversion job and rolls back reserved quota units. */
   async cancelJob(jobId: string): Promise<CancelJobResponse> {
     const { data, error, response } = await this.api.DELETE('/api/v1/jobs/{id}', { params: { path: { id: jobId } } });
+    if (data === undefined) throw new FileFairyApiError(response.status, error as ProblemDetails | undefined);
+    return data;
+  }
+
+  /** Queues a failed conversion job again with its stored input and returns the new job id and status URL. */
+  async retryJob(jobId: string): Promise<RetryJobResponse> {
+    const { data, error, response } = await this.api.POST('/api/v1/jobs/{id}/retry', { params: { path: { id: jobId } } });
     if (data === undefined) throw new FileFairyApiError(response.status, error as ProblemDetails | undefined);
     return data;
   }

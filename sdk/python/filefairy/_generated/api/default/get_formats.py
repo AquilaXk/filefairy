@@ -99,7 +99,9 @@ def sync_detailed(
     `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the
     default for the pair (the one that runs when a request names none) and whether its program is
     installed. Only the engines a pair really has are listed; a pair that one program or the in-process
-    converter alone converts lists that one.
+    converter alone converts lists that one. Every pair and every engine in `pairs` also carries
+    `optionsSchema`, the JSON Schema of the `options` object the pair (or that engine) accepts, with
+    `engine` narrowed to the listed engine ids or fixed to the engine id.
 
     Args:
         category (GetFormatsCategory | Unset):  Example: image.
@@ -148,7 +150,9 @@ def sync(
     `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the
     default for the pair (the one that runs when a request names none) and whether its program is
     installed. Only the engines a pair really has are listed; a pair that one program or the in-process
-    converter alone converts lists that one.
+    converter alone converts lists that one. Every pair and every engine in `pairs` also carries
+    `optionsSchema`, the JSON Schema of the `options` object the pair (or that engine) accepts, with
+    `engine` narrowed to the listed engine ids or fixed to the engine id.
 
     Args:
         category (GetFormatsCategory | Unset):  Example: image.
@@ -192,7 +196,9 @@ async def asyncio_detailed(
     `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the
     default for the pair (the one that runs when a request names none) and whether its program is
     installed. Only the engines a pair really has are listed; a pair that one program or the in-process
-    converter alone converts lists that one.
+    converter alone converts lists that one. Every pair and every engine in `pairs` also carries
+    `optionsSchema`, the JSON Schema of the `options` object the pair (or that engine) accepts, with
+    `engine` narrowed to the listed engine ids or fixed to the engine id.
 
     Args:
         category (GetFormatsCategory | Unset):  Example: image.
@@ -239,7 +245,9 @@ async def asyncio(
     `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the
     default for the pair (the one that runs when a request names none) and whether its program is
     installed. Only the engines a pair really has are listed; a pair that one program or the in-process
-    converter alone converts lists that one.
+    converter alone converts lists that one. Every pair and every engine in `pairs` also carries
+    `optionsSchema`, the JSON Schema of the `options` object the pair (or that engine) accepts, with
+    `engine` narrowed to the listed engine ids or fixed to the engine id.
 
     Args:
         category (GetFormatsCategory | Unset):  Example: image.

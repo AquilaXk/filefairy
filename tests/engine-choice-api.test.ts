@@ -596,6 +596,12 @@ describe('GET /api/formats with engines', () => {
         versions: [{ version: '26.8.3.1', default: true, latest: true }],
         default: true,
         available: true,
+        optionsSchema: expect.objectContaining({
+          type: 'object',
+          properties: expect.objectContaining({
+            engine: expect.objectContaining({ const: 'libreoffice' }),
+          }),
+        }),
       });
     } finally {
       resetLocalLiveWorkersForTests();

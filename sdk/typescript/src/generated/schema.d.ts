@@ -113,6 +113,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry a Failed Conversion Job
+         * @description Queues a failed conversion job again with the stored input of the failed job, without uploading the input again. The input, format pair, options, webhook and tag are carried over; a new job is created (a fresh quota reservation is taken and refunded if it fails again) and the answer carries its `jobId` and `statusUrl`. A failed job graph is queued again as a new graph with its stored input and definition. The failed job record stays readable. Only a job or graph in the `failed` state can be retried: jobs still waiting or running, completed or cancelled jobs and graph node jobs answer 409, and a job whose stored input has expired answers 410. Requires "convert:write" scope.
+         */
+        post: operations["retryJobV1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{id}/wait": {
         parameters: {
             query?: never;
@@ -142,7 +162,7 @@ export interface paths {
         };
         /**
          * List Supported Formats and Engines
-         * @description Returns all supported file formats, categories, and conversion targets, and the engines of this deployment with their installed versions and `default`/`latest` flags. `category` narrows the returned `formats` list and its `count` to one category, and when `source` is omitted, the pairs iterate only that category's sources; `categories` keeps every category count. With `source`, `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the default for the pair (the one that runs when a request names none) and whether its program is installed. Only the engines a pair really has are listed; a pair that one program or the in-process converter alone converts lists that one.
+         * @description Returns all supported file formats, categories, and conversion targets, and the engines of this deployment with their installed versions and `default`/`latest` flags. `category` narrows the returned `formats` list and its `count` to one category, and when `source` is omitted, the pairs iterate only that category's sources; `categories` keeps every category count. With `source`, `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the default for the pair (the one that runs when a request names none) and whether its program is installed. Only the engines a pair really has are listed; a pair that one program or the in-process converter alone converts lists that one. Every pair and every engine in `pairs` also carries `optionsSchema`, the JSON Schema of the `options` object the pair (or that engine) accepts, with `engine` narrowed to the listed engine ids or fixed to the engine id.
          */
         get: operations["getFormats"];
         put?: never;
@@ -2383,6 +2403,19 @@ export interface components {
             /** @description Installed versions of this engine with `default` and `latest` flags. Empty when the engine is not installed or its program prints no version. */
             versions: components["schemas"]["EngineVersion"][];
         };
+        /** @description JSON Schema (draft 2020-12) of the `options` object a conversion accepts, narrowed to the pair and engine. `properties` describes the accepted keys with their types, ranges and enums; `additionalProperties` stays true because the API ignores unknown keys. For one engine, `properties.engine` is fixed to that engine id. */
+        ConversionOptionSchema: {
+            /** @constant */
+            type: "object";
+            description: string;
+            additionalProperties?: boolean;
+            /** @description The option properties, each a JSON Schema fragment. */
+            properties: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
         PairEngine: {
             /** @enum {string} */
             id: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw";
@@ -2395,12 +2428,16 @@ export interface components {
             default: boolean;
             /** @description Whether the program is installed here. A named engine that is not available answers 503 with the code `engine_unavailable`. */
             available: boolean;
+            /** @description The options the pair accepts when this engine converts it; `engine` is fixed to this engine id and engine-specific options are kept or left out. */
+            optionsSchema: components["schemas"]["ConversionOptionSchema"];
         };
         PairEngines: {
             /** @description Source format id. */
             source: string;
             /** @description Target format id. */
             target: string;
+            /** @description The options the pair accepts with any of its engines; `engine` accepts the ids listed in `engines`. */
+            optionsSchema: components["schemas"]["ConversionOptionSchema"];
             /** @description The engines that convert the pair, the default first. */
             engines: components["schemas"]["PairEngine"][];
         };
@@ -4061,6 +4098,183 @@ export interface operations {
             };
             /** @description Job cannot be cancelled in its current state, or it is one node of a graph job (`graphId` names the graph, which is managed as a whole). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    retryJobV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifier of the failed conversion job. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The failed job was queued again with its stored input. */
+            202: {
+                headers: {
+                    /** @description Path of the retried job status. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        success: true;
+                        /** @example job_1720000000000_abc123 */
+                        jobId: string;
+                        /** @example waiting */
+                        status: string;
+                        /** @example /api/v1/jobs/job_1720000000000_abc123 */
+                        statusUrl: string;
+                        createdAt?: number;
+                        /** @description Id of the failed job this job retries. */
+                        retriedFrom: string;
+                        tag?: string;
+                        sourceFormat?: string;
+                        targetFormat?: string;
+                        originalFilename?: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid job identifier. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing, expired, or invalid API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Access denied due to IP address or missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job not found (foreign jobs answer 404 as well). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The job is not in the `failed` state, is a graph node job, or its options can no longer be opened. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The stored input of the failed job has expired or was deleted, so the job needs the input uploaded again. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: the credits are used up or too few are left for the request: 1 credit for most conversions, 2 for Office or iWork documents to PDF, 4 for PDF to Office documents, per conversion (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow, which is 5 for anonymous and free callers and 25 for an account with package credits or a subscription (`limit` in the body, `Retry-After` 5); the request takes no quota. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request is repeated (RFC 9110 delay-seconds, at least 1). Sent with every 429 except a `quota-exceeded` that leaves some credits (a conversion or batch that needs more than are left); there it is the time to the reset (midnight UTC for a day, the renewal of the subscription for a period) when none is left, and for `concurrency-limit` it is 5. */
+                    "Retry-After"?: number;
+                    /** @description The credits of the period (a day, or the billing period of a subscription, with the package credits) as `limit=<n>, remaining=<n>, reset=<seconds>`. Sent with `quota-exceeded`, and on `POST /api/v1/convert` with every 429 its guard answers. */
+                    RateLimit?: string;
+                    /** @description Credits the caller can spend in the period: the credits of the window (a day for anonymous callers and the free plan, the billing period of a subscription) and the package credits. */
+                    "RateLimit-Limit"?: number;
+                    /** @description Credits left: what is left of the window and the package credits. */
+                    "RateLimit-Remaining"?: number;
+                    /** @description Seconds until the credits of the window reset; package credits do not reset. */
+                    "RateLimit-Reset"?: number;
+                    /** @description The credit window, for example `10;w=86400;comment="free daily credits"`; a subscriber reads `w=2592000` (a nominal month of 30 days) and "paid monthly credits". */
+                    "RateLimit-Policy"?: string;
+                    /** @description Legacy copy of `RateLimit-Limit`. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description Legacy copy of `RateLimit-Remaining`. */
+                    "X-RateLimit-Remaining"?: number;
+                    /** @description Legacy copy of `RateLimit-Reset`. */
+                    "X-RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"] & {
+                        /** @description `quota-exceeded` only: credits the window gives in the period (`period`), a day or a billing period. */
+                        dailyLimit?: number;
+                        /**
+                         * @description `quota-exceeded` only: how long the credits of the window are counted before the count starts again.
+                         * @enum {string}
+                         */
+                        period?: "day" | "month";
+                        /** @description `quota-exceeded` only: credits left, the window and the package together. */
+                        remaining?: number;
+                        /** @description `quota-exceeded` only: credits the request needs: the cost of the class of each conversion in it. */
+                        requiredUnits?: number;
+                        /** @description `concurrency-limit` only: conversions the account may have in flight. */
+                        limit?: number;
+                    };
+                    "application/json": components["schemas"]["ProblemDetails"] & {
+                        /** @description `quota-exceeded` only: credits the window gives in the period (`period`), a day or a billing period. */
+                        dailyLimit?: number;
+                        /**
+                         * @description `quota-exceeded` only: how long the credits of the window are counted before the count starts again.
+                         * @enum {string}
+                         */
+                        period?: "day" | "month";
+                        /** @description `quota-exceeded` only: credits left, the window and the package together. */
+                        remaining?: number;
+                        /** @description `quota-exceeded` only: credits the request needs: the cost of the class of each conversion in it. */
+                        requiredUnits?: number;
+                        /** @description `concurrency-limit` only: conversions the account may have in flight. */
+                        limit?: number;
+                    };
+                };
+            };
+            /** @description Job enqueue failure. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The queue or quota store is unavailable; `Retry-After` says how long to wait. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

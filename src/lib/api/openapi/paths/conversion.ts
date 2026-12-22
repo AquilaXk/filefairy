@@ -480,6 +480,58 @@ export const conversionPaths = {
       },
     },
   },
+  '/api/v1/jobs/{id}/retry': {
+    post: {
+      summary: 'Retry a Failed Conversion Job',
+      description:
+        'Queues a failed conversion job again with the stored input of the failed job, without uploading the input again. The input, format pair, options, webhook and tag are carried over; a new job is created (a fresh quota reservation is taken and refunded if it fails again) and the answer carries its `jobId` and `statusUrl`. A failed job graph is queued again as a new graph with its stored input and definition. The failed job record stays readable. Only a job or graph in the `failed` state can be retried: jobs still waiting or running, completed or cancelled jobs and graph node jobs answer 409, and a job whose stored input has expired answers 410. Requires "convert:write" scope.',
+      operationId: 'retryJobV1',
+      security: requireScope('convert:write'),
+      parameters: [
+        createPathParameter('id', 'Identifier of the failed conversion job.'),
+      ],
+      responses: {
+        '202': {
+          description: 'The failed job was queued again with its stored input.',
+          headers: {
+            Location: {
+              description: 'Path of the retried job status.',
+              schema: { type: 'string', example: '/api/v1/jobs/job_1720000000000_abc123' },
+            },
+          },
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['success', 'jobId', 'status', 'statusUrl', 'retriedFrom'],
+                properties: {
+                  success: { type: 'boolean', const: true },
+                  jobId: { type: 'string', example: 'job_1720000000000_abc123' },
+                  status: { type: 'string', example: 'waiting' },
+                  statusUrl: { type: 'string', example: '/api/v1/jobs/job_1720000000000_abc123' },
+                  createdAt: { type: 'number' },
+                  retriedFrom: { type: 'string', description: 'Id of the failed job this job retries.' },
+                  tag: { type: 'string', maxLength: 128 },
+                  sourceFormat: { type: 'string' },
+                  targetFormat: { type: 'string' },
+                  originalFilename: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        '400': createProblemResponse('Missing or invalid job identifier.'),
+        '401': createProblemResponse('Missing, expired, or invalid API key.'),
+        '403': createProblemResponse('Access denied due to IP address or missing "convert:write" scope.'),
+        '404': createProblemResponse('Job not found (foreign jobs answer 404 as well).'),
+        '409': createProblemResponse('The job is not in the `failed` state, is a graph node job, or its options can no longer be opened.'),
+        '410': createProblemResponse('The stored input of the failed job has expired or was deleted, so the job needs the input uploaded again.'),
+        '429': createTooManyRequestsResponse(''),
+        '500': createProblemResponse('Job enqueue failure.'),
+        '503': createProblemResponse('The queue or quota store is unavailable; `Retry-After` says how long to wait.'),
+      },
+    },
+  },
   '/api/v1/jobs/{id}/wait': {
     get: {
       summary: 'Wait for Conversion Job Completion',
@@ -538,7 +590,8 @@ export const conversionPaths = {
         'Returns all supported file formats, categories, and conversion targets, and the engines of this deployment with their installed versions and `default`/`latest` flags. ' +
         '`category` narrows the returned `formats` list and its `count` to one category, and when `source` is omitted, the pairs iterate only that category\'s sources; `categories` keeps every category count. ' +
         'With `source`, `target` or `engine` it also lists, for each pair they select, the engines that convert it: the id to send as `options.engine`, the installed `versions` array (each with `version`, `default`, and `latest`) and default `version` to send as `options.engineVersion`, whether the engine is the default for the pair (the one that runs when a request names none) and whether its program is installed. ' +
-        'Only the engines a pair really has are listed; a pair that one program or the in-process converter alone converts lists that one.',
+        'Only the engines a pair really has are listed; a pair that one program or the in-process converter alone converts lists that one. ' +
+        'Every pair and every engine in `pairs` also carries `optionsSchema`, the JSON Schema of the `options` object the pair (or that engine) accepts, with `engine` narrowed to the listed engine ids or fixed to the engine id.',
       operationId: 'getFormats',
       security: PUBLIC_ACCESS,
       parameters: [

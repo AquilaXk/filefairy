@@ -5,6 +5,7 @@ import { CAPTURE_OUTPUT_FORMATS, websiteCaptureEnabled } from '@/lib/capture/cap
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { BUILT_IN_ENGINE, ENGINE_IDS, ENGINE_NAMES, isEngineId, type EngineId } from '@/lib/conversions/engine-ids';
 import { getLiveWorkerEngines, isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
+import { buildEngineOptionsSchema, buildPairOptionsSchema } from '@/lib/api/format-option-schemas';
 import {
   buildEngineVersions,
   describeEngines,
@@ -62,7 +63,8 @@ function pairEntry(source: string, target: string, engineById: ReadonlyMap<Engin
   const formatAvailable =
     getFormatByExtension(source)?.available !== false &&
     getFormatByExtension(target)?.available !== false;
-  const engines = enginesForPair(source, target).map(({ id, default: isDefault }) => {
+  const pairEngines = enginesForPair(source, target);
+  const engines = pairEngines.map(({ id, default: isDefault }) => {
     const info = engineById.get(id);
     return {
       id,
@@ -71,9 +73,11 @@ function pairEntry(source: string, target: string, engineById: ReadonlyMap<Engin
       versions: info?.versions ?? buildEngineVersions(info?.version),
       default: isDefault,
       available: formatAvailable && (info?.installed ?? false),
+      optionsSchema: buildEngineOptionsSchema(source, target, id),
     };
   });
-  return { source, target, engines };
+  const optionsSchema = buildPairOptionsSchema(source, target, pairEngines.map((entry) => entry.id));
+  return { source, target, optionsSchema, engines };
 }
 
 /**
