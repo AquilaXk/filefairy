@@ -211,6 +211,25 @@ describe('DOCX Wingdings check-box and symbol-font decoding', () => {
     expect(out).not.toMatch(PRIVATE_USE_RE);
   });
 
+  const WP_GREEK_REAL_DOCS = [
+    { id: 'govdocs1-004581.doc', expected: ['10σ point source', '15μm', 'Hα is not rescatt'] },
+    { id: 'govdocs1-001634.doc', expected: ['TGFα expression'] },
+    { id: 'govdocs1-004053.doc', expected: ['several μrad', '5.5 σb from the beam', 'ηc = 78 ± 12%'] },
+    { id: 'govdocs1-408271.doc', expected: ['λ\tOperating wave', 'σb(D)\tBackscattering', 'η(r)\tRadar reflectivity'] },
+  ] as const;
+
+  for (const sample of WP_GREEK_REAL_DOCS) {
+    it(
+      `${sample.id}: reads unaccented WP Greek symbols of the real Word documents`,
+      async (ctx) => {
+        const { bytes } = await requireRealworldSample(ctx, sample.id);
+        const text = extractTextFromDoc(bytes);
+        for (const fragment of sample.expected) expect(text).toContain(fragment);
+      },
+      TEST_TIMEOUT_MS
+    );
+  }
+
   it('decodes WP Greek accented letters, variants, and punctuation while failing closed on unmapped slots across both DOCX paths', async () => {
     const documentXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +

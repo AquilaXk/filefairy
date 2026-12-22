@@ -9,6 +9,7 @@ import {
   SandboxedTimeoutError,
 } from '../security/process-sandbox';
 import { OUTPUT_READ_FLAGS } from '../security/sandbox-output';
+import { activeBinaryOverride } from '../runtime/binary-overrides';
 import { ConversionFailedError, EngineUnavailableError, PayloadLimitError } from '../types';
 
 /**
@@ -40,6 +41,8 @@ function isExecutableFile(candidate: string): boolean {
  * The environment is read on every call.
  */
 export function findDecoderTool(envName: string, names: readonly string[], env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  const selected = activeBinaryOverride(envName);
+  if (selected !== undefined) return path.isAbsolute(selected) && isExecutableFile(selected) ? selected : null;
   const override = env[envName];
   if (override !== undefined && override !== '') {
     return path.isAbsolute(override) && isExecutableFile(override) ? override : null;

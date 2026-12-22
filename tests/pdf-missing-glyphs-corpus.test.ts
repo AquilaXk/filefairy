@@ -177,6 +177,20 @@ describe('glyphs without a Unicode value in real corpus files', () => {
   );
 
   it(
+    'govdocs1-000346.pdf: the unnamed display-face heading stays out while the body is read',
+    async (ctx) => {
+      const pdf = await corpusFile('govdocs1-000346.pdf');
+      // skip-ok: corpusFile returns null only outside ORACLE_STRICT_MODE; under strict mode it throws.
+      if (!pdf) return ctx.skip();
+      const document = await extractPdfDocument(pdf);
+      expect(document.pages.reduce((total, page) => total + page.unmappedGlyphs, 0)).toBe(232);
+      expect(document.text).toContain('Inigo Varguez Felix');
+      expect(document.text).not.toContain('Significant Arrest');
+    },
+    TIMEOUT_MS
+  );
+
+  it(
     'cc-0400651.pdf and govdocs1-000159.pdf: confirms proprietary PUA glyphs stay unmapped',
     async (ctx) => {
       const { bytes: msPmincho } = await requireRealworldSample(ctx, 'cc-0400651.pdf');

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readConfigVar } from '../config';
+import { activeBinaryOverride } from '../runtime/binary-overrides';
 import { createDeflatedZipBuffer } from './zip-writer';
 import {
   ConversionOptions,
@@ -86,6 +87,8 @@ function resolveFfmpegViaWhich(): string | null {
 
 let resolvedFfmpegPath: string | null = null;
 export function getFfmpegPath(): string | null {
+  const selected = activeBinaryOverride('FFMPEG_PATH');
+  if (selected !== undefined) return fs.existsSync(selected) ? selected : null;
   const envPath = readConfigVar('FFMPEG_PATH');
   if (envPath) {
     // An explicit override is authoritative, as in the worker's resolver: a path with no file behind it
@@ -119,6 +122,8 @@ function resolveFfprobeViaWhich(): string | null {
 
 let resolvedFfprobePath: string | null = null;
 export function getFfprobePath(): string | null {
+  const selected = activeBinaryOverride('FFPROBE_PATH');
+  if (selected !== undefined) return fs.existsSync(selected) ? selected : null;
   const envPath = readConfigVar('FFPROBE_PATH');
   if (envPath) {
     return fs.existsSync(envPath) ? envPath : null;

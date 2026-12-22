@@ -109,6 +109,7 @@ import { resolveArchiveCompressionLevel } from '../lib/conversions/archive-compr
 import { runWithDirectoryGrowthWatch } from './directory-growth-watch';
 import { LIBREOFFICE_ADDRESS_SPACE_BYTES, LIBREOFFICE_MAX_FILE_SIZE, LIBREOFFICE_MEMORY_LIMIT_MB, LIBREOFFICE_POOL_ENGINE_NAME, LibreOfficePoolManager, LibreOfficePoolTimeoutError, libreOfficeDiskBudgetBytes, officeInputBytes, resolveLibreOfficeFilter, standaloneProfileArguments } from './libreoffice-pool';
 import { BUILT_IN_ENGINE, engineAllowsRoute, type EngineId } from '../lib/conversions/engine-ids';
+import { activeBinaryOverride } from '../lib/runtime/binary-overrides';
 
 export { EngineUnavailableError, InvalidPageRangeError, ComplexScriptRequiresNativeEngineError, safeOutputStem };
 
@@ -186,9 +187,10 @@ async function runHeadlessOffice(
   // Every run of the office suite, whichever route asks for it, opens the package without its macros.
   input = await officeInputWithoutMacros(input);
   await assertOfficeEmbeddedImagesWithinLimit(input).catch((err: unknown) => { throw asUnreadableDocument(err, src); });
-  libreOfficePool.setSofficePath(sofficeBin);
+  const versionPinned = activeBinaryOverride('SOFFICE_PATH') !== undefined;
+  if (!versionPinned) libreOfficePool.setSofficePath(sofficeBin);
 
-  if (libreOfficePool.isEnabled() && !options.keepEmbeddedExcelObjects && !options.allowFlatOdfEmbeddedObjects) {
+  if (!versionPinned && libreOfficePool.isEnabled() && !options.keepEmbeddedExcelObjects && !options.allowFlatOdfEmbeddedObjects) {
     try {
       return await libreOfficePool.convert(input, src, tgt, options, originalFilename);
     } catch (poolErr) {

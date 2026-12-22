@@ -15,16 +15,23 @@ import { QueueUnavailableError } from '../types';
 
 export type WebExecutionMode = 'hybrid' | 'queue-only';
 
+export interface WorkerEngineVersionEntry {
+  version: string;
+  default: boolean;
+  latest: boolean;
+}
+
 export interface WorkerEngineEntry {
   id: EngineId;
   name: string;
   installed: boolean;
   version?: string;
+  versions?: WorkerEngineVersionEntry[];
 }
 
 interface StoredWorkerEngines {
   updatedAt: number;
-  engines: ReadonlyArray<{ id: EngineId; installed: boolean; version?: string }>;
+  engines: ReadonlyArray<{ id: EngineId; installed: boolean; version?: string; versions?: WorkerEngineVersionEntry[] }>;
 }
 
 const DEFAULT_WORKER_STALE_MS = 35_000;
@@ -41,6 +48,7 @@ const MAX_ENGINE_WORKERS = 64;
 const MAX_ENGINE_HASH_SCAN = 256;
 const PRUNE_ENGINE_HASH_THRESHOLD = 32;
 const MAX_ENGINE_VERSION_LENGTH = 64;
+const MAX_ENGINE_VERSIONS = 16;
 const VALID_VERSION_PATTERN = /^[\x21-\x7e]{1,64}$/;
 const MAX_QUEUES_SNAPSHOT_BYTES = 2_048;
 const MAX_QUEUES_PER_WORKER = 16;
@@ -81,7 +89,7 @@ function cloneWorkerEngineMap(
 ): Map<EngineId, WorkerEngineEntry> {
   const copy = new Map<EngineId, WorkerEngineEntry>();
   for (const [id, entry] of source.entries()) {
-    copy.set(id, { ...entry });
+    copy.set(id, { ...entry, ...(entry.versions === undefined ? {} : { versions: entry.versions.map((version) => ({ ...version })) }) });
   }
   return copy;
 }
@@ -167,6 +175,19 @@ function sanitizeEngineVersion(value: unknown): string | undefined {
   return VALID_VERSION_PATTERN.test(trimmed) ? trimmed : undefined;
 }
 
+function sanitizeEngineVersions(value: unknown): WorkerEngineVersionEntry[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const versions: WorkerEngineVersionEntry[] = [];
+  for (const item of value.slice(0, MAX_ENGINE_VERSIONS)) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+    const entry = item as { version?: unknown; default?: unknown; latest?: unknown };
+    const version = sanitizeEngineVersion(entry.version);
+    if (version === undefined || versions.some((seen) => seen.version === version)) continue;
+    versions.push({ version, default: entry.default === true, latest: entry.latest === true });
+  }
+  return versions.length > 0 ? versions : undefined;
+}
+
 function parseStoredWorkerEngines(raw: string, minUpdatedAt: number): StoredWorkerEngines | null {
   if (raw.length === 0 || raw.length > MAX_ENGINE_SNAPSHOT_BYTES) return null;
   let parsed: unknown;
@@ -181,13 +202,19 @@ function parseStoredWorkerEngines(raw: string, minUpdatedAt: number): StoredWork
     return null;
   }
   if (!Array.isArray(record.engines) || record.engines.length > ENGINE_IDS.length) return null;
-  const engines: Array<{ id: EngineId; installed: boolean; version?: string }> = [];
+  const engines: Array<{ id: EngineId; installed: boolean; version?: string; versions?: WorkerEngineVersionEntry[] }> = [];
   for (const item of record.engines) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const entry = item as { id?: unknown; installed?: unknown; version?: unknown };
+    const entry = item as { id?: unknown; installed?: unknown; version?: unknown; versions?: unknown };
     if (!isEngineId(entry.id) || typeof entry.installed !== 'boolean') continue;
     const version = sanitizeEngineVersion(entry.version);
-    engines.push({ id: entry.id, installed: entry.installed, ...(version === undefined ? {} : { version }) });
+    const versions = sanitizeEngineVersions(entry.versions);
+    engines.push({
+      id: entry.id,
+      installed: entry.installed,
+      ...(version === undefined ? {} : { version }),
+      ...(versions === undefined ? {} : { versions }),
+    });
   }
   return engines.length > 0 ? { updatedAt: record.updatedAt, engines } : null;
 }
@@ -206,7 +233,7 @@ async function pruneStaleEngineFields(
 }
 
 export async function publishLiveWorkerEngines(
-  engines: ReadonlyArray<{ id: EngineId; installed: boolean; version?: string }>,
+  engines: ReadonlyArray<{ id: EngineId; installed: boolean; version?: string; versions?: readonly WorkerEngineVersionEntry[] }>,
   workerId: string = CURRENT_WORKER_INSTANCE_ID,
   now: number = Date.now()
 ): Promise<void> {
@@ -216,7 +243,13 @@ export async function publishLiveWorkerEngines(
     .filter((entry) => isEngineId(entry.id))
     .map((entry) => {
       const version = sanitizeEngineVersion(entry.version);
-      return { id: entry.id, installed: Boolean(entry.installed), ...(version === undefined ? {} : { version }) };
+      const versions = sanitizeEngineVersions(entry.versions);
+      return {
+        id: entry.id,
+        installed: Boolean(entry.installed),
+        ...(version === undefined ? {} : { version }),
+        ...(versions === undefined ? {} : { versions }),
+      };
     });
   const snapshot: StoredWorkerEngines = { updatedAt: now, engines: sanitized };
   for (const [id, entry] of localLiveWorkerEngines.entries()) {
@@ -329,6 +362,9 @@ export async function getLiveWorkerEngines(now: number = Date.now()): Promise<Ma
         current.installed = true;
         if (current.version === undefined && entry.version !== undefined) {
           current.version = entry.version;
+        }
+        if (current.versions === undefined && entry.versions !== undefined) {
+          current.versions = entry.versions.map((version) => ({ ...version }));
         }
       }
     }

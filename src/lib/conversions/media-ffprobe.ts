@@ -2,6 +2,7 @@ import { recordEngineOutput } from '../engine-output';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfigVar } from '../config';
+import { activeBinaryOverride } from '../runtime/binary-overrides';
 import {
   ConversionFailedError,
   EngineUnavailableError,
@@ -24,6 +25,8 @@ import { readWavPcmInfo } from './wav-header';
 
 let cachedFfprobeBin: string | null = null;
 function getInternalFfprobe(): string | null {
+  const selected = activeBinaryOverride('FFPROBE_PATH');
+  if (selected !== undefined) return fs.existsSync(selected) ? selected : null;
   const envPath = readConfigVar('FFPROBE_PATH');
   if (envPath) return fs.existsSync(envPath) ? envPath : null;
   if (cachedFfprobeBin !== null) return cachedFfprobeBin || null;
@@ -67,6 +70,8 @@ const BITS_PER_KILOBIT = 1000;
  * `FFPROBE_PATH` or a standard location; null when none exists.
  */
 export function findFfprobeBinary(ffmpegBin?: string | null): FfprobePath | null {
+  const selected = activeBinaryOverride('FFPROBE_PATH');
+  if (selected !== undefined) return fs.existsSync(selected) ? (selected as FfprobePath) : null;
   const override = readConfigVar('FFPROBE_PATH');
   if (override) return fs.existsSync(override) ? (override as FfprobePath) : null;
   if (ffmpegBin) {

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readConfigVar } from '../config';
 import { currentEnv } from '../config/env-parse';
+import { activeBinaryOverride } from '../runtime/binary-overrides';
 import {
   ArchiveCollisionPolicy,
   ArchiveEntryCollisionError,
@@ -255,6 +256,8 @@ export function findSevenZipBinary(exists: (candidate: string) => boolean = fs.e
 
 let resolved7zPath: string | null = null;
 export function get7zBinaryPath(): string | null {
+  const selected = activeBinaryOverride('P7ZIP_PATH');
+  if (selected !== undefined) return path.isAbsolute(selected) && fs.existsSync(selected) ? selected : null;
   const env = currentEnv();
   if (env.P7ZIP_PATH !== undefined) {
     const envOverride = readConfigVar('P7ZIP_PATH');

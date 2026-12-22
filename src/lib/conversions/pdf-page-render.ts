@@ -4,6 +4,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import sharp from 'sharp';
 import { readConfigVar } from '../config';
+import { activeBinaryOverride } from '../runtime/binary-overrides';
 import { ConversionFailedError, OcrEngineUnavailableError, PayloadLimitError, UnsupportedOptionError } from '../types';
 import {
   SandboxedBufferLimitError,
@@ -114,6 +115,8 @@ function parseGrayPgm(file: Buffer): GrayPage | null {
 }
 
 function findPdftoppm(): string | undefined {
+  const selected = activeBinaryOverride('PDFTOPPM_PATH');
+  if (selected !== undefined) return fs.existsSync(selected) ? selected : undefined;
   const fromEnvironment = readConfigVar('PDFTOPPM_PATH');
   if (fromEnvironment && fs.existsSync(fromEnvironment)) return fromEnvironment;
   return PDFTOPPM_CANDIDATES.find((candidate) => fs.existsSync(candidate));

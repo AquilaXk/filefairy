@@ -17,6 +17,12 @@ import { EngineNotOfferedError, EngineVersionNotOfferedError } from '../lib/conv
 import { EngineUnavailableError, type ConversionOptions } from '../lib/types';
 import { resolveNativeBinary, type NativeBinaryName } from './engines';
 import {
+  ENGINE_VERSIONS_ROOT,
+  ENGINE_VERSION_BINARIES,
+  versionDirectoryBinaries,
+  type EngineVersionBinaries,
+} from './engines-binary';
+import {
   ARCHIVE_EXTRACT_FORMATS,
   ARCHIVE_TARGET_FORMATS,
   IN_PROCESS_RAW_SENSOR_FORMATS,
@@ -331,11 +337,8 @@ async function installedEngineVersionForBinary(id: EngineId, binary: string | nu
   return settled.pending;
 }
 
-/** The installed version of an engine, read once from the program (its binary path, size and modification time key the answer) and kept; undefined when it is not installed or prints none. */
-export async function installedEngineVersion(id: EngineId): Promise<string | undefined> {
-  if (id === BUILT_IN_ENGINE) return BUILT_IN_VERSION;
-  return installedEngineVersionForBinary(id, programPath(id));
-}
+/** Most co-installed versions of one engine read under `ENGINE_VERSIONS_ROOT`. */
+const MAX_ALTERNATE_ENGINE_VERSIONS = 16;
 
 /** Forgets what the probes read (tests that point a program at another file). */
 export function resetEngineVersionProbes(): void {
@@ -351,12 +354,104 @@ export interface EngineVersionInfo {
   latest: boolean;
 }
 
+/** One installed version, with the path overrides that run it when it is a co-installed alternate. */
+export interface InstalledEngineVersion extends EngineVersionInfo {
+  readonly binaryOverrides?: Readonly<Record<string, string>>;
+}
+
+function compareEngineVersions(first: string, second: string): number {
+  const parts = (version: string): number[] =>
+    version
+      .split(/[^0-9]+/)
+      .filter((part) => part !== '')
+      .slice(0, 4)
+      .map(Number);
+  const left = parts(first);
+  const right = parts(second);
+  for (let index = 0; index < Math.max(left.length, right.length); index++) {
+    const delta = (left[index] ?? 0) - (right[index] ?? 0);
+    if (delta !== 0) return delta;
+  }
+  return first.localeCompare(second);
+}
+
+function alternateVersionDirectories(id: EngineId, versionsRoot: string): string[] {
+  if (ENGINE_VERSION_BINARIES[id] === undefined) return [];
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(path.join(versionsRoot, id), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
+    .slice(0, MAX_ALTERNATE_ENGINE_VERSIONS)
+    .map((name) => path.join(versionsRoot, id, name));
+}
+
 /**
- * Builds the version list for an engine. Today at most one version of each engine is installed
- * (docs/policy-decisions.md, entries 267 and 543), so that version is both `default` and `latest`.
+ * Every installed version of an engine with its `default` and `latest` flags. The primary program (the environment
+ * path or the fixed install location) is the default; co-installed programs under `versionsRoot/<engine>/<label>/`
+ * are probed too when a pair needs a second version (docs/policy-decisions.md, entries 267 and 543).
  */
-export function buildEngineVersions(version: string | undefined): EngineVersionInfo[] {
-  const trimmed = version?.trim();
+async function installedEngineVersionEntries(id: EngineId, versionsRoot = ENGINE_VERSIONS_ROOT): Promise<InstalledEngineVersion[]> {
+  if (id === BUILT_IN_ENGINE) return [{ version: BUILT_IN_VERSION, default: true, latest: true }];
+  if (id === 'libraw') {
+    const version = await installedEngineVersionForBinary(id, programPath(id));
+    return buildEngineVersions(version).map((entry) => ({ ...entry }));
+  }
+  const primaryBinary = programPath(id);
+  const primaryVersion = primaryBinary === null ? undefined : await installedEngineVersionForBinary(id, primaryBinary);
+  const byVersion = new Map<string, { version: string; overrides?: Readonly<Record<string, string>> }>();
+  if (primaryVersion !== undefined) byVersion.set(primaryVersion, { version: primaryVersion });
+  for (const directory of alternateVersionDirectories(id, versionsRoot)) {
+    const binaries: EngineVersionBinaries | null = versionDirectoryBinaries(id, directory);
+    if (binaries === null) continue;
+    const version = await installedEngineVersionForBinary(id, binaries.probeBinary);
+    if (version === undefined || byVersion.has(version)) continue;
+    byVersion.set(version, { version, overrides: binaries.overrides });
+  }
+  if (byVersion.size === 0) return [];
+  const ordered = [...byVersion.values()].sort((first, second) => compareEngineVersions(second.version, first.version));
+  const latestVersion = ordered[0].version;
+  const defaultVersion = primaryVersion !== undefined && byVersion.has(primaryVersion) ? primaryVersion : latestVersion;
+  return ordered.map((entry) => ({
+    version: entry.version,
+    default: entry.version === defaultVersion,
+    latest: entry.version === latestVersion,
+    ...(entry.overrides === undefined ? {} : { binaryOverrides: entry.overrides }),
+  }));
+}
+
+/** The installed versions of an engine, newest first, with `default` and `latest` flags. */
+export async function installedEngineVersions(
+  id: EngineId,
+  options: { versionsRoot?: string } = {}
+): Promise<EngineVersionInfo[]> {
+  return (await installedEngineVersionEntries(id, options.versionsRoot)).map(({ version, default: isDefault, latest }) => ({
+    version,
+    default: isDefault,
+    latest,
+  }));
+}
+
+/** The default installed version of an engine, read once from the program and kept; undefined when not installed or unreadable. */
+export async function installedEngineVersion(id: EngineId): Promise<string | undefined> {
+  if (id === BUILT_IN_ENGINE) return BUILT_IN_VERSION;
+  const entries = await installedEngineVersionEntries(id);
+  return (entries.find((entry) => entry.default) ?? entries[0])?.version;
+}
+
+/** Builds the version list for an engine from one version string or from a list already carrying the flags. */
+export function buildEngineVersions(version: string | undefined): EngineVersionInfo[];
+export function buildEngineVersions(versions: readonly EngineVersionInfo[] | undefined): EngineVersionInfo[];
+export function buildEngineVersions(input: string | readonly EngineVersionInfo[] | undefined): EngineVersionInfo[] {
+  if (Array.isArray(input)) {
+    return input.map((entry) => ({ version: entry.version, default: entry.default, latest: entry.latest }));
+  }
+  const trimmed = (input as string | undefined)?.trim();
   return !trimmed ? [] : [{ version: trimmed, default: true, latest: true }];
 }
 
@@ -371,8 +466,8 @@ export interface EngineDescription {
   versions: EngineVersionInfo[];
 }
 
-/** Every engine with its installed version, in the order of `ENGINE_IDS`. */
-export async function describeEngines(): Promise<EngineDescription[]> {
+/** Every engine with its installed versions, in the order of `ENGINE_IDS`. */
+export async function describeEngines(options: { versionsRoot?: string } = {}): Promise<EngineDescription[]> {
   return Promise.all(ENGINE_IDS.map(async (id) => {
     const binary = programPath(id);
     if (binary === null) {
@@ -383,13 +478,14 @@ export async function describeEngines(): Promise<EngineDescription[]> {
         versions: [],
       };
     }
-    const version = await installedEngineVersionForBinary(id, binary);
+    const entries = await installedEngineVersionEntries(id, options.versionsRoot);
+    const version = (entries.find((entry) => entry.default) ?? entries[0])?.version;
     return {
       id,
       name: ENGINE_NAMES[id],
       installed: true,
       ...(version === undefined ? {} : { version }),
-      versions: buildEngineVersions(version),
+      versions: buildEngineVersions(entries),
     };
   }));
 }
@@ -402,8 +498,10 @@ export interface StartupEngineProbeLogger {
 export interface StartupEngineProbeOptions {
   /** Overall deadline in milliseconds. Clamped to [1, 60000]; defaults to 15000. */
   timeoutMs?: number;
-  /** Version probe function; defaults to `installedEngineVersion`. */
+  /** Version probe function that returns the default version; kept for callers that probe one version. */
   probeVersion?: (id: EngineId) => Promise<string | undefined>;
+  /** Installed version list probe function; defaults to `installedEngineVersions`. */
+  probeVersions?: (id: EngineId) => Promise<readonly EngineVersionInfo[]>;
   /** Install check function; defaults to `isEngineInstalled`. */
   checkInstalled?: (id: EngineId) => boolean;
   /** Logger for summary and warnings; defaults to `console.log` and `console.warn`. */
@@ -446,7 +544,11 @@ export async function probeEngineVersionsAtStartup(
   options: StartupEngineProbeOptions = {}
 ): Promise<StartupEngineProbeReport> {
   const timeoutMs = clampStartupProbeTimeout(options.timeoutMs);
-  const probeVersion = options.probeVersion ?? installedEngineVersion;
+  const probeVersions =
+    options.probeVersions ??
+    (options.probeVersion !== undefined
+      ? async (id: EngineId) => buildEngineVersions(await options.probeVersion?.(id))
+      : (id: EngineId) => installedEngineVersions(id));
   const checkInstalled = options.checkInstalled ?? isEngineInstalled;
   const logger: StartupEngineProbeLogger = options.logger ?? {
     info: (message) => console.log(message),
@@ -455,7 +557,7 @@ export async function probeEngineVersionsAtStartup(
 
   const startedAt = Date.now();
   const installedById = new Map<EngineId, boolean>();
-  const versionsById = new Map<EngineId, string>();
+  const versionsById = new Map<EngineId, EngineVersionInfo[]>();
   const failedSet = new Set<EngineId>();
   const settledSet = new Set<EngineId>();
 
@@ -473,11 +575,15 @@ export async function probeEngineVersionsAtStartup(
       continue;
     }
     const task = Promise.resolve()
-      .then(() => probeVersion(id))
-      .then((version) => {
-        if (typeof version === 'string' && version.trim().length > 0) {
-          versionsById.set(id, version.trim());
-        }
+      .then(() => probeVersions(id))
+      .then((versions) => {
+        const clean = buildEngineVersions(
+          versions.filter((entry) => typeof entry.version === 'string' && entry.version.trim().length > 0).map((entry) => ({
+            ...entry,
+            version: entry.version.trim(),
+          }))
+        );
+        if (clean.length > 0) versionsById.set(id, clean);
       })
       .catch(() => {
         failedSet.add(id);
@@ -504,13 +610,14 @@ export async function probeEngineVersionsAtStartup(
 
   const engines: EngineDescription[] = ENGINE_IDS.map((id) => {
     const installed = installedById.get(id) ?? false;
-    const version = versionsById.get(id);
+    const versions = versionsById.get(id) ?? [];
+    const version = (versions.find((entry) => entry.default) ?? versions[0])?.version;
     return {
       id,
       name: ENGINE_NAMES[id],
       installed,
       ...(version === undefined ? {} : { version }),
-      versions: buildEngineVersions(version),
+      versions: buildEngineVersions(versions),
     };
   });
 
@@ -550,9 +657,11 @@ export async function probeEngineVersionsAtStartup(
   };
 }
 
-/** The engine a request chose for a pair, as validated. */
+/** The engine a request chose for a pair, as validated, with the version's path overrides when it differs from the default. */
 export interface EngineChoice {
   engine: EngineId;
+  version?: string;
+  binaryOverrides?: Readonly<Record<string, string>>;
 }
 
 /** What a request may carry about its engine: the two options. */
@@ -572,7 +681,7 @@ export async function resolveEngineChoice(
   source: string,
   target: string,
   options: EngineChoiceOptions,
-  validation: { checkLocalInstall?: boolean } = {}
+  validation: { checkLocalInstall?: boolean; versionsRoot?: string } = {}
 ): Promise<EngineChoice | undefined> {
   const { engine, engineVersion } = options;
   if (engine === undefined && engineVersion === undefined) return undefined;
@@ -584,20 +693,36 @@ export async function resolveEngineChoice(
     const known = isEngineId(engine) ? `Engine '${engine}' does not convert` : `'${engine}' is not an engine that converts`;
     throw new EngineNotOfferedError(`${known} .${source} to .${target}; one of ${offeredList(offered)} does.`, offered);
   }
+  let matched: InstalledEngineVersion | undefined;
   if (validation.checkLocalInstall !== false) {
     if (!isEngineInstalled(engine)) throw new EngineUnavailableError(ENGINE_NAMES[engine], 'the program is not installed on this deployment');
-    await assertInstalledVersion(engine, engineVersion);
+    matched = await matchInstalledVersion(engine, engineVersion, validation.versionsRoot);
   }
-  return { engine };
+  if (engineVersion === undefined) return { engine };
+  return {
+    engine,
+    version: matched?.version ?? engineVersion,
+    ...(matched?.binaryOverrides === undefined ? {} : { binaryOverrides: matched.binaryOverrides }),
+  };
 }
 
-/** Refuses a version other than the installed one (`engine_version_unavailable`); a request that names none passes. */
-async function assertInstalledVersion(engine: EngineId, requested: string | undefined): Promise<void> {
-  if (requested === undefined) return;
-  const version = await installedEngineVersion(engine);
-  if (requested === version) return;
-  const installed = version === undefined ? 'its version cannot be read, so no version can be named' : `the installed version is ${version}`;
-  throw new EngineVersionNotOfferedError(`Engine '${engine}' has no version ${requested} here: ${installed}.`, engine, version);
+/** Finds a requested version among the installed versions, or refuses it (`engine_version_unavailable`) naming them. */
+async function matchInstalledVersion(
+  engine: EngineId,
+  requested: string | undefined,
+  versionsRoot = ENGINE_VERSIONS_ROOT
+): Promise<InstalledEngineVersion | undefined> {
+  if (requested === undefined) return undefined;
+  const entries = await installedEngineVersionEntries(engine, versionsRoot);
+  const found = entries.find((entry) => entry.version === requested);
+  if (found !== undefined) return found;
+  const versions = entries.map((entry) => entry.version);
+  let installed: string;
+  if (versions.length === 0) installed = 'its version cannot be read, so no version can be named';
+  else if (versions.length === 1) installed = `the installed version is ${versions[0]}`;
+  else installed = `the installed versions are ${versions.join(', ')}`;
+  const defaultVersion = (entries.find((entry) => entry.default) ?? entries[0])?.version;
+  throw new EngineVersionNotOfferedError(`Engine '${engine}' has no version ${requested} here: ${installed}.`, engine, defaultVersion);
 }
 
 /**
@@ -606,7 +731,7 @@ async function assertInstalledVersion(engine: EngineId, requested: string | unde
  */
 export async function checkEngineNamed(
   options: EngineChoiceOptions,
-  validation: { checkLocalInstall?: boolean } = {}
+  validation: { checkLocalInstall?: boolean; versionsRoot?: string } = {}
 ): Promise<void> {
   const { engine, engineVersion } = options;
   if (engine === undefined && engineVersion === undefined) return;
@@ -614,7 +739,7 @@ export async function checkEngineNamed(
     throw new EngineNotOfferedError(`${engine === undefined ? 'engineVersion needs an engine' : `'${engine}' is not an engine`}: name one of ${ENGINE_IDS.join(', ')}.`, ENGINE_IDS);
   }
   if (validation.checkLocalInstall !== false) {
-    await assertInstalledVersion(engine, engineVersion);
+    await matchInstalledVersion(engine, engineVersion, validation.versionsRoot);
   }
 }
 

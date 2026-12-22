@@ -48,7 +48,7 @@ async function resolveDeploymentEngines(): Promise<{ engines: EngineDescription[
             name: ENGINE_NAMES[id],
             installed: entry?.installed ?? false,
             ...(entry?.version === undefined ? {} : { version: entry.version }),
-            versions: buildEngineVersions(entry?.version),
+            versions: buildEngineVersions(entry?.versions ?? buildEngineVersions(entry?.version)),
           };
         }),
       };
@@ -70,7 +70,7 @@ function pairEntry(source: string, target: string, engineById: ReadonlyMap<Engin
       id,
       name: ENGINE_NAMES[id],
       ...(info?.version === undefined ? {} : { version: info.version }),
-      versions: info?.versions ?? buildEngineVersions(info?.version),
+      versions: info?.versions ?? [],
       default: isDefault,
       available: formatAvailable && (info?.installed ?? false),
       optionsSchema: buildEngineOptionsSchema(source, target, id),

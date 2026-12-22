@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SEVEN_ZIP_BINARY_CANDIDATES } from '../lib/conversions/archive';
 import { readConfigVar, type ConfigName } from '../lib/config';
+import type { EngineId } from '../lib/conversions/engine-ids';
 import { probeHardwareAcceleration, type HardwareAccelerationCapabilities } from '../lib/conversions/media-ffmpeg-args';
+import { activeBinaryOverride } from '../lib/runtime/binary-overrides';
 import type { WorkerEngineOptions, WorkerVfsPayload } from './worker-types';
 
 // Fixed standard locations for native CLI binaries (hardened against injection).
@@ -88,8 +90,74 @@ const BINARY_ENV_VARS = {
 
 export type BinaryKey = keyof typeof BINARY_ENV_VARS;
 
-/** Resolves any binary in `BINARY_PATHS` with its validated environment override read dynamically. */
+export interface EngineBinaryRequirement {
+  readonly key: BinaryKey;
+  /** Executable names tried in a version directory, first match wins. */
+  readonly names: readonly string[];
+}
+
+/** Programs that make up one engine, for a co-installed second version under `ENGINE_VERSIONS_ROOT`. */
+export const ENGINE_VERSION_BINARIES: Partial<Record<EngineId, readonly EngineBinaryRequirement[]>> = {
+  libreoffice: [{ key: 'soffice', names: ['soffice'] }],
+  ffmpeg: [{ key: 'ffmpeg', names: ['ffmpeg'] }, { key: 'ffprobe', names: ['ffprobe'] }],
+  poppler: [
+    { key: 'pdfinfo', names: ['pdfinfo'] },
+    { key: 'pdftoppm', names: ['pdftoppm'] },
+    { key: 'pdftocairo', names: ['pdftocairo'] },
+    { key: 'pdftotext', names: ['pdftotext'] },
+    { key: 'pdftops', names: ['pdftops'] },
+  ],
+  '7zip': [{ key: 'p7zip', names: ['7zz', '7z', '7za', '7zr'] }],
+  ghostscript: [{ key: 'ps2pdf', names: ['ps2pdf'] }],
+  ghostxps: [{ key: 'gxps', names: ['gxps'] }],
+  djvulibre: [{ key: 'ddjvu', names: ['ddjvu'] }],
+  calibre: [{ key: 'ebookConvert', names: ['ebook-convert'] }],
+  pandoc: [{ key: 'pandoc', names: ['pandoc'] }],
+  librsvg: [{ key: 'rsvgConvert', names: ['rsvg-convert'] }],
+};
+
+/** Where co-installed engine versions live: `<root>/<engine>/<label>/<program>`. */
+export const ENGINE_VERSIONS_ROOT = '/opt/easyconvert/engine-versions';
+
+export interface EngineVersionBinaries {
+  /** Environment-variable path overrides consumed by `resolveBinaryFor` and the library resolvers. */
+  readonly overrides: Readonly<Record<string, string>>;
+  /** The binary of this version that reports its own version. */
+  readonly probeBinary: string;
+}
+
+function isExecutableFile(candidate: string): boolean {
+  try {
+    if (!fs.statSync(candidate).isFile()) return false;
+    fs.accessSync(candidate, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The programs of one engine version installed in `directory`, or null when a required program is absent. */
+export function versionDirectoryBinaries(id: EngineId, directory: string): EngineVersionBinaries | null {
+  const requirements = ENGINE_VERSION_BINARIES[id];
+  if (requirements === undefined || requirements.length === 0) return null;
+  const overrides: Record<string, string> = {};
+  let probeBinary: string | undefined;
+  for (const requirement of requirements) {
+    for (const name of requirement.names) {
+      const candidate = path.join(directory, name);
+      if (!isExecutableFile(candidate)) continue;
+      overrides[BINARY_ENV_VARS[requirement.key]] = candidate;
+      if (requirement === requirements[0]) probeBinary = candidate;
+      break;
+    }
+  }
+  return probeBinary === undefined ? null : { overrides, probeBinary };
+}
+
+/** Resolves any binary in `BINARY_PATHS` with its validated environment override (or active version override) read dynamically. */
 export function resolveBinaryFor(name: BinaryKey): string | null {
+  const selected = activeBinaryOverride(BINARY_ENV_VARS[name]);
+  if (selected !== undefined) return resolveBinary([], selected);
   return resolveBinary(BINARY_PATHS[name], readConfigVar(BINARY_ENV_VARS[name]));
 }
 

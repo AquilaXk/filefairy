@@ -20,6 +20,7 @@ import { isCalibreOnlyPair } from './calibre-ebook-targets';
 import { requiresNativeEngine } from './native-engine-pairs';
 import { BUILT_IN_ENGINE, type EngineId } from './engine-ids';
 import { checkFfmpeg } from './media';
+import { withBinaryOverrides } from '../runtime/binary-overrides';
 import { engineOfResult, installedEngineVersion, resolveEngineChoice } from '../../worker/engine-registry';
 import { OFFICE_SUITE_SOURCE_FORMATS } from './office/office-suite-sources';
 import { checkConversionOutput } from './output-check';
@@ -195,11 +196,12 @@ async function withEngine(
   src: string,
   tgt: string,
   chosen: EngineId | undefined,
-  workerOptions: WorkerEngineOptions
+  workerOptions: WorkerEngineOptions,
+  chosenVersion?: string
 ): Promise<WorkerConversionResult> {
   const ffmpegRanInProcess = !workerOptions.disableNativeEngine && checkFfmpeg();
   const engine = chosen ?? engineOfResult(src, tgt, result.engineUsed, ffmpegRanInProcess);
-  const engineVersion = await installedEngineVersion(engine);
+  const engineVersion = chosenVersion ?? (await installedEngineVersion(engine));
   return cloneWithEngineFields(result, engine, engineVersion);
 }
 
@@ -235,13 +237,15 @@ export async function dispatchConversion(
   const workerOptions = workerOptionsFor(src, tgt, options, choice?.engine);
   let converted: WorkerConversionResult;
   try {
-    converted = await executeWorkerConversion(input, src, tgt, workerOptions, originalFilename);
+    converted = await withBinaryOverrides(choice?.binaryOverrides, () =>
+      executeWorkerConversion(input, src, tgt, workerOptions, originalFilename)
+    );
   } catch (err) {
     throw toEngineUnavailable(err, src, tgt);
   }
   const keepOnDisk = !Buffer.isBuffer(input) || Boolean(options.zeroHeap) || Boolean((options as { outputPath?: string }).outputPath);
   const processed = await checkConversionOutput(await postProcessNativePdf(converted, tgt, options, keepOnDisk), src, tgt);
-  const result = await withEngine(processed, src, tgt, choice?.engine, workerOptions);
+  const result = await withEngine(processed, src, tgt, choice?.engine, workerOptions, choice?.version);
 
   return keepOnDisk ? result : materializeAsync(result);
 }

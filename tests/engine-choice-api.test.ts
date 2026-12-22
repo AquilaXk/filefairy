@@ -705,6 +705,38 @@ describe('GET /api/formats with engines', () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it('keeps a worker co-installed version list in queue-only mode and on its pairs', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    resetLocalLiveWorkersForTests();
+    try {
+      await publishLiveWorkerEngines(
+        [
+          {
+            id: 'libreoffice',
+            installed: true,
+            version: '26.8.3.1',
+            versions: [
+              { version: '26.8.3.1', default: true, latest: true },
+              { version: '24.2.7.2', default: false, latest: false },
+            ],
+          },
+        ],
+        'worker-versions:30',
+        Date.now()
+      );
+      const catalogue = await (await get('?source=docx&target=pdf')).json();
+      const expected = [
+        { version: '26.8.3.1', default: true, latest: true },
+        { version: '24.2.7.2', default: false, latest: false },
+      ];
+      expect(catalogue.engines.find((engine: { id: string }) => engine.id === 'libreoffice').versions).toEqual(expected);
+      expect(catalogue.pairs[0].engines[0].versions).toEqual(expected);
+    } finally {
+      resetLocalLiveWorkersForTests();
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('the OpenAPI document', () => {

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG_SCHEMA, readConfigVar, type ConfigName } from '../../config';
 import { currentEnv } from '../../config/env-parse';
+import { activeBinaryOverride } from '../../runtime/binary-overrides';
 
 const REGISTERED_CONFIG_NAMES: ReadonlySet<string> = new Set(CONFIG_SCHEMA.map((spec) => spec.name));
 
@@ -16,6 +17,8 @@ export function resolveBinaryPath(
   candidates: string[],
   binName: string
 ): string | null {
+  const selected = activeBinaryOverride(envVarName);
+  if (selected !== undefined) return path.isAbsolute(selected) && fs.existsSync(selected) ? selected : null;
   const env = currentEnv();
   if (env[envVarName] !== undefined) {
     const custom = REGISTERED_CONFIG_NAMES.has(envVarName)

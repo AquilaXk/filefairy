@@ -13,11 +13,14 @@ import {
   engineOfResult,
   enginesForPair,
   installedEngineVersion,
+  installedEngineVersions,
   probeEngineVersionsAtStartup,
   resetEngineVersionProbes,
   resolveEngineChoice,
 } from '../src/worker/engine-registry';
+import { resolveBinaryFor } from '../src/worker/engines-binary';
 import { EngineNotOfferedError, EngineVersionNotOfferedError } from '../src/lib/conversions/engine-errors';
+import { withBinaryOverrides } from '../src/lib/runtime/binary-overrides';
 import { EngineUnavailableError, typedFailureOf } from '../src/lib/types';
 import { withBinaryAt, withMissingBinary } from './helpers/native-tools';
 
@@ -422,6 +425,129 @@ describe('the version of an engine', () => {
       if (prevConfinement === undefined) delete process.env.SANDBOX_CONFINE_FILES;
       else process.env.SANDBOX_CONFINE_FILES = prevConfinement;
     }
+  });
+});
+
+describe('a second co-installed engine version', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-second-version-'));
+  const versionsRoot = path.join(root, 'versions');
+  const writeTool = (relative: string, body: string): string => {
+    const file = path.join(versionsRoot, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return file;
+  };
+  const primary = path.join(root, 'soffice-primary');
+  const alternate = writeTool('libreoffice/24.2/soffice', 'echo "LibreOffice 24.2.7.2 420(Build:2)"');
+  writeTool('libreoffice/26.8/soffice', 'echo "LibreOffice 26.8.3.1 680(Build:1)"');
+  const ffmpegPrimary = path.join(root, 'ffmpeg-primary');
+  const ffmpegAlternate = writeTool('ffmpeg/old/ffmpeg', 'echo "ffmpeg version 6.1.1 Copyright"');
+  writeTool('ffmpeg/old/ffprobe', 'echo "ffprobe version 6.1.1 Copyright"');
+  fs.writeFileSync(primary, '#!/bin/sh\necho "LibreOffice 26.8.3.1 680(Build:1)"\n', { mode: 0o755 });
+  fs.writeFileSync(ffmpegPrimary, '#!/bin/sh\necho "ffmpeg version 7.1.1 Copyright"\n', { mode: 0o755 });
+  fs.mkdirSync(path.join(versionsRoot, 'libreoffice', 'empty'), { recursive: true });
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+  afterEach(() => resetEngineVersionProbes());
+
+  it('lists both versions newest first with default on the primary and latest on the newest', async () => {
+    const versions = await withBinaryAt('SOFFICE_PATH', primary, () =>
+      installedEngineVersions('libreoffice', { versionsRoot })
+    );
+    expect(versions).toEqual([
+      { version: '26.8.3.1', default: true, latest: true },
+      { version: '24.2.7.2', default: false, latest: false },
+    ]);
+
+    expect(
+      buildEngineVersions([
+        { version: '24.2.7.2', default: true, latest: false },
+        { version: '26.8.3.1', default: false, latest: true },
+      ])
+    ).toEqual([
+      { version: '24.2.7.2', default: true, latest: false },
+      { version: '26.8.3.1', default: false, latest: true },
+    ]);
+
+    const engines = await withBinaryAt('SOFFICE_PATH', primary, () => describeEngines({ versionsRoot }));
+    expect(engines.find((entry) => entry.id === 'libreoffice')).toMatchObject({
+      installed: true,
+      version: '26.8.3.1',
+      versions: [
+        { version: '26.8.3.1', default: true, latest: true },
+        { version: '24.2.7.2', default: false, latest: false },
+      ],
+    });
+  });
+
+  it('marks the newer alternate latest while the older primary stays default, and selects the requested version', async () => {
+    const olderPrimary = path.join(root, 'soffice-older');
+    fs.writeFileSync(olderPrimary, '#!/bin/sh\necho "LibreOffice 24.2.7.2 420(Build:2)"\n', { mode: 0o755 });
+    const versions = await withBinaryAt('SOFFICE_PATH', olderPrimary, () =>
+      installedEngineVersions('libreoffice', { versionsRoot })
+    );
+    expect(versions).toEqual([
+      { version: '26.8.3.1', default: false, latest: true },
+      { version: '24.2.7.2', default: true, latest: false },
+    ]);
+
+    const newerPrimary = path.join(root, 'soffice-newer');
+    await withBinaryAt('SOFFICE_PATH', newerPrimary, async () => {
+      // The newer primary is a fresh file, so restore its script before probing.
+      fs.writeFileSync(newerPrimary, '#!/bin/sh\necho "LibreOffice 26.8.3.1 680(Build:1)"\n', { mode: 0o755 });
+      const choice = await resolveEngineChoice(
+        'docx',
+        'pdf',
+        { engine: 'libreoffice', engineVersion: '24.2.7.2' },
+        { versionsRoot }
+      );
+      expect(choice).toMatchObject({ engine: 'libreoffice', version: '24.2.7.2' });
+      expect(choice?.binaryOverrides).toEqual({ SOFFICE_PATH: alternate });
+      expect(withBinaryOverrides(choice?.binaryOverrides, () => resolveBinaryFor('soffice'))).toBe(alternate);
+      const defaultChoice = await resolveEngineChoice(
+        'docx',
+        'pdf',
+        { engine: 'libreoffice', engineVersion: '26.8.3.1' },
+        { versionsRoot }
+      );
+      expect(defaultChoice).toEqual({ engine: 'libreoffice', version: '26.8.3.1' });
+      expect(await resolveEngineChoice('docx', 'pdf', { engine: 'libreoffice' }, { versionsRoot })).toEqual({
+        engine: 'libreoffice',
+      });
+      await expect(
+        resolveEngineChoice('docx', 'pdf', { engine: 'libreoffice', engineVersion: '99.0.0' }, { versionsRoot })
+      ).rejects.toMatchObject({
+        name: 'EngineVersionNotOfferedError',
+        installedVersion: '26.8.3.1',
+        message: expect.stringContaining('24.2.7.2'),
+      });
+    });
+  });
+
+  it('maps every program of the version directory and isolates overrides between concurrent conversions', async () => {
+    const choice = await withBinaryAt('FFMPEG_PATH', ffmpegPrimary, async () => {
+      const versions = await installedEngineVersions('ffmpeg', { versionsRoot });
+      expect(versions).toEqual([
+        { version: '7.1.1', default: true, latest: true },
+        { version: '6.1.1', default: false, latest: false },
+      ]);
+      return resolveEngineChoice('wav', 'flac', { engine: 'ffmpeg', engineVersion: '6.1.1' }, { versionsRoot });
+    });
+    expect(choice?.binaryOverrides).toEqual({
+      FFMPEG_PATH: ffmpegAlternate,
+      FFPROBE_PATH: path.join(versionsRoot, 'ffmpeg', 'old', 'ffprobe'),
+    });
+    const nested = await Promise.all([
+      withBinaryOverrides(choice?.binaryOverrides, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return [resolveBinaryFor('ffmpeg'), resolveBinaryFor('ffprobe')];
+      }),
+      withBinaryAt('FFMPEG_PATH', ffmpegPrimary, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return [resolveBinaryFor('ffmpeg'), resolveBinaryFor('ffprobe')];
+      }),
+    ]);
+    expect(nested[0]).toEqual([ffmpegAlternate, path.join(versionsRoot, 'ffmpeg', 'old', 'ffprobe')]);
+    expect(nested[1][0]).toBe(ffmpegPrimary);
   });
 });
 
