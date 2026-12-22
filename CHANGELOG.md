@@ -15,6 +15,7 @@ All notable changes to FileFairy are recorded here. The format follows [Keep a C
 - Concurrent animated GIF encoding reads fresh frame buffers directly when the image library writes the requested palette, avoiding a full-frame copy per in-flight frame and keeping oriented animation peak memory within the 512 MiB budget margin.
 - PDF page loops now allow `max(60 s, 3 s x pages)` and the regression corpus deadline grows with the page count for PDF-to-raster jobs (92-page `gd-224106.pdf` to AVIF receives 456 s), so loaded shared runners no longer refuse long valid PDF page loops at 180 s (policy 612).
 - The CI setup contract test matches the isolated LibreDWG build task order, so the scheduled full test suite passes.
+- The production probe accepts the committed animated WebP fixture from its RIFF/ANIM container when the QA runner's FFmpeg 6.1 ffprobe reports zero dimensions, so the weekly probe includes all 3,149 advertised pairs with 0 pairs without a sample.
 
 ## [0.15.2] - 2026-12-22
 

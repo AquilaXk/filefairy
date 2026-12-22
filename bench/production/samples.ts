@@ -354,28 +354,55 @@ export function needsSoundCheck(ffprobe: string): ((file: string) => string | nu
 }
 
 /**
+ * A RIFF/WebP file that declares an animation: a WebP container with a VP8X chunk whose animation flag is set, or an ANIM
+ * chunk. FFmpeg 6.1 in the probe runner cannot read the frames of an animated WebP and reports zero dimensions, while
+ * FFmpeg 9 in the conversion worker decodes it; the container itself proves the file is an animated image, not audio-only.
+ */
+export function isAnimatedWebp(file: string): boolean {
+  try {
+    const bytes = fs.readFileSync(file);
+    if (bytes.length < 12 || bytes.toString('latin1', 0, 4) !== 'RIFF' || bytes.toString('latin1', 8, 12) !== 'WEBP') return false;
+    let offset = 12;
+    while (offset + 8 <= bytes.length) {
+      const id = bytes.toString('latin1', offset, offset + 4);
+      const size = bytes.readUInt32LE(offset + 4);
+      const start = offset + 8;
+      if (start + size > bytes.length) return false;
+      if (id === 'VP8X' && size >= 1 && (bytes[start]! & 0x02) !== 0) return true;
+      if (id === 'ANIM') return true;
+      offset = start + size + (size % 2);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * A check that a file has a decodable video stream, for video-source pairs whose target is an image or video format: an audio-only
- * MPEG or RMVB clip cannot give a GIF or WebP, and the service rightly refuses it. Without ffprobe every file passes.
+ * MPEG or RMVB clip cannot give a GIF or WebP, and the service rightly refuses it. An animated WebP is accepted from its RIFF
+ * container when the runner's older ffprobe reports no dimensions. Without ffprobe every file passes.
  */
 export function needsVideoCheck(ffprobe: string): ((file: string) => string | null) | undefined {
   if (ffprobe === '') return undefined;
   return (file) => {
+    let lines: string[];
     try {
       const run = runTool(ffprobe, ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=index,width,height', '-of', 'csv=p=0', file]);
-      const lines = run.stdout.toString('utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      if (lines.length === 0) return 'no video stream for a video or image target';
-      const hasValidFrame = lines.some((line) => {
-        const parts = line.split(',');
-        if (parts.length < 3) return true;
-        const w = Number(parts[1]);
-        const h = Number(parts[2]);
-        return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0;
-      });
-      return hasValidFrame ? null : 'no decodable video stream for a video or image target';
+      lines = run.stdout.toString('utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     } catch (error) {
-      if (error instanceof ToolRunError) return 'unreadable by ffprobe';
+      if (error instanceof ToolRunError) return isAnimatedWebp(file) ? null : 'unreadable by ffprobe';
       throw error;
     }
+    if (lines.length === 0) return isAnimatedWebp(file) ? null : 'no video stream for a video or image target';
+    const hasValidFrame = lines.some((line) => {
+      const parts = line.split(',');
+      if (parts.length < 3) return true;
+      const w = Number(parts[1]);
+      const h = Number(parts[2]);
+      return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0;
+    });
+    return hasValidFrame || isAnimatedWebp(file) ? null : 'no decodable video stream for a video or image target';
   };
 }
 

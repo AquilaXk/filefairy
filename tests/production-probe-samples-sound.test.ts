@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ToolRunError } from '../bench/errors';
-import { corpusCandidates, DAMAGED_PROBE_SAMPLES, loadSample, needsSoundCheck, needsVideoCheck, type SampleCandidate } from '../bench/production/samples';
+import { corpusCandidates, DAMAGED_PROBE_SAMPLES, isAnimatedWebp, loadSample, needsSoundCheck, needsVideoCheck, type SampleCandidate } from '../bench/production/samples';
 import { runTool } from '../bench/tools';
 import { requireOracleTool } from './helpers/differential-oracle';
 
@@ -122,6 +122,19 @@ describe('loading a sample that suits its pairs', () => {
     execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=64x64:d=0.5', '-f', 'mpeg', withVideo]);
     expect(check(audioOnly)).toBe('no video stream for a video or image target');
     expect(check(withVideo)).toBeNull();
+  });
+
+  it('accepts the committed animated WebP when an older ffprobe reports zero dimensions', () => {
+    const probe = path.join(__dirname, 'fixtures', 'golden', 'probe', 'image', 'sample.webpvideo');
+    expect(isAnimatedWebp(probe)).toBe(true);
+    expect(isAnimatedWebp(path.join(dir, 'not-webp.txt'))).toBe(false);
+    const oldFfprobe = path.join(dir, 'ffprobe-old-webp');
+    writeFileSync(oldFfprobe, '#!/bin/sh\nprintf "0,0,0\\n"\n', { mode: 0o755 });
+    expect(needsVideoCheck(oldFfprobe)!(probe)).toBeNull();
+    const ffmpeg = requireOracleTool('ffmpeg');
+    const audioOnly = path.join(dir, 'old-ffprobe-audio.mpg');
+    execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=d=0.5', '-f', 'mpeg', audioOnly]);
+    expect(needsVideoCheck(oldFfprobe)!(audioOnly)).toBe('no decodable video stream for a video or image target');
   });
 
   it('excludes known-damaged probe samples and caller-supplied excluded IDs in corpusCandidates', () => {

@@ -663,6 +663,7 @@ Security
 612. [Allow PDF page loops 60 s or 3 s a page and scale the regression corpus deadline for page loops](#612-allow-pdf-page-loops-60-s-or-3-s-a-page-and-scale-the-regression-corpus-deadline-for-page-loops)
 613. [Point SonarCloud sources at packages/internal/src and verify every source path exists in CI tests](#613-point-sonarcloud-sources-at-packagesinternalsrc-and-verify-every-source-path-exists-in-ci-tests)
 614. [Give the coverage job 25 minutes for the full workspace Sonar scan and use locale comparators in two sorts](#614-give-the-coverage-job-25-minutes-for-the-full-workspace-sonar-scan-and-use-locale-comparators-in-two-sorts)
+615. [Accept animated WebP probe samples from their RIFF animation header when an older ffprobe reports zero dimensions](#615-accept-animated-webp-probe-samples-from-their-riff-animation-header-when-an-older-ffprobe-reports-zero-dimensions)
 
 ---
 
@@ -17735,3 +17736,17 @@ Security
 - **Alternatives rejected**: Removing workspace packages from `sonar.sources` (drops coverage analysis for shared modules); disabling the quality gate (loses the release gate).
 - **Verified by**: `tests/engine-registry.test.ts`, `tests/format-option-schemas.test.ts`, `tests/ci-workflows.test.ts` locally and the CI run on the next push.
 - **Revisit when**: the coverage job approaches 25 minutes or Sonar removes the bug rules from the TypeScript analyzer.
+
+---
+
+## 615. Accept animated WebP probe samples from their RIFF animation header when an older ffprobe reports zero dimensions
+
+- **Status**: Implemented, decided 2026-12-22 (v0.15.3 production probe run 51087859201 planned 3,198 jobs and reported `webpvideo->gif`, `webpvideo->mp4` and `webpvideo->png` without a sample; the runner's Ubuntu FFmpeg 6.1.1 ffprobe read the 250-byte animated WebP fixture as `0,0,0` with `image data not found`, while the converter's FFmpeg 9.0.2 decodes it).
+- **Decision**:
+  1. **Animated WebP detection (`bench/production/samples.ts`)**: `isAnimatedWebp` parses RIFF/WEBP chunks and accepts a file with the `VP8X` animation flag (`0x02`) or an `ANIM` chunk; a container-marked animation is visual content, not an audio-only clip.
+  2. **Video suitability (`needsVideoCheck`)**: when ffprobe reports no stream, zero-dimension frames or cannot read an animated WebP, the sample is accepted from the RIFF header; other video-container files keep the stream checks and audio-only files remain unsuitable.
+- **Why**: The committed `tests/fixtures/golden/probe/image/sample.webpvideo` is the intended sample for the three `webpvideo` target pairs, and the older ffprobe on the QA runner must not drop valid advertised pairs from the weekly probe.
+- **Trade-offs**: A corrupt animated WebP whose header declares animation passes candidate suitability and is then judged by the conversion result, rather than being skipped as no sample.
+- **Alternatives rejected**: Skipping the video check for every `webpvideo` pair (would also accept a static or corrupt image fixture blindly); bundling a newer ffprobe on the probe runner (workflow dependency change outside the conversion scope); lowering the advertised catalogue (forbidden).
+- **Verified by**: `tests/production-probe-samples-sound.test.ts` (animated WebP accepted with a fake zero-dimension ffprobe, audio-only MPEG still rejected) and the next production probe run reporting 0 pairs without a sample.
+- **Revisit when**: the probe runner's ffprobe reads animated WebP dimensions correctly or the sample fixture is replaced by a video container.
