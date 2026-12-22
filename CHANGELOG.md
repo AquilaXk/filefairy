@@ -2,6 +2,18 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.15.3] - 2026-12-22
+
+### Added
+
+- Production probe samples for 69 previously missing formats across archive, data, document, ebook, image, media, raw and spreadsheet categories, filled with deterministic golden fixtures and manifest entries.
+- Full-size camera RAW probe samples: weekly and manual runs allow camera RAW files up to 64 MiB (matching the 64 MiB single-request limit) and the HTTP response bound rises to 256 MiB for large developed pictures; the probe cache key includes the camera RAW fixture manifest (policy 611).
+
+### Fixed
+
+- Concurrent animated GIF encoding reads fresh frame buffers directly when the image library writes the requested palette, avoiding a full-frame copy per in-flight frame and keeping oriented animation peak memory within the 512 MiB budget margin.
+- The CI setup contract test matches the isolated LibreDWG build task order, so the scheduled full test suite passes.
+
 ## [0.15.2] - 2026-12-22
 
 ### Added
@@ -216,6 +228,7 @@ The contents of the first production deploy (`v0.1.0`, a pre-release), summarise
 - Debian security packages refreshed in the image builds.
 
 [Unreleased]: https://github.com/AquilaXk/filefairy/commits/main
+[0.15.3]: https://github.com/AquilaXk/filefairy/releases/tag/v0.15.3
 [0.15.2]: https://github.com/AquilaXk/filefairy/releases/tag/v0.15.2
 [0.15.1]: https://github.com/AquilaXk/filefairy/releases/tag/v0.15.1
 [0.15.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.15.0
