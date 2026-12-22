@@ -108,6 +108,8 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     };
 
     this.graphs.set(graphId, { state, remainingDeps, children, accumulatedUnits: 0 });
+    // The caller gets the graph as created; queued node jobs may mark ready nodes active before this returns.
+    const initialState = structuredClone(state);
     await this.queueReadyNodes(graphId);
     if (meta.reservationId) await leaseToHandedOffWork(meta.reservationId);
     if (meta.webhookUrl) {
@@ -144,7 +146,7 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
         sourceId: graphId,
       });
     }
-    return JSON.parse(JSON.stringify(state));
+    return initialState;
   }
 
   /** Queues the job of every node of graph `graphId` that waits for one; the queue keeps one job per id, so a repeat adds none. */

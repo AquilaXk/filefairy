@@ -1,12 +1,14 @@
 import type { MetadataRoute } from 'next';
+import { getMessagesSync } from '#intl/server';
+import { routing } from '@/i18n/routing';
 import { THEME_COLORS } from '@/lib/theme';
 
 export default function manifest(): MetadataRoute.Manifest {
+  const messages = getMessagesSync(routing.defaultLocale);
   return {
     name: 'FileFairy',
     short_name: 'FileFairy',
-    description:
-      'Convert documents, images, audio, video, spreadsheets, data, and archives online. Transfers are encrypted and files are deleted automatically.',
+    description: messages.meta.site.description,
     start_url: '/',
     scope: '/',
     display: 'standalone',

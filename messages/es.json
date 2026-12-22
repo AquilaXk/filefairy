@@ -264,6 +264,10 @@
         "title": "Esperar un trabajo",
         "lead": "Mantiene la espera hasta que un trabajo termina y devuelve su resultado."
       },
+      "retry-a-job": {
+        "title": "Reintentar un trabajo",
+        "lead": "Inicia un trabajo nuevo con la entrada y las opciones de un trabajo fallido y devuelve el id del trabajo nuevo."
+      },
       "create-a-preset": {
         "title": "Crear un preajuste",
         "lead": "Guarda un preajuste de conversión o flujo de tareas reutilizable."
@@ -355,6 +359,38 @@
       "delete-a-sandbox-hash": {
         "title": "Eliminar un hash sandbox",
         "lead": "Quita un hash de archivo de la lista permitida de sandbox."
+      },
+      "create-a-webhook-subscription": {
+        "title": "Crear una suscripción webhook",
+        "lead": "Registra un destino de cuenta para eventos seleccionados y devuelve su secreto de firma una sola vez."
+      },
+      "list-webhook-subscriptions": {
+        "title": "Listar suscripciones webhook",
+        "lead": "Lista las suscripciones webhook de la cuenta sin mostrar sus secretos de firma."
+      },
+      "show-a-webhook-subscription": {
+        "title": "Consultar una suscripción webhook",
+        "lead": "Lee una suscripción webhook de la cuenta."
+      },
+      "update-a-webhook-subscription": {
+        "title": "Actualizar una suscripción webhook",
+        "lead": "Cambia la URL de destino, el filtro de eventos o el estado de pausa de una suscripción."
+      },
+      "delete-a-webhook-subscription": {
+        "title": "Eliminar una suscripción webhook",
+        "lead": "Elimina una suscripción y su secreto de firma."
+      },
+      "send-a-test-webhook": {
+        "title": "Enviar un webhook de prueba",
+        "lead": "Envía un evento <code>webhook.test</code> firmado a la suscripción e indica si el destino lo aceptó."
+      },
+      "list-webhook-subscription-deliveries": {
+        "title": "Listar envíos de una suscripción",
+        "lead": "Lista los intentos de envío recientes de una suscripción, del más nuevo al más antiguo."
+      },
+      "list-webhook-deliveries": {
+        "title": "Listar envíos de webhook",
+        "lead": "Lista los intentos recientes de envío de webhook de la cuenta, del más nuevo al más antiguo."
       },
       "rotate-webhook-secret": {
         "title": "Rotar secreto de webhook",
@@ -1203,6 +1239,11 @@
       "loadFilesNetwork": "Se perdió la conexión y no se cargaron tus archivos convertidos. Inténtalo de nuevo.",
       "loadDlq": "No se pudieron cargar los webhooks fallidos. Inténtalo de nuevo en un momento.",
       "loadDlqNetwork": "Se perdió la conexión y no se cargaron los webhooks fallidos. Inténtalo de nuevo.",
+      "createWebhookSubscription": "No se pudo crear la suscripción webhook. Inténtalo de nuevo en un momento.",
+      "updateWebhookSubscription": "No se pudo actualizar la suscripción webhook. Inténtalo de nuevo en un momento.",
+      "deleteWebhookSubscription": "No se pudo eliminar la suscripción webhook. Inténtalo de nuevo en un momento.",
+      "testWebhookAccepted": "Envío de prueba aceptado.",
+      "testWebhookFailed": "El envío de prueba falló.",
       "deleteFile": "No se pudo eliminar el archivo. Inténtalo de nuevo en un momento.",
       "deleteFileGone": "El archivo ya había sido eliminado.",
       "deleteFileNetwork": "Se perdió la conexión y no se eliminó el archivo. Inténtalo de nuevo.",

@@ -1151,7 +1151,7 @@ puts JSON.generate({
       expect(stdout).toMatch(/--- PASS: TestSignURLAndVerifyWebhookSignature/);
       expect(stdout).toMatch(/--- PASS: TestUploadsAndBounds/);
       expect(stdout).toMatch(/--- PASS: TestSecurityAndEdgeCaseRegressions/);
-      expect(stdout).toMatch(/\bok\s+github\.com\/AquilaXk\/easyconvert\/sdk\/go\b/);
+      expect(stdout).toMatch(/\bok\s+github\.com\/AquilaXk\/filefairy\/sdk\/go\b/);
     }, 60_000);
   });
 

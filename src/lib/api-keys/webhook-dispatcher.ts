@@ -819,7 +819,7 @@ export class WebhookDispatcher {
         originalDeliveryId: deliveryId,
         targetUrl,
         event,
-        payload: payload as unknown as Record<string, unknown>,
+        payload: { ...payload },
         secret: primarySecret,
         failedAt: Date.now(),
         finalStatusCode,

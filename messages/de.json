@@ -264,6 +264,10 @@
         "title": "Auf Auftrag warten",
         "lead": "Wartet per Long-Polling, bis ein Auftrag abgeschlossen ist, und liefert das Ergebnis."
       },
+      "retry-a-job": {
+        "title": "Auftrag erneut versuchen",
+        "lead": "Startet aus Eingabe und Optionen eines fehlgeschlagenen Auftrags einen neuen Auftrag und liefert dessen ID."
+      },
       "create-a-preset": {
         "title": "Vorlage erstellen",
         "lead": "Speichert eine Konvertierungs- oder Task-Pipeline-Vorlage zur Wiederverwendung."
@@ -355,6 +359,38 @@
       "delete-a-sandbox-hash": {
         "title": "Sandbox-Hash löschen",
         "lead": "Entfernt einen Dateihash aus der Sandbox-Zulassungsliste."
+      },
+      "create-a-webhook-subscription": {
+        "title": "Webhook-Abonnement erstellen",
+        "lead": "Registriert einen kontoweiten Endpunkt für ausgewählte Ereignisse und liefert das Signaturgeheimnis einmalig."
+      },
+      "list-webhook-subscriptions": {
+        "title": "Webhook-Abonnements auflisten",
+        "lead": "Listet die kontoweiten Webhook-Abonnements ohne Signaturgeheimnisse auf."
+      },
+      "show-a-webhook-subscription": {
+        "title": "Webhook-Abonnement anzeigen",
+        "lead": "Liest ein Webhook-Abonnement des Kontos."
+      },
+      "update-a-webhook-subscription": {
+        "title": "Webhook-Abonnement aktualisieren",
+        "lead": "Ändert Ziel-URL, Ereignisfilter oder Pausenzustand eines Abonnements."
+      },
+      "delete-a-webhook-subscription": {
+        "title": "Webhook-Abonnement löschen",
+        "lead": "Löscht ein Abonnement und sein Signaturgeheimnis."
+      },
+      "send-a-test-webhook": {
+        "title": "Test-Webhook senden",
+        "lead": "Sendet ein signiertes <code>webhook.test</code>-Ereignis an das Abonnement und meldet, ob der Endpunkt es angenommen hat."
+      },
+      "list-webhook-subscription-deliveries": {
+        "title": "Zustellungen eines Abonnements auflisten",
+        "lead": "Listet die letzten Zustellversuche eines Abonnements, neueste zuerst."
+      },
+      "list-webhook-deliveries": {
+        "title": "Webhook-Zustellungen auflisten",
+        "lead": "Listet die letzten Webhook-Zustellversuche des angemeldeten Kontos, neueste zuerst."
       },
       "rotate-webhook-secret": {
         "title": "Webhook-Geheimnis rotieren",
@@ -1203,6 +1239,11 @@
       "loadFilesNetwork": "Die Verbindung wurde unterbrochen und deine Dateien konnten nicht geladen werden. Versuche es erneut.",
       "loadDlq": "Fehlgeschlagene Webhooks konnten nicht geladen werden. Versuche es gleich noch einmal.",
       "loadDlqNetwork": "Die Verbindung wurde unterbrochen und die fehlgeschlagenen Webhooks wurden nicht geladen. Versuche es erneut.",
+      "createWebhookSubscription": "Das Webhook-Abonnement konnte nicht erstellt werden. Versuche es gleich noch einmal.",
+      "updateWebhookSubscription": "Das Webhook-Abonnement konnte nicht aktualisiert werden. Versuche es gleich noch einmal.",
+      "deleteWebhookSubscription": "Das Webhook-Abonnement konnte nicht gelöscht werden. Versuche es gleich noch einmal.",
+      "testWebhookAccepted": "Testzustellung angenommen.",
+      "testWebhookFailed": "Testzustellung fehlgeschlagen.",
       "deleteFile": "Die Datei konnte nicht gelöscht werden. Versuche es gleich noch einmal.",
       "deleteFileGone": "Die Datei wurde bereits gelöscht.",
       "deleteFileNetwork": "Die Verbindung wurde unterbrochen und die Datei wurde nicht gelöscht. Versuche es erneut.",

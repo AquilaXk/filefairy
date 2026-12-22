@@ -264,6 +264,10 @@
         "title": "Attendre une tâche",
         "lead": "Maintient l'attente jusqu'à la fin d'une tâche et renvoie son résultat."
       },
+      "retry-a-job": {
+        "title": "Relancer une tâche",
+        "lead": "Démarre une nouvelle tâche à partir de l'entrée et des options d'une tâche en échec et renvoie son identifiant."
+      },
       "create-a-preset": {
         "title": "Créer un préréglage",
         "lead": "Enregistre un préréglage de conversion ou de graphe de tâches réutilisable."
@@ -355,6 +359,38 @@
       "delete-a-sandbox-hash": {
         "title": "Supprimer une empreinte sandbox",
         "lead": "Retire une empreinte de fichier de la liste autorisée sandbox."
+      },
+      "create-a-webhook-subscription": {
+        "title": "Créer un abonnement webhook",
+        "lead": "Enregistre un point de terminaison du compte pour des événements choisis et renvoie son secret de signature une seule fois."
+      },
+      "list-webhook-subscriptions": {
+        "title": "Lister les abonnements webhook",
+        "lead": "Liste les abonnements webhook du compte sans exposer les secrets de signature."
+      },
+      "show-a-webhook-subscription": {
+        "title": "Afficher un abonnement webhook",
+        "lead": "Consulte un abonnement webhook du compte."
+      },
+      "update-a-webhook-subscription": {
+        "title": "Mettre à jour un abonnement webhook",
+        "lead": "Modifie l'URL cible, le filtre d'événements ou l'état de pause d'un abonnement."
+      },
+      "delete-a-webhook-subscription": {
+        "title": "Supprimer un abonnement webhook",
+        "lead": "Supprime un abonnement et son secret de signature."
+      },
+      "send-a-test-webhook": {
+        "title": "Envoyer un webhook de test",
+        "lead": "Envoie un événement <code>webhook.test</code> signé à l'abonnement et indique si le point de terminaison l'a accepté."
+      },
+      "list-webhook-subscription-deliveries": {
+        "title": "Lister les envois d'un abonnement",
+        "lead": "Liste les tentatives d'envoi récentes d'un abonnement, de la plus récente à la plus ancienne."
+      },
+      "list-webhook-deliveries": {
+        "title": "Lister les envois webhook",
+        "lead": "Liste les tentatives d'envoi webhook récentes du compte connecté, de la plus récente à la plus ancienne."
       },
       "rotate-webhook-secret": {
         "title": "Renouveler le secret webhook",
@@ -1203,6 +1239,11 @@
       "loadFilesNetwork": "La connexion a été interrompue et vos fichiers convertis n'ont pas pu être chargés. Réessayez.",
       "loadDlq": "Impossible de charger les webhooks en échec. Réessayez dans un instant.",
       "loadDlqNetwork": "La connexion a été interrompue et les webhooks en échec n'ont pas pu être chargés. Réessayez.",
+      "createWebhookSubscription": "Impossible de créer l'abonnement webhook. Réessayez dans un instant.",
+      "updateWebhookSubscription": "Impossible de mettre à jour l'abonnement webhook. Réessayez dans un instant.",
+      "deleteWebhookSubscription": "Impossible de supprimer l'abonnement webhook. Réessayez dans un instant.",
+      "testWebhookAccepted": "Envoi de test accepté.",
+      "testWebhookFailed": "Échec de l'envoi de test.",
       "deleteFile": "Impossible de supprimer le fichier. Réessayez dans un instant.",
       "deleteFileGone": "Le fichier a déjà été supprimé.",
       "deleteFileNetwork": "La connexion a été interrompue et le fichier n'a pas été supprimé. Réessayez.",

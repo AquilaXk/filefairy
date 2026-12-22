@@ -264,6 +264,10 @@
         "title": "Wait for a job",
         "lead": "Long-polls until a waiting or active job reaches a terminal state and answers with its result."
       },
+      "retry-a-job": {
+        "title": "Retry a job",
+        "lead": "Starts a new job from the input and options of a failed job and returns the new job id."
+      },
       "create-a-preset": {
         "title": "Create a preset",
         "lead": "Saves a secret-free conversion or named-task pipeline preset for reuse."
@@ -355,6 +359,38 @@
       "delete-a-sandbox-hash": {
         "title": "Delete a sandbox hash",
         "lead": "Removes a file hash from the sandbox allowlist."
+      },
+      "create-a-webhook-subscription": {
+        "title": "Create a webhook subscription",
+        "lead": "Registers an account-level endpoint for selected events and returns its signing secret once."
+      },
+      "list-webhook-subscriptions": {
+        "title": "List webhook subscriptions",
+        "lead": "Lists the account-level webhook subscriptions without exposing signing secrets."
+      },
+      "show-a-webhook-subscription": {
+        "title": "Show a webhook subscription",
+        "lead": "Reads one webhook subscription owned by the account."
+      },
+      "update-a-webhook-subscription": {
+        "title": "Update a webhook subscription",
+        "lead": "Changes the destination URL, event filter or paused state of a subscription."
+      },
+      "delete-a-webhook-subscription": {
+        "title": "Delete a webhook subscription",
+        "lead": "Deletes a subscription and its signing secret."
+      },
+      "send-a-test-webhook": {
+        "title": "Send a test webhook",
+        "lead": "Delivers a signed <code>webhook.test</code> event to the subscription and reports whether the endpoint accepted it."
+      },
+      "list-webhook-subscription-deliveries": {
+        "title": "List subscription deliveries",
+        "lead": "Lists recent delivery attempts for one subscription, newest first."
+      },
+      "list-webhook-deliveries": {
+        "title": "List webhook deliveries",
+        "lead": "Lists recent webhook delivery attempts for the signed-in account, newest first."
       },
       "rotate-webhook-secret": {
         "title": "Rotate webhook secret",
@@ -1203,6 +1239,11 @@
       "loadFilesNetwork": "The connection dropped and your converted files did not load. Try again.",
       "loadDlq": "Could not load the failed webhooks. Try again in a moment.",
       "loadDlqNetwork": "The connection dropped and the failed webhooks did not load. Try again.",
+      "createWebhookSubscription": "Could not create webhook subscription. Try again in a moment.",
+      "updateWebhookSubscription": "Could not update webhook subscription. Try again in a moment.",
+      "deleteWebhookSubscription": "Could not delete webhook subscription. Try again in a moment.",
+      "testWebhookAccepted": "Test delivery accepted.",
+      "testWebhookFailed": "Test delivery failed.",
       "deleteFile": "Could not delete the file. Try again in a moment.",
       "deleteFileGone": "The file was already deleted.",
       "deleteFileNetwork": "The connection dropped and the file was not deleted. Try again.",

@@ -42,7 +42,7 @@ type UrlNodeFields = { op: string; url?: unknown; headers?: unknown; sealed?: un
  */
 export function sealGraphNode<N extends GraphNode>(node: N, jobId: string): N {
   const withSealedPasswords = sealNodePasswords(node, jobId);
-  const fields = withSealedPasswords as unknown as UrlNodeFields;
+  const fields = withSealedPasswords as UrlNodeFields;
   if (hasInlineCredentialsOperation(fields.op)) {
     return sealInlineCredentials(withSealedPasswords, jobId);
   }

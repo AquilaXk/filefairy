@@ -264,6 +264,10 @@
         "title": "작업 완료 기다리기",
         "lead": "대기 중이거나 진행 중인 작업이 끝날 때까지 기다린 뒤 결과로 응답합니다."
       },
+      "retry-a-job": {
+        "title": "작업 다시 시도하기",
+        "lead": "실패한 작업의 입력과 옵션으로 새 작업을 시작하고 새 작업 ID를 반환합니다."
+      },
       "create-a-preset": {
         "title": "프리셋 만들기",
         "lead": "변환 요청이나 작업, 감시 폴더에서 다시 쓸 수 있는 프리셋을 저장합니다."
@@ -355,6 +359,38 @@
       "delete-a-sandbox-hash": {
         "title": "Sandbox 해시 삭제하기",
         "lead": "Sandbox 허용 목록에서 파일 해시를 제거합니다."
+      },
+      "create-a-webhook-subscription": {
+        "title": "웹훅 구독 만들기",
+        "lead": "계정 단위로 선택한 이벤트를 받을 주소를 등록하고 서명 비밀 키를 한 번만 반환합니다."
+      },
+      "list-webhook-subscriptions": {
+        "title": "웹훅 구독 목록 보기",
+        "lead": "서명 비밀 키를 노출하지 않고 계정의 웹훅 구독 목록을 보여 줍니다."
+      },
+      "show-a-webhook-subscription": {
+        "title": "웹훅 구독 확인하기",
+        "lead": "계정에 속한 웹훅 구독 하나를 확인합니다."
+      },
+      "update-a-webhook-subscription": {
+        "title": "웹훅 구독 수정하기",
+        "lead": "구독의 대상 주소, 이벤트 필터, 일시 정지 상태를 변경합니다."
+      },
+      "delete-a-webhook-subscription": {
+        "title": "웹훅 구독 삭제하기",
+        "lead": "구독과 서명 비밀 키를 삭제합니다."
+      },
+      "send-a-test-webhook": {
+        "title": "테스트 웹훅 보내기",
+        "lead": "구독 주소로 서명된 <code>webhook.test</code> 이벤트를 보내고 엔드포인트가 받았는지 알려 줍니다."
+      },
+      "list-webhook-subscription-deliveries": {
+        "title": "구독 전송 기록 보기",
+        "lead": "구독 하나의 최근 전송 시도를 최신 순으로 보여 줍니다."
+      },
+      "list-webhook-deliveries": {
+        "title": "웹훅 전송 기록 보기",
+        "lead": "로그인한 계정의 최근 웹훅 전송 시도를 최신 순으로 보여 줍니다."
       },
       "rotate-webhook-secret": {
         "title": "웹훅 비밀 키 교체하기",
@@ -1203,6 +1239,11 @@
       "loadFilesNetwork": "연결이 끊겨 변환한 파일을 불러오지 못했습니다. 다시 시도하세요.",
       "loadDlq": "실패한 웹훅을 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
       "loadDlqNetwork": "연결이 끊겨 실패한 웹훅을 불러오지 못했습니다. 다시 시도하세요.",
+      "createWebhookSubscription": "웹훅 구독을 만들지 못했습니다. 잠시 후 다시 시도하세요.",
+      "updateWebhookSubscription": "웹훅 구독을 수정하지 못했습니다. 잠시 후 다시 시도하세요.",
+      "deleteWebhookSubscription": "웹훅 구독을 삭제하지 못했습니다. 잠시 후 다시 시도하세요.",
+      "testWebhookAccepted": "테스트 전송이 접수되었습니다.",
+      "testWebhookFailed": "테스트 전송에 실패했습니다.",
       "deleteFile": "파일을 삭제하지 못했습니다. 잠시 후 다시 시도하세요.",
       "deleteFileGone": "이미 삭제된 파일입니다.",
       "deleteFileNetwork": "연결이 끊겨 파일을 삭제하지 못했습니다. 다시 시도하세요.",

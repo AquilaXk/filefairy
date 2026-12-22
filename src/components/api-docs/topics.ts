@@ -31,6 +31,7 @@ export const API_DOC_TOPICS = [
       { anchor: 'list-jobs', method: 'get', path: '/api/v1/jobs' },
       { anchor: 'cancel-a-job', method: 'delete', path: '/api/v1/jobs/{id}' },
       { anchor: 'wait-for-a-job', method: 'get', path: '/api/v1/jobs/{id}/wait' },
+      { anchor: 'retry-a-job', method: 'post', path: '/api/v1/jobs/{id}/retry' },
     ],
   },
   {
@@ -89,7 +90,17 @@ export const API_DOC_TOPICS = [
   {
     slug: 'webhooks',
     group: 'reference',
-    operations: [{ anchor: 'rotate-webhook-secret', method: 'post', path: '/api/v1/webhooks/secrets/rotate' }],
+    operations: [
+      { anchor: 'create-a-webhook-subscription', method: 'post', path: '/api/v1/webhooks' },
+      { anchor: 'list-webhook-subscriptions', method: 'get', path: '/api/v1/webhooks' },
+      { anchor: 'show-a-webhook-subscription', method: 'get', path: '/api/v1/webhooks/{id}' },
+      { anchor: 'update-a-webhook-subscription', method: 'patch', path: '/api/v1/webhooks/{id}' },
+      { anchor: 'delete-a-webhook-subscription', method: 'delete', path: '/api/v1/webhooks/{id}' },
+      { anchor: 'send-a-test-webhook', method: 'post', path: '/api/v1/webhooks/{id}/test' },
+      { anchor: 'list-webhook-subscription-deliveries', method: 'get', path: '/api/v1/webhooks/{id}/deliveries' },
+      { anchor: 'list-webhook-deliveries', method: 'get', path: '/api/webhooks/deliveries' },
+      { anchor: 'rotate-webhook-secret', method: 'post', path: '/api/v1/webhooks/secrets/rotate' },
+    ],
   },
   {
     slug: 'uploads',

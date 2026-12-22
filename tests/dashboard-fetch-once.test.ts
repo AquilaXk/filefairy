@@ -49,6 +49,8 @@ const ANSWERS: Record<string, unknown> = {
   '/api/keys/usage': { success: true, usage: { used: 0, limit: 50 } },
   '/api/account/files': { files: [] },
   '/api/webhooks/dlq': { entries: [] },
+  '/api/v1/webhooks': { webhooks: [] },
+  '/api/webhooks/deliveries?limit=50': { deliveries: [] },
 };
 
 let requests: string[] = [];
@@ -120,7 +122,12 @@ describe('the dashboard reads each resource once per visit', () => {
       useFilesAndDlqController(true, onReportError);
       return null;
     });
-    await expectReadOnce({ '/api/account/files': 1, '/api/webhooks/dlq': 1 });
+    await expectReadOnce({
+      '/api/account/files': 1,
+      '/api/webhooks/dlq': 1,
+      '/api/v1/webhooks': 1,
+      '/api/webhooks/deliveries?limit=50': 1,
+    });
     expect(renders).toBeLessThan(10);
   });
 
@@ -135,6 +142,8 @@ describe('the dashboard reads each resource once per visit', () => {
       '/api/keys/usage': 1,
       '/api/account/files': 1,
       '/api/webhooks/dlq': 1,
+      '/api/v1/webhooks': 1,
+      '/api/webhooks/deliveries?limit=50': 1,
     });
   });
 });
@@ -187,6 +196,8 @@ describe('the dashboard the server rendered', () => {
       '/api/keys/usage': 1,
       '/api/account/files': 1,
       '/api/webhooks/dlq': 1,
+      '/api/v1/webhooks': 1,
+      '/api/webhooks/deliveries?limit=50': 1,
     });
   });
 });

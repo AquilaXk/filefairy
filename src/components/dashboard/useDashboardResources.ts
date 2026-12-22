@@ -213,7 +213,7 @@ export function useFilesAndDlqController(
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data || typeof data !== 'object' || !('webhook' in data) || !('secret' in data)) {
-        onReportError(problemWording(data, res.status, 'Could not create webhook subscription.'));
+        onReportError(problemWording(data, res.status, t('createWebhookSubscription')));
         return false;
       }
       const record = data.webhook as PublicWebhookSubscriptionRecord;
@@ -223,7 +223,7 @@ export function useFilesAndDlqController(
       return true;
     } catch (error) {
       warnBrowserFailure('Creating webhook subscription failed', error);
-      onReportError('Could not create webhook subscription.');
+      onReportError(t('createWebhookSubscription'));
       return false;
     } finally {
       setCreatingWebhook(false);
@@ -242,13 +242,13 @@ export function useFilesAndDlqController(
       });
       if (!res.ok) {
         const data: unknown = await res.json().catch(() => null);
-        onReportError(problemWording(data, res.status, 'Could not update webhook subscription.'));
+        onReportError(problemWording(data, res.status, t('updateWebhookSubscription')));
         return;
       }
       await refreshWebhooks();
     } catch (error) {
       warnBrowserFailure('Updating webhook subscription failed', error);
-      onReportError('Could not update webhook subscription.');
+      onReportError(t('updateWebhookSubscription'));
     } finally {
       setBusyWebhookIds((prev) => prev.filter((item) => item !== id));
     }
@@ -262,11 +262,11 @@ export function useFilesAndDlqController(
       const res = await fetch(`/api/v1/webhooks/${encodeURIComponent(id)}/test`, { method: 'POST' });
       const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       const delivered = Boolean(res.ok && data?.delivered);
-      setWebhookFeedback(delivered ? 'Test delivery accepted.' : 'Test delivery failed.');
+      setWebhookFeedback(delivered ? t('testWebhookAccepted') : t('testWebhookFailed'));
       await refreshWebhooks();
     } catch (error) {
       warnBrowserFailure('Sending test webhook failed', error);
-      setWebhookFeedback('Test delivery failed.');
+      setWebhookFeedback(t('testWebhookFailed'));
     } finally {
       setBusyWebhookIds((prev) => prev.filter((item) => item !== id));
     }
@@ -280,13 +280,13 @@ export function useFilesAndDlqController(
       const res = await fetch(`/api/v1/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (!res.ok && res.status !== 404) {
         const data: unknown = await res.json().catch(() => null);
-        onReportError(problemWording(data, res.status, 'Could not delete webhook subscription.'));
+        onReportError(problemWording(data, res.status, t('deleteWebhookSubscription')));
         return;
       }
       await refreshWebhooks();
     } catch (error) {
       warnBrowserFailure('Deleting webhook subscription failed', error);
-      onReportError('Could not delete webhook subscription.');
+      onReportError(t('deleteWebhookSubscription'));
     } finally {
       setBusyWebhookIds((prev) => prev.filter((item) => item !== id));
     }
