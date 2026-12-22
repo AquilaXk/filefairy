@@ -2,6 +2,30 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.15.2] - 2026-12-22
+
+### Added
+
+- MCP server package `filefairy-mcp` with stdio JSON-RPC tools for listing formats, converting files, creating, waiting for and cancelling jobs, and downloading results, redacting API keys from responses.
+- Account webhook subscriptions (`/api/v1/webhooks` CRUD, test delivery, delivery history and a dashboard panel) with event filters, pause toggle, signing secrets and durable outbox delivery; SDKs and OpenAPI updated.
+- Account security controls: TOTP two-factor setup, enable, verify and disable, re-authentication, and email address change with confirmation.
+- Utility web tools: image resize and crop, EXIF removal, audio trim and extraction, and video trim.
+- Per-pair option schemas and worker engine versions on `GET /api/formats`, `POST /api/v1/jobs/{id}/retry` to re-run failed jobs without re-uploading inputs, and shared retry and error helpers across the TypeScript, Python and CLI SDKs.
+- Public `/status` page, expanded Prometheus alerts (Redis availability and memory, host disk usage, web down or restart loop, client crash reports, auth mail budget warning), host disk metrics script, and the zero-downtime deploy design with `deploy/oci/nginx-switch-upstream.sh`.
+- Co-installed engine version discovery under `/opt/easyconvert/engine-versions`: installed versions are reported by `/api/formats` and selectable per request.
+
+### Changed
+
+- Speed paths: PDF layout table and paragraph handling including stacked-equation delimiter fitting, indexed PNG deflate, and refreshed LibRaw HE and LibreDWG pins; the LibreDWG cold build drops unused modules and uses `-O1` with cached downloads.
+- Web app manifest and theme color, localized manifest description, dashboard fetch-once data loading for webhooks and deliveries, and translated webhook feedback.
+- SDK module path alignment and shared retry and error helpers, plus host operations helpers: `deploy.sh strip-host-settings`, the fail-closed purge settings check, and `npm run check:libreoffice`.
+
+### Fixed
+
+- All 21 quality-gate misses from the v0.15.1 QA probe (policy 607): unhealthy short or cut media samples are excluded in favor of representative samples or new 2 s golden fixtures, and same-format JPEG pairs use a colour photograph; thresholds and baseline unchanged.
+- CI shard contract failures: engine-missing refusal and typed failure status helpers, XLSX element bounds and PDF OCR scaling tests, SDK Python retry contracts, hardened tool downloads against resets, and faster LibreDWG setup.
+- Webhook delivery logs keep a cloned payload, the in-memory graph scheduler returns the state as created while queued nodes activate, and the edge-safe instrumentation list covers the Redis metrics sampler.
+
 ## [0.15.1] - 2026-12-22
 
 ### Changed
@@ -192,6 +216,7 @@ The contents of the first production deploy (`v0.1.0`, a pre-release), summarise
 - Debian security packages refreshed in the image builds.
 
 [Unreleased]: https://github.com/AquilaXk/filefairy/commits/main
+[0.15.2]: https://github.com/AquilaXk/filefairy/releases/tag/v0.15.2
 [0.15.1]: https://github.com/AquilaXk/filefairy/releases/tag/v0.15.1
 [0.15.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.15.0
 [0.14.0]: https://github.com/AquilaXk/filefairy/releases/tag/v0.14.0
