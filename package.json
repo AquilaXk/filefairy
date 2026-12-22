@@ -81,6 +81,7 @@
     "filefairy-archive": "*",
     "filefairy-format-signatures": "*",
     "filefairy-internal": "*",
+    "filefairy-mcp": "*",
     "filefairy-subtitles": "*",
     "harfbuzzjs": "^1.6.3",
     "iconv-lite": "^0.7.3",

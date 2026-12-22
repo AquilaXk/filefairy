@@ -24,6 +24,7 @@ const WORKSPACE_ALIAS = { 'filefairy-internal': INTERNAL_ENTRY };
 export const FEATURE_PACKAGES = [
   { dir: 'filefairy-archive', platform: 'node' },
   { dir: 'filefairy-format-signatures', platform: 'node' },
+  { dir: 'filefairy-mcp', platform: 'node' },
   { dir: 'filefairy-subtitles', platform: 'neutral' },
 ];
 

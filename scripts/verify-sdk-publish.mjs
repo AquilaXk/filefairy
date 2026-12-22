@@ -7,6 +7,7 @@
  *   - sdk/python/filefairy/__init__.py
  *   - packages/filefairy-archive/package.json     (filefairy-archive on npm)
  *   - packages/filefairy-format-signatures/package.json (filefairy-format-signatures on npm)
+ *   - packages/filefairy-mcp/package.json        (filefairy-mcp on npm)
  *   - packages/filefairy-subtitles/package.json   (filefairy-subtitles on npm)
  *
  * Usage:
@@ -180,6 +181,16 @@ export function verifySdkPublishMetadata(tagArg = null) {
     },
     errors
   );
+  const mcpVersion = checkNpmPackage(
+    'packages/filefairy-mcp',
+    {
+      name: 'filefairy-mcp',
+      requiredFiles: ['bin', 'dist', 'README.md', 'LICENSE'],
+      requiredStaticPaths: ['bin/filefairy-mcp.mjs', 'README.md', 'LICENSE'],
+      forbidDependencies: true,
+    },
+    errors
+  );
   const subtitlesVersion = checkNpmPackage(
     'packages/filefairy-subtitles',
     {
@@ -205,6 +216,7 @@ export function verifySdkPublishMetadata(tagArg = null) {
   const featureVersions = new Map([
     ['packages/filefairy-archive/package.json', archiveVersion],
     ['packages/filefairy-format-signatures/package.json', signaturesVersion],
+    ['packages/filefairy-mcp/package.json', mcpVersion],
     ['packages/filefairy-subtitles/package.json', subtitlesVersion],
   ]);
   const distinctFeature = new Set([...featureVersions.values()].filter(Boolean));
@@ -255,7 +267,7 @@ if (isMain) {
     } else {
       console.log(
         `verify-sdk-publish: ok (version=${result.version}, featurePackagesVersion=${result.featurePackagesVersion ?? 'mixed'}, ` +
-          'packages=filefairy-sdk[npm], filefairy-cli[npm], filefairy-sdk[PyPI], filefairy-archive[npm], filefairy-format-signatures[npm], filefairy-subtitles[npm])'
+          'packages=filefairy-sdk[npm], filefairy-cli[npm], filefairy-sdk[PyPI], filefairy-archive[npm], filefairy-format-signatures[npm], filefairy-mcp[npm], filefairy-subtitles[npm])'
       );
     }
   } catch (err) {

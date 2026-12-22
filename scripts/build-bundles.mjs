@@ -20,6 +20,7 @@ const WORKSPACE_ALIAS = {
   'filefairy-archive': path.join(REPO_ROOT, 'packages', 'filefairy-archive', 'src', 'index.ts'),
   'filefairy-format-signatures': path.join(REPO_ROOT, 'packages', 'filefairy-format-signatures', 'src', 'index.ts'),
   'filefairy-internal': path.join(REPO_ROOT, 'packages', 'internal', 'src', 'index.ts'),
+  'filefairy-mcp': path.join(REPO_ROOT, 'packages', 'filefairy-mcp', 'src', 'index.ts'),
   'filefairy-subtitles': path.join(REPO_ROOT, 'packages', 'filefairy-subtitles', 'src', 'index.ts'),
 };
 

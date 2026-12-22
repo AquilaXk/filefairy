@@ -10,6 +10,7 @@ export default defineConfig({
       { find: /^filefairy-archive$/, replacement: path.resolve(__dirname, './packages/filefairy-archive/src/index.ts') },
       { find: /^filefairy-format-signatures$/, replacement: path.resolve(__dirname, './packages/filefairy-format-signatures/src/index.ts') },
       { find: /^filefairy-internal$/, replacement: path.resolve(__dirname, './packages/internal/src/index.ts') },
+      { find: /^filefairy-mcp$/, replacement: path.resolve(__dirname, './packages/filefairy-mcp/src/index.ts') },
       { find: /^filefairy-subtitles$/, replacement: path.resolve(__dirname, './packages/filefairy-subtitles/src/index.ts') },
       { find: '@', replacement: path.resolve(__dirname, './src') },
     ],

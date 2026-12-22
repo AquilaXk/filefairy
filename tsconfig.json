@@ -25,6 +25,7 @@
       "filefairy-archive": ["./packages/filefairy-archive/src/index.ts"],
       "filefairy-format-signatures": ["./packages/filefairy-format-signatures/src/index.ts"],
       "filefairy-internal": ["./packages/internal/src/index.ts"],
+      "filefairy-mcp": ["./packages/filefairy-mcp/src/index.ts"],
       "filefairy-subtitles": ["./packages/filefairy-subtitles/src/index.ts"]
     }
   },
