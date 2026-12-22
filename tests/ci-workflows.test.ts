@@ -283,6 +283,11 @@ describe('the pull request workflow', () => {
     const sonarConfig = read(sonarConfigPath);
     expect(sonarConfig).toContain('sonar.organization=aquilaxk');
     expect(sonarConfig).toContain('sonar.projectKey=AquilaXk_easyconvert');
+    const sonarSources = sonarConfig.match(/^sonar\.sources=(.+)$/m)?.[1]?.split(',') ?? [];
+    expect(sonarSources.length).toBeGreaterThan(0);
+    for (const source of sonarSources) {
+      expect(existsSync(path.join(ROOT, source)), `sonar.sources entry ${source} exists`).toBe(true);
+    }
     expect(sonarConfig).toContain('sonar.test.exclusions=tests/fixtures/**');
     expect(sonarConfig).toContain('sonar.exclusions=src/**/vendor/**');
     expect(sonarConfig).not.toContain('public/**');

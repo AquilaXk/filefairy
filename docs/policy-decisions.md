@@ -661,6 +661,7 @@ Security
 610. [Expand operational alerts and publish the service status page, with a zero-downtime deploy design](#610-expand-operational-alerts-and-publish-the-service-status-page-with-a-zero-downtime-deploy-design)
 611. [Allow full-size camera RAW probe samples in weekly and manual runs within a 64 MiB cap](#611-allow-full-size-camera-raw-probe-samples-in-weekly-and-manual-runs-within-a-64-mib-cap)
 612. [Allow PDF page loops 60 s or 3 s a page and scale the regression corpus deadline for page loops](#612-allow-pdf-page-loops-60-s-or-3-s-a-page-and-scale-the-regression-corpus-deadline-for-page-loops)
+613. [Point SonarCloud sources at packages/internal/src and verify every source path exists in CI tests](#613-point-sonarcloud-sources-at-packagesinternalsrc-and-verify-every-source-path-exists-in-ci-tests)
 
 ---
 
@@ -17707,3 +17708,16 @@ Security
 - **Alternatives rejected**: Raising every corpus deadline to the paid maximum (hides hangs generally); lowering the probe baseline or marking the file as known failure (forbidden; the conversion is valid); reducing regression worker count (slows all shards and changes shard sizing requirements).
 - **Verified by**: `tests/stage-page-budget.test.ts`, `tests/document-page-images.test.ts`, `tests/realworld-corpus.test.ts` (page-loop deadline scaling and existing OCR page budget bounds), `tests/pdf-page-loop-stage-budget.test.ts`, and local re-conversion of `gd-224106.pdf` on the 4-vCPU VM (66 s at 1 page lane, 38 s at 4 lanes).
 - **Revisit when**: a runner without free cores still reaches the new per-page limit, or a production page-loop job is refused at the 60-minute ceiling.
+
+---
+
+## 613. Point SonarCloud sources at packages/internal/src and verify every source path exists in CI tests
+
+- **Status**: Implemented, decided 2026-12-22 (CI run 51060316722 failed in the coverage job on push 53208868: `sonar.sources` still named `packages/filefairy-internal/src` after entry 605 moved that workspace to `packages/internal`, and the earlier pushes since then skipped coverage).
+- **Decision**:
+  1. **Sonar sources (`sonar-project.properties`)**: the internal package entry is `packages/internal/src`; its package name stays `filefairy-internal`.
+  2. **Guard (`tests/ci-workflows.test.ts`)**: the workflow test parses `sonar.sources`, requires at least one entry, and asserts that each listed directory exists in the repository, so a workspace rename fails CI tests instead of the post-coverage Sonar scan.
+- **Trade-offs**: None; the source set is unchanged, only the directory path matches the workspace tree.
+- **Alternatives rejected**: Dropping the internal package from `sonar.sources` (loses coverage and analysis for shared modules); keeping the alias directory (dead path).
+- **Verified by**: `tests/ci-workflows.test.ts` locally and CI run on the fix commit.
+- **Revisit when**: `sonar.sources` gains generated or conditional paths that do not exist in a checkout.
