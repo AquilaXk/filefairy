@@ -117,8 +117,27 @@ export async function handOffConversionJob(
   return withInputHeld(data.storageKey, jobId, () =>
     unit.handOff({
       // The queue stores the job.created webhook record in the step that stores the job.
-      start: (reservationId) =>
-        queue.add('convert', { ...job.data, reservationId }, { ...job.opts, recordCreatedWebhook: true }),
+      start: async (reservationId) => {
+        const stored = await queue.add('convert', { ...job.data, reservationId }, { ...job.opts, recordCreatedWebhook: true });
+        if (data.userId && !data.transientSyncWait) {
+          const { fanOutWebhookEventToSubscriptions } = await import('../webhooks/dispatch');
+          await fanOutWebhookEventToSubscriptions({
+            ownerUserId: data.userId,
+            event: 'job.created',
+            data: {
+              jobId: stored.id,
+              status: stored.state,
+              createdAt: stored.timestamp,
+              ...(data.sourceFormat ? { sourceFormat: data.sourceFormat } : {}),
+              ...(data.targetFormat ? { targetFormat: data.targetFormat } : {}),
+              ...(data.originalFilename ? { originalFilename: data.originalFilename } : {}),
+              ...(data.tag ? { tag: data.tag } : {}),
+            },
+            sourceId: String(stored.id),
+          });
+        }
+        return stored;
+      },
       recover: async () => foundOrUnknown(await queue.getJob(jobId)),
     })
   );

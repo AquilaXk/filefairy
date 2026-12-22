@@ -797,6 +797,50 @@
         "submit": "Webhook-Geheimnis rotieren",
         "failed": "Das Webhook-Geheimnis konnte nicht rotiert werden.",
         "networkError": "Die Verbindung wurde beim Rotieren des Webhook-Geheimnisses unterbrochen."
+      },
+      "subscriptions": {
+        "heading": "Webhook-Abonnements",
+        "intro": "Endpunkte auf Kontoebene, die ausgewählte Ereignisse mit signierter Nutzlast erhalten.",
+        "add": "Abonnement hinzufügen",
+        "creating": "Wird erstellt...",
+        "empty": "Noch keine Webhook-Abonnements.",
+        "urlLabel": "Endpunkt-URL",
+        "urlPlaceholder": "https://example.com/webhook",
+        "eventsLabel": "Ereignisse",
+        "eventsHint": "Kommagetrennte Ereignisse, Platzhalter wie job.* oder * für alle.",
+        "createdHeading": "Webhook-Abonnement erstellt",
+        "secretOnce": "Kopieren Sie dieses Signaturgeheimnis jetzt. Es wird nur einmal angezeigt.",
+        "dismissSecret": "Webhook-Benachrichtigung schließen",
+        "secretFieldLabel": "Webhook-Signaturgeheimnis",
+        "copySecret": "Geheimnis kopieren",
+        "copied": "Kopiert",
+        "columns": {
+          "url": "Endpunkt",
+          "events": "Ereignisse",
+          "status": "Status",
+          "actions": "Aktionen"
+        },
+        "active": "Aktiv",
+        "paused": "Pausiert",
+        "pauseLabel": "Abonnement {url} pausieren",
+        "resumeLabel": "Abonnement {url} fortsetzen",
+        "test": "Test senden",
+        "testLabel": "Testzustellung an {url} senden",
+        "deleteLabel": "Abonnement {url} löschen"
+      },
+      "deliveries": {
+        "heading": "Zustellprotokoll",
+        "intro": "Letzte Webhook-Zustellversuche dieses Kontos, neueste zuerst.",
+        "empty": "Noch keine Webhook-Zustellungen.",
+        "columns": {
+          "event": "Ereignis",
+          "url": "Endpunkt",
+          "status": "Status",
+          "attempts": "Versuche",
+          "time": "Zeit"
+        },
+        "delivered": "Zugestellt",
+        "failed": "Fehlgeschlagen"
       }
     },
     "automation": {

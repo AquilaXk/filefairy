@@ -404,15 +404,15 @@ describe('Deep Review 2 — P1-01 through P1-12 fixes', () => {
     });
   });
 
-  describe('P1-05: webhook whsec_ UTF-8 signing documentation', () => {
-    it('documents raw UTF-8 secret handling including whsec_ prefix in OpenAPI webhook headers and matches SDK verification', async () => {
+  describe('P1-05: webhook whsec_ signing documentation', () => {
+    it('documents whsec_ secret handling in OpenAPI webhook headers and matches SDK verification', async () => {
       const spec = buildPublicOpenApiDocument() as {
         webhooks: Record<string, { post: { parameters: Array<{ name: string; description: string }> } }>;
       };
       const sigHeader = spec.webhooks['job.completed'].post.parameters.find((p) => p.name === 'Webhook-Signature');
       expect(sigHeader?.name).toBe('Webhook-Signature');
       expect(sigHeader?.description.includes('whsec_')).toBe(true);
-      expect(sigHeader?.description.includes('without base64 decoding')).toBe(true);
+      expect(sigHeader?.description.includes('base64-decoded')).toBe(true);
 
       const { generateWebhookSecret } = await import('../src/lib/api-keys/webhook-secret-store');
       const secret = generateWebhookSecret();

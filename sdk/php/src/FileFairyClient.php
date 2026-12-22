@@ -786,8 +786,8 @@ final class FileFairyClient
 
     /**
      * Verifies Standard Webhooks (`v1,<base64>`) and legacy hex HMAC-SHA256 webhook signatures.
-     * FileFairy uses the exact UTF-8 bytes of `$secret` (including the `whsec_` prefix, without base64 decoding)
-     * as the HMAC-SHA256 key.
+     * For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix;
+     * legacy values without that encoding use their exact UTF-8 bytes.
      */
     public static function verifyWebhookSignature(
         string $payload,
@@ -813,11 +813,12 @@ final class FileFairyClient
             }
         }
         $isStandard = ($deliveryId !== null && $deliveryId !== '') || $hasStandardToken;
+        $key = self::webhookSigningKey($secret);
         if ($isStandard) {
             if ($deliveryId === null || $deliveryId === '') {
                 return false;
             }
-            $digest = hash_hmac('sha256', "{$deliveryId}.{$timestamp}.{$payload}", $secret, true);
+            $digest = hash_hmac('sha256', "{$deliveryId}.{$timestamp}.{$payload}", $key, true);
             $expected = 'v1,' . base64_encode($digest);
             $matched = false;
             foreach ($tokens as $tok) {
@@ -829,8 +830,23 @@ final class FileFairyClient
         }
 
         $cleanSig = str_starts_with($trimmed, 'sha256=') ? trim(substr($trimmed, 7)) : $trimmed;
-        $expectedHex = hash_hmac('sha256', "{$timestamp}.{$payload}", $secret);
+        $expectedHex = hash_hmac('sha256', "{$timestamp}.{$payload}", $key);
         return hash_equals($expectedHex, $cleanSig);
+    }
+
+    private static function webhookSigningKey(string $secret): string
+    {
+        $trimmed = trim($secret);
+        if (str_starts_with($trimmed, 'whsec_')) {
+            $encoded = substr($trimmed, strlen('whsec_'));
+            if ($encoded !== '' && strlen($encoded) % 4 === 0 && preg_match('/^[A-Za-z0-9+\/]+={0,2}$/', $encoded) === 1) {
+                $decoded = base64_decode($encoded, true);
+                if ($decoded !== false && strlen($decoded) >= 24 && strlen($decoded) <= 64) {
+                    return $decoded;
+                }
+            }
+        }
+        return $secret;
     }
 
     /**

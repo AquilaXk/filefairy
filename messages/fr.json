@@ -797,6 +797,50 @@
         "submit": "Renouveler le secret webhook",
         "failed": "Impossible de renouveler le secret webhook.",
         "networkError": "La connexion a été interrompue lors du renouvellement du secret webhook."
+      },
+      "subscriptions": {
+        "heading": "Abonnements webhook",
+        "intro": "Points de terminaison du compte qui reçoivent les événements choisis avec une charge signée.",
+        "add": "Ajouter un abonnement",
+        "creating": "Création...",
+        "empty": "Aucun abonnement webhook pour le moment.",
+        "urlLabel": "URL du point de terminaison",
+        "urlPlaceholder": "https://example.com/webhook",
+        "eventsLabel": "Événements",
+        "eventsHint": "Événements séparés par des virgules, jokers comme job.* ou * pour tout recevoir.",
+        "createdHeading": "Abonnement webhook créé",
+        "secretOnce": "Copiez ce secret de signature maintenant. Il n'est affiché qu'une fois.",
+        "dismissSecret": "Fermer la notification webhook",
+        "secretFieldLabel": "Secret de signature du webhook",
+        "copySecret": "Copier le secret",
+        "copied": "Copié",
+        "columns": {
+          "url": "Point de terminaison",
+          "events": "Événements",
+          "status": "Statut",
+          "actions": "Actions"
+        },
+        "active": "Actif",
+        "paused": "En pause",
+        "pauseLabel": "Mettre en pause l'abonnement {url}",
+        "resumeLabel": "Reprendre l'abonnement {url}",
+        "test": "Envoyer un test",
+        "testLabel": "Envoyer une livraison de test à {url}",
+        "deleteLabel": "Supprimer l'abonnement {url}"
+      },
+      "deliveries": {
+        "heading": "Journal des livraisons",
+        "intro": "Tentatives récentes de livraison webhook de ce compte, les plus récentes d'abord.",
+        "empty": "Aucune livraison webhook pour le moment.",
+        "columns": {
+          "event": "Événement",
+          "url": "Point de terminaison",
+          "status": "Statut",
+          "attempts": "Tentatives",
+          "time": "Heure"
+        },
+        "delivered": "Livré",
+        "failed": "Échec"
       }
     },
     "automation": {

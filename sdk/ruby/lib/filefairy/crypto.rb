@@ -65,8 +65,8 @@ module FileFairy
     end
 
     # Verifies Standard Webhooks (`v1,<base64>`) and legacy hex HMAC-SHA256 webhook signatures.
-    # FileFairy uses the exact UTF-8 bytes of `secret` (including the `whsec_` prefix, without base64 decoding)
-    # as the HMAC-SHA256 key.
+    # For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix;
+    # legacy values without that encoding use their exact UTF-8 bytes.
     def verify_webhook_signature(payload, signature, timestamp, secret, tolerance_seconds: 300, delivery_id: nil, webhook_id: nil)
       return false if payload.nil? || signature.nil? || secret.nil? || secret.to_s.empty?
       return false if tolerance_seconds.to_i < 0
@@ -76,11 +76,12 @@ module FileFairy
       trimmed = signature.to_s.strip
       tokens = trimmed.split(/\s+/).reject(&:empty?)
       is_standard = (!resolved_id.nil? && !resolved_id.to_s.empty?) || tokens.any? { |tok| tok.start_with?("v1,") }
+      key = webhook_signing_key(secret.to_s)
 
       if is_standard
         return false if resolved_id.nil? || resolved_id.to_s.empty?
 
-        digest = OpenSSL::HMAC.digest("SHA256", secret.to_s, "#{resolved_id}.#{timestamp}.#{payload}")
+        digest = OpenSSL::HMAC.digest("SHA256", key, "#{resolved_id}.#{timestamp}.#{payload}")
         expected_tok = "v1,#{Base64.strict_encode64(digest)}"
         matched = false
         tokens.each do |tok|
@@ -90,8 +91,24 @@ module FileFairy
       end
 
       clean_sig = trimmed.sub(/\Asha256=/, "").strip
-      expected_hex = OpenSSL::HMAC.hexdigest("SHA256", secret.to_s, "#{timestamp}.#{payload}")
+      expected_hex = OpenSSL::HMAC.hexdigest("SHA256", key, "#{timestamp}.#{payload}")
       secure_compare(clean_sig, expected_hex)
+    end
+
+    def webhook_signing_key(secret)
+      trimmed = secret.strip
+      if trimmed.start_with?("whsec_")
+        encoded = trimmed.delete_prefix("whsec_")
+        if !encoded.empty? && (encoded.bytesize % 4).zero? && encoded.match?(/\A[A-Za-z0-9+\/]+={0,2}\z/)
+          begin
+            decoded = Base64.strict_decode64(encoded)
+            return decoded if decoded.bytesize >= 24 && decoded.bytesize <= 64
+          rescue ArgumentError
+            # Non-standard test or legacy secret: use its UTF-8 bytes.
+          end
+        end
+      end
+      secret
     end
   end
 end

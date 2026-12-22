@@ -181,19 +181,29 @@ export function attachJobLifecycleListeners(
 
           // The queue recorded the completed webhook beside the result; fake workers and stalled-job
           // paths that bypassed the queue record it here and drain the outbox.
+          const completedPayload = (result ?? {}) as unknown as Record<string, unknown>;
           if (!hasJobWebhookOutboxRecorded(job, 'job.completed')) {
-            const payload = (result ?? {}) as unknown as Record<string, unknown>;
             const record = buildJobWebhookRecord({
               event: 'job.completed',
               jobId: String(job.id),
               data: (job.data ?? {}) as WebhookJobSourceData,
-              payload,
+              payload: completedPayload,
               createdAt: job.finishedOn ?? Date.now(),
             });
             if (record) {
               recordMemoryWebhookOutbox(record);
               markJobWebhookOutboxRecorded(job, 'job.completed');
             }
+          }
+          const completedOwner = job.data?.userId;
+          if (completedOwner && !job.data?.transientSyncWait) {
+            const { fanOutWebhookEventToSubscriptions } = await import('../webhooks/dispatch');
+            await fanOutWebhookEventToSubscriptions({
+              ownerUserId: completedOwner,
+              event: 'job.completed',
+              data: completedPayload,
+              sourceId: String(job.id),
+            });
           }
           await drainMemoryWebhookOutbox();
         })()
@@ -236,23 +246,33 @@ export function attachJobLifecycleListeners(
             }
           }
 
+          const failedData = (job.data ?? {}) as WebhookJobSourceData;
+          const failedPayload = {
+            jobId: job.id,
+            error: job.failedReason,
+            originalFilename: failedData.originalFilename,
+          };
           if (!hasJobWebhookOutboxRecorded(job, 'job.failed')) {
-            const data = (job.data ?? {}) as WebhookJobSourceData;
             const record = buildJobWebhookRecord({
               event: 'job.failed',
               jobId: String(job.id),
-              data,
-              payload: {
-                jobId: job.id,
-                error: job.failedReason,
-                originalFilename: data.originalFilename,
-              },
+              data: failedData,
+              payload: failedPayload,
               createdAt: job.finishedOn ?? Date.now(),
             });
             if (record) {
               recordMemoryWebhookOutbox(record);
               markJobWebhookOutboxRecorded(job, 'job.failed');
             }
+          }
+          if (failedData.userId && !job.data?.transientSyncWait) {
+            const { fanOutWebhookEventToSubscriptions } = await import('../webhooks/dispatch');
+            await fanOutWebhookEventToSubscriptions({
+              ownerUserId: failedData.userId,
+              event: 'job.failed',
+              data: failedPayload,
+              sourceId: String(job.id),
+            });
           }
           await drainMemoryWebhookOutbox();
         })()

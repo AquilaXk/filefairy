@@ -1,5 +1,5 @@
 /**
- * Durable webhook dispatcher and retry scheduling following the Standard Webhooks specification:
+ * Durable webhook dispatcher and retry scheduling:
  * signs `{id}.{timestamp}.{body}`, clamps and honors `Retry-After`, enforces bounded history,
  * stops on 410, and dead-letters non-retryable 4xx or exhausted deliveries.
  */
@@ -22,6 +22,7 @@ import {
 } from '../queue/bullmq-engine';
 import { MISSING_WEBHOOK_SECRET_REASON, setWebhookOutboxHandler } from './webhook-outbox';
 import { normalizeCircuitEndpoint, WebhookCircuitBreaker } from './webhook-circuit-breaker';
+import { webhookDeliveryLogStore } from '../webhooks/deliveries';
 
 export { MISSING_WEBHOOK_SECRET_REASON };
 
@@ -46,7 +47,8 @@ export type WebhookEvent =
   | 'graph.completed'
   | 'graph.failed'
   | 'quota.warning'
-  | 'key.expiring_soon';
+  | 'key.expiring_soon'
+  | 'webhook.test';
 
 export interface WebhookPayload<T = Record<string, unknown>> {
   id: string;
@@ -67,6 +69,8 @@ export interface WebhookDispatchOptions {
   ownerUserId?: string;
   ownerKeyId?: string;
   targetId?: string;
+  /** Subscription that owns this delivery, when the account-level subscription fan-out sent it. */
+  subscriptionId?: string;
   previousSecret?: string;
   previousExpiresAt?: number;
   durable?: boolean;
@@ -278,6 +282,25 @@ function skippedReplayResult(
   };
 }
 
+const STANDARD_SECRET_PREFIX = 'whsec_';
+const STANDARD_SECRET_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * The HMAC key of a webhook secret. A standard `whsec_` secret carries base64-encoded key bytes (24 to 64 bytes);
+ * shorter legacy or test values keep their UTF-8 bytes so existing endpoints keep verifying.
+ */
+export function webhookSigningKey(secret: string): Buffer {
+  const trimmed = secret.trim();
+  if (trimmed.startsWith(STANDARD_SECRET_PREFIX)) {
+    const encoded = trimmed.slice(STANDARD_SECRET_PREFIX.length);
+    if (encoded.length > 0 && encoded.length % 4 === 0 && STANDARD_SECRET_BASE64.test(encoded)) {
+      const decoded = Buffer.from(encoded, 'base64');
+      if (decoded.length >= 24 && decoded.length <= 64) return decoded;
+    }
+  }
+  return Buffer.from(secret, 'utf8');
+}
+
 export class WebhookDispatcher {
   private readonly deliveryHistory: WebhookDispatchResult[] = [];
   private readonly maxHistorySize = 100;
@@ -319,12 +342,13 @@ export class WebhookDispatcher {
    */
   public static signPayload(bodyString: string, secret: string, timestamp: number): string {
     const stringToSign = `${timestamp}.${bodyString}`;
-    return crypto.createHmac('sha256', secret).update(stringToSign).digest('hex');
+    return crypto.createHmac('sha256', webhookSigningKey(secret)).update(stringToSign).digest('hex');
   }
 
   /**
-   * Generates standard Svix / Standard Webhook v1 signature:
-   * v1,<base64(HMAC-SHA256(secret, `${deliveryId}.${timestamp}.${bodyString}`))>
+   * Generates the v1 signature:
+   * v1,<base64(HMAC-SHA256(key, `${deliveryId}.${timestamp}.${bodyString}`))>
+   * Standard `whsec_` secrets are base64-decoded after the prefix; non-standard values use their UTF-8 bytes.
    */
   public static signStandardPayload(
     deliveryId: string,
@@ -333,7 +357,7 @@ export class WebhookDispatcher {
     secret: string
   ): string {
     const stringToSign = `${deliveryId}.${timestamp}.${bodyString}`;
-    const hmacB64 = crypto.createHmac('sha256', secret).update(stringToSign).digest('base64');
+    const hmacB64 = crypto.createHmac('sha256', webhookSigningKey(secret)).update(stringToSign).digest('base64');
     return `v1,${hmacB64}`;
   }
 
@@ -712,28 +736,6 @@ export class WebhookDispatcher {
     };
 
     const bodyString = JSON.stringify(payload);
-    const legacySignature = this.generateSignature(bodyString, primarySecret, timestamp);
-    const webhookSignatureHeader = this.buildSignatureHeader(
-      deliveryId,
-      timestamp,
-      bodyString,
-      primarySecret,
-      previousSecret,
-      previousExpiresAt
-    );
-
-    const requestHeaders: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'User-Agent': 'EasyConvert-Webhook/1.0',
-      'Webhook-Id': deliveryId,
-      'Webhook-Timestamp': timestamp.toString(),
-      'Webhook-Signature': webhookSignatureHeader,
-      'X-EasyConvert-Delivery': deliveryId,
-      'X-EasyConvert-Event': event,
-      'X-EasyConvert-Timestamp': timestamp.toString(),
-      'X-EasyConvert-Signature': `sha256=${legacySignature}`,
-      'X-Signature-SHA256': legacySignature,
-    };
 
     const attempts: WebhookDeliveryAttempt[] = [];
     let success = false;
@@ -741,6 +743,28 @@ export class WebhookDispatcher {
     let lastRetryAfter: string | undefined;
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      const attemptTimestamp = attempt === 1 ? timestamp : Math.floor(Date.now() / 1000);
+      const legacySignature = this.generateSignature(bodyString, primarySecret, attemptTimestamp);
+      const webhookSignatureHeader = this.buildSignatureHeader(
+        deliveryId,
+        attemptTimestamp,
+        bodyString,
+        primarySecret,
+        previousSecret,
+        previousExpiresAt
+      );
+      const requestHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'User-Agent': 'EasyConvert-Webhook/1.0',
+        'Webhook-Id': deliveryId,
+        'Webhook-Timestamp': attemptTimestamp.toString(),
+        'Webhook-Signature': webhookSignatureHeader,
+        'X-EasyConvert-Delivery': deliveryId,
+        'X-EasyConvert-Event': event,
+        'X-EasyConvert-Timestamp': attemptTimestamp.toString(),
+        'X-EasyConvert-Signature': `sha256=${legacySignature}`,
+        'X-Signature-SHA256': legacySignature,
+      };
       const { attemptEntry, statusAction, statusCode, retryAfterHeader } = await this.executeFetchAttempt(
         targetUrl,
         requestHeaders,
@@ -782,6 +806,7 @@ export class WebhookDispatcher {
     };
 
     this.recordHistory(result);
+    await this.logDeliveryAttempt(result, targetUrl, options);
     if (!success && lastRetryAfter) {
       this.retryAfterByResult.set(result, lastRetryAfter);
     }
@@ -828,6 +853,7 @@ export class WebhookDispatcher {
       attempts: [],
     };
     this.recordHistory(result);
+    await this.logDeliveryAttempt(result, targetUrl, options, MISSING_WEBHOOK_SECRET_REASON);
     if (!options.skipDlq) {
       await this.saveToDlq({
         id: `dlq_${deliveryId}`,
@@ -845,6 +871,31 @@ export class WebhookDispatcher {
       }).catch(() => {});
     }
     return result;
+  }
+
+  /** Records a delivery attempt in the account's dashboard log when the dispatch names an owning account. */
+  private async logDeliveryAttempt(
+    result: WebhookDispatchResult,
+    targetUrl: string,
+    options: WebhookDispatchOptions,
+    overrideError?: string
+  ): Promise<void> {
+    if (!options.ownerUserId || result.skipped) return;
+    const lastError = overrideError ?? result.attempts.at(-1)?.error;
+    await webhookDeliveryLogStore
+      .record({
+        deliveryId: result.id,
+        ...(options.subscriptionId !== undefined ? { subscriptionId: options.subscriptionId } : {}),
+        ownerUserId: options.ownerUserId,
+        url: targetUrl,
+        event: result.event,
+        success: result.success,
+        ...(result.finalStatusCode !== undefined ? { statusCode: result.finalStatusCode } : {}),
+        attempts: result.totalAttempts,
+        durationMs: result.durationMs,
+        ...(lastError !== undefined ? { errorMessage: lastError } : {}),
+      })
+      .catch(() => undefined);
   }
 
   private buildSignatureHeader(
@@ -1343,12 +1394,23 @@ export class WebhookDispatcher {
 export const webhookDispatcher = new WebhookDispatcher();
 
 setWebhookOutboxHandler({
-  enqueue: (record, secret) =>
-    webhookDispatcher.enqueueDelivery(record.targetUrl, record.event, record.payload ?? {}, secret, {
+  enqueue: async (record, secret) => {
+    const enqueued = await webhookDispatcher.enqueueDelivery(record.targetUrl, record.event, record.payload ?? {}, secret, {
       deliveryId: record.deliveryId,
       ownerUserId: record.ownerUserId,
       ownerKeyId: record.ownerKeyId,
-    }),
+    });
+    if (record.ownerUserId) {
+      const { fanOutWebhookEventToSubscriptions } = await import('../webhooks/dispatch');
+      await fanOutWebhookEventToSubscriptions({
+        ownerUserId: record.ownerUserId,
+        event: record.event,
+        data: record.payload ?? {},
+        sourceId: record.sourceId,
+      });
+    }
+    return enqueued;
+  },
   deadLetter: (record, secret, errorMessage, retryCount) =>
     webhookDispatcher.saveToDlq({
       id: `dlq_${record.deliveryId}`,

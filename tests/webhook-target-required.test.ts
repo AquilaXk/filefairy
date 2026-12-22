@@ -84,7 +84,16 @@ describe('webhook target ids are explicit', () => {
   }
 
   function hmac(secret: string, deliveryId: string, timestamp: number, body: string): string {
-    return crypto.createHmac('sha256', secret).update(`${deliveryId}.${timestamp}.${body}`).digest('base64');
+    const trimmed = secret.trim();
+    let key: crypto.BinaryLike = secret;
+    if (trimmed.startsWith('whsec_')) {
+      const encoded = trimmed.slice('whsec_'.length);
+      if (encoded.length > 0 && encoded.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+        const decoded = Buffer.from(encoded, 'base64');
+        if (decoded.length >= 24 && decoded.length <= 64) key = decoded;
+      }
+    }
+    return crypto.createHmac('sha256', key).update(`${deliveryId}.${timestamp}.${body}`).digest('base64');
   }
 
   describe('POST /api/v1/webhooks/secrets/rotate', () => {

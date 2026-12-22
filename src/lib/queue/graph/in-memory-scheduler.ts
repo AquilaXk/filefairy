@@ -126,6 +126,24 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
         ownerKeyId: meta.webhookKeyId,
       });
     }
+    if (meta.ownerUserId) {
+      const { fanOutWebhookEventToSubscriptions } = await import('../../webhooks/dispatch');
+      await fanOutWebhookEventToSubscriptions({
+        ownerUserId: meta.ownerUserId,
+        event: 'job.created',
+        data: {
+          jobId: graphId,
+          graphId,
+          status: state.status,
+          createdAt,
+          ...(meta.sourceFormat ? { sourceFormat: meta.sourceFormat } : {}),
+          ...(meta.targetFormat ? { targetFormat: meta.targetFormat } : {}),
+          ...(meta.originalFilename ? { originalFilename: meta.originalFilename } : {}),
+          ...(meta.tag ? { tag: meta.tag } : {}),
+        },
+        sourceId: graphId,
+      });
+    }
     return JSON.parse(JSON.stringify(state));
   }
 

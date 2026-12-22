@@ -39,7 +39,16 @@ let deliveries: Delivery[];
 let originalKek: string | undefined;
 
 function signedWith(delivery: Delivery, secret: string): string {
-  return `v1,${crypto.createHmac('sha256', secret).update(`${delivery.deliveryId}.${delivery.timestamp}.${delivery.body}`).digest('base64')}`;
+  const trimmed = secret.trim();
+  let key: crypto.BinaryLike = secret;
+  if (trimmed.startsWith('whsec_')) {
+    const encoded = trimmed.slice('whsec_'.length);
+    if (encoded.length > 0 && encoded.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+      const decoded = Buffer.from(encoded, 'base64');
+      if (decoded.length >= 24 && decoded.length <= 64) key = decoded;
+    }
+  }
+  return `v1,${crypto.createHmac('sha256', key).update(`${delivery.deliveryId}.${delivery.timestamp}.${delivery.body}`).digest('base64')}`;
 }
 
 beforeEach(async () => {

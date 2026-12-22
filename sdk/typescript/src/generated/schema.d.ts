@@ -697,6 +697,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Webhook Subscriptions
+         * @description Lists account-level webhook subscriptions owned by the authenticated account without exposing signing secrets. Requires "convert:read" scope.
+         */
+        get: operations["listWebhookSubscriptionsV1"];
+        put?: never;
+        /**
+         * Create Webhook Subscription
+         * @description Creates an account-level webhook subscription with a destination URL, event filter and generated signing secret. The secret is returned only once in this response. Requires "convert:write" scope.
+         */
+        post: operations["createWebhookSubscriptionV1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhooks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Webhook Subscription
+         * @description Returns one webhook subscription owned by the caller. Subscriptions of other accounts return 404. Requires "convert:read" scope.
+         */
+        get: operations["getWebhookSubscriptionV1"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Webhook Subscription
+         * @description Deletes a webhook subscription and its signing secret. Requires "convert:write" scope.
+         */
+        delete: operations["deleteWebhookSubscriptionV1"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Webhook Subscription
+         * @description Updates the destination URL, event filter, or paused state of a webhook subscription owned by the caller. Requires "convert:write" scope.
+         */
+        patch: operations["updateWebhookSubscriptionV1"];
+        trace?: never;
+    };
+    "/api/v1/webhooks/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Test Webhook Delivery
+         * @description Sends a signed `webhook.test` event to the subscription URL and answers the delivery result. Requires "convert:write" scope.
+         */
+        post: operations["testWebhookSubscriptionV1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhooks/{id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Webhook Subscription Deliveries
+         * @description Lists recent delivery attempts for one webhook subscription owned by the caller, newest first. Requires "convert:read" scope.
+         */
+        get: operations["listWebhookSubscriptionDeliveriesV1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webhooks/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Webhook Delivery Log
+         * @description Lists recent webhook delivery attempts of the signed-in account for the dashboard, newest first. Accepts an optional `subscriptionId` filter.
+         */
+        get: operations["listWebhookDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/webhooks/dlq": {
         parameters: {
             query?: never;
@@ -2314,6 +2426,85 @@ export interface components {
             graceSeconds: number;
             /** @description Expiration timestamp (epoch ms) of the previous secret. */
             previousExpiresAt?: number;
+        };
+        WebhookSubscription: {
+            /** @example whsub_0123456789abcdef0123456789abcdef */
+            id: string;
+            userId: string;
+            /** Format: uri */
+            url: string;
+            /** @description Event names delivered to this subscription. Use exact platform events such as `job.completed` or `job.failed`, namespace wildcards such as `job.*`, or `*` for every event. */
+            events: string[];
+            /** @description When true the subscription receives no events until it is resumed. */
+            paused: boolean;
+            /** @description Whether a signing secret is configured; the secret itself is returned only at creation and rotation. */
+            hasSecret: boolean;
+            createdAt: number;
+            updatedAt: number;
+        };
+        WebhookSubscriptionCreateRequest: {
+            /**
+             * Format: uri
+             * @description Public HTTP(S) destination URL for the subscription.
+             */
+            url: string;
+            /**
+             * @description Event names delivered to this subscription. Use exact platform events such as `job.completed` or `job.failed`, namespace wildcards such as `job.*`, or `*` for every event. Defaults to * when omitted.
+             * @default [
+             *       "*"
+             *     ]
+             */
+            events?: string[];
+            /**
+             * @description Create the subscription paused.
+             * @default false
+             */
+            paused?: boolean;
+            /** @description Optional signing secret; a fresh `whsec_...` secret is generated when omitted. */
+            secret?: string;
+        };
+        WebhookSubscriptionUpdateRequest: {
+            /**
+             * Format: uri
+             * @description Replacement public HTTP(S) destination URL.
+             */
+            url?: string;
+            /** @description Event names delivered to this subscription. Use exact platform events such as `job.completed` or `job.failed`, namespace wildcards such as `job.*`, or `*` for every event. */
+            events?: string[];
+            /** @description Pause or resume event delivery. */
+            paused?: boolean;
+            /** @description Inverse alias of `paused`: false pauses and true resumes. */
+            enabled?: boolean;
+            /** @description Inverse alias of `paused`: false pauses and true resumes. */
+            active?: boolean;
+        };
+        WebhookTestResponse: {
+            success: boolean;
+            delivered: boolean;
+            webhookId: string;
+            deliveryId: string;
+            url: string;
+            /** @constant */
+            event: "webhook.test";
+            statusCode?: number;
+            attempts: number;
+            durationMs: number;
+            error?: string;
+        };
+        WebhookDeliveryLogEntry: {
+            id: string;
+            deliveryId: string;
+            /** @description Subscription that received the event, when the delivery came from one. */
+            subscriptionId?: string;
+            ownerUserId: string;
+            url: string;
+            event: string;
+            success: boolean;
+            statusCode?: number;
+            attempts: number;
+            durationMs: number;
+            errorMessage?: string;
+            createdAt: number;
         };
         OcrLanguageEntry: {
             /** @description Short code to request the language by: its ISO 639-1 code, or the traineddata name when it has none. */
@@ -7162,6 +7353,574 @@ export interface operations {
             };
         };
     };
+    listWebhookSubscriptionsV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Webhook subscriptions owned by the caller. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        total?: number;
+                        webhooks?: components["schemas"]["WebhookSubscription"][];
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createWebhookSubscriptionV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookSubscriptionCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Webhook subscription created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        webhook?: components["schemas"]["WebhookSubscription"];
+                        /** @description Generated signing secret (`whsec_...`), returned only once. */
+                        secret?: string;
+                    };
+                };
+            };
+            /** @description Invalid URL, event filter, or request body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription limit per account reached. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Request payload exceeds limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getWebhookSubscriptionV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook subscription identifier (`whsub_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Webhook subscription details. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        webhook?: components["schemas"]["WebhookSubscription"];
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteWebhookSubscriptionV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook subscription identifier (`whsub_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Webhook subscription deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateWebhookSubscriptionV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook subscription identifier (`whsub_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookSubscriptionUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Webhook subscription updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        webhook?: components["schemas"]["WebhookSubscription"];
+                    };
+                };
+            };
+            /** @description Invalid URL, event filter, or request body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Request payload exceeds limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    testWebhookSubscriptionV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook subscription identifier (`whsub_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Test delivery attempted; `success`/`delivered` report whether the endpoint accepted it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTestResponse"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listWebhookSubscriptionDeliveriesV1: {
+        parameters: {
+            query?: {
+                /** @description Page size (1-200, default 50). */
+                limit?: number;
+                /** @description Entries to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Webhook subscription identifier (`whsub_...`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Delivery log entries of the subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        total?: number;
+                        deliveries?: components["schemas"]["WebhookDeliveryLogEntry"][];
+                        entries?: components["schemas"]["WebhookDeliveryLogEntry"][];
+                    };
+                };
+            };
+            /** @description Invalid pagination parameter. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Webhook subscription store temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listWebhookDeliveries: {
+        parameters: {
+            query?: {
+                /** @description Only return deliveries of this subscription. */
+                subscriptionId?: string;
+                /** @description Page size (1-200, default 50). */
+                limit?: number;
+                /** @description Entries to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Delivery log entries of the account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        total?: number;
+                        deliveries?: components["schemas"]["WebhookDeliveryLogEntry"][];
+                        entries?: components["schemas"]["WebhookDeliveryLogEntry"][];
+                    };
+                };
+            };
+            /** @description Invalid pagination parameter. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing "convert:read" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listWebhookDlq: {
         parameters: {
             query?: never;
@@ -7415,7 +8174,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix; legacy values without that encoding use their UTF-8 bytes. During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
@@ -7487,7 +8246,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix; legacy values without that encoding use their UTF-8 bytes. During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
@@ -7592,7 +8351,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix; legacy values without that encoding use their UTF-8 bytes. During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
@@ -7658,7 +8417,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix; legacy values without that encoding use their UTF-8 bytes. During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
@@ -7738,7 +8497,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix; legacy values without that encoding use their UTF-8 bytes. During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
@@ -7818,7 +8577,7 @@ export interface operations {
                 "Webhook-Id": string;
                 /** @description Unix time in seconds at signing. */
                 "Webhook-Timestamp": string;
-                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature. */
+                /** @description Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix; legacy values without that encoding use their UTF-8 bytes. During a secret rotation grace period the previous secret adds a second signature. */
                 "Webhook-Signature": string;
                 /**
                  * @deprecated

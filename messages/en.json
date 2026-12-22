@@ -797,6 +797,50 @@
         "submit": "Rotate webhook secret",
         "failed": "Could not rotate webhook secret.",
         "networkError": "The connection dropped while rotating the webhook secret."
+      },
+      "subscriptions": {
+        "heading": "Webhook subscriptions",
+        "intro": "Account-level endpoints that receive selected events with a signed payload.",
+        "add": "Add subscription",
+        "creating": "Creating...",
+        "empty": "No webhook subscriptions yet.",
+        "urlLabel": "Endpoint URL",
+        "urlPlaceholder": "https://example.com/webhook",
+        "eventsLabel": "Events",
+        "eventsHint": "Comma-separated events, wildcards such as job.*, or * for all.",
+        "createdHeading": "Webhook subscription created",
+        "secretOnce": "Copy this signing secret now. It is shown only once.",
+        "dismissSecret": "Dismiss webhook notification",
+        "secretFieldLabel": "Webhook signing secret",
+        "copySecret": "Copy secret",
+        "copied": "Copied",
+        "columns": {
+          "url": "Endpoint",
+          "events": "Events",
+          "status": "Status",
+          "actions": "Actions"
+        },
+        "active": "Active",
+        "paused": "Paused",
+        "pauseLabel": "Pause subscription {url}",
+        "resumeLabel": "Resume subscription {url}",
+        "test": "Send test",
+        "testLabel": "Send test delivery to {url}",
+        "deleteLabel": "Delete subscription {url}"
+      },
+      "deliveries": {
+        "heading": "Delivery log",
+        "intro": "Recent webhook delivery attempts for this account, newest first.",
+        "empty": "No webhook deliveries yet.",
+        "columns": {
+          "event": "Event",
+          "url": "Endpoint",
+          "status": "Status",
+          "attempts": "Attempts",
+          "time": "Time"
+        },
+        "delivered": "Delivered",
+        "failed": "Failed"
       }
     },
     "automation": {

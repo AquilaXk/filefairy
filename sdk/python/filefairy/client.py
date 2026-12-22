@@ -4,6 +4,7 @@ result. ``FileFairyClient.generated`` is the authenticated generated client, for
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -1372,8 +1373,8 @@ class FileFairyClient:
     ) -> bool:
         """Verifies Standard Webhooks (``v1,<base64>``) and legacy hex HMAC-SHA256 webhook signatures.
 
-        FileFairy computes HMAC-SHA256 using the raw UTF-8 bytes of ``secret`` verbatim (including any
-        ``whsec_`` prefix as-is, without base64 decoding).
+        For a standard ``whsec_`` secret the HMAC key is the base64-decoded bytes after the prefix; legacy
+        values without that encoding use their exact UTF-8 bytes.
         """
         if not secret or tolerance_seconds < 0:
             return False
@@ -1384,12 +1385,13 @@ class FileFairyClient:
         trimmed_sig = signature.strip()
         tokens = trimmed_sig.split()
         is_standard = bool(resolved_id) or any(tok.startswith("v1,") for tok in tokens)
+        key = _webhook_signing_key(secret)
 
         if is_standard:
             if not resolved_id:
                 return False
             digest = hmac.new(
-                secret.encode("utf-8"),
+                key,
                 f"{resolved_id}.{timestamp}.{payload}".encode("utf-8"),
                 hashlib.sha256,
             ).digest()
@@ -1400,9 +1402,24 @@ class FileFairyClient:
                     matched = True
             return matched
 
-        expected = hmac.new(secret.encode("utf-8"), f"{timestamp}.{payload}".encode("utf-8"), hashlib.sha256).hexdigest()
+        expected = hmac.new(key, f"{timestamp}.{payload}".encode("utf-8"), hashlib.sha256).hexdigest()
         clean_sig = trimmed_sig.removeprefix("sha256=").strip()
         return hmac.compare_digest(clean_sig, expected)
+
+
+def _webhook_signing_key(secret: str) -> bytes:
+    trimmed = secret.strip()
+    if trimmed.startswith("whsec_"):
+        encoded = trimmed[len("whsec_") :]
+        if len(encoded) > 0 and len(encoded) % 4 == 0:
+            try:
+                if all(ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=" for ch in encoded):
+                    decoded = base64.b64decode(encoded, validate=True)
+                    if 24 <= len(decoded) <= 64:
+                        return decoded
+            except (ValueError, binascii.Error):
+                pass
+    return secret.encode("utf-8")
 
 
 # Deprecated compatibility aliases for pre-rename imports.

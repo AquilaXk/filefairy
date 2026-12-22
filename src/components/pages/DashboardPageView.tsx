@@ -126,8 +126,27 @@ export default function DashboardPageView({ initial }: Readonly<{ initial?: Dash
                 replayingId={filesAndDlq.replayingDlqId}
                 feedback={filesAndDlq.dlqFeedback}
                 inspectingEntry={filesAndDlq.inspectingDlq}
+                subscriptions={filesAndDlq.webhookSubscriptions}
+                deliveries={filesAndDlq.webhookDeliveries}
+                creatingSubscription={filesAndDlq.creatingWebhook}
+                busySubscriptionIds={filesAndDlq.busyWebhookIds}
+                subscriptionFeedback={filesAndDlq.webhookFeedback}
+                createdSecret={filesAndDlq.createdWebhookSecret}
+                onCreateSubscription={filesAndDlq.createWebhookSubscription}
+                onToggleSubscription={(id, paused) => {
+                  void filesAndDlq.updateWebhookSubscription(id, { paused });
+                }}
+                onTestSubscription={(id) => {
+                  void filesAndDlq.testWebhookSubscription(id);
+                }}
+                onDeleteSubscription={(id) => {
+                  void filesAndDlq.deleteWebhookSubscription(id);
+                }}
+                onDismissSubscriptionFeedback={() => filesAndDlq.setWebhookFeedback(null)}
+                onDismissCreatedSecret={() => filesAndDlq.setCreatedWebhookSecret(null)}
                 onRefresh={() => {
                   void filesAndDlq.fetchDlqEntries();
+                  void filesAndDlq.refreshWebhooks();
                 }}
                 onClearAll={() => {
                   void filesAndDlq.handleClearDlq();

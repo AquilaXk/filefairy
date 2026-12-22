@@ -141,8 +141,8 @@ public final class FileFairyCrypto {
 
     /**
      * Verifies Standard Webhooks ({@code v1,<base64>}) and legacy hex HMAC-SHA256 webhook signatures.
-     * FileFairy uses the exact UTF-8 bytes of {@code secret} (including the {@code whsec_} prefix, without
-     * base64 decoding) as the HMAC-SHA256 key.
+     * For a standard {@code whsec_} secret the HMAC key is the base64-decoded bytes after the prefix;
+     * legacy values without that encoding use their exact UTF-8 bytes.
      */
     public static boolean verifyWebhookSignature(
             String payload,
@@ -189,11 +189,12 @@ public final class FileFairyCrypto {
             }
         }
         boolean standardMode = (deliveryId != null && !deliveryId.isEmpty()) || hasStandardToken;
+        byte[] key = webhookSigningKey(secret);
         if (standardMode) {
             if (deliveryId == null || deliveryId.isEmpty()) {
                 return false;
             }
-            byte[] digest = hmacSha256(secret, deliveryId + "." + timestamp + "." + payload);
+            byte[] digest = hmacSha256(key, deliveryId + "." + timestamp + "." + payload);
             String expectedToken = "v1," + Base64.getEncoder().encodeToString(digest);
             byte[] expectedBytes = expectedToken.getBytes(StandardCharsets.UTF_8);
             boolean matched = false;
@@ -206,16 +207,38 @@ public final class FileFairyCrypto {
         }
 
         String cleanSig = trimmedSig.startsWith("sha256=") ? trimmedSig.substring("sha256=".length()).trim() : trimmedSig;
-        String expectedHex = toHex(hmacSha256(secret, timestamp + "." + payload));
+        String expectedHex = toHex(hmacSha256(key, timestamp + "." + payload));
         return MessageDigest.isEqual(
                 cleanSig.getBytes(StandardCharsets.UTF_8),
                 expectedHex.getBytes(StandardCharsets.UTF_8));
     }
 
+    private static byte[] webhookSigningKey(String secret) {
+        String trimmed = secret.trim();
+        if (trimmed.startsWith("whsec_")) {
+            String encoded = trimmed.substring("whsec_".length());
+            if (!encoded.isEmpty() && encoded.length() % 4 == 0 && encoded.matches("[A-Za-z0-9+/]+={0,2}")) {
+                try {
+                    byte[] decoded = Base64.getDecoder().decode(encoded);
+                    if (decoded.length >= 24 && decoded.length <= 64) {
+                        return decoded;
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // Non-standard test or legacy secret: use its UTF-8 bytes.
+                }
+            }
+        }
+        return secret.getBytes(StandardCharsets.UTF_8);
+    }
+
     static byte[] hmacSha256(String secret, String message) {
+        return hmacSha256(secret.getBytes(StandardCharsets.UTF_8), message);
+    }
+
+    static byte[] hmacSha256(byte[] key, String message) {
         try {
             Mac mac = Mac.getInstance(HMAC_SHA256);
-            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), HMAC_SHA256));
+            mac.init(new SecretKeySpec(key, HMAC_SHA256));
             return mac.doFinal(message.getBytes(StandardCharsets.UTF_8));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("HMAC-SHA256 unavailable", e);

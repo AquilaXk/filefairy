@@ -114,8 +114,8 @@ func SignURL(params SignURLParams) (*SignURLResult, error) {
 }
 
 // VerifyWebhookSignature verifies Standard Webhooks (v1,<base64>) and legacy hex HMAC-SHA256 webhook signatures.
-// FileFairy uses the exact UTF-8 bytes of the secret string (including the `whsec_` prefix, without base64 decoding)
-// as the HMAC-SHA256 key.
+// For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix; legacy values without
+// that encoding use their exact UTF-8 bytes.
 func VerifyWebhookSignature(payload, signature string, timestamp int64, secret string, opts *VerifyWebhookOptions) bool {
 	if secret == "" {
 		return false
@@ -164,11 +164,12 @@ func VerifyWebhookSignature(payload, signature string, timestamp int64, secret s
 		}
 	}
 
+	key := webhookSigningKey(secret)
 	if isStandard {
 		if deliveryID == "" {
 			return false
 		}
-		mac := hmac.New(sha256.New, []byte(secret))
+		mac := hmac.New(sha256.New, key)
 		mac.Write([]byte(deliveryID + "." + strconv.FormatInt(timestamp, 10) + "." + payload))
 		expected := []byte("v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 		matched := false
@@ -181,10 +182,23 @@ func VerifyWebhookSignature(payload, signature string, timestamp int64, secret s
 	}
 
 	cleanSig := strings.TrimSpace(strings.TrimPrefix(trimmed, "sha256="))
-	mac := hmac.New(sha256.New, []byte(secret))
+	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(strconv.FormatInt(timestamp, 10) + "." + payload))
 	expectedHex := []byte(hex.EncodeToString(mac.Sum(nil)))
 	return hmac.Equal([]byte(cleanSig), expectedHex)
+}
+
+func webhookSigningKey(secret string) []byte {
+	trimmed := strings.TrimSpace(secret)
+	if strings.HasPrefix(trimmed, "whsec_") {
+		encoded := strings.TrimPrefix(trimmed, "whsec_")
+		if len(encoded) > 0 && len(encoded)%4 == 0 && !strings.ContainsAny(encoded, "_-") {
+			if decoded, err := base64.StdEncoding.DecodeString(encoded); err == nil && len(decoded) >= 24 && len(decoded) <= 64 {
+				return decoded
+			}
+		}
+	}
+	return []byte(secret)
 }
 
 func isASCIIDigits(s string) bool {

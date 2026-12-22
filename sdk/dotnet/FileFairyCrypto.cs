@@ -84,8 +84,8 @@ public static class FileFairyCrypto
 
     /// <summary>
     /// Verifies Standard Webhooks (<c>v1,&lt;base64&gt;</c>) and legacy hex HMAC-SHA256 webhook signatures.
-    /// FileFairy uses the exact UTF-8 bytes of <paramref name="secret"/> (including the <c>whsec_</c> prefix,
-    /// without base64 decoding) as the HMAC-SHA256 key.
+    /// For a standard <c>whsec_</c> secret the HMAC key is the base64-decoded bytes after the prefix;
+    /// legacy values without that encoding use their exact UTF-8 bytes.
     /// </summary>
     public static bool VerifyWebhookSignature(
         string payload,
@@ -115,6 +115,7 @@ public static class FileFairyCrypto
         var trimmed = signature.Trim();
         var tokens = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var isStandard = !string.IsNullOrEmpty(deliveryId) || tokens.Any(tok => tok.StartsWith("v1,", StringComparison.Ordinal));
+        var key = WebhookSigningKey(secret);
         if (isStandard)
         {
             if (string.IsNullOrEmpty(deliveryId))
@@ -122,7 +123,7 @@ public static class FileFairyCrypto
                 return false;
             }
             var digest = HMACSHA256.HashData(
-                Encoding.UTF8.GetBytes(secret),
+                key,
                 Encoding.UTF8.GetBytes($"{deliveryId}.{timestamp}.{payload}"));
             var expectedBytes = Encoding.UTF8.GetBytes("v1," + Convert.ToBase64String(digest));
             var matched = false;
@@ -142,12 +143,37 @@ public static class FileFairyCrypto
             ? trimmed["sha256=".Length..].Trim()
             : trimmed;
         var legacyDigest = HMACSHA256.HashData(
-            Encoding.UTF8.GetBytes(secret),
+            key,
             Encoding.UTF8.GetBytes($"{timestamp}.{payload}"));
         var expectedHexBytes = Encoding.UTF8.GetBytes(Convert.ToHexString(legacyDigest).ToLowerInvariant());
         var cleanSigBytes = Encoding.UTF8.GetBytes(cleanSig);
         return cleanSigBytes.Length == expectedHexBytes.Length &&
             CryptographicOperations.FixedTimeEquals(cleanSigBytes, expectedHexBytes);
+    }
+
+    private static byte[] WebhookSigningKey(string secret)
+    {
+        var trimmed = secret.Trim();
+        if (trimmed.StartsWith("whsec_", StringComparison.Ordinal))
+        {
+            var encoded = trimmed["whsec_".Length..];
+            if (encoded.Length > 0 && encoded.Length % 4 == 0)
+            {
+                try
+                {
+                    var decoded = Convert.FromBase64String(encoded);
+                    if (Convert.ToBase64String(decoded) == encoded && decoded.Length >= 24 && decoded.Length <= 64)
+                    {
+                        return decoded;
+                    }
+                }
+                catch (FormatException)
+                {
+                    // Non-standard test or legacy secret: use its UTF-8 bytes.
+                }
+            }
+        }
+        return Encoding.UTF8.GetBytes(secret);
     }
 
     private static string Base64UrlEncode(byte[] bytes)

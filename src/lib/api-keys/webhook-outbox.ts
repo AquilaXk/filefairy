@@ -438,13 +438,24 @@ export function setWebhookOutboxHandler(handler: OutboxDeliveryHandler): void {
 async function getOutboxHandler(): Promise<OutboxDeliveryHandler> {
   if (outboxHandler) return outboxHandler;
   const { webhookDispatcher } = await import('./webhook-dispatcher');
+  const { fanOutWebhookEventToSubscriptions } = await import('../webhooks/dispatch');
   outboxHandler = {
-    enqueue: (record, secret) =>
-      webhookDispatcher.enqueueDelivery(record.targetUrl, record.event, record.payload ?? {}, secret, {
+    enqueue: async (record, secret) => {
+      const enqueued = await webhookDispatcher.enqueueDelivery(record.targetUrl, record.event, record.payload ?? {}, secret, {
         deliveryId: record.deliveryId,
         ownerUserId: record.ownerUserId,
         ownerKeyId: record.ownerKeyId,
-      }),
+      });
+      if (record.ownerUserId) {
+        await fanOutWebhookEventToSubscriptions({
+          ownerUserId: record.ownerUserId,
+          event: record.event,
+          data: record.payload ?? {},
+          sourceId: record.sourceId,
+        });
+      }
+      return enqueued;
+    },
     deadLetter: (record, secret, errorMessage, retryCount) =>
       webhookDispatcher.saveToDlq({
         id: `dlq_${record.deliveryId}`,

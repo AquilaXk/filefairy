@@ -26,7 +26,7 @@ const webhookHeaders = [
     required: true,
     schema: { type: 'string', example: 'v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=' },
     description:
-      'Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. The HMAC key is the raw UTF-8 bytes of the full webhook secret string (including the `whsec_` prefix as-is, without base64 decoding). During a secret rotation grace period the previous secret adds a second signature.',
+      'Space-separated `v1,<base64>` signatures of HMAC-SHA256 over `{Webhook-Id}.{Webhook-Timestamp}.{body}`. For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix; legacy values without that encoding use their UTF-8 bytes. During a secret rotation grace period the previous secret adds a second signature.',
   },
   {
     name: 'X-EasyConvert-Signature',

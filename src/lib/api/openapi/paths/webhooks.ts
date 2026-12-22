@@ -1,11 +1,212 @@
 import {
+  createJsonResponse,
   createPathParameter,
   createProblemResponse,
   requireScope,
 } from '../shared';
 
-/** Webhook dead-letter queue and signing secret operations. */
+function paginationParameters() {
+  return [
+    {
+      name: 'limit',
+      in: 'query',
+      required: false,
+      schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+      description: 'Page size (1-200, default 50).',
+    },
+    {
+      name: 'offset',
+      in: 'query',
+      required: false,
+      schema: { type: 'integer', minimum: 0, default: 0 },
+      description: 'Entries to skip.',
+    },
+  ];
+}
+
+const webhookLogResponse = (description: string) =>
+  createJsonResponse(description, {
+    success: { type: 'boolean' },
+    total: { type: 'integer', minimum: 0 },
+    deliveries: { type: 'array', items: { $ref: '#/components/schemas/WebhookDeliveryLogEntry' } },
+    entries: { type: 'array', items: { $ref: '#/components/schemas/WebhookDeliveryLogEntry' } },
+  });
+
+/** Account webhook subscriptions, test deliveries, delivery log, dead-letter queue and signing secret operations. */
 export const webhookPaths = {
+  '/api/v1/webhooks': {
+    post: {
+      summary: 'Create Webhook Subscription',
+      description:
+        'Creates an account-level webhook subscription with a destination URL, event filter and generated signing secret. The secret is returned only once in this response. Requires "convert:write" scope.',
+      operationId: 'createWebhookSubscriptionV1',
+      security: requireScope('convert:write'),
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/WebhookSubscriptionCreateRequest' },
+          },
+        },
+      },
+      responses: {
+        '201': createJsonResponse('Webhook subscription created.', {
+          success: { type: 'boolean' },
+          webhook: { $ref: '#/components/schemas/WebhookSubscription' },
+          secret: { type: 'string', description: 'Generated signing secret (`whsec_...`), returned only once.' },
+        }),
+        '400': createProblemResponse('Invalid URL, event filter, or request body.'),
+        '401': createProblemResponse('Authentication required.'),
+        '403': createProblemResponse('Missing "convert:write" scope.'),
+        '409': createProblemResponse('Webhook subscription limit per account reached.'),
+        '413': createProblemResponse('Request payload exceeds limit.'),
+        '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
+      },
+    },
+    get: {
+      summary: 'List Webhook Subscriptions',
+      description: 'Lists account-level webhook subscriptions owned by the authenticated account without exposing signing secrets. Requires "convert:read" scope.',
+      operationId: 'listWebhookSubscriptionsV1',
+      security: requireScope('convert:read'),
+      responses: {
+        '200': createJsonResponse('Webhook subscriptions owned by the caller.', {
+          success: { type: 'boolean' },
+          total: { type: 'integer', minimum: 0 },
+          webhooks: { type: 'array', items: { $ref: '#/components/schemas/WebhookSubscription' } },
+        }),
+        '401': createProblemResponse('Authentication required.'),
+        '403': createProblemResponse('Missing "convert:read" scope.'),
+        '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
+      },
+    },
+  },
+  '/api/v1/webhooks/{id}': {
+    get: {
+      summary: 'Get Webhook Subscription',
+      description: 'Returns one webhook subscription owned by the caller. Subscriptions of other accounts return 404. Requires "convert:read" scope.',
+      operationId: 'getWebhookSubscriptionV1',
+      security: requireScope('convert:read'),
+      parameters: [createPathParameter('id', 'Webhook subscription identifier (`whsub_...`).')],
+      responses: {
+        '200': createJsonResponse('Webhook subscription details.', {
+          success: { type: 'boolean' },
+          webhook: { $ref: '#/components/schemas/WebhookSubscription' },
+        }),
+        '401': createProblemResponse('Authentication required.'),
+        '403': createProblemResponse('Missing "convert:read" scope.'),
+        '404': createProblemResponse('Webhook subscription not found.'),
+        '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
+      },
+    },
+    patch: {
+      summary: 'Update Webhook Subscription',
+      description: 'Updates the destination URL, event filter, or paused state of a webhook subscription owned by the caller. Requires "convert:write" scope.',
+      operationId: 'updateWebhookSubscriptionV1',
+      security: requireScope('convert:write'),
+      parameters: [createPathParameter('id', 'Webhook subscription identifier (`whsub_...`).')],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/WebhookSubscriptionUpdateRequest' },
+          },
+        },
+      },
+      responses: {
+        '200': createJsonResponse('Webhook subscription updated.', {
+          success: { type: 'boolean' },
+          webhook: { $ref: '#/components/schemas/WebhookSubscription' },
+        }),
+        '400': createProblemResponse('Invalid URL, event filter, or request body.'),
+        '401': createProblemResponse('Authentication required.'),
+        '403': createProblemResponse('Missing "convert:write" scope.'),
+        '404': createProblemResponse('Webhook subscription not found.'),
+        '413': createProblemResponse('Request payload exceeds limit.'),
+        '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
+      },
+    },
+    delete: {
+      summary: 'Delete Webhook Subscription',
+      description: 'Deletes a webhook subscription and its signing secret. Requires "convert:write" scope.',
+      operationId: 'deleteWebhookSubscriptionV1',
+      security: requireScope('convert:write'),
+      parameters: [createPathParameter('id', 'Webhook subscription identifier (`whsub_...`).')],
+      responses: {
+        '204': { description: 'Webhook subscription deleted.' },
+        '401': createProblemResponse('Authentication required.'),
+        '403': createProblemResponse('Missing "convert:write" scope.'),
+        '404': createProblemResponse('Webhook subscription not found.'),
+        '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
+      },
+    },
+  },
+  '/api/v1/webhooks/{id}/test': {
+    post: {
+      summary: 'Send Test Webhook Delivery',
+      description: 'Sends a signed `webhook.test` event to the subscription URL and answers the delivery result. Requires "convert:write" scope.',
+      operationId: 'testWebhookSubscriptionV1',
+      security: requireScope('convert:write'),
+      parameters: [createPathParameter('id', 'Webhook subscription identifier (`whsub_...`).')],
+      responses: {
+        '200': {
+          description: 'Test delivery attempted; `success`/`delivered` report whether the endpoint accepted it.',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/WebhookTestResponse' },
+            },
+          },
+        },
+        '401': createProblemResponse('Authentication required.'),
+        '403': createProblemResponse('Missing "convert:write" scope.'),
+        '404': createProblemResponse('Webhook subscription not found.'),
+        '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
+      },
+    },
+  },
+  '/api/v1/webhooks/{id}/deliveries': {
+    get: {
+      summary: 'List Webhook Subscription Deliveries',
+      description: 'Lists recent delivery attempts for one webhook subscription owned by the caller, newest first. Requires "convert:read" scope.',
+      operationId: 'listWebhookSubscriptionDeliveriesV1',
+      security: requireScope('convert:read'),
+      parameters: [
+        createPathParameter('id', 'Webhook subscription identifier (`whsub_...`).'),
+        ...paginationParameters(),
+      ],
+      responses: {
+        '200': webhookLogResponse('Delivery log entries of the subscription.'),
+        '400': createProblemResponse('Invalid pagination parameter.'),
+        '401': createProblemResponse('Authentication required.'),
+        '403': createProblemResponse('Missing "convert:read" scope.'),
+        '404': createProblemResponse('Webhook subscription not found.'),
+        '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
+      },
+    },
+  },
+  '/api/webhooks/deliveries': {
+    get: {
+      summary: 'List Webhook Delivery Log',
+      description: 'Lists recent webhook delivery attempts of the signed-in account for the dashboard, newest first. Accepts an optional `subscriptionId` filter.',
+      operationId: 'listWebhookDeliveries',
+      security: requireScope('convert:read'),
+      parameters: [
+        {
+          name: 'subscriptionId',
+          in: 'query',
+          required: false,
+          schema: { type: 'string' },
+          description: 'Only return deliveries of this subscription.',
+        },
+        ...paginationParameters(),
+      ],
+      responses: {
+        '200': webhookLogResponse('Delivery log entries of the account.'),
+        '400': createProblemResponse('Invalid pagination parameter.'),
+        '401': createProblemResponse('Authentication required.'),
+        '403': createProblemResponse('Missing "convert:read" scope.'),
+      },
+    },
+  },
   '/api/webhooks/dlq': {
     get: {
       summary: 'List Webhook DLQ Entries',

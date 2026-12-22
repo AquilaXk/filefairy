@@ -1278,8 +1278,8 @@ export class FileFairyClient {
    * Verifies incoming HMAC-SHA256 webhook signature.
    * Supports Standard Webhooks (`v1,<base64>` space-separated signatures with `{deliveryId}.{timestamp}.{payload}`)
    * and legacy (`sha256=<hex>` or `<hex>` over `{timestamp}.{payload}`).
-   * Note: FileFairy computes HMAC-SHA256 using the raw UTF-8 bytes of `secret` verbatim (including any `whsec_` prefix,
-   * without base64-decoding it).
+   * Note: For a standard `whsec_` secret the HMAC key is the base64-decoded bytes after the prefix; legacy values
+   * without that encoding use their UTF-8 bytes verbatim.
    */
   static async verifyWebhookSignature(
     payload: string,
@@ -1304,9 +1304,10 @@ export class FileFairyClient {
     const tokens = trimmedSig.split(/\s+/).filter(Boolean);
     const isStandardMode = (deliveryId !== undefined && deliveryId !== '') || tokens.some((tok) => tok.startsWith('v1,'));
 
+    const key = webhookSigningKey(secret);
     if (isStandardMode) {
       if (!deliveryId) return false;
-      const digest = await computeHmacSha256(secret, `${deliveryId}.${timestamp}.${payload}`);
+      const digest = await computeHmacSha256(key, `${deliveryId}.${timestamp}.${payload}`);
       if (!digest) return false;
       const expectedToken = `v1,${bytesToBase64(digest)}`;
       let matched = false;
@@ -1319,7 +1320,7 @@ export class FileFairyClient {
     }
 
     const cleanSig = trimmedSig.replace(/^sha256=/, '').trim();
-    const digest = await computeHmacSha256(secret, `${timestamp}.${payload}`);
+    const digest = await computeHmacSha256(key, `${timestamp}.${payload}`);
     if (!digest) return false;
     const expectedHex = Array.from(digest)
       .map((b) => b.toString(16).padStart(2, '0'))
@@ -1354,12 +1355,37 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function computeHmacSha256(secret: string, message: string): Promise<Uint8Array | null> {
+function base64ToBytes(value: string): Uint8Array | null {
+  try {
+    if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(value, 'base64'));
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function webhookSigningKey(secret: string): Uint8Array {
+  const trimmed = secret.trim();
+  if (trimmed.startsWith('whsec_')) {
+    const encoded = trimmed.slice('whsec_'.length);
+    if (encoded.length > 0 && encoded.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+      const decoded = base64ToBytes(encoded);
+      if (decoded && decoded.length >= 24 && decoded.length <= 64) return decoded;
+    }
+  }
+  return new TextEncoder().encode(secret);
+}
+
+async function computeHmacSha256(secret: string | Uint8Array, message: string): Promise<Uint8Array | null> {
+  const enc = new TextEncoder();
+  const keyBytes = new Uint8Array(typeof secret === 'string' ? enc.encode(secret) : secret);
   if (typeof globalThis.crypto?.subtle !== 'undefined') {
-    const enc = new TextEncoder();
     const key = await globalThis.crypto.subtle.importKey(
       'raw',
-      enc.encode(secret),
+      keyBytes,
       { name: 'HMAC', hash: 'SHA-256' },
       false,
       ['sign'],
@@ -1369,7 +1395,7 @@ async function computeHmacSha256(secret: string, message: string): Promise<Uint8
   }
   try {
     const cryptoMod = await import('node:crypto');
-    return new Uint8Array(cryptoMod.createHmac('sha256', secret).update(message).digest());
+    return new Uint8Array(cryptoMod.createHmac('sha256', keyBytes).update(message).digest());
   } catch {
     return null;
   }

@@ -290,6 +290,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     // Renewed after the last step, so a start that throws leaves the reservation on the provisional lease.
     if (meta.reservationId) await leaseToHandedOffWork(meta.reservationId);
     if (createdRecord) await drainRedisWebhookOutbox(this.redisClient, graphWebhookOutboxKey(k.graph));
+    await fanOutGraphCreatedSubscriptions(meta, graphId, createdAt);
     return initialState;
   }
 
@@ -468,13 +469,22 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     outcome: { status: 'completed' } | { status: 'failed'; error: string } | { status: 'cancelled' }
   ): Promise<void> {
     if (outcome.status === 'cancelled') return;
-    if (!state.webhookUrl || !state.webhookSecret) return;
     const event = outcome.status === 'completed' ? 'graph.completed' : 'graph.failed';
+    const payload = graphWebhookPayload(state, outcome);
+    if (payload && state.ownerUserId) {
+      const { fanOutWebhookEventToSubscriptions } = await import('../../webhooks/dispatch');
+      await fanOutWebhookEventToSubscriptions({
+        ownerUserId: state.ownerUserId,
+        event,
+        data: payload,
+        sourceId: state.graphId,
+      });
+    }
+    if (!state.webhookUrl || !state.webhookSecret) return;
     const recordId = `outbox:graph:${state.graphId}:${event}`;
     const outboxKey = this.graphKeys(state.graphId).webhookOutbox;
     const raw = await this.redisClient.hget(outboxKey, recordId);
     if (!raw) return;
-    const payload = graphWebhookPayload(state, outcome);
     if (payload) {
       let existing: Record<string, unknown> | null = null;
       try {
@@ -1054,4 +1064,24 @@ function recordedFailureEnd(graphId: string, raw: readonly unknown[], error: str
   }
   if (raw[1] === 'completed') return { outcome: { status: 'completed' }, reservation: reservationEnd(graphId, raw[4]) };
   return undefined;
+}
+
+async function fanOutGraphCreatedSubscriptions(meta: GraphMetadata, graphId: string, createdAt: number): Promise<void> {
+  if (!meta.ownerUserId) return;
+  const { fanOutWebhookEventToSubscriptions } = await import('../../webhooks/dispatch');
+  await fanOutWebhookEventToSubscriptions({
+    ownerUserId: meta.ownerUserId,
+    event: 'job.created',
+    data: {
+      jobId: graphId,
+      graphId,
+      status: 'running',
+      createdAt,
+      ...(meta.sourceFormat ? { sourceFormat: meta.sourceFormat } : {}),
+      ...(meta.targetFormat ? { targetFormat: meta.targetFormat } : {}),
+      ...(meta.originalFilename ? { originalFilename: meta.originalFilename } : {}),
+      ...(meta.tag ? { tag: meta.tag } : {}),
+    },
+    sourceId: graphId,
+  });
 }

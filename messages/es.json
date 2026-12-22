@@ -797,6 +797,50 @@
         "submit": "Rotar secreto de webhook",
         "failed": "No se pudo rotar el secreto de webhook.",
         "networkError": "Se perdió la conexión al rotar el secreto de webhook."
+      },
+      "subscriptions": {
+        "heading": "Suscripciones de webhook",
+        "intro": "Endpoints de cuenta que reciben eventos seleccionados con una carga firmada.",
+        "add": "Añadir suscripción",
+        "creating": "Creando...",
+        "empty": "Aún no hay suscripciones de webhook.",
+        "urlLabel": "URL del endpoint",
+        "urlPlaceholder": "https://example.com/webhook",
+        "eventsLabel": "Eventos",
+        "eventsHint": "Eventos separados por comas, comodines como job.* o * para todos.",
+        "createdHeading": "Suscripción de webhook creada",
+        "secretOnce": "Copia este secreto de firma ahora. Solo se muestra una vez.",
+        "dismissSecret": "Cerrar notificación de webhook",
+        "secretFieldLabel": "Secreto de firma del webhook",
+        "copySecret": "Copiar secreto",
+        "copied": "Copiado",
+        "columns": {
+          "url": "Endpoint",
+          "events": "Eventos",
+          "status": "Estado",
+          "actions": "Acciones"
+        },
+        "active": "Activa",
+        "paused": "Pausada",
+        "pauseLabel": "Pausar suscripción {url}",
+        "resumeLabel": "Reanudar suscripción {url}",
+        "test": "Enviar prueba",
+        "testLabel": "Enviar entrega de prueba a {url}",
+        "deleteLabel": "Eliminar suscripción {url}"
+      },
+      "deliveries": {
+        "heading": "Registro de entregas",
+        "intro": "Intentos recientes de entrega de webhooks de esta cuenta, del más nuevo al más antiguo.",
+        "empty": "Aún no hay entregas de webhooks.",
+        "columns": {
+          "event": "Evento",
+          "url": "Endpoint",
+          "status": "Estado",
+          "attempts": "Intentos",
+          "time": "Hora"
+        },
+        "delivered": "Entregado",
+        "failed": "Fallido"
       }
     },
     "automation": {

@@ -2,9 +2,12 @@ import React, { useState } from 'react';
 import { useFormatter, useTranslations } from '#intl';
 import { Eye, Inbox, Loader2, Play, RefreshCw, Trash2, X } from 'lucide-react';
 import type { ApiKey, WebhookDlqEntry } from '@/lib/api-keys/types';
+import type { PublicWebhookSubscriptionRecord, WebhookDeliveryLogEntry } from '@/lib/webhooks/types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DlqPayloadDialog } from './DlqPayloadDialog';
+import { WebhookDeliveriesSection } from './WebhookDeliveriesSection';
 import { WebhookSecretRotateCard } from './WebhookSecretRotateCard';
+import { WebhookSubscriptionsSection, type CreatedWebhookSecret } from './WebhookSubscriptionsSection';
 
 interface WebhooksPanelProps {
   entries: WebhookDlqEntry[];
@@ -13,6 +16,18 @@ interface WebhooksPanelProps {
   replayingId: string | null;
   feedback: string | null;
   inspectingEntry: WebhookDlqEntry | null;
+  subscriptions?: readonly PublicWebhookSubscriptionRecord[];
+  deliveries?: readonly WebhookDeliveryLogEntry[];
+  creatingSubscription?: boolean;
+  busySubscriptionIds?: readonly string[];
+  subscriptionFeedback?: string | null;
+  createdSecret?: CreatedWebhookSecret | null;
+  onCreateSubscription?: (input: { url: string; events: string[] }) => Promise<boolean>;
+  onToggleSubscription?: (id: string, paused: boolean) => void;
+  onTestSubscription?: (id: string) => void;
+  onDeleteSubscription?: (id: string) => void;
+  onDismissSubscriptionFeedback?: () => void;
+  onDismissCreatedSecret?: () => void;
   onRefresh: () => void;
   onClearAll: () => void;
   onDismissFeedback: () => void;
@@ -28,6 +43,18 @@ export function WebhooksPanel({
   replayingId,
   feedback,
   inspectingEntry,
+  subscriptions = [],
+  deliveries = [],
+  creatingSubscription = false,
+  busySubscriptionIds = [],
+  subscriptionFeedback = null,
+  createdSecret = null,
+  onCreateSubscription,
+  onToggleSubscription,
+  onTestSubscription,
+  onDeleteSubscription,
+  onDismissSubscriptionFeedback,
+  onDismissCreatedSecret,
   onRefresh,
   onClearAll,
   onDismissFeedback,
@@ -48,6 +75,20 @@ export function WebhooksPanel({
       aria-labelledby="dashboard-tab-dlq"
       className="space-y-6"
     >
+      <WebhookSubscriptionsSection
+        subscriptions={subscriptions}
+        creating={creatingSubscription}
+        busyIds={busySubscriptionIds}
+        feedback={subscriptionFeedback}
+        createdSecret={createdSecret}
+        onCreate={onCreateSubscription}
+        onToggle={onToggleSubscription}
+        onTest={onTestSubscription}
+        onDelete={onDeleteSubscription}
+        onDismissFeedback={onDismissSubscriptionFeedback}
+        onDismissCreatedSecret={onDismissCreatedSecret}
+      />
+
       <div className="border-t border-rule pt-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
@@ -249,6 +290,8 @@ export function WebhooksPanel({
         }}
         onClose={closeConfirmation}
       />
+
+      <WebhookDeliveriesSection deliveries={deliveries} />
 
       <WebhookSecretRotateCard apiKeys={apiKeys} />
     </div>

@@ -174,19 +174,30 @@ function checkPreExpiryNotification(key: ApiKey): void {
     }
     key.lastExpiryNotifiedAt = Date.now();
     redisKeyStore.markKeyExpiryNotified(key.id, key.lastExpiryNotifiedAt);
+    const expiryPayload = {
+      keyId: key.id,
+      keyName: key.name,
+      prefix: key.prefix,
+      expiresAt: key.expiresAt,
+      daysRemaining: Math.max(1, Math.ceil(timeUntilExpiry / (24 * 60 * 60 * 1000))),
+    };
     webhookDispatcher.enqueueDelivery(
       key.webhookUrl,
       'key.expiring_soon',
-      {
-        keyId: key.id,
-        keyName: key.name,
-        prefix: key.prefix,
-        expiresAt: key.expiresAt,
-        daysRemaining: Math.max(1, Math.ceil(timeUntilExpiry / (24 * 60 * 60 * 1000))),
-      },
+      expiryPayload,
       key.webhookSecret || '',
       { ownerUserId: key.userId, ownerKeyId: key.id }
     ).catch(() => {});
+    void import('../webhooks/dispatch')
+      .then(({ fanOutWebhookEventToSubscriptions }) =>
+        fanOutWebhookEventToSubscriptions({
+          ownerUserId: key.userId,
+          event: 'key.expiring_soon',
+          data: expiryPayload,
+          sourceId: `key:${key.id}`,
+        })
+      )
+      .catch(() => undefined);
   }
 }
 

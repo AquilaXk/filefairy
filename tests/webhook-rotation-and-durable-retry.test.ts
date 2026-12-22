@@ -95,20 +95,42 @@ describe('WP-12 Enterprise Webhooks: Rotating Secrets, Multi-Signature Headers &
   }
 
   // Independent differential oracle: computes HMAC independently in test without calling production code
+  function signingKey(secret: string): crypto.BinaryLike {
+    const trimmed = secret.trim();
+    if (trimmed.startsWith('whsec_')) {
+      const encoded = trimmed.slice('whsec_'.length);
+      if (encoded.length > 0 && encoded.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+        const decoded = Buffer.from(encoded, 'base64');
+        if (decoded.length >= 24 && decoded.length <= 64) return decoded;
+      }
+    }
+    return secret;
+  }
+
   function independentStandardHmac(deliveryId: string, timestamp: number, body: string, secret: string): string {
     const stringToSign = `${deliveryId}.${timestamp}.${body}`;
-    return crypto.createHmac('sha256', secret).update(stringToSign).digest('base64');
+    return crypto.createHmac('sha256', signingKey(secret)).update(stringToSign).digest('base64');
   }
 
   function independentLegacyHmac(timestamp: number, body: string, secret: string): string {
     const stringToSign = `${timestamp}.${body}`;
-    return crypto.createHmac('sha256', secret).update(stringToSign).digest('hex');
+    return crypto.createHmac('sha256', signingKey(secret)).update(stringToSign).digest('hex');
   }
 
   describe('1. Envelope Encryption of Secrets (AES-256-GCM with WEBHOOK_SECRET_KEK)', () => {
     it('generates random enterprise webhook secrets prefixed with whsec_ and 64 hex chars', () => {
       const secret = generateWebhookSecret();
       expect(secret).toMatch(/^whsec_[a-f0-9]{64}$/);
+    });
+
+    it('signs a standard base64-encoded whsec_ secret with its decoded key bytes', () => {
+      const secret = `whsec_${Buffer.from('0123456789abcdef0123456789abcdef', 'utf8').toString('base64')}`;
+      const signature = WebhookDispatcher.signStandardPayload('msg_std', 1700000000, '{"ok":true}', secret);
+      const expected = crypto
+        .createHmac('sha256', Buffer.from('0123456789abcdef0123456789abcdef', 'utf8'))
+        .update('msg_std.1700000000.{"ok":true}')
+        .digest('base64');
+      expect(signature).toBe(`v1,${expected}`);
     });
 
     it('encrypts secret with AES-256-GCM envelope prefix enc:wh:v1:', () => {

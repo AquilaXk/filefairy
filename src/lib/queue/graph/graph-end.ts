@@ -180,23 +180,35 @@ async function orLogged<T>(graphId: string, failure: string, step: () => Promise
 /** Records the graph end webhook in the memory outbox and drains it; a cancel was asked for by the owner, so it is not announced. */
 async function notifyWebhook(state: GraphExecutionState, outcome: GraphOutcome): Promise<void> {
   if (outcome.status === 'cancelled') return;
-  const { webhookUrl, webhookSecret } = state;
-  if (!webhookUrl || !webhookSecret) return;
   const payload = graphWebhookPayload(state, outcome);
   if (!payload) return;
-  const record = buildGraphWebhookRecord({
-    graphId: state.graphId,
-    event: outcome.status === 'completed' ? 'graph.completed' : 'graph.failed',
-    targetUrl: webhookUrl,
-    payload,
-    secret: webhookSecret,
-    ownerUserId: state.ownerUserId,
-    ownerKeyId: state.webhookKeyId,
-    createdAt: state.finishedAt ?? Date.now(),
-  });
-  if (!record) return;
-  recordMemoryWebhookOutbox(record);
-  await drainMemoryWebhookOutbox();
+  const event = outcome.status === 'completed' ? 'graph.completed' : 'graph.failed';
+  const { webhookUrl, webhookSecret } = state;
+  if (webhookUrl && webhookSecret) {
+    const record = buildGraphWebhookRecord({
+      graphId: state.graphId,
+      event,
+      targetUrl: webhookUrl,
+      payload,
+      secret: webhookSecret,
+      ownerUserId: state.ownerUserId,
+      ownerKeyId: state.webhookKeyId,
+      createdAt: state.finishedAt ?? Date.now(),
+    });
+    if (record) {
+      recordMemoryWebhookOutbox(record);
+      await drainMemoryWebhookOutbox();
+    }
+  }
+  if (state.ownerUserId) {
+    const { fanOutWebhookEventToSubscriptions } = await import('../../webhooks/dispatch');
+    await fanOutWebhookEventToSubscriptions({
+      ownerUserId: state.ownerUserId,
+      event,
+      data: payload,
+      sourceId: state.graphId,
+    });
+  }
 }
 
 /**

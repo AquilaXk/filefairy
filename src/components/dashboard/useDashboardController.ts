@@ -406,13 +406,21 @@ export function useDashboardController(initial?: DashboardSnapshot) {
     api: keys.refresh,
     usage: keys.refresh,
     files: filesAndDlq.fetchUserFiles,
-    dlq: filesAndDlq.fetchDlqEntries,
+    dlq: async () => {
+      await Promise.all([filesAndDlq.fetchDlqEntries(), filesAndDlq.refreshWebhooks()]);
+    },
     automation: async () => undefined,
     integrations: async () => undefined,
     security: async () => undefined,
   };
-  const readersRef = useRef({ ...readers, all: [keys.refresh, filesAndDlq.fetchUserFiles, filesAndDlq.fetchDlqEntries] });
-  readersRef.current = { ...readers, all: [keys.refresh, filesAndDlq.fetchUserFiles, filesAndDlq.fetchDlqEntries] };
+  const readersRef = useRef({
+    ...readers,
+    all: [keys.refresh, filesAndDlq.fetchUserFiles, filesAndDlq.fetchDlqEntries, filesAndDlq.refreshWebhooks],
+  });
+  readersRef.current = {
+    ...readers,
+    all: [keys.refresh, filesAndDlq.fetchUserFiles, filesAndDlq.fetchDlqEntries, filesAndDlq.refreshWebhooks],
+  };
 
   const enabled = Boolean(user);
   const enabledRef = useRef(enabled);

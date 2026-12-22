@@ -797,6 +797,50 @@
         "submit": "웹훅 비밀 키 교체",
         "failed": "웹훅 비밀 키를 교체하지 못했습니다.",
         "networkError": "연결이 끊겨 웹훅 비밀 키를 교체하지 못했습니다."
+      },
+      "subscriptions": {
+        "heading": "웹훅 구독",
+        "intro": "선택한 이벤트를 서명된 페이로드로 받는 계정 단위 엔드포인트입니다.",
+        "add": "구독 추가",
+        "creating": "추가하는 중...",
+        "empty": "웹훅 구독이 없습니다.",
+        "urlLabel": "엔드포인트 URL",
+        "urlPlaceholder": "https://example.com/webhook",
+        "eventsLabel": "이벤트",
+        "eventsHint": "쉼표로 구분한 이벤트, job.* 같은 와일드카드, 전체는 *입니다.",
+        "createdHeading": "웹훅 구독을 만들었습니다",
+        "secretOnce": "지금 서명 비밀 키를 복사하세요. 이 화면을 닫으면 다시 볼 수 없습니다.",
+        "dismissSecret": "웹훅 알림 닫기",
+        "secretFieldLabel": "웹훅 서명 비밀 키",
+        "copySecret": "비밀 키 복사",
+        "copied": "복사됨",
+        "columns": {
+          "url": "엔드포인트",
+          "events": "이벤트",
+          "status": "상태",
+          "actions": "작업"
+        },
+        "active": "활성",
+        "paused": "일시 중지",
+        "pauseLabel": "구독 {url} 일시 중지",
+        "resumeLabel": "구독 {url} 다시 시작",
+        "test": "테스트 전송",
+        "testLabel": "{url} 테스트 전송",
+        "deleteLabel": "구독 {url} 삭제"
+      },
+      "deliveries": {
+        "heading": "전달 로그",
+        "intro": "이 계정의 최근 웹훅 전달 시도를 최신순으로 보여줍니다.",
+        "empty": "웹훅 전달 기록이 없습니다.",
+        "columns": {
+          "event": "이벤트",
+          "url": "엔드포인트",
+          "status": "상태",
+          "attempts": "시도",
+          "time": "시각"
+        },
+        "delivered": "전달됨",
+        "failed": "실패"
       }
     },
     "automation": {
