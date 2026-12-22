@@ -28,6 +28,7 @@ export const PAGE_NAMESPACES = {
   pricing: [...CHROME, 'billing', 'errors'],
   legal: [...CHROME],
   notFound: [...CHROME, 'notFound'],
+  status: [...CHROME, 'statusPage'],
 } as const satisfies Record<string, readonly Namespace[]>;
 
 export type ClientMessagesPage = keyof typeof PAGE_NAMESPACES;

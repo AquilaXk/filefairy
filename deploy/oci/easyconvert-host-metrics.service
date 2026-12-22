@@ -1,0 +1,18 @@
+# Writes the host disk usage metric file read by the monitoring textfile collector (docs/operations/alerts.md).
+# Started by easyconvert-host-metrics.timer every minute. Install:
+#   sudo install -m 0755 deploy/oci/host-metrics.sh /opt/easyconvert/bin/host-metrics.sh
+#   sudo install -m 0644 deploy/oci/easyconvert-host-metrics.service deploy/oci/easyconvert-host-metrics.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now easyconvert-host-metrics.timer
+[Unit]
+Description=EasyConvert host disk metrics
+
+[Service]
+Type=oneshot
+UMask=0022
+ExecStart=/opt/easyconvert/bin/host-metrics.sh
+TimeoutStartSec=30s
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/filefairy-data/easyconvert/redis-backup-metrics

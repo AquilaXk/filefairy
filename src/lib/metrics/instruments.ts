@@ -3,6 +3,7 @@ import {
   AUTH_MAIL_BUDGET_LEVELS,
   BILLING_RESULTS,
   BILLING_SOURCES,
+  CLIENT_ERROR_KINDS,
   FAMILIES,
   OUTCOMES,
   QUEUE_DEPTH_STATES,
@@ -13,6 +14,7 @@ import {
   type AuthMailBudgetLevel,
   type BillingResult,
   type BillingSource,
+  type ClientErrorKind,
   type Family,
   type Outcome,
   type QueueDepthState,
@@ -45,6 +47,10 @@ export interface Instruments {
   readonly sandboxSpawnFailures: Counter<'reason'>;
   readonly billingEvents: Counter<'source' | 'result'>;
   readonly authMailBudgetEvents: Counter<'level'>;
+  readonly clientErrors: Counter<'kind'>;
+  readonly redisUp: Gauge;
+  readonly redisUsedMemoryBytes: Gauge;
+  readonly redisMaxmemoryBytes: Gauge;
 }
 
 function createInstruments(): Instruments {
@@ -119,6 +125,27 @@ function createInstruments(): Instruments {
       registers: [registry],
     }),
     authMailBudgetEvents,
+    clientErrors: new Counter({
+      name: 'easyconvert_client_errors_total',
+      help: 'Accepted browser crash reports, by kind (error, unhandledrejection, boundary).',
+      labelNames: ['kind'] as const,
+      registers: [registry],
+    }),
+    redisUp: new Gauge({
+      name: 'easyconvert_redis_up',
+      help: 'Whether the process answered PING from the configured Redis when scraped (1) or not (0).',
+      registers: [registry],
+    }),
+    redisUsedMemoryBytes: new Gauge({
+      name: 'easyconvert_redis_used_memory_bytes',
+      help: 'used_memory of the configured Redis in bytes when scraped.',
+      registers: [registry],
+    }),
+    redisMaxmemoryBytes: new Gauge({
+      name: 'easyconvert_redis_maxmemory_bytes',
+      help: 'maxmemory of the configured Redis in bytes when scraped; 0 means unlimited.',
+      registers: [registry],
+    }),
   };
 }
 
@@ -171,6 +198,26 @@ export function observeAuthMailBudgetEvent(level: AuthMailBudgetLevel): void {
   try {
     instruments().authMailBudgetEvents.inc({ level: onList(AUTH_MAIL_BUDGET_LEVELS, level, 'warn') });
   } catch {}
+}
+
+/** Counts one accepted browser crash report by its closed kind. */
+export function observeClientError(kind: string): void {
+  try {
+    instruments().clientErrors.inc({ kind: onList<ClientErrorKind>(CLIENT_ERROR_KINDS, kind, 'error') });
+  } catch {}
+}
+
+/** Records the Redis reachability and memory reading of a scrape; a failed reading drops the memory gauges so no old value stays. */
+export function setRedisHealth(up: boolean, usedMemoryBytes = 0, maxmemoryBytes = 0): void {
+  const { redisUp, redisUsedMemoryBytes, redisMaxmemoryBytes } = instruments();
+  redisUp.set(up ? 1 : 0);
+  if (!up) {
+    redisUsedMemoryBytes.reset();
+    redisMaxmemoryBytes.reset();
+    return;
+  }
+  redisUsedMemoryBytes.set(Math.max(0, Number.isFinite(usedMemoryBytes) ? usedMemoryBytes : 0));
+  redisMaxmemoryBytes.set(Math.max(0, Number.isFinite(maxmemoryBytes) ? maxmemoryBytes : 0));
 }
 
 /** Sets the gauges of one queue from a reading. */

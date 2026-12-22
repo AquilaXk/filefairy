@@ -5,9 +5,11 @@ For whoever is on call. There is one maintainer (the operator) and QA, who decid
 | You see | Go to |
 | --- | --- |
 | The site is down, or the Uptime workflow failed | [incidents.md](incidents.md), then [Deploy and roll back](#deploy-and-roll-back) below |
-| An alert fired | [alerts.md](alerts.md): [error budget burn](alerts.md#alert-error-budget-burn), [queue age](alerts.md#alert-queue-age), [worker restarts](alerts.md#alert-worker-restarts), [Redis backup failed](alerts.md#alert-redis-backup-failed), [off-host backup stale](alerts.md#alert-redis-backup-stale) |
+| An alert fired | [alerts.md](alerts.md): [error budget burn](alerts.md#alert-error-budget-burn), [queue age](alerts.md#alert-queue-age), [worker restarts](alerts.md#alert-worker-restarts), [Redis backup failed](alerts.md#alert-redis-backup-failed), [off-host backup stale](alerts.md#alert-redis-backup-stale), [web down](alerts.md#alert-web-down), [web restarts](alerts.md#alert-web-restarts), [Redis down](alerts.md#alert-redis-down), [Redis memory high](alerts.md#alert-redis-memory-high), [host disk high](alerts.md#alert-host-disk), [browser crash spike](alerts.md#alert-client-error-spike) |
+| Someone asks whether the service is up | The public page [`/status`](status-page.md) and the Uptime workflow run history |
 | Redis lost data, or must be restored | [backup-and-restore.md](backup-and-restore.md#restore) |
 | An account deletion request arrived | [backup-and-restore.md](backup-and-restore.md#account-deletion-and-backups) |
+| You want to deploy without a 502 gap | [zero-downtime-deploy.md](zero-downtime-deploy.md) |
 
 ## Your shell on the host
 
@@ -54,5 +56,7 @@ There is none. Uploads, results and scratch live on the capped scratch file syst
 | [backup-and-restore.md](backup-and-restore.md) | Redis persistence, backup schedule and retention, restore, the restore drills |
 | [incidents.md](incidents.md) | Severity levels, who acts, how users are told |
 | [alerts.md](alerts.md) | One entry per alert of [slo.md](../slo.md) |
+| [status-page.md](status-page.md) | The public `/status` page and the outside probe that complements it |
+| [zero-downtime-deploy.md](zero-downtime-deploy.md) | Blue/green web and rolling worker drain design and host script |
 | [deploy-oci.md](../deploy-oci.md) | Host setup, deploy, rollback, reconcile, account deletion |
 | [slo.md](../slo.md) | The metrics and the objectives |

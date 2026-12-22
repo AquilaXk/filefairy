@@ -1773,6 +1773,10 @@
     "jobBuilder": {
       "title": "Job Builder | FileFairy",
       "description": "Build multi-step conversion task graphs interactively and export cURL, TypeScript, Python, or CLI code."
+    },
+    "status": {
+      "title": "Service status | FileFairy",
+      "description": "Current availability of FileFairy conversions, the website and file storage."
     }
   },
   "jobBuilder": {
@@ -2393,6 +2397,25 @@
       }
     }
   },
+  "statusPage": {
+    "title": "Service status",
+    "intro": "Current availability of the website, conversions and file storage.",
+    "state": {
+      "operational": "All systems operational",
+      "degraded": "Some features are degraded",
+      "unavailable": "Service unavailable"
+    },
+    "components": {
+      "website": "Website",
+      "conversions": "Conversions",
+      "storage": "File storage"
+    },
+    "componentState": {
+      "operational": "Operational",
+      "degraded": "Degraded",
+      "down": "Unavailable"
+    }
+  },
   "siteLinks": {
     "pdfConverter": "PDF Converter",
     "imageConverter": "Image Converter",
@@ -2446,7 +2469,8 @@
     "accessibility": "Accessibility",
     "contact": "Contact",
     "pricing": "Pricing",
-    "apiKeys": "API keys"
+    "apiKeys": "API keys",
+    "status": "Status"
   },
   "slugPages": {
     "info": {

@@ -20,7 +20,7 @@ export async function resolvePageLocale(params: LocaleParams): Promise<AppLocale
 /** A page's title and description from `meta.<page>`, with its canonical URL, hreflang alternates, and public social cards. */
 export async function localizedPageMetadata(
   params: LocaleParams,
-  page: 'home' | 'auth' | 'passwordReset' | 'emailVerification' | 'dashboard' | 'apiDocs' | 'pricing' | 'jobBuilder',
+  page: 'home' | 'auth' | 'passwordReset' | 'emailVerification' | 'dashboard' | 'apiDocs' | 'pricing' | 'jobBuilder' | 'status',
   pathname: string
 ): Promise<Metadata> {
   const locale = await resolvePageLocale(params);

@@ -1,0 +1,13 @@
+# Refreshes the host disk usage metric file every minute (docs/operations/alerts.md).
+# Install: sudo install -m 0644 deploy/oci/easyconvert-host-metrics.service deploy/oci/easyconvert-host-metrics.timer /etc/systemd/system/
+#          && sudo systemctl daemon-reload && sudo systemctl enable --now easyconvert-host-metrics.timer
+[Unit]
+Description=EasyConvert host disk metrics every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00 UTC
+AccuracySec=5s
+Unit=easyconvert-host-metrics.service
+
+[Install]
+WantedBy=timers.target

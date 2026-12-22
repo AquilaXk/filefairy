@@ -123,3 +123,79 @@ groups:
           summary: "No successful EasyConvert off-host Redis backup in the last 7 hours"
           description: "The newest successful encrypted off-host backup is older than 7 hours (the 6-hour schedule missed or failing) or its timestamp is missing, so there is no recent copy if the host fails."
           runbook: docs/operations/alerts.md#alert-redis-backup-stale
+
+      - alert: EasyConvertWebDown
+        expr: |
+          up{job="easyconvert-web"} == 0
+          or
+          absent(up{job="easyconvert-web"})
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "EasyConvert web target is down or absent"
+          description: "Prometheus cannot scrape easyconvert-web (up is 0) or the target is missing from the scrape configuration, so the public site or its internal metrics listener is not serving."
+          runbook: docs/operations/alerts.md#alert-web-down
+
+      - alert: EasyConvertWebRestarts
+        expr: |
+          changes(process_start_time_seconds{job="easyconvert-web"}[15m]) >= 3
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "EasyConvert web restarted 3 or more times in 15 minutes"
+          description: "A web process restarted at least 3 times within 15 minutes (process_start_time_seconds changes >= 3), which is a crash loop or a host that keeps recycling the container."
+          runbook: docs/operations/alerts.md#alert-web-restarts
+
+      - alert: EasyConvertRedisDown
+        expr: |
+          min(easyconvert_redis_up{job=~"easyconvert-web|easyconvert-worker"}) == 0
+          or
+          absent(easyconvert_redis_up{job=~"easyconvert-web|easyconvert-worker"})
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "EasyConvert Redis is unreachable"
+          description: "A web or worker process could not answer PING from Redis (easyconvert_redis_up is 0) or the metric is absent, so uploads, sessions, quotas and queued jobs cannot be served."
+          runbook: docs/operations/alerts.md#alert-redis-down
+
+      - alert: EasyConvertRedisMemoryHigh
+        expr: |
+          (
+            max(easyconvert_redis_used_memory_bytes{job=~"easyconvert-web|easyconvert-worker"})
+            /
+            clamp_min(max(easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}), 1)
+          ) > 0.85
+          and
+          max(easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}) > 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "EasyConvert Redis memory is above 85 percent of maxmemory"
+          description: "used_memory of Redis stayed above 85 percent of maxmemory for 5 minutes. Redis uses noeviction, so writes fail once it is full."
+          runbook: docs/operations/alerts.md#alert-redis-memory-high
+
+      - alert: EasyConvertHostDiskHigh
+        expr: |
+          max by (mount) (easyconvert_host_disk_used_percent) >= 90
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "EasyConvert host disk {{ $labels.mount }} is at least 90 percent full"
+          description: "The boot volume or the capped scratch file system stayed at 90 percent or more for 5 minutes; the scratch refuses work above 95 percent and a full data volume stops Redis backups and the worker."
+          runbook: docs/operations/alerts.md#alert-host-disk
+
+      - alert: EasyConvertClientErrorSpike
+        expr: |
+          sum by (kind) (increase(easyconvert_client_errors_total[15m])) >= 10
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "EasyConvert client crash reports spiked for kind {{ $labels.kind }}"
+          description: "At least 10 accepted browser crash reports of one kind arrived in 15 minutes and stayed above that rate for 5 minutes, pointing at a broken page or release."
+          runbook: docs/operations/alerts.md#alert-client-error-spike

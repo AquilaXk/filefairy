@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CATEGORY_ORDER } from '../src/lib/registry';
 import { FAMILIES, OUTCOMES, onList, outcomeOfStatus } from '../src/lib/metrics/labels';
 import { familyOfFormat } from '../src/lib/metrics/families';
-import { observeJob, observeRequest, observeSandboxSpawnFailure, setQueueGauges } from '../src/lib/metrics/instruments';
+import { observeClientError, observeJob, observeRequest, observeSandboxSpawnFailure, setQueueGauges } from '../src/lib/metrics/instruments';
 import { allSamples, resetMetrics } from './helpers/metrics-readings';
 
 /**
@@ -59,12 +59,13 @@ describe('a value that is not on a list never reaches a label', () => {
       observeRequest(hostile, hostile as never, hostile as never, 5);
       observeJob(hostile as never, hostile as never, 5);
       observeSandboxSpawnFailure(hostile as never);
+      observeClientError(hostile);
       setQueueGauges(hostile as never, { waiting: 1, active: 0, delayed: 0 }, 0);
     }
     const samples = (await allSamples()).filter((sample) => sample.metricName.startsWith('easyconvert_'));
     expect(samples.length).toBeGreaterThan(0);
     const values = new Set(samples.flatMap((sample) => Object.entries(sample.labels).filter(([name]) => name !== 'le').map(([, value]) => value)));
     for (const hostile of HOSTILE) expect(values).not.toContain(hostile);
-    expect([...values].sort()).toEqual(['active', 'default', 'delayed', 'failed', 'other', 'spawn_error', 'unknown', 'waiting'].sort());
+    expect([...values].sort()).toEqual(['active', 'default', 'delayed', 'error', 'failed', 'other', 'spawn_error', 'unknown', 'waiting'].sort());
   });
 });

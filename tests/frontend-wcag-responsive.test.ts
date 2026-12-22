@@ -22,6 +22,7 @@ import ConverterPageView from '../src/components/pages/ConverterPageView';
 import AuthPage from '../src/components/pages/AuthPageView';
 import { resolveOAuthErrorKey } from '../src/components/auth/AuthForms';
 import ApiDocsPage from '../src/components/pages/ApiDocsPageView';
+import StatusPageView from '../src/components/pages/StatusPageView';
 import { API_DOC_TOPICS, apiDocsHref } from '../src/components/api-docs/topics';
 import { writeClipboardText } from '../src/hooks/useCopyFeedback';
 import OptionsModal from '../src/components/OptionsModal';
@@ -420,6 +421,20 @@ describe('Frontend Registry Truth, Domain Workbench & WCAG 2.1 AA Verification',
       { name: '/accessibility', dom: render(ConverterPageView, { parsed: parsedSlug('accessibility'), dailyLimit: ANONYMOUS_DAILY_CREDITS }) },
       { name: '/contact', dom: render(ConverterPageView, { parsed: parsedSlug('contact'), dailyLimit: ANONYMOUS_DAILY_CREDITS }) },
       { name: '/auth', dom: render(AuthPage, { googleEnabled: true, passwordResetEnabled: true }) },
+      {
+        name: '/status',
+        dom: render(StatusPageView, {
+          status: {
+            state: 'operational',
+            components: [
+              { id: 'website', state: 'operational' },
+              { id: 'conversions', state: 'operational' },
+              { id: 'storage', state: 'operational' },
+            ],
+            checkedAt: '2026-12-22T00:00:00.000Z',
+          },
+        }),
+      },
       ...API_DOC_TOPICS.map((topic) => ({ name: apiDocsHref(topic.slug), dom: render(ApiDocsPage, { topic: topic.slug }) })),
     ];
 

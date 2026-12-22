@@ -1,6 +1,6 @@
 # Alert runbook
 
-One entry for each alert rule in [`deploy/oci/prometheus-alerts.yml`](../../deploy/oci/prometheus-alerts.yml) that [slo.md](../slo.md) names: the burn of the error budget ([`EasyConvertErrorBudgetBurn`](#alert-error-budget-burn)), the age of the queue ([`EasyConvertQueueAgeHigh`](#alert-queue-age)), the restarts of the worker ([`EasyConvertWorkerRestarts`](#alert-worker-restarts)), a subscription that no account holds ([`EasyConvertBillingUnmatched`](#alert-billing-unmatched)), the daily authentication mail budget warning ([`EasyConvertAuthMailBudgetWarning`](#alert-auth-mail-budget-warn)) and cap ([`EasyConvertAuthMailBudgetReached`](#alert-auth-mail-budget)), a failed Redis backup run ([`EasyConvertRedisBackupFailed`](#alert-redis-backup-failed)), and no successful off-host Redis backup in the last 7 hours ([`EasyConvertRedisBackupStale`](#alert-redis-backup-stale)). Each rule in `deploy/oci/prometheus-alerts.yml` links to the anchor of its entry below, and the entries are also what to follow when you see the same symptom by hand. The thresholds (how fast a burn, how many seconds of age, how many restarts) are set with the rules in `deploy/oci/prometheus-alerts.yml`, not here; every entry starts from "the alert fired" or "you saw this".
+One entry for each alert rule in [`deploy/oci/prometheus-alerts.yml`](../../deploy/oci/prometheus-alerts.yml) that [slo.md](../slo.md) names: the burn of the error budget ([`EasyConvertErrorBudgetBurn`](#alert-error-budget-burn)), the age of the queue ([`EasyConvertQueueAgeHigh`](#alert-queue-age)), the restarts of the worker ([`EasyConvertWorkerRestarts`](#alert-worker-restarts)), a subscription that no account holds ([`EasyConvertBillingUnmatched`](#alert-billing-unmatched)), the daily authentication mail budget warning ([`EasyConvertAuthMailBudgetWarning`](#alert-auth-mail-budget-warn)) and cap ([`EasyConvertAuthMailBudgetReached`](#alert-auth-mail-budget)), a failed Redis backup run ([`EasyConvertRedisBackupFailed`](#alert-redis-backup-failed)), no successful off-host Redis backup in the last 7 hours ([`EasyConvertRedisBackupStale`](#alert-redis-backup-stale)), the web target down ([`EasyConvertWebDown`](#alert-web-down)) or restarting ([`EasyConvertWebRestarts`](#alert-web-restarts)), Redis unreachable ([`EasyConvertRedisDown`](#alert-redis-down)) or above 85 percent of its memory cap ([`EasyConvertRedisMemoryHigh`](#alert-redis-memory-high)), a host disk at 90 percent ([`EasyConvertHostDiskHigh`](#alert-host-disk)), and a spike of browser crash reports ([`EasyConvertClientErrorSpike`](#alert-client-error-spike)). Each rule in `deploy/oci/prometheus-alerts.yml` links to the anchor of its entry below, and the entries are also what to follow when you see the same symptom by hand. The thresholds (how fast a burn, how many seconds of age, how many restarts) are set with the rules in `deploy/oci/prometheus-alerts.yml`, not here; every entry starts from "the alert fired" or "you saw this".
 
 Commands use the shell function `C` of the [README](README.md#your-shell-on-the-host). Each entry ends with how to know it is over. For the incident levels and who is told, see [incidents.md](incidents.md).
 
@@ -197,3 +197,153 @@ Never edit the subscription keys in Redis by hand: the record, its index and the
 | Timer disabled or unit missing | Follow the [install steps](backup-and-restore.md#install-once-on-the-host) and enable the timer |
 
 **Over when.** A successful backup has written a fresh encrypted object and a new timestamp within the last 7 hours, `easyconvert_redis_backup_last_success_timestamp_seconds{target="offhost"}` is younger than 7 hours, and the alert resolves.
+
+<a id="alert-web-down"></a>
+## Alert: web target down
+
+**Anchor for the alert:** `docs/operations/alerts.md#alert-web-down`.
+
+**Means.** Prometheus cannot scrape the web process (`up{job="easyconvert-web"}` is 0) or the target is absent from its configuration. The public site, its readiness route or its internal metrics listener is not answering. Level: SEV1 when the public readiness route is also down; SEV2 when only the metrics listener or one target is affected.
+
+**Check.**
+
+1. Is the container running? `C ps web`, then `docker inspect --format 'restarts={{.RestartCount}} oomkilled={{.State.OOMKilled}} exit={{.State.ExitCode}}' $(C ps -q web)`.
+2. Why it stopped: `C logs --no-color --tail 200 web`; a stack trace is a crash, `OOMKilled=true` is a job above the container memory limit, and a full disk or Redis error is named in the log.
+3. Is the public route answering? `curl -s http://127.0.0.1:8090/api/health` and the same through the host nginx; if the loopback answers but the public site does not, check the host nginx site and the origin certificate.
+4. Did a deploy just change it? `readlink /opt/easyconvert/current`.
+
+**Do.**
+
+| Cause | Action |
+| --- | --- |
+| Started right after a deploy | Roll back |
+| `OOMKilled=true` | Find the request or job in the log; roll back if it started with a deploy, otherwise keep the log and open a bug |
+| Redis down or refusing connections | [Redis checks](#redis-checks) |
+| Disk full | [Host disk high](#alert-host-disk) |
+| Crash with a stack trace | Keep the log, roll back when a release triggered it, otherwise open a bug |
+
+**Over when.** `up{job="easyconvert-web"}` is 1, `C ps web` shows the container up, `/api/health` answers 200 through the loopback and the public site, and a small conversion through the API completes.
+
+<a id="alert-web-restarts"></a>
+## Alert: web restarts
+
+**Anchor for the alert:** `docs/operations/alerts.md#alert-web-restarts`.
+
+**Means.** `changes(process_start_time_seconds{job="easyconvert-web"}[15m])` is at least 3: the web process is a crash loop or the host recycles its container. Level: SEV1 while the site is unreachable, SEV2 when it recovers between restarts.
+
+**Check.**
+
+1. State and count with `docker inspect` as in the web down check.
+2. `C logs --no-color --tail 200 web` for the reason; an OOM kill, a bad env value or an unreachable Redis is named there.
+3. `free -m`, `df -h /var/lib/filefairy-data`, and `C ps` for the sibling containers.
+4. `readlink /opt/easyconvert/current` to see whether a deploy started it.
+
+**Do.**
+
+| Cause | Action |
+| --- | --- |
+| Right after a deploy | Roll back |
+| `OOMKilled=true` | Keep the log, roll back if it started with a deploy; open a bug otherwise |
+| Redis or disk failure | [Redis checks](#redis-checks) or [Host disk high](#alert-host-disk) |
+| Bad env value or sandbox refusal at start | Report it to QA; never edit `current/.env` by hand |
+
+**Over when.** The `Up` time is more than 30 minutes, `RestartCount` stopped rising and `/api/health` answers 200.
+
+<a id="alert-redis-down"></a>
+## Alert: Redis unreachable
+
+**Anchor for the alert:** `docs/operations/alerts.md#alert-redis-down`.
+
+**Means.** `min(easyconvert_redis_up{job=~"easyconvert-web|easyconvert-worker"}) == 0` or the metric is absent: at least one web or worker process could not answer `PING` from the configured Redis when scraped. Uploads, sessions, quota counters and jobs fail or answer 503 `quota store offline`. Level: SEV1 when both processes report 0 or the public readiness route is 503; SEV2 for one process while the other works.
+
+**Check.**
+
+1. `C ps redis`; `C logs --no-color --tail 100 redis`; `C exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli INFO memory'` for `used_memory`, `maxmemory` and `loading`.
+2. `C exec -T web node -e "fetch('http://127.0.0.1:9464/metrics').then(r=>r.text()).then(t=>t.split('\n').filter(l=>l.includes('redis_up')).join('\n'))"`.
+3. Edit the web and worker logs for `ECONNREFUSED`, `NOAUTH`, `OOM` or a password mismatch. Never print the password or a Redis URL.
+
+**Do.**
+
+| Cause | Action |
+| --- | --- |
+| Container down or restarting | `C ps redis`, fix the cause the log names; a corrupt append-only file needs [Restore](backup-and-restore.md#restore) |
+| Memory full (noeviction) | [Redis memory high](#alert-redis-memory-high); a Redis full of leaked keys is a bug to report with `INFO keyspace` |
+| Wrong or missing password after a secret change | Ask QA and deploy the correct env secret; never edit the running container |
+| Host disk full | [Host disk high](#alert-host-disk) |
+
+**Over when.** Both jobs report `easyconvert_redis_up 1`, `PING` answers `PONG`, `/api/health` answers 200 and a queued job completes.
+
+<a id="alert-redis-memory-high"></a>
+## Alert: Redis memory high
+
+**Anchor for the alert:** `docs/operations/alerts.md#alert-redis-memory-high`.
+
+**Means.** `used_memory` stayed above 85 percent of `maxmemory` (256 MB at the launch budget) for 5 minutes. Redis runs with `noeviction`: once full, every write is refused, including sign-ups, quota changes and new jobs. The memory gauge is read from `INFO memory` by each scraping process. Level: SEV2; SEV1 once Redis refuses writes (`OOM command not allowed`).
+
+**Check.**
+
+1. `C exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli INFO memory'` and `INFO keyspace`.
+2. Which key families grew: `C exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --scan --count 200 | cut -d: -f1-2 | sort | uniq -c | sort -rn | head'` (names only; do not print secret values).
+3. `C logs --no-color --since 1h web worker | grep -i 'rate\|quota\|queue\|error'` for a traffic spike or a leak.
+
+**Do.**
+
+| Cause | Action |
+| --- | --- |
+| A burst of queued jobs or traffic | Let the queue drain, watch `easyconvert_queue_jobs`; do not delete jobs from Redis by hand |
+| Append-only rewrite in progress | Wait for `aof_rewrite_in_progress:0`; memory returns to normal |
+| Growth from a leak or an abusive client | Keep the keyspace evidence, report to QA; block or raise the limit only with QA's decision |
+| A larger host budget is needed | QA changes `EASYCONVERT_BUDGET_MEMORY_GB` and redeploys; the derived `maxmemory` scales with it |
+
+**Over when.** `easyconvert_redis_used_memory_bytes / easyconvert_redis_maxmemory_bytes` is below 0.80 for 5 minutes and Redis answers writes.
+
+<a id="alert-host-disk"></a>
+## Alert: host disk high
+
+**Anchor for the alert:** `docs/operations/alerts.md#alert-host-disk`.
+
+**Means.** `df` on the boot volume (`/`) or the capped scratch mount (`EASYCONVERT_SCRATCH_DIR`) stayed at 90 percent or more for 5 minutes, from the minute textfile written by `deploy/oci/host-metrics.sh` (`easyconvert_host_disk_used_percent{mount}`). Above 95 percent the application refuses uploads and conversions with 503 `Retry-After`; a full data volume also stops Redis backups, logs and container starts. Level: SEV2 at 90 percent; SEV1 at 95 percent or when the disk is full.
+
+**Check.**
+
+1. `df -h / /var/lib/filefairy-data; /opt/easyconvert/bin/deploy.sh guard`.
+2. Which mount is high: the scratch mount holds only in-flight files and results; the root volume holds images, logs, `.env` files and Redis copies.
+3. Scratch: `C exec -T worker sh -c 'du -sh /shared/storage/* /tmp/* 2>/dev/null | sort -h | tail'`; the application deletes delivered results first and runs the sweep hourly. `sudo /opt/easyconvert/bin/deploy.sh sweep` clears stale entries.
+4. Root: `sudo du -xh --max-depth=2 /var/lib /var/log /opt/easyconvert 2>/dev/null | sort -h | tail`; check `/var/log/nginx/easyconvert-edge.log` and old releases under `/opt/easyconvert/releases` (only two are kept).
+
+**Do.**
+
+| Cause | Action |
+| --- | --- |
+| Scratch nearly full | Wait for retention to delete results, or run `deploy.sh sweep`; never remove a live job directory by hand |
+| Stuck staging directory | Name it in a bug report and remove only an entry older than two hours that no job references |
+| Old release or image | `deploy.sh` keeps two releases; `reconcile` or a deploy prunes unused images of this stack only |
+| Log growth | Check the distribution rotation of nginx logs; do not add a second logrotate stanza |
+| Root volume full for another reason | Free space only through QA; never delete Redis data or another service's files |
+
+**Over when.** `easyconvert_host_disk_used_percent` is below 85 for every mount, `deploy.sh guard` passes and a conversion succeeds.
+
+<a id="alert-client-error-spike"></a>
+## Alert: browser crash report spike
+
+**Anchor for the alert:** `docs/operations/alerts.md#alert-client-error-spike`.
+
+**Means.** `easyconvert_client_errors_total{kind}` counted at least 10 accepted reports of one kind (page `error`, `unhandledrejection` or error `boundary`) in 15 minutes for 5 minutes. The route `/api/client-errors` sanitises each report before logging it and never stores a file name, address, token or page content. Level: SEV2; SEV1 when the whole converter cannot be used.
+
+**Check.**
+
+1. `C logs --no-color --since 1h web | grep '\[client-error\]' | tail -n 50` shows the kind, error name, scrubbed message, `frames` and `path` of each report.
+2. Are the reports from one release (`release`) or one page (`path`)? `readlink /opt/easyconvert/current` and the deploy time tell whether a release introduced it.
+3. Is the page failing for you? Open the reported page on the public site and try a small conversion; check the browser console for the same error.
+4. Check `/api/health` and the web logs for a server-side fault behind it.
+
+**Do.**
+
+| Cause | Action |
+| --- | --- |
+| Started right after a deploy | Roll back |
+| One page or one format pair after a change | Report to QA with the log line, path and release; do not include file names from users |
+| A third-party script or browser extension | Confirm it is not in the site's frames (`/other`) and report; the report count is only the site's own scripts |
+| Flood of reports from a client | The route rate-limits by address; keep the log lines and report abuse |
+
+**Over when.** `sum by (kind) (increase(easyconvert_client_errors_total[15m]))` is below the threshold for 15 minutes and the reported page works in a browser.

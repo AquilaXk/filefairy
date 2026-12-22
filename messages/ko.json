@@ -1773,6 +1773,10 @@
     "jobBuilder": {
       "title": "작업 구성기 | FileFairy",
       "description": "가져오기, 변환, 처리, 내보내기 단계를 조합해 API 작업 JSON과 코드 예시를 만듭니다."
+    },
+    "status": {
+      "title": "서비스 상태 | FileFairy",
+      "description": "FileFairy 변환, 웹사이트, 파일 저장소의 현재 가용성을 확인합니다."
     }
   },
   "jobBuilder": {
@@ -2393,6 +2397,25 @@
       }
     }
   },
+  "statusPage": {
+    "title": "서비스 상태",
+    "intro": "웹사이트, 변환, 파일 저장소의 현재 가용성을 확인합니다.",
+    "state": {
+      "operational": "모든 시스템이 정상 동작합니다",
+      "degraded": "일부 기능이 저하되었습니다",
+      "unavailable": "서비스를 사용할 수 없습니다"
+    },
+    "components": {
+      "website": "웹사이트",
+      "conversions": "변환",
+      "storage": "파일 저장소"
+    },
+    "componentState": {
+      "operational": "정상",
+      "degraded": "저하",
+      "down": "중단"
+    }
+  },
   "siteLinks": {
     "pdfConverter": "PDF 변환기",
     "imageConverter": "이미지 변환기",
@@ -2446,7 +2469,8 @@
     "accessibility": "접근성",
     "contact": "문의",
     "pricing": "요금",
-    "apiKeys": "API 키"
+    "apiKeys": "API 키",
+    "status": "상태"
   },
   "slugPages": {
     "info": {

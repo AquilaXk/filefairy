@@ -18,7 +18,7 @@ const SCRIPT = path.resolve(__dirname, '..', 'scripts', 'check-built-statuses.mj
 const run = promisify(execFile);
 const servers: Server[] = [];
 
-const PAGES = new Set(['/robots.txt', '/sitemap.xml', '/pdf-to-jpg', '/ko/pdf-to-jpg', '/api-docs', '/pricing', '/auth']);
+const PAGES = new Set(['/robots.txt', '/sitemap.xml', '/pdf-to-jpg', '/ko/pdf-to-jpg', '/api-docs', '/pricing', '/auth', '/status', '/ko/status']);
 // The account page redirects before it renders. The dashboard pages sit behind their loading boundary, so they answer 200 with
 // Next.js's meta refresh to the login page once it has streamed, or 307 with Location if the redirect lands before the stream.
 const REDIRECTS: Record<string, string> = { '/account': '/dashboard' };

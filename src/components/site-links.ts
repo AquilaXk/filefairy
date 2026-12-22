@@ -154,6 +154,7 @@ export const FOOTER_COLUMNS = [
       { key: 'apiDocs', href: '/api-docs' },
       { key: 'jobBuilder', href: '/job-builder' },
       { key: 'pricing', href: '/pricing' },
+      { key: 'status', href: '/status' },
     ],
   },
   {

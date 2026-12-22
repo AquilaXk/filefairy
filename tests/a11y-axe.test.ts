@@ -26,6 +26,17 @@ const { default: Footer } = await import('../src/components/Footer');
 const { default: ConversionQueue } = await import('../src/components/ConversionQueue');
 const { default: JobBuilderPageView } = await import('../src/components/pages/JobBuilderPageView');
 const { LegalDocument } = await import('../src/components/legal/LegalDocument');
+const { default: StatusPageView } = await import('../src/components/pages/StatusPageView');
+
+const PUBLIC_STATUS = {
+  state: 'operational' as const,
+  components: [
+    { id: 'website' as const, state: 'operational' as const },
+    { id: 'conversions' as const, state: 'operational' as const },
+    { id: 'storage' as const, state: 'operational' as const },
+  ],
+  checkedAt: '2026-12-22T00:00:00.000Z',
+};
 
 /**
  * The automated accessibility check of issue #903: the core pages are mounted as a browser mounts them and audited with
@@ -67,6 +78,8 @@ const PAGES: PageCase[] = [
     page: () =>
       createElement('div', null, createElement(Header), createElement('main', { id: 'main-content' }, createElement(LegalDocument, { id: 'terms', locale: 'en' })), createElement(Footer)),
   },
+  { name: 'status', locale: 'en', page: () => createElement(StatusPageView, { status: PUBLIC_STATUS }) },
+  { name: 'status in Korean', locale: 'ko', page: () => createElement(StatusPageView, { status: PUBLIC_STATUS }) },
 ];
 
 const noop = () => undefined;

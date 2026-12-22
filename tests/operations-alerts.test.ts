@@ -36,7 +36,7 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
   const group = doc.groups.find((entry) => entry.name === 'easyconvert');
   const rulesByName = new Map((group?.rules ?? []).map((rule) => [rule.alert, rule]));
 
-  it('defines the easyconvert rule group with the eight paging alerts', () => {
+  it('defines the easyconvert rule group with the fourteen paging alerts', () => {
     expect(group).toBeDefined();
     expect(group?.rules.map((rule) => rule.alert)).toEqual([
       'EasyConvertErrorBudgetBurn',
@@ -47,6 +47,12 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
       'EasyConvertAuthMailBudgetReached',
       'EasyConvertRedisBackupFailed',
       'EasyConvertRedisBackupStale',
+      'EasyConvertWebDown',
+      'EasyConvertWebRestarts',
+      'EasyConvertRedisDown',
+      'EasyConvertRedisMemoryHigh',
+      'EasyConvertHostDiskHigh',
+      'EasyConvertClientErrorSpike',
     ]);
     for (const rule of group?.rules ?? []) {
       expect(rule.labels).toEqual({ severity: 'page' });
@@ -175,9 +181,78 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
     );
   });
 
-  it('references only easyconvert_* metrics that are registered on the process registry or emitted by the Redis backup script', async () => {
+  it('pages when the web target is down or a web process restarts 3 or more times within 15 minutes', () => {
+    const down = rulesByName.get('EasyConvertWebDown');
+    expect(down).toBeDefined();
+    expect(down?.for).toBe('1m');
+    expect(down?.annotations.runbook).toBe('docs/operations/alerts.md#alert-web-down');
+    expect(normalizePromql(down?.expr ?? '')).toBe(
+      normalizePromql(`
+        up{job="easyconvert-web"} == 0
+        or
+        absent(up{job="easyconvert-web"})
+      `)
+    );
+
+    const restarts = rulesByName.get('EasyConvertWebRestarts');
+    expect(restarts).toBeDefined();
+    expect(restarts?.for).toBe('0m');
+    expect(restarts?.annotations.runbook).toBe('docs/operations/alerts.md#alert-web-restarts');
+    expect(normalizePromql(restarts?.expr ?? '')).toBe(
+      'changes(process_start_time_seconds{job="easyconvert-web"}[15m]) >= 3'
+    );
+  });
+
+  it('pages when Redis is unreachable or its memory stays above 85 percent of maxmemory', () => {
+    const down = rulesByName.get('EasyConvertRedisDown');
+    expect(down).toBeDefined();
+    expect(down?.for).toBe('2m');
+    expect(down?.annotations.runbook).toBe('docs/operations/alerts.md#alert-redis-down');
+    expect(normalizePromql(down?.expr ?? '')).toBe(
+      normalizePromql(`
+        min(easyconvert_redis_up{job=~"easyconvert-web|easyconvert-worker"}) == 0
+        or
+        absent(easyconvert_redis_up{job=~"easyconvert-web|easyconvert-worker"})
+      `)
+    );
+
+    const memory = rulesByName.get('EasyConvertRedisMemoryHigh');
+    expect(memory).toBeDefined();
+    expect(memory?.for).toBe('5m');
+    expect(memory?.annotations.runbook).toBe('docs/operations/alerts.md#alert-redis-memory-high');
+    expect(normalizePromql(memory?.expr ?? '')).toBe(
+      normalizePromql(`
+        (
+          max(easyconvert_redis_used_memory_bytes{job=~"easyconvert-web|easyconvert-worker"})
+          /
+          clamp_min(max(easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}), 1)
+        ) > 0.85
+        and
+        max(easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}) > 0
+      `)
+    );
+  });
+
+  it('pages when a host mount stays at 90 percent or more, or browser crash reports spike', () => {
+    const disk = rulesByName.get('EasyConvertHostDiskHigh');
+    expect(disk).toBeDefined();
+    expect(disk?.for).toBe('5m');
+    expect(disk?.annotations.runbook).toBe('docs/operations/alerts.md#alert-host-disk');
+    expect(normalizePromql(disk?.expr ?? '')).toBe('max by (mount) (easyconvert_host_disk_used_percent) >= 90');
+
+    const crash = rulesByName.get('EasyConvertClientErrorSpike');
+    expect(crash).toBeDefined();
+    expect(crash?.for).toBe('5m');
+    expect(crash?.annotations.runbook).toBe('docs/operations/alerts.md#alert-client-error-spike');
+    expect(normalizePromql(crash?.expr ?? '')).toBe(
+      'sum by (kind) (increase(easyconvert_client_errors_total[15m])) >= 10'
+    );
+  });
+
+  it('references only easyconvert_* metrics that are registered on the process registry or emitted by the host scripts', async () => {
     const registered = new Set((await instruments().registry.getMetricsAsJSON()).map((metric) => metric.name));
     const backupScript = read('deploy/oci/redis-backup.sh');
+    const hostScript = read('deploy/oci/host-metrics.sh');
     const referenced = new Set<string>();
     for (const rule of group?.rules ?? []) {
       for (const match of rule.expr.matchAll(/\beasyconvert_[a-z0-9_]+\b/g)) {
@@ -187,14 +262,20 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
     expect([...referenced].sort()).toEqual([
       'easyconvert_auth_mail_budget_events_total',
       'easyconvert_billing_events_total',
+      'easyconvert_client_errors_total',
+      'easyconvert_host_disk_used_percent',
       'easyconvert_http_requests_total',
       'easyconvert_jobs_total',
       'easyconvert_queue_oldest_waiting_age_seconds',
       'easyconvert_redis_backup_last_run_success',
       'easyconvert_redis_backup_last_success_timestamp_seconds',
+      'easyconvert_redis_maxmemory_bytes',
+      'easyconvert_redis_up',
+      'easyconvert_redis_used_memory_bytes',
     ]);
     for (const metricName of referenced) {
       if (metricName.startsWith('easyconvert_redis_backup_')) expect(backupScript, metricName).toContain(metricName);
+      else if (metricName.startsWith('easyconvert_host_')) expect(hostScript, metricName).toContain(metricName);
       else expect(registered.has(metricName), metricName).toBe(true);
     }
     expect(registered.has('process_start_time_seconds')).toBe(true);

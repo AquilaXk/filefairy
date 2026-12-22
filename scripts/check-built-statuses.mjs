@@ -42,7 +42,7 @@ const guarded = (path, location) => ({ path, statuses: [200, 307], redirectTo: l
  * The routes of the app that are pages of their own: the public pages answer 200, the account page redirects to the
  * dashboard, and the dashboard sends a visitor without a session to the login page (`src/lib/auth/session-gate.ts`).
  */
-const PAGES = ['/api-docs', '/pricing', '/auth'];
+const PAGES = ['/api-docs', '/pricing', '/auth', '/status', '/ko/status'];
 const GUARDED = ['/dashboard', '/dashboard/api-keys'];
 const ACCOUNT = '/account';
 const ACCOUNT_TARGET = '/dashboard';
@@ -60,10 +60,8 @@ const EXPECTED = [
   notFound('/.env'),
   notFound('/.git/config'),
   notFound('/api'),
-  notFound('/status'),
   notFound('/unit-converter'),
   notFound('/lbs-to-kg'),
-  notFound('/ko/status'),
   notFound('/ko/unit-converter'),
   notFound('/ko/nonexistent-page-xyz'),
   notFound('/ko/foo/bar'),

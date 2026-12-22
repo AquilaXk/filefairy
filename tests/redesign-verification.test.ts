@@ -132,7 +132,8 @@ describe('Redesign & Free Static Architecture Verification', () => {
     // Four columns of links, and no directory of conversions
     expect(headings(footer)).toEqual(FOOTER_SECTION_HEADINGS);
     expect(hrefs.filter((href) => /-to-|-converter$/.test(href))).toEqual([]);
-    expect(presentIn(hrefs, ['/status', '/unit-converter'])).toEqual([]);
+    expect(missingFrom(hrefs, ['/status'])).toEqual([]);
+    expect(presentIn(hrefs, ['/unit-converter'])).toEqual([]);
 
     // The copyright is the only line besides the links; the claim of the upload card is not repeated
     const text = visibleText(footer);
@@ -157,7 +158,7 @@ describe('Redesign & Free Static Architecture Verification', () => {
     expect(pdfToWord.sourceFormat).toBe('pdf');
     expect(pdfToWord.targetFormat).toBe('docx');
 
-    // The status and unit converter pages are gone: their slugs are no page.
+    // The unit converter is gone and status is its own page route, not a converter slug.
     expect(['status', 'unit-converter', 'lbs-to-kg', 'kg-to-lbs', 'feet-to-meters', 'meters-to-feet'].map((slug) => parseConverterSlug(slug))).toEqual([null, null, null, null, null, null]);
   });
 

@@ -33,6 +33,7 @@ const PUBLIC_STATIC_PATHS = [
   ...API_DOC_SUBPAGES.map((topic) => apiDocsHref(topic.slug)),
   '/job-builder',
   '/pricing',
+  '/status',
   '/privacy',
   '/terms',
   '/acceptable-use',

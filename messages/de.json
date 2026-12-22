@@ -1773,6 +1773,10 @@
     "jobBuilder": {
       "title": "Auftrags-Editor | FileFairy",
       "description": "Erstelle mehrstufige Konvertierungs-Auftragsgraphen interaktiv und exportiere cURL-, TypeScript-, Python- oder CLI-Code."
+    },
+    "status": {
+      "title": "Dienststatus | FileFairy",
+      "description": "Aktuelle Verfügbarkeit der FileFairy-Konvertierungen, der Website und des Dateispeichers."
     }
   },
   "jobBuilder": {
@@ -2393,6 +2397,25 @@
       }
     }
   },
+  "statusPage": {
+    "title": "Dienststatus",
+    "intro": "Aktuelle Verfügbarkeit der Website, der Konvertierungen und des Dateispeichers.",
+    "state": {
+      "operational": "Alle Systeme betriebsbereit",
+      "degraded": "Einige Funktionen sind eingeschränkt",
+      "unavailable": "Dienst nicht verfügbar"
+    },
+    "components": {
+      "website": "Website",
+      "conversions": "Konvertierungen",
+      "storage": "Dateispeicher"
+    },
+    "componentState": {
+      "operational": "Betriebsbereit",
+      "degraded": "Eingeschränkt",
+      "down": "Nicht verfügbar"
+    }
+  },
   "siteLinks": {
     "pdfConverter": "PDF-Konverter",
     "imageConverter": "Bildkonverter",
@@ -2446,7 +2469,8 @@
     "accessibility": "Barrierefreiheit",
     "contact": "Kontakt",
     "pricing": "Preise",
-    "apiKeys": "API-Schlüssel"
+    "apiKeys": "API-Schlüssel",
+    "status": "Status"
   },
   "slugPages": {
     "info": {

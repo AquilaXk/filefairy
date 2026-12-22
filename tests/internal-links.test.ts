@@ -56,9 +56,10 @@ const render = (element: Parameters<typeof renderDom>[0], locale: TestLocale) =>
 const LOCALES: readonly TestLocale[] = ['en', 'ko'];
 
 describe('the links the site renders lead to pages that exist', () => {
-  it('finds the routes of the app that are not slug pages, and none for the retired status and unit converter pages', () => {
-    expect(ROUTES.has('/status') || ROUTES.has('/unit-converter')).toBe(false);
-    expect([...ROUTES].sort()).toEqual(expect.arrayContaining(['/', '/api-docs', '/dashboard']));
+  it('finds the routes of the app that are not slug pages, including the status page and none for the retired unit converter', () => {
+    expect(ROUTES.has('/status')).toBe(true);
+    expect(ROUTES.has('/unit-converter')).toBe(false);
+    expect([...ROUTES].sort()).toEqual(expect.arrayContaining(['/', '/api-docs', '/dashboard', '/status']));
   });
 
   it('holds for every link of the site chrome tables', () => {
@@ -105,13 +106,13 @@ describe('the links the site renders lead to pages that exist', () => {
     expect(dead).toEqual([]);
   });
 
-  it('would find a link to a pair the site does not offer, or to the retired status page', () => {
-    expect(deadLinks(['/video-to-mp4', '/ko/image-to-pdf', '/ocr', '/foo-converter', '/mp4-to-gif', '/ko/video-converter', '/status', '/#format-catalog'])).toEqual([
+  it('would find a link to a pair the site does not offer, or to the retired unit converter', () => {
+    expect(deadLinks(['/video-to-mp4', '/ko/image-to-pdf', '/ocr', '/foo-converter', '/mp4-to-gif', '/ko/video-converter', '/unit-converter', '/#format-catalog'])).toEqual([
       '/video-to-mp4',
       '/ko/image-to-pdf',
       '/ocr',
       '/foo-converter',
-      '/status',
+      '/unit-converter',
     ]);
   });
 });

@@ -58,6 +58,7 @@ import { shutdownSharedOcrWorkerPool } from '../lib/conversions/ocr-worker-pool'
 import { shutdownOnnxLayoutHelpers } from '../lib/conversions/ocr-layout-onnx-helper';
 import { startMetricsFromConfig } from '../lib/metrics/server';
 import { sampleQueues, type QueueSource } from '../lib/metrics/queue-sampler';
+import { sampleRedisHealth } from '../lib/metrics/redis-sampler';
 import { webhookDispatcher } from '../lib/api-keys/webhook-dispatcher';
 
 export interface WorkerLifecycleConfig {
@@ -512,7 +513,9 @@ if (readConfigVar('NODE_ENV') !== 'test') {
   // Leader-locked background polling for customer watched storage sources.
   startWatchedSourcesPoller();
   // The metrics listener stays up while the worker drains, so a drain can be watched; it is closed with the process.
-  startMetricsFromConfig('worker', () => sampleQueues(metricsQueueSources())).catch((error: unknown) => {
+  startMetricsFromConfig('worker', async () => {
+    await Promise.all([sampleQueues(metricsQueueSources()), sampleRedisHealth()]);
+  }).catch((error: unknown) => {
     console.error(`[metrics] worker metrics not started: ${error instanceof Error ? error.message : String(error)}`);
   });
 

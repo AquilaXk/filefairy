@@ -58,6 +58,10 @@ export type BillingResult = (typeof BILLING_RESULTS)[number];
 export const AUTH_MAIL_BUDGET_LEVELS = ['warn', 'verify_cap', 'hard_cap'] as const;
 export type AuthMailBudgetLevel = (typeof AUTH_MAIL_BUDGET_LEVELS)[number];
 
+/** Kinds of browser crash report accepted by `/api/client-errors` (`src/lib/client-errors/report.ts`). */
+export const CLIENT_ERROR_KINDS = ['error', 'unhandledrejection', 'boundary'] as const;
+export type ClientErrorKind = (typeof CLIENT_ERROR_KINDS)[number];
+
 const HTTP_BAD_REQUEST = 400;
 const HTTP_SERVER_ERROR = 500;
 const HTTP_GATEWAY_TIMEOUT = 504;

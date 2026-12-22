@@ -16,6 +16,7 @@ export async function register(): Promise<void> {
     const { startRetentionSweep } = await import('./lib/storage/retention-service');
     startRetentionSweep(storageProvider);
     const { startMetricsFromConfig } = await import('./lib/metrics/server');
-    await startMetricsFromConfig('web');
+    const { sampleRedisHealth } = await import('./lib/metrics/redis-sampler');
+    await startMetricsFromConfig('web', () => sampleRedisHealth());
   }
 }

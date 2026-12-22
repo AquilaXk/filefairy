@@ -1773,6 +1773,10 @@
     "jobBuilder": {
       "title": "Constructor de trabajos | FileFairy",
       "description": "Construye grafos de tareas de conversión paso a paso de forma interactiva y exporta código cURL, TypeScript, Python o CLI."
+    },
+    "status": {
+      "title": "Estado del servicio | FileFairy",
+      "description": "Disponibilidad actual de las conversiones, el sitio web y el almacenamiento de archivos de FileFairy."
     }
   },
   "jobBuilder": {
@@ -2393,6 +2397,25 @@
       }
     }
   },
+  "statusPage": {
+    "title": "Estado del servicio",
+    "intro": "Disponibilidad actual del sitio web, las conversiones y el almacenamiento de archivos.",
+    "state": {
+      "operational": "Todos los sistemas funcionan con normalidad",
+      "degraded": "Algunas funciones están degradadas",
+      "unavailable": "El servicio no está disponible"
+    },
+    "components": {
+      "website": "Sitio web",
+      "conversions": "Conversiones",
+      "storage": "Almacenamiento de archivos"
+    },
+    "componentState": {
+      "operational": "Operativo",
+      "degraded": "Degradado",
+      "down": "No disponible"
+    }
+  },
   "siteLinks": {
     "pdfConverter": "Conversor PDF",
     "imageConverter": "Conversor de imágenes",
@@ -2446,7 +2469,8 @@
     "accessibility": "Accesibilidad",
     "contact": "Contacto",
     "pricing": "Precios",
-    "apiKeys": "Claves de API"
+    "apiKeys": "Claves de API",
+    "status": "Estado"
   },
   "slugPages": {
     "info": {

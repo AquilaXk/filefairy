@@ -5,6 +5,7 @@ import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import { consumeClientErrorRateLimit, resolveAuthClientIp } from '@/lib/auth/login-rate-limiter';
 import { CLIENT_ERROR_MAX_BODY_BYTES, CLIENT_ERROR_PATH } from '@/lib/client-errors/report';
 import { sanitiseClientError } from '@/lib/client-errors/sanitise';
+import { observeClientError } from '@/lib/metrics/instruments';
 import { isFromOwnPage } from '@/lib/security/own-page';
 
 export const dynamic = 'force-dynamic';
@@ -77,5 +78,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!line) return createProblemDetailsResponse(HTTP_BAD_REQUEST, 'The body is not a crash report.', CLIENT_ERROR_PATH);
 
   console.warn(`[client-error] ${JSON.stringify(line)}`);
+  observeClientError(line.kind);
   return new NextResponse(null, { status: HTTP_NO_CONTENT });
 }

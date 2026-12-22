@@ -25,6 +25,8 @@ Every label value comes from a closed list (`src/lib/metrics/labels.ts`); nothin
 | `source` | `webhook` (an event of the payment provider), `reconcile` (the hourly comparison with the provider's list) |
 | `result` | `applied`, `duplicate`, `stale`, `other_subscription`, `unknown_user`, `unattributed`, `ignored`, `missing` |
 | `level` | `warn`, `verify_cap`, `hard_cap` |
+| `kind` | `error`, `unhandledrejection`, `boundary` (browser crash reports) |
+| `mount` | the host mount path reported by the disk metric (`/` or the scratch mount) |
 
 | Metric | Type | Process | Meaning |
 |---|---|---|---|
@@ -41,6 +43,11 @@ Every label value comes from a closed list (`src/lib/metrics/labels.ts`); nothin
 | `process_start_time_seconds` and the other default process metrics | gauge | both | a restart is `changes(process_start_time_seconds[1h])`; uptime is `time() - process_start_time_seconds` |
 | `easyconvert_redis_backup_last_run_success` | gauge | Redis backup service (textfile) | 1 when the last `easyconvert-redis-backup.service` run exited 0, 0 when it failed |
 | `easyconvert_redis_backup_last_success_timestamp_seconds{target}` | gauge | Redis backup service (textfile) | Unix time of the last successful backup: `local` for the snapshot on disk, `offhost` for the encrypted upload (absent if never succeeded) |
+| `easyconvert_client_errors_total{kind}` | counter | web | accepted browser crash reports of `/api/client-errors`, by kind; a refused or invalid report is not counted |
+| `easyconvert_redis_up` | gauge | both | 1 when the process answered `PING` from the configured Redis before the scrape, 0 when it did not or no client exists |
+| `easyconvert_redis_used_memory_bytes` | gauge | both | `used_memory` of the configured Redis in bytes before the scrape; absent after a failed sample |
+| `easyconvert_redis_maxmemory_bytes` | gauge | both | `maxmemory` of the configured Redis in bytes before the scrape (0 means unlimited); absent after a failed sample |
+| `easyconvert_host_disk_used_percent{mount}` | gauge | host disk metrics (textfile) | disk usage percentage of `/` and `EASYCONVERT_SCRATCH_DIR`, written every minute by `deploy/oci/host-metrics.sh` into the same textfile directory as the backup metric |
 
 Notes for reading them:
 
@@ -110,5 +117,11 @@ The Prometheus alert rules live in [`deploy/oci/prometheus-alerts.yml`](../deplo
 - `EasyConvertAuthMailBudgetReached` ([`docs/operations/alerts.md#alert-auth-mail-budget`](operations/alerts.md#alert-auth-mail-budget)): daily authentication email volume reached `verify_cap` or `hard_cap` (`easyconvert_auth_mail_budget_events_total` with `level` `verify_cap` or `hard_cap` rising in `1h`), for `0m`.
 - `EasyConvertRedisBackupFailed` ([`docs/operations/alerts.md#alert-redis-backup-failed`](operations/alerts.md#alert-redis-backup-failed)): the last Redis backup run failed (`easyconvert_redis_backup_last_run_success{job="easyconvert-redis-backup"}` is `0`), for `0m`.
 - `EasyConvertRedisBackupStale` ([`docs/operations/alerts.md#alert-redis-backup-stale`](operations/alerts.md#alert-redis-backup-stale)): no successful encrypted off-host Redis backup in the last 7 hours (`time() - max(easyconvert_redis_backup_last_success_timestamp_seconds{job="easyconvert-redis-backup",target="offhost"}) > 25200`) or its timestamp metric is absent, for `5m`.
+- `EasyConvertWebDown` ([`docs/operations/alerts.md#alert-web-down`](operations/alerts.md#alert-web-down)): the `easyconvert-web` scrape target is down or absent (`up{job="easyconvert-web"} == 0` or `absent(...)`), for `1m`.
+- `EasyConvertWebRestarts` ([`docs/operations/alerts.md#alert-web-restarts`](operations/alerts.md#alert-web-restarts)): three or more web restarts in 15 minutes (`changes(process_start_time_seconds{job="easyconvert-web"}[15m]) >= 3`), for `0m`.
+- `EasyConvertRedisDown` ([`docs/operations/alerts.md#alert-redis-down`](operations/alerts.md#alert-redis-down)): a web or worker process reports Redis unreachable (`min(easyconvert_redis_up{job=~"easyconvert-web|easyconvert-worker"}) == 0` or the metric is absent), for `2m`.
+- `EasyConvertRedisMemoryHigh` ([`docs/operations/alerts.md#alert-redis-memory-high`](operations/alerts.md#alert-redis-memory-high)): Redis `used_memory / maxmemory` stays above `0.85` (with a finite `maxmemory`) for `5m`.
+- `EasyConvertHostDiskHigh` ([`docs/operations/alerts.md#alert-host-disk`](operations/alerts.md#alert-host-disk)): `/` or the scratch mount stays at 90 percent or more (`max by (mount) (easyconvert_host_disk_used_percent) >= 90`), for `5m`.
+- `EasyConvertClientErrorSpike` ([`docs/operations/alerts.md#alert-client-error-spike`](operations/alerts.md#alert-client-error-spike)): at least 10 accepted browser crash reports of one kind in 15 minutes (`sum by (kind) (increase(easyconvert_client_errors_total[15m])) >= 10`), for `5m`.
 
 Structured JSON logs with a request or job id are not part of phase 1: the outcome lines of the convert routes already carry a request id and redact file names and passwords, and the job logs are unchanged.

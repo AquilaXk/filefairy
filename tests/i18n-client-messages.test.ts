@@ -23,6 +23,7 @@ const VIEWS: Record<Exclude<ClientMessagesPage, 'layout'>, string> = {
   pricing: 'src/components/pages/PricingPageView.tsx',
   legal: 'src/components/legal/LegalDocumentPage.tsx',
   notFound: 'src/components/pages/NotFoundPageView.tsx',
+  status: 'src/components/pages/StatusPageView.tsx',
 };
 
 const resolvedImportCache = new Map<string, string | undefined>();

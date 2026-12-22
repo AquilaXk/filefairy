@@ -72,7 +72,7 @@ const NO_PAGE: Record<string, readonly string[]> = {
   'a utility page of a format its operation does not run': [
     'merge-xyz', 'merge-docx', 'merge-jpg', 'merge-txt', 'compress-gif', 'compress-docx', 'compress-xyz', 'compress-webp', 'merge-', 'compress-',
   ],
-  'the status page and the unit converter, which the site no longer has': ['status', 'unit-converter', 'lbs-to-kg', 'kg-to-lbs', 'feet-to-meters', 'meters-to-feet'],
+  'the unit converter, which the site no longer has': ['unit-converter', 'lbs-to-kg', 'kg-to-lbs', 'feet-to-meters', 'meters-to-feet'],
   'a name that lowercases to a page name only by Unicode rules (the Kelvin sign is the capital of k)': ['lbs-to-\u212Ag', '\u212Ag-to-lbs', 'm\u212Av-to-mp4', 'm\u212Av-converter'],
   'a path that names a file': ['backup.zip', 'foo-to-bar.php', 'x.php-converter', 'zip-to-x.tar.gz', 'pdf-to-docx.php'],
   'a page name with a space, a tab, a line break or a slash around it': [

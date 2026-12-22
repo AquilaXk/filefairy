@@ -33,11 +33,12 @@ When unsure between two levels, take the higher.
 
 ## How users are told
 
-There is no status page ([policy entry 186](../policy-decisions.md#186-redis-is-backed-up-every-6-hours-to-the-hosts-data-volume-for-7-days-an-account-is-erased-within-2-days-and-the-status-of-the-service-is-the-uptime-workflows-public-run-history)). The channels, and nothing else:
+The public page at `/status` ([status-page.md](status-page.md)) reports the current website, conversion and storage state; it is served by this application, so it is unavailable when the whole host is. The outside channels, and nothing else:
 
 | Who | Channel |
 | --- | --- |
-| Anyone who wants to know whether the service is up | The run history of the [Uptime workflow](https://github.com/AquilaXk/filefairy/actions/workflows/uptime.yml): a red run is an outage seen from outside, a green one is a healthy probe (every 15 minutes) |
+| Anyone who wants to know whether the service is up | The public `/status` page while the host answers, and the run history of the [Uptime workflow](https://github.com/AquilaXk/filefairy/actions/workflows/uptime.yml): a red run is an outage seen from outside, a green one is a healthy probe (every 15 minutes) |
+| An outside monitor on a host separate from this one | Point it at `https://convert.aquilaxk.site/api/health` (200 and `"status":"healthy"`) and wire its failures to the same `ALERTMANAGER_WEBHOOK_URL` receiver; this is a QA-owned host change, described in [status-page.md](status-page.md) |
 | A user who writes to `support@aquilaxk.site` | A personal answer from that mailbox, in the language of the mail, within one working day; say what is wrong, what is known, and when you will write again |
 | API customers who have a business agreement | Mail from the same mailbox, without undue delay once a personal data breach that affects their data is known (the data processing terms promise this) |
 | Everyone, for a SEV1 that lasts over an hour, or any breach | QA decides the statement; the operator drafts it from the template below |
