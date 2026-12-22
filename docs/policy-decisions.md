@@ -17719,5 +17719,5 @@ Security
   2. **Guard (`tests/ci-workflows.test.ts`)**: the workflow test parses `sonar.sources`, requires at least one entry, and asserts that each listed directory exists in the repository, so a workspace rename fails CI tests instead of the post-coverage Sonar scan.
 - **Trade-offs**: None; the source set is unchanged, only the directory path matches the workspace tree.
 - **Alternatives rejected**: Dropping the internal package from `sonar.sources` (loses coverage and analysis for shared modules); keeping the alias directory (dead path).
-- **Verified by**: `tests/ci-workflows.test.ts` locally and CI run on the fix commit.
+- **Verified by**: `tests/ci-workflows.test.ts` locally; the fix commit's coverage scan resolved `sonar.sources` and analyzed the project (the remaining gate failure was two unrelated Sonar bug findings on earlier new code, fixed separately in the next commit).
 - **Revisit when**: `sonar.sources` gains generated or conditional paths that do not exist in a checkout.

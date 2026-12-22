@@ -131,7 +131,7 @@ function buildSchema(
   pairEngineIds: readonly EngineId[]
 ): ConversionOptionJsonSchema {
   const properties: Record<string, unknown> = {};
-  for (const key of [...keys].sort()) {
+  for (const key of [...keys].sort((first, second) => first.localeCompare(second))) {
     const definition = BASE_PROPERTIES[key];
     if (definition !== undefined) properties[key] = definition;
   }

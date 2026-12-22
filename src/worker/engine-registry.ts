@@ -386,7 +386,7 @@ function alternateVersionDirectories(id: EngineId, versionsRoot: string): string
   return entries
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
-    .sort()
+    .sort((first, second) => first.localeCompare(second))
     .slice(0, MAX_ALTERNATE_ENGINE_VERSIONS)
     .map((name) => path.join(versionsRoot, id, name));
 }
