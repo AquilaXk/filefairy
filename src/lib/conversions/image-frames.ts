@@ -207,6 +207,7 @@ function orientedAnimation(buffer: Buffer, meta: Metadata, frames: number, orien
     frameCount: frames,
     timing: { delaysMs, loop: meta.loop ?? PLAY_ONCE },
     metadata,
+    freshFrames: true,
     async frame(index): Promise<RawFrame> {
       if (!stack) {
         // A kept ICC profile means the pixels stay in the profile space; without it libvips converts to sRGB.

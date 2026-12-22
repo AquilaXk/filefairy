@@ -45,6 +45,11 @@ export interface FrameSource {
    * for the next frame, so they are only valid until the next call: consume them (encode them) first.
    */
   frame(index: number): Promise<RawFrame>;
+  /**
+   * True when every `frame()` call returns its own pixel buffer instead of reusing one canvas, so a concurrent
+   * GIF frame encode can read it directly without making a full-frame copy.
+   */
+  freshFrames?: boolean;
 }
 
 /** Metadata written into a WebP animation (a GIF has no place for it). */
@@ -229,7 +234,9 @@ async function encodeGifFrames(
   }
 
   // Pull frames strictly in order (some sources like APNG reuse one compositor canvas) while encoding up to
-  // `concurrency` snapshotted copies in parallel within the in-flight byte budget.
+  // `concurrency` frames in parallel within the in-flight byte budget. A reused canvas, or a custom quantizer
+  // that overwrites its pixels, gets a snapshotted copy; a fresh-frame library encode reads its buffer directly.
+  const directLibraryFrame = libraryWritesColours(options.colours) && source.freshFrames === true;
   const inFlight = new Set<Promise<void>>();
   const failure: { hasError: boolean; value?: unknown } = { hasError: false };
   try {
@@ -241,13 +248,11 @@ async function encodeGifFrames(
       const frame = await source.frame(index);
       assertFrameSize(frame, source, index);
       if (!anyTransparency && hasTransparentPixel(frame.data)) anyTransparency = true;
-      const ownedFrame: RawFrame = {
-        width: frame.width,
-        height: frame.height,
-        data: Buffer.from(frame.data),
-      };
+      const ownedFrame: RawFrame = directLibraryFrame
+        ? frame
+        : { width: frame.width, height: frame.height, data: Buffer.from(frame.data) };
       const frameIndex = index;
-      const task = encodeGifFrameWithColours(ownedFrame, options, true)
+      const task = encodeGifFrameWithColours(ownedFrame, options, !directLibraryFrame)
         .then((encoded) => {
           parsed[frameIndex] = parseSingleFrameGif(encoded);
         })
@@ -421,6 +426,7 @@ export function frameSourceOf(frames: RawFrame[], timing: AnimationTiming): Fram
     height: frames[0].height,
     frameCount: frames.length,
     timing,
+    freshFrames: true,
     frame: async (index) => frames[index],
   };
 }
