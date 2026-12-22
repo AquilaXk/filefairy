@@ -83,7 +83,16 @@ export function webToolResourceFormat(tool: WebTool, firstFilename?: string): st
   if (tool === 'watermark-image') {
     return def?.category === 'image' ? def.id : 'png';
   }
-  if (tool === 'create-thumbnail' || tool === 'edit-metadata') {
+  if (
+    tool === 'create-thumbnail' ||
+    tool === 'edit-metadata' ||
+    tool === 'resize-image' ||
+    tool === 'crop-image' ||
+    tool === 'remove-exif' ||
+    tool === 'trim-video' ||
+    tool === 'trim-audio' ||
+    tool === 'extract-audio'
+  ) {
     if (def) return def.id;
     if (ext) return ext;
   }

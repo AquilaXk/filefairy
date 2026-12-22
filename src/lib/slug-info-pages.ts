@@ -44,6 +44,12 @@ export const PAGE_TOOL_SLUGS = {
   editMetadata: 'edit-metadata',
   createThumbnail: 'create-thumbnail',
   mediaPackage: 'package-media',
+  resizeImage: 'resize-image',
+  cropImage: 'crop-image',
+  removeExif: 'remove-exif',
+  trimVideo: 'trim-video',
+  trimAudio: 'trim-audio',
+  extractAudio: 'extract-audio',
 } as const;
 export type PageToolKind = keyof typeof PAGE_TOOL_SLUGS;
 
@@ -66,6 +72,12 @@ const PAGE_TOOL_FORMATS: Readonly<Record<PageToolKind, string>> = {
   editMetadata: 'pdf',
   createThumbnail: 'png',
   mediaPackage: 'mp4',
+  resizeImage: 'png',
+  cropImage: 'png',
+  removeExif: 'jpg',
+  trimVideo: 'mp4',
+  trimAudio: 'mp3',
+  extractAudio: 'mp4',
 };
 
 export type SlugInfoType =
@@ -105,8 +117,13 @@ export interface ParsedSlug extends SlugPage {
   canonicalPath: string;
 }
 
+function isPageToolKind(kind: SlugCopy['kind']): kind is PageToolKind {
+  return Object.hasOwn(PAGE_TOOL_SLUGS, kind);
+}
+
 /** The path a page is at, from what its copy says it is. */
 export function canonicalPathOf(copy: SlugCopy): string {
+  if (isPageToolKind(copy.kind)) return `/${PAGE_TOOL_SLUGS[copy.kind]}`;
   switch (copy.kind) {
     case 'info':
       return `/${copy.page}`;
@@ -121,24 +138,6 @@ export function canonicalPathOf(copy: SlugCopy): string {
     case 'merge':
     case 'compress':
       return `/${copy.kind}-${copy.format}`;
-    case 'archiveCreate':
-    case 'archiveExtract':
-    case 'splitPdf':
-    case 'rotatePdf':
-    case 'protectPdf':
-    case 'unlockPdf':
-    case 'watermarkPdf':
-    case 'watermarkImage':
-    case 'watermarkVideo':
-    case 'extractPdfPages':
-    case 'deletePdfPages':
-    case 'reorderPdfPages':
-    case 'signPdf':
-    case 'redactPdf':
-    case 'editMetadata':
-    case 'createThumbnail':
-    case 'mediaPackage':
-      return `/${PAGE_TOOL_SLUGS[copy.kind]}`;
     case 'saveWebsiteAsPdf':
       return '/save-website-as-pdf';
     case 'websiteScreenshot':

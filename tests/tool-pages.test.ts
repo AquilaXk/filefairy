@@ -78,6 +78,17 @@ describe('the files a tool page takes', () => {
     ['archive-extract', 'bundle.7z', true],
     ['archive-extract', 'notes.txt', false],
     ['archive-create', 'anything.xyz', true],
+    ['resize-image', 'photo.webp', true],
+    ['resize-image', 'clip.mp4', false],
+    ['crop-image', 'photo.png', true],
+    ['remove-exif', 'photo.jpg', true],
+    ['remove-exif', 'photo.gif', false],
+    ['trim-video', 'clip.mp4', true],
+    ['trim-video', 'song.mp3', false],
+    ['trim-audio', 'song.flac', true],
+    ['trim-audio', 'clip.mp4', false],
+    ['extract-audio', 'clip.mkv', true],
+    ['extract-audio', 'photo.png', false],
   ] as const)('%s takes %s: %s', (tool, name, accepted) => {
     expect(toolAccepts(tool, name)).toBe(accepted);
   });
@@ -103,20 +114,32 @@ describe('what a tool run is called and starts with', () => {
     expect(defaultToolOptions('media-package')).toEqual({
       packaging: { format: 'hls', segmentSeconds: 6, segmentType: 'ts' },
     });
+    expect(defaultToolOptions('resize-image')).toEqual({ resize: { width: 1280, fit: 'inside' } });
+    expect(defaultToolOptions('crop-image')).toEqual({ crop: { width: 512, height: 512 } });
+    expect(defaultToolOptions('remove-exif')).toEqual({});
+    expect(defaultToolOptions('trim-video')).toEqual({ trim: { start: '00:00:00' } });
+    expect(defaultToolOptions('trim-audio')).toEqual({ trim: { start: '00:00:00' } });
+    expect(defaultToolOptions('extract-audio')).toEqual({ extractAudio: { format: 'mp3' } });
     expect([...TOOLS_WITH_OPTIONS].sort()).toEqual([
       'archive-create',
       'archive-extract',
       'create-thumbnail',
+      'crop-image',
       'delete-pages',
       'edit-metadata',
+      'extract-audio',
       'extract-pages',
       'media-package',
       'protect',
       'redact-pdf',
+      'remove-exif',
       'reorder-pages',
+      'resize-image',
       'rotate',
       'sign-pdf',
       'split',
+      'trim-audio',
+      'trim-video',
       'unlock',
       'watermark',
       'watermark-image',
@@ -144,6 +167,12 @@ describe('what a tool run is called and starts with', () => {
       'edit-metadata',
       'create-thumbnail',
       'package-media',
+      'resize-image',
+      'crop-image',
+      'remove-exif',
+      'trim-video',
+      'trim-audio',
+      'extract-audio',
     ].map((slug) => parseConverterSlug(slug)?.canonicalPath);
     expect(paths).toEqual([
       '/merge-pdf',
@@ -164,6 +193,12 @@ describe('what a tool run is called and starts with', () => {
       '/edit-metadata',
       '/create-thumbnail',
       '/package-media',
+      '/resize-image',
+      '/crop-image',
+      '/remove-exif',
+      '/trim-video',
+      '/trim-audio',
+      '/extract-audio',
     ]);
     expect(WEB_TOOLS).toHaveLength(paths.length);
   });

@@ -282,7 +282,9 @@ type MissingOptionKey =
   | 'needOrder'
   | 'needSignCredentials'
   | 'needRedactTargets'
-  | 'needMetadataFields';
+  | 'needMetadataFields'
+  | 'needSize'
+  | 'needTrim';
 
 type MissingOptionChecker = (options: WebToolOptions) => MissingOptionKey | null;
 
@@ -327,6 +329,24 @@ const MISSING_OPTION_CHECKERS: Partial<Record<WebTool, MissingOptionChecker>> = 
   'edit-metadata': (options) => {
     const metadataSet = options.metadata?.set;
     return metadataSet && Object.keys(metadataSet).length > 0 ? null : 'needMetadataFields';
+  },
+  'resize-image': (options) =>
+    options.resize?.width !== undefined || options.resize?.height !== undefined ? null : 'needSize',
+  'crop-image': (options) =>
+    options.crop?.width !== undefined && options.crop?.height !== undefined ? null : 'needSize',
+  'trim-video': (options) => {
+    const start = options.trim?.start;
+    const end = options.trim?.end;
+    const hasBoundary =
+      (start !== undefined && String(start).trim() !== '') || (end !== undefined && String(end).trim() !== '');
+    return hasBoundary ? null : 'needTrim';
+  },
+  'trim-audio': (options) => {
+    const start = options.trim?.start;
+    const end = options.trim?.end;
+    const hasBoundary =
+      (start !== undefined && String(start).trim() !== '') || (end !== undefined && String(end).trim() !== '');
+    return hasBoundary ? null : 'needTrim';
   },
 };
 

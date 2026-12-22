@@ -66,6 +66,18 @@ function toolOf(kind: ParsedSlug['copy']['kind']): WebTool | undefined {
       return 'create-thumbnail';
     case 'mediaPackage':
       return 'media-package';
+    case 'resizeImage':
+      return 'resize-image';
+    case 'cropImage':
+      return 'crop-image';
+    case 'removeExif':
+      return 'remove-exif';
+    case 'trimVideo':
+      return 'trim-video';
+    case 'trimAudio':
+      return 'trim-audio';
+    case 'extractAudio':
+      return 'extract-audio';
     default:
       return undefined;
   }

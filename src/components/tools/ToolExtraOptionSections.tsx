@@ -3,7 +3,7 @@
 import React, { useRef, useState } from 'react';
 import type { useTranslations } from '#intl';
 import type { MetadataEditsMap, WebToolOptions } from '@/lib/tools/tool-names';
-import { HELP_TEXT_CLASS, INPUT_CLASS, LABEL_CLASS, SELECT_CLASS } from '../workbench/options/section-primitives';
+import { HELP_TEXT_CLASS, INPUT_CLASS, LABEL_CLASS, parseOptionalPositiveInt, SELECT_CLASS } from '../workbench/options/section-primitives';
 
 type OptionsTranslator = ReturnType<typeof useTranslations<'tools.options'>>;
 
@@ -676,6 +676,197 @@ export function MediaPackageSection({ options, onChange, t }: Readonly<ToolSecti
             <option value="opus">{t('packaging.audioCodecs.opus')}</option>
           </select>
         </div>
+      </div>
+    </section>
+  );
+}
+
+const RESIZE_FIT_VALUES: ReadonlyArray<NonNullable<NonNullable<WebToolOptions['resize']>['fit']>> = [
+  'inside',
+  'cover',
+  'contain',
+  'fill',
+  'outside',
+];
+
+export function ResizeImageSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
+  const resize = options.resize ?? {};
+  const patchResize = (patch: Partial<NonNullable<WebToolOptions['resize']>>) =>
+    onChange({ ...options, resize: { ...resize, ...patch } });
+  return (
+    <section className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label htmlFor="tool-resize-width" className={LABEL_CLASS}>
+            {t('thumbnail.width')}
+          </label>
+          <input
+            id="tool-resize-width"
+            type="number"
+            min={1}
+            max={32767}
+            value={resize.width ?? ''}
+            onChange={(event) => patchResize({ width: parseOptionalPositiveInt(event.target.value) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+        <div>
+          <label htmlFor="tool-resize-height" className={LABEL_CLASS}>
+            {t('thumbnail.height')}
+          </label>
+          <input
+            id="tool-resize-height"
+            type="number"
+            min={1}
+            max={32767}
+            value={resize.height ?? ''}
+            onChange={(event) => patchResize({ height: parseOptionalPositiveInt(event.target.value) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+      </div>
+      <div>
+        <label htmlFor="tool-resize-fit" className={LABEL_CLASS}>
+          {t('thumbnail.fit')}
+        </label>
+        <select
+          id="tool-resize-fit"
+          value={resize.fit ?? 'inside'}
+          onChange={(event) =>
+            patchResize({ fit: event.target.value as NonNullable<WebToolOptions['resize']>['fit'] })
+          }
+          className={SELECT_CLASS}
+        >
+          {RESIZE_FIT_VALUES.map((fit) => (
+            <option key={fit} value={fit}>
+              {t(`thumbnail.fits.${fit}`)}
+            </option>
+          ))}
+        </select>
+      </div>
+    </section>
+  );
+}
+
+export function CropImageSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
+  const crop = options.crop ?? {};
+  const patchCrop = (patch: Partial<NonNullable<WebToolOptions['crop']>>) =>
+    onChange({ ...options, crop: { ...crop, ...patch } });
+  return (
+    <section className="space-y-4">
+      <p className={HELP_TEXT_CLASS}>{t('crop.help')}</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label htmlFor="tool-crop-width" className={LABEL_CLASS}>
+            {t('thumbnail.width')}
+          </label>
+          <input
+            id="tool-crop-width"
+            type="number"
+            min={1}
+            max={32767}
+            value={crop.width ?? ''}
+            onChange={(event) => patchCrop({ width: parseOptionalPositiveInt(event.target.value) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+        <div>
+          <label htmlFor="tool-crop-height" className={LABEL_CLASS}>
+            {t('thumbnail.height')}
+          </label>
+          <input
+            id="tool-crop-height"
+            type="number"
+            min={1}
+            max={32767}
+            value={crop.height ?? ''}
+            onChange={(event) => patchCrop({ height: parseOptionalPositiveInt(event.target.value) })}
+            className={INPUT_CLASS}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function TrimMediaSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
+  const trim = options.trim ?? {};
+  const updateTrim = (field: 'start' | 'end', raw: string) => {
+    const nextTrim = { ...trim, [field]: raw.trim() ? raw.trim() : undefined };
+    onChange({ ...options, trim: nextTrim.start !== undefined || nextTrim.end !== undefined ? nextTrim : undefined });
+  };
+  return (
+    <section className="space-y-4">
+      <p className={HELP_TEXT_CLASS}>{t('trim.help')}</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label htmlFor="tool-trim-start" className={LABEL_CLASS}>
+            {t('trim.start')}
+          </label>
+          <input
+            id="tool-trim-start"
+            type="text"
+            value={trim.start !== undefined ? String(trim.start) : ''}
+            placeholder="00:00:00"
+            onChange={(event) => updateTrim('start', event.target.value)}
+            className={INPUT_CLASS}
+          />
+        </div>
+        <div>
+          <label htmlFor="tool-trim-end" className={LABEL_CLASS}>
+            {t('trim.end')}
+          </label>
+          <input
+            id="tool-trim-end"
+            type="text"
+            value={trim.end !== undefined ? String(trim.end) : ''}
+            placeholder="00:01:30"
+            onChange={(event) => updateTrim('end', event.target.value)}
+            className={INPUT_CLASS}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const EXTRACT_AUDIO_FORMAT_VALUES: ReadonlyArray<NonNullable<NonNullable<WebToolOptions['extractAudio']>['format']>> = [
+  'mp3',
+  'aac',
+  'wav',
+  'flac',
+  'm4a',
+  'aiff',
+  'wma',
+];
+
+export function ExtractAudioSection({ options, onChange, t }: Readonly<ToolSectionProps>) {
+  const format = options.extractAudio?.format ?? 'mp3';
+  return (
+    <section className="space-y-4">
+      <div>
+        <label htmlFor="tool-extract-audio-format" className={LABEL_CLASS}>
+          {t('extractAudio.format')}
+        </label>
+        <select
+          id="tool-extract-audio-format"
+          value={format}
+          onChange={(event) =>
+            onChange({
+              ...options,
+              extractAudio: {
+                format: event.target.value as NonNullable<WebToolOptions['extractAudio']>['format'],
+              },
+            })
+          }
+          className={SELECT_CLASS}
+        >
+          {EXTRACT_AUDIO_FORMAT_VALUES.map((value) => (
+            <option key={value} value={value}>
+              {value.toUpperCase()}
+            </option>
+          ))}
+        </select>
       </div>
     </section>
   );

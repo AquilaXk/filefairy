@@ -36,20 +36,35 @@ import {
 } from './tool-names';
 import {
   createThumbnailOptionsOf,
+  cropImageOptionsOf,
   editMetadataOptionsOf,
+  EXTRACT_AUDIO_INPUT_EXTENSIONS,
+  extractAudioOptionsOf,
+  IMAGE_UTILITY_EXTENSIONS,
   MEDIA_PACKAGE_INPUT_EXTENSIONS,
   mediaPackageOptionsOf,
   parseWatermarkImageFields,
   redactPdfOptionsOf,
+  REMOVE_EXIF_EXTENSIONS,
+  removeExifOptionsOf,
   reorderPagesOptionsOf,
+  resizeImageOptionsOf,
   runCreateThumbnailTool,
+  runCropImageTool,
   runEditMetadataTool,
+  runExtractAudioTool,
   runImageWatermarkTool,
   runMediaPackageTool,
   runRedactPdfTool,
+  runRemoveExifTool,
+  runResizeImageTool,
   runSignPdfTool,
+  runTrimMediaTool,
   runVideoWatermarkTool,
   signPdfOptionsOf,
+  TRIM_AUDIO_EXTENSIONS,
+  TRIM_VIDEO_EXTENSIONS,
+  trimMediaOptionsOf,
 } from './web-tool-ops';
 import type { ConversionRefusalCode } from '../refusal-codes';
 import {
@@ -163,6 +178,12 @@ const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'edit-metadata',
   'create-thumbnail',
   'media-package',
+  'resize-image',
+  'crop-image',
+  'remove-exif',
+  'trim-video',
+  'trim-audio',
+  'extract-audio',
 ]);
 
 function extensionOfName(name: string): string {
@@ -241,6 +262,41 @@ function expectedExtension(tool: WebTool, name: string): { extension?: string; k
     return {
       extension: VIDEO_WATERMARK_FORMATS.has(ext) ? ext : undefined,
       kind: `a supported video (${[...VIDEO_WATERMARK_FORMATS].join(', ').toUpperCase()})`,
+    };
+  }
+  if (tool === 'resize-image' || tool === 'crop-image') {
+    const ext = extensionOfName(name);
+    return {
+      extension: IMAGE_UTILITY_EXTENSIONS.has(ext) ? ext : undefined,
+      kind: `a supported image (${[...IMAGE_UTILITY_EXTENSIONS].join(', ').toUpperCase()})`,
+    };
+  }
+  if (tool === 'remove-exif') {
+    const ext = extensionOfName(name);
+    return {
+      extension: REMOVE_EXIF_EXTENSIONS.has(ext) ? ext : undefined,
+      kind: `a supported image (${[...REMOVE_EXIF_EXTENSIONS].join(', ').toUpperCase()})`,
+    };
+  }
+  if (tool === 'trim-video') {
+    const ext = extensionOfName(name);
+    return {
+      extension: TRIM_VIDEO_EXTENSIONS.has(ext) ? ext : undefined,
+      kind: `a supported video (${[...TRIM_VIDEO_EXTENSIONS].join(', ').toUpperCase()})`,
+    };
+  }
+  if (tool === 'trim-audio') {
+    const ext = extensionOfName(name);
+    return {
+      extension: TRIM_AUDIO_EXTENSIONS.has(ext) ? ext : undefined,
+      kind: `an audio file (${[...TRIM_AUDIO_EXTENSIONS].join(', ').toUpperCase()})`,
+    };
+  }
+  if (tool === 'extract-audio') {
+    const ext = extensionOfName(name);
+    return {
+      extension: EXTRACT_AUDIO_INPUT_EXTENSIONS.has(ext) ? ext : undefined,
+      kind: `a supported audio or video file (${[...EXTRACT_AUDIO_INPUT_EXTENSIONS].join(', ').toUpperCase()})`,
     };
   }
   return { extension: pdfExtensionOf(name), kind: 'a PDF' };
@@ -587,6 +643,10 @@ function emptyOptionsForTool(tool: WebTool): WebToolOptions {
   if (tool === 'sign-pdf') return signPdfOptionsOf({}, { password: undefined, confirmEditRights: false }, refuseOptions);
   if (tool === 'redact-pdf') return redactPdfOptionsOf({}, { password: undefined, confirmEditRights: false }, pageSpecOf, refuseOptions);
   if (tool === 'edit-metadata') return editMetadataOptionsOf({}, { password: undefined, confirmEditRights: false }, refuseOptions);
+  if (tool === 'resize-image') return resizeImageOptionsOf({ width: 1280, fit: 'inside' }, refuseOptions);
+  if (tool === 'crop-image') return cropImageOptionsOf({ width: 512, height: 512 }, refuseOptions);
+  if (tool === 'trim-video' || tool === 'trim-audio') return trimMediaOptionsOf({ start: '00:00:00' }, refuseOptions);
+  if (tool === 'extract-audio') return extractAudioOptionsOf({}, refuseOptions);
   return {};
 }
 
@@ -638,6 +698,27 @@ const TOOL_OPTION_PARSERS: Record<WebTool, ToolOptionParser> = {
   'media-package': (parsed) => {
     const target = resolveParsedTarget(parsed.packaging ?? parsed['media-package'], parsed, 'packaging');
     return mediaPackageOptionsOf(target, refuseOptions);
+  },
+  'resize-image': (parsed) => {
+    const target = resolveParsedTarget(parsed.resize ?? parsed['resize-image'], parsed, 'resize');
+    return resizeImageOptionsOf(target, refuseOptions);
+  },
+  'crop-image': (parsed) => {
+    const target = resolveParsedTarget(parsed.crop ?? parsed['crop-image'], parsed, 'crop');
+    return cropImageOptionsOf(target, refuseOptions);
+  },
+  'remove-exif': () => removeExifOptionsOf(),
+  'trim-video': (parsed) => {
+    const target = resolveParsedTarget(parsed.trim ?? parsed['trim-video'], parsed, 'trim');
+    return trimMediaOptionsOf(target, refuseOptions);
+  },
+  'trim-audio': (parsed) => {
+    const target = resolveParsedTarget(parsed.trim ?? parsed['trim-audio'], parsed, 'trim');
+    return trimMediaOptionsOf(target, refuseOptions);
+  },
+  'extract-audio': (parsed) => {
+    const target = resolveParsedTarget(parsed.extractAudio ?? parsed['extract-audio'], parsed, 'extractAudio');
+    return extractAudioOptionsOf(target, refuseOptions);
   },
   'archive-extract': (parsed) => {
     const password = optionalBoundedPassword(parsed.password, 'password');
@@ -854,6 +935,18 @@ const WEB_TOOL_RUNNERS: Readonly<Record<WebTool, WebToolRunner>> = {
     runSingleOutputTool(() => runCreateThumbnailTool(first.buffer, first.name, resolveToolExt('create-thumbnail', first.name), options, signal)),
   'media-package': ({ first, options, signal }) =>
     runSingleOutputTool(() => runMediaPackageTool(first.buffer, first.name, resolveToolExt('media-package', first.name), options, signal)),
+  'resize-image': ({ first, options }) =>
+    runSingleOutputTool(() => runResizeImageTool(first.buffer, first.name, resolveToolExt('resize-image', first.name), options)),
+  'crop-image': ({ first, options }) =>
+    runSingleOutputTool(() => runCropImageTool(first.buffer, first.name, resolveToolExt('crop-image', first.name), options)),
+  'remove-exif': ({ first }) =>
+    runSingleOutputTool(() => runRemoveExifTool(first.buffer, first.name, resolveToolExt('remove-exif', first.name))),
+  'trim-video': ({ first, options }) =>
+    runSingleOutputTool(() => runTrimMediaTool(first.buffer, first.name, resolveToolExt('trim-video', first.name), options)),
+  'trim-audio': ({ first, options }) =>
+    runSingleOutputTool(() => runTrimMediaTool(first.buffer, first.name, resolveToolExt('trim-audio', first.name), options)),
+  'extract-audio': ({ first, options }) =>
+    runSingleOutputTool(() => runExtractAudioTool(first.buffer, first.name, resolveToolExt('extract-audio', first.name), options)),
 };
 
 /**

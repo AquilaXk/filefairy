@@ -22,6 +22,12 @@ const TOOL_CHARGE_KEYS = {
   'edit-metadata': 'toolNames.editMetadata',
   'create-thumbnail': 'toolNames.createThumbnail',
   'media-package': 'toolNames.mediaPackage',
+  'resize-image': 'toolNames.resizeImage',
+  'crop-image': 'toolNames.cropImage',
+  'remove-exif': 'toolNames.removeExif',
+  'trim-video': 'toolNames.trimVideo',
+  'trim-audio': 'toolNames.trimAudio',
+  'extract-audio': 'toolNames.extractAudio',
   'capture.website': 'toolNames.captureWebsite',
 } as const;
 

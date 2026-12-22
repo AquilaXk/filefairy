@@ -21,6 +21,11 @@ const METADATA_WRITE_NAME = /\.(?:jpe?g|png|pdf|webp|tiff?|mp4|mp3)$/i;
 const IMAGE_WATERMARK_NAME = /\.(?:png|jpe?g|webp|tiff)$/i;
 const VIDEO_WATERMARK_NAME = /\.(?:mp4|webm|mov|mkv)$/i;
 const MEDIA_PACKAGE_NAME = /\.(?:mp4|webm|mov|mkv|avi|m4v|mp3|aac|wav|flac|m4a|ogg|opus)$/i;
+const IMAGE_UTILITY_NAME = /\.(?:png|jpe?g|webp|tiff?|bmp|gif|avif)$/i;
+const REMOVE_EXIF_NAME = /\.(?:png|jpe?g|webp|tiff?)$/i;
+const TRIM_VIDEO_NAME = /\.(?:mp4|webm|mov|mkv|avi|m4v|flv|wmv)$/i;
+const TRIM_AUDIO_NAME = /\.(?:mp3|aac|wav|flac|m4a|ogg|opus|wma|aiff)$/i;
+const EXTRACT_AUDIO_NAME = /\.(?:mp4|webm|mov|mkv|avi|m4v|flv|wmv|mp3|aac|wav|flac|m4a|ogg|opus|wma|aiff)$/i;
 /** The tools that take one file: a new file replaces the one before. */
 const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'archive-extract',
@@ -39,6 +44,12 @@ const SINGLE_FILE_TOOLS: ReadonlySet<WebTool> = new Set<WebTool>([
   'edit-metadata',
   'create-thumbnail',
   'media-package',
+  'resize-image',
+  'crop-image',
+  'remove-exif',
+  'trim-video',
+  'trim-audio',
+  'extract-audio',
 ]);
 
 /** Whether `tool` takes a file of this name: PDFs for PDF tools, archives for extract, containers for metadata, images/videos for watermark/package/thumbnails, or anything for archive-create. */
@@ -49,6 +60,11 @@ export function toolAccepts(tool: WebTool, name: string): boolean {
   if (tool === 'watermark-image') return IMAGE_WATERMARK_NAME.test(name);
   if (tool === 'watermark-video') return VIDEO_WATERMARK_NAME.test(name);
   if (tool === 'media-package') return MEDIA_PACKAGE_NAME.test(name);
+  if (tool === 'resize-image' || tool === 'crop-image') return IMAGE_UTILITY_NAME.test(name);
+  if (tool === 'remove-exif') return REMOVE_EXIF_NAME.test(name);
+  if (tool === 'trim-video') return TRIM_VIDEO_NAME.test(name);
+  if (tool === 'trim-audio') return TRIM_AUDIO_NAME.test(name);
+  if (tool === 'extract-audio') return EXTRACT_AUDIO_NAME.test(name);
   if (tool === 'create-thumbnail') {
     const ext = name.split('.').pop()?.toLowerCase() ?? '';
     const def = getFormatByExtension(ext);

@@ -26,6 +26,12 @@ export const WEB_TOOLS = [
   'edit-metadata',
   'create-thumbnail',
   'media-package',
+  'resize-image',
+  'crop-image',
+  'remove-exif',
+  'trim-video',
+  'trim-audio',
+  'extract-audio',
 ] as const;
 export type WebTool = (typeof WEB_TOOLS)[number];
 
@@ -123,6 +129,14 @@ export interface WebToolOptions {
     page?: number;
     at?: string;
   };
+  resize?: {
+    width?: number;
+    height?: number;
+    fit?: 'cover' | 'contain' | 'fill' | 'inside' | 'outside';
+  };
+  crop?: { width?: number; height?: number };
+  trim?: { start?: string | number; end?: string | number };
+  extractAudio?: { format?: 'aac' | 'aiff' | 'flac' | 'm4a' | 'mp3' | 'wav' | 'wma' };
   password?: string;
   confirmEditRights?: boolean;
   pages?: string;
@@ -135,6 +149,10 @@ export function defaultToolOptions(tool: WebTool): WebToolOptions {
   if (tool === 'create-thumbnail') return { thumbnail: { format: 'png', width: 320, height: 320, fit: 'inside' } };
   if (tool === 'redact-pdf') return { redact: { preset: 'pii', stripMetadata: true } };
   if (tool === 'media-package') return { packaging: { format: 'hls', segmentSeconds: 6, segmentType: 'ts' } };
+  if (tool === 'resize-image') return { resize: { width: 1280, fit: 'inside' } };
+  if (tool === 'crop-image') return { crop: { width: 512, height: 512 } };
+  if (tool === 'trim-video' || tool === 'trim-audio') return { trim: { start: '00:00:00' } };
+  if (tool === 'extract-audio') return { extractAudio: { format: 'mp3' } };
   return {};
 }
 
@@ -143,16 +161,22 @@ export const TOOLS_WITH_OPTIONS: ReadonlySet<WebTool> = new Set<WebTool>([
   'archive-create',
   'archive-extract',
   'create-thumbnail',
+  'crop-image',
   'delete-pages',
   'edit-metadata',
+  'extract-audio',
   'extract-pages',
   'media-package',
   'protect',
   'redact-pdf',
+  'remove-exif',
   'reorder-pages',
+  'resize-image',
   'rotate',
   'sign-pdf',
   'split',
+  'trim-audio',
+  'trim-video',
   'unlock',
   'watermark',
   'watermark-image',

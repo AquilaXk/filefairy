@@ -8,11 +8,15 @@ import { defaultToolOptions, type MetadataEditsMap, type WebTool, type WebToolOp
 import { HELP_TEXT_CLASS, INPUT_CLASS, LABEL_CLASS, SECTION_HEADING_CLASS, SELECT_CLASS } from '../workbench/options/section-primitives';
 import {
   CreateThumbnailSection,
+  CropImageSection,
   EditMetadataSection,
+  ExtractAudioSection,
   MediaPackageSection,
   RedactPdfSection,
   ReorderPagesSection,
+  ResizeImageSection,
   SignPdfSection,
+  TrimMediaSection,
 } from './ToolExtraOptionSections';
 
 /** Each archive format and the key of its label: a key cannot hold a dot. */
@@ -436,6 +440,11 @@ const SECTIONS: Partial<Record<WebTool, (props: Readonly<SectionProps>) => React
   'edit-metadata': EditMetadataSection,
   'create-thumbnail': CreateThumbnailSection,
   'media-package': MediaPackageSection,
+  'resize-image': ResizeImageSection,
+  'crop-image': CropImageSection,
+  'trim-video': TrimMediaSection,
+  'trim-audio': TrimMediaSection,
+  'extract-audio': ExtractAudioSection,
 };
 
 interface ToolOptionsModalProps {

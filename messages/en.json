@@ -1056,6 +1056,12 @@
           "editMetadata": "Edit metadata",
           "createThumbnail": "Create thumbnail",
           "mediaPackage": "Package media (HLS/DASH)",
+          "resizeImage": "Resize image",
+          "cropImage": "Crop image",
+          "removeExif": "Remove EXIF",
+          "trimVideo": "Trim video",
+          "trimAudio": "Trim audio",
+          "extractAudio": "Extract audio",
           "captureWebsite": "Website capture"
         },
         "pair": "{from} to {to}",
@@ -1474,6 +1480,36 @@
       "watermarkVideo": {
         "fileInputLabel": "Select a video to watermark",
         "heading": "Select a video to watermark",
+        "selectFile": "Select File"
+      },
+      "resizeImage": {
+        "fileInputLabel": "Select an image to resize",
+        "heading": "Select an image to resize",
+        "selectFile": "Select File"
+      },
+      "cropImage": {
+        "fileInputLabel": "Select an image to crop",
+        "heading": "Select an image to crop",
+        "selectFile": "Select File"
+      },
+      "removeExif": {
+        "fileInputLabel": "Select an image to clean",
+        "heading": "Select an image to remove metadata from",
+        "selectFile": "Select File"
+      },
+      "trimVideo": {
+        "fileInputLabel": "Select a video to trim",
+        "heading": "Select a video to trim",
+        "selectFile": "Select File"
+      },
+      "trimAudio": {
+        "fileInputLabel": "Select an audio file to trim",
+        "heading": "Select an audio file to trim",
+        "selectFile": "Select File"
+      },
+      "extractAudio": {
+        "fileInputLabel": "Select a video or audio file",
+        "heading": "Select a video or audio file to extract audio from",
         "selectFile": "Select File"
       }
     },
@@ -2032,7 +2068,13 @@
       "redact-pdf": "Redact PDF",
       "edit-metadata": "Save metadata",
       "create-thumbnail": "Create thumbnail",
-      "media-package": "Package media"
+      "media-package": "Package media",
+      "resize-image": "Resize image",
+      "crop-image": "Crop image",
+      "remove-exif": "Remove EXIF",
+      "trim-video": "Trim video",
+      "trim-audio": "Trim audio",
+      "extract-audio": "Extract audio"
     },
     "running": "Working on it",
     "cancel": "Cancel",
@@ -2053,6 +2095,8 @@
       "needSignCredentials": "Provide a PKCS#12 file or PEM credentials in Options",
       "needRedactTargets": "Choose a preset or enter patterns in Options",
       "needMetadataFields": "Set at least one metadata field in Options",
+      "needSize": "Enter a width or height in Options",
+      "needTrim": "Enter a start or end time in Options",
       "empty": "Some files are empty",
       "tooMany": "A run takes up to {max} files",
       "tooLarge": "A run takes up to {size} in total"
@@ -2243,6 +2287,17 @@
         },
         "auto": "Automatic"
       },
+      "crop": {
+        "help": "The crop keeps the centre of the picture at the chosen width and height."
+      },
+      "trim": {
+        "start": "Start time",
+        "end": "End time",
+        "help": "Use seconds or HH:MM:SS. Leave one field empty to keep that side untrimmed."
+      },
+      "extractAudio": {
+        "format": "Audio format"
+      },
       "password": {
         "label": "Password",
         "hint": "Password (if encrypted)"
@@ -2271,6 +2326,12 @@
     "watermarkPdf": "Watermark PDF",
     "watermarkImage": "Watermark Image",
     "watermarkVideo": "Watermark Video",
+    "resizeImage": "Resize Image",
+    "cropImage": "Crop Image",
+    "removeExif": "Remove EXIF Metadata",
+    "trimVideo": "Trim Video",
+    "trimAudio": "Trim Audio",
+    "extractAudio": "Extract Audio",
     "extractPdfPages": "Extract PDF Pages",
     "deletePdfPages": "Delete PDF Pages",
     "reorderPdfPages": "Reorder PDF Pages",
@@ -2443,6 +2504,30 @@
     "watermarkVideo": {
       "title": "Watermark Video",
       "description": "Add text or PNG/JPEG image watermarks to MP4, WebM, MOV, or MKV videos online."
+    },
+    "resizeImage": {
+      "title": "Resize Image",
+      "description": "Change the width and height of PNG, JPG, WebP, TIFF, BMP, GIF, or AVIF images online."
+    },
+    "cropImage": {
+      "title": "Crop Image",
+      "description": "Center-crop PNG, JPG, WebP, TIFF, BMP, GIF, or AVIF images to the size you choose online."
+    },
+    "removeExif": {
+      "title": "Remove EXIF Metadata",
+      "description": "Remove EXIF, XMP, and colour profile metadata from PNG, JPG, WebP, or TIFF images online."
+    },
+    "trimVideo": {
+      "title": "Trim Video",
+      "description": "Trim MP4, WebM, MOV, or MKV videos by start and end time online."
+    },
+    "trimAudio": {
+      "title": "Trim Audio",
+      "description": "Trim MP3, WAV, FLAC, M4A, or OGG audio files by start and end time online."
+    },
+    "extractAudio": {
+      "title": "Extract Audio",
+      "description": "Extract the audio of a video or audio file as MP3, WAV, AAC, FLAC, M4A, AIFF, or WMA online."
     },
     "saveWebsiteAsPdf": {
       "title": "Save Website as PDF",

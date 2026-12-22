@@ -1056,6 +1056,12 @@
           "editMetadata": "메타데이터 편집",
           "createThumbnail": "미리보기 이미지 생성",
           "mediaPackage": "HLS·DASH 미디어 패키지",
+          "resizeImage": "이미지 크기 조정",
+          "cropImage": "이미지 자르기",
+          "removeExif": "EXIF 제거",
+          "trimVideo": "동영상 자르기",
+          "trimAudio": "오디오 자르기",
+          "extractAudio": "오디오 추출",
           "captureWebsite": "웹사이트 캡처"
         },
         "pair": "{from} → {to}",
@@ -1474,6 +1480,36 @@
       "watermarkVideo": {
         "fileInputLabel": "워터마크를 추가할 동영상 선택",
         "heading": "워터마크를 추가할 동영상을 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "resizeImage": {
+        "fileInputLabel": "크기를 조정할 이미지 선택",
+        "heading": "크기를 조정할 이미지를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "cropImage": {
+        "fileInputLabel": "자를 이미지 선택",
+        "heading": "자를 이미지를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "removeExif": {
+        "fileInputLabel": "메타데이터를 제거할 이미지 선택",
+        "heading": "메타데이터를 제거할 이미지를 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "trimVideo": {
+        "fileInputLabel": "자를 동영상 선택",
+        "heading": "자를 동영상을 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "trimAudio": {
+        "fileInputLabel": "자를 오디오 파일 선택",
+        "heading": "자를 오디오 파일을 선택하세요",
+        "selectFile": "파일 선택"
+      },
+      "extractAudio": {
+        "fileInputLabel": "소리를 추출할 동영상 또는 오디오 선택",
+        "heading": "소리를 추출할 동영상이나 오디오 파일을 선택하세요",
         "selectFile": "파일 선택"
       }
     },
@@ -2032,7 +2068,13 @@
       "redact-pdf": "민감 정보 가리기",
       "edit-metadata": "메타데이터 저장",
       "create-thumbnail": "이미지 생성",
-      "media-package": "패키지 생성"
+      "media-package": "패키지 생성",
+      "resize-image": "크기 조정",
+      "crop-image": "이미지 자르기",
+      "remove-exif": "EXIF 제거",
+      "trim-video": "동영상 자르기",
+      "trim-audio": "오디오 자르기",
+      "extract-audio": "오디오 추출"
     },
     "running": "처리 중입니다",
     "cancel": "취소",
@@ -2053,6 +2095,8 @@
       "needSignCredentials": "옵션에서 PKCS#12 파일 또는 PEM 인증서와 개인 키를 입력하세요",
       "needRedactTargets": "옵션에서 사전 설정을 고르거나 가릴 문구를 입력하세요",
       "needMetadataFields": "옵션에서 저장할 메타데이터 항목을 하나 이상 입력하세요",
+      "needSize": "옵션에서 너비나 높이를 입력하세요",
+      "needTrim": "옵션에서 시작 또는 끝 시간을 입력하세요",
       "empty": "내용이 없는 파일이 있습니다",
       "tooMany": "한 번에 파일 {max}개까지 처리할 수 있습니다",
       "tooLarge": "한 번에 합쳐서 {size}까지 처리할 수 있습니다"
@@ -2243,6 +2287,17 @@
         },
         "auto": "자동"
       },
+      "crop": {
+        "help": "선택한 너비와 높이에 맞춰 이미지 가운데를 자릅니다."
+      },
+      "trim": {
+        "start": "시작 시간",
+        "end": "끝 시간",
+        "help": "초 또는 HH:MM:SS 형식으로 입력하세요. 한 칸을 비우면 그쪽은 자르지 않습니다."
+      },
+      "extractAudio": {
+        "format": "오디오 형식"
+      },
       "password": {
         "label": "암호",
         "hint": "암호 (암호화된 경우)"
@@ -2271,6 +2326,12 @@
     "watermarkPdf": "PDF 워터마크",
     "watermarkImage": "이미지 워터마크",
     "watermarkVideo": "동영상 워터마크",
+    "resizeImage": "이미지 크기 조정",
+    "cropImage": "이미지 자르기",
+    "removeExif": "EXIF 메타데이터 제거",
+    "trimVideo": "동영상 자르기",
+    "trimAudio": "오디오 자르기",
+    "extractAudio": "오디오 추출",
     "extractPdfPages": "PDF 페이지 추출",
     "deletePdfPages": "PDF 페이지 삭제",
     "reorderPdfPages": "PDF 페이지 순서 변경",
@@ -2443,6 +2504,30 @@
     "watermarkVideo": {
       "title": "동영상 워터마크",
       "description": "MP4, WebM, MOV, MKV 동영상에 텍스트나 PNG·JPEG 워터마크를 온라인에서 추가합니다."
+    },
+    "resizeImage": {
+      "title": "이미지 크기 조정",
+      "description": "PNG, JPG, WebP, TIFF, BMP, GIF, AVIF 이미지의 너비와 높이를 온라인에서 바꿉니다."
+    },
+    "cropImage": {
+      "title": "이미지 자르기",
+      "description": "PNG, JPG, WebP, TIFF, BMP, GIF, AVIF 이미지 가운데를 원하는 크기로 온라인에서 자릅니다."
+    },
+    "removeExif": {
+      "title": "EXIF 메타데이터 제거",
+      "description": "PNG, JPG, WebP, TIFF 이미지에서 EXIF, XMP, 색상 프로필 메타데이터를 온라인에서 제거합니다."
+    },
+    "trimVideo": {
+      "title": "동영상 자르기",
+      "description": "MP4, WebM, MOV, MKV 동영상에서 시작과 끝 시간을 정해 구간을 온라인에서 자릅니다."
+    },
+    "trimAudio": {
+      "title": "오디오 자르기",
+      "description": "MP3, WAV, FLAC, M4A, OGG 오디오 파일에서 시작과 끝 시간을 정해 구간을 온라인에서 자릅니다."
+    },
+    "extractAudio": {
+      "title": "오디오 추출",
+      "description": "동영상이나 오디오 파일에서 소리를 추출해 MP3, WAV, AAC, FLAC, M4A, AIFF, WMA로 온라인에서 저장합니다."
     },
     "saveWebsiteAsPdf": {
       "title": "웹사이트 PDF 저장",

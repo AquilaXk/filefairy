@@ -187,6 +187,72 @@ const TOOL_DOCS: Record<WebTool, { summary: string; operationId: string; descrip
     options: 'JSON under `packaging` with `format` (`hls` or `dash`), optional `segmentSeconds`, `segmentType`, `videoCodec`, and `audioCodec`.',
     answer: { description: 'A ZIP archive holding the playlist or manifest and segments.', mediaTypes: ['application/zip'] },
   },
+  'resize-image': {
+    summary: 'Resize an Image (Web Application)',
+    operationId: 'toolResizeImageInternal',
+    description: `Resizes one raster image to the requested width and height using the conversion image pipeline. Runs the \`convert\` task with the image size options. ${TOOL_RUN_NOTE}`,
+    files: 'One PNG, JPG, JPEG, WebP, TIFF, BMP, GIF, or AVIF image.',
+    options: 'JSON under `resize` with `width`, `height`, and `fit` (`cover`, `contain`, `fill`, `inside`, or `outside`); at least one side is required.',
+    answer: {
+      description: 'The resized image in its source format.',
+      mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/tiff', 'image/bmp', 'image/gif', 'image/avif'],
+    },
+  },
+  'crop-image': {
+    summary: 'Crop an Image (Web Application)',
+    operationId: 'toolCropImageInternal',
+    description: `Center-crops one raster image to the requested width and height. Follows the image conversion \`cover\` fit and never crops to an arbitrary offset. ${TOOL_RUN_NOTE}`,
+    files: 'One PNG, JPG, JPEG, WebP, TIFF, BMP, GIF, or AVIF image.',
+    options: 'JSON under `crop` with `width` and `height` in pixels.',
+    answer: {
+      description: 'The center-cropped image in its source format.',
+      mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/tiff', 'image/bmp', 'image/gif', 'image/avif'],
+    },
+  },
+  'remove-exif': {
+    summary: 'Remove EXIF Metadata from an Image (Web Application)',
+    operationId: 'toolRemoveExifInternal',
+    description: `Rewrites one raster image without EXIF, XMP, colour profile, or other embedded metadata. Runs the \`convert\` task with \`stripMetadata\`. ${TOOL_RUN_NOTE}`,
+    files: 'One PNG, JPG, JPEG, WebP, TIFF, or TIF image.',
+    options: 'No options are required.',
+    answer: {
+      description: 'The image without embedded metadata in its source format.',
+      mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/tiff'],
+    },
+  },
+  'trim-video': {
+    summary: 'Trim a Video (Web Application)',
+    operationId: 'toolTrimVideoInternal',
+    description: `Trims one video between a start and end timestamp and writes it in its source container. Runs the media \`convert\` task with the trim options. ${TOOL_RUN_NOTE}`,
+    files: 'One MP4, WebM, MOV, MKV, AVI, M4V, FLV, or WMV video.',
+    options: 'JSON under `trim` with `start` and/or `end` timestamps (for example `"00:00:05"` or seconds).',
+    answer: {
+      description: 'The trimmed video in its source format.',
+      mediaTypes: ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska', 'video/x-msvideo', 'video/x-m4v', 'video/x-flv', 'video/x-ms-wmv'],
+    },
+  },
+  'trim-audio': {
+    summary: 'Trim Audio (Web Application)',
+    operationId: 'toolTrimAudioInternal',
+    description: `Trims one audio file between a start and end timestamp and writes it in its source format. Runs the media \`convert\` task with the trim options. ${TOOL_RUN_NOTE}`,
+    files: 'One MP3, AAC, WAV, FLAC, M4A, OGG, Opus, WMA, or AIFF audio file.',
+    options: 'JSON under `trim` with `start` and/or `end` timestamps (for example `"00:00:05"` or seconds).',
+    answer: {
+      description: 'The trimmed audio file in its source format.',
+      mediaTypes: ['audio/mpeg', 'audio/aac', 'audio/wav', 'audio/flac', 'audio/mp4', 'audio/ogg', 'audio/opus', 'audio/x-ms-wma', 'audio/x-aiff'],
+    },
+  },
+  'extract-audio': {
+    summary: 'Extract Audio from Video or Audio (Web Application)',
+    operationId: 'toolExtractAudioInternal',
+    description: `Extracts the audio track of one video or audio file into the requested audio format. Runs the media \`convert\` task. ${TOOL_RUN_NOTE}`,
+    files: 'One supported video or audio file.',
+    options: 'JSON under `extractAudio` with `format` (`aac`, `aiff`, `flac`, `m4a`, `mp3`, `wav`, or `wma`); MP3 by default.',
+    answer: {
+      description: 'The extracted audio file in the requested format.',
+      mediaTypes: ['audio/aac', 'audio/x-aiff', 'audio/flac', 'audio/mp4', 'audio/mpeg', 'audio/wav', 'audio/x-ms-wma'],
+    },
+  },
   'watermark-image': {
     summary: 'Watermark an Image (Web Application)',
     operationId: 'toolWatermarkImageInternal',

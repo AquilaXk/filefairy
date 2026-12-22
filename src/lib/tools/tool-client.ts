@@ -83,7 +83,28 @@ export function resultNameOf(tool: WebTool, firstFileName: string, options: WebT
       return `${base}-thumbnail.${options.thumbnail?.format ?? 'png'}`;
     case 'media-package':
       return `${base}-${options.packaging?.format ?? 'hls'}.zip`;
+    default:
+      return utilityToolResultName(tool, base, firstFileName, options);
   }
+}
+
+const UTILITY_RESULT_SUFFIX: Readonly<Partial<Record<WebTool, string>>> = {
+  'resize-image': 'resized',
+  'crop-image': 'cropped',
+  'remove-exif': 'no-exif',
+  'trim-video': 'trimmed',
+  'trim-audio': 'trimmed',
+};
+
+function utilityToolResultName(
+  tool: WebTool,
+  base: string,
+  firstFileName: string,
+  options: WebToolOptions
+): string {
+  if (tool === 'extract-audio') return `${base}.${options.extractAudio?.format ?? 'mp3'}`;
+  const ext = firstFileName.split('.').pop()?.toLowerCase() || 'bin';
+  return `${base}-${UTILITY_RESULT_SUFFIX[tool] ?? 'processed'}.${ext}`;
 }
 
 function urlOf(blob: Blob): string {

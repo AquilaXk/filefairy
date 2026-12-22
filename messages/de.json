@@ -1056,6 +1056,12 @@
           "editMetadata": "Metadaten bearbeiten",
           "createThumbnail": "Thumbnail erstellen",
           "mediaPackage": "Medien paketieren (HLS/DASH)",
+          "resizeImage": "Bild skalieren",
+          "cropImage": "Bild zuschneiden",
+          "removeExif": "EXIF entfernen",
+          "trimVideo": "Video kürzen",
+          "trimAudio": "Audio kürzen",
+          "extractAudio": "Audio extrahieren",
           "captureWebsite": "Website-Erfassung"
         },
         "pair": "{from} zu {to}",
@@ -1474,6 +1480,36 @@
       "watermarkVideo": {
         "fileInputLabel": "Video für Wasserzeichen auswählen",
         "heading": "Wähle ein Video für das Wasserzeichen",
+        "selectFile": "Datei wählen"
+      },
+      "resizeImage": {
+        "fileInputLabel": "Bild zum Skalieren auswählen",
+        "heading": "Wähle ein Bild zum Skalieren",
+        "selectFile": "Datei wählen"
+      },
+      "cropImage": {
+        "fileInputLabel": "Bild zum Zuschneiden auswählen",
+        "heading": "Wähle ein Bild zum Zuschneiden",
+        "selectFile": "Datei wählen"
+      },
+      "removeExif": {
+        "fileInputLabel": "Bild zum Bereinigen auswählen",
+        "heading": "Wähle ein Bild zum Entfernen der Metadaten",
+        "selectFile": "Datei wählen"
+      },
+      "trimVideo": {
+        "fileInputLabel": "Video zum Kürzen auswählen",
+        "heading": "Wähle ein Video zum Kürzen",
+        "selectFile": "Datei wählen"
+      },
+      "trimAudio": {
+        "fileInputLabel": "Audiodatei zum Kürzen auswählen",
+        "heading": "Wähle eine Audiodatei zum Kürzen",
+        "selectFile": "Datei wählen"
+      },
+      "extractAudio": {
+        "fileInputLabel": "Video- oder Audiodatei auswählen",
+        "heading": "Wähle ein Video oder eine Audiodatei für die Tonextraktion",
         "selectFile": "Datei wählen"
       }
     },
@@ -2032,7 +2068,13 @@
       "redact-pdf": "PDF schwärzen",
       "edit-metadata": "Metadaten speichern",
       "create-thumbnail": "Thumbnail erstellen",
-      "media-package": "Medien paketieren"
+      "media-package": "Medien paketieren",
+      "resize-image": "Bild skalieren",
+      "crop-image": "Bild zuschneiden",
+      "remove-exif": "EXIF entfernen",
+      "trim-video": "Video kürzen",
+      "trim-audio": "Audio kürzen",
+      "extract-audio": "Audio extrahieren"
     },
     "running": "Wird verarbeitet",
     "cancel": "Abbrechen",
@@ -2053,6 +2095,8 @@
       "needSignCredentials": "Gib eine PKCS#12-Datei oder PEM-Zugangsdaten unter Optionen an",
       "needRedactTargets": "Wähle ein Musterprofil oder gib Begriffe unter Optionen ein",
       "needMetadataFields": "Fülle mindestens ein Metadatenfeld unter Optionen aus",
+      "needSize": "Gib unter Optionen eine Breite oder Höhe ein",
+      "needTrim": "Gib unter Optionen eine Start- oder Endzeit ein",
       "empty": "Einige Dateien sind leer",
       "tooMany": "Ein Durchlauf nimmt bis zu {max} Dateien auf",
       "tooLarge": "Ein Durchlauf nimmt insgesamt bis zu {size} auf"
@@ -2243,6 +2287,17 @@
         },
         "auto": "Automatisch"
       },
+      "crop": {
+        "help": "Der Zuschnitt behält die Bildmitte in der gewählten Breite und Höhe."
+      },
+      "trim": {
+        "start": "Startzeit",
+        "end": "Endzeit",
+        "help": "Gib Sekunden oder HH:MM:SS an. Lass ein Feld leer, um diese Seite nicht zu kürzen."
+      },
+      "extractAudio": {
+        "format": "Audioformat"
+      },
       "password": {
         "label": "Passwort",
         "hint": "Passwort (falls verschlüsselt)"
@@ -2271,6 +2326,12 @@
     "watermarkPdf": "PDF-Wasserzeichen",
     "watermarkImage": "Bild-Wasserzeichen",
     "watermarkVideo": "Video-Wasserzeichen",
+    "resizeImage": "Bild skalieren",
+    "cropImage": "Bild zuschneiden",
+    "removeExif": "EXIF-Metadaten entfernen",
+    "trimVideo": "Video kürzen",
+    "trimAudio": "Audio kürzen",
+    "extractAudio": "Audio extrahieren",
     "extractPdfPages": "PDF-Seiten extrahieren",
     "deletePdfPages": "PDF-Seiten löschen",
     "reorderPdfPages": "PDF-Seiten neu ordnen",
@@ -2443,6 +2504,30 @@
     "watermarkVideo": {
       "title": "Video-Wasserzeichen",
       "description": "Füge Text- oder PNG/JPEG-Bildwasserzeichen online zu MP4-, WebM-, MOV- oder MKV-Videos hinzu."
+    },
+    "resizeImage": {
+      "title": "Bild skalieren",
+      "description": "Ändere Breite und Höhe von PNG-, JPG-, WebP-, TIFF-, BMP-, GIF- oder AVIF-Bildern online."
+    },
+    "cropImage": {
+      "title": "Bild zuschneiden",
+      "description": "Schneide PNG-, JPG-, WebP-, TIFF-, BMP-, GIF- oder AVIF-Bilder online mittig auf die gewünschte Größe zu."
+    },
+    "removeExif": {
+      "title": "EXIF-Metadaten entfernen",
+      "description": "Entferne EXIF-, XMP- und Farbprofil-Metadaten online aus PNG-, JPG-, WebP- oder TIFF-Bildern."
+    },
+    "trimVideo": {
+      "title": "Video kürzen",
+      "description": "Kürze MP4-, WebM-, MOV- oder MKV-Videos online nach Start- und Endzeit."
+    },
+    "trimAudio": {
+      "title": "Audio kürzen",
+      "description": "Kürze MP3-, WAV-, FLAC-, M4A- oder OGG-Audiodateien online nach Start- und Endzeit."
+    },
+    "extractAudio": {
+      "title": "Audio extrahieren",
+      "description": "Extrahiere die Tonspur einer Video- oder Audiodatei online als MP3, WAV, AAC, FLAC, M4A, AIFF oder WMA."
     },
     "saveWebsiteAsPdf": {
       "title": "Website als PDF speichern",

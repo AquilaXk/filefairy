@@ -72,6 +72,12 @@ export const TOOL_GROUPS = [
   {
     key: 'utilities',
     links: [
+      { key: 'resizeImage', href: '/resize-image' },
+      { key: 'cropImage', href: '/crop-image' },
+      { key: 'removeExif', href: '/remove-exif' },
+      { key: 'trimVideo', href: '/trim-video' },
+      { key: 'trimAudio', href: '/trim-audio' },
+      { key: 'extractAudio', href: '/extract-audio' },
       { key: 'editMetadata', href: '/edit-metadata' },
       { key: 'createThumbnail', href: '/create-thumbnail' },
       { key: 'mediaPackage', href: '/package-media' },

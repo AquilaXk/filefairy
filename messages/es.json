@@ -1056,6 +1056,12 @@
           "editMetadata": "Editar metadatos",
           "createThumbnail": "Crear miniatura",
           "mediaPackage": "Empaquetar multimedia (HLS/DASH)",
+          "resizeImage": "Redimensionar imagen",
+          "cropImage": "Recortar imagen",
+          "removeExif": "Eliminar EXIF",
+          "trimVideo": "Recortar video",
+          "trimAudio": "Recortar audio",
+          "extractAudio": "Extraer audio",
           "captureWebsite": "Captura de sitio web"
         },
         "pair": "{from} a {to}",
@@ -1474,6 +1480,36 @@
       "watermarkVideo": {
         "fileInputLabel": "Seleccionar un video para añadir marca de agua",
         "heading": "Selecciona un video para añadir una marca de agua",
+        "selectFile": "Seleccionar archivo"
+      },
+      "resizeImage": {
+        "fileInputLabel": "Seleccionar una imagen para redimensionar",
+        "heading": "Selecciona una imagen para redimensionar",
+        "selectFile": "Seleccionar archivo"
+      },
+      "cropImage": {
+        "fileInputLabel": "Seleccionar una imagen para recortar",
+        "heading": "Selecciona una imagen para recortar",
+        "selectFile": "Seleccionar archivo"
+      },
+      "removeExif": {
+        "fileInputLabel": "Seleccionar una imagen para limpiar",
+        "heading": "Selecciona una imagen para quitar sus metadatos",
+        "selectFile": "Seleccionar archivo"
+      },
+      "trimVideo": {
+        "fileInputLabel": "Seleccionar un video para recortar",
+        "heading": "Selecciona un video para recortar",
+        "selectFile": "Seleccionar archivo"
+      },
+      "trimAudio": {
+        "fileInputLabel": "Seleccionar un archivo de audio para recortar",
+        "heading": "Selecciona un archivo de audio para recortar",
+        "selectFile": "Seleccionar archivo"
+      },
+      "extractAudio": {
+        "fileInputLabel": "Seleccionar un video o audio",
+        "heading": "Selecciona un video o archivo de audio para extraer el sonido",
         "selectFile": "Seleccionar archivo"
       }
     },
@@ -2032,7 +2068,13 @@
       "redact-pdf": "Censurar PDF",
       "edit-metadata": "Guardar metadatos",
       "create-thumbnail": "Crear miniatura",
-      "media-package": "Empaquetar multimedia"
+      "media-package": "Empaquetar multimedia",
+      "resize-image": "Redimensionar imagen",
+      "crop-image": "Recortar imagen",
+      "remove-exif": "Eliminar EXIF",
+      "trim-video": "Recortar video",
+      "trim-audio": "Recortar audio",
+      "extract-audio": "Extraer audio"
     },
     "running": "Procesando",
     "cancel": "Cancelar",
@@ -2053,6 +2095,8 @@
       "needSignCredentials": "Proporciona un archivo PKCS#12 o credenciales PEM en Opciones",
       "needRedactTargets": "Elige un perfil o introduce patrones en Opciones",
       "needMetadataFields": "Rellena al menos un campo de metadatos en Opciones",
+      "needSize": "Introduce un ancho o alto en Opciones",
+      "needTrim": "Introduce una hora de inicio o fin en Opciones",
       "empty": "Algunos archivos están vacíos",
       "tooMany": "Cada ejecución admite hasta {max} archivos",
       "tooLarge": "Cada ejecución admite hasta {size} en total"
@@ -2243,6 +2287,17 @@
         },
         "auto": "Automático"
       },
+      "crop": {
+        "help": "El recorte conserva el centro de la imagen con el ancho y alto elegidos."
+      },
+      "trim": {
+        "start": "Hora de inicio",
+        "end": "Hora de fin",
+        "help": "Usa segundos o HH:MM:SS. Deja un campo vacío para no recortar ese extremo."
+      },
+      "extractAudio": {
+        "format": "Formato de audio"
+      },
       "password": {
         "label": "Contraseña",
         "hint": "Contraseña (si está cifrado)"
@@ -2271,6 +2326,12 @@
     "watermarkPdf": "Marca de agua PDF",
     "watermarkImage": "Marca de agua en imagen",
     "watermarkVideo": "Marca de agua en video",
+    "resizeImage": "Redimensionar imagen",
+    "cropImage": "Recortar imagen",
+    "removeExif": "Eliminar metadatos EXIF",
+    "trimVideo": "Recortar video",
+    "trimAudio": "Recortar audio",
+    "extractAudio": "Extraer audio",
     "extractPdfPages": "Extraer páginas PDF",
     "deletePdfPages": "Eliminar páginas PDF",
     "reorderPdfPages": "Reordenar páginas PDF",
@@ -2443,6 +2504,30 @@
     "watermarkVideo": {
       "title": "Marca de agua en video",
       "description": "Añade marcas de agua de texto o imagen PNG/JPEG a videos MP4, WebM, MOV o MKV en línea."
+    },
+    "resizeImage": {
+      "title": "Redimensionar imagen",
+      "description": "Cambia el ancho y alto de imágenes PNG, JPG, WebP, TIFF, BMP, GIF o AVIF en línea."
+    },
+    "cropImage": {
+      "title": "Recortar imagen",
+      "description": "Recorta en línea el centro de imágenes PNG, JPG, WebP, TIFF, BMP, GIF o AVIF al tamaño que elijas."
+    },
+    "removeExif": {
+      "title": "Eliminar metadatos EXIF",
+      "description": "Elimina en línea los metadatos EXIF, XMP y de perfil de color de imágenes PNG, JPG, WebP o TIFF."
+    },
+    "trimVideo": {
+      "title": "Recortar video",
+      "description": "Recorta videos MP4, WebM, MOV o MKV en línea indicando la hora de inicio y fin."
+    },
+    "trimAudio": {
+      "title": "Recortar audio",
+      "description": "Recorta archivos de audio MP3, WAV, FLAC, M4A u OGG en línea indicando la hora de inicio y fin."
+    },
+    "extractAudio": {
+      "title": "Extraer audio",
+      "description": "Extrae en línea el audio de un video o archivo de audio como MP3, WAV, AAC, FLAC, M4A, AIFF o WMA."
     },
     "saveWebsiteAsPdf": {
       "title": "Guardar sitio web como PDF",

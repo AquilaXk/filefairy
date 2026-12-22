@@ -19,13 +19,14 @@ import { writeMetadata } from '../jobs/metadata/write';
 import { dispatchEngine } from '../queue/dispatch-engine';
 import { thumbnailPlan } from '../queue/graph/thumbnail-node';
 import { getFormatByExtension } from '../registry';
+import { canonicalFormat } from '../format-aliases';
 import {
   MAX_REDACT_OVERLAY_TEXT_LENGTH,
   MAX_REDACT_PATTERNS,
   MAX_REDACT_REGIONS,
   MAX_SIGN_TEXT_LENGTH,
 } from '../api/contracts/pdf-operation-schemas';
-import type { MediaPackagingOptions, PdfRedactOptions, PdfRedactRegion, PdfSignOptions, PdfWatermarkOptions } from '../types';
+import type { ConversionOptions, MediaPackagingOptions, PdfRedactOptions, PdfRedactRegion, PdfSignOptions, PdfWatermarkOptions } from '../types';
 import type { MetadataEditsMap, WebToolOptions } from './tool-names';
 
 export const MEDIA_PACKAGE_INPUT_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -43,6 +44,40 @@ export const MEDIA_PACKAGE_INPUT_EXTENSIONS: ReadonlySet<string> = new Set([
   'ogg',
   'opus',
 ]);
+
+/** Raster pictures that the resize and center-crop tools take. */
+export const IMAGE_UTILITY_EXTENSIONS: ReadonlySet<string> = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'tiff',
+  'tif',
+  'bmp',
+  'gif',
+  'avif',
+]);
+
+/** Picture containers whose EXIF and other embedded metadata the remove-metadata tool strips. */
+export const REMOVE_EXIF_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'webp', 'tiff', 'tif']);
+
+export const TRIM_VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v', 'flv', 'wmv']);
+export const TRIM_AUDIO_EXTENSIONS: ReadonlySet<string> = new Set(['mp3', 'aac', 'wav', 'flac', 'm4a', 'ogg', 'opus', 'wma', 'aiff']);
+export const EXTRACT_AUDIO_INPUT_EXTENSIONS: ReadonlySet<string> = new Set([
+  ...TRIM_VIDEO_EXTENSIONS,
+  ...TRIM_AUDIO_EXTENSIONS,
+]);
+export const EXTRACT_AUDIO_FORMATS: ReadonlySet<string> = new Set(['aac', 'aiff', 'flac', 'm4a', 'mp3', 'wav', 'wma']);
+
+const MAX_IMAGE_TOOL_SIDE = 32_767;
+const VALID_RESIZE_FITS: ReadonlySet<string> = new Set(['cover', 'contain', 'fill', 'inside', 'outside']);
+const RESIZE_FIT_ALIASES: Readonly<Record<string, 'cover' | 'contain' | 'fill' | 'inside' | 'outside'>> = {
+  max: 'inside',
+  crop: 'cover',
+  scale: 'fill',
+};
+const TRIM_TIME_RE = /^(?:\d+(?:\.\d+)?(?:s|ms|us)?|\d+:[0-5]\d(?::[0-5]\d)?(?:\.\d+)?)$/;
+const MAX_TRIM_TEXT_CHARS = 64;
 
 const VALID_PACKAGING_FORMATS: ReadonlySet<string> = new Set(['hls', 'dash']);
 const VALID_PACKAGING_SEGMENTS: ReadonlySet<string> = new Set(['ts', 'fmp4']);
@@ -783,6 +818,205 @@ export async function runVideoWatermarkTool(
   const outBuf = await applyVideoWatermark(buffer, srcExt, (options.watermark ?? {}) as PdfWatermarkOptions, { signal });
   const mimeType = getFormatByExtension(srcExt)?.mimeType ?? 'application/octet-stream';
   return { filename: `${base}-watermarked.${srcExt}`, mimeType, buffer: outBuf };
+}
+
+function parseToolImageSide(value: unknown, label: string, refuse: RefuseOptionsFn): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_IMAGE_TOOL_SIDE) {
+    refuse(`"${label}" must be an integer between 1 and ${MAX_IMAGE_TOOL_SIDE}.`);
+  }
+  return value;
+}
+
+function parseResizeFit(value: unknown, refuse: RefuseOptionsFn): 'cover' | 'contain' | 'fill' | 'inside' | 'outside' {
+  if (value === undefined || value === '') return 'inside';
+  if (typeof value !== 'string') refuse('"resize.fit" must be cover, contain, fill, inside, or outside.');
+  const mapped = RESIZE_FIT_ALIASES[value] ?? value;
+  if (!VALID_RESIZE_FITS.has(mapped)) {
+    refuse('"resize.fit" must be cover, contain, fill, inside, or outside.');
+  }
+  return mapped as 'cover' | 'contain' | 'fill' | 'inside' | 'outside';
+}
+
+export function resizeImageOptionsOf(target: Record<string, unknown>, refuse: RefuseOptionsFn): WebToolOptions {
+  const width = parseToolImageSide(target.width, 'resize.width', refuse);
+  const height = parseToolImageSide(target.height, 'resize.height', refuse);
+  if (width === undefined && height === undefined) {
+    refuse('Provide a width or height to resize the image.');
+  }
+  const fit = parseResizeFit(target.fit, refuse);
+  return { resize: { ...(width !== undefined ? { width } : {}), ...(height !== undefined ? { height } : {}), fit } };
+}
+
+export function cropImageOptionsOf(target: Record<string, unknown>, refuse: RefuseOptionsFn): WebToolOptions {
+  const width = parseToolImageSide(target.width, 'crop.width', refuse);
+  const height = parseToolImageSide(target.height, 'crop.height', refuse);
+  if (width === undefined || height === undefined) {
+    refuse('Provide both a width and a height to crop the image.');
+  }
+  return { crop: { width, height } };
+}
+
+function parseTrimBoundary(value: unknown, label: string, refuse: RefuseOptionsFn): string | number | undefined {
+  if (value === undefined || value === '') return undefined;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value < 0) refuse(`"${label}" must be a non-negative finite number.`);
+    return value;
+  }
+  if (typeof value !== 'string' || value.length > MAX_TRIM_TEXT_CHARS) {
+    refuse(`"${label}" must be a timestamp such as 00:01:30 or a number of seconds.`);
+  }
+  const text = value.trim();
+  if (text === '') return undefined;
+  if (!TRIM_TIME_RE.test(text)) refuse(`"${label}" must be a timestamp such as 00:01:30 or a number of seconds.`);
+  return text;
+}
+
+function parseTrimSeconds(value: string | number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'number') return value;
+  const text = value.trim();
+  if (text.endsWith('ms')) return Number(text.slice(0, -2)) / 1000;
+  if (text.endsWith('us')) return Number(text.slice(0, -2)) / 1_000_000;
+  if (text.endsWith('s')) return Number(text.slice(0, -1));
+  if (!text.includes(':')) return Number(text);
+  return text.split(':').map(Number).reduce((acc, part) => acc * 60 + part, 0);
+}
+
+export function trimMediaOptionsOf(target: Record<string, unknown>, refuse: RefuseOptionsFn): WebToolOptions {
+  const start = parseTrimBoundary(target.start, 'trim.start', refuse);
+  const end = parseTrimBoundary(target.end, 'trim.end', refuse);
+  if (start === undefined && end === undefined) {
+    refuse('Provide a start or end time to trim the media.');
+  }
+  const startSec = parseTrimSeconds(start);
+  const endSec = parseTrimSeconds(end);
+  if (startSec !== undefined && endSec !== undefined && Number.isFinite(startSec) && Number.isFinite(endSec) && endSec <= startSec) {
+    refuse('"trim.end" must be greater than "trim.start".');
+  }
+  return { trim: { ...(start !== undefined ? { start } : {}), ...(end !== undefined ? { end } : {}) } };
+}
+
+export function extractAudioOptionsOf(target: Record<string, unknown>, refuse: RefuseOptionsFn): WebToolOptions {
+  const format = target.format ?? 'mp3';
+  if (typeof format !== 'string' || !EXTRACT_AUDIO_FORMATS.has(format)) {
+    refuse(`"extractAudio.format" must be one of ${[...EXTRACT_AUDIO_FORMATS].join(', ')}.`);
+  }
+  return { extractAudio: { format: format as NonNullable<WebToolOptions['extractAudio']>['format'] } };
+}
+
+export function removeExifOptionsOf(): WebToolOptions {
+  return {};
+}
+
+async function convertToolBuffer(
+  buffer: Buffer,
+  srcExt: string,
+  targetFormat: string,
+  conversionOptions: ConversionOptions,
+  outFilename: string
+): Promise<Buffer> {
+  const result = await dispatchEngine.convert(buffer, srcExt, targetFormat, conversionOptions, outFilename);
+  let outBuf = result.buffer;
+  if (outBuf.length === 0 && result.filePath) {
+    outBuf = await fs.promises.readFile(result.filePath);
+  }
+  if (result.filePath) {
+    await fs.promises.rm(result.filePath, { force: true }).catch(() => undefined);
+  }
+  return outBuf;
+}
+
+function toolMimeType(ext: string): string {
+  return getFormatByExtension(ext)?.mimeType ?? 'application/octet-stream';
+}
+
+export async function runResizeImageTool(
+  buffer: Buffer,
+  filename: string,
+  srcExt: string,
+  options: WebToolOptions
+): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
+  const base = path.parse(filename).name || 'image';
+  const resize = options.resize ?? {};
+  const outBuf = await convertToolBuffer(
+    buffer,
+    srcExt,
+    canonicalFormat(srcExt),
+    {
+      ...(resize.width !== undefined ? { width: resize.width } : {}),
+      ...(resize.height !== undefined ? { height: resize.height } : {}),
+      fit: resize.fit ?? 'inside',
+    },
+    `${base}-resized.${srcExt}`
+  );
+  return { filename: `${base}-resized.${srcExt}`, mimeType: toolMimeType(srcExt), buffer: outBuf };
+}
+
+export async function runCropImageTool(
+  buffer: Buffer,
+  filename: string,
+  srcExt: string,
+  options: WebToolOptions
+): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
+  const base = path.parse(filename).name || 'image';
+  const crop = options.crop;
+  if (!crop?.width || !crop.height) throw new Error('Crop dimensions are required.');
+  const outBuf = await convertToolBuffer(
+    buffer,
+    srcExt,
+    canonicalFormat(srcExt),
+    { width: crop.width, height: crop.height, fit: 'cover' },
+    `${base}-cropped.${srcExt}`
+  );
+  return { filename: `${base}-cropped.${srcExt}`, mimeType: toolMimeType(srcExt), buffer: outBuf };
+}
+
+export async function runRemoveExifTool(
+  buffer: Buffer,
+  filename: string,
+  srcExt: string
+): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
+  const base = path.parse(filename).name || 'image';
+  const outBuf = await convertToolBuffer(
+    buffer,
+    srcExt,
+    canonicalFormat(srcExt),
+    { stripMetadata: true },
+    `${base}-no-exif.${srcExt}`
+  );
+  return { filename: `${base}-no-exif.${srcExt}`, mimeType: toolMimeType(srcExt), buffer: outBuf };
+}
+
+export async function runTrimMediaTool(
+  buffer: Buffer,
+  filename: string,
+  srcExt: string,
+  options: WebToolOptions
+): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
+  const base = path.parse(filename).name || 'media';
+  const trim = options.trim ?? {};
+  const outBuf = await convertToolBuffer(
+    buffer,
+    srcExt,
+    canonicalFormat(srcExt),
+    { trim: { ...(trim.start !== undefined ? { start: trim.start } : {}), ...(trim.end !== undefined ? { end: trim.end } : {}) } },
+    `${base}-trimmed.${srcExt}`
+  );
+  return { filename: `${base}-trimmed.${srcExt}`, mimeType: toolMimeType(srcExt), buffer: outBuf };
+}
+
+export async function runExtractAudioTool(
+  buffer: Buffer,
+  filename: string,
+  srcExt: string,
+  options: WebToolOptions
+): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
+  const base = path.parse(filename).name || 'media';
+  const format = options.extractAudio?.format ?? 'mp3';
+  const outName = `${base}.${format}`;
+  const outBuf = await convertToolBuffer(buffer, srcExt, format, {}, outName);
+  return { filename: outName, mimeType: toolMimeType(format), buffer: outBuf };
 }
 
 function prefillPlanOf(report: MetadataReport): { keys: readonly string[]; groups: readonly string[] } {
