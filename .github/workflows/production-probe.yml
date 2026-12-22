@@ -117,7 +117,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/easyconvert-realworld
-          key: probe-samples-${{ hashFiles('bench/realworld/manifest.json') }}
+          key: probe-samples-${{ hashFiles('bench/realworld/manifest.json', 'bench/corpus/remote-manifest.json', 'tests/fixtures/raw/manifest.json') }}
           restore-keys: probe-samples-
 
       - name: Probe production

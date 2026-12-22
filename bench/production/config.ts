@@ -1,4 +1,5 @@
 /** Named limits of the production probe (docs/policy-decisions.md, entry 516). */
+import { RAW_CAMERA_FORMATS } from '../../src/lib/conversions/raw-formats';
 
 export const PRODUCTION_BASE_URL = 'https://convert.aquilaxk.site';
 /** The only environment variable that carries the probe's API key. A GitHub secret of the same name feeds it in CI. */
@@ -10,8 +11,15 @@ export type ProbeMode = 'daily' | 'weekly' | 'manual';
 export const MAX_IN_FLIGHT = 2;
 export const DEFAULT_CONCURRENCY: Readonly<Record<ProbeMode, number>> = { daily: 1, weekly: 2, manual: 1 };
 
-/** Largest sample a mode uploads: a daily run stays small, the weekly run stays under the 10 MiB synchronous limit. */
+/** Largest sample a mode uploads by default: a daily run stays small, the weekly and manual runs stay under the 10 MiB synchronous limit. */
 export const MAX_SAMPLE_BYTES: Readonly<Record<ProbeMode, number>> = { daily: 2 * 1024 * 1024, weekly: 8 * 1024 * 1024, manual: 8 * 1024 * 1024 };
+/** Largest full-size camera RAW sample allowed in weekly and manual runs: covers the largest fixture and matches the server's 64 MiB single-request file limit. */
+export const MAX_RAW_SAMPLE_BYTES = 64 * 1024 * 1024;
+/** Largest sample a mode may upload for `format`: full-size camera RAW sensors in weekly and manual runs, else the mode cap. */
+export function maxSampleBytes(mode: ProbeMode, format: string): number {
+  if (mode !== 'daily' && RAW_CAMERA_FORMATS.has(format)) return MAX_RAW_SAMPLE_BYTES;
+  return MAX_SAMPLE_BYTES[mode];
+}
 /** Samples smaller than this are skipped when a larger one exists: a few bytes of a format are rarely a representative input. */
 export const MIN_REPRESENTATIVE_BYTES = 1024;
 /** Candidates of one source format tried in turn when a sample cannot be fetched. */
@@ -25,8 +33,8 @@ export const HEALTH_TIMEOUT_MS = 15_000;
 /** A job that the server queued (202) and does not finish in this time is reported as a hang. */
 export const JOB_POLL_TIMEOUT_MS = 10 * 60_000;
 export const JOB_POLL_INTERVAL_MS = 1500;
-/** Largest response (JSON, result bytes) the probe reads. */
-export const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
+/** Largest response (JSON, result bytes) the probe reads: 256 MiB covers the largest full-size RAW result (a 227 MiB PSD) while staying bounded. */
+export const MAX_RESPONSE_BYTES = 256 * 1024 * 1024;
 
 /** The run stops after this many answers in a row of 5xx (a 429 or a 503 that asks to wait is not one of them: it is waited out). */
 export const MAX_CONSECUTIVE_5XX = 5;

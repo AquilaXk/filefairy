@@ -27,7 +27,7 @@ import { ProbeClient, readApiKey } from './client';
 import { type Baseline, emptyBaseline, evaluateGate, parseBaseline, updateBaseline } from './gate';
 import { runProbe } from './probe';
 import { renderMarkdown } from './report';
-import { corpusCandidates, diversityCandidates, fixtureCandidates, remoteManifestCandidates } from './samples';
+import { corpusCandidates, diversityCandidates, fixtureCandidates, rawFixtureCandidates, remoteManifestCandidates } from './samples';
 import type { RunReport } from './types';
 import { missingTools, resolveTools } from './validate';
 
@@ -60,7 +60,12 @@ async function runCommand(args: string[]): Promise<number> {
     console.warn(`warning: not installed, so these checks are skipped: ${missing.join(', ')}`);
   }
   const excluded = new Set(readKnownRefusals().filter((entry) => entry.target === undefined).map((entry) => entry.file));
-  const candidates = [...corpusCandidates(readManifest(), excluded), ...remoteManifestCandidates(readRemoteManifest(), excluded), ...fixtureCandidates()];
+  const candidates = [
+    ...corpusCandidates(readManifest(), excluded),
+    ...remoteManifestCandidates(readRemoteManifest(), excluded),
+    ...rawFixtureCandidates(),
+    ...fixtureCandidates(),
+  ];
   const diversity = options.includeDiversity === true ? diversityCandidates(readDiversityManifest()) : undefined;
   const report = await runProbe(options, { client: new ProbeClient(baseUrl, apiKey), tools, candidates, diversity, commit: commit(), log: (line) => console.log(line) });
   const baseline = readBaselineFile(baselineFile);

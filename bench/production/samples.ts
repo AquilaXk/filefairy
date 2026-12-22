@@ -15,7 +15,7 @@ import { ensureCached } from '../realworld/fetch';
 import { FORMAT_ALIASES, remoteFormatOf } from '../realworld/format-coverage';
 import { runTool } from '../tools';
 import type { CorpusFile, CorpusManifest } from '../realworld/manifest';
-import { MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES, type ProbeMode } from './config';
+import { MIN_REPRESENTATIVE_BYTES, maxSampleBytes, type ProbeMode } from './config';
 import type { SampleRef, UnavailableSample } from './types';
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -177,16 +177,61 @@ export function remoteManifestCandidates(manifest: RemoteManifest, excludeIds?: 
   return found;
 }
 
+/** The pinned camera RAW fixture set (tests/fixtures/raw/manifest.json) as probe fallbacks. */
+export const RAW_FIXTURE_SET = 'raw-fixtures';
+const RAW_FIXTURE_MANIFEST = path.join('tests', 'fixtures', 'raw', 'manifest.json');
+
+interface RawFixtureEntry {
+  format: string;
+  filename: string;
+  url: string;
+  sha256: string;
+  bytes: number;
+}
+
+/**
+ * Camera RAW samples pinned by tests/fixtures/raw/manifest.json, fetched and digest-checked through the remote-sample cache.
+ * They are fallbacks after the real-world corpus, committed fixtures and the remote manifest: existing sample choices stay
+ * unchanged, and a format the other manifests lack or cap out (such as a full-size camera RAW file) still gets its sample.
+ */
+export function rawFixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
+  const manifestPath = path.join(root, RAW_FIXTURE_MANIFEST);
+  if (!fs.existsSync(manifestPath)) return [];
+  const entries = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as RawFixtureEntry[];
+  return entries.map((entry) => ({
+    id: `raw-fixture-${entry.format}.${entry.format}`,
+    origin: 'corpus',
+    bytes: entry.bytes,
+    format: entry.format,
+    emptyInput: false,
+    remote: {
+      id: `${entry.format}.${entry.format}`,
+      family: 'raw',
+      class: 'camera-raw',
+      set: RAW_FIXTURE_SET,
+      description: entry.filename,
+      origin: { kind: 'file', url: entry.url },
+      bytes: entry.bytes,
+      sha256: entry.sha256,
+      licence: 'CC0-1.0',
+      meta: { format: entry.format },
+    },
+  }));
+}
+
 /** A minimised fuzzer test case: real, but a file nobody would convert, so it is used only when nothing better of the format exists. */
 const FUZZER_CASE = /fuzz|minimi[sz]ed/i;
 /** Fallback rank offset for remote-manifest samples so they never displace real-world corpus files or committed fixtures. */
 const REMOTE_FALLBACK_OFFSET = 8;
+/** Fallback rank offset for camera RAW fixture samples so they never displace real-world corpus files, committed fixtures or remote-manifest samples. */
+const RAW_FIXTURE_FALLBACK_OFFSET = 16;
 
-/** Rank of a candidate, lower first: real-world corpus or committed fixture (representative size, then fuzzer, then <1 KB), then pinned remote-manifest fallbacks. */
+/** Rank of a candidate, lower first: real-world corpus or committed fixture (representative size, then fuzzer, then <1 KB), then pinned remote-manifest and camera RAW fixture fallbacks. */
 function rank(candidate: SampleCandidate): number {
   const representative = candidate.bytes >= MIN_REPRESENTATIVE_BYTES;
   const base = (representative ? 0 : 4) + (FUZZER_CASE.test(candidate.id) ? 2 : 0) + (candidate.origin === 'fixture' ? 1 : 0);
-  return candidate.remote !== undefined ? REMOTE_FALLBACK_OFFSET + base : base;
+  if (candidate.remote === undefined) return base;
+  return (candidate.remote.set === RAW_FIXTURE_SET ? RAW_FIXTURE_FALLBACK_OFFSET : REMOTE_FALLBACK_OFFSET) + base;
 }
 
 /** Registry formats whose sample is the bytes of another format: alias extensions and variant ids of one container. */
@@ -203,11 +248,11 @@ const SAMPLE_FORMAT_ALIASES: Readonly<Record<string, string>> = {
   pot: 'ppt',
 };
 
-/** The candidates of every format that fit `mode`'s size cap, best first: not empty, better rank, then smaller. */
+/** The candidates of every format that fit the mode's size cap for that format, best first: not empty, better rank, then smaller. */
 export function indexCandidates(candidates: readonly SampleCandidate[], mode: ProbeMode): Map<string, SampleCandidate[]> {
   const index = new Map<string, SampleCandidate[]>();
   for (const candidate of candidates) {
-    if (candidate.emptyInput || candidate.bytes === 0 || candidate.bytes > MAX_SAMPLE_BYTES[mode]) continue;
+    if (candidate.emptyInput || candidate.bytes === 0 || candidate.bytes > maxSampleBytes(mode, candidate.format)) continue;
     const list = index.get(candidate.format) ?? [];
     list.push(candidate);
     index.set(candidate.format, list);

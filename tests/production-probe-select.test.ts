@@ -10,9 +10,9 @@ import { readRemoteManifest } from '../bench/corpora';
 import { readManifest } from '../bench/realworld/manifest';
 import { readKnownRefusals } from '../bench/realworld/report';
 import { parseCommand } from '../bench/production/args';
-import { DAILY_MAX_PAIRS, DAILY_MIN_PAIRS, MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES } from '../bench/production/config';
+import { DAILY_MAX_PAIRS, DAILY_MIN_PAIRS, MAX_RAW_SAMPLE_BYTES, MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES, maxSampleBytes } from '../bench/production/config';
 import { DAILY_PAIRS, dailyPairList } from '../bench/production/pairs';
-import { corpusCandidates, DAMAGED_PROBE_SAMPLES, fixtureCandidates, formatOfName, indexCandidates, JPEG_PHOTO_FORMAT, loadSample, needsJsonArrayRoot, needsTomlRepresentable, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
+import { corpusCandidates, DAMAGED_PROBE_SAMPLES, fixtureCandidates, formatOfName, indexCandidates, JPEG_PHOTO_FORMAT, loadSample, needsJsonArrayRoot, needsTomlRepresentable, rawFixtureCandidates, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
 import { sampleSlot } from '../bench/production/probe';
 import { advertisedPairs, CatalogueError, familyOf, parseCatalogue, parsePairList, selectPairs, splitPair } from '../bench/production/select';
 
@@ -125,6 +125,46 @@ describe('the choice of sample', () => {
     const list = [candidate('empty-input', 3000, { emptyInput: true }), candidate('zero', 0), candidate('huge', MAX_SAMPLE_BYTES.daily + 1), candidate('ok', 5000)];
     expect(indexCandidates(list, 'daily').get('docx')!.map((c) => c.id)).toEqual(['ok']);
     expect(indexCandidates(list, 'weekly').get('docx')!.map((c) => c.id)).toEqual(['ok', 'huge']);
+  });
+
+  it('allows only camera RAW formats a larger cap in weekly and manual runs, keeping daily small', () => {
+    expect(maxSampleBytes('daily', 'iiq')).toBe(MAX_SAMPLE_BYTES.daily);
+    expect(maxSampleBytes('weekly', 'iiq')).toBe(MAX_RAW_SAMPLE_BYTES);
+    expect(maxSampleBytes('manual', 'pef')).toBe(MAX_RAW_SAMPLE_BYTES);
+    expect(maxSampleBytes('weekly', 'pdf')).toBe(MAX_SAMPLE_BYTES.weekly);
+    const raw = candidate('large.iiq', MAX_SAMPLE_BYTES.weekly + 1, { format: 'iiq' });
+    const over = candidate('over.iiq', MAX_RAW_SAMPLE_BYTES + 1, { format: 'iiq' });
+    expect(indexCandidates([raw, over], 'daily').get('iiq')).toBeUndefined();
+    expect(indexCandidates([raw, over], 'weekly').get('iiq')?.map((c) => c.id)).toEqual(['large.iiq']);
+    expect(indexCandidates([raw, over], 'manual').get('iiq')?.map((c) => c.id)).toEqual(['large.iiq']);
+  });
+
+  it('covers the six full-size camera RAW formats in weekly and manual runs through the pinned RAW fixtures', () => {
+    const all = [...corpusCandidates(readManifest()), ...remoteManifestCandidates(readRemoteManifest()), ...rawFixtureCandidates(), ...fixtureCandidates()];
+    const weekly = indexCandidates(all, 'weekly');
+    const manual = indexCandidates(all, 'manual');
+    const daily = indexCandidates(all, 'daily');
+    for (const format of ['3fr', 'erf', 'iiq', 'mos', 'pef', 'x3f'] as const) {
+      const best = weekly.get(format)?.[0];
+      expect(best, `${format} weekly sample`).toBeDefined();
+      expect(best!.bytes, `${format} exceeds the default weekly cap`).toBeGreaterThan(MAX_SAMPLE_BYTES.weekly);
+      expect(best!.bytes, `${format} within the RAW cap`).toBeLessThanOrEqual(MAX_RAW_SAMPLE_BYTES);
+      expect(manual.get(format)?.[0]?.id, `${format} manual sample`).toBe(best!.id);
+      expect(daily.get(format), `${format} daily sample`).toBeUndefined();
+    }
+    expect(weekly.get('iiq')?.[0]?.id).toBe('raw-fixture-iiq.iiq');
+  });
+
+  it('keeps the camera RAW fixture fallbacks behind existing real-world, remote and committed fixture samples', () => {
+    const existing = [...corpusCandidates(readManifest()), ...remoteManifestCandidates(readRemoteManifest()), ...fixtureCandidates()];
+    const withRawFixtures = [...existing, ...rawFixtureCandidates()];
+    for (const mode of ['daily', 'weekly', 'manual'] as const) {
+      const before = indexCandidates(existing, mode);
+      const after = indexCandidates(withRawFixtures, mode);
+      for (const [format, list] of before) {
+        expect(after.get(format)?.[0]?.id, `${mode} sample for ${format}`).toBe(list[0].id);
+      }
+    }
   });
 
   it('knows the registry format of a name, two-part extensions first', () => {
@@ -301,7 +341,7 @@ describe('the choice of sample', () => {
   });
 
   it('resolves extension aliases and same-container variants through canonical sample candidates', () => {
-    const all = [...corpusCandidates(readManifest()), ...remoteManifestCandidates(readRemoteManifest()), ...fixtureCandidates()];
+    const all = [...corpusCandidates(readManifest()), ...remoteManifestCandidates(readRemoteManifest()), ...rawFixtureCandidates(), ...fixtureCandidates()];
     const weekly = indexCandidates(all, 'weekly');
     for (const [alias, canonical] of Object.entries({
       markdown: 'md',
