@@ -353,7 +353,7 @@ export const CONVERT_FORM_PROPERTIES = {
 
 /** The 504 of a synchronous conversion that ran past its wall-clock deadline (JOB_DEADLINE_* and SYNC_DEADLINE_MAX_MS settings). */
 export const JOB_TIMEOUT_DESCRIPTION =
-  'The conversion did not finish within its wall-clock limit (problem type `' + PROBLEM_TYPE_BASE + 'job-timeout`, with the limit in `timeoutMs` and the asynchronous endpoint in `asyncEndpoint`). A synchronous request is held to 120 s by default, below the limit of the account tier; use `POST /api/v1/jobs` for conversions that need longer. The conversion was stopped, its processes were killed and the quota unit is refunded (only successful conversions are charged); the request still counts toward the rate limit. A queued job that hits its limit fails with `failedCode` "JobTimeoutError" and `failedStatus` 504, is refunded the same way and is not retried.';
+  'The conversion did not finish within its wall-clock limit (problem type `' + PROBLEM_TYPE_BASE + 'job-timeout`, with the limit in `timeoutMs` and the asynchronous endpoint in `asyncEndpoint`). A synchronous request is held to 90 s by default, below the limit of the account tier; use `POST /api/v1/jobs` for conversions that need longer. The conversion was stopped, its processes were killed and the quota unit is refunded (only successful conversions are charged); the request still counts toward the rate limit. A queued job that hits its limit fails with `failedCode` "JobTimeoutError" and `failedStatus` 504, is refunded the same way and is not retried.';
 
 /** The 499 of a synchronous conversion whose client closed the connection. */
 export const CLIENT_CLOSED_DESCRIPTION =

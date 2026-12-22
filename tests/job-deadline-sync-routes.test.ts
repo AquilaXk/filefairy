@@ -264,10 +264,12 @@ describe('the synchronous cap (SYNC_DEADLINE_MAX_MS)', () => {
     expect(deadlineAt - Date.now()).toBeLessThanOrEqual(SYNC_CAP_MS);
   });
 
-  it('defaults to 120 s', async () => {
+  it('defaults to 90 s, below the CDN first-byte timeout', async () => {
     vi.unstubAllEnvs();
     const { jobDeadlineSettings } = await import('../src/lib/queue/job-deadline');
-    expect(jobDeadlineSettings({}).syncMaxMs).toBe(120_000);
+    const syncCapSeconds = jobDeadlineSettings({}).syncMaxMs / 1_000;
+    expect(syncCapSeconds).toBe(90);
+    expect(syncCapSeconds).toBeLessThan(100);
   });
 });
 

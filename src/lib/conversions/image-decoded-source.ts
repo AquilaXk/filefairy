@@ -3,6 +3,7 @@ import { classifyRaster, type ContentClass, type Raster } from './image-content'
 import { isProfileDroppedByPngReader } from './icc-srgb';
 import { roundedToEightBits } from './image-depth';
 import { maxInputPixels } from './image-input-limits';
+import { boundSharp } from './image-operation-deadline';
 import { metadataOf } from './image-metadata';
 
 /**
@@ -169,7 +170,7 @@ export function decodedFromRaster(pipeline: Sharp, raster: Raster, format: strin
 
 /** Builds a raw sharp pipeline from `raster` and returns its `DecodedForTarget` alongside it when `classify` is true. */
 export function decodedRawPipeline(raster: Raster, format: string, classify: boolean): { pipeline: Sharp; decoded: DecodedForTarget | null } {
-  const pipeline = sharp(raster.samples, { raw: { width: raster.width, height: raster.height, channels: raster.channels as Channels } });
+  const pipeline = boundSharp(sharp(raster.samples, { raw: { width: raster.width, height: raster.height, channels: raster.channels as Channels } }));
   return { pipeline, decoded: decodedFromRaster(pipeline, raster, format, classify) };
 }
 
@@ -225,7 +226,7 @@ async function decodePlainOnce(
   const wide = deep && !narrow;
   const samples = wide ? samples16Of(data) : data;
   return {
-    pipeline: carriedBlocks(sharp(samples, { raw: { width: info.width, height: info.height, channels: info.channels }, limitInputPixels: maxInputPixels() }), meta, blocks),
+    pipeline: carriedBlocks(boundSharp(sharp(samples, { raw: { width: info.width, height: info.height, channels: info.channels }, limitInputPixels: maxInputPixels() })), meta, blocks),
     alphaIsOpaque: hasOpaqueAlpha(samples, info.channels),
     raster: { samples, width: info.width, height: info.height, channels: info.channels },
     format: meta.format,

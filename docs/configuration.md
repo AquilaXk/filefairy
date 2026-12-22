@@ -322,7 +322,7 @@ Generate a secret with `openssl rand -hex 32`.
 | `JOB_DEADLINE_MAX_MS_PAID` | integer, 1 to 3600000 | `3600000` | no | web, worker |
 | `JOB_DEADLINE_PER_MIB_MS` | integer, 1 to 2147483647 | `2000` | no | web, worker |
 | `JOB_DEADLINE_PER_MEDIA_SECOND_MS` | integer, 1 to 2147483647 | `3000` | no | web, worker |
-| `SYNC_DEADLINE_MAX_MS` | integer, 1 to 2147483647 | `120000` | no | web, worker |
+| `SYNC_DEADLINE_MAX_MS` | integer, 1 to 2147483647 | `90000` | no | web, worker |
 | `CONVERSION_CONCURRENCY_FREE` | integer, 1 to 2147483647 | `5` | no | web, worker |
 | `CONVERSION_CONCURRENCY_PAID` | integer, 1 to 2147483647 | `25` | no | web, worker |
 | `QUEUE_TENANT_ACTIVE_LIMIT` | integer, 1 to 1024 | `2` | no | web, worker |

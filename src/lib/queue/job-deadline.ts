@@ -69,7 +69,7 @@ export const JOB_DEADLINE_DEFAULTS: Record<keyof typeof JOB_DEADLINE_ENV, number
   MAX_PAID: PLAN_PROCESSING_MINUTES.paid * MS_PER_MINUTE,
   PER_MIB: 2_000,
   PER_MEDIA_SECOND: 3_000,
-  SYNC_MAX: 120_000,
+  SYNC_MAX: 90_000,
 };
 
 const TIERS = ['free', 'paid'] as const satisfies readonly UserTier[];

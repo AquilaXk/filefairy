@@ -1201,7 +1201,7 @@ const SCHEMA_ENTRIES = [
     'SYNC_DEADLINE_MAX_MS',
     'Most wall-clock milliseconds a synchronous conversion request (`/api/convert`, `/api/v1/convert`, `/api/convert/batch`) may run, held below the job deadline of the tier. A request past it is stopped and answered with 504 and a pointer to the asynchronous API (`POST /api/v1/jobs`), which runs conversions up to the job deadline.',
     INT32_MAX,
-    120_000
+    90_000
   ),
   intLimit('CONVERSION_CONCURRENCY_FREE', concurrencyNote('an anonymous or free-tier caller'), INT32_MAX, PLAN_CONCURRENCY.free),
   intLimit('CONVERSION_CONCURRENCY_PAID', concurrencyNote('a caller of a paid account'), INT32_MAX, PLAN_CONCURRENCY.paid),

@@ -112,9 +112,9 @@ describe('jobDeadlineMs input checks', () => {
 describe('syncDeadlineMs', () => {
   it('holds a synchronous request to the synchronous cap and leaves a shorter deadline alone', () => {
     const settings = jobDeadlineSettings({});
-    expect(syncDeadlineMs(600_000, settings)).toBe(120_000);
-    expect(syncDeadlineMs(120_001, settings)).toBe(120_000);
-    expect(syncDeadlineMs(120_000, settings)).toBe(120_000);
+    expect(syncDeadlineMs(600_000, settings)).toBe(90_000);
+    expect(syncDeadlineMs(90_001, settings)).toBe(90_000);
+    expect(syncDeadlineMs(90_000, settings)).toBe(90_000);
     expect(syncDeadlineMs(62_000, settings)).toBe(62_000);
     expect(syncDeadlineMs(600_000, jobDeadlineSettings({ SYNC_DEADLINE_MAX_MS: '5000' }))).toBe(5_000);
   });
@@ -187,7 +187,7 @@ describe('jobDeadlineSettings', () => {
       maxMs: { free: 300_000, paid: 3_600_000 },
       perMibMs: 2_000,
       perMediaSecondMs: 3_000,
-      syncMaxMs: 120_000,
+      syncMaxMs: 90_000,
     });
   });
 

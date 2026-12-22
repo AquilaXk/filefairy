@@ -95,6 +95,7 @@ import { encodeAvif, PQ_AVIF_CICP } from './image-avif-pipeline';
 import { FIRST_QUARTER_TURN_ORIENTATION } from './image-orientation';
 import { buildOdgPackage, ODD_MIMETYPE } from './odg';
 import { RAW_CAMERA_FORMATS } from './raw-formats';
+import { withImageOperationDeadline, boundSharp } from './image-operation-deadline';
 import { demosaicAhdBayerCfa, demosaicAmazeBayerCfa } from './raw-demosaic';
 import { encode16BitPngAsync } from './png16';
 import { writePhotoPng16 } from './png-photo-bands';
@@ -630,9 +631,9 @@ function decodeExrSource(
     height: exrDecoded.height,
   };
   if (toneMap === 'none' && PQ_OUTPUT_TARGETS.has(fmt)) {
-    const pipeline = sharp(encodePq2020(nits, exrColour, pqBitsFor(fmt)), {
+    const pipeline = boundSharp(sharp(encodePq2020(nits, exrColour, pqBitsFor(fmt)), {
       raw: { width: exrDecoded.width, height: exrDecoded.height, channels: RGB_CHANNEL_COUNT },
-    });
+    }));
     return { pipeline, toneMapReport, tagsPq: true, inputCicp: null, decoded: null, srgbProfileIgnored: false, rawDemosaiced };
   }
   const { pipeline, decoded } = decodedRawPipeline(
@@ -720,7 +721,7 @@ async function decodeStandardImageSource(params: StandardSourceParams): Promise<
   const packaged = await packageMultiFrameSource(frameSelection, params);
   if (packaged) {
     return {
-      pipeline: sharp(),
+      pipeline: boundSharp(sharp()),
       frameSelection,
       tagsPq: false,
       inputCicp: null,
@@ -889,7 +890,7 @@ async function encodePngTarget(ctx: ImageEncodeContext): Promise<Buffer> {
       await assertPixelBudgetBeforeDecode(pipeline, options, QUANTIZER_PIXEL_BUDGET);
       const { data, info } = await pipeline.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
       const rgbaBuffer = (await oklabPaletteRaster(data, info.width, info.height, colours, options)).rgba;
-      outputBuffer = await sharp(rgbaBuffer, { raw: { width: info.width, height: info.height, channels: 4 } })
+      outputBuffer = await boundSharp(sharp(rgbaBuffer, { raw: { width: info.width, height: info.height, channels: 4 } }))
         .png({ palette: true, colours, dither: 0, compressionLevel: level })
         .toBuffer();
     } else {
@@ -1142,6 +1143,19 @@ async function prepareImagePipelineForEncode(params: {
 }
 
 async function convertImage(
+  inputBuffer: Buffer,
+  targetFormat: string,
+  options: ConversionOptions,
+  originalFilename: string,
+  sourceFormat: string | undefined,
+  directAvif: DirectAvifSlot
+): Promise<ConversionResult> {
+  return withImageOperationDeadline(options, () =>
+    convertImageWithDeadline(inputBuffer, targetFormat, options, originalFilename, sourceFormat, directAvif)
+  );
+}
+
+async function convertImageWithDeadline(
   inputBuffer: Buffer,
   targetFormat: string,
   options: ConversionOptions,

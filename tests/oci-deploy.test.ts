@@ -600,7 +600,7 @@ describe('nginx site file', () => {
     expect(withoutComments).toMatch(/limit_req zone=easyconvert_convert/);
     expect(withoutComments).toMatch(/limit_conn easyconvert_conn/);
     const readTimeout = Number(/proxy_read_timeout (\d+)s;/.exec(withoutComments)?.[1]);
-    const syncDeadlineSeconds = 120;
+    const syncDeadlineSeconds = 90;
     expect(readTimeout).toBeGreaterThan(syncDeadlineSeconds);
     expect(withoutComments).toMatch(/log_format easyconvert_edge_json escape=json/);
     expect(withoutComments).toMatch(/access_log \/var\/log\/nginx\/easyconvert-edge\.log easyconvert_edge_json/);
