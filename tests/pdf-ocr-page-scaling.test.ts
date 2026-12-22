@@ -33,7 +33,8 @@ const SENTENCE = 'The committee reviewed the quarterly report and approved the b
 const CHEAP_PAGES = 80;
 const SLOW_PAGES = 40;
 const MIXED_PAGES = 12;
-const PATHOLOGICAL_PAGE = 5;
+/** The first page starts immediately instead of waiting for a page concurrency slot, so the guard measures the page limit, not OCR load. */
+const PATHOLOGICAL_PAGE = 1;
 /** Page budgets (ms) of the cases: generous for the cheap case, tight for the slow ones. */
 const CHEAP_PAGE_BUDGET_MS = 3_000;
 const SLOW_PAGE_BUDGET_MS = 500;

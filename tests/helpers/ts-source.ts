@@ -66,13 +66,29 @@ export interface ModuleGraph {
 }
 
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '/index.ts', '/index.tsx'];
+/** First-party workspace packages resolve to their sources, as `tsconfig.json` paths do, so their files stay part of the graph. */
+const WORKSPACE_SOURCES: Record<string, string> = {
+  'filefairy-archive': 'packages/filefairy-archive/src/index.ts',
+  'filefairy-format-signatures': 'packages/filefairy-format-signatures/src/index.ts',
+  'filefairy-internal': 'packages/internal/src/index.ts',
+  'filefairy-subtitles': 'packages/filefairy-subtitles/src/index.ts',
+};
 
 function resolveSourceFile(specifier: string, importer: string, srcRoot: string): string | null {
-  const base = specifier.startsWith('@/') ? path.join(srcRoot, specifier.slice(2)) : path.resolve(path.dirname(importer), specifier);
-  for (const extension of SOURCE_EXTENSIONS) {
-    if (fs.existsSync(base + extension) && fs.statSync(base + extension).isFile()) return base + extension;
+  const workspaceSource = WORKSPACE_SOURCES[specifier];
+  const base = workspaceSource
+    ? path.resolve(srcRoot, '..', workspaceSource)
+    : specifier.startsWith('@/')
+      ? path.join(srcRoot, specifier.slice(2))
+      : path.resolve(path.dirname(importer), specifier);
+  for (const candidate of [base, ...SOURCE_EXTENSIONS.map((extension) => base + extension)]) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
   }
   return null;
+}
+
+function isWorkspaceSpecifier(specifier: string): boolean {
+  return specifier in WORKSPACE_SOURCES;
 }
 
 /** Module specifiers a file pulls in at run time: import and re-export declarations, import() and require(). */
@@ -105,7 +121,7 @@ export function collectModuleGraph(entry: string, srcRoot: string): ModuleGraph 
     if (files.has(file)) continue;
     files.add(file);
     for (const specifier of runtimeImportSpecifiers(parseSource(file))) {
-      const isPath = specifier.startsWith('.') || specifier.startsWith('@/');
+      const isPath = specifier.startsWith('.') || specifier.startsWith('@/') || isWorkspaceSpecifier(specifier);
       if (!isPath) {
         external.add(specifier);
         continue;

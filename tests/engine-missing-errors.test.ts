@@ -18,7 +18,7 @@ import {
   UnsupportedOptionError,
 } from '../src/lib/types';
 
-const SOURCE_ROOT = path.resolve(__dirname, '..', 'src');
+const ROOT = path.resolve(__dirname, '..');
 const HTTP_BAD_REQUEST = 400;
 const HTTP_SERVICE_UNAVAILABLE = 503;
 
@@ -49,20 +49,33 @@ const NOT_ABOUT_THE_WORKER = new Set([
   'BundleUnavailableKeysError',
 ]);
 
+function packageSourceRoots(): string[] {
+  const packagesDir = path.join(ROOT, 'packages');
+  if (!fs.existsSync(packagesDir)) return [];
+  return fs
+    .readdirSync(packagesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(packagesDir, entry.name, 'src')))
+    .map((entry) => path.join(packagesDir, entry.name, 'src'));
+}
+
 function sourceFiles(directory: string): string[] {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) return sourceFiles(full);
-    return /\.tsx?$/.test(entry.name) ? [full] : [];
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === 'dist') return [];
+      return sourceFiles(full);
+    }
+    return /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts') ? [full] : [];
   });
 }
 
-/** Every `class X extends Y` of the source tree, as a map from X to Y. */
+/** Every `class X extends Y` of the app and workspace package sources, as a map from X to Y. */
 function declaredClasses(): Map<string, { parent: string; file: string }> {
   const classes = new Map<string, { parent: string; file: string }>();
-  for (const file of sourceFiles(SOURCE_ROOT)) {
+  const roots = [path.join(ROOT, 'src'), ...packageSourceRoots()];
+  for (const file of roots.flatMap((root) => sourceFiles(root))) {
     for (const match of fs.readFileSync(file, 'utf-8').matchAll(/^\s*(?:export\s+)?(?:abstract\s+)?class\s+(\w+)\s+extends\s+(\w+)/gm)) {
-      classes.set(match[1], { parent: match[2], file: path.relative(SOURCE_ROOT, file) });
+      classes.set(match[1], { parent: match[2], file: path.relative(ROOT, file) });
     }
   }
   return classes;

@@ -1,6 +1,6 @@
 export * from './conversion-errors';
 export * from './refusal-codes';
 export * from './public-origin';
-export * from './pdf-postprocess-types';
+export type * from './pdf-postprocess-types';
 export * from './subtitle-structure';
-export * from './format-definition-types';
+export type * from './format-definition-types';

@@ -9,7 +9,8 @@ import ts from 'typescript';
  * from the OpenAPI builder, so a new error class or a changed status moves this table and not the document.
  */
 
-const SRC_ROOT = path.resolve(__dirname, '../../src');
+const ROOT = path.resolve(__dirname, '../..');
+const SOURCE_ROOTS = [path.join(ROOT, 'src'), ...packageSourceRoots()];
 const MISSING_TOOL_BASE = 'EngineMissingError';
 const MISSING_TOOL_STATUS = 503;
 const DEFAULT_REFUSAL_STATUS = 400;
@@ -20,11 +21,22 @@ interface ClassFacts {
   status?: number | string;
 }
 
+function packageSourceRoots(): string[] {
+  const packagesDir = path.join(ROOT, 'packages');
+  if (!fs.existsSync(packagesDir)) return [];
+  return fs
+    .readdirSync(packagesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(packagesDir, entry.name, 'src')))
+    .map((entry) => path.join(packagesDir, entry.name, 'src'));
+}
+
 function sourceFiles(dir: string, found: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) sourceFiles(full, found);
-    else if (/\.tsx?$/.test(entry.name)) found.push(full);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === 'dist') continue;
+      sourceFiles(full, found);
+    } else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts')) found.push(full);
   }
   return found;
 }
@@ -48,7 +60,7 @@ function propertyName(member: ts.ClassElement): string | undefined {
 function collect(): { classes: Map<string, ClassFacts>; numbers: Map<string, number> } {
   const classes = new Map<string, ClassFacts>();
   const numbers = new Map<string, number>();
-  for (const file of sourceFiles(SRC_ROOT)) {
+  for (const file of SOURCE_ROOTS.flatMap((dir) => sourceFiles(dir))) {
     const text = fs.readFileSync(file, 'utf8');
     if (!/refusalCode|status|class /.test(text)) continue;
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);

@@ -1,3 +1,4 @@
+import zlib from 'node:zlib';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { convertFile } from '../src/lib/conversions';
@@ -10,6 +11,7 @@ import { writeXlsx } from '../src/lib/conversions/xlsx-writer';
 import { DecompressionLimitError, PayloadLimitError } from '../src/lib/types';
 import { DEFAULT_HANG_GUARD_MS, cpuClockMs, expectSizeIndependentOnInputs, expectWithinHangGuard } from './helpers/timing';
 import { RELATIONSHIPS_NAMESPACE, mergeCells, withRelationshipsNamespace, withSheetTail } from './helpers/xlsx-hostile-sheet';
+import { craftZip, type CraftedEntry } from './helpers/zip-craft';
 
 /**
  * The lists a worksheet part carries beside its cells (merged ranges, hyperlinks, relationships) and the list of sheets of a
@@ -192,10 +194,44 @@ describe('relationships of a part', () => {
     const ELEMENTS_PER_PART = Math.ceil(OPC_MAX_RELATIONSHIPS_SCANNED / SHEETS_PAST_THE_ALLOWANCE) + 1;
 
     async function sheetsWithRelationships(sheets: number): Promise<Buffer> {
-      const part = `<Relationships xmlns="${PACKAGE_NAMESPACE}"><Relationship Id="rId1" Target="https://example.com/" TargetMode="External"/>${'<Relationship/>'.repeat(ELEMENTS_PER_PART)}</Relationships>`;
-      const zip = await JSZip.loadAsync(await workbookWith(linkTo('rId1'), (book) => book.file('xl/worksheets/_rels/sheet1.xml.rels', part)));
-      for (let index = 2; index <= sheets; index++) await addSheetCopy(zip, index, part);
-      return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+      const base = await JSZip.loadAsync(await writeXlsx([['a']], 'verbatim'));
+      const sheetXml = Buffer.from(
+        withRelationshipsNamespace(await base.file('xl/worksheets/sheet1.xml')!.async('text')).replace('</worksheet>', `${linkTo('rId1')}</worksheet>`),
+        'utf8'
+      );
+      const part = Buffer.from(
+        `<Relationships xmlns="${PACKAGE_NAMESPACE}"><Relationship Id="rId1" Target="https://example.com/" TargetMode="External"/>${'<Relationship/>'.repeat(ELEMENTS_PER_PART)}</Relationships>`,
+        'utf8'
+      );
+      const workbook = await base.file('xl/workbook.xml')!.async('text');
+      const workbookRels = await base.file('xl/_rels/workbook.xml.rels')!.async('text');
+      let sheetEntries = '';
+      let relationshipEntries = '';
+      for (let index = 2; index <= sheets; index++) {
+        sheetEntries += `<sheet name="S${index}" sheetId="${index}" r:id="rIdS${index}"/>`;
+        relationshipEntries += `<Relationship Id="rIdS${index}" Type="${RELATIONSHIPS_NAMESPACE}/worksheet" Target="worksheets/sheet${index}.xml"/>`;
+      }
+      // Every sheet reuses the same sheet XML and relationship bytes, so deflate them once and share the stream.
+      const sheetPayload = zlib.deflateRawSync(sheetXml);
+      const partPayload = zlib.deflateRawSync(part);
+      const entries: CraftedEntry[] = [];
+      for (const [name, file] of Object.entries(base.files)) {
+        if (file.dir || name === 'xl/worksheets/sheet1.xml') continue;
+        const data =
+          name === 'xl/workbook.xml'
+            ? Buffer.from(workbook.replace('</sheets>', `${sheetEntries}</sheets>`), 'utf8')
+            : name === 'xl/_rels/workbook.xml.rels'
+              ? Buffer.from(workbookRels.replace('</Relationships>', `${relationshipEntries}</Relationships>`), 'utf8')
+              : await file.async('nodebuffer');
+        entries.push({ name, data });
+      }
+      entries.push({ name: 'xl/worksheets/sheet1.xml', data: sheetXml, rawPayload: sheetPayload });
+      entries.push({ name: 'xl/worksheets/_rels/sheet1.xml.rels', data: part, rawPayload: partPayload });
+      for (let index = 2; index <= sheets; index++) {
+        entries.push({ name: `xl/worksheets/sheet${index}.xml`, data: sheetXml, rawPayload: sheetPayload });
+        entries.push({ name: `xl/worksheets/_rels/sheet${index}.xml.rels`, data: part, rawPayload: partPayload });
+      }
+      return craftZip(entries);
     }
 
     it(`are refused with a 413 once ${OPC_MAX_RELATIONSHIPS_SCANNED} relationships were scanned, and the refusal costs the same for 4 times the sheets`, async () => {
