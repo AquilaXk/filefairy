@@ -6,7 +6,7 @@ import { paragraphsOfFlow } from './paragraphs';
 import { ASCENT_EM, buildRows, DESCENT_EM, lineFromItems, splitSegments } from './lines';
 import { isLowercase, firstChar } from './text-chars';
 import { parseListMarker } from './lists';
-import type { Box, DetectedTable, FontList, LayoutLine, Paragraph, Row, TableCell } from './types';
+import type { Box, DetectedTable, FontList, LayoutLine, Paragraph, Row, StyledRun, TableCell } from './types';
 
 /**
  * Tables, two ways.
@@ -960,9 +960,101 @@ function isStackedEquation(run: readonly Row[], table: DetectedTable): boolean {
   return stacked > STACKED_SHARE * (run.length - 1);
 }
 
-/** The row with each of its pieces set at its place on the page: the pieces of an equation stand where the page has them, not one after the other. */
-function positionedRow(row: Row): Row {
-  return { ...row, segments: row.segments.map((segment) => ({ ...segment, positioned: true as const })) };
+/** Tall delimiters of math fonts (the extension and corner pieces of parentheses, brackets, braces and vertical bars). */
+const STACKED_TALL_DELIMITER = /[\u239B-\u23AE\u2223]/u;
+const STACKED_DELIMITER_PIECE = /([\u239B-\u23AE\u2223]+)/u;
+const HALF_POINTS_PER_POINT = 2;
+/** A delimiter piece set at this share of its pitch leaves the line box clear of its neighbour above and below. */
+const STACKED_DELIMITER_PITCH_SHARE = 0.85;
+/** The em size of a math delimiter piece against the baseline pitch of the stack (10 pt at 5.9 pt pitch). */
+const STACKED_DELIMITER_SOURCE_EM_PER_PITCH = 1.7;
+
+/** One tall delimiter glyph of the page's positioned content, for measuring the vertical pitch of its stack. */
+interface TallDelimiterMark {
+  x0: number;
+  x1: number;
+  baseline: number;
+}
+
+function tallDelimiterMarks(pageRows: readonly Row[]): TallDelimiterMark[] {
+  const marks: TallDelimiterMark[] = [];
+  for (const row of pageRows) {
+    for (const item of row.items ?? []) {
+      if (!STACKED_TALL_DELIMITER.test(item.text)) continue;
+      marks.push({ x0: item.x, x1: item.x + item.width, baseline: item.baseline });
+    }
+  }
+  return marks;
+}
+
+/** The smallest positive baseline step between a tall delimiter of `segment` and another one above or below it in the same column. */
+function stackedDelimiterPitch(marks: readonly TallDelimiterMark[], segment: LayoutLine): number | undefined {
+  const width = segment.box.x1 - segment.box.x0;
+  if (width <= 0) return undefined;
+  const inside = marks.filter((mark) => Math.min(mark.x1, segment.box.x1) - Math.max(mark.x0, segment.box.x0) > 0.2 * Math.min(mark.x1 - mark.x0, width));
+  let pitch = Number.POSITIVE_INFINITY;
+  for (const mark of inside) {
+    for (const other of marks) {
+      if (other === mark) continue;
+      const overlap = Math.min(mark.x1, other.x1) - Math.max(mark.x0, other.x0);
+      if (overlap < 0.5 * Math.min(mark.x1 - mark.x0, other.x1 - other.x0)) continue;
+      const step = Math.abs(other.baseline - mark.baseline);
+      if (step > 0.1 && step < pitch) pitch = step;
+    }
+  }
+  return Number.isFinite(pitch) ? pitch : undefined;
+}
+
+/** The nearest size half-points can name. */
+function halfPointSize(size: number): number {
+  return Math.max(0.5, Math.round(size * HALF_POINTS_PER_POINT) / HALF_POINTS_PER_POINT);
+}
+
+/**
+ * The runs of a stacked equation row with its tall delimiter pieces set at the row pitch, their glyph width scaled back so the
+ * delimiter keeps the width the page gave it. A math delimiter is built from pieces at the equation's row pitch (6 points);
+ * the writer's fallback faces draw every such Unicode piece in an em box (~1.14 times its point size), so a 10-point piece
+ * overlaps the row above and below until the piece is set at the pitch itself.
+ */
+function fittedDelimiterRuns(segment: LayoutLine, pitch: number): StyledRun[] | null {
+  if (!Number.isFinite(pitch) || pitch <= 0 || segment.size <= 0) return null;
+  const target = halfPointSize(Math.min(segment.size, pitch * STACKED_DELIMITER_PITCH_SHARE));
+  if (target >= segment.size) return null;
+  const sourceSize = Math.min(segment.size, pitch * STACKED_DELIMITER_SOURCE_EM_PER_PITCH);
+  let changed = false;
+  const runs: StyledRun[] = [];
+  for (const run of segment.runs) {
+    if (!STACKED_TALL_DELIMITER.test(run.text)) {
+      runs.push(run);
+      continue;
+    }
+    changed = true;
+    for (const piece of run.text.split(STACKED_DELIMITER_PIECE)) {
+      if (piece === '') continue;
+      if (!STACKED_TALL_DELIMITER.test(piece)) {
+        runs.push({ ...run, text: piece });
+      } else {
+        const widthPercent = Math.round(((run.widthPercent ?? 100) * sourceSize) / target);
+        runs.push({ ...run, text: piece, sizePt: target, widthPercent });
+      }
+    }
+  }
+  return changed ? runs : null;
+}
+
+/**
+ * The row with each of its pieces set at its place on the page: the pieces of an equation stand where the page has them, not one
+ * after the other. `marks` is every tall delimiter of the page, where the pitch of each delimiter stack is measured.
+ */
+function positionedRow(row: Row, marks?: readonly TallDelimiterMark[]): Row {
+  return {
+    ...row,
+    segments: row.segments.map((segment) => {
+      const pitch = marks === undefined ? undefined : stackedDelimiterPitch(marks, segment);
+      const runs = pitch === undefined ? null : fittedDelimiterRuns(segment, pitch);
+      return { ...segment, ...(runs === null ? {} : { runs }), positioned: true as const };
+    }),
+  };
 }
 
 /** The table a run of rows makes, or null when the run is prose in columns or too thin to be a table. */
@@ -1080,6 +1172,7 @@ export function detectStreamTables(
   photos: readonly Box[] = []
 ): Row[] {
   const rows = pageRows.map((row) => cellRow(row, fonts));
+  const delimiterMarks = tallDelimiterMarks(pageRows);
   const output: Row[] = [];
   let at = 0;
   let tableNumber = 0;
@@ -1107,11 +1200,11 @@ export function detectStreamTables(
     tableNumber++;
     const table = buildStreamTable(run, { fonts, budget, pageNumber, tableNumber, obstacles, photos });
     if (table && isStackedEquation(run, table)) {
-      output.push(...pageRows.slice(at, runEnd).map(positionedRow));
+      output.push(...pageRows.slice(at, runEnd).map((row) => positionedRow(row, delimiterMarks)));
     } else if (table) {
       output.push({ segments: [tableSegment(table)], baseline: table.box.y1, top: table.box.y0, bottom: table.box.y1, table });
     } else if (isStackedEquationPair(run)) {
-      output.push(...pageRows.slice(at, runEnd).map(positionedRow));
+      output.push(...pageRows.slice(at, runEnd).map((row) => positionedRow(row, delimiterMarks)));
     } else {
       output.push(...pageRows.slice(at, runEnd).map((row) => (isBulletItem(row) ? { ...row, segments: [bulletItemLine(row)] } : row)));
     }

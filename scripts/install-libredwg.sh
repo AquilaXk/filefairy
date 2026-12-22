@@ -5,10 +5,11 @@
 # need nothing but the C library at run time) and used only as separate programs: they are never linked into the
 # application. The archive is verified against a fixed SHA-256 before anything in it runs.
 #
-# The pin is the 0.15 release of 2026-11-28. The snapshot this script pinned before (0.14.8601) is no longer published,
-# and the heap overflow in the R2004 section decompressor (GHSA-qg2f-8389-w95j) is fixed completely only in 0.15: its
-# notes list the bypass of the first fix. Its release notes also say that the writer encodes every DWG version. Bump LIBREDWG_VERSION and LIBREDWG_SHA256 together (the digest is the `tar.xz` line of the
-# release notes) and run tests/cad-dwg-reader.test.ts, tests/cad-dwg-writer.test.ts and the fuzz suite before moving the pin.
+# The pin is the 0.15.1 development snapshot 0.15.9622 of 2026-12-11, after the 0.15 release of 2026-11-28. The release
+# fixes the heap overflow in the R2004 section decompressor (GHSA-qg2f-8389-w95j) completely and writes every DWG version;
+# the snapshot includes the fixes that followed (including the writer's R2004 and R2010 output of an entity-only drawing).
+# Bump LIBREDWG_VERSION and LIBREDWG_SHA256 together (the digest is the `tar.xz` line of the release notes) and run
+# tests/cad-dwg-reader.test.ts, tests/cad-dwg-writer.test.ts and the fuzz suite before moving the pin.
 #
 # Usage: install-libredwg.sh [install-dir]   (default /opt/libredwg; needs a C compiler, make, curl and xz)
 # Installs <install-dir>/bin/dwg2dxf and <install-dir>/bin/dxf2dwg and the licence text at
@@ -16,8 +17,8 @@
 # directory is not /usr/local.
 set -euo pipefail
 
-LIBREDWG_VERSION="0.15"
-LIBREDWG_SHA256="fa24ad4798fcb68ac3432bc6658f037a58d094bde764fa2ca32d86a25266b48d"
+LIBREDWG_VERSION="0.15.9622"
+LIBREDWG_SHA256="f0c30ee09ab512675afed15bd0e01b544ecc668ab1ce693a175bdca905340534"
 LIBREDWG_URL="https://github.com/LibreDWG/libredwg/releases/download/${LIBREDWG_VERSION}/libredwg-${LIBREDWG_VERSION}.tar.xz"
 INSTALL_DIR="${1:-/opt/libredwg}"
 

@@ -292,18 +292,7 @@ export class ParagraphBuilder {
     }
     for (const run of line.runs) {
       const last = this.runs[this.runs.length - 1];
-      if (
-        last &&
-        !last.columnBreak &&
-        !run.columnBreak &&
-        last.bold === run.bold &&
-        last.italic === run.italic &&
-        last.monospace === run.monospace &&
-        last.color === run.color &&
-        last.fill === run.fill &&
-        Boolean(last.superscript) === Boolean(run.superscript) &&
-        Boolean(last.subscript) === Boolean(run.subscript)
-      ) {
+      if (last && continuesRun(last, run)) {
         this.runPieces[this.runPieces.length - 1].push(run.text);
       } else {
         this.runs.push({ ...run });
@@ -394,6 +383,23 @@ function cutEnd(parts: string[], count: number): void {
       remaining = 0;
     }
   }
+}
+
+/** Whether `run` continues the last formatted run of a paragraph builder with the same style. */
+function continuesRun(last: StyledRun, run: StyledRun): boolean {
+  return (
+    !last.columnBreak &&
+    !run.columnBreak &&
+    last.bold === run.bold &&
+    last.italic === run.italic &&
+    last.monospace === run.monospace &&
+    last.sizePt === run.sizePt &&
+    last.widthPercent === run.widthPercent &&
+    last.color === run.color &&
+    last.fill === run.fill &&
+    Boolean(last.superscript) === Boolean(run.superscript) &&
+    Boolean(last.subscript) === Boolean(run.subscript)
+  );
 }
 
 export function paragraphOf(lines: LayoutLine[], flow: number, pageNumber: number, full: boolean): Paragraph {

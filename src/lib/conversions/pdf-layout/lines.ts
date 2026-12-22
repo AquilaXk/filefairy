@@ -174,6 +174,8 @@ function sameStyle(a: Omit<StyledRun, 'text'>, b: Omit<StyledRun, 'text'>): bool
     a.bold === b.bold &&
     a.italic === b.italic &&
     a.monospace === b.monospace &&
+    a.sizePt === b.sizePt &&
+    a.widthPercent === b.widthPercent &&
     a.color === b.color &&
     a.fill === b.fill &&
     Boolean(a.superscript) === Boolean(b.superscript) &&

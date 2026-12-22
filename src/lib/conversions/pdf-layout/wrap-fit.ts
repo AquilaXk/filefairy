@@ -165,7 +165,7 @@ export class WrapMetrics {
         total += Math.max(MIN_GAP_RUN_PT, run.gapPt);
         continue;
       }
-      const runSize = run.superscript || run.subscript ? size * SCRIPT_SIZE_SHARE : size;
+      const runSize = run.sizePt ?? (run.superscript || run.subscript ? size * SCRIPT_SIZE_SHARE : size);
       const natural = widthOf(this.face(run), run.text, runSize);
       if (natural === undefined) return undefined;
       total += (natural * (run.widthPercent ?? PERCENT)) / PERCENT;
@@ -186,7 +186,7 @@ export class WrapMetrics {
         continue;
       }
       const face = this.face(run);
-      const runSize = run.superscript || run.subscript ? size * SCRIPT_SIZE_SHARE : size;
+      const runSize = run.sizePt ?? (run.superscript || run.subscript ? size * SCRIPT_SIZE_SHARE : size);
       for (const piece of run.text.split(/(\s+)/u)) {
         if (piece === '') continue;
         if (/^\s+$/u.test(piece)) {

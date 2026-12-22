@@ -5,7 +5,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { getLibdeflateGzipPath } from '../src/lib/conversions/archive-libdeflate';
-import { deflateIndexedRows, looksLikeNoise } from '../src/lib/conversions/png-indexed-deflate';
+import { deflateIndexedRows, LIBDEFLATE_PHOTO_PRODUCT_LEVEL, looksLikeNoise } from '../src/lib/conversions/png-indexed-deflate';
 import { skipUnless } from './helpers/strict-skip';
 
 /**
@@ -133,6 +133,16 @@ describe.skipIf(skippedWithoutLibdeflate)('with libdeflate', () => {
     const stream = await deflateIndexedRows(photo, looksLikeNoise(photo));
     const member = spawnSync(libdeflate as string, ['-10', '-c'], { input: photo, maxBuffer: 1 << 28 }).stdout;
     // A zlib stream is a 2-byte header, the deflate stream and a 4-byte checksum; a gzip member is a 10-byte header, the same stream and 8 bytes.
+    expect(stream.length - 6).toBe(member.length - 18);
+    expect(zlib.inflateSync(stream).equals(photo)).toBe(true);
+  });
+
+  it('writes the photograph candidates of an indexed picture at the faster product level, matching its libdeflate command', async () => {
+    const photo = rows('photo', 1200, 800);
+    const stream = await deflateIndexedRows(photo, looksLikeNoise(photo), undefined, LIBDEFLATE_PHOTO_PRODUCT_LEVEL);
+    const libdeflateLevel: Readonly<Record<number, string>> = { 6: '7', 7: '9', 8: '10' };
+    const level = libdeflateLevel[LIBDEFLATE_PHOTO_PRODUCT_LEVEL] ?? String(LIBDEFLATE_PHOTO_PRODUCT_LEVEL);
+    const member = spawnSync(libdeflate as string, [`-${level}`, '-c'], { input: photo, maxBuffer: 1 << 28 }).stdout;
     expect(stream.length - 6).toBe(member.length - 18);
     expect(zlib.inflateSync(stream).equals(photo)).toBe(true);
   });

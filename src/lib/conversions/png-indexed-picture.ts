@@ -1,4 +1,4 @@
-import { deflateIndexedRows, looksLikeNoise } from './png-indexed-deflate';
+import { deflateIndexedRows, LIBDEFLATE_PHOTO_PRODUCT_LEVEL, looksLikeNoise } from './png-indexed-deflate';
 import { coOccurrenceOrder, edgeColourFirst, renumberIndices } from './png-palette-order';
 import { filterRowsByEntropy } from './png-row-filter';
 
@@ -83,8 +83,8 @@ export async function deflateIndexedPicture(picture: IndexedPicture, depth: BitD
   const rows = order === null ? plain : scanlinesOf(arranged, 8);
   if (!noisy) return { picture: arranged, stream: await deflateIndexedRows(rows, false, signal) };
   const [unfiltered, filtered] = await Promise.all([
-    deflateIndexedRows(rows, true, signal),
-    deflateIndexedRows(filterRowsByEntropy(arranged.indices, width, height), true, signal),
+    deflateIndexedRows(rows, true, signal, LIBDEFLATE_PHOTO_PRODUCT_LEVEL),
+    deflateIndexedRows(filterRowsByEntropy(arranged.indices, width, height), true, signal, LIBDEFLATE_PHOTO_PRODUCT_LEVEL),
   ]);
   return { picture: arranged, stream: filtered.length < unfiltered.length ? filtered : unfiltered };
 }

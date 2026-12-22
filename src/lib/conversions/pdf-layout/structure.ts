@@ -89,6 +89,7 @@ export function inlineRuns(runs: StyledRun[]): Inline[] {
     monospace: run.monospace,
     ...(run.superscript ? { superscript: true } : {}),
     ...(run.subscript ? { subscript: true } : {}),
+    ...(run.sizePt === undefined ? {} : { sizePt: run.sizePt }),
     ...(run.color === undefined ? {} : { color: run.color }),
     ...(run.fill === undefined ? {} : { shading: run.fill }),
     ...(run.widthPercent === undefined ? {} : { widthPercent: run.widthPercent }),

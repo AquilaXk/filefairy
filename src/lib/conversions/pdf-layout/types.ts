@@ -14,6 +14,8 @@ export interface StyledRun {
   bold: boolean;
   italic: boolean;
   monospace: boolean;
+  /** Text size in points when it differs from the line's size (a tall delimiter fitted to the pitch of a stacked equation). */
+  sizePt?: number;
   /** Text colour as six hex digits; absent for black and for a page read without colour. */
   color?: string;
   /** The fill behind a run of light text, as six hex digits; the run keeps its light colour only with it. */

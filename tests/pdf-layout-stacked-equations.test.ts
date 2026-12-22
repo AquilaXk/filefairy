@@ -79,6 +79,41 @@ describe('rows of an equation that stand closer than a line', () => {
     expect(tables).toHaveLength(1);
   });
 
+  it('fits tall delimiter pieces to the vertical pitch of their stack and scales their width back', () => {
+    const page: PdfPageContent = {
+      pageNumber: 1,
+      width: 612,
+      height: 792,
+      items: [
+        item('⎜', 90, 200),
+        item('a', 100, 200),
+        item('=', 120, 200),
+        item('⎜', 90, 208),
+        item('b', 100, 208),
+        item('=', 120, 208),
+      ],
+      rules: [],
+      images: [],
+      unmappedGlyphs: 0,
+      operatorsSkipped: false,
+      rulesTruncated: false,
+    };
+    const { model } = layoutPdf([page], FONTS, { pages: true });
+    const runs = model.sections.flatMap((section) => section.blocks).flatMap((block) => (block.type === 'paragraph' ? block.runs : []));
+    const delimiters = runs.filter((run) => run.text.includes('⎜'));
+    expect(delimiters).toHaveLength(2);
+    for (const run of delimiters) {
+      expect(run.sizePt).toBeLessThan(SIZE);
+      expect(run.widthPercent).toBeGreaterThan(100);
+    }
+    const letters = runs.filter((run) => (run.text.includes('a') || run.text.includes('b')) && !run.text.includes('⎜'));
+    expect(letters.length).toBeGreaterThan(0);
+    for (const run of letters) {
+      expect(run.sizePt).toBeUndefined();
+      expect(run.widthPercent).toBeUndefined();
+    }
+  });
+
   it('computes row room per shared column rather than crossing max sizes of distinct columns', () => {
     // Col 0: 18 pt over 5.8 pt (room = 0.2*18 + 0.8*5.8 = 8.24). Col 1: 5.8 pt over 18 pt (room = 0.2*5.8 + 0.8*18 = 15.56).
     // Step 14 pt is >= 0.85 * 15.56 (13.23) so rows do not overlap, whereas max-above (18) x max-below (18) gives 15.3.

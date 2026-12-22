@@ -33,6 +33,12 @@ const BLOCK_BYTES = 128 * 1024;
 const NOISE_FALLBACK_LEVEL = 6;
 /** The product level whose libdeflate level is 10 (see `archive-libdeflate.ts`). */
 const LIBDEFLATE_10_PRODUCT_LEVEL = 8;
+/**
+ * The level of the two candidate streams of an indexed photograph (`deflateIndexedPicture`): libdeflate 5, the fast lazy parser,
+ * runs about 4 times faster than the near-optimal level 10 on dithered noise, for rows about 10 percent larger (still no larger
+ * than zlib 9 and far below the reference's file). The default of `deflateIndexedRows` stays level 10.
+ */
+export const LIBDEFLATE_PHOTO_PRODUCT_LEVEL = 5;
 /** libdeflate level 10 runs at 13 MB/s or more on noise; a run slower than 4 MB/s (plus a second) is stopped and the rows are written by zlib. */
 const LIBDEFLATE_BASE_TIMEOUT_MS = 1000;
 const LIBDEFLATE_MIN_BYTES_PER_MS = 4000;
@@ -53,11 +59,11 @@ export function looksLikeNoise(rows: Uint8Array): boolean {
   return zlib.deflateRawSync(sample, { level: SAMPLE_LEVEL }).length >= sample.length * NOISE_RATIO;
 }
 
-/** The zlib stream of the rows: libdeflate level 10 for noise-like rows (`looksLikeNoise`), zlib level 9 for the others. */
-export async function deflateIndexedRows(rows: Uint8Array, noisy: boolean, signal?: AbortSignal): Promise<Buffer> {
+/** The zlib stream of the rows: libdeflate for noise-like rows (`looksLikeNoise`; level 10 by default, `productLevel` names another), zlib level 9 for the others. */
+export async function deflateIndexedRows(rows: Uint8Array, noisy: boolean, signal?: AbortSignal, productLevel: number = LIBDEFLATE_10_PRODUCT_LEVEL): Promise<Buffer> {
   if (!noisy) return zlibInBlocks(rows, GRAPHIC_LEVEL, BLOCK_BYTES);
   try {
-    const deflated = await deflateRawWithLibdeflate(rows, LIBDEFLATE_10_PRODUCT_LEVEL, {
+    const deflated = await deflateRawWithLibdeflate(rows, productLevel, {
       signal,
       timeoutMs: LIBDEFLATE_BASE_TIMEOUT_MS + rows.length / LIBDEFLATE_MIN_BYTES_PER_MS,
     });

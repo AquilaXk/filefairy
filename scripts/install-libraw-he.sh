@@ -8,9 +8,10 @@
 # listed since 2026-05-21, "Support Sony ILCE-7M5"; 0.22.3 does not list it): it is never linked into the application, and every other
 # camera file keeps the distribution's LibRaw. The source is fetched by commit hash and the commit is checked before anything in it is built.
 #
-# The pin is the commit of 2026-11-08 at the head of `master` when it was chosen: the snapshot commit (4d9bd21acdf3, 2026-11-04) plus the
-# changes up to then. Bump LIBRAW_HE_COMMIT when a release carrying the decoder (0.23) is the distribution's, and then drop this script;
-# run tests/raw-nikon-he-decode.test.ts and the `raw` family of the quality bench before moving the pin.
+# The pin is the commit of 2026-11-08 at the head of `master` when it was chosen (the snapshot commit 4d9bd21acdf3 of 2026-11-04
+# plus the changes up to then), moved on 2026-12-22 to the latest `master` commit with its parser and decoder fixes. Bump
+# LIBRAW_HE_COMMIT when a release carrying the decoder (0.23) is the distribution's, and then drop this script; run
+# tests/raw-nikon-he-decode.test.ts and the `raw` family of the quality bench before moving the pin.
 #
 # Usage: install-libraw-he.sh [install-dir]   (default /opt/libraw-he; needs a C++ compiler, make and git)
 # Installs <install-dir>/bin/dcraw_emu, and the licence texts at <install-dir>/share/doc/libraw-he/copyright and the note that names
@@ -18,7 +19,7 @@
 # and the directory is not /usr/local.
 set -euo pipefail
 
-LIBRAW_HE_COMMIT="a9a14b1970d188c25dade81f8326ff00a6e33649"
+LIBRAW_HE_COMMIT="2dba47617082c23ac149d4840457c468f0f5e632"
 LIBRAW_HE_URL="https://github.com/LibRaw/LibRaw.git"
 INSTALL_DIR="${1:-/opt/libraw-he}"
 

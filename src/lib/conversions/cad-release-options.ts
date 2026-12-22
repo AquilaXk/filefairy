@@ -25,7 +25,7 @@ export interface CadRelease {
 
 const NO_PLACE_FOR_ENTITIES =
   'the writer drops the records of the entity types that release has no place for (LWPOLYLINE, SPLINE, ELLIPSE, MTEXT, HATCH) and the file of most drawings cannot be read back whole';
-const KEEPS_NOTHING = 'the writer keeps none of the drawing records at that release (0 of 25 test drawings read back whole)';
+const KEEPS_NOTHING = 'the writer keeps none of the drawing records of most drawings at that release';
 
 const RELEASES: Readonly<Record<AutocadVersion, CadRelease>> = {
   '25': { value: '25', label: 'AutoCAD R2.5', magic: 'AC1002', writerRelease: 'r2.5', refusal: KEEPS_NOTHING },
