@@ -662,6 +662,7 @@ Security
 611. [Allow full-size camera RAW probe samples in weekly and manual runs within a 64 MiB cap](#611-allow-full-size-camera-raw-probe-samples-in-weekly-and-manual-runs-within-a-64-mib-cap)
 612. [Allow PDF page loops 60 s or 3 s a page and scale the regression corpus deadline for page loops](#612-allow-pdf-page-loops-60-s-or-3-s-a-page-and-scale-the-regression-corpus-deadline-for-page-loops)
 613. [Point SonarCloud sources at packages/internal/src and verify every source path exists in CI tests](#613-point-sonarcloud-sources-at-packagesinternalsrc-and-verify-every-source-path-exists-in-ci-tests)
+614. [Give the coverage job 25 minutes for the full workspace Sonar scan and use locale comparators in two sorts](#614-give-the-coverage-job-25-minutes-for-the-full-workspace-sonar-scan-and-use-locale-comparators-in-two-sorts)
 
 ---
 
@@ -17721,3 +17722,16 @@ Security
 - **Alternatives rejected**: Dropping the internal package from `sonar.sources` (loses coverage and analysis for shared modules); keeping the alias directory (dead path).
 - **Verified by**: `tests/ci-workflows.test.ts` locally; the fix commit's coverage scan resolved `sonar.sources` and analyzed the project (the remaining gate failure was two unrelated Sonar bug findings on earlier new code, fixed separately in the next commit).
 - **Revisit when**: `sonar.sources` gains generated or conditional paths that do not exist in a checkout.
+
+---
+
+## 614. Give the coverage job 25 minutes for the full workspace Sonar scan and use locale comparators in two sorts
+
+- **Status**: Implemented, decided 2026-12-22 (coverage run on 7576fa1e was cancelled at its 15-minute limit while uploading the Sonar report after scanning the whole workspace; the previous run's Sonar scan had taken 12 minutes, and two Sonar bug findings from earlier new code also failed the quality gate with `new_reliability_rating` 4).
+- **Decision**:
+  1. **Coverage timeout (`.github/workflows/ci.yml`)**: the `coverage` job now allows 25 minutes instead of 15 so the Sonar scan of `src` and the workspace packages can finish and check the quality gate.
+  2. **Deterministic sorts (`src/worker/engine-registry.ts`, `src/lib/api/format-option-schemas.ts`)**: alternate version directory names and option schema keys use `localeCompare` instead of the default comparator, satisfying the Sonar rules and keeping the previous ordering.
+- **Trade-offs**: A hung coverage job holds a runner for at most 10 minutes longer before its timeout.
+- **Alternatives rejected**: Removing workspace packages from `sonar.sources` (drops coverage analysis for shared modules); disabling the quality gate (loses the release gate).
+- **Verified by**: `tests/engine-registry.test.ts`, `tests/format-option-schemas.test.ts`, `tests/ci-workflows.test.ts` locally and the CI run on the next push.
+- **Revisit when**: the coverage job approaches 25 minutes or Sonar removes the bug rules from the TypeScript analyzer.
