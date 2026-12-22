@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -26,6 +26,15 @@ function fixture(name: string): SampleCandidate {
   const file = path.join(dir, name);
   return { id: name, origin: 'fixture', bytes: 1, format: 'mp4', emptyInput: false, path: file };
 }
+
+describe('the committed audio-bearing video samples', () => {
+  it.each(['avi', 'dv', 'm4v', 'mov', 'swf'])('gives the %s probe format a fixture with an audio stream', (format) => {
+    const file = path.join(__dirname, 'fixtures', 'golden', 'probe', 'media', `sample-audio.${format}`);
+    expect(statSync(file).size).toBeGreaterThan(1024);
+    const check = needsSoundCheck(requireOracleTool('ffprobe'))!;
+    expect(check(file)).toBeNull();
+  });
+});
 
 describe('loading a sample that suits its pairs', () => {
   it('skips a file the check turns down and takes the next one, listing the reason', async () => {
