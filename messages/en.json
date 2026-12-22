@@ -441,6 +441,16 @@
       "createAccount": "Create Account",
       "forgotPassword": "Forgot password?"
     },
+    "twoFactor": {
+      "heading": "Two-factor authentication",
+      "intro": "Enter the 6-digit code from your authenticator app to finish signing in.",
+      "codeLabel": "Authentication code",
+      "codePlaceholder": "000000",
+      "submit": "Verify and sign in",
+      "submitting": "Verifying…",
+      "cancel": "Back to sign in",
+      "invalidCode": "Enter the 6-digit code from your authenticator app."
+    },
     "oauthErrors": {
       "oauth_code_missing": "Authentication request cancelled or authorization code missing.",
       "oauth_denied": "Google sign-in was cancelled before completion.",
@@ -459,7 +469,9 @@
       "passwordTooShort": "Password must be at least 8 characters long.",
       "passwordMismatch": "Passwords do not match.",
       "signedIn": "Signed in. Redirecting...",
-      "connection": "The connection dropped. Try again."
+      "connection": "The connection dropped. Try again.",
+      "twoFactorCodeRequired": "Enter the 6-digit code from your authenticator app.",
+      "twoFactorFailed": "Could not verify the code. Try again."
     },
     "forgot": {
       "heading": "Reset your password",
@@ -1071,7 +1083,7 @@
     },
     "security": {
       "heading": "Security settings",
-      "intro": "Manage your sign-in password and account deletion.",
+      "intro": "Manage your sign-in email, password, two-factor authentication, and account deletion.",
       "password": {
         "heading": "Password",
         "intro": "Changing your password signs out every other session on your account.",
@@ -1085,6 +1097,39 @@
         "missing": "Enter your current password and a new password.",
         "tooShort": "Use at least 8 characters for the new password.",
         "mismatch": "The new passwords do not match."
+      },
+      "email": {
+        "heading": "Email address",
+        "intro": "Change the address you sign in with. The new address must be confirmed through its link.",
+        "label": "New email address",
+        "passwordLabel": "Current password",
+        "submit": "Update email",
+        "submitting": "Updating…",
+        "saved": "Your email address was updated. Check your inbox to confirm it.",
+        "missing": "Enter the new email address.",
+        "invalid": "Enter a valid email address.",
+        "passwordRequired": "Enter your current password to change your email address."
+      },
+      "twoFactor": {
+        "heading": "Two-factor authentication",
+        "intro": "Add an extra layer of protection to your account by requiring a code from your authenticator app.",
+        "enabled": "Two-factor authentication is enabled.",
+        "disabled": "Two-factor authentication is off.",
+        "setup": "Set up two-factor authentication",
+        "settingUp": "Preparing…",
+        "setupIntro": "Add this secret to your authenticator app, then enter the 6-digit code it shows.",
+        "secretLabel": "Setup secret",
+        "codeLabel": "6-digit code",
+        "passwordLabel": "Current password",
+        "enable": "Enable two-factor authentication",
+        "enabling": "Enabling…",
+        "enabledSaved": "Two-factor authentication is enabled.",
+        "disable": "Disable two-factor authentication",
+        "disabling": "Disabling…",
+        "disabledSaved": "Two-factor authentication is disabled.",
+        "codeRequired": "Enter the 6-digit code from your authenticator app.",
+        "passwordRequired": "Enter your current password.",
+        "cancel": "Cancel"
       },
       "delete": {
         "heading": "Delete account",
@@ -2780,7 +2825,10 @@
       "mail_unavailable": "This is not available on this server.",
       "mail_rate_limited": "Too many requests. Try again in {seconds, plural, one {# second} other {# seconds}}.",
       "invalid_token": "This link is not valid or has expired. Ask for a new one.",
-      "oauth_unavailable": "Google sign-in is not available on this server. Sign in with your email instead."
+      "oauth_unavailable": "Google sign-in is not available on this server. Sign in with your email instead.",
+      "invalid_code": "The verification code is incorrect. Check your authenticator app and try again.",
+      "two_factor_state": "Two-factor authentication cannot be changed in its current state. Reload the page and try again.",
+      "email_in_use": "This email address is already used by another account."
     },
     "dashboard": {
       "admin_scope_required": "This needs an API key with the full (*) scope.",

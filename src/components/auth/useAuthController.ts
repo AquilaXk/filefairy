@@ -19,13 +19,18 @@ import {
  * What `/api/auth/login` and `/api/auth/register` answer. A sign-in sends the session's user on success. A sign-up sends no user:
  * its answer is the same 202 for a new address and for one that has an account, and starts no session. A refusal carries its `code`.
  */
-type AuthAnswer = { success: true; user?: SessionUser } | { success: false; code?: string; error?: string };
+type AuthAnswer =
+  | { success: true; user?: SessionUser; requiresTwoFactor?: boolean; challengeToken?: string }
+  | { success: false; code?: string; error?: string };
 
 /** Discriminated-union FSM for authentication submission and OAuth redirect lifecycle. */
 export type AuthSubmissionState =
   | { readonly phase: 'idle' }
   | { readonly phase: 'submitting' }
   | { readonly phase: 'google-redirecting' }
+  | { readonly phase: 'two-factor' }
+  | { readonly phase: 'two-factor-submitting' }
+  | { readonly phase: 'two-factor-error'; readonly message: string }
   | { readonly phase: 'error'; readonly message: string }
   | { readonly phase: 'registered'; readonly email: string }
   | { readonly phase: 'signed-in'; readonly message: string };
@@ -33,6 +38,7 @@ export type AuthSubmissionState =
 interface AuthSubmissionView {
   isLoading: boolean;
   isGoogleLoading: boolean;
+  twoFactorRequired: boolean;
   error: string | null;
   successMessage: string | null;
   registeredEmail: string | null;
@@ -41,17 +47,23 @@ interface AuthSubmissionView {
 export function projectAuthSubmissionState(status: AuthSubmissionState): AuthSubmissionView {
   switch (status.phase) {
     case 'idle':
-      return { isLoading: false, isGoogleLoading: false, error: null, successMessage: null, registeredEmail: null };
+      return { isLoading: false, isGoogleLoading: false, twoFactorRequired: false, error: null, successMessage: null, registeredEmail: null };
     case 'submitting':
-      return { isLoading: true, isGoogleLoading: false, error: null, successMessage: null, registeredEmail: null };
+      return { isLoading: true, isGoogleLoading: false, twoFactorRequired: false, error: null, successMessage: null, registeredEmail: null };
     case 'google-redirecting':
-      return { isLoading: false, isGoogleLoading: true, error: null, successMessage: null, registeredEmail: null };
+      return { isLoading: false, isGoogleLoading: true, twoFactorRequired: false, error: null, successMessage: null, registeredEmail: null };
+    case 'two-factor':
+      return { isLoading: false, isGoogleLoading: false, twoFactorRequired: true, error: null, successMessage: null, registeredEmail: null };
+    case 'two-factor-submitting':
+      return { isLoading: true, isGoogleLoading: false, twoFactorRequired: true, error: null, successMessage: null, registeredEmail: null };
+    case 'two-factor-error':
+      return { isLoading: false, isGoogleLoading: false, twoFactorRequired: true, error: status.message, successMessage: null, registeredEmail: null };
     case 'error':
-      return { isLoading: false, isGoogleLoading: false, error: status.message, successMessage: null, registeredEmail: null };
+      return { isLoading: false, isGoogleLoading: false, twoFactorRequired: false, error: status.message, successMessage: null, registeredEmail: null };
     case 'registered':
-      return { isLoading: false, isGoogleLoading: false, error: null, successMessage: null, registeredEmail: status.email };
+      return { isLoading: false, isGoogleLoading: false, twoFactorRequired: false, error: null, successMessage: null, registeredEmail: status.email };
     case 'signed-in':
-      return { isLoading: true, isGoogleLoading: false, error: null, successMessage: status.message, registeredEmail: null };
+      return { isLoading: true, isGoogleLoading: false, twoFactorRequired: false, error: null, successMessage: status.message, registeredEmail: null };
     default:
       return assertNever(status);
   }
@@ -96,11 +108,64 @@ export function useAuthController() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [submission, setSubmission] = useState<AuthSubmissionState>({ phase: 'idle' });
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<string | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
 
   const handleTabSwitch = (tab: AuthTab) => {
     setTabChoice({ tab, forUrlTab: urlTab });
     setDismissedUrlError(urlError);
+    setTwoFactorChallenge(null);
+    setTwoFactorCode('');
     setSubmission({ phase: 'idle' });
+  };
+
+  const handleTwoFactorCancel = () => {
+    setTwoFactorChallenge(null);
+    setTwoFactorCode('');
+    setSubmission({ phase: 'idle' });
+  };
+
+  const completeSignIn = (user?: SessionUser) => {
+    if (user) applySessionChange(user);
+    setTwoFactorChallenge(null);
+    setTwoFactorCode('');
+    setSubmission({ phase: 'signed-in', message: t('messages.signedIn') });
+    setTimeout(() => {
+      router.push('/dashboard');
+      router.refresh();
+    }, 500);
+  };
+
+  const handleTwoFactorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!twoFactorChallenge) return;
+    const code = twoFactorCode.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setSubmission({ phase: 'two-factor-error', message: t('messages.twoFactorCodeRequired') });
+      return;
+    }
+    setDismissedUrlError(urlError);
+    setSubmission({ phase: 'two-factor-submitting' });
+    try {
+      const res = await fetch('/api/auth/2fa/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken: twoFactorChallenge, code }),
+      });
+      const data = (await res.json()) as AuthAnswer;
+      if (!res.ok || !data.success) {
+        const message =
+          data && typeof data === 'object' && 'code' in data && data.code
+            ? authErrorWording(data, res.status)
+            : t('messages.twoFactorFailed');
+        setSubmission({ phase: 'two-factor-error', message });
+        return;
+      }
+      completeSignIn(data.user);
+    } catch (error) {
+      warnBrowserFailure('Two-factor verification failed', error);
+      setSubmission({ phase: 'two-factor-error', message: t('messages.connection') });
+    }
   };
 
   const handleGoogleLogin = async () => {
@@ -166,6 +231,15 @@ export function useAuthController() {
         return;
       }
 
+      if (data.requiresTwoFactor && data.challengeToken) {
+        setPassword('');
+        setConfirmPassword('');
+        setTwoFactorChallenge(data.challengeToken);
+        setTwoFactorCode('');
+        setSubmission({ phase: 'two-factor' });
+        return;
+      }
+
       if (!data.user) {
         setPassword('');
         setConfirmPassword('');
@@ -174,12 +248,7 @@ export function useAuthController() {
       }
 
       // The header and the queue keep their plan across the client-side navigation; the answer names the new session.
-      applySessionChange(data.user);
-      setSubmission({ phase: 'signed-in', message: t('messages.signedIn') });
-      setTimeout(() => {
-        router.push('/dashboard');
-        router.refresh();
-      }, 500);
+      completeSignIn(data.user);
     } catch (error) {
       warnBrowserFailure('Authentication submission failed', error);
       setSubmission({ phase: 'error', message: t('messages.connection') });
@@ -187,7 +256,7 @@ export function useAuthController() {
   };
 
   const view = projectAuthSubmissionState(submission);
-  const { isLoading, isGoogleLoading, successMessage, registeredEmail } = view;
+  const { isLoading, isGoogleLoading, twoFactorRequired, successMessage, registeredEmail } = view;
   const urlErrorMessage = urlError && dismissedUrlError !== urlError ? oauthErrorMessage(urlError) : null;
   const error = view.error ?? urlErrorMessage;
 
@@ -201,6 +270,8 @@ export function useAuthController() {
     showPassword,
     isLoading,
     isGoogleLoading,
+    twoFactorRequired,
+    twoFactorCode,
     error,
     successMessage,
     registeredEmail,
@@ -210,8 +281,11 @@ export function useAuthController() {
     setName,
     setAcceptedTerms,
     setShowPassword,
+    setTwoFactorCode,
     handleTabSwitch,
     handleGoogleLogin,
     handleSubmit,
+    handleTwoFactorSubmit,
+    handleTwoFactorCancel,
   };
 }

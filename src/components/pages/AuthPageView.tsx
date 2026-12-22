@@ -5,7 +5,7 @@ import { useTranslations } from '#intl';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
-import { AuthCredentialsForm, GoogleOAuthButton, RegistrationSentPanel } from '@/components/auth/AuthForms';
+import { AuthCredentialsForm, GoogleOAuthButton, RegistrationSentPanel, TwoFactorForm } from '@/components/auth/AuthForms';
 import { useAuthController } from '@/components/auth/useAuthController';
 
 /** What the server offers on this page, read when the page is rendered so the form draws whole at once. */
@@ -26,6 +26,8 @@ function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<Auth
     showPassword,
     isLoading,
     isGoogleLoading,
+    twoFactorRequired,
+    twoFactorCode,
     error,
     successMessage,
     registeredEmail,
@@ -35,9 +37,12 @@ function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<Auth
     setName,
     setAcceptedTerms,
     setShowPassword,
+    setTwoFactorCode,
     handleTabSwitch,
     handleGoogleLogin,
     handleSubmit,
+    handleTwoFactorSubmit,
+    handleTwoFactorCancel,
   } = useAuthController();
   const otherTab = activeTab === 'login' ? 'register' : 'login';
   const registerTitle = t('registerDocumentTitle');
@@ -52,6 +57,78 @@ function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<Auth
       document.title = loginTitle;
     };
   }, [activeTab, registerTitle]);
+
+  let content: React.ReactNode;
+  if (twoFactorRequired) {
+    content = (
+      <TwoFactorForm
+        code={twoFactorCode}
+        isBusy={isLoading}
+        onCodeChange={setTwoFactorCode}
+        onSubmit={(event) => {
+          void handleTwoFactorSubmit(event);
+        }}
+        onCancel={handleTwoFactorCancel}
+      />
+    );
+  } else if (registeredEmail) {
+    content = <RegistrationSentPanel email={registeredEmail} onSignIn={() => handleTabSwitch('login')} />;
+  } else {
+    content = (
+      <>
+        {googleEnabled && (
+          <>
+            <GoogleOAuthButton
+              isGoogleLoading={isGoogleLoading}
+              disabled={isGoogleLoading || isLoading}
+              onClick={() => {
+                void handleGoogleLogin();
+              }}
+            />
+            <div className="my-5 flex items-center gap-3 text-sm text-ink-3">
+              <span aria-hidden="true" className="flex-1 border-t border-rule" />
+              <span>{t('emailDivider')}</span>
+              <span aria-hidden="true" className="flex-1 border-t border-rule" />
+            </div>
+          </>
+        )}
+        <AuthCredentialsForm
+          activeTab={activeTab}
+          passwordResetEnabled={passwordResetEnabled}
+          name={name}
+          email={email}
+          password={password}
+          confirmPassword={confirmPassword}
+          acceptedTerms={acceptedTerms}
+          showPassword={showPassword}
+          isBusy={isLoading || isGoogleLoading}
+          isSubmitting={isLoading}
+          onNameChange={setName}
+          onEmailChange={setEmail}
+          onPasswordChange={setPassword}
+          onConfirmPasswordChange={setConfirmPassword}
+          onAcceptedTermsChange={setAcceptedTerms}
+          onTogglePassword={() => setShowPassword((prev) => !prev)}
+          onSubmit={(event) => {
+            void handleSubmit(event);
+          }}
+        />
+        <p className="mt-6 text-center text-sm text-ink-3">
+          {t.rich(activeTab === 'login' ? 'switchToRegister' : 'switchToLogin', {
+            link: (chunks) => (
+              <button
+                type="button"
+                onClick={() => handleTabSwitch(otherTab)}
+                className="font-medium text-accent-ink hover:underline rounded-xs"
+              >
+                {chunks}
+              </button>
+            ),
+          })}
+        </p>
+      </>
+    );
+  }
 
   return (
     <div className="bg-surface max-w-md w-full border border-rule p-6">
@@ -79,64 +156,7 @@ function LoginFormContent({ googleEnabled, passwordResetEnabled }: Readonly<Auth
           </output>
         )}
 
-        {registeredEmail ? (
-          <RegistrationSentPanel email={registeredEmail} onSignIn={() => handleTabSwitch('login')} />
-        ) : (
-          <>
-          {googleEnabled && (
-            <>
-              <GoogleOAuthButton
-                isGoogleLoading={isGoogleLoading}
-                disabled={isGoogleLoading || isLoading}
-                onClick={() => {
-                  void handleGoogleLogin();
-                }}
-              />
-
-              <div className="my-5 flex items-center gap-3 text-sm text-ink-3">
-                <span aria-hidden="true" className="flex-1 border-t border-rule" />
-                <span>{t('emailDivider')}</span>
-                <span aria-hidden="true" className="flex-1 border-t border-rule" />
-              </div>
-            </>
-          )}
-
-          <AuthCredentialsForm
-            activeTab={activeTab}
-            passwordResetEnabled={passwordResetEnabled}
-            name={name}
-            email={email}
-            password={password}
-            confirmPassword={confirmPassword}
-            acceptedTerms={acceptedTerms}
-            showPassword={showPassword}
-            isBusy={isLoading || isGoogleLoading}
-            isSubmitting={isLoading}
-            onNameChange={setName}
-            onEmailChange={setEmail}
-            onPasswordChange={setPassword}
-            onConfirmPasswordChange={setConfirmPassword}
-            onAcceptedTermsChange={setAcceptedTerms}
-            onTogglePassword={() => setShowPassword((prev) => !prev)}
-            onSubmit={(event) => {
-              void handleSubmit(event);
-            }}
-          />
-          <p className="mt-6 text-center text-sm text-ink-3">
-            {t.rich(activeTab === 'login' ? 'switchToRegister' : 'switchToLogin', {
-              link: (chunks) => (
-                <button
-                  type="button"
-                  onClick={() => handleTabSwitch(otherTab)}
-                  className="font-medium text-accent-ink hover:underline rounded-xs"
-                >
-                  {chunks}
-                </button>
-              ),
-            })}
-          </p>
-          </>
-        )}
+        {content}
       </div>
     </div>
   );

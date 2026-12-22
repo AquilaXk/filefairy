@@ -39,6 +39,37 @@ end
 return 1
 `;
 
+/**
+ * Moves an account to a new address in one step: a taken address, or an account that is gone, leaves every key untouched.
+ * A changed address is unverified until its owner confirms it.
+ */
+export const CHANGE_EMAIL_LUA_SCRIPT = `
+-- KEYS[1]: user record key
+-- KEYS[2]: old email index key
+-- KEYS[3]: new email index key
+-- ARGV[1]: user ID
+-- ARGV[2]: new normalized email
+-- ARGV[3]: current timestamp
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return 0
+end
+local indexOwner = redis.call('GET', KEYS[3])
+if indexOwner and indexOwner ~= ARGV[1] then
+  return -1
+end
+local user = cjson.decode(raw)
+redis.call('DEL', KEYS[2])
+redis.call('SET', KEYS[3], ARGV[1])
+user["email"] = ARGV[2]
+user["emailVerified"] = false
+user["verifiedAt"] = nil
+user["unverifiedSince"] = tonumber(ARGV[3])
+user["updatedAt"] = tonumber(ARGV[3])
+redis.call('SET', KEYS[1], cjson.encode(user))
+return 1
+`;
+
 export const UPDATE_USER_LUA_SCRIPT = `
 -- KEYS[1]: user record key
 -- KEYS[2]: session version counter key
@@ -119,7 +150,8 @@ local user = cjson.decode(raw)
 if user["provider"] == "google" or user["emailVerified"] == true then
   return 0
 end
-if (tonumber(user["createdAt"]) or 0) > tonumber(ARGV[1]) then
+local unverifiedSince = math.max(tonumber(user["createdAt"]) or 0, tonumber(user["unverifiedSince"]) or 0)
+if unverifiedSince > tonumber(ARGV[1]) then
   return 0
 end
 if not user["purgingAt"] then
@@ -324,7 +356,20 @@ export class RedisUserStore {
   }
 
   public sanitizeUser(record: UserRecord): User {
-    const { passwordHash, salt, passwordIterations, verifiedAt, purgingAt, ...safeUser } = record;
+    const {
+      passwordHash,
+      salt,
+      passwordIterations,
+      verifiedAt,
+      purgingAt,
+      erasingAt,
+      twoFactorSecret,
+      twoFactorPendingSecret,
+      twoFactorPendingAt,
+      twoFactorLastUsedStep,
+      unverifiedSince,
+      ...safeUser
+    } = record;
     return safeUser;
   }
 
@@ -488,6 +533,62 @@ export class RedisUserStore {
   }
 
   /**
+   * Changes the address of the signed-in account and moves its email index atomically when the new address is free. The new
+   * address stays unverified until its link is used. Returns `missing` for an unknown account and `conflict` when another
+   * account already holds the address.
+   */
+  public async changeEmail(id: string, newEmail: string): Promise<'ok' | 'missing' | 'conflict'> {
+    if (!id || typeof id !== 'string') return 'missing';
+    let normalized: string;
+    try {
+      normalized = this.normalizeEmail(newEmail);
+    } catch {
+      return 'conflict';
+    }
+    if (this.redisClient) {
+      try {
+        const existing = await this.findById(id);
+        if (!existing) return 'missing';
+        const previousEmail = this.normalizeEmail(existing.email);
+        const result = await this.redisClient.eval(
+          CHANGE_EMAIL_LUA_SCRIPT,
+          3,
+          `${this.keyPrefix}${id}`,
+          `${this.keyPrefix}emailIndex:${previousEmail}`,
+          `${this.keyPrefix}emailIndex:${normalized}`,
+          id,
+          normalized,
+          String(Date.now())
+        );
+        const code = Number(result);
+        if (code === 0) return 'missing';
+        if (code === -1) return 'conflict';
+        return 'ok';
+      } catch (err) {
+        return failClosed('RedisUserStore', 'changeEmail', err);
+      }
+    }
+    const existing = this.distributedUsers.get(id);
+    if (!existing) return 'missing';
+    const owner = this.distributedEmails.get(normalized);
+    if (owner && owner !== id) return 'conflict';
+    const previousEmail = this.normalizeEmail(existing.email);
+    if (previousEmail !== normalized) this.distributedEmails.delete(previousEmail);
+    this.distributedEmails.set(normalized, id);
+    const now = Date.now();
+    const next: UserRecord = {
+      ...existing,
+      email: normalized,
+      emailVerified: false,
+      unverifiedSince: now,
+      updatedAt: now,
+    };
+    delete next.verifiedAt;
+    this.distributedUsers.set(id, next);
+    return 'ok';
+  }
+
+  /**
    * Replaces the password hash of an account with `next` when its stored hash is still `checkedHash`; false when the account is gone or
    * its password changed since the hash was checked. The sessions of the account are not touched: the password is the same.
    */
@@ -539,7 +640,8 @@ export class RedisUserStore {
       }
     }
     const existing = this.distributedUsers.get(id);
-    if (!existing || isEmailVerified(existing) || existing.createdAt > createdBefore) return false;
+    if (!existing || isEmailVerified(existing)) return false;
+    if (Math.max(existing.createdAt, existing.unverifiedSince ?? 0) > createdBefore) return false;
     this.distributedUsers.set(id, { ...existing, purgingAt: existing.purgingAt ?? Date.now() });
     return true;
   }
@@ -573,7 +675,9 @@ export class RedisUserStore {
    */
   public async *scanUnverifiedBefore(createdBefore: number, pageSize = 1000): AsyncGenerator<string[]> {
     for await (const records of this.scanRecords(pageSize)) {
-      const ids = records.filter((record) => !isEmailVerified(record) && record.createdAt <= createdBefore).map((record) => record.id);
+      const ids = records
+        .filter((record) => !isEmailVerified(record) && Math.max(record.createdAt, record.unverifiedSince ?? 0) <= createdBefore)
+        .map((record) => record.id);
       if (ids.length > 0) yield ids;
     }
   }

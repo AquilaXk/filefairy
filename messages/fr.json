@@ -441,6 +441,16 @@
       "createAccount": "Créer un compte",
       "forgotPassword": "Mot de passe oublié ?"
     },
+    "twoFactor": {
+      "heading": "Authentification à deux facteurs",
+      "intro": "Saisissez le code à 6 chiffres de votre application d'authentification pour terminer la connexion.",
+      "codeLabel": "Code d'authentification",
+      "codePlaceholder": "000000",
+      "submit": "Vérifier et se connecter",
+      "submitting": "Vérification…",
+      "cancel": "Retour à la connexion",
+      "invalidCode": "Saisissez le code à 6 chiffres de votre application d'authentification."
+    },
     "oauthErrors": {
       "oauth_code_missing": "Demande d'authentification annulée ou code d'autorisation manquant.",
       "oauth_denied": "La connexion avec Google a été annulée avant d'aboutir.",
@@ -459,7 +469,9 @@
       "passwordTooShort": "Le mot de passe doit contenir au moins 8 caractères.",
       "passwordMismatch": "Les mots de passe ne correspondent pas.",
       "signedIn": "Connecté. Redirection...",
-      "connection": "La connexion a été interrompue. Réessayez."
+      "connection": "La connexion a été interrompue. Réessayez.",
+      "twoFactorCodeRequired": "Saisissez le code à 6 chiffres de votre application d'authentification.",
+      "twoFactorFailed": "Impossible de vérifier le code. Réessayez."
     },
     "forgot": {
       "heading": "Réinitialiser le mot de passe",
@@ -1071,7 +1083,7 @@
     },
     "security": {
       "heading": "Paramètres de sécurité",
-      "intro": "Gérez votre mot de passe de connexion et la suppression du compte.",
+      "intro": "Gérez votre e-mail de connexion, votre mot de passe, l'authentification à deux facteurs et la suppression du compte.",
       "password": {
         "heading": "Mot de passe",
         "intro": "Modifier votre mot de passe déconnecte toutes les autres sessions du compte.",
@@ -1085,6 +1097,39 @@
         "missing": "Saisissez votre mot de passe actuel et un nouveau mot de passe.",
         "tooShort": "Utilisez au moins 8 caractères pour le nouveau mot de passe.",
         "mismatch": "Les nouveaux mots de passe ne correspondent pas."
+      },
+      "email": {
+        "heading": "Adresse e-mail",
+        "intro": "Modifiez l'adresse utilisée pour vous connecter. La nouvelle adresse doit être confirmée par son lien.",
+        "label": "Nouvelle adresse e-mail",
+        "passwordLabel": "Mot de passe actuel",
+        "submit": "Mettre à jour l'e-mail",
+        "submitting": "Mise à jour…",
+        "saved": "Votre adresse e-mail a été mise à jour. Consultez votre boîte de réception pour la confirmer.",
+        "missing": "Saisissez la nouvelle adresse e-mail.",
+        "invalid": "Saisissez une adresse e-mail valide.",
+        "passwordRequired": "Saisissez votre mot de passe actuel pour modifier l'adresse e-mail."
+      },
+      "twoFactor": {
+        "heading": "Authentification à deux facteurs",
+        "intro": "Ajoutez une protection supplémentaire à votre compte en exigeant un code de votre application d'authentification.",
+        "enabled": "L'authentification à deux facteurs est activée.",
+        "disabled": "L'authentification à deux facteurs est désactivée.",
+        "setup": "Configurer l'authentification à deux facteurs",
+        "settingUp": "Préparation…",
+        "setupIntro": "Ajoutez ce secret à votre application d'authentification, puis saisissez le code à 6 chiffres qu'elle affiche.",
+        "secretLabel": "Secret de configuration",
+        "codeLabel": "Code à 6 chiffres",
+        "passwordLabel": "Mot de passe actuel",
+        "enable": "Activer l'authentification à deux facteurs",
+        "enabling": "Activation…",
+        "enabledSaved": "L'authentification à deux facteurs est activée.",
+        "disable": "Désactiver l'authentification à deux facteurs",
+        "disabling": "Désactivation…",
+        "disabledSaved": "L'authentification à deux facteurs est désactivée.",
+        "codeRequired": "Saisissez le code à 6 chiffres de votre application d'authentification.",
+        "passwordRequired": "Saisissez votre mot de passe actuel.",
+        "cancel": "Annuler"
       },
       "delete": {
         "heading": "Supprimer le compte",
@@ -2780,7 +2825,10 @@
       "mail_unavailable": "Cette fonction n'est pas disponible sur ce serveur.",
       "mail_rate_limited": "Trop de requêtes. Réessayez dans {seconds, plural, one {# seconde} other {# secondes}}.",
       "invalid_token": "Ce lien n'est plus valide ou a expiré. Demandez-en un nouveau.",
-      "oauth_unavailable": "La connexion avec Google n'est pas disponible sur ce serveur. Connectez-vous par e-mail."
+      "oauth_unavailable": "La connexion avec Google n'est pas disponible sur ce serveur. Connectez-vous par e-mail.",
+      "invalid_code": "Le code de vérification est incorrect. Vérifiez votre application d'authentification et réessayez.",
+      "two_factor_state": "L'authentification à deux facteurs ne peut pas être modifiée dans son état actuel. Rechargez la page et réessayez.",
+      "email_in_use": "Cette adresse e-mail est déjà utilisée par un autre compte."
     },
     "dashboard": {
       "admin_scope_required": "Cette action nécessite une clé API avec portée complète (*).",

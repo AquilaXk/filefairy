@@ -21,6 +21,8 @@ export interface User {
   suspendedAt?: number;
   /** Sanitized operator reason explaining why the account was suspended. */
   suspendedReason?: string;
+  /** Whether sign-in with a password requires a time-based one-time code from an authenticator app. */
+  twoFactorEnabled?: boolean;
 }
 
 export interface UserRecord extends User {
@@ -38,6 +40,16 @@ export interface UserRecord extends User {
   purgingAt?: number;
   /** When account erasure claimed the account (`eraseAccount`); while set, background billing webhooks and pollers must not recreate account state. */
   erasingAt?: number;
+  /** The Base32 secret of an enabled authenticator app; never returned to clients (`sanitizeUser`). */
+  twoFactorSecret?: string;
+  /** A secret generated during setup, kept until the first valid code confirms it. */
+  twoFactorPendingSecret?: string;
+  /** Epoch milliseconds when the pending setup secret was made; stale setups expire. */
+  twoFactorPendingAt?: number;
+  /** The last accepted TOTP time step, so the same one-time code cannot be replayed at sign-in. */
+  twoFactorLastUsedStep?: number;
+  /** When the address became unverified after an email change, so the unverified-account purge counts from the change. */
+  unverifiedSince?: number;
 }
 
 /**
@@ -59,6 +71,10 @@ export interface SessionPayload {
   iss?: string;
   aud?: string;
   sessionVersion?: number;
+  /** Marks a short-lived token that is not a session (the password step of a two-factor sign-in). */
+  purpose?: string;
+  /** Session version of the account at the password step of a two-factor sign-in. */
+  sessionVersionAtChallenge?: number;
   iat: number;
   exp: number;
 }

@@ -441,6 +441,16 @@
       "createAccount": "Crear cuenta",
       "forgotPassword": "¿Olvidaste tu contraseña?"
     },
+    "twoFactor": {
+      "heading": "Autenticación en dos pasos",
+      "intro": "Introduce el código de 6 dígitos de tu aplicación autenticadora para terminar de iniciar sesión.",
+      "codeLabel": "Código de autenticación",
+      "codePlaceholder": "000000",
+      "submit": "Verificar e iniciar sesión",
+      "submitting": "Verificando…",
+      "cancel": "Volver al inicio de sesión",
+      "invalidCode": "Introduce el código de 6 dígitos de tu aplicación autenticadora."
+    },
     "oauthErrors": {
       "oauth_code_missing": "Se canceló la autenticación o falta el código de autorización.",
       "oauth_denied": "El inicio de sesión con Google se canceló antes de completarse.",
@@ -459,7 +469,9 @@
       "passwordTooShort": "La contraseña debe tener al menos 8 caracteres.",
       "passwordMismatch": "Las contraseñas no coinciden.",
       "signedIn": "Sesión iniciada. Redirigiendo...",
-      "connection": "Se perdió la conexión. Inténtalo de nuevo."
+      "connection": "Se perdió la conexión. Inténtalo de nuevo.",
+      "twoFactorCodeRequired": "Introduce el código de 6 dígitos de tu aplicación autenticadora.",
+      "twoFactorFailed": "No se pudo verificar el código. Inténtalo de nuevo."
     },
     "forgot": {
       "heading": "Restablecer contraseña",
@@ -1071,7 +1083,7 @@
     },
     "security": {
       "heading": "Ajustes de seguridad",
-      "intro": "Gestiona tu contraseña de acceso y la eliminación de la cuenta.",
+      "intro": "Gestiona tu correo de acceso, contraseña, autenticación en dos pasos y eliminación de la cuenta.",
       "password": {
         "heading": "Contraseña",
         "intro": "Cambiar la contraseña cierra todas las demás sesiones activas de tu cuenta.",
@@ -1085,6 +1097,39 @@
         "missing": "Introduce tu contraseña actual y una contraseña nueva.",
         "tooShort": "Usa al menos 8 caracteres para la nueva contraseña.",
         "mismatch": "Las contraseñas nuevas no coinciden."
+      },
+      "email": {
+        "heading": "Correo electrónico",
+        "intro": "Cambia la dirección con la que inicias sesión. La nueva dirección debe confirmarse mediante su enlace.",
+        "label": "Nuevo correo electrónico",
+        "passwordLabel": "Contraseña actual",
+        "submit": "Actualizar correo",
+        "submitting": "Actualizando…",
+        "saved": "Tu correo electrónico se actualizó. Revisa tu bandeja de entrada para confirmarlo.",
+        "missing": "Introduce el nuevo correo electrónico.",
+        "invalid": "Introduce un correo electrónico válido.",
+        "passwordRequired": "Introduce tu contraseña actual para cambiar el correo electrónico."
+      },
+      "twoFactor": {
+        "heading": "Autenticación en dos pasos",
+        "intro": "Añade una capa extra de protección a tu cuenta pidiendo un código de tu aplicación autenticadora.",
+        "enabled": "La autenticación en dos pasos está activada.",
+        "disabled": "La autenticación en dos pasos está desactivada.",
+        "setup": "Configurar la autenticación en dos pasos",
+        "settingUp": "Preparando…",
+        "setupIntro": "Añade este secreto a tu aplicación autenticadora e introduce el código de 6 dígitos que muestra.",
+        "secretLabel": "Secreto de configuración",
+        "codeLabel": "Código de 6 dígitos",
+        "passwordLabel": "Contraseña actual",
+        "enable": "Activar la autenticación en dos pasos",
+        "enabling": "Activando…",
+        "enabledSaved": "La autenticación en dos pasos está activada.",
+        "disable": "Desactivar la autenticación en dos pasos",
+        "disabling": "Desactivando…",
+        "disabledSaved": "La autenticación en dos pasos está desactivada.",
+        "codeRequired": "Introduce el código de 6 dígitos de tu aplicación autenticadora.",
+        "passwordRequired": "Introduce tu contraseña actual.",
+        "cancel": "Cancelar"
       },
       "delete": {
         "heading": "Eliminar cuenta",
@@ -2780,7 +2825,10 @@
       "mail_unavailable": "Esta función no está disponible en este servidor.",
       "mail_rate_limited": "Demasiadas solicitudes. Vuelve a intentarlo en {seconds, plural, one {# segundo} other {# segundos}}.",
       "invalid_token": "Este enlace no es válido o ha caducado. Solicita uno nuevo.",
-      "oauth_unavailable": "El inicio de sesión con Google no está disponible en este servidor. Inicia sesión con tu correo."
+      "oauth_unavailable": "El inicio de sesión con Google no está disponible en este servidor. Inicia sesión con tu correo.",
+      "invalid_code": "El código de verificación no es correcto. Revisa tu aplicación autenticadora e inténtalo de nuevo.",
+      "two_factor_state": "La autenticación en dos pasos no se puede cambiar en su estado actual. Recarga la página e inténtalo de nuevo.",
+      "email_in_use": "Otro usuario ya utiliza este correo electrónico."
     },
     "dashboard": {
       "admin_scope_required": "Esta acción necesita una clave de API con permiso completo (*).",

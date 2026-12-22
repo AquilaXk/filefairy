@@ -316,7 +316,23 @@ export const internalPaths = {
       security: PUBLIC_ACCESS,
       requestBody: credentialsBody(),
       responses: {
-        '200': sessionUserResponse('Signed in.'),
+        '200': {
+          ...sessionUserResponse('Signed in, or the password matched and the account has two-factor authentication enabled: the answer then carries `requiresTwoFactor: true` and `challengeToken` and sets no session cookie.'),
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  success: { type: 'boolean' },
+                  user: { type: 'object' },
+                  requiresTwoFactor: { type: 'boolean' },
+                  twoFactorRequired: { type: 'boolean' },
+                  challengeToken: { type: 'string', description: 'Short-lived token for POST /api/auth/2fa/verify when two-factor authentication is required.' },
+                },
+              },
+            },
+          },
+        },
         '400': createCodedErrorResponse('Invalid JSON, missing credentials, or a client address the forwarding headers do not name.', ['invalid_json', 'missing_fields', 'client_address_unknown']),
         '401': createCodedErrorResponse('Invalid email address or password.', ['invalid_credentials']),
         '429': {
@@ -442,6 +458,169 @@ export const internalPaths = {
           headers: { 'Retry-After': { schema: { type: 'integer' } } },
         },
         '500': createErrorResponse('Password change failed on the server (fixed `error`, no `code`).'),
+        '503': createCodedErrorResponse(
+          'Auth store or client-IP trust configuration is unavailable; see `Retry-After`.',
+          ['auth_store_unavailable', 'client_ip_unconfigured']
+        ),
+      },
+    },
+  },
+  '/api/auth/email-change': {
+    post: {
+      ...INTERNAL,
+      summary: 'Change Email Address',
+      description:
+        'Changes the email address of the signed-in account after verifying the current password for password accounts and moves the email index in one store step. The new address is unverified until its confirmation link is used.',
+      operationId: 'changeEmail',
+      security: SESSION_ONLY,
+      requestBody: jsonBody(
+        {
+          email: { type: 'string', format: 'email' },
+          newEmail: { type: 'string', format: 'email', description: 'Alias of `email`.' },
+          currentPassword: { type: 'string', maxLength: 1024 },
+          locale: localeProperty,
+        },
+        []
+      ),
+      responses: {
+        '200': createJsonResponse('Email address changed.', {
+          success: { type: 'boolean' },
+          email: { type: 'string', format: 'email' },
+          verificationSent: { type: 'boolean' },
+        }),
+        '400': createCodedErrorResponse(
+          'Invalid JSON, missing new address or current password, an invalid or disposable address, the address already in use, or a client address the forwarding headers do not name.',
+          ['invalid_json', 'missing_fields', 'invalid_email', 'disposable_email', 'email_in_use', 'client_address_unknown']
+        ),
+        '401': createCodedErrorResponse('Authentication required or incorrect current password.', ['invalid_credentials']),
+        '404': createErrorResponse('Account not found.'),
+        '429': {
+          ...createProblemResponse('Too many failed password attempts (problem type `rate-limited`, `code` "login_locked", the wait in `retryAfterSeconds`); see `Retry-After`.'),
+          headers: { 'Retry-After': { schema: { type: 'integer' } } },
+        },
+        '500': createErrorResponse('Changing the email address failed on the server (fixed `error`, no `code`).'),
+        '503': createCodedErrorResponse(
+          'Auth store or client-IP trust configuration is unavailable; see `Retry-After`.',
+          ['auth_store_unavailable', 'client_ip_unconfigured']
+        ),
+      },
+    },
+  },
+  '/api/auth/2fa/setup': {
+    post: {
+      ...INTERNAL,
+      summary: 'Start Two-Factor Setup',
+      description: 'Creates a pending authenticator secret and returns its provisioning URI; it is not active until POST /api/auth/2fa/enable confirms a code.',
+      operationId: 'setupTwoFactor',
+      security: SESSION_ONLY,
+      responses: {
+        '200': createJsonResponse('Pending authenticator secret.', {
+          success: { type: 'boolean' },
+          secret: { type: 'string' },
+          otpauthUrl: { type: 'string' },
+        }),
+        '400': createCodedErrorResponse('Two-factor authentication is already enabled.', ['two_factor_state']),
+        '401': createErrorResponse('Authentication required.'),
+        '404': createErrorResponse('Account not found.'),
+        '500': createErrorResponse('Two-factor setup failed on the server (fixed `error`, no `code`).'),
+        '503': createCodedErrorResponse('Auth store is unavailable; see `Retry-After`.', ['auth_store_unavailable']),
+      },
+    },
+  },
+  '/api/auth/2fa/enable': {
+    post: {
+      ...INTERNAL,
+      summary: 'Enable Two-Factor Authentication',
+      description: 'Confirms the pending setup secret with a 6-digit code (and the current password for password accounts) and turns two-factor authentication on.',
+      operationId: 'enableTwoFactor',
+      security: SESSION_ONLY,
+      requestBody: jsonBody(
+        {
+          code: { type: 'string', minLength: 6, maxLength: 6 },
+          currentPassword: { type: 'string', maxLength: 1024 },
+        },
+        ['code']
+      ),
+      responses: {
+        '200': createJsonResponse('Two-factor authentication enabled.', { success: { type: 'boolean' }, enabled: { type: 'boolean' } }),
+        '400': createCodedErrorResponse(
+          'Invalid JSON, missing code or password, expired or missing setup, or two-factor already enabled.',
+          ['invalid_json', 'missing_fields', 'invalid_token', 'two_factor_state', 'client_address_unknown']
+        ),
+        '401': createCodedErrorResponse('Authentication required, incorrect current password, or incorrect verification code.', ['invalid_credentials', 'invalid_code']),
+        '404': createErrorResponse('Account not found.'),
+        '429': {
+          ...createProblemResponse('Too many failed attempts (problem type `rate-limited`, `code` "login_locked"); see `Retry-After`.'),
+          headers: { 'Retry-After': { schema: { type: 'integer' } } },
+        },
+        '500': createErrorResponse('Enabling two-factor authentication failed on the server (fixed `error`, no `code`).'),
+        '503': createCodedErrorResponse(
+          'Auth store or client-IP trust configuration is unavailable; see `Retry-After`.',
+          ['auth_store_unavailable', 'client_ip_unconfigured']
+        ),
+      },
+    },
+  },
+  '/api/auth/2fa/disable': {
+    post: {
+      ...INTERNAL,
+      summary: 'Disable Two-Factor Authentication',
+      description: 'Turns two-factor authentication off after verifying the current password (or a valid authenticator code for an account without a password).',
+      operationId: 'disableTwoFactor',
+      security: SESSION_ONLY,
+      requestBody: jsonBody(
+        {
+          currentPassword: { type: 'string', maxLength: 1024 },
+          code: { type: 'string', minLength: 6, maxLength: 6 },
+        },
+        []
+      ),
+      responses: {
+        '200': createJsonResponse('Two-factor authentication disabled.', { success: { type: 'boolean' }, enabled: { type: 'boolean' } }),
+        '400': createCodedErrorResponse(
+          'Invalid JSON, missing credentials, or two-factor authentication is not enabled.',
+          ['invalid_json', 'missing_fields', 'two_factor_state', 'client_address_unknown']
+        ),
+        '401': createCodedErrorResponse('Authentication required, incorrect current password, or incorrect verification code.', ['invalid_credentials', 'invalid_code']),
+        '404': createErrorResponse('Account not found.'),
+        '429': {
+          ...createProblemResponse('Too many failed attempts (problem type `rate-limited`, `code` "login_locked"); see `Retry-After`.'),
+          headers: { 'Retry-After': { schema: { type: 'integer' } } },
+        },
+        '500': createErrorResponse('Disabling two-factor authentication failed on the server (fixed `error`, no `code`).'),
+        '503': createCodedErrorResponse(
+          'Auth store or client-IP trust configuration is unavailable; see `Retry-After`.',
+          ['auth_store_unavailable', 'client_ip_unconfigured']
+        ),
+      },
+    },
+  },
+  '/api/auth/2fa/verify': {
+    post: {
+      ...INTERNAL,
+      summary: 'Verify Two-Factor Code and Sign In',
+      description: 'Completes a sign-in whose password step answered `requiresTwoFactor`, verifies the 6-digit code and sets the session cookie.',
+      operationId: 'verifyTwoFactorSignIn',
+      security: PUBLIC_ACCESS,
+      requestBody: jsonBody(
+        {
+          challengeToken: { type: 'string' },
+          code: { type: 'string', minLength: 6, maxLength: 6 },
+        },
+        ['challengeToken', 'code']
+      ),
+      responses: {
+        '200': sessionUserResponse('Signed in.'),
+        '400': createCodedErrorResponse(
+          'Invalid JSON, missing challenge or code, or a client address the forwarding headers do not name.',
+          ['invalid_json', 'missing_fields', 'client_address_unknown']
+        ),
+        '401': createCodedErrorResponse('Invalid or expired challenge, or incorrect verification code.', ['invalid_token', 'invalid_code']),
+        '429': {
+          ...createProblemResponse('Too many failed attempts (problem type `rate-limited`, `code` "login_locked"); see `Retry-After`.'),
+          headers: { 'Retry-After': { schema: { type: 'integer' } } },
+        },
+        '500': createErrorResponse('Two-factor verification failed on the server (fixed `error`, no `code`).'),
         '503': createCodedErrorResponse(
           'Auth store or client-IP trust configuration is unavailable; see `Retry-After`.',
           ['auth_store_unavailable', 'client_ip_unconfigured']

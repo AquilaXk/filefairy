@@ -151,8 +151,11 @@ const CODE_STATUSES = {
     mail_temporarily_unavailable: [503],
     mail_unavailable: [404],
     mail_rate_limited: [429],
-    invalid_token: [400],
+    invalid_token: [400, 401],
     oauth_unavailable: [503],
+    invalid_code: [400, 401],
+    two_factor_state: [400],
+    email_in_use: [400],
   } satisfies StatusesOf<typeof AUTH_ERROR_CODES>,
   dashboard: {
     admin_scope_required: [403],

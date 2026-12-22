@@ -441,6 +441,16 @@
       "createAccount": "계정 만들기",
       "forgotPassword": "비밀번호 재설정"
     },
+    "twoFactor": {
+      "heading": "2단계 인증",
+      "intro": "로그인을 마치려면 인증 앱에 표시되는 6자리 코드를 입력하세요.",
+      "codeLabel": "인증 코드",
+      "codePlaceholder": "000000",
+      "submit": "확인하고 로그인",
+      "submitting": "확인 중…",
+      "cancel": "로그인으로 돌아가기",
+      "invalidCode": "인증 앱의 6자리 코드를 입력하세요."
+    },
     "oauthErrors": {
       "oauth_code_missing": "로그인이 취소됐거나 인증 코드를 받지 못했습니다. 다시 로그인하세요.",
       "oauth_denied": "Google 로그인이 취소됐습니다.",
@@ -459,7 +469,9 @@
       "passwordTooShort": "비밀번호는 8자 이상이어야 합니다.",
       "passwordMismatch": "비밀번호가 서로 다릅니다.",
       "signedIn": "로그인했습니다. 이동 중입니다.",
-      "connection": "연결이 끊겼습니다. 다시 시도하세요."
+      "connection": "연결이 끊겼습니다. 다시 시도하세요.",
+      "twoFactorCodeRequired": "인증 앱의 6자리 코드를 입력하세요.",
+      "twoFactorFailed": "코드를 확인하지 못했습니다. 다시 시도하세요."
     },
     "forgot": {
       "heading": "비밀번호 다시 설정",
@@ -1071,7 +1083,7 @@
     },
     "security": {
       "heading": "보안 설정",
-      "intro": "로그인 비밀번호와 계정 삭제를 관리합니다.",
+      "intro": "로그인 이메일, 비밀번호, 2단계 인증, 계정 삭제를 관리합니다.",
       "password": {
         "heading": "비밀번호",
         "intro": "비밀번호를 바꾸면 다른 기기의 로그인 세션은 모두 해제됩니다.",
@@ -1085,6 +1097,39 @@
         "missing": "현재 비밀번호와 새 비밀번호를 모두 입력하세요.",
         "tooShort": "새 비밀번호는 8자 이상으로 입력하세요.",
         "mismatch": "새 비밀번호와 확인 입력이 일치하지 않습니다."
+      },
+      "email": {
+        "heading": "이메일 주소",
+        "intro": "로그인에 쓰는 이메일 주소를 바꿉니다. 새 주소는 받은 링크로 확인해야 합니다.",
+        "label": "새 이메일 주소",
+        "passwordLabel": "현재 비밀번호",
+        "submit": "이메일 변경",
+        "submitting": "변경 중…",
+        "saved": "이메일 주소를 바꿨습니다. 새 주소로 보낸 링크를 확인하세요.",
+        "missing": "새 이메일 주소를 입력하세요.",
+        "invalid": "올바른 이메일 주소를 입력하세요.",
+        "passwordRequired": "이메일 주소를 바꾸려면 현재 비밀번호를 입력하세요."
+      },
+      "twoFactor": {
+        "heading": "2단계 인증",
+        "intro": "인증 앱의 코드를 요구해 계정을 한층 더 보호합니다.",
+        "enabled": "2단계 인증이 켜져 있습니다.",
+        "disabled": "2단계 인증이 꺼져 있습니다.",
+        "setup": "2단계 인증 설정",
+        "settingUp": "준비 중…",
+        "setupIntro": "인증 앱에 이 보안 키를 추가한 뒤 표시되는 6자리 코드를 입력하세요.",
+        "secretLabel": "설정 키",
+        "codeLabel": "6자리 코드",
+        "passwordLabel": "현재 비밀번호",
+        "enable": "2단계 인증 켜기",
+        "enabling": "켜는 중…",
+        "enabledSaved": "2단계 인증을 켰습니다.",
+        "disable": "2단계 인증 끄기",
+        "disabling": "끄는 중…",
+        "disabledSaved": "2단계 인증을 껐습니다.",
+        "codeRequired": "인증 앱의 6자리 코드를 입력하세요.",
+        "passwordRequired": "현재 비밀번호를 입력하세요.",
+        "cancel": "취소"
       },
       "delete": {
         "heading": "계정 삭제",
@@ -3130,7 +3175,10 @@
       "mail_unavailable": "이 서버에서는 쓸 수 없습니다.",
       "mail_rate_limited": "요청이 너무 많습니다. {seconds, number}초 뒤에 다시 시도하세요.",
       "invalid_token": "링크가 올바르지 않거나 만료됐습니다. 새 링크를 요청하세요.",
-      "oauth_unavailable": "이 서버에서는 Google 로그인을 쓸 수 없습니다. 이메일로 로그인하세요."
+      "oauth_unavailable": "이 서버에서는 Google 로그인을 쓸 수 없습니다. 이메일로 로그인하세요.",
+      "invalid_code": "인증 코드가 올바르지 않습니다. 인증 앱을 확인한 뒤 다시 시도하세요.",
+      "two_factor_state": "현재 상태에서는 2단계 인증을 바꿀 수 없습니다. 페이지를 새로 고친 뒤 다시 시도하세요.",
+      "email_in_use": "이 이메일 주소는 다른 계정에서 이미 쓰고 있습니다."
     },
     "dashboard": {
       "admin_scope_required": "이 작업에는 전체 권한(*)이 있는 API 키가 필요합니다.",

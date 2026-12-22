@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { hashPassword, iterationsOf, passwordNeedsUpgrade, verifyPassword } from '@/lib/auth/crypto';
 import { redisUserStore } from '@/lib/auth/redis-user-store';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
+import { signJwt } from '@/lib/auth/jwt';
 import { createSessionToken, createSessionCookie } from '@/lib/auth/session';
 import { authStoreUnavailableRefusal, codedRefusal, serverFault } from '@/lib/api/problem-details';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
@@ -93,6 +94,25 @@ export async function POST(req: NextRequest) {
 
     if (typeof userRecord.suspendedAt === 'number') {
       return codedRefusal(403, undefined, 'Forbidden: account is suspended.');
+    }
+
+    // A password account with 2FA on gets a short-lived challenge token instead of a session; `/api/auth/2fa/verify` issues the session.
+    if (userRecord.twoFactorEnabled && userRecord.twoFactorSecret) {
+      if (passwordNeedsUpgrade(iterationsOf(userRecord))) await upgradePasswordHash(userRecord.id, userRecord.passwordHash, password);
+      const challengeToken = signJwt(
+        {
+          sub: userRecord.id,
+          purpose: 'two_factor',
+          sessionVersionAtChallenge: userRecord.sessionVersion ?? 1,
+        },
+        { expiresInSeconds: 300 }
+      );
+      return NextResponse.json({
+        success: true,
+        requiresTwoFactor: true,
+        twoFactorRequired: true,
+        challengeToken,
+      });
     }
 
     // Reset attempt counters on successful login

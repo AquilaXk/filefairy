@@ -441,6 +441,16 @@
       "createAccount": "Konto erstellen",
       "forgotPassword": "Passwort vergessen?"
     },
+    "twoFactor": {
+      "heading": "Zwei-Faktor-Authentifizierung",
+      "intro": "Gib den 6-stelligen Code aus deiner Authentifizierungs-App ein, um die Anmeldung abzuschließen.",
+      "codeLabel": "Authentifizierungscode",
+      "codePlaceholder": "000000",
+      "submit": "Bestätigen und anmelden",
+      "submitting": "Wird geprüft…",
+      "cancel": "Zurück zur Anmeldung",
+      "invalidCode": "Gib den 6-stelligen Code aus deiner Authentifizierungs-App ein."
+    },
     "oauthErrors": {
       "oauth_code_missing": "Die Anmeldung wurde abgebrochen oder der Autorisierungscode fehlt.",
       "oauth_denied": "Die Anmeldung mit Google wurde vor dem Abschluss abgebrochen.",
@@ -459,7 +469,9 @@
       "passwordTooShort": "Das Passwort muss mindestens 8 Zeichen lang sein.",
       "passwordMismatch": "Die Passwörter stimmen nicht überein.",
       "signedIn": "Angemeldet. Weiterleitung...",
-      "connection": "Die Verbindung wurde unterbrochen. Versuche es erneut."
+      "connection": "Die Verbindung wurde unterbrochen. Versuche es erneut.",
+      "twoFactorCodeRequired": "Gib den 6-stelligen Code aus deiner Authentifizierungs-App ein.",
+      "twoFactorFailed": "Der Code konnte nicht geprüft werden. Versuche es erneut."
     },
     "forgot": {
       "heading": "Passwort zurücksetzen",
@@ -1071,7 +1083,7 @@
     },
     "security": {
       "heading": "Sicherheitseinstellungen",
-      "intro": "Verwalte dein Passwort und die Kontolöschung.",
+      "intro": "Verwalte deine Anmelde-E-Mail, dein Passwort, die Zwei-Faktor-Authentifizierung und die Kontolöschung.",
       "password": {
         "heading": "Passwort",
         "intro": "Beim Ändern deines Passworts werden alle anderen Sitzungen abgemeldet.",
@@ -1085,6 +1097,39 @@
         "missing": "Gib dein aktuelles und ein neues Passwort ein.",
         "tooShort": "Verwende mindestens 8 Zeichen für das neue Passwort.",
         "mismatch": "Die neuen Passwörter stimmen nicht überein."
+      },
+      "email": {
+        "heading": "E-Mail-Adresse",
+        "intro": "Ändere die Adresse, mit der du dich anmeldest. Die neue Adresse muss über ihren Link bestätigt werden.",
+        "label": "Neue E-Mail-Adresse",
+        "passwordLabel": "Aktuelles Passwort",
+        "submit": "E-Mail aktualisieren",
+        "submitting": "Wird aktualisiert…",
+        "saved": "Deine E-Mail-Adresse wurde aktualisiert. Prüfe deinen Posteingang, um sie zu bestätigen.",
+        "missing": "Gib die neue E-Mail-Adresse ein.",
+        "invalid": "Gib eine gültige E-Mail-Adresse ein.",
+        "passwordRequired": "Gib dein aktuelles Passwort ein, um die E-Mail-Adresse zu ändern."
+      },
+      "twoFactor": {
+        "heading": "Zwei-Faktor-Authentifizierung",
+        "intro": "Schütze dein Konto zusätzlich, indem bei der Anmeldung ein Code aus deiner Authentifizierungs-App verlangt wird.",
+        "enabled": "Die Zwei-Faktor-Authentifizierung ist aktiviert.",
+        "disabled": "Die Zwei-Faktor-Authentifizierung ist ausgeschaltet.",
+        "setup": "Zwei-Faktor-Authentifizierung einrichten",
+        "settingUp": "Wird vorbereitet…",
+        "setupIntro": "Füge diesen Schlüssel deiner Authentifizierungs-App hinzu und gib dann den angezeigten 6-stelligen Code ein.",
+        "secretLabel": "Einrichtungsschlüssel",
+        "codeLabel": "6-stelliger Code",
+        "passwordLabel": "Aktuelles Passwort",
+        "enable": "Zwei-Faktor-Authentifizierung aktivieren",
+        "enabling": "Wird aktiviert…",
+        "enabledSaved": "Die Zwei-Faktor-Authentifizierung ist aktiviert.",
+        "disable": "Zwei-Faktor-Authentifizierung deaktivieren",
+        "disabling": "Wird deaktiviert…",
+        "disabledSaved": "Die Zwei-Faktor-Authentifizierung ist deaktiviert.",
+        "codeRequired": "Gib den 6-stelligen Code aus deiner Authentifizierungs-App ein.",
+        "passwordRequired": "Gib dein aktuelles Passwort ein.",
+        "cancel": "Abbrechen"
       },
       "delete": {
         "heading": "Konto löschen",
@@ -2780,7 +2825,10 @@
       "mail_unavailable": "Diese Funktion ist auf diesem Server nicht verfügbar.",
       "mail_rate_limited": "Zu viele Anfragen. Versuche es in {seconds, plural, one {# Sekunde} other {# Sekunden}} erneut.",
       "invalid_token": "Dieser Link ist ungültig oder abgelaufen. Fordere einen neuen an.",
-      "oauth_unavailable": "Die Anmeldung mit Google ist auf diesem Server nicht verfügbar. Melde dich stattdessen per E-Mail an."
+      "oauth_unavailable": "Die Anmeldung mit Google ist auf diesem Server nicht verfügbar. Melde dich stattdessen per E-Mail an.",
+      "invalid_code": "Der Bestätigungscode ist falsch. Prüfe deine Authentifizierungs-App und versuche es erneut.",
+      "two_factor_state": "Die Zwei-Faktor-Authentifizierung kann in diesem Zustand nicht geändert werden. Lade die Seite neu und versuche es erneut.",
+      "email_in_use": "Diese E-Mail-Adresse wird bereits von einem anderen Konto verwendet."
     },
     "dashboard": {
       "admin_scope_required": "Hierfür wird ein API-Schlüssel mit vollem Umfang (*) benötigt.",

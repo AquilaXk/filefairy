@@ -44,6 +44,9 @@ export const AUTH_ERROR_CODES = [
   'mail_rate_limited',
   'invalid_token',
   'oauth_unavailable',
+  'invalid_code',
+  'two_factor_state',
+  'email_in_use',
 ] as const;
 
 export type AuthErrorCode = (typeof AUTH_ERROR_CODES)[number];

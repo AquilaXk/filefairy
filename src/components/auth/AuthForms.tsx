@@ -83,6 +83,63 @@ export function GoogleOAuthButton({
   );
 }
 
+export function TwoFactorForm({
+  code,
+  isBusy,
+  onCodeChange,
+  onSubmit,
+  onCancel,
+}: Readonly<{
+  code: string;
+  isBusy: boolean;
+  onCodeChange: (value: string) => void;
+  onSubmit: (e: React.FormEvent) => void;
+  onCancel: () => void;
+}>) {
+  const t = useTranslations('auth.twoFactor');
+  const inputClass = `${CONTROL_HEIGHT} w-full px-2.5 rounded-xs border border-rule-strong bg-sunken text-ink text-base tracking-[0.4em] font-mono`;
+  return (
+    <form onSubmit={onSubmit} className="space-y-5">
+      <p className="text-sm text-ink-2">{t('intro')}</p>
+      <div>
+        <label htmlFor="auth-two-factor-code" className="block text-sm font-medium text-ink-2 mb-1">
+          {t('codeLabel')}
+        </label>
+        <input
+          id="auth-two-factor-code"
+          type="text"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          pattern="[0-9]{6}"
+          maxLength={6}
+          required
+          autoFocus
+          value={code}
+          onChange={(e) => onCodeChange(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          placeholder={t('codePlaceholder')}
+          className={inputClass}
+        />
+      </div>
+      <button
+        type="submit"
+        disabled={isBusy}
+        className={`${CONTROL_HEIGHT} w-full flex items-center justify-center px-2.5 rounded-xs bg-accent text-on-accent hover:bg-accent-hover text-sm font-medium transition-colors disabled:opacity-60`}
+      >
+        {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>{t('submit')}</span>}
+      </button>
+      <button
+        type="button"
+        onClick={onCancel}
+        disabled={isBusy}
+        className="w-full text-sm font-medium text-accent-ink hover:underline rounded-xs min-h-8"
+      >
+        {t('cancel')}
+      </button>
+      <span className="sr-only">{isBusy ? t('submitting') : ''}</span>
+    </form>
+  );
+}
+
 export interface AuthCredentialsFormProps {
   activeTab: AuthTab;
   name: string;

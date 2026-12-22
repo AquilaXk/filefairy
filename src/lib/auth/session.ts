@@ -141,7 +141,7 @@ export async function getSessionFromToken(token: string): Promise<User | null> {
     issuer: DEFAULT_JWT_ISSUER,
     audience: DEFAULT_JWT_AUDIENCE,
   });
-  if (!payload?.sub) {
+  if (!payload?.sub || payload.purpose !== undefined) {
     return null;
   }
 
