@@ -77,6 +77,15 @@ function walk(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
 }
 
+/**
+ * A committed fixture indexed under a probe-only format id instead of its extension: the same-format JPEG quality pair
+ * uses a colour photograph, while the generic JPEG sample stays the document scan for OCR and vector targets.
+ */
+export const JPEG_PHOTO_FORMAT = 'jpegphoto';
+const SLOT_FIXTURE_FORMATS: Readonly<Record<string, string>> = {
+  'tests/fixtures/golden/media/golden-photo.jpeg': JPEG_PHOTO_FORMAT,
+};
+
 /** The committed files that can stand in for a format, by registry id (excludes diversity/ negative & edge fixtures). */
 export function fixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
   const found: SampleCandidate[] = [];
@@ -85,7 +94,7 @@ export function fixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
       const rel = path.relative(root, file).split(path.sep).join('/');
       if (rel.startsWith('bench/corpus/diversity/')) continue;
       const name = path.basename(file);
-      const format = NOT_A_SAMPLE.test(name) ? undefined : formatOfName(name);
+      const format = SLOT_FIXTURE_FORMATS[rel] ?? (NOT_A_SAMPLE.test(name) ? undefined : formatOfName(name));
       if (format === undefined) continue;
       found.push({ id: rel, origin: 'fixture', bytes: fs.statSync(file).size, format, emptyInput: false, path: file });
     }
@@ -95,7 +104,8 @@ export function fixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
 
 /**
  * Corpus files retained in bench/realworld/manifest.json for refusal/recovery regression tests,
- * which are damaged or malformed inputs and must not be chosen as healthy representatives by the production probe.
+ * which are damaged, partial or otherwise unrepresentative inputs and must not be chosen as healthy samples by the
+ * production probe. A quality score is only comparable with the baseline over a representative file of the format.
  */
 export const DAMAGED_PROBE_SAMPLES: ReadonlyMap<string, string> = new Map([
   ['ffs-01200.m2ts', 'corrupted AAC audio stream (sample_rate 0); clean BDAV stream is bench/corpus/clip.m2ts'],
@@ -116,6 +126,19 @@ export const DAMAGED_PROBE_SAMPLES: ReadonlyMap<string, string> = new Map([
     'autocad-mcp-iso-a1-arch.dwt',
     'blank AutoCAD template: dwg2dxf writes an empty ENTITIES section, which the DXF reader rightly refuses; the probe uses autocad-mcp-iso-a3-mech.dwt',
   ],
+  ['fate-matrixbench_mpeg2.lq1.mpg', 'one-second MPEG-2 clip whose 0.96 s container duration is a frame short of the 1.00 s a transcode writes; the probe uses the 14 s fate-t.mpg'],
+  ['fate-luckynight-partial.rmvb', '1 MB audio-only cut of a longer RealMedia file; not a video sample and its 60 s header is not its decoded length'],
+  ['fate-spygames-2mb.rmvb', '2 MB cut of a 2 h film whose header states 7287 s while only 21.7 s of frames exist; the probe uses tests/fixtures/golden/media/golden-clip.rmvb'],
+  ['tika-testmp4.m4a', '4.7 KB AAC test file whose three packets carry 2112 skip samples and whose 0.07 s edit-list duration is not its 0.02 s of audio; the probe uses fate-102400samples_qt-lc-aac.m4a'],
+  ['fate-xhe_target_level.m4a', '1 s xHE-AAC profile check; the duration gate uses a standard AAC-LC sample (fate-102400samples_qt-lc-aac.m4a)'],
+  ['fate-mp3ac325-4864-small.ts', '512 KB slice of a transport stream with 0.16 s of audio, a 0.62 s container duration and a 43473 s start offset; the probe uses tests/fixtures/golden/media/golden-clip.ts'],
+  ['fate-h264_intra_first-small.ts', 'transport-stream fragment starting mid-GOP (missing PPS) with 0.98 s of audio against a 2.48 s container; the probe uses tests/fixtures/golden/media/golden-clip.ts'],
+  ['tika-testflv.flv', 'one-second clip whose 1.17 s container runs past its 0.97 s of audio; the audio-target probe uses tests/fixtures/golden/media/golden-clip.flv'],
+  ['tika-testwebm.webm', 'one-second clip whose 1.18 s container runs past its 0.98 s of audio; the audio-target probe uses the longer wc-urmia_lake_drought.webm'],
+  ['fate-coolitnow-partial.vob', '1 MB partial VOB with an invalid first frame, a 138 s start offset and 0.86 s of audio in a 0.94 s container; the probe uses ffs-title01-angle1.vob'],
+  ['fate-1242-small.mkv', '100 KB fragment of a 22 min film whose header states 1331 s while only a fragment exists'],
+  ['tika-testmkv.mkv', 'one-second clip whose 1.09 s of audio sits in a 1.17 s container; the audio-target probe uses tests/fixtures/golden/media/golden-clip.mkv'],
+  ['fate-embedded-small.mp3', '0.54 s MP3 with an embedded cover picture; the duration gate uses the longer wc-chest-in-chak-language.mp3'],
 ]);
 
 export function corpusCandidates(manifest: CorpusManifest, excludeIds?: ReadonlySet<string>): SampleCandidate[] {

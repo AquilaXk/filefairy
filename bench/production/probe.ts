@@ -9,6 +9,7 @@ import { executeJob } from './execute';
 import { Governor, runLimited, type StopRun, type Clock } from './protect';
 import {
   indexCandidates,
+  JPEG_PHOTO_FORMAT,
   loadSample,
   needsJsonArrayRoot,
   needsSoundCheck,
@@ -78,15 +79,20 @@ const VIDEO_SLOT = '+video';
 const FONT_SLOT = '+font';
 const TOML_SLOT = '+toml';
 const JSON_ARRAY_SLOT = '+array';
+const PHOTO_SLOT = '+photo';
 const FONT_TARGETS: ReadonlySet<string> = new Set(['eot', 'otf', 'ttf', 'woff', 'woff2']);
 const TOML_SOURCES: ReadonlySet<string> = new Set(['json', 'yml', 'yaml']);
+const JPEG_FORMATS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'jpe', 'jif', 'jfif']);
 
 /**
  * Where a pair takes its sample from: its source format, or a content-checked slot. A video target needs a sound or
- * video stream; an SVG font target needs an SVG font document (the `svgfont` samples); a data -> TOML pair needs an
- * object-root sample without nulls; the other JSON pairs keep an array-root sample because the tabular targets read rows.
+ * video stream; a same-format JPEG pair takes a colour photograph (the generic JPEG sample is a noisy grey scan whose
+ * default quality-85 re-encode is below the photograph baseline); an SVG font target needs an SVG font document (the
+ * `svgfont` samples); a data -> TOML pair needs an object-root sample without nulls; the other JSON pairs keep an
+ * array-root sample because the tabular targets read rows.
  */
 export function sampleSlot(source: string, target: string, categoryOf: (format: string) => string): string {
+  if (JPEG_FORMATS.has(source) && JPEG_FORMATS.has(target)) return `${source}${PHOTO_SLOT}`;
   if (categoryOf(source) === 'video') {
     const targetCat = categoryOf(target);
     if (targetCat === 'audio') return `${source}${SOUND_SLOT}`;
@@ -100,7 +106,7 @@ export function sampleSlot(source: string, target: string, categoryOf: (format: 
 }
 
 function sampleSlotSource(slot: string): string {
-  return slot.replace(/(?:\+sound|\+video|\+font|\+toml|\+array)$/, '');
+  return slot.replace(/(?:\+sound|\+video|\+font|\+toml|\+array|\+photo)$/, '');
 }
 
 type SuitabilityCheck = (file: string) => string | null;
@@ -130,7 +136,7 @@ async function resolveSamples(pairs: readonly string[], options: ProbeOptions, d
   for (const slot of slots) {
     const font = slot.endsWith(FONT_SLOT);
     const source = sampleSlotSource(slot);
-    const candidates = font ? index.get('svgfont') : index.get(source);
+    const candidates = slot.endsWith(PHOTO_SLOT) ? index.get(JPEG_PHOTO_FORMAT) : font ? index.get('svgfont') : index.get(source);
     if (candidates === undefined) {
       loaded.set(slot, null);
       continue;

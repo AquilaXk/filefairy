@@ -12,7 +12,7 @@ import { readKnownRefusals } from '../bench/realworld/report';
 import { parseCommand } from '../bench/production/args';
 import { DAILY_MAX_PAIRS, DAILY_MIN_PAIRS, MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES } from '../bench/production/config';
 import { DAILY_PAIRS, dailyPairList } from '../bench/production/pairs';
-import { corpusCandidates, DAMAGED_PROBE_SAMPLES, fixtureCandidates, formatOfName, indexCandidates, loadSample, needsJsonArrayRoot, needsTomlRepresentable, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
+import { corpusCandidates, DAMAGED_PROBE_SAMPLES, fixtureCandidates, formatOfName, indexCandidates, JPEG_PHOTO_FORMAT, loadSample, needsJsonArrayRoot, needsTomlRepresentable, remoteManifestCandidates, type SampleCandidate } from '../bench/production/samples';
 import { sampleSlot } from '../bench/production/probe';
 import { advertisedPairs, CatalogueError, familyOf, parseCatalogue, parsePairList, selectPairs, splitPair } from '../bench/production/select';
 
@@ -193,14 +193,54 @@ describe('the choice of sample', () => {
     expect(ids.has('dgn-gdal-test_dgnv8.dgn')).toBe(true);
   });
 
-  it('routes content-specific pairs to samples that suit them: svg fonts, TOML objects and tabular JSON', () => {
-    const categoryOf = (id: string): string => (id === 'svg' || id === 'svgfont' ? 'vector' : id === 'json' || id === 'yml' || id === 'yaml' ? 'data' : 'image');
+  it('routes content-specific pairs to samples that suit them: same-format JPEG photos, svg fonts, TOML objects and tabular JSON', () => {
+    const categoryOf = (id: string): string => (id === 'svg' || id === 'svgfont' ? 'vector' : id === 'json' || id === 'yml' || id === 'yaml' ? 'data' : id === 'mpg' ? 'video' : 'image');
+    expect(sampleSlot('jpeg', 'jpg', categoryOf)).toBe('jpeg+photo');
+    expect(sampleSlot('jpg', 'jpg', categoryOf)).toBe('jpg+photo');
+    expect(sampleSlot('jpeg', 'png', categoryOf)).toBe('jpeg');
     expect(sampleSlot('svg', 'ttf', categoryOf)).toBe('svg+font');
     expect(sampleSlot('svg', 'png', categoryOf)).toBe('svg');
     expect(sampleSlot('json', 'toml', categoryOf)).toBe('json+toml');
     expect(sampleSlot('json', 'xlsx', categoryOf)).toBe('json+array');
     expect(sampleSlot('yml', 'toml', categoryOf)).toBe('yml+toml');
     expect(sampleSlot('yaml', 'xlsx', categoryOf)).toBe('yaml');
+  });
+
+  it('reserves the colour photograph for same-format JPEG quality pairs without displacing the scan sample of the other JPEG pairs', () => {
+    const fixtures = fixtureCandidates();
+    const photo = fixtures.find((entry) => entry.id === 'tests/fixtures/golden/media/golden-photo.jpeg');
+    expect(photo).toMatchObject({ format: JPEG_PHOTO_FORMAT, origin: 'fixture' });
+    expect(indexCandidates(fixtures, 'weekly').get(JPEG_PHOTO_FORMAT)?.[0]?.id).toBe('tests/fixtures/golden/media/golden-photo.jpeg');
+    expect(indexCandidates(fixtures, 'weekly').get('jpeg')?.[0]?.id).toBe('bench/corpus/scan.jpeg');
+  });
+
+  it('excludes the unhealthy partial or short media samples so the representative long clips and golden clips stand in', () => {
+    const excluded = new Set(readKnownRefusals().filter((entry) => entry.target === undefined).map((entry) => entry.file));
+    const index = indexCandidates([...corpusCandidates(readManifest(), excluded), ...fixtureCandidates()], 'weekly');
+    for (const id of [
+      'fate-matrixbench_mpeg2.lq1.mpg',
+      'fate-luckynight-partial.rmvb',
+      'fate-spygames-2mb.rmvb',
+      'tika-testmp4.m4a',
+      'fate-xhe_target_level.m4a',
+      'fate-mp3ac325-4864-small.ts',
+      'fate-h264_intra_first-small.ts',
+      'tika-testflv.flv',
+      'tika-testwebm.webm',
+      'fate-coolitnow-partial.vob',
+      'fate-1242-small.mkv',
+      'tika-testmkv.mkv',
+      'fate-embedded-small.mp3',
+    ]) expect(DAMAGED_PROBE_SAMPLES.has(id), id).toBe(true);
+    expect(index.get('rmvb')?.[0]?.id).toBe('tests/fixtures/golden/media/golden-clip.rmvb');
+    expect(index.get('flv')?.some((entry) => entry.id === 'tests/fixtures/golden/media/golden-clip.flv')).toBe(true);
+    expect(index.get('mkv')?.some((entry) => entry.id === 'tests/fixtures/golden/media/golden-clip.mkv')).toBe(true);
+    expect(index.get('ts')?.some((entry) => entry.id === 'tests/fixtures/golden/media/golden-clip.ts')).toBe(true);
+    expect(index.get('mpg')?.some((entry) => entry.id === 'fate-t.mpg')).toBe(true);
+    expect(index.get('m4a')?.[0]?.id).toBe('fate-102400samples_qt-lc-aac.m4a');
+    expect(index.get('mp3')?.[0]?.id).toBe('wc-chest-in-chak-language.mp3');
+    expect(index.get('webm')?.some((entry) => entry.id === 'wc-urmia_lake_drought.webm')).toBe(true);
+    expect(index.get('vob')?.some((entry) => entry.id === 'ffs-title01-angle1.vob')).toBe(true);
   });
 
   it('chooses a convertable sample for DWT and leaves the blank templates out of the probe', () => {
