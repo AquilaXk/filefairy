@@ -907,4 +907,35 @@ describe('split release-download cache directories', () => {
     );
     expect(fallback.status, fallback.stderr + fallback.stdout).toBe(0);
   });
+
+  it.skipIf(skipUnless(NEEDS, canRunSetup))('uses LIBREDWG_DOWNLOADS when set and falls back to RELEASE_DOWNLOADS when unset', () => {
+    const dir = scratch();
+    const bin = path.join(dir, 'bin');
+    const libredwgDir = path.join(dir, 'libredwg-downloads');
+    const sharedDir = path.join(dir, 'shared-downloads');
+    const log = path.join(dir, 'sudo.log');
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\necho "$*" >> "$SUDO_LOG"\nexit 0\n');
+    chmodSync(path.join(bin, 'sudo'), 0o755);
+
+    const isolated = runSourced('configure; task_libredwg', {
+      S3_TEST_SERVER: 'false',
+      LIBREDWG_CACHE_HIT: 'false',
+      RELEASE_DOWNLOADS: sharedDir,
+      LIBREDWG_DOWNLOADS: libredwgDir,
+      SUDO_LOG: log,
+    }, bin);
+    expect(isolated.status, isolated.stderr + isolated.stdout).toBe(0);
+    expect(existsSync(libredwgDir)).toBe(true);
+    expect(readFileSync(log, 'utf-8')).toContain(`LIBREDWG_DOWNLOADS=${libredwgDir} scripts/install-libredwg.sh /opt/libredwg`);
+
+    const fallback = runSourced('configure; unset LIBREDWG_DOWNLOADS; task_libredwg', {
+      S3_TEST_SERVER: 'false',
+      LIBREDWG_CACHE_HIT: 'false',
+      RELEASE_DOWNLOADS: sharedDir,
+      SUDO_LOG: log,
+    }, bin);
+    expect(fallback.status, fallback.stderr + fallback.stdout).toBe(0);
+    expect(readFileSync(log, 'utf-8')).toContain(`LIBREDWG_DOWNLOADS=${sharedDir} scripts/install-libredwg.sh /opt/libredwg`);
+  });
 });

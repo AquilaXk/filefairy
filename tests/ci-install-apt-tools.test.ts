@@ -196,20 +196,33 @@ describe('the committed package list and scripts', () => {
     expect(check).toBeLessThan(script.indexOf('unzip -q "$archive"'));
   });
 
-  it('builds the DWG reader from a pinned release archive over HTTPS only, checks its digest before unpacking it, and caches the build by the install script', () => {
+  it('builds the DWG reader from a pinned release archive over HTTPS only, checks its digest before unpacking it, and caches the build and download by the install script', () => {
     const tools = readFileSync(path.join(ACTION_DIR, 'install-tools.sh'), 'utf-8');
     const install = readFileSync(path.join(ROOT, 'scripts', 'install-libredwg.sh'), 'utf-8');
     expect(install).toMatch(/^LIBREDWG_VERSION="\d+\.\d+(?:\.\d+)?"$/m);
     expect(install).toMatch(/^LIBREDWG_SHA256="[0-9a-f]{64}"$/m);
     expect(install).toContain("--proto '=https'");
+    expect(install).toContain("--proto-redir '=https'");
+    expect(install).toContain('--max-filesize "$MAX_DOWNLOAD_BYTES"');
+    expect(install).toContain('--connect-timeout 15');
+    expect(install).toContain('--max-time "$attempt_max"');
+    expect(install).toContain('--speed-limit 10240');
+    expect(install).toContain('--speed-time 20');
+    expect(install).toContain('FETCH_BUDGET_SECONDS=');
+    expect(install).toContain('FETCH_ATTEMPTS=');
+    expect(install).toContain('LIBREDWG_DOWNLOADS');
+    expect(install).toContain('cached_fetch');
     const check = install.indexOf('sha256sum --check --strict');
     expect(check).toBeGreaterThan(-1);
     expect(check).toBeLessThan(install.indexOf('tar -xJf'));
     const task = tools.slice(tools.indexOf('task_libredwg() {'));
+    expect(task).toContain('LIBREDWG_DOWNLOADS');
     expect(task).toContain('scripts/install-libredwg.sh');
     const action = readFileSync(path.join(ACTION_DIR, 'action.yml'), 'utf-8');
     expect(action).toMatch(/key: libredwg-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ hashFiles\('scripts\/install-libredwg\.sh'\) \}\}/);
     expect(action).toContain('LIBREDWG_CACHE_HIT: ${{ steps.libredwg-cache.outputs.cache-hit }}');
+    expect(action).toContain('LIBREDWG_DOWNLOADS: ${{ runner.temp }}/release-downloads/libredwg');
+    expect(action).toMatch(/key: libredwg-downloads-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ hashFiles\('scripts\/install-libredwg\.sh'\) \}\}/);
   });
 
   it('installs veraPDF from a pinned HTTPS archive with bounded timeouts, byte limits, and pre-unpack digest verification', () => {

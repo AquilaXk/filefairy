@@ -845,6 +845,7 @@ describe('the tool setup', () => {
       ['Restore the cached ONNX OCR downloads', '${{ runner.temp }}/release-downloads/onnx-ocr', "onnx-ocr-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-onnx-ocr-models.sh') }}"],
       ['Restore the cached pandoc download', '${{ runner.temp }}/release-downloads/pandoc', "pandoc-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-pandoc.sh') }}"],
       ['Restore the cached CLI release downloads', '${{ runner.temp }}/release-downloads/cli', "cli-release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-vtracer.sh', 'scripts/install-oxipng.sh', 'scripts/install-vmaf.sh') }}"],
+      ['Restore the cached LibreDWG download', '${{ runner.temp }}/release-downloads/libredwg', "libredwg-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-libredwg.sh') }}"],
     ];
     for (const [name, expectedPath, expectedKey] of expectedCaches) {
       const step = byName(name);
@@ -859,6 +860,7 @@ describe('the tool setup', () => {
     expect(install.env?.EPUBCHECK_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/epubcheck');
     expect(install.env?.ONNX_OCR_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/onnx-ocr');
     expect(install.env?.PANDOC_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/pandoc');
+    expect(install.env?.LIBREDWG_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/libredwg');
     expect(install.env?.VTRACER_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/cli');
     expect(install.env?.OXIPNG_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/cli');
     expect(install.env?.VMAF_DOWNLOADS).toBe('${{ runner.temp }}/release-downloads/cli');

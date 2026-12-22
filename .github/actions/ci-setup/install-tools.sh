@@ -7,7 +7,7 @@
 #   verapdf  the PDF/A validator, from the cached install when the cache was restored
 #   epubcheck the EPUB validator, from its release archive checked against a pinned SHA-256
 #   calibre   the ebook converter the ebook benchmark compares against and the writer of the MOBI, AZW3, PDB, LRF and OEB tests, from its release archive kept in $RELEASE_DOWNLOADS (cached by the action) and checked against a pinned SHA-256 on every use
-#   libredwg the DWG reader and writer (dwg2dxf, dxf2dwg), built from its release archive checked against a pinned SHA-256, or the cached build
+#   libredwg the DWG reader and writer (dwg2dxf, dxf2dwg), built from its release archive kept in $LIBREDWG_DOWNLOADS (cached by the action) and checked against a pinned SHA-256 on every use, or the cached build
 #   cadkit   the DGN reader, built from the commit pinned in scripts/install-cadkit.sh with the pinned Rust toolchain, or the cached build
 #   libraw   the Nikon High Efficiency NEF decoder (a separate dcraw_emu), built from the LibRaw commit pinned in scripts/install-libraw-he.sh, or the cached build
 #   ghostxps the XPS renderer (gxps), built from the GhostPDL release archive checked against a pinned SHA-256, or the cached build when its digest still matches
@@ -31,7 +31,7 @@
 # passed, long before the job timeout. Each part logs to its own file; the logs are printed in groups afterwards, a
 # failed or stopped part is printed in full outside a group, and a cancelled job prints them as well.
 #
-# Environment: ACTION_PATH, APT_DEBS, PIP_WHEELS (the directory of the cached wheels), APT_CACHE_HIT, VERAPDF_CACHE_HIT, LIBREDWG_CACHE_HIT, CADKIT_CACHE_HIT, LIBRAW_HE_CACHE_HIT, GHOSTXPS_CACHE_HIT, DJVULIBRE_CACHE_HIT, LIBREOFFICE_SUITE and LIBREOFFICE_CACHE_HIT (true or false) and S3_TEST_SERVER (true or false). With
+# Environment: ACTION_PATH, APT_DEBS, PIP_WHEELS (the directory of the cached wheels), APT_CACHE_HIT, VERAPDF_CACHE_HIT, LIBREDWG_CACHE_HIT, CADKIT_CACHE_HIT, LIBRAW_HE_CACHE_HIT, GHOSTXPS_CACHE_HIT, AVIFENC_CACHE_HIT, CJPEGLI_CACHE_HIT, DJVULIBRE_CACHE_HIT, LIBREOFFICE_SUITE and LIBREOFFICE_CACHE_HIT (true or false), LIBREDWG_DOWNLOADS and S3_TEST_SERVER (true or false). With
 # S3_TEST_SERVER=true also S3_IMAGE_CACHE_DIR and the STORAGE_TEST_S3_* variables of the job.
 #
 # Sourcing the file defines the functions and runs nothing, which is how the tests exercise the limits.
@@ -82,7 +82,9 @@ set +a
 # 45 s reserve for checksum verification and tagging). The DjVu renderer builds
 # only when its cache misses, after the other parts: its cold task took 120 to 157 s on the x64 runners, so 300 s is about
 # twice the slowest. calibre shares apt's 420 s: a cold fetch may spend up to 300 s on the 250 MB archive and then extract it;
-# with the cached archive the fetch is skipped and only verification and unpacking remain. The integration job timeout is
+# with the cached archive the fetch is skipped and only verification and unpacking remain. libredwg shares cadkit's 480 s:
+# the pinned release compiles slowly under the parallel setup load on a cache miss, and the restored archive keeps the
+# download out of the build budget. The integration job timeout is
 # 20 minutes, so even a cold s3 setup plus dependent builds leaves ample margin.
 declare -A task_limit_seconds=(
   [apt]=420
@@ -91,7 +93,7 @@ declare -A task_limit_seconds=(
   [verapdf]=240
   [epubcheck]=120
   [calibre]=420
-  [libredwg]=300
+  [libredwg]=480
   [cadkit]=480
   [libraw]=300
   [ghostxps]=300
@@ -357,7 +359,9 @@ task_libredwg() {
     dwg2dxf --version
     dxf2dwg --version
   else
-    sudo scripts/install-libredwg.sh "$libredwg_dir"
+    local dl_dir="${LIBREDWG_DOWNLOADS:-$RELEASE_DOWNLOADS}"
+    mkdir -p "$dl_dir" || return 1
+    sudo LIBREDWG_DOWNLOADS="$dl_dir" scripts/install-libredwg.sh "$libredwg_dir"
   fi
 }
 

@@ -84,7 +84,7 @@ runs:
 
     # Split release downloads by tool so unrelated edits to install-tools.sh or a single tool bump
     # never invalidate or bloat the 250 MB calibre archive, 50 MB ONNX OCR models, 39 MB pandoc
-    # archive, or 30 MB EPUBCheck archive. Every file is verified against its pinned SHA-256 on use.
+    # archive, 30 MB EPUBCheck archive, or 14 MB LibreDWG archive. Every file is verified against its pinned SHA-256 on use.
     - name: Compute release download cache keys
       id: release-pins
       shell: bash
@@ -133,6 +133,13 @@ runs:
         key: cli-release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-vtracer.sh', 'scripts/install-oxipng.sh', 'scripts/install-vmaf.sh') }}
 
     # The DWG reader is built from the release archive pinned in scripts/install-libredwg.sh, so its hash is the key.
+    - name: Restore the cached LibreDWG download
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/release-downloads/libredwg
+        key: libredwg-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-libredwg.sh') }}
+
+    # The DWG reader build is cached by the same script hash.
     - name: Prepare the DWG reader directory
       shell: bash
       run: sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/libredwg
@@ -284,6 +291,7 @@ runs:
         EPUBCHECK_DOWNLOADS: ${{ runner.temp }}/release-downloads/epubcheck
         ONNX_OCR_DOWNLOADS: ${{ runner.temp }}/release-downloads/onnx-ocr
         PANDOC_DOWNLOADS: ${{ runner.temp }}/release-downloads/pandoc
+        LIBREDWG_DOWNLOADS: ${{ runner.temp }}/release-downloads/libredwg
         VTRACER_DOWNLOADS: ${{ runner.temp }}/release-downloads/cli
         OXIPNG_DOWNLOADS: ${{ runner.temp }}/release-downloads/cli
         VMAF_DOWNLOADS: ${{ runner.temp }}/release-downloads/cli
