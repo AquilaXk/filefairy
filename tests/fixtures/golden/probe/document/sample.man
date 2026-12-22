@@ -1,0 +1,19 @@
+.TH PROBE 1 "2026-12-22" "Probe 1.0" "User Commands"
+.SH NAME
+probe \- sample manual page for conversion coverage
+.SH SYNOPSIS
+.B probe
+.RI [ options ] " file"
+.SH DESCRIPTION
+A short manual page used to verify conversion from a troff source.
+.PP
+The page holds a heading, a paragraph and a list of options.
+.SH OPTIONS
+.TP
+.B \-v
+Print the probe version.
+.TP
+.B \-o " file"
+Write the converted result to the named file.
+.SH SEE ALSO
+manual(1)

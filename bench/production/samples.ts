@@ -12,7 +12,7 @@ import { ensureSample, type RemoteManifest, type RemoteSample } from '../corpora
 import type { DiversityAxis, DiversityExpectation, DiversityManifest } from '../corpus/diversity';
 import { ToolRunError } from '../errors';
 import { ensureCached } from '../realworld/fetch';
-import { remoteFormatOf } from '../realworld/format-coverage';
+import { FORMAT_ALIASES, remoteFormatOf } from '../realworld/format-coverage';
 import { runTool } from '../tools';
 import type { CorpusFile, CorpusManifest } from '../realworld/manifest';
 import { MAX_SAMPLE_BYTES, MIN_REPRESENTATIVE_BYTES, type ProbeMode } from './config';
@@ -86,6 +86,18 @@ const SLOT_FIXTURE_FORMATS: Readonly<Record<string, string>> = {
   'tests/fixtures/golden/media/golden-photo.jpeg': JPEG_PHOTO_FORMAT,
 };
 
+/** Committed files that stand in for a format under the name of its related variant. */
+const EXTRA_PROBE_FIXTURES: ReadonlyArray<{ id: string; format: string }> = [
+  { id: 'tests/fixtures/ace/license1.ace', format: 'ace' },
+  { id: 'tests/fixtures/archive-sources/bootable.iso', format: 'iso' },
+  { id: 'tests/fixtures/archive-sources/long.txt.Z', format: 'z' },
+  { id: 'tests/fixtures/archive-sources/probe.dmg', format: 'dmg' },
+  { id: 'tests/fixtures/archive-sources/probe.lzh', format: 'lzh' },
+  { id: 'tests/fixtures/archive-sources/probe.rz', format: 'rz' },
+  { id: 'tests/fixtures/archive-sources/tree.tar.lzo', format: 'tzo' },
+  { id: 'tests/fixtures/ebooks/book-8bit.tcr', format: 'tcr' },
+];
+
 /** The committed files that can stand in for a format, by registry id (excludes diversity/ negative & edge fixtures). */
 export function fixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
   const found: SampleCandidate[] = [];
@@ -98,6 +110,11 @@ export function fixtureCandidates(root: string = REPO_ROOT): SampleCandidate[] {
       if (format === undefined) continue;
       found.push({ id: rel, origin: 'fixture', bytes: fs.statSync(file).size, format, emptyInput: false, path: file });
     }
+  }
+  for (const extra of EXTRA_PROBE_FIXTURES) {
+    const file = path.join(root, extra.id);
+    if (!fs.existsSync(file)) continue;
+    found.push({ id: extra.id, origin: 'fixture', bytes: fs.statSync(file).size, format: extra.format, emptyInput: false, path: file });
   }
   return found;
 }
@@ -172,6 +189,20 @@ function rank(candidate: SampleCandidate): number {
   return candidate.remote !== undefined ? REMOTE_FALLBACK_OFFSET + base : base;
 }
 
+/** Registry formats whose sample is the bytes of another format: alias extensions and variant ids of one container. */
+const SAMPLE_FORMAT_ALIASES: Readonly<Record<string, string>> = {
+  ...FORMAT_ALIASES,
+  pdfa: 'pdf',
+  presentation: 'pptx',
+  keynotes: 'key',
+  webpvideo: 'webp',
+  alac: 'm4a',
+  'tar.7z': '7z',
+  dws: 'dwg',
+  dps: 'ppt',
+  pot: 'ppt',
+};
+
 /** The candidates of every format that fit `mode`'s size cap, best first: not empty, better rank, then smaller. */
 export function indexCandidates(candidates: readonly SampleCandidate[], mode: ProbeMode): Map<string, SampleCandidate[]> {
   const index = new Map<string, SampleCandidate[]>();
@@ -182,6 +213,11 @@ export function indexCandidates(candidates: readonly SampleCandidate[], mode: Pr
     index.set(candidate.format, list);
   }
   for (const list of index.values()) list.sort((a, b) => rank(a) - rank(b) || a.bytes - b.bytes || a.id.localeCompare(b.id));
+  for (const [alias, canonical] of Object.entries(SAMPLE_FORMAT_ALIASES)) {
+    if (index.has(alias)) continue;
+    const list = index.get(canonical);
+    if (list !== undefined) index.set(alias, list);
+  }
   return index;
 }
 

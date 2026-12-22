@@ -299,6 +299,31 @@ describe('the choice of sample', () => {
     }
     expect(indexCandidates(all, 'weekly').get('dmg')?.[0]?.id).toBeDefined();
   });
+
+  it('resolves extension aliases and same-container variants through canonical sample candidates', () => {
+    const all = [...corpusCandidates(readManifest()), ...remoteManifestCandidates(readRemoteManifest()), ...fixtureCandidates()];
+    const weekly = indexCandidates(all, 'weekly');
+    for (const [alias, canonical] of Object.entries({
+      markdown: 'md',
+      mpe: 'mpg',
+      '3gpp': '3gp',
+      djv: 'djvu',
+      hif: 'heif',
+      icb: 'tga',
+      jfif: 'jpg',
+      wave: 'wav',
+      dps: 'ppt',
+      pot: 'ppt',
+      dws: 'dwg',
+      presentation: 'pptx',
+      keynotes: 'key',
+    })) {
+      expect(weekly.get(alias)?.[0]?.id, alias).toBe(weekly.get(canonical)?.[0]?.id);
+    }
+    for (const format of ['ace', 'cbc', 'cbt', 'cb7', 'cbr', 'et', 'f4v', 'iso', 'kdc', 'mod', 'odd', 'oxps', 'pdfa', 'psb', 'rz', 'tcr', 'tzo', 'ultrahdr', 'webpvideo', 'xvid', 'z']) {
+      expect(weekly.get(format)?.[0], format).toBeDefined();
+    }
+  });
 });
 
 describe('loading a sample', () => {

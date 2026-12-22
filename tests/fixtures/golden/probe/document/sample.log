@@ -1,0 +1,4 @@
+2026-12-22 09:00:00 INFO probe started
+2026-12-22 09:00:01 INFO reading sample log lines
+2026-12-22 09:00:02 WARN sample warning for conversion coverage
+2026-12-22 09:00:03 INFO probe finished
