@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { JobReply, JobRequest } from './child';
 import { OCR_MAX_INFLIGHT_PAGES, OCR_PAGE_CONCURRENCY_ENV } from '../../src/lib/conversions/ocr-page-batch';
 import { ONNX_MAX_HELPER_THREADS, ONNX_OCR_THREADS_ENV } from '../../src/lib/conversions/ocr-onnx-helper';
+import { PAGE_LOOP_STAGE } from '../../src/lib/conversions/job-time';
 import { OCR_PAGE_BUDGET_ENV, ocrPageBudgetMs } from '../../src/lib/conversions/ocr-work-budget';
 import { availableCpus } from '../../src/lib/workers/available-cpus';
 import { PDF_PAGE_CONCURRENCY_ENV } from '../../src/worker/poppler-ppm';
@@ -68,13 +69,20 @@ export function answerWindowMs(deadlineMs: number, graceMs: number = ANSWER_GRAC
 export const MAX_JOB_DEADLINE_MS = (NIGHTLY_SHARD_TIMEOUT_MS / 2 * NIGHTLY_WORKERS) / TOLERATED_HUNG_JOBS - ANSWER_GRACE_MS;
 
 /**
- * The deadline of a job on a file that is read by OCR, of `pages` pages (0 for any other file): the base deadline plus
- * the page budget the converter itself allows each page (src/lib/conversions/ocr-work-budget.ts), so a long scan that is
- * still being read is not reported as hung while the converter's own limits (a typed 413) are what bound it. A file
- * that is not read by OCR keeps the base deadline: its work is bounded by the parser deadline, not by pages.
+ * The deadline of a job on a file whose converter budget grows with pages: the base deadline plus the OCR page budget
+ * for `pages` pages that the converter reads by OCR, plus the page-loop stage budget (`PAGE_LOOP_STAGE.perPageMs`) for
+ * `pageLoopPages` pages of a PDF re-encoded or drawn page by page. A long document that is still inside its converter
+ * limits is therefore not reported as hung while the converter's own typed limits bound it; a file without either keeps
+ * the base deadline. The sum is capped at `MAX_JOB_DEADLINE_MS`.
  */
-export function scaledDeadlineMs(baseMs: number, pages: number, pageBudgetMs: number = ocrPageBudgetMs()): number {
-  return Math.max(baseMs, Math.min(MAX_JOB_DEADLINE_MS, baseMs + pages * pageBudgetMs));
+export function scaledDeadlineMs(
+  baseMs: number,
+  pages: number,
+  pageBudgetMs: number = ocrPageBudgetMs(),
+  pageLoopPages = 0
+): number {
+  const pageLoopMs = Math.max(0, pageLoopPages) * PAGE_LOOP_STAGE.perPageMs;
+  return Math.max(baseMs, Math.min(MAX_JOB_DEADLINE_MS, baseMs + pages * pageBudgetMs + pageLoopMs));
 }
 
 export function childOcrPageConcurrency(workers: number, cpus: number = availableCpus()): number {

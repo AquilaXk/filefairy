@@ -7,11 +7,13 @@ All notable changes to FileFairy are recorded here. The format follows [Keep a C
 ### Added
 
 - Production probe samples for 69 previously missing formats across archive, data, document, ebook, image, media, raw and spreadsheet categories, filled with deterministic golden fixtures and manifest entries.
+- Audio-bearing golden video fixtures for AVI, DV, M4V, MOV and SWF sources, so all 3,149 advertised pairs have a suitable probe sample; the weekly probe reports 0 pairs without a sample.
 - Full-size camera RAW probe samples: weekly and manual runs allow camera RAW files up to 64 MiB (matching the 64 MiB single-request limit) and the HTTP response bound rises to 256 MiB for large developed pictures; the probe cache key includes the camera RAW fixture manifest (policy 611).
 
 ### Fixed
 
 - Concurrent animated GIF encoding reads fresh frame buffers directly when the image library writes the requested palette, avoiding a full-frame copy per in-flight frame and keeping oriented animation peak memory within the 512 MiB budget margin.
+- PDF page loops now allow `max(60 s, 3 s x pages)` and the regression corpus deadline grows with the page count for PDF-to-raster jobs (92-page `gd-224106.pdf` to AVIF receives 456 s), so loaded shared runners no longer refuse long valid PDF page loops at 180 s (policy 612).
 - The CI setup contract test matches the isolated LibreDWG build task order, so the scheduled full test suite passes.
 
 ## [0.15.2] - 2026-12-22

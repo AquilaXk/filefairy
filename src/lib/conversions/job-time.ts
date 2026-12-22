@@ -61,13 +61,15 @@ export interface PagedStage {
 
 /**
  * The page-loop stages of PDF conversion (SVG, EPS and re-encoded raster pages). The slowest step measured is the AVIF encoder on
- * scanned pages: 352 pages took 62 s on four cores, about 0.7 s of CPU a page, so one core needs 0.7 s a page and 2 s a page is about
- * three times that. The ceiling is the longest job of any tier (`PLAN_PROCESSING_MINUTES.paid`); the job's own deadline cuts the loop first.
+ * scanned pages: 352 pages took 62 s on four cores, about 0.7 s of CPU a page; the regression corpus then showed a 92-page
+ * PDF-to-AVIF job taking 114 s on an uncontended runner and exceeding 180 s when the runner shared four cores with two other
+ * jobs. 3 s a page leaves about 1.5 times the contended rate and 60 s covers a short document on a loaded runner. The ceiling
+ * is the longest job of any tier (`PLAN_PROCESSING_MINUTES.paid`); the job's own deadline cuts the loop first.
  */
 export const PAGE_LOOP_STAGE: PagedStage = {
-  defaultMs: 45_000,
+  defaultMs: 60_000,
   maxMs: 120_000,
-  perPageMs: 2_000,
+  perPageMs: 3_000,
   pagedMaxMs: PLAN_PROCESSING_MINUTES.paid * 60_000,
 };
 

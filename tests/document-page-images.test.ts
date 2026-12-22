@@ -63,8 +63,8 @@ describe('the page bounds of a request that becomes page images', () => {
     expect(stageTimeoutMs(withOfficePageChainLimits('rtf', nearDeadline), DEFAULT_STAGE_MS, now)).toBe(remaining);
   });
 
-  it('let the loop over the pages of a presentation grow with them: the 85 pages of govdocs1-000728.ppt get 170 s, not 120 s', () => {
-    expect(pagedStageTimeoutMs(withOfficePageChainLimits('ppt', {}), 85, PAGE_LOOP_STAGE, Date.now())).toBe(170_000);
+  it('let the loop over the pages of a presentation grow with them: the 85 pages of govdocs1-000728.ppt get 255 s, not 120 s', () => {
+    expect(pagedStageTimeoutMs(withOfficePageChainLimits('ppt', {}), 85, PAGE_LOOP_STAGE, Date.now())).toBe(255_000);
   });
 
   it('keep the other options of the request', () => {

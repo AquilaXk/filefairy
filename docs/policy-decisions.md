@@ -660,6 +660,7 @@ Security
 609. [Discover co-installed engine versions and run the version a request names](#609-discover-co-installed-engine-versions-and-run-the-version-a-request-names)
 610. [Expand operational alerts and publish the service status page, with a zero-downtime deploy design](#610-expand-operational-alerts-and-publish-the-service-status-page-with-a-zero-downtime-deploy-design)
 611. [Allow full-size camera RAW probe samples in weekly and manual runs within a 64 MiB cap](#611-allow-full-size-camera-raw-probe-samples-in-weekly-and-manual-runs-within-a-64-mib-cap)
+612. [Allow PDF page loops 60 s or 3 s a page and scale the regression corpus deadline for page loops](#612-allow-pdf-page-loops-60-s-or-3-s-a-page-and-scale-the-regression-corpus-deadline-for-page-loops)
 
 ---
 
@@ -17692,3 +17693,17 @@ Security
 - **Alternatives rejected**: **Raising the global cap for every format**: would also upload large files of unrelated formats and break the daily small-sample budget. **Committing the RAW files to the repository**: bloats the source checkout for files fetched and cached only when a probe runs. **Using header-only or developed-picture fixtures for the RAW pairs**: cannot exercise the real sensor decode and demosaic pipeline. **Cropping proprietary RAW files**: is not reliable across manufacturers and would change the input the converter must understand.
 - **Verified by**: `tests/production-probe-select.test.ts` (format-scoped cap, six RAW formats resolved in weekly and manual runs, daily exclusion, fallback ordering) and local conversion of the six selected RAW samples to JPEG and PNG with output validation, plus the largest PSD and TIFF outputs checked against the new response bound.
 - **Revisit when**: the server's single-request file limit or the largest camera RAW fixture changes, or a weekly run reaches its time or credit budget because of the RAW pairs.
+
+---
+
+## 612. Allow PDF page loops 60 s or 3 s a page and scale the regression corpus deadline for page loops
+
+- **Status**: Implemented, decided 2026-12-22 (follow-up to entry 293: the nightly regression corpus on `22193f0d` and its rerun on `1c3e5219` refused `gd-224106.pdf` to AVIF at the 180 s corpus deadline while it converted in 114 s on the baseline full run). Extends entry 293.
+- **Decision**:
+  1. **Page-loop limit (`PAGE_LOOP_STAGE`, `src/lib/conversions/job-time.ts`)**: The whole PDF page loop gets `max(60 s, 3 s x pages)` (was `max(45 s, 2 s x pages)`), held to the job deadline and to 60 minutes. One process in the loop keeps its 45 s stage limit (at most 120 s) and the page count is still bounded by the job's own deadline.
+  2. **Corpus deadline by page count (`bench/realworld/ocr-path.ts`, `judge.ts`, `pool.ts`)**: `ocrPageCounts` records the PDF's total pages and `scaledDeadlineMs` adds `PAGE_LOOP_STAGE.perPageMs` for each page of a PDF -> encoded raster job (`avif`, `bmp`, `gif`, `ico`, `odd`, `psd`, `webp`), capped at `MAX_JOB_DEADLINE_MS`. A 92-page AVIF job therefore gets 456 s of deadline instead of 180 s, matching the converter's own page-loop budget; OCR jobs keep their existing page budget.
+- **Why**: A 92-page PDF -> AVIF job converts in 66 s alone on a 4-vCPU Linux VM and in 114 s on the uncontended baseline runner, but took about 0.7 s a page per core and exceeded 180 s when the regression runner shared four vCPUs with two other jobs. The baseline's 2 s a page rule gave only 184 s and the 180 s corpus deadline cut first; production gives a free document job 300 s. The higher per-page budget and the page-aware corpus deadline absorb shared-runner variance without changing conversion output or quality thresholds.
+- **Trade-offs**: A pathological PDF page loop that advances one page a second is refused later (600 pages up to 1,800 s instead of 1,200 s, still bounded by the job deadline and the 60-minute ceiling). Page-loop jobs on slow shared runners use more wall time before refusal.
+- **Alternatives rejected**: Raising every corpus deadline to the paid maximum (hides hangs generally); lowering the probe baseline or marking the file as known failure (forbidden; the conversion is valid); reducing regression worker count (slows all shards and changes shard sizing requirements).
+- **Verified by**: `tests/stage-page-budget.test.ts`, `tests/document-page-images.test.ts`, `tests/realworld-corpus.test.ts` (page-loop deadline scaling and existing OCR page budget bounds), `tests/pdf-page-loop-stage-budget.test.ts`, and local re-conversion of `gd-224106.pdf` on the 4-vCPU VM (66 s at 1 page lane, 38 s at 4 lanes).
+- **Revisit when**: a runner without free cores still reaches the new per-page limit, or a production page-loop job is refused at the 60-minute ceiling.

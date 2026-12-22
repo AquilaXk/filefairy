@@ -16,14 +16,14 @@ const deadlineIn = (ms: number) => bindJobLimits({}, { signal, deadlineAt: NOW +
 
 describe('pagedStageTimeoutMs', () => {
   it('keeps the stage default for a document whose pages fit in it', () => {
-    expect(PAGE_LOOP_STAGE).toEqual({ defaultMs: 45 * SECOND, maxMs: 120 * SECOND, perPageMs: 2 * SECOND, pagedMaxMs: 60 * 60 * SECOND });
-    expect(pagedStageTimeoutMs(undefined, 1, PAGE_LOOP_STAGE, NOW)).toBe(45 * SECOND);
-    expect(pagedStageTimeoutMs(undefined, 22, PAGE_LOOP_STAGE, NOW)).toBe(45 * SECOND);
+    expect(PAGE_LOOP_STAGE).toEqual({ defaultMs: 60 * SECOND, maxMs: 120 * SECOND, perPageMs: 3 * SECOND, pagedMaxMs: 60 * 60 * SECOND });
+    expect(pagedStageTimeoutMs(undefined, 1, PAGE_LOOP_STAGE, NOW)).toBe(60 * SECOND);
+    expect(pagedStageTimeoutMs(undefined, 20, PAGE_LOOP_STAGE, NOW)).toBe(60 * SECOND);
   });
 
-  it('grows with the pages once they cost more than the default, 2 s for each', () => {
-    expect(pagedStageTimeoutMs(undefined, 23, PAGE_LOOP_STAGE, NOW)).toBe(46 * SECOND);
-    expect(pagedStageTimeoutMs(undefined, 657, PAGE_LOOP_STAGE, NOW)).toBe(1314 * SECOND);
+  it('grows with the pages once they cost more than the default, 3 s for each', () => {
+    expect(pagedStageTimeoutMs(undefined, 21, PAGE_LOOP_STAGE, NOW)).toBe(63 * SECOND);
+    expect(pagedStageTimeoutMs(undefined, 657, PAGE_LOOP_STAGE, NOW)).toBe(1971 * SECOND);
   });
 
   it('never passes the absolute ceiling', () => {
@@ -44,7 +44,7 @@ describe('pagedStageTimeoutMs', () => {
 
   it('counts a missing or invalid page count as one page', () => {
     for (const pages of [0, -4, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(pagedStageTimeoutMs(undefined, pages, PAGE_LOOP_STAGE, NOW)).toBe(45 * SECOND);
+      expect(pagedStageTimeoutMs(undefined, pages, PAGE_LOOP_STAGE, NOW)).toBe(60 * SECOND);
     }
   });
 });

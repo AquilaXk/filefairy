@@ -14,6 +14,8 @@ export interface PdfOcrPageCounts {
   scannedPages: number;
   /** Pages recognized for hOCR and ALTO targets (every page below the text density threshold). */
   markupPages: number;
+  /** Every page of the PDF, for the page-loop stage budget (0 when the PDF cannot be read). */
+  totalPages: number;
 }
 
 export async function ocrPageCounts(pdf: Buffer): Promise<PdfOcrPageCounts> {
@@ -21,9 +23,9 @@ export async function ocrPageCounts(pdf: Buffer): Promise<PdfOcrPageCounts> {
     const analyses = await inspectPdfPagesTextDensity(pdf, DEFAULT_DENSITY_THRESHOLD);
     const markupPages = evaluatePageOcrDecisions(analyses, 'skip_text').pagesNeedingOcr.length;
     const scannedPages = analyses.some((page) => page.text.trim() !== '') ? 0 : markupPages;
-    return { scannedPages, markupPages };
+    return { scannedPages, markupPages, totalPages: analyses.length };
   } catch {
-    return { scannedPages: 0, markupPages: 0 };
+    return { scannedPages: 0, markupPages: 0, totalPages: 0 };
   }
 }
 

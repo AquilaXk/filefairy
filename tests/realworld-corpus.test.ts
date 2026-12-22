@@ -531,6 +531,11 @@ describe('job deadline by size', () => {
     expect(scaledDeadlineMs(BASE_MS, SHARD_PAGES, 4 * OCR_PAGE_BUDGET_MS)).toBe(Math.min(MAX_JOB_DEADLINE_MS, BASE_MS + SHARD_PAGES * 4 * OCR_PAGE_BUDGET_MS));
   });
 
+  it('adds the page-loop budget for a PDF drawn page by page, 3 s for each page', () => {
+    expect(scaledDeadlineMs(BASE_MS, 0, OCR_PAGE_BUDGET_MS, 92)).toBe(BASE_MS + 92 * 3_000);
+    expect(scaledDeadlineMs(BASE_MS, 0, OCR_PAGE_BUDGET_MS, 100_000)).toBe(MAX_JOB_DEADLINE_MS);
+  });
+
   it('stops growing at the longest a job may run, and never goes below the base deadline', () => {
     expect(scaledDeadlineMs(BASE_MS, 100_000)).toBe(MAX_JOB_DEADLINE_MS);
     expect(scaledDeadlineMs(2 * MAX_JOB_DEADLINE_MS, 100_000)).toBe(2 * MAX_JOB_DEADLINE_MS);

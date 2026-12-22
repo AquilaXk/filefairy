@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import { ensureCached, mapLimit } from './fetch';
 import type { CorpusFile } from './manifest';
+import { ENCODED_RASTER_TARGETS } from '../../src/worker/native-route-formats';
 import { ocrPageCounts, type PdfOcrPageCounts } from './ocr-path';
 import type { Job } from './plan';
 import { JobPool, scaledDeadlineMs } from './pool';
@@ -114,13 +115,15 @@ export async function judgeJobs(jobs: readonly Job[], options: JudgeOptions): Pr
         batchJobs.map((job) => {
           const counts = pages.get(job.file.id);
           const ocrPages = counts === undefined ? 0 : MARKUP_OCR_TARGETS.has(job.target) ? counts.markupPages : counts.scannedPages;
+          const pageLoopPages =
+            job.file.format === 'pdf' && ENCODED_RASTER_TARGETS.has(job.target) ? counts?.totalPages ?? 0 : 0;
           return {
             path: fetched.paths.get(job.file.id)!,
             name: job.file.id,
             format: job.file.format,
             target: job.target,
             emptyInput: job.file.emptyInput === true,
-            deadlineMs: scaledDeadlineMs(options.deadlineMs, ocrPages, pool.ocrPageBudgetMs),
+            deadlineMs: scaledDeadlineMs(options.deadlineMs, ocrPages, pool.ocrPageBudgetMs, pageLoopPages),
           };
         }),
         () => {
