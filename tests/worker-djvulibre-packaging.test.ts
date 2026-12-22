@@ -197,7 +197,7 @@ describe('the djvulibre of CI', () => {
     const task = tools.slice(tools.indexOf('task_djvulibre() {'), tools.indexOf('task_verapdf() {'));
     const apt = tools.slice(tools.indexOf('task_apt() {'));
     expect(apt.slice(0, apt.indexOf('\n}\n'))).not.toContain('djvulibre');
-    expect(tools).toContain('run_dependent_tasks() {\n  run_tasks djvulibre cjpegli\n}');
+    expect(tools).toContain('run_dependent_tasks() {\n  run_tasks djvulibre cjpegli || return 1\n  run_tasks libredwg\n}');
     expect(task).toContain('sudo env DJVULIBRE_REFERENCE_DDJVU=/usr/bin/ddjvu "$action_path/../../../scripts/install-djvulibre.sh" "$djvulibre_dir"');
     expect(task).toContain('(cd "$djvulibre_dir/bin" && sha256sum --check --strict --status ../share/doc/djvulibre/programs.sha256 2> /dev/null)');
     const packages = fs.readFileSync(path.join(ACTION_DIR, 'apt-packages.txt'), 'utf-8').split('\n');
