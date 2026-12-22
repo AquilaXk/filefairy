@@ -6,6 +6,7 @@
 # images or containers it did not create, and it never touches the other service's paths, nginx site or cluster.
 #
 #   deploy.sh filter-env  < raw-env            keep only the keys of deploy/oci/env-allowlist.txt (dropped lines are named by number on stderr)
+#   deploy.sh strip-host-settings < raw-env    remove only the host-pinned keys from an env secret (stderr names line numbers only; write stdout to a private file)
 #   deploy.sh budget                           print the per-service limits derived from the two budget knobs
 #   deploy.sh stage <checkout-dir>             root-only operator command (refuses easyconvert-deploy): stage deploy scripts and
 #                                              host manifests into $EASYCONVERT_HOME/{bin,source} with root:root ownership and safe
@@ -168,6 +169,23 @@ filter_env() {
   done
 }
 
+# Removes the HOST_PINNED_KEYS from an env secret while keeping every other line as written. Reads stdin, writes the sanitized
+# secret to stdout and names only the removed line numbers on stderr, never a key or its value.
+strip_host_settings() {
+  local line key number=0 removed=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    number=$((number + 1))
+    key="${line%%=*}"
+    if [ "$key" != "$line" ] && [[ "$key" =~ $ENV_KEY_PATTERN ]] && is_host_pinned "$key"; then
+      log "removed a line of the env secret: line $number sets a host setting that deploy.sh pins"
+      removed=$((removed + 1))
+    else
+      printf '%s\n' "$line"
+    fi
+  done
+  [ "$removed" -eq 0 ] || log "removed $removed host-setting line(s); the sanitized env secret is on stdout"
+}
+
 # child <command...>: the command runs in the background with its own process group and no terminal input, and this waits for it. The
 # group lets stop_child end everything the command started, a function's docker or curl included. Descriptor 9 (the lock) is closed in
 # it, so that a command which outlives a killed deploy.sh does not keep the lock.
@@ -239,6 +257,36 @@ budget() { # budget <cpus> <memory GiB>, empty for the launch default
 host_settings() { # host_settings <filtered-env>
   printf 'EASYCONVERT_SCRATCH_DIR=%s/easyconvert/scratch\n' "$DATA_ROOT"
   if [ -n "$(env_value "$1" ALERTMANAGER_WEBHOOK_URL)" ]; then printf 'EASYCONVERT_METRICS_HOST=backend\n'; fi
+}
+
+env_is_true() { # env_is_true <env-file> <key>
+  [ "$(env_value "$1" "$2" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" = true ]
+}
+
+env_is_set() { # env_is_set <env-file> <key>
+  [ -n "$(env_value "$1" "$2" | tr -d '[:space:]')" ]
+}
+
+# The purge deletes accounts whose address stayed unverified for 30 days. It is allowed only where verification mail is
+# configured: without SMTP a sign-up makes an account whose address can never be confirmed. The worker has no SMTP_* variables
+# to check, so deploy() refuses ENABLED=true without the mail settings the web process reads (docs/policy-decisions.md, entry 364).
+check_purge_settings() { # check_purge_settings <filtered-env>
+  env_is_true "$1" UNVERIFIED_ACCOUNT_PURGE_ENABLED || return 0
+  local key missing=() origin_set=1
+  for key in SMTP_HOST SMTP_USER SMTP_PASSWORD; do
+    env_is_set "$1" "$key" || missing+=("$key")
+  done
+  if ! env_is_set "$1" APP_ORIGIN && ! env_is_set "$1" APP_URL; then origin_set=0; fi
+  if [ "${#missing[@]}" -gt 0 ] || [ "$origin_set" -eq 0 ]; then
+    local list="${missing[*]:-}"
+    [ "$origin_set" -eq 1 ] || list="${list:+$list }APP_ORIGIN or APP_URL"
+    die "UNVERIFIED_ACCOUNT_PURGE_ENABLED=true requires mail settings (missing: $list); set them or leave the purge off"
+  fi
+  if [ "$(env_value "$1" UNVERIFIED_ACCOUNT_PURGE_DRY_RUN | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" = false ]; then
+    log "unverified account purge: on (live)"
+  else
+    log "unverified account purge: on (dry run)"
+  fi
 }
 
 scratch_dir() {
@@ -1135,6 +1183,7 @@ deploy() {
   filter_env <&8 > "$FILTERED_ENV"
   exec 8<&-
   host_settings "$FILTERED_ENV" >> "$FILTERED_ENV"
+  check_purge_settings "$FILTERED_ENV"
   guard "$FILTERED_ENV"
   check_profile "$source_dir"
   check_nginx_site "$source_dir"
@@ -1296,6 +1345,7 @@ sweep() {
 
 case "${1:-}" in
   filter-env) filter_env ;;
+  strip-host-settings) strip_host_settings ;;
   budget) budget "${EASYCONVERT_BUDGET_CPUS:-3.5}" "${EASYCONVERT_BUDGET_MEMORY_GB:-20}" ;;
   stage) [ "$#" -eq 2 ] || die "usage: deploy.sh stage <checkout-dir>"; stage_manifests "${2:-}" ;;
   check-staged) [ "$#" -eq 2 ] || die "usage: deploy.sh check-staged <checkout-dir>"; check_staged_manifests "${2:-}" ;;
@@ -1306,5 +1356,5 @@ case "${1:-}" in
   reconcile) [ "$#" -eq 1 ] || die "usage: deploy.sh reconcile"; verify_sudo_bin_ownership; acquire_lock; reconcile ;;
   hold) [ "$#" -eq 1 ] || die "usage: deploy.sh hold"; hold ;;
   release) [ "$#" -eq 1 ] || die "usage: deploy.sh release"; release_hold ;;
-  *) die "usage: deploy.sh filter-env | budget | stage <checkout-dir> | check-staged <checkout-dir> | guard | sweep | deploy <image-ref> | rollback | reconcile | hold | release" ;;
+  *) die "usage: deploy.sh filter-env | strip-host-settings | budget | stage <checkout-dir> | check-staged <checkout-dir> | guard | sweep | deploy <image-ref> | rollback | reconcile | hold | release" ;;
 esac

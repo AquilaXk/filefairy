@@ -30,7 +30,7 @@ This directory contains build tools, CI guards, native-engine installers, fixtur
 - `ci-parity-base-gate.mjs`, `ci-parity-families.mjs`, `ci-parity-policy.mjs`: Maps changed files to conversion families and enforces benchmark parity gates.
 - `ci-test-shards.mjs`: Balances Vitest shards using `.github/ci/test-durations.json`.
 - `check-built-statuses.mjs`: Verifies built Next.js routes and status codes.
-- `check-libreoffice-backports.mjs`: Monitors Debian trixie-backports LibreOffice versions and advisories.
+- `check-libreoffice-backports.mjs`: Checks Debian trixie-backports LibreOffice and Orcus pins on `amd64` and `arm64` and the open LibreOffice security issues in `trixie` (`npm run check:libreoffice`; nightly `libreoffice-backports` job).
 - `check-served-alternates.mjs`: Verifies served localized alternate links (`hreflang`).
 - `run-mutation-check.ts`: Runs targeted mutation checks (`npm run test:mutation`).
 

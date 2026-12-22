@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Checks whether Debian `trixie-backports` still offers the LibreOffice and Orcus
- * versions pinned in `Dockerfile.worker` on both `amd64` and `arm64`.
+ * versions pinned in `Dockerfile.worker` on both `amd64` and `arm64`, and whether
+ * the Debian security tracker lists an open vulnerable LibreOffice issue in `trixie`.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,8 +11,12 @@ import { fileURLToPath } from 'node:url';
 
 export const MAX_DOCKERFILE_BYTES = 256 * 1024;
 export const MAX_POLICY_BYTES = 1024 * 1024;
+export const MAX_ADVISORY_BYTES = 2 * 1024 * 1024;
 export const ARCHITECTURES = ['amd64', 'arm64'];
 const BACKPORTS_PREFIX = 'trixie-backports/';
+const TARGET_RELEASE = 'trixie';
+const SECURITY_TRACKER_URL = 'https://security-tracker.debian.org/tracker/source-package/libreoffice';
+const ADVISORY_TIMEOUT_SECONDS = 60;
 const ALLOWED_CLIS = new Set(['docker', 'podman']);
 const CONTAINER_TIMEOUT_MS = 180_000;
 const CONTAINER_MAX_BUFFER = 4 * 1024 * 1024;
@@ -216,6 +221,97 @@ export function checkBackportsPolicy(spec, parsed, nativeArch) {
   return { ok: faults.length === 0, faults, warnings, summary: formatSummaryTable(rows) };
 }
 
+function decodeHtmlText(text) {
+  return text
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/gi, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseTrackerIssueTable(html, heading) {
+  const section = new RegExp(`<h2[^>]*>\\s*${heading}\\s*</h2>\\s*<table[^>]*>([\\s\\S]*?)</table>`, 'i').exec(html);
+  if (!section) return null;
+  const headers = [...section[1].matchAll(/<th[^>]*>([\s\S]*?)<\/th>/gi)].map((match) => decodeHtmlText(match[1]).toLowerCase());
+  const releaseIndex = headers.indexOf(TARGET_RELEASE);
+  if (releaseIndex < 0) throw new Error(`security tracker table "${heading}" has no ${TARGET_RELEASE} column`);
+  const descriptionIndex = headers.indexOf('description');
+  const issues = [];
+  for (const row of section[1].matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const cells = [...row[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((match) => match[1]);
+    if (cells.length === 0) continue;
+    if (cells.length !== headers.length) {
+      throw new Error(`security tracker row in "${heading}" has ${cells.length} cells for ${headers.length} columns`);
+    }
+    const id = /CVE-\d{4}-\d+/.exec(decodeHtmlText(cells[0]))?.[0] ?? decodeHtmlText(cells[0]);
+    const statusText = decodeHtmlText(cells[releaseIndex]).toLowerCase();
+    const status = statusText === 'vulnerable' ? 'vulnerable' : statusText === 'fixed' || statusText === 'not-affected' ? 'fixed' : statusText;
+    issues.push({ id, status, description: descriptionIndex >= 0 ? decodeHtmlText(cells[descriptionIndex]) : '' });
+  }
+  return issues;
+}
+
+/** Parses the open issue tables of the Debian security tracker source-package page. */
+export function parseSecurityTrackerPage(html) {
+  if (typeof html !== 'string' || html.length === 0) throw new Error('security tracker page must be a non-empty string');
+  if (html.length > MAX_ADVISORY_BYTES) throw new Error(`security tracker page exceeds ${MAX_ADVISORY_BYTES} bytes`);
+  const openIssues = parseTrackerIssueTable(html, 'Open issues');
+  if (openIssues === null) throw new Error('security tracker page has no "Open issues" table');
+  const unimportantIssues = parseTrackerIssueTable(html, 'Open unimportant issues') ?? [];
+  return { openIssues, unimportantIssues };
+}
+
+/** Fails when an open important issue is vulnerable in the target release, or has an unrecognized status. */
+export function checkSecurityAdvisories(parsed) {
+  const vulnerable = parsed.openIssues.filter((issue) => issue.status === 'vulnerable');
+  const unknown = parsed.openIssues.filter((issue) => issue.status !== 'vulnerable' && issue.status !== 'fixed');
+  const faults = vulnerable.map((issue) => {
+    const description = issue.description.length > 200 ? `${issue.description.slice(0, 197)}...` : issue.description;
+    return `LibreOffice security tracker: ${issue.id} is open and vulnerable in ${TARGET_RELEASE}${description ? ` (${description})` : ''}`;
+  });
+  for (const issue of unknown) {
+    faults.push(`LibreOffice security tracker: ${issue.id} has unknown status "${issue.status}" in ${TARGET_RELEASE}`);
+  }
+  const unimportantVulnerable = parsed.unimportantIssues.filter((issue) => issue.status === 'vulnerable').length;
+  const summary = [
+    '### LibreOffice security issues in trixie',
+    '',
+    `- Open issues: ${parsed.openIssues.length} total, ${vulnerable.length} vulnerable in ${TARGET_RELEASE}`,
+    `- Open unimportant issues: ${parsed.unimportantIssues.length} total, ${unimportantVulnerable} vulnerable in ${TARGET_RELEASE}`,
+    '',
+  ].join('\n');
+  return { ok: faults.length === 0, faults, warnings: [], summary };
+}
+
+function fetchSecurityTrackerPage() {
+  try {
+    return execFileSync(
+      'curl',
+      [
+        '--fail',
+        '--silent',
+        '--show-error',
+        '--proto',
+        '=https',
+        '--max-time',
+        String(ADVISORY_TIMEOUT_SECONDS),
+        '--max-filesize',
+        String(MAX_ADVISORY_BYTES),
+        SECURITY_TRACKER_URL,
+      ],
+      { encoding: 'utf8', timeout: (ADVISORY_TIMEOUT_SECONDS + 10) * 1000, maxBuffer: MAX_ADVISORY_BYTES }
+    );
+  } catch (error) {
+    const detail = error && typeof error === 'object' && 'stderr' in error && error.stderr ? String(error.stderr).trim().split('\n')[0] : error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not fetch the LibreOffice security tracker page with curl: ${detail}`);
+  }
+}
+
 function resolveContainerCli() {
   const requested = process.env.CONTAINER_CLI;
   if (requested) {
@@ -286,7 +382,14 @@ function main() {
   const cli = resolveContainerCli();
   const { nativeArch, policyText } = runPolicyQuery(spec, cli);
   const parsed = parseAptCachePolicy(policyText, nativeArch);
-  emitResult(checkBackportsPolicy(spec, parsed, nativeArch));
+  const backports = checkBackportsPolicy(spec, parsed, nativeArch);
+  const advisories = checkSecurityAdvisories(parseSecurityTrackerPage(fetchSecurityTrackerPage()));
+  emitResult({
+    ok: backports.ok && advisories.ok,
+    faults: [...backports.faults, ...advisories.faults],
+    warnings: [...backports.warnings, ...advisories.warnings],
+    summary: `${backports.summary}\n${advisories.summary}`,
+  });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

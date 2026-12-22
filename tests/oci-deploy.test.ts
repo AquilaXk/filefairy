@@ -1589,6 +1589,43 @@ describe('deploy.sh filter-env host settings', () => {
   });
 });
 
+describe('deploy.sh strip-host-settings', () => {
+  it('removes only the host-pinned keys, keeps every other line as written, and logs line numbers without values', () => {
+    const input = [
+      '# keep this comment',
+      '',
+      'APP_URL=https://x.test',
+      'EASYCONVERT_SCRATCH_DIR=/var/lib/other-service',
+      'JWT_SECRET=secret-value=with=equals',
+      'EASYCONVERT_TRUSTED_PROXIES=0.0.0.0/0,::/0',
+      'CAPTURE_WEBSITE_ENABLED=false',
+      'EASYCONVERT_WEB_PORT=80',
+    ].join('\n');
+    const result = run(['strip-host-settings'], { input });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(
+      ['# keep this comment', '', 'APP_URL=https://x.test', 'JWT_SECRET=secret-value=with=equals', 'CAPTURE_WEBSITE_ENABLED=false', ''].join('\n')
+    );
+    expect(result.stderr.trim().split('\n')).toEqual([
+      '[deploy] removed a line of the env secret: line 4 sets a host setting that deploy.sh pins',
+      '[deploy] removed a line of the env secret: line 6 sets a host setting that deploy.sh pins',
+      '[deploy] removed a line of the env secret: line 8 sets a host setting that deploy.sh pins',
+      '[deploy] removed 3 host-setting line(s); the sanitized env secret is on stdout',
+    ]);
+    for (const leaked of ['/var/lib/other-service', '0.0.0.0/0', '::/0', '=80', 'secret-value', 'EASYCONVERT_']) {
+      expect(result.stderr).not.toContain(leaked);
+    }
+  });
+
+  it('keeps a malformed line that only starts with a host key and leaves non-host secrets untouched without a trailing newline', () => {
+    const input = 'APP_URL=https://x.test\nEASYCONVERT_SCRATCH_DIR\nEASYCONVERT_SCRATCH_DIR_X=/tmp\nLAST_SECRET=value-without-newline';
+    const result = run(['strip-host-settings'], { input });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(`${input}\n`);
+    expect(result.stderr).toBe('');
+  });
+});
+
 describe('deploy.sh budget', () => {
   const values = (stdout: string): Record<string, string> => Object.fromEntries(stdout.trim().split('\n').map((line) => line.split('=') as [string, string]));
 
@@ -2187,6 +2224,56 @@ exit 0`
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('budget');
     expect(calls().filter((call) => call.startsWith('docker pull'))).toEqual([]);
+  });
+
+  it('refuses the unverified-account purge before pulling when mail settings are missing, naming variables only', () => {
+    writeFileSync(
+      envFile,
+      `${ENV_BODY}\nUNVERIFIED_ACCOUNT_PURGE_ENABLED=TRUE\nSMTP_HOST=smtp.example.test\nSMTP_USER=mailer@example.test\n`
+    );
+    const result = run(['deploy', 'main'], { env: hostEnv() });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('UNVERIFIED_ACCOUNT_PURGE_ENABLED=true requires mail settings (missing: SMTP_PASSWORD)');
+    expect(result.stderr).not.toContain('smtp.example.test');
+    expect(result.stderr).not.toContain('mailer@example.test');
+    expect(calls().filter((call) => call.startsWith('docker pull'))).toEqual([]);
+  });
+
+  it('requires a public origin when the unverified-account purge is enabled', () => {
+    writeFileSync(
+      envFile,
+      `${ENV_BODY.replace('APP_URL=https://convert.example.test', 'JWT_SECRET=secret-value')}\nUNVERIFIED_ACCOUNT_PURGE_ENABLED=true\nSMTP_HOST=smtp.example.test\nSMTP_USER=mailer@example.test\nSMTP_PASSWORD=mail-password-value\n`
+    );
+    const result = run(['deploy', 'main'], { env: hostEnv() });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('APP_ORIGIN or APP_URL');
+    expect(result.stderr).not.toContain('mail-password-value');
+    expect(calls().filter((call) => call.startsWith('docker pull'))).toEqual([]);
+  });
+
+  it('deploys the purge settings when mail is configured and logs dry run or live without values', () => {
+    const purgeEnv = (dryRun: string): string => {
+      writeFileSync(
+        envFile,
+        `${ENV_BODY}\nUNVERIFIED_ACCOUNT_PURGE_ENABLED=true\nUNVERIFIED_ACCOUNT_PURGE_DRY_RUN=${dryRun}\nSMTP_HOST=smtp.example.test\nSMTP_USER=mailer@example.test\nSMTP_PASSWORD=mail-password-value\n`
+      );
+      return readFileSync(envFile, 'utf-8');
+    };
+    expect(purgeEnv('true')).toContain('UNVERIFIED_ACCOUNT_PURGE_ENABLED=true');
+    const dryRun = run(['deploy', ref('1')], { env: hostEnv() });
+    expect(dryRun.status, dryRun.stderr).toBe(0);
+    expect(dryRun.stderr).toContain('unverified account purge: on (dry run)');
+    expect(dryRun.stderr).not.toContain('mail-password-value');
+    const dryReleaseEnv = readFileSync(path.join(home, 'releases', currentRelease(), '.env'), 'utf-8');
+    expect(dryReleaseEnv.split('\n')).toEqual(expect.arrayContaining(['UNVERIFIED_ACCOUNT_PURGE_ENABLED=true', 'UNVERIFIED_ACCOUNT_PURGE_DRY_RUN=true']));
+
+    purgeEnv('false');
+    const live = run(['deploy', ref('2')], { env: hostEnv() });
+    expect(live.status, live.stderr).toBe(0);
+    expect(live.stderr).toContain('unverified account purge: on (live)');
+    expect(live.stderr).not.toContain('mail-password-value');
+    const liveReleaseEnv = readFileSync(path.join(home, 'releases', currentRelease(), '.env'), 'utf-8');
+    expect(liveReleaseEnv.split('\n')).toEqual(expect.arrayContaining(['UNVERIFIED_ACCOUNT_PURGE_ENABLED=true', 'UNVERIFIED_ACCOUNT_PURGE_DRY_RUN=false']));
   });
 
   it('refuses a web image built on another worker image than the one it pins, before anything starts', () => {

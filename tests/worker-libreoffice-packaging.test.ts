@@ -3,8 +3,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   checkBackportsPolicy,
+  checkSecurityAdvisories,
+  MAX_ADVISORY_BYTES,
   MAX_DOCKERFILE_BYTES,
   parseAptCachePolicy,
+  parseSecurityTrackerPage,
   readDockerfileBackportsSpec,
 } from '../scripts/check-libreoffice-backports.mjs';
 
@@ -177,5 +180,62 @@ describe('LibreOffice in the worker image', () => {
     expect(result.warnings).toEqual([
       `libreoffice-common (amd64): trixie-backports lists 4:26.8.3.2-1~bpo13+1, ${spec.libreofficeVersion} alongside pinned ${spec.libreofficeVersion}`,
     ]);
+  });
+});
+
+describe('LibreOffice security tracker advisories', () => {
+  const page = (rows: string, extra = ''): string =>
+    `<html><body><h2>Open issues</h2><table><tr><th>Bug</th><th>bookworm</th><th>trixie</th><th>Description</th></tr>${rows}</table>${extra}</body></html>`;
+
+  it('passes when every open issue is fixed in trixie and reports the counts', () => {
+    const parsed = parseSecurityTrackerPage(
+      page(
+        '<tr><td><a href="/tracker/CVE-2026-1">CVE-2026-1</a></td><td><span class="red">vulnerable</span></td><td><span class="green">fixed</span></td><td>A fixed issue.</td></tr>'
+      )
+    );
+    const result = checkSecurityAdvisories(parsed);
+    expect(result.ok).toBe(true);
+    expect(result.faults).toEqual([]);
+    expect(result.summary).toContain('- Open issues: 1 total, 0 vulnerable in trixie');
+  });
+
+  it('fails when an open issue is vulnerable in trixie and names the CVE', () => {
+    const parsed = parseSecurityTrackerPage(
+      page(
+        '<tr><td><a href="/tracker/CVE-2026-2">CVE-2026-2</a></td><td><span class="green">fixed</span></td><td><span class="red">vulnerable</span></td><td>An open issue with a long description that is cut at the end.</td></tr>'
+      )
+    );
+    const result = checkSecurityAdvisories(parsed);
+    expect(result.ok).toBe(false);
+    expect(result.faults).toEqual([
+      'LibreOffice security tracker: CVE-2026-2 is open and vulnerable in trixie (An open issue with a long description that is cut at the end.)',
+    ]);
+  });
+
+  it('counts open unimportant issues without failing the deploy check', () => {
+    const parsed = parseSecurityTrackerPage(
+      `${page(
+        '<tr><td><a href="/tracker/CVE-2026-3">CVE-2026-3</a></td><td><span class="red">vulnerable</span></td><td><span class="green">fixed</span></td><td>Fixed.</td></tr>'
+      )}<h2>Open unimportant issues</h2><table><tr><th>Bug</th><th>bookworm</th><th>trixie</th><th>Description</th></tr><tr><td>CVE-2018-10583</td><td><span class="red">vulnerable</span></td><td><span class="red">vulnerable</span></td><td>Low impact.</td></tr></table>`
+    );
+    const result = checkSecurityAdvisories(parsed);
+    expect(result.ok).toBe(true);
+    expect(result.faults).toEqual([]);
+    expect(result.summary).toContain('- Open unimportant issues: 1 total, 1 vulnerable in trixie');
+  });
+
+  it('fails closed on an unrecognized status, a missing table or an oversized page', () => {
+    const unknown = checkSecurityAdvisories(
+      parseSecurityTrackerPage(
+        page(
+          '<tr><td>CVE-2026-4</td><td><span class="green">fixed</span></td><td><span>undetermined</span></td><td>Unknown.</td></tr>'
+        )
+      )
+    );
+    expect(unknown.ok).toBe(false);
+    expect(unknown.faults).toEqual(['LibreOffice security tracker: CVE-2026-4 has unknown status "undetermined" in trixie']);
+    expect(() => parseSecurityTrackerPage('<html><h2>Open issues</h2></html>')).toThrow(/no "Open issues" table/);
+    expect(() => parseSecurityTrackerPage('x'.repeat(MAX_ADVISORY_BYTES + 1))).toThrow(/exceeds/);
+    expect(() => parseSecurityTrackerPage('<h2>Open issues</h2><table><tr><th>Bug</th><th>bookworm</th></tr></table>')).toThrow(/no trixie column/);
   });
 });

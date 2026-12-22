@@ -656,6 +656,7 @@ Security
 605. [Feature packages own their sources and the app imports them through npm workspaces](#605-feature-packages-own-their-sources-and-the-app-imports-them-through-npm-workspaces)
 606. [Resolve the v0.15.0 QA failing conversion pairs with direct comic OCR and probe sample suitability](#606-resolve-the-v0150-qa-failing-conversion-pairs-with-direct-comic-ocr-and-probe-sample-suitability)
 607. [Resolve the 21 v0.15.1 probe quality failures with representative media samples and a colour photograph for same-format JPEG](#607-resolve-the-21-v0151-probe-quality-failures-with-representative-media-samples-and-a-colour-photograph-for-same-format-jpeg)
+608. [Prepare host operations for env cleanup, purge enablement, mail budget warning, and LibreOffice advisory checks](#608-prepare-host-operations-for-env-cleanup-purge-enablement-mail-budget-warning-and-libreoffice-advisory-checks)
 
 ---
 
@@ -17630,3 +17631,19 @@ Security
 - **Alternatives rejected**: lowering quality thresholds or tolerances (forbidden; would hide real regressions); editing the stored baseline to the v0.15.1 numbers (same reason); changing the JPEG encoder default for same-format conversion (would change the documented quality-85 compression contract); using the noisy grey scan for `jpeg->jpg` (a colour photograph is the representative input for the default lossy re-encode while the scan stays the OCR sample).
 - **Verified by**: `tests/quality21-probe-fixtures.test.ts` (all 21 rows convert their golden fixtures and score within the unchanged baseline tolerance), `tests/production-probe-select.test.ts` (photo slot, excluded samples, representative alternatives), `tests/fixtures/golden/PROVENANCE.md`, `npm run sdk:check`, `npm run check`.
 - **Revisit when**: the production probe runs with a pinned ffprobe version whose duration reporting is uniform across containers, or a committed 2 s audio/video fixture replaces the larger manifest clips for speed.
+
+---
+
+## 608. Prepare host operations for env cleanup, purge enablement, mail budget warning, and LibreOffice advisory checks
+
+- **Status**: Implemented, decided 2026-12-22 (QA request: prepare the host operations items; host application stays with the lead/operator). Extends entries 288, 364, 383, 396 and 532 to 534.
+- **Decision**:
+  1. **Secret cleanup helper (`deploy/oci/deploy.sh strip-host-settings`)**: Reads an env secret on stdin and removes only the `HOST_PINNED_KEYS` lines, keeping every other line as written, so the operator can produce a sanitized copy for `EASYCONVERT_ENV`; stderr names the removed line numbers only, never a key or value (`docs/deploy-oci.md`).
+  2. **Purge enablement guard (`deploy/oci/deploy.sh check_purge_settings`)**: `deploy` refuses `UNVERIFIED_ACCOUNT_PURGE_ENABLED=true` before pulling unless `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` and `APP_ORIGIN` or `APP_URL` are set, because an unverified account made while mail is off can never be confirmed. It logs dry run or live state without values; `docs/deploy-oci.md` gives the dry-run, count-read and live switch-on steps.
+  3. **Mail budget warning alert (`deploy/oci/prometheus-alerts.yml`)**: `EasyConvertAuthMailBudgetWarning` fires on `easyconvert_auth_mail_budget_events_total{level="warn"}` rising in `1h` (default 350 mails/day), alongside the existing `verify_cap`/`hard_cap` rule, with its runbook entry in `docs/operations/alerts.md` and links in `docs/slo.md`.
+  4. **LibreOffice advisory check (`scripts/check-libreoffice-backports.mjs`)**: `npm run check:libreoffice` runs the existing `amd64`/`arm64` `trixie-backports` pin check and parses the security tracker source-package page, failing on an open vulnerable `trixie` issue (or an unknown status) and reporting open unimportant issues as counts; `docs/deploy-oci.md` names it as a pre-deploy check.
+- **Why**: These are the code and script parts of the host TODO items; the remaining application (updating the secret, running the dry-run and live purge, moving mail provider, staging and deploying) stays with the operator and needs QA approval where a secret or host action is involved.
+- **Trade-offs**: `deploy` now refuses a purge-enabled secret without mail settings rather than starting an unconfirmable sign-up flow; the LibreOffice check needs `curl` in addition to `docker` or `podman`, and fails closed on an unknown tracker status or a changed page layout.
+- **Alternatives rejected**: Editing the GitHub secret from a script (no API access to the secret and QA approval is required); keeping only the `verify_cap` alert (fires after the warning line and leaves no time to move providers); treating the tracker page as advisory-only (a new open vulnerability should stop a deploy).
+- **Verified by**: `tests/oci-deploy.test.ts`, `tests/operations-alerts.test.ts`, `tests/worker-libreoffice-packaging.test.ts`, `npm run check:libreoffice` parser tests, `npm run sdk:check` and `npm run check`.
+- **Revisit when**: the host has a managed secret store that can sanitize and validate keys at write time, the mail provider has a larger cap or dedicated service, or the security tracker page changes its table layout.

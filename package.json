@@ -68,7 +68,8 @@
     "build:image-fetcher": "node scripts/build-bundles.mjs image-fetcher",
     "build:pdf-text-worker": "node scripts/build-bundles.mjs pdf-text-worker",
     "sdk:generate": "tsx scripts/generate-sdk.ts",
-    "sdk:check": "tsx scripts/generate-sdk.ts --check"
+    "sdk:check": "tsx scripts/generate-sdk.ts --check",
+    "check:libreoffice": "node scripts/check-libreoffice-backports.mjs"
   },
   "dependencies": {
     "@formulajs/formulajs": "^4.6.1",

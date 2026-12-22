@@ -78,6 +78,17 @@ groups:
           description: "A subscription change or a subscription of the payment provider belongs to no account of this server (unattributed: no valid account binding and no known subscription; unknown_user: the account is gone), so a payment is taken for a plan nobody holds."
           runbook: docs/operations/alerts.md#alert-billing-unmatched
 
+      - alert: EasyConvertAuthMailBudgetWarning
+        expr: |
+          sum by (level) (increase(easyconvert_auth_mail_budget_events_total{level="warn"}[1h])) > 0
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "EasyConvert daily authentication mail budget warning reached"
+          description: "Daily authentication email volume crossed the warn threshold, so the day is filling before verification stops at verify_cap and all mail stops at hard_cap. Move authentication mail to a dedicated provider or raise the limits before sign-ups reach the cap."
+          runbook: docs/operations/alerts.md#alert-auth-mail-budget-warn
+
       - alert: EasyConvertAuthMailBudgetReached
         expr: |
           sum by (level) (increase(easyconvert_auth_mail_budget_events_total{level=~"verify_cap|hard_cap"}[1h])) > 0

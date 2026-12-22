@@ -36,13 +36,14 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
   const group = doc.groups.find((entry) => entry.name === 'easyconvert');
   const rulesByName = new Map((group?.rules ?? []).map((rule) => [rule.alert, rule]));
 
-  it('defines the easyconvert rule group with the seven paging alerts', () => {
+  it('defines the easyconvert rule group with the eight paging alerts', () => {
     expect(group).toBeDefined();
     expect(group?.rules.map((rule) => rule.alert)).toEqual([
       'EasyConvertErrorBudgetBurn',
       'EasyConvertQueueAgeHigh',
       'EasyConvertWorkerRestarts',
       'EasyConvertBillingUnmatched',
+      'EasyConvertAuthMailBudgetWarning',
       'EasyConvertAuthMailBudgetReached',
       'EasyConvertRedisBackupFailed',
       'EasyConvertRedisBackupStale',
@@ -125,6 +126,16 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
     expect(rule?.annotations.runbook).toBe('docs/operations/alerts.md#alert-billing-unmatched');
     expect(normalizePromql(rule?.expr ?? '')).toBe(
       'sum by (source, result) (increase(easyconvert_billing_events_total{result=~"unattributed|unknown_user"}[1h])) > 0'
+    );
+  });
+
+  it('pages when the daily authentication mail budget reaches the warn threshold', () => {
+    const rule = rulesByName.get('EasyConvertAuthMailBudgetWarning');
+    expect(rule).toBeDefined();
+    expect(rule?.for).toBe('0m');
+    expect(rule?.annotations.runbook).toBe('docs/operations/alerts.md#alert-auth-mail-budget-warn');
+    expect(normalizePromql(rule?.expr ?? '')).toBe(
+      'sum by (level) (increase(easyconvert_auth_mail_budget_events_total{level="warn"}[1h])) > 0'
     );
   });
 

@@ -1,6 +1,6 @@
 # Alert runbook
 
-One entry for each alert rule in [`deploy/oci/prometheus-alerts.yml`](../../deploy/oci/prometheus-alerts.yml) that [slo.md](../slo.md) names: the burn of the error budget ([`EasyConvertErrorBudgetBurn`](#alert-error-budget-burn)), the age of the queue ([`EasyConvertQueueAgeHigh`](#alert-queue-age)), the restarts of the worker ([`EasyConvertWorkerRestarts`](#alert-worker-restarts)), a subscription that no account holds ([`EasyConvertBillingUnmatched`](#alert-billing-unmatched)), the daily authentication mail budget ([`EasyConvertAuthMailBudgetReached`](#alert-auth-mail-budget)), a failed Redis backup run ([`EasyConvertRedisBackupFailed`](#alert-redis-backup-failed)), and no successful off-host Redis backup in the last 7 hours ([`EasyConvertRedisBackupStale`](#alert-redis-backup-stale)). Each rule in `deploy/oci/prometheus-alerts.yml` links to the anchor of its entry below, and the entries are also what to follow when you see the same symptom by hand. The thresholds (how fast a burn, how many seconds of age, how many restarts) are set with the rules in `deploy/oci/prometheus-alerts.yml`, not here; every entry starts from "the alert fired" or "you saw this".
+One entry for each alert rule in [`deploy/oci/prometheus-alerts.yml`](../../deploy/oci/prometheus-alerts.yml) that [slo.md](../slo.md) names: the burn of the error budget ([`EasyConvertErrorBudgetBurn`](#alert-error-budget-burn)), the age of the queue ([`EasyConvertQueueAgeHigh`](#alert-queue-age)), the restarts of the worker ([`EasyConvertWorkerRestarts`](#alert-worker-restarts)), a subscription that no account holds ([`EasyConvertBillingUnmatched`](#alert-billing-unmatched)), the daily authentication mail budget warning ([`EasyConvertAuthMailBudgetWarning`](#alert-auth-mail-budget-warn)) and cap ([`EasyConvertAuthMailBudgetReached`](#alert-auth-mail-budget)), a failed Redis backup run ([`EasyConvertRedisBackupFailed`](#alert-redis-backup-failed)), and no successful off-host Redis backup in the last 7 hours ([`EasyConvertRedisBackupStale`](#alert-redis-backup-stale)). Each rule in `deploy/oci/prometheus-alerts.yml` links to the anchor of its entry below, and the entries are also what to follow when you see the same symptom by hand. The thresholds (how fast a burn, how many seconds of age, how many restarts) are set with the rules in `deploy/oci/prometheus-alerts.yml`, not here; every entry starts from "the alert fired" or "you saw this".
 
 Commands use the shell function `C` of the [README](README.md#your-shell-on-the-host). Each entry ends with how to know it is over. For the incident levels and who is told, see [incidents.md](incidents.md).
 
@@ -110,6 +110,27 @@ Do not delete jobs from Redis by hand: the steps the worker takes when a job end
 Never edit the subscription keys in Redis by hand: the record, its index and the account's plan are written by one script.
 
 **Over when.** The subscription is canceled at Paddle or its account holds the plan, and `increase(easyconvert_billing_events_total{result=~"unattributed|unknown_user"}[1h])` is 0 (a reconcile run is every hour; the alert resolves at the next one).
+
+<a id="alert-auth-mail-budget-warn"></a>
+## Alert: daily authentication mail budget warning
+
+**Anchor for the alert:** `docs/operations/alerts.md#alert-auth-mail-budget-warn`.
+
+**Means.** `easyconvert_auth_mail_budget_events_total` recorded `level="warn"` (`AUTH_MAIL_DAILY_WARN = 350`/day default), so the day's authentication mail count reached the warning share before verification mails stop at `AUTH_MAIL_DAILY_VERIFY_CAP` (400) and all authentication mails stop at `AUTH_MAIL_DAILY_HARD_CAP` (480). Level: not an incident; move authentication mail to a dedicated provider or raise the three limits before sign-ups reach the cap.
+
+**Check.**
+
+1. Logs: `C logs --no-color --since 24h web | grep 'auth_mail_budget'` shows the exact timestamp and threshold (`level=warn` first, then `level=cap kind=verify` or `kind=reset` when a cap is reached).
+2. Read the same sources as the cap entry below to tell growth from abuse: edge log `/var/log/nginx/easyconvert-edge.log` and the Redis counters `easyconvert:{user}:mail_sent:<YYYY-MM-DD>` for abusive sign-up, resend or password-reset traffic.
+
+**Do.**
+
+| Cause | Action |
+| --- | --- |
+| Sign-ups are growing toward the mail provider's daily limit | Move authentication mail to a dedicated transactional provider, then raise `AUTH_MAIL_DAILY_WARN`, `AUTH_MAIL_DAILY_VERIFY_CAP` and `AUTH_MAIL_DAILY_HARD_CAP` in `EASYCONVERT_ENV` (QA approval and deploy) |
+| Abuse from one source or account | Follow the abuse checks and account suspension of the [cap entry](#alert-auth-mail-budget) below |
+
+**Over when.** The UTC day rolls over (the counter resets at 00:00 UTC) or the limits are raised for a provider with room, so verification and password-reset flows have capacity again.
 
 <a id="alert-auth-mail-budget"></a>
 ## Alert: daily authentication mail budget reached
