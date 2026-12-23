@@ -235,7 +235,9 @@ describe('P1-09: atomic tool job transitions and request/bundle hardening', () =
       expect(getRes.status).toBe(200);
       expect(await getRes.json()).toMatchObject({ success: true, id: jobId, status: 'cancelled' });
       expect((await getToolJob(jobId))?.result).toBeUndefined();
-      expect((await redisKeyStore.getQuotaUsage(user.id)).usedToday).toBe(quotaBefore);
+      await vi.waitFor(async () => {
+        expect((await redisKeyStore.getQuotaUsage(user.id)).usedToday).toBe(quotaBefore);
+      });
     });
 
     it('erases output and throws JobCancelledError when queued tool job is cancelled during storeQueuedToolOutput, and captures buffers before release', async () => {
