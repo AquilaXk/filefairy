@@ -2,6 +2,14 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.15.4] - 2026-12-23
+
+### Fixed
+
+- Image library pipelines are bounded to the job deadline (the remaining time less 2 s headroom, clamped to 1 through 3600 s) through the conversion's AsyncLocalStorage deadline, so a stuck native decode or encode fails and frees the worker instead of outliving the request (policy 616).
+- The synchronous conversion deadline default drops from 120 s to 90 s, below both the CDN's 100 s first-byte timeout and the 120 s proxy read timeout, so the application answers 504 before the edge closes the connection with 524; longer conversions use the queued API (policy 616).
+- The local tool job cancellation test now waits for the simulated DELETE cancellation to finish before reading the job status, removing the CI race where the job was read while still running.
+
 ## [0.15.3] - 2026-12-22
 
 ### Added
