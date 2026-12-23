@@ -199,6 +199,7 @@ describe('P1-09: atomic tool job transitions and request/bundle hardening', () =
       const savedKeys: string[] = [];
       const origSaveRetained = retentionMod.saveRetainedResult;
       let triggeredCancel = false;
+      let cancelFinished = false;
       vi.spyOn(retentionMod, 'saveRetainedResult').mockImplementation(async (storage, key, buffer, mime, filename) => {
         savedKeys.push(key);
         createdStorageKeys.push(key);
@@ -213,6 +214,7 @@ describe('P1-09: atomic tool job transitions and request/bundle hardening', () =
             { params: Promise.resolve({ id: jobId }) }
           );
           expect(delRes.status).toBe(200);
+          cancelFinished = true;
         }
       });
 
@@ -220,6 +222,7 @@ describe('P1-09: atomic tool job transitions and request/bundle hardening', () =
 
       await vi.waitFor(async () => {
         expect(savedKeys.length).toBe(1);
+        expect(cancelFinished).toBe(true);
         expect(await storageProvider.stat(savedKeys[0])).toBeNull();
       });
 
