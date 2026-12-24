@@ -18,11 +18,11 @@ import { SandboxedProcessError } from '../src/lib/security/process-sandbox';
 import { evaluate, knownRefusal, mergeShards, pairStats, readKnownFailures, readKnownRefusals, renderMarkdown, REPORT_SCHEMA, type JobRecord, type ShardReport } from '../bench/realworld/report';
 import { ocrPageCount } from '../bench/realworld/ocr-path';
 import { outputProblem, PAGE_TARGETS } from '../bench/realworld/output-check';
-import { ANSWER_GRACE_MS, answerWindowMs, childOcrOnnxThreads, childOcrPageBudgetMs, childOcrPageConcurrency, childPdfPageConcurrency, descendantPids, JobPool, MAX_JOB_DEADLINE_MS, NIGHTLY_WORKERS, poolChildEnv, scaledDeadlineMs, TOLERATED_HUNG_JOBS } from '../bench/realworld/pool';
+import { ANSWER_GRACE_MS, answerWindowMs, childOcrOnnxThreads, childOcrPageBudgetMs, childOcrPageConcurrency, childPdfPageConcurrency, descendantPids, JobPool, MAX_JOB_DEADLINE_MS, MAX_REGRESSION_JOB_DEADLINE_MS, NIGHTLY_WORKERS, poolChildEnv, REGRESSION_SHARD_TIMEOUT_MS, REGRESSION_TOLERATED_HUNG_JOBS, scaledDeadlineMs, TOLERATED_HUNG_JOBS } from '../bench/realworld/pool';
 import { PDF_PAGE_CONCURRENCY_ENV } from '../src/worker/poppler-ppm';
 import { ONNX_MAX_HELPER_THREADS, ONNX_OCR_THREADS_ENV } from '../src/lib/conversions/ocr-onnx-helper';
 import { OCR_PAGE_CONCURRENCY_ENV } from '../src/lib/conversions/ocr-page-batch';
-import { OCR_PAGE_BUDGET_MS } from '../src/lib/conversions/ocr-work-budget';
+import { OCR_JOB_DEADLINE_SHARE, OCR_PAGE_BUDGET_MS, ocrRequiredDeadlineMs } from '../src/lib/conversions/ocr-work-budget';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { getAvailableTargetFormats } from '../src/lib/registry';
 import { captureError } from './helpers/capture-error';
@@ -521,14 +521,29 @@ describe('job deadline by size', () => {
   const BASE_MS = 180_000;
   const SHARD_PAGES = 20;
 
-  it('is the base deadline for a file without OCR pages, and grows by the converter page budget for each page', () => {
+  it('is the base deadline for a file without OCR pages, and grows for the converter page budget and its output share', () => {
     expect(scaledDeadlineMs(BASE_MS, 0)).toBe(BASE_MS);
-    expect(scaledDeadlineMs(BASE_MS, 1)).toBe(BASE_MS + OCR_PAGE_BUDGET_MS);
-    expect(scaledDeadlineMs(BASE_MS, SHARD_PAGES)).toBe(BASE_MS + SHARD_PAGES * OCR_PAGE_BUDGET_MS);
+    expect(scaledDeadlineMs(BASE_MS, 1)).toBe(ocrRequiredDeadlineMs(1, OCR_PAGE_BUDGET_MS));
+    expect(scaledDeadlineMs(BASE_MS, 1)).toBeGreaterThan(BASE_MS + OCR_PAGE_BUDGET_MS);
+    expect(scaledDeadlineMs(BASE_MS, SHARD_PAGES)).toBe(Math.max(BASE_MS + SHARD_PAGES * OCR_PAGE_BUDGET_MS, ocrRequiredDeadlineMs(SHARD_PAGES, OCR_PAGE_BUDGET_MS)));
   });
 
   it('grows by the page budget the job server works to when that is not the default', () => {
-    expect(scaledDeadlineMs(BASE_MS, SHARD_PAGES, 4 * OCR_PAGE_BUDGET_MS)).toBe(Math.min(MAX_JOB_DEADLINE_MS, BASE_MS + SHARD_PAGES * 4 * OCR_PAGE_BUDGET_MS));
+    const pageBudget = 4 * OCR_PAGE_BUDGET_MS;
+    expect(scaledDeadlineMs(BASE_MS, SHARD_PAGES, pageBudget)).toBe(
+      Math.min(MAX_JOB_DEADLINE_MS, Math.max(BASE_MS + SHARD_PAGES * pageBudget, ocrRequiredDeadlineMs(SHARD_PAGES, pageBudget)))
+    );
+  });
+
+  it('leaves a long OCR document its whole document budget below the regression corpus deadline cap', () => {
+    const pageBudget = 4 * OCR_PAGE_BUDGET_MS;
+    for (const pages of [38, 79]) {
+      const deadline = scaledDeadlineMs(BASE_MS, pages, pageBudget, 0, MAX_REGRESSION_JOB_DEADLINE_MS);
+      expect(deadline, `${pages} pages`).toBeLessThanOrEqual(MAX_REGRESSION_JOB_DEADLINE_MS);
+      expect(Math.floor(deadline * OCR_JOB_DEADLINE_SHARE), `${pages} pages`).toBeGreaterThanOrEqual(
+        Math.max((3 + pages) * pageBudget, 18 * pageBudget)
+      );
+    }
   });
 
   it('adds the page-loop budget for a PDF drawn page by page, 3 s for each page', () => {
@@ -549,6 +564,16 @@ describe('job deadline by size', () => {
     const holdMs = (TOLERATED_HUNG_JOBS * answerWindowMs(MAX_JOB_DEADLINE_MS)) / NIGHTLY_WORKERS;
     expect(holdMs).toBeLessThanOrEqual((minutes * 60_000) / 2);
     expect(answerWindowMs(MAX_JOB_DEADLINE_MS)).toBe(540_000);
+  });
+
+  it('keeps REGRESSION_TOLERATED_HUNG_JOBS hung at the regression deadline inside half of the 90-minute shard timeout', () => {
+    const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'regression-corpus.yml'), 'utf8');
+    const shard = workflow.slice(workflow.indexOf('\n  shard:'), workflow.indexOf('\n  gate:'));
+    const minutes = Number(/timeout-minutes:\s*(\d+)/.exec(shard)?.[1]);
+    expect(minutes * 60_000).toBe(REGRESSION_SHARD_TIMEOUT_MS);
+    const holdMs = (REGRESSION_TOLERATED_HUNG_JOBS * answerWindowMs(MAX_REGRESSION_JOB_DEADLINE_MS)) / NIGHTLY_WORKERS;
+    expect(holdMs).toBeLessThanOrEqual((minutes * 60_000) / 2);
+    expect(answerWindowMs(MAX_REGRESSION_JOB_DEADLINE_MS)).toBe(4_050_000);
   });
 
   it('gives each job server its share of the runner cores for per-page OCR concurrency, and at least one page', () => {

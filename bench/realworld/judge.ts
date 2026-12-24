@@ -11,7 +11,7 @@ import type { CorpusFile } from './manifest';
 import { ENCODED_RASTER_TARGETS } from '../../src/worker/native-route-formats';
 import { ocrPageCounts, type PdfOcrPageCounts } from './ocr-path';
 import type { Job } from './plan';
-import { JobPool, scaledDeadlineMs } from './pool';
+import { JobPool, MAX_JOB_DEADLINE_MS, scaledDeadlineMs } from './pool';
 import type { JobRecord } from './report';
 
 const FETCH_CONCURRENCY = 8;
@@ -22,6 +22,8 @@ export interface JudgeOptions {
   cacheDir: string;
   workers: number;
   deadlineMs: number;
+  /** Longest scaled deadline of a job (`MAX_JOB_DEADLINE_MS` when unset). */
+  maxDeadlineMs?: number;
   /** V8 heap cap of each job server, in MiB. */
   heapMb: number;
   env: NodeJS.ProcessEnv;
@@ -123,7 +125,13 @@ export async function judgeJobs(jobs: readonly Job[], options: JudgeOptions): Pr
             format: job.file.format,
             target: job.target,
             emptyInput: job.file.emptyInput === true,
-            deadlineMs: scaledDeadlineMs(options.deadlineMs, ocrPages, pool.ocrPageBudgetMs, pageLoopPages),
+            deadlineMs: scaledDeadlineMs(
+              options.deadlineMs,
+              ocrPages,
+              pool.ocrPageBudgetMs,
+              pageLoopPages,
+              options.maxDeadlineMs ?? MAX_JOB_DEADLINE_MS
+            ),
           };
         }),
         () => {

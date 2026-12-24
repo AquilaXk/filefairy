@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
+import { VITEST_ALIASES } from './vitest-aliases';
 
 export type MutantKind = 'equality' | 'boundary' | 'logical' | 'boolean';
 
@@ -217,6 +218,10 @@ function writeOverlayConfig(
         `  }],`,
       ]
     : [];
+  const aliasLines = VITEST_ALIASES.map(({ pattern, regex, target }) => {
+    const find = regex ? `new RegExp(${JSON.stringify(pattern)})` : JSON.stringify(pattern);
+    return `      { find: ${find}, replacement: path.resolve(ROOT, ${JSON.stringify(target)}) },`;
+  });
   const content = [
     `import fs from 'node:fs';`,
     `import path from 'node:path';`,
@@ -226,8 +231,7 @@ function writeOverlayConfig(
     ...pluginBlock,
     `  resolve: {`,
     `    alias: [`,
-    `      { find: /^@\\/lib\\/conversions$/, replacement: path.resolve(ROOT, 'src/lib/conversions/index.ts') },`,
-    `      { find: '@', replacement: path.resolve(ROOT, 'src') },`,
+    ...aliasLines,
     `    ],`,
     `    extensions: ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'],`,
     `  },`,

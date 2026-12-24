@@ -71,10 +71,22 @@ export function ocrPageBudgetMs(): number {
  * one-page document and passed as a page of a longer one.
  */
 export function ocrDocumentBudgetMs(pages: number, jobDeadlineMs?: number): number {
-  const pageBudget = ocrPageBudgetMs();
-  const total = Math.max((OCR_ALLOWANCE_PAGES + pages) * pageBudget, OCR_PAGE_GUARD_PAGES * pageBudget);
+  const total = ocrDocumentTotalBudgetMs(pages, ocrPageBudgetMs());
   if (jobDeadlineMs === undefined || !(jobDeadlineMs > 0)) return total;
   return Math.max(1, Math.min(total, Math.floor(jobDeadlineMs * OCR_JOB_DEADLINE_SHARE)));
+}
+
+function ocrDocumentTotalBudgetMs(pages: number, pageBudgetMs: number): number {
+  return Math.max((OCR_ALLOWANCE_PAGES + Math.max(0, pages)) * pageBudgetMs, OCR_PAGE_GUARD_PAGES * pageBudgetMs);
+}
+
+/**
+ * Smallest job deadline that leaves `pages` pages their whole document work budget after the share of the deadline
+ * reserved for writing the output (`OCR_JOB_DEADLINE_SHARE`). A harness deadline below it makes the converter's own
+ * work limit refuse a document that is still within its page budget.
+ */
+export function ocrRequiredDeadlineMs(pages: number, pageBudgetMs: number = ocrPageBudgetMs()): number {
+  return Math.ceil(ocrDocumentTotalBudgetMs(pages, pageBudgetMs) / OCR_JOB_DEADLINE_SHARE);
 }
 
 /**

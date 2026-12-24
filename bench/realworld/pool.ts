@@ -9,7 +9,7 @@ import type { JobReply, JobRequest } from './child';
 import { OCR_MAX_INFLIGHT_PAGES, OCR_PAGE_CONCURRENCY_ENV } from '../../src/lib/conversions/ocr-page-batch';
 import { ONNX_MAX_HELPER_THREADS, ONNX_OCR_THREADS_ENV } from '../../src/lib/conversions/ocr-onnx-helper';
 import { PAGE_LOOP_STAGE } from '../../src/lib/conversions/job-time';
-import { OCR_PAGE_BUDGET_ENV, ocrPageBudgetMs } from '../../src/lib/conversions/ocr-work-budget';
+import { OCR_PAGE_BUDGET_ENV, ocrPageBudgetMs, ocrRequiredDeadlineMs } from '../../src/lib/conversions/ocr-work-budget';
 import { availableCpus } from '../../src/lib/workers/available-cpus';
 import { PDF_PAGE_CONCURRENCY_ENV } from '../../src/worker/poppler-ppm';
 import { crashDetail, isTypedRefusal, type Verdict } from './verdict';
@@ -47,6 +47,10 @@ export const NIGHTLY_WORKERS = 3;
 /** Jobs that may hang at the longest deadline before they use up half of a shard's `timeout-minutes` (nightly.yml, job realworld). */
 export const TOLERATED_HUNG_JOBS = 10;
 const NIGHTLY_SHARD_TIMEOUT_MS = 60 * 60_000;
+/** The regression-corpus shard limit (regression-corpus.yml): 90 minutes for the full 24-shard weekly run. */
+export const REGRESSION_SHARD_TIMEOUT_MS = 90 * 60_000;
+/** Longer document deadlines tolerate fewer hung jobs inside half of the longer regression shard timeout. */
+export const REGRESSION_TOLERATED_HUNG_JOBS = 2;
 
 /**
  * Time a job may take to answer after the deadline the converter holds it to. The job server aborts the conversion 2 s before that deadline
@@ -66,23 +70,39 @@ export function answerWindowMs(deadlineMs: number, graceMs: number = ANSWER_GRAC
  * jobs hold it for TOLERATED_HUNG_JOBS x window / NIGHTLY_WORKERS, and that is kept to half of the shard timeout (30 min -> 9 min per job,
  * of which the answer grace is the last 10 s): a shard that is cancelled loses its report, and with it the hangs.
  */
-export const MAX_JOB_DEADLINE_MS = (NIGHTLY_SHARD_TIMEOUT_MS / 2 * NIGHTLY_WORKERS) / TOLERATED_HUNG_JOBS - ANSWER_GRACE_MS;
+function maxJobDeadlineMs(shardTimeoutMs: number, toleratedHungJobs: number): number {
+  return (shardTimeoutMs / 2 * NIGHTLY_WORKERS) / toleratedHungJobs - ANSWER_GRACE_MS;
+}
+
+export const MAX_JOB_DEADLINE_MS = maxJobDeadlineMs(NIGHTLY_SHARD_TIMEOUT_MS, TOLERATED_HUNG_JOBS);
+/**
+ * Longest deadline of a regression-corpus job: the OCR page budget of a long scan, up to the whole work budget the
+ * converter allows its pages, must fit below the 90-minute shard limit and half of that limit for
+ * `REGRESSION_TOLERATED_HUNG_JOBS` hung jobs.
+ */
+export const MAX_REGRESSION_JOB_DEADLINE_MS = maxJobDeadlineMs(REGRESSION_SHARD_TIMEOUT_MS, REGRESSION_TOLERATED_HUNG_JOBS);
 
 /**
  * The deadline of a job on a file whose converter budget grows with pages: the base deadline plus the OCR page budget
  * for `pages` pages that the converter reads by OCR, plus the page-loop stage budget (`PAGE_LOOP_STAGE.perPageMs`) for
- * `pageLoopPages` pages of a PDF re-encoded or drawn page by page. A long document that is still inside its converter
- * limits is therefore not reported as hung while the converter's own typed limits bound it; a file without either keeps
- * the base deadline. The sum is capped at `MAX_JOB_DEADLINE_MS`.
+ * `pageLoopPages` pages of a PDF re-encoded or drawn page by page, and never below the deadline the converter needs to
+ * give those pages their whole document work budget after its output-writing share (`ocrRequiredDeadlineMs`). A long
+ * document that is still inside its converter limits is therefore not reported as hung while the converter's own typed
+ * limits bound it; a file without either keeps the base deadline. The sum is capped at `maxDeadlineMs`.
  */
 export function scaledDeadlineMs(
   baseMs: number,
   pages: number,
   pageBudgetMs: number = ocrPageBudgetMs(),
-  pageLoopPages = 0
+  pageLoopPages = 0,
+  maxDeadlineMs: number = MAX_JOB_DEADLINE_MS
 ): number {
   const pageLoopMs = Math.max(0, pageLoopPages) * PAGE_LOOP_STAGE.perPageMs;
-  return Math.max(baseMs, Math.min(MAX_JOB_DEADLINE_MS, baseMs + pages * pageBudgetMs + pageLoopMs));
+  const ocrDeadlineMs =
+    pages > 0
+      ? Math.max(baseMs + pages * pageBudgetMs, ocrRequiredDeadlineMs(pages, pageBudgetMs))
+      : baseMs;
+  return Math.max(baseMs, Math.min(maxDeadlineMs, ocrDeadlineMs + pageLoopMs));
 }
 
 export function childOcrPageConcurrency(workers: number, cpus: number = availableCpus()): number {

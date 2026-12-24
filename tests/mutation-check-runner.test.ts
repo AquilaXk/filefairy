@@ -10,6 +10,7 @@ import {
   parseCliTargets,
   runMutationTarget,
 } from '../scripts/run-mutation-check';
+import { resolveVitestAliases, VITEST_ALIASES } from '../scripts/vitest-aliases';
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -60,6 +61,19 @@ describe('AST mutation runner (`scripts/run-mutation-check.ts`)', () => {
       }
       expect(target.minKillRate).toBeGreaterThanOrEqual(0.8);
       expect(target.minKillRate).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('aliases every workspace package in the Vitest config and the mutation overlay from one list', () => {
+    const packages = fs
+      .readdirSync(path.join(ROOT, 'packages'), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => (JSON.parse(fs.readFileSync(path.join(ROOT, 'packages', entry.name, 'package.json'), 'utf8')) as { name: string }).name);
+    expect(packages.length).toBeGreaterThan(0);
+    const aliases = resolveVitestAliases(ROOT);
+    for (const name of packages) {
+      expect(VITEST_ALIASES.some((alias) => alias.regex && new RegExp(alias.pattern).test(name)), name).toBe(true);
+      expect(aliases.some((alias) => alias.find instanceof RegExp && alias.find.test(name)), name).toBe(true);
     }
   });
 

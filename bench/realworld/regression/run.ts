@@ -20,6 +20,7 @@ import path from 'node:path';
 import { getAvailableTargetFormats } from '../../../src/lib/registry';
 import { ArgumentError, commit, EXIT_ERROR, EXIT_GATE, EXIT_PASS, flag, positiveInt, toolPath } from '../cli';
 import { judgeJobs } from '../judge';
+import { MAX_REGRESSION_JOB_DEADLINE_MS } from '../pool';
 import { shardJobs } from '../plan';
 import { REPORT_SCHEMA } from '../report';
 import { FAILED_BEFORE_PATH, mergeRegression, readFailedBefore, readPreviousResults, readRegressionShard, type RegressionShardReport, withRecordedFailures, writeFailedBefore } from './merge';
@@ -70,6 +71,7 @@ async function runShard(args: string[]): Promise<number> {
     cacheDir,
     workers,
     deadlineMs,
+    maxDeadlineMs: MAX_REGRESSION_JOB_DEADLINE_MS,
     heapMb: DEFAULT_HEAP_MB,
     env: { ...process.env, REALWORLD_PDFINFO: toolPath('pdfinfo'), REALWORLD_IDENTIFY: toolPath('identify') },
     batchFiles,

@@ -665,6 +665,8 @@ Security
 614. [Give the coverage job 25 minutes for the full workspace Sonar scan and use locale comparators in two sorts](#614-give-the-coverage-job-25-minutes-for-the-full-workspace-sonar-scan-and-use-locale-comparators-in-two-sorts)
 615. [Accept animated WebP probe samples from their RIFF animation header when an older ffprobe reports zero dimensions](#615-accept-animated-webp-probe-samples-from-their-riff-animation-header-when-an-older-ffprobe-reports-zero-dimensions)
 616. [Bound image library pipelines to the job deadline and lower the synchronous deadline default to 90 s below the edge timeout](#616-bound-image-library-pipelines-to-the-job-deadline-and-lower-the-synchronous-deadline-default-to-90-s-below-the-edge-timeout)
+617. [Share the Vitest module aliases with the security mutation overlay so the workspace packages resolve before mutation](#617-share-the-vitest-module-aliases-with-the-security-mutation-overlay-so-the-workspace-packages-resolve-before-mutation)
+618. [Give regression corpus OCR jobs the deadline their converter page budget requires inside the 90-minute shard hang bound](#618-give-regression-corpus-ocr-jobs-the-deadline-their-converter-page-budget-requires-inside-the-90-minute-shard-hang-bound)
 
 ---
 
@@ -17765,3 +17767,31 @@ Security
 - **Alternatives rejected**: Raising the edge timeout (outside the repository's control and different plans disagree); retrying `orf->psd` or relaxing the probe (hides the hang); leaving the application cap equal to the edge timeout (races continue); relying on the request abort alone (the JavaScript abort does not stop a blocking native libvips call).
 - **Verified by**: `tests/image-operation-deadline.test.ts` (deadline math, clamp bounds, async context propagation, default ceiling), `tests/job-deadline.test.ts`, `tests/job-deadline-sync-routes.test.ts` (default 90 s below the CDN first-byte timeout and 504 at the cap), `tests/oci-deploy.test.ts` (nginx read timeout above the sync cap), `tests/config-docs-drift.test.ts`, repeated local ORF to PSD conversions, and `npm run sdk:check` and `npm run check` on Node 24.
 - **Revisit when**: the edge timeout rises above 100 s for the production plan, the synchronous conversion cap needs to differ from the image timeout default, or the image pipeline timeout fires on legitimate conversions.
+
+---
+
+## 617. Share the Vitest module aliases with the security mutation overlay so the workspace packages resolve before mutation
+
+- **Status**: Implemented, decided 2026-12-24 (Nightly runs of 2026-12-22 to 2026-12-24 failed the security mutation step with "Baseline tests failed before mutation" for `src/lib/security/http-headers.ts` and `src/lib/security/own-page.ts`).
+- **Decision**:
+  1. **One alias list (`scripts/vitest-aliases.ts`)**: `vitest.config.ts` and the generated Vitest overlay configuration of `scripts/run-mutation-check.ts` both resolve their module aliases from `VITEST_ALIASES` / `resolveVitestAliases`, covering `@/lib/conversions`, `filefairy-archive`, `filefairy-format-signatures`, `filefairy-internal`, `filefairy-mcp`, `filefairy-subtitles` and `@`.
+  2. **Guard (`tests/mutation-check-runner.test.ts`)**: every workspace package under `packages/*/package.json` must have an alias in the shared list and resolve through it, so a new workspace package cannot be added to `vitest.config.ts` while missing from the mutation overlay.
+- **Why**: entry 605 moved the app's feature imports to npm workspace packages and added their aliases to `vitest.config.ts`, while the mutation runner kept its own two aliases and loaded its overlay configuration through Vite; the tests of the two security targets import app routes that now reach `filefairy-*` packages, whose `dist` is not built in the nightly mutation step, so their baseline subprocess failed to resolve the packages before any mutant ran.
+- **Trade-offs**: None; the mutation overlay resolves the same source modules as the normal Vitest configuration.
+- **Alternatives rejected**: Building all workspace packages in the nightly mutation step (the overlay still drifts from the project aliases, and the local mutation runs become dependent on build artifacts); adding `filefairy-*` aliases only to the overlay (two lists drift again on the next package).
+- **Verified by**: `tests/mutation-check-runner.test.ts`, and `npx --no-install tsx scripts/run-mutation-check.ts --target src/lib/security/own-page.ts` / `http-headers.ts` passing baseline and kill-rate floors.
+- **Revisit when**: the repository adopts a different module resolver or the mutation runner stops using a Vite overlay configuration.
+
+---
+
+## 618. Give regression corpus OCR jobs the deadline their converter page budget requires inside the 90-minute shard hang bound
+
+- **Status**: Implemented, decided 2026-12-24 (Regression corpus nightly run of 2026-12-24 on `28cce630` failed the gate with `gd-682517.pdf` 38 pages, `ok -> refused` by `OcrWorkLimitError` after 34 of 38 pages and 475,384 ms allowed, and `gd-993248.pdf` 79 pages after 74 of 79 pages and 476,882 ms allowed; both converted in the previous full baseline).
+- **Decision**:
+  1. **Deadline for the converter's OCR budget (`ocrRequiredDeadlineMs` in `src/lib/conversions/ocr-work-budget.ts`, `scaledDeadlineMs` in `bench/realworld/pool.ts`)**: the judge scales an OCR job's deadline to at least the document's whole work budget divided by `OCR_JOB_DEADLINE_SHARE`, so the converter's 90% output share no longer clips the 10 s/page budget (including the three-page allowance and the `OCR_PAGE_GUARD_PAGES` floor). The page budget term remains in the maximum.
+  2. **Regression corpus cap (`MAX_REGRESSION_JOB_DEADLINE_MS`, `REGRESSION_SHARD_TIMEOUT_MS`, `REGRESSION_TOLERATED_HUNG_JOBS`, `JudgeOptions.maxDeadlineMs`)**: the regression corpus runner derives its own maximum job deadline from its 90-minute shard limit (`regression-corpus.yml`), tolerating two hung jobs inside half of that limit; that cap is 4,040 s (67 min 20 s) and covers a 79-page OCR document at the corpus page budget of 40 s/page (3,644 s required). The nightly real-world job keeps its 60-minute limit, 10 hung jobs and 530 s cap unchanged.
+- **Why**: `MAX_JOB_DEADLINE_MS` was calculated from the 60-minute nightly real-world shard and capped every OCR job at 530 s, which the converter then took 90% of (about 477 s); the two long scans read 34 of 38 and 74 of 79 pages within that cap and were refused before finishing even though their converter page budget allowed 40 s each. The 4,040 s regression cap keeps the hang-tolerance property for its 90-minute shard, and the conversion and OCR work limits themselves are unchanged; the harness deadline now matches the converter's own work limit.
+- **Trade-offs**: On the regression corpus a single legitimate long OCR document may now run up to 67 minutes of its 90-minute shard, and the shard tolerates two hung jobs at that deadline instead of ten at 530 s; a third hung job can outlive the shard limit and lose the shard report, while the shorter real-world nightly keeps its existing 530 s / 10-job bound.
+- **Alternatives rejected**: Raising the OCR page budget or removing the 90% output share (changes the production refusal contract and risks unwritable results); marking the two files as known failures or lowering the regression gate (hides a valid conversion); lifting the 60-minute real-world shard limit (outside the corpus work and changes the nightly job contract).
+- **Verified by**: `tests/realworld-corpus.test.ts` (OCR deadline covers the full document budget for 38 and 79 pages below the regression cap, the 1-page deadline honours the guard floor, both hang-tolerance inequalities match their workflow `timeout-minutes`), plus local conversion checks and `npm run check`.
+- **Revisit when**: a regression corpus OCR document legitimately needs more than 67 minutes, a shard loses its report to hung jobs at the longer deadline, or the converter's page budget changes.
