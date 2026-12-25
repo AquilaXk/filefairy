@@ -92,6 +92,8 @@ const BOOKMARK_NAME_LIMIT = 40;
 const MONOSPACE_FONT = 'Courier New';
 /** Picture types Word holds natively; any other is redrawn as PNG. */
 const WORD_IMAGE_FORMATS: ReadonlySet<ImageFormat> = new Set(['jpeg', 'png', 'gif', 'bmp', 'tiff']);
+/** Picture formats that are already compressed and should be stored without re-deflating in the DOCX ZIP. */
+const PRECOMPRESSED_MEDIA_FORMATS: ReadonlySet<ImageFormat> = new Set(['jpeg', 'png', 'gif']);
 const MEDIA_EXTENSION: Readonly<Record<ImageFormat, string>> = { jpeg: 'jpeg', png: 'png', gif: 'gif', bmp: 'bmp', tiff: 'tiff', svg: 'png' };
 const NS_WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -160,8 +162,10 @@ class PackageState {
     return types;
   }
 
-  writeMedia(add: (name: string, data: Uint8Array) => void): void {
-    for (const media of this.media.values()) add(`word/${media.path}`, media.data);
+  writeMedia(add: (name: string, data: Uint8Array, compression?: 'STORE' | 'DEFLATE') => void): void {
+    for (const media of this.media.values()) {
+      add(`word/${media.path}`, media.data, PRECOMPRESSED_MEDIA_FORMATS.has(media.format) ? 'STORE' : undefined);
+    }
     for (const [path, data] of this.metafiles) add(`word/${path}`, data);
   }
 
@@ -1177,8 +1181,8 @@ function assembleDocxArchive(params: {
   const hasCore = Boolean(title || model.author || language);
 
   const zip = new ZipArchive();
-  const add = (name: string, data: string | Uint8Array): void => {
-    zip.file(name, data, { createFolders: false });
+  const add = (name: string, data: string | Uint8Array, compression?: 'STORE' | 'DEFLATE'): void => {
+    zip.file(name, data, compression ? { createFolders: false, compression } : { createFolders: false });
   };
   add(
     '[Content_Types].xml',

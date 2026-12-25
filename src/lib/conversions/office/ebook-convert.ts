@@ -1,5 +1,6 @@
 import { ConversionFailedError, ConversionOptions, ConversionResult, UnsupportedTargetError } from '../../types';
 import { OcrWorkLimitError } from '../ocr-work-budget';
+import { decodeTextInput } from '../text-input';
 import { readEpubModel } from '../source-model';
 import { documentToDocx } from '../document-model/docx';
 import { decodeXmlBytes } from '../package-access';
@@ -211,7 +212,7 @@ export async function convertMobiSource(
   }
 
   // A MOBI, AZW or AZW3 book is read from its PalmDB records; callers that already hold the text pass it with the source `txt`.
-  const fullText = src === 'txt' ? inputBuffer.toString('utf-8').trim() : readMobiText(inputBuffer);
+  const fullText = src === 'txt' ? decodeTextInput(inputBuffer).trim() : readMobiText(inputBuffer);
   if (fullText === '') throw new ConversionFailedError(`There is no text to write as .${tgt}.`);
 
   if (tgt === 'txt') {

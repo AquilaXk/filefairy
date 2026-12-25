@@ -81,8 +81,8 @@ const RECYCLE_AFTER_JOBS = 100;
 const REPLACEMENT_LEAD_JOBS = 20;
 /** A thread whose replacement is still starting at RECYCLE_AFTER_JOBS reads on, but never beyond this many documents. */
 const RECYCLE_LIMIT_JOBS = 2 * RECYCLE_AFTER_JOBS;
-/** A thread idle this long is stopped. */
-const IDLE_MS = 15_000;
+/** A thread idle this long is stopped (aligned with helper-process and edge-ocr warm retention). */
+const IDLE_MS = 60_000;
 /**
  * Jobs that may wait for a thread. Every thread is busy when a job waits, so a queue that grows is a service that is behind; a job past
  * this many is refused at once with an unavailable engine (503), which a caller or a queue worker retries, instead of holding its document.

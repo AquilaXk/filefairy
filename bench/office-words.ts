@@ -173,17 +173,39 @@ export function rtfText(source: Buffer): string {
   return out.join('');
 }
 
+const UTF16LE_BOM = [0xff, 0xfe] as const;
+const UTF16BE_BOM = [0xfe, 0xff] as const;
+
+/**
+ * Decodes Unicode text bytes with WHATWG Encoding BOM precedence: UTF-16LE (`FF FE`),
+ * UTF-16BE (`FE FF`), and UTF-8 (including optional `EF BB BF` BOM). Uses non-fatal decoding
+ * so truncated odd-length UTF-16 or unpaired surrogates never crash benchmark scoring.
+ */
+export function decodeTextBuffer(source: Uint8Array): string {
+  if (source.length >= 2 && source[0] === UTF16LE_BOM[0] && source[1] === UTF16LE_BOM[1]) {
+    return new TextDecoder('utf-16le').decode(source);
+  }
+  if (source.length >= 2 && source[0] === UTF16BE_BOM[0] && source[1] === UTF16BE_BOM[1]) {
+    return new TextDecoder('utf-16be').decode(source);
+  }
+  return new TextDecoder('utf-8').decode(source);
+}
+
+/** The text of a plain text document, decoded according to its byte order mark or as UTF-8. */
+export function plainText(source: Buffer): string {
+  return decodeTextBuffer(source);
+}
+
 /** The text of an HTML document: scripts, styles and the head are not text. */
 export function htmlText(source: Buffer): string {
-  const markup = source.toString('utf8');
+  const markup = decodeTextBuffer(source);
   const body = markup.replaceAll(/<(?:script|style|head|noscript)\b[\s\S]*?<\/(?:script|style|head|noscript)>/gi, ' ').replaceAll(/<!--[\s\S]*?-->/g, ' ');
   return stripTags(body);
 }
 
 /** The text of a Markdown document: link targets, image paths and code fences' markers are not text. */
 export function markdownText(source: Buffer): string {
-  return source
-    .toString('utf8')
+  return decodeTextBuffer(source)
     .replaceAll(/```[a-z]*\n?/gi, ' ')
     .replaceAll(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replaceAll(/<[^>]+>/g, ' ')
@@ -208,5 +230,6 @@ export async function sourceText(format: string, file: string, readers: TextRead
   if (format === 'rtf') return rtfText(bytes);
   if (format === 'html') return htmlText(bytes);
   if (format === 'md') return markdownText(bytes);
+  if (format === 'txt' || format === 'csv') return plainText(bytes);
   throw new OutputIntegrityError(`no reader of the text of a ${format} document`);
 }

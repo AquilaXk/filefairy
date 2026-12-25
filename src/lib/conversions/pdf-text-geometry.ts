@@ -106,6 +106,12 @@ interface Viewport {
   convertToViewportPoint(x: number, y: number): [number, number];
 }
 
+interface RawPdfJsViewport {
+  width: number;
+  height: number;
+  convertToViewportPoint(x: number, y: number): number[];
+}
+
 interface Point {
   x: number;
   y: number;
@@ -720,12 +726,26 @@ interface PdfJsPage {
   cleanup(): boolean;
 }
 
+interface RawPdfJsPage extends Omit<PdfJsPage, 'getViewport'> {
+  getViewport(options: { scale: number }): RawPdfJsViewport;
+}
+
 /** The page with its operator list read at most once, by whichever reader asks first; `operatorListRead` gives it afterwards, or null. */
-function readOnce(page: PdfJsPage): PdfJsPage & { operatorListRead(): Promise<OperatorList> | null } {
+function readOnce(page: RawPdfJsPage): PdfJsPage & { operatorListRead(): Promise<OperatorList> | null } {
   let list: Promise<OperatorList> | null = null;
   return {
     view: page.view, commonObjs: page.commonObjs, objs: page.objs,
-    getViewport: (options) => page.getViewport(options),
+    getViewport: (options) => {
+      const vp = page.getViewport(options);
+      return {
+        width: vp.width,
+        height: vp.height,
+        convertToViewportPoint: (x: number, y: number): [number, number] => {
+          const [vx, vy] = vp.convertToViewportPoint(x, y);
+          return [vx, vy];
+        },
+      };
+    },
     getTextContent: (options) => page.getTextContent(options),
     getAnnotations: (options) => page.getAnnotations(options),
     getOperatorList: () => (list ??= page.getOperatorList()),
@@ -736,7 +756,7 @@ function readOnce(page: PdfJsPage): PdfJsPage & { operatorListRead(): Promise<Op
 
 interface PdfJsDocument {
   numPages: number;
-  getPage(pageNumber: number): Promise<PdfJsPage>;
+  getPage(pageNumber: number): Promise<RawPdfJsPage>;
 }
 
 interface PdfJsLoadingTask {
@@ -751,6 +771,15 @@ interface PdfJs {
 }
 
 let warnedNoGlyphs = false;
+let cachedPdfJs: PdfJs | undefined;
+
+async function loadPdfJs(): Promise<PdfJs> {
+  if (cachedPdfJs === undefined) {
+    const mod: PdfJs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    cachedPdfJs = mod;
+  }
+  return cachedPdfJs;
+}
 
 /** Refuses a page with more items, or more text, than the limits allow, before any glyph or per-character data is built. */
 function checkPageLimits(content: PageContent, pageNumber: number): void {
@@ -953,9 +982,14 @@ export async function analyzePdfPagesInProcess(pdfBuffer: Buffer | Uint8Array, j
     const bytes = Buffer.from(pdfBuffer.buffer, pdfBuffer.byteOffset, pdfBuffer.byteLength);
     const readable = pdfjsReadableBytes(bytes, { content: contentWanted, pictures: job.images === true });
     await installAdobeCmyk();
-    const pdfjs = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as unknown as PdfJs;
+    const pdfjs = await loadPdfJs();
+    // Reuse a freshly built incremental-update buffer directly when it owns its entire ArrayBuffer; otherwise copy for pdf.js.
+    const pdfjsData =
+      readable !== bytes && readable.byteOffset === 0 && readable.byteLength === readable.buffer.byteLength
+        ? new Uint8Array(readable.buffer, 0, readable.byteLength)
+        : new Uint8Array(readable);
     task = pdfjs.getDocument({
-      data: new Uint8Array(readable),
+      data: pdfjsData,
       useSystemFonts: true,
       disableFontFace: true,
       // The fonts keep their encoding and ToUnicode data, so a glyph pdfjs cannot map can be read from its glyph name.
@@ -982,7 +1016,7 @@ export async function analyzePdfPagesInProcess(pdfBuffer: Buffer | Uint8Array, j
       explicit,
       result,
       fonts,
-      images: job.images === true ? new ImageExtractor(new Uint8Array(pdfBuffer)) : null,
+      images: job.images === true ? new ImageExtractor(bytes) : null,
     });
     result.fonts = fonts.fonts;
     return result;

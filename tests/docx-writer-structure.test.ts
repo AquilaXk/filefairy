@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { convertFile } from '../src/lib/conversions';
+import { readZipDirectory } from '../src/lib/conversions/archive-zip-reader';
 import { readDocxModel } from '../src/lib/conversions/docx-model';
 import { documentToDocx } from '../src/lib/conversions/document-model/docx';
 import { documentToEpub } from '../src/lib/conversions/document-model/epub';
@@ -231,6 +232,20 @@ describe('limits', () => {
     const zip = await JSZip.loadAsync(await documentToEpub(model, { title: 'x' }));
     const nav = await zipEntryText(zip, 'OEBPS/nav.xhtml');
     expect(xpathCount(nav, "//*[local-name()='a']")).toBe(6);
+  });
+
+  it('stores pre-compressed raster media uncompressed while deflating XML parts', async () => {
+    const context = new DocumentContext();
+    const pngId = context.addImage(Buffer.from(PNG_1X1, 'base64'), 'png');
+    const model = assembleDocument({
+      sections: [{ columns: 1, blocks: [{ type: 'paragraph', runs: [imageRun({ imageId: pngId, alt: 'dot' })], rtl: false, align: 'left' }] }],
+      context,
+    });
+    const docx = await documentToDocx(model, { title: 'media-store' });
+    const dir = readZipDirectory(docx, { MAX_FILES: 100 });
+    const byName = new Map(dir.entries.map((entry) => [entry.name, entry]));
+    expect(byName.get('word/media/image1.png')?.method).toBe(0);
+    expect(byName.get('word/document.xml')?.method).toBe(8);
   });
 });
 
