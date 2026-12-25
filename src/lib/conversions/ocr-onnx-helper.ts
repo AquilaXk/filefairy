@@ -419,6 +419,22 @@ interface Waiting {
   reject(error: unknown): void;
 }
 
+function hasUnref(stream: unknown): stream is { unref(): void } {
+  return typeof stream === 'object' && stream !== null && 'unref' in stream && typeof stream.unref === 'function';
+}
+
+function hasRef(stream: unknown): stream is { ref(): void } {
+  return typeof stream === 'object' && stream !== null && 'ref' in stream && typeof stream.ref === 'function';
+}
+
+function unrefStream(stream: unknown): void {
+  if (hasUnref(stream)) stream.unref();
+}
+
+function refStream(stream: unknown): void {
+  if (hasRef(stream)) stream.ref();
+}
+
 /** One running helper: boots (loads the models), then reads one page at a time. */
 class OnnxHelper {
   private readonly process: ChildProcess;
@@ -497,16 +513,16 @@ class OnnxHelper {
   /** While a page is being read the helper keeps this process alive; idle, it does not. */
   private unref(): void {
     this.process.unref();
-    (this.process.stdout as unknown as { unref?: () => void } | null)?.unref?.();
-    (this.process.stdin as unknown as { unref?: () => void } | null)?.unref?.();
-    (this.process.stderr as unknown as { unref?: () => void } | null)?.unref?.();
+    unrefStream(this.process.stdout);
+    unrefStream(this.process.stdin);
+    unrefStream(this.process.stderr);
   }
 
   private ref(): void {
     this.process.ref();
-    (this.process.stdout as unknown as { ref?: () => void } | null)?.ref?.();
-    (this.process.stdin as unknown as { ref?: () => void } | null)?.ref?.();
-    (this.process.stderr as unknown as { ref?: () => void } | null)?.ref?.();
+    refStream(this.process.stdout);
+    refStream(this.process.stdin);
+    refStream(this.process.stderr);
   }
 
   /** Resolves true when the helper said it is ready, false when it ended first. */

@@ -397,8 +397,19 @@ export function knotSpan(knots: number[], degree: number, count: number, t: numb
   return degree;
 }
 
+interface NurbsCurveContext {
+  degree: number;
+  knots: number[];
+  control: Point[];
+  weights: number[];
+  basis: Float64Array;
+  left: Float64Array;
+  right: Float64Array;
+}
+
 /** A point of a NURBS curve (The NURBS Book, A4.1 over the basis of A2.2). */
-function nurbsPoint(degree: number, knots: number[], control: Point[], weights: number[], t: number, basis: Float64Array, left: Float64Array, right: Float64Array): Point {
+function nurbsPoint(ctx: NurbsCurveContext, t: number): Point {
+  const { degree, knots, control, weights, basis, left, right } = ctx;
   const span = knotSpan(knots, degree, control.length, t);
   // The three work arrays are reused between points: the recurrence writes every value it later reads.
   basis[0] = 1;
@@ -469,11 +480,17 @@ function sampleSpline(record: GroupRecord): Point[] {
   const steps = Math.min(MAX_SAMPLED_POINTS_PER_CURVE, spans * SPLINE_SAMPLES_PER_SPAN);
   const from = knots[degree];
   const to = knots[control.length];
-  const basis = new Float64Array(degree + 1);
-  const left = new Float64Array(degree + 1);
-  const right = new Float64Array(degree + 1);
+  const nurbsCtx: NurbsCurveContext = {
+    degree,
+    knots,
+    control,
+    weights,
+    basis: new Float64Array(degree + 1),
+    left: new Float64Array(degree + 1),
+    right: new Float64Array(degree + 1),
+  };
   const points: Point[] = new Array<Point>(steps + 1);
-  for (let i = 0; i <= steps; i++) points[i] = nurbsPoint(degree, knots, control, weights, from + ((to - from) * i) / steps, basis, left, right);
+  for (let i = 0; i <= steps; i++) points[i] = nurbsPoint(nurbsCtx, from + ((to - from) * i) / steps);
   return points;
 }
 

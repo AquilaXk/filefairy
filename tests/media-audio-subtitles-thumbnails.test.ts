@@ -435,7 +435,7 @@ describe('WP-44b: Media Audio Controls, ITU-R BS.775 Downmixing & Subtitles & Th
           at: ['00:00:01.000', '00:00:05.000'],
           format: 'jpg',
         },
-      }, null, '00:00:05.000');
+      }, null, { overrideTimestamp: '00:00:05.000' });
 
       const ssIdx = args.indexOf('-ss');
       expect(args[ssIdx + 1]).toBe('00:00:05.000');

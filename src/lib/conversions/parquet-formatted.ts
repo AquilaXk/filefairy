@@ -282,7 +282,10 @@ function formatDataPage(
   } else if (header.encoding === Encoding.PLAIN) {
     present = formatPlainValues(body, pos, leaf, nonNull, formatter);
   } else {
-    present = formatDecodedValues(decodeEncodedValues(body, pos, nonNull, header.encoding, leaf, null, budget), formatter);
+    present = formatDecodedValues(
+      decodeEncodedValues({ page: body, pos, nonNull, encoding: header.encoding, leaf, dictionary: null, budget }),
+      formatter
+    );
     charged = false;
   }
   const cells = presence.levels !== null && nonNull !== count ? placeNulls(present, presence.levels, count, formatter.nullCell) : present;

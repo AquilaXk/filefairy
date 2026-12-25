@@ -109,17 +109,19 @@ interface RowWindow {
   dynamicRange: number;
 }
 
+/** Reused per-image thresholding context (mutated once per row, zero per-row allocation). */
 interface ClippedSpanContext {
   readonly gray: Uint8Array;
   readonly out: Uint8Array;
+  readonly width: number;
   readonly ring: IntegralRing;
   readonly window: RowWindow;
-  readonly base: number;
-  readonly topSlot: number;
-  readonly bottomSlot: number;
-  readonly rows: number;
   readonly oneMinusK: number;
   readonly kOverDynamicRange: number;
+  base: number;
+  topSlot: number;
+  bottomSlot: number;
+  rows: number;
 }
 
 function thresholdClippedSpan(ctx: ClippedSpanContext, startX: number, endX: number): void {
@@ -143,33 +145,31 @@ function thresholdClippedSpan(ctx: ClippedSpanContext, startX: number, endX: num
 
 /** Thresholds image row `y` from the window between integral rows `top` and `bottom`. */
 function thresholdRow(
-  gray: Uint8Array,
-  out: Uint8Array,
-  width: number,
+  ctx: ClippedSpanContext,
   y: number,
-  ring: IntegralRing,
   top: number,
-  bottom: number,
-  window: RowWindow
+  bottom: number
 ): void {
+  const { gray, out, width, ring, window, oneMinusK, kOverDynamicRange } = ctx;
   const { sum, sumSquares, stride } = ring;
-  const { half, k, dynamicRange } = window;
+  const { half } = window;
   const topSlot = (top % ring.rows) * stride;
   const bottomSlot = (bottom % ring.rows) * stride;
   const rows = bottom - top;
   const base = y * width;
-  const oneMinusK = 1 - k;
-  const kOverDynamicRange = k / dynamicRange;
-  const spanCtx: ClippedSpanContext = { gray, out, ring, window, base, topSlot, bottomSlot, rows, oneMinusK, kOverDynamicRange };
+  ctx.base = base;
+  ctx.topSlot = topSlot;
+  ctx.bottomSlot = bottomSlot;
+  ctx.rows = rows;
 
   if (width <= 2 * half) {
-    thresholdClippedSpan(spanCtx, 0, width);
+    thresholdClippedSpan(ctx, 0, width);
     return;
   }
 
   const interiorStart = half;
   const interiorEnd = width - half;
-  thresholdClippedSpan(spanCtx, 0, interiorStart);
+  thresholdClippedSpan(ctx, 0, interiorStart);
 
   const fullWindowWidth = 2 * half + 1;
   const invArea = 1 / (rows * fullWindowWidth);
@@ -189,7 +189,7 @@ function thresholdRow(
     out[base + x] = gray[base + x] <= threshold ? SAUVOLA_INK : SAUVOLA_PAPER;
   }
 
-  thresholdClippedSpan(spanCtx, interiorEnd, width);
+  thresholdClippedSpan(ctx, interiorEnd, width);
 }
 
 /**
@@ -226,6 +226,19 @@ export async function sauvolaBinarize(
     window.right[x] = Math.min(width, x + half + 1);
   }
   const out = new Uint8Array(width * height);
+  const rowCtx: ClippedSpanContext = {
+    gray,
+    out,
+    width,
+    ring,
+    window,
+    oneMinusK: 1 - k,
+    kOverDynamicRange: k / dynamicRange,
+    base: 0,
+    topSlot: 0,
+    bottomSlot: 0,
+    rows: 0,
+  };
 
   let built = 0;
   let pending = 0;
@@ -240,7 +253,7 @@ export async function sauvolaBinarize(
         await yieldToEventLoop();
       }
     }
-    thresholdRow(gray, out, width, y, ring, top, bottom, window);
+    thresholdRow(rowCtx, y, top, bottom);
     pending += width;
     if (pending >= yieldEvery && y + 1 < height) {
       pending = 0;

@@ -87,12 +87,18 @@ function glyphCodePoints(piece: LayoutPiece): number[][] {
   });
 }
 
-interface PdfkitEmbeddedFontSource {
-  getGlyph(id: number): { advanceWidth: number };
+type PdfkitDocumentWithInternals = PDFKit.PDFDocument & Partial<PdfkitDocumentInternals>;
+
+function getDocumentInternals(doc: PDFKit.PDFDocument): PdfkitDocumentInternals {
+  const candidate: PdfkitDocumentWithInternals = doc;
+  if (!candidate._font || typeof candidate._fontSize !== 'number') {
+    throw new Error('pdfkit document internals (_font, _fontSize) are unavailable');
+  }
+  return { _font: candidate._font, _fontSize: candidate._fontSize };
 }
 
 function toPdfkitRun(piece: LayoutPiece): PdfkitRun {
-  const font = piece.face.font as unknown as PdfkitEmbeddedFontSource;
+  const font = piece.face.font;
   const scale = PDF_THOUSANDTHS_PER_EM / piece.unitsPerEm;
   const codePoints = glyphCodePoints(piece);
   const glyphs: PdfkitGlyph[] = [];
@@ -143,10 +149,10 @@ export class ShapedTextDrawer {
   /** Draws one piece with its left edge at x and its baseline at `baseline` (page coordinates, y down). */
   drawPiece(piece: LayoutPiece, x: number, baseline: number, options: DrawOptions): void {
     this.useFace(piece.face);
-    const internals = this.doc as unknown as PdfkitDocumentInternals;
+    const internals = getDocumentInternals(this.doc);
     const font = internals._font;
     const state = installLayout(font);
-    const ascent = (piece.face.font as unknown as { ascent: number }).ascent;
+    const ascent = piece.face.font.ascent;
     const top = baseline - (ascent * internals._fontSize) / piece.unitsPerEm;
     state.pending = { text: piece.text, run: toPdfkitRun(piece) };
     const actualText = needsActualText(piece);
@@ -175,7 +181,7 @@ export class ShapedTextDrawer {
       this.drawPiece(piece, x, baseline, options);
       x += piece.width;
     }
-    const fontSize = (this.doc as unknown as PdfkitDocumentInternals)._fontSize;
+    const { _fontSize: fontSize } = getDocumentInternals(this.doc);
     for (const jump of line.jumps ?? []) {
       linkToDestination(this.doc, { x: left + line.x + jump.x, y: top, width: jump.width, height: line.ascent + line.descent }, jump.name, fontSize);
     }

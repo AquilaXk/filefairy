@@ -236,7 +236,7 @@ describe('palette mapping through the colour memo', () => {
     const random = lcg(14);
     const walk = colours.flatMap((c) => [c, [Math.min(255, c[0] + 2), c[1], c[2]], [c[0], Math.max(0, c[1] - 3), c[2]], c]);
     const picture = [...walk, ...walk.slice(0, 2000).map((c) => (random() < 0.5 ? c : [c[0], c[1], Math.min(255, c[2] + 1)]))];
-    const indices = mapToPalette(raster(picture), picture.length, 1, Uint8Array.from(palette.flat()), palette.length, 'none', -1, TOLERANCE);
+    const indices = mapToPalette(raster(picture), picture.length, 1, Uint8Array.from(palette.flat()), palette.length, { dither: 'none', transparentIndex: -1, runTolerance: TOLERANCE });
 
     it('keeps the previous pixel\'s colour when it is within (1 + tolerance) of the distance to the nearest, and maps to a nearest otherwise', () => {
       const factor2 = (1 + TOLERANCE) ** 2;

@@ -486,16 +486,19 @@ interface UncompressedTextPage {
   statistics: ChunkStatistics;
 }
 
-function encodeTextColumnChunk(
-  chunk: CellChunk,
-  width: number,
-  column: number,
-  schema: ColumnSchema,
-  fileOffset: number,
-  options: ResolvedOptions,
-  scratch: GroupScratch,
-  sink: ByteSink
-): EncodedChunk {
+interface EncodeTextColumnChunkParams {
+  chunk: CellChunk;
+  width: number;
+  column: number;
+  schema: ColumnSchema;
+  fileOffset: number;
+  options: ResolvedOptions;
+  scratch: GroupScratch;
+  sink: ByteSink;
+}
+
+function encodeTextColumnChunk(params: EncodeTextColumnChunkParams): EncodedChunk {
+  const { chunk, width, column, schema, fileOffset, options, scratch, sink } = params;
   const { data, rows, starts, lengths } = chunk;
   let plainBytes = rows * BYTE_ARRAY_LENGTH_PREFIX_BYTES;
   for (let r = 0, cell = column; r < rows; r++, cell += width) {
@@ -634,7 +637,16 @@ export function encodeParquetFromScanner(scanner: DelimitedByteScanner, options:
       const scratch = scratchFor(chunk.rows);
       const group: EncodedRowGroup = { chunks: [], numRows: chunk.rows, startOffset: offset, totalUncompressed: 0, totalCompressed: 0 };
       for (let column = 0; column < width; column++) {
-        const encoded = encodeTextColumnChunk(chunk, width, column, schemas[column], offset, resolved, scratch, pageSink);
+        const encoded = encodeTextColumnChunk({
+          chunk,
+          width,
+          column,
+          schema: schemas[column],
+          fileOffset: offset,
+          options: resolved,
+          scratch,
+          sink: pageSink,
+        });
         for (const part of encoded.parts) {
           body.push(part);
           offset += part.length;

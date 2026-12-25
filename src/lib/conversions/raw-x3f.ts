@@ -403,7 +403,7 @@ export function decodeTrueLayers(file: Buffer, image: X3fImageSection, maxPixels
   const header = readTrueHeader(file, image.offset + IMAGE_HEADER_BYTES, image.offset + image.length, false);
   const planes: LayerPlane[] = header.ranges.map((range, layer) => {
     checkPlaneCapacity(range, width, height, layer);
-    return decodeTruePlane(file, range.start, range.end, width, height, header.seeds[layer], header.lookup);
+    return decodeTruePlane({ file, start: range.start, end: range.end, width, height, seed: header.seeds[layer], lookup: header.lookup });
   });
   return { width, height, planes, dims: fullResolutionDims(width, height) };
 }
@@ -639,7 +639,15 @@ export function decodeQuattroLayers(file: Buffer, image: X3fImageSection): Foveo
   const header = readTrueHeader(file, dimsAt + QUATTRO_DIMENSION_BYTES, image.offset + image.length, true);
   const planes = header.ranges.map((range, layer) => {
     checkPlaneCapacity(range, dims[layer].columns, dims[layer].rows, layer);
-    return decodeTruePlane(file, range.start, range.end, dims[layer].columns, dims[layer].rows, header.seeds[layer], header.lookup);
+    return decodeTruePlane({
+      file,
+      start: range.start,
+      end: range.end,
+      width: dims[layer].columns,
+      height: dims[layer].rows,
+      seed: header.seeds[layer],
+      lookup: header.lookup,
+    });
   });
   return { width: top.columns, height: top.rows, planes, dims };
 }
@@ -729,15 +737,18 @@ class LayerRowReader {
   }
 }
 
-function decodeTruePlane(
-  file: Buffer,
-  start: number,
-  end: number,
-  width: number,
-  height: number,
-  seed: number,
-  lookup: HuffmanLookup
-): Uint16Array {
+interface DecodeTruePlaneParams {
+  file: Buffer;
+  start: number;
+  end: number;
+  width: number;
+  height: number;
+  seed: number;
+  lookup: HuffmanLookup;
+}
+
+function decodeTruePlane(params: DecodeTruePlaneParams): Uint16Array {
+  const { file, start, end, width, height, seed, lookup } = params;
   const reader = new BitReader(file, start, end);
   const entries = lookup.entries;
   const plane = new Uint16Array(width * height);
@@ -813,7 +824,9 @@ export function decodeCamfBytes(file: Buffer, section: X3fSection): Buffer {
   const dataStart = section.offset + CAMF_HEADER_BYTES;
   const dataEnd = section.offset + section.length;
   if (type === CAMF_TYPE_XOR) return decodeCamfXor(file.subarray(dataStart, dataEnd), fourth);
-  if (type === CAMF_TYPE_BLOCK_HUFFMAN) return decodeCamfBlocks(file, dataStart, dataEnd, first, second, third, fourth);
+  if (type === CAMF_TYPE_BLOCK_HUFFMAN) {
+    return decodeCamfBlocks({ file, start: dataStart, end: dataEnd, decodedSize: first, bias: second, blockSize: third, blockCount: fourth });
+  }
   if (type === CAMF_TYPE_BYTE_HUFFMAN) return decodeCamfBytesHuffman(file, dataStart, dataEnd, first, second);
   throw new RawDecodeError(`Sigma X3F CAMF encoding ${type} is not supported`, true);
 }
@@ -846,8 +859,19 @@ function assertCamfSize(decodedSize: number, streamBytes: number, bytesPerValue:
   }
 }
 
+interface DecodeCamfBlocksParams {
+  file: Buffer;
+  start: number;
+  end: number;
+  decodedSize: number;
+  bias: number;
+  blockSize: number;
+  blockCount: number;
+}
+
 /** CAMF type 4: 12-bit values packed two per three bytes, coded like the sensor planes in blocks. */
-function decodeCamfBlocks(file: Buffer, start: number, end: number, decodedSize: number, bias: number, blockSize: number, blockCount: number): Buffer {
+function decodeCamfBlocks(params: DecodeCamfBlocksParams): Buffer {
+  const { file, start, end, decodedSize, bias, blockSize, blockCount } = params;
   const { lookup, next } = readHuffmanTable(file, start, Math.min(end, start + CAMF_TABLE_AREA_BYTES));
   if (next > start + CAMF_TABLE_AREA_BYTES) throw fail('the CAMF Huffman table overruns its area');
   const streamStart = start + CAMF_STREAM_OFFSET;

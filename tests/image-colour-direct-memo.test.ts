@@ -142,14 +142,14 @@ describe('palette mapping through the direct colour memo', () => {
 
   it.each([0, 0.25])('maps a raster of the direct memo\'s size to the same indices as the hashed memo does (run tolerance %f)', async (tolerance) => {
     const pixels = picture(DIRECT_MEMO_MIN_PIXELS, 3);
-    const withDirect = mapToPalette(pixels, DIRECT_MEMO_MIN_PIXELS, 1, palette, 96, 'none', -1, tolerance);
+    const withDirect = mapToPalette(pixels, DIRECT_MEMO_MIN_PIXELS, 1, palette, 96, { dither: 'none', transparentIndex: -1, runTolerance: tolerance });
     vi.resetModules();
     vi.doMock('../src/lib/conversions/image-colour-direct-memo', async () => {
       const { ColourMemo: Hashed } = await import('../src/lib/conversions/image-colour-memo');
       return { DirectColourMemo: class extends Hashed { constructor(keepsLab: boolean) { super(keepsLab, DIRECT_MEMO_MIN_PIXELS); } } };
     });
     const hashedModule = await import('../src/lib/conversions/color-quantizer');
-    const withHash = hashedModule.mapToPalette(pixels, DIRECT_MEMO_MIN_PIXELS, 1, palette, 96, 'none', -1, tolerance);
+    const withHash = hashedModule.mapToPalette(pixels, DIRECT_MEMO_MIN_PIXELS, 1, palette, 96, { dither: 'none', transparentIndex: -1, runTolerance: tolerance });
     expect(Buffer.from(withDirect).equals(Buffer.from(withHash))).toBe(true);
   }, LARGE_RASTER_TIMEOUT_MS);
 });

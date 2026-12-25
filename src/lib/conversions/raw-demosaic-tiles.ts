@@ -191,7 +191,14 @@ export function cieLabF(t: number): number {
   return t > LAB_EPSILON ? fastCbrt(t) : LAB_KAPPA * t + LAB_OFFSET;
 }
 
-function storeLab(r: number, g: number, b: number, lp: Float32Array, ap: Float32Array, bp: Float32Array, i: number): void {
+/** Pre-allocated CIELab plane bundle reused across all pixels and tiles of an AHD engine. */
+interface LabPlanes {
+  readonly l: Float32Array;
+  readonly a: Float32Array;
+  readonly b: Float32Array;
+}
+
+function storeLab(r: number, g: number, b: number, lab: LabPlanes, i: number): void {
   const rL = linearizeSrgbSample(r);
   const gL = linearizeSrgbSample(g);
   const bL = linearizeSrgbSample(b);
@@ -199,9 +206,9 @@ function storeLab(r: number, g: number, b: number, lp: Float32Array, ap: Float32
   // The Y white is exactly 1, so dividing by it is the identity.
   const fy = cieLabF(XYZ_RY * rL + XYZ_GY * gL + XYZ_BY * bL);
   const fz = cieLabF((XYZ_RZ * rL + XYZ_GZ * gL + XYZ_BZ * bL) / WHITE_Z);
-  lp[i] = LAB_L_SCALE * fy - LAB_L_OFFSET;
-  ap[i] = LAB_A_SCALE * (fx - fy);
-  bp[i] = LAB_B_SCALE * (fy - fz);
+  lab.l[i] = LAB_L_SCALE * fy - LAB_L_OFFSET;
+  lab.a[i] = LAB_A_SCALE * (fx - fy);
+  lab.b[i] = LAB_B_SCALE * (fy - fz);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -221,18 +228,30 @@ const MAGNITUDE_MASK = 0x7fffffff;
  * orders exactly like the float total order (-0 below +0), and integer compares avoid the NaN and signed-zero handling
  * of Math.min / Math.max. `src` is converted in place and is not usable as floats afterwards.
  */
+/** Reused rectangle bounds inside a strided tile buffer (mutated once per tile, never per pixel). */
+interface MedianRect {
+  stride: number;
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+/** Pre-allocated column scratch reused across all median3x3 calls on an engine. */
+interface MedianScratch {
+  readonly colLo: Int32Array;
+  readonly colMid: Int32Array;
+  readonly colHi: Int32Array;
+}
+
 function median3x3(
   src: Float32Array,
   dst: Float32Array,
-  S: number,
-  x0: number,
-  x1: number,
-  y0: number,
-  y1: number,
-  colLo: Int32Array,
-  colMid: Int32Array,
-  colHi: Int32Array
+  rect: MedianRect,
+  scratch: MedianScratch
 ): void {
+  const { stride: S, x0, x1, y0, y1 } = rect;
+  const { colLo, colMid, colHi } = scratch;
   const sk = new Int32Array(src.buffer, src.byteOffset, src.length);
   const dk = new Int32Array(dst.buffer, dst.byteOffset, dst.length);
   for (let y = y0 - 1; y <= y1; y += 1) {
@@ -369,20 +388,26 @@ function loadRowSamples(input: SensorInput, rowBase: number, colMap: Int32Array,
   }
 }
 
+/** Immutable per-engine sensor source bundle reused across all tiles. */
+interface TileSource {
+  readonly frame: TileFrame;
+  readonly input: SensorInput;
+  readonly cal: Calibration;
+}
+
 /**
  * Copies the tile plus border of raw samples into `norm` as ((max(black, v) - black) / range) * 255, mirrored at the
  * frame edge. `norm` is float32 (AMaZE) or float64 (AHD): the store applies the rounding of the respective reference.
  */
 function gatherNormalized(
-  f: TileFrame,
-  input: SensorInput,
-  cal: Calibration,
+  source: TileSource,
+  norm: Float32Array | Float64Array,
   x0: number,
   y0: number,
   rows: number,
-  cols: number,
-  norm: Float32Array | Float64Array
+  cols: number
 ): void {
+  const { frame: f, input, cal } = source;
   for (let k = 0; k < rows; k += 1) f.rowMap[k] = mirrorCoord(y0 - TILE_HALO + k, f.height);
   for (let k = 0; k < cols; k += 1) f.colMap[k] = mirrorCoord(x0 - TILE_HALO + k, f.width);
   const { black, range } = cal;
@@ -435,19 +460,31 @@ export interface OutputStage {
 
 const IDENTITY_MATRIX: readonly number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
+/** Reused tile placement window for copyTile and emitRegion (mutated once per tile). */
+interface TileWindow {
+  base: number;
+  stride: number;
+  x0: number;
+  y0: number;
+  tw: number;
+  th: number;
+}
+
+/** Green and colour-difference planes emitted to the output stage. */
+interface DemosaicPlanes {
+  readonly green: Float32Array;
+  readonly redDiff: Float32Array;
+  readonly blueDiff: Float32Array;
+}
+
 /** Writes one tile (or the whole frame) of reconstructed colour to the output buffers. */
 function emitRegion(
   o: OutputStage,
-  g: Float32Array,
-  dr: Float32Array,
-  db: Float32Array,
-  base: number,
-  stride: number,
-  x0: number,
-  y0: number,
-  tw: number,
-  th: number
+  planes: DemosaicPlanes,
+  win: TileWindow
 ): void {
+  const { green: g, redDiff: dr, blueDiff: db } = planes;
+  const { base, stride, x0, y0, tw, th } = win;
   const { floatOut, rgb8, wbR, wbG, wbB, matrix, gamma, roundToFloat32 } = o;
   const tables = rgb8 !== null && gamma ? o.tables : null;
   const thresholds = tables ? tables.thresholds : new Float64Array(0);
@@ -566,7 +603,8 @@ export interface TileEngine {
   compute(x0: number, y0: number, tw: number, th: number): void;
 }
 
-function copyTile(dst: Float32Array, dstWidth: number, src: Float32Array, base: number, stride: number, x0: number, y0: number, tw: number, th: number): void {
+function copyTile(dst: Float32Array, dstWidth: number, src: Float32Array, win: TileWindow): void {
+  const { base, stride, x0, y0, tw, th } = win;
   for (let ly = 0; ly < th; ly += 1) {
     const from = base + ly * stride;
     dst.set(src.subarray(from, from + tw), (y0 + ly) * dstWidth + x0);
@@ -619,20 +657,26 @@ function createEngine(job: TileJob): TileEngine {
 export function runTileRows(job: TileJob, firstRow: number, step: number): void {
   const { width, height, tile, out, planes } = job;
   const engine = createEngine(job);
+  const win: TileWindow = { base: 0, stride: 0, x0: 0, y0: 0, tw: 0, th: 0 };
   for (let row = firstRow; row * tile < height; row += step) {
     const y0 = row * tile;
     const th = Math.min(tile, height - y0);
     for (let x0 = 0; x0 < width; x0 += tile) {
       const tw = Math.min(tile, width - x0);
       const stride = tw + 2 * TILE_HALO;
-      const base = TILE_HALO * stride + TILE_HALO;
+      win.base = TILE_HALO * stride + TILE_HALO;
+      win.stride = stride;
+      win.x0 = x0;
+      win.y0 = y0;
+      win.tw = tw;
+      win.th = th;
       engine.compute(x0, y0, tw, th);
       if (planes !== null) {
-        copyTile(planes.green, width, engine.green, base, stride, x0, y0, tw, th);
-        copyTile(planes.red, width, engine.redDiff, base, stride, x0, y0, tw, th);
-        copyTile(planes.blue, width, engine.blueDiff, base, stride, x0, y0, tw, th);
+        copyTile(planes.green, width, engine.green, win);
+        copyTile(planes.red, width, engine.redDiff, win);
+        copyTile(planes.blue, width, engine.blueDiff, win);
       } else {
-        emitRegion(out, engine.green, engine.redDiff, engine.blueDiff, base, stride, x0, y0, tw, th);
+        emitRegion(out, engine, win);
       }
     }
   }
@@ -643,7 +687,7 @@ export function finishFrame(job: TileJob, falseColorPasses: number): void {
   const { planes, out, width, height } = job;
   if (planes === null) return;
   const filtered = suppressFalseColor(planes.red, planes.blue, width, height, falseColorPasses);
-  emitRegion(out, planes.green, filtered.red, filtered.blue, 0, width, 0, 0, width, height);
+  emitRegion(out, { green: planes.green, redDiff: filtered.red, blueDiff: filtered.blue }, { base: 0, stride: width, x0: 0, y0: 0, tw: width, th: height });
 }
 
 /** One thread: every tile row, then the finishing step. */
@@ -721,13 +765,17 @@ export function createAmazeEngine(f: TileFrame, input: SensorInput, cal: Calibra
   const nonGreenParity = greenParity ^ 1;
   const redRow = layout.redRowParity;
   const H = TILE_HALO;
-  const colLo = new Int32Array(maxSide);
-  const colMid = new Int32Array(maxSide);
-  const colHi = new Int32Array(maxSide);
+  const tileSource: TileSource = { frame: f, input, cal };
+  const medianScratch: MedianScratch = {
+    colLo: new Int32Array(maxSide),
+    colMid: new Int32Array(maxSide),
+    colHi: new Int32Array(maxSide),
+  };
+  const medianRect: MedianRect = { stride: 0, x0: H, x1: 0, y0: H, y1: 0 };
 
   const compute = (x0: number, y0: number, tw: number, th: number): void => {
     const S = tw + 2 * H;
-    gatherNormalized(f, input, cal, x0, y0, th + 2 * H, S, norm);
+    gatherNormalized(tileSource, norm, x0, y0, th + 2 * H, S);
 
     // Directional green estimates with second-derivative correction, tile + 4.
     for (let sy = H - 4; sy < H + th + 4; sy += 1) {
@@ -831,8 +879,11 @@ export function createAmazeEngine(f: TileFrame, input: SensorInput, cal: Calibra
     }
 
     // 3x3 median of the interpolated differences removes zipper artefacts, tile only.
-    median3x3(interpRed, filteredRed, S, H, H + tw, H, H + th, colLo, colMid, colHi);
-    median3x3(interpBlue, filteredBlue, S, H, H + tw, H, H + th, colLo, colMid, colHi);
+    medianRect.stride = S;
+    medianRect.x1 = H + tw;
+    medianRect.y1 = H + th;
+    median3x3(interpRed, filteredRed, medianRect, medianScratch);
+    median3x3(interpBlue, filteredBlue, medianRect, medianScratch);
   };
 
   return { green, redDiff: filteredRed, blueDiff: filteredBlue, compute };
@@ -869,6 +920,8 @@ export function createAhdEngine(f: TileFrame, input: SensorInput, cal: Calibrati
   const labHA = krV;
   const labHB = kbH;
   const labVL = kbV;
+  const labH: LabPlanes = { l: labHL, a: labHA, b: labHB };
+  const labV: LabPlanes = { l: labVL, a: labVA, b: labVB };
   const diffRed = labHL;
   const diffBlue = labHA;
   const medianRed = labHB;
@@ -877,13 +930,17 @@ export function createAhdEngine(f: TileFrame, input: SensorInput, cal: Calibrati
   const nonGreenParity = greenParity ^ 1;
   const redRow = layout.redRowParity;
   const H = TILE_HALO;
-  const colLo = new Int32Array(maxSide);
-  const colMid = new Int32Array(maxSide);
-  const colHi = new Int32Array(maxSide);
+  const tileSource: TileSource = { frame: f, input, cal };
+  const medianScratch: MedianScratch = {
+    colLo: new Int32Array(maxSide),
+    colMid: new Int32Array(maxSide),
+    colHi: new Int32Array(maxSide),
+  };
+  const medianRect: MedianRect = { stride: 0, x0: H, x1: 0, y0: H, y1: 0 };
 
   const compute = (x0: number, y0: number, tw: number, th: number): void => {
     const S = tw + 2 * H;
-    gatherNormalized(f, input, cal, x0, y0, th + 2 * H, S, norm);
+    gatherNormalized(tileSource, norm, x0, y0, th + 2 * H, S);
 
     // Horizontal and vertical green with second-derivative correction, tile + 4.
     for (let sy = H - 4; sy < H + th + 4; sy += 1) {
@@ -956,8 +1013,8 @@ export function createAhdEngine(f: TileFrame, input: SensorInput, cal: Calibrati
       const row = sy * S;
       for (let sx = H - 3; sx < H + tw + 3; sx += 1) {
         const i = row + sx;
-        storeLab(rH[i], gH[i], bH[i], labHL, labHA, labHB, i);
-        storeLab(rV[i], gV[i], bV[i], labVL, labVA, labVB, i);
+        storeLab(rH[i], gH[i], bH[i], labH, i);
+        storeLab(rV[i], gV[i], bV[i], labV, i);
       }
     }
 
@@ -1019,8 +1076,11 @@ export function createAhdEngine(f: TileFrame, input: SensorInput, cal: Calibrati
     }
 
     // 3x3 median of the colour differences, tile only.
-    median3x3(diffRed, medianRed, S, H, H + tw, H, H + th, colLo, colMid, colHi);
-    median3x3(diffBlue, medianBlue, S, H, H + tw, H, H + th, colLo, colMid, colHi);
+    medianRect.stride = S;
+    medianRect.x1 = H + tw;
+    medianRect.y1 = H + th;
+    median3x3(diffRed, medianRed, medianRect, medianScratch);
+    median3x3(diffBlue, medianBlue, medianRect, medianScratch);
   };
 
   return { green: finalGreen, redDiff: medianRed, blueDiff: medianBlue, compute };

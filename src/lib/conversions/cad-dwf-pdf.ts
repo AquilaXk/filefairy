@@ -207,6 +207,18 @@ function gradientMatrixAndBounds(
   return { spaceMatrix, localBounds: commandBoundsInSpace(commands, page, inv) };
 }
 
+type TransformableGradient = PDFKit.PDFGradient & {
+  setTransform?: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+};
+
+function setGradientTransform(grad: PDFKit.PDFGradient, matrix: Affine2D): void {
+  const transformable: TransformableGradient = grad;
+  if (typeof transformable.setTransform !== 'function') {
+    throw new Error('PDFKit gradient does not support setTransform');
+  }
+  transformable.setTransform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
+}
+
 function buildLinearGradientPdf(
   doc: PDFKit.PDFDocument,
   commands: readonly PathCommand[],
@@ -246,14 +258,7 @@ function buildLinearGradientPdf(
     brush.startPoint.x + kMax * dx,
     brush.startPoint.y + kMax * dy
   );
-  (grad as unknown as { setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void }).setTransform(
-    spaceMatrix.a,
-    spaceMatrix.b,
-    spaceMatrix.c,
-    spaceMatrix.d,
-    spaceMatrix.e,
-    spaceMatrix.f
-  );
+  setGradientTransform(grad, spaceMatrix);
   addNormalizedStops(grad, brush.stops, brush.opacity * entityOpacity, brush.spreadMethod, kMin, kMax);
   return grad;
 }
@@ -293,14 +298,7 @@ function buildRadialGradientPdf(
     kMax = clamp(Math.ceil(maxRadius), 1, MAX_GRADIENT_SPREAD_CYCLES);
   }
   const grad = doc.radialGradient(fx, fy, 0, fx * (1 - kMax), fy * (1 - kMax), kMax);
-  (grad as unknown as { setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void }).setTransform(
-    fullMatrix.a,
-    fullMatrix.b,
-    fullMatrix.c,
-    fullMatrix.d,
-    fullMatrix.e,
-    fullMatrix.f
-  );
+  setGradientTransform(grad, fullMatrix);
   addNormalizedStops(grad, brush.stops, brush.opacity * entityOpacity, brush.spreadMethod, 0, kMax);
   return grad;
 }
@@ -462,7 +460,7 @@ async function drawPath(
         doc.save();
         doc.fillOpacity(1);
         pathOn(doc, commands, page);
-        doc.fill(grad as unknown as PDFKit.Mixins.ColorValue, evenOdd ? 'evenodd' : 'nonzero');
+        doc.fill(grad, evenOdd ? 'evenodd' : 'nonzero');
         doc.restore();
       }
     } else {
@@ -481,7 +479,7 @@ async function drawPath(
         doc.strokeOpacity(1);
         pathOn(doc, commands, page);
         applyStroke(doc, ink.stroke, entity);
-        doc.stroke(grad as unknown as PDFKit.Mixins.ColorValue);
+        doc.stroke(grad);
         doc.restore();
         return;
       }

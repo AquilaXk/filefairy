@@ -114,7 +114,15 @@ class ChunkReader {
     chargeValueBytes(this.budget, header.numValues * PARQUET_CELL_BYTES);
     const slices = this.slicesOf(header.numValues);
     const decoded = type === PageType.DATA_PAGE ? this.readV1(page, slices) : this.readV2(page, slices);
-    const present = decodeEncodedValues(decoded.body, decoded.pos, decoded.present, header.encoding, leaf, this.dictionary, this.budget);
+    const present = decodeEncodedValues({
+      page: decoded.body,
+      pos: decoded.pos,
+      nonNull: decoded.present,
+      encoding: header.encoding,
+      leaf,
+      dictionary: this.dictionary,
+      budget: this.budget,
+    });
     if (present.length < decoded.present) {
       throw new ParquetFormatError(`Corrupted Parquet file: column '${leaf.name}' holds fewer values than its levels name`);
     }

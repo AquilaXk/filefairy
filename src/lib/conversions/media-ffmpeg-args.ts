@@ -217,6 +217,17 @@ async function audioOnlyStreamArgs(
  */
 export type LoudnessStage = { kind: 'measure' } | { kind: 'apply'; measurement: LoudnessMeasurement };
 
+export interface FfmpegBuildStage {
+  overrideTimestamp?: string;
+  loudnessStage?: LoudnessStage;
+  passStage?: TwoPassStage;
+}
+
+export interface TwoPassBuildOptions {
+  logPrefix: string;
+  loudnessStage?: LoudnessStage;
+}
+
 /** Arguments of the loudness measuring pass: the audio of the conversion through loudnorm, to a null sink. */
 export async function buildLoudnessMeasureArguments(
   input: MediaInput,
@@ -224,7 +235,7 @@ export async function buildLoudnessMeasureArguments(
   options: ConversionOptions,
   ffmpegBin?: string | null
 ): Promise<string[]> {
-  return buildFfmpegArguments(input, '', tgt, options, ffmpegBin, undefined, { kind: 'measure' });
+  return buildFfmpegArguments(input, '', tgt, options, ffmpegBin, { loudnessStage: { kind: 'measure' } });
 }
 
 /**
@@ -238,14 +249,14 @@ export async function buildTwoPassArguments(
   tgt: string,
   options: ConversionOptions,
   ffmpegBin: string | null | undefined,
-  logPrefix: string,
-  loudnessStage?: LoudnessStage
+  stage: TwoPassBuildOptions
 ): Promise<[string[], string[]]> {
   if (!isTwoPassRequested(options)) {
     throw new InvalidMediaOptionError('Two-pass arguments were requested without rateControl.twoPass.');
   }
+  const { logPrefix, loudnessStage } = stage;
   const build = (pass: 1 | 2) =>
-    buildFfmpegArguments(input, outputPath, tgt, options, ffmpegBin, undefined, loudnessStage, { pass, logPrefix });
+    buildFfmpegArguments(input, outputPath, tgt, options, ffmpegBin, { loudnessStage, passStage: { pass, logPrefix } });
   return [await build(1), await build(2)];
 }
 
@@ -290,10 +301,9 @@ export async function buildFfmpegArguments(
   tgt: string,
   options: ConversionOptions = {},
   ffmpegBin?: string | null,
-  overrideTimestamp?: string,
-  loudnessStage?: LoudnessStage,
-  passStage?: TwoPassStage
+  stage?: FfmpegBuildStage
 ): Promise<string[]> {
+  const { overrideTimestamp, loudnessStage, passStage } = stage ?? {};
   const ctx: BuildContext = { input, tgt, options, ffmpegBin, loudnessStage, passStage, globalArgs: ['-y'], inputArgs: [], outputArgs: [] };
   if (options.thumbnail) return thumbnailArguments(ctx, outputPath, overrideTimestamp);
   if (options.subtitles?.mode === 'extract') return subtitleExtractionArguments(ctx, outputPath);

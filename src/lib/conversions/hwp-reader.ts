@@ -428,24 +428,30 @@ class HwpModelReader {
       }
       const record = placed.get(control);
       if (!record) continue;
-      this.control(records, record, kind, depth, inlines, flush, out, deferred);
+      this.control({ records, kind, depth, inlines, flush, out, deferred }, record);
     }
     pushText(cursor, text.text.length);
-    for (const record of unplaced) this.control(records, record, kind, depth, inlines, flush, out, deferred);
+    if (unplaced.length > 0) {
+      const controlCtx = { records, kind, depth, inlines, flush, out, deferred };
+      for (const record of unplaced) this.control(controlCtx, record);
+    }
     flush();
     out.appendAll(deferred.blocks);
   }
 
   private control(
-    records: readonly HwpRecord[],
-    control: { index: number; id: string; end: number },
-    kind: Container,
-    depth: number,
-    inlines: Inline[],
-    flush: () => void,
-    out: BlockSink,
-    deferred: BlockSink
+    ctx: {
+      records: readonly HwpRecord[];
+      kind: Container;
+      depth: number;
+      inlines: Inline[];
+      flush: () => void;
+      out: BlockSink;
+      deferred: BlockSink;
+    },
+    control: { index: number; id: string; end: number }
   ): void {
+    const { records, kind, depth, inlines, flush, out, deferred } = ctx;
     switch (control.id) {
       case CONTROL_TABLE:
         flush();

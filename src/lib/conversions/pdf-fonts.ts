@@ -141,6 +141,8 @@ interface FontkitFace {
   lineGap: number;
   directory: { tables: Record<string, unknown> };
   hasGlyphForCodePoint(codePoint: number): boolean;
+  /** Returns glyph metrics for a glyph ID. */
+  getGlyph(id: number): { advanceWidth: number };
   /** Shapes the text with the font's default features; advanceWidth is in font units. */
   layout(text: string): { advanceWidth: number; glyphs: { id: number }[] };
   /** fontkit's cmap processor; getVariationSelector resolves format-14 variation sequences. */

@@ -95,7 +95,7 @@ describe('two-pass arguments', () => {
   });
 
   it('builds an analysing pass with no audio and a null sink, and an encode pass that reads its log', async () => {
-    const [pass1, pass2] = await buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', vbr() as never, null, TWO_PASS_LOG_PREFIX);
+    const [pass1, pass2] = await buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', vbr() as never, null, { logPrefix: TWO_PASS_LOG_PREFIX });
     expect(pass1.slice(-3)).toEqual(['-f', 'null', os.devNull]);
     expect(after(pass1, '-pass')).toBe('1');
     expect(after(pass1, '-passlogfile')).toBe('ffpass');
@@ -117,11 +117,11 @@ describe('two-pass arguments', () => {
   });
 
   it('gives x265 its pass and stats file as parameters and VP9 the ffmpeg pass options', async () => {
-    const [h1, h2] = await buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', vbr({}, 'hevc') as never, null, TWO_PASS_LOG_PREFIX);
+    const [h1, h2] = await buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', vbr({}, 'hevc') as never, null, { logPrefix: TWO_PASS_LOG_PREFIX });
     expect(after(h1, '-x265-params')).toBe('pass=1:stats=ffpass');
     expect(after(h2, '-x265-params')).toBe('pass=2:stats=ffpass');
     expect(h1.indexOf('-pass')).toBe(-1);
-    const [v1, v2] = await buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), '/tmp/out.webm', 'webm', vbr({}, 'vp9') as never, null, TWO_PASS_LOG_PREFIX);
+    const [v1, v2] = await buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), '/tmp/out.webm', 'webm', vbr({}, 'vp9') as never, null, { logPrefix: TWO_PASS_LOG_PREFIX });
     expect([after(v1, '-pass'), after(v2, '-pass')]).toEqual(['1', '2']);
     expect(after(v1, '-c:v')).toBe('libvpx-vp9');
     expect(v1.indexOf('-crf')).toBe(-1);
@@ -129,7 +129,7 @@ describe('two-pass arguments', () => {
 
   it('is an InvalidMediaOptionError for a mode, codec or target with no rate-control pass', async () => {
     const build = (options: object, tgt = 'mp4') => async () =>
-      await buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), `/tmp/out.${tgt}`, tgt, options as never, null, TWO_PASS_LOG_PREFIX);
+      await buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), `/tmp/out.${tgt}`, tgt, options as never, null, { logPrefix: TWO_PASS_LOG_PREFIX });
     const crf = { disableHwaccel: true, video: { codec: 'h264', rateControl: { mode: 'crf', crf: 23, twoPass: true } } };
     const cbr = { disableHwaccel: true, video: { codec: 'h264', rateControl: { mode: 'cbr', bitrateK: 1000, twoPass: true } } };
     await expect(build(crf)).rejects.toThrow(InvalidMediaOptionError);
@@ -139,11 +139,11 @@ describe('two-pass arguments', () => {
     await expect(build(vbr({}, 'prores'), 'mov')).rejects.toThrow(InvalidMediaOptionError);
     await expect(build(vbr(), 'avi')).rejects.toThrow(InvalidMediaOptionError);
     await expect(build(vbr(), 'mp3')).rejects.toThrow(/video targets/);
-    await expect(buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', { video: { rateControl: { mode: 'vbr', bitrateK: 1000 } } }, null, TWO_PASS_LOG_PREFIX)).rejects.toThrow(
+    await expect(buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', { video: { rateControl: { mode: 'vbr', bitrateK: 1000 } } }, null, { logPrefix: TWO_PASS_LOG_PREFIX })).rejects.toThrow(
       /without rateControl.twoPass/
     );
     expect(() => isTwoPassRequested({ video: { rateControl: { mode: 'vbr', bitrateK: 1000, twoPass: 'yes' as never } } })).toThrow(InvalidMediaOptionError);
-    await expect(buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', vbr() as never, null, '../escape')).rejects.toThrow(ConversionFailedError);
+    await expect(buildTwoPassArguments(openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', vbr() as never, null, { logPrefix: '../escape' })).rejects.toThrow(ConversionFailedError);
   });
 
   it('never runs a twoPass request as a single pass', async () => {
@@ -161,7 +161,7 @@ describe('two-pass arguments', () => {
       const singlePass = await buildFfmpegArguments(openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', { video: { codec: 'h264', rateControl: { mode: 'vbr', bitrateK: 1000 } } }, fake);
       expect(after(singlePass, '-c:v')).toBe('h264_nvenc');
       const [pass1, pass2] = await buildTwoPassArguments(
-        openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', { video: { codec: 'h264', rateControl: { mode: 'vbr', bitrateK: 1000, twoPass: true } } }, fake, TWO_PASS_LOG_PREFIX
+        openMediaInput(SOURCE, 'mp4'), OUT, 'mp4', { video: { codec: 'h264', rateControl: { mode: 'vbr', bitrateK: 1000, twoPass: true } } }, fake, { logPrefix: TWO_PASS_LOG_PREFIX }
       );
       expect([after(pass1, '-c:v'), after(pass2, '-c:v')]).toEqual(['libx264', 'libx264']);
     } finally {

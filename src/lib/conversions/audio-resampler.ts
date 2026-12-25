@@ -214,19 +214,22 @@ interface ResamplerPlan {
   totalDown: number;
 }
 
+interface KernelRowsSpec {
+  table: Float64Array;
+  rows: number;
+  rowDenominator: number;
+  taps: number;
+  halfTaps: number;
+  cutoffCyclesPerSample: number;
+  beta: number;
+}
+
 /**
  * Fill `table` (rows of `taps` coefficients). Row r is the kernel for an output whose input time
  * is `ip + r / rowDenominator`: tap j reads input `ip - halfTaps + 1 + j`.
  */
-function buildKernelRows(
-  table: Float64Array,
-  rows: number,
-  rowDenominator: number,
-  taps: number,
-  halfTaps: number,
-  cutoffCyclesPerSample: number,
-  beta: number
-): void {
+function buildKernelRows(spec: KernelRowsSpec): void {
+  const { table, rows, rowDenominator, taps, halfTaps, cutoffCyclesPerSample, beta } = spec;
   const windowNorm = 1 / besselI0(beta);
   const twoFc = 2 * cutoffCyclesPerSample;
   for (let row = 0; row < rows; row++) {
@@ -310,7 +313,15 @@ function buildPolyPlan(srcRate: number, tgtRate: number, quality: ResampleQualit
   }
   const storedRows = exact ? phaseRows : phaseRows + 1;
   const table = new Float64Array(storedRows * taps);
-  buildKernelRows(table, storedRows, exact ? upFactor : phaseRows, taps, halfTaps, cutoff, beta);
+  buildKernelRows({
+    table,
+    rows: storedRows,
+    rowDenominator: exact ? upFactor : phaseRows,
+    taps,
+    halfTaps,
+    cutoffCyclesPerSample: cutoff,
+    beta,
+  });
   return {
     upFactor,
     downFactor,
@@ -588,16 +599,46 @@ function dotMono(row: Float64Array, rowOffset: number, x: Float64Array, xOffset:
   return s0 + s1 + s2 + s3;
 }
 
+/** Reused per-stage context for scalar frame dot products (mutated once per block, never allocated per sample). */
+interface DotContext {
+  readonly row: Float64Array;
+  readonly x: Float64Array;
+  out: Float64Array;
+  readonly channels: number;
+  readonly taps: number;
+}
+
+/** Reused per-stage context for exact polyphase block convolution (mutated once per block, never allocated per row). */
+interface ExactBlockContext {
+  readonly plan: PolyPlan;
+  readonly x: Float64Array;
+  readonly channels: number;
+  readonly simd: SimdPolyState | null;
+  readonly dot: DotContext;
+  out: Float64Array;
+  periods: number;
+  count: number;
+}
+
+/** Reused per-stage context for interpolated polyphase block convolution. */
+interface InterpolatedBlockContext {
+  readonly plan: PolyPlan;
+  readonly x: Float64Array;
+  readonly channels: number;
+  readonly rowScratch: Float64Array;
+  readonly dot: DotContext;
+}
+
+const EMPTY_FLOAT64 = new Float64Array(0);
+
 /** One stereo output frame; each coefficient is loaded once and applied to both channels. */
 function dotStereo(
-  row: Float64Array,
+  ctx: DotContext,
   rowOffset: number,
-  x: Float64Array,
   xOffset: number,
-  taps: number,
-  out: Float64Array,
   outOffset: number
 ): void {
+  const { row, x, taps, out } = ctx;
   let left0 = 0;
   let left1 = 0;
   let left2 = 0;
@@ -645,19 +686,16 @@ function dotStrided(
 
 /** One output frame for every channel; `xFrame` is the first input frame of the kernel window. */
 function dotFrame(
-  row: Float64Array,
+  ctx: DotContext,
   rowOffset: number,
-  x: Float64Array,
   xFrame: number,
-  channels: number,
-  taps: number,
-  out: Float64Array,
   outFrame: number
 ): void {
+  const { row, x, channels, taps, out } = ctx;
   if (channels === 1) {
     out[outFrame] = dotMono(row, rowOffset, x, xFrame, taps);
   } else if (channels === STEREO) {
-    dotStereo(row, rowOffset, x, xFrame * STEREO, taps, out, outFrame * STEREO);
+    dotStereo(ctx, rowOffset, xFrame * STEREO, outFrame * STEREO);
   } else {
     for (let c = 0; c < channels; c++) {
       out[outFrame * channels + c] = dotStrided(row, rowOffset, x, xFrame * channels + c, channels, taps);
@@ -676,18 +714,14 @@ const ROW_PALINDROME = 2;
 
 /** Outputs k x L + firstOutput for k in [firstPeriod, periods) with an arbitrary kernel row. */
 function convolveRowAsymmetric(
-  plan: PolyPlan,
-  x: Float64Array,
-  channels: number,
-  out: Float64Array,
+  ctx: ExactBlockContext,
   rowOffset: number,
   base: number,
   firstPeriod: number,
-  periods: number,
-  firstOutput: number,
-  count: number
+  firstOutput: number
 ): void {
-  const { taps, table, upFactor, downFactor } = plan;
+  const { x, channels, out, periods, count, dot } = ctx;
+  const { taps, table, upFactor, downFactor } = ctx.plan;
   for (let k = firstPeriod; k < periods; k++) {
     const n = (k * upFactor + firstOutput) | 0;
     if (n >= count) break;
@@ -768,25 +802,21 @@ function convolveRowAsymmetric(
       }
       out[n] = s0 + s1 + (s2 + s3);
     } else {
-      dotFrame(table, rowOffset, x, xFrame, channels, taps, out, n);
+      dotFrame(dot, rowOffset, xFrame, n);
     }
   }
 }
 
 /** Same outputs for a row symmetric about its centre tap c = halfTaps - 1 (the last tap is zero). */
 function convolveRowCentreSymmetric(
-  plan: PolyPlan,
-  x: Float64Array,
-  channels: number,
-  out: Float64Array,
+  ctx: ExactBlockContext,
   rowOffset: number,
   base: number,
   firstPeriod: number,
-  periods: number,
-  firstOutput: number,
-  count: number
+  firstOutput: number
 ): void {
-  const { halfTaps, table, upFactor, downFactor, taps } = plan;
+  const { x, channels, out, periods, count, dot } = ctx;
+  const { halfTaps, table, upFactor, downFactor } = ctx.plan;
   const centre = (halfTaps - 1) | 0;
   const pairs = centre; // odd: taps 0 .. centre - 1 mirror taps 2 centre .. centre + 1
   const centreCoefficient = table[rowOffset + centre];
@@ -833,25 +863,21 @@ function convolveRowCentreSymmetric(
       s0 += table[rowOffset + j] * (x[lo] + x[hi]);
       out[n] = centreCoefficient * x[xFrame + centre] + (s0 + s1);
     } else {
-      dotFrame(table, rowOffset, x, xFrame, channels, taps, out, n);
+      dotFrame(dot, rowOffset, xFrame, n);
     }
   }
 }
 
 /** Same outputs for a palindromic row: tap j equals tap taps - 1 - j. */
 function convolveRowPalindrome(
-  plan: PolyPlan,
-  x: Float64Array,
-  channels: number,
-  out: Float64Array,
+  ctx: ExactBlockContext,
   rowOffset: number,
   base: number,
   firstPeriod: number,
-  periods: number,
-  firstOutput: number,
-  count: number
+  firstOutput: number
 ): void {
-  const { taps, table, upFactor, downFactor } = plan;
+  const { x, channels, out, periods, count, dot } = ctx;
+  const { taps, table, upFactor, downFactor } = ctx.plan;
   const pairs = (taps / 2) | 0; // even
   for (let k = firstPeriod; k < periods; k++) {
     const n = (k * upFactor + firstOutput) | 0;
@@ -889,7 +915,7 @@ function convolveRowPalindrome(
       }
       out[n] = s0 + s1;
     } else {
-      dotFrame(table, rowOffset, x, xFrame, channels, taps, out, n);
+      dotFrame(dot, rowOffset, xFrame, n);
     }
   }
 }
@@ -941,14 +967,12 @@ class SimdPolyState {
  * throughput dropped by a third).
  */
 function convolveExactBlock(
-  plan: PolyPlan,
-  x: Float64Array,
-  channels: number,
+  ctx: ExactBlockContext,
   start: number,
   count: number,
-  dst: Float64Array,
-  simd: SimdPolyState | null
+  dst: Float64Array
 ): void {
+  const { plan, channels, simd } = ctx;
   const { taps, upFactor, downFactor, residueRow, residueBase, residueSymmetry } = plan;
   // With the SIMD kernels the block is computed in kernel memory and copied to `dst` once, after every row is done.
   const out = simd === null || count * channels > simd.outView.length ? dst : simd.outView;
@@ -958,6 +982,10 @@ function convolveExactBlock(
   const periods = (Math.floor((start + count - 1) / upFactor) - periodStart + 1) | 0;
   const startResidue = (start - periodStart * upFactor) | 0;
   const periodInput = (periodStart * downFactor - Math.floor((start * downFactor) / upFactor)) | 0;
+  ctx.out = out;
+  ctx.dot.out = out;
+  ctx.periods = periods;
+  ctx.count = count;
   for (let r = 0; r < upFactor; r++) {
     const rowOffset = (residueRow[r] * taps) | 0;
     const base = (periodInput + residueBase[r]) | 0;
@@ -966,9 +994,9 @@ function convolveExactBlock(
     const firstOutput = (r - startResidue) | 0;
     const symmetry = residueSymmetry[r];
     if (symmetry === ROW_CENTRE_SYMMETRIC) {
-      convolveRowCentreSymmetric(plan, x, channels, out, rowOffset, base, firstPeriod, periods, firstOutput, count);
+      convolveRowCentreSymmetric(ctx, rowOffset, base, firstPeriod, firstOutput);
     } else if (symmetry === ROW_PALINDROME) {
-      convolveRowPalindrome(plan, x, channels, out, rowOffset, base, firstPeriod, periods, firstOutput, count);
+      convolveRowPalindrome(ctx, rowOffset, base, firstPeriod, firstOutput);
     } else if (useSimd) {
       const row = simd.tablePtr + rowOffset * DOUBLE_BYTES;
       const run = channels === STEREO ? simd.kernel.rowStereo : simd.kernel.rowMono;
@@ -978,7 +1006,7 @@ function convolveExactBlock(
         throw new AudioResampleFaultError(`The SIMD resampler kernel failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     } else {
-      convolveRowAsymmetric(plan, x, channels, out, rowOffset, base, firstPeriod, periods, firstOutput, count);
+      convolveRowAsymmetric(ctx, rowOffset, base, firstPeriod, firstOutput);
     }
   }
   if (useSimd) dst.set(out.subarray(0, count * channels));
@@ -986,15 +1014,14 @@ function convolveExactBlock(
 
 /** Oversampled rows: the row for each output is linearly interpolated once, then shared by all channels. */
 function convolveInterpolatedBlock(
-  plan: PolyPlan,
-  x: Float64Array,
-  channels: number,
+  ctx: InterpolatedBlockContext,
   rem0: number,
   count: number,
-  out: Float64Array,
-  rowScratch: Float64Array
+  out: Float64Array
 ): void {
+  const { plan, rowScratch, dot } = ctx;
   const { taps, table, upFactor, quotient, remainder, rowScale } = plan;
+  dot.out = out;
   let pos = 0;
   let rem = rem0;
   for (let i = 0; i < count; i++) {
@@ -1007,7 +1034,7 @@ function convolveInterpolatedBlock(
       const a = table[rowA + j];
       rowScratch[j] = a + weight * (table[rowB + j] - a);
     }
-    dotFrame(rowScratch, 0, x, pos, channels, taps, out, i);
+    dotFrame(dot, 0, pos, i);
     pos += quotient;
     rem += remainder;
     if (rem >= upFactor) {
@@ -1085,18 +1112,23 @@ class HalfBandInterpolateStage implements FrameSource {
 
 class PolyphaseStage implements FrameSource {
   private readonly input: Float64Array;
-  private readonly rowScratch: Float64Array;
+  private readonly exactCtx: ExactBlockContext;
+  private readonly interpolatedCtx: InterpolatedBlockContext;
 
   constructor(
     private readonly upstream: FrameSource,
     private readonly plan: PolyPlan,
-    private readonly channels: number,
+    channels: number,
     inputSpan: number,
-    private readonly simd: SimdPolyState | null
+    simd: SimdPolyState | null
   ) {
     // The upstream stage writes straight into kernel memory when the SIMD kernels run this stage.
     this.input = simd === null ? new Float64Array(inputSpan * channels) : simd.xView;
-    this.rowScratch = new Float64Array(plan.mode === 'exact' ? 0 : plan.taps);
+    const rowScratch = new Float64Array(plan.mode === 'exact' ? 0 : plan.taps);
+    const exactDot: DotContext = { row: plan.table, x: this.input, out: EMPTY_FLOAT64, channels, taps: plan.taps };
+    this.exactCtx = { plan, x: this.input, channels, simd, dot: exactDot, out: EMPTY_FLOAT64, periods: 0, count: 0 };
+    const interpDot: DotContext = { row: rowScratch, x: this.input, out: EMPTY_FLOAT64, channels, taps: plan.taps };
+    this.interpolatedCtx = { plan, x: this.input, channels, rowScratch, dot: interpDot };
   }
 
   produce(start: number, count: number, dst: Float64Array): void {
@@ -1117,9 +1149,9 @@ class PolyphaseStage implements FrameSource {
     const lastPos = pos0 + Math.floor((rem0 + (count - 1) * downFactor) / upFactor);
     this.upstream.produce(firstInput, lastPos + halfTaps - firstInput + 1, this.input);
     if (mode === 'exact') {
-      convolveExactBlock(this.plan, this.input, this.channels, start, count, dst, this.simd);
+      convolveExactBlock(this.exactCtx, start, count, dst);
     } else {
-      convolveInterpolatedBlock(this.plan, this.input, this.channels, rem0, count, dst, this.rowScratch);
+      convolveInterpolatedBlock(this.interpolatedCtx, rem0, count, dst);
     }
   }
 
