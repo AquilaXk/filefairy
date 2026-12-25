@@ -20,6 +20,8 @@ import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import { unsealTotpSecret, verifyTotpCode } from '@/lib/auth/totp';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
 
+type EmailChangeUserRecord = NonNullable<Awaited<ReturnType<typeof redisUserStore.findById>>>;
+
 export const dynamic = 'force-dynamic';
 
 const refusal = codedRefusal<AuthErrorCode>;
@@ -28,6 +30,56 @@ function requestedEmail(body: Record<string, unknown>): string {
   if (typeof body.email === 'string') return body.email;
   if (typeof body.newEmail === 'string') return body.newEmail;
   return '';
+}
+
+function validateRequestedEmail(email: string): NextResponse | null {
+  if (!email) return refusal(400, 'missing_fields', 'Enter the new email address.');
+  if (email.length > MAX_EMAIL_LENGTH || !isPlainMailbox(email)) {
+    return refusal(400, 'invalid_email', 'A valid email address is required.');
+  }
+  if (isDisposableEmail(email)) {
+    return refusal(400, 'disposable_email', 'Disposable email addresses cannot be used.');
+  }
+  return null;
+}
+
+async function reauthenticateForEmailChange(
+  record: EmailChangeUserRecord,
+  currentPassword: string,
+  code: string,
+  clientIp: string | null
+): Promise<NextResponse | null> {
+  if (isPasswordAccount(record)) {
+    if (!currentPassword) return refusal(400, 'missing_fields', 'Your current password is required.');
+    return verifyCurrentPasswordForAction(record, currentPassword, clientIp, 'Too many failed attempts.');
+  }
+  if (!record.twoFactorEnabled || !record.twoFactorSecret) {
+    return codedRefusal(
+      403,
+      undefined,
+      'Enable two-factor authentication before changing the email address of a Google account.'
+    );
+  }
+  if (!code) return refusal(400, 'missing_fields', 'Enter the 6-digit code from your authenticator app.');
+  const rateLimit = await checkLoginRateLimit(clientIp, record.email);
+  if (!rateLimit.allowed) {
+    return authRateLimitRefusal(
+      rateLimit.retryAfterSeconds,
+      `Too many failed attempts. Please try again in ${rateLimit.retryAfterSeconds} seconds.`
+    );
+  }
+  const plainSecret = unsealTotpSecret(record.twoFactorSecret, record.id);
+  const verification = verifyTotpCode(plainSecret, code);
+  if (!verification.valid || typeof verification.step !== 'number') {
+    await recordFailedLogin(clientIp, record.email);
+    return refusal(401, 'invalid_code', 'The verification code is incorrect.');
+  }
+  const consumed = await redisUserStore.consumeTotpStep(record.id, verification.step);
+  if (consumed !== 'ok') {
+    await recordFailedLogin(clientIp, record.email);
+    return refusal(401, 'invalid_code', 'The verification code is incorrect.');
+  }
+  return null;
 }
 
 /** Changes the email address of the signed-in account after re-checking its password, and mails a link to confirm the new address. */
@@ -41,14 +93,8 @@ export async function POST(req: NextRequest) {
   const email = requestedEmail(body).trim().toLowerCase();
   const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
   const code = typeof body.code === 'string' ? body.code.trim() : '';
-  if (!email) return refusal(400, 'missing_fields', 'Enter the new email address.');
-
-  if (email.length > MAX_EMAIL_LENGTH || !isPlainMailbox(email)) {
-    return refusal(400, 'invalid_email', 'A valid email address is required.');
-  }
-  if (isDisposableEmail(email)) {
-    return refusal(400, 'disposable_email', 'Disposable email addresses cannot be used.');
-  }
+  const emailInvalid = validateRequestedEmail(email);
+  if (emailInvalid) return emailInvalid;
 
   const resolvedIp = resolveAuthClientIp(req);
   if ('refused' in resolvedIp) return resolvedIp.refused;
@@ -68,37 +114,8 @@ export async function POST(req: NextRequest) {
     if (!record) return codedRefusal(404, undefined, 'Account not found.');
 
     // 2. Reauthenticate before checking whether the target email belongs to another account.
-    if (isPasswordAccount(record)) {
-      if (!currentPassword) return refusal(400, 'missing_fields', 'Your current password is required.');
-      const passwordDenied = await verifyCurrentPasswordForAction(record, currentPassword, clientIp, 'Too many failed attempts.');
-      if (passwordDenied) return passwordDenied;
-    } else if (record.twoFactorEnabled && record.twoFactorSecret) {
-      if (!code) return refusal(400, 'missing_fields', 'Enter the 6-digit code from your authenticator app.');
-      const rateLimit = await checkLoginRateLimit(clientIp, record.email);
-      if (!rateLimit.allowed) {
-        return authRateLimitRefusal(
-          rateLimit.retryAfterSeconds,
-          `Too many failed attempts. Please try again in ${rateLimit.retryAfterSeconds} seconds.`
-        );
-      }
-      const plainSecret = unsealTotpSecret(record.twoFactorSecret, record.id);
-      const verification = verifyTotpCode(plainSecret, code);
-      if (!verification.valid || typeof verification.step !== 'number') {
-        await recordFailedLogin(clientIp, record.email);
-        return refusal(401, 'invalid_code', 'The verification code is incorrect.');
-      }
-      const consumed = await redisUserStore.consumeTotpStep(record.id, verification.step);
-      if (consumed !== 'ok') {
-        await recordFailedLogin(clientIp, record.email);
-        return refusal(401, 'invalid_code', 'The verification code is incorrect.');
-      }
-    } else {
-      return codedRefusal(
-        403,
-        undefined,
-        'Enable two-factor authentication before changing the email address of a Google account.'
-      );
-    }
+    const reauthDenied = await reauthenticateForEmailChange(record, currentPassword, code, clientIp);
+    if (reauthDenied) return reauthDenied;
 
     if (record.email.trim().toLowerCase() === email) {
       return refusal(400, 'invalid_email', 'This is already the email address of your account.');
