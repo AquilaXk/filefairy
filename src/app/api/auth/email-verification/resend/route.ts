@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authStoreUnavailableRefusal, codedRefusal, serverFault } from '@/lib/api/problem-details';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import { readJsonObject } from '@/lib/api/json-body';
-import { isEmailVerified, isPasswordAccount, queueAccountMail } from '@/lib/auth/account-mail';
+import { isEmailVerified, queueAccountMail } from '@/lib/auth/account-mail';
 import { authRateLimitRefusal, consumeMailLinkRateLimit, resolveAuthClientIp } from '@/lib/auth/login-rate-limiter';
 import { isAuthMailEnabled, mailLocale } from '@/lib/auth/mail-config';
 import { holdUntil } from '@/lib/auth/opaque-response';
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
   const body = await readJsonObject(req);
   try {
     const record = await redisUserStore.findById(user.id);
-    if (record && isPasswordAccount(record) && !isEmailVerified(record)) {
+    if (record && !isEmailVerified(record)) {
       await queueAccountMail('verify', record, mailLocale(body?.locale));
     }
   } catch {

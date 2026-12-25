@@ -15,6 +15,7 @@ import { forgetUploadParts } from '@/lib/storage/part-admission';
 import { digestOfPartList, recallUploadCompletion, rememberUploadCompletion } from '@/lib/storage/upload-completion';
 import { isUploadIdShape } from '@/lib/storage/upload-id';
 import { assertNotSpoofedObject } from '@/lib/security/file-guard';
+import { formatSafeLogError } from '@/lib/security/redact';
 import { UNKNOWN_FORMAT_PROBLEM_TYPE, UnknownDeclaredFormatError, resolveDeclaredFormat } from '@/lib/storage/declared-format';
 
 export const dynamic = 'force-dynamic';
@@ -89,7 +90,7 @@ async function recallCompletedDirectUpload(
   try {
     completion = await recallUploadCompletion(uploadId);
   } catch (error) {
-    console.error('[v1/uploads/direct/complete] Could not read the receipt of a completed upload:', error);
+    console.error('[v1/uploads/direct/complete] Could not read the receipt of a completed upload:', formatSafeLogError(error));
     return uploadUnavailableResponse(instanceUri);
   }
   if (!completion || completion.ownerUserId !== userId) return null;
@@ -99,7 +100,7 @@ async function recallCompletedDirectUpload(
     if (error instanceof StorageNotFoundError) return null;
     const mapped = storageErrorResponse(error, instanceUri);
     if (mapped) return mapped;
-    console.error('[v1/uploads/direct/complete] Could not verify the completed upload object:', error);
+    console.error('[v1/uploads/direct/complete] Could not verify the completed upload object:', formatSafeLogError(error));
     return uploadUnavailableResponse(instanceUri);
   }
   if (completion.partsDigest !== digestOfPartList(parts)) {
@@ -289,7 +290,7 @@ async function finishDirectUploadCompletion(
     partsDigest: digestOfPartList(parts),
     result: completedObject,
   }).catch((err: unknown) => {
-    console.warn('[v1/uploads/direct/complete] Could not keep completion receipt; retries rely on Idempotency-Key:', err);
+    console.warn('[v1/uploads/direct/complete] Could not keep completion receipt; retries rely on Idempotency-Key:', formatSafeLogError(err));
   });
 
   return directCompleteJsonResponse(completedObject);

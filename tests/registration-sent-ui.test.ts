@@ -11,9 +11,10 @@ vi.mock('../src/i18n/navigation', () => ({
   Link: ({ href, children, ...rest }: { href: string; children: ReactNode }) => createElement('a', { href, ...rest }, children),
   useRouter: () => ROUTER,
 }));
+let currentSearchParams = 'tab=register';
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
-  useSearchParams: () => new URLSearchParams('tab=register'),
+  useSearchParams: () => new URLSearchParams(currentSearchParams),
 }));
 
 const { RegistrationSentPanel } = await import('../src/components/auth/AuthForms');
@@ -23,6 +24,7 @@ let root: Root | undefined;
 let host: HTMLElement;
 
 afterEach(() => {
+  currentSearchParams = 'tab=register';
   root?.unmount();
   root = undefined;
   vi.unstubAllGlobals();
@@ -118,5 +120,23 @@ describe('the controller after a sign-up', () => {
     await auth.current.handleSubmit(submit());
     await vi.waitFor(() => expect(auth.current.error).toBe('일회용 이메일 주소는 쓸 수 없습니다. 본인의 이메일 주소를 입력하세요.'));
     expect(auth.current.registeredEmail).toBeNull();
+  });
+
+  it('opens the 2FA challenge form on ?twoFactor=1 and submits only the code to /api/auth/2fa/verify', async () => {
+    currentSearchParams = 'twoFactor=1';
+    const auth = await mount(
+      json({
+        success: true,
+        user: { id: 'u-google-2fa', email: 'g@example.com', name: 'Google User', tier: 'free', provider: 'google', createdAt: 1, updatedAt: 1 },
+      })
+    );
+    expect(auth.current.twoFactorRequired).toBe(true);
+    auth.current.setTwoFactorCode('123456');
+    await vi.waitFor(() => expect(auth.current.twoFactorCode).toBe('123456'));
+    await auth.current.handleTwoFactorSubmit(submit());
+    await vi.waitFor(() => expect(auth.fetchMock).toHaveBeenCalledTimes(1));
+    const [url, init] = auth.fetchMock.mock.calls[0];
+    expect(url).toBe('/api/auth/2fa/verify');
+    expect(JSON.parse(String(init?.body))).toEqual({ code: '123456' });
   });
 });

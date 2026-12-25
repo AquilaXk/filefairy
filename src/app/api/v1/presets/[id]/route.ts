@@ -4,6 +4,7 @@ import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
+import { formatSafeLogError } from '@/lib/security/redact';
 import {
   PresetStoreUnavailableError,
   presetStore,
@@ -16,7 +17,7 @@ function handlePresetStoreError(err: unknown, instanceUri: string): NextResponse
   if (err instanceof PresetStoreUnavailableError) {
     return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
   }
-  console.error('[v1/presets/[id]]', err);
+  console.error('[v1/presets/[id]]', formatSafeLogError(err));
   return createProblemDetailsResponse(500, 'Failed to process preset request.', instanceUri, 'Internal Server Error');
 }
 

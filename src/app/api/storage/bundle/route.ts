@@ -8,6 +8,7 @@ import { anonymousUserId, isAnonymousUserId } from '@/lib/auth/anonymous-identit
 import { sessionTokenFromCookieHeader } from '@/lib/auth/session-cookie';
 import type { User, UserTier } from '@/lib/auth/types';
 import { CLIENT_IP_CONFIG_RETRY_AFTER_SECONDS, ClientIpError, rateLimitKey } from '@/lib/security/client-ip';
+import { formatSafeLogError } from '@/lib/security/redact';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
 import { createProblemDetailsResponse, SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE } from '@/lib/api/problem-details';
 import { queueErrorResponse } from '@/lib/api/queue-error-response';
@@ -131,7 +132,7 @@ async function verifySingleBundleKey(
   if (availability?.state === 'deleted') {
     if (stat) {
       await deleteResult(s3Storage, key).catch((error: unknown) => {
-        console.warn(`[StorageBundle] Could not delete the expired result "${key}"; the sweep tries again:`, error);
+        console.warn(`[StorageBundle] Could not delete the expired result "${key}"; the sweep tries again:`, formatSafeLogError(error));
       });
     }
     return {

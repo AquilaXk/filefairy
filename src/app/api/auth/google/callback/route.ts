@@ -5,12 +5,12 @@ import {
   getAppOrigin,
   OAUTH_STATE_COOKIE_NAME,
 } from '@/lib/auth/oauth';
-import { isEmailVerified } from '@/lib/auth/email-verified';
 import { redisUserStore } from '@/lib/auth/redis-user-store';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
-import { handOverUnverifiedAccount } from '@/lib/auth/standing-access';
+import { handOverUnverifiedAccount, isEligibleForUnverifiedHandover } from '@/lib/auth/standing-access';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import { createSessionToken, createSessionCookie, getSessionFromRequest } from '@/lib/auth/session';
+import { createTwoFactorChallengeCookie, createTwoFactorChallengeToken } from '@/lib/auth/two-factor-challenge';
 import { getPathname } from '@/i18n/navigation';
 import { routing, type AppLocale } from '@/i18n/routing';
 import { readConfigVar } from '@/lib/config';
@@ -51,13 +51,31 @@ async function resolveExistingGoogleUser(
     return { response: refusedRedirect };
   }
   if (existing.provider === 'google') {
+    if (existing.emailVerified === false) {
+      const currentSessionUser = await getSessionFromRequest(req);
+      if (!currentSessionUser || currentSessionUser.id !== existing.id) {
+        return {
+          response: redirectTo(
+            origin,
+            locale,
+            '/auth',
+            `?error=account_linking_required&email=${encodeURIComponent(googleProfile.email)}`
+          ),
+        };
+      }
+      const confirmed = await redisUserStore.updateUser(existing.id, {
+        emailVerified: true,
+        ...(googleProfile.picture && !existing.avatarUrl ? { avatarUrl: googleProfile.picture } : {}),
+      });
+      return { userRecord: confirmed || existing };
+    }
     if (googleProfile.picture && !existing.avatarUrl) {
       const updated = await redisUserStore.updateUser(existing.id, { avatarUrl: googleProfile.picture });
       return { userRecord: updated || existing };
     }
     return { userRecord: existing };
   }
-  if (!isEmailVerified(existing)) {
+  if (isEligibleForUnverifiedHandover(existing)) {
     const termsRefused = termsRefusal(oauthSession.acceptedTermsVersion);
     if (termsRefused) return { response: redirectToSignUpForTerms(origin, locale, termsRefused) };
     const takenOver = await handOverUnverifiedAccount(existing.id, {
@@ -71,6 +89,7 @@ async function resolveExistingGoogleUser(
     const linked = await redisUserStore.updateUser(existing.id, {
       avatarUrl: googleProfile.picture || existing.avatarUrl,
       provider: 'google',
+      emailVerified: true,
     });
     return { userRecord: linked || existing };
   }
@@ -155,6 +174,15 @@ export async function GET(req: NextRequest) {
       const resolved = await resolveExistingGoogleUser(req, origin, locale, oauthSession, googleProfile, userRecord);
       if ('response' in resolved) return resolved.response;
       userRecord = resolved.userRecord;
+    }
+
+    // Accounts with 2FA enabled must complete the TOTP challenge before receiving a session cookie.
+    if (userRecord.twoFactorEnabled && userRecord.twoFactorSecret) {
+      const challengeToken = createTwoFactorChallengeToken(userRecord);
+      const challengeRedirect = redirectTo(origin, locale, '/auth', '?twoFactor=1');
+      challengeRedirect.headers.append('Set-Cookie', createTwoFactorChallengeCookie(challengeToken));
+      challengeRedirect.headers.append('Set-Cookie', clearOAuthStateCookieHeader());
+      return challengeRedirect;
     }
 
     const user = await redisKeyStore.withCreditTier(redisUserStore.sanitizeUser(userRecord));

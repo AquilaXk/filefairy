@@ -3,7 +3,7 @@ import { authStoreUnavailableRefusal, codedRefusal, serverFault } from '@/lib/ap
 import { redisUserStore } from '@/lib/auth/redis-user-store';
 import { readSessionOrRefusal } from '@/lib/auth/session-refusal';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
-import { buildOtpAuthUrl, generateTotpSecret } from '@/lib/auth/totp';
+import { buildOtpAuthUrl, generateTotpSecret, sealTotpSecret } from '@/lib/auth/totp';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
 
 export const dynamic = 'force-dynamic';
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     }
     const secret = generateTotpSecret();
     const updated = await redisUserStore.updateUser(record.id, {
-      twoFactorPendingSecret: secret,
+      twoFactorPendingSecret: sealTotpSecret(secret, record.id),
       twoFactorPendingAt: Date.now(),
     });
     if (!updated) return codedRefusal(404, undefined, 'Account not found.');

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { formatSafeLogError } from '@/lib/security/redact';
 import { authErrorHeaders, reserveConversionUnit, validateApiAccess, withReservedUnit } from '@/lib/api-keys/guard';
 import type { QuotaUsage } from '@/lib/api-keys/types';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
@@ -336,7 +337,7 @@ function captureErrorResponse(error: unknown, instanceUri: string): Response {
   if (error instanceof ConversionFailedError) {
     const response = typedFailureProblem(error, instanceUri);
     if (response.status >= HTTP_INTERNAL_SERVER_ERROR && !(error instanceof EngineMissingError)) {
-      console.error('[capture/jobs]', error);
+      console.error('[capture/jobs]', formatSafeLogError(error));
     }
     return response;
   }

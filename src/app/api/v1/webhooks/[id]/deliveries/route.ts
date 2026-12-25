@@ -3,6 +3,7 @@ import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { parseWebhookLogPagination } from '@/lib/webhooks/http';
+import { formatSafeLogError } from '@/lib/security/redact';
 import { listWebhookDeliveries, webhookSubscriptionStore, WebhookSubscriptionStoreUnavailableError } from '@/lib/webhooks';
 
 export const dynamic = 'force-dynamic';
@@ -55,7 +56,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         auth.rateLimit
       );
     }
-    console.error('[v1/webhooks/[id]/deliveries]', err);
+    console.error('[v1/webhooks/[id]/deliveries]', formatSafeLogError(err));
     return withRateLimitHeaders(
       createProblemDetailsResponse(500, 'Failed to read webhook deliveries.', instanceUri, 'Internal Server Error'),
       auth.rateLimit

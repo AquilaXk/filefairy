@@ -200,6 +200,90 @@ end
 return nextVersion
 `;
 
+/**
+ * Atomically consumes a two-factor sign-in challenge JTI and advances `twoFactorLastUsedStep` monotonically.
+ * Prevents concurrent or replayed sign-in completions from reusing either the challenge token or the TOTP step.
+ */
+export const CONSUME_TWO_FACTOR_CHALLENGE_LUA_SCRIPT = `
+-- KEYS[1]: user record key
+-- KEYS[2]: session version key
+-- KEYS[3]: revoked jti key
+-- ARGV[1]: accepted TOTP step (integer)
+-- ARGV[2]: sessionVersionAtChallenge (integer)
+-- ARGV[3]: jti revocation TTL in seconds (integer >= 1)
+-- ARGV[4]: current timestamp (ms)
+if redis.call('EXISTS', KEYS[3]) == 1 then
+  return 'replayed_jti'
+end
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return 'invalid_state'
+end
+local user = cjson.decode(raw)
+if user["suspendedAt"] ~= nil then
+  return 'invalid_state'
+end
+if user["twoFactorEnabled"] ~= true or not user["twoFactorSecret"] then
+  return 'invalid_state'
+end
+local liveVersion = tonumber(redis.call('GET', KEYS[2])) or 1
+local recordVersion = tonumber(user["sessionVersion"]) or 1
+local currentVersion = math.max(liveVersion, recordVersion)
+if tonumber(ARGV[2]) < currentVersion then
+  return 'invalid_state'
+end
+local step = tonumber(ARGV[1])
+local lastStep = tonumber(user["twoFactorLastUsedStep"])
+if lastStep ~= nil and step <= lastStep then
+  return 'replayed_step'
+end
+local ttl = math.max(1, math.floor(tonumber(ARGV[3]) or 300))
+local claimed = redis.call('SET', KEYS[3], '1', 'EX', ttl, 'NX')
+if not claimed then
+  return 'replayed_jti'
+end
+user["twoFactorLastUsedStep"] = step
+if currentVersion > recordVersion then
+  user["sessionVersion"] = currentVersion
+end
+user["updatedAt"] = tonumber(ARGV[4])
+redis.call('SET', KEYS[1], cjson.encode(user))
+return 'ok'
+`;
+
+/**
+ * Atomically advances `twoFactorLastUsedStep` for an authenticated two-factor reauthentication step
+ * (such as changing the email of a Google account with 2FA enabled).
+ */
+export const CONSUME_TOTP_STEP_LUA_SCRIPT = `
+-- KEYS[1]: user record key
+-- ARGV[1]: accepted TOTP step (integer)
+-- ARGV[2]: current timestamp (ms)
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return 'invalid_state'
+end
+local user = cjson.decode(raw)
+if user["suspendedAt"] ~= nil then
+  return 'invalid_state'
+end
+if user["twoFactorEnabled"] ~= true or not user["twoFactorSecret"] then
+  return 'invalid_state'
+end
+local step = tonumber(ARGV[1])
+local lastStep = tonumber(user["twoFactorLastUsedStep"])
+if lastStep ~= nil and step <= lastStep then
+  return 'replayed_step'
+end
+user["twoFactorLastUsedStep"] = step
+user["updatedAt"] = tonumber(ARGV[2])
+redis.call('SET', KEYS[1], cjson.encode(user))
+return 'ok'
+`;
+
+export type TwoFactorChallengeConsumption = 'ok' | 'replayed_jti' | 'replayed_step' | 'invalid_state';
+export type TotpStepConsumption = 'ok' | 'replayed_step' | 'invalid_state';
+
 /** Strips JSON `null` optional fields into `undefined` (absent properties) after deserialization. */
 function normalizeOptionalFields(record: UserRecord): UserRecord {
   if (
@@ -751,6 +835,112 @@ export class RedisUserStore {
     }
 
     return this.isLocallyRevokedJti(jti);
+  }
+
+  /**
+   * Atomically consumes a two-factor sign-in challenge JTI and advances `twoFactorLastUsedStep`.
+   * Executes as a single Lua script on Redis and synchronously in memory mode so concurrent requests
+   * cannot both pass with the same challenge token or the same TOTP time step.
+   */
+  public async consumeTwoFactorChallenge(
+    userId: string,
+    jti: string,
+    step: number,
+    sessionVersionAtChallenge: number,
+    ttlSeconds: number
+  ): Promise<TwoFactorChallengeConsumption> {
+    if (!userId || !jti || !Number.isInteger(step) || !Number.isInteger(sessionVersionAtChallenge)) {
+      return 'invalid_state';
+    }
+    const safeTtl = Math.max(1, Math.floor(ttlSeconds));
+    const now = Date.now();
+
+    if (this.redisClient) {
+      try {
+        const result = String(
+          await this.redisClient.eval(
+            CONSUME_TWO_FACTOR_CHALLENGE_LUA_SCRIPT,
+            3,
+            `${this.keyPrefix}${userId}`,
+            `${this.keyPrefix}session_version:${userId}`,
+            `${this.keyPrefix}revoked_jti:${jti}`,
+            String(step),
+            String(sessionVersionAtChallenge),
+            String(safeTtl),
+            String(now)
+          )
+        );
+        if (result === 'ok') {
+          this.revokedJtis.set(jti, now + safeTtl * 1000);
+          return 'ok';
+        }
+        if (result === 'replayed_jti' || result === 'replayed_step') {
+          return result;
+        }
+        return 'invalid_state';
+      } catch (err) {
+        return failClosed('RedisUserStore', 'consumeTwoFactorChallenge', err);
+      }
+    }
+
+    if (this.isLocallyRevokedJti(jti)) return 'replayed_jti';
+    const record = this.distributedUsers.get(userId);
+    if (!record || typeof record.suspendedAt === 'number' || !record.twoFactorEnabled || !record.twoFactorSecret) {
+      return 'invalid_state';
+    }
+    const currentVersion = Math.max(record.sessionVersion ?? 1, this.userSessionVersions.get(userId) ?? 1);
+    if (sessionVersionAtChallenge < currentVersion) return 'invalid_state';
+    if (record.twoFactorLastUsedStep !== undefined && step <= record.twoFactorLastUsedStep) {
+      return 'replayed_step';
+    }
+    this.revokedJtis.set(jti, now + safeTtl * 1000);
+    this.distributedUsers.set(userId, {
+      ...record,
+      twoFactorLastUsedStep: step,
+      sessionVersion: currentVersion,
+      updatedAt: now,
+    });
+    return 'ok';
+  }
+
+  /**
+   * Atomically verifies that `step` is strictly newer than `twoFactorLastUsedStep` and records it.
+   */
+  public async consumeTotpStep(userId: string, step: number): Promise<TotpStepConsumption> {
+    if (!userId || !Number.isInteger(step)) return 'invalid_state';
+    const now = Date.now();
+
+    if (this.redisClient) {
+      try {
+        const result = String(
+          await this.redisClient.eval(
+            CONSUME_TOTP_STEP_LUA_SCRIPT,
+            1,
+            `${this.keyPrefix}${userId}`,
+            String(step),
+            String(now)
+          )
+        );
+        if (result === 'ok' || result === 'replayed_step') return result;
+        return 'invalid_state';
+      } catch (err) {
+        return failClosed('RedisUserStore', 'consumeTotpStep', err);
+      }
+    }
+
+    const record = this.distributedUsers.get(userId);
+    if (!record || typeof record.suspendedAt === 'number' || !record.twoFactorEnabled || !record.twoFactorSecret) {
+      return 'invalid_state';
+    }
+    if (record.twoFactorLastUsedStep !== undefined && step <= record.twoFactorLastUsedStep) {
+      return 'replayed_step';
+    }
+    this.distributedUsers.set(userId, {
+      ...record,
+      twoFactorLastUsedStep: step,
+      updatedAt: now,
+    });
+    return 'ok';
   }
 
   /**

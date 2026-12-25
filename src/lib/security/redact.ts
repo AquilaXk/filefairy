@@ -684,3 +684,34 @@ export function scrubError<T>(error: T, pathRoots: readonly string[]): T {
   }
   return error;
 }
+
+const MAX_SAFE_LOG_ERROR_CHARS = 500;
+const MAX_SAFE_LOG_META_CHARS = 64;
+const LOG_CONTROL_CHARS = /[\r\n\t\x00-\x1f\x7f]+/g;
+
+/**
+ * Formats an unknown thrown value into a single bounded, secret- and path-redacted string for server logs.
+ * Drops raw error objects, cause chains, and enumerable properties that can carry credentials or request headers.
+ */
+export function formatSafeLogError(
+  error: unknown,
+  pathRoots: readonly string[] = STANDARD_PATH_ROOTS
+): string {
+  let raw: string;
+  if (error instanceof Error) {
+    const rawName = typeof error.name === 'string' && error.name.length > 0 ? error.name.slice(0, MAX_SAFE_LOG_META_CHARS) : 'Error';
+    const rawCode = (error as { code?: unknown }).code;
+    const codePart =
+      typeof rawCode === 'string' && rawCode.length > 0 && rawCode.length <= MAX_SAFE_LOG_META_CHARS
+        ? ` [${rawCode}]`
+        : '';
+    raw = error.message ? `${rawName}${codePart}: ${error.message}` : `${rawName}${codePart}`;
+  } else if (typeof error === 'string') {
+    raw = error;
+  } else {
+    raw = `NonError(${typeof error})`;
+  }
+  const safe = redactFailureText(raw, pathRoots).replaceAll(LOG_CONTROL_CHARS, ' ').trim();
+  if (!safe) return 'Error';
+  return safe.length > MAX_SAFE_LOG_ERROR_CHARS ? `${safe.slice(0, MAX_SAFE_LOG_ERROR_CHARS)}…` : safe;
+}

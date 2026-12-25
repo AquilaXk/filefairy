@@ -817,14 +817,27 @@ const SCHEMA_ENTRIES = [
     false,
     WEB
   ),
-  stringVar(
-    'GOOGLE_CLIENT_ID',
-    'auth',
-    'OAuth client id for Google sign-in. Without it, development uses a local mock sign-in and production refuses to sign in.',
-    undefined,
-    WEB
-  ),
-  credentialVar('GOOGLE_CLIENT_SECRET', 'auth', 'OAuth client secret for Google sign-in; required together with GOOGLE_CLIENT_ID.', WEB),
+  {
+    name: 'GOOGLE_CLIENT_ID',
+    area: 'auth',
+    description:
+      'OAuth client id for Google sign-in. Without it, development uses a local mock sign-in and production refuses to sign in.',
+    kind: { type: 'string' },
+    requiredInProduction: false,
+    requires: { variable: 'GOOGLE_CLIENT_SECRET', because: 'to exchange the authorization code for tokens' },
+    secret: false,
+    roles: WEB,
+  },
+  {
+    name: 'GOOGLE_CLIENT_SECRET',
+    area: 'auth',
+    description: 'OAuth client secret for Google sign-in; required together with GOOGLE_CLIENT_ID.',
+    kind: { type: 'credential' },
+    requiredInProduction: false,
+    requires: { variable: 'GOOGLE_CLIENT_ID', because: 'to identify the OAuth client' },
+    secret: true,
+    roles: WEB,
+  },
   stringVar(
     'SMTP_HOST',
     'auth',

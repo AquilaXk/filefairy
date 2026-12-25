@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { hashPassword, iterationsOf, passwordNeedsUpgrade, verifyPassword } from '@/lib/auth/crypto';
 import { redisUserStore } from '@/lib/auth/redis-user-store';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
-import { signJwt } from '@/lib/auth/jwt';
+import { createTwoFactorChallengeToken } from '@/lib/auth/two-factor-challenge';
 import { createSessionToken, createSessionCookie } from '@/lib/auth/session';
+import { formatSafeLogError } from '@/lib/security/redact';
 import { authStoreUnavailableRefusal, codedRefusal, serverFault } from '@/lib/api/problem-details';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import { readJsonObject } from '@/lib/api/json-body';
@@ -36,7 +37,7 @@ async function upgradePasswordHash(userId: string, checkedHash: string, password
     const { hash, salt, iterations } = await hashPassword(password);
     await redisUserStore.replacePasswordHash(userId, checkedHash, { passwordHash: hash, salt, passwordIterations: iterations });
   } catch (err: unknown) {
-    console.error('[auth/login] The password hash was not upgraded; the next sign-in tries again:', err);
+    console.error('[auth/login] The password hash was not upgraded; the next sign-in tries again:', formatSafeLogError(err));
   }
 }
 
@@ -99,14 +100,7 @@ export async function POST(req: NextRequest) {
     // A password account with 2FA on gets a short-lived challenge token instead of a session; `/api/auth/2fa/verify` issues the session.
     if (userRecord.twoFactorEnabled && userRecord.twoFactorSecret) {
       if (passwordNeedsUpgrade(iterationsOf(userRecord))) await upgradePasswordHash(userRecord.id, userRecord.passwordHash, password);
-      const challengeToken = signJwt(
-        {
-          sub: userRecord.id,
-          purpose: 'two_factor',
-          sessionVersionAtChallenge: userRecord.sessionVersion ?? 1,
-        },
-        { expiresInSeconds: 300 }
-      );
+      const challengeToken = createTwoFactorChallengeToken(userRecord);
       return NextResponse.json({
         success: true,
         requiresTwoFactor: true,

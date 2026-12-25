@@ -18,6 +18,7 @@ import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { deliveryTrackedStream } from '@/lib/api/delivery-stream';
 import { deleteResult, eraseOwnedFile, recordServed, resultAvailability } from '@/lib/storage/retention-service';
 import { isRetainedKey, type RetentionReason } from '@/lib/storage/result-retention';
+import { formatSafeLogError } from '@/lib/security/redact';
 
 export const dynamic = 'force-dynamic';
 
@@ -165,7 +166,7 @@ export async function GET(
   const availability = await resultAvailability(resolvedKey);
   if (availability?.state === 'deleted') {
     await deleteResult(s3Storage, resolvedKey).catch((error: unknown) => {
-      console.warn(`[StorageDownload] Could not delete the expired result "${resolvedKey}"; the sweep tries again:`, error);
+      console.warn(`[StorageDownload] Could not delete the expired result "${resolvedKey}"; the sweep tries again:`, formatSafeLogError(error));
     });
     return withLimits(goneResponse(availability.reason));
   }
@@ -252,7 +253,7 @@ async function noteDelivery(key: string, range: { first: number; last: number; s
   try {
     await recordServed(key, range);
   } catch (error) {
-    console.error(`[StorageDownload] Could not record the delivery of "${key}":`, error);
+    console.error(`[StorageDownload] Could not record the delivery of "${key}":`, formatSafeLogError(error));
   }
 }
 

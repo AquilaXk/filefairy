@@ -10,12 +10,15 @@ import {
   StorageAdapterError,
   validateStorageCredentials,
 } from '@/lib/storage';
+import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { MAX_STORAGE_CREDENTIAL_JSON_BYTES, MAX_STORAGE_CREDENTIAL_NAME_LENGTH } from '@/lib/api/field-limits';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
+import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
 import { respondOnce } from '@/lib/api/with-idempotency';
 import { refuseUnavailableStorageProvider } from '@/lib/api/byos-provider-guard';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
+import { formatSafeLogError } from '@/lib/security/redact';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +31,7 @@ const HTTP_CONFLICT = 409;
  * host or a path, so the answer is a fixed sentence and the error goes to the server log (as `serverFault` does for the routes of the web application).
  */
 function unclassifiedFailure(error: unknown, sentence: string, instanceUri: string): NextResponse {
-  console.error('[v1/storage/credentials]', error);
+  console.error('[v1/storage/credentials]', formatSafeLogError(error));
   return createProblemDetailsResponse(500, sentence, instanceUri, 'Internal Server Error');
 }
 
@@ -54,10 +57,14 @@ export async function POST(req: NextRequest) {
 }
 
 async function postCredentialsAuthorized(req: NextRequest, instanceUri: string, userId: string): Promise<Response> {
+  const bounded = await readBoundedJsonText(req, SMALL_REQUEST_BODY_MAX_BYTES, instanceUri);
+  if ('refusal' in bounded) {
+    return bounded.refusal;
+  }
 
   let rawBody: unknown;
   try {
-    rawBody = await req.json();
+    rawBody = JSON.parse(bounded.text);
   } catch {
     return createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri, 'Bad Request', undefined, undefined, undefined, {
       code: 'invalid_json',

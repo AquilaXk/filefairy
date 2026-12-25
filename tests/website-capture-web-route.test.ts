@@ -352,7 +352,10 @@ describe('POST /api/capture/jobs validation, sealing, and memory-queue routing',
     const workerFaultText = await workerFaultRes.text();
     expect(workerFaultText).toContain('Internal conversion error');
     expect(workerFaultText).not.toContain('/secret/worker/tmp');
-    expect(consoleErrorSpy).toHaveBeenCalledWith('[capture/jobs]', expect.any(WorkerOutputMissingError));
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[capture/jobs]',
+      expect.stringContaining('WorkerOutputMissingError')
+    );
 
     vi.spyOn(enqueueLib, 'handOffConversionJob').mockRejectedValueOnce(new Error('/secret/db/conn'));
     const genericFaultRes = await captureJobsRoute(anonPost(ip, { url: 'https://example.com/fault2', targetFormat: 'pdf' }));
@@ -360,7 +363,7 @@ describe('POST /api/capture/jobs validation, sealing, and memory-queue routing',
     const genericFaultText = await genericFaultRes.text();
     expect(genericFaultText).toContain('Website capture enqueue error');
     expect(genericFaultText).not.toContain('/secret/db/conn');
-    expect(consoleErrorSpy).toHaveBeenCalledWith('[capture/jobs]', expect.any(Error));
+    expect(consoleErrorSpy).toHaveBeenCalledWith('[capture/jobs]', expect.stringContaining('Error:'));
     expect((await redisKeyStore.getQuotaUsage(anonId)).usedToday).toBe(0);
   });
 

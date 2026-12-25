@@ -13,7 +13,7 @@ import {
 } from '@/lib/auth/login-rate-limiter';
 import { readSessionOrRefusal } from '@/lib/auth/session-refusal';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
-import { verifyTotpCode } from '@/lib/auth/totp';
+import { sealTotpSecret, unsealTotpSecret, verifyTotpCode } from '@/lib/auth/totp';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
 
 export const dynamic = 'force-dynamic';
@@ -62,17 +62,19 @@ export async function POST(req: NextRequest) {
       const passwordDenied = await verifyCurrentPasswordForAction(record, currentPassword, clientIp, 'Too many failed attempts.');
       if (passwordDenied) return passwordDenied;
     }
-    if (!verifyTotpCode(record.twoFactorPendingSecret, code).valid) {
+    const pendingSecret = unsealTotpSecret(record.twoFactorPendingSecret, record.id);
+    const verification = verifyTotpCode(pendingSecret, code);
+    if (!verification.valid || typeof verification.step !== 'number') {
       await recordFailedLogin(clientIp, record.email);
       return refusal(401, 'invalid_code', 'The verification code is incorrect.');
     }
 
     const updated = await redisUserStore.updateUser(record.id, {
       twoFactorEnabled: true,
-      twoFactorSecret: record.twoFactorPendingSecret,
+      twoFactorSecret: sealTotpSecret(pendingSecret, record.id),
       twoFactorPendingSecret: null,
       twoFactorPendingAt: null,
-      twoFactorLastUsedStep: null,
+      twoFactorLastUsedStep: verification.step,
     });
     if (!updated) return codedRefusal(404, undefined, 'Account not found.');
     await resetLoginAttempts(record.email);

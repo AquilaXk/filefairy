@@ -5,6 +5,7 @@ import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { PresetStoreUnavailableError } from '@/lib/presets';
 import { dispatchWatchedSourcePoll } from '@/lib/queue/wait-for-job';
+import { formatSafeLogError } from '@/lib/security/redact';
 import { WatchedSourceStoreUnavailableError } from '@/lib/watched-sources';
 
 export const dynamic = 'force-dynamic';
@@ -59,7 +60,7 @@ export async function POST(
     }
     const queueProblem = queueErrorResponse(err, instanceUri);
     if (queueProblem) return withRateLimitHeaders(queueProblem, auth.rateLimit);
-    console.error('[v1/watched-sources/[id]/poll]', err);
+    console.error('[v1/watched-sources/[id]/poll]', formatSafeLogError(err));
     return withRateLimitHeaders(
       createProblemDetailsResponse(500, 'Failed to poll watched source.', instanceUri, 'Internal Server Error'),
       auth.rateLimit

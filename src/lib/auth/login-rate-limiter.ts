@@ -593,3 +593,45 @@ export async function consumeClientErrorRateLimit(ip: string | null): Promise<Lo
   }
   return consumeLimits(limits);
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Email address changes (prevents unthrottled address enumeration and spam)
+// ---------------------------------------------------------------------------------------------------------
+
+export const EMAIL_CHANGE_WINDOW_SECONDS = 600;
+export const EMAIL_CHANGE_MAX_PER_USER = 5;
+export const EMAIL_CHANGE_MAX_PER_IP = 10;
+export const EMAIL_CHANGE_GLOBAL_MAX = 300;
+
+/** Counts one email-change attempt per signed-in account and per client IP before reauth or email lookup. */
+export async function consumeEmailChangeRateLimit(
+  ip: string | null,
+  userId: string
+): Promise<LoginRateLimitCheckResult> {
+  const normIp = normalizeLoginIp(ip);
+  const limits: MailLimit[] = [
+    {
+      key: `email_change:user:${sha256(userId)}`,
+      max: EMAIL_CHANGE_MAX_PER_USER,
+      windowSeconds: EMAIL_CHANGE_WINDOW_SECONDS,
+      reason: 'email',
+    },
+  ];
+  if (normIp) {
+    limits.push({
+      key: `email_change:ip:${normIp}`,
+      max: EMAIL_CHANGE_MAX_PER_IP,
+      windowSeconds: EMAIL_CHANGE_WINDOW_SECONDS,
+      reason: 'ip',
+    });
+  }
+  if (usesGlobalCounter(ip)) {
+    limits.push({
+      key: 'email_change:global',
+      max: EMAIL_CHANGE_GLOBAL_MAX,
+      windowSeconds: EMAIL_CHANGE_WINDOW_SECONDS,
+      reason: 'global',
+    });
+  }
+  return consumeLimits(limits);
+}

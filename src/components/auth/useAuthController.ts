@@ -96,6 +96,7 @@ export function useAuthController() {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get('tab');
   const urlError = searchParams.get('error');
+  const urlTwoFactor = searchParams.get('twoFactor') === '1';
   const urlTab = resolveAuthTab(tabParam);
 
   const [tabChoice, setTabChoice] = useState<AuthTabChoice>(() => ({ tab: urlTab, forUrlTab: urlTab }));
@@ -107,20 +108,25 @@ export function useAuthController() {
   const [name, setName] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [submission, setSubmission] = useState<AuthSubmissionState>({ phase: 'idle' });
+  const [submission, setSubmission] = useState<AuthSubmissionState>(() =>
+    urlTwoFactor ? { phase: 'two-factor' } : { phase: 'idle' }
+  );
   const [twoFactorChallenge, setTwoFactorChallenge] = useState<string | null>(null);
+  const [twoFactorFromCookie, setTwoFactorFromCookie] = useState(urlTwoFactor);
   const [twoFactorCode, setTwoFactorCode] = useState('');
 
   const handleTabSwitch = (tab: AuthTab) => {
     setTabChoice({ tab, forUrlTab: urlTab });
     setDismissedUrlError(urlError);
     setTwoFactorChallenge(null);
+    setTwoFactorFromCookie(false);
     setTwoFactorCode('');
     setSubmission({ phase: 'idle' });
   };
 
   const handleTwoFactorCancel = () => {
     setTwoFactorChallenge(null);
+    setTwoFactorFromCookie(false);
     setTwoFactorCode('');
     setSubmission({ phase: 'idle' });
   };
@@ -128,6 +134,7 @@ export function useAuthController() {
   const completeSignIn = (user?: SessionUser) => {
     if (user) applySessionChange(user);
     setTwoFactorChallenge(null);
+    setTwoFactorFromCookie(false);
     setTwoFactorCode('');
     setSubmission({ phase: 'signed-in', message: t('messages.signedIn') });
     setTimeout(() => {
@@ -138,7 +145,7 @@ export function useAuthController() {
 
   const handleTwoFactorSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!twoFactorChallenge) return;
+    if (!twoFactorChallenge && !twoFactorFromCookie) return;
     const code = twoFactorCode.trim();
     if (!/^\d{6}$/.test(code)) {
       setSubmission({ phase: 'two-factor-error', message: t('messages.twoFactorCodeRequired') });
@@ -150,7 +157,7 @@ export function useAuthController() {
       const res = await fetch('/api/auth/2fa/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ challengeToken: twoFactorChallenge, code }),
+        body: JSON.stringify(twoFactorChallenge ? { challengeToken: twoFactorChallenge, code } : { code }),
       });
       const data = (await res.json()) as AuthAnswer;
       if (!res.ok || !data.success) {

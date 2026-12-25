@@ -13,7 +13,7 @@ import {
 } from '@/lib/auth/login-rate-limiter';
 import { readSessionOrRefusal } from '@/lib/auth/session-refusal';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
-import { verifyTotpCode } from '@/lib/auth/totp';
+import { unsealTotpSecret, verifyTotpCode } from '@/lib/auth/totp';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
 
 export const dynamic = 'force-dynamic';
@@ -55,7 +55,8 @@ export async function POST(req: NextRequest) {
       if (passwordDenied) return passwordDenied;
     } else {
       if (!code) return refusal(400, 'missing_fields', 'Enter the 6-digit code from your authenticator app.');
-      if (!verifyTotpCode(record.twoFactorSecret, code).valid) {
+      const plainSecret = unsealTotpSecret(record.twoFactorSecret, record.id);
+      if (!verifyTotpCode(plainSecret, code).valid) {
         await recordFailedLogin(clientIp, record.email);
         return refusal(401, 'invalid_code', 'The verification code is incorrect.');
       }

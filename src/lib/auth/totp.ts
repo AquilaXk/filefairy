@@ -1,10 +1,20 @@
 import crypto from 'node:crypto';
+import { ConfigurationError, readConfigVar } from '../config';
+import { currentEnv } from '../config/env-parse';
+import { MIN_PRODUCTION_SEALING_KEY_LENGTH, secretForms } from '../security/secret-forms';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const TOTP_PERIOD_SECONDS = 30;
 const TOTP_DIGITS = 6;
 const TOTP_SECRET_BYTES = 20;
 const TOTP_WINDOW_STEPS = 1;
+const TOTP_ENCRYPTION_PREFIX = 'enc:totp:v1:';
+const TOTP_HKDF_SALT = 'easyconvert-totp-salt';
+const TOTP_HKDF_INFO = 'easyconvert-totp-secret-v1';
+const DEV_TOTP_SEALING_SECRET = 'easyconvert-dev-totp-secret-sealing-key';
+const GCM_IV_BYTES = 12;
+const GCM_AUTH_TAG_BYTES = 16;
+const KEY_BYTES = 32;
 
 /** Base32 (RFC 4648, no padding) encoding of a byte buffer. */
 export function base32Encode(bytes: Buffer | Uint8Array): string {
@@ -105,4 +115,149 @@ export function buildOtpAuthUrl(accountName: string, secret: string, issuer = 'F
     .map(([key, value]) => `${encodeOtpComponent(key)}=${encodeOtpComponent(value)}`)
     .join('&');
   return `otpauth://totp/${label}?${query}`;
+}
+
+/** Raised when a TOTP secret cannot be sealed or opened safely. */
+export class TotpSecretSealError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TotpSecretSealError';
+  }
+}
+
+function readOptionalTotpKeySecret(
+  name: 'KEY_ENCRYPTION_KEY' | 'JWT_SECRET' | 'JWT_SECRET_PREVIOUS'
+): string | undefined {
+  try {
+    return readConfigVar(name, { [name]: currentEnv()[name] });
+  } catch (error) {
+    if (error instanceof ConfigurationError) return undefined;
+    throw error;
+  }
+}
+
+function deriveTotpAesKey(secret: string): Buffer {
+  return Buffer.from(
+    crypto.hkdfSync(
+      'sha256',
+      Buffer.from(secret, 'utf8'),
+      Buffer.from(TOTP_HKDF_SALT, 'utf8'),
+      Buffer.from(TOTP_HKDF_INFO, 'utf8'),
+      KEY_BYTES
+    )
+  );
+}
+
+function totpAad(userId: string): Buffer {
+  if (!userId || typeof userId !== 'string') {
+    throw new TotpSecretSealError('[TOTP] A user id is required to bind the sealed secret.');
+  }
+  return Buffer.from(`totp:${userId}`, 'utf8');
+}
+
+function resolveTotpSealingSecret(): string | null {
+  const isProd = readConfigVar('NODE_ENV') === 'production';
+  const kek = readOptionalTotpKeySecret('KEY_ENCRYPTION_KEY')?.trim();
+  const jwt = readOptionalTotpKeySecret('JWT_SECRET')?.trim();
+  if (isProd) {
+    if (kek && Buffer.byteLength(kek, 'utf8') >= MIN_PRODUCTION_SEALING_KEY_LENGTH) return kek;
+    if (jwt && Buffer.byteLength(jwt, 'utf8') >= MIN_PRODUCTION_SEALING_KEY_LENGTH) return jwt;
+    return null;
+  }
+  return kek || jwt || DEV_TOTP_SEALING_SECRET;
+}
+
+function buildTotpDecryptionCandidates(): Buffer[] {
+  const sealingSecret = resolveTotpSealingSecret();
+  const rawSecrets = [
+    ...(sealingSecret === null ? [] : [sealingSecret]),
+    ...secretForms(readOptionalTotpKeySecret('KEY_ENCRYPTION_KEY')),
+    ...secretForms(readOptionalTotpKeySecret('JWT_SECRET')),
+    ...secretForms(readOptionalTotpKeySecret('JWT_SECRET_PREVIOUS')),
+    ...(readConfigVar('NODE_ENV') !== 'production' ? [DEV_TOTP_SEALING_SECRET] : []),
+  ];
+  const seen = new Set<string>();
+  const keys: Buffer[] = [];
+  for (const secret of rawSecrets) {
+    const key = deriveTotpAesKey(secret);
+    const hex = key.toString('hex');
+    if (!seen.has(hex)) {
+      seen.add(hex);
+      keys.push(key);
+    }
+  }
+  return keys;
+}
+
+/** True when `value` carries the AES-256-GCM TOTP envelope prefix. */
+export function isEncryptedTotpSecret(value: string): boolean {
+  return value.startsWith(TOTP_ENCRYPTION_PREFIX);
+}
+
+/**
+ * Encrypts a plaintext Base32 TOTP secret with AES-256-GCM bound to `userId` as AAD.
+ * Fails closed in production when neither KEY_ENCRYPTION_KEY nor JWT_SECRET meets the length rule.
+ */
+export function sealTotpSecret(plainSecret: string, userId: string): string {
+  if (!plainSecret || typeof plainSecret !== 'string') {
+    throw new TotpSecretSealError('[TOTP] Cannot seal an empty TOTP secret.');
+  }
+  if (isEncryptedTotpSecret(plainSecret)) {
+    return plainSecret;
+  }
+  const aad = totpAad(userId);
+  const sealingSecret = resolveTotpSealingSecret();
+  if (sealingSecret === null) {
+    throw new TotpSecretSealError(
+      '[TOTP] KEY_ENCRYPTION_KEY or JWT_SECRET (at least 32 bytes) is required in production to seal TOTP secrets.'
+    );
+  }
+  const key = deriveTotpAesKey(sealingSecret);
+  const iv = crypto.randomBytes(GCM_IV_BYTES);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_AUTH_TAG_BYTES });
+  cipher.setAAD(aad);
+  const encrypted = Buffer.concat([cipher.update(plainSecret, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${TOTP_ENCRYPTION_PREFIX}${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+}
+
+/**
+ * Decrypts an AES-256-GCM sealed TOTP secret bound to `userId`.
+ * Returns legacy plaintext Base32 values unchanged for backward compatibility; rejects malformed or tampered envelopes.
+ */
+export function unsealTotpSecret(storedSecret: string, userId: string): string {
+  if (!storedSecret || typeof storedSecret !== 'string') {
+    throw new TotpSecretSealError('[TOTP] Stored TOTP secret is empty.');
+  }
+  if (!isEncryptedTotpSecret(storedSecret)) {
+    if (storedSecret.startsWith('enc:') || storedSecret.startsWith('sealed:')) {
+      throw new TotpSecretSealError('[TOTP] Unsupported encrypted TOTP secret format.');
+    }
+    return storedSecret;
+  }
+  const aad = totpAad(userId);
+  const parts = storedSecret.slice(TOTP_ENCRYPTION_PREFIX.length).split(':');
+  if (parts.length !== 3) {
+    throw new TotpSecretSealError('[TOTP] Malformed encrypted TOTP secret payload.');
+  }
+  const [ivB64, tagB64, encB64] = parts;
+  const iv = Buffer.from(ivB64, 'base64');
+  const tag = Buffer.from(tagB64, 'base64');
+  const enc = Buffer.from(encB64, 'base64');
+  if (iv.length !== GCM_IV_BYTES || tag.length !== GCM_AUTH_TAG_BYTES) {
+    throw new TotpSecretSealError('[TOTP] Invalid AES-GCM IV or authentication tag length.');
+  }
+  const candidates = buildTotpDecryptionCandidates();
+  for (const key of candidates) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_AUTH_TAG_BYTES });
+      decipher.setAAD(aad);
+      decipher.setAuthTag(tag);
+      const decrypted = Buffer.concat([decipher.update(enc), decipher.final()]);
+      return decrypted.toString('utf8');
+    } catch {
+      // Try next candidate key.
+    }
+  }
+  throw new TotpSecretSealError('[TOTP] Failed to decrypt TOTP secret.');
 }

@@ -1,7 +1,12 @@
 import type { UserRecord } from './types';
 
-/** Whether the address of the account is known to be the owner's: Google vouches for it, an email account proves it with the link of a verification mail, or with a password reset. */
+/**
+ * Whether the address of the account is known to be the owner's: Google vouches for it when created, and an email account
+ * proves it with a verification link or a password reset. An explicit `emailVerified: false` (set after an email change)
+ * always marks the address unverified, even for Google accounts.
+ */
 export function isEmailVerified(record: Pick<UserRecord, 'provider' | 'emailVerified'>): boolean {
+  if (record.emailVerified === false) return false;
   return record.provider === 'google' || record.emailVerified === true;
 }
 

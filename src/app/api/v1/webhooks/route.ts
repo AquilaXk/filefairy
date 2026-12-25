@@ -6,6 +6,7 @@ import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
 import { respondOnce } from '@/lib/api/with-idempotency';
+import { formatSafeLogError } from '@/lib/security/redact';
 import {
   serializeWebhookSubscription,
   validateWebhookCreateInput,
@@ -32,7 +33,7 @@ function handleStoreError(err: unknown, instanceUri: string): NextResponse {
   if (err instanceof WebhookSubscriptionStoreUnavailableError) {
     return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
   }
-  console.error('[v1/webhooks]', err);
+  console.error('[v1/webhooks]', formatSafeLogError(err));
   return createProblemDetailsResponse(500, 'Failed to process webhook subscription request.', instanceUri, 'Internal Server Error');
 }
 

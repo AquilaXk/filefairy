@@ -2,6 +2,7 @@ import { redisKeyStore } from '../api-keys/redis-key-store';
 import { webhookDispatcher } from '../api-keys/webhook-dispatcher';
 import { getWebhookSecretStore } from '../api-keys/webhook-secret-store';
 import { credentialsVault } from '../storage/credentials-vault';
+import { isEmailVerified } from './email-verified';
 import { redisUserStore } from './redis-user-store';
 import { revokeAllUserSessions } from './session';
 import type { UserRecord } from './types';
@@ -47,6 +48,21 @@ export class AccountBeingErasedError extends Error {
   }
 }
 
+/** The account was verified or changed its email, so it cannot be handed over as an unverified squat. */
+export class AccountHandoverNotAllowedError extends Error {
+  constructor() {
+    super('An established account cannot be handed over as an unverified registration.');
+    this.name = 'AccountHandoverNotAllowedError';
+  }
+}
+
+/** True only for a newly registered account that was never verified and never changed its email. */
+export function isEligibleForUnverifiedHandover(
+  record: Pick<UserRecord, 'provider' | 'emailVerified' | 'verifiedAt' | 'unverifiedSince'>
+): boolean {
+  return !isEmailVerified(record) && record.verifiedAt === undefined && record.unverifiedSince === undefined;
+}
+
 /**
  * Hands an account whose address was never verified to the person who just proved the address with Google, which vouches for it
  * (docs/policy-decisions.md, entry 297): the registrant's password goes first, so they cannot sign in while the account is
@@ -59,7 +75,20 @@ export async function handOverUnverifiedAccount(userId: string, linked: Pick<Use
   // An account the purge has claimed refuses its confirmation, so it is refused here before anything of it is cleaned.
   const current = await redisUserStore.findById(userId);
   if (!current || current.purgingAt !== undefined) throw new AccountBeingErasedError();
-  if (!(await redisUserStore.updateUser(userId, { passwordHash: '', salt: '' }))) throw new AccountBeingErasedError();
+  if (!isEligibleForUnverifiedHandover(current)) throw new AccountHandoverNotAllowedError();
+  if (
+    !(await redisUserStore.updateUser(userId, {
+      passwordHash: '',
+      salt: '',
+      twoFactorEnabled: null,
+      twoFactorSecret: null,
+      twoFactorPendingSecret: null,
+      twoFactorPendingAt: null,
+      twoFactorLastUsedStep: null,
+    }))
+  ) {
+    throw new AccountBeingErasedError();
+  }
   await revokeAllUserSessions(userId);
   await revokeStandingAccess(userId);
   const handedOver = await redisUserStore.updateUser(userId, { ...linked, provider: 'google', emailVerified: true });

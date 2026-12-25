@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { PdfAValidationError, type EngineMissingError, type PdfPostprocessError } from '../types';
 import { PROBLEM_TYPE_BASE } from '../refusal-codes';
 import { AuthStoreUnavailableError } from '../auth/store-unavailable';
+import { formatSafeLogError } from '../security/redact';
 
 /**
  * RFC 9457 Problem Details for HTTP APIs (supersedes RFC 7807).
@@ -239,7 +240,7 @@ const HTTP_INTERNAL_SERVER_ERROR = 500;
  */
 export function serverFault<Code extends string>(context: string, error: unknown, sentence: string, code?: Code): NextResponse {
   if (error instanceof AuthStoreUnavailableError) return authStoreUnavailableRefusal(error);
-  console.error(`[${context}]`, error);
+  console.error(`[${context}]`, formatSafeLogError(error));
   return codedRefusal(HTTP_INTERNAL_SERVER_ERROR, code, sentence);
 }
 

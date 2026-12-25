@@ -11,9 +11,14 @@ import {
   resolveAuthClientIp,
 } from '@/lib/auth/login-rate-limiter';
 import { redisUserStore } from '@/lib/auth/redis-user-store';
-import { createSessionCookie, createSessionToken, isSessionRevoked, revokeSession } from '@/lib/auth/session';
+import { createSessionCookie, createSessionToken, isSessionRevoked } from '@/lib/auth/session';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
-import { verifyTotpCode } from '@/lib/auth/totp';
+import { unsealTotpSecret, verifyTotpCode } from '@/lib/auth/totp';
+import {
+  clearTwoFactorChallengeCookie,
+  readTwoFactorChallengeCookie,
+  TWO_FACTOR_CHALLENGE_TTL_SECONDS,
+} from '@/lib/auth/two-factor-challenge';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
 import type { SessionPayload } from '@/lib/auth/types';
 
@@ -25,11 +30,20 @@ const refusal = codedRefusal<AuthErrorCode>;
 export async function POST(req: NextRequest) {
   const body = await readJsonObject(req);
   if (!body) return refusal(400, 'invalid_json', 'Invalid JSON request payload.');
-  const challengeToken = typeof body.challengeToken === 'string' ? body.challengeToken : '';
+  const bodyChallengeToken = typeof body.challengeToken === 'string' ? body.challengeToken : '';
+  const cookieChallengeToken = readTwoFactorChallengeCookie(req);
+  const challengeToken = bodyChallengeToken || cookieChallengeToken;
+  const hasChallengeCookie = Boolean(cookieChallengeToken);
   const code = typeof body.code === 'string' ? body.code.trim() : '';
   if (!challengeToken || !code) {
     return refusal(400, 'missing_fields', 'A sign-in challenge and a 6-digit code are required.');
   }
+
+  const invalidChallengeRefusal = (): NextResponse => {
+    const res = refusal(401, 'invalid_token', 'The sign-in challenge is not valid or has expired. Sign in again.');
+    if (hasChallengeCookie) res.headers.append('Set-Cookie', clearTwoFactorChallengeCookie());
+    return res;
+  };
 
   const resolvedIp = resolveAuthClientIp(req);
   if ('refused' in resolvedIp) return resolvedIp.refused;
@@ -40,23 +54,23 @@ export async function POST(req: NextRequest) {
     audience: DEFAULT_JWT_AUDIENCE,
   });
   if (!payload?.sub || !payload.jti || payload.purpose !== 'two_factor' || typeof payload.sessionVersionAtChallenge !== 'number') {
-    return refusal(401, 'invalid_token', 'The sign-in challenge is not valid or has expired. Sign in again.');
+    return invalidChallengeRefusal();
   }
 
   try {
     if (await isSessionRevoked(payload.jti)) {
-      return refusal(401, 'invalid_token', 'The sign-in challenge is not valid or has expired. Sign in again.');
+      return invalidChallengeRefusal();
     }
     const record = await redisUserStore.findById(payload.sub);
     if (!record || typeof record.suspendedAt === 'number') {
-      return refusal(401, 'invalid_token', 'The sign-in challenge is not valid or has expired. Sign in again.');
+      return invalidChallengeRefusal();
     }
     if (!record.twoFactorEnabled || !record.twoFactorSecret) {
-      return refusal(401, 'invalid_token', 'The sign-in challenge is not valid or has expired. Sign in again.');
+      return invalidChallengeRefusal();
     }
     const liveVersion = Math.max(record.sessionVersion ?? 1, await redisUserStore.getSessionVersion(record.id));
     if (payload.sessionVersionAtChallenge < liveVersion) {
-      return refusal(401, 'invalid_token', 'The sign-in challenge is not valid or has expired. Sign in again.');
+      return invalidChallengeRefusal();
     }
 
     const rateLimit = await checkLoginRateLimit(clientIp, record.email);
@@ -66,22 +80,40 @@ export async function POST(req: NextRequest) {
         `Too many failed attempts. Please try again in ${rateLimit.retryAfterSeconds} seconds.`
       );
     }
-    const verification = verifyTotpCode(record.twoFactorSecret, code);
-    if (!verification.valid || typeof verification.step !== 'number' || verification.step <= (record.twoFactorLastUsedStep ?? Number.NEGATIVE_INFINITY)) {
+    const plainSecret = unsealTotpSecret(record.twoFactorSecret, record.id);
+    const verification = verifyTotpCode(plainSecret, code);
+    if (!verification.valid || typeof verification.step !== 'number') {
       await recordFailedLogin(clientIp, record.email);
       return refusal(401, 'invalid_code', 'The verification code is incorrect.');
     }
 
-    const accepted = await redisUserStore.updateUser(record.id, { twoFactorLastUsedStep: verification.step });
-    if (!accepted) {
-      return refusal(401, 'invalid_token', 'The sign-in challenge is not valid or has expired. Sign in again.');
+    const remainingTtl =
+      typeof payload.exp === 'number'
+        ? Math.max(1, Math.min(TWO_FACTOR_CHALLENGE_TTL_SECONDS, payload.exp - Math.floor(Date.now() / 1000)))
+        : TWO_FACTOR_CHALLENGE_TTL_SECONDS;
+    const consumed = await redisUserStore.consumeTwoFactorChallenge(
+      record.id,
+      payload.jti,
+      verification.step,
+      payload.sessionVersionAtChallenge,
+      remainingTtl
+    );
+    if (consumed === 'replayed_step') {
+      await recordFailedLogin(clientIp, record.email);
+      return refusal(401, 'invalid_code', 'The verification code is incorrect.');
     }
+    if (consumed !== 'ok') {
+      return invalidChallengeRefusal();
+    }
+
     await resetLoginAttempts(record.email);
-    await revokeSession(payload.jti, 300);
     const user = await redisKeyStore.withCreditTier(redisUserStore.sanitizeUser(record));
     const token = createSessionToken(user);
     const response = NextResponse.json({ success: true, user });
-    response.headers.set('Set-Cookie', createSessionCookie(token));
+    response.headers.append('Set-Cookie', createSessionCookie(token));
+    if (hasChallengeCookie) {
+      response.headers.append('Set-Cookie', clearTwoFactorChallengeCookie());
+    }
     return response;
   } catch (err: unknown) {
     if (err instanceof AuthStoreUnavailableError) return authStoreUnavailableRefusal(err);

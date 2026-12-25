@@ -11,7 +11,7 @@ import { hashPassword } from '../src/lib/auth/crypto';
 import { resetLoginRateLimiterStore } from '../src/lib/auth/login-rate-limiter';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import { createSessionToken, getSessionFromRequest, SESSION_COOKIE_NAME } from '../src/lib/auth/session';
-import { base32Encode, buildOtpAuthUrl, generateTotpSecret, totpCode, verifyTotpCode } from '../src/lib/auth/totp';
+import { base32Encode, buildOtpAuthUrl, generateTotpSecret, isEncryptedTotpSecret, totpCode, unsealTotpSecret, verifyTotpCode } from '../src/lib/auth/totp';
 import { jsonPost } from './helpers/auth-mail-fixtures';
 
 const PASSWORD = 'correct horse battery staple';
@@ -87,12 +87,21 @@ describe('TOTP helpers', () => {
 
 describe('two-factor authentication routes', () => {
   it('enables 2FA, withholds the session on the password step, and issues it only after a valid code', async () => {
+    const baseNow = 1_800_000_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
     const user = await createUser('twofactor');
     const { secret } = await enableTwoFactorFor(user);
     const record = await redisUserStore.findById(user.id);
-    expect(record).toMatchObject({ twoFactorEnabled: true, twoFactorSecret: secret });
+    expect(record?.twoFactorEnabled).toBe(true);
+    expect(record?.twoFactorSecret).toBeTruthy();
+    expect(isEncryptedTotpSecret(record!.twoFactorSecret!)).toBe(true);
+    expect(record?.twoFactorSecret).not.toBe(secret);
+    expect(unsealTotpSecret(record!.twoFactorSecret!, user.id)).toBe(secret);
+    expect(typeof record?.twoFactorLastUsedStep).toBe('number');
     expect(redisUserStore.sanitizeUser(record!)).not.toHaveProperty('twoFactorSecret');
 
+    // Advance one TOTP period so sign-in uses a fresh code distinct from the enable code.
+    nowSpy.mockReturnValue(baseNow + 30_000);
     const passwordStep = await login(jsonPost('/api/auth/login', { email: user.email, password: PASSWORD }));
     expect(passwordStep.status).toBe(200);
     const challenge = (await passwordStep.json()) as { success: boolean; requiresTwoFactor: boolean; challengeToken: string };
@@ -109,7 +118,7 @@ describe('two-factor authentication routes', () => {
     expect((await wrong.json()).code).toBe('invalid_code');
 
     const verified = await verifyTwoFactor(
-      jsonPost('/api/auth/2fa/verify', { challengeToken: challenge.challengeToken, code: totpCode(secret) })
+      jsonPost('/api/auth/2fa/verify', { challengeToken: challenge.challengeToken, code: totpCode(secret, baseNow + 30_000) })
     );
     expect(verified.status).toBe(200);
     const sessionCookie = verified.headers.getSetCookie().find((value) => value.startsWith(`${SESSION_COOKIE_NAME}=`));
@@ -120,24 +129,38 @@ describe('two-factor authentication routes', () => {
     expect((await getSessionFromRequest(sessionRequest))?.id).toBe(user.id);
   });
 
-  it('rejects replaying the same accepted TOTP time step at sign-in', async () => {
+  it('rejects replaying the enable code and replaying the same accepted TOTP time step at sign-in', async () => {
     const now = 1_800_000_000_000;
-    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(now);
     const user = await createUser('tworeplay');
     const { secret } = await enableTwoFactorFor(user);
-    const code = totpCode(secret, now);
+    const enableCode = totpCode(secret, now);
+
+    // Replaying the code used during enable within the same time step is rejected.
+    const sameStepLogin = await login(jsonPost('/api/auth/login', { email: user.email, password: PASSWORD }));
+    const sameStepChallenge = (await sameStepLogin.json()) as { challengeToken: string };
+    const replayedEnable = await verifyTwoFactor(
+      jsonPost('/api/auth/2fa/verify', { challengeToken: sameStepChallenge.challengeToken, code: enableCode })
+    );
+    expect(replayedEnable.status).toBe(401);
+    expect((await replayedEnable.json()).code).toBe('invalid_code');
+
+    // Advance one TOTP period: first sign-in succeeds, second sign-in with same step is rejected.
+    const nextWindow = now + 30_000;
+    nowSpy.mockReturnValue(nextWindow);
+    const nextCode = totpCode(secret, nextWindow);
 
     const firstLogin = await login(jsonPost('/api/auth/login', { email: user.email, password: PASSWORD }));
     const firstChallenge = (await firstLogin.json()) as { challengeToken: string };
     const firstVerified = await verifyTwoFactor(
-      jsonPost('/api/auth/2fa/verify', { challengeToken: firstChallenge.challengeToken, code })
+      jsonPost('/api/auth/2fa/verify', { challengeToken: firstChallenge.challengeToken, code: nextCode })
     );
     expect(firstVerified.status).toBe(200);
 
     const secondLogin = await login(jsonPost('/api/auth/login', { email: user.email, password: PASSWORD }));
     const secondChallenge = (await secondLogin.json()) as { challengeToken: string };
     const replayed = await verifyTwoFactor(
-      jsonPost('/api/auth/2fa/verify', { challengeToken: secondChallenge.challengeToken, code })
+      jsonPost('/api/auth/2fa/verify', { challengeToken: secondChallenge.challengeToken, code: nextCode })
     );
     expect(replayed.status).toBe(401);
     expect((await replayed.json()).code).toBe('invalid_code');
@@ -225,12 +248,32 @@ describe('email change route', () => {
     expect(await redisUserStore.findByEmail(user.email)).not.toBeNull();
   });
 
-  it('lets an OAuth account change its address without a password', async () => {
+  it('rejects an OAuth account email change without 2FA and allows it after 2FA reauthentication', async () => {
+    const baseNow = 1_800_000_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
     const user = await createUser('oauthmail', 'google');
+    const cookie = cookieOf(user);
     const newEmail = `oauth_moved_${crypto.randomBytes(4).toString('hex')}@fixture.test`;
-    const response = await changeEmail(jsonPost('/api/auth/email-change', { email: newEmail }, { cookie: cookieOf(user) }));
+
+    const unauthedChange = await changeEmail(jsonPost('/api/auth/email-change', { email: newEmail }, { cookie }));
+    expect(unauthedChange.status).toBe(403);
+    expect(await redisUserStore.findByEmail(newEmail)).toBeNull();
+
+    const started = await setupTwoFactor(jsonPost('/api/auth/2fa/setup', {}, { cookie }));
+    const { secret } = (await started.json()) as { secret: string };
+    expect((await enableTwoFactor(jsonPost('/api/auth/2fa/enable', { code: totpCode(secret, baseNow) }, { cookie }))).status).toBe(200);
+
+    nowSpy.mockReturnValue(baseNow + 30_000);
+    const missingCode = await changeEmail(jsonPost('/api/auth/email-change', { email: newEmail }, { cookie }));
+    expect(missingCode.status).toBe(400);
+    expect((await missingCode.json()).code).toBe('missing_fields');
+
+    const response = await changeEmail(
+      jsonPost('/api/auth/email-change', { email: newEmail, code: totpCode(secret, baseNow + 30_000) }, { cookie })
+    );
     expect(response.status).toBe(200);
     expect((await redisUserStore.findByEmail(newEmail))?.id).toBe(user.id);
+    expect((await redisUserStore.findByEmail(newEmail))?.emailVerified).toBe(false);
   });
 
   it('restarts the unverified retention window at an email change instead of purging an old account at once', async () => {

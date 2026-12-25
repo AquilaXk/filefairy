@@ -1387,7 +1387,7 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
       expect((await missingOutcomeRes.json()).detail).toBe('Failed to poll watched source.');
       expect(consoleError).toHaveBeenCalledWith(
         '[v1/watched-sources/[id]/poll]',
-        expect.any(ConversionFailedError)
+        expect.stringContaining('ConversionFailedError')
       );
 
       expect(seenJobNames).toHaveLength(5);

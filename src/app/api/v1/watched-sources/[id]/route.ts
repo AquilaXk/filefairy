@@ -5,6 +5,7 @@ import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
 import { PresetStoreUnavailableError } from '@/lib/presets';
+import { formatSafeLogError } from '@/lib/security/redact';
 import {
   serializeWatchedSource,
   validateWatchedSourceUpdateInput,
@@ -18,7 +19,7 @@ function handleWatchStoreError(err: unknown, instanceUri: string): NextResponse 
   if (err instanceof WatchedSourceStoreUnavailableError || err instanceof PresetStoreUnavailableError) {
     return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
   }
-  console.error('[v1/watched-sources/[id]]', err);
+  console.error('[v1/watched-sources/[id]]', formatSafeLogError(err));
   return createProblemDetailsResponse(500, 'Failed to process watched source request.', instanceUri, 'Internal Server Error');
 }
 

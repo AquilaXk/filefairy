@@ -7,9 +7,17 @@ import { isAuthMailEnabled, mailLocale } from '@/lib/auth/mail-config';
 import { isPlainMailbox, MAX_EMAIL_LENGTH } from '@/lib/auth/mailbox';
 import { redisUserStore } from '@/lib/auth/redis-user-store';
 import { verifyCurrentPasswordForAction } from '@/lib/auth/reauth';
-import { resetLoginAttempts, resolveAuthClientIp } from '@/lib/auth/login-rate-limiter';
+import {
+  authRateLimitRefusal,
+  checkLoginRateLimit,
+  consumeEmailChangeRateLimit,
+  recordFailedLogin,
+  resetLoginAttempts,
+  resolveAuthClientIp,
+} from '@/lib/auth/login-rate-limiter';
 import { readSessionOrRefusal } from '@/lib/auth/session-refusal';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
+import { unsealTotpSecret, verifyTotpCode } from '@/lib/auth/totp';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
 
 export const dynamic = 'force-dynamic';
@@ -32,6 +40,7 @@ export async function POST(req: NextRequest) {
   if (!body) return refusal(400, 'invalid_json', 'Invalid JSON request payload.');
   const email = requestedEmail(body).trim().toLowerCase();
   const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+  const code = typeof body.code === 'string' ? body.code.trim() : '';
   if (!email) return refusal(400, 'missing_fields', 'Enter the new email address.');
 
   if (email.length > MAX_EMAIL_LENGTH || !isPlainMailbox(email)) {
@@ -46,8 +55,51 @@ export async function POST(req: NextRequest) {
   const { clientIp } = resolvedIp;
 
   try {
+    // 1. Rate-limit email changes before reauthentication or any email-existence lookup.
+    const routeLimit = await consumeEmailChangeRateLimit(clientIp, session.user.id);
+    if (!routeLimit.allowed) {
+      return authRateLimitRefusal(
+        routeLimit.retryAfterSeconds,
+        `Too many email change attempts. Please try again in ${routeLimit.retryAfterSeconds} seconds.`
+      );
+    }
+
     const record = await redisUserStore.findById(session.user.id);
     if (!record) return codedRefusal(404, undefined, 'Account not found.');
+
+    // 2. Reauthenticate before checking whether the target email belongs to another account.
+    if (isPasswordAccount(record)) {
+      if (!currentPassword) return refusal(400, 'missing_fields', 'Your current password is required.');
+      const passwordDenied = await verifyCurrentPasswordForAction(record, currentPassword, clientIp, 'Too many failed attempts.');
+      if (passwordDenied) return passwordDenied;
+    } else if (record.twoFactorEnabled && record.twoFactorSecret) {
+      if (!code) return refusal(400, 'missing_fields', 'Enter the 6-digit code from your authenticator app.');
+      const rateLimit = await checkLoginRateLimit(clientIp, record.email);
+      if (!rateLimit.allowed) {
+        return authRateLimitRefusal(
+          rateLimit.retryAfterSeconds,
+          `Too many failed attempts. Please try again in ${rateLimit.retryAfterSeconds} seconds.`
+        );
+      }
+      const plainSecret = unsealTotpSecret(record.twoFactorSecret, record.id);
+      const verification = verifyTotpCode(plainSecret, code);
+      if (!verification.valid || typeof verification.step !== 'number') {
+        await recordFailedLogin(clientIp, record.email);
+        return refusal(401, 'invalid_code', 'The verification code is incorrect.');
+      }
+      const consumed = await redisUserStore.consumeTotpStep(record.id, verification.step);
+      if (consumed !== 'ok') {
+        await recordFailedLogin(clientIp, record.email);
+        return refusal(401, 'invalid_code', 'The verification code is incorrect.');
+      }
+    } else {
+      return codedRefusal(
+        403,
+        undefined,
+        'Enable two-factor authentication before changing the email address of a Google account.'
+      );
+    }
+
     if (record.email.trim().toLowerCase() === email) {
       return refusal(400, 'invalid_email', 'This is already the email address of your account.');
     }
@@ -56,26 +108,20 @@ export async function POST(req: NextRequest) {
       return refusal(400, 'email_in_use', 'This email address is already used by another account.');
     }
 
-    if (isPasswordAccount(record)) {
-      if (!currentPassword) return refusal(400, 'missing_fields', 'Your current password is required.');
-      const passwordDenied = await verifyCurrentPasswordForAction(record, currentPassword, clientIp, 'Too many failed attempts.');
-      if (passwordDenied) return passwordDenied;
-    }
-
     const outcome = await redisUserStore.changeEmail(record.id, email);
     if (outcome === 'missing') return codedRefusal(404, undefined, 'Account not found.');
     if (outcome === 'conflict') return refusal(400, 'email_in_use', 'This email address is already used by another account.');
 
     const updated = await redisUserStore.findById(record.id);
     const mailOn = isAuthMailEnabled();
-    if (updated && mailOn && updated.provider !== 'google') {
+    if (updated && mailOn) {
       await queueAccountMail('verify', updated, mailLocale(body.locale)).catch(() => {
         console.warn('auth_mail_failure category=store');
       });
     }
-    if (isPasswordAccount(record)) await resetLoginAttempts(record.email);
+    await resetLoginAttempts(record.email);
     await resetLoginAttempts(email);
-    return NextResponse.json({ success: true, email, verificationSent: Boolean(mailOn && updated?.provider !== 'google') });
+    return NextResponse.json({ success: true, email, verificationSent: Boolean(mailOn && updated) });
   } catch (err: unknown) {
     if (err instanceof AuthStoreUnavailableError) return authStoreUnavailableRefusal(err);
     return serverFault('auth/email-change', err, 'Changing the email address failed on the server.');
