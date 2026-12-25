@@ -374,9 +374,10 @@ RUN /src/osl-pipe-redirect/build.sh /usr/lib/libeasyconvert-osl-pipe.so
 # ==============================================================================
 # Stage 4b, second part: Models of the ONNX OCR engine
 # ==============================================================================
-# The PP-OCRv5 mobile detector and the Korean and English recognizers (PaddleOCR weights, Apache-2.0, converted to ONNX by RapidOCR,
-# Apache-2.0) and each recognizer's character list, 26 MB in all (the English recognizer and its list are 7.9 MB), each pinned by SHA-256 in scripts/install-onnx-ocr-models.sh, which checks it before it is
-# copied. They are data that onnxruntime reads in a sandboxed helper process (docs/policy-decisions.md, entries 230 and 246).
+# The PP-OCRv5 mobile detector and the Korean, English, CJK, Latin, Arabic, and East Slavic recognizers (PaddleOCR weights, Apache-2.0,
+# converted to ONNX by RapidOCR, Apache-2.0) and each recognizer's character list, 67 MB in all (40.6 MB for CJK, Latin, Arabic, and East
+# Slavic), each pinned by SHA-256 in scripts/install-onnx-ocr-models.sh, which checks it before it is copied. They are data that onnxruntime
+# reads in a sandboxed helper process (docs/policy-decisions.md, entries 230 and 246).
 FROM ${NODE_IMAGE} AS ocronnx
 
 RUN apt-get update \
@@ -498,6 +499,7 @@ RUN echo "security updates of ${SECURITY_UPDATES}" \
         poppler-utils \
         tesseract-ocr \
         tesseract-ocr-eng \
+        tesseract-ocr-osd \
         tesseract-ocr-kor \
         tesseract-ocr-jpn \
         qpdf \
@@ -713,9 +715,15 @@ RUN test -s /usr/local/lib/libeasyconvert-tmpfile.so && test -s /usr/lib/libeasy
 RUN pid-init 2>&1 | grep -q '^usage: pid-init'
 
 # Models of the ONNX OCR engine, at the fixed directory the worker reads (src/lib/conversions/ocr-onnx-helper.ts). The engine runs in a
-# sandboxed helper process; without these files Korean pages, and English pages that Tesseract read poorly, are read by Tesseract alone.
+# sandboxed helper process; without these files, script-specific ONNX routes fall back to Tesseract alone.
 COPY --from=ocronnx /opt/ocr-onnx /opt/ocr-onnx
-RUN test -s /opt/ocr-onnx/det.onnx && test -s /opt/ocr-onnx/rec.onnx && test -s /opt/ocr-onnx/dict.txt && test -s /opt/ocr-onnx/rec-eng.onnx && test -s /opt/ocr-onnx/dict-eng.txt
+RUN test -s /opt/ocr-onnx/det.onnx \
+    && test -s /opt/ocr-onnx/rec.onnx && test -s /opt/ocr-onnx/dict.txt \
+    && test -s /opt/ocr-onnx/rec-eng.onnx && test -s /opt/ocr-onnx/dict-eng.txt \
+    && test -s /opt/ocr-onnx/rec-cjk.onnx && test -s /opt/ocr-onnx/dict-cjk.txt \
+    && test -s /opt/ocr-onnx/rec-latin.onnx && test -s /opt/ocr-onnx/dict-latin.txt \
+    && test -s /opt/ocr-onnx/rec-arabic.onnx && test -s /opt/ocr-onnx/dict-arabic.txt \
+    && test -s /opt/ocr-onnx/rec-eslav.onnx && test -s /opt/ocr-onnx/dict-eslav.txt
 
 # MIDI renderer: FluidSynth (LGPL, run unmodified as a separate sandboxed program) turns a Standard MIDI File into sound with the General MIDI
 # SoundFont of timgm6mb-soundfont (6 MB, GPL-2 data that the program only reads), which the Debian alternatives link default-GM.sf2 names.

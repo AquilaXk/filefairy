@@ -13,7 +13,6 @@ export const OCR_FIXTURE_DIR = path.join(__dirname, '..', 'fixtures', 'ocr');
 
 const TESSDATA_DIRS = [
   ...(process.env.TESSDATA_PREFIX ? [process.env.TESSDATA_PREFIX] : []),
-  process.cwd(),
   '/usr/share/tesseract-ocr/5/tessdata',
   '/usr/share/tesseract-ocr/4.00/tessdata',
   '/usr/share/tessdata',

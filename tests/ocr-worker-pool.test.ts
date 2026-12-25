@@ -308,12 +308,18 @@ describe('OcrWorkerPool', () => {
   });
 });
 
-const hasEnglishData = [
+const TESSDATA_DIRS = [
   ...(process.env.TESSDATA_PREFIX ? [process.env.TESSDATA_PREFIX] : []),
   '/usr/share/tesseract-ocr/5/tessdata',
   '/usr/share/tesseract-ocr/4.00/tessdata',
   '/usr/share/tessdata',
-].some((dir) => fs.existsSync(path.join(dir, 'eng.traineddata')) || fs.existsSync(path.join(dir, 'eng.traineddata.gz')));
+  '/opt/homebrew/share/tessdata',
+  '/usr/local/share/tessdata',
+];
+
+const hasEnglishData = TESSDATA_DIRS.some(
+  (dir) => fs.existsSync(path.join(dir, 'eng.traineddata')) || fs.existsSync(path.join(dir, 'eng.traineddata.gz'))
+);
 
 // Reuse only speeds up warm workers: the first page still pays for starting one, so the tests
 // assert how many workers are created rather than a latency ratio.
@@ -361,12 +367,7 @@ describe('performOcr worker reuse', () => {
   );
 });
 
-const REAL_TESSDATA_DIR = [
-  ...(process.env.TESSDATA_PREFIX ? [process.env.TESSDATA_PREFIX] : []),
-  '/usr/share/tesseract-ocr/5/tessdata',
-  '/usr/share/tesseract-ocr/4.00/tessdata',
-  '/usr/share/tessdata',
-].find((dir) => fs.existsSync(path.join(dir, 'eng.traineddata')));
+const REAL_TESSDATA_DIR = TESSDATA_DIRS.find((dir) => fs.existsSync(path.join(dir, 'eng.traineddata')));
 
 describe('unreadable language data', () => {
   let tessdataDir = '';

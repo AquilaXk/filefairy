@@ -25,6 +25,8 @@ const TESSDATA_DIRS = [
   '/usr/share/tesseract-ocr/5/tessdata',
   '/usr/share/tesseract-ocr/4.00/tessdata',
   '/usr/share/tessdata',
+  '/opt/homebrew/share/tessdata',
+  '/usr/local/share/tessdata',
 ];
 
 function requireTraineddata(lang: string): string {

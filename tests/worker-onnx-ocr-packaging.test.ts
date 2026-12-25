@@ -17,7 +17,23 @@ const ROOT = path.resolve(__dirname, '..');
 const DOCKERFILE = fs.readFileSync(path.join(ROOT, 'Dockerfile.worker'), 'utf-8');
 const INSTALL_FILE = path.join(ROOT, 'scripts', 'install-onnx-ocr-models.sh');
 const INSTALL = fs.readFileSync(INSTALL_FILE, 'utf-8');
+const VERIFY_CONTAINER = fs.readFileSync(path.join(ROOT, 'scripts', 'verify-worker-container.sh'), 'utf-8');
 const LICENSING = fs.readFileSync(path.join(ROOT, 'docs', 'licensing.md'), 'utf-8');
+const EXPECTED_MODEL_FILES = [
+  'det.onnx',
+  'rec.onnx',
+  'dict.txt',
+  'rec-eng.onnx',
+  'dict-eng.txt',
+  'rec-cjk.onnx',
+  'dict-cjk.txt',
+  'rec-latin.onnx',
+  'dict-latin.txt',
+  'rec-arabic.onnx',
+  'dict-arabic.txt',
+  'rec-eslav.onnx',
+  'dict-eslav.txt',
+] as const;
 const PACKAGE = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8')) as { dependencies: Record<string, string> };
 const stages = parseDockerfile(DOCKERFILE);
 const stage = stages.find((candidate) => candidate.name === 'ocronnx');
@@ -55,12 +71,58 @@ describe('the ocronnx stage of the worker image', () => {
     expect(/rm -rf (darwin win32)/.exec(build)?.[1]).toBe('darwin win32');
     expect(/ls linux\/"\$ort_arch"\/(libonnxruntime\.so\.1) /.exec(build)?.[1]).toBe('libonnxruntime.so.1');
   });
+
+  it('verifies every pinned ONNX model and dictionary file in Dockerfile.worker and verify-worker-container.sh', () => {
+    const modelCheck = runner.instructions.find(
+      (instruction) => instruction.keyword === 'RUN' && instruction.argument.includes('/opt/ocr-onnx/det.onnx')
+    );
+    expect(modelCheck).toBeDefined();
+    for (const file of EXPECTED_MODEL_FILES) {
+      expect(modelCheck?.argument, `Dockerfile.worker check for ${file}`).toContain(`test -s /opt/ocr-onnx/${file}`);
+      expect(VERIFY_CONTAINER, `verify-worker-container.sh check for ${file}`).toContain(file);
+    }
+  });
+
+  it('explicitly installs tesseract-ocr-osd alongside tesseract-ocr-eng in Dockerfile.worker', () => {
+    const aptStep = runner.instructions.find(
+      (instruction) => instruction.keyword === 'RUN' && instruction.argument.includes('tesseract-ocr-eng')
+    );
+    const packages = new Set((aptStep?.argument ?? '').split(/\s+/));
+    expect(['tesseract-ocr', 'tesseract-ocr-eng', 'tesseract-ocr-osd'].filter((pkg) => packages.has(pkg))).toEqual([
+      'tesseract-ocr',
+      'tesseract-ocr-eng',
+      'tesseract-ocr-osd',
+    ]);
+  });
 });
 
 describe('the install script of the ONNX OCR models', () => {
   it('pins every model file and every licence file by SHA-256, and the licence texts by the commit of a tag or by the PyPI wheel', () => {
-    for (const name of ['DET_SHA256', 'REC_SHA256', 'DICT_SHA256', 'EN_REC_SHA256', 'EN_DICT_SHA256', 'ORT_WHEEL_SHA256', 'ORT_LICENSE_SHA256', 'ORT_NOTICES_SHA256', 'PADDLEOCR_LICENSE_SHA256', 'RAPIDOCR_LICENSE_SHA256']) {
+    for (const name of [
+      'DET_SHA256',
+      'REC_SHA256',
+      'DICT_SHA256',
+      'EN_REC_SHA256',
+      'EN_DICT_SHA256',
+      'CJK_REC_SHA256',
+      'CJK_DICT_SHA256',
+      'LATIN_REC_SHA256',
+      'LATIN_DICT_SHA256',
+      'ARABIC_REC_SHA256',
+      'ARABIC_DICT_SHA256',
+      'ESLAV_REC_SHA256',
+      'ESLAV_DICT_SHA256',
+      'ORT_WHEEL_SHA256',
+      'ORT_LICENSE_SHA256',
+      'ORT_NOTICES_SHA256',
+      'PADDLEOCR_LICENSE_SHA256',
+      'RAPIDOCR_LICENSE_SHA256',
+    ]) {
       expect(pin(name), name).toMatch(SHA256);
+    }
+    for (const file of EXPECTED_MODEL_FILES) {
+      expect(INSTALL, `install_file for ${file}`).toMatch(new RegExp(`install_file "\\$\\w+" "\\$\\w+" ${file.replaceAll('.', '\\.')}$`, 'm'));
+      expect(INSTALL, `NOTICE line for ${file}`).toMatch(new RegExp(`^${file.replaceAll('.', '\\.')}\\s+`, 'm'));
     }
     for (const name of ['PADDLEOCR_COMMIT', 'RAPIDOCR_COMMIT']) expect(pin(name), name).toMatch(COMMIT);
     expect(pin('ORT_WHEEL_URL')).toMatch(new RegExp(`^https://files\\.pythonhosted\\.org/packages/[0-9a-f/]+/onnxruntime-${pin('ORT_VERSION').replaceAll('.', '\\.')}-[^/]+\\.whl$`));

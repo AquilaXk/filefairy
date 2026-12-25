@@ -635,8 +635,14 @@ fi
 # 200 x 60 image, which the detector reads and the recogniser then reads whole (an image of up to 100 pixels with no box is one line). The check passes
 # when a result frame comes back, so session creation AND an inference of both models ran under this container's seccomp profile; a refused system call
 # of the runtime shows in the first bytes of the helper's standard error, which are printed on failure.
-if [ ! -s /opt/ocr-onnx/rec.onnx ] || [ ! -s /opt/ocr-onnx/rec-eng.onnx ] || [ ! -s /opt/ocr-onnx/dict-eng.txt ] || [ ! -f "$APP_DIR/dist/ocr-onnx-child.js" ]; then
-  fail "the ONNX OCR models (/opt/ocr-onnx) or the helper ($APP_DIR/dist/ocr-onnx-child.js) are missing: Korean pages and the second reading of English pages are read by Tesseract"
+onnx_missing=""
+for onnx_file in det.onnx rec.onnx dict.txt rec-eng.onnx dict-eng.txt rec-cjk.onnx dict-cjk.txt rec-latin.onnx dict-latin.txt rec-arabic.onnx dict-arabic.txt rec-eslav.onnx dict-eslav.txt; do
+  if [ ! -s "/opt/ocr-onnx/$onnx_file" ]; then
+    onnx_missing="${onnx_missing:+${onnx_missing}, }${onnx_file}"
+  fi
+done
+if [ -n "$onnx_missing" ] || [ ! -f "$APP_DIR/dist/ocr-onnx-child.js" ]; then
+  fail "the ONNX OCR models (/opt/ocr-onnx missing: ${onnx_missing:-none}) or the helper ($APP_DIR/dist/ocr-onnx-child.js) are missing: ONNX script routes fall back to Tesseract"
 else
   cat > "$work_dir/onnx-probe.js" <<'PROBE'
 const { spawn } = require('node:child_process');
