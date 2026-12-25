@@ -1658,7 +1658,7 @@
         "CLI_USAGE": {
           "kind": "const",
           "deprecated": false,
-          "signature": "\"FileFairy MCP Server\\n\\nUsage:\\n filefairy-mcp [--api-key <key>] [--base-url <url>]\\n\\nOptions:\\n --api-key <key> API key (or set FILEFAIRY_API_KEY)\\n --base-url <url> API base URL (or set FILEFAIRY_BASE_URL; default https://convert.aquilaxk.site)\\n --version Print the server version\\n -h, --help Show this help message\\n\\nTransport:\\n stdio (newline-delimited JSON-RPC 2.0)\\n\""
+          "signature": "string"
         },
         "CliIo": {
           "kind": "interface",
@@ -1788,7 +1788,7 @@
         "MCP_SERVER_VERSION": {
           "kind": "const",
           "deprecated": false,
-          "signature": "\"1.0.0\""
+          "signature": "string"
         },
         "McpContent": {
           "kind": "type",
@@ -1855,6 +1855,24 @@
               "kind": "property",
               "deprecated": false,
               "signature": "((input: string | URL | Request, init?: RequestInit) => Promise<Response>) | undefined",
+              "optional": true
+            },
+            "maxInlineDownloadBytes": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "maxStdioLineBytes": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "maxUploadBytes": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
               "optional": true
             },
             "timeoutMs": {
@@ -1948,6 +1966,12 @@
               "kind": "property",
               "deprecated": false,
               "signature": "boolean"
+            },
+            "timeoutMs": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
             },
             "version": {
               "kind": "property",

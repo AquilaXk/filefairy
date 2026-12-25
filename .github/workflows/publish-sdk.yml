@@ -84,9 +84,6 @@ jobs:
       - name: Verify OpenAPI generated SDKs are up to date
         run: npm run sdk:check
 
-      - name: Verify public API surface snapshots
-        run: npm run guard:api-surface
-
       - name: Run SDK, CLI, and feature package test suites
         env:
           EASYCONVERT_SDK_PYTHON_REQUIRED: "1"
@@ -125,6 +122,9 @@ jobs:
           tar -czf dist/runtime-deps/runtime-deps.tar.gz -C node_modules \
             openapi-fetch openapi-typescript-helpers iconv-lite safer-buffer
           ls -lh dist/npm dist/runtime-deps
+
+      - name: Verify public API surface snapshots
+        run: npm run guard:api-surface
 
       - name: Build Python SDK distributions and validate metadata
         run: |

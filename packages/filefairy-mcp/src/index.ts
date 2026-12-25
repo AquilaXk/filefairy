@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 export const MCP_SERVER_NAME = 'filefairy-mcp';
-export const MCP_SERVER_VERSION = '1.0.0';
+export const MCP_SERVER_VERSION: string = '1.0.0';
 export const DEFAULT_BASE_URL = 'https://convert.aquilaxk.site';
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
 export const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
@@ -642,7 +642,7 @@ async function downloadBytes(
   requireApiKey(ctx);
   let url: URL;
   try {
-    url = new URL(downloadUrl, ctx.baseUrl);
+    url = new URL(downloadUrl, `${ctx.baseUrl}/`);
   } catch {
     throw new Error(`Invalid downloadUrl "${downloadUrl}"`);
   }
@@ -1101,7 +1101,7 @@ export async function serveStdio(config: McpServerConfig = {}, io: StdioIo = {})
   });
 }
 
-export const CLI_USAGE = `FileFairy MCP Server
+export const CLI_USAGE: string = `FileFairy MCP Server
 
 Usage:
   filefairy-mcp [--api-key <key>] [--base-url <url>] [--timeout <ms>]

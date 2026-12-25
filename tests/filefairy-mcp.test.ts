@@ -792,4 +792,29 @@ describe('FileFairy MCP tools against HTTP endpoints', () => {
       timeoutSpy.mockRestore();
     }
   });
+
+  it('preserves baseUrl path prefixes when resolving relative downloadUrl values', async () => {
+    let seenUrl = '';
+    let seenAuth = '';
+    const server = createMcpServer({
+      apiKey: 'ff_prefix_download_key',
+      baseUrl: 'https://api.example.test/v1-proxy',
+      fetch: async (input, init) => {
+        seenUrl = input instanceof URL ? input.toString() : String(input);
+        const headers = new Headers(init?.headers);
+        seenAuth = headers.get('authorization') ?? '';
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': '4' },
+        });
+      },
+    });
+
+    const res = await server.callTool('download_result', {
+      downloadUrl: 'downloads/result.bin',
+    });
+    expect(res.isError).toBeUndefined();
+    expect(seenUrl).toBe('https://api.example.test/v1-proxy/downloads/result.bin');
+    expect(seenAuth).toBe('Bearer ff_prefix_download_key');
+  });
 });
