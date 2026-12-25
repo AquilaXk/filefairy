@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assertSafeCustomFontKey,
   assertValidCustomFontRefs,
@@ -501,5 +501,45 @@ describe('custom-fonts validation & staging', () => {
     );
     expect(jobRes.status).toBe(403);
     expect((await jobRes.json()).code).toBe('sandbox_file_not_allowed');
+  });
+
+  it('imports custom-fonts, libreoffice-pool, and engines in NODE_ENV=production without STORAGE_DRIVER and defers storage loading', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevStorageDriver = process.env.STORAGE_DRIVER;
+    const jobDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-font-prod-env-'));
+    try {
+      vi.resetModules();
+      (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
+      delete process.env.STORAGE_DRIVER;
+
+      const freshFonts = await import('../src/lib/conversions/custom-fonts');
+      const freshPool = await import('../src/worker/libreoffice-pool');
+      const freshEngines = await import('../src/worker/engines');
+      expect(typeof freshFonts.stageCustomFonts).toBe('function');
+      expect(typeof freshPool.LibreOfficePoolManager).toBe('function');
+      expect(typeof freshEngines.executeWorkerConversion).toBe('function');
+
+      await expect(
+        freshFonts.stageCustomFonts([], { cacheDir: path.join(jobDir, 'fc-cache') })
+      ).rejects.toMatchObject({ name: 'CustomFontError', reason: 'invalid-options' });
+
+      const staged = await freshFonts.stageCustomFonts([{ storageKey: 'uploads/u1/brand.ttf' }], {
+        cacheDir: path.join(jobDir, 'fc-cache'),
+        loadFont: async () => TTF_FIXTURE,
+      });
+      try {
+        expect(staged.faceCount).toBe(1);
+        expect(fs.existsSync(staged.fontconfigFile)).toBe(true);
+      } finally {
+        await staged.cleanup();
+      }
+    } finally {
+      fs.rmSync(jobDir, { recursive: true, force: true });
+      if (prevNodeEnv === undefined) delete (process.env as Record<string, string | undefined>).NODE_ENV;
+      else (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
+      if (prevStorageDriver === undefined) delete process.env.STORAGE_DRIVER;
+      else process.env.STORAGE_DRIVER = prevStorageDriver;
+      vi.resetModules();
+    }
   });
 });

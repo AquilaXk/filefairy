@@ -7,7 +7,6 @@ import {
   UnsupportedOptionError,
   type CustomFontRef,
 } from '../types';
-import { storageProvider } from '../storage';
 import type { IStorageBackend } from '../storage/types';
 import { InflateBudget } from './bounded-inflate';
 import { decodeSfnt, encodeSfnt, parseFontToSfnt, type ParsedFont, type SfntTable } from './font';
@@ -467,16 +466,17 @@ async function assertRegularBackingFileIfPresent(filePath: string | undefined): 
 
 async function loadFromStorage(
   ref: NormalizedCustomFontRef,
-  storage: Pick<IStorageBackend, 'stat' | 'getObject'>
+  storage?: Pick<IStorageBackend, 'stat' | 'getObject'>
 ): Promise<Buffer> {
-  const meta = await storage.stat(ref.storageKey);
+  const backend = storage ?? (await import('../storage')).storageProvider;
+  const meta = await backend.stat(ref.storageKey);
   if (meta && meta.size > MAX_CUSTOM_FONT_FILE_BYTES) {
     throw new CustomFontError(
       'file-too-large',
       `Custom font '${ref.storageKey}' is ${meta.size} bytes, exceeding the ${MAX_CUSTOM_FONT_FILE_BYTES}-byte limit.`
     );
   }
-  const stored = await storage.getObject(ref.storageKey);
+  const stored = await backend.getObject(ref.storageKey);
   if (!stored) {
     throw new CustomFontError('missing-font', `Custom font '${ref.storageKey}' was not found in storage.`);
   }
@@ -562,7 +562,7 @@ export async function stageCustomFonts(
     throw new CustomFontError('invalid-path', 'Custom font staging directory must lie outside the job working directory.');
   }
 
-  const loader: CustomFontLoader = options.loadFont ?? ((ref) => loadFromStorage(ref, options.storage ?? storageProvider));
+  const loader: CustomFontLoader = options.loadFont ?? ((ref) => loadFromStorage(ref, options.storage));
   const budget = new InflateBudget(MAX_CUSTOM_FONT_TOTAL_DECODED_BYTES);
   const faces: ValidatedCustomFontFace[] = [];
 
