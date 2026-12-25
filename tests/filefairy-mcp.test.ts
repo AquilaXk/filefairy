@@ -7,19 +7,26 @@ import { Readable, Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_BASE_URL,
+  DEFAULT_HTTP_HOST,
+  DEFAULT_HTTP_MAX_BODY_BYTES,
+  DEFAULT_HTTP_PATH,
+  DEFAULT_HTTP_PORT,
   LATEST_PROTOCOL_VERSION,
   MCP_SERVER_NAME,
   MCP_SERVER_VERSION,
   CLI_USAGE,
   createMcpServer,
+  createStreamableHttpHandler,
   handleJsonRpcMessage,
   parseCliArgs,
   redactMcpText,
   runCli,
   serveStdio,
+  serveStreamableHttp,
   type JsonRpcResponse,
   type McpServer,
   type McpToolResult,
+  type StreamableHttpHandle,
 } from '../packages/filefairy-mcp/src/index';
 
 const ROOT = path.resolve(__dirname, '..');
@@ -114,7 +121,33 @@ describe('FileFairy MCP server package and CLI surface', () => {
       baseUrl: 'https://api.example.test',
     });
     expect(parseCliArgs(['--version'])).toEqual({ help: false, version: true });
+    expect(
+      parseCliArgs([
+        '--transport',
+        'http',
+        '--host',
+        '127.0.0.1',
+        '--port=3010',
+        '--allowed-origins',
+        'https://app.example.com/, https://admin.example.com:8443',
+      ])
+    ).toEqual({
+      help: false,
+      version: false,
+      transport: 'http',
+      host: '127.0.0.1',
+      port: 3010,
+      allowedOrigins: ['https://app.example.com', 'https://admin.example.com:8443'],
+    });
     expect(() => parseCliArgs(['--unknown'])).toThrow('Unknown argument');
+    expect(() => parseCliArgs(['--transport', 'ws'])).toThrow('Invalid --transport');
+    expect(() => parseCliArgs(['--port', '70000'])).toThrow('Invalid --port');
+    expect(() => parseCliArgs(['--port', 'abc'])).toThrow('Invalid --port');
+    expect(() => parseCliArgs(['--allowed-origins', 'https://evil.example/path'])).toThrow('Origin must not include');
+    expect(DEFAULT_HTTP_HOST).toBe('127.0.0.1');
+    expect(DEFAULT_HTTP_PORT).toBe(3001);
+    expect(DEFAULT_HTTP_PATH).toBe('/mcp');
+    expect(DEFAULT_HTTP_MAX_BODY_BYTES).toBe(1024 * 1024);
 
     const masked = redactMcpText('rejected token ff_secret_value', ['ff_secret_value']);
     expect(masked).toBe('rejected token ***');
@@ -514,5 +547,360 @@ describe('FileFairy MCP tools against HTTP endpoints', () => {
     expect(missingJobArg.isError).toBe(true);
     const badTimeout = await invokeTool(server, 'wait_for_job', { jobId: 'job_1', timeoutSeconds: 0 });
     expect(badTimeout.isError).toBe(true);
+  });
+});
+
+describe('FileFairy MCP Streamable HTTP transport', () => {
+  let apiServer: http.Server | undefined;
+  let mcpHandle: StreamableHttpHandle | undefined;
+  let apiAuthHeaders: Array<string | undefined> = [];
+
+  beforeEach(() => {
+    apiAuthHeaders = [];
+  });
+
+  afterEach(async () => {
+    if (mcpHandle) {
+      await mcpHandle.close();
+      mcpHandle = undefined;
+    }
+    if (apiServer) {
+      await new Promise<void>((resolve) => apiServer!.close(() => resolve()));
+      apiServer = undefined;
+    }
+  });
+
+  async function startApiStub(): Promise<string> {
+    apiServer = http.createServer((req, res) => {
+      apiAuthHeaders.push(req.headers.authorization);
+      if (req.method === 'GET' && req.url?.startsWith('/api/formats')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ formats: [{ id: 'pdf' }], authSeen: Boolean(req.headers.authorization) }));
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ detail: 'Not found' }));
+    });
+    await new Promise<void>((resolve) => apiServer!.listen(0, '127.0.0.1', resolve));
+    return `http://127.0.0.1:${(apiServer.address() as AddressInfo).port}`;
+  }
+
+  it('enforces session lifecycle, Accept/Content-Type headers, SSE framing, per-request auth propagation, and DELETE termination', async () => {
+    const apiBaseUrl = await startApiStub();
+    const defaultKey = 'ff_http_default_key_01';
+    const bearerKey = 'ff_http_bearer_override_02';
+    const xApiKey = 'ff_http_x_api_key_override_03';
+
+    mcpHandle = await serveStreamableHttp({
+      apiKey: defaultKey,
+      baseUrl: apiBaseUrl,
+      host: '127.0.0.1',
+      port: 0,
+      allowedOrigins: ['https://trusted.example'],
+    });
+    expect(typeof createStreamableHttpHandler).toBe('function');
+    expect(mcpHandle.url).toBe(`http://127.0.0.1:${mcpHandle.port}/mcp`);
+
+    // Unknown path -> 404
+    const notFoundRes = await fetch(`http://127.0.0.1:${mcpHandle.port}/other`);
+    expect(notFoundRes.status).toBe(404);
+
+    // GET /mcp -> 405 with Allow header
+    const getRes = await fetch(mcpHandle.url, { method: 'GET' });
+    expect(getRes.status).toBe(405);
+    expect(getRes.headers.get('allow')).toContain('POST');
+    expect(getRes.headers.get('allow')).toContain('DELETE');
+
+    // Missing or incompatible Accept -> 406
+    const badAcceptRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/plain' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }),
+    });
+    expect(badAcceptRes.status).toBe(406);
+
+    const wildcardAcceptRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: '*/*' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }),
+    });
+    expect(wildcardAcceptRes.status).toBe(406);
+
+    // Unsupported Content-Type -> 415
+    const badCtRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', Accept: 'application/json' },
+      body: '{}',
+    });
+    expect(badCtRes.status).toBe(415);
+
+    // Unsupported MCP-Protocol-Version -> 400
+    const badProtoRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'MCP-Protocol-Version': '1999-01-01',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+    });
+    expect(badProtoRes.status).toBe(400);
+
+    // Non-initialize without session -> 400; malformed session -> 400; unknown UUID -> 404
+    const missingSessRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+    expect(missingSessRes.status).toBe(400);
+
+    const malformedSessRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Mcp-Session-Id': 'not-a-uuid' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+    expect(malformedSessRes.status).toBe(400);
+
+    const unknownSessRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'Mcp-Session-Id': '00000000-0000-4000-8000-000000000000',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+    expect(unknownSessRes.status).toBe(404);
+
+    // Initialize with existing Mcp-Session-Id -> 400; initialize in batch -> 400
+    const initWithSessRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'Mcp-Session-Id': '00000000-0000-4000-8000-000000000000',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+    });
+    expect(initWithSessRes.status).toBe(400);
+
+    const initBatchRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }]),
+    });
+    expect(initBatchRes.status).toBe(400);
+
+    // Valid initialize -> 200 + UUID Mcp-Session-Id
+    const initRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }),
+    });
+    expect(initRes.status).toBe(200);
+    expect(initRes.headers.get('content-type')).toContain('application/json');
+    const sessionId = initRes.headers.get('mcp-session-id');
+    expect(sessionId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(initRes.headers.get('mcp-protocol-version')).toBe('2025-03-26');
+    expect(mcpHandle.activeSessionCount()).toBe(1);
+    const initBody = (await initRes.json()) as JsonRpcResponse;
+    expect(initBody.result).toMatchObject({ protocolVersion: '2025-03-26' });
+
+    // Notification -> 202 Accepted with empty body
+    const notifyRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'Mcp-Session-Id': sessionId!,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    });
+    expect(notifyRes.status).toBe(202);
+    expect(await notifyRes.text()).toBe('');
+
+    // Accept: text/event-stream only -> SSE framing
+    const sseRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        'Mcp-Session-Id': sessionId!,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
+    });
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get('content-type')).toContain('text/event-stream');
+    const sseText = await sseRes.text();
+    expect(sseText).toContain('event: message\n');
+    expect(sseText).toContain('data: {"jsonrpc":"2.0","id":2,"result":{}}\n\n');
+
+    // Tool call fallback to default env/config key, then Bearer override, then X-API-Key override
+    const callToolHttp = async (extraHeaders: Record<string, string> = {}) => {
+      const res = await fetch(mcpHandle!.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'Mcp-Session-Id': sessionId!,
+          ...extraHeaders,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'list_formats', arguments: {} },
+        }),
+      });
+      expect(res.status).toBe(200);
+      const rpc = (await res.json()) as JsonRpcResponse;
+      return parseToolJson(rpc.result as McpToolResult);
+    };
+
+    expect(await callToolHttp()).toMatchObject({ formats: [{ id: 'pdf' }], authSeen: true });
+    expect(await callToolHttp({ Authorization: `Bearer ${bearerKey}` })).toMatchObject({ formats: [{ id: 'pdf' }] });
+    expect(await callToolHttp({ 'X-API-Key': xApiKey })).toMatchObject({ formats: [{ id: 'pdf' }] });
+    expect(apiAuthHeaders).toEqual([`Bearer ${defaultKey}`, `Bearer ${bearerKey}`, `Bearer ${xApiKey}`]);
+
+    // Malformed JSON -> 400 JSON-RPC parse error
+    const parseErrRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Mcp-Session-Id': sessionId! },
+      body: '{invalid',
+    });
+    expect(parseErrRes.status).toBe(400);
+    expect(await parseErrRes.json()).toMatchObject({ jsonrpc: '2.0', id: null, error: { code: -32700 } });
+
+    // DELETE /mcp terminates session; reusing session ID fails closed with 404
+    const delMissing = await fetch(mcpHandle.url, { method: 'DELETE' });
+    expect(delMissing.status).toBe(400);
+    const delUnknown = await fetch(mcpHandle.url, {
+      method: 'DELETE',
+      headers: { 'Mcp-Session-Id': '00000000-0000-4000-8000-000000000000' },
+    });
+    expect(delUnknown.status).toBe(404);
+
+    const delOk = await fetch(mcpHandle.url, { method: 'DELETE', headers: { 'Mcp-Session-Id': sessionId! } });
+    expect(delOk.status).toBe(204);
+    expect(mcpHandle.activeSessionCount()).toBe(0);
+
+    const afterDelete = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Mcp-Session-Id': sessionId! },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'ping' }),
+    });
+    expect(afterDelete.status).toBe(404);
+  });
+
+  it('enforces DNS-rebinding Origin validation, CORS preflight, and strict body size caps', async () => {
+    mcpHandle = await serveStreamableHttp({
+      apiKey: 'ff_http_guard_key',
+      host: '127.0.0.1',
+      port: 0,
+      allowedOrigins: ['https://allowed.example'],
+      maxBodyBytes: 256,
+    });
+
+    // Evil and spoofed origins -> 403 without CORS allow-origin
+    for (const evilOrigin of [
+      'https://evil.example',
+      'http://localhost.evil.example',
+      'http://127.0.0.1.evil.example',
+      'null',
+      'file://localhost',
+    ]) {
+      const blocked = await fetch(mcpHandle.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Origin: evilOrigin,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      });
+      expect(blocked.status, evilOrigin).toBe(403);
+      expect(blocked.headers.get('access-control-allow-origin')).toBeNull();
+    }
+
+    const blockedOptions = await fetch(mcpHandle.url, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example' },
+    });
+    expect(blockedOptions.status).toBe(403);
+
+    // Loopback and explicitly allowed origins -> allowed with CORS headers
+    for (const okOrigin of ['http://localhost:3000', 'http://127.0.0.1:8080', 'http://[::1]:5173', 'https://allowed.example']) {
+      const preflight = await fetch(mcpHandle.url, {
+        method: 'OPTIONS',
+        headers: { Origin: okOrigin },
+      });
+      expect(preflight.status, okOrigin).toBe(204);
+      expect(preflight.headers.get('access-control-allow-origin')).toBe(okOrigin);
+      expect(preflight.headers.get('vary')).toBe('Origin');
+    }
+
+    // Body size cap -> 413 Payload Too Large
+    const oversized = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { pad: 'x'.repeat(512) },
+    });
+    const tooLargeRes = await fetch(mcpHandle.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: oversized,
+    });
+    expect(tooLargeRes.status).toBe(413);
+  });
+
+  it('runs --transport http through runCli and shuts down cleanly via AbortSignal', async () => {
+    const controller = new AbortController();
+    const stderr = makeOutput();
+    let listeningUrl = '';
+
+    const cliPromise = runCli(
+      ['--transport', 'http', '--host', '127.0.0.1', '--port', '0', '--allowed-origins', 'https://client.example'],
+      {
+        stdout: makeOutput().stream,
+        stderr: stderr.stream,
+        env: { FILEFAIRY_API_KEY: 'ff_cli_http_key' },
+        signal: controller.signal,
+        onListening: (info) => {
+          listeningUrl = info.url;
+          void (async () => {
+            try {
+              const initRes = await fetch(info.url, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Accept: 'application/json',
+                  Origin: 'https://client.example',
+                },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+              });
+              expect(initRes.status).toBe(200);
+              const sessionId = initRes.headers.get('mcp-session-id');
+              expect(sessionId).toBeTruthy();
+              const delRes = await fetch(info.url, {
+                method: 'DELETE',
+                headers: { 'Mcp-Session-Id': sessionId! },
+              });
+              expect(delRes.status).toBe(204);
+            } finally {
+              controller.abort();
+            }
+          })();
+        },
+      }
+    );
+
+    const exitCode = await cliPromise;
+    expect(exitCode).toBe(0);
+    expect(listeningUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(stderr.text()).toContain(listeningUrl);
   });
 });

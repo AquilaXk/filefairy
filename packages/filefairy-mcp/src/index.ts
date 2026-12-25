@@ -1,10 +1,24 @@
 import fs from 'node:fs/promises';
+import type http from 'node:http';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import {
+  HTTP_DEFAULT_HOST,
+  HTTP_DEFAULT_MAX_BODY_BYTES,
+  HTTP_DEFAULT_PATH,
+  HTTP_DEFAULT_PORT,
+  createStreamableHttpHandlerImpl,
+  normalizeAllowedOrigin,
+  serveStreamableHttpImpl,
+} from './http-transport';
 
 export const MCP_SERVER_NAME = 'filefairy-mcp';
 export const MCP_SERVER_VERSION = '1.0.0';
 export const DEFAULT_BASE_URL = 'https://convert.aquilaxk.site';
+export const DEFAULT_HTTP_HOST = HTTP_DEFAULT_HOST;
+export const DEFAULT_HTTP_PORT = HTTP_DEFAULT_PORT;
+export const DEFAULT_HTTP_PATH = HTTP_DEFAULT_PATH;
+export const DEFAULT_HTTP_MAX_BODY_BYTES = HTTP_DEFAULT_MAX_BODY_BYTES;
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
 export const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
 
@@ -74,6 +88,28 @@ export interface McpServer {
   handleMessage(message: unknown): Promise<JsonRpcResponse | JsonRpcResponse[] | null>;
 }
 
+export type McpTransportMode = 'stdio' | 'http';
+
+export interface StreamableHttpConfig extends McpServerConfig {
+  host?: string;
+  port?: number;
+  path?: string;
+  allowedOrigins?: readonly string[];
+  maxBodyBytes?: number;
+  sessionTtlMs?: number;
+  maxSessions?: number;
+}
+
+export interface StreamableHttpHandle {
+  server: http.Server;
+  host: string;
+  port: number;
+  path: string;
+  url: string;
+  close(): Promise<void>;
+  activeSessionCount(): number;
+}
+
 export interface StdioIo {
   stdin?: Readable;
   stdout?: Writable;
@@ -84,6 +120,8 @@ export interface CliIo extends StdioIo {
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  signal?: AbortSignal;
+  onListening?: (info: { host: string; port: number; path: string; url: string }) => void;
 }
 
 export interface ParsedCliArgs {
@@ -91,6 +129,10 @@ export interface ParsedCliArgs {
   version: boolean;
   apiKey?: string;
   baseUrl?: string;
+  transport?: McpTransportMode;
+  host?: string;
+  port?: number;
+  allowedOrigins?: string[];
 }
 
 interface ServerContext {
@@ -871,22 +913,91 @@ export async function serveStdio(config: McpServerConfig = {}, io: StdioIo = {})
   });
 }
 
+/** Creates a Node HTTP request listener implementing MCP Streamable HTTP (`POST`/`DELETE` `/mcp`). */
+export function createStreamableHttpHandler(config: StreamableHttpConfig = {}): http.RequestListener {
+  return createStreamableHttpHandlerImpl(config);
+}
+
+/** Starts a Streamable HTTP MCP server bound to the configured host and port. */
+export async function serveStreamableHttp(config: StreamableHttpConfig = {}): Promise<StreamableHttpHandle> {
+  return serveStreamableHttpImpl(config);
+}
+
 export const CLI_USAGE = `FileFairy MCP Server
 
 Usage:
-  filefairy-mcp [--api-key <key>] [--base-url <url>]
+  filefairy-mcp [--transport stdio|http] [--api-key <key>] [--base-url <url>]
+                [--host <host>] [--port <port>] [--allowed-origins <csv>]
 
 Options:
-  --api-key <key>    API key (or set FILEFAIRY_API_KEY)
-  --base-url <url>   API base URL (or set FILEFAIRY_BASE_URL; default ${DEFAULT_BASE_URL})
-  --version          Print the server version
-  -h, --help         Show this help message
+  --transport <mode>       Transport mode: stdio or http (default stdio)
+  --host <host>            HTTP bind address for --transport http (default ${HTTP_DEFAULT_HOST})
+  --port <port>            HTTP listen port for --transport http (default ${HTTP_DEFAULT_PORT})
+  --allowed-origins <csv>  Comma-separated extra Origin URLs allowed for HTTP requests
+  --api-key <key>          API key (or set FILEFAIRY_API_KEY)
+  --base-url <url>         API base URL (or set FILEFAIRY_BASE_URL; default ${DEFAULT_BASE_URL})
+  --version                Print the server version
+  -h, --help               Show this help message
 
-Transport:
-  stdio (newline-delimited JSON-RPC 2.0)
+Transports:
+  stdio  Newline-delimited JSON-RPC 2.0 over stdin/stdout
+  http   MCP Streamable HTTP (POST/DELETE ${HTTP_DEFAULT_PATH})
 `;
 
-/** Parses CLI flags for the stdio MCP server entrypoint. */
+const CLI_VALUE_FLAGS = new Set([
+  '--api-key',
+  '--base-url',
+  '--transport',
+  '--host',
+  '--port',
+  '--allowed-origins',
+]);
+
+function parsePortValue(raw: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid --port "${raw}" (expected integer 0..65535)`);
+  }
+  const port = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(port) || port < 0 || port > 65_535) {
+    throw new Error(`Invalid --port "${raw}" (expected integer 0..65535)`);
+  }
+  return port;
+}
+
+function parseAllowedOriginsCsv(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const entries = trimmed
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  return entries.map((entry) => normalizeAllowedOrigin(entry));
+}
+
+function assignCliFlag(parsed: ParsedCliArgs, name: string, value: string): void {
+  if (name === '--api-key') {
+    parsed.apiKey = value;
+  } else if (name === '--base-url') {
+    parsed.baseUrl = value;
+  } else if (name === '--transport') {
+    const mode = value.trim().toLowerCase();
+    if (mode !== 'stdio' && mode !== 'http') {
+      throw new Error(`Invalid --transport "${value}" (expected stdio or http)`);
+    }
+    parsed.transport = mode;
+  } else if (name === '--host') {
+    const host = value.trim();
+    if (!host) throw new Error('Invalid --host: must not be empty');
+    parsed.host = host;
+  } else if (name === '--port') {
+    parsed.port = parsePortValue(value);
+  } else if (name === '--allowed-origins') {
+    parsed.allowedOrigins = parseAllowedOriginsCsv(value);
+  }
+}
+
+/** Parses CLI flags for the stdio or Streamable HTTP MCP server entrypoint. */
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const parsed: ParsedCliArgs = { help: false, version: false };
   for (let index = 0; index < argv.length; index += 1) {
@@ -901,7 +1012,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     }
     const eqIndex = token.indexOf('=');
     const name = eqIndex === -1 ? token : token.slice(0, eqIndex);
-    if (name !== '--api-key' && name !== '--base-url') {
+    if (!CLI_VALUE_FLAGS.has(name)) {
       throw new Error(`Unknown argument "${token}"`);
     }
     let value: string | undefined;
@@ -912,13 +1023,51 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       if (value === undefined) throw new Error(`Missing value for ${name}`);
       index += 1;
     }
-    if (name === '--api-key') parsed.apiKey = value;
-    else parsed.baseUrl = value;
+    assignCliFlag(parsed, name, value);
   }
   return parsed;
 }
 
-/** Runs the CLI/stdio entrypoint with injectable IO, env, and fetch for isolated tests. */
+async function waitForHttpShutdown(handle: StreamableHttpHandle, signal?: AbortSignal): Promise<void> {
+  if (signal) {
+    if (signal.aborted) {
+      await handle.close();
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const onAbort = (): void => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      handle.server.once('close', () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      });
+    });
+    if (handle.server.listening) {
+      await handle.close();
+    }
+    return;
+  }
+
+  await new Promise<void>((resolve) => {
+    const shutdown = (): void => {
+      process.off('SIGINT', shutdown);
+      process.off('SIGTERM', shutdown);
+      void handle.close().finally(resolve);
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+    handle.server.once('close', () => {
+      process.off('SIGINT', shutdown);
+      process.off('SIGTERM', shutdown);
+      resolve();
+    });
+  });
+}
+
+/** Runs the CLI entrypoint (stdio or Streamable HTTP) with injectable IO, env, and fetch for isolated tests. */
 export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<number> {
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -938,6 +1087,22 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<n
     }
     if (parsed.version) {
       stdout.write(`${MCP_SERVER_VERSION}\n`);
+      return 0;
+    }
+    const transport = parsed.transport ?? 'stdio';
+    if (transport === 'http') {
+      const handle = await serveStreamableHttp({
+        apiKey: parsed.apiKey ?? env.FILEFAIRY_API_KEY,
+        baseUrl: parsed.baseUrl ?? env.FILEFAIRY_BASE_URL,
+        fetch: io.fetch,
+        timeoutMs: io.timeoutMs,
+        host: parsed.host ?? DEFAULT_HTTP_HOST,
+        port: parsed.port ?? DEFAULT_HTTP_PORT,
+        allowedOrigins: parsed.allowedOrigins,
+      });
+      stderr.write(`FileFairy MCP Streamable HTTP server listening on ${handle.url}\n`);
+      io.onListening?.({ host: handle.host, port: handle.port, path: handle.path, url: handle.url });
+      await waitForHttpShutdown(handle, io.signal);
       return 0;
     }
     await serveStdio(
