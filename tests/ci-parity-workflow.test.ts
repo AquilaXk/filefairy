@@ -599,6 +599,10 @@ describe('the verify gate with the quality job', () => {
   interface Situation {
     event?: string;
     code?: string;
+    sdkChanged?: string;
+    featurePackagesChanged?: string;
+    packageTarballs?: string;
+    packageRuntimeMatrix?: string;
     benchChanged: string;
     quality: string;
     changes?: string;
@@ -615,12 +619,16 @@ describe('the verify gate with the quality job', () => {
         CONFORMANCE_RUN: code,
         INTEGRATION_RUN: code,
         COVERAGE_RUN: code,
+        SDK_CHANGED: situation.sdkChanged ?? 'false',
+        FEATURE_PACKAGES_CHANGED: situation.featurePackagesChanged ?? 'false',
         BENCH_CHANGED: situation.benchChanged,
         CHANGES_RESULT: situation.changes ?? 'success',
         WORKFLOW_LINT_RESULT: 'success',
         PIN_DIGEST_RESULT: 'success',
         SHARP_LIBVIPS_RESULT: 'success',
         CHECKS_RESULT: code === 'false' ? 'skipped' : 'success',
+        PACKAGE_TARBALLS_RESULT: situation.packageTarballs ?? 'skipped',
+        PACKAGE_RUNTIME_MATRIX_RESULT: situation.packageRuntimeMatrix ?? 'skipped',
         TESTS_RESULT: code === 'false' ? 'skipped' : 'success',
         CONFORMANCE_RESULT: code === 'false' ? 'skipped' : 'success',
         INTEGRATION_RESULT: code === 'false' ? 'skipped' : 'success',
@@ -658,6 +666,22 @@ describe('the verify gate with the quality job', () => {
 
   only('fails when the change filter itself failed', () => {
     expect(gate({ changes: 'failure', benchChanged: '', quality: 'skipped' })).toBe(1);
+  });
+
+  only('requires package tarballs and runtime matrix to succeed when SDK or feature packages changed', () => {
+    for (const flags of [
+      { sdkChanged: 'true', featurePackagesChanged: 'false' },
+      { sdkChanged: 'false', featurePackagesChanged: 'true' },
+      { sdkChanged: 'true', featurePackagesChanged: 'true' },
+    ]) {
+      expect(gate({ ...flags, packageTarballs: 'success', packageRuntimeMatrix: 'success', benchChanged: 'false', quality: 'skipped' })).toBe(0);
+      for (const bad of ['failure', 'cancelled', 'skipped']) {
+        expect(gate({ ...flags, packageTarballs: bad, packageRuntimeMatrix: 'success', benchChanged: 'false', quality: 'skipped' }), `tarballs=${bad}`).toBe(1);
+        expect(gate({ ...flags, packageTarballs: 'success', packageRuntimeMatrix: bad, benchChanged: 'false', quality: 'skipped' }), `matrix=${bad}`).toBe(1);
+      }
+    }
+    expect(gate({ sdkChanged: 'false', featurePackagesChanged: 'false', packageTarballs: 'success', packageRuntimeMatrix: 'skipped', benchChanged: 'false', quality: 'skipped' })).toBe(1);
+    expect(gate({ sdkChanged: 'false', featurePackagesChanged: 'false', packageTarballs: 'skipped', packageRuntimeMatrix: 'success', benchChanged: 'false', quality: 'skipped' })).toBe(1);
   });
 });
 
