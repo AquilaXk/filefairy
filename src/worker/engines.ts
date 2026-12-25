@@ -91,6 +91,7 @@ import { dataCorruptedWarning, decoderWarningOffset, recordDecoderOutput } from 
 import {
   RAW_DECODE_DEFAULT_TIMEOUT_MS, RAW_DECODE_FLAGS, RAW_DECODE_MAX_TIMEOUT_MS, RAW_DECODE_MEMORY_LIMIT_MB, RAW_DECODE_UNRECOGNIZED_PATTERN, rawDecoderFor, decodeWithSnapshotFallback,
 } from './raw-decode-settings';
+import { extractNikonScannerRgbPicture } from './raw-nikon-scanner-nef';
 import { ARCHIVE_SECURITY_LIMITS, SEVEN_ZIP_BINARY_CANDIDATES } from '../lib/conversions/archive';
 import { sanitizeLeafFilename } from '../lib/conversions/archive-extraction-safety';
 import { withExtractionNotes } from '../lib/conversions/archive-alternate-streams';
@@ -681,45 +682,50 @@ export async function convertWithNativeRaw(
   return withConversionWarnings(() => withSandboxDir('easyconvert-raw-', async (tempDir) => {
     const { inputPath } = resolveInputContext(input, src, tempDir);
     assertRawSensorPixels(inputPath);
-    const snapshotDecoder = () => resolveBinaryFor('dcrawEmuHe');
-    const decoder = rawDecoderFor(src, inputPath, dcrawBin, snapshotDecoder);
     const decodedPath = path.join(tempDir, 'decoded.tiff');
-    let decoderStderr = '';
-    const decode = (program: string) => launchSandboxedBinary(program, [...RAW_DECODE_FLAGS, '-Z', decodedPath, inputPath], {
-      cwd: tempDir, workDir: tempDir, readDirs: [inputPath], timeoutMs: timeout,
-      maxBuffer: options.maxBufferBytes || 100 * 1024 * 1024, maxFileSize: RAW_DECODE_MAX_OUTPUT_BYTES,
-      memoryLimitMb: RAW_DECODE_MEMORY_LIMIT_MB, networkIsolated: true, signal: options.signal, expectedOutputBytes: 0,
-      ...(src === 'raf' ? { env: { OMP_NUM_THREADS: '1' } } : {}),
-    });
-    try {
-      const run = await decodeWithSnapshotFallback(decode, decoder, snapshotDecoder);
-      decoderStderr = run.stderr.toString('utf-8').trim();
-    } catch (err) {
-      if (err instanceof SandboxedBufferLimitError || err instanceof SandboxedMemoryLimitError) {
-        // The decoder hit its output-size or memory ceiling: the input demands more than the limits allow.
-        throw new RawDecodeError(`Native RAW decoder exceeded its output limit or memory limit on the .${src} file`);
+    let corruptedAt: number | null = null;
+    let developed = src === 'nef' ? extractNikonScannerRgbPicture(inputPath, decodedPath, tgt) : null;
+    if (developed === null) {
+      const snapshotDecoder = () => resolveBinaryFor('dcrawEmuHe');
+      const decoder = rawDecoderFor(src, inputPath, dcrawBin, snapshotDecoder);
+      let decoderStderr = '';
+      const decode = (program: string) => launchSandboxedBinary(program, [...RAW_DECODE_FLAGS, '-Z', decodedPath, inputPath], {
+        cwd: tempDir, workDir: tempDir, readDirs: [inputPath], timeoutMs: timeout,
+        maxBuffer: options.maxBufferBytes || 100 * 1024 * 1024, maxFileSize: RAW_DECODE_MAX_OUTPUT_BYTES,
+        memoryLimitMb: RAW_DECODE_MEMORY_LIMIT_MB, networkIsolated: true, signal: options.signal, expectedOutputBytes: 0,
+        ...(src === 'raf' ? { env: { OMP_NUM_THREADS: '1' } } : {}),
+      });
+      try {
+        const run = await decodeWithSnapshotFallback(decode, decoder, snapshotDecoder);
+        decoderStderr = run.stderr.toString('utf-8').trim();
+      } catch (err) {
+        if (err instanceof SandboxedBufferLimitError || err instanceof SandboxedMemoryLimitError) {
+          // The decoder hit its output-size or memory ceiling: the input demands more than the limits allow.
+          throw new RawDecodeError(`Native RAW decoder exceeded its output limit or memory limit on the .${src} file`);
+        }
+        if (err instanceof SandboxedProcessError) {
+          recordDecoderOutput(err.stderr);
+          throw new RawDecodeError(
+            `Native RAW decoder rejected the .${src} file`,
+            RAW_DECODE_UNRECOGNIZED_PATTERN.test(err.stderr)
+          );
+        }
+        throw err;
       }
-      if (err instanceof SandboxedProcessError) {
-        recordDecoderOutput(err.stderr);
-        throw new RawDecodeError(
-          `Native RAW decoder rejected the .${src} file`,
-          RAW_DECODE_UNRECOGNIZED_PATTERN.test(err.stderr)
-        );
+      if (!sandboxOutputSize(decodedPath)) {
+        throw new RawDecodeError(`Native RAW decoder produced no image for the .${src} file`);
       }
-      throw err;
-    }
-    if (!sandboxOutputSize(decodedPath)) {
-      throw new RawDecodeError(`Native RAW decoder produced no image for the .${src} file`);
+
+      // LibRaw reports damaged input on stderr and may still exit 0 with a partly filled image.
+      corruptedAt = decoderWarningOffset({ src, stderr: decoderStderr, inputPath });
+      const layout = readDecodedTiffLayout(decodedPath);
+      assertWithinPixelCap(layout);
+      assertCompleteDecodedImage(decodedPath, layout);
+      assertDecodedRawWhole({ src, inputPath, decodedPath, layout, warned: corruptedAt !== null });
+      developed = developedRawPicture(decodedPath, layout, tgt);
     }
 
-    // LibRaw reports damaged input on stderr and may still exit 0 with a partly filled image.
-    const corruptedAt = decoderWarningOffset({ src, stderr: decoderStderr, inputPath });
-    const layout = readDecodedTiffLayout(decodedPath);
-    assertWithinPixelCap(layout);
-    assertCompleteDecodedImage(decodedPath, layout);
-    assertDecodedRawWhole({ src, inputPath, decodedPath, layout, warned: corruptedAt !== null });
-
-    let converted = await convertImage(developedRawPicture(decodedPath, layout, tgt), tgt, options, originalFilename, 'tiff');
+    let converted = await convertImage(developed, tgt, options, originalFilename, 'tiff');
     if (tgt === 'png' && wantsPngOptimiser(options)) {
       converted = await withOptimisedPng(converted, { signal: options.signal });
     }

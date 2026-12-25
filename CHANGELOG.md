@@ -14,6 +14,7 @@ All notable changes to FileFairy are recorded here. The format follows [Keep a C
 - Defer the initial and periodic retention sweeps in `startRetentionSweep` while the `RedisRetentionLedger` client is still connecting and trigger immediately on `ready`, eliminating startup `Stream isn't writeable and enableOfflineQueue options is false` warnings while still logging runtime Redis errors (policy 621).
 - Apply `DEFAULT_THUMBNAIL_EDGE_PX` (256 px) in `thumbnailPlan` only when both `width` and `height` are omitted so single-axis `create-thumbnail` requests scale proportionally to the requested edge without clamping the omitted axis to 256 px (policy 621).
 - Allowlist `passwordprotected` in `HARMLESS_KEY_NAMES` (`src/lib/security/redact.ts`) so `"PDF is password-protected: the password is missing or incorrect."` is not over-redacted to `"***"` while credential key/value pairs remain masked (policy 621).
+- Decode Nikon COOLSCAN / LS-series uncompressed 3-channel RGB TIFF-NEF film scans directly from their validated full-resolution SubIFD (preserving pixel depth, orientation, and embedded ICC profiles) to fix LibRaw's 8-bit whiteout and double-gamma bug while keeping all Bayer camera RAW files byte-for-byte on `dcraw_emu` (policy 622).
 
 ## [0.15.6] - 2026-12-25
 
