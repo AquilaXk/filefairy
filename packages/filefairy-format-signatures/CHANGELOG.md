@@ -5,6 +5,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-26
+
 ### Changed
 
 - Lowered `engines.node` from `>=24.0.0` to `>=20.0.0` and the esbuild bundle target to `node20`.

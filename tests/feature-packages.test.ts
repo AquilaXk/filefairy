@@ -26,21 +26,21 @@ const PACKAGES: readonly PackageSpec[] = [
   {
     dir: 'filefairy-archive',
     name: 'filefairy-archive',
-    version: '1.0.0',
+    version: '1.0.1',
     hasDependencies: true,
     requiredFiles: ['package.json', 'CHANGELOG.md', 'README.md', 'LICENSE', 'NOTICE', 'dist/index.js', 'dist/index.mjs', 'dist/index.d.ts', 'dist/index.d.mts'],
   },
   {
     dir: 'filefairy-format-signatures',
     name: 'filefairy-format-signatures',
-    version: '1.0.0',
+    version: '1.0.1',
     hasDependencies: false,
     requiredFiles: ['package.json', 'CHANGELOG.md', 'README.md', 'LICENSE', 'dist/index.js', 'dist/index.mjs', 'dist/index.d.ts', 'dist/index.d.mts'],
   },
   {
     dir: 'filefairy-subtitles',
     name: 'filefairy-subtitles',
-    version: '1.0.0',
+    version: '1.0.1',
     hasDependencies: false,
     requiredFiles: ['package.json', 'CHANGELOG.md', 'README.md', 'LICENSE', 'dist/index.js', 'dist/index.mjs', 'dist/index.d.ts', 'dist/index.d.mts'],
   },
@@ -288,18 +288,20 @@ describe('standalone feature packages metadata and publish verification', () => 
 
     const noTagOut = execFileSync(process.execPath, [verifyScript], { cwd: ROOT, encoding: 'utf8' });
     expect(noTagOut).toContain('verify-sdk-publish: ok');
-    expect(noTagOut).toContain('featurePackagesVersion=1.0.0');
+    expect(noTagOut).toContain('version=1.1.0');
+    expect(noTagOut).toContain('featurePackagesVersion=mixed');
     expect(noTagOut).toContain('filefairy-archive[npm]');
     expect(noTagOut).toContain('filefairy-format-signatures[npm]');
+    expect(noTagOut).toContain('filefairy-mcp[npm]');
     expect(noTagOut).toContain('filefairy-subtitles[npm]');
 
-    const pkgTagOut = execFileSync(process.execPath, [verifyScript, '--tag', 'refs/tags/packages-v1.0.0'], {
+    const sdkTagOut = execFileSync(process.execPath, [verifyScript, '--tag', 'refs/tags/sdk-v1.1.0'], {
       cwd: ROOT,
       encoding: 'utf8',
     });
-    expect(pkgTagOut).toContain('verify-sdk-publish: ok');
+    expect(sdkTagOut).toContain('verify-sdk-publish: ok');
 
-    for (const badTag of ['refs/tags/packages-v9.9.9', 'refs/tags/other-v1.0.0']) {
+    for (const badTag of ['refs/tags/packages-v1.0.1', 'refs/tags/packages-v1.0.0', 'refs/tags/packages-v9.9.9', 'refs/tags/other-v1.0.0']) {
       let exitCode = 0;
       try {
         execFileSync(process.execPath, [verifyScript, '--tag', badTag], { cwd: ROOT, stdio: 'pipe' });

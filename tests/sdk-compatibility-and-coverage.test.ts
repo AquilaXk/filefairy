@@ -167,7 +167,7 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
       expect(fs.existsSync(path.join(packedPkgDir, 'CHANGELOG.md'))).toBe(true);
       const packedChangelog = fs.readFileSync(path.join(packedPkgDir, 'CHANGELOG.md'), 'utf8');
       expect(packedChangelog).toContain('## [Unreleased]');
-      expect(packedChangelog).toContain('## [1.0.1] - 2026-12-21');
+      expect(packedChangelog).toContain('## [1.1.0] - 2026-12-26');
       const packedManifest = JSON.parse(fs.readFileSync(path.join(packedPkgDir, 'package.json'), 'utf8')) as {
         engines?: { node?: string };
         sideEffects?: boolean;
@@ -329,12 +329,12 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
 
   it('keeps npm and PyPI publish metadata and versions synchronized across sdk/typescript, sdk/cli, and sdk/python', () => {
     const verifyScript = path.join(ROOT, 'scripts', 'verify-sdk-publish.mjs');
-    const okOut = execFileSync(process.execPath, [verifyScript, '--tag', 'refs/tags/sdk-v1.0.1'], {
+    const okOut = execFileSync(process.execPath, [verifyScript, '--tag', 'refs/tags/sdk-v1.1.0'], {
       cwd: ROOT,
       encoding: 'utf8',
     });
     expect(okOut).toContain('verify-sdk-publish: ok');
-    expect(okOut).toContain('version=1.0.1');
+    expect(okOut).toContain('version=1.1.0');
 
     let mismatchExitCode = 0;
     try {

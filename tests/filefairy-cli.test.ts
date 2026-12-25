@@ -76,7 +76,7 @@ describe('FileFairy zero-dependency CLI (sdk/cli)', () => {
       dependencies?: Record<string, string>;
     };
     expect(pkg.name).toBe('filefairy-cli');
-    expect(pkg.version).toBe('1.0.1');
+    expect(pkg.version).toBe('1.1.0');
     expect(pkg.type).toBe('module');
     expect(pkg.engines?.node).toBe('>=20.0.0');
     expect(pkg.sideEffects).toEqual(['./bin/filefairy.mjs']);

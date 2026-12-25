@@ -1,6 +1,6 @@
 {
   "name": "filefairy-format-signatures",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Zero-dependency fail-closed magic-byte MIME sniffer, container signature rules, OLE2 compound-file inspector, and extension-spoof detector.",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",

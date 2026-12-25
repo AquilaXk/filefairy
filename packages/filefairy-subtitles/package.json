@@ -1,6 +1,6 @@
 {
   "name": "filefairy-subtitles",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Zero-dependency subtitle structure parser, header sniffer, cue counter, and format metadata for SRT, WebVTT, ASS, SSA, and MicroDVD.",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
