@@ -2,6 +2,22 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.15.5] - 2026-12-25
+
+### Security
+
+- Google OAuth sign-in enforces enabled TOTP two-factor authentication through a 300 s HttpOnly challenge cookie and `/auth?twoFactor=1` redirect instead of issuing a session cookie directly (policy 619).
+- `/api/auth/email-change` rate-limits attempts and requires reauthentication before looking up email addresses, sends verification mail for all providers, aligns `CLAIM_UNVERIFIED_FOR_PURGE_LUA_SCRIPT` with explicit `emailVerified: false` on Google accounts, and restricts `handOverUnverifiedAccount` to newly registered unverified accounts (policy 619).
+- TOTP secrets (`twoFactorPendingSecret` and `twoFactorSecret`) are encrypted at rest with AES-256-GCM (`enc:totp:v1:`) with legacy plaintext fallback, and `2fa/enable`, `2fa/verify`, and `2fa/disable` enforce atomic replay protection in Redis Lua (policy 619).
+- Sensitive API route logs use shared `formatSafeLogError` redaction without dumping raw error objects, `/api/v1/storage/credentials` enforces bounded JSON reads and RFC 9457 500 responses, and `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` enforce mutual configuration requirements (policy 619).
+
+### Fixed
+
+- `Dockerfile.web` passes `--keepAliveTimeout 65000` to `next start` above Nginx's 60 s upstream keepalive, `docker-compose.prod.yml` adds `--no-appendfsync-on-rewrite yes` to Redis, `deploy/oci/deploy.sh` fixes `COMPOSE_PROFILES` trailing-whitespace trimming and monitoring metrics host binding, and `DistributedBullMQAdapter` logs DLQ/JSON errors while deferring initial worker polling until Redis is ready (policy 619).
+- `bindRetentionStorage` uses a `globalThis` symbol singleton so Next.js route chunks share the bound storage provider and extend TTLs for held job inputs, `tryExtractRarWithUnrar` and `tryRepairZipWithCli` run asynchronously inside `launchSandboxedBinary`, `OcrWorkerPool` silences routine Tesseract WASM log spam, `POST /api/v1/jobs/[id]/retry` enforces admission, sandbox verification, mode matching, task-driven targets, and safe webhook secret handling, and `/api/v1/convert` attaches `RateLimit-*` headers on HTTP 422 option refusals (policy 619).
+- `ToolOptionsModal` aligns the PDF copy-permission default (`extract: false`) with `protect.ts` and treats cleared watermark number fields as `undefined`, `ToolPageView` permits `unlock-pdf` with `confirmEditRights: true` without a user password, `web-tool-ops.ts` threads `AbortSignal`, checks `MAX_TOOL_OUTPUT_BYTES` via `stat` before `readFile`, cleans temp outputs in `try/finally`, and caps metadata arrays at 64 items, `page-ops.ts`/`protect.ts` forward `AbortSignal` to `qpdf`, and `POST /api/v1/webhooks/[id]/test` enforces a 10 s per-subscription cooldown (policy 619).
+- `tests/compose-hardening.test.ts` passes `--env-file /dev/null` so local `.env` secrets never leak into test output, `tests/ci-parity-families.test.ts` ignores gitignored local files, `.github/workflows/e2e-browser.yml` enforces `npm ci --ignore-scripts` and aligns the Redis digest, SDK manifests align on `1.0.1`, `tests/sdk-multilang.test.ts` fails closed under `ORACLE_STRICT_MODE=1`, stale parity gap entry 469 is removed, and `.github/ci/test-durations.json` is refreshed (policy 619).
+
 ## [0.15.4] - 2026-12-23
 
 ### Fixed

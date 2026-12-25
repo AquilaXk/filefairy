@@ -111,6 +111,7 @@
   "tests/audio-resampler-limits.test.ts": 3,
   "tests/audio-resampler-quality.test.ts": 13.7,
   "tests/audio-resampler-simd.test.ts": 2,
+  "tests/auth-2fa-and-log-redaction.test.ts": 1.5,
   "tests/auth-account-and-password-change-boundaries.test.ts": 2.9,
   "tests/auth-and-api-keys.test.ts": 3.8,
   "tests/auth-google-state.test.ts": 0,
