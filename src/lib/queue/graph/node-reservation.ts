@@ -1,5 +1,5 @@
 import { redisKeyStore } from '../../api-keys/redis-key-store';
-import { graphNodeReservedUnits, isChargedPerOutput, isGraphOperation } from '../../jobs/graph-operations';
+import { baseWeightOfOperation, graphNodeReservedUnits, isChargedPerOutput, isGraphOperation } from '../../jobs/graph-operations';
 import { ConversionFailedError } from '../../types';
 import type { ConversionRefusalCode } from '../../refusal-codes';
 import { graphScheduler } from './scheduler';
@@ -33,7 +33,7 @@ export async function holdUnitsForInputs(
 ): Promise<void> {
   // An operation the executor does not know is refused by the executor itself, as unsupported.
   if (node.op === undefined || !isGraphOperation(node.op) || !isChargedPerOutput(node.op)) return;
-  const extra = files - graphNodeReservedUnits(node);
+  const extra = files * baseWeightOfOperation(node.op) - graphNodeReservedUnits(node);
   if (extra <= 0) return;
   const reservationId = explicitReservationId ?? (await graphScheduler.getGraphState(graphId))?.reservationId;
   if (!reservationId) return;

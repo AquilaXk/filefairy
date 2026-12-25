@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { baseCredits, minuteSurcharge } from '../../billing/credits';
+import { baseCredits } from '../../billing/credits';
 import { Readable } from 'node:stream';
 import type { Job } from '../bullmq-engine';
 import type { ConversionJobData, ConversionJobResult } from '../../types';
@@ -750,9 +750,11 @@ async function nodeCharge(
       })
     );
   }
-  const durations = perFileDurations && perFileDurations.length > 0 ? perFileDurations : [processingMs];
-  const surcharge = product.outputs > 0 ? durations.reduce((sum, ms) => sum + minuteSurcharge(ms), 0) : 0;
-  return graphNodeCharge(node.op, product, { inputClassCredits, processingMs: 0 }) + surcharge;
+  return graphNodeCharge(node.op, product, {
+    inputClassCredits,
+    processingMs,
+    perFileDurationsMs: perFileDurations,
+  });
 }
 
 async function runOptimizeNode(
