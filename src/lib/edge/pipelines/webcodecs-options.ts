@@ -39,7 +39,7 @@ const NOT_ABOUT_MEDIA = [
   'escapeFormulas', 'hasHeaders', 'sheetMode', 'sheetIndex', 'range', 'lineEnding', 'recalculate',
   'compressionLevel', 'archiveCoder', 'splitVolumeBytes', 'zstdDict', 'archiveParts', 'useNative7z', 'solid',
   'collisionPolicy', 'entries', 'skipLinks', 'repair', 'requireResources', 'timeoutMs', 'signal', 'disableNativeEngine', 'engine', 'engineVersion',
-  'pdfStandard', 'pdfVersion', 'libreOfficeFilter', 'losslessImageCompression',
+  'pdfStandard', 'pdfVersion', 'libreOfficeFilter', 'customFonts', 'losslessImageCompression',
   'imageDpi', 'jpegQuality', 'watermark', 'protect', 'sign', 'redact', 'metadata', 'capture', 'pdfa', 'split', 'rotate', 'reorder', 'optimize',
 ] as const satisfies readonly (keyof ConversionOptions)[];
 

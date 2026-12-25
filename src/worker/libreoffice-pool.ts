@@ -1,5 +1,6 @@
 import { OFFICE_STAGE, sizedStageTimeoutMs, stageTimeoutMs } from '../lib/conversions/job-time';
 import { ARCHIVE_SECURITY_LIMITS } from '../lib/conversions/archive';
+import { CustomFontError, stageCustomFonts, type StagedCustomFonts } from '../lib/conversions/custom-fonts';
 import { safeOutputStem } from '../lib/conversions/page-range';
 import { runWithDirectoryGrowthWatch } from './directory-growth-watch';
 import fs from 'node:fs';
@@ -921,9 +922,15 @@ export class LibreOfficePoolManager {
     const startTime = Date.now();
     const baseName = safeOutputStem(originalFilename);
     const jobSubdir = path.join(worker.workDir, `job_${crypto.randomUUID().slice(0, 8)}`);
+    let stagedFonts: StagedCustomFonts | null = null;
 
     try {
       await fs.promises.mkdir(jobSubdir, { recursive: true, mode: 0o700 });
+      if (options.customFonts && options.customFonts.length > 0) {
+        stagedFonts = await stageCustomFonts(options.customFonts, {
+          cacheDir: path.join(jobSubdir, 'fc-cache'),
+        });
+      }
       const { inputPath } = resolveOfficeInputContext(input, src, jobSubdir);
       // The slot's profile is shared by its jobs, and the suite writes its settings back when it ends: it is made again before every job, so
       // what one job changed in the profile (or a macro or link setting a document managed to set) does not reach the next.
@@ -964,13 +971,22 @@ export class LibreOfficePoolManager {
                 workDir: jobSubdir,
                 writeDirs: [worker.userProfileDir],
                 // The input of a file of the store is a link to it, which the ruleset reads through to the file.
-                readDirs: [fs.realpathSync(inputPath), ...pipeScope.readDirs],
+                readDirs: [
+                  fs.realpathSync(inputPath),
+                  ...pipeScope.readDirs,
+                  ...(stagedFonts ? [stagedFonts.fontsDir] : []),
+                ],
                 timeoutMs: timeout,
                 maxBuffer,
                 memoryLimitMb: LIBREOFFICE_MEMORY_LIMIT_MB,
                 maxFileSize: LIBREOFFICE_MAX_FILE_SIZE,
                 rlimits: { asBytes: LIBREOFFICE_ADDRESS_SPACE_BYTES },
-                env: { HOME: jobSubdir, SAL_USE_VCLPLUGIN: 'svp', ...pipeScope.env },
+                env: {
+                  HOME: jobSubdir,
+                  SAL_USE_VCLPLUGIN: 'svp',
+                  ...pipeScope.env,
+                  ...(stagedFonts ? { FONTCONFIG_FILE: stagedFonts.fontconfigFile } : {}),
+                },
                 networkIsolated: true,
                 signal: watchSignal,
               }
@@ -995,9 +1011,12 @@ export class LibreOfficePoolManager {
         options
       );
     } catch (err) {
-      hasError = true;
+      if (!(err instanceof CustomFontError)) {
+        hasError = true;
+      }
       throw err;
     } finally {
+      await stagedFonts?.cleanup().catch(() => undefined);
       try {
         await fs.promises.rm(jobSubdir, { recursive: true, force: true });
       } catch {}
