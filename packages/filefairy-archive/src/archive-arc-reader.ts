@@ -115,7 +115,7 @@ export interface ArcArchive {
   isEncrypted: boolean;
 }
 
-const CRC16_TABLE = (() => {
+const CRC16_TABLE = /* @__PURE__ */ (() => {
   const table = new Uint16Array(256);
   for (let i = 0; i < table.length; i++) {
     let crc = i;

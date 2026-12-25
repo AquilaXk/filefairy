@@ -167,7 +167,7 @@ export async function buildFeaturePackage(dirName) {
     entryPoints: [entryAbs],
     bundle: true,
     platform: spec.platform,
-    target: 'node24',
+    target: 'node20',
     sourcemap: false,
     legalComments: 'inline',
     alias: WORKSPACE_ALIAS,

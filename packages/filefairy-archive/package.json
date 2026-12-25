@@ -17,14 +17,16 @@
       }
     }
   },
+  "sideEffects": false,
   "files": [
     "dist",
+    "CHANGELOG.md",
     "README.md",
     "LICENSE",
     "NOTICE"
   ],
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
     "build": "node ../../scripts/build-feature-package.mjs filefairy-archive",

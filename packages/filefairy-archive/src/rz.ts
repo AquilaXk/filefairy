@@ -1,5 +1,6 @@
 import { CorruptStreamError, DecompressionLimitError } from 'filefairy-internal';
 import { decompressBzip2 } from './bzip2-decode';
+import { IEEE_CRC32_TABLE } from './crc32';
 
 /**
  * RZ long-distance match stream (the format the `.rz` extension names), read in process.
@@ -31,19 +32,9 @@ const BLOCK_TYPE_BZIP2 = 4;
 const RECORD_LITERAL = 0;
 const U32_BYTES = 4;
 
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let value = 0; value < 256; value++) {
-    let crc = value;
-    for (let bit = 0; bit < 8; bit++) crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
-    table[value] = crc >>> 0;
-  }
-  return table;
-})();
-
 function rawCrc32(data: Uint8Array): number {
   let crc = 0;
-  for (let i = 0; i < data.length; i++) crc = CRC32_TABLE[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
+  for (let i = 0; i < data.length; i++) crc = IEEE_CRC32_TABLE[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
   return crc >>> 0;
 }
 

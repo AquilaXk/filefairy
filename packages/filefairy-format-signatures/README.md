@@ -2,7 +2,7 @@
 
 Zero-dependency fail-closed magic-byte MIME sniffer, container signature rules (ZIP/OOXML/ODF/EPUB/HWPX, ISO BMFF `ftyp`, RIFF, EBML, OLE2/CFBF, PDF header offsets, JPEG XL, DjVu, DGN, PalmDB, Mach-O/ELF/PE executables), and extension-spoof detector.
 
-Ships dual ESM and CommonJS entrypoints with TypeScript declarations. Requires Node.js 24 or newer.
+Ships dual ESM and CommonJS entrypoints with TypeScript declarations. Requires Node.js 20 or newer.
 
 ## Install
 

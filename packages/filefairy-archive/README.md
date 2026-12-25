@@ -11,7 +11,7 @@ In-process, fail-closed readers for rare and legacy archive formats:
 
 Every reader enforces path-traversal/absolute-path rejection, entry-count/uncompressed-size/compression-ratio bomb limits, CRC verification, and typed fail-closed errors.
 
-Ships dual ESM and CommonJS entrypoints with TypeScript declarations. Requires Node.js 24 or newer.
+Ships dual ESM and CommonJS entrypoints with TypeScript declarations. Requires Node.js 20 or newer.
 
 ## Install
 
