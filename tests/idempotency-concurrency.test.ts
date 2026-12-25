@@ -22,6 +22,7 @@ import {
 } from '../src/lib/api/idempotency';
 import { acquireIdempotency, respondOnce } from '../src/lib/api/with-idempotency';
 import { setDiskProbe } from '../src/lib/storage/retention-service';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const DEFAULT_REDIS_URL = 'redis://127.0.0.1:6379';
 
@@ -525,7 +526,7 @@ describe.each([
       keepLock,
     };
     setIdempotencyStore(customStore);
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warnSpy = spyOnServerLog('warn');
     try {
       const res = await respondOnce(
         new NextRequest('http://localhost:3000/api/v1/lock-lost-test', {

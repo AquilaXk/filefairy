@@ -15,6 +15,7 @@ import { AuthStoreUnavailableError } from '../src/lib/auth/store-unavailable';
 import * as billingIndex from '../src/lib/billing';
 import { PaddleBillingProvider } from '../src/lib/billing/paddle-provider';
 import { subscriptionStore } from '../src/lib/billing/subscription-store';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const TEST_CLIENT_IP = '198.51.100.42';
 
@@ -138,7 +139,7 @@ describe('DELETE /api/auth/account security and resilience boundaries', () => {
       { subscriptions: { cancel: cancelMock } } as never
     );
     vi.spyOn(billingIndex, 'getBillingProvider').mockReturnValueOnce({ config: {} as never, provider });
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errSpy = spyOnServerLog('error');
 
     const res = await accountDelete(
       authRequest('/api/auth/account', 'DELETE', token, { confirm: 'DELETE', password })

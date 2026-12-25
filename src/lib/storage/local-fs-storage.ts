@@ -22,6 +22,9 @@ import { isProductionRuntime, LOCAL_DIRECT_PART_PATH, LOCAL_PARTS_SUBDIR, resolv
 import { resolveDeclaredFormat } from './declared-format';
 import { assertNotSpoofedFilePath } from '../security/file-guard';
 import { LARGEST_PLAN_FILE_BYTES, UPLOAD_PART_MAX_BYTES } from '../plan-limits';
+import { createLogger } from '../logger';
+
+const log = createLogger('storage/local-fs-storage');
 import {
   EXCLUSIVE_CREATE,
   keepTouched,
@@ -390,7 +393,9 @@ export class LocalFsStorage implements IObjectStorage {
         fs.unlinkSync(binPath);
         deleted = true;
       }
-    } catch {}
+    } catch (error) {
+      log.warn('Failed to delete local storage object files', { key, error });
+    }
     if (deleted && path.resolve(this.storageDir) === path.resolve(globalSharedObjects.getStorageDir())) {
       globalSharedObjects.evictInMemory(key);
     }

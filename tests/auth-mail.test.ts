@@ -27,6 +27,7 @@ import {
 } from '../src/lib/auth/auth-mail';
 import { MAIL_DAILY_VERIFY_CAP, reserveMailSend, resetMailBudgetMemory } from '../src/lib/auth/mail-budget';
 import { FAKE_SMTP, stubMailConfig, stubNoMailConfig } from './helpers/auth-mail-fixtures';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const MAIL = { subject: 'subject', text: 'body' };
 const RECIPIENT = 'private.recipient@fixture.test';
@@ -148,9 +149,9 @@ describe('a failed send in the background', () => {
     ['ETIMEDOUT', 'timeout'],
     ['ECONNECTION', 'connection'],
   ])('logs one line with the category %s and no provider text, host, account, password or recipient', async (code, category) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
+    const error = spyOnServerLog('error');
+    const log = spyOnServerLog('info');
     transport.sendMail.mockRejectedValue(leakyError(code));
 
     dispatchAuthMail(RECIPIENT, MAIL, 'verify');
@@ -164,7 +165,7 @@ describe('a failed send in the background', () => {
   });
 
   it('logs the same for an error that is not a mail error at all', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     transport.sendMail.mockRejectedValue(new Error(SECRETS.join(' ')));
     dispatchAuthMail(RECIPIENT, MAIL, 'verify');
     await vi.waitFor(() => expect(warn).toHaveBeenCalled());
@@ -172,7 +173,7 @@ describe('a failed send in the background', () => {
   });
 
   it(`drops a send beyond ${MAIL_MAX_IN_FLIGHT} at once as busy, and takes sends again when some end`, async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     const releases: Array<() => void> = [];
     transport.sendMail.mockImplementation(() => new Promise<void>((resolve) => releases.push(resolve)));
     for (let index = 0; index < MAIL_MAX_IN_FLIGHT + 2; index++) dispatchAuthMail(RECIPIENT, MAIL, 'verify');
@@ -190,8 +191,8 @@ describe('a failed send in the background', () => {
 
 describe('the daily mail budget', () => {
   it('drops a verification mail past its cap as `budget` and sends none of it, while a reset mail still goes', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('error');
+    const warn = spyOnServerLog('warn');
     for (let sent = 0; sent < MAIL_DAILY_VERIFY_CAP; sent++) await reserveMailSend('verify');
     warn.mockClear();
     transport.sendMail.mockResolvedValue({});

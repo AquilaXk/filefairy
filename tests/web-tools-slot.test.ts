@@ -17,6 +17,7 @@ import { acquireSyncSlot, type ConversionSlot } from '../src/lib/queue/concurren
 import * as waitForJob from '../src/lib/queue/wait-for-job';
 import { ANONYMOUS_DAILY_CREDITS } from '../src/lib/plan-limits';
 import { runWebTool } from '../src/lib/tools/web-tools';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /** A run that is stopped (a disconnect, a deadline) while its work cannot stop keeps its concurrency slot until the work ends. */
 
@@ -129,7 +130,7 @@ describe('a run stopped before its work ends', () => {
     held.forEach((slot) => slot.granted && slot.release());
 
     // Unexpected failure logs redacted message without raw secret tokens or raw Error objects.
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errSpy = spyOnServerLog('error');
     inspectSpy.mockRejectedValueOnce(new Error('backend failed https://admin:topsecret@internal.example/inspect?api_key=leak999 /tmp/sandbox-42'));
     const form2 = new FormData();
     form2.append('file', new File([new Uint8Array(await pdf())], 'doc.pdf'));

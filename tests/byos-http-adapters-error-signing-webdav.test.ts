@@ -39,6 +39,7 @@ import { userStore } from '../src/lib/auth/user-store';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { credentialsVault } from '../src/lib/storage/credentials-vault';
 import { POST as credentialsPost } from '../src/app/api/v1/storage/credentials/route';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const ACCOUNT = 'devaccount';
 const CONTAINER = 'ctr';
@@ -2371,7 +2372,7 @@ describe('HTTP BYOS adapters: Azure 0-byte signing, 429/5xx retries, and WebDAV 
       expect(() => createStorageAdapter({ type: 'ftp' } as never)).toThrow(StorageAdapterError);
 
       // Verify non-StorageAdapterError throw in validateStorageCredentials is masked via unclassifiedFailure
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const consoleError = spyOnServerLog('error');
       vi.spyOn(S3StorageAdapter.prototype, 'verifyEndpoint').mockRejectedValueOnce(new Error('ECONNREFUSED /var/run/internal.sock'));
       const errRes = await postCreds({
         providerType: 's3',

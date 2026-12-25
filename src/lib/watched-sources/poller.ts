@@ -37,6 +37,9 @@ import {
 } from './types';
 import { hasWatchLoopRisk, resolvePresetEffectiveTargetFormat, watchPresetCompatibilityError } from './validate-watched-source';
 import { watchedSourceItemKey, watchedSourceStore, type WatchedSourceStore } from './watched-source-store';
+import { createLogger } from '../logger';
+
+const log = createLogger('watched-sources/poller');
 
 const WORKER_POLL_LOCK_NAME = 'watched_sources_poll';
 const WORKER_POLL_LEASE_MS = 120_000;
@@ -437,10 +440,7 @@ async function markWatchedFileSeenBestEffort(
   try {
     await store.markFilesSeen(watch.id, watch.userId, [file]);
   } catch (err) {
-    console.error(
-      `[WatchedSourcesPoller] Failed marking seen file after submitting graph ${graphId}:`,
-      sanitizeErrorReason(err)
-    );
+    log.error(`[WatchedSourcesPoller] Failed marking seen file after submitting graph ${graphId}:`, { error: sanitizeErrorReason(err) });
   }
 }
 
@@ -760,10 +760,7 @@ export async function runWatchedSourcesPollTick(
         if (pollResult.lastError) report.failures += 1;
       } catch (err) {
         report.failures += 1;
-        console.error(
-          `[WatchedSourcesPoller] Failed polling watched source ${target.id}:`,
-          sanitizeErrorReason(err)
-        );
+        log.error(`[WatchedSourcesPoller] Failed polling watched source ${target.id}:`, { error: sanitizeErrorReason(err) });
       }
     }
   });
@@ -782,7 +779,7 @@ export function startWatchedSourcesPoller(): void {
 
   const run = (): void => {
     runWatchedSourcesPollTick().catch((err: unknown) => {
-      console.error('[WatchedSourcesPoller] Poll tick failed:', err instanceof Error ? err.message : String(err));
+      log.error('[WatchedSourcesPoller] Poll tick failed:', { error: err instanceof Error ? err.message : String(err) });
     });
   };
   initialPollTimer = setTimeout(run, Math.min(tickMs, 10_000));

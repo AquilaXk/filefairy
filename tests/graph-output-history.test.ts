@@ -5,6 +5,7 @@ import type { GraphExecutionState } from '../src/lib/queue/graph/scheduler-types
 import { storageProvider } from '../src/lib/storage';
 import { itRecordsTheFinalOutputsOfACompletedGraph } from './helpers/graph-output-history-cases';
 import { InMemoryGraphScheduler } from '../src/lib/queue/graph/in-memory-scheduler';
+import { spyOnServerLog } from './helpers/log-capture';
 
 describe('the final outputs of a completed graph in the file history, with the scheduler of this process', () => {
   itRecordsTheFinalOutputsOfACompletedGraph(() => new InMemoryGraphScheduler());
@@ -32,7 +33,7 @@ describe('the step that records the outputs of a graph is bounded', () => {
   it('records at most the limit of outputs of one graph and logs how many were left out', async () => {
     vi.spyOn(storageProvider, 'stat').mockResolvedValue({ size: 1, filename: 'f.txt' } as never);
     const record = vi.spyOn(redisKeyStore, 'recordUserFile').mockResolvedValue({} as never);
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errors = spyOnServerLog('error');
 
     await recordGraphOutputsInHistory(stateWithOutputs(OUTPUT_COUNT));
 
@@ -43,7 +44,7 @@ describe('the step that records the outputs of a graph is bounded', () => {
   it('goes on when the history never answers, with what was recorded kept', async () => {
     vi.spyOn(storageProvider, 'stat').mockResolvedValue({ size: 1, filename: 'f.txt' } as never);
     const record = vi.spyOn(redisKeyStore, 'recordUserFile').mockImplementation(() => new Promise<never>(() => undefined));
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errors = spyOnServerLog('error');
     const started = Date.now();
 
     await recordGraphOutputsInHistory(stateWithOutputs(OUTPUT_COUNT), { timeoutMs: TIMEOUT_MS });

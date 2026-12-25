@@ -47,6 +47,9 @@ import {
   type JobOptions,
   type JobState,
 } from './bullmq-constants';
+import { createLogger } from '../logger';
+
+const log = createLogger('queue/bullmq-in-memory');
 
 export { calculateBackoffWithJitter, type JobListKeysetCursor };
 export class Job<T = unknown, R = unknown> {
@@ -137,7 +140,11 @@ export class Job<T = unknown, R = unknown> {
     this.progress = next;
     this.emitter.emit('progress', this, this.progress);
     if (this.onUpdateHook && !this.signal?.aborted && !isJobTerminalState(this.state)) {
-      try { await this.onUpdateHook(this); } catch {}
+      try {
+        await this.onUpdateHook(this);
+      } catch (error) {
+        log.debug('Job progress update hook failed', { jobId: this.id, error });
+      }
     }
   }
 
@@ -150,11 +157,15 @@ export class Job<T = unknown, R = unknown> {
     if (this.onLogHook) {
       try {
         await this.onLogHook(this, entry);
-      } catch {}
+      } catch (error) {
+        log.debug('Job log hook failed', { jobId: this.id, error });
+      }
     } else if (this.onUpdateHook) {
       try {
         await this.onUpdateHook(this);
-      } catch {}
+      } catch (error) {
+        log.debug('Job log persistence hook failed', { jobId: this.id, error });
+      }
     }
   }
 
@@ -1110,7 +1121,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
           const releaseTenantSlot = this.holdTenantSlot(running);
           const execution = this.executeJob(running, sourceQueue)
             .catch((err) => {
-              console.error(`[Worker:${this.name}] Unhandled executeJob error:`, err);
+              log.error(`[Worker:${this.name}] Unhandled executeJob error:`, { error: err });
             })
             .finally(() => {
               this.inFlightExecutions.delete(execution);
@@ -1146,7 +1157,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
       try {
         this.emit('drained');
       } catch (err) {
-        console.error(`[Worker:${this.name}] Unhandled drained listener error:`, err);
+        log.error(`[Worker:${this.name}] Unhandled drained listener error:`, { error: err });
       }
     }
   }
@@ -1167,7 +1178,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
             .then(
               () => undefined,
               (err) => {
-                console.error(`[Worker:${this.name}] Unhandled async ${event} listener error:`, err);
+                log.error(`[Worker:${this.name}] Unhandled async ${event} listener error:`, { error: err });
               }
             )
             .finally(() => {
@@ -1176,7 +1187,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
           this.pendingListenerTasks.add(tracked);
         }
       } catch (err) {
-        console.error(`[Worker:${this.name}] Unhandled ${event} listener error:`, err);
+        log.error(`[Worker:${this.name}] Unhandled ${event} listener error:`, { error: err });
       }
     }
     return true;
@@ -1336,7 +1347,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
             this.emitTracked('failed', job, new Error(STALLED_JOB_FAILURE_REASON));
           }
         } catch (err) {
-          console.error(`[Worker:${this.name}] Stalled job sweep failed for queue ${q.name}:`, err);
+          log.error(`[Worker:${this.name}] Stalled job sweep failed for queue ${q.name}:`, { error: err });
         }
       })
     );

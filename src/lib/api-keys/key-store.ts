@@ -30,6 +30,9 @@ import { resolveRetentionPolicy } from '../storage/result-retention';
 import { encryptSecret, decryptSecret, reencryptSecretIfNeeded } from './secret-encryption';
 import { InvalidWebhookConfigError, resolveEffectiveWebhook } from '../security/ssrf';
 import type { ApiKeyRotateOptions, ApiKeyRotateResult, ApiKeyUpdateOptions } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/key-store');
 
 const MODULE_STORAGE_DIR = path.resolve(process.cwd(), '.easyconvert');
 
@@ -62,9 +65,7 @@ function readKeyHashPepper(): string | undefined {
   }
   if (!pepperWarningEmitted) {
     pepperWarningEmitted = true;
-    console.warn(
-      `[KeyStore] ${KEY_HASH_PEPPER_ENV} is not set; API key hashes use unpeppered SHA-256. Set it to a long random secret.`
-    );
+    log.warn(`[KeyStore] ${KEY_HASH_PEPPER_ENV} is not set; API key hashes use unpeppered SHA-256. Set it to a long random secret.`);
   }
   return undefined;
 }
@@ -270,7 +271,9 @@ export class KeyStore {
           this.indexUserFile(f);
         }
       }
-    } catch {}
+    } catch (error) {
+      log.warn('Failed to load persisted key-store state from disk', { error });
+    }
   }
 
   protected persist() {
@@ -290,7 +293,9 @@ export class KeyStore {
       fs.writeFileSync(this.usageFile, JSON.stringify(usageObj, null, 2), 'utf-8');
 
       fs.writeFileSync(this.filesFile, JSON.stringify(Array.from(this.userFiles.values()), null, 2), 'utf-8');
-    } catch {}
+    } catch (error) {
+      log.warn('Failed to persist key-store state to disk', { error });
+    }
   }
 
   protected countActiveKeysInMemory(userId: string): number {
@@ -379,7 +384,9 @@ export class KeyStore {
       try {
         this.reloadKeysFromDisk();
         keyId = this.lookupKeyId(candidateHashes);
-      } catch {}
+      } catch (error) {
+        log.debug('Failed to reload API keys from disk mirror during lookup', { error });
+      }
     }
     return keyId;
   }
@@ -926,7 +933,9 @@ export class KeyStore {
       if (fs.existsSync(this.keysFile)) fs.unlinkSync(this.keysFile);
       if (fs.existsSync(this.usageFile)) fs.unlinkSync(this.usageFile);
       if (fs.existsSync(this.filesFile)) fs.unlinkSync(this.filesFile);
-    } catch {}
+    } catch (error) {
+      log.debug('Failed to remove key-store mirror files during reset', { error });
+    }
   }
 }
 

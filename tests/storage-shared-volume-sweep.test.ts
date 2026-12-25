@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs } from './helpers/log-capture';
 
 /**
  * The web process and the workers share EASYCONVERT_STORAGE_DIR, and what a process leaves there when it stops (a copy,
@@ -109,12 +110,14 @@ describe('the temporary files beside the objects', () => {
       if (String(target) === stuck) throw Object.assign(new Error('EACCES: permission denied, unlink'), { code: 'EACCES' });
       return rm(target, options);
     });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
 
     await globalSharedObjects.sweepStaleTempFiles();
     await globalSharedObjects.sweepStaleTempFiles();
 
-    expect(warn.mock.calls.filter(([message]) => String(message).includes(stuck))).toHaveLength(1);
+    expect(logs.messages('warn').filter((message) => message.includes('Could not remove'))).toHaveLength(1);
+    expect(logs.serialized('warn').join('\n')).not.toContain(stuck);
+    logs.restore();
   });
 });
 
@@ -171,12 +174,14 @@ describe('the sessions of uploads in parts in the storage directory', () => {
       if (String(target) === stuck.dir) throw Object.assign(new Error('EACCES: permission denied, rmdir'), { code: 'EACCES' });
       return rm(target, options);
     });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
 
     await storage.localFsStorage.sweepExpiredObjects();
     await storage.localFsStorage.sweepExpiredObjects();
 
-    expect(warn.mock.calls.filter(([message]) => String(message).includes(stuck.dir))).toHaveLength(1);
+    expect(logs.messages('warn').filter((message) => message.includes('Could not remove'))).toHaveLength(1);
+    expect(logs.serialized('warn').join('\n')).not.toContain(stuck.dir);
+    logs.restore();
   });
 });
 

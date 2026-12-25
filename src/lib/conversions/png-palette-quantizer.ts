@@ -8,6 +8,9 @@ import { metadataOf } from './image-metadata';
 import { rgbaRaster, writtenSizeOf } from './image-rgba-raster';
 import { bitDepthOf, deflateIndexedPicture, type IndexedPicture } from './png-indexed-picture';
 import { chunkOf, readChunks } from './png-photo-bands';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/png-palette-quantizer');
 
 /**
  * The palette of a picture written to an indexed PNG (the compress page, and every other conversion that asks for a palette), chosen by
@@ -114,12 +117,12 @@ export async function quantizePixels(rgba: Buffer, width: number, height: number
       signal: request.signal,
     });
     const picture = pictureOf(run.stdout, width, height);
-    if (picture === null) console.warn('[png-palette-quantizer] quantizr-pixels answered something that does not fit the picture');
+    if (picture === null) log.warn('[png-palette-quantizer] quantizr-pixels answered something that does not fit the picture');
     return picture;
   } catch (error) {
     request.signal?.throwIfAborted();
     rethrowSandboxUnavailable(error);
-    console.warn(`[png-palette-quantizer] quantizr-pixels did not quantize a picture: ${describeFailure(error)}`);
+    log.warn(`[png-palette-quantizer] quantizr-pixels did not quantize a picture: ${describeFailure(error)}`);
     return null;
   }
 }

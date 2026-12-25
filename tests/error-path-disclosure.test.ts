@@ -13,6 +13,7 @@ import { userStore } from '../src/lib/auth/user-store';
 import { createSessionToken } from '../src/lib/auth/session';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import type { User } from '../src/lib/auth/types';
+import { captureServerLogs } from './helpers/log-capture';
 
 describe('Security: Error Path Disclosure Prevention', () => {
   let testUser: User;
@@ -39,7 +40,7 @@ describe('Security: Error Path Disclosure Prevention', () => {
   });
 
   it('does not leak disk path in error response when stored file is missing from disk', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const logs = captureServerLogs();
 
     // 1. Create a multipart upload belonging to testUser
     const init = await s3Storage.initiateMultipartUpload(
@@ -89,14 +90,14 @@ describe('Security: Error Path Disclosure Prevention', () => {
     expect(rawBody).not.toContain(os.tmpdir());
     expect(rawBody).not.toMatch(/\/Volumes|\/Users|\/tmp\/|\/var\//);
 
-    // 6. Assert the actual disk path was logged securely to server console.error
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining(`Storage file missing on disk: "${diskPath}"`)
-    );
+    // 6. Assert the failure was logged securely with the host disk path masked
+    const errorMessages = logs.messages('error');
+    expect(errorMessages.some((msg) => msg.includes('Storage file missing on disk:'))).toBe(true);
+    expect(logs.serialized('error').join('\n')).not.toContain(diskPath);
   });
 
   it('does not leak disk path in error response when stored path is a directory instead of a regular file', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const logs = captureServerLogs();
 
     // Create a stored object whose filePath points to a directory
     const init = await s3Storage.initiateMultipartUpload(
@@ -138,9 +139,9 @@ describe('Security: Error Path Disclosure Prevention', () => {
       expect(rawBody).not.toContain(os.tmpdir());
       expect(rawBody).not.toMatch(/\/Volumes|\/Users|\/tmp\/|\/var\//);
 
-      expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Target path is not a regular file: "${diskPath}"`)
-      );
+      const errorMessages = logs.messages('error');
+      expect(errorMessages.some((msg) => msg.includes('Target path is not a regular file:'))).toBe(true);
+      expect(logs.serialized('error').join('\n')).not.toContain(diskPath);
     } finally {
       if (fs.existsSync(diskPath)) {
         fs.rmdirSync(diskPath);

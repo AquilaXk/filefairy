@@ -23,6 +23,9 @@ import { PDF_LIB_OBJECTS_PER_TICK } from '../conversions/pdf-access';
 import { rgb, StandardFonts } from 'pdf-lib';
 import { captureUrlProblem } from '../jobs/capture-url';
 import { websiteCaptureEnabled } from './capture-enabled';
+import { createLogger } from '../logger';
+
+const log = createLogger('capture/website-capture');
 import { CaptureFailedError, CaptureTargetBlockedError, CaptureUnavailableError } from './website-capture-errors';
 
 /**
@@ -280,7 +283,13 @@ function isAddressRefusal(refusal: { reason: string }): boolean {
 
 /** One line for the operator: the host of the hop that the gate refused and why. The address asked for is its origin; its path and query are not logged. */
 function logNavigationRefusal(url: URL, refusal: { host: string; port: number; reason: string }): void {
-  console.warn(JSON.stringify({ event: 'capture-navigation-refused', origin: url.origin, host: refusal.host, port: refusal.port, reason: refusal.reason }));
+  log.warn('capture-navigation-refused', {
+    event: 'capture-navigation-refused',
+    origin: url.origin,
+    host: refusal.host,
+    port: refusal.port,
+    reason: refusal.reason,
+  });
 }
 
 /** Renders a sanitized header/footer template string by substituting Chrome-standard tokens and stripping HTML tags. */

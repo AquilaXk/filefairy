@@ -5,6 +5,7 @@ import { RECENT_CHARGES, RESERVATION_LEASE } from '../../src/lib/api-keys/reserv
 import { FREE_DAILY_CREDITS } from '../../src/lib/plan-limits';
 import { redisUserStore } from '../../src/lib/auth/redis-user-store';
 import { subscriptionStore } from '../../src/lib/billing/subscription-store';
+import { captureServerLogs } from './log-capture';
 
 /**
  * The credit ledger (docs/policy-decisions.md, entry 285): an account spends the credits of its window (the 10 of the free day
@@ -157,12 +158,16 @@ export function itKeepsCredits(controls: CreditCaseControls): void {
 
   it('charges no more than the account holds when the surcharge is more than is left, and says what it could not charge', async () => {
     const id = await reserve(DAY - 2);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect(await store().commitQuota(id, { extra: 7, note: { from: 'pdf', to: 'docx', base: 4, surcharge: 7 } })).toBe(true);
-    // Only 2 credits were left, no package: the day is spent in full and the other 5 are not charged.
-    expect(await usage()).toMatchObject({ usedToday: DAY, packageCredits: 0, remaining: 0 });
-    expect(await store().recentCharges(owner)).toEqual([expect.objectContaining({ credits: DAY, uncharged: 5 })]);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('owed 5 credits more than the account had left'));
+    const logs = captureServerLogs();
+    try {
+      expect(await store().commitQuota(id, { extra: 7, note: { from: 'pdf', to: 'docx', base: 4, surcharge: 7 } })).toBe(true);
+      // Only 2 credits were left, no package: the day is spent in full and the other 5 are not charged.
+      expect(await usage()).toMatchObject({ usedToday: DAY, packageCredits: 0, remaining: 0 });
+      expect(await store().recentCharges(owner)).toEqual([expect.objectContaining({ credits: DAY, uncharged: 5 })]);
+      expect(logs.messages('warn').some((msg) => msg.includes('owed 5 credits more than the account had left'))).toBe(true);
+    } finally {
+      logs.restore();
+    }
   });
 
   it('never charges a conversion less than its base, whatever the surcharge is', async () => {
@@ -187,7 +192,7 @@ export function itKeepsCredits(controls: CreditCaseControls): void {
   it('settles a graph to the credits its nodes charged, with its request and key attribution in the history and log', async () => {
     await grant(20);
     const id = await reserve(3);
-    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     try {
       const note = {
         kind: 'graph' as const,
@@ -215,9 +220,9 @@ export function itKeepsCredits(controls: CreditCaseControls): void {
       });
       expect(await store().recentCharges(owner)).toEqual([expected]);
       expect(await store().chargeHistory(owner)).toEqual([expected]);
-      const lines = info.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[billing] charged '));
+      const lines = logs.byLevel('info').filter((rec) => rec.component === 'billing' && rec.event === 'billing-charged');
       expect(lines).toHaveLength(1);
-      expect(JSON.parse(lines[0]!.slice('[billing] charged '.length))).toMatchObject({
+      expect(lines[0]).toMatchObject({
         requestId: 'req_graph',
         ownerUserId: owner,
         apiKeyId: 'key_graph',
@@ -227,7 +232,7 @@ export function itKeepsCredits(controls: CreditCaseControls): void {
         kind: 'graph',
       });
     } finally {
-      info.mockRestore();
+      logs.restore();
     }
   });
 

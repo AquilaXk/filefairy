@@ -3,6 +3,7 @@ import Redis from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RedisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { MAX_FILE_HISTORY_PER_USER, RedisUserFileHistory } from '../src/lib/api-keys/user-file-history';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * The history of converted files is kept in Redis, next to the other account data: every process sees a record the others
@@ -138,7 +139,7 @@ describe.skipIf(!REDIS_URL)('the history of converted files in Redis', () => {
 
   it('keeps a record in this process when Redis does not answer, and still lists it', async () => {
     const store = processStore();
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     vi.spyOn(RedisUserFileHistory.prototype, 'record').mockRejectedValueOnce(new Error('connection lost'));
 
     const record = await store.recordUserFile(file(userId, 'local.json'));
@@ -149,7 +150,7 @@ describe.skipIf(!REDIS_URL)('the history of converted files in Redis', () => {
 
   it('lists a record once and deletes it from both stores when the same id is in this process and in Redis', async () => {
     const store = processStore();
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     // The outage: the record stays in this process; the same job then completes again into Redis under the same id.
     vi.spyOn(RedisUserFileHistory.prototype, 'record').mockRejectedValueOnce(new Error('connection lost'));
     await store.recordUserFile(file(userId, 'twice.json', { id: 'job_twice' }));
@@ -165,7 +166,7 @@ describe.skipIf(!REDIS_URL)('the history of converted files in Redis', () => {
 
   it('gives Redis an integer expiry when the retention comes out fractional', async () => {
     const store = processStore();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
 
     const record = await store.recordUserFile(file(userId, 'fraction.json', { ttlMs: 1500.5 }));
 

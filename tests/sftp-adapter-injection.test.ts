@@ -269,6 +269,7 @@ import {
   sftpCommandLine,
 } from '../src/lib/storage/adapters/sftp-protocol';
 import { REMOTE_STAGED_OBJECT_MAX_BYTES } from '../src/lib/storage/remote-storage-backend';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const PRIVATE_KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA-test-key-material\n-----END OPENSSH PRIVATE KEY-----\n';
 const PUBLIC_ADDRESS = [{ address: '93.184.216.34', family: 4 }];
@@ -964,7 +965,7 @@ describe('SFTP adapter: the boundary between caller data and the sftp client', (
 
         mocks.behavior.current = 'confinement-refused';
         mocks.tofuLine = `sftp.customer.example.com ssh-ed25519 ${KEY_A}\n`;
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const warnSpy = spyOnServerLog('warn');
         await expect(adapter().delete('f')).rejects.toThrow(SandboxUnavailableError);
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('command line and the status'));
         await expect(getPersistedSftpHostKey('sftp.customer.example.com', 22)).resolves.toBeUndefined();

@@ -35,6 +35,9 @@ import {
   UnsupportedOptionError,
   type WebsiteCaptureOptions,
 } from '@/lib/types';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/capture/jobs');
 
 export const dynamic = 'force-dynamic';
 
@@ -337,7 +340,7 @@ function captureErrorResponse(error: unknown, instanceUri: string): Response {
   if (error instanceof ConversionFailedError) {
     const response = typedFailureProblem(error, instanceUri);
     if (response.status >= HTTP_INTERNAL_SERVER_ERROR && !(error instanceof EngineMissingError)) {
-      console.error('[capture/jobs]', formatSafeLogError(error));
+      log.error('[capture/jobs]', { error: formatSafeLogError(error) });
     }
     return response;
   }

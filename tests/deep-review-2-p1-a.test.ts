@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { spyOnServerLog } from './helpers/log-capture';
 import { NextRequest } from 'next/server';
 import { POST as createSignedUrl, GET as listSignedUrls } from '../src/app/api/v1/signed-urls/route';
 import { DELETE as deleteSignedUrl } from '../src/app/api/v1/signed-urls/[id]/route';
@@ -741,7 +742,7 @@ print("PY_OK")
       vi.stubEnv('REDIS_URL', '');
       vi.stubEnv('REDIS_HOST', '');
       vi.stubEnv('REDIS_MODE', '');
-      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+      const infoSpy = spyOnServerLog('info');
       verifyWebConfiguration();
       expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('REDIS_HOST=127.0.0.1'));
     });

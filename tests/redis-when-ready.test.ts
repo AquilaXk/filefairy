@@ -4,6 +4,7 @@ import net from 'node:net';
 import path from 'node:path';
 import type { Redis } from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs } from './helpers/log-capture';
 import { RedisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { SharedQueueRedisHub } from '../src/lib/queue/shared-redis-hub';
 import {
@@ -167,15 +168,15 @@ describe('readyGatedRedis', () => {
   it('logs each distinct connection error once, so a wrong password is visible without a flood', () => {
     const client = new FakeRedis();
     readyGatedRedis(asRedis(client));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     try {
       client.emit('error', new Error('WRONGPASS invalid username-password pair'));
       client.emit('error', new Error('WRONGPASS invalid username-password pair'));
       client.emit('error', new Error('connect ECONNREFUSED 127.0.0.1:6379'));
 
-      expect(warn.mock.calls.map((call) => call[1])).toEqual(['WRONGPASS invalid username-password pair', 'connect ECONNREFUSED 127.0.0.1:6379']);
+      expect(logs.byLevel('warn').map((rec) => rec.error)).toEqual(['WRONGPASS invalid username-password pair', 'connect ECONNREFUSED 127.0.0.1:6379']);
     } finally {
-      warn.mockRestore();
+      logs.restore();
     }
   });
 

@@ -28,6 +28,9 @@ import {
 import { OutboundRequestBlockedError, safeFetch } from '../../security/safe-fetch';
 import { escapeXmlText } from '../../text/escape';
 import { isPrivateOrRestrictedHost, isSsrfBlockedError, validateUrlForSsrf } from '../../security/ssrf';
+import { createLogger } from '../../logger';
+
+const log = createLogger('storage/adapters/s3');
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
@@ -411,7 +414,7 @@ function readDevAllowlist(): ReadonlySet<string> {
   if (readConfigVar('NODE_ENV') !== DEVELOPMENT_ENV) {
     if (raw.trim() && !ignoredAllowlistWarned) {
       ignoredAllowlistWarned = true;
-      console.warn(`[S3StorageAdapter] ${S3_DEV_ENDPOINT_ALLOWLIST_ENV} is set but ignored because NODE_ENV is not "${DEVELOPMENT_ENV}".`);
+      log.warn(`[S3StorageAdapter] ${S3_DEV_ENDPOINT_ALLOWLIST_ENV} is set but ignored because NODE_ENV is not "${DEVELOPMENT_ENV}".`);
     }
     return new Set();
   }

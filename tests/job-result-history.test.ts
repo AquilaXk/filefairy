@@ -13,6 +13,7 @@ import { dispatchEngine } from '../src/lib/queue/dispatch-engine';
 import { processNodeJob } from '../src/lib/queue/node-processor';
 import { storageProvider } from '../src/lib/storage';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * A job a worker ends is part of its owner's history of converted files, as the synchronous conversion is: the account lists it
@@ -111,11 +112,11 @@ describe('the history of converted files', () => {
 
   it('does not fail the completion of a job when the history cannot be written', async () => {
     vi.spyOn(redisKeyStore, 'recordUserFile').mockRejectedValue(new Error('history down'));
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errors = spyOnServerLog('error');
 
     const job = await runToCompletion(jobData());
 
-    await vi.waitFor(() => expect(errors).toHaveBeenCalledWith(expect.stringContaining(`job ${job.id}`), expect.any(Error)), { timeout: WAIT_MS });
+    await vi.waitFor(() => expect(errors).toHaveBeenCalledWith(expect.stringContaining(`job ${job.id}`), expect.objectContaining({ name: 'Error', message: expect.any(String) })), { timeout: WAIT_MS });
     expect(job.state).toBe('completed');
   }, WAIT_MS);
 

@@ -14,6 +14,9 @@ import type { AuthErrorCode } from '@/lib/refusal-codes';
 import { readConfigVar } from '@/lib/config';
 import { TERMS_VERSION, termsRefusal, termsRefusalText } from '@/lib/legal/documents';
 import { formatSafeLogError } from '@/lib/security/redact';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/auth/google/url');
 
 export const dynamic = 'force-dynamic';
 
@@ -59,7 +62,7 @@ export async function GET(req: NextRequest) {
   } catch (err: unknown) {
     if (err instanceof AuthStoreUnavailableError) return authStoreUnavailableRefusal(err);
     // The message of an unexpected error stays in the log; the answer does not carry it.
-    console.error('[oauth] The authorization URL could not be made:', formatSafeLogError(err));
+    log.error('[oauth] The authorization URL could not be made:', { error: formatSafeLogError(err) });
     return NextResponse.json({ success: false, error: 'The authorization URL could not be made.' }, { status: 500 });
   }
 }

@@ -10,6 +10,9 @@ import { isPackageSize, isSubscriptionSize, type Product } from '@/lib/billing/c
 import { entitlementOf } from '@/lib/billing/entitlement';
 import { subscriptionStore } from '@/lib/billing/subscription-store';
 import { redactSecrets } from '@/lib/security/redact';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/billing/checkout');
 
 export const dynamic = 'force-dynamic';
 
@@ -80,15 +83,12 @@ export async function POST(req: NextRequest) {
               try {
                 appliedChange = await billing.provider.changeSubscription(existing, product.credits);
               } catch (error) {
-                console.error('[billing] subscription change failed:', redactSecrets(error instanceof Error ? error.message : String(error)));
+                log.error('[billing] subscription change failed:', { error: redactSecrets(error instanceof Error ? error.message : String(error)) });
                 return providerFailed();
               }
               if (appliedChange) {
                 await subscriptionStore.apply(appliedChange).catch((applyError) => {
-                  console.error(
-                    '[billing] local subscription apply after change failed:',
-                    redactSecrets(applyError instanceof Error ? applyError.message : String(applyError))
-                  );
+                  log.error('[billing] local subscription apply after change failed:', { error: redactSecrets(applyError instanceof Error ? applyError.message : String(applyError)) });
                 });
               }
               return NextResponse.json({ success: true, changed: true });

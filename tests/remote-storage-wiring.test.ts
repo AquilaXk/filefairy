@@ -11,6 +11,7 @@ import { nativeEngine, processNodeJob } from '../src/lib/queue/node-processor';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 import { buildCompoundFile, placeDirectory } from './helpers/cfb-craft';
 import { startS3StubServer, type S3StubServer } from './helpers/s3-stub-server';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * STORAGE_DRIVER=oci end to end: the API routes, resumable uploads and the job processor run
@@ -701,7 +702,7 @@ describe('STORAGE_DRIVER=oci wires every storage path to the object store', () =
       vi.stubEnv('STORAGE_DRIVER', 'local');
       vi.stubEnv('OCI_ACCESS_KEY_ID', '');
       vi.resetModules();
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warn = spyOnServerLog('warn');
       const selected = await import('../src/lib/storage/selected-storage');
       expect(selected.storageConfig).toEqual({ driver: 'local' });
       expect(selected.storageProvider.kind).toBe('local');

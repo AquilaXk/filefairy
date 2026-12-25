@@ -23,6 +23,9 @@ import {
 import { MISSING_WEBHOOK_SECRET_REASON, setWebhookOutboxHandler } from './webhook-outbox';
 import { normalizeCircuitEndpoint, WebhookCircuitBreaker } from './webhook-circuit-breaker';
 import { webhookDeliveryLogStore } from '../webhooks/deliveries';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/webhook-dispatcher');
 
 export { MISSING_WEBHOOK_SECRET_REASON };
 
@@ -1081,7 +1084,7 @@ export class WebhookDispatcher {
       if (redisLockAcquired && redis && typeof redis.get === 'function') {
         const currentHolder = await redis.get(lockKey).catch(() => null);
         if (currentHolder !== lockToken) {
-          console.warn(`[WebhookDispatcher] Skipping DLQ state update for "${id}": replay lock expired before completion.`);
+          log.warn(`[WebhookDispatcher] Skipping DLQ state update for "${id}": replay lock expired before completion.`);
           return result;
         }
       }
@@ -1113,7 +1116,7 @@ export class WebhookDispatcher {
       );
       worker.on('failed', (job, err) => {
         void this.handleUnhandledJobFailure(job, err).catch((dlqErr: unknown) => {
-          console.error('[WebhookDispatcher] Fallback dead-letter recording failed:', dlqErr);
+          log.error('[WebhookDispatcher] Fallback dead-letter recording failed:', { error: dlqErr });
         });
       });
       this.queueWorker = worker;

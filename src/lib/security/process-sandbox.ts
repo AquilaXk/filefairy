@@ -8,8 +8,12 @@ import { currentEnv } from '../config/env-parse';
 import { observeSandboxSpawnFailure } from '../metrics/instruments';
 import { SandboxUnavailableError } from '../types';
 import { getProcessRssMbAsync, memoryWatchPidAsync, startAdaptiveMemoryWatch } from './process-tree';
+import { SANDBOX_DEFAULT_PATH } from './sandbox-default-path';
+import { createLogger } from '../logger';
 
-export { getProcessRssMbAsync, memoryWatchPidAsync };
+const log = createLogger('security/process-sandbox');
+
+export { getProcessRssMbAsync, memoryWatchPidAsync, SANDBOX_DEFAULT_PATH };
 
 export interface SandboxEnvironment {
   isContainer: boolean;
@@ -248,7 +252,7 @@ export function detectSandboxEnvironment(): SandboxEnvironment {
     if (fs.existsSync('/.dockerenv') || fs.existsSync('/run/.containerenv')) {
       isContainer = true;
     }
-  } catch {}
+  } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
 
   if (!isContainer && platform === 'linux') {
     try {
@@ -263,7 +267,7 @@ export function detectSandboxEnvironment(): SandboxEnvironment {
           isContainer = true;
         }
       }
-    } catch {}
+    } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
   }
 
   // 2. gVisor probe
@@ -276,7 +280,7 @@ export function detectSandboxEnvironment(): SandboxEnvironment {
         isGVisor = true;
       }
     }
-  } catch {}
+  } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
 
   // 3. runsc capability probe
   const knownRunscPaths = ['/usr/bin/runsc', '/usr/local/bin/runsc'];
@@ -286,7 +290,7 @@ export function detectSandboxEnvironment(): SandboxEnvironment {
         hasRunsc = true;
         break;
       }
-    } catch {}
+    } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
   }
 
   let sandboxType: 'gvisor' | 'container' | 'host' = 'host';
@@ -303,9 +307,6 @@ export function detectSandboxEnvironment(): SandboxEnvironment {
 
   return cachedEnv;
 }
-
-/** The program search path of a sandboxed run when the server's own `PATH` is unset. */
-export const SANDBOX_DEFAULT_PATH = '/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin';
 
 /**
  * Sanitizes the process environment variables, stripping credentials, API keys, and sensitive tokens.
@@ -380,7 +381,7 @@ export function getProcessRssMb(pid: number): number | null {
         return rssKb / 1024;
       }
     }
-  } catch {}
+  } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
   return null;
 }
 
@@ -432,7 +433,7 @@ export function getPrlimitCapability(): PrlimitCapability {
         prlimitCapability = { available: true, path: p };
         return prlimitCapability;
       }
-    } catch {}
+    } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
   }
 
   prlimitCapability = { available: false, path: '' };
@@ -541,21 +542,21 @@ export function resetUnshareCapabilityCache(): void {
 function sayPidInitDegraded(reason: string): void {
   if (pidInitDegradeSaid) return;
   pidInitDegradeSaid = true;
-  console.warn(`[sandbox] Programs run without a PID namespace of their own: ${reason}. A run can signal the other runs of this worker until it is fixed; the host is tried again every ${PID_INIT_REPROBE_MS / 1000} seconds.`);
+  log.warn(`[sandbox] Programs run without a PID namespace of their own: ${reason}. A run can signal the other runs of this worker until it is fixed; the host is tried again every ${PID_INIT_REPROBE_MS / 1000} seconds.`);
 }
 
 /** Says once that runs can read the /proc entries of the other runs, and why. */
 function sayProcHideDegraded(reason: string): void {
   if (procHideDegradeSaid) return;
   procHideDegradeSaid = true;
-  console.warn(`[sandbox] Programs can read the command line and the status of the other runs of this worker in /proc: ${reason}. The Landlock ruleset that hides them needs Linux 5.13 or later with Landlock enabled (cat /sys/kernel/security/lsm) and a seccomp profile that allows the landlock_* calls.`);
+  log.warn(`[sandbox] Programs can read the command line and the status of the other runs of this worker in /proc: ${reason}. The Landlock ruleset that hides them needs Linux 5.13 or later with Landlock enabled (cat /sys/kernel/security/lsm) and a seccomp profile that allows the landlock_* calls.`);
 }
 
 /** Says once that runs can read and write the files of the other runs, and why. */
 function sayConfineDegraded(reason: string): void {
   if (confineDegradeSaid) return;
   confineDegradeSaid = true;
-  console.warn(`[sandbox] Programs can read and write the files of the other runs of this worker, such as the stored files of other people: ${reason}. The Landlock ruleset that confines them to their own directory needs Linux 6.2 or later with Landlock enabled (cat /sys/kernel/security/lsm) and a seccomp profile that allows the landlock_* calls.`);
+  log.warn(`[sandbox] Programs can read and write the files of the other runs of this worker, such as the stored files of other people: ${reason}. The Landlock ruleset that confines them to their own directory needs Linux 6.2 or later with Landlock enabled (cat /sys/kernel/security/lsm) and a seccomp profile that allows the landlock_* calls.`);
 }
 
 /** Whether the confinement of the files of a run to its work directory is switched off for every run (SANDBOX_CONFINE_FILES=false, read as SANDBOX_PID_NAMESPACE is). */
@@ -698,14 +699,14 @@ export function getUnshareCapability(): UnshareCapability {
         execFileSync(p, ['-r', '-n', '--', '/bin/true'], { stdio: 'ignore', timeout: 500 });
         unshareCapability = withPidInitProbe({ available: true, path: p, args: ['-r', '-n'], supportsNetNamespace: true });
         return unshareCapability;
-      } catch {}
+      } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
 
       // Second probe -n (net namespace, requires CAP_SYS_ADMIN)
       try {
         execFileSync(p, ['-n', '--', '/bin/true'], { stdio: 'ignore', timeout: 500 });
         unshareCapability = withPidInitProbe({ available: true, path: p, args: ['-n'], supportsNetNamespace: true });
         return unshareCapability;
-      } catch {}
+      } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
     }
   }
 
@@ -1071,7 +1072,7 @@ export function killProcessGroup(pid: number | undefined, signal: NodeJS.Signals
   } catch {
     try {
       process.kill(pid, signal);
-    } catch {}
+    } catch { /* Process already exited or cannot be signaled. */ }
   }
 }
 
@@ -1296,18 +1297,18 @@ export async function executeSandboxedBinary(
         if (typeof destroyable.destroy === 'function' && !destroyable.destroyed) {
           try {
             destroyable.destroy();
-          } catch {}
+          } catch { /* Best-effort handle/stream/dispatcher close. */ }
         }
       }
       if (activeChild && activeChild.stdin && !activeChild.stdin.destroyed) {
         try {
           activeChild.stdin.destroy();
-        } catch {}
+        } catch { /* Best-effort handle/stream/dispatcher close. */ }
       }
       if (spoolFd !== null && ownsSpool) {
         try {
           fs.closeSync(spoolFd);
-        } catch {}
+        } catch { /* Best-effort handle/stream/dispatcher close. */ }
         spoolFd = null;
       }
     };
@@ -1357,7 +1358,7 @@ export async function executeSandboxedBinary(
         killProcessGroup(proc.pid, 'SIGKILL');
         try {
           proc.kill('SIGKILL');
-        } catch {}
+        } catch { /* Process already exited or cannot be signaled. */ }
         reject(error);
       });
 

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import Redis from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs } from './helpers/log-capture';
 import { eraseAccount, planAccountErasure } from '../scripts/erase-account';
 import { POST as confirmVerification } from '../src/app/api/auth/email-verification/confirm/route';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
@@ -286,12 +287,13 @@ describe('the purge of accounts that stayed unverified', () => {
     const plain = await accountAged(40);
     const owned = await ownedRecords(plain.id);
     const paid = await accountAged(40, { tier: 'paid' });
-    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
 
     await runUnverifiedAccountPurge({ dryRun: true });
 
-    const lines = log.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('unverified_purge'));
+    const lines = logs.messages('info').filter((line) => line.includes('unverified_purge'));
     expect(lines).toEqual(['[auth] unverified_purge dry_run=true expired=2 purged=0 would_purge=1 deferred=0 kept_paying=1 raced=0 failed=0 stopped_early=false']);
+    logs.restore();
     const left = await leftOf(plain, owned);
     expect(left.record?.purgingAt).toBeUndefined();
     expect(left.keyValid).toBe(true);
@@ -327,15 +329,16 @@ describe('the purge of accounts that stayed unverified', () => {
 
   it('logs counts only, never an address or an id, and runs once under the leader lock', async () => {
     const user = await accountAged(40);
-    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
 
     await runUnverifiedAccountPurge({ dryRun: false });
     await runUnverifiedAccountPurge({ dryRun: false });
 
-    const lines = log.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('unverified_purge'));
+    const lines = logs.messages('info').filter((line) => line.includes('unverified_purge'));
     expect(lines).toEqual(['[auth] unverified_purge dry_run=false expired=1 purged=1 would_purge=0 deferred=0 kept_paying=0 raced=0 failed=0 stopped_early=false']);
-    expect(lines.join('\n')).not.toContain(user.email);
-    expect(lines.join('\n')).not.toContain(user.id);
+    expect(logs.serialized('info').join('\n')).not.toContain(user.email);
+    expect(logs.serialized('info').join('\n')).not.toContain(user.id);
+    logs.restore();
   });
 });
 

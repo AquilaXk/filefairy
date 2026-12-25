@@ -15,6 +15,9 @@ import { availableCpus } from '../workers/available-cpus';
 import { withCpuThreadBudget } from '../workers/cpu-thread-budget';
 import { isAvif } from './avif-colour';
 import { avifSpeedFor, type AvifBitdepth, type AvifEncoder, type AvifPlaneLayout } from './image-encoder-defaults';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/avif-cli');
 
 /**
  * AVIF written by the reference AVIF library's command-line encoder (`avifenc`, which drives the AV1 encoder), run
@@ -161,7 +164,7 @@ const reportedUnusable = new Set<string>();
 function reportOnce(key: string, message: string): void {
   if (reportedUnusable.has(key)) return;
   reportedUnusable.add(key);
-  console.warn(`[avif] ${message}`);
+  log.warn(`[avif] ${message}`);
 }
 
 /** Version a tool reports (`Version: 1.4.2 (...)`), or null when it reports none we can read. */
@@ -211,7 +214,7 @@ async function probeVersion(avifenc: string, key: string, state: ProbeState, tim
   } catch (err) {
     rethrowSandboxUnavailable(err);
     state.failedAt = Date.now();
-    console.warn(`[avif] ${avifenc} could not report its version; the image library encodes AVIF and the tool is asked again in ${AVIFENC_PROBE_RETRY_MS / 1000} s`);
+    log.warn(`[avif] ${avifenc} could not report its version; the image library encodes AVIF and the tool is asked again in ${AVIFENC_PROBE_RETRY_MS / 1000} s`);
     return false;
   } finally {
     state.pending = undefined;
@@ -347,7 +350,7 @@ function describeFailure(err: unknown, timeoutMs: number): Error {
     if (err.exitCode === NOT_EXECUTABLE_STATUS || err.exitCode === NOT_FOUND_STATUS) {
       return new EngineUnavailableError('avifenc', 'the executable cannot be started');
     }
-    console.warn(`[avif] avifenc failed with status ${String(err.exitCode)}: ${err.stderr.replace(/\s+/g, ' ').trim().slice(0, AVIFENC_DIAGNOSTIC_LOGGED_CHARS)}`);
+    log.warn(`[avif] avifenc failed with status ${String(err.exitCode)}: ${err.stderr.replace(/\s+/g, ' ').trim().slice(0, AVIFENC_DIAGNOSTIC_LOGGED_CHARS)}`);
     const message = 'Cannot encode the image as .avif (the AVIF encoder failed on the picture)';
     const refusedPicture = err.signal === null && PICTURE_REFUSAL_DIAGNOSTIC.test(err.stderr);
     return refusedPicture ? new AvifEncoderFailedError(message) : new AvifEncoderFaultError(message);
@@ -362,7 +365,7 @@ async function removeJobDir(jobDir: string, synchronous: boolean): Promise<void>
     if (synchronous) fs.rmSync(jobDir, options);
     else await fs.promises.rm(jobDir, options);
   } catch (err: unknown) {
-    console.warn(`[avif] could not remove the encoder working directory ${jobDir}: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[avif] could not remove the encoder working directory ${jobDir}: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 

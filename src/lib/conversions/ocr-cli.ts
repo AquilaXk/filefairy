@@ -20,6 +20,9 @@ import {
   includesKoreanLanguage,
   scoreKoreanNeuralCandidate,
 } from './ocr-neural';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/ocr-cli');
 
 /** Wall-clock limit for one native Tesseract run. */
 export const OCR_CLI_TIMEOUT_MS = 15_000;
@@ -336,7 +339,7 @@ const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 /** Keeps CLI diagnostics in the server log only, stripped of control characters and truncated. */
 function logCliFailure(summary: string, diagnostics: string): void {
   const cleaned = diagnostics.replace(CONTROL_CHARACTERS, '').replace(/\s+/g, ' ').trim();
-  console.warn(`[ocr] ${summary}: ${cleaned.slice(0, OCR_CLI_LOGGED_STDERR_CHARS)}`);
+  log.warn(`[ocr] ${summary}: ${cleaned.slice(0, OCR_CLI_LOGGED_STDERR_CHARS)}`);
 }
 
 /**

@@ -27,6 +27,7 @@ import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
 import { MAX_PASSWORD_LIST_ITEMS } from '../src/lib/api/contracts/schemas';
 import { ImportBudgetExceededError, UnsupportedTargetError } from '../src/lib/types';
+import { captureServerLogs, type CapturedLogs } from './helpers/log-capture';
 
 /**
  * Every refusal and failure of the convert routes leaves one line in the server log: its status, code, formats, size,
@@ -57,8 +58,6 @@ function pdfForm(target: string, options?: Record<string, unknown>, fileName = `
   return form;
 }
 
-type ConsoleSpy = { mock: { calls: unknown[][] }; mockRestore(): void; mockImplementationOnce(implementation: () => void): unknown };
-
 interface ChargedLine {
   requestId: string | null;
   ownerUserId: string;
@@ -69,39 +68,40 @@ interface ChargedLine {
   kind?: string;
 }
 
-/** The outcome lines `spy` received under `prefix`, parsed. */
-function outcomesOf(spy: ConsoleSpy, prefix: string): { raw: string; outcome: LoggedOutcome }[] {
-  return spy.mock.calls
-    .map((call) => String(call[0]))
-    .filter((line) => line.startsWith(prefix))
-    .map((raw) => ({ raw, outcome: JSON.parse(raw.slice(prefix.length)) as LoggedOutcome }));
+/** The outcome lines captured at `level` whose `msg` matches `expectedMsg` (e.g. `[convert] refusal`). */
+function outcomesOf(captured: CapturedLogs, level: 'warn' | 'error', expectedPrefix: string): { raw: string; outcome: LoggedOutcome }[] {
+  const target = expectedPrefix.trim();
+  const records = captured.byLevel(level);
+  const raws = captured.serialized(level);
+  const out: { raw: string; outcome: LoggedOutcome }[] = [];
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    if (rec.msg === target || rec.msg.startsWith(expectedPrefix)) {
+      out.push({ raw: raws[i], outcome: rec as unknown as LoggedOutcome });
+    }
+  }
+  return out;
 }
 
-/** The charged conversion lines `spy` received, parsed. */
-function chargedLinesOf(spy: ConsoleSpy): ChargedLine[] {
-  return spy.mock.calls
-    .map((call) => String(call[0]))
-    .filter((line) => line.startsWith('[billing] charged '))
-    .map((line) => JSON.parse(line.slice('[billing] charged '.length)) as ChargedLine);
+/** The charged conversion lines captured on stdout, parsed. */
+function chargedLinesOf(captured: CapturedLogs): ChargedLine[] {
+  return captured
+    .byLevel('info')
+    .filter((rec) => rec.component === 'billing' && rec.event === 'billing-charged')
+    .map((rec) => rec as unknown as ChargedLine);
 }
 
-let warn: ConsoleSpy;
-let error: ConsoleSpy;
-let info: ConsoleSpy;
+let logs: CapturedLogs;
 
 beforeEach(() => {
   vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
   redisKeyStore.resetStore();
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+  logs = captureServerLogs();
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  warn.mockRestore();
-  error.mockRestore();
-  info.mockRestore();
+  logs.restore();
 });
 
 describe('POST /api/convert', () => {
@@ -109,7 +109,7 @@ describe('POST /api/convert', () => {
     const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('mp3', { password: PASSWORD }) }));
 
     expect(res.status).toBe(400);
-    const lines = outcomesOf(warn, '[convert] refusal ');
+    const lines = outcomesOf(logs, 'warn', '[convert] refusal');
     expect(lines).toHaveLength(1);
     const [{ raw, outcome }] = lines;
     expect(outcome).toMatchObject({ status: 400, code: 'unsupported_pair', source: 'pdf', target: 'mp3', bytes: PDF.length });
@@ -117,7 +117,7 @@ describe('POST /api/convert', () => {
     expect(outcome.requestId).toMatch(/^[0-9a-f-]{36}$/);
     expect(raw).not.toContain(PRIVATE_NAME);
     expect(raw).not.toContain(PASSWORD);
-    expect(chargedLinesOf(info)).toHaveLength(0);
+    expect(chargedLinesOf(logs)).toHaveLength(0);
   });
 
   it('logs a failure of the server as the one error line, with the class of its error and a message free of the name and the password', async () => {
@@ -126,14 +126,14 @@ describe('POST /api/convert', () => {
     const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx', { password: PASSWORD }) }));
 
     expect(res.status).toBe(500);
-    expect(error.mock.calls).toHaveLength(1);
-    expect(warn.mock.calls).toHaveLength(0);
-    expect(chargedLinesOf(info)).toHaveLength(0);
-    const [line] = outcomesOf(error, '[convert] failure ');
+    expect(logs.byLevel('error')).toHaveLength(1);
+    expect(logs.byLevel('warn')).toHaveLength(0);
+    expect(chargedLinesOf(logs)).toHaveLength(0);
+    const [line] = outcomesOf(logs, 'error', '[convert] failure');
     expect(line.outcome).toMatchObject({ status: 500, source: 'pdf', target: 'docx', bytes: PDF.length });
     expect(line.outcome.error).toMatchObject({ class: 'RangeError', message: 'Invalid length while reading [redacted] opened with [redacted]' });
     expect(line.outcome.error?.frames?.length).toBeGreaterThan(0);
-    expect(JSON.stringify([...error.mock.calls, ...warn.mock.calls])).not.toMatch(new RegExp(`${PRIVATE_NAME}|${PASSWORD}`));
+    expect(logs.serialized().join('\n')).not.toMatch(new RegExp(`${PRIVATE_NAME}|${PASSWORD}`));
   });
 
   it('logs a typed refusal of the conversion by its code and class, without the message', async () => {
@@ -142,11 +142,11 @@ describe('POST /api/convert', () => {
     const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx') }));
 
     expect(res.status).toBe(400);
-    const [line] = outcomesOf(warn, '[convert] refusal ');
+    const [line] = outcomesOf(logs, 'warn', '[convert] refusal');
     expect(line.outcome).toMatchObject({ status: 400, code: 'unsupported_pair' });
     expect(line.outcome.error).toEqual({ class: 'UnsupportedTargetError' });
     expect(line.raw).not.toContain('Quarterly');
-    expect(error.mock.calls).toHaveLength(0);
+    expect(logs.byLevel('error')).toHaveLength(0);
   });
 
   it.each(['a.pdf', '1.pdf'])('keeps a message whole when the name %s and the password are shorter than three characters', async (fileName) => {
@@ -155,18 +155,18 @@ describe('POST /api/convert', () => {
 
     await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx', { password: 'e' }, fileName) }));
 
-    const [line] = outcomesOf(error, '[convert] failure ');
+    const [line] = outcomesOf(logs, 'error', '[convert] failure');
     expect(line.outcome.error?.message).toBe(message);
     expect(line.raw).not.toContain('[r[');
   });
 
   it('cuts a short name out where it stands alone', async () => {
-    vi.mocked(dispatchConversion).mockRejectedValueOnce(new RangeError("cannot open '/tmp/job/a.zip' on page 3"));
+    vi.mocked(dispatchConversion).mockRejectedValueOnce(new RangeError("cannot open 'job/a.zip' on page 3"));
 
     await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx', {}, 'a.pdf') }));
 
-    const [line] = outcomesOf(error, '[convert] failure ');
-    expect(line.outcome.error?.message).toBe("cannot open '/tmp/job/[redacted].zip' on page 3");
+    const [line] = outcomesOf(logs, 'error', '[convert] failure');
+    expect(line.outcome.error?.message).toBe("cannot open 'job/[redacted].zip' on page 3");
   });
 
   it('cuts out the passwords a PDF is protected with', async () => {
@@ -180,7 +180,7 @@ describe('POST /api/convert', () => {
       })
     );
 
-    const [line] = outcomesOf(error, '[convert] failure ');
+    const [line] = outcomesOf(logs, 'error', '[convert] failure');
     expect(line.outcome.error?.message).toBe('qpdf rejected [redacted] and [redacted]');
   });
 
@@ -194,7 +194,7 @@ describe('POST /api/convert', () => {
       new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx', {}, `C:\\Users\\kim\\${stem.normalize('NFD')}.pdf`) })
     );
 
-    const [line] = outcomesOf(error, '[convert] failure ');
+    const [line] = outcomesOf(logs, 'error', '[convert] failure');
     expect(line.outcome.error?.message).toBe('open [redacted].zip, then [redacted], then [redacted]');
   });
 
@@ -204,13 +204,13 @@ describe('POST /api/convert', () => {
 
     await expect(convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx') }))).rejects.toBe(fault);
 
-    const [line] = outcomesOf(error, '[convert] failure ');
+    const [line] = outcomesOf(logs, 'error', '[convert] failure');
     expect(line.outcome).toMatchObject({ status: 500, error: { class: 'Error', message: 'redis offline' } });
-    expect(error.mock.calls).toHaveLength(1);
+    expect(logs.byLevel('error')).toHaveLength(1);
   });
 
   it('answers as it would without the log when writing the line fails', async () => {
-    warn.mockImplementationOnce(() => {
+    logs.stderrSpy.mockImplementationOnce(() => {
       throw new Error('stderr closed');
     });
 
@@ -218,7 +218,7 @@ describe('POST /api/convert', () => {
 
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ code: 'unsupported_pair' });
-    expect(error.mock.calls.map((call) => String(call[0]))).toEqual(['[convert] outcome line not written: Error']);
+    expect(logs.messages('error')).toEqual(['[convert] outcome line not written: Error']);
   });
 
   it.each([
@@ -229,7 +229,7 @@ describe('POST /api/convert', () => {
     const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm(sent) }));
 
     expect(res.status).toBe(400);
-    const [line] = outcomesOf(warn, '[convert] refusal ');
+    const [line] = outcomesOf(logs, 'warn', '[convert] refusal');
     expect(line.outcome.target).toBe(target);
   });
 
@@ -237,9 +237,9 @@ describe('POST /api/convert', () => {
     const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx', { password: PASSWORD }) }));
 
     expect(res.status).toBe(200);
-    expect(outcomesOf(warn, '[convert] ')).toHaveLength(0);
-    expect(outcomesOf(error, '[convert] ')).toHaveLength(0);
-    const charged = chargedLinesOf(info);
+    expect(outcomesOf(logs, 'warn', '[convert] ')).toHaveLength(0);
+    expect(outcomesOf(logs, 'error', '[convert] ')).toHaveLength(0);
+    const charged = chargedLinesOf(logs);
     expect(charged).toHaveLength(1);
     expect(charged[0]).toMatchObject({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), ownerUserId: expect.any(String), apiKeyId: null, amount: 4, source: 'pdf', target: 'docx' });
     expect(JSON.stringify(charged[0])).not.toContain(PRIVATE_NAME);
@@ -261,7 +261,7 @@ describe('POST /api/v1/convert', () => {
     );
 
     expect(res.status).toBe(400);
-    const [line] = outcomesOf(warn, '[v1/convert] refusal ');
+    const [line] = outcomesOf(logs, 'warn', '[v1/convert] refusal');
     expect(line.outcome).toMatchObject({ status: 400, code: 'unsupported_pair', source: 'pdf', target: 'mp3', bytes: PDF.length });
     expect(line.raw).not.toContain(PRIVATE_NAME);
   });
@@ -283,7 +283,7 @@ describe('POST /api/v1/convert', () => {
     );
 
     expect(res.status).toBe(415);
-    const [line] = outcomesOf(warn, '[v1/convert] refusal ');
+    const [line] = outcomesOf(logs, 'warn', '[v1/convert] refusal');
     expect(line.outcome).toMatchObject({ status: 415, code: 'unsupported-media-type' });
   });
 
@@ -300,7 +300,7 @@ describe('POST /api/v1/convert', () => {
     );
 
     expect(res.status).toBe(400);
-    const [line] = outcomesOf(warn, '[v1/convert] refusal ');
+    const [line] = outcomesOf(logs, 'warn', '[v1/convert] refusal');
     expect(line.outcome.target).toBeUndefined();
   });
 
@@ -318,11 +318,11 @@ describe('POST /api/v1/convert', () => {
     );
 
     expect(res.status).toBe(500);
-    expect(error.mock.calls).toHaveLength(1);
-    expect(chargedLinesOf(info)).toHaveLength(0);
-    const [line] = outcomesOf(error, '[v1/convert] failure ');
+    expect(logs.byLevel('error')).toHaveLength(1);
+    expect(chargedLinesOf(logs)).toHaveLength(0);
+    const [line] = outcomesOf(logs, 'error', '[v1/convert] failure');
     expect(line.outcome).toMatchObject({ status: 500, error: { class: 'RangeError', message: 'Invalid length in [redacted]' } });
-    expect(JSON.stringify(error.mock.calls)).not.toContain(PRIVATE_NAME);
+    expect(logs.serialized('error').join('\n')).not.toContain(PRIVATE_NAME);
   });
 
   it('logs the API key, request id and amount of a charged v1 conversion and records them on the charge', async () => {
@@ -338,7 +338,7 @@ describe('POST /api/v1/convert', () => {
     );
 
     expect(res.status).toBe(200);
-    const charged = chargedLinesOf(info);
+    const charged = chargedLinesOf(logs);
     expect(charged).toHaveLength(1);
     expect(charged[0]).toMatchObject({ ownerUserId: user.id, apiKeyId: key.id, amount: 4, source: 'pdf', target: 'docx' });
     expect(charged[0].requestId).toMatch(/^[0-9a-f-]{36}$/);
@@ -352,8 +352,8 @@ describe('answers that turn a caller away before any work', () => {
     const res = await v1ConvertRoute(new NextRequest('http://localhost/api/v1/convert', { method: 'POST', body: pdfForm('docx') }));
 
     expect(res.status).toBe(401);
-    expect(warn.mock.calls).toHaveLength(0);
-    expect(error.mock.calls).toHaveLength(0);
+    expect(logs.byLevel('warn')).toHaveLength(0);
+    expect(logs.byLevel('error')).toHaveLength(0);
   });
 
   it('leave no line for a rate limit, which no error decided', async () => {
@@ -362,8 +362,8 @@ describe('answers that turn a caller away before any work', () => {
     const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx') }));
 
     expect(res.status).toBe(429);
-    expect(warn.mock.calls).toHaveLength(0);
-    expect(error.mock.calls).toHaveLength(0);
+    expect(logs.byLevel('warn')).toHaveLength(0);
+    expect(logs.byLevel('error')).toHaveLength(0);
   });
 
   it('leave a line for a 429 that a typed error of the conversion decided', async () => {
@@ -372,7 +372,7 @@ describe('answers that turn a caller away before any work', () => {
     const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx') }));
 
     expect(res.status).toBe(429);
-    expect(outcomesOf(warn, '[convert] refusal ')).toHaveLength(1);
+    expect(outcomesOf(logs, 'warn', '[convert] refusal')).toHaveLength(1);
   });
 
   it('leave no line for the 503 of a full disk', async () => {
@@ -381,8 +381,8 @@ describe('answers that turn a caller away before any work', () => {
     const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx') }));
 
     expect(res.status).toBe(503);
-    expect(warn.mock.calls).toHaveLength(0);
-    expect(error.mock.calls).toHaveLength(0);
+    expect(logs.byLevel('warn')).toHaveLength(0);
+    expect(logs.byLevel('error')).toHaveLength(0);
   });
 
   it('leave no line for a body declared over the largest single request', async () => {
@@ -391,8 +391,8 @@ describe('answers that turn a caller away before any work', () => {
     const res = await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers, body: 'x' }));
 
     expect(res.status).toBe(413);
-    expect(warn.mock.calls).toHaveLength(0);
-    expect(error.mock.calls).toHaveLength(0);
+    expect(logs.byLevel('warn')).toHaveLength(0);
+    expect(logs.byLevel('error')).toHaveLength(0);
   });
 });
 
@@ -477,7 +477,7 @@ describe('the secrets the log line cuts out', () => {
 
       expect(res.status).toBe(500);
       expect(encodedSecrets()).toBeGreaterThan(0);
-      const [line] = outcomesOf(error, `${route.prefix} failure `);
+      const [line] = outcomesOf(logs, 'error', `${route.prefix} failure`);
       expect(line.outcome.error?.message).toBe('qpdf rejected [redacted] and [redacted]');
     });
   });
@@ -488,7 +488,7 @@ describe('the secrets the log line cuts out', () => {
 
     await convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers: VISITOR, body: pdfForm('docx', {}, `${stem}.pdf`) }));
 
-    const [line] = outcomesOf(error, '[convert] failure ');
+    const [line] = outcomesOf(logs, 'error', '[convert] failure');
     expect(line.outcome.error?.message).toBe('GET /files/[redacted].zip');
   });
 });

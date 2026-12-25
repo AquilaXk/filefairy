@@ -4,6 +4,9 @@ import { createProblemDetailsResponse } from './problem-details';
 import { parseContentLength } from './request-body-limit';
 import { PART_IN_FLIGHT_PROBLEM_TYPE, PART_IN_FLIGHT_STATUS } from '../part-in-flight';
 import { STORAGE_RETRY_AFTER_SECONDS, storageErrorResponse, uploadSessionNotFoundResponse } from './storage-error-response';
+import { createLogger } from '../logger';
+
+const log = createLogger('api/part-response');
 
 const HTTP_INTERNAL_SERVER_ERROR = 500;
 const HTTP_SERVICE_UNAVAILABLE = 503;
@@ -60,7 +63,7 @@ function isSystemError(error: unknown): error is NodeJS.ErrnoException & { code:
 function systemErrorResponse(error: unknown, instanceUri: string, { sessionBound }: UploadErrorContext, extraHeaders: Record<string, string>): NextResponse | undefined {
   if (!isSystemError(error)) return undefined;
   if (error.code === MISSING_FILE_CODE && sessionBound) return uploadSessionNotFoundResponse(instanceUri, extraHeaders);
-  console.error(`${UPLOAD_LOG_PREFIX} ${error.code} ${error.syscall}: ${error.message}`);
+  log.error(`${UPLOAD_LOG_PREFIX} ${error.code} ${error.syscall}: ${error.message}`);
   if (TRANSIENT_SYSTEM_CODES.has(error.code)) return uploadUnavailableResponse(instanceUri, extraHeaders);
   return createProblemDetailsResponse(HTTP_INTERNAL_SERVER_ERROR, UPLOAD_STORAGE_ERROR_DETAIL, instanceUri, 'Internal Server Error', undefined, extraHeaders);
 }
@@ -107,6 +110,6 @@ export function partFailureResponse(error: unknown, instanceUri: string, extraHe
   if (typeof status === 'number') {
     return createProblemDetailsResponse(status, messageWithoutPath(error, 'The part could not be stored.'), instanceUri, undefined, undefined, extraHeaders);
   }
-  console.error('[parts] A part could not be written:', error);
+  log.error('[parts] A part could not be written:', { error: error });
   return uploadUnavailableResponse(instanceUri, extraHeaders);
 }

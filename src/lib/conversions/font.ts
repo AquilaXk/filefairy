@@ -1041,6 +1041,6 @@ export function extractNameStringFromTable(data: Buffer, targetNameID: number): 
         return strBuf.toString('ascii');
       }
     }
-  } catch {}
+  } catch { /* Malformed font name entry; fall back to default name. */ }
   return null;
 }

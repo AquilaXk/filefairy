@@ -29,6 +29,7 @@ import { subscriptionStore } from '../src/lib/billing/subscription-store';
 import { FREE_DAILY_CREDITS, PLAN_MAX_FILE_BYTES, maxFileBytes, planOfCaller } from '../src/lib/plan-limits';
 import { reading, resetMetrics } from './helpers/metrics-readings';
 import { WEBHOOK_SECRET, adjustmentEventBody, sign, subscriptionEventBody, transactionEventBody } from './helpers/paddle-events';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const ORIGIN = 'http://localhost:3000';
 const NOW = Date.UTC(2026, 10, 12, 12, 0, 0);
@@ -275,7 +276,7 @@ describe('the checkout route', () => {
     expect({ status: same.status, code: (await json(same)).code }).toEqual({ status: 409, code: 'already_subscribed' });
     expect(subscriptionUpdate).not.toHaveBeenCalled();
 
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spyOnServerLog('error');
     subscriptionUpdate.mockRejectedValueOnce(new Error('network down'));
     const failed = await startCheckout(post('/api/billing/checkout', await cookieOf(user), { kind: 'subscription', credits: 2500 }));
     expect({ status: failed.status, code: (await json(failed)).code }).toEqual({ status: 502, code: 'billing_provider_failed' });
@@ -317,7 +318,7 @@ describe('the portal route', () => {
     expect({ status: ok.status, body: await json(ok) }).toEqual({ status: 200, body: { success: true, url: 'https://portal.example/o', cancelUrl: 'https://portal.example/c' } });
     expect(portalCreate).toHaveBeenCalledWith('ctm_seed', [SUBSCRIPTION()]);
 
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spyOnServerLog('error');
     portalCreate.mockRejectedValueOnce(new Error('network down'));
     const failed = await openPortal(post('/api/billing/portal', cookie));
     expect({ status: failed.status, code: (await json(failed)).code }).toEqual({ status: 502, code: 'billing_provider_failed' });
@@ -441,7 +442,7 @@ describe('the webhook route', () => {
     it('applies nothing for a retired price when the account holds no such subscription, and nothing that would grant a plan', async () => {
       const user = await account();
       vi.stubEnv('PADDLE_PRICE_ID_SUBSCRIPTION_1000', 'pri_subscription_rotated');
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
       const customData = await checkoutData(user);
       const canceled = await webhook(eventBody({ eventId: '1', type: 'subscription.canceled', status: 'canceled', periodEnd: null, priceIds: RETIRED, customData }));
       expect((await json(canceled)).result).toBe('ignored');
@@ -455,7 +456,7 @@ describe('the webhook route', () => {
   it('does not give a plan for custom data that this server did not sign', async () => {
     const victim = await account('victim');
     const body = eventBody({ customData: { easyconvertUserId: victim.id, easyconvertBinding: 'forged' } });
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spyOnServerLog('error');
     const res = await webhook(body);
     expect((await json(res)).result).toBe('unattributed');
     expect((await redisUserStore.findById(victim.id))?.tier).toBe('free');
@@ -465,7 +466,7 @@ describe('the webhook route', () => {
     const user = await account();
     const body = eventBody({ customData: await checkoutData(user) });
     await redisUserStore.deleteUser(user.id);
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spyOnServerLog('error');
     expect((await json(await webhook(body))).result).toBe('unknown_user');
     expect((await json(await webhook(JSON.stringify({ event_id: eventId('other'), event_type: 'something.new', occurred_at: '2026-11-12T12:00:00Z', notification_id: 'ntf', data: {} })))).result).toBe('ignored');
   });
@@ -474,7 +475,7 @@ describe('the webhook route', () => {
     const user = await account();
     const events = (result: string) => reading('easyconvert_billing_events_total', { source: 'webhook', result });
     const customData = await checkoutData(user);
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spyOnServerLog('error');
 
     await webhook(eventBody({ eventId: 'new', customData }));
     await webhook(eventBody({ eventId: 'new', customData }));
@@ -538,7 +539,7 @@ describe('the webhook route and package payments', () => {
 
   it('adds nothing for custom data this server did not sign, for an account that is gone, or for a payment that buys no package', async () => {
     const victim = await account('victim');
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spyOnServerLog('error');
     expect((await json(await webhook(purchase({ customData: { easyconvertUserId: victim.id, easyconvertBinding: 'forged' } })))).result).toBe('unattributed');
     expect(await balance(victim.id)).toBe(0);
 
@@ -568,7 +569,7 @@ describe('the webhook route and package payments', () => {
     await redisKeyStore.commitQuota(spent.reservationId!);
     expect(await balance(user.id)).toBe(700);
 
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     const res = await webhook(refund());
     expect({ status: res.status, body: await json(res) }).toEqual({ status: 200, body: { success: true, result: 'applied' } });
     expect(await balance(user.id)).toBe(0);
@@ -579,7 +580,7 @@ describe('the webhook route and package payments', () => {
   it('takes back the share of a partial refund, once for each adjustment', async () => {
     const user = await account();
     await webhook(purchase({ customData: await checkoutOf(user, 1000), total: '1000' }));
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     expect((await json(await webhook(refund({ itemType: 'partial', total: '250' })))).result).toBe('applied');
     expect(await balance(user.id)).toBe(750);
     expect((await json(await webhook(refund({ itemType: 'partial', total: '250', eventId: 'again' })))).result).toBe('duplicate');
@@ -595,7 +596,7 @@ describe('the webhook route and package payments', () => {
     const user = await account();
     const cookie = await cookieOf(user);
     await webhook(purchase({ customData: await checkoutOf(user, 500), items: [{ priceId: 'pri_package_500_fixture' }] }));
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     expect((await json(await webhook(refund({ status: 'pending_approval' })))).result).toBe('ignored');
     expect((await json(await webhook(refund({ adjustmentId: 'r', status: 'rejected' })))).result).toBe('ignored');
     expect(await balance(user.id)).toBe(500);
@@ -611,7 +612,7 @@ describe('the webhook route and package payments', () => {
   it('ignores adjustment events that are reversed, credit or a chargeback warning/reverse and leaves the balance alone', async () => {
     const user = await account();
     await webhook(purchase({ customData: await checkoutOf(user, 500), items: [{ priceId: 'pri_package_500_fixture' }] }));
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     const ignored: [string, Parameters<typeof adjustmentEventBody>[0]][] = [
       ['pending', { status: 'pending_approval' }],
       ['rejected', { status: 'rejected' }],
@@ -631,7 +632,7 @@ describe('the webhook route and package payments', () => {
   it('applies a chargeback adjustment once across duplicate deliveries and keeps the checkout hold', async () => {
     const user = await account();
     await webhook(purchase({ customData: await checkoutOf(user, 500), items: [{ priceId: 'pri_package_500_fixture' }] }));
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     const body = refund({ adjustmentId: 'cb_replay', action: 'chargeback' });
     const header = sign(body, WEBHOOK_SECRET, seconds(NOW));
     expect((await json(await webhook(body, header))).result).toBe('applied');
@@ -649,7 +650,7 @@ describe('the webhook route and package payments', () => {
     await webhook(purchase({ customData }));
     const spent = await redisKeyStore.reserveQuota(user.id, FREE_DAILY_CREDITS + 300);
     await redisKeyStore.commitQuota(spent.reservationId!);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     await webhook(refund());
     expect(await balance(user.id)).toBe(0);
 
@@ -658,7 +659,7 @@ describe('the webhook route and package payments', () => {
   });
 
   it('ignores the refund of a payment this server never credited', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     expect((await json(await webhook(refund({ transactionId: `${TXN()}_unknown` })))).result).toBe('ignored');
   });
 
@@ -666,7 +667,7 @@ describe('the webhook route and package payments', () => {
     const user = await account();
     const events = (result: string) => reading('easyconvert_billing_events_total', { source: 'webhook', result });
     const customData = await checkoutOf(user);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     await webhook(purchase({ customData }));
     await webhook(purchase({ customData }));
     await webhook(refund());
@@ -683,7 +684,7 @@ describe('the webhook route and package payments', () => {
     const leakedToken = 'pdl_live_secret_do_not_log_123456';
     const leakedApiKey = 'ec_live_secret_do_not_log_abcdef';
     const attachedHeaderSecret = 'Bearer attached_header_secret_987654';
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errorSpy = spyOnServerLog('error');
 
     subscriptionUpdate.mockRejectedValueOnce(
       Object.assign(new Error(`upstream 401 Authorization: Bearer ${leakedToken} apiKey=${leakedApiKey}`), {

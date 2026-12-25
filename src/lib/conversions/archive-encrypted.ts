@@ -280,7 +280,7 @@ function createWorkDirsSync(archiveType: 'zip' | '7z'): { workDir: string; stagi
     fs.chmodSync(stagingDir, PRIVATE_DIRECTORY_MODE);
     return { workDir, stagingDir };
   } catch (err) {
-    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* Best-effort temporary file/directory cleanup. */ }
     throw err;
   }
 }
@@ -391,7 +391,7 @@ export function createEncryptedArchiveVia7z(
       size: content.length,
     };
   } finally {
-    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* Best-effort temporary file/directory cleanup. */ }
   }
 }
 

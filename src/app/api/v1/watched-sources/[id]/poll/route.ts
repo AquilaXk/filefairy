@@ -7,6 +7,9 @@ import { PresetStoreUnavailableError } from '@/lib/presets';
 import { dispatchWatchedSourcePoll } from '@/lib/queue/wait-for-job';
 import { formatSafeLogError } from '@/lib/security/redact';
 import { WatchedSourceStoreUnavailableError } from '@/lib/watched-sources';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/watched-sources/[id]/poll');
 
 export const dynamic = 'force-dynamic';
 
@@ -46,7 +49,7 @@ export async function POST(
       );
     }
     if (outcome.kind === 'failed') {
-      console.error('[v1/watched-sources/[id]/poll] Queued watched-source poll failed.');
+      log.error('[v1/watched-sources/[id]/poll] Queued watched-source poll failed.');
       return withRateLimitHeaders(
         createProblemDetailsResponse(500, 'Failed to poll watched source.', instanceUri, 'Internal Server Error'),
         auth.rateLimit,
@@ -72,7 +75,7 @@ export async function POST(
     }
     const queueProblem = queueErrorResponse(err, instanceUri);
     if (queueProblem) return withRateLimitHeaders(queueProblem, auth.rateLimit, extraHeaders);
-    console.error('[v1/watched-sources/[id]/poll]', formatSafeLogError(err));
+    log.error('[v1/watched-sources/[id]/poll]', { error: formatSafeLogError(err) });
     return withRateLimitHeaders(
       createProblemDetailsResponse(500, 'Failed to poll watched source.', instanceUri, 'Internal Server Error'),
       auth.rateLimit,

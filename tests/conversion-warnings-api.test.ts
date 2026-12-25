@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs } from './helpers/log-capture';
 import JSZip from 'jszip';
 import { NextRequest } from 'next/server';
 import { POST as convertRoute } from '../src/app/api/convert/route';
@@ -388,7 +389,7 @@ describe('empty documents report the emptyOutput warning on every conversion sur
     );
     expect(res.status).toBe(202);
     const { jobId } = await res.json();
-    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     const worker = new Worker(allConversionQueues as never, processConversionJob, { concurrency: 1 });
     attachJobLifecycleListeners(worker);
     try {
@@ -400,11 +401,9 @@ describe('empty documents report the emptyOutput warning on every conversion sur
       await vi.waitFor(async () => {
         const charges = await redisKeyStore.recentCharges(userId);
         expect(charges[0]).toMatchObject({ apiKeyId, requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), credits: 1, from: 'xlsx', to: 'csv' });
-        const charged = info.mock.calls
-          .map((call) => String(call[0]))
-          .find((line) => line.startsWith('[billing] charged '));
+        const charged = logs.byLevel('info').find((rec) => rec.component === 'billing' && rec.event === 'billing-charged');
         expect(charged).toBeDefined();
-        expect(JSON.parse(charged!.slice('[billing] charged '.length))).toMatchObject({
+        expect(charged).toMatchObject({
           requestId: charges[0].requestId,
           ownerUserId: userId,
           apiKeyId,
@@ -415,7 +414,7 @@ describe('empty documents report the emptyOutput warning on every conversion sur
       }, { timeout: 5_000, interval: 50 });
     } finally {
       await worker.close();
-      info.mockRestore();
+      logs.restore();
     }
     const view = await getV1JobRoute(
       new NextRequest(`${BASE_URL}/api/v1/jobs/${jobId}`, { headers: { Authorization: `Bearer ${secretKey}` } }),

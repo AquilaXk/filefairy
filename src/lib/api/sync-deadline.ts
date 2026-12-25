@@ -3,6 +3,9 @@ import { JobDeadlineError } from '../queue/job-deadline';
 import { JobTimeoutError, RequestAbortedError } from '../types';
 import { createProblemDetailsResponse } from './problem-details';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
+import { createLogger } from '../logger';
+
+const log = createLogger('api/sync-deadline');
 
 /**
  * The deadline of a synchronous conversion route. The conversion runs under the same wall-clock limit as a queued
@@ -114,7 +117,7 @@ export function deadlineErrorResponse(
     );
   }
   if (error instanceof JobDeadlineError) {
-    console.error('[deadline] Invalid deadline setting or input:', error);
+    log.error('[deadline] Invalid deadline setting or input:', { error: error });
     return createProblemDetailsResponse(500, INTERNAL_DETAIL, instance, 'Internal Server Error', undefined, extraHeaders);
   }
   return undefined;

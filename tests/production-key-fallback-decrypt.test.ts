@@ -24,6 +24,7 @@ import {
 } from '../src/lib/storage/credentials-vault';
 import { signJwt, verifyJwt } from '../src/lib/auth/jwt';
 import { userStore } from '../src/lib/auth/user-store';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const PEPPER = 'legacy-pepper-0123456789abcdef0123456789';
 const JWT_SECRET = 'production-jwt-secret-0123456789abcdef';
@@ -384,7 +385,7 @@ describe('AES-256-GCM IV and authentication tag length pinning', () => {
     const envelope = store.get(ref)!;
     const key = getVaultDecryptionCandidateKeys()[0];
     const payload = JSON.stringify(creds);
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const consoleError = spyOnServerLog('error');
 
     for (const [ivBytes, tagBytes] of [
       [12, 4],

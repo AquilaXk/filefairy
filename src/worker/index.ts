@@ -61,6 +61,9 @@ import { startMetricsFromConfig } from '../lib/metrics/server';
 import { sampleQueues, type QueueSource } from '../lib/metrics/queue-sampler';
 import { sampleRedisHealth } from '../lib/metrics/redis-sampler';
 import { webhookDispatcher } from '../lib/api-keys/webhook-dispatcher';
+import { createLogger } from '../lib/logger';
+
+const log = createLogger('worker');
 
 export interface WorkerLifecycleConfig {
   concurrency: number;
@@ -243,7 +246,9 @@ export function stopHeartbeat(filePath?: string): void {
     if (fs.existsSync(targetPath)) {
       writeHeartbeatSync('stopped', targetPath);
     }
-  } catch {}
+  } catch (error) {
+    log.debug('Failed to write stopped worker heartbeat', { error });
+  }
 }
 
 /**
@@ -305,9 +310,7 @@ enforceFfmpegMinimumVersion(ffmpegBin, findFfprobeBinary(ffmpegBin));
 const config = getWorkerLifecycleConfig();
 const subscribedQueues = resolveSubscribedQueues();
 
-console.log(
-  `[FileFairy OCI Worker] Initializing daemon (Concurrency: ${config.concurrency}, Queues: ${subscribedQueues.map((q) => q.name).join(', ')})...`
-);
+log.info(`[FileFairy OCI Worker] Initializing daemon (Concurrency: ${config.concurrency}, Queues: ${subscribedQueues.map((q) => q.name).join(', ')})...`);
 
 // Resolve the native binaries and probe ffmpeg's hardware encoders once at startup. The probe is
 // synchronous and cached per binary, so jobs hit the cache instead of blocking the event loop.
@@ -338,9 +341,7 @@ export const ociWorker = new Worker<ConversionJobData, ConversionJobResult>(
 // A conversion that ignored its abort at the job deadline cannot be stopped from inside the process: the worker
 // drains and exits through the recycle path, and the supervisor starts a fresh one.
 ociWorker.on('stuck', (job: Job<ConversionJobData, ConversionJobResult>) => {
-  console.error(
-    `[FileFairy OCI Worker] Job ${job.id} ignored its abort for ${workerConfig.JOB_STUCK_RECYCLE_MS}ms. Recycling the worker...`
-  );
+  log.error(`[FileFairy OCI Worker] Job ${job.id} ignored its abort for ${workerConfig.JOB_STUCK_RECYCLE_MS}ms. Recycling the worker...`);
   if (isDraining) return;
   void drainWorker('RECYCLE').then(() => {
     if (readConfigVar('NODE_ENV') !== 'test') {
@@ -361,9 +362,7 @@ function onOciJobSettled(): void {
   if (isDraining) return;
   const recycle = checkRecycleNeeded(config);
   if (!recycle.needed) return;
-  console.log(
-    `[FileFairy OCI Worker] Self-recycling triggered (reason: ${recycle.reason}, processed: ${processedJobsCount}). Draining worker cleanly...`
-  );
+  log.info(`[FileFairy OCI Worker] Self-recycling triggered (reason: ${recycle.reason}, processed: ${processedJobsCount}). Draining worker cleanly...`);
   // Stop polling synchronously before the microtask execution.finally() can pop another job.
   ociWorker.pause();
   // Schedule outside the listener invocation so ociWorker.close() awaits all lifecycle listeners without deadlocking on itself.
@@ -399,7 +398,7 @@ export async function shutdownEngines(timeoutMs: number = ENGINE_SHUTDOWN_TIMEOU
       try {
         await stop();
       } catch (error) {
-        console.warn(`[FileFairy OCI Worker] The ${name} did not stop cleanly: ${error instanceof Error ? error.message : String(error)}`);
+        log.warn(`[FileFairy OCI Worker] The ${name} did not stop cleanly: ${error instanceof Error ? error.message : String(error)}`);
       }
     })
   ).then(() => 'stopped' as const);
@@ -412,7 +411,7 @@ export async function shutdownEngines(timeoutMs: number = ENGINE_SHUTDOWN_TIMEOU
   ]);
   if (timer) clearTimeout(timer);
   if (outcome === 'timeout') {
-    console.warn(`[FileFairy OCI Worker] The engines were still stopping after ${timeoutMs}ms; the process goes on without waiting for them.`);
+    log.warn(`[FileFairy OCI Worker] The engines were still stopping after ${timeoutMs}ms; the process goes on without waiting for them.`);
   }
 }
 
@@ -431,9 +430,7 @@ export async function drainWorker(
   if (isDraining) return;
   isDraining = true;
   const drainDeadline = Date.now() + Math.max(0, timeoutMs);
-  console.log(
-    `[FileFairy OCI Worker] Received ${signal}. Draining active jobs (active: ${activeJobs.size}, timeout: ${timeoutMs}ms)...`
-  );
+  log.info(`[FileFairy OCI Worker] Received ${signal}. Draining active jobs (active: ${activeJobs.size}, timeout: ${timeoutMs}ms)...`);
   writeHeartbeatSync('draining');
   // Stop polling for new jobs immediately while preserving lifecycle listeners
   ociWorker.pause();
@@ -463,13 +460,13 @@ export async function drainWorker(
     try {
       const outcome = await Promise.race([drainPromise, timeoutPromise]);
       if (outcome === 'timeout' && activeJobs.size > 0) {
-        console.warn(
-          `[FileFairy OCI Worker] Grace timeout (${timeoutMs}ms) expired with ${activeJobs.size} jobs still active. Forcing termination...`
-        );
+        log.warn(`[FileFairy OCI Worker] Grace timeout (${timeoutMs}ms) expired with ${activeJobs.size} jobs still active. Forcing termination...`);
         for (const job of activeJobs) {
           try {
             job._abortAttempt(new JobCancelledError('Worker shutdown grace period expired'));
-          } catch {}
+          } catch (error) {
+            log.debug('Failed to abort active job during worker shutdown', { jobId: job.id, error });
+          }
         }
       }
     } finally {
@@ -498,7 +495,7 @@ export async function drainWorker(
     // Refresh the marker right before exit so container restart and Node startup get the full grace window.
     await markWorkerRecycling(DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS);
   }
-  console.log(`[FileFairy OCI Worker] Worker daemon drain completed cleanly.`);
+  log.info(`[FileFairy OCI Worker] Worker daemon drain completed cleanly.`);
 }
 
 // Attach signal listeners in non-test environments
@@ -523,14 +520,14 @@ if (readConfigVar('NODE_ENV') !== 'test') {
   startMetricsFromConfig('worker', async () => {
     await Promise.all([sampleQueues(metricsQueueSources()), sampleRedisHealth()]);
   }).catch((error: unknown) => {
-    console.error(`[metrics] worker metrics not started: ${error instanceof Error ? error.message : String(error)}`);
+    log.error(`[metrics] worker metrics not started: ${error instanceof Error ? error.message : String(error)}`);
   });
 
   process.on('SIGINT', () => {
     void drainWorker('SIGINT')
       .then(() => process.exit(0))
       .catch((err) => {
-        console.error(`[FileFairy OCI Worker] Shutdown error on SIGINT:`, err);
+        log.error(`[FileFairy OCI Worker] Shutdown error on SIGINT:`, { error: err });
         process.exit(1);
       });
   });
@@ -539,7 +536,7 @@ if (readConfigVar('NODE_ENV') !== 'test') {
     void drainWorker('SIGTERM')
       .then(() => process.exit(0))
       .catch((err) => {
-        console.error(`[FileFairy OCI Worker] Shutdown error on SIGTERM:`, err);
+        log.error(`[FileFairy OCI Worker] Shutdown error on SIGTERM:`, { error: err });
         process.exit(1);
       });
   });
@@ -548,4 +545,4 @@ if (readConfigVar('NODE_ENV') !== 'test') {
   startHeartbeat();
 }
 
-console.log(`[FileFairy OCI Worker] Worker daemon online and listening for jobs.`);
+log.info(`[FileFairy OCI Worker] Worker daemon online and listening for jobs.`);

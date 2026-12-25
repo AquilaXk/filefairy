@@ -80,7 +80,7 @@ function resolveFfmpegViaWhich(): string | null {
     try {
       const out = execFileSync(whichBin, ['ffmpeg'], { stdio: 'pipe' }).toString().trim();
       if (out && fs.existsSync(out)) return out;
-    } catch {}
+    } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
   }
   return null;
 }
@@ -115,7 +115,7 @@ function resolveFfprobeViaWhich(): string | null {
     try {
       const out = execFileSync(whichBin, ['ffprobe'], { stdio: 'pipe' }).toString().trim();
       if (out && fs.existsSync(out)) return out;
-    } catch {}
+    } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
   }
   return null;
 }
@@ -703,7 +703,7 @@ export async function packageHlsDashMedia(
   } finally {
     try {
       fs.rmSync(sessionDir, { recursive: true, force: true });
-    } catch {}
+    } catch { /* Best-effort temporary file/directory cleanup. */ }
   }
 }
 

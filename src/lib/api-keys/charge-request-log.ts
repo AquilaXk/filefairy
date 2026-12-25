@@ -1,4 +1,7 @@
+import { createLogger } from '../logger';
 import type { ChargeNote } from './types';
+
+const log = createLogger('billing');
 
 /**
  * The minimum record of a charged conversion request: which request and API key spent the credits, for which account, and how
@@ -34,7 +37,7 @@ export function logChargedConversion(ownerUserId: string, note: ChargeNote, unch
     ...(note.kind === undefined ? {} : { kind: note.kind }),
   };
   try {
-    console.info(`[billing] charged ${JSON.stringify(record)}`);
+    log.info('charged', { event: 'billing-charged', ...record });
   } catch {
     // Logging must never turn a charged conversion into a failed request.
   }

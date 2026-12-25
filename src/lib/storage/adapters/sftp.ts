@@ -387,7 +387,7 @@ export class SftpStorageAdapter implements IStorageAdapter {
         outStream.destroy();
         try {
           fs.rmSync(localTmp, { force: true });
-        } catch {}
+        } catch { /* Best-effort temporary file/directory cleanup. */ }
         throw err;
       }
       const stats = fs.statSync(localTmp);

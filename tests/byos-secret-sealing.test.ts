@@ -277,11 +277,14 @@ describe.skipIf(!IN_MEMORY_MODE)('import -> convert -> export against customer s
 
   beforeEach(async () => {
     consoleOutput.length = 0;
-    for (const method of CONSOLE_METHODS) {
-      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
-        consoleOutput.push(args.map((a) => (a instanceof Error ? `${a.message}\n${a.stack}` : String(a))).join(' '));
-      });
-    }
+    vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+      consoleOutput.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+      return true;
+    }) as typeof process.stdout.write);
+    vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+      consoleOutput.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+      return true;
+    }) as typeof process.stderr.write);
     customer = await startCustomerStorage();
     connection.current = customer.agent;
     stub = customer.stub;

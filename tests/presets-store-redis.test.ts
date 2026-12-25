@@ -20,6 +20,7 @@ import {
   terminalNamedTaskNames,
 } from '../src/lib/presets';
 import { clusterKeySlot } from './helpers/redis-cluster-slot';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const REDIS_URL = process.env.REDIS_URL;
 const BASE_URL = 'http://localhost:3000';
@@ -205,7 +206,7 @@ describe.skipIf(!REDIS_URL)('PresetStore real Redis Lua paths and Fail-Closed be
     });
     disconnected.disconnect();
     const store = createPresetStore(disconnected);
-    const errLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errLog = spyOnServerLog('error');
 
     const ops: Array<[string, () => Promise<unknown>]> = [
       ['create', () => store.create(uid, { name: 'Fail', kind: 'convert', targetFormat: 'json' })],
@@ -573,7 +574,7 @@ describe('resolve-preset error branches and /api/v1/presets/[id] route error han
     expect((await v1PresetDelete(makeReq(`/api/v1/presets/${preset.id}`, 'DELETE', owner.apiKey), ctx)).status).toBe(503);
 
     // 500 on unexpected non-typed store error.
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spyOnServerLog('error');
     vi.spyOn(presetStore, 'delete').mockRejectedValueOnce(new Error('unexpected kaboom'));
     const serverErr = await v1PresetDelete(makeReq(`/api/v1/presets/${preset.id}`, 'DELETE', owner.apiKey), ctx);
     expect(serverErr.status).toBe(500);

@@ -14,6 +14,9 @@ import {
   type WatchedSourceListEntry,
   type WatchedSourceRecord,
 } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('watched-sources/watched-source-store');
 
 const WATCH_USER_PREFIX = 'watched:user:';
 const WATCH_ITEM_PREFIX = 'watched:src:';
@@ -154,7 +157,7 @@ export class WatchedSourceStoreUnavailableError extends Error {
 }
 
 function failClosed(step: string, err: unknown): never {
-  console.error(`[WatchedSourceStore] Redis ${step} failed; refusing to answer from process memory:`, err);
+  log.error(`[WatchedSourceStore] Redis ${step} failed; refusing to answer from process memory:`, { error: err });
   throw new WatchedSourceStoreUnavailableError();
 }
 
@@ -640,7 +643,7 @@ export class WatchedSourceStore {
     try {
       await redis.zrem(WATCH_ACTIVE_INDEX_KEY, member);
     } catch (err) {
-      console.error('[WatchedSourceStore] Failed pruning stale watched:active entry:', err);
+      log.error('[WatchedSourceStore] Failed pruning stale watched:active entry:', { error: err });
     }
   }
 

@@ -1,6 +1,9 @@
 import type { OnnxRecognizer } from './ocr-onnx';
 import type { OnnxOcrFailedError, OnnxOcrUnavailableError } from './ocr-onnx-helper';
 import type { OcrEngineFallback } from './ocr-pdf-combiner';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/ocr-onnx-route');
 
 /**
  * Which pages the ONNX engine reads, and how a page it did not read is reported. By default it reads a request that names Korean and
@@ -98,7 +101,7 @@ const said = new Set<string>();
 export function sayOnnxFallbackOnce(error: OnnxOcrUnavailableError | OnnxOcrFailedError): void {
   if (said.has(error.reason)) return;
   said.add(error.reason);
-  console.warn(`[ocr] Pages are read by Tesseract because the ONNX engine is not usable (${error.reason}): ${error.message}`);
+  log.warn(`[ocr] Pages are read by Tesseract because the ONNX engine is not usable (${error.reason}): ${error.message}`);
 }
 
 /**

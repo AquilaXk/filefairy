@@ -6,7 +6,10 @@ import { HTTP_TOO_MANY_REQUESTS, problemNameOfType } from '../refusal-codes';
 import { escapeRegExp } from '../security/redact';
 import type { ConversionOptions } from '../types';
 import { AuthStoreUnavailableError } from '../auth/store-unavailable';
+import { createLogger, withLogContext } from '../logger';
 import { authStoreUnavailableRefusal } from './problem-details';
+
+const log = createLogger('conversion-outcome');
 
 /**
  * One server log line for each refusal (4xx) and failure (5xx) of a convert route: the status, the refusal code, the source and
@@ -151,8 +154,11 @@ async function writeOutcome(route: string, trace: ConversionTrace, status: numbe
     durationMs: Date.now() - startedAt,
     error: trace.cause === undefined ? undefined : describeCause(trace, status),
   };
-  if (status >= HTTP_INTERNAL_SERVER_ERROR) console.error(`[${route}] failure ${JSON.stringify(outcome)}`);
-  else console.warn(`[${route}] refusal ${JSON.stringify(outcome)}`);
+  if (status >= HTTP_INTERNAL_SERVER_ERROR) {
+    log.error(`[${route}] failure`, { route, outcome: 'failure', ...outcome });
+  } else {
+    log.warn(`[${route}] refusal`, { route, outcome: 'refusal', ...outcome });
+  }
 }
 
 /** Writes the line of an answer; a log that cannot be written never changes the answer. */
@@ -160,7 +166,7 @@ async function logOutcome(route: string, trace: ConversionTrace, status: number,
   try {
     await writeOutcome(route, trace, status, response, startedAt);
   } catch (logFailure) {
-    console.error(`[${route}] outcome line not written: ${logFailure instanceof Error ? logFailure.name : typeof logFailure}`);
+    log.error(`[${route}] outcome line not written: ${logFailure instanceof Error ? logFailure.name : typeof logFailure}`, { route });
   }
 }
 
@@ -187,24 +193,26 @@ export function loggingOutcomes<Result extends Response>(
   return async (req) => {
     const startedAt = Date.now();
     const trace = newTrace();
-    let response: Result;
-    try {
-      response = await handler(req, trace);
-    } catch (escaped) {
-      trace.cause = escaped;
-      if (escaped instanceof AuthStoreUnavailableError) {
-        // The account store failed past the guard (a quota read): a 503 to retry, not the 500 of an unclassified error.
-        const refusal = authStoreUnavailableRefusal(escaped) as unknown as Result;
-        recordConvertAnswer(route, trace.source, refusal.status, startedAt);
-        await logOutcome(route, trace, refusal.status, refusal, startedAt);
-        return refusal;
+    return withLogContext({ requestId: trace.requestId }, async () => {
+      let response: Result;
+      try {
+        response = await handler(req, trace);
+      } catch (escaped) {
+        trace.cause = escaped;
+        if (escaped instanceof AuthStoreUnavailableError) {
+          // The account store failed past the guard (a quota read): a 503 to retry, not the 500 of an unclassified error.
+          const refusal = authStoreUnavailableRefusal(escaped) as unknown as Result;
+          recordConvertAnswer(route, trace.source, refusal.status, startedAt);
+          await logOutcome(route, trace, refusal.status, refusal, startedAt);
+          return refusal;
+        }
+        recordConvertAnswer(route, trace.source, HTTP_INTERNAL_SERVER_ERROR, startedAt);
+        await logOutcome(route, trace, HTTP_INTERNAL_SERVER_ERROR, undefined, startedAt);
+        throw escaped;
       }
-      recordConvertAnswer(route, trace.source, HTTP_INTERNAL_SERVER_ERROR, startedAt);
-      await logOutcome(route, trace, HTTP_INTERNAL_SERVER_ERROR, undefined, startedAt);
-      throw escaped;
-    }
-    recordConvertAnswer(route, trace.source, response.status, startedAt);
-    if (response.status >= HTTP_BAD_REQUEST) await logOutcome(route, trace, response.status, response, startedAt);
-    return response;
+      recordConvertAnswer(route, trace.source, response.status, startedAt);
+      if (response.status >= HTTP_BAD_REQUEST) await logOutcome(route, trace, response.status, response, startedAt);
+      return response;
+    });
   };
 }

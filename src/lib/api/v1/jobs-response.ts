@@ -16,6 +16,9 @@ import { PROBLEM_TYPE_BASE, refusalCodeOf } from '@/lib/refusal-codes';
 import { SealingKeyConfigError, SecretSealError } from '@/lib/security/job-secret-seal';
 import { maskServerText } from '@/lib/security/server-paths';
 import { QueueUnavailableError } from '@/lib/types';
+import { createLogger } from '../../logger';
+
+const log = createLogger('api/v1/jobs-response');
 
 export type RateLimitArg = Parameters<typeof withRateLimitHeaders>[1];
 
@@ -80,7 +83,7 @@ export function unhandledJobErrorResponse(error: unknown, instanceUri: string, r
       rateLimit
     );
   }
-  console.error('[Jobs] Unhandled job enqueue error:', error);
+  log.error('[Jobs] Unhandled job enqueue error:', { error: error });
   return withRateLimitHeaders(createProblemDetailsResponse(500, 'Internal server error', instanceUri, 'Internal Server Error'), rateLimit);
 }
 
@@ -96,7 +99,7 @@ export async function mapPostJobError(
   }
   if (error instanceof SealingKeyConfigError) {
     // The detail names server configuration, so it stays in the server log.
-    console.error('[Jobs] Job secret sealing is not configured:', error.message);
+    log.error('[Jobs] Job secret sealing is not configured:', { error: error.message });
     return fail(503, 'Job credentials cannot be stored securely right now. Try again later.', 'Service Unavailable');
   }
   if (error instanceof QueueUnavailableError) {
@@ -109,7 +112,7 @@ export async function mapPostJobError(
   }
   if (error instanceof JobDeadlineError) {
     // The detail names a deadline setting, so it stays in the server log.
-    console.error('[Jobs] Invalid deadline setting or input:', error);
+    log.error('[Jobs] Invalid deadline setting or input:', { error: error });
     return fail(500, 'Internal server error', 'Internal Server Error');
   }
   return unhandledJobErrorResponse(error, instanceUri, rateLimit);

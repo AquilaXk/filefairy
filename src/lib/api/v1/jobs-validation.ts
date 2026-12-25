@@ -51,6 +51,9 @@ import {
 import { readMultipartForm } from '@/lib/api/multipart-body';
 import { typedFailureOf, type ConversionOptions, type FormatDefinition, type JobGraph, type PipelineTask } from '@/lib/types';
 import { invalidGraphProblem, namedTaskProblem } from './jobs-response';
+import { createLogger } from '../../logger';
+
+const log = createLogger('api/v1/jobs-validation');
 
 /** The problem of a graph whose nodes only import and export files (`graph-without-conversion`). */
 const GRAPH_WITHOUT_CONVERSION_PROBLEM_TYPE = `${PROBLEM_TYPE_BASE}graph-without-conversion`;
@@ -294,7 +297,7 @@ async function verifyStoredInput(
       exists = false;
     }
     if (!exists) {
-      console.error(`Storage file missing on disk: "${stored.filePath}"`);
+      log.error(`Storage file missing on disk: "${stored.filePath}"`);
       return refuse(400, 'Stored object is unavailable.', 'Storage File Missing');
     }
     if (info.size === 0 || stored.size === 0) {
@@ -1309,7 +1312,7 @@ async function verifyInputPayloadsNotSpoofed(
         response: createProblemDetailsResponse(storageProblem.status, storageProblem.detail, instanceUri, storageProblem.title, undefined, storageProblem.headers),
       };
     }
-    console.error(`Storage file verification error: ${errMessage}`);
+    log.error(`Storage file verification error: ${errMessage}`);
     return { response: createProblemDetailsResponse(400, 'Stored object is unavailable.', instanceUri, 'Storage File Missing') };
   }
 }

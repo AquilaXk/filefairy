@@ -433,7 +433,7 @@ export class VirtualSpannedStream extends Readable {
         if (this.streamOptions?.onProgress) {
           try {
             this.streamOptions.onProgress(this.totalBytesStreamed, this.metadata.totalSizeBytes);
-          } catch {}
+          } catch { /* Progress callback failure must not abort streaming. */ }
         }
 
         this.canPush = this.push(chunk);
@@ -481,7 +481,7 @@ export class VirtualSpannedStream extends Readable {
       if (this.streamOptions?.onProgress) {
         try {
           this.streamOptions.onProgress(this.totalBytesStreamed, this.metadata.totalSizeBytes);
-        } catch {}
+        } catch { /* Progress callback failure must not abort streaming. */ }
       }
 
       this.canPush = this.push(buf);
@@ -545,7 +545,7 @@ export class VirtualSpannedStream extends Readable {
       if (typeof s.destroy === 'function' && !s.destroyed) {
         try {
           s.destroy();
-        } catch {}
+        } catch { /* Best-effort handle/stream/dispatcher close. */ }
       }
       s.removeAllListeners?.('data');
       s.removeAllListeners?.('end');
@@ -612,7 +612,7 @@ export async function stitchMultiVolumeToDisk(
       if (fs.existsSync(resolvedDest)) {
         fs.unlinkSync(resolvedDest);
       }
-    } catch {}
+    } catch { /* Best-effort temporary file/directory cleanup. */ }
     throw err;
   }
 }

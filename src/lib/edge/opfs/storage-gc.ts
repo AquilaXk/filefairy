@@ -241,7 +241,7 @@ export async function destroySessionImmediately(sessionId: string, rootDir?: Opf
       for (const name of ['input.bin', 'output.bin', 'metadata.json']) {
         try {
           await sessionDir.removeEntry?.(name);
-        } catch {}
+        } catch { /* Best-effort OPFS handle/entry cleanup. */ }
       }
       await sessionsDir.removeEntry(sessionId, { recursive: true });
       return true;

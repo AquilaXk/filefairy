@@ -27,6 +27,9 @@ import { readPdfPageFrames } from './pdf-page-frames';
 import { assertPdfImagesWithinLimit } from './pdf-rasterizer';
 import { PAGE_IMAGE_MAX_PAGES, assertPageImageCount } from './page-range';
 import { readSandboxOutputAsync } from '../security/sandbox-output';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/pdf-page-render');
 
 /**
  * Renders PDF pages to images for OCR with Poppler's `pdftoppm`, an external executable run under the process
@@ -217,7 +220,7 @@ function describeRenderFailure(err: unknown, pageNumber: number): Error {
     if (INCORRECT_PASSWORD.test(err.stderr)) {
       return new ConversionFailedError('PDF OCR failed: the PDF is encrypted and needs a password, so its pages cannot be rendered.');
     }
-    console.warn(`[ocr] pdftoppm failed on page ${pageNumber}: ${err.stderr.replace(/\s+/g, ' ').trim().slice(0, DIAGNOSTIC_LOGGED_CHARS)}`);
+    log.warn(`[ocr] pdftoppm failed on page ${pageNumber}: ${err.stderr.replace(/\s+/g, ' ').trim().slice(0, DIAGNOSTIC_LOGGED_CHARS)}`);
     return new PdfPageRenderError(`Page ${pageNumber} could not be rendered for OCR: the PDF is malformed or unsupported.`, 'malformed');
   }
   return err instanceof Error ? err : new Error(String(err));

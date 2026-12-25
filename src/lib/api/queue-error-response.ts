@@ -3,6 +3,9 @@ import { GraphStateCorruptError, QueueUnavailableError } from '../types';
 import { AuthStoreUnavailableError } from '../auth/store-unavailable';
 import { createProblemDetailsResponse } from './problem-details';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
+import { createLogger } from '../logger';
+
+const log = createLogger('api/queue-error-response');
 
 /**
  * The one place a job queue failure becomes an API answer. A queue whose Redis is down is a 503 with
@@ -33,7 +36,7 @@ export function queueErrorResponse(
   extraHeaders: Record<string, string> = {}
 ): NextResponse | undefined {
   if (error instanceof QueueUnavailableError) {
-    console.error(`[queue] ${error.engineName} unavailable: ${error.reason}`);
+    log.error(`[queue] ${error.engineName} unavailable: ${error.reason}`);
     return createProblemDetailsResponse(
       HTTP_SERVICE_UNAVAILABLE,
       QUEUE_UNAVAILABLE_DETAIL,
@@ -54,7 +57,7 @@ export function queueErrorResponse(
     );
   }
   if (error instanceof GraphStateCorruptError) {
-    console.error(`[queue] ${error.name}: ${error.message}`);
+    log.error(`[queue] ${error.name}: ${error.message}`);
     return createProblemDetailsResponse(
       HTTP_INTERNAL_SERVER_ERROR,
       GRAPH_STATE_CORRUPT_DETAIL,

@@ -3,6 +3,9 @@ import { getWebhookSecretStore } from '../api-keys/webhook-secret-store';
 import type { WebhookDeliveryLogEntry, WebhookSubscriptionRecord } from './types';
 import { webhookSubscriptionStore } from './store';
 import { webhookDeliveryLogStore } from './deliveries';
+import { createLogger } from '../logger';
+
+const log = createLogger('webhooks/dispatch');
 
 export function serializeWebhookSubscription(record: WebhookSubscriptionRecord) {
   return {
@@ -55,7 +58,7 @@ export async function fanOutWebhookEventToSubscriptions({
   try {
     subscriptions = await webhookSubscriptionStore.list(ownerUserId);
   } catch (err) {
-    console.error('[WebhookSubscriptions] Could not list subscriptions for fan-out:', err);
+    log.error('[WebhookSubscriptions] Could not list subscriptions for fan-out:', { error: err });
     return 0;
   }
   let enqueued = 0;
@@ -73,7 +76,7 @@ export async function fanOutWebhookEventToSubscriptions({
       });
       enqueued += 1;
     } catch (err) {
-      console.error(`[WebhookSubscriptions] Failed to enqueue ${event} for subscription ${subscription.id}:`, err);
+      log.error(`[WebhookSubscriptions] Failed to enqueue ${event} for subscription ${subscription.id}:`, { error: err });
     }
   }
   return enqueued;

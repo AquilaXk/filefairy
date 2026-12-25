@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CONFIG_SCHEMA } from '../config/schema';
 import { resolveLocalStorageDir } from '../storage/storage-config';
-import { SANDBOX_DEFAULT_PATH } from './process-sandbox';
+import { SANDBOX_DEFAULT_PATH } from './sandbox-default-path';
 import { redactFailureText, scrubError, STANDARD_PATH_ROOTS } from './redact';
 
 export { STANDARD_PATH_ROOTS };

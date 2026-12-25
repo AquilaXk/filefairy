@@ -40,6 +40,9 @@ import {
   type OnnxHelperPlan,
 } from './ocr-onnx-helper';
 import { encodeFrame, FrameReader } from './ocr-onnx-protocol';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/ocr-layout-onnx-helper');
 
 /**
  * Sandboxed helper pool for the optional learned OCR layout tier (`docling-layout-heron-onnx`,
@@ -608,7 +611,7 @@ function logLayoutHelperFallback(error: unknown): void {
   }
   layoutErrorWindowCount++;
   if (layoutErrorWindowCount > LAYOUT_ERROR_LOG_MAX_PER_WINDOW) return;
-  console.warn(`[ocr-layout-onnx] layout probe failed (${layoutErrorReason(error)}): ${redactLayoutErrorMessage(error)}`);
+  log.warn(`[ocr-layout-onnx] layout probe failed (${layoutErrorReason(error)}): ${redactLayoutErrorMessage(error)}`);
 }
 
 /** Resets rate-limit state for layout helper warning logs (for tests). */

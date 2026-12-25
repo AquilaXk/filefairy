@@ -17,6 +17,9 @@ import {
 } from '@/lib/signed-urls/store';
 import { validateCreateSignedUrlBaseInput } from '@/lib/signed-urls/verify';
 import { formatSafeLogError } from '@/lib/security/redact';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/signed-urls');
 
 export const dynamic = 'force-dynamic';
 
@@ -52,7 +55,7 @@ function handleSignedUrlStoreError(err: unknown, instanceUri: string): NextRespo
   if (err instanceof SignedUrlStoreError || err instanceof SecretEncryptionKeyMissingError) {
     return createProblemDetailsResponse(503, 'Signed URL service is temporarily unavailable.', instanceUri, 'Service Unavailable');
   }
-  console.error('[v1/signed-urls]', formatSafeLogError(err));
+  log.error('[v1/signed-urls]', { error: formatSafeLogError(err) });
   return createProblemDetailsResponse(500, 'Failed to process signed URL request.', instanceUri, 'Internal Server Error');
 }
 

@@ -4,6 +4,9 @@ import type { AppLocale } from '@/i18n/routing';
 import { getSessionFromToken } from './session';
 import { sessionTokenFromCookieStore } from './session-cookie';
 import type { User } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('auth/session-gate');
 
 /**
  * The person the dashboard renders for, read on the server from the session cookie, so the page's first paint carries their
@@ -18,7 +21,7 @@ export async function readDashboardSession(locale: AppLocale): Promise<User | nu
   try {
     user = await getSessionFromToken(token);
   } catch (error) {
-    console.error('[dashboard] Reading the session on the server failed', error);
+    log.error('[dashboard] Reading the session on the server failed', { error: error });
     return null;
   }
   if (!user) return redirect({ href: '/auth', locale });

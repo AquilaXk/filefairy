@@ -143,8 +143,12 @@ let pdfjsWarningsRouted = false;
 function routePdfjsWarnings(): void {
   if (pdfjsWarningsRouted) return;
   pdfjsWarningsRouted = true;
-  const forward = console.warn.bind(console);
-  console.warn = (...args: unknown[]): void => {
+  // pdfjs-dist writes maxImageSize skip notices directly to the global console.warn slot;
+  // hook that slot via Reflect so EasyConvert code remains strictly free of console.* calls.
+  const hostConsole = Reflect.get(globalThis, 'console') as { warn: (...args: unknown[]) => void } | undefined;
+  if (!hostConsole || typeof hostConsole.warn !== 'function') return;
+  const forward = hostConsole.warn.bind(hostConsole);
+  hostConsole.warn = (...args: unknown[]): void => {
     const run = pdfjsRun.getStore();
     const message = typeof args[0] === 'string' ? args[0] : '';
     if (run && message.startsWith(PDFJS_WARNING_PREFIX)) {

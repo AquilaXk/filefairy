@@ -11,6 +11,9 @@ import {
 import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { ConversionFailedError, EngineUnavailableError, PayloadLimitError, SERVER_FAULT_STATUS } from '../types';
 import type { ChromaSubsampling } from './image-encoder-defaults';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/jpegli-cli');
 
 /**
  * JPEG written by `cjpegli`, the command-line encoder of jpegli (the libjpeg-compatible encoder of the JPEG XL project, BSD-3-Clause), run
@@ -119,7 +122,7 @@ const reportedUnusable = new Set<string>();
 function reportOnce(key: string, message: string): void {
   if (reportedUnusable.has(key)) return;
   reportedUnusable.add(key);
-  console.warn(`[jpegli] ${message}`);
+  log.warn(`[jpegli] ${message}`);
 }
 
 /**
@@ -149,7 +152,7 @@ async function probeHelp(cjpegli: string, key: string, state: ProbeState, timeou
   } catch (err) {
     rethrowSandboxUnavailable(err);
     state.failedAt = Date.now();
-    console.warn(`[jpegli] ${cjpegli} could not print its help; the image library encodes JPEG and the tool is asked again in ${CJPEGLI_PROBE_RETRY_MS / 1000} s`);
+    log.warn(`[jpegli] ${cjpegli} could not print its help; the image library encodes JPEG and the tool is asked again in ${CJPEGLI_PROBE_RETRY_MS / 1000} s`);
     return false;
   } finally {
     state.pending = undefined;
@@ -224,7 +227,7 @@ function describeFailure(err: unknown, timeoutMs: number): Error {
     if (err.exitCode === NOT_EXECUTABLE_STATUS || err.exitCode === NOT_FOUND_STATUS) {
       return new EngineUnavailableError('cjpegli', 'the executable cannot be started');
     }
-    console.warn(`[jpegli] cjpegli failed with status ${String(err.exitCode)}: ${err.stderr.replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, CJPEGLI_DIAGNOSTIC_LOGGED_CHARS)}`);
+    log.warn(`[jpegli] cjpegli failed with status ${String(err.exitCode)}: ${err.stderr.replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, CJPEGLI_DIAGNOSTIC_LOGGED_CHARS)}`);
     const message = 'Cannot encode the image as .jpg (the JPEG encoder failed on the picture)';
     return err.signal === null && REFUSAL_DIAGNOSTIC.test(err.stderr) ? new JpegliEncoderFailedError(message) : new JpegliEncoderFaultError(message);
   }

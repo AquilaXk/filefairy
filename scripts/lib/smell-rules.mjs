@@ -12,11 +12,15 @@ export const SMELL_RULES = {
   'max-depth': ['error', 5],
   'max-params': ['error', 6],
   'no-nested-ternary': 'error',
+  'no-console': 'error',
   '@typescript-eslint/no-explicit-any': 'error',
 };
 
 /** Code copied unmodified from another project (PROVENANCE.md next to it): the upstream's structure is not ours to ratchet. */
 export const VENDORED_CODE_PATTERNS = ['src/**/vendor/**'];
+
+/** Explicit non-server browser console sink (policy #141) exempt from `no-console`. */
+export const CONSOLE_ALLOWED_PATTERNS = ['src/lib/browser-failure.ts'];
 
 /**
  * Downgrades each smell rule severity from `'error'` to `'warn'` so `eslint.config.mjs` surfaces grandfathered

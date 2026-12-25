@@ -1,4 +1,7 @@
 import { SEALED_PREFIX, SecretSealError, sealJobSecret, unsealJobSecret } from './job-secret-seal';
+import { createLogger } from '../logger';
+
+const log = createLogger('security/sealed-webhook-secret');
 
 /**
  * The signing secret of a webhook travels through the queues and the graph state sealed, like the passwords of a job: the stored
@@ -27,7 +30,7 @@ export function openWebhookSecretOrLog(stored: string | undefined, boundTo: stri
     return openWebhookSecret(stored, boundTo);
   } catch (err) {
     if (!(err instanceof SecretSealError)) throw err;
-    console.error(`[WebhookSecret] The webhook secret of ${owner} could not be opened (${err.code}); no delivery is signed for it.`);
+    log.error(`[WebhookSecret] The webhook secret of ${owner} could not be opened (${err.code}); no delivery is signed for it.`);
     return undefined;
   }
 }

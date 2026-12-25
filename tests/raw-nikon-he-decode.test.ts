@@ -13,6 +13,7 @@ import { buildNef } from './helpers/nef-builder';
 import { withBinaryAt, withMissingBinary } from './helpers/native-tools';
 import { rawSamplePath, skipUnless, skipWithoutRawSamples, skipWithoutTools } from './helpers/strict-skip';
 import { runWithoutFileConfinement } from './helpers/unconfined-files';
+import { spyOnServerLog } from './helpers/log-capture';
 
 // The stand-in programs of this suite write their records outside the job directory, which the file confinement refuses (policy 248).
 runWithoutFileConfinement();
@@ -154,13 +155,13 @@ describe('which dcraw_emu develops a NEF', () => {
 
   it("refuses a High Efficiency NEF where the pinned build is not installed, and logs the distribution build's own words", async () => {
     const { refusing } = await setup();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     const error = await withMissingBinary('DCRAW_EMU_HE_PATH', () =>
       withBinaryAt('DCRAW_EMU_PATH', refusing, () => dispatchConversion(buildNef({ tag: 0x51, value: HE_COMPRESSION }), 'nef', 'png', {}, 'z-f.nef').catch((caught: unknown) => caught))
     );
     expect(error).toBeInstanceOf(RawDecodeError);
     expect((error as RawDecodeError).message).toBe('Native RAW decoder reported a problem with the .nef file.');
-    expect(warn.mock.calls.some(([entry]) => /data corrupted at 4275203/.test(String(entry)))).toBe(true);
+    expect(warn.mock.calls.some((entry) => /data corrupted at 4275203/.test(JSON.stringify(entry)))).toBe(true);
     warn.mockRestore();
   });
 });

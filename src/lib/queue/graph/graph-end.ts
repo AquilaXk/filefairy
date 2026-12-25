@@ -12,6 +12,9 @@ import { formatOfFilename, recordGraphOutputsInHistory } from './graph-history';
 import { releaseInputHolds } from './input-cleanup';
 import type { GraphExecutionState } from './scheduler-types';
 import { graphWebhookPayload } from './graph-webhook';
+import { createLogger } from '../../logger';
+
+const log = createLogger('queue/graph/graph-end');
 
 /** How a graph ended: completed, failed for a reason, or cancelled. */
 export type GraphOutcome = { status: 'completed' } | { status: 'failed'; error: string } | { status: 'cancelled' };
@@ -30,7 +33,7 @@ async function removeGraphFiles(graphId: string, inputKeys: readonly string[], p
     await releaseInputHolds(graphId, inputKeys);
     await removeIntermediateFiles(graphId, purgeResults);
   } catch (err) {
-    console.error(`[GraphScheduler] The files of graph ${graphId} could not be removed:`, err);
+    log.error(`[GraphScheduler] The files of graph ${graphId} could not be removed:`, { error: err });
   }
 }
 
@@ -155,7 +158,7 @@ async function endGraphReservation(
         end.kind === 'rollback'
           ? await redisKeyStore.rollbackQuota(reservationId)
           : (await redisKeyStore.settleQuota(reservationId, end.units, { note: chargeNote })).success;
-      if (!ended) console.error(`[GraphScheduler] Reservation ${reservationId} of graph ${graphId} was not ${action}: the key store holds no such reservation.`);
+      if (!ended) log.error(`[GraphScheduler] Reservation ${reservationId} of graph ${graphId} was not ${action}: the key store holds no such reservation.`);
       return;
     } catch (err) {
       lastErr = err;
@@ -164,7 +167,7 @@ async function endGraphReservation(
       }
     }
   }
-  console.error(`[GraphScheduler] Reservation ${reservationId} of graph ${graphId} could not be ${action}:`, lastErr);
+  log.error(`[GraphScheduler] Reservation ${reservationId} of graph ${graphId} could not be ${action}:`, { error: lastErr });
 }
 
 /** What `step` answers, or undefined once its failure is logged: the graph ended, and nothing tries the step again. */
@@ -172,7 +175,7 @@ async function orLogged<T>(graphId: string, failure: string, step: () => Promise
   try {
     return await step();
   } catch (err) {
-    console.error(`[GraphScheduler] Graph ${graphId} ended, but ${failure}:`, err);
+    log.error(`[GraphScheduler] Graph ${graphId} ended, but ${failure}:`, { error: err });
     return undefined;
   }
 }
@@ -219,11 +222,11 @@ async function readEndedState(graph: EndedGraph): Promise<GraphExecutionState | 
   for (let read = 1; read <= ENDED_STATE_READS; read++) {
     try {
       const state = await graph.readState();
-      if (!state) console.error(`[GraphScheduler] Graph ${graph.graphId} ended, but its state is gone, so its webhook was not told.`);
+      if (!state) log.error(`[GraphScheduler] Graph ${graph.graphId} ended, but its state is gone, so its webhook was not told.`);
       return state;
     } catch (err) {
       const outcome = read < ENDED_STATE_READS ? 'it is read again' : 'its webhook was not told';
-      console.error(`[GraphScheduler] Graph ${graph.graphId} ended, but its state could not be read, so ${outcome}:`, err);
+      log.error(`[GraphScheduler] Graph ${graph.graphId} ended, but its state could not be read, so ${outcome}:`, { error: err });
     }
   }
   return undefined;

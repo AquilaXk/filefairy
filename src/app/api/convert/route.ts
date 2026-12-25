@@ -316,6 +316,76 @@ async function openLargeConvertStream(
   return null;
 }
 
+function normalizeAndValidatePages(options: ConversionOptions, trace: ConversionTrace): NextResponse | undefined {
+  if (!options.pages && options.page) {
+    options.pages = String(options.page);
+  }
+  if (!options.pages) return undefined;
+  try {
+    validatePageRangeSyntax(options.pages);
+    return undefined;
+  } catch (err: unknown) {
+    trace.cause = err;
+    return refusal(422, refusalCodeOf(err), err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function buildAndCommitConvertResponse(params: {
+  result: SyncRouteConversionResult;
+  unit: ReservedUnit;
+  detectedDef: FormatDefinition;
+  targetId: string;
+  base: number;
+  startTime: number;
+  conversionStartedAt: number;
+  trace: ConversionTrace;
+  lockLostSignal?: AbortSignal;
+}): Promise<NextResponse> {
+  const { result, unit, detectedDef, targetId, base, startTime, conversionStartedAt, trace, lockLostSignal } = params;
+  let openedStream: { source: Readable; onCleanup: () => Promise<void> } | null = null;
+  try {
+    assertIdempotencyLockHeld(lockLostSignal);
+
+    const responseHeaders: Record<string, string> = {
+      'Content-Type': result.mimeType,
+      ...DOWNLOAD_SECURITY_HEADERS,
+      'Content-Disposition': attachmentContentDisposition(result.filename),
+      'X-Conversion-Time-Ms': (Date.now() - startTime).toString(),
+      ...frameMetadataHeaders(result),
+      ...droppedStreamsHeaders(result),
+      ...conversionWarningsHeaders(result),
+    };
+
+    // Past the conversion every error is a fault of the server, whatever its words say. The answer is built before the unit is
+    // committed, so an answer that cannot be built is not charged.
+    openedStream = await openLargeConvertStream(result);
+    const answer = openedStream
+      ? createStreamedBinaryResponse({
+          source: openedStream.source,
+          size: result.size,
+          headers: responseHeaders,
+          onCleanup: openedStream.onCleanup,
+        })
+      : new NextResponse(bufferToBodyInit(result.buffer), {
+          status: 200,
+          headers: {
+            ...responseHeaders,
+            'Content-Length': result.size.toString(),
+          },
+        });
+    await unit.commit({ from: detectedDef.id, to: targetId, base, processingMs: Date.now() - conversionStartedAt, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
+    return answer;
+  } catch (err) {
+    if (openedStream) {
+      if (!openedStream.source.destroyed) openedStream.source.destroy();
+      await openedStream.onCleanup();
+    } else {
+      await cleanupTransientSyncOutput(result);
+    }
+    throw err;
+  }
+}
+
 /** Converts the file of an authenticated request whose unit is reserved; the unit is charged only once the conversion succeeded. */
 async function convertFile(
   req: NextRequest,
@@ -384,17 +454,8 @@ async function convertFile(
     const inboundFilename = sanitizeNodeOutputFilename(file.name, 'upload');
     trace.keepPrivate(inboundFilename, options);
 
-    if (!options.pages && options.page) {
-      options.pages = String(options.page);
-    }
-    if (options.pages) {
-      try {
-        validatePageRangeSyntax(options.pages);
-      } catch (err: unknown) {
-        trace.cause = err;
-        return refusal(422, refusalCodeOf(err), err instanceof Error ? err.message : String(err));
-      }
-    }
+    const pageRefusal = normalizeAndValidatePages(options, trace);
+    if (pageRefusal) return pageRefusal;
 
     const arrayBuffer = await file.arrayBuffer();
     const inputBuffer = Buffer.from(arrayBuffer);
@@ -440,48 +501,17 @@ async function convertFile(
       return conversionErrorResponse(error, instanceUri);
     }
 
-    let openedStream: { source: Readable; onCleanup: () => Promise<void> } | null = null;
-    try {
-      assertIdempotencyLockHeld(lockLostSignal);
-
-      const responseHeaders: Record<string, string> = {
-        'Content-Type': result.mimeType,
-        ...DOWNLOAD_SECURITY_HEADERS,
-        'Content-Disposition': attachmentContentDisposition(result.filename),
-        'X-Conversion-Time-Ms': (Date.now() - startTime).toString(),
-        ...frameMetadataHeaders(result),
-        ...droppedStreamsHeaders(result),
-        ...conversionWarningsHeaders(result),
-      };
-
-      // Past the conversion every error is a fault of the server, whatever its words say. The answer is built before the unit is
-      // committed, so an answer that cannot be built is not charged.
-      openedStream = await openLargeConvertStream(result);
-      const answer = openedStream
-        ? createStreamedBinaryResponse({
-            source: openedStream.source,
-            size: result.size,
-            headers: responseHeaders,
-            onCleanup: openedStream.onCleanup,
-          })
-        : new NextResponse(bufferToBodyInit(result.buffer), {
-            status: 200,
-            headers: {
-              ...responseHeaders,
-              'Content-Length': result.size.toString(),
-            },
-          });
-      await unit.commit({ from: detectedDef.id, to: targetId, base, processingMs: Date.now() - conversionStartedAt, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
-      return answer;
-    } catch (err) {
-      if (openedStream) {
-        if (!openedStream.source.destroyed) openedStream.source.destroy();
-        await openedStream.onCleanup();
-      } else {
-        await cleanupTransientSyncOutput(result);
-      }
-      throw err;
-    }
+    return await buildAndCommitConvertResponse({
+      result,
+      unit,
+      detectedDef,
+      targetId,
+      base,
+      startTime,
+      conversionStartedAt,
+      trace,
+      lockLostSignal,
+    });
   } catch (error: unknown) {
     trace.cause = error;
     return outerConvertErrorResponse(error, instanceUri);

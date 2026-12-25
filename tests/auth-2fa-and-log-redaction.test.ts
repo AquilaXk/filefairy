@@ -42,6 +42,7 @@ import { SMALL_REQUEST_BODY_MAX_BYTES } from '../src/lib/api/request-body-limit'
 import { JSON_BODY_MAX_OPENERS } from '../src/lib/api/json-body-bounds';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { parseConfig, ConfigurationError } from '../src/lib/config';
+import { captureServerLogs } from './helpers/log-capture';
 import { TERMS_VERSION } from '../src/lib/legal/documents';
 import { presetStore } from '../src/lib/presets';
 import { formatSafeLogError } from '../src/lib/security/redact';
@@ -562,7 +563,7 @@ describe('P1-5: formatSafeLogError and route log redaction', () => {
   it('logs redacted strings rather than raw Error objects on unexpected route failures', async () => {
     const user = await createUser({ name: 'PresetLogUser' });
     const key = await redisKeyStore.generateApiKey(user.id, 'log test', { scopes: ['convert:read'] });
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     const leakyErr = Object.assign(new Error('Store failed for Bearer secret_tok_999'), {
       headers: { Authorization: 'Bearer raw_prop_secret' },
     });
@@ -574,14 +575,13 @@ describe('P1-5: formatSafeLogError and route log redaction', () => {
       })
     );
     expect(res.status).toBe(500);
-    expect(spy).toHaveBeenCalledTimes(1);
-    const [, logged] = spy.mock.calls[0] as [string, unknown];
-    expect(typeof logged).toBe('string');
-    expect(String(logged)).not.toContain('secret_tok_999');
-    expect(String(logged)).not.toContain('raw_prop_secret');
+    expect(logs.byLevel('error')).toHaveLength(1);
+    expect(typeof logs.byLevel('error')[0].error).toBe('string');
+    expect(logs.serialized('error').join('\n')).not.toContain('secret_tok_999');
+    expect(logs.serialized('error').join('\n')).not.toContain('raw_prop_secret');
 
     // Also check /api/auth/google/url redacts unexpected errors.
-    spy.mockClear();
+    logs.clear();
     vi.stubEnv('GOOGLE_CLIENT_ID', 'cid');
     vi.stubEnv('GOOGLE_CLIENT_SECRET', 'csec');
     vi.spyOn(crypto, 'randomBytes').mockImplementationOnce(() => {
@@ -589,9 +589,10 @@ describe('P1-5: formatSafeLogError and route log redaction', () => {
     });
     const urlRes = await googleUrl(new NextRequest('http://localhost/api/auth/google/url'));
     expect(urlRes.status).toBe(500);
-    expect(spy).toHaveBeenCalledTimes(1);
-    expect(typeof spy.mock.calls[0][1]).toBe('string');
-    expect(String(spy.mock.calls[0][1])).not.toContain('supersecret');
+    expect(logs.byLevel('error')).toHaveLength(1);
+    expect(typeof logs.byLevel('error')[0].error).toBe('string');
+    expect(logs.serialized('error').join('\n')).not.toContain('supersecret');
+    logs.restore();
   });
 });
 
@@ -631,7 +632,7 @@ describe('P2: Storage credentials body bounds, RFC 9457 delete 500, and Google O
   it('returns RFC 9457 500 problem+json and logs safely when DELETE /api/v1/storage/credentials/[id] hits an unexpected error', async () => {
     const user = await createUser({ name: 'CredDeleteUser' });
     const key = await redisKeyStore.generateApiKey(user.id, 'cred del key', { scopes: ['convert:write'] });
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     vi.spyOn(credentialsVault, 'delete').mockRejectedValueOnce(new Error('unexpected vault failure password=secret_pw'));
 
     const res = await deleteCredential(
@@ -647,9 +648,10 @@ describe('P2: Storage credentials body bounds, RFC 9457 delete 500, and Google O
     expect(body.status).toBe(500);
     expect(body.detail).toBe('Failed to delete credentials.');
     expect(JSON.stringify(body)).not.toContain('secret_pw');
-    expect(spy).toHaveBeenCalledTimes(1);
-    expect(typeof spy.mock.calls[0][1]).toBe('string');
-    expect(String(spy.mock.calls[0][1])).not.toContain('secret_pw');
+    expect(logs.byLevel('error')).toHaveLength(1);
+    expect(typeof logs.byLevel('error')[0].error).toBe('string');
+    expect(logs.serialized('error').join('\n')).not.toContain('secret_pw');
+    logs.restore();
   });
 
   it('enforces mutual requires between GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in parseConfig', () => {

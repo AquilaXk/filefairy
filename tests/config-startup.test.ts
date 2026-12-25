@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { captureServerLogs } from './helpers/log-capture';
 
 /**
  * Start-up validation, observed from outside the process. The oracles are the exit code and the streams of a
@@ -65,9 +66,20 @@ function runEntry(entry: string, args: readonly string[], env: Readonly<Record<s
   return { status: result.status, signal: result.signal, stdout: result.stdout, stderr: result.stderr };
 }
 
-/** The `- NAME: rule` lines of the ConfigurationError message in `stderr`. */
+/** The `- NAME: rule` lines of the ConfigurationError message in `stderr` (plain or structured JSON `msg`). */
 function reportedFailures(stderr: string): Array<{ variable: string; rule: string }> {
-  return [...stderr.matchAll(/^ {2}- ([A-Z][A-Z0-9_]*): (.+)$/gm)].map((match) => ({ variable: match[1], rule: match[2] }));
+  const expanded = stderr
+    .split('\n')
+    .map((line) => {
+      try {
+        const parsed = JSON.parse(line) as { msg?: unknown };
+        return typeof parsed.msg === 'string' ? parsed.msg : line;
+      } catch {
+        return line;
+      }
+    })
+    .join('\n');
+  return [...expanded.matchAll(/^ {2}- ([A-Z][A-Z0-9_]*): (.+)$/gm)].map((match) => ({ variable: match[1], rule: match[2] }));
 }
 
 function expectStartupRefused(result: SpawnResult, variable: string, leakedValue: string): void {
@@ -248,10 +260,7 @@ describe('web start-up hook', () => {
       exitCodes.push(code ?? 0);
       throw new Error('process.exit called');
     }) as never);
-    const logged: string[] = [];
-    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-      logged.push(args.join(' '));
-    });
+    const logs = captureServerLogs();
     const { register } = await import('../src/instrumentation');
     let error: unknown;
     try {
@@ -259,7 +268,9 @@ describe('web start-up hook', () => {
     } catch (caught) {
       error = caught;
     }
-    return { exitCodes, logged: logged.join('\n'), error };
+    const logged = logs.serialized('error').join('\n');
+    logs.restore();
+    return { exitCodes, logged, error };
   }
 
   it('exits with status 1 and reports the variable and rule, not the value', async () => {

@@ -15,6 +15,7 @@ import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import type { User } from '../src/lib/auth/types';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 import { TERMS_VERSION } from '../src/lib/legal/documents';
+import { spyOnServerLog } from './helpers/log-capture';
 
 describe('Security: Webhook secret enforcement', () => {
   let testUser: User;
@@ -225,7 +226,7 @@ describe('Security: Webhook secret enforcement', () => {
     }
     const webhookTargetUrl = `http://127.0.0.1:${address.port}/webhook`;
 
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnSpy = spyOnServerLog('warn');
     const queueName = `test-secretless-queue-${Date.now()}`;
     const testQueue = new Queue<ConversionJobData, ConversionJobResult>(queueName);
     const testWorker = new Worker<ConversionJobData, ConversionJobResult>(

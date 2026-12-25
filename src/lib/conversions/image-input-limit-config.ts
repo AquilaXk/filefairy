@@ -1,6 +1,9 @@
 import { currentEnv, type EnvRecord } from '../config/env-parse';
 import { ConversionFailedError } from '../types';
 import type { ConversionRefusalCode } from '../refusal-codes';
+import { createEdgeLogger } from '../logger-core';
+
+const log = createEdgeLogger('conversions/image-input-limit-config');
 
 /** Environment variable that overrides the default input pixel limit (a whole number of pixels). */
 export const MAX_INPUT_PIXELS_ENV = 'EASYCONVERT_MAX_INPUT_PIXELS';
@@ -49,9 +52,7 @@ function parseOverride(raw: string): number {
   const text = raw.trim();
   const value = DECIMAL_PIXEL_COUNT.test(text) ? Number(text) : 0;
   if (value >= 1) return Math.min(value, MAX_INPUT_PIXELS_CEILING);
-  console.warn(
-    `${MAX_INPUT_PIXELS_ENV}=${JSON.stringify(raw)} is not a positive whole number of pixels; using the default of ${DEFAULT_MAX_INPUT_PIXELS} pixels.`
-  );
+  log.warn(`${MAX_INPUT_PIXELS_ENV}=${JSON.stringify(raw)} is not a positive whole number of pixels; using the default of ${DEFAULT_MAX_INPUT_PIXELS} pixels.`);
   return DEFAULT_MAX_INPUT_PIXELS;
 }
 

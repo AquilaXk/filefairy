@@ -6,6 +6,9 @@ import { Semaphore } from '../workers/semaphore';
 import { JOB_DEADLINE_CEILING_MS } from '../config/schema';
 import { NotARegularFileError } from './errors';
 import { resolveLocalStagingDir, resolveStorageDriver } from './storage-config';
+import { createLogger } from '../logger';
+
+const log = createLogger('storage/temp-file');
 
 /**
  * The temporary files of the local driver and what is left of them after a process stops: every file is written
@@ -149,7 +152,7 @@ export async function keepTouched(filePath: string): Promise<() => void> {
   const touch = async (): Promise<void> => {
     const now = new Date();
     await fs.promises.utimes(filePath, now, now).catch((error: unknown) => {
-      console.warn(`Could not touch the temporary file "${filePath}"; a sweep may take it for abandoned an hour after its last write:`, error);
+      log.warn(`Could not touch the temporary file "${filePath}"; a sweep may take it for abandoned an hour after its last write:`, { error: error });
     });
   };
   await touch();
@@ -203,7 +206,7 @@ async function removeMovedSource(sourcePath: string, finalPath: string): Promise
   try {
     await fs.promises.rm(sourcePath, { force: true });
   } catch (error) {
-    console.warn(`Could not remove "${sourcePath}" after storing it at "${finalPath}"`, error);
+    log.warn(`Could not remove "${sourcePath}" after storing it at "${finalPath}"`, { error: error });
   }
 }
 
@@ -271,7 +274,7 @@ export async function removeLeftover(target: string): Promise<boolean> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
     if (!reportedRemovalFailures.has(target)) {
       reportedRemovalFailures.add(target);
-      console.warn(`Could not remove the leftover "${target}"; every sweep tries again:`, error);
+      log.warn(`Could not remove the leftover "${target}"; every sweep tries again:`, { error: error });
     }
     return false;
   }

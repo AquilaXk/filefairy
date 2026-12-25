@@ -1,5 +1,8 @@
 import type { ViewerSessionSeed } from '@/lib/viewer-plan';
 import { sessionTokenFromCookieHeader } from './session-cookie';
+import { createLogger } from '../logger';
+
+const log = createLogger('auth/viewer-session');
 
 /**
  * The viewer of a page request, read on the server from the request's Cookie header so the first paint carries the right
@@ -21,7 +24,7 @@ export async function readViewerSessionFromCookieHeader(
       known: true,
     };
   } catch (error) {
-    console.error('[layout] Reading the session on the server failed', error);
+    log.error('[layout] Reading the session on the server failed', { error: error });
     return { user: null, paidPlansOnSale: false, known: false };
   }
 }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs, type CapturedLogs } from './helpers/log-capture';
 import { NextRequest } from 'next/server';
 
 vi.mock('@/lib/conversions/dispatch', async (importOriginal) => {
@@ -88,26 +89,22 @@ const ROUTES = [
   },
 ] as const;
 
-type ConsoleSpy = { mock: { calls: unknown[][] }; mockRestore(): void };
-let warn: ConsoleSpy;
-let error: ConsoleSpy;
+let logs: CapturedLogs;
 
 /** The outcome lines of `prefix`, as `kind` (refusal or failure) and the parsed JSON. */
 function outcomeLines(prefix: string): { kind: string; outcome: { status: number; code?: string; error?: { class: string } } }[] {
-  return [...warn.mock.calls, ...error.mock.calls]
-    .map((call) => String(call[0]))
-    .filter((line) => line.startsWith(`${prefix} `))
-    .map((line) => {
-      const [, kind, json] = /^\S+ (\w+) (.*)$/s.exec(line) ?? [];
-      return { kind, outcome: JSON.parse(json) };
+  return [...logs.byLevel('warn'), ...logs.byLevel('error')]
+    .filter((rec) => rec.msg.startsWith(`${prefix} `))
+    .map((rec) => {
+      const kind = typeof rec.outcome === 'string' ? rec.outcome : rec.msg.slice(prefix.length + 1);
+      return { kind, outcome: rec as unknown as { status: number; code?: string; error?: { class: string } } };
     });
 }
 
 beforeEach(() => {
   vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
   redisKeyStore.resetStore();
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  logs = captureServerLogs();
 });
 
 afterEach(() => {
@@ -179,7 +176,7 @@ describe.each(ROUTES)('$name', (route) => {
     const res = await send('this is not multipart', { 'content-type': 'multipart/form-data; boundary=xx' });
 
     expect(res.status).toBe(HTTP_BAD_REQUEST);
-    expect(error.mock.calls).toHaveLength(0);
+    expect(logs.byLevel('error')).toHaveLength(0);
   });
 
   it('answers a client that went away while the body was read with 499', async () => {

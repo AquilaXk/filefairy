@@ -17,6 +17,9 @@ import { isUploadIdShape } from '@/lib/storage/upload-id';
 import { assertNotSpoofedObject } from '@/lib/security/file-guard';
 import { formatSafeLogError } from '@/lib/security/redact';
 import { UNKNOWN_FORMAT_PROBLEM_TYPE, UnknownDeclaredFormatError, resolveDeclaredFormat } from '@/lib/storage/declared-format';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/uploads/direct/complete');
 
 export const dynamic = 'force-dynamic';
 
@@ -90,7 +93,7 @@ async function recallCompletedDirectUpload(
   try {
     completion = await recallUploadCompletion(uploadId);
   } catch (error) {
-    console.error('[v1/uploads/direct/complete] Could not read the receipt of a completed upload:', formatSafeLogError(error));
+    log.error('[v1/uploads/direct/complete] Could not read the receipt of a completed upload:', { error: formatSafeLogError(error) });
     return uploadUnavailableResponse(instanceUri);
   }
   if (!completion || completion.ownerUserId !== userId) return null;
@@ -100,7 +103,7 @@ async function recallCompletedDirectUpload(
     if (error instanceof StorageNotFoundError) return null;
     const mapped = storageErrorResponse(error, instanceUri);
     if (mapped) return mapped;
-    console.error('[v1/uploads/direct/complete] Could not verify the completed upload object:', formatSafeLogError(error));
+    log.error('[v1/uploads/direct/complete] Could not verify the completed upload object:', { error: formatSafeLogError(error) });
     return uploadUnavailableResponse(instanceUri);
   }
   if (completion.partsDigest !== digestOfPartList(parts)) {
@@ -290,7 +293,7 @@ async function finishDirectUploadCompletion(
     partsDigest: digestOfPartList(parts),
     result: completedObject,
   }).catch((err: unknown) => {
-    console.warn('[v1/uploads/direct/complete] Could not keep completion receipt; retries rely on Idempotency-Key:', formatSafeLogError(err));
+    log.warn('[v1/uploads/direct/complete] Could not keep completion receipt; retries rely on Idempotency-Key:', { error: formatSafeLogError(err) });
   });
 
   return directCompleteJsonResponse(completedObject);

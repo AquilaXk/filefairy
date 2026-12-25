@@ -16,6 +16,9 @@ import {
   StoredResponse,
 } from './idempotency';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
+import { createLogger } from '../logger';
+
+const log = createLogger('api/with-idempotency');
 
 export const IDEMPOTENCY_KEY_REUSED_PROBLEM_TYPE = `${PROBLEM_TYPE_BASE}idempotency-key-reused`;
 export const IDEMPOTENCY_KEY_IN_FLIGHT_PROBLEM_TYPE = `${PROBLEM_TYPE_BASE}idempotency-key-in-flight`;
@@ -608,16 +611,14 @@ async function recordAnswer(context: IdempotencyContext, res: Response, instance
     try {
       const recorded = await context.complete(res);
       if (recorded) return true;
-      console.warn(
-        `[idempotency] Refused to record the answer of ${instanceUri}: lock was lost or the key was superseded.`
-      );
+      log.warn(`[idempotency] Refused to record the answer of ${instanceUri}: lock was lost or the key was superseded.`);
       return false;
     } catch (error) {
       lastError = error;
       if (attempt < RECORD_ATTEMPTS) await delay(RECORD_RETRY_DELAY_MS * attempt);
     }
   }
-  console.warn(`[idempotency] Could not record the answer of ${instanceUri}; the answer is returned without a replay:`, lastError);
+  log.warn(`[idempotency] Could not record the answer of ${instanceUri}; the answer is returned without a replay:`, { error: lastError });
   return false;
 }
 
@@ -627,6 +628,6 @@ async function settleLock(context: IdempotencyContext, how: AfterFailedRecord, i
     await (how === 'release' ? context.abort() : context.keepLock());
   } catch (error) {
     const outcome = how === 'release' ? 'release the idempotency key' : 'mark the idempotency key as kept';
-    console.warn(`[idempotency] Could not ${outcome} of ${instanceUri}; it ends when its lock expires:`, error);
+    log.warn(`[idempotency] Could not ${outcome} of ${instanceUri}; it ends when its lock expires:`, { error: error });
   }
 }

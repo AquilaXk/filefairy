@@ -26,6 +26,7 @@ import { SecretSealError, unsealJobSecret } from '../../src/lib/security/job-sec
 import { gzipRemote } from './gzip-remote';
 import { spendImportBytes } from './import-budget';
 import { sealGraph } from '../../src/lib/queue/graph/node-jobs';
+import { captureServerLogs } from './log-capture';
 
 /**
  * What a queued graph is charged, run through real queue workers with the lifecycle listeners attached, as the worker
@@ -700,7 +701,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
   it('settles an API-submitted graph with its request id and API key in the charge history and billing log', async () => {
     const account = await apiAccount();
     startWorker();
-    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     try {
       const submitted = await submitGraph(account.authorization, await importConvertExport());
       expect(submitted.status, await submitted.clone().text()).toBe(202);
@@ -719,9 +720,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
       expect(state.apiKeyId).toBe(account.keyId);
 
       const chargedLines = () =>
-        info.mock.calls
-          .map(([line]) => String(line))
-          .filter((line) => line.startsWith('[billing] charged '));
+        logs.byLevel('info').filter((rec) => rec.component === 'billing' && rec.event === 'billing-charged');
       await vi.waitFor(
         async () => {
           const history = await redisKeyStore.chargeHistory(account.userId);
@@ -738,7 +737,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
           });
           const lines = chargedLines();
           expect(lines).toHaveLength(1);
-          expect(JSON.parse(lines[0]!.slice('[billing] charged '.length))).toMatchObject({
+          expect(lines[0]).toMatchObject({
             requestId: state.requestId,
             ownerUserId: account.userId,
             apiKeyId: account.keyId,
@@ -752,7 +751,7 @@ export function itChargesAGraphOnlyThroughItsScheduler(track: (userId: string) =
       );
       expect(await redisKeyStore.getQuotaUsage(account.userId)).toMatchObject({ usedToday: 1 });
     } finally {
-      info.mockRestore();
+      logs.restore();
     }
   }, GRAPH_TIMEOUT_MS + 10_000);
 

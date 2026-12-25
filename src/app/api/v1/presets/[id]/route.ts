@@ -10,6 +10,9 @@ import {
   presetStore,
   validatePresetUpdateInput,
 } from '@/lib/presets';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/presets/[id]');
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +20,7 @@ function handlePresetStoreError(err: unknown, instanceUri: string): NextResponse
   if (err instanceof PresetStoreUnavailableError) {
     return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
   }
-  console.error('[v1/presets/[id]]', formatSafeLogError(err));
+  log.error('[v1/presets/[id]]', { error: formatSafeLogError(err) });
   return createProblemDetailsResponse(500, 'Failed to process preset request.', instanceUri, 'Internal Server Error');
 }
 

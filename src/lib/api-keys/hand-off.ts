@@ -3,6 +3,9 @@ import { RESERVATION_LEASE } from './reservation-ledger';
 import { QueueUnavailableError } from '../types';
 import type { ConversionCharge } from './conversion-charge';
 import type { QuotaExtension } from './reservation-ledger';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/hand-off');
 
 /**
  * How a request hands its reserved conversion units to queued work (docs/policy-decisions.md, entry 15). The queue layer
@@ -78,7 +81,7 @@ export async function renewLease(reservationId: string, leaseMs: number): Promis
   try {
     return await redisKeyStore.renewReservation(reservationId, leaseMs);
   } catch (err) {
-    console.error(`[Reservation] The lease of reservation ${reservationId} could not be renewed:`, err);
+    log.error(`[Reservation] The lease of reservation ${reservationId} could not be renewed:`, { error: err });
     throw new QueueUnavailableError(RESERVATION_ENGINE, `the lease of reservation ${reservationId} could not be renewed`);
   }
 }
@@ -95,7 +98,7 @@ export async function leaseToHandedOffWork(reservationId: string): Promise<void>
   for (let attempt = 1; attempt <= HANDED_OFF_RENEWAL_ATTEMPTS; attempt++) {
     const renewed = await renewLease(reservationId, RESERVATION_LEASE.handedOffMs).catch(() => undefined);
     if (renewed === undefined) continue;
-    if (!renewed) console.warn(`[Reservation] No live lease to renew for ${reservationId}.`);
+    if (!renewed) log.warn(`[Reservation] No live lease to renew for ${reservationId}.`);
     return;
   }
 }

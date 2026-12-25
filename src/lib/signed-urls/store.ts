@@ -4,6 +4,9 @@ import { decryptSecret, encryptSecret, SecretEncryptionKeyMissingError } from '.
 import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole } from '../redis/client-factory';
 import { deleteKeysClusterSafe, isClusterRedis } from '../redis/cluster-ops';
 import { readyGatedRedis } from '../redis/when-ready';
+import { createLogger } from '../logger';
+
+const log = createLogger('signed-urls/store');
 
 export const MAX_SIGNED_URL_BASES_PER_ACCOUNT = 20;
 export const SIGNED_URL_ID_PATTERN = /^su_[a-f0-9]{32}$/;
@@ -123,7 +126,7 @@ export class SignedUrlStoreError extends Error {
 }
 
 function failClosed(step: string, err: unknown): never {
-  console.error(`[SignedUrlStore] Redis ${step} failed; refusing to answer from memory:`, err);
+  log.error(`[SignedUrlStore] Redis ${step} failed; refusing to answer from memory:`, { error: err });
   throw new SignedUrlStoreError();
 }
 

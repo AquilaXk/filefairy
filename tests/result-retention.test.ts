@@ -59,6 +59,7 @@ import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 import { userStore } from '../src/lib/auth/user-store';
 import { createSessionToken } from '../src/lib/auth/session';
 import type { User } from '../src/lib/auth/types';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const BASE_URL = 'http://localhost:3000';
 const SECOND_MS = 1000;
@@ -387,8 +388,8 @@ describe('delete on delivery through the download route and the sweep', () => {
     const downloadUrl = `/api/storage/file/${encodeURIComponent(key)}`;
     await redisKeyStore.recordUserFile({ userId: user.id, fileName: 'result.bin', fromFormat: 'csv', toFormat: 'json', size: 10, downloadUrl, storageKey: key });
     setRetentionLedger(unreachableLedger());
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
+    spyOnServerLog('error');
 
     const res = await download(key, asUser(user));
     expect(res.status).toBe(200);
@@ -421,7 +422,7 @@ describe('delete on delivery through the download route and the sweep', () => {
     vi.spyOn(storageProvider, 'deleteObject').mockImplementation(() => {
       throw new Error('storage unreachable');
     });
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
 
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + POLICY.deliveredGraceMs + SECOND_MS);
@@ -573,7 +574,7 @@ describe('the file ledger shared by the web server and the workers', () => {
         return storage.deleteObject(key);
       },
     };
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     const due = Date.now() + POLICY.undeliveredTtlMs + SECOND_MS;
 
     expect(await sweepRetention(failing, due)).toBe(1);
@@ -594,7 +595,7 @@ describe('the file ledger shared by the web server and the workers', () => {
       calls++;
       return calls === 2 || calls === 3 ? Promise.reject(new Error('ledger busy')) : realUpdate(target, change);
     });
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     const refusing = { deleteObject: async () => Promise.reject(new Error('object store refused')) };
     const due = Date.now() + POLICY.undeliveredTtlMs + SECOND_MS;
 
@@ -617,13 +618,13 @@ describe('the file ledger shared by the web server and the workers', () => {
       calls++;
       return calls === 1 ? realUpdate(target, change) : Promise.reject(new Error('ledger down'));
     });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     const refusing = { deleteObject: async () => Promise.reject(new Error('object store refused')) };
 
     await expect(deleteResult(refusing, key, Date.now() + POLICY.undeliveredTtlMs + SECOND_MS)).rejects.toThrow('object store refused');
 
     expect(calls).toBe(4);
-    expect(warn.mock.calls.some((args) => args.map(String).join(' ').includes(key) && args.map(String).join(' ').includes('ledger down'))).toBe(true);
+    expect(warn.mock.calls.some((args) => JSON.stringify(args).includes(key) && JSON.stringify(args).includes('ledger down'))).toBe(true);
   });
 
   it('warns with the key when the object of a delivered result or an upload is already gone, and not when a result simply expired', async () => {
@@ -635,7 +636,7 @@ describe('the file ledger shared by the web server and the workers', () => {
     await registerResult(expired);
     expect(await holdResultForJob(upload, 'job-missing')).toBe(true);
     await releaseResultHold(upload, 'job-missing');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     const absent = { deleteObject: async () => false };
     const warned = () => warn.mock.calls.map((args) => args.map(String).join(' '));
 
@@ -678,7 +679,7 @@ describe('the file ledger shared by the web server and the workers', () => {
     const store = {
       deleteObject: (key: string): Promise<boolean> => (key === hung ? new Promise<boolean>(() => undefined) : Promise.resolve((removed.push(key), true))),
     };
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let settled = false;
     const sweep = sweepRetention(store, Date.now() + POLICY.undeliveredTtlMs + SECOND_MS).finally(() => {
@@ -821,7 +822,7 @@ describe('the file ledger shared by the web server and the workers', () => {
 
     it('says so when the lifetime of a held object could not be extended, and leaves no temporary file behind', async () => {
       const { key, storedAt } = await storeForOneHour();
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warn = spyOnServerLog('warn');
       const realWrite = fs.writeFileSync;
       vi.spyOn(fs, 'writeFileSync').mockImplementation(((target: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
         // The record is written through a descriptor of its temporary file.
@@ -857,7 +858,7 @@ describe('the file ledger shared by the web server and the workers', () => {
 
     it('says once that a hold cannot extend anything when no storage is bound', async () => {
       bindRetentionStorage(undefined);
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warn = spyOnServerLog('warn');
       const { key } = await storeForOneHour();
 
       await holdResultForJob(key, 'job-a');
@@ -876,7 +877,7 @@ describe('the file ledger shared by the web server and the workers', () => {
       bindRetentionStorage(boundStorage);
       expect((globalThis as Record<symbol, unknown>)[Symbol.for('easyconvert.retention.heldStorage')]).toBe(boundStorage);
 
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warn = spyOnServerLog('warn');
       const sharedLedger = getRetentionLedger();
       vi.resetModules();
       const separateLedger = await import('../src/lib/storage/retention-ledger');
@@ -1002,7 +1003,7 @@ describe('the sweep timer', () => {
 
   it('starts no second sweep while a slow one runs, warns once, and sweeps again when it has ended', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -1050,7 +1051,7 @@ describe('the sweep timer', () => {
   });
 
   it('defers the start-up sweep quietly while a Redis ledger is still connecting and runs once ready', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     const zrangebyscore = vi.fn<() => Promise<string[]>>(async () => {
       throw new Error("Stream isn't writeable and enableOfflineQueue options is false");
     });
@@ -1089,7 +1090,7 @@ describe('the sweep timer', () => {
   });
 
   it('still logs real unexpected Redis errors once the Redis ledger is ready', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     const mockRedis = Object.assign(new EventEmitter(), {
       status: 'ready',
       zremrangebyscore: vi.fn(async () => 0),

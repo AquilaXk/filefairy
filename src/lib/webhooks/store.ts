@@ -11,6 +11,9 @@ import {
   type WebhookSubscriptionRecord,
   type WebhookSubscriptionUpdateInput,
 } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('webhooks/store');
 
 const CAS_MAX_ATTEMPTS = 8;
 /** Minimum interval between manual test deliveries for the same webhook subscription. */
@@ -86,7 +89,7 @@ export class WebhookSubscriptionStoreUnavailableError extends Error {
 }
 
 function failClosed(step: string, err: unknown): never {
-  console.error(`[WebhookSubscriptionStore] Redis ${step} failed:`, maskFailure(err));
+  log.error(`[WebhookSubscriptionStore] Redis ${step} failed:`, { error: maskFailure(err) });
   throw new WebhookSubscriptionStoreUnavailableError();
 }
 

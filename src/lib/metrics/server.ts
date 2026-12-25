@@ -3,6 +3,9 @@ import http from 'node:http';
 import os from 'node:os';
 import { loadConfig } from '../config';
 import { instruments } from './instruments';
+import { createLogger } from '../logger';
+
+const log = createLogger('metrics/server');
 
 /**
  * The scrape endpoint of a process: GET /metrics on a port of its own, on the container's network only. It is a listener apart from
@@ -134,7 +137,7 @@ export function startMetricsServer(options: MetricsServerOptions): Promise<Metri
   server.headersTimeout = HEADERS_TIMEOUT_MS;
   return new Promise((resolve) => {
     const notListening = (error: NodeJS.ErrnoException) => {
-      console.warn(`[metrics] not listening on ${options.host}:${options.port}: ${error.code ?? error.name}`);
+      log.warn(`[metrics] not listening on ${options.host}:${options.port}: ${error.code ?? error.name}`);
       resolve(undefined);
     };
     server.once('error', notListening);
@@ -142,7 +145,7 @@ export function startMetricsServer(options: MetricsServerOptions): Promise<Metri
       // Once listening, an error (an accept that fails when descriptors run out) is logged and the process keeps serving.
       server.off('error', notListening);
       server.on('error', (error: NodeJS.ErrnoException) => {
-        console.warn(`[metrics] listener error on ${options.host}:${options.port}: ${error.code ?? error.name}`);
+        log.warn(`[metrics] listener error on ${options.host}:${options.port}: ${error.code ?? error.name}`);
       });
       server.unref();
       const address = server.address();

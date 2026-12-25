@@ -34,6 +34,9 @@ import { digestOfPartList, recallUploadCompletion, rememberUploadCompletion } fr
 import { concurrencyLimitResponse, mayEnqueue } from '@/lib/queue/concurrency-limit';
 import { DOWNLOAD_PRESIGN_MAX_SECONDS, PART_URL_TTL_SECONDS } from '@/lib/storage/presign-limits';
 import { PRESIGN_MAX_EXPIRES_SECONDS, PRESIGN_MIN_EXPIRES_SECONDS, SigV4SigningError, assertValidObjectKey } from '@/lib/storage/s3-sigv4';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/storage/multipart');
 
 export const dynamic = 'force-dynamic';
 
@@ -291,10 +294,10 @@ async function openSession({ storage, user, instanceUri, rateLimit, body }: Acti
     try {
       if (uploadId) await storage.abortMultipartUpload(uploadId);
     } catch (abortError) {
-      console.warn('[multipart] Could not abort the session of a failed opening; it ends when it expires:', formatSafeLogError(abortError));
+      log.warn('[multipart] Could not abort the session of a failed opening; it ends when it expires:', { error: formatSafeLogError(abortError) });
     } finally {
       await reserved.reservation.release().catch((releaseError: unknown) => {
-        console.warn('[multipart] Could not give back the budget of a failed opening; it returns when the reservation expires:', formatSafeLogError(releaseError));
+        log.warn('[multipart] Could not give back the budget of a failed opening; it returns when the reservation expires:', { error: formatSafeLogError(releaseError) });
       });
     }
     throw error;
@@ -339,7 +342,7 @@ function parsePartNumber(raw: string): number | undefined {
  * reached, so it is worth sending again (503), except on the actions that create something new (500).
  */
 function unexpectedFailure(error: unknown, action: string, sessionBound: boolean, instanceUri: string): NextResponse {
-  console.error(`[multipart] ${action} failed:`, formatSafeLogError(error));
+  log.error(`[multipart] ${action} failed:`, { error: formatSafeLogError(error) });
   return sessionBound ? uploadUnavailableResponse(instanceUri) : createProblemDetailsResponse(500, FAILURE_DETAIL, instanceUri);
 }
 
@@ -352,7 +355,7 @@ async function openSessionRefusal(uploadId: string, instanceUri: string, plan: P
     const refusal = await resumeUploadReservation(uploadId);
     return refusal ? uploadBudgetRefusalResponse(refusal, instanceUri, plan) : null;
   } catch (error) {
-    console.warn(`[multipart] Could not note the activity of an upload; the part is taken:`, formatSafeLogError(error));
+    log.warn(`[multipart] Could not note the activity of an upload; the part is taken:`, { error: formatSafeLogError(error) });
     return null;
   }
 }
@@ -454,7 +457,7 @@ async function answerOfCompletedUpload(storage: MultipartCapableStorage, uploadI
   try {
     completion = await recallUploadCompletion(uploadId);
   } catch (error) {
-    console.error('[multipart] Could not read the receipt of a completed upload:', formatSafeLogError(error));
+    log.error('[multipart] Could not read the receipt of a completed upload:', { error: formatSafeLogError(error) });
     return uploadUnavailableResponse(instanceUri);
   }
   if (!completion || !mayUseUploadSession(completion.ownerUserId, userId) || completion.partsDigest !== digestOfPartList(parts)) return undefined;
@@ -467,7 +470,7 @@ async function keepAnswerOfCompletion(uploadId: string, ownerUserId: string, par
   try {
     await rememberUploadCompletion(uploadId, { ownerUserId, partsDigest: digestOfPartList(parts), result });
   } catch (error) {
-    console.warn('[multipart] Could not keep the receipt of a completed upload; a repeat of its completion finds no session:', formatSafeLogError(error));
+    log.warn('[multipart] Could not keep the receipt of a completed upload; a repeat of its completion finds no session:', { error: formatSafeLogError(error) });
   }
 }
 
@@ -508,7 +511,7 @@ async function completeOpenSession(storage: MultipartCapableStorage, { session, 
   try {
     await registerCompletedUpload(storage, completeResult.key);
   } catch (error) {
-    console.error('[multipart] Could not record a completed upload, which was removed:', formatSafeLogError(error));
+    log.error('[multipart] Could not record a completed upload, which was removed:', { error: formatSafeLogError(error) });
     await closeReservation(uploadId, 'aborted');
     return createProblemDetailsResponse(500, UNRECORDED_UPLOAD_DETAIL, instanceUri);
   }
@@ -539,7 +542,7 @@ async function completeUpload(context: ActionContext): Promise<Response> {
  */
 async function closeReservation(uploadId: string, outcome: 'completed' | 'aborted'): Promise<void> {
   await endUploadReservation(uploadId, outcome).catch((error: unknown) => {
-    console.warn(`[multipart] Could not close the budget of the ${outcome} upload; it ends when the reservation expires:`, formatSafeLogError(error));
+    log.warn(`[multipart] Could not close the budget of the ${outcome} upload; it ends when the reservation expires:`, { error: formatSafeLogError(error) });
   });
 }
 

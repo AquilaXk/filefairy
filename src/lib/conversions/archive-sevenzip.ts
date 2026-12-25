@@ -443,7 +443,7 @@ export async function extractWithSpannedStream7z(
       if (fs.existsSync(tempDiskFile)) {
         fs.unlinkSync(tempDiskFile);
       }
-    } catch {}
+    } catch { /* Best-effort temporary file/directory cleanup. */ }
   }
 }
 

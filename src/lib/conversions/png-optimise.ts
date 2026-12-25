@@ -4,6 +4,9 @@ import type { ConversionOptions, ConversionResult } from '../types';
 import { availableCpus } from '../workers/available-cpus';
 import { withCpuThreadBudget } from '../workers/cpu-thread-budget';
 import { findDecoderTool, loggableDiagnostic } from './image-decoder-tools';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/png-optimise');
 
 /**
  * The lossless optimiser of a PNG file: oxipng (Joshua Holmer and contributors, MIT), run as an unmodified separate program in the process
@@ -170,7 +173,7 @@ export async function optimisePng(png: Buffer, options: OptimiseOptions = {}): P
     rethrowSandboxUnavailable(error);
     // More output than the input is a file the program could not make smaller.
     if (error instanceof SandboxedBufferLimitError) return png;
-    console.warn(`[png-optimise] oxipng did not optimise a picture: ${describeFailure(error)}`);
+    log.warn(`[png-optimise] oxipng did not optimise a picture: ${describeFailure(error)}`);
     return png;
   }
 }

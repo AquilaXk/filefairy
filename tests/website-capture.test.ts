@@ -3,6 +3,7 @@ import dns, { type LookupAddress } from 'node:dns';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { captureServerLogs } from './helpers/log-capture';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertCaptureUrl, captureWebsite } from '../src/lib/capture/website-capture';
 import { CaptureFailedError, CaptureTargetBlockedError, CaptureUnavailableError } from '../src/lib/capture/website-capture-errors';
@@ -319,7 +320,7 @@ sys.stdout.write(json.dumps({'ok': True, 'output': request['output'], 'finalUrl'
         else if (name === 'nowhere.example') callback(Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }), []);
         else callback(null, PUBLIC);
       })) as never);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     const answer = async (page: string) => {
       const error = await captureWebsite({ url: `https://site.example/${page}?token=secret`, format: 'png' }).catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(CaptureFailedError);
@@ -332,12 +333,13 @@ sys.stdout.write(json.dumps({'ok': True, 'output': request['output'], 'finalUrl'
     expect(internal.message).not.toMatch(/internal\.example|nowhere\.example|10\.0\.0\.5/);
 
     // The difference is for the operator: the log names the hop and the reason, and the page address without its path and query.
-    const lines = warn.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    const lines = logs.byLevel('warn').filter((rec) => rec.event === 'capture-navigation-refused');
     expect(lines).toEqual([
-      { event: 'capture-navigation-refused', origin: 'https://site.example', host: 'internal.example', port: 80, reason: 'blocked' },
-      { event: 'capture-navigation-refused', origin: 'https://site.example', host: 'nowhere.example', port: 80, reason: 'unresolved' },
+      expect.objectContaining({ event: 'capture-navigation-refused', origin: 'https://site.example', host: 'internal.example', port: 80, reason: 'blocked' }),
+      expect.objectContaining({ event: 'capture-navigation-refused', origin: 'https://site.example', host: 'nowhere.example', port: 80, reason: 'unresolved' }),
     ]);
-    expect(JSON.stringify(lines)).not.toContain('secret');
+    expect(logs.serialized('warn').join('\n')).not.toContain('secret');
+    logs.restore();
   });
 
   it('answers the browser that stops, the file that is not the format, and the timeout of the driver with their own errors', async () => {

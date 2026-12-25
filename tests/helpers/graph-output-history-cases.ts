@@ -11,6 +11,7 @@ import type { IGraphScheduler } from '../../src/lib/queue/graph/scheduler-types'
 import type { JobGraph } from '../../src/lib/queue/graph/types';
 import { storageProvider } from '../../src/lib/storage';
 import { saveRetainedResult } from '../../src/lib/storage/retention-service';
+import { captureServerLogs } from './log-capture';
 
 /**
  * The final outputs of a completed graph in the history of converted files of its owner (docs/policy-decisions.md, entry 209):
@@ -115,13 +116,14 @@ export function itRecordsTheFinalOutputsOfACompletedGraph(makeScheduler: () => I
 
   it('does not fail the graph when the history cannot be written', async () => {
     vi.spyOn(redisKeyStore, 'recordUserFile').mockRejectedValue(new Error('history down'));
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
 
     const { graphId, done } = await completedGraph(owner.id);
 
     expect(done.graphCompleted).toBe(true);
     expect((await scheduler.getGraphState(graphId))?.status).toBe('completed');
-    expect(errors).toHaveBeenCalledWith(expect.stringContaining(graphId), expect.any(Error));
+    expect(logs.byLevel('error').some((rec) => rec.msg.includes(graphId) && Boolean(rec.error))).toBe(true);
+    logs.restore();
   });
 
   it('lets the owner delete the record and the stored output, and refuses another account', async () => {

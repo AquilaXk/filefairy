@@ -9,6 +9,7 @@ import {
   resetMailBudgetMemory,
   type MailBudgetKind,
 } from '../src/lib/auth/mail-budget';
+import { captureServerLogs } from './helpers/log-capture';
 
 /** The count of mails sent in a day against the limit of the mail account, the share kept for resets, and the lines an operator reads. */
 
@@ -38,15 +39,15 @@ describe('the daily mail budget', () => {
   });
 
   it(`logs once when the day reaches ${MAIL_DAILY_WARN} sends, and keeps sending`, async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     const answers = await reserve('verify', MAIL_DAILY_WARN + 5);
     expect(answers.every(Boolean)).toBe(true);
-    expect(warn.mock.calls).toEqual([[`auth_mail_budget level=warn sent=${MAIL_DAILY_WARN} cap=${MAIL_DAILY_VERIFY_CAP}`]]);
+    expect(logs.messages('warn')).toEqual([`auth_mail_budget level=warn sent=${MAIL_DAILY_WARN} cap=${MAIL_DAILY_VERIFY_CAP}`]);
+    logs.restore();
   });
 
   it(`refuses a verification mail after ${MAIL_DAILY_VERIFY_CAP}, logs the cap once, and keeps the rest of the day for resets`, async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     const answers = await reserve('verify', MAIL_DAILY_VERIFY_CAP + 3);
     expect(answers.slice(0, MAIL_DAILY_VERIFY_CAP).every(Boolean)).toBe(true);
     expect(answers.slice(MAIL_DAILY_VERIFY_CAP)).toEqual([false, false, false]);
@@ -54,12 +55,13 @@ describe('the daily mail budget', () => {
     expect(await mailBudgetLeft('reset')).toBe(true);
     // A refused mail is not counted, so a flood of verification mails cannot eat the share of the resets.
     expect(await mailSentToday()).toBe(MAIL_DAILY_VERIFY_CAP);
-    expect(error.mock.calls).toEqual([[`auth_mail_budget level=cap kind=verify sent=${MAIL_DAILY_VERIFY_CAP} cap=${MAIL_DAILY_VERIFY_CAP}`]]);
+    expect(logs.messages('error')).toEqual([`auth_mail_budget level=cap kind=verify sent=${MAIL_DAILY_VERIFY_CAP} cap=${MAIL_DAILY_VERIFY_CAP}`]);
 
     const resets = await reserve('reset', MAIL_DAILY_HARD_CAP - MAIL_DAILY_VERIFY_CAP + 2);
     expect(resets.filter(Boolean)).toHaveLength(MAIL_DAILY_HARD_CAP - MAIL_DAILY_VERIFY_CAP);
     expect(await mailBudgetLeft('reset')).toBe(false);
-    expect(error.mock.calls.at(-1)).toEqual([`auth_mail_budget level=cap kind=reset sent=${MAIL_DAILY_HARD_CAP} cap=${MAIL_DAILY_HARD_CAP}`]);
+    expect(logs.messages('error').at(-1)).toBe(`auth_mail_budget level=cap kind=reset sent=${MAIL_DAILY_HARD_CAP} cap=${MAIL_DAILY_HARD_CAP}`);
+    logs.restore();
   });
 
   it('starts a new count at midnight UTC', async () => {

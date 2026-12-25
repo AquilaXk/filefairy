@@ -6,6 +6,7 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { NextRequest } from 'next/server';
 import type { User } from '../src/lib/auth/types';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * Local multipart uploads take their session id from the client. The id must name a session this
@@ -398,13 +399,14 @@ describe('POST /api/v1/uploads multipart errors on local storage', () => {
     const { localFsStorage, postPart, uploadId } = await loadRoute();
     const detail = `EACCES: permission denied, open '${path.join(storageDir, '.parts', uploadId, 'part-1.bin.tmp.1')}'`;
     vi.spyOn(localFsStorage, 'savePartStream').mockRejectedValue(Object.assign(new Error(detail), { code: 'EACCES', syscall: 'open' }));
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const logged = spyOnServerLog('error');
 
     const res = await postPart(uploadId, new ReadableStream({ start: (controller) => controller.close() }));
 
     expect(res.status).toBe(500);
     expect(await res.text(), 'the body names no path').not.toContain(baseDir);
-    expect(logged.mock.calls.flat().join(' '), 'the detail goes to the server log').toContain(detail);
+    expect(JSON.stringify(logged.mock.calls), 'the detail goes to the server log with host path masked').toContain('EACCES: permission denied, open');
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(baseDir);
   });
 });
 

@@ -621,6 +621,17 @@ const SCHEMA_ENTRIES = [
   },
   stringVar('CONTAINER_SANDBOX', 'runtime', 'Any non-empty value declares that the process already runs inside a container sandbox.'),
   {
+    name: 'LOG_LEVEL',
+    area: 'runtime',
+    description:
+      'Minimum severity written by the structured JSON server logger (`src/lib/logger.ts`). `debug` and `info` go to stdout, `warn` and `error` go to stderr, and `silent` suppresses all server log lines.',
+    kind: { type: 'enum', values: ['debug', 'info', 'warn', 'error', 'silent'], caseInsensitive: true },
+    default: 'info',
+    requiredInProduction: false,
+    secret: false,
+    roles: BOTH,
+  },
+  {
     name: 'MALLOC_ARENA_MAX',
     area: 'runtime',
     description:

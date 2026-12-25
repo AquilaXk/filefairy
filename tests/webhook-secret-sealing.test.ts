@@ -12,6 +12,7 @@ import { sealGraph } from '../src/lib/queue/graph/node-jobs';
 import { SEALED_PREFIX, SecretSealError } from '../src/lib/security/job-secret-seal';
 import { openWebhookSecret, sealWebhookSecret } from '../src/lib/security/sealed-webhook-secret';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * The signing secret of a webhook is a bearer secret like the password of a job: the conversion job, the graph state and the
@@ -111,7 +112,7 @@ describe('the webhook secret of a conversion job', () => {
       { concurrency: 1 }
     );
     attachJobLifecycleListeners(worker);
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errors = spyOnServerLog('error');
     const saveToDlq = vi.spyOn(webhookDispatcher, 'saveToDlq').mockResolvedValue(undefined as never);
     try {
       const ended = new Promise<void>((resolve) => worker.on('completed', () => resolve()));

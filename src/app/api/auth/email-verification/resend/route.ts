@@ -9,6 +9,9 @@ import { holdUntil } from '@/lib/auth/opaque-response';
 import { redisUserStore } from '@/lib/auth/redis-user-store';
 import { readSessionOrRefusal } from '@/lib/auth/session-refusal';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/auth/email-verification/resend');
 
 export const dynamic = 'force-dynamic';
 
@@ -49,7 +52,7 @@ export async function POST(req: NextRequest) {
       await queueAccountMail('verify', record, mailLocale(body?.locale));
     }
   } catch {
-    console.warn('auth_mail_failure category=store');
+    log.warn('auth_mail_failure category=store');
   }
 
   await holdUntil(startedAt);

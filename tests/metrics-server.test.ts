@@ -4,6 +4,7 @@ import { resetConfigCache } from '../src/lib/config';
 import { observeJob, observeRequest } from '../src/lib/metrics/instruments';
 import { defaultMetricsPort, startMetricsFromConfig, startMetricsServer, type MetricsServer } from '../src/lib/metrics/server';
 import { resetMetrics } from './helpers/metrics-readings';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /** The scrape endpoint: GET /metrics renders the registry, and nothing else on that port answers. */
 
@@ -109,7 +110,7 @@ describe('the listener', () => {
   });
 
   it('warns and gives up, instead of throwing, when its port is taken', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
 
     const second = await startMetricsServer({ port: server?.port ?? 0, host: LOOPBACK });
 

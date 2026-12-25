@@ -30,6 +30,7 @@ import {
 import { QueueUnavailableError, type ConversionJobData, type ConversionJobResult } from '../src/lib/types';
 import { graphScheduler } from '../src/lib/queue/graph/scheduler';
 import { sealGraph } from '../src/lib/queue/graph/node-jobs';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * An uploaded input is held for every job or graph that reads it and goes, after the grace period of a delivered
@@ -419,7 +420,7 @@ describe('immediate cleanup of staged sync and tool uploads', () => {
   it('forgets the retention record of a queue-only sync upload so the sweep does not double-delete or warn', async () => {
     const prevMode = process.env.WEB_EXECUTION_MODE;
     process.env.WEB_EXECUTION_MODE = 'queue-only';
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warnSpy = spyOnServerLog('warn');
     const saveSpy = vi.spyOn(storageProvider, 'saveObject');
     startConversionWorker({ concurrency: 1 });
     try {
@@ -456,7 +457,7 @@ describe('immediate cleanup of staged sync and tool uploads', () => {
   });
 
   it('leaves no retention record or sweep warning regardless of removeStagedInput vs releaseResultHold order', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warnSpy = spyOnServerLog('warn');
 
     // Order A: worker releases its hold before staged input cleanup runs.
     const releaseFirstKey = await storeUpload('release-before-remove');
@@ -479,7 +480,7 @@ describe('immediate cleanup of staged sync and tool uploads', () => {
   });
 
   it('forgets the retention record of a registered upload cleaned up by cleanupQueuedToolUploads', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warnSpy = spyOnServerLog('warn');
     const key = await storeUpload('tool-registered');
     await registerCompletedUpload(s3Storage, key);
     expect(await getRetentionLedger().get(key)).toBeDefined();

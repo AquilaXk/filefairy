@@ -24,6 +24,9 @@ import { isRetainedKey, type RetentionReason } from '@/lib/storage/result-retent
 import { streamZipReadable, type StreamingZipEntry } from '@/lib/archive/streaming-zip';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
 import { JobTimeoutError } from '@/lib/types';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/storage/bundle');
 
 export const dynamic = 'force-dynamic';
 
@@ -132,7 +135,7 @@ async function verifySingleBundleKey(
   if (availability?.state === 'deleted') {
     if (stat) {
       await deleteResult(s3Storage, key).catch((error: unknown) => {
-        console.warn(`[StorageBundle] Could not delete the expired result "${key}"; the sweep tries again:`, formatSafeLogError(error));
+        log.warn(`[StorageBundle] Could not delete the expired result "${key}"; the sweep tries again:`, { error: formatSafeLogError(error) });
       });
     }
     return {

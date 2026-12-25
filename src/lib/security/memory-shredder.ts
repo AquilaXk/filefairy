@@ -32,7 +32,7 @@ export function secureShredBuffer(
     // Final zeroing pass: ensure all bytes are 0x00
     try {
       buf.fill(0x00);
-    } catch {}
+    } catch { /* Best-effort memory shredding ignores read-only or detached targets. */ }
   }
 }
 
@@ -53,7 +53,7 @@ function wipeValue(target: unknown, seen: WeakSet<object>): void {
         secureShredBuffer(item);
         try {
           target[i] = undefined;
-        } catch {}
+        } catch { /* Best-effort memory shredding ignores read-only or detached targets. */ }
       } else if (item && typeof item === 'object') {
         wipeValue(item, seen);
       }
@@ -68,7 +68,7 @@ function wipeValue(target: unknown, seen: WeakSet<object>): void {
       secureShredBuffer(val);
       try {
         delete record[key];
-      } catch {}
+      } catch { /* Best-effort memory shredding ignores read-only or detached targets. */ }
     } else if (val && typeof val === 'object') {
       wipeValue(val, seen);
     }

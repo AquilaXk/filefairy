@@ -8,6 +8,9 @@ import { ImageContainerError, readEmbeddedBlocks, withEmbeddedBlocks } from './i
 import { MetadataFieldError, MetadataWriteUnsupportedError } from './errors';
 import { writeMediaMetadata } from './media';
 import { buildXmp, WRITABLE_XMP_FIELDS } from './xmp';
+import { createLogger } from '../../logger';
+
+const log = createLogger('jobs/metadata/write');
 
 /**
  * Writes metadata into a file without changing anything else in it. Only the formats where that holds are written: a JPEG or a PNG,
@@ -90,7 +93,7 @@ async function writePdf(buf: Buffer, edits: MetadataEdits, access: PdfAccess): P
   try {
     doc = await loadPdfLibDocument(plain, { updateMetadata: false, parseSpeed: PDF_LIB_OBJECTS_PER_TICK });
   } catch (error) {
-    console.warn(`[metadata] a PDF could not be read for a write: ${error instanceof Error ? error.message.replace(/\s+/g, ' ').slice(0, 300) : 'unreadable'}`);
+    log.warn(`[metadata] a PDF could not be read for a write: ${error instanceof Error ? error.message.replace(/\s+/g, ' ').slice(0, 300) : 'unreadable'}`);
     throw new MetadataWriteUnsupportedError('The PDF cannot be read, so its metadata is not changed.');
   }
   let info = doc.context.lookupMaybe(doc.context.trailerInfo.Info, PDFDict);

@@ -8,6 +8,9 @@ import { mailLink } from './mail-config';
 import { isPlainMailbox } from './mailbox';
 import { isEmailVerified, isPasswordAccount } from './email-verified';
 import type { UserRecord } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('auth/account-mail');
 
 /** The page a mail of each kind links to (the token follows in the URL fragment, which no server or referrer sees). */
 const MAIL_PAGE: Record<AuthMailKind, string> = {
@@ -41,11 +44,11 @@ export async function queueAccountMail(kind: AuthMailKind, record: UserRecord, l
   if (!isPlainMailbox(record.email)) return;
   const budgetKind = budgetKindOf(kind, record);
   if (!(await mailBudgetLeft(budgetKind))) {
-    console.warn('auth_mail_failure category=budget');
+    log.warn('auth_mail_failure category=budget');
     return;
   }
   if (kind === 'verify' && !(await consumeVerifyMailDailyCap(record.email)).allowed) {
-    console.warn('auth_mail_failure category=address_cap');
+    log.warn('auth_mail_failure category=address_cap');
     return;
   }
   const token = await issueAuthToken(TOKEN_PURPOSE[kind], { userId: record.id, email: record.email });

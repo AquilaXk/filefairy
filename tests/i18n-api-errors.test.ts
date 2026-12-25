@@ -24,6 +24,7 @@ import { AUTH_ERROR_CODES, URL_IMPORT_ERROR_CODES } from '../src/lib/refusal-cod
 import { FREE_DAILY_CREDITS, PLAN_MAX_FILE_BYTES, SINGLE_REQUEST_BODY_MAX_BYTES } from '../src/lib/plan-limits';
 import type { TestLocale } from './helpers/intl';
 import { renderDom, select, visibleText } from './helpers/rendered-dom';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * A refused API call reads in the page's language. The interface words a stable `code` or a problem `type`, formats the
@@ -277,7 +278,7 @@ describe('link import refusals', () => {
     ['JSON null', 'null'],
     ['a JSON array', '["https://example.com/a.png"]'],
   ])('answers %s 400 with the code invalid_json, and logs nothing', async (_, body) => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logged = spyOnServerLog('error');
     const { status, body: answer } = await bodyOf(await fetchUrl(jsonRequest('/api/fetch-url', body, VISITOR)));
     expect({ status, code: answer.code }).toEqual({ status: 400, code: 'invalid_json' });
     expect(logged).not.toHaveBeenCalled();
@@ -360,7 +361,7 @@ describe('sign-in refusals are worded by their code', () => {
     ['JSON null', 'null'],
     ['a JSON array', '["a@b.test", "LongEnough1"]'],
   ])('answers sign-in and sign-up %s 400 with the code invalid_json, and logs nothing', async (_, body) => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logged = spyOnServerLog('error');
     const answers = [
       await bodyOf(await login(jsonRequest('/api/auth/login', body))),
       await bodyOf(await register(jsonRequest('/api/auth/register', body))),

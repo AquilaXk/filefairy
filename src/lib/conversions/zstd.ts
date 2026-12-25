@@ -67,7 +67,7 @@ export function getZstdBinaryPath(): string | null {
           resolvedZstdPath = out;
           return out;
         }
-      } catch {}
+      } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
     }
   }
   resolvedZstdPath = '';

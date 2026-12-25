@@ -7,6 +7,9 @@ import { openWebhookSecretOrLog, sealWebhookSecret } from '../security/sealed-we
 import type { GraphExecutionState } from '../queue/graph/scheduler-types';
 import { redisKeyStore } from './redis-key-store';
 import type { WebhookEvent } from './webhook-dispatcher';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/webhook-outbox');
 
 /** Suffix appended to the key of the job or graph a webhook belongs to; both keys stay in the source's cluster slot. */
 export const WEBHOOK_OUTBOX_SUFFIX = ':webhook_outbox';
@@ -477,10 +480,10 @@ async function getOutboxHandler(): Promise<OutboxDeliveryHandler> {
 
 function logMissingWebhookSecret(record: WebhookOutboxRecord): void {
   if (record.source === 'job') {
-    console.warn(`[ConversionQueue] Skipping webhook dispatch for job ${record.sourceId}: missing webhookSecret`);
+    log.warn(`[ConversionQueue] Skipping webhook dispatch for job ${record.sourceId}: missing webhookSecret`);
     return;
   }
-  console.warn(`[WebhookDispatcher] Skipping ${record.event} webhook for graph ${record.sourceId}: missing webhookSecret`);
+  log.warn(`[WebhookDispatcher] Skipping ${record.event} webhook for graph ${record.sourceId}: missing webhookSecret`);
 }
 
 function openRecordSecret(record: WebhookOutboxRecord): string | undefined {
@@ -530,7 +533,7 @@ async function sendToDeadLetter(
     const handler = await getOutboxHandler();
     await handler.deadLetter(record, secret, errorMessage, retryCount);
   } catch (err) {
-    console.error(`[WebhookOutbox] Could not move the ${record.event} webhook of ${record.sourceId} to the dead letters:`, err);
+    log.error(`[WebhookOutbox] Could not move the ${record.event} webhook of ${record.sourceId} to the dead letters:`, { error: err });
     await ops
       .update(
         { ...record, attempts: retryCount, nextAttemptAt: Date.now() + retryDelayMs(Math.max(1, retryCount)) },
@@ -542,7 +545,7 @@ async function sendToDeadLetter(
   try {
     await ops.remove(record.id);
   } catch (err) {
-    console.error(`[WebhookOutbox] Could not remove dead-lettered outbox record ${record.id}:`, err);
+    log.error(`[WebhookOutbox] Could not remove dead-lettered outbox record ${record.id}:`, { error: err });
   }
 }
 
@@ -571,7 +574,7 @@ async function failOutboxAttempt(
       { releaseClaim: true }
     )
     .catch((updateErr: unknown) => {
-      console.error(`[WebhookOutbox] Could not record the retry of outbox record ${record.id}:`, updateErr);
+      log.error(`[WebhookOutbox] Could not record the retry of outbox record ${record.id}:`, { error: updateErr });
     });
 }
 
@@ -608,7 +611,7 @@ async function processOutboxRecord(
   try {
     await ops.remove(record.id);
   } catch (err) {
-    console.error(`[WebhookOutbox] Could not remove the queued outbox record ${record.id}:`, err);
+    log.error(`[WebhookOutbox] Could not remove the queued outbox record ${record.id}:`, { error: err });
   }
 }
 
@@ -728,7 +731,7 @@ async function claimDueOutboxRecords(
         return { records: claimed, totalValid: Number(reply[1]) || 0, usedLua: true };
       }
     } catch (err) {
-      console.error(`[WebhookOutbox] Could not claim the outbox ${outboxKey}:`, err);
+      log.error(`[WebhookOutbox] Could not claim the outbox ${outboxKey}:`, { error: err });
       return null;
     }
   }
@@ -736,7 +739,7 @@ async function claimDueOutboxRecords(
   try {
     raw = await client.hgetall(outboxKey);
   } catch (err) {
-    console.error(`[WebhookOutbox] Could not read the outbox ${outboxKey}:`, err);
+    log.error(`[WebhookOutbox] Could not read the outbox ${outboxKey}:`, { error: err });
     return null;
   }
   const allRecords = Object.values(raw)
@@ -915,7 +918,7 @@ export async function emitJobCreatedWebhook(params: JobCreatedWebhookParams): Pr
     recordMemoryWebhookOutbox(record);
     await drainMemoryWebhookOutbox();
   } catch (err) {
-    console.error(`[WebhookDispatcher] Failed to enqueue job.created webhook for job ${params.jobId}:`, err);
+    log.error(`[WebhookDispatcher] Failed to enqueue job.created webhook for job ${params.jobId}:`, { error: err });
   }
 }
 
@@ -963,7 +966,7 @@ export function startWebhookOutboxRelay(
         }
       });
     })()
-      .catch((err: unknown) => console.error('[WebhookOutbox] The relay failed:', err))
+      .catch((err: unknown) => log.error('[WebhookOutbox] The relay failed:', { error: err }))
       .finally(() => {
         outboxRelayRunning = false;
       });

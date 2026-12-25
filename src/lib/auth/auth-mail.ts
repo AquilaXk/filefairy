@@ -3,6 +3,9 @@ import { reserveMailSend, type MailBudgetKind } from './mail-budget';
 import { readMailConfig } from './mail-config';
 import { isPlainMailbox } from './mailbox';
 import type { AuthMail } from './auth-mail-templates';
+import { createLogger } from '../logger';
+
+const log = createLogger('auth/auth-mail');
 
 /**
  * The SMTP sender of the password reset and email verification mails (STARTTLS on port 587 by default, a full account
@@ -129,7 +132,7 @@ let inFlight = 0;
  */
 export function dispatchAuthMail(to: string, mail: AuthMail, kind: MailBudgetKind): void {
   if (inFlight >= MAIL_MAX_IN_FLIGHT) {
-    console.warn(`auth_mail_failure category=busy`);
+    log.warn(`auth_mail_failure category=busy`);
     return;
   }
   inFlight++;
@@ -138,7 +141,7 @@ export function dispatchAuthMail(to: string, mail: AuthMail, kind: MailBudgetKin
     .then((allowed) => (allowed ? sendAuthMail(to, mail) : Promise.reject(new MailFailure('budget'))))
     .catch((error: unknown) => {
       const category = error instanceof MailFailure ? error.category : 'transport';
-      console.warn(`auth_mail_failure category=${category}`);
+      log.warn(`auth_mail_failure category=${category}`);
     })
     .finally(() => {
       inFlight--;

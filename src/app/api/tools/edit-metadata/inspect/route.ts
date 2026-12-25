@@ -13,6 +13,9 @@ import { extractPrefillMetadataFields } from '@/lib/tools/web-tool-ops';
 import { assertToolInput, WebToolRefusal } from '@/lib/tools/web-tools';
 import { maskFailure } from '@/lib/security/server-paths';
 import { EngineMissingError } from '@/lib/types';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/tools/edit-metadata/inspect');
 
 export const dynamic = 'force-dynamic';
 
@@ -101,7 +104,7 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
     if (error instanceof EngineMissingError) {
       return withRateLimitHeaders(createEngineUnavailableResponse(error, instanceUri), auth.rateLimit);
     }
-    console.error('[tools/edit-metadata/inspect]', maskFailure(error));
+    log.error('[tools/edit-metadata/inspect]', { error: maskFailure(error) });
     return withRateLimitHeaders(
       createProblemDetailsResponse(500, 'Failed to read metadata from the file.', instanceUri, 'Internal Server Error'),
       auth.rateLimit

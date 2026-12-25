@@ -7,6 +7,9 @@ import { entitlementOf, isEntitlingStatus } from './entitlement';
 import { creditPackagePurchase, refundPackagePurchase } from './package-credits';
 import { subscriptionStore, type SubscriptionStore } from './subscription-store';
 import type { BillingProvider, ListedPackagePurchase, ListedSubscription, PackageRefund, SubscriptionChange, SubscriptionRecord } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('billing/reconcile');
 
 /**
  * Compares the subscriptions of the store with the provider's list and corrects what a lost event left wrong (docs/policy-decisions.md,
@@ -118,7 +121,7 @@ async function correct(run: Run, change: SubscriptionChange): Promise<void> {
   } else if (answer === 'unknown_user') {
     run.report.unattributed += 1;
     count('unknown_user');
-    console.error(`[billing] reconcile: ${change.subscription.providerSubscriptionId} (${change.subscription.status}) names account ${change.userId}, which no longer exists; not applied`);
+    log.error(`[billing] reconcile: ${change.subscription.providerSubscriptionId} (${change.subscription.status}) names account ${change.userId}, which no longer exists; not applied`);
   } else if (answer !== 'duplicate') {
     // `stale`: a newer event was applied than the provider's last update, which is the newer word; `other_subscription`: the account holds another one.
     count(answer);
@@ -139,7 +142,7 @@ async function reconcileListed(run: Run, listed: ListedSubscription): Promise<vo
     if (!entitling) return;
     run.report.unattributed += 1;
     count('unattributed');
-    console.error(`[billing] reconcile: subscription ${id} (${change.subscription.status}, customer ${change.subscription.providerCustomerId}) gives a plan and names no account; not applied`);
+    log.error(`[billing] reconcile: subscription ${id} (${change.subscription.status}, customer ${change.subscription.providerCustomerId}) gives a plan and names no account; not applied`);
     return;
   }
   const stored = run.byUser.get(userId);
@@ -152,7 +155,7 @@ async function reconcileListed(run: Run, listed: ListedSubscription): Promise<vo
   const subscription = { ...change.subscription, credits };
   if (sameSubscription ? isSame(stored, subscription) : !entitling) return;
   if (!sameSubscription && stored && isEntitlingStatus(stored.status)) {
-    console.error(`[billing] reconcile: account ${userId} holds ${stored.providerSubscriptionId} and the provider lists ${id} as live too; left to the events`);
+    log.error(`[billing] reconcile: account ${userId} holds ${stored.providerSubscriptionId} and the provider lists ${id} as live too; left to the events`);
     return;
   }
   await correct(run, { ...change, eventId: `reconcile:${run.runId}:${id}`, userId, subscription });
@@ -166,7 +169,7 @@ async function downgradeMissing(run: Run, listedIds: ReadonlySet<string>, signal
   const wrongList = listedIds.size === 0 || (entitling.length >= MIN_FOR_MISSING_SHARE && missing.length > entitling.length * MAX_MISSING_SHARE);
   if (wrongList) {
     run.report.note = `${missing.length} of ${entitling.length} stored subscriptions are not in the provider's list of ${listedIds.size}; left alone (a key or environment of another account?)`;
-    console.error(`[billing] reconcile: ${run.report.note}`);
+    log.error(`[billing] reconcile: ${run.report.note}`);
     return;
   }
   const missingEventAt = Math.max(0, run.startedAt - RECONCILE_MISSING_CLOCK_SKEW_MS);
@@ -177,10 +180,7 @@ async function downgradeMissing(run: Run, listedIds: ReadonlySet<string>, signal
         confirmed = await run.provider.getSubscription(record.providerSubscriptionId, signal);
       } catch (error) {
         if (signal.aborted) throw error;
-        console.error(
-          `[billing] reconcile: could not confirm missing subscription ${record.providerSubscriptionId} of account ${record.userId}; leaving plan intact until next run:`,
-          error
-        );
+        log.error(`[billing] reconcile: could not confirm missing subscription ${record.providerSubscriptionId} of account ${record.userId}; leaving plan intact until next run:`, { error: error });
         continue;
       }
       if (confirmed !== 'unavailable' && confirmed !== null) {
@@ -199,7 +199,7 @@ async function downgradeMissing(run: Run, listedIds: ReadonlySet<string>, signal
     if (answer === 'applied') {
       run.report.downgraded += 1;
       count('missing');
-      console.error(`[billing] reconcile: ${record.providerSubscriptionId} of account ${userId} is not in the provider's list; its plan is withdrawn`);
+      log.error(`[billing] reconcile: ${record.providerSubscriptionId} of account ${userId} is not in the provider's list; its plan is withdrawn`);
     }
   }
 }
@@ -233,18 +233,18 @@ async function reconcilePayment(run: Run, listed: ListedPackagePurchase): Promis
   if (!userId) {
     run.report.packagesUnattributed += 1;
     count('unattributed');
-    console.error(`[billing] reconcile: package payment ${purchase.transactionId} (${purchase.credits} credits) names no account; not credited`);
+    log.error(`[billing] reconcile: package payment ${purchase.transactionId} (${purchase.credits} credits) names no account; not credited`);
     return;
   }
   const result = await creditPackagePurchase(purchase, userId, run.packages);
   if (result === 'granted') {
     run.report.packagesCredited += 1;
     count('applied');
-    console.error(`[billing] reconcile: package payment ${purchase.transactionId} was missing from the ledger; ${purchase.credits} credits added to account ${userId}`);
+    log.error(`[billing] reconcile: package payment ${purchase.transactionId} was missing from the ledger; ${purchase.credits} credits added to account ${userId}`);
   } else if (result === 'unknown_user') {
     run.report.packagesUnattributed += 1;
     count('unknown_user');
-    console.error(`[billing] reconcile: package payment ${purchase.transactionId} names account ${userId}, which no longer exists; not credited`);
+    log.error(`[billing] reconcile: package payment ${purchase.transactionId} names account ${userId}, which no longer exists; not credited`);
   }
 }
 
@@ -300,20 +300,20 @@ async function runReconcile(run: Run, signal: AbortSignal, pagePauseMs: number):
   if (!complete) {
     run.report.outcome = 'partial';
     run.report.note = `the list has more than ${RECONCILE_MAX_PAGES} pages of ${RECONCILE_PAGE_SIZE}; the rest was not read and no stored subscription was withdrawn`;
-    console.error(`[billing] reconcile: ${run.report.note}`);
+    log.error(`[billing] reconcile: ${run.report.note}`);
     return;
   }
   await downgradeMissing(run, listedIds, signal);
   if (!(await reconcilePackages(run, signal, pagePauseMs))) {
     run.report.outcome = 'partial';
     run.report.note = `the list of payments has more than ${RECONCILE_MAX_PAGES} pages of ${RECONCILE_PAGE_SIZE}; the oldest were not read`;
-    console.error(`[billing] reconcile: ${run.report.note}`);
+    log.error(`[billing] reconcile: ${run.report.note}`);
   }
   // After the payments, so that a refund of a payment this run just credited is taken back in the same run. A refund is applied on its own, so it needs nothing of the lists before it to be complete.
   if (!(await reconcileRefunds(run, signal, pagePauseMs))) {
     run.report.outcome = 'partial';
     run.report.note = `${run.report.note ? `${run.report.note}; ` : ''}the list of adjustments has more than ${RECONCILE_MAX_PAGES} pages of ${RECONCILE_PAGE_SIZE}; the oldest were not read`;
-    console.error(`[billing] reconcile: ${run.report.note}`);
+    log.error(`[billing] reconcile: ${run.report.note}`);
   }
 }
 
@@ -338,18 +338,16 @@ export async function reconcileSubscriptions(options: ReconcileOptions = {}): Pr
   } catch (error) {
     report.outcome = 'failed';
     report.note = error instanceof Error ? error.message : String(error);
-    console.error('[billing] reconcile failed; what it already corrected stays and the next run tries again:', error);
+    log.error('[billing] reconcile failed; what it already corrected stays and the next run tries again:', { error: error });
   } finally {
     // A run that completed keeps the lock closed for the rest of the interval; any other end lets the next timer try at once.
     await store.releaseLock(LOCK_NAME, token, report.outcome === 'completed' ? RECONCILE_HOLD_MS : 0, now()).catch((error: unknown) => {
-      console.error('[billing] reconcile could not release its lock; it ends by itself:', error);
+      log.error('[billing] reconcile could not release its lock; it ends by itself:', { error: error });
     });
   }
-  console.log(
-    `[billing] reconcile ${report.outcome}: listed ${report.listed}, corrected ${report.corrected}, withdrawn ${report.downgraded}, without account ${report.unattributed}; ` +
+  log.info(`[billing] reconcile ${report.outcome}: listed ${report.listed}, corrected ${report.corrected}, withdrawn ${report.downgraded}, without account ${report.unattributed}; ` +
       `payments listed ${report.packagesListed}, credited ${report.packagesCredited}, without account ${report.packagesUnattributed}; ` +
-      `refunds listed ${report.refundsListed}, applied ${report.refundsApplied}`
-  );
+      `refunds listed ${report.refundsListed}, applied ${report.refundsApplied}`);
   return report;
 }
 
@@ -363,7 +361,7 @@ let firstRun: NodeJS.Timeout | undefined;
 export function startBillingReconcile(): void {
   if (timer) return;
   const run = (): void => {
-    reconcileSubscriptions().catch((error: unknown) => console.error('[billing] reconcile could not start:', error));
+    reconcileSubscriptions().catch((error: unknown) => log.error('[billing] reconcile could not start:', { error: error }));
   };
   firstRun = setTimeout(run, RECONCILE_FIRST_RUN_DELAY_MS);
   firstRun.unref();

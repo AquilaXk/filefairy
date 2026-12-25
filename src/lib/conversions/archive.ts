@@ -328,7 +328,7 @@ export function getUnrarBinaryPath(): string | null {
           resolvedUnrarPath = out;
           return out;
         }
-      } catch {}
+      } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
     }
   }
   resolvedUnrarPath = '';
@@ -448,10 +448,10 @@ async function tryExtractRarWithUnrar(
     try {
       if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
       if (fs.existsSync(extractDir)) {
-        try { makeExtractedTreeAccessible(extractDir, limits.MAX_FILES); } catch {}
+        try { makeExtractedTreeAccessible(extractDir, limits.MAX_FILES); } catch { /* Best-effort permission normalization before archive cleanup. */ }
         fs.rmSync(extractDir, { recursive: true, force: true });
       }
-    } catch {}
+    } catch { /* Best-effort temporary file/directory cleanup. */ }
   }
 }
 

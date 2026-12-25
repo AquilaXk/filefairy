@@ -18,6 +18,9 @@ import { storageProvider } from '../../storage';
 import { sealGraphNode } from './sealed-nodes';
 import { finishGraph } from './graph-end';
 import { graphInputKeys } from './input-cleanup';
+import { createLogger } from '../../logger';
+
+const log = createLogger('queue/graph/node-jobs');
 
 /** Attempts per graph node job; the node fails the graph only after the last one. */
 export const GRAPH_NODE_JOB_ATTEMPTS = 3;
@@ -251,7 +254,7 @@ async function cancelAfterFailedStart(graphId: string, cancel: (reason: string) 
     try {
       return await cancel(START_FAILED_REASON);
     } catch (err) {
-      console.error(`[GraphScheduler] Graph ${graphId}, whose start failed, could not be cancelled (try ${attempt} of ${GRAPH_START_CANCEL_ATTEMPTS}):`, err);
+      log.error(`[GraphScheduler] Graph ${graphId}, whose start failed, could not be cancelled (try ${attempt} of ${GRAPH_START_CANCEL_ATTEMPTS}):`, { error: err });
       if (attempt < GRAPH_START_CANCEL_ATTEMPTS) await sleep(GRAPH_START_CANCEL_RETRY_DELAY_MS * attempt);
     }
   }
@@ -311,13 +314,13 @@ export async function queueReadyNodesOrCancel(state: GraphExecutionState, schedu
     await scheduler.queueReadyNodes(graphId);
     return { status: 'started', work: state };
   } catch (err) {
-    console.error(`[GraphScheduler] The ready nodes of graph ${graphId} could not be queued after its start failed, so it is cancelled:`, err);
+    log.error(`[GraphScheduler] The ready nodes of graph ${graphId} could not be queued after its start failed, so it is cancelled:`, { error: err });
   }
   const cancelled = await cancelAfterFailedStart(graphId, (reason) => scheduler.cancelGraph(graphId, reason));
   if (cancelled === undefined) return RECOVERY_UNKNOWN;
   if (cancelled) return { status: 'not-started' };
   const ended = await scheduler.getGraphState(graphId).catch((err: unknown) => {
-    console.error(`[GraphScheduler] Graph ${graphId} ended before its failed start was cancelled, but its state could not be read:`, err);
+    log.error(`[GraphScheduler] Graph ${graphId} ended before its failed start was cancelled, but its state could not be read:`, { error: err });
     return undefined;
   });
   if (ended?.status !== 'cancelled' || ended.failedReason !== START_FAILED_REASON) return foundOrUnknown(ended);
@@ -418,7 +421,7 @@ export async function cancelGraphNodeJobOrLog(
       await cancel(graphId, nodeId, node, reason, resourceClass);
       return true;
     } catch (err) {
-      console.error(`[GraphScheduler] The job of node ${nodeId} of graph ${graphId} could not be cancelled (try ${attempt} of ${GRAPH_NODE_CANCEL_ATTEMPTS}):`, err);
+      log.error(`[GraphScheduler] The job of node ${nodeId} of graph ${graphId} could not be cancelled (try ${attempt} of ${GRAPH_NODE_CANCEL_ATTEMPTS}):`, { error: err });
       if (attempt < GRAPH_NODE_CANCEL_ATTEMPTS) await sleep(GRAPH_NODE_CANCEL_RETRY_DELAY_MS * attempt);
     }
   }

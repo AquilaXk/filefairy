@@ -15,6 +15,9 @@ import { getFormatByExtension } from '../../registry';
 import { readExif, readTiffXmp, tiffBlockOf } from './exif';
 import { readEmbeddedBlocks, type EmbeddedBlocks } from './image-blocks';
 import { readXmp } from './xmp';
+import { createLogger } from '../../logger';
+
+const log = createLogger('jobs/metadata/read');
 
 /**
  * What a `metadata` task returns: a JSON report in groups, with the names ExifTool prints for the same facts (behaviour only; no
@@ -378,7 +381,7 @@ export async function readMetadata(buf: Buffer, filename: string, signal?: Abort
     signal?.throwIfAborted();
     if (isMissingTool(error)) throw error;
     // What failed can carry a path of the server (a probe's stderr names its scratch directory), so the file gets fixed wording and the log the detail.
-    console.warn(`[metadata] ${ext.toUpperCase()} content could not be read: ${error instanceof Error ? error.message.replace(/\s+/g, ' ').slice(0, 300) : 'unreadable'}`);
+    log.warn(`[metadata] ${ext.toUpperCase()} content could not be read: ${error instanceof Error ? error.message.replace(/\s+/g, ' ').slice(0, 300) : 'unreadable'}`);
     report.File.Warning = `The ${ext.toUpperCase()} content could not be read.`;
   }
   return report;

@@ -21,6 +21,7 @@ import { s3Storage } from '../src/lib/storage/s3-storage';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
+import { spyOnServerLog } from './helpers/log-capture';
 
 describe('Queue scheduling fairness, direct targetQueue polling, and progress deduplication', () => {
   const openWorkers: Worker<any, any>[] = [];
@@ -995,7 +996,7 @@ describe('Queue scheduling fairness, direct targetQueue polling, and progress de
       unhandledRejections.push(reason);
     };
     process.on('unhandledRejection', onUnhandled);
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errorSpy = spyOnServerLog('error');
 
     try {
       const processed: number[] = [];
@@ -1050,9 +1051,8 @@ describe('Queue scheduling fairness, direct targetQueue polling, and progress de
         ([msg]) => typeof msg === 'string' && msg.includes('[Worker:drained-listener-error] Unhandled drained listener error:')
       );
       expect(loggedDrainedErrors).toHaveLength(2);
-      expect(loggedDrainedErrors[0]?.[1]).toBeInstanceOf(Error);
-      expect((loggedDrainedErrors[0]?.[1] as Error).message).toBe('drained listener failure #1');
-      expect((loggedDrainedErrors[1]?.[1] as Error).message).toBe('drained listener failure #2');
+      expect(loggedDrainedErrors[0]?.[1]).toMatchObject({ name: 'Error', message: 'drained listener failure #1' });
+      expect(loggedDrainedErrors[1]?.[1]).toMatchObject({ name: 'Error', message: 'drained listener failure #2' });
     } finally {
       errorSpy.mockRestore();
       process.off('unhandledRejection', onUnhandled);

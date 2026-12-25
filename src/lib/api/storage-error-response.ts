@@ -9,6 +9,9 @@ import {
   StorageTimeoutError,
 } from '../storage/adapters/adapter-interface';
 import { createProblemDetailsResponse } from './problem-details';
+import { createLogger } from '../logger';
+
+const log = createLogger('api/storage-error-response');
 
 /**
  * The one place a storage failure becomes an API answer. A store that is down, slow, or refuses
@@ -72,15 +75,13 @@ export function describeStorageError(error: unknown): StorageErrorProblem | unde
     }
     if (error.retryable) return unavailable(error);
   }
-  console.error(`[storage] ${error.name}: ${error.message}`);
+  log.error(`[storage] ${error.name}: ${error.message}`);
   return { status: HTTP_INTERNAL_SERVER_ERROR, detail: STORAGE_FAILED_DETAIL, title: 'Internal Server Error' };
 }
 
 function unavailable(error: StorageAdapterError): StorageErrorProblem {
   const requestId = error instanceof StorageServiceError ? error.requestId : undefined;
-  console.error(
-    `[storage] ${error.provider} unavailable (${error.name}): ${error.message}${requestId ? ` [request ${requestId}]` : ''}`
-  );
+  log.error(`[storage] ${error.provider} unavailable (${error.name}): ${error.message}${requestId ? ` [request ${requestId}]` : ''}`);
   return {
     status: HTTP_SERVICE_UNAVAILABLE,
     detail: UNAVAILABLE_DETAIL,

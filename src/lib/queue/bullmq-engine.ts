@@ -120,6 +120,9 @@ import {
   type PopOptions,
   type UserJobsOptions,
 } from './bullmq-in-memory';
+import { createLogger } from '../logger';
+
+const log = createLogger('queue/bullmq-engine');
 export {
   calculateBackoffWithJitter,
   calculateJobPriorityScore,
@@ -251,9 +254,9 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         : '';
     const line = `[DistributedBullMQAdapter:${this.name}] ${message}: ${detail}${suffix}`;
     if (level === 'error') {
-      console.error(line);
+      log.error(line);
     } else {
-      console.warn(line);
+      log.warn(line);
     }
   }
 
@@ -396,7 +399,9 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         if (localJob) Object.assign(localJob, failedPatch);
         this.emit('failed', localJob ?? { id: payload.jobId, ...failedPatch }, payload.error);
       }
-    } catch {}
+    } catch (error) {
+      log.debug('Failed to handle Redis queue pub/sub message', { queue: this.name, error });
+    }
   }
 
   private initPubSub(): void {
@@ -1014,7 +1019,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     const cancelled = this.hashToJob(flatHashToRecord(rawHash));
     mergeStoredJobLogs(cancelled, listLogs, MAX_JOB_LOGS);
     await dropEndedData(client, this.keySpace, id, cancelled.opts?.removeDataOnFinish).catch((err: unknown) => {
-      console.warn(`[DistributedBullMQAdapter:${this.name}] Could not drop the ended data of job ${id}:`, err);
+      log.warn(`[DistributedBullMQAdapter:${this.name}] Could not drop the ended data of job ${id}:`, { error: err });
     });
     this.emit('cancelled', cancelled);
     return true;
@@ -1103,13 +1108,17 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       if (this.subClient) {
         try {
           await this.subClient.quit();
-        } catch {}
+        } catch (error) {
+          log.debug('Ignoring Redis subscriber quit error during queue shutdown', { queue: this.name, error });
+        }
         this.subClient = null;
       }
       if (this.redisClient) {
         try {
           await this.redisClient.quit();
-        } catch {}
+        } catch (error) {
+          log.debug('Ignoring Redis client quit error during queue shutdown', { queue: this.name, error });
+        }
         this.redisClient = null;
       }
     }
@@ -1143,7 +1152,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         }
         return job;
       } catch (err) {
-        console.error(`[DistributedBullMQAdapter:${this.name}] Failed to pop the next waiting job:`, err);
+        log.error(`[DistributedBullMQAdapter:${this.name}] Failed to pop the next waiting job:`, { error: err });
         return undefined;
       }
     }
@@ -1168,7 +1177,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         await keepNewestEnded(client, this.keySpace, state === 'completed' ? this.completedKey : this.failedKey, keep.count);
       }
     } catch (err) {
-      console.warn(`[DistributedBullMQAdapter:${this.name}] Could not apply the retention of ended job ${job.id}:`, err);
+      log.warn(`[DistributedBullMQAdapter:${this.name}] Could not apply the retention of ended job ${job.id}:`, { error: err });
     }
   }
 
@@ -1183,7 +1192,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     } catch (err) {
       // The store is unreachable: this attempt runs under its own timer, and the completion write will fail or
       // succeed on its own terms.
-      console.warn(`[Queue:${this.name}] Could not record the deadline of job ${job.id}:`, err);
+      log.warn(`[Queue:${this.name}] Could not record the deadline of job ${job.id}:`, { error: err });
       return candidateAt;
     }
   }
@@ -1210,7 +1219,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       return true;
     } catch (err) {
       // The job stays active without a heartbeat, so the stalled sweep will recover it.
-      console.error(`[DistributedBullMQAdapter:${this.name}] Failed to requeue job ${job.id}:`, err);
+      log.error(`[DistributedBullMQAdapter:${this.name}] Failed to requeue job ${job.id}:`, { error: err });
       return false;
     }
   }
@@ -1253,10 +1262,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     for (let commitAttempt = 1; commitAttempt <= COMPLETION_COMMIT_MAX_ATTEMPTS; commitAttempt++) {
       if (commitAttempt > 1) {
         const delayMs = COMPLETION_COMMIT_RETRY_BASE_DELAY_MS * 2 ** (commitAttempt - 2);
-        console.warn(
-          `[DistributedBullMQAdapter:${this.name}] Retrying completion of job ${job.id} in ${delayMs}ms (${commitAttempt}/${COMPLETION_COMMIT_MAX_ATTEMPTS}):`,
-          lastError
-        );
+        log.warn(`[DistributedBullMQAdapter:${this.name}] Retrying completion of job ${job.id} in ${delayMs}ms (${commitAttempt}/${COMPLETION_COMMIT_MAX_ATTEMPTS}):`, { error: lastError });
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
       try {
@@ -1268,9 +1274,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
           webhookRecord ? JSON.stringify(webhookRecord) : ''
         );
         if (Number(committed) !== 1) {
-          console.warn(
-            `[DistributedBullMQAdapter:${this.name}] Discarded completion of job ${job.id}: this attempt no longer owns it.`
-          );
+          log.warn(`[DistributedBullMQAdapter:${this.name}] Discarded completion of job ${job.id}: this attempt no longer owns it.`);
           return false;
         }
         if (webhookRecord) {
@@ -1285,10 +1289,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       }
     }
     // The job stays active without a heartbeat, so the stalled sweep will run it again.
-    console.error(
-      `[DistributedBullMQAdapter:${this.name}] Failed to record completion of job ${job.id} after ${COMPLETION_COMMIT_MAX_ATTEMPTS} attempts:`,
-      lastError
-    );
+    log.error(`[DistributedBullMQAdapter:${this.name}] Failed to record completion of job ${job.id} after ${COMPLETION_COMMIT_MAX_ATTEMPTS} attempts:`, { error: lastError });
     return false;
   }
 
@@ -1306,10 +1307,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     for (let commitAttempt = 1; commitAttempt <= COMPLETION_COMMIT_MAX_ATTEMPTS; commitAttempt++) {
       if (commitAttempt > 1) {
         const delayMs = COMPLETION_COMMIT_RETRY_BASE_DELAY_MS * 2 ** (commitAttempt - 2);
-        console.warn(
-          `[DistributedBullMQAdapter:${this.name}] Retrying failure recording of job ${job.id} in ${delayMs}ms (${commitAttempt}/${COMPLETION_COMMIT_MAX_ATTEMPTS}):`,
-          lastError
-        );
+        log.warn(`[DistributedBullMQAdapter:${this.name}] Retrying failure recording of job ${job.id} in ${delayMs}ms (${commitAttempt}/${COMPLETION_COMMIT_MAX_ATTEMPTS}):`, { error: lastError });
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
       try {
@@ -1322,9 +1320,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
           webhookRecord ? JSON.stringify(webhookRecord) : ''
         );
         if (Number(committed) !== 1) {
-          console.warn(
-            `[DistributedBullMQAdapter:${this.name}] Discarded failure of job ${job.id}: it is no longer active.`
-          );
+          log.warn(`[DistributedBullMQAdapter:${this.name}] Discarded failure of job ${job.id}: it is no longer active.`);
           return false;
         }
         if (webhookRecord) {
@@ -1339,10 +1335,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       }
     }
     // The job stays active without a heartbeat, so the stalled sweep will recover it.
-    console.error(
-      `[DistributedBullMQAdapter:${this.name}] Failed to record failure of job ${job.id} after ${COMPLETION_COMMIT_MAX_ATTEMPTS} attempts:`,
-      lastError
-    );
+    log.error(`[DistributedBullMQAdapter:${this.name}] Failed to record failure of job ${job.id} after ${COMPLETION_COMMIT_MAX_ATTEMPTS} attempts:`, { error: lastError });
     return false;
   }
 
@@ -1389,13 +1382,11 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       if (outcome === 'cancelled') {
         this.abortLocalActiveJob(job.id, detail);
       } else if (outcome === 'lost') {
-        console.warn(
-          `[DistributedBullMQAdapter:${this.name}] Attempt of job ${job.id} lost ownership (job is now ${detail || 'missing'}); aborting it.`
-        );
+        log.warn(`[DistributedBullMQAdapter:${this.name}] Attempt of job ${job.id} lost ownership (job is now ${detail || 'missing'}); aborting it.`);
         job._abortAttempt(new JobOwnershipLostError(job.id));
       }
     } catch (err) {
-      console.warn(`[DistributedBullMQAdapter:${this.name}] Heartbeat refresh failed for job ${job.id}:`, err);
+      log.warn(`[DistributedBullMQAdapter:${this.name}] Heartbeat refresh failed for job ${job.id}:`, { error: err });
     }
   }
 
@@ -1415,9 +1406,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     )) as [string[], string[]];
 
     if (requeuedIds.length > 0) {
-      console.warn(
-        `[DistributedBullMQAdapter:${this.name}] Requeued stalled jobs: ${requeuedIds.join(', ')}`
-      );
+      log.warn(`[DistributedBullMQAdapter:${this.name}] Requeued stalled jobs: ${requeuedIds.join(', ')}`);
       await this.publishEvent({ event: 'waiting' });
       this.emit('waiting');
     }
@@ -1434,7 +1423,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         const jobId = failedIds[i];
         const job = resolvedJobs[i];
         if (!job) {
-          console.error(`[DistributedBullMQAdapter:${this.name}] Stalled job ${jobId} vanished before DLQ transfer.`);
+          log.error(`[DistributedBullMQAdapter:${this.name}] Stalled job ${jobId} vanished before DLQ transfer.`);
           continue;
         }
         // The sweep script stored the job.failed webhook record in the same call that failed the job.
@@ -1453,9 +1442,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       }
     }
     if (failedJobs.length > 0) {
-      console.warn(
-        `[DistributedBullMQAdapter:${this.name}] Failed stalled jobs with exhausted attempts: ${failedIds.join(', ')}`
-      );
+      log.warn(`[DistributedBullMQAdapter:${this.name}] Failed stalled jobs with exhausted attempts: ${failedIds.join(', ')}`);
     }
     return failedJobs;
   }

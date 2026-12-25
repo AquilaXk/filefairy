@@ -10,6 +10,9 @@ import { openPdfForEditing, type PdfAccess } from '../pdf-access';
 import { PdfStructureError } from '../pdf-document';
 import { maskFailure } from '../../security/server-paths';
 import { repairPageTree } from './page-tree';
+import { createLogger } from '../../logger';
+
+const log = createLogger('conversions/pdf-postprocess/protect');
 
 export { getQpdfBinaryPath } from './qpdf-path';
 
@@ -147,7 +150,7 @@ export async function protectPdf(
     } catch (err) {
       if (access.signal?.aborted) throw err;
       // The command line and stderr hold sandbox paths: log them here, keep them out of the response.
-      console.error('[protect] qpdf failed:', maskFailure(err));
+      log.error('[protect] qpdf failed:', { error: maskFailure(err) });
       throw new PdfPostprocessError('PDF protection failed: qpdf could not encrypt the document.');
     }
   };

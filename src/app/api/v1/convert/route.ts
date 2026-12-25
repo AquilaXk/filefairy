@@ -37,6 +37,8 @@ import {
   queueReservedConversion,
   type ReservedConversion,
 } from '@/lib/api/v1/convert-service';
+import { createLogger } from '@/lib/logger';
+import type { ConversionOptions } from '@/lib/types';
 import {
   buildJsonConversionResponse,
   buildRawConversionResponse,
@@ -46,6 +48,8 @@ import {
 } from '@/lib/api/v1/convert-response';
 
 export const dynamic = 'force-dynamic';
+
+const log = createLogger('v1/convert');
 
 /** The fields of the form that are read as text and change the conversion or where its result goes; none of them may be sent as a file. */
 const TEXT_FIELDS = ['targetFormat', 'sourceFormat', 'options', 'webhookUrl', 'webhookSecret', 'presetId'] as const;
@@ -64,7 +68,7 @@ async function convertAuthRefusal(
         headers = { ...buildRateLimitHeaders(userQuota), ...headers };
       } catch (quotaError) {
         // The quota headers are a courtesy: the guard's rejection stands without them.
-        console.error('[v1/convert] Quota headers left out of a rejection, the quota lookup failed:', quotaError);
+        log.error('Quota headers left out of a rejection, the quota lookup failed', { error: quotaError });
       }
     }
   }
@@ -124,6 +128,12 @@ async function validateSandboxUpload(
   }
 }
 
+function formatOfferedVersions(offeredVersions: readonly string[]): string {
+  if (offeredVersions.length === 0) return 'no live worker advertises a version for it';
+  if (offeredVersions.length === 1) return `the live worker version is ${offeredVersions[0]}`;
+  return `the live worker versions are ${offeredVersions.join(', ')}`;
+}
+
 /**
  * In `queue-only` mode, validates a requested `engineVersion` against live worker engine snapshots
  * BEFORE quota reservation or job enqueueing so unoffered versions fail closed with HTTP 422.
@@ -138,26 +148,49 @@ async function assertLiveWorkerEngineVersion(engine: EngineId, requestedVersion:
       undefined
     );
   }
-  const offeredVersions =
-    liveEntry.versions && liveEntry.versions.length > 0
-      ? liveEntry.versions.map((entry) => entry.version)
-      : liveEntry.version !== undefined
-        ? [liveEntry.version]
-        : [];
+  let offeredVersions: string[] = [];
+  if (liveEntry.versions && liveEntry.versions.length > 0) {
+    offeredVersions = liveEntry.versions.map((entry) => entry.version);
+  } else if (liveEntry.version !== undefined) {
+    offeredVersions = [liveEntry.version];
+  }
   if (offeredVersions.includes(requestedVersion)) return;
   const defaultVersion =
     (liveEntry.versions?.find((entry) => entry.default) ?? liveEntry.versions?.[0])?.version ?? liveEntry.version;
-  const availableText =
-    offeredVersions.length === 0
-      ? 'no live worker advertises a version for it'
-      : offeredVersions.length === 1
-        ? `the live worker version is ${offeredVersions[0]}`
-        : `the live worker versions are ${offeredVersions.join(', ')}`;
+  const availableText = formatOfferedVersions(offeredVersions);
   throw new EngineVersionNotOfferedError(
     `Engine '${engine}' has no live worker offering version ${requestedVersion}: ${availableText}.`,
     engine,
     defaultVersion
   );
+}
+
+function validateConvertOptionsSchema(
+  options: ConversionOptions | undefined,
+  instanceUri: string,
+  rateLimitHeaders: Record<string, string>
+): NextResponse | undefined {
+  if (!options || Object.keys(options).length === 0) return undefined;
+  const optionsValidation = validateOrProblem(ConversionOptionsSchema, options, instanceUri);
+  if (optionsValidation.ok) return undefined;
+  for (const [header, value] of Object.entries(rateLimitHeaders)) {
+    optionsValidation.response.headers.set(header, value);
+  }
+  return optionsValidation.response;
+}
+
+async function resolveValidatedEngineChoice(
+  sourceId: string,
+  targetId: string,
+  options: ConversionOptions
+): Promise<void> {
+  const queueOnlyMode = isQueueOnlyWebMode();
+  const engineChoice = await resolveEngineChoice(sourceId, targetId, options, {
+    checkLocalInstall: !queueOnlyMode,
+  });
+  if (queueOnlyMode && engineChoice?.version !== undefined) {
+    await assertLiveWorkerEngineVersion(engineChoice.engine, engineChoice.version);
+  }
 }
 
 export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/convert', async function POST(req: NextRequest, trace: ConversionTrace) {
@@ -209,24 +242,11 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
     const { file, sourceDef, targetDef, options } = validation.data;
 
     // Validate conversion options against SSOT JSON Schema contract BEFORE reserving quota
-    if (options && Object.keys(options).length > 0) {
-      const optionsValidation = validateOrProblem(ConversionOptionsSchema, options, instanceUri);
-      if (!optionsValidation.ok) {
-        for (const [header, value] of Object.entries(rateLimitHeaders)) {
-          optionsValidation.response.headers.set(header, value);
-        }
-        return reply(optionsValidation.response);
-      }
-    }
+    const optionsProblem = validateConvertOptionsSchema(options, instanceUri, rateLimitHeaders);
+    if (optionsProblem) return reply(optionsProblem);
 
     // An engine the pair does not list, or a version that is not installed, is refused before anything is reserved.
-    const queueOnlyMode = isQueueOnlyWebMode();
-    const engineChoice = await resolveEngineChoice(sourceDef.id, targetDef.id, options, {
-      checkLocalInstall: !queueOnlyMode,
-    });
-    if (queueOnlyMode && engineChoice?.version !== undefined) {
-      await assertLiveWorkerEngineVersion(engineChoice.engine, engineChoice.version);
-    }
+    await resolveValidatedEngineChoice(sourceDef.id, targetDef.id, options);
 
     trace.keepPrivate(sanitizeNodeOutputFilename(file.name, 'upload'), options);
 

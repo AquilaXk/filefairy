@@ -2,6 +2,9 @@ import type Redis from 'ioredis';
 import { pipelineReplies as replies } from '../redis/pipeline-replies';
 import { whenReady } from '../redis/when-ready';
 import type { WebhookDlqEntry } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/webhook-dlq-store');
 
 /**
  * Where the webhook dead letters live. Redis holds each entry once, as JSON in the hash `HASH` (id -> entry), and three kinds of
@@ -311,7 +314,7 @@ export class WebhookDlqStore {
    */
   private async purgeOwnerless(redis: Redis, ids: readonly string[]): Promise<void> {
     await replies(redis.pipeline().hdel(HASH, ...ids).zrem(OWNERLESS_INDEX, ...ids).zrem(EXPIRY_INDEX, ...ids));
-    console.warn(`[WebhookDispatcher] Purged ${ids.length} DLQ entries without an owner.`);
+    log.warn(`[WebhookDispatcher] Purged ${ids.length} DLQ entries without an owner.`);
   }
 
   private async purgeAllOwnerless(redis: Redis): Promise<void> {
@@ -338,7 +341,7 @@ export class WebhookDlqStore {
   private reconcileInBackground(redis: Redis): void {
     if (this.reconciling || Date.now() - this.lastReconcileAt < RECONCILE_MIN_INTERVAL_MS) return;
     this.reconciling = this.reindex(redis, this.reconcileBatchesPerPass)
-      .catch((error: unknown) => console.warn('[WebhookDispatcher] A pass that indexes old DLQ entries failed; the next listing starts it again:', error))
+      .catch((error: unknown) => log.warn('[WebhookDispatcher] A pass that indexes old DLQ entries failed; the next listing starts it again:', { error: error }))
       .finally(() => {
         this.lastReconcileAt = Date.now();
         this.reconciling = undefined;

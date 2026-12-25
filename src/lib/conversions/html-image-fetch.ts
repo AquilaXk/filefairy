@@ -98,7 +98,7 @@ function registerGateExitCleanup(): void {
     for (const dir of liveGateDirs) {
       try {
         fs.rmSync(dir, { recursive: true, force: true });
-      } catch {}
+      } catch { /* Best-effort temporary file/directory cleanup. */ }
     }
     liveGateDirs.clear();
   });
@@ -120,7 +120,7 @@ function removeImageGateDir(gateDir: string): void {
   liveGateDirs.delete(gateDir);
   try {
     fs.rmSync(gateDir, { recursive: true, force: true });
-  } catch {}
+  } catch { /* Best-effort temporary file/directory cleanup. */ }
 }
 
 /**

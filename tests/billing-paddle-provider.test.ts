@@ -3,6 +3,7 @@ import type { BillingConfig } from '../src/lib/billing/config';
 import { PaddleBillingProvider } from '../src/lib/billing/paddle-provider';
 import type { SubscriptionRecord } from '../src/lib/billing/types';
 import { WEBHOOK_SECRET, adjustmentEventBody, sign, subscriptionEventBody, transactionEventBody } from './helpers/paddle-events';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const NOW = Date.UTC(2026, 10, 12, 12, 0, 0);
 const SECONDS = (ms: number) => Math.floor(ms / 1000);
@@ -61,7 +62,7 @@ describe('verifyWebhook', () => {
   });
 
   it('says in the log that a genuine signature is outside the window, and nothing for a forged or malformed one', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logged = spyOnServerLog('error');
     await expect(provider.verifyWebhook(body, sign(body, WEBHOOK_SECRET, SECONDS(NOW) - 12))).rejects.toMatchObject(INVALID);
     await expect(provider.verifyWebhook(body, sign(body, WEBHOOK_SECRET, SECONDS(NOW) + 30))).rejects.toMatchObject(INVALID);
     expect(logged.mock.calls.map(([line]) => String(line))).toEqual([
@@ -140,7 +141,7 @@ describe('mapEventToSubscription', () => {
   });
 
   it('still reads a canceled, paused or past-due subscription whose price is no longer sold, with no credits of its own', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const error = spyOnServerLog('error');
     for (const status of ['canceled', 'paused', 'past_due']) {
       const result = await mapped({ type: `subscription.${status}`, status, priceIds: ['pri_retired'], periodEnd: status === 'canceled' ? null : '2026-12-12T12:00:00Z' });
       expect(result?.subscription, status).toMatchObject({ status, providerSubscriptionId: 'sub_01fixture' });
@@ -158,7 +159,7 @@ describe('mapEventToSubscription', () => {
   });
 
   it('applies nothing for a new subscription at a price it does not sell, a status it does not know, or an event that is no subscription event', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const error = spyOnServerLog('error');
     expect(await mapped({ priceIds: ['pri_someone_else'] })).toBeNull();
     expect(await mapped({ type: 'subscription.trialing', status: 'trialing', priceIds: ['pri_someone_else'] })).toBeNull();
     expect(await mapped({ status: 'unheard_of' })).toBeNull();

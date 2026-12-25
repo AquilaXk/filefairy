@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { captureServerLogs } from './helpers/log-capture';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -289,7 +290,7 @@ describe('recognizeWithCli', () => {
       const cliPath = writeScript(
         'echo "Error opening data file /srv/secret/tessdata/eng.traineddata" >&2\nexit 1'
       );
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const logs = captureServerLogs();
       try {
         const failure = await recognizeWithCli({ ...common, cliPath }).then(
           () => null,
@@ -298,27 +299,28 @@ describe('recognizeWithCli', () => {
         expect(failure).toBeInstanceOf(OcrEngineUnavailableError);
         expect(failure?.message).toBe('Tesseract CLI failed with exit code 1.');
         expect(failure?.message).not.toContain('/srv/secret');
-        // The diagnostics stay in the server log.
-        expect(warn).toHaveBeenCalledTimes(1);
-        expect(String(warn.mock.calls[0][0])).toContain('Error opening data file /srv/secret/tessdata');
+        // The diagnostics stay in the server log (with internal host paths masked).
+        expect(logs.byLevel('warn')).toHaveLength(1);
+        expect(logs.messages('warn')[0]).toContain('Error opening data file');
+        expect(logs.serialized('warn').join('\n')).not.toContain('/srv/secret');
       } finally {
-        warn.mockRestore();
+        logs.restore();
       }
     });
 
     it('truncates and strips control characters from logged diagnostics', async () => {
       const cliPath = writeScript(`printf 'bad\\033[31m%s' "$(head -c 5000 /dev/zero | tr '\\0' 'x')" >&2\nexit 2`);
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const logs = captureServerLogs();
       try {
         await expect(recognizeWithCli({ ...common, cliPath })).rejects.toThrow(
           'Tesseract CLI failed with exit code 2.'
         );
-        const logged = String(warn.mock.calls[0][0]);
+        const logged = logs.messages('warn')[0];
         expect(logged).not.toContain('\u001b');
         expect(logged.length).toBeLessThan(OCR_CLI_LOGGED_STDERR_CHARS + LOG_PREFIX_ALLOWANCE);
         expect(logged).toContain('bad[31mxxx');
       } finally {
-        warn.mockRestore();
+        logs.restore();
       }
     });
 

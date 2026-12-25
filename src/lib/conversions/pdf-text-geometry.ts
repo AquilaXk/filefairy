@@ -37,6 +37,9 @@ export {
 export type { PdfGeometryPages, PdfTextJob, PdfTextJobResult } from './pdf-text-types';
 import { ANY_LETTER, RIGHT_TO_LEFT_LETTER, visualOrder } from './pdf-text-bidi';
 import { codeAt, collectGlyphs, isWordSpace, matchFromCursor, type Cursor, type Glyph, type OperatorList } from './pdf-text-glyphs';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/pdf-text-geometry');
 export type { Cursor, Glyph } from './pdf-text-glyphs';
 
 /**
@@ -791,7 +794,7 @@ async function readPage(pdfjs: PdfJs, page: PdfJsPage, content: PageContent, pag
   const hasText = content.items.some((item) => isTextItem(item) && item.str.trim() !== '');
   if (wantAdvances && hasText && glyphs.length === 0 && !warnedNoGlyphs) {
     warnedNoGlyphs = true;
-    console.warn('[pdf-text] pdfjs returned no glyph advances for a page with text; word boxes use equal shares per character');
+    log.warn('[pdf-text] pdfjs returned no glyph advances for a page with text; word boxes use equal shares per character');
   }
   const runs = runsOfPage(content, { glyphs, next: 0, failures: 0, steps: 0 }, viewport, pageNumber);
   if (runs.length === 0 && hasText) {

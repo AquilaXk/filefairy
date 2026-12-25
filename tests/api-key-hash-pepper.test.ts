@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { captureServerLogs } from './helpers/log-capture';
 import { createHash, createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -175,7 +176,7 @@ describe('API key hash pepper with legacy migration (#242)', () => {
 
   it('falls back to sha256 without a pepper and warns exactly once', async () => {
     const { KeyStore, userStore } = await loadIsolatedModules();
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const logs = captureServerLogs();
     const store = new KeyStore(true);
     const user = await userStore.createUser({ email: 'pepper-unset@pepper.test', name: 'Pepper Unset' });
 
@@ -185,7 +186,8 @@ describe('API key hash pepper with legacy migration (#242)', () => {
     expect(second.key.keyHash).toBe(oracleSha256(second.secretKey));
     expect((await store.verifyApiKey(first.secretKey)).valid).toBe(true);
 
-    const pepperWarnings = warnSpy.mock.calls.filter((args) => String(args[0]).includes(PEPPER_ENV));
+    const pepperWarnings = logs.messages('warn').filter((msg) => msg.includes(PEPPER_ENV));
     expect(pepperWarnings).toHaveLength(1);
+    logs.restore();
   });
 });

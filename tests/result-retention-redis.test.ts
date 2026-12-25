@@ -20,6 +20,7 @@ import {
 } from '../src/lib/storage/retention-service';
 import { GONE_RECORD_MS, recordServedRange, resolveRetentionPolicy } from '../src/lib/storage/result-retention';
 import { defineCompletionRecordContract, keepReceipt } from './helpers/completion-record-contract';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * The retention records of a scaled-out deployment live in Redis, so every web instance and worker sees the
@@ -139,7 +140,7 @@ describe.skipIf(!REDIS_URL)('retention records in Redis', () => {
   });
 
   it('forgets a staged upload in Redis even when removeStagedInput races with releaseResultHold', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warnSpy = spyOnServerLog('warn');
     const dueSet = `${RETENTION_REDIS_PREFIX}due`;
     const stored = new Set<string>();
     const trackedStorage = {
@@ -210,7 +211,7 @@ describe.skipIf(!REDIS_URL)('retention records in Redis', () => {
         return storage.deleteObject(key);
       },
     };
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     const due = Date.now() + POLICY.undeliveredTtlMs + SECOND_MS;
 
     await sweepRetention(failing, due);
@@ -222,7 +223,7 @@ describe.skipIf(!REDIS_URL)('retention records in Redis', () => {
     const key = newKey();
     await registerResult(key);
     await new RedisRetentionLedger(redis).update(key, (current) => current && { ...current, deleteAt: Date.now() - SECOND_MS });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     setRetentionLedger(undefined);
     const selected = getRetentionLedger();
     try {

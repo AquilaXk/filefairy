@@ -47,6 +47,7 @@ import { GET as googleCallbackRoute } from '../src/app/api/auth/google/callback/
 import { createOAuthSession, OAUTH_STATE_COOKIE_NAME } from '../src/lib/auth/oauth';
 import * as waitForJob from '../src/lib/queue/wait-for-job';
 import * as retentionService from '../src/lib/storage/retention-service';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const ORIGIN = 'http://localhost:3000';
 
@@ -162,7 +163,7 @@ describe('Idempotency & Concurrency Medium/Low Fixes (Batch C)', () => {
     it('buffers an out-of-order refund arriving before transaction.completed and drains it immediately on credit', async () => {
       const user = await createTestUser('early-refund');
       const txnId = `txn_early_${crypto.randomUUID()}`;
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warnSpy = spyOnServerLog('warn');
 
       const earlyRefund = await refundPackagePurchase({
         adjustmentId: `adj_${crypto.randomUUID()}`,
@@ -652,7 +653,7 @@ describe('Idempotency & Concurrency Medium/Low Fixes (Batch C)', () => {
         }),
       };
       redisUserStore.setRedisClient(brokenRedis as never);
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
 
       let issueErr: unknown;
       try {

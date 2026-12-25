@@ -4,6 +4,9 @@ import { credentialsVault, CredentialsVaultPersistenceError } from '@/lib/storag
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { formatSafeLogError } from '@/lib/security/redact';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/storage/credentials/[id]');
 
 export const dynamic = 'force-dynamic';
 
@@ -52,7 +55,7 @@ async function deleteCredentialAuthorized(id: string, instanceUri: string, userI
     if (err instanceof CredentialsVaultPersistenceError) {
       return createProblemDetailsResponse(503, err.message, instanceUri);
     }
-    console.error('[v1/storage/credentials/[id]]', formatSafeLogError(err));
+    log.error('[v1/storage/credentials/[id]]', { error: formatSafeLogError(err) });
     return createProblemDetailsResponse(500, 'Failed to delete credentials.', instanceUri, 'Internal Server Error');
   }
   if (!deleted) {

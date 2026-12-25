@@ -67,6 +67,7 @@ sys.stdout.write(json.dumps({'ok': True, 'output': request['output'], 'finalUrl'
 `;
 
 import type { TestLocale } from './helpers/intl';
+import { spyOnServerLog } from './helpers/log-capture';
 
 vi.mock('#intl/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#intl/server')>()),
@@ -341,7 +342,7 @@ describe('POST /api/capture/jobs validation, sealing, and memory-queue routing',
   it('logs and redacts 500-status ConversionFailedError subclasses and untyped errors in captureErrorResponse', async () => {
     const ip = nextAnonIp();
     const anonId = anonBucketId(ip);
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const consoleErrorSpy = spyOnServerLog('error');
 
     vi.spyOn(enqueueLib, 'handOffConversionJob').mockRejectedValueOnce(
       new WorkerOutputMissingError('/secret/worker/tmp/capture.pdf')

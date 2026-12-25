@@ -8,6 +8,9 @@ import { isClusterRedis, scanClusterSafe } from '../redis/cluster-ops';
 import { pipelineReplies } from '../redis/pipeline-replies';
 import { readyGatedRedis, whenReady } from '../redis/when-ready';
 import { MIN_PRODUCTION_SEALING_KEY_LENGTH, secretForms } from '../security/secret-forms';
+import { createLogger } from '../logger';
+
+const log = createLogger('storage/credentials-vault');
 
 export type StorageProviderType =
   | 's3'
@@ -187,7 +190,7 @@ function parseEnvelope(raw: string, id?: string): StoredCredentialEnvelope | und
   } catch {
     // Reported below.
   }
-  console.error(`[CredentialsVault] A stored credential${id ? ` "${id}"` : ''} is damaged and was left out.`);
+  log.error(`[CredentialsVault] A stored credential${id ? ` "${id}"` : ''} is damaged and was left out.`);
   return undefined;
 }
 
@@ -434,7 +437,7 @@ export class CredentialsVault {
         await this.dropExpiredFromIndex(this.redisClient, userId);
       } catch (err) {
         if (err instanceof CredentialsVaultLimitError) throw err;
-        console.error('[CredentialsVault] Redis save failed:', err);
+        log.error('[CredentialsVault] Redis save failed:', { error: err });
         throw new CredentialsVaultPersistenceError({ cause: err });
       }
     } else {
@@ -487,7 +490,7 @@ export class CredentialsVault {
       const serialized = await redis.get(`${VAULT_PREFIX}${credentialRef}`);
       return serialized ? (JSON.parse(serialized) as StoredCredentialEnvelope) : null;
     } catch (err) {
-      console.error('[CredentialsVault] Redis read failed:', err);
+      log.error('[CredentialsVault] Redis read failed:', { error: err });
       throw new CredentialsVaultPersistenceError({ cause: err, saving: false });
     }
   }
@@ -523,7 +526,7 @@ export class CredentialsVault {
     try {
       return decryptEnvelopeWithCandidateKeys(envelope).credentials;
     } catch (err) {
-      console.error(`[CredentialsVault] Failed to decrypt credential "${credentialRef}":`, err);
+      log.error(`[CredentialsVault] Failed to decrypt credential "${credentialRef}":`, { error: err });
       throw new Error(`[CredentialsVault] Decryption failed or authentication tag mismatch`);
     }
   }
@@ -565,7 +568,7 @@ export class CredentialsVault {
         );
         envelopes = raws.map((raw) => (raw ? (JSON.parse(raw) as StoredCredentialEnvelope) : null));
       } catch (err) {
-        console.error('[CredentialsVault] Redis batch read failed:', err);
+        log.error('[CredentialsVault] Redis batch read failed:', { error: err });
         throw new CredentialsVaultPersistenceError({ cause: err, saving: false });
       }
     } else {
@@ -589,7 +592,7 @@ export class CredentialsVault {
       try {
         out.set(ref, decryptEnvelopeWithCandidateKeys(envelope).credentials);
       } catch (err) {
-        console.error(`[CredentialsVault] Failed to decrypt credential "${ref}":`, err);
+        log.error(`[CredentialsVault] Failed to decrypt credential "${ref}":`, { error: err });
         throw new Error(`[CredentialsVault] Decryption failed or authentication tag mismatch`);
       }
     }
@@ -626,7 +629,7 @@ export class CredentialsVault {
       const ids = (await this.ensureUserIndex(redis)) ? await redis.smembers(userIndexKey(userId)) : await this.scanIdsOfUser(redis, userId);
       return ids.sort((a, b) => a.localeCompare(b));
     } catch (err) {
-      console.error('[CredentialsVault] Redis rotate listing failed:', err);
+      log.error('[CredentialsVault] Redis rotate listing failed:', { error: err });
       throw new CredentialsVaultPersistenceError({ cause: err, saving: false });
     }
   }
@@ -673,7 +676,7 @@ export class CredentialsVault {
           await this.redisClient.set(key, serialized);
         }
       } catch (err) {
-        console.error('[CredentialsVault] Redis rotate save failed:', err);
+        log.error('[CredentialsVault] Redis rotate save failed:', { error: err });
         throw new CredentialsVaultPersistenceError({ cause: err });
       }
     } else {
@@ -701,7 +704,7 @@ export class CredentialsVault {
       }
       return 'deleted';
     } catch (err) {
-      console.error('[CredentialsVault] Redis delete failed:', err);
+      log.error('[CredentialsVault] Redis delete failed:', { error: err });
       throw new CredentialsVaultPersistenceError({ cause: err, saving: false });
     }
   }
@@ -751,7 +754,7 @@ export class CredentialsVault {
           await pipelineReplies(this.redisClient.pipeline().del(`${VAULT_PREFIX}${credentialRef}`).srem(userIndexKey(envelope.userId), credentialRef));
         }
       } catch (err) {
-        console.error('[CredentialsVault] Redis delete failed:', err);
+        log.error('[CredentialsVault] Redis delete failed:', { error: err });
         throw new CredentialsVaultPersistenceError({ cause: err, saving: false });
       }
     } else {
@@ -774,7 +777,7 @@ export class CredentialsVault {
       try {
         return await this.listFromIndex(this.redisClient, userId, now);
       } catch (err) {
-        console.error('[CredentialsVault] Redis list failed:', err);
+        log.error('[CredentialsVault] Redis list failed:', { error: err });
         throw new CredentialsVaultPersistenceError({ cause: err, saving: false });
       }
     }
@@ -869,7 +872,7 @@ export class CredentialsVault {
       if (stale.length > 0) await redis.srem(key, ...stale);
     } catch (err) {
       // The listing drops them as well; a credential that was saved is never failed for this.
-      console.warn('[CredentialsVault] Could not drop the expired credentials from the index:', err);
+      log.warn('[CredentialsVault] Could not drop the expired credentials from the index:', { error: err });
     }
   }
 
@@ -1005,7 +1008,7 @@ export class CredentialsVault {
       }
       return [...ids].sort((a, b) => a.localeCompare(b));
     } catch (err) {
-      console.error('[CredentialsVault] Redis listByUser failed:', err);
+      log.error('[CredentialsVault] Redis listByUser failed:', { error: err });
       throw new CredentialsVaultPersistenceError({ cause: err, saving: false });
     }
   }

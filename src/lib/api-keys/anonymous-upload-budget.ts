@@ -5,6 +5,9 @@ import { PLAN_CONCURRENCY, PLAN_PHRASE, maxFileBytes, planOfCaller, type Plan, t
 import { getUtcDateKey } from './key-store';
 import { redisKeyStore } from './redis-key-store';
 import { MemoryBudgetStore, RedisBudgetStore, type BudgetStore } from './upload-budget-store';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/anonymous-upload-budget');
 
 /**
  * What a caller may bring onto the server (docs/policy-decisions.md, entries 15, 137 and 296). An anonymous address bucket
@@ -464,10 +467,7 @@ export async function withLinkImportMeter<T>(
     return { result: await run(meter) };
   } finally {
     await meter.charge().catch((err: unknown) => {
-      console.error(
-        `[UploadBudget] The last charge of a link import that received ${meter.receivedBytes} bytes failed, so up to ${meter.unchargedBytes} of them are not charged to the daily budget:`,
-        err
-      );
+      log.error(`[UploadBudget] The last charge of a link import that received ${meter.receivedBytes} bytes failed, so up to ${meter.unchargedBytes} of them are not charged to the daily budget:`, { error: err });
     });
   }
 }

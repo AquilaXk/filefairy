@@ -1,6 +1,9 @@
 import { redisKeyStore } from './redis-key-store';
 import type { ApiKey } from './types';
 import { getWebhookSecretStore } from './webhook-secret-store';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/account-keys');
 
 /**
  * Deletes an API key of the account: its record with the hash, its rate bucket and the rotated secret of its webhook, which would
@@ -36,7 +39,7 @@ export async function listAccountApiKeys(userId: string): Promise<ApiKey[]> {
       continue;
     }
     await deleteHeldKey(userId, key.id).catch((error: unknown) => {
-      console.error(`[api-keys] Could not delete the revoked key ${key.id} of account ${userId}; it is left out of the list:`, error);
+      log.error(`[api-keys] Could not delete the revoked key ${key.id} of account ${userId}; it is left out of the list:`, { error: error });
     });
   }
   return live;

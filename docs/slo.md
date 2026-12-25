@@ -57,7 +57,7 @@ Notes for reading them:
 - Counters start from 0 at a restart; use `rate()` and `increase()`, which handle that.
 - Every worker reports all five queues, so take `max by (queue)` of the queue gauges. A worker that cannot be scraped (`up == 0`) is the signal when none is running; the queue gauges are gone with it.
 - Only the three convert routes are timed. The job submission (`POST /api/v1/jobs`), the uploads and the pages are not; a job is measured by the worker metrics once it runs. An answer that a wrapper gives before the convert handler runs (a body declared too large, a full disk) is not counted. A batch counts under the family of its first file.
-- The log lines of `src/lib/api/conversion-outcome-log.ts` are unchanged and remain the place to find which request failed; the metrics say how many.
+- The outcome records of `src/lib/api/conversion-outcome-log.ts` are emitted as structured NDJSON through `src/lib/logger.ts` and remain the place to find which request failed; the metrics say how many.
 
 ## The objectives
 
@@ -128,4 +128,4 @@ The Prometheus alert rules live in [`deploy/oci/prometheus-alerts.yml`](../deplo
 - `EasyConvertHostDiskHigh` ([`docs/operations/alerts.md#alert-host-disk`](operations/alerts.md#alert-host-disk)): `/` or the scratch mount stays at 90 percent or more (`max by (mount) (easyconvert_host_disk_used_percent) >= 90`), for `5m`.
 - `EasyConvertClientErrorSpike` ([`docs/operations/alerts.md#alert-client-error-spike`](operations/alerts.md#alert-client-error-spike)): at least 10 accepted browser crash reports of one kind in 15 minutes (`sum by (kind) (increase(easyconvert_client_errors_total[15m])) >= 10`), for `5m`.
 
-Structured JSON logs with a request or job id are not part of phase 1: the outcome lines of the convert routes already carry a request id and redact file names and passwords, and the job logs are unchanged.
+Server and worker processes emit structured NDJSON log lines via `src/lib/logger.ts` (`LOG_LEVEL` controls verbosity, defaulting to `info`; `debug`/`info` write to stdout and `warn`/`error` write to stderr). Correlation fields (`requestId`, `jobId`, `nodeId`, `userId`) propagate through `AsyncLocalStorage` (`withLogContext`), and every message and structured field passes through `redactForOutput` and `maskServerText` before serialization.

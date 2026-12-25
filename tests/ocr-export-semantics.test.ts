@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs } from './helpers/log-capture';
 import { convertFile } from '../src/lib/conversions/index';
 import { exportAlto, exportHocr, parseAlto, parseHocr } from '../src/lib/conversions/ocr-export';
 import { OcrMarkupError } from '../src/lib/conversions/ocr-markup';
@@ -204,24 +205,39 @@ describe('export fails closed without word geometry', () => {
 });
 
 describe('characters XML 1.0 cannot carry', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
 
   it('are dropped from engine output and the number dropped is logged once per export', () => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.stubEnv('LOG_LEVEL', 'debug');
+    const logs = captureServerLogs();
     const dirty = result([page(1, [line('a\u0001b\u0008c', 90), line('d￾e\uD800f', 90, 40)])]);
     const hocr = exportHocr(dirty);
     expect(hocr).toContain('>abc</span>');
     expect(hocr).toContain('>def</span>');
-    expect(debug).toHaveBeenCalledTimes(1);
-    expect(debug.mock.calls[0][0]).toBe('[ocr-export] dropped 4 characters that XML 1.0 cannot carry');
+    expect(logs.byLevel('debug')).toHaveLength(1);
+    expect(logs.byLevel('debug')[0]).toMatchObject({
+      component: 'ocr-export',
+      msg: 'dropped 4 characters that XML 1.0 cannot carry',
+      droppedCharacters: 4,
+    });
     exportAlto(dirty);
-    expect(debug).toHaveBeenCalledTimes(2);
-    expect(debug.mock.calls[1][0]).toBe('[ocr-export] dropped 4 characters that XML 1.0 cannot carry');
+    expect(logs.byLevel('debug')).toHaveLength(2);
+    expect(logs.byLevel('debug')[1]).toMatchObject({
+      component: 'ocr-export',
+      msg: 'dropped 4 characters that XML 1.0 cannot carry',
+      droppedCharacters: 4,
+    });
+    logs.restore();
   });
 
   it('are not logged when nothing was dropped', () => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.stubEnv('LOG_LEVEL', 'debug');
+    const logs = captureServerLogs();
     exportHocr(result([page(1, [line('clean', 90)])]));
-    expect(debug).not.toHaveBeenCalled();
+    expect(logs.byLevel('debug')).toHaveLength(0);
+    logs.restore();
   });
 });

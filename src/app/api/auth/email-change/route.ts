@@ -19,6 +19,9 @@ import { readSessionOrRefusal } from '@/lib/auth/session-refusal';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import { unsealTotpSecret, verifyTotpCode } from '@/lib/auth/totp';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/auth/email-change');
 
 type EmailChangeUserRecord = NonNullable<Awaited<ReturnType<typeof redisUserStore.findById>>>;
 
@@ -133,7 +136,7 @@ export async function POST(req: NextRequest) {
     const mailOn = isAuthMailEnabled();
     if (updated && mailOn) {
       await queueAccountMail('verify', updated, mailLocale(body.locale)).catch(() => {
-        console.warn('auth_mail_failure category=store');
+        log.warn('auth_mail_failure category=store');
       });
     }
     await resetLoginAttempts(record.email);

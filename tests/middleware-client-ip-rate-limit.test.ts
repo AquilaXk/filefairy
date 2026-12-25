@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { captureServerLogs } from './helpers/log-capture';
 
 // The edge limiter keeps module-level buckets; every test imports a fresh copy so bucket state
 // (and the cached client-IP config) never leaks between cases.
@@ -250,7 +251,7 @@ describe('edge middleware client-IP attribution (rate-limit bypass regression)',
 
     it('answers 503 problem+json with Retry-After for /api/* when nothing is declared', async () => {
       vi.stubEnv('NODE_ENV', 'production');
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const logs = captureServerLogs();
       const middleware = await loadMiddleware();
       const first = middleware(apiRequest({ 'x-forwarded-for': '198.51.100.7' }));
       expect(first.status).toBe(503);
@@ -264,8 +265,8 @@ describe('edge middleware client-IP attribution (rate-limit bypass regression)',
 
       expect(middleware(apiRequest({}, '/api/convert', 'POST')).status).toBe(503);
       // Logged once, not once per request.
-      expect(errorSpy).toHaveBeenCalledTimes(1);
-      errorSpy.mockRestore();
+      expect(logs.byLevel('error')).toHaveLength(1);
+      logs.restore();
     });
 
     it('keeps GET /api/health and non-API pages available', async () => {

@@ -16,6 +16,9 @@ import {
   StorageTimeoutError,
 } from './adapters/adapter-interface';
 import { CredentialsVaultPersistenceError } from './credentials-vault';
+import { createLogger } from '../logger';
+
+const log = createLogger('storage/byos-browser-import');
 
 export const MAX_BYOS_LIST_FILES = 100;
 export const MAX_BYOS_PREFIX_CHARS = 512;
@@ -290,6 +293,6 @@ export function byosErrorResponse(error: unknown, instanceUri: string): NextResp
   if (error instanceof StorageAdapterError) {
     return createProblemDetailsResponse(502, 'Could not read from the remote storage service.', instanceUri, 'Bad Gateway');
   }
-  console.error('[storage/byos]', error);
+  log.error('[storage/byos]', { error: error });
   return createProblemDetailsResponse(500, 'Failed to access saved cloud storage.', instanceUri, 'Internal Server Error');
 }

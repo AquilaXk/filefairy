@@ -15,6 +15,9 @@ import { SandboxedBufferLimitError, SandboxedMemoryLimitError, SandboxedProcessE
 import { createConversionResult, drawnPdfTooLargeError, handOffOutput, MAX_DRAWN_PDF_BYTES_FOR_IMAGES, readRawInputBuffer, withSandboxDir } from './worker-output';
 import { KNOWN_PDF_PAGE_COUNT, type WorkerConversionResult, type WorkerEngineOptions } from './worker-types';
 import type { XpsJob } from './xps-render';
+import { createLogger } from '../lib/logger';
+
+const log = createLogger('worker/djvu-render');
 
 /**
  * DjVu documents are drawn by `ddjvu` of djvulibre (GPL-2.0-or-later, a separate program built from the Debian source of 3.5.28 with
@@ -310,14 +313,14 @@ async function buildProblemOf(ddjvu: string, djvused: string): Promise<string | 
     const recorded = await recordedDigests(path.join(docDir, DJVULIBRE_DIGESTS_FILE));
     for (const [name, file] of Object.entries(programs)) {
       if (recorded.get(name) !== (await sha256Of(file))) {
-        console.warn(`[djvu] ${file} is not the ${name} recorded in ${DJVULIBRE_DIGESTS_FILE} beside ${docDir}`);
+        log.warn(`[djvu] ${file} is not the ${name} recorded in ${DJVULIBRE_DIGESTS_FILE} beside ${docDir}`);
         return `the ${name} program differs from the one its build recorded in ${DJVULIBRE_DIGESTS_FILE}`;
       }
     }
     return undefined;
   } catch (err) {
     if (!isFileSystemError(err)) throw err;
-    console.warn(`[djvu] the build of ${ddjvu} cannot be read: ${err.message}`);
+    log.warn(`[djvu] the build of ${ddjvu} cannot be read: ${err.message}`);
     return `its build files cannot be read (${err.code})`;
   }
 }

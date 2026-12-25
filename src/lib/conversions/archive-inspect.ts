@@ -133,7 +133,7 @@ async function tryRepairZipWithCli(zipBin: string, zipBuffer: Buffer, signal?: A
       return null;
     }
   } finally {
-    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* Best-effort temporary file/directory cleanup. */ }
   }
 }
 
@@ -742,7 +742,7 @@ async function inspectArchiveVia7zCli(
       entries,
     };
   } finally {
-    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* Best-effort temporary file/directory cleanup. */ }
   }
 }
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs } from './helpers/log-capture';
 import { NextRequest } from 'next/server';
 import sharp from 'sharp';
 import { POST as v1ConvertPost } from '../src/app/api/v1/convert/route';
@@ -91,16 +92,16 @@ describe('input pixel limit configuration', () => {
   it.each(['0', '-5', '1.5', 'abc', '1e3', '0x10', '+5', '4096px', 'NaN', 'Infinity'])(
     'falls back to the default for the malformed override %j and warns once, without failing requests',
     (value) => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const logs = captureServerLogs();
       try {
         const env = { [MAX_INPUT_PIXELS_ENV]: value };
         expect(maxInputPixels(env)).toBe(EXPECTED_DEFAULT_LIMIT);
         expect(maxInputPixels(env)).toBe(EXPECTED_DEFAULT_LIMIT);
-        expect(warn).toHaveBeenCalledTimes(1);
-        expect(String(warn.mock.calls[0][0])).toContain(MAX_INPUT_PIXELS_ENV);
-        expect(String(warn.mock.calls[0][0])).toContain(`${EXPECTED_DEFAULT_LIMIT}`);
+        expect(logs.byLevel('warn')).toHaveLength(1);
+        expect(logs.messages('warn')[0]).toContain(MAX_INPUT_PIXELS_ENV);
+        expect(logs.messages('warn')[0]).toContain(`${EXPECTED_DEFAULT_LIMIT}`);
       } finally {
-        warn.mockRestore();
+        logs.restore();
       }
     }
   );

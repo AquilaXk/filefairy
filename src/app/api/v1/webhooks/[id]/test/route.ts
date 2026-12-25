@@ -7,6 +7,9 @@ import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { redactUrl } from '@/lib/security/redact';
 import { maskFailure } from '@/lib/security/server-paths';
 import { subscriptionSecret, webhookSubscriptionStore, WebhookSubscriptionStoreUnavailableError } from '@/lib/webhooks';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/webhooks/[id]/test');
 
 export const dynamic = 'force-dynamic';
 
@@ -99,7 +102,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         extraHeaders
       );
     }
-    console.error('[v1/webhooks/[id]/test]', maskFailure(err));
+    log.error('[v1/webhooks/[id]/test]', { error: maskFailure(err) });
     return withRateLimitHeaders(
       createProblemDetailsResponse(500, 'Failed to send test webhook.', instanceUri, 'Internal Server Error'),
       auth.rateLimit,

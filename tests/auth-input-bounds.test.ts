@@ -50,6 +50,7 @@ import {
   MAX_WEBHOOK_URL_LENGTH,
 } from '../src/lib/api/field-limits';
 import { GOOD_PASSWORD, freshClientIp, jsonPost, passwordAccount, stubMailConfig } from './helpers/auth-mail-fixtures';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * The texts a caller sends and a route stores have a length limit, a sign-in builds no key from an address of any length, a reset mail to
@@ -197,8 +198,8 @@ describe('a sign-in with an address of any length', () => {
 
 describe('the reserve of the mail budget', () => {
   it('is not drawn on by the reset mail of an unverified address, and is by that of a verified one', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('error');
+    const warn = spyOnServerLog('warn');
     const unverified = await passwordAccount('unverified');
     const verified = await passwordAccount('verified', { emailVerified: true });
     for (let sent = 0; sent < MAIL_DAILY_VERIFY_CAP; sent++) await reserveMailSend('verify');
@@ -302,7 +303,7 @@ describe('the saved storage credentials', () => {
   });
 
   it('answers an error it did not classify with a fixed sentence, on a save and on a listing', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const error = spyOnServerLog('error');
     vi.spyOn(credentialsVault, 'list').mockRejectedValue(new Error('connect ECONNREFUSED /var/run/redis.sock'));
     const listing = await getCredentials(new NextRequest(`${ORIGIN}/api/v1/storage/credentials`, { headers }));
     expect(listing.status).toBe(500);

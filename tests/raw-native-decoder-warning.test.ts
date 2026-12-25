@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
+import { captureServerLogs } from './helpers/log-capture';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import { RawDecodeError } from '../src/lib/types';
@@ -223,13 +224,13 @@ describe('what the decoder prints decides whether its image is developed', () =>
     ['a DNG that printed a line it is refused for', 'dng', '"something went wrong"', /something went wrong/],
     ['a NEF that printed the data-corrupted line', 'nef', '"$input: data corrupted at 3"', /data corrupted at 3/],
   ])('reports the decoder, not the unreadable image it wrote, for %s, and logs what it printed', async (_name, format, line, logged) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     const stub = decoderStub(`unreadable-${format}`, Buffer.from('not a TIFF image'), line);
     const error = await withBinaryAt('DCRAW_EMU_PATH', stub, () => dispatchConversion(DNG_BYTES, format, 'png', {}, `stub.${format}`).catch((caught: unknown) => caught));
     expect(error).toBeInstanceOf(RawDecodeError);
     expect((error as RawDecodeError).message).toMatch(new RegExp(`^Native RAW decoder reported a problem with the \\.${format} file\\.$`));
-    expect(warn.mock.calls.some(([entry]) => logged.test(String(entry)))).toBe(true);
-    warn.mockRestore();
+    expect(logs.serialized('warn').some((entry) => logged.test(entry))).toBe(true);
+    logs.restore();
   });
 
   it('still refuses a cut file whose image ends in repeated rows, warning or not', async () => {

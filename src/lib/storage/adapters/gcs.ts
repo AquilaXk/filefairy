@@ -272,7 +272,7 @@ export class GcsStorageAdapter implements IStorageAdapter {
       const closeDispatcher = () => {
         try {
           void Promise.resolve(dispatcher.close?.()).catch(() => {});
-        } catch {}
+        } catch { /* Best-effort handle/stream/dispatcher close. */ }
       };
       bodyStream.once('close', closeDispatcher);
       bodyStream.once('end', closeDispatcher);

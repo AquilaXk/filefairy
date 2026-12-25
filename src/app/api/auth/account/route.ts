@@ -20,6 +20,9 @@ import type { UserRecord } from '@/lib/auth/types';
 import { getBillingProvider } from '@/lib/billing';
 import type { SubscriptionRecord } from '@/lib/billing/types';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/auth/account');
 
 export const dynamic = 'force-dynamic';
 
@@ -74,7 +77,7 @@ async function cancelActiveSubscriptionBeforeErasure(subscription: SubscriptionR
     return null;
   } catch (error: unknown) {
     const reason = error instanceof Error ? error.message : 'provider_error';
-    console.error(`[billing] account deletion subscription cancel failed: ${reason}`);
+    log.error(`[billing] account deletion subscription cancel failed: ${reason}`);
     return providerFailed();
   }
 }

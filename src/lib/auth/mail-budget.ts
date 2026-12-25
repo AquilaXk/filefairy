@@ -1,5 +1,8 @@
 import { observeAuthMailBudgetEvent } from '../metrics/instruments';
 import { redisUserStore } from './redis-user-store';
+import { createLogger } from '../logger';
+
+const log = createLogger('auth/mail-budget');
 
 /**
  * How many mails the server sent today (UTC), against the sending limit of the mail account (about 500 a day for a free
@@ -125,15 +128,15 @@ export async function reserveMailSend(kind: MailBudgetKind): Promise<boolean> {
   const sent = await increment(dayKey(), cap);
   if (sent === -1) return false;
   if (sent === limits.warn) {
-    console.warn(`auth_mail_budget level=warn sent=${sent} cap=${limits.verifyCap}`);
+    log.warn(`auth_mail_budget level=warn sent=${sent} cap=${limits.verifyCap}`);
     observeAuthMailBudgetEvent('warn');
   }
   if (sent === limits.verifyCap && limits.verifyCap !== limits.hardCap) {
-    console.error(`auth_mail_budget level=cap kind=verify sent=${sent} cap=${limits.verifyCap}`);
+    log.error(`auth_mail_budget level=cap kind=verify sent=${sent} cap=${limits.verifyCap}`);
     observeAuthMailBudgetEvent('verify_cap');
   } else if (sent === limits.hardCap) {
     const capKind: MailBudgetKind = limits.verifyCap === limits.hardCap ? kind : 'reset';
-    console.error(`auth_mail_budget level=cap kind=${capKind} sent=${sent} cap=${limits.hardCap}`);
+    log.error(`auth_mail_budget level=cap kind=${capKind} sent=${sent} cap=${limits.hardCap}`);
     observeAuthMailBudgetEvent(capKind === 'verify' ? 'verify_cap' : 'hard_cap');
   }
   return true;

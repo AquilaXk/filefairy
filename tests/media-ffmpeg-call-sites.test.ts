@@ -19,6 +19,7 @@ import { EngineUnavailableError } from '../src/lib/types';
 import { requireOracleTool } from './helpers/differential-oracle';
 import { skipUnless, skipWithoutTools } from './helpers/strict-skip';
 import { runWithoutFileConfinement } from './helpers/unconfined-files';
+import { spyOnServerLog } from './helpers/log-capture';
 
 // The stand-in programs of this suite write their records outside the job directory, which the file confinement refuses (policy 248).
 runWithoutFileConfinement();
@@ -251,7 +252,7 @@ describe('the minimum FFmpeg version', () => {
   });
 
   it('only warns outside STRICT_SANDBOX, so a development host with an older FFmpeg still starts', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     enforceFfmpegMinimumVersion(ffmpegReporting('warn611', 'ffmpeg version 6.1.1 Copyright'), null);
     expect(warn).toHaveBeenCalledTimes(1);
   });

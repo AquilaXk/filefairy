@@ -33,6 +33,7 @@ import {
   stubMailConfig,
   tokenOfMail,
 } from './helpers/auth-mail-fixtures';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * Password sign-up in one step: the account is made unverified and a link is mailed; the page the link opens confirms the address
@@ -145,13 +146,13 @@ describe('the limits on the mails of a sign-up', () => {
   });
 
   it(`sends at most ${VERIFY_MAIL_MAX_PER_ADDRESS_PER_DAY} verification mails to one address in a day, by whatever route they are asked for`, async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     const record = await passwordAccount('flooded');
     for (let asked = 0; asked < VERIFY_MAIL_MAX_PER_ADDRESS_PER_DAY + 3; asked++) await queueAccountMail('verify', record, 'en');
     await vi.waitFor(() => expect(mail.sendMail).toHaveBeenCalledTimes(VERIFY_MAIL_MAX_PER_ADDRESS_PER_DAY));
     await settle();
     expect(mail.sendMail).toHaveBeenCalledTimes(VERIFY_MAIL_MAX_PER_ADDRESS_PER_DAY);
-    expect(console.warn).toHaveBeenCalledWith('auth_mail_failure category=address_cap');
+    expect(warn).toHaveBeenCalledWith('auth_mail_failure category=address_cap');
 
     // The day ends: the same address can be mailed again. A reset mail never counted.
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -163,8 +164,8 @@ describe('the limits on the mails of a sign-up', () => {
 
 describe('the mail budget of the day', () => {
   it('does not count a mail it has no room for against the daily cap of its address', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('error');
+    const warn = spyOnServerLog('warn');
     const record = await passwordAccount('queued');
     for (let sent = 0; sent < MAIL_DAILY_VERIFY_CAP; sent++) await reserveMailSend('verify');
     for (let asked = 0; asked < VERIFY_MAIL_MAX_PER_ADDRESS_PER_DAY + 2; asked++) await queueAccountMail('verify', record, 'en');
@@ -180,8 +181,8 @@ describe('the mail budget of the day', () => {
   });
 
   it('refuses a sign-up with a temporary-unavailable answer, makes no account, and says the same for a known address', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('error');
+    spyOnServerLog('warn');
     await passwordAccount('known', { emailVerified: true });
     for (let sent = 0; sent < MAIL_DAILY_VERIFY_CAP; sent++) await reserveMailSend('verify');
     for (const email of ['unknown@fixture.test', 'known@fixture.test']) {
@@ -196,8 +197,8 @@ describe('the mail budget of the day', () => {
   });
 
   it('still sends a password reset mail when the verification mails have used their share, so a flood of sign-ups cannot block resets', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('error');
+    spyOnServerLog('warn');
     const record = await passwordAccount('owner', { emailVerified: true });
     for (let sent = 0; sent < MAIL_DAILY_VERIFY_CAP; sent++) await reserveMailSend('verify');
     await queueAccountMail('verify', record, 'en');

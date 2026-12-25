@@ -17,6 +17,7 @@ import {
   webhookSubscriptionStore,
 } from '@/lib/webhooks';
 import { MAX_WEBHOOK_SUBSCRIPTIONS_PER_ACCOUNT } from '@/lib/webhooks/types';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const BASE_URL = 'http://localhost:3000';
 
@@ -241,7 +242,7 @@ describe('Account webhook subscriptions API', () => {
     expect(dispatchSpy).toHaveBeenCalledTimes(1);
 
     // Different subscription is unaffected and unexpected dispatch error logs redacted text only.
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errSpy = spyOnServerLog('error');
     dispatchSpy.mockRejectedValueOnce(new Error('POST https://user:secretpw@hooks.example.com/sub-b?sig=leak777 failed'));
     const failed = await testWebhook(
       jsonRequest(`/api/v1/webhooks/${subB.id}/test`, 'POST', owner.apiKey),
@@ -256,7 +257,7 @@ describe('Account webhook subscriptions API', () => {
   });
 
   it('logs Redis write errors in WebhookDeliveryLogStore.record before falling back to process memory', async () => {
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errSpy = spyOnServerLog('error');
     const failingRedis = {
       lpush: vi.fn().mockRejectedValue(new Error('ECONNREFUSED redis://:redispass@127.0.0.1:6379')),
       ltrim: vi.fn(),
@@ -292,7 +293,7 @@ describe('Account webhook subscriptions API', () => {
     const { WebhookSubscriptionStore, WebhookSubscriptionStoreUnavailableError } = await import('@/lib/webhooks/store');
     vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
     const store = new WebhookSubscriptionStore();
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errSpy = spyOnServerLog('error');
     try {
       await expect(store.list('usr_configured_redis')).rejects.toBeInstanceOf(WebhookSubscriptionStoreUnavailableError);
       expect(errSpy).toHaveBeenCalled();

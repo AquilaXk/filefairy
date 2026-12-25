@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
 import { WORKER_OUTPUT_MISSING_DETAIL } from '../src/lib/types';
+import { captureServerLogs } from './helpers/log-capture';
 
 /**
  * Issue #484 at the HTTP boundary: when the worker's persisted output vanished before the route read it, the
@@ -62,7 +63,7 @@ describe('POST /api/v1/convert with a vanished worker output', () => {
     const form = new FormData();
     form.append('file', new Blob([new Uint8Array(await zip.generateAsync({ type: 'nodebuffer' }))]), 'bundle.zip');
     form.append('targetFormat', 'tar');
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
 
     const res = await v1ConvertPost(
       new NextRequest('http://localhost:3000/api/v1/convert', {
@@ -76,10 +77,10 @@ describe('POST /api/v1/convert with a vanished worker output', () => {
     const problem = await res.json();
     expect(problem.detail).toBe(WORKER_OUTPUT_MISSING_DETAIL);
     expect(JSON.stringify(problem)).not.toContain(WORKER_FILE_NAME);
-    expect(errors).toHaveBeenCalledOnce();
-    const line = String(errors.mock.calls[0][0]);
-    expect(line).toMatch(/^\[v1\/convert\] failure /);
-    expect(line).toContain('WorkerOutputMissingError');
-    errors.mockRestore();
+    expect(logs.byLevel('error')).toHaveLength(1);
+    const rec = logs.byLevel('error')[0];
+    expect(rec.msg).toBe('[v1/convert] failure');
+    expect(JSON.stringify(rec)).toContain('WorkerOutputMissingError');
+    logs.restore();
   });
 });

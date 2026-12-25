@@ -39,6 +39,9 @@ import {
 import { OFFICE_NATIVE_SOURCES, bridgeFormat, interchangeNeeded, isMarkupPageImagePair, officeSuiteWritesTarget, BIFF8_TARGET } from './office-suite-route';
 import { siblingGhostscript } from './postscript-gs';
 import { TEXT_PDF_SOURCES } from './text-pdf-route';
+import { createLogger } from '../lib/logger';
+
+const log = createLogger('worker/engine-registry');
 
 /**
  * Which engines convert a pair, and the version of each as installed (docs/policy-decisions.md, entry 267).
@@ -551,8 +554,8 @@ export async function probeEngineVersionsAtStartup(
       : (id: EngineId) => installedEngineVersions(id));
   const checkInstalled = options.checkInstalled ?? isEngineInstalled;
   const logger: StartupEngineProbeLogger = options.logger ?? {
-    info: (message) => console.log(message),
-    warn: (message) => console.warn(message),
+    info: (message) => log.info(message),
+    warn: (message) => log.warn(message),
   };
 
   const startedAt = Date.now();

@@ -23,6 +23,9 @@ import { subscriptionStore } from '../src/lib/billing/subscription-store';
 import type { SubscriptionChange } from '../src/lib/billing/types';
 import { reading, resetMetrics } from './helpers/metrics-readings';
 import { WEBHOOK_SECRET } from './helpers/paddle-events';
+import { spyOnServerLog } from './helpers/log-capture';
+
+let errorLogSpy: ReturnType<typeof spyOnServerLog>;
 
 /**
  * The reconciliation of the store with the provider's list. The SDK is replaced by a list that gives the pages a test sets, so no
@@ -186,8 +189,8 @@ beforeEach(() => {
   redisKeyStore.resetStore();
   subscriptionStore.resetStore();
   resetMetrics();
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  errorLogSpy = spyOnServerLog('error');
+  spyOnServerLog('info');
 });
 afterEach(async () => {
   for (const userId of created.splice(0)) {
@@ -295,7 +298,7 @@ describe('an account is never made up', () => {
     expect(await subscriptionStore.listRecords()).toEqual([]);
     expect(await subscriptionStore.userOfSubscription(sub('a'))).toBeNull();
     expect(await events('unattributed')).toBe(1);
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`subscription ${sub('a')}`));
+    expect(errorLogSpy).toHaveBeenCalledWith(expect.stringContaining(`subscription ${sub('a')}`));
   });
 
   it('counts a live subscription of an account that is gone as unknown_user and keeps nothing', async () => {
@@ -435,7 +438,7 @@ describe('a package payment the webhook missed', () => {
     expect(await tierOf(user)).toBe('free');
     expect((await redisKeyStore.withCreditTier({ id: user, tier: 'free' })).tier).toBe('paid');
     expect(await events('applied')).toBe(1);
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`package payment txn_${run}_a was missing from the ledger`));
+    expect(errorLogSpy).toHaveBeenCalledWith(expect.stringContaining(`package payment txn_${run}_a was missing from the ledger`));
   });
 
   it('credits a payment once however often it is listed, and when the webhook credited it first', async () => {

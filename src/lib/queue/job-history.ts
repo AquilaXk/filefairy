@@ -3,6 +3,9 @@ import { redisKeyStore } from '../api-keys/redis-key-store';
 import type { ConversionJobData, ConversionJobResult } from '../types';
 import type { Job } from './bullmq-engine';
 import { resolveRetentionPolicy } from '../storage/result-retention';
+import { createLogger } from '../logger';
+
+const log = createLogger('queue/job-history');
 
 /**
  * Puts the result of a queue job that completed in the history of converted files of its owner (`/api/account/files`), as the
@@ -30,6 +33,6 @@ export async function recordJobResultInHistory(
       ttlMs: resolveRetentionPolicy().undeliveredTtlMs,
     });
   } catch (err) {
-    console.error(`[ConversionQueue] Failed to record the result of job ${job.id} in the file history:`, err);
+    log.error(`[ConversionQueue] Failed to record the result of job ${job.id} in the file history:`, { error: err });
   }
 }

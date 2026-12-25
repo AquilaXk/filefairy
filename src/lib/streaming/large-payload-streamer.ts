@@ -16,6 +16,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { IStorageBackend } from '../storage';
 import { assertCompoundFileKindInObject, assertNotSpoofedFile } from '../security/file-guard';
+import { createLogger } from '../logger';
+
+const log = createLogger('streaming/large-payload-streamer');
 
 export interface LargePayloadStreamConfig {
   /** Size of individual transfer chunks in bytes. Default: 64KB (65,536 bytes) */
@@ -777,7 +780,9 @@ export async function pipeStreamToStorageMultipart(
     } catch (spoofErr) {
       try {
         await storage.deleteObject(completed.key);
-      } catch {}
+      } catch (cleanupErr) {
+        log.warn('Failed to delete rejected streamed upload object', { key: completed.key, error: cleanupErr });
+      }
       throw spoofErr;
     }
     const elapsedMs = Math.max(1, Date.now() - startTime);
@@ -796,7 +801,9 @@ export async function pipeStreamToStorageMultipart(
   } catch (err) {
     try {
       await storage.abortMultipartUpload(uploadId);
-    } catch {}
+    } catch (abortErr) {
+      log.warn('Failed to abort multipart upload after stream failure', { uploadId, error: abortErr });
+    }
     throw err;
   }
 }

@@ -19,6 +19,9 @@ import {
 } from '@/lib/auth/login-rate-limiter';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
 import { TERMS_VERSION, termsRefusal, termsRefusalText } from '@/lib/legal/documents';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/auth/register');
 
 export const dynamic = 'force-dynamic';
 
@@ -125,7 +128,7 @@ export async function POST(req: NextRequest) {
       // The mail that confirms the address is sent in the background; a failure of it never fails the sign-up.
       if (userRecord && mailOn) {
         await queueAccountMail('verify', userRecord, mailLocale(body.locale)).catch(() => {
-          console.warn('auth_mail_failure category=store');
+          log.warn('auth_mail_failure category=store');
         });
       }
     }

@@ -9,6 +9,9 @@ import {
   type PresetCreateInput,
   type PresetRecord,
 } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('presets/preset-store');
 
 const PRESET_USER_PREFIX = 'preset:user:';
 const PRESET_ITEM_PREFIX = 'preset:item:';
@@ -65,7 +68,7 @@ export class PresetStoreUnavailableError extends Error {
 }
 
 function failClosed(step: string, err: unknown): never {
-  console.error(`[PresetStore] Redis ${step} failed; refusing to answer from process memory:`, err);
+  log.error(`[PresetStore] Redis ${step} failed; refusing to answer from process memory:`, { error: err });
   throw new PresetStoreUnavailableError();
 }
 

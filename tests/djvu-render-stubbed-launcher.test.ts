@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs, type CapturedLogs } from './helpers/log-capture';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -338,9 +339,9 @@ describe('the DjVu runs of a worker at once', () => {
 
 describe('the djvulibre build that is run', () => {
   const patchesDir = () => path.join(root, 'share', 'doc', 'djvulibre', 'patches');
-  let warn: MockInstance<typeof console.warn>;
+  let logs: CapturedLogs;
   beforeEach(() => {
-    warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    logs = captureServerLogs();
   });
 
   it.each(DJVULIBRE_REQUIRED_PATCHES)('refuses a ddjvu whose build lacks %s as an unavailable engine, before any program starts', async (patch) => {
@@ -359,7 +360,8 @@ describe('the djvulibre build that is run', () => {
     expect(error).toBeInstanceOf(EngineUnavailableError);
     expect(error.message).toContain(`the ${program} program differs from the one its build recorded in ${DJVULIBRE_DIGESTS_FILE}`);
     expect(error.message).not.toContain(root);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining(path.join(dir, program)));
+    expect(logs.messages('warn').some((msg) => msg.includes(program))).toBe(true);
+    expect(logs.serialized('warn').join('\n')).not.toContain(root);
     expect(launch).not.toHaveBeenCalled();
   });
 
@@ -389,7 +391,8 @@ describe('the djvulibre build that is run', () => {
     expect(error).toBeInstanceOf(EngineUnavailableError);
     expect(error).toMatchObject({ engineName: 'ddjvu' });
     expect(error.message).not.toContain(root);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining(root));
+    expect(logs.byLevel('warn').length).toBeGreaterThanOrEqual(1);
+    expect(logs.serialized('warn').join('\n')).not.toContain(root);
     expect(launch).not.toHaveBeenCalled();
   });
 

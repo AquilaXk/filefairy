@@ -7,6 +7,7 @@ import { CpuTaskTimeoutError, EngineMissingError, EngineUnavailableError, Unproc
 import { buildOtf, cs } from './helpers/cff-font-builder';
 import { buildPfa, buildPfb, circleGlyph, rectangleGlyph, type Type1Glyph } from './helpers/type1-builder';
 import { runWithoutFileConfinement } from './helpers/unconfined-files';
+import { spyOnServerLog } from './helpers/log-capture';
 
 // The stand-in programs of this suite write their records outside the job directory, which the file confinement refuses (policy 248).
 runWithoutFileConfinement();
@@ -82,14 +83,14 @@ describe('a missing or failing FontForge never passes for a conversion', () => {
 
   it('answers 422 with the exit status and not what the program printed when it cannot read the font', async () => {
     const program = standIn('echo "Open: Failed to open: $4" >&2; exit 1');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     await withProgram(program, async () => {
       const failure = await failureOf(() => convertPfa());
       expect(failure).toBeInstanceOf(UnprocessableFontInputError);
       expect(failure).not.toBeInstanceOf(EngineMissingError);
       expect((failure as UnprocessableFontInputError).status).toBe(422);
       expect(failure.message).toBe('FontForge could not convert this font: it exited with status 1.');
-      expect(String(warn.mock.calls[0][0])).toContain('Open: Failed to open:');
+      expect(JSON.stringify(warn.mock.calls[0])).toContain('Open: Failed to open:');
     });
     warn.mockRestore();
   });

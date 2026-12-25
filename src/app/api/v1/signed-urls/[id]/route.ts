@@ -7,6 +7,9 @@ import { SignedUrlStoreError, signedUrlStore } from '@/lib/signed-urls/store';
 import { storageProvider } from '@/lib/storage';
 import { purgeStoragePrefixWithLedger } from '@/lib/storage/retention-service';
 import { formatSafeLogError } from '@/lib/security/redact';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/signed-urls/[id]');
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +21,7 @@ function handleStoreError(err: unknown, instanceUri: string): NextResponse {
   if (err instanceof SignedUrlStoreError) {
     return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
   }
-  console.error('[v1/signed-urls/[id]]', formatSafeLogError(err));
+  log.error('[v1/signed-urls/[id]]', { error: formatSafeLogError(err) });
   return createProblemDetailsResponse(500, 'Failed to process signed URL request.', instanceUri, 'Internal Server Error');
 }
 

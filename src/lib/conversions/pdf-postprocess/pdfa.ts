@@ -28,6 +28,9 @@ import { normalisePdfADates } from './pdfa-dates';
 import { writeOfficeProfile } from '../../../worker/libreoffice-profile';
 import { readSandboxOutputIfPresent } from '../../security/sandbox-output';
 import { officeImportFilterArgs } from '../office/office-suite-sources';
+import { createLogger } from '../../logger';
+
+const log = createLogger('conversions/pdf-postprocess/pdfa');
 
 /**
  * Locate LibreOffice binary on the host or in container.
@@ -89,7 +92,7 @@ export function parseVerapdfVerdict(json: string): VerapdfVerdict {
     parsed = JSON.parse(json);
   } catch {
     // The start of what came instead of a report, for the server log only: the next time it happens the cause is in the log, not a guess.
-    console.error('[pdfa] veraPDF did not answer with a JSON report; it began with:', JSON.stringify(json.slice(0, 200)));
+    log.error('[pdfa] veraPDF did not answer with a JSON report; it began with:', { error: JSON.stringify(json.slice(0, 200)) });
     throw new PdfPostprocessError(VALIDATOR_UNPROCESSABLE_MESSAGE);
   }
   const jobs = (parsed as { report?: { jobs?: unknown[] } })?.report?.jobs;
@@ -221,7 +224,7 @@ async function runVerapdf(
   } catch (err) {
     rethrowSandboxUnavailable(err);
     if (err instanceof SandboxedProcessError && err.stdout) return err.stdout;
-    console.error('[pdfa] veraPDF failed without a report:', err instanceof Error ? err.message : err);
+    log.error('[pdfa] veraPDF failed without a report:', { error: err instanceof Error ? err.message : err });
     if (isStartFailure(err)) {
       throw new EngineUnavailableError(VERAPDF_ENGINE_NAME, 'veraPDF could not be started');
     }
@@ -344,7 +347,7 @@ export async function convertToPdfA(
     } catch (err: unknown) {
       rethrowSandboxUnavailable(err);
       const detail = (err instanceof Error ? err.message : String(err)) + (err instanceof SandboxedProcessError ? err.stderr : '');
-      console.error('[pdfa] LibreOffice PDF/A conversion failed:', detail);
+      log.error('[pdfa] LibreOffice PDF/A conversion failed:', { error: detail });
       throw new PdfPostprocessError('PDF/A conversion failed: LibreOffice could not convert the document.');
     }
 
@@ -370,6 +373,6 @@ export async function convertToPdfA(
   } finally {
     try {
       fs.rmSync(workDir, { recursive: true, force: true });
-    } catch {}
+    } catch { /* Best-effort temporary file/directory cleanup. */ }
   }
 }

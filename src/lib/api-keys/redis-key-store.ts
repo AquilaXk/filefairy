@@ -83,6 +83,9 @@ import {
 import type { PromoGrant, PromoGrantOutcome, PromoVoidOutcome } from './promo-grants';
 import { recordConversionFromReservation } from '../metrics/daily-activity';
 import { logChargedConversion } from './charge-request-log';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/redis-key-store');
 
 const MAX_ACTIVE_KEY_SYNC_ATTEMPTS = 16;
 
@@ -120,7 +123,9 @@ function connectFromEnvironment(endpoint: RedisEndpoint): Redis | undefined {
     if (hasConfiguredRedisForRole('state')) {
       return readyGatedRedis(createConfiguredRedisClientForRole('state', failFast));
     }
-  } catch {}
+  } catch (error) {
+    log.warn('Failed to initialize Redis client for key store', { error });
+  }
   return undefined;
 }
 
@@ -278,7 +283,7 @@ export class RedisKeyStore extends KeyStore {
     } catch (err) {
       // The account store's own refusal keeps its type (a 503 in the route); any other failure is the quota service's.
       if (err instanceof AuthStoreUnavailableError) throw err;
-      console.error('[RedisKeyStore] getQuotaUsage failed:', err);
+      log.error('[RedisKeyStore] getQuotaUsage failed:', { error: err });
       throw new Error('Distributed quota service is temporarily unavailable');
     }
   }
@@ -449,7 +454,7 @@ export class RedisKeyStore extends KeyStore {
           remaining: Number(result[1]),
         };
       } catch (err) {
-        console.error('[RedisKeyStore] Redis deductQuota failed:', err);
+        log.error('[RedisKeyStore] Redis deductQuota failed:', { error: err });
         return {
           allowed: false,
           remaining: 0,
@@ -514,7 +519,7 @@ export class RedisKeyStore extends KeyStore {
       this.clearStandingCache(userId);
       return reserved.allowed ? { allowed: true, reservationId, remaining: reserved.remaining } : { allowed: false, remaining: Math.max(0, reserved.remaining) };
     } catch (err) {
-      console.error('[RedisKeyStore] Redis reserveQuota failed:', err);
+      log.error('[RedisKeyStore] Redis reserveQuota failed:', { error: err });
       return {
         allowed: false,
         remaining: 0,
@@ -535,7 +540,7 @@ export class RedisKeyStore extends KeyStore {
       ? await this.ledger().extend(reservationId, extensionId, units, (await quotaAllowanceOf(named.userId)).limit)
       : { status: 'no-reservation' };
     if (named) this.clearStandingCache(named.userId);
-    if (extension.status === 'no-reservation') console.warn(`[RedisKeyStore] Extension ${extensionId} found no live reservation ${reservationId}`);
+    if (extension.status === 'no-reservation') log.warn(`[RedisKeyStore] Extension ${extensionId} found no live reservation ${reservationId}`);
     return extension;
   }
 
@@ -559,7 +564,7 @@ export class RedisKeyStore extends KeyStore {
     try {
       return await step(this.ledger());
     } catch (err) {
-      console.error(`[RedisKeyStore] Redis ${action} of reservation ${reservationId} failed:`, err);
+      log.error(`[RedisKeyStore] Redis ${action} of reservation ${reservationId} failed:`, { error: err });
       return undefined;
     } finally {
       if (ownerId) this.clearStandingCache(ownerId);
@@ -572,7 +577,7 @@ export class RedisKeyStore extends KeyStore {
    */
   public async commitQuota(reservationId: string, charge?: ChargeOptions): Promise<boolean> {
     const committed = await this.endReservation('commit', reservationId, (ledger) => ledger.commit(reservationId, charge));
-    if (committed?.success === false) console.warn(`[RedisKeyStore] Commit found no live reservation ${reservationId}`);
+    if (committed?.success === false) log.warn(`[RedisKeyStore] Commit found no live reservation ${reservationId}`);
     this.warnUncharged(reservationId, committed);
     const succeeded = committed?.success === true;
     if (succeeded) {
@@ -588,7 +593,7 @@ export class RedisKeyStore extends KeyStore {
   /** Logs the credits a conversion owed on top of its reservation that the account no longer had: the work is done, so the shortfall is only recorded. */
   private warnUncharged(reservationId: string, settlement: Settlement | undefined): void {
     if (settlement && settlement.uncharged > 0) {
-      console.warn(`[RedisKeyStore] Reservation ${reservationId} owed ${settlement.uncharged} credits more than the account had left; they were not charged`);
+      log.warn(`[RedisKeyStore] Reservation ${reservationId} owed ${settlement.uncharged} credits more than the account had left; they were not charged`);
     }
   }
 
@@ -610,7 +615,7 @@ export class RedisKeyStore extends KeyStore {
   ): Promise<{ success: boolean; difference: number }> {
     const safeUnits = Math.max(0, Number.isFinite(actualUnits) ? Math.floor(actualUnits) : 0);
     const settled = await this.endReservation('settle', reservationId, (ledger) => ledger.settle(reservationId, safeUnits, charge));
-    if (settled?.success === false) console.warn(`[RedisKeyStore] Settle found no live reservation ${reservationId}`);
+    if (settled?.success === false) log.warn(`[RedisKeyStore] Settle found no live reservation ${reservationId}`);
     this.warnUncharged(reservationId, settled);
     const extraUnits = Math.max(0, Number.isFinite(charge?.extra) ? Math.floor(charge?.extra ?? 0) : 0);
     if (settled?.success === true && (safeUnits > 0 || extraUnits > 0)) {
@@ -965,7 +970,7 @@ export class RedisKeyStore extends KeyStore {
     try {
       return await this.verifyWithRedis(secretKey, clientIp);
     } catch (err) {
-      console.error('[RedisKeyStore] Redis verifyApiKey failed; the key is neither accepted nor refused as unknown:', err);
+      log.error('[RedisKeyStore] Redis verifyApiKey failed; the key is neither accepted nor refused as unknown:', { error: err });
       return { valid: false, error: 'Service Unavailable: the key store is temporarily unavailable', serviceUnavailable: true };
     }
   }
@@ -994,7 +999,9 @@ export class RedisKeyStore extends KeyStore {
         this.keys.delete(keyId);
         this.persist();
       }
-    } catch {}
+    } catch (error) {
+      log.debug('Failed to synchronize API key state from Redis', { keyId, error });
+    }
   }
 
   public override async rotateApiKey(
@@ -1327,7 +1334,7 @@ export class RedisKeyStore extends KeyStore {
     try {
       await history.record(file, now);
     } catch (err) {
-      console.warn('[RedisKeyStore] Redis recordUserFile failed, keeping the record in local memory:', err);
+      log.warn('[RedisKeyStore] Redis recordUserFile failed, keeping the record in local memory:', { error: err });
       this.ensureInitialized();
       this.indexUserFile(file);
       this.persist();

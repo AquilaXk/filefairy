@@ -1,5 +1,8 @@
 import type Redis from 'ioredis';
 import { TOKEN_BUCKET_RATE_LIMIT_LUA_SCRIPT } from './quota-lua-scripts';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/redis-token-bucket');
 
 /** How long a request burst counter lives after the last request it counted, unless the caller sets `ttlSeconds`. */
 export const TOKEN_BUCKET_TTL_SECONDS = 3600;
@@ -71,7 +74,7 @@ export async function evaluateTokenBucketRateLimit(params: {
         retryAfterMs: Number(res[2]),
       };
     } catch (err) {
-      console.error('[RedisKeyStore] Redis rate limit Lua failed:', err);
+      log.error('[RedisKeyStore] Redis rate limit Lua failed:', { error: err });
       return {
         allowed: false,
         remainingTokens: 0,

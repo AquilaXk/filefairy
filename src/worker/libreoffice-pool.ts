@@ -34,6 +34,9 @@ import { availableCpus, availableMemoryBytes } from '../lib/workers/available-cp
 import { withCpuThreadBudget } from '../lib/workers/cpu-thread-budget';
 import { writeOfficeProfile } from './libreoffice-profile';
 import type { WorkerEngineOptions, WorkerConversionResult } from './engines';
+import { createLogger } from '../lib/logger';
+
+const log = createLogger('worker/libreoffice-pool');
 
 export { ALLOWED_LIBREOFFICE_FILTERS, ALLOWED_LIBREOFFICE_FILTERS_BY_TARGET };
 
@@ -420,7 +423,7 @@ export class LibreOfficePoolManager {
           next.resolve(worker);
         }
       } catch (err) {
-        console.warn('[LibreOfficePoolManager] Warning: failed to pre-warm initial worker:', err);
+        log.warn('[LibreOfficePoolManager] Warning: failed to pre-warm initial worker:', { error: err });
         spawnFailure = err;
         break;
       } finally {
@@ -815,7 +818,7 @@ export class LibreOfficePoolManager {
         this.armIdleTimer(replacement);
       }
     } catch (err) {
-      console.warn('[LibreOfficePoolManager] Warning: failed to spawn replacement worker:', err);
+      log.warn('[LibreOfficePoolManager] Warning: failed to spawn replacement worker:', { error: err });
       spawnFailure = err;
     } finally {
       this.spawningWorkers--;
@@ -844,10 +847,10 @@ export class LibreOfficePoolManager {
     worker.state = 'DEAD';
     try {
       await fs.promises.rm(worker.userProfileDir, { recursive: true, force: true });
-    } catch {}
+    } catch { /* Best-effort temporary file/directory cleanup. */ }
     try {
       await fs.promises.rm(worker.workDir, { recursive: true, force: true });
-    } catch {}
+    } catch { /* Best-effort temporary file/directory cleanup. */ }
   }
 
   private buildPersistedResult(
@@ -1019,7 +1022,7 @@ export class LibreOfficePoolManager {
       await stagedFonts?.cleanup().catch(() => undefined);
       try {
         await fs.promises.rm(jobSubdir, { recursive: true, force: true });
-      } catch {}
+      } catch { /* Best-effort temporary file/directory cleanup. */ }
       await this.releaseAfterRun(worker, hasError);
     }
   }
@@ -1032,7 +1035,7 @@ export class LibreOfficePoolManager {
   private releaseAfterRun(worker: LibreOfficeWorker, hasError: boolean): Promise<void> {
     const released = this.releaseWorker(worker, hasError);
     if (!hasError) return released;
-    released.catch((err: unknown) => console.warn('[LibreOfficePoolManager] Warning: failed to replace a worker after a failed run:', err));
+    released.catch((err: unknown) => log.warn('[LibreOfficePoolManager] Warning: failed to replace a worker after a failed run:', { error: err }));
     return Promise.resolve();
   }
 

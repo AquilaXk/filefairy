@@ -7,6 +7,7 @@ import {
   watchedSourceStore,
   WatchedSourceStoreUnavailableError,
 } from '../src/lib/watched-sources';
+import { spyOnServerLog } from './helpers/log-capture';
 
 function pollJob(options: {
   userId?: string | null;
@@ -122,7 +123,7 @@ describe('processQueuedWatchedSourcePoll', () => {
   });
 
   it('maps ordinary and non-Error poll failures to a failed outcome without leaking details', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const consoleError = spyOnServerLog('error');
     vi.spyOn(watchedSourceStore, 'get').mockRejectedValueOnce(new Error('provider list failed'));
     const errorResult = await processQueuedWatchedSourcePoll(pollJob());
     expect(errorResult.watchedSourcePoll).toEqual({ kind: 'failed' });

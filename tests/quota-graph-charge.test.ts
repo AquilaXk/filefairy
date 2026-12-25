@@ -15,6 +15,7 @@ import { holdResultForJob } from '../src/lib/storage/retention-service';
 import { getRetentionLedger } from '../src/lib/storage/retention-ledger';
 import type { GraphExecutionState } from '../src/lib/queue/graph/scheduler-types';
 import { sealGraph } from '../src/lib/queue/graph/node-jobs';
+import { spyOnServerLog } from './helpers/log-capture';
 
 // The scheduler, the queues and the quota store pick Redis or this process when they are first imported.
 vi.hoisted(() => {
@@ -156,7 +157,7 @@ describe('the end of a graph, in this process', () => {
   it('ends the holds on its inputs and removes its files, telling no webhook, when its state cannot be read twice', async () => {
     const dispatched = vi.spyOn(webhookDispatcher, 'enqueueDelivery').mockResolvedValue({ id: 'job_spy' } as never);
     const removed = vi.spyOn(storageProvider, 'deleteByPrefix').mockResolvedValue(undefined as never);
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logged = spyOnServerLog('error');
     try {
       const graphId = `graph_end_unread_${Date.now()}`;
       const input = `uploads/${graphId}/left.csv`;
@@ -182,7 +183,7 @@ describe('the end of a graph, in this process', () => {
   });
 
   it('logs a state that is gone once, without reading it again', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logged = spyOnServerLog('error');
     const removed = vi.spyOn(storageProvider, 'deleteByPrefix').mockResolvedValue(undefined as never);
     try {
       const graphId = `graph_end_gone_${Date.now()}`;

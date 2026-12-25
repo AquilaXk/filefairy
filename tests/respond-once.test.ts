@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 import { InMemoryIdempotencyStore, setIdempotencyStore } from '../src/lib/api/idempotency';
 import { respondOnce } from '../src/lib/api/with-idempotency';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const ROUTE = '/api/storage/multipart';
 const IN_FLIGHT_TYPE = 'https://convert.aquilaxk.site/api-docs/errors#idempotency-key-in-flight';
@@ -113,7 +114,7 @@ describe('respondOnce', () => {
   describe('a store that cannot record the answer', () => {
     it('returns the answer of the handler and releases the key when the action is one whose repeat answers from its state', async () => {
       vi.spyOn(store, 'complete').mockRejectedValue(new Error('redis: connection reset'));
-      const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warned = spyOnServerLog('warn');
       const handler = vi.fn(async () => created());
 
       const first = await respondOnce(post('k4'), 'u', ROUTE, handler, RELEASE);
@@ -127,7 +128,7 @@ describe('respondOnce', () => {
 
     it('keeps the lock when the action creates something, so a repeat is told 409 and does not run it a second time while the lock lasts', async () => {
       vi.spyOn(store, 'complete').mockRejectedValue(new Error('redis: connection reset'));
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      spyOnServerLog('warn');
       const handler = vi.fn(async () => created());
 
       const first = await respondOnce(post('k9'), 'u', ROUTE, handler, KEEP_LOCK);
@@ -143,7 +144,7 @@ describe('respondOnce', () => {
       let now = 1_000_000;
       store.setClock(() => now);
       vi.spyOn(store, 'complete').mockRejectedValue(new Error('redis: connection reset'));
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      spyOnServerLog('warn');
       const handler = vi.fn(async () => created());
 
       await respondOnce(post('k10'), 'u', ROUTE, handler, KEEP_LOCK);
@@ -160,7 +161,7 @@ describe('respondOnce', () => {
         await recorded(...args);
         throw new Error('redis: reply lost');
       });
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      spyOnServerLog('warn');
       const handler = vi.fn(async () => created());
 
       await respondOnce(post('k11'), 'u', ROUTE, handler, RELEASE);
@@ -173,7 +174,7 @@ describe('respondOnce', () => {
     it('still returns the answer when the key cannot be released either, and logs both', async () => {
       vi.spyOn(store, 'complete').mockRejectedValue(new Error('redis: connection reset'));
       vi.spyOn(store, 'releaseLock').mockRejectedValueOnce(new Error('redis: still down'));
-      const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warned = spyOnServerLog('warn');
 
       const res = await respondOnce(post('k5'), 'u', ROUTE, async () => created(), RELEASE);
 
@@ -184,7 +185,7 @@ describe('respondOnce', () => {
     it('sends the record again before it gives up, so a store that failed once keeps the replay', async () => {
       const recorded = store.complete.bind(store);
       const complete = vi.spyOn(store, 'complete').mockRejectedValueOnce(new Error('redis: connection reset')).mockImplementation(recorded);
-      const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warned = spyOnServerLog('warn');
       const handler = vi.fn(async () => created());
 
       await respondOnce(post('k12'), 'u', ROUTE, handler, KEEP_LOCK);
@@ -198,7 +199,7 @@ describe('respondOnce', () => {
 
     it('tries to record the answer three times and no more', async () => {
       const complete = vi.spyOn(store, 'complete').mockRejectedValue(new Error('redis: down'));
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      spyOnServerLog('warn');
 
       await respondOnce(post('k13'), 'u', ROUTE, async () => created(), RELEASE);
 
@@ -209,7 +210,7 @@ describe('respondOnce', () => {
       let now = 1_000_000;
       store.setClock(() => now);
       vi.spyOn(store, 'complete').mockRejectedValue(new Error('redis: connection reset'));
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      spyOnServerLog('warn');
 
       await respondOnce(post('k14'), 'u', ROUTE, async () => created(), KEEP_LOCK);
       now += 20_000;
@@ -273,7 +274,7 @@ describe('respondOnce', () => {
     it('rethrows the error of the handler, not the one of a release that failed', async () => {
       const failure = new Error('handler failed');
       vi.spyOn(store, 'releaseLock').mockRejectedValueOnce(new Error('redis: down'));
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      spyOnServerLog('warn');
 
       await expect(respondOnce(post('k7'), 'u', ROUTE, async () => Promise.reject(failure), KEEP_LOCK)).rejects.toBe(failure);
     });

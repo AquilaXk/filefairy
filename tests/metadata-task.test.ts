@@ -1,5 +1,6 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import { captureServerLogs } from './helpers/log-capture';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import JSZip from 'jszip';
@@ -299,7 +300,7 @@ describe('what a report says of a part it cannot read', () => {
 
   it('words every failed part the same way for every reader, naming no path of the server', async () => {
     vi.stubEnv('FFPROBE_PATH', path.join(dir, 'ffprobe'));
-    const logged = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     const cases: Array<[string, Buffer]> = [
       ['clip.mp4', Buffer.from('not a video at all, ftypmp42')],
       ['track.mp3', Buffer.from('not audio')],
@@ -314,8 +315,10 @@ describe('what a report says of a part it cannot read', () => {
       expect(warning).not.toContain('/');
       expect(warning).not.toContain(os.tmpdir());
     }
-    // The detail went to the log of the server instead: the failed probe named the scratch directory of its run.
-    expect(logged.mock.calls.map((call) => String(call[0])).find((line) => line.includes('MP4'))).toMatch(/easyconvert_metadata_.*input\.mp4/);
+    // The failure was logged to the server log with host paths masked by the central logger.
+    expect(logs.messages('warn').some((line) => line.includes('MP4'))).toBe(true);
+    expect(logs.serialized('warn').join('\n')).not.toContain(os.tmpdir());
+    logs.restore();
   });
 });
 

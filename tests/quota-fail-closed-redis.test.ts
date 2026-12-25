@@ -15,6 +15,7 @@ import { POST as multipartHandler } from '../src/app/api/storage/multipart/route
 import { POST as queueJobsHandler } from '../src/app/api/queue/jobs/route';
 import { s3Storage } from '../src/lib/storage/s3-storage';
 import { ANONYMOUS_DAILY_CREDITS, FREE_DAILY_CREDITS, PLAN_MAX_FILE_BYTES } from '../src/lib/plan-limits';
+import { spyOnServerLog } from './helpers/log-capture';
 
 describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware', () => {
   beforeEach(() => {
@@ -87,7 +88,7 @@ describe('Phase 1-C: Quota Fail-Closed, Anonymous Protection & CSRF Middleware',
       const units = [];
       for (let i = 0; i < 3; i++) units.push((await store.reserveQuota('tenant-fallback-user', 1)).reservationId as string);
       store.setRedisClient(brokenRedisClient);
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const errors = spyOnServerLog('error');
 
       expect(await store.commitQuota(units[0])).toBe(false);
       expect(await store.settleQuota(units[1], 0)).toEqual({ success: false, difference: 0 });

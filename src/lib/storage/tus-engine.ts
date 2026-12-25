@@ -36,6 +36,9 @@ import {
   type TusSession,
   type TusSessionStore,
 } from './tus-session-store';
+import { createLogger } from '../logger';
+
+const log = createLogger('storage/tus-engine');
 
 export {
   InMemoryTusSessionStore,
@@ -267,7 +270,7 @@ async function recordTusUpload(key: string): Promise<void> {
   try {
     await registerCompletedUpload(storageProvider, key);
   } catch (error) {
-    console.error('[tus] Could not record a completed upload, which was removed:', error);
+    log.error('[tus] Could not record a completed upload, which was removed:', { error: error });
     throw new TusUploadNotRecordedError(error);
   }
 }
@@ -353,7 +356,7 @@ export class TusEngine {
     const now = Date.now();
     if (now - this.lastSweepAt < SWEEP_INTERVAL_MS) return;
     this.lastSweepAt = now;
-    this.sweepExpired(now).catch((error) => console.warn('[tus] Could not sweep the staging directory:', error));
+    this.sweepExpired(now).catch((error) => log.warn('[tus] Could not sweep the staging directory:', { error: error }));
   }
 
   private ensureDirectory(): void {

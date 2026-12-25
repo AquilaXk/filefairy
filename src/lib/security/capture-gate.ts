@@ -620,7 +620,7 @@ export async function startCaptureGate(options: CaptureGateOptions = {}): Promis
       if (bound.socketPath !== undefined) {
         try {
           fs.rmSync(bound.socketPath, { force: true });
-        } catch {}
+        } catch { /* Best-effort temporary file/directory cleanup. */ }
       }
     },
   };
@@ -665,7 +665,7 @@ async function listenGateServer(
           server.close();
           try {
             fs.rmSync(resolvedSocketPath, { force: true });
-          } catch {}
+          } catch { /* Best-effort temporary file/directory cleanup. */ }
           reject(error);
           return;
         }

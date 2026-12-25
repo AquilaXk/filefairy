@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import Redis from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CredentialsVault } from '../src/lib/storage/credentials-vault';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * The credentials vault in Redis: a listing is never short while the index is being built, one damaged record does not fail the
@@ -103,7 +104,7 @@ describe.skipIf(!REDIS_URL)('the credentials vault listing in Redis', () => {
     await admin.sadd(indexKey(alice), damaged);
     // A damaged record stored before the index existed is met by the indexing pass.
     await admin.del(MARKER);
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const error = spyOnServerLog('error');
 
     const fresh = vaultOf();
     expect((await fresh.vault.list(alice)).map((summary) => summary.id).sort()).toEqual([...good].sort());

@@ -17,6 +17,7 @@ import {
 import { chunksOf, headerOf, rgba16Of } from './helpers/png-pixels';
 import { skipUnless } from './helpers/strict-skip';
 import { runWithoutFileConfinement } from './helpers/unconfined-files';
+import { spyOnServerLog } from './helpers/log-capture';
 
 // The stand-in programs of this suite write their records outside the job directory, which the file confinement refuses (policy 248).
 runWithoutFileConfinement();
@@ -181,7 +182,7 @@ describe('quantizePixels, as the wrapper runs the program', () => {
   });
 
   it('answers null, and logs, when the program fails, writes nothing or writes a result that does not fit the picture', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     const bad = [
       'sys.stderr.write("broken"); sys.exit(3)',
       '',
@@ -348,7 +349,7 @@ describe('the compress page with the program', () => {
   });
 
   it('writes the palette of the image library when the program fails, so that a conversion never fails because of it', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     vi.stubEnv('QUANTIZR_PIXELS_PATH', standIn('sys.exit(5)').program);
     try {
       const out = await compress(await photo());

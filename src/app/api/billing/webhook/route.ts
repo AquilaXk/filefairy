@@ -6,6 +6,9 @@ import { subscriptionStore } from '@/lib/billing/subscription-store';
 import { InvalidWebhookError, type BillingProvider, type VerifiedBillingEvent } from '@/lib/billing/types';
 import { observeBillingEvent } from '@/lib/metrics/instruments';
 import type { BillingResult } from '@/lib/metrics/labels';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/billing/webhook');
 
 export const dynamic = 'force-dynamic';
 
@@ -28,11 +31,11 @@ async function applyPackagePurchase(provider: BillingProvider, event: VerifiedBi
   const purchase = provider.mapEventToPackagePurchase(event);
   if (!purchase) return undefined;
   if (!purchase.userId) {
-    console.error(`[billing] ${event.type} ${event.id} (payment ${purchase.transactionId}, ${purchase.credits} credits) names no account; not credited`);
+    log.error(`[billing] ${event.type} ${event.id} (payment ${purchase.transactionId}, ${purchase.credits} credits) names no account; not credited`);
     return answer('unattributed');
   }
   const result = await creditPackagePurchase(purchase, purchase.userId);
-  if (result === 'unknown_user') console.error(`[billing] ${event.type} ${event.id} is for an account that no longer exists; not credited`);
+  if (result === 'unknown_user') log.error(`[billing] ${event.type} ${event.id} is for an account that no longer exists; not credited`);
   return answer(result === 'granted' ? 'applied' : result);
 }
 
@@ -53,16 +56,16 @@ async function applySubscription(provider: BillingProvider, event: VerifiedBilli
   if (!change) return undefined;
   const userId = change.userId ?? (await subscriptionStore.userOfSubscription(change.subscription.providerSubscriptionId));
   if (!userId) {
-    console.error(`[billing] ${event.type} ${event.id} names no account; not applied`);
+    log.error(`[billing] ${event.type} ${event.id} names no account; not applied`);
     return answer('unattributed');
   }
   const credits = change.subscription.credits ?? (await creditsOfStoredSubscription(userId, change.subscription.providerSubscriptionId));
   if (!credits) {
-    console.error(`[billing] ${event.type} ${event.id} is for a price that is no longer sold and a subscription this server does not hold; not applied`);
+    log.error(`[billing] ${event.type} ${event.id} is for a price that is no longer sold and a subscription this server does not hold; not applied`);
     return answer('ignored');
   }
   const result = await subscriptionStore.apply({ ...change, userId, subscription: { ...change.subscription, credits } });
-  if (result === 'unknown_user') console.error(`[billing] ${event.type} ${event.id} is for an account that no longer exists; not applied`);
+  if (result === 'unknown_user') log.error(`[billing] ${event.type} ${event.id} is for an account that no longer exists; not applied`);
   return answer(result);
 }
 

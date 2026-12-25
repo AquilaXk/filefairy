@@ -46,6 +46,7 @@ import {
   watchedSourceStore,
   WatchedSourceStoreUnavailableError,
 } from '../src/lib/watched-sources';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const BASE_URL = 'http://localhost:3000';
 
@@ -1225,7 +1226,7 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
     );
     expect(preset503Res.status).toBe(503);
 
-    const consoleErrSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const consoleErrSpy = spyOnServerLog('error');
     vi.spyOn(watchedSourceStore, 'get').mockRejectedValueOnce(new Error('secret internal boom'));
     const err500Res = await v1WatchPoll(
       jsonRequest(`/api/v1/watched-sources/${w1.id}/poll`, 'POST', owner.apiKey),
@@ -1367,7 +1368,7 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
       expect(unavailableBody.detail).toBe('Watched source store is warming up.');
       expect(unavailableBody.status).toBe(503);
 
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const consoleError = spyOnServerLog('error');
       const failedRes = await v1WatchPoll(
         jsonRequest(`/api/v1/watched-sources/${failedWatch.id}/poll`, 'POST', owner.apiKey),
         { params: Promise.resolve({ id: failedWatch.id }) }
@@ -1475,7 +1476,7 @@ describe('Watched Sources API, infinite-loop guard, quota enforcement, and worke
     const files = [{ key: 'in/report.csv', size: 120 }];
     const quotaBefore = await redisKeyStore.getQuotaUsage(owner.user.id);
     const markSpy = vi.spyOn(watchedSourceStore, 'markFilesSeen').mockRejectedValueOnce(new Error('transient mark failure'));
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spyOnServerLog('error');
 
     const firstPoll = await pollWatchedSource(ws.id, owner.user.id, {
       listFiles: async () => ({ provider: 's3', entries: files }),

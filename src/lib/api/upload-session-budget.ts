@@ -10,6 +10,9 @@ import { isUnattributedAnonymous } from '../auth/anonymous-identity';
 import type { User } from '../auth/types';
 import { planOfCaller, type Plan } from '../plan-limits';
 import { unattributedTransferRefusal, uploadBudgetRefusalResponse } from './upload-budget-response';
+import { createLogger } from '../logger';
+
+const log = createLogger('api/upload-session-budget');
 
 /**
  * The budget of the upload sessions the routes of `/api/v1/uploads` open (docs/policy-decisions.md, entries 137 and 296), as
@@ -37,10 +40,10 @@ export async function undoOpening(reservation: UploadReservation, uploadId: stri
   try {
     if (uploadId) await abort(uploadId);
   } catch (error) {
-    console.warn('[uploads] Could not abort the session of a failed opening; it ends when it expires:', error);
+    log.warn('[uploads] Could not abort the session of a failed opening; it ends when it expires:', { error: error });
   } finally {
     await reservation.release().catch((error: unknown) => {
-      console.warn('[uploads] Could not give back the budget of a failed opening; it returns when the reservation expires:', error);
+      log.warn('[uploads] Could not give back the budget of a failed opening; it returns when the reservation expires:', { error: error });
     });
   }
 }
@@ -48,7 +51,7 @@ export async function undoOpening(reservation: UploadReservation, uploadId: stri
 /** Ends the reservation of a session the store already closed. A budget that cannot be reached does not change the answer: the reservation then ends when it expires. */
 export async function closeSessionBudget(uploadId: string, outcome: 'completed' | 'aborted'): Promise<void> {
   await endUploadReservation(uploadId, outcome).catch((error: unknown) => {
-    console.warn(`[uploads] Could not close the budget of the ${outcome} upload; it ends when the reservation expires:`, error);
+    log.warn(`[uploads] Could not close the budget of the ${outcome} upload; it ends when the reservation expires:`, { error: error });
   });
 }
 
@@ -73,7 +76,7 @@ export async function resumeActiveSessionBudget(
     }
     return response;
   } catch (error) {
-    console.warn('[uploads] Could not renew the idle window of an active upload reservation:', error);
+    log.warn('[uploads] Could not renew the idle window of an active upload reservation:', { error: error });
     return null;
   }
 }

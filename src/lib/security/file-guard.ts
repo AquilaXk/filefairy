@@ -19,6 +19,9 @@ import { OOXML_VARIANT_FAMILY } from '../conversions/ooxml-variants';
 import { EncryptedOfficeDocumentError, isUnprocessableInputError } from '../types';
 import { refusalCodeOf, type ConversionRefusalCode } from '../refusal-codes';
 import { CFBF_MAGIC, COMPOUND_FILE_ONLY_EXTENSIONS, isMachO, startsWithBytes } from 'filefairy-format-signatures';
+import { createLogger } from '../logger';
+
+const log = createLogger('security/file-guard');
 
 const OOXML_EXTENSIONS: ReadonlySet<string> = new Set(['docx', 'xlsx', 'pptx', 'potx', ...Object.keys(OOXML_VARIANT_FAMILY)]);
 /** The two entries under the root of the compound file that holds an encrypted Office Open XML package ([MS-OFFCRYPTO] 2.1). */
@@ -175,12 +178,12 @@ export function assertNotSpoofedFilePath(
   filename?: string
 ): void {
   if (!fs.existsSync(filePath)) {
-    console.error(`File not found on disk: "${filePath}". Operation failed closed.`);
+    log.error(`File not found on disk: "${filePath}". Operation failed closed.`);
     throw new Error('File not found on disk. Operation failed closed.');
   }
   const stat = fs.statSync(filePath);
   if (!stat.isFile()) {
-    console.error(`Target path is not a regular file: "${filePath}". Operation failed closed.`);
+    log.error(`Target path is not a regular file: "${filePath}". Operation failed closed.`);
     throw new Error('Target path is not a regular file. Operation failed closed.');
   }
   const nameStr = filename ? ` for file "${filename}"` : '';

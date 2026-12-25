@@ -9,6 +9,9 @@ import {
   type WebhookDeliveryLogOptions,
   type WebhookDeliveryLogPage,
 } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('webhooks/deliveries');
 
 const DELIVERY_TTL_SECONDS = 30 * 24 * 60 * 60;
 const DEFAULT_PAGE_SIZE = 50;
@@ -74,10 +77,7 @@ export class WebhookDeliveryLogStore {
         await redis.expire(ownerKey(entry.ownerUserId), DELIVERY_TTL_SECONDS);
         return entry;
       } catch (err) {
-        console.error(
-          '[WebhookDeliveryLogStore] Redis record failed; falling back to process memory:',
-          maskFailure(err)
-        );
+        log.error('[WebhookDeliveryLogStore] Redis record failed; falling back to process memory:', { error: maskFailure(err) });
       }
     }
     const list = this.memory.get(entry.ownerUserId) ?? [];
@@ -112,10 +112,7 @@ export class WebhookDeliveryLogStore {
         }
         return entries;
       } catch (err) {
-        console.error(
-          '[WebhookDeliveryLogStore] Redis read failed; falling back to process memory:',
-          maskFailure(err)
-        );
+        log.error('[WebhookDeliveryLogStore] Redis read failed; falling back to process memory:', { error: maskFailure(err) });
       }
     }
     return [...(this.memory.get(userId) ?? [])];

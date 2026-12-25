@@ -16,6 +16,9 @@ import {
 } from '../security/process-sandbox';
 import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { EngineUnavailableError, RefusedMediaInputError, SandboxUnavailableError } from '../types';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/media-process');
 
 /**
  * The one place that starts ffmpeg and ffprobe. Every process runs in the namespace sandbox, and every input it opens gets
@@ -493,5 +496,5 @@ export function enforceFfmpegMinimumVersion(ffmpegBin: string | null, ffprobeBin
   if (problems.length === 0) return;
   const problem = problems.join(' ');
   if (strictSandboxEnabled()) throw new EngineUnavailableError('ffmpeg', problem);
-  console.warn(`[FileFairy] ${problem}`);
+  log.warn(`[FileFairy] ${problem}`);
 }

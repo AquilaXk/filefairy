@@ -12,6 +12,9 @@ import {
   watchedSourceStore,
   WatchedSourceStoreUnavailableError,
 } from '@/lib/watched-sources';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/watched-sources/[id]');
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +22,7 @@ function handleWatchStoreError(err: unknown, instanceUri: string): NextResponse 
   if (err instanceof WatchedSourceStoreUnavailableError || err instanceof PresetStoreUnavailableError) {
     return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
   }
-  console.error('[v1/watched-sources/[id]]', formatSafeLogError(err));
+  log.error('[v1/watched-sources/[id]]', { error: formatSafeLogError(err) });
   return createProblemDetailsResponse(500, 'Failed to process watched source request.', instanceUri, 'Internal Server Error');
 }
 

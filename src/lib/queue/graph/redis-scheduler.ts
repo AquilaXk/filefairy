@@ -82,6 +82,9 @@ import {
 } from '../../api-keys/webhook-outbox';
 import { SOURCE_OPERATIONS } from '../../jobs/graph-operations';
 import { graphWebhookPayload } from './graph-webhook';
+import { createLogger } from '../../logger';
+
+const log = createLogger('queue/graph/redis-scheduler');
 
 type GraphNodeEnqueuer = (...args: Parameters<typeof enqueueGraphNodeJob>) => Promise<unknown>;
 
@@ -879,7 +882,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
             listed.push({ ...summaryMeta, nodes });
           } catch (err) {
             if (!(err instanceof GraphStateCorruptError)) throw err;
-            console.error(`[GraphScheduler] Graph ${item.graphId} is left out of a list because its record is damaged:`, err);
+            log.error(`[GraphScheduler] Graph ${item.graphId} is left out of a list because its record is damaged:`, { error: err });
           }
         }
       }
@@ -1021,7 +1024,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
         return { ...meta, nodes: parseNodeStates(graphId, rawNodes as Record<string, string>, meta.totalNodes) };
       } catch (err) {
         if (!(err instanceof GraphStateCorruptError)) throw err;
-        console.error(`[GraphScheduler] Graph ${graphId} is left out of a list because its record is damaged:`, err);
+        log.error(`[GraphScheduler] Graph ${graphId} is left out of a list because its record is damaged:`, { error: err });
         return null;
       }
     });
@@ -1286,7 +1289,7 @@ function endedInputKeys(graphId: string, raw: string | undefined): string[] {
   try {
     return parseStoredList<string>(graphId, 'the input key list', raw ?? '[]');
   } catch (err) {
-    console.error(`[GraphScheduler] Graph ${graphId} ended with a corrupt input key list, so the holds on its inputs end by themselves:`, err);
+    log.error(`[GraphScheduler] Graph ${graphId} ended with a corrupt input key list, so the holds on its inputs end by themselves:`, { error: err });
     return [];
   }
 }
@@ -1299,7 +1302,7 @@ function reservationEnd(graphId: string, raw: unknown): ReservationEnd {
   try {
     return { kind: 'settle', units: parseStoredCount(graphId, 'the charged units', raw) };
   } catch (err) {
-    console.error(`[GraphScheduler] Graph ${graphId} ended with a corrupt count of charged units, so its reservation is given back:`, err);
+    log.error(`[GraphScheduler] Graph ${graphId} ended with a corrupt count of charged units, so its reservation is given back:`, { error: err });
     return { kind: 'rollback' };
   }
 }

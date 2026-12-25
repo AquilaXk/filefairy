@@ -8,6 +8,7 @@ import { FORMAT_REGISTRY } from '../src/lib/registry';
 import { igesFile } from './helpers/iges-builder';
 import { CpuTaskTimeoutError, EngineMissingError, EngineUnavailableError, UnprocessableCadInputError } from '../src/lib/types';
 import { runWithoutFileConfinement } from './helpers/unconfined-files';
+import { spyOnServerLog } from './helpers/log-capture';
 
 // The stand-in programs of this suite write their records outside the job directory, which the file confinement refuses (policy 248).
 runWithoutFileConfinement();
@@ -82,14 +83,14 @@ describe('a missing or failing converter never passes for a conversion', () => {
 
   it('answers 422 with the exit status and not what the program printed when the file is unreadable', async () => {
     const program = standIn('echo "cad-convert: error: unreadable: cannot read $7" >&2; exit 3');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     await withProgram(program, async () => {
       const failure = await failureOf(() => convertCadWithOcct(STEP_BYTES, 'step', 'stl'));
       expect(failure).toBeInstanceOf(UnprocessableCadInputError);
       expect(failure).not.toBeInstanceOf(EngineMissingError);
       expect((failure as UnprocessableCadInputError).status).toBe(422);
       expect(failure.message).toBe('The CAD converter could not convert this model: it exited with status 3 (unreadable).');
-      expect(String(warn.mock.calls[0][0])).toContain('cad-convert: error: unreadable: cannot read');
+      expect(JSON.stringify(warn.mock.calls[0])).toContain('cad-convert: error: unreadable: cannot read');
     });
     warn.mockRestore();
   });

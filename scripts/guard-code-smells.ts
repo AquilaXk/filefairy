@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { SMELL_RULES as SHARED_SMELL_RULES, VENDORED_CODE_PATTERNS } from './lib/smell-rules.mjs';
+import { CONSOLE_ALLOWED_PATTERNS, SMELL_RULES as SHARED_SMELL_RULES, VENDORED_CODE_PATTERNS } from './lib/smell-rules.mjs';
 
 /** The slice of the ESLint API used here; `@types/eslint` is not a dependency. */
 interface LintMessage {
@@ -130,6 +130,7 @@ function smellCacheLocation(root: string): string | undefined {
       JSON.stringify({
         rules: SMELL_RULES,
         vendor: VENDORED_CODE_PATTERNS,
+        consoleAllowed: CONSOLE_ALLOWED_PATTERNS,
         noInlineConfig: true,
         eslint: pkgVersion('eslint'),
         tsParser: pkgVersion('@typescript-eslint/parser'),
@@ -175,6 +176,12 @@ async function collectFindings(root: string): Promise<Finding[]> {
           noInlineConfig: true,
         },
         rules: SMELL_RULES,
+      },
+      {
+        files: CONSOLE_ALLOWED_PATTERNS,
+        rules: {
+          'no-console': 'off',
+        },
       },
     ],
   });

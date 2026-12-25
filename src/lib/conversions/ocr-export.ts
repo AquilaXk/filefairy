@@ -10,6 +10,9 @@ import { OcrMarkupError } from './ocr-markup';
 import { escapeXml10 } from '../text/escape';
 import { ocrLanguageBcp47Tag } from './ocr-languages';
 import { detectBorderlessTablesFromLines } from './ocr-ruled-table';
+import { createEdgeLogger } from '../logger-core';
+
+const log = createEdgeLogger('ocr-export');
 
 export { unescapeXml } from './ocr-markup';
 export { parseHocr, parseAlto } from './ocr-import';
@@ -115,7 +118,7 @@ function startExport(): void {
 
 function finishExport(): void {
   if (droppedCharacters > 0) {
-    console.debug(`[ocr-export] dropped ${droppedCharacters} characters that XML 1.0 cannot carry`);
+    log.debug(`dropped ${droppedCharacters} characters that XML 1.0 cannot carry`, { droppedCharacters });
   }
   droppedCharacters = 0;
 }

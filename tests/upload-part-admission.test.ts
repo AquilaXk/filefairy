@@ -13,6 +13,7 @@ import { localFsStorage } from '../src/lib/storage/local-fs-storage';
 import { userStore } from '../src/lib/auth/user-store';
 import { createSessionToken } from '../src/lib/auth/session';
 import { forgetUploadParts, receivePart, type PartStore } from '../src/lib/storage/part-admission';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const BASE_URL = 'http://localhost:3000';
 const MIB = 1024 * 1024;
@@ -156,7 +157,7 @@ describe('parts of one upload sent at once are held together to the size it decl
   it('answers a part of the public upload route that failed without an HTTP status with 503 and a fixed sentence', async () => {
     const send = await publicUploadSession();
     vi.spyOn(localFsStorage, 'savePartStream').mockRejectedValueOnce(new Error('disk went away at /srv/easyconvert/data/part-1'));
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spyOnServerLog('error');
 
     const res = await send(1);
 
@@ -172,7 +173,7 @@ describe('parts of one upload sent at once are held together to the size it decl
     it('is a missing session when the files of the session are gone (404), on the public upload route', async () => {
       const send = await publicUploadSession();
       vi.spyOn(localFsStorage, 'savePartStream').mockRejectedValueOnce(diskError('ENOENT'));
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
 
       const res = await send(1);
 
@@ -183,7 +184,7 @@ describe('parts of one upload sent at once are held together to the size it decl
     it('is a fixed 500 that names no path, whose message goes to the log, on the public upload route', async () => {
       const send = await publicUploadSession();
       vi.spyOn(localFsStorage, 'savePartStream').mockRejectedValueOnce(diskError('EACCES'));
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const logged = spyOnServerLog('error');
 
       const res = await send(1);
       const body = await res.json();
@@ -207,7 +208,7 @@ describe('parts of one upload sent at once are held together to the size it decl
       const visitor = newVisitor();
       const { uploadId } = await openSession(visitor, PART_BYTES);
       vi.spyOn(s3Storage, 'uploadPartStream').mockRejectedValueOnce(diskError('EACCES'));
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
 
       const res = await multipartPost(partRequest(uploadId, 1, Buffer.alloc(MIB, 'x'), visitor));
 
@@ -253,7 +254,7 @@ describe('parts of one upload sent at once are held together to the size it decl
     it('is 503 with Retry-After on the part action of /api/storage/multipart, so the browser sends the part again', async () => {
       const visitor = newVisitor();
       const { uploadId } = await openSession(visitor, PART_BYTES);
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
       for (const code of TRANSIENT_CODES) {
         vi.spyOn(s3Storage, 'uploadPartStream').mockRejectedValueOnce(diskError(code));
         await expectRetryable(await multipartPost(partRequest(uploadId, 1, Buffer.alloc(MIB, 'x'), visitor)));
@@ -262,7 +263,7 @@ describe('parts of one upload sent at once are held together to the size it decl
 
     it('is 503 with Retry-After on the public upload route', async () => {
       const send = await publicUploadSession();
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
       for (const code of TRANSIENT_CODES) {
         vi.spyOn(localFsStorage, 'savePartStream').mockRejectedValueOnce(diskError(code));
         await expectRetryable(await send(1));
@@ -274,7 +275,7 @@ describe('parts of one upload sent at once are held together to the size it decl
       cleanups.push(async () => {
         await s3Storage.abortMultipartUpload(init.uploadId);
       });
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
       for (const code of TRANSIENT_CODES) {
         vi.spyOn(s3Storage, 'uploadPartStream').mockRejectedValueOnce(diskError(code));
         const res = await directPartPut(
@@ -286,7 +287,7 @@ describe('parts of one upload sent at once are held together to the size it decl
 
     it('is 503 with Retry-After on the complete action, and the session stays open for the repeat', async () => {
       const { complete } = await sessionToComplete();
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
       for (const code of TRANSIENT_CODES) {
         vi.spyOn(s3Storage, 'completeMultipartUpload').mockImplementationOnce(() => {
           throw diskError(code);
@@ -298,7 +299,7 @@ describe('parts of one upload sent at once are held together to the size it decl
 
     it('is 503 with Retry-After on the abort action', async () => {
       const { abort } = await sessionToComplete();
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
       for (const code of TRANSIENT_CODES) {
         vi.spyOn(s3Storage, 'abortMultipartUpload').mockImplementationOnce(() => {
           throw diskError(code);
@@ -325,7 +326,7 @@ describe('parts of one upload sent at once are held together to the size it decl
         );
       const complete = () => act('complete', { uploadId: session.uploadId, parts: [{ partNumber: 1, etag: 'e' }] });
       const abort = () => act('abort', { uploadId: session.uploadId });
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
 
       for (const code of TRANSIENT_CODES) {
         vi.spyOn(localFsStorage, 'completeMultipart').mockRejectedValueOnce(diskError(code));
@@ -359,7 +360,7 @@ describe('parts of one upload sent at once are held together to the size it decl
       const visitor = newVisitor();
       const { uploadId } = await openSession(visitor, PART_BYTES);
       vi.spyOn(s3Storage, 'uploadPartStream').mockRejectedValueOnce(diskError('EIO'));
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
 
       const res = await multipartPost(partRequest(uploadId, 1, Buffer.alloc(MIB, 'x'), visitor));
 
@@ -371,7 +372,7 @@ describe('parts of one upload sent at once are held together to the size it decl
       const visitor = newVisitor();
       const { uploadId } = await openSession(visitor, PART_BYTES);
       const { etag } = await (await multipartPost(partRequest(uploadId, 1, Buffer.alloc(PART_BYTES, 'x'), visitor))).json();
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
       vi.spyOn(s3Storage, 'completeMultipartUpload').mockImplementationOnce(() => {
         throw diskError('ENOENT');
       });
@@ -393,7 +394,7 @@ describe('parts of one upload sent at once are held together to the size it decl
       vi.spyOn(s3Storage, 'initiateMultipartUpload').mockImplementationOnce(() => {
         throw diskError('ENOENT');
       });
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
 
       const res = await act(visitor, 'initiate', { filename: 'a.csv', totalSize: MIB });
       const body = await res.json();
@@ -405,7 +406,7 @@ describe('parts of one upload sent at once are held together to the size it decl
 
     it('is a fixed 500 on discard and on presign', async () => {
       const visitor = newVisitor();
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
       vi.spyOn(s3Storage, 'stat').mockImplementationOnce(() => {
         throw diskError('ENOENT');
       });
@@ -428,7 +429,7 @@ describe('parts of one upload sent at once are held together to the size it decl
       const email = `v1init_${Date.now()}_${crypto.randomBytes(6).toString('hex')}@v1init.test`;
       const user = userStore.sanitizeUser(await userStore.createUser({ email, name: 'v1init', tier: 'free' }));
       vi.spyOn(localFsStorage, 'createMultipart').mockRejectedValueOnce(diskError('ENOENT'));
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
 
       const res = await v1UploadsPost(
         new NextRequest(`${BASE_URL}/api/v1/uploads?action=initiate`, {
@@ -500,7 +501,7 @@ describe('parts of one upload sent at once are held together to the size it decl
           }),
           { params: Promise.resolve({ id: undefined }) }
         );
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      spyOnServerLog('error');
       vi.spyOn(localFsStorage, 'getMultipartSession').mockRejectedValueOnce(new Error('session table unreadable'));
 
       const lookupFailed = await send();

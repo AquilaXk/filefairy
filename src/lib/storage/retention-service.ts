@@ -39,6 +39,9 @@ import {
   type RetentionRecord,
 } from './result-retention';
 import { LOCAL_PARTS_SUBDIR, LOCAL_STAGING_SUBDIR, resolveLocalStorageDir } from './storage-config';
+import { createLogger } from '../logger';
+
+const log = createLogger('storage/retention-service');
 
 /** The part of a storage backend the retention rule needs. */
 export interface DeletableStorage {
@@ -129,7 +132,7 @@ export async function removeUnregistered(storage: Pick<IStorageBackend, 'deleteO
   try {
     await storage.deleteObject(key);
   } catch (cleanupError) {
-    console.warn(`[Retention] Could not remove the unregistered object "${key}":`, cleanupError);
+    log.warn(`[Retention] Could not remove the unregistered object "${key}":`, { error: cleanupError });
   }
 }
 
@@ -180,7 +183,7 @@ export async function purgeStoragePrefixWithLedger(
       removed++;
     }
     await ledger.forget(key).catch((error: unknown) => {
-      console.warn(`[Retention] Could not forget the record of the purged key "${key}":`, error);
+      log.warn(`[Retention] Could not forget the record of the purged key "${key}":`, { error: error });
     });
   }
   const extra = (await Promise.resolve(storage.deleteByPrefix?.(prefix))) ?? 0;
@@ -207,7 +210,7 @@ async function deleteAndForget(storage: DeletableStorage, key: string, subject: 
   await getRetentionLedger()
     .forget(key)
     .catch((error: unknown) => {
-      console.warn(`[Retention] Could not forget the record of the ${subject} "${key}"; the sweep does:`, error);
+      log.warn(`[Retention] Could not forget the record of the ${subject} "${key}"; the sweep does:`, { error: error });
     });
 }
 
@@ -255,7 +258,7 @@ export async function eraseUnheldResult(
     throw error;
   }
   await ledger.forget(key).catch((forgetError: unknown) => {
-    console.warn(`[Retention] Could not forget the record of the deleted job artifact "${key}":`, forgetError);
+    log.warn(`[Retention] Could not forget the record of the deleted job artifact "${key}":`, { error: forgetError });
   });
   return true;
 }
@@ -392,7 +395,7 @@ async function readRecord(key: string): Promise<RetentionRecord | undefined> {
   try {
     return await getRetentionLedger().get(key);
   } catch (error) {
-    console.warn(`[Retention] Could not read the record of "${key}"; serving it from storage:`, error);
+    log.warn(`[Retention] Could not read the record of "${key}"; serving it from storage:`, { error: error });
     return undefined;
   }
 }
@@ -425,7 +428,7 @@ export async function resultAvailabilities(keys: readonly (string | undefined)[]
           states[position] = availabilityOf(records[at], now);
         });
       } catch (error) {
-        console.warn('[Retention] Could not read the records of a list of results; serving them from storage:', error);
+        log.warn('[Retention] Could not read the records of a list of results; serving them from storage:', { error: error });
       }
     } else {
       const answers = await Promise.all(covered.map(({ key }) => resultAvailability(key, now)));
@@ -456,7 +459,7 @@ export async function mayPresignDownload(key: string): Promise<boolean> {
     const record = await getRetentionLedger().get(key);
     return record === undefined || recordKind(record) === 'account-upload';
   } catch (error) {
-    console.warn(`[Retention] Could not read the record of "${key}"; refusing a signed link for it:`, error);
+    log.warn(`[Retention] Could not read the record of "${key}"; refusing a signed link for it:`, { error: error });
     return false;
   }
 }
@@ -508,16 +511,16 @@ async function extendObjectLifetime(key: string, until: number): Promise<void> {
   if (!heldStorage?.extendExpiry) {
     if (!store[MISSING_EXTENSION_REPORTED_SYMBOL]) {
       store[MISSING_EXTENSION_REPORTED_SYMBOL] = true;
-      console.warn('[Retention] No bound storage can extend the lifetime of an object; a held file keeps the lifetime it was stored with');
+      log.warn('[Retention] No bound storage can extend the lifetime of an object; a held file keeps the lifetime it was stored with');
     }
     return;
   }
   try {
     if (!(await heldStorage.extendExpiry(key, until))) {
-      console.warn(`[Retention] Could not extend the lifetime of "${key}" for the job that holds it; it keeps the one it was stored with`);
+      log.warn(`[Retention] Could not extend the lifetime of "${key}" for the job that holds it; it keeps the one it was stored with`);
     }
   } catch (error) {
-    console.warn(`[Retention] Could not extend the lifetime of "${key}" for the job that holds it; it keeps the one it was stored with:`, error);
+    log.warn(`[Retention] Could not extend the lifetime of "${key}" for the job that holds it; it keeps the one it was stored with:`, { error: error });
   }
 }
 
@@ -541,7 +544,7 @@ export async function holdResultForJob(key: string, holder: string, now: number 
     if (held) await extendObjectLifetime(key, keptUntil(held));
     return held !== undefined || !tracked;
   } catch (error) {
-    console.warn(`[Retention] Could not hold "${key}" for the job ${holder}; it keeps its own deletion time:`, error);
+    log.warn(`[Retention] Could not hold "${key}" for the job ${holder}; it keeps its own deletion time:`, { error: error });
     return true;
   }
 }
@@ -568,7 +571,7 @@ async function changeHold(key: string, holder: string, change: (current: Retenti
   try {
     await getRetentionLedger().update(key, (current) => current && change(current));
   } catch (error) {
-    console.warn(`[Retention] Could not end the hold of the job ${holder} on "${key}"; it ends by itself:`, error);
+    log.warn(`[Retention] Could not end the hold of the job ${holder} on "${key}"; it ends by itself:`, { error: error });
   }
 }
 
@@ -624,7 +627,7 @@ function bounded<T>(what: string, call: () => T | Promise<T>): Promise<T> {
 async function removeObject(storage: DeletableStorage, key: string, expected: boolean): Promise<boolean> {
   const found = await bounded(`Deleting "${key}"`, () => storage.deleteObject(key));
   if (!found && expected) {
-    console.warn(`[Retention] Deleting "${key}" found no object`);
+    log.warn(`[Retention] Deleting "${key}" found no object`);
   }
   return found;
 }
@@ -637,7 +640,7 @@ async function reopenAfterDeleteFailure(key: string, now: number): Promise<void>
       return;
     } catch (error) {
       if (attempt >= REOPEN_ATTEMPTS) {
-        console.warn(`[Retention] Could not reopen "${key}" for a later sweep after its deletion failed; its storage lifetime removes it:`, error);
+        log.warn(`[Retention] Could not reopen "${key}" for a later sweep after its deletion failed; its storage lifetime removes it:`, { error: error });
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, REOPEN_BACKOFF_MS * 2 ** (attempt - 1)));
@@ -679,7 +682,7 @@ async function deleteRecordedResult(
   const kind = recordKind(tracked);
   if (kind === 'upload' || kind === 'signed-url-cache') {
     await ledger.forget(key).catch((forgetError: unknown) => {
-      console.warn(`[Retention] Could not forget the record of the deleted ${kind} "${key}":`, forgetError);
+      log.warn(`[Retention] Could not forget the record of the deleted ${kind} "${key}":`, { error: forgetError });
     });
   }
   return found ? 'removed' : 'missing';
@@ -713,7 +716,7 @@ export async function sweepRetention(storage: DeletableStorage, now: number = Da
     try {
       if (await deleteResult(storage, key, now)) deleted++;
     } catch (error) {
-      console.warn(`[Retention] Could not delete the result "${key}"; trying again later:`, error);
+      log.warn(`[Retention] Could not delete the result "${key}"; trying again later:`, { error: error });
     }
   }
   return deleted;
@@ -797,14 +800,14 @@ export async function evictForCapacity(storage: SweptStorage, now: number = Date
       failedInARow = 0;
     } catch (error) {
       failedInARow++;
-      console.warn(`[Retention] Could not delete "${record.key}" to free disk space:`, error);
+      log.warn(`[Retention] Could not delete "${record.key}" to free disk space:`, { error: error });
       continue;
     }
     if (outcome === 'skipped') continue;
     if (outcome === 'removed') {
       deleted++;
       missingInARow = 0;
-      console.warn(`[Retention] Deleted "${record.key}" early: the disk was ${used.toFixed(1)}% full, above ${capacity.highPercent}%`);
+      log.warn(`[Retention] Deleted "${record.key}" early: the disk was ${used.toFixed(1)}% full, above ${capacity.highPercent}%`);
     } else {
       missingInARow++;
     }
@@ -816,11 +819,9 @@ export async function evictForCapacity(storage: SweptStorage, now: number = Date
   // Space freed by another process (no deletion here, use lower) is not futile either.
   if (used >= startUsed && missingInARow < MISSING_IN_A_ROW) {
     futilePass = { at: now, used };
-    console.warn(
-      `[Retention] Stopped deleting results early: ${deleted} deleted and the disk is ${used.toFixed(1)}% full, not lower than the ${startUsed.toFixed(1)}% it began at`
-    );
+    log.warn(`[Retention] Stopped deleting results early: ${deleted} deleted and the disk is ${used.toFixed(1)}% full, not lower than the ${startUsed.toFixed(1)}% it began at`);
   } else if (used > capacity.lowPercent) {
-    console.warn(`[Retention] The disk is still ${used.toFixed(1)}% full after deleting ${deleted} result(s); nothing else may be deleted`);
+    log.warn(`[Retention] The disk is still ${used.toFixed(1)}% full after deleting ${deleted} result(s); nothing else may be deleted`);
   }
   return deleted;
 }
@@ -849,7 +850,7 @@ async function measureAdmission(storage: SweptStorage, probe: DiskProbe): Promis
     const after = await bounded('Measuring the disk', probe);
     return after === undefined || after <= refusePercent;
   } catch (error) {
-    console.warn('[Retention] Could not measure the disk or delete results to free it; new files are let in:', error);
+    log.warn('[Retention] Could not measure the disk or delete results to free it; new files are let in:', { error: error });
     return true;
   }
 }
@@ -878,7 +879,7 @@ const RETENTION_SWEEP_HOLD_MS = 45_000;
 /** One sweep: the results whose time has passed (leader-elected when remote storage is shared), then early deletions while the host's disk is too full. */
 function runSweep(storage: SweptStorage): Promise<void> {
   const slow = setTimeout(() => {
-    console.warn(`[Retention] The sweep has run for ${SLOW_SWEEP_WARNING_MS} ms; the next one starts when it ends`);
+    log.warn(`[Retention] The sweep has run for ${SLOW_SWEEP_WARNING_MS} ms; the next one starts when it ends`);
   }, SLOW_SWEEP_WARNING_MS);
   slow.unref();
   return (async () => {
@@ -920,7 +921,7 @@ export function startRetentionSweep(storage: SweptStorage): void {
       return;
     }
     sweepInFlight = runSweep(storage)
-      .catch((error: unknown) => console.warn('[Retention] Sweep failed:', error))
+      .catch((error: unknown) => log.warn('[Retention] Sweep failed:', { error: error }))
       .finally(() => {
         sweepInFlight = undefined;
       });

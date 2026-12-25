@@ -36,6 +36,7 @@ import {
   resetOnnxLayoutErrorLogLimiter,
   tryDetectPageLayoutWithOnnx,
 } from '../src/lib/conversions/ocr-layout-onnx-helper';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * Real `onnxruntime-node` inference tests for the opt-in learned OCR layout tier (policy decision 548).
@@ -544,7 +545,7 @@ describe('DLA fusion with learned layout regions and provenance pins', () => {
     process.env[ONNX_LAYOUT_SWITCH_ENV] = 'auto';
     process.env[ONNX_LAYOUT_MODEL_DIR_ENV] = '/secret/nonexistent/heron-model-dir';
     resetOnnxLayoutErrorLogLimiter();
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warnSpy = spyOnServerLog('warn');
     try {
       const tinyPng = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#ffffff' } }).png().toBuffer();
       for (let i = 0; i < 8; i++) {

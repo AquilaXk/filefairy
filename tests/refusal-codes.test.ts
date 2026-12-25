@@ -37,6 +37,7 @@ import {
   type ConversionQueueItem,
 } from '../src/lib/types';
 import { renderDom, select, visibleText } from './helpers/rendered-dom';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * A refusal names its cause by the `refusalCode` of its error class, which a subclass inherits, on the synchronous route
@@ -139,7 +140,7 @@ describe('/api/convert answers a client mistake with a code', () => {
     ['a text body', { 'content-type': 'text/plain' }, 'file'],
     ['a body without a type', {}, 'file'],
   ])('answers %s 415 with the code multipart_required, and logs nothing', async (_, headers, body) => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(noop);
+    const logged = spyOnServerLog('error');
     const res = await convertRoute(new NextRequest('http://localhost:3000/api/convert', { method: 'POST', headers, body }));
     expect({ status: res.status, code: (await res.json()).code }).toEqual({ status: 415, code: 'multipart_required' });
     expect(logged).not.toHaveBeenCalled();
@@ -215,18 +216,19 @@ describe('the API document of /api/v1/convert', () => {
 
 describe('a failure the server did not classify keeps its text in the server log', () => {
   it('answers a program that could not start with a fixed sentence, and logs its path', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(noop);
+    const logged = spyOnServerLog('error');
     const error = await spawnFailure();
     expect(error.message).toContain(MISSING_BINARY);
     const { status, body } = await convertAnswer(error);
     expect(status).toBe(500);
     expect(JSON.stringify(body)).not.toContain(MISSING_BINARY);
     expect(body.error).toBe('The conversion failed on the server.');
-    expect(logged.mock.calls.flat().map(String).join(' ')).toContain(MISSING_BINARY);
+    expect(JSON.stringify(logged.mock.calls)).toContain('ENOENT');
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(MISSING_BINARY);
   });
 
   it('answers a sign-in or sign-up the store failed with a fixed sentence, and logs the store error', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(noop);
+    const logged = spyOnServerLog('error');
     vi.spyOn(redisUserStore, 'findByEmail').mockRejectedValue(new Error('connect ENOENT /var/run/redis/redis.sock'));
     const credentials = (path: string) =>
       new NextRequest(`http://localhost:3000${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'store@fault.test', password: 'LongEnough1', acceptedTermsVersion: TERMS_VERSION }) });
@@ -242,7 +244,7 @@ describe('a failure the server did not classify keeps its text in the server log
   });
 
   it('answers a job the queue could not take with a fixed sentence, and logs the queue error', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(noop);
+    const logged = spyOnServerLog('error');
     vi.spyOn(resourceQueues.light, 'add').mockRejectedValue(new Error(`EACCES: open '${MISSING_BINARY}'`));
     const res = await queueJobsRoute(new NextRequest('http://localhost:3000/api/queue/jobs', {
       method: 'POST',
@@ -256,7 +258,7 @@ describe('a failure the server did not classify keeps its text in the server log
   });
 
   it('shows no path on the page for a refused conversion or a failed job', async () => {
-    vi.spyOn(console, 'error').mockImplementation(noop);
+    spyOnServerLog('error');
     // The worker masks the paths under the directories it runs engines from, the configured tool's among them.
     vi.stubEnv('MAGICK_PATH', MISSING_BINARY);
     const error = await spawnFailure();

@@ -13,6 +13,7 @@ import {
 import { s3EtagMd5, startS3StubServer, type S3StubServer } from './helpers/s3-stub-server';
 import { verifySigV4Request } from './helpers/sigv4-verifier';
 import testCredentials from './fixtures/sigv4/test-credentials.json';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * Oracle: a node:http S3 stub that authenticates every request with an independently written
@@ -576,7 +577,7 @@ describe('S3StorageAdapter endpoint policy', () => {
     if (nodeEnv === undefined) delete env.NODE_ENV;
     else env.NODE_ENV = nodeEnv;
     vi.stubEnv(S3_DEV_ENDPOINT_ALLOWLIST_ENV, '127.0.0.1:9000');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     try {
       vi.resetModules();
       const fresh = await import('../src/lib/storage/adapters/s3');

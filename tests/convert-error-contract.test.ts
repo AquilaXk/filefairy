@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs, type CapturedLogs } from './helpers/log-capture';
 import { NextRequest } from 'next/server';
 
 vi.mock('@/lib/conversions/dispatch', async (importOriginal) => {
@@ -59,24 +60,21 @@ async function keyHeader(): Promise<Record<string, string>> {
   return { Authorization: `Bearer ${secretKey}` };
 }
 
-let warn: ReturnType<typeof vi.spyOn>;
-let error: ReturnType<typeof vi.spyOn>;
+let logs: CapturedLogs;
 
 beforeEach(() => {
   vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
   redisKeyStore.resetStore();
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  logs = captureServerLogs();
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  warn.mockRestore();
-  error.mockRestore();
+  logs.restore();
 });
 
-const linesOf = (spy: { mock: { calls: unknown[][] } }, prefix: string): string[] =>
-  spy.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.startsWith(prefix));
+const recordsOf = (level: 'warn' | 'error', expectedMsg: string) =>
+  logs.byLevel(level).filter((rec) => rec.msg === expectedMsg.trim());
 
 async function rejection(run: () => Promise<unknown>): Promise<unknown> {
   try {
@@ -194,11 +192,10 @@ describe('POST /api/convert/batch', () => {
 
     await batchRoute(post('/api/convert/batch', batchForm()));
 
-    const [line] = linesOf(error, '[convert/batch] failure ');
-    expect(line).toBeDefined();
-    const outcome = JSON.parse(line.slice('[convert/batch] failure '.length));
+    const [outcome] = recordsOf('error', '[convert/batch] failure');
+    expect(outcome).toBeDefined();
     expect(outcome).toMatchObject({ status: 500, bytes: PDF.length, error: { class: 'RangeError', message: 'cannot open [redacted]' } });
-    expect(JSON.stringify([...error.mock.calls, ...warn.mock.calls])).not.toContain(PRIVATE_NAME);
+    expect(logs.serialized().join('\n')).not.toContain(PRIVATE_NAME);
   });
 
   it('logs a refusal as one warning line with its code and class', async () => {
@@ -206,15 +203,15 @@ describe('POST /api/convert/batch', () => {
 
     await batchRoute(post('/api/convert/batch', batchForm()));
 
-    const lines = linesOf(warn, '[convert/batch] refusal ');
+    const lines = recordsOf('warn', '[convert/batch] refusal');
     expect(lines).toHaveLength(1);
-    expect(JSON.parse(lines[0].slice('[convert/batch] refusal '.length))).toMatchObject({ status: 400, code: 'unsupported_pair', error: { class: 'UnsupportedTargetError' } });
-    expect(lines[0]).not.toContain(PRIVATE_NAME);
+    expect(lines[0]).toMatchObject({ status: 400, code: 'unsupported_pair', error: { class: 'UnsupportedTargetError' } });
+    expect(logs.serialized('warn').join('\n')).not.toContain(PRIVATE_NAME);
   });
 
   it('logs a refusal that no error decided, an empty list of files', async () => {
     await batchRoute(post('/api/convert/batch', new FormData()));
 
-    expect(linesOf(warn, '[convert/batch] refusal ')).toHaveLength(1);
+    expect(recordsOf('warn', '[convert/batch] refusal')).toHaveLength(1);
   });
 });

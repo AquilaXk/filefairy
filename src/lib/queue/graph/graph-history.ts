@@ -5,6 +5,9 @@ import { storageProvider } from '../../storage';
 import { resolveRetentionPolicy } from '../../storage/result-retention';
 import { STORAGE_IMPORT_OPERATIONS } from '../../jobs/graph-operations';
 import type { GraphExecutionState } from './scheduler-types';
+import { createLogger } from '../../logger';
+
+const log = createLogger('queue/graph/graph-history');
 
 /** The id a final output is recorded under: the graph, the export node and the place in the node's outputs, so a completion reported again replaces the record. */
 function outputRecordId(graphId: string, nodeId: string, index: number): string {
@@ -94,7 +97,7 @@ async function recordOutput(state: GraphExecutionState, ownerUserId: string, nod
       ttlMs,
     });
   } catch (err) {
-    console.error(`[GraphScheduler] Failed to record the output ${storageKey} of graph ${graphId} in the file history:`, err);
+    log.error(`[GraphScheduler] Failed to record the output ${storageKey} of graph ${graphId} in the file history:`, { error: err });
   }
 }
 
@@ -127,7 +130,7 @@ export async function recordGraphOutputsInHistory(state: GraphExecutionState, op
   const { maxOutputs = MAX_RECORDED_OUTPUTS_PER_GRAPH, timeoutMs = RECORD_STEP_TIMEOUT_MS } = options;
   const all = finalOutputs(state);
   const outputs = all.slice(0, maxOutputs);
-  if (all.length > outputs.length) console.error(`[GraphScheduler] Graph ${graphId} has ${all.length} final outputs; ${all.length - outputs.length} were not put in the file history (limit ${maxOutputs}).`);
+  if (all.length > outputs.length) log.error(`[GraphScheduler] Graph ${graphId} has ${all.length} final outputs; ${all.length - outputs.length} were not put in the file history (limit ${maxOutputs}).`);
   const ttlMs = resolveRetentionPolicy().undeliveredTtlMs;
   let expired = false;
   const recordAll = async () => {
@@ -142,7 +145,7 @@ export async function recordGraphOutputsInHistory(state: GraphExecutionState, op
   try {
     if ((await Promise.race([recordAll(), timedOut])) === 'timeout') {
       expired = true;
-      console.error(`[GraphScheduler] Recording the outputs of graph ${graphId} in the file history took longer than ${timeoutMs} ms; the end of the graph goes on.`);
+      log.error(`[GraphScheduler] Recording the outputs of graph ${graphId} in the file history took longer than ${timeoutMs} ms; the end of the graph goes on.`);
     }
   } finally {
     clearTimeout(timer);

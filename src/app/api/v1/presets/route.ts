@@ -13,6 +13,9 @@ import {
 } from '@/lib/presets';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import { formatSafeLogError } from '@/lib/security/redact';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/presets');
 
 export const dynamic = 'force-dynamic';
 
@@ -34,7 +37,7 @@ function handlePresetStoreError(err: unknown, instanceUri: string): NextResponse
   if (err instanceof PresetStoreUnavailableError) {
     return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
   }
-  console.error('[v1/presets]', formatSafeLogError(err));
+  log.error('[v1/presets]', { error: formatSafeLogError(err) });
   return createProblemDetailsResponse(500, 'Failed to process preset request.', instanceUri, 'Internal Server Error');
 }
 

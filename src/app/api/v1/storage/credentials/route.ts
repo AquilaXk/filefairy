@@ -19,6 +19,9 @@ import { respondOnce } from '@/lib/api/with-idempotency';
 import { refuseUnavailableStorageProvider } from '@/lib/api/byos-provider-guard';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import { formatSafeLogError } from '@/lib/security/redact';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/storage/credentials');
 
 export const dynamic = 'force-dynamic';
 
@@ -31,7 +34,7 @@ const HTTP_CONFLICT = 409;
  * host or a path, so the answer is a fixed sentence and the error goes to the server log (as `serverFault` does for the routes of the web application).
  */
 function unclassifiedFailure(error: unknown, sentence: string, instanceUri: string): NextResponse {
-  console.error('[v1/storage/credentials]', formatSafeLogError(error));
+  log.error('[v1/storage/credentials]', { error: formatSafeLogError(error) });
   return createProblemDetailsResponse(500, sentence, instanceUri, 'Internal Server Error');
 }
 

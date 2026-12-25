@@ -46,6 +46,9 @@ import {
   unregisterLiveWorkerHeartbeat,
 } from './worker-presence';
 import { tenantSlotOptions } from './tenant-fairness';
+import { createLogger } from '../logger';
+
+const log = createLogger('queue/conversion-queue');
 
 export {
   allConversionQueues,
@@ -95,7 +98,7 @@ async function reportGraphNodeEnded(job: Job<ConversionJobData, ConversionJobRes
   try {
     await graphScheduler.onNodeFailed(graphId, nodeId, reason, ...refusalCodeList(failure));
   } catch (graphErr) {
-    console.error(`[ConversionQueue] Failed to fail graph node ${nodeId} of ${graphId}:`, graphErr);
+    log.error(`[ConversionQueue] Failed to fail graph node ${nodeId} of ${graphId}:`, { error: graphErr });
   }
 }
 
@@ -192,10 +195,7 @@ export function attachJobLifecycleListeners(
               });
               await retryQuotaSettlement(() => redisKeyStore.commitQuota(job.data.reservationId!, chargeOpts));
             } catch (err) {
-              console.error(
-                `[ConversionQueue] Failed to commit quota for reservation ${job.data.reservationId}:`,
-                err
-              );
+              log.error(`[ConversionQueue] Failed to commit quota for reservation ${job.data.reservationId}:`, { error: err });
             }
           }
 
@@ -241,10 +241,7 @@ export function attachJobLifecycleListeners(
             try {
               await retryQuotaSettlement(() => redisKeyStore.rollbackQuota(job.data.reservationId!));
             } catch (rollbackErr) {
-              console.error(
-                `[ConversionQueue] Failed to rollback quota for reservation ${job.data.reservationId}:`,
-                rollbackErr
-              );
+              log.error(`[ConversionQueue] Failed to rollback quota for reservation ${job.data.reservationId}:`, { error: rollbackErr });
             }
           }
 
@@ -368,10 +365,7 @@ export function attachJobCancellationListeners(
       try {
         await redisKeyStore.rollbackQuota(job.data.reservationId);
       } catch (err) {
-        console.error(
-          `[ConversionQueue] Failed to rollback quota for cancelled job ${job.id} (reservation ${job.data.reservationId}):`,
-          err
-        );
+        log.error(`[ConversionQueue] Failed to rollback quota for cancelled job ${job.id} (reservation ${job.data.reservationId}):`, { error: err });
       }
     })().finally(() => {
       pendingCancellationTasks.delete(task);
@@ -643,7 +637,7 @@ export function startEndedRecordSweep(): void {
       ENDED_RECORD_SWEEP_LOCK_TTL_MS,
       ENDED_RECORD_SWEEP_HOLD_MS,
       () => sweepEndedRecords()
-    ).catch((err: unknown) => console.error('[ConversionQueue] The sweep of ended jobs failed:', err));
+    ).catch((err: unknown) => log.error('[ConversionQueue] The sweep of ended jobs failed:', { error: err }));
   };
   run();
   endedRecordSweepTimer = setInterval(run, ENDED_RECORD_SWEEP_INTERVAL_MS);

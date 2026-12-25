@@ -19,6 +19,9 @@ import { hasSessionCookie } from '@/lib/auth/session-cookie';
 import { isDevelopmentEnv, isProductionEnv, readTrimmedEnv } from '@/lib/config/env-parse';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
 import { PAGE_NONCE_HEADER, buildPageCsp, generatePageNonce } from '@/lib/security/page-csp';
+import { createEdgeLogger } from '@/lib/logger-core';
+
+const edgeLog = createEdgeLogger('edge');
 
 /**
  * Next.js Edge-compatible Centralized Middleware
@@ -187,8 +190,8 @@ let warnedTrustUnconfigured = false;
 function warnTrustUnconfiguredOnce(): void {
   if (warnedTrustUnconfigured) return;
   warnedTrustUnconfigured = true;
-  console.error(
-    '[edge] TRUSTED_PROXIES is not set in production: refusing /api requests (503). Set it to the CIDR list of ' +
+  edgeLog.error(
+    'TRUSTED_PROXIES is not set in production: refusing /api requests (503). Set it to the CIDR list of ' +
       'the proxy hops in front of this server, or to "none" if the server is directly exposed.'
   );
 }
@@ -198,8 +201,8 @@ let warnedUnattributed = false;
 function warnUnattributedOnce(): void {
   if (warnedUnattributed) return;
   warnedUnattributed = true;
-  console.warn(
-    '[edge] Client IP cannot be attributed: set TRUSTED_PROXIES (and/or TRUSTED_CDN) to declare the proxy in ' +
+  edgeLog.warn(
+    'Client IP cannot be attributed: set TRUSTED_PROXIES (and/or TRUSTED_CDN) to declare the proxy in ' +
       'front of this server. Until then every request shares one (degraded) rate-limit bucket.'
   );
 }
@@ -553,7 +556,7 @@ function handleApiMiddleware(
         pathname
       );
     }
-    console.error(`[edge] ${error.message}`);
+    edgeLog.error(error.message);
     return problemResponse(
       error.status,
       PROBLEM_SERVICE_UNAVAILABLE,

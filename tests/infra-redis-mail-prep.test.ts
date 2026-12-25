@@ -31,6 +31,7 @@ import {
   pullEncryptedBackup,
   sealRdbEnvelope,
 } from '../deploy/oci/redis-backup-offhost.mjs';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const ROOT = path.resolve(__dirname, '..');
 const DEPLOY_SCRIPT = path.join(ROOT, 'deploy', 'oci', 'deploy.sh');
@@ -91,8 +92,8 @@ describe('Infrastructure advance preparation & CI conformance guards', () => {
       process.env.AUTH_MAIL_DAILY_WARN = '2';
       process.env.AUTH_MAIL_DAILY_VERIFY_CAP = '3';
       process.env.AUTH_MAIL_DAILY_HARD_CAP = '4';
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const warnSpy = spyOnServerLog('warn');
+      const errSpy = spyOnServerLog('error');
 
       expect(await reserveMailSend('verify')).toBe(true);
       expect(await reserveMailSend('verify')).toBe(true);

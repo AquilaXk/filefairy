@@ -14,6 +14,7 @@ import {
   shutdownEngines,
   startWorkerEngineVersionProbe,
 } from '../src/worker/index';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * The drain of a recycled or stopped worker stops the engines that outlive a job (docs/policy-decisions.md, entry 244): the LibreOffice
@@ -43,7 +44,7 @@ describe('drainWorker', () => {
     const ocrShutdownSpy = vi.spyOn(ocrMod, 'shutdownOcrWorkerPool');
     const onnxHelperShutdownSpy = vi.spyOn(ocrOnnxHelper, 'shutdownOnnxOcrHelpers').mockImplementation(() => undefined);
     const sharedPoolShutdownSpy = vi.spyOn(ocrWorkerPool, 'shutdownSharedOcrWorkerPool').mockResolvedValue(undefined);
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+    spyOnServerLog('info');
     await drainWorker('RECYCLE', 50);
     expect(engines.pool).toHaveBeenCalledTimes(1);
     expect(engines.runner).toHaveBeenCalledTimes(1);
@@ -56,7 +57,7 @@ describe('drainWorker', () => {
 
   it('publishes the recycle marker before removing live heartbeat on RECYCLE, and does not publish it on SIGTERM', async () => {
     spyOnEngines();
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+    spyOnServerLog('info');
     const prevRedis = redisKeyStore.getRedisClient();
     const ops: string[] = [];
     const fakeRedis = {
@@ -101,7 +102,7 @@ describe('shutdownEngines', () => {
     engines.runner.mockImplementation(() => {
       throw new Error('no runner');
     });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = spyOnServerLog('warn');
     await shutdownEngines();
     expect(engines.threads).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('The LibreOffice pool did not stop cleanly: soffice is stuck'));
@@ -111,7 +112,7 @@ describe('shutdownEngines', () => {
   it('gives up waiting after the timeout, so an engine that hangs cannot keep a recycled worker alive', async () => {
     const engines = spyOnEngines();
     engines.pool.mockImplementation(() => new Promise<void>(() => {}));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = spyOnServerLog('warn');
     const started = Date.now();
     await shutdownEngines(50);
     expect(Date.now() - started).toBeLessThan(ENGINE_HANG_GUARD_MS);

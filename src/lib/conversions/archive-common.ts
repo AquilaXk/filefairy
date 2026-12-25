@@ -283,7 +283,7 @@ export function get7zBinaryPath(): string | null {
             resolved7zPath = out;
             return out;
           }
-        } catch {}
+        } catch { /* Environment or tool capability probe unavailable; fall back cleanly. */ }
       }
     }
   }

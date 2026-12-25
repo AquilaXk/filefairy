@@ -3,6 +3,9 @@ import { readConfigVar } from '../config';
 import type { Redis } from 'ioredis';
 import { redisKeyStore } from './redis-key-store';
 import { clearKeysMatching } from '../redis/clear-keys';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/webhook-secret-store');
 
 export interface WebhookSecretRecord {
   primary: string;
@@ -110,9 +113,7 @@ export function getWebhookKek(): Buffer {
     }
     if (!kekWarningEmitted) {
       kekWarningEmitted = true;
-      console.warn(
-        '[WebhookSecretStore] WEBHOOK_SECRET_KEK is not set; using development fallback key.'
-      );
+      log.warn('[WebhookSecretStore] WEBHOOK_SECRET_KEK is not set; using development fallback key.');
     }
     return crypto.createHash('sha256').update('easyconvert-dev-webhook-kek-salt').digest();
   }

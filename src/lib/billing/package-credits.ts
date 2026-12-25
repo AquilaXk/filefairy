@@ -1,6 +1,9 @@
 import { redisUserStore } from '../auth/redis-user-store';
 import { redisKeyStore, type RedisKeyStore } from '../api-keys/redis-key-store';
 import type { PackagePurchase, PackageRefund } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('billing/package-credits');
 
 /**
  * Package payments in the credit ledger (docs/policy-decisions.md, entry 285). The webhook, which reads one event, and the
@@ -180,10 +183,8 @@ export async function refundPackagePurchase(refund: PackageRefund, store: RedisK
     await store.setBillingHold(userId, `${refund.action}:${refund.adjustmentId}`);
   }
   if (outcome.status === 'duplicate') return 'duplicate';
-  console.warn(
-    `[billing] ${refund.action} ${refund.adjustmentId} of package payment ${refund.transactionId}: took back ${outcome.revoked} credits of account ${userId}` +
+  log.warn(`[billing] ${refund.action} ${refund.adjustmentId} of package payment ${refund.transactionId}: took back ${outcome.revoked} credits of account ${userId}` +
       (outcome.deferred > 0 ? `, ${outcome.deferred} more are held by conversions in flight and are taken back when they end` : '') +
-      (outcome.unrecovered > 0 ? `, ${outcome.unrecovered} more were owed and are already spent (carried as debt)` : '')
-  );
+      (outcome.unrecovered > 0 ? `, ${outcome.unrecovered} more were owed and are already spent (carried as debt)` : ''));
   return 'revoked';
 }

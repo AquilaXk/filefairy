@@ -4,6 +4,9 @@ import { PROBLEM_TYPE_BASE } from '../refusal-codes';
 import { AuthStoreUnavailableError } from '../auth/store-unavailable';
 import { formatSafeLogError } from '../security/redact';
 import { getAvailableRegions, REGION_MISMATCH_CODE, REGION_MISMATCH_PROBLEM_TYPE, regionResponseHeaders } from './region';
+import { createLogger } from '../logger';
+
+const log = createLogger('api/problem-details');
 
 /**
  * RFC 9457 Problem Details for HTTP APIs (supersedes RFC 7807).
@@ -300,7 +303,7 @@ const HTTP_INTERNAL_SERVER_ERROR = 500;
  */
 export function serverFault<Code extends string>(context: string, error: unknown, sentence: string, code?: Code): NextResponse {
   if (error instanceof AuthStoreUnavailableError) return authStoreUnavailableRefusal(error);
-  console.error(`[${context}]`, formatSafeLogError(error));
+  log.error(`[${context}]`, { error: formatSafeLogError(error) });
   return codedRefusal(HTTP_INTERNAL_SERVER_ERROR, code, sentence);
 }
 

@@ -23,6 +23,7 @@ import {
 } from '../src/lib/api-keys/anonymous-upload-budget';
 import { MemoryBudgetStore, RECORD_TTL_MS } from '../src/lib/api-keys/upload-budget-store';
 import { UNAVAILABLE_DETAIL, cleanups, from, initiate, multipart, part, stagedUpload, installUploadFlowHooks } from './helpers/anonymous-upload-flow';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const BASE_URL = 'http://localhost:3000';
 const MIB = 1024 * 1024;
@@ -354,7 +355,7 @@ describe('a budget store that cannot be reached', () => {
     vi.spyOn(s3Storage, 'abortMultipartUpload').mockImplementationOnce(() => {
       throw new Error('abort failed');
     });
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logged = spyOnServerLog('error');
 
     const failed = await initiate(visitor, MIB);
 
@@ -587,7 +588,7 @@ describe('an Idempotency-Key makes opening an upload and starting a job safe to 
   it('keeps the lock of an opening the idempotency store could not record, so a repeat is told to wait and opens no second session', async () => {
     const visitor = { ...from('203.0.113.161'), 'Idempotency-Key': crypto.randomUUID() };
     vi.spyOn(getIdempotencyStore(), 'complete').mockRejectedValue(new Error('redis: connection reset'));
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
 
     const first = await initiate(visitor, MIB);
     const repeat = await initiate(visitor, MIB);
@@ -602,7 +603,7 @@ describe('an Idempotency-Key makes opening an upload and starting a job safe to 
     const key = await completedUpload(visitor);
     const idempotencyKey = crypto.randomUUID();
     vi.spyOn(getIdempotencyStore(), 'complete').mockRejectedValue(new Error('redis: connection reset'));
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     const send = () =>
       queueJobsPost(
         new NextRequest(`${BASE_URL}/api/queue/jobs`, {
@@ -667,7 +668,7 @@ describe('a completion the store took is final', () => {
   it('answers with the stored file when the idempotency store cannot keep the answer, and logs it', async () => {
     const { visitor, uploadId, etag } = await stagedUpload('203.0.113.81');
     vi.spyOn(getIdempotencyStore(), 'complete').mockRejectedValue(new Error('redis: connection reset'));
-    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warned = spyOnServerLog('warn');
 
     const res = await multipartPost(
       multipart('complete', { uploadId, parts: [{ partNumber: 1, etag }] }, { ...visitor, 'Idempotency-Key': `lost-${uploadId}` })
@@ -684,7 +685,7 @@ describe('a completion the store took is final', () => {
   it('answers a repeat of a completion the idempotency store could not record with the first answer, not with a missing session', async () => {
     const { visitor, uploadId, etag } = await stagedUpload('203.0.113.85');
     vi.spyOn(getIdempotencyStore(), 'complete').mockRejectedValue(new Error('redis: connection reset'));
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     const complete = () =>
       multipartPost(multipart('complete', { uploadId, parts: [{ partNumber: 1, etag }] }, { ...visitor, 'Idempotency-Key': `unrecorded-${uploadId}` }));
 
@@ -749,7 +750,7 @@ describe('a completion the store took is final', () => {
       if (key.startsWith('upload-completion/')) throw new Error('ledger down');
       return update(key, change);
     });
-    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warned = spyOnServerLog('warn');
 
     const res = await multipartPost(multipart('complete', { uploadId, parts: [{ partNumber: 1, etag }] }, visitor));
     const { key } = await res.json();
@@ -765,8 +766,8 @@ describe('a completion the store took is final', () => {
     const { visitor, uploadId, etag } = await stagedUpload('203.0.113.82');
     vi.spyOn(getRetentionLedger(), 'update').mockRejectedValueOnce(new Error('ledger down'));
     const deleted = vi.spyOn(s3Storage, 'deleteObject').mockRejectedValueOnce(new Error('store down at /var/data'));
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('error');
+    const warned = spyOnServerLog('warn');
 
     const res = await multipartPost(multipart('complete', { uploadId, parts: [{ partNumber: 1, etag }] }, visitor));
 
@@ -804,7 +805,7 @@ describe('a completion the store took is final', () => {
       etag: '"e"',
     }));
     const removal = vi.spyOn(s3Storage, 'deleteObject').mockRejectedValueOnce(new Error('store down at /var/data'));
-    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warned = spyOnServerLog('warn');
 
     const res = await multipartPost(multipart('complete', { uploadId, parts: [{ partNumber: 1, etag }] }, visitor));
 

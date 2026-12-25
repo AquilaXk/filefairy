@@ -248,7 +248,7 @@ export async function streamWithSyncAccessHandle(
     for (const access of [inputAccess, outputAccess]) {
       try {
         access?.close();
-      } catch {}
+      } catch { /* Best-effort OPFS handle/entry cleanup. */ }
     }
     inputAccess = null;
     outputAccess = null;
@@ -259,11 +259,11 @@ export async function streamWithSyncAccessHandle(
     for (const name of ['output.bin', 'input.bin']) {
       try {
         await sessionDir?.removeEntry(name);
-      } catch {}
+      } catch { /* Best-effort OPFS handle/entry cleanup. */ }
     }
     try {
       await sessionsDir?.removeEntry(jobId, { recursive: true });
-    } catch {}
+    } catch { /* Best-effort OPFS handle/entry cleanup. */ }
   };
 
   // Phase 1: open the session. A failure here, other than a full quota, means no handle is available.
@@ -346,7 +346,7 @@ export async function streamWithSyncAccessHandle(
   // Remove temporary input file to immediately reclaim disk space
   try {
     await sessionDir?.removeEntry('input.bin');
-  } catch {}
+  } catch { /* Best-effort OPFS handle/entry cleanup. */ }
 
   return {
     blob: outputFile,

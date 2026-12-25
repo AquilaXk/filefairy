@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs } from './helpers/log-capture';
 
 /**
  * A result the worker stores from a file ends up in the storage directory, which is all the web process shares with it.
@@ -210,13 +211,14 @@ describe('S3ObjectStorageService.saveObjectFromFile on the local driver', () => 
   it('stores the object when the temporary copy cannot be touched, and says so', async () => {
     renameFailsAcrossVolumes();
     vi.spyOn(fs.promises, 'utimes').mockRejectedValue(Object.assign(new Error('EPERM: operation not permitted, utime'), { code: 'EPERM' }));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     const { storageProvider, globalSharedObjects } = await loadStorage();
 
     await storageProvider.saveObjectFromFile!(KEY, sourcePath, 'application/octet-stream', 'result.bin');
 
     expect(fs.readFileSync(globalSharedObjects.objectPath(KEY)).equals(CONTENT)).toBe(true);
-    expect(warn.mock.calls.some(([message]) => /touch/i.test(String(message)))).toBe(true);
+    expect(logs.messages('warn').some((message) => /touch/i.test(message))).toBe(true);
+    logs.restore();
   });
 
   it('copies at most two files across volumes at once, so long copies do not take every thread of the file system pool', async () => {
@@ -304,7 +306,7 @@ describe('S3ObjectStorageService.saveObjectFromFile on the local driver', () => 
       if (target === sourcePath) throw Object.assign(new Error('EPERM: operation not permitted, unlink'), { code: 'EPERM' });
       return rm(target, options);
     });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logs = captureServerLogs();
     const { storageProvider, globalSharedObjects } = await loadStorage();
 
     const stored = await storageProvider.saveObjectFromFile!(KEY, sourcePath, 'application/octet-stream', 'result.bin');
@@ -312,7 +314,10 @@ describe('S3ObjectStorageService.saveObjectFromFile on the local driver', () => 
     expect(fs.readFileSync(globalSharedObjects.objectPath(KEY)).equals(CONTENT)).toBe(true);
     expect(stored.size).toBe(CONTENT.length);
     expect(globalSharedObjects.get(KEY)?.size, 'the record exists for every process').toBe(CONTENT.length);
-    expect(warn.mock.calls.map(([message]) => String(message))).toEqual([expect.stringContaining(sourcePath)]);
+    expect(logs.messages('warn')).toHaveLength(1);
+    expect(logs.messages('warn')[0]).toContain('Could not remove');
+    expect(logs.serialized('warn').join('\n')).not.toContain(sourcePath);
+    logs.restore();
   });
 
   it('refuses without copying when the rename fails for another reason than the volumes', async () => {

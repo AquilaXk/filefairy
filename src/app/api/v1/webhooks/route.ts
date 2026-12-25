@@ -14,6 +14,9 @@ import {
   WebhookSubscriptionLimitError,
   WebhookSubscriptionStoreUnavailableError,
 } from '@/lib/webhooks';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/webhooks');
 
 export const dynamic = 'force-dynamic';
 
@@ -33,7 +36,7 @@ function handleStoreError(err: unknown, instanceUri: string): NextResponse {
   if (err instanceof WebhookSubscriptionStoreUnavailableError) {
     return createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable');
   }
-  console.error('[v1/webhooks]', formatSafeLogError(err));
+  log.error('[v1/webhooks]', { error: formatSafeLogError(err) });
   return createProblemDetailsResponse(500, 'Failed to process webhook subscription request.', instanceUri, 'Internal Server Error');
 }
 

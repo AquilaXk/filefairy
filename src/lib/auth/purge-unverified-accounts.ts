@@ -6,6 +6,9 @@ import { isEmailVerified } from './email-verified';
 import { redisUserStore } from './redis-user-store';
 import { AuthStoreUnavailableError } from './store-unavailable';
 import type { UserRecord } from './types';
+import { createLogger } from '../logger';
+
+const log = createLogger('auth/purge-unverified-accounts');
 
 /**
  * Deletes the accounts whose address stayed unverified for 30 days, with everything they own (docs/policy-decisions.md, entry 364).
@@ -138,7 +141,7 @@ export async function purgeUnverifiedAccounts(options: PurgeOptions = {}): Promi
         report[await purgeOne(userId, cutoff, dryRun)] += 1;
         storeFailuresInARow = 0;
       } catch (error: unknown) {
-        console.error(`[auth] unverified_purge account failed: ${error instanceof Error ? error.name : 'unknown error'}`);
+        log.error(`[auth] unverified_purge account failed: ${error instanceof Error ? error.name : 'unknown error'}`);
         failedIds.add(userId);
         report.failed += 1;
         storeFailuresInARow = isStoreFailure(error) ? storeFailuresInARow + 1 : 0;
@@ -149,9 +152,7 @@ export async function purgeUnverifiedAccounts(options: PurgeOptions = {}): Promi
 }
 
 function logReport(report: PurgeReport, dryRun: boolean): void {
-  console.log(
-    `[auth] unverified_purge dry_run=${dryRun} expired=${report.expired} purged=${report.purged} would_purge=${report.wouldPurge} deferred=${report.deferred} kept_paying=${report.keptPaying} raced=${report.raced} failed=${report.failed} stopped_early=${report.stoppedEarly}`
-  );
+  log.info(`[auth] unverified_purge dry_run=${dryRun} expired=${report.expired} purged=${report.purged} would_purge=${report.wouldPurge} deferred=${report.deferred} kept_paying=${report.keptPaying} raced=${report.raced} failed=${report.failed} stopped_early=${report.stoppedEarly}`);
 }
 
 /** One pass under the leader lock: a worker whose timer fires while another holds the lock does nothing. The lease is renewed before each account. */
@@ -173,7 +174,7 @@ export function startUnverifiedAccountPurge(): void {
   if (timer || unverifiedPurgeMode() === 'off') return;
   const run = (): void => {
     runUnverifiedAccountPurge().catch((error: unknown) =>
-      console.error(`[auth] unverified_purge failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+      log.error(`[auth] unverified_purge failed: ${error instanceof Error ? error.name : 'unknown error'}`)
     );
   };
   firstRun = setTimeout(run, PURGE_FIRST_RUN_DELAY_MS);

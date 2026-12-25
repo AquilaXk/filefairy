@@ -19,6 +19,7 @@ import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
 import type { IStorageBackend } from '../src/lib/storage/types';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 import { signCustomerRequest, startCustomerStorage, EMPTY_PAYLOAD_SHA256, type CustomerStorage } from './helpers/byos-customer-storage';
+import { captureServerLogs, type CapturedLogs } from './helpers/log-capture';
 
 /**
  * Logs, error messages, failure reasons, stack traces and dead-letter entries are all places a
@@ -51,7 +52,7 @@ const MASKED = 'upstream rejected https://***@h.example/obj?*** with Authorizati
 const CONSOLE_METHODS = ['log', 'info', 'warn', 'error', 'debug'] as const;
 const WAIT_MS = 5_000;
 
-const consoleOutput: string[] = [];
+let capturedLogs: CapturedLogs;
 
 function expectNoSecrets(label: string, text: string): void {
   for (const secret of SECRETS) {
@@ -64,12 +65,7 @@ function uniqueId(label: string): string {
 }
 
 beforeEach(() => {
-  consoleOutput.length = 0;
-  for (const method of CONSOLE_METHODS) {
-    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
-      consoleOutput.push(args.map((a) => (a instanceof Error ? `${a.message}\n${a.stack}` : String(a))).join(' '));
-    });
-  }
+  capturedLogs = captureServerLogs();
   vi.spyOn(dns.promises, 'lookup').mockImplementation((async () => [{ address: PUBLIC_IP, family: 4 }]) as never);
 });
 
@@ -129,7 +125,7 @@ describe('failed jobs', () => {
       graphNode: { op: 'import.url', headers: '***' },
     });
     expectNoSecrets('dead-letter entry', JSON.stringify(entries[0]));
-    expectNoSecrets('console output', consoleOutput.join('\n'));
+    expectNoSecrets('server log output', capturedLogs.serialized().join('\n'));
   });
 });
 

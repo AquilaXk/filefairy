@@ -17,6 +17,9 @@ import {
   type VerifiedBillingEvent,
 } from './types';
 import { SIGNATURE_WINDOW_SECONDS, checkSignature, sameText } from './webhook-signature';
+import { createLogger } from '../logger';
+
+const log = createLogger('billing/paddle-provider');
 
 /**
  * Paddle Billing payment provider using the internal REST client (`paddle-client.ts`) and HMAC-SHA256
@@ -196,10 +199,8 @@ export class PaddleBillingProvider implements BillingProvider {
     if (!check.valid) {
       // A genuine signature outside the window is a clock that is off here or at the provider (or a captured request sent again); a forged or malformed header says nothing.
       if (check.reason === 'window') {
-        console.error(
-          `[billing] webhook signature is genuine but its timestamp is ${Math.abs(check.skewSeconds)} s ${check.skewSeconds > 0 ? 'behind' : 'ahead of'} this server's clock (window ${SIGNATURE_WINDOW_SECONDS} s): ` +
-            'the clock here or at the provider is off, or a captured request was sent again; refused'
-        );
+        log.error(`[billing] webhook signature is genuine but its timestamp is ${Math.abs(check.skewSeconds)} s ${check.skewSeconds > 0 ? 'behind' : 'ahead of'} this server's clock (window ${SIGNATURE_WINDOW_SECONDS} s): ` +
+            'the clock here or at the provider is off, or a captured request was sent again; refused');
       }
       throw new InvalidWebhookError();
     }
@@ -216,7 +217,7 @@ export class PaddleBillingProvider implements BillingProvider {
     if (!SUBSCRIPTION_EVENT_TYPES.has(event.type)) return null;
     const { occurredAt, data } = event.payload as { occurredAt: string; data: SubscriptionData };
     const mapped = this.mapSubscription(data, event.id, timeOf(occurredAt));
-    if (!mapped) console.error(`[billing] ${event.type} ${event.id} names no time, no known status or no subscription this configuration sells; not applied`);
+    if (!mapped) log.error(`[billing] ${event.type} ${event.id} names no time, no known status or no subscription this configuration sells; not applied`);
     return mapped;
   }
 

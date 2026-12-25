@@ -13,6 +13,7 @@ import {
   WORKER_SANDBOX_DIR_NAME,
 } from '../src/worker/sandbox-sweep';
 import { LibreOfficePoolManager } from '../src/worker/libreoffice-pool';
+import { spyOnServerLog } from './helpers/log-capture';
 
 /**
  * What a worker killed by SIGKILL leaves in the temporary directory, and what removes it (docs/policy-decisions.md, entry 244). The
@@ -144,7 +145,7 @@ describe('startWorkerSandboxSweep', () => {
   it('does not sweep at start: the leftovers of a worker are removed only after the first sweep delay, and then at the next tick', () => {
     startFaked();
     try {
-      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const warn = spyOnServerLog('warn');
       const leftover = foreignDir('libreoffice_profile_worker-1a2b3c4d_', 2 * HOUR);
       startWorkerSandboxSweep(INTERVAL, DELAY);
       expect(fs.existsSync(leftover)).toBe(true);
@@ -152,7 +153,7 @@ describe('startWorkerSandboxSweep', () => {
       expect(fs.existsSync(leftover)).toBe(true);
       vi.advanceTimersByTime(INTERVAL);
       expect(fs.existsSync(leftover)).toBe(false);
-      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('Removed 1 sandbox directory'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Removed 1 sandbox directory'));
     } finally {
       vi.useRealTimers();
     }

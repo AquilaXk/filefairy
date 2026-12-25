@@ -1,3 +1,7 @@
+import { createLogger } from '../logger';
+
+const log = createLogger('auth/store-unavailable');
+
 /**
  * The store that decides who a caller is (accounts, sessions, API keys) could not answer. With Redis configured nothing else
  * may answer in its place: a process that fell back to its own memory or to a file on its disk would accept a deleted key, a
@@ -17,6 +21,6 @@ export class AuthStoreUnavailableError extends Error {
 
 /** Logs a failed Redis step (never a value) and throws the typed refusal. */
 export function failClosed(store: string, step: string, cause: unknown): never {
-  console.error(`[${store}] Redis ${step} failed; refusing instead of answering from this process:`, cause);
+  log.error(`[${store}] Redis ${step} failed; refusing instead of answering from this process:`, { error: cause });
   throw new AuthStoreUnavailableError();
 }

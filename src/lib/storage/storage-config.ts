@@ -2,6 +2,9 @@ import path from 'node:path';
 import { ConfigurationError, readConfigVar } from '../config';
 import { StorageConfigError } from './errors';
 import { SigV4SigningError, assertValidBucketName, type BucketNameRules } from './s3-sigv4';
+import { createLogger } from '../logger';
+
+const log = createLogger('storage/storage-config');
 
 /**
  * Storage driver selection and credentials for internal object storage.
@@ -440,7 +443,7 @@ export function resolveStorageConfig(
   env: Env = process.env,
   options: { warn?: (message: string) => void } = {}
 ): StorageConfig {
-  const warn = options.warn ?? ((message: string) => console.warn(message));
+  const warn = options.warn ?? ((message: string) => log.warn(message));
   if (isProductionBuildPhase(env)) {
     return { driver: 'local' };
   }

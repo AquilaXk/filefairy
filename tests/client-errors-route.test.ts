@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 import * as route from '../src/app/api/client-errors/route';
 import { CLIENT_ERROR_MAX_PER_IP, resetLoginRateLimiterStore } from '../src/lib/auth/login-rate-limiter';
 import { CLIENT_ERROR_MAX_BODY_BYTES } from '../src/lib/client-errors/report';
+import { captureServerLogs, type CapturedLogs } from './helpers/log-capture';
 
 /** POST /api/client-errors takes a crash report of the converter UI from this site's own pages and writes one server log line for it (entry 384). */
 
@@ -18,12 +19,12 @@ const REPORT = {
 };
 const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin', 'user-agent': CHROME_UA, 'content-type': 'application/json', host: 'convert.example.test' };
 
-let warn: ReturnType<typeof vi.spyOn>;
+let logs: CapturedLogs;
 
 beforeEach(() => {
   resetLoginRateLimiterStore();
   vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  logs = captureServerLogs();
 });
 
 afterEach(() => {
@@ -36,7 +37,8 @@ function post(body: unknown, headers: Record<string, string> = {}, client = '198
   return route.POST(new NextRequest(URL_OF_ROUTE, { method: 'POST', headers: { ...SAME_ORIGIN, 'x-forwarded-for': client, ...headers }, body: text }));
 }
 
-const logged = () => warn.mock.calls.map((call: unknown[]) => String(call[0]));
+const loggedRecords = () => logs.byLevel('warn').filter((r) => r.event === 'client-error');
+const logged = () => logs.serialized('warn');
 
 describe('the route', () => {
   it('takes POST only', () => {
@@ -47,9 +49,9 @@ describe('the route', () => {
     const res = await post(REPORT);
     expect(res.status).toBe(204);
     expect(await res.text()).toBe('');
-    expect(logged()).toHaveLength(1);
-    expect(logged()[0]).toMatch(/^\[client-error\] \{/);
-    expect(JSON.parse(logged()[0].replace('[client-error] ', ''))).toEqual({
+    expect(loggedRecords()).toHaveLength(1);
+    expect(loggedRecords()[0]).toMatchObject({
+      event: 'client-error',
       kind: 'error',
       name: 'TypeError',
       message: 'x is not a function',
@@ -62,9 +64,11 @@ describe('the route', () => {
 
   it('writes no address, no cookie, no user agent and no header of the request', async () => {
     await post(REPORT, { cookie: 'session=abc.def', authorization: 'Bearer secret-credential-value' }, '198.51.100.7');
-    expect(logged()).toHaveLength(1);
+    expect(loggedRecords()).toHaveLength(1);
     const line = logged()[0];
-    expect(Object.keys(JSON.parse(line.replace('[client-error] ', ''))).sort()).toEqual(['browser', 'frames', 'kind', 'message', 'name', 'path', 'release']);
+    const record = loggedRecords()[0];
+    const payloadKeys = Object.keys(record).filter((k) => !['timestamp', 'level', 'component', 'msg', 'event'].includes(k)).sort();
+    expect(payloadKeys).toEqual(['browser', 'frames', 'kind', 'message', 'name', 'path', 'release']);
     expect(line).not.toContain('198.51.100.7');
     expect(line).not.toContain('abc.def');
     expect(line).not.toContain('secret-credential-value');

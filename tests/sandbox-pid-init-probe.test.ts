@@ -27,6 +27,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 import { SandboxUnavailableError } from '../src/lib/types';
 import { buildPidInitRlimitArgs, buildPrlimitArgs, fileConfinementDisabled, getPrlimitCapability, getUnshareCapability, PID_INIT_REPROBE_MS, PID_INIT_STRICT_REPROBE_MS, resetPrlimitCapabilityCache, resetUnshareCapabilityCache, resolveSandboxedCommand, strictSandboxEnabled, withoutProcHideNotice } from '../src/lib/security/process-sandbox';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const PID_INIT = '/opt/test/pid-init-stand-in';
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
@@ -59,7 +60,7 @@ afterEach(() => {
 
 describe('the PID namespace probe', () => {
   it('says once that runs go without a PID namespace, and does not probe again before the backoff has passed', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     expect(getUnshareCapability()).toMatchObject({ available: true, pidInitPath: '' });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain('without a PID namespace');
@@ -71,7 +72,7 @@ describe('the PID namespace probe', () => {
   });
 
   it('tries the host again after the backoff, and uses pid-init from then on when the probe passes', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     expect(getUnshareCapability().pidInitPath).toBe('');
     probe.pidInitWorks = true;
     vi.setSystemTime(Date.now() + PID_INIT_REPROBE_MS);
@@ -83,7 +84,7 @@ describe('the PID namespace probe', () => {
   });
 
   it('keeps saying nothing more while it stays degraded', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     getUnshareCapability();
     vi.setSystemTime(Date.now() + PID_INIT_REPROBE_MS);
     getUnshareCapability();
@@ -91,14 +92,14 @@ describe('the PID namespace probe', () => {
   });
 
   it('names a missing pid-init in the warning', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     vi.stubEnv('PID_INIT_PATH', '/opt/test/not-there');
     expect(getUnshareCapability().pidInitPath).toBe('');
     expect(warn.mock.calls[0][0]).toContain('no pid-init program was found');
   });
 
   it('is on unless SANDBOX_PID_NAMESPACE is false, and then neither probes nor says anything', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     probe.pidInitWorks = true;
     expect(getUnshareCapability().pidInitPath).toBe(PID_INIT);
     resetUnshareCapabilityCache();
@@ -112,7 +113,7 @@ describe('the PID namespace probe', () => {
     expect(getUnshareCapability().pidInitPath).toBe('');
   });
   it('asks pid-init whether it can hide the /proc entries of the other runs, and says nothing when it can', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     probe.pidInitWorks = true;
     expect(getUnshareCapability().pidInitPath).toBe(PID_INIT);
     expect(probe.calls.filter((call) => call.includes('--check') && !call.includes('--confine'))).toHaveLength(1);
@@ -122,7 +123,7 @@ describe('the PID namespace probe', () => {
   });
 
   it('says once that the /proc entries of the other runs can be read when pid-init cannot make the ruleset, and keeps the PID namespace', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     probe.pidInitWorks = true;
     probe.procHideWorks = false;
     expect(getUnshareCapability().pidInitPath).toBe(PID_INIT);
@@ -135,7 +136,7 @@ describe('the PID namespace probe', () => {
   });
 
   it('asks pid-init whether it can confine files, says once that the files of the other runs can be read when it cannot, and reads SANDBOX_CONFINE_FILES when a run starts, not when the host is probed', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     probe.pidInitWorks = true;
     probe.confineWorks = false;
     expect(getUnshareCapability()).toMatchObject({ pidInitPath: PID_INIT, confinesFiles: false });
@@ -157,7 +158,7 @@ describe('the PID namespace probe', () => {
   });
 
   it('asks a host that failed the probe again after a few seconds under STRICT_SANDBOX, where every run is refused until it passes, and after a minute otherwise', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     vi.stubEnv('STRICT_SANDBOX', 'true');
     expect(getUnshareCapability().pidInitPath).toBe('');
     probe.pidInitWorks = true;
@@ -184,13 +185,13 @@ describe('the PID namespace probe', () => {
     expect(() => wrapperOf({ networkIsolated: true, strictIsolation: true })).toThrow(/does not name the directory of its job/);
     probe.confineWorks = false;
     resetUnshareCapabilityCache();
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     expect(wrapperOf({ networkIsolated: true, workDir: '/jobs/one' })).toEqual([PID_INIT, '--']);
     expect(() => wrapperOf({ networkIsolated: true, workDir: '/jobs/one', strictIsolation: true })).toThrow(/cannot confine the files/);
   });
 
   it('refuses a program under STRICT_SANDBOX when the host has no pid-init, whatever the switch for the files says', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     const start = () => resolveSandboxedCommand('/usr/bin/tool', [], { networkIsolated: true, workDir: '/jobs/one', strictIsolation: true });
     // No pid-init program, the PID namespace turned off, and the confinement turned off on top: the program is never started in none of them.
     vi.stubEnv('PID_INIT_PATH', '');
@@ -242,7 +243,7 @@ describe('the PID namespace probe', () => {
     expect(optedOut.args.slice(-2)).toEqual(['/usr/bin/tool', 'a']);
   });
   it('is on unless SANDBOX_HIDE_PROC is false (any case, trimmed): then it keeps the PID namespace, passes --keep-proc and does not ask pid-init about the ruleset', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     probe.pidInitWorks = true;
     probe.procHideWorks = false;
     for (const value of ['false', ' FALSE ']) {
@@ -273,7 +274,7 @@ describe('the PID namespace probe', () => {
   });
 
   it('takes the notice of a run that could not be hidden off the start of its standard error, and says so once', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     const notice = 'pid-init: /proc not hidden: a rule could not be added\n';
     expect(withoutProcHideNotice(Buffer.from(`${notice}the program said this\n`)).toString()).toBe('the program said this\n');
     expect(withoutProcHideNotice(Buffer.from(notice)).toString()).toBe('');
@@ -337,7 +338,7 @@ describe('the launcher that makes the namespaces and sets the limits itself', ()
   });
 
   it('keeps the chain on a host whose pid-init predates the options, or cannot make the namespaces itself, and says nothing', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     probe.pidInitWorks = true;
     probe.foldWorks = false;
     expect(getUnshareCapability()).toMatchObject({ pidInitPath: PID_INIT, pidInitFolds: false });
@@ -378,7 +379,7 @@ describe('the launcher that makes the namespaces and sets the limits itself', ()
   });
 
   it('is tried again after the backoff like the rest of the probe, and does not make a run of the chain wait for it', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    spyOnServerLog('warn');
     expect(getUnshareCapability()).toMatchObject({ pidInitPath: '', pidInitFolds: false });
     probe.pidInitWorks = true;
     probe.foldWorks = true;

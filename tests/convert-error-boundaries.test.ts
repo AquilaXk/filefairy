@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureServerLogs, type CapturedLogs } from './helpers/log-capture';
 import { NextRequest } from 'next/server';
 
 vi.mock('@/lib/conversions/dispatch', async (importOriginal) => {
@@ -52,17 +53,14 @@ function pdfForm(): FormData {
 const post = (headers: Record<string, string>, body: BodyInit) =>
   convertRoute(new NextRequest('http://localhost/api/convert', { method: 'POST', headers, body }));
 
-type ConsoleSpy = { mock: { calls: unknown[][] }; mockRestore(): void };
-let warn: ConsoleSpy;
-let error: ConsoleSpy;
+let logs: CapturedLogs;
 
-const loggedLines = () => [...warn.mock.calls, ...error.mock.calls].map((call) => String(call[0]));
+const loggedLines = () => [...logs.messages('warn'), ...logs.messages('error')];
 
 beforeEach(() => {
   vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
   redisKeyStore.resetStore();
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  logs = captureServerLogs();
 });
 
 afterEach(() => {
@@ -83,7 +81,7 @@ describe('an answer of /api/convert that cannot be built', () => {
     expect(res.status).toBe(HTTP_INTERNAL_SERVER_ERROR);
     expect(JSON.stringify(await res.json())).not.toContain('Cannot convert');
     expect(await client.remaining()).toBe(before);
-    expect(loggedLines()).toEqual([expect.stringMatching(/^\[convert\] failure /)]);
+    expect(loggedLines()).toEqual(['[convert] failure']);
   });
 
   it('is answered and charged once the same file is sent again', async () => {
@@ -109,7 +107,7 @@ describe('a unit that cannot be committed', () => {
     const res = await post(visitor().headers, pdfForm());
 
     expect(res.status).toBe(HTTP_INTERNAL_SERVER_ERROR);
-    expect(loggedLines()).toEqual([expect.stringMatching(/^\[convert\] failure /)]);
+    expect(loggedLines()).toEqual(['[convert] failure']);
   });
 
   it('charges nothing: the reservation is given back when its lease ends', async () => {

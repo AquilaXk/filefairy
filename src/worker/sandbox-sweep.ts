@@ -3,6 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { JOB_STAGING_MAX_AGE_MS, STAGED_OUTPUT_PREFIX, stagedOutputCreatedAt } from '../lib/storage/temp-file';
 import { isOwnedWorkerSandboxDir, touchOwnedWorkerSandboxDirs } from './sandbox';
+import { createLogger } from '../lib/logger';
+
+const log = createLogger('worker/sandbox-sweep');
 
 /**
  * Removes the sandbox and LibreOffice profile directories that a worker killed without a clean exit left in the temporary directory
@@ -110,7 +113,7 @@ export function startWorkerSandboxSweep(intervalMs: number = SANDBOX_SWEEP_INTER
     if (Date.now() < sweepFrom) return;
     const removed = sweepWorkerSandboxDirs();
     if (removed.length > 0) {
-      console.warn(`[FileFairy OCI Worker] Removed ${removed.length} sandbox director${removed.length === 1 ? 'y' : 'ies'} left by a worker that did not exit cleanly.`);
+      log.warn(`[FileFairy OCI Worker] Removed ${removed.length} sandbox director${removed.length === 1 ? 'y' : 'ies'} left by a worker that did not exit cleanly.`);
     }
   };
   tick();

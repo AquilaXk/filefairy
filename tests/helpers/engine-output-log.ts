@@ -13,17 +13,23 @@ export interface EngineOutputLog {
 }
 
 export function captureEngineOutput(): EngineOutputLog {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
   let kept: Array<{ engine: string; output: string }> | undefined;
   const records = (): Array<{ engine: string; output: string }> =>
     kept ??
-    warn.mock.calls.flatMap(([line]) => {
-      try {
-        const parsed = JSON.parse(String(line)) as { event?: string; engine: string; output: string };
-        return parsed.event === 'engine-output' ? [parsed] : [];
-      } catch {
-        return [];
-      }
+    stderr.mock.calls.flatMap(([chunk]) => {
+      const text = typeof chunk === 'string' ? chunk : Buffer.from(chunk as Uint8Array).toString('utf8');
+      return text
+        .split('\n')
+        .filter(Boolean)
+        .flatMap((line) => {
+          try {
+            const parsed = JSON.parse(line) as { event?: string; engine: string; output: string };
+            return parsed.event === 'engine-output' ? [parsed] : [];
+          } catch {
+            return [];
+          }
+        });
     });
   return {
     outputs: () => records().map((record) => record.output),
@@ -31,7 +37,7 @@ export function captureEngineOutput(): EngineOutputLog {
     // mockRestore clears the recorded calls, so what was captured is kept for the reads that follow it.
     restore: () => {
       kept = records();
-      warn.mockRestore();
+      stderr.mockRestore();
     },
   };
 }

@@ -209,7 +209,7 @@ export function observeSandboxSpawnFailure(reason: SpawnFailureReason): void {
   // Called on the way to settling a spawn: a counter that throws must not leave the run unsettled until its timeout.
   try {
     instruments().sandboxSpawnFailures.inc({ reason: onList(SPAWN_FAILURE_REASONS, reason, 'spawn_error') });
-  } catch {}
+  } catch { /* Metric recording is best-effort and must never fail the caller. */ }
 }
 
 /** Counts one subscription change of the provider and what became of it. */
@@ -217,28 +217,28 @@ export function observeBillingEvent(source: BillingSource, result: BillingResult
   // Called after a subscription was written: a counter that throws must not turn an applied event into a 500 the provider retries.
   try {
     instruments().billingEvents.inc({ source: onList(BILLING_SOURCES, source, 'webhook'), result: onList(BILLING_RESULTS, result, 'ignored') });
-  } catch {}
+  } catch { /* Metric recording is best-effort and must never fail the caller. */ }
 }
 
 /** Counts one authentication mail daily budget threshold crossing. */
 export function observeAuthMailBudgetEvent(level: AuthMailBudgetLevel): void {
   try {
     instruments().authMailBudgetEvents.inc({ level: onList(AUTH_MAIL_BUDGET_LEVELS, level, 'warn') });
-  } catch {}
+  } catch { /* Metric recording is best-effort and must never fail the caller. */ }
 }
 
 /** Counts one accepted browser crash report by its closed kind. */
 export function observeClientError(kind: string): void {
   try {
     instruments().clientErrors.inc({ kind: onList<ClientErrorKind>(CLIENT_ERROR_KINDS, kind, 'error') });
-  } catch {}
+  } catch { /* Metric recording is best-effort and must never fail the caller. */ }
 }
 
 /** Counts one deprecated legacy API key scope fallback acceptance by the required granular scope. */
 export function observeLegacyScopeFallback(scope: string): void {
   try {
     instruments().legacyScopeFallbacks.inc({ scope: onList(LEGACY_FALLBACK_SCOPES, scope, 'other') });
-  } catch {}
+  } catch { /* Metric recording is best-effort and must never fail the caller. */ }
 }
 
 export interface RedisHealthOptions {

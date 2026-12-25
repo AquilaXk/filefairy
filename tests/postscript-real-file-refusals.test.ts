@@ -187,6 +187,7 @@ for path in sys.argv[1:]:
     reports.append({"errors": len(auditor.errors), "texts": len(modelspace.query("TEXT")), "unknownLinetypes": unknown})
 print(json.dumps(reports))
 `;
+import { spyOnServerLog } from './helpers/log-capture';
 
 /** A page of at most this many characters is audited whole; a larger one (outline-font text is polylines) without its geometry. */
 const AUDIT_WHOLE_PAGE_CHARACTERS = 1 << 20;
@@ -359,10 +360,10 @@ const INTERPRETER_REFUSAL = 'ConversionFailedError: The PostScript interpreter r
 
 /** Runs `convert` with the server log captured, and says whether the interpreter's `Error: /name in --operator--` line was logged. */
 async function refusalWithLog(convert: () => Promise<unknown>, name: string, operator: string): Promise<{ refusal: string; logged: boolean }> {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const warn = spyOnServerLog('warn');
   try {
     const refusal = await convert().then(() => 'converted', (error: unknown) => describeRefusal(error));
-    return { refusal, logged: warn.mock.calls.some(([line]) => String(line).includes(`Error: /${name} in --${operator}--`)) };
+    return { refusal, logged: warn.mock.calls.some((args) => JSON.stringify(args).includes(`Error: /${name} in --${operator}--`)) };
   } finally {
     warn.mockRestore();
   }

@@ -15,6 +15,7 @@ import { runConvert } from './helpers/imagemagick';
 import { oracleTest } from './helpers/oracle-test';
 import { uniqueSleepInterval, waitUntilNoProcessWithArgument, waitUntilProcessWithArgument } from './helpers/process-state';
 import { runWithoutFileConfinement } from './helpers/unconfined-files';
+import { spyOnServerLog } from './helpers/log-capture';
 
 // The stand-in programs of this suite write their records outside the job directory, which the file confinement refuses (policy 248).
 runWithoutFileConfinement();
@@ -676,7 +677,7 @@ describe('encoder run lifecycle', () => {
 
   // skip-ok: root ignores directory permissions, so the directory cannot be made unremovable; the case needs a non-root user.
   it.skipIf(process.getuid?.() === 0)('keeps the typed error and logs a warning when the working directory cannot be removed', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     try {
       await withPrivateTmpdir(async (tmp) => {
         let locked: string | undefined;
@@ -783,7 +784,7 @@ describe('finding the encoder', () => {
   }
 
   it('accepts only the absolute path of an executable regular file and says once when AVIFENC_PATH is set to anything else', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     try {
       const executable = failingTool('find-executable', 'exit 0').script;
       const plain = writeIn('find-plain', '#!/bin/sh\nexit 0\n');
@@ -804,7 +805,7 @@ describe('finding the encoder', () => {
   });
 
   it('counts a libavif older than 1.0.0 as not installed, because it has no -q and --qalpha, and says so once', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     try {
       const old = versionTool('find-v0-11-1', 'Version: 0.11.1 (aom [enc/dec]:3.5.0)');
       expect(await findAvifenc(envWith(old))).toBeNull();
@@ -850,7 +851,7 @@ describe('finding the encoder', () => {
     { name: 'exits with an error', firstRun: `exit ${FAILURE_EXIT_STATUS}`, timeoutMs: undefined },
     { name: 'outlives the probe timeout', firstRun: 'exec sleep 30', timeoutMs: 300 },
   ])('does not cache a version probe that $name as "not installed": the tool is used again once the retry delay has passed', async ({ name, firstRun, timeoutMs }) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     try {
       const tool = flakyVersionTool(`flaky-${name.replace(/\W+/g, '-')}`, firstRun, 'Version: 1.4.2 (aom)');
       await withClockOffset(async (advance) => {
@@ -875,7 +876,7 @@ describe('finding the encoder', () => {
   }, 60_000);
 
   it('keeps a definite "too old" answer: the tool is not asked again after the retry delay', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOnServerLog('warn');
     try {
       const tool = flakyVersionTool('definite-old', 'true', 'Version: 0.11.1 (aom)');
       await withClockOffset(async (advance) => {
@@ -894,7 +895,7 @@ describe('finding the encoder', () => {
     'a conversion with an old tool is written by the image library instead of failing, and the tool is never given a picture',
     ['avifdec'],
     async () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warn = spyOnServerLog('warn');
       try {
         process.env.AVIFENC_PATH = versionTool('convert-v0-11-1', 'Version: 0.11.1 (aom)');
         const out = await convertImage(await interface16(), 'avif', { quality: 60 }, 'ui.png', 'png');

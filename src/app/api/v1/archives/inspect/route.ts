@@ -27,6 +27,9 @@ import {
   RequestAbortedError,
 } from '@/lib/types';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/v1/archives/inspect');
 
 export const dynamic = 'force-dynamic';
 
@@ -242,7 +245,7 @@ function inspectErrorResponse(err: unknown, instanceUri: string): NextResponse {
   if (err instanceof ConversionFailedError) {
     const status = (err as { status?: unknown }).status;
     if (typeof status === 'number' && status >= 500) {
-      console.error('[archives/inspect] Worker fault:', formatSafeLogError(err));
+      log.error('[archives/inspect] Worker fault:', { error: formatSafeLogError(err) });
       return createProblemDetailsResponse(500, 'Failed to inspect archive.', instanceUri, 'Internal Server Error');
     }
     return createProblemDetailsResponse(
@@ -253,7 +256,7 @@ function inspectErrorResponse(err: unknown, instanceUri: string): NextResponse {
       `${PROBLEM_TYPE_BASE}invalid-archive`
     );
   }
-  console.error('[archives/inspect] Unexpected failure:', formatSafeLogError(err));
+  log.error('[archives/inspect] Unexpected failure:', { error: formatSafeLogError(err) });
   return createProblemDetailsResponse(500, 'Failed to inspect archive.', instanceUri, 'Internal Server Error');
 }
 

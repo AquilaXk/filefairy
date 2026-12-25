@@ -1,5 +1,8 @@
 import { EventEmitter } from 'node:events';
 import type { Redis } from 'ioredis';
+import { createLogger } from '../logger';
+
+const log = createLogger('redis/when-ready');
 
 /** Longest a command waits for the connection; ioredis's first connection attempt falls well inside it. */
 export const REDIS_READY_WAIT_MS = 2_000;
@@ -34,7 +37,7 @@ function connectionErrorLogger(): (error: Error) => void {
   return (error) => {
     if (error.message === last) return;
     last = error.message;
-    console.warn('[Redis] Connection error:', error.message);
+    log.warn('[Redis] Connection error:', { error: error.message });
   };
 }
 

@@ -19,6 +19,7 @@ import {
   RECOVER_STALLED_JOBS_LUA_SCRIPT,
 } from '@/lib/queue/lua-scripts';
 import { conversionQueue } from '@/lib/queue/conversion-queue';
+import { spyOnServerLog } from './helpers/log-capture';
 
 const REDIS_URL = process.env.REDIS_URL ?? '';
 
@@ -474,8 +475,8 @@ describe('Phase 3-A: Queue Engine Hardening (Priority ZSET, Atomic Lua Add, Pub/
     });
 
     it('emits rate-limited redacted warnings/errors instead of silently swallowing Redis and parse failures', async () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const warnSpy = spyOnServerLog('warn');
+      const errorSpy = spyOnServerLog('error');
 
       const mockClient = Object.assign(new EventEmitter(), {
         status: 'ready',
@@ -543,7 +544,7 @@ describe('Phase 3-A: Queue Engine Hardening (Priority ZSET, Atomic Lua Add, Pub/
     });
 
     it('defers initial Worker pop until a handshaking distributed Redis client reaches ready', async () => {
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const errorSpy = spyOnServerLog('error');
       const evalSpy = vi.fn<() => Promise<unknown>>(async () => {
         throw new Error("Stream isn't writeable and enableOfflineQueue options is false");
       });

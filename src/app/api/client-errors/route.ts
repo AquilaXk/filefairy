@@ -7,6 +7,9 @@ import { CLIENT_ERROR_MAX_BODY_BYTES, CLIENT_ERROR_PATH } from '@/lib/client-err
 import { sanitiseClientError } from '@/lib/client-errors/sanitise';
 import { observeClientError } from '@/lib/metrics/instruments';
 import { isFromOwnPage } from '@/lib/security/own-page';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('client-errors');
 
 export const dynamic = 'force-dynamic';
 
@@ -77,7 +80,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const line = sanitiseClientError(parsedJson(text), req.headers.get('user-agent'));
   if (!line) return createProblemDetailsResponse(HTTP_BAD_REQUEST, 'The body is not a crash report.', CLIENT_ERROR_PATH);
 
-  console.warn(`[client-error] ${JSON.stringify(line)}`);
+  log.warn('client-error', { event: 'client-error', ...line });
   observeClientError(line.kind);
   return new NextResponse(null, { status: HTTP_NO_CONTENT });
 }

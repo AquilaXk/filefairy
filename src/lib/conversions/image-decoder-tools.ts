@@ -11,6 +11,9 @@ import {
 import { OUTPUT_READ_FLAGS } from '../security/sandbox-output';
 import { activeBinaryOverride } from '../runtime/binary-overrides';
 import { ConversionFailedError, EngineUnavailableError, PayloadLimitError } from '../types';
+import { createLogger } from '../logger';
+
+const log = createLogger('conversions/image-decoder-tools');
 
 /**
  * Shared parts of the two command-line decoders that read the picture formats the image library has no loader for
@@ -77,7 +80,7 @@ export function describeDecoderFailure(err: unknown, tool: string, label: string
     if (err.exitCode === NOT_EXECUTABLE_STATUS || err.exitCode === NOT_FOUND_STATUS) {
       return new EngineUnavailableError(tool, 'the executable cannot be started');
     }
-    console.warn(`[image-decode] ${tool} failed on a ${label} picture with status ${String(err.exitCode)}: ${loggableDiagnostic(err.stderr)}`);
+    log.warn(`[image-decode] ${tool} failed on a ${label} picture with status ${String(err.exitCode)}: ${loggableDiagnostic(err.stderr)}`);
     return new ConversionFailedError(`Invalid image: the ${label} picture could not be decoded`);
   }
   return err instanceof Error ? err : new Error(String(err));
@@ -118,7 +121,7 @@ export async function withDecoderJob<T>(input: Buffer, inputName: string, task: 
     return await task(jobDir);
   } finally {
     await fs.promises.rm(jobDir, { recursive: true, force: true, maxRetries: CLEANUP_RETRIES, retryDelay: CLEANUP_RETRY_DELAY_MS }).catch((err: unknown) => {
-      console.warn(`[image-decode] could not remove the decoder working directory ${jobDir}: ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[image-decode] could not remove the decoder working directory ${jobDir}: ${err instanceof Error ? err.message : String(err)}`);
     });
   }
 }

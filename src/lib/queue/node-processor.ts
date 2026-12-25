@@ -39,6 +39,9 @@ import {
   MAX_SANDBOX_FILE_BYTES,
   SandboxFileRejectedError,
 } from '../api-keys/sandbox-hashes';
+import { createLogger } from '../logger';
+
+const log = createLogger('queue/node-processor');
 
 export type { ConversionEnginePort, EngineResult, VfsPayload };
 
@@ -114,10 +117,7 @@ function discardConversionOutput(jobId: string, result: EngineResult): void {
   try {
     fs.rmSync(result.filePath, { force: true });
   } catch (err) {
-    console.warn(
-      `[NodeProcessor] Failed to discard output of aborted job ${jobId} at "${result.filePath}":`,
-      err
-    );
+    log.warn(`[NodeProcessor] Failed to discard output of aborted job ${jobId} at "${result.filePath}":`, { error: err });
   }
 }
 
@@ -150,7 +150,7 @@ function cleanupProcessorAttemptFiles(params: {
     if (p === keptPath) continue;
     try {
       fs.rmSync(p, { force: true });
-    } catch {}
+    } catch { /* Best-effort temporary file/directory cleanup. */ }
   }
   if (params.lastProducedResult?.filePath && params.lastProducedResult.filePath !== keptPath) {
     discardConversionOutput(params.jobId, params.lastProducedResult);
@@ -168,7 +168,7 @@ function throwIfAttemptAborted(
     for (const p of intermediateFilePaths) {
       try {
         fs.rmSync(p, { force: true });
-      } catch {}
+      } catch { /* Best-effort temporary file/directory cleanup. */ }
     }
   }
   if (produced) {
@@ -352,10 +352,7 @@ export async function processQueuedWatchedSourcePoll(
         watchedSourcePoll: { kind: 'unavailable', detail: error.message },
       };
     }
-    console.error(
-      '[WatchedSourcesPoller] Queued poll failed:',
-      error instanceof Error ? error.message : String(error)
-    );
+    log.error('[WatchedSourcesPoller] Queued poll failed:', { error: error instanceof Error ? error.message : String(error) });
     return {
       ...base,
       durationMs: Date.now() - startedAt,
@@ -485,7 +482,7 @@ async function runPipelineTasks(params: {
   for (const p of intermediateFilePaths.slice(0, -1)) {
     try {
       fs.rmSync(p, { force: true });
-    } catch {}
+    } catch { /* Best-effort temporary file/directory cleanup. */ }
   }
   return lastResult;
 }

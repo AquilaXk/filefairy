@@ -26,6 +26,9 @@ import {
 import { observeLegacyScopeFallback } from '../metrics/instruments';
 import { HTTP_SERVICE_UNAVAILABLE, HTTP_TOO_MANY_REQUESTS, QUOTA_EXCEEDED_PROBLEM_TYPE, SERVICE_UNAVAILABLE_PROBLEM_TYPE } from '../refusal-codes';
 import { extractApiKeySecret } from './extract-secret';
+import { createLogger } from '../logger';
+
+const log = createLogger('api-keys/guard');
 
 export { extractApiKeySecret, extractClientIp };
 
@@ -556,7 +559,7 @@ async function verifyAnonymousAccess(clientIp: string, need: number): Promise<Ap
   } catch (error) {
     if (!(error instanceof ClientIpConfigError)) throw error;
     // A malformed limit is a deployment fault: refuse like invalid trust configuration, without echoing the value.
-    console.error(`[guard] ${error.message}`);
+    log.error(`[guard] ${error.message}`);
     return {
       authorized: false,
       error: CLIENT_IP_CONFIG_ERROR_MESSAGE,
@@ -869,7 +872,7 @@ export async function withReservedUnit<T>(reservationId: string | undefined, run
       }
       const started = await work.start(reservationId).catch(async (error: unknown) => {
         const recovery = await work.recover().catch((lookupErr: unknown): Recovery<never> => {
-          console.error(`[Guard] Work that may hold reservation ${reservationId} could not be looked up:`, lookupErr);
+          log.error(`[Guard] Work that may hold reservation ${reservationId} could not be looked up:`, { error: lookupErr });
           return RECOVERY_UNKNOWN;
         });
         if (recovery.status === 'not-started') throw error;

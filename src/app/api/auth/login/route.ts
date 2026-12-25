@@ -17,6 +17,9 @@ import {
 } from '@/lib/auth/login-rate-limiter';
 import { MAX_EMAIL_LENGTH } from '@/lib/auth/mailbox';
 import type { AuthErrorCode } from '@/lib/refusal-codes';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('api/auth/login');
 
 export const dynamic = 'force-dynamic';
 
@@ -37,7 +40,7 @@ async function upgradePasswordHash(userId: string, checkedHash: string, password
     const { hash, salt, iterations } = await hashPassword(password);
     await redisUserStore.replacePasswordHash(userId, checkedHash, { passwordHash: hash, salt, passwordIterations: iterations });
   } catch (err: unknown) {
-    console.error('[auth/login] The password hash was not upgraded; the next sign-in tries again:', formatSafeLogError(err));
+    log.error('[auth/login] The password hash was not upgraded; the next sign-in tries again:', { error: formatSafeLogError(err) });
   }
 }
 
