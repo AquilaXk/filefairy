@@ -1,4 +1,6 @@
-import { decompressBzip2, encodeBzip2Block, type BitStream, type Bzip2DecodePayload } from '../conversions/bzip2';
+import { BZIP2_DEFAULT_MAX_OUTPUT_BYTES, decompressBzip2, encodeBzip2Block, type BitStream, type Bzip2DecodePayload } from '../conversions/bzip2';
+import type { OpenExrDecodeTaskOutcome, OpenExrDecodeTaskPayload } from '../conversions/openexr-decode';
+import type { ParquetDecodeTaskOutcome, ParquetDecodeTaskPayload } from '../conversions/parquet-table';
 import { encodeFlacStream, type FlacTaskPayload } from '../conversions/flac-encoder';
 import { compressLzma, compressLzma2, type LzmaCompressOptions } from '../conversions/lzma-encoder';
 import { encodeWoff2Container, type Woff2InputTable } from '../conversions/font-woff2';
@@ -103,6 +105,8 @@ export interface SevenZipKdfPayload extends AesKeyRequest {
   password: string;
 }
 
+const BZIP2_MAX_POOL_OUTPUT_BYTES = 1024 * 1024 * 1024;
+
 export const CPU_TASK_HANDLERS: Record<string, CpuTaskHandler> = {
   [SEVENZIP_KDF_TASK]: (raw): HandlerResult => {
     const payload = raw as SevenZipKdfPayload;
@@ -202,9 +206,65 @@ export const CPU_TASK_HANDLERS: Record<string, CpuTaskHandler> = {
 
   bzip2Decode: (raw): HandlerResult => {
     const payload = raw as Bzip2DecodePayload;
-    const decoded = decompressBzip2(Buffer.from(payload.data.buffer, payload.data.byteOffset, payload.data.byteLength), payload.maxOutputBytes);
+    const boundedCap =
+      typeof payload.maxOutputBytes === 'number' &&
+      Number.isFinite(payload.maxOutputBytes) &&
+      payload.maxOutputBytes > 0
+        ? Math.min(payload.maxOutputBytes, BZIP2_MAX_POOL_OUTPUT_BYTES)
+        : BZIP2_DEFAULT_MAX_OUTPUT_BYTES;
+    const decoded = decompressBzip2(
+      Buffer.from(payload.data.buffer, payload.data.byteOffset, payload.data.byteLength),
+      boundedCap
+    );
     // The output buffer grows by doubling, so the view is shorter than its buffer: hand over the buffer and keep the view, with no copy.
     return { result: decoded, transfer: [decoded.buffer as ArrayBuffer] };
+  },
+
+  openexrDecode: (raw): HandlerResult => {
+    const payload = raw as OpenExrDecodeTaskPayload;
+    const { decodeOpenExr, OpenExrDecodeError } = require('../conversions/openexr-decode') as typeof import('../conversions/openexr-decode');
+    const input = Buffer.from(payload.data.buffer, payload.data.byteOffset, payload.data.byteLength);
+    try {
+      const decoded = decodeOpenExr(input);
+      const attrs: Record<string, { type: string; val: Uint8Array }> = {};
+      for (const [name, attr] of Object.entries(decoded.attrs)) {
+        attrs[name] = { type: attr.type, val: Uint8Array.prototype.slice.call(attr.val) };
+      }
+      const outcome: OpenExrDecodeTaskOutcome = {
+        ok: { width: decoded.width, height: decoded.height, rgb: decoded.rgb, isHalf: decoded.isHalf, attrs },
+      };
+      return { result: outcome, transfer: [decoded.rgb.buffer as ArrayBuffer] };
+    } catch (error) {
+      if (error instanceof OpenExrDecodeError) {
+        const outcome: OpenExrDecodeTaskOutcome = { failure: { message: error.message, kind: error.kind } };
+        return { result: outcome };
+      }
+      throw error;
+    }
+  },
+
+  parquetDecode: (raw): HandlerResult => {
+    const payload = raw as ParquetDecodeTaskPayload;
+    const { decodeParquetTable } = require('../conversions/parquet-table') as typeof import('../conversions/parquet-table');
+    const { ParquetFormatError, ParquetUnsupportedError } = require('../conversions/parquet-format') as typeof import('../conversions/parquet-format');
+    const input = Buffer.from(payload.data.buffer, payload.data.byteOffset, payload.data.byteLength);
+    try {
+      const { records, shapes } = decodeParquetTable(input);
+      const outcome: ParquetDecodeTaskOutcome = {
+        ok: { records, shapes: [...shapes.entries()] },
+      };
+      return { result: outcome };
+    } catch (error) {
+      if (error instanceof ParquetFormatError) {
+        const outcome: ParquetDecodeTaskOutcome = { failure: { kind: 'format', message: error.message } };
+        return { result: outcome };
+      }
+      if (error instanceof ParquetUnsupportedError) {
+        const outcome: ParquetDecodeTaskOutcome = { failure: { kind: 'unsupported', message: error.message } };
+        return { result: outcome };
+      }
+      throw error;
+    }
   },
 
   bzip2Block: (raw): HandlerResult => {

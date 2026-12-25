@@ -541,7 +541,7 @@ export { float32ToFloat16, float16ToFloat32 } from './float16';
 export { encodeOpenExr, encodeOpenExrAsync, type ExrCompression } from './openexr-encode';
 
 // The OpenEXR decoder lives in openexr-decode.ts; this re-export keeps the existing import path.
-export { decodeOpenExr } from './openexr-decode';
+export { decodeOpenExr, decodeOpenExrAsync } from './openexr-decode';
 
 // ============================================================================
 // Ultra HDR JPEG (ISO 21496-1 Gain Map) Container

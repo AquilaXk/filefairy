@@ -660,6 +660,17 @@ const SCHEMA_ENTRIES = [
     'Whether sandboxed native tools are started by the persistent low-heap launcher process instead of forked directly from the worker. `auto` (the default) uses the launcher when available and falls back to a direct start; `off` always starts programs directly.',
     BOTH
   ),
+  {
+    name: 'SANDBOX_SHARP_HELPER',
+    area: 'security',
+    description:
+      'Whether untrusted `sharp` (libvips) metadata and decode/transcode operations run in a secret-free sandboxed child process (`src/lib/conversions/sharp-sandbox-helper.ts`). `auto` (the default) isolates on Linux production containers when `dist/sharp-sandbox-child.js` is built and falls back cleanly in-process in tests and non-Linux development; `on` enables child isolation; `off` always runs `sharp` in-process.',
+    kind: { type: 'enum', values: ['auto', 'on', 'off'], caseInsensitive: true },
+    default: 'auto',
+    requiredInProduction: false,
+    secret: false,
+    roles: BOTH,
+  },
   autoOffSetting(
     'QPDF_RUNNER',
     'tools',

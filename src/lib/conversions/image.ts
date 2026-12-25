@@ -127,6 +127,7 @@ import {
   encodeOpenExr,
   encodeOpenExrAsync,
   decodeOpenExr,
+  decodeOpenExrAsync,
   encodeUltraHdrJpeg,
   decodeUltraHdrJpeg,
   reconstructUltraHdr,
@@ -168,6 +169,7 @@ export {
   XYZ_D65_TO_REC2020_MATRIX,
   encodeOpenExr,
   decodeOpenExr,
+  decodeOpenExrAsync,
   encodeUltraHdrJpeg,
   decodeUltraHdrJpeg,
   encode16BitTiff,
@@ -688,14 +690,14 @@ function extractRawEmbeddedPreview(activeBuffer: Buffer, src: string, options: C
   throw new ConversionFailedError(`No valid embedded preview found in RAW image .${src}.`);
 }
 
-function decodeExrSource(
+async function decodeExrSource(
   activeBuffer: Buffer,
   fmt: string,
   options: ConversionOptions,
   toneMap: ReturnType<typeof resolveToneMap>,
   classifiesContent: boolean
-): LoadedImageState {
-  const exrDecoded = decodeOpenExr(activeBuffer);
+): Promise<LoadedImageState> {
+  const exrDecoded = await decodeOpenExrAsync(activeBuffer, { signal: options.signal });
   if (toneMap === 'none' && !holdsHdr(fmt, options)) {
     throw new UnsupportedOptionError(NO_TONE_MAP_MESSAGE);
   }
@@ -891,7 +893,7 @@ async function loadImageSource(
       const pipeline = await openInputImage(await icnsPictureBytes(activeBuffer, options.signal));
       loaded = { pipeline, tagsPq: false, inputCicp: null, decoded: null, srgbProfileIgnored: false, rawDemosaiced: null };
     } else if (isOpenExrInput(activeBuffer, src)) {
-      loaded = decodeExrSource(activeBuffer, fmt, options, toneMap, classifiesContent);
+      loaded = await decodeExrSource(activeBuffer, fmt, options, toneMap, classifiesContent);
     } else if (src === 'ultrahdr') {
       loaded = await decodeUltraHdrSource(activeBuffer, classifiesContent);
     } else {
