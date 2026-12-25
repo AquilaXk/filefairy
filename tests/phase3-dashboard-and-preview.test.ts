@@ -513,6 +513,11 @@ describe('Phase 3 Dashboard Backend Management UI', () => {
     });
     const editDialog = container.querySelector<HTMLDialogElement>('dialog[open]')!;
     expect(editDialog.textContent).toContain('Edit API key');
+    const webhooksReadBox = editDialog.querySelector<HTMLInputElement>('#edit-scope-checkbox-webhooks-read')!;
+    expect(webhooksReadBox).not.toBeNull();
+    await act(async () => {
+      webhooksReadBox.click();
+    });
     const editName = editDialog.querySelector<HTMLInputElement>('input[type="text"]')!;
     await act(async () => {
       setControlValue(editName, 'prod-key-renamed');
@@ -526,7 +531,9 @@ describe('Phase 3 Dashboard Backend Management UI', () => {
 
     const patchCall = state.calls.find((c) => c.url === '/api/keys/key-live-1' && c.method === 'PATCH');
     expect(patchCall).toBeTruthy();
-    expect(JSON.parse(patchCall!.body!).name).toBe('prod-key-renamed');
+    const parsedPatch = JSON.parse(patchCall!.body!);
+    expect(parsedPatch.name).toBe('prod-key-renamed');
+    expect(parsedPatch.scopes).toContain('webhooks:read');
 
     const rotateBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Rotate API key"]')!;
     await act(async () => {
@@ -1623,12 +1630,34 @@ describe('Phase 3 Interactive Job Builder and Tool Options UI (DOM)', () => {
     expect(addTaskButtons).toHaveLength(1);
 
     const tabs = [...jbContainer.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs).toHaveLength(5);
+    expect(tabs).toHaveLength(10);
     for (const tab of tabs) {
       expect(tab.className).toContain('whitespace-nowrap');
       expect(tab.id).toMatch(/^jb-preview-tab-/);
       expect(tab.getAttribute('aria-controls')).toBe('jb-preview-tabpanel');
     }
+    const goTab = jbContainer.querySelector<HTMLButtonElement>('#jb-preview-tab-go')!;
+    expect(goTab).not.toBeNull();
+    await act(async () => {
+      goTab.click();
+    });
+    expect(jbContainer.querySelector('pre')?.textContent).toContain('CreateNamedTasksJob');
+    const jsonTab = jbContainer.querySelector<HTMLButtonElement>('#jb-preview-tab-json')!;
+    await act(async () => {
+      jsonTab.click();
+    });
+
+    const ignoreErrBox = jbContainer.querySelector<HTMLInputElement>('#jb-task-task-2-ignore-error')!;
+    const depBox = jbContainer.querySelector<HTMLInputElement>('#jb-task-task-2-dep-import-1')!;
+    expect(ignoreErrBox).not.toBeNull();
+    expect(depBox).not.toBeNull();
+    await act(async () => {
+      ignoreErrBox.click();
+      depBox.click();
+    });
+    const previewJson = jbContainer.querySelector('pre')?.textContent ?? '';
+    expect(previewJson).toContain('"ignore_error": true');
+    expect(previewJson).toContain('"depends_on": "import-1"');
     const tabpanel = jbContainer.querySelector<HTMLElement>('#jb-preview-tabpanel[role="tabpanel"]');
     expect(tabpanel).not.toBeNull();
     expect(tabpanel?.getAttribute('aria-labelledby')).toBe('jb-preview-tab-json');

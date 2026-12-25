@@ -122,9 +122,19 @@
       "scopeColumn": "권한 범위",
       "allowsColumn": "할 수 있는 일",
       "scopeAllows": {
-        "convert:write": "파일 변환, 파일 업로드, 작업 만들기와 취소",
+        "convert:write": "파일 변환, 파일 업로드, 작업 생성·취소·재시도",
         "convert:read": "작업 확인과 목록, OCR 언어와 업로드 위치 읽기",
-        "storage:download": "이 키로 변환한 결과 다운로드"
+        "storage:download": "이 키로 변환한 결과 다운로드",
+        "credentials:read": "저장한 저장소 자격 증명 목록과 원격 파일 조회",
+        "credentials:write": "저장소 자격 증명 생성과 삭제",
+        "webhooks:read": "웹훅 구독 목록과 전송 기록 조회",
+        "webhooks:write": "웹훅 구독 생성·수정·테스트·삭제와 비밀 키 교체",
+        "presets:read": "저장한 변환 프리셋 목록과 상세 조회",
+        "presets:write": "변환 프리셋 생성·수정·삭제",
+        "signed_urls:read": "서명된 URL 목록과 설정 조회",
+        "signed_urls:write": "서명된 URL 생성과 삭제",
+        "watched_sources:read": "감시 폴더 목록과 상태 조회",
+        "watched_sources:write": "감시 폴더 생성·수정·즉시 확인·삭제"
       },
       "errors1": "거절되거나 실패한 요청에는 400 이상의 상태 코드와 <code>application/problem+json</code> 형식의 문제 상세 본문(RFC 9457)이 옵니다.",
       "problemFields": {
@@ -267,6 +277,14 @@
       "retry-a-job": {
         "title": "작업 다시 시도하기",
         "lead": "실패한 작업의 입력과 옵션으로 새 작업을 시작하고 새 작업 ID를 반환합니다."
+      },
+      "cancel-a-job-node": {
+        "title": "작업 단계 취소하기",
+        "lead": "진행 중인 그래프 작업에서 대기 중이거나 실행 중인 단계 하나를 취소합니다. 해당 단계의 출력에 의존하는 하위 단계만 제외하고 다른 분기는 계속 실행합니다."
+      },
+      "retry-a-job-node": {
+        "title": "작업 단계 다시 시도하기",
+        "lead": "진행 중인 그래프 작업에서 실패하거나 취소된 단계 하나를 다시 실행하고 제외된 하위 단계를 복구합니다."
       },
       "create-a-preset": {
         "title": "프리셋 만들기",
@@ -439,6 +457,10 @@
       "list-formats": {
         "title": "형식 목록 보기",
         "lead": "모든 형식과 그 분류, 변환할 수 있는 대상 형식을 보여 줍니다."
+      },
+      "list-operations": {
+        "title": "작업 동작 목록 보기",
+        "lead": "지원하는 모든 그래프 작업 동작의 이름, 분류, 현재 사용 가능 여부, 크레딧 기준을 보여 줍니다."
       },
       "list-ocr-languages": {
         "title": "OCR 언어 목록 보기",
@@ -657,10 +679,28 @@
       "name": "키 이름",
       "namePlaceholder": "운영 백엔드 작업자",
       "scopesLegend": "권한 범위",
+      "scopeGroups": {
+        "core": "기본 변환",
+        "credentials": "저장소 자격 증명",
+        "webhooks": "웹훅",
+        "presets": "프리셋",
+        "signedUrls": "서명된 URL",
+        "watchedSources": "감시 폴더"
+      },
       "scopes": {
         "convertWrite": "{scope} (업로드와 변환)",
         "convertRead": "{scope} (작업 상태 조회)",
-        "storageDownload": "{scope} (결과 파일 다운로드)"
+        "storageDownload": "{scope} (결과 파일 다운로드)",
+        "credentialsRead": "{scope} (자격 증명 조회)",
+        "credentialsWrite": "{scope} (자격 증명 관리)",
+        "webhooksRead": "{scope} (웹훅 조회)",
+        "webhooksWrite": "{scope} (웹훅 관리)",
+        "presetsRead": "{scope} (프리셋 조회)",
+        "presetsWrite": "{scope} (프리셋 관리)",
+        "signedUrlsRead": "{scope} (서명된 URL 조회)",
+        "signedUrlsWrite": "{scope} (서명된 URL 관리)",
+        "watchedSourcesRead": "{scope} (감시 폴더 조회)",
+        "watchedSourcesWrite": "{scope} (감시 폴더 관리)"
       },
       "scopesRequired": "키를 만들려면 권한 범위를 하나 이상 선택하세요.",
       "expiry": "키 만료",
@@ -1834,6 +1874,11 @@
       "curl": "cURL",
       "typescript": "TypeScript SDK",
       "python": "Python SDK",
+      "go": "Go SDK",
+      "php": "PHP SDK",
+      "java": "Java SDK",
+      "ruby": "Ruby SDK",
+      "dotnet": ".NET SDK",
       "cli": "CLI"
     },
     "copy": "복사",
@@ -1874,7 +1919,9 @@
       "prefixLabel": "경로 접두사 (선택)",
       "directoryLabel": "폴더 경로 (선택)",
       "optionsJsonLabel": "작업 옵션 JSON (선택)",
-      "optionsJsonPlaceholder": "예: {sample}"
+      "optionsJsonPlaceholder": "예: {sample}",
+      "ignoreErrorLabel": "오류 무시 (다른 분기 계속 실행)",
+      "dependsOnLabel": "선행 작업 대기:"
     },
     "run": {
       "button": "작업 실행",

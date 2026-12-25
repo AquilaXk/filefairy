@@ -1,6 +1,6 @@
 import { CREDITS_PER_CLASS } from '@/lib/billing/credits';
 import { useTranslations } from '#intl';
-import { ALL_API_KEY_SCOPES } from '@/lib/api-keys/types';
+import { ASSIGNABLE_API_KEY_SCOPES } from '@/lib/api-keys/types';
 import { SYNC_CONVERSION_MAX_BYTES } from '@/lib/api/file-size-limit';
 import { formatBytesForDisplay } from '@/lib/format-bytes';
 import {
@@ -74,7 +74,7 @@ export default function IntroductionGuide({ origin }: Readonly<{ origin: string 
             </tr>
           </thead>
           <tbody>
-            {ALL_API_KEY_SCOPES.map((scope) => (
+            {ASSIGNABLE_API_KEY_SCOPES.map((scope) => (
               <tr key={scope} className="[&:last-child>td]:border-b-0">
                 <td className={`${DOC.td} whitespace-nowrap`}>
                   <code className={DOC.smallCode}>{scope}</code>

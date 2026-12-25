@@ -145,6 +145,11 @@ describe('Phase 3 Job Builder Payload and Snippet Generation', () => {
     const curl = buildJobSnippet('curl', payload, origin);
     const ts = buildJobSnippet('typescript', payload, origin);
     const py = buildJobSnippet('python', payload, origin);
+    const go = buildJobSnippet('go', payload, origin);
+    const php = buildJobSnippet('php', payload, origin);
+    const java = buildJobSnippet('java', payload, origin);
+    const ruby = buildJobSnippet('ruby', payload, origin);
+    const dotnet = buildJobSnippet('dotnet', payload, origin);
     const cli = buildJobSnippet('cli', payload, origin);
 
     expect(curl).toContain(`${origin}/api/v1/jobs`);
@@ -157,11 +162,62 @@ describe('Phase 3 Job Builder Payload and Snippet Generation', () => {
     expect(py).toContain('FileFairyClient');
     expect(py).toContain('FILEFAIRY_API_KEY');
     expect(py).toContain('wait_for_job');
+    expect(go).toContain('github.com/AquilaXk/filefairy/sdk/go');
+    expect(go).toContain('CreateNamedTasksJob');
+    expect(go).toContain('WaitForJob');
+    expect(go).toContain('"daily-run"');
+    expect(php).toContain('FileFairy\\FileFairyClient');
+    expect(php).toContain('createNamedTasksJob');
+    expect(php).toContain('waitForJob');
+    expect(php).toContain("'daily-run'");
+    expect(java).toContain('io.filefairy.sdk.FileFairyClient');
+    expect(java).toContain('createNamedTasksJob');
+    expect(java).toContain('waitForJob');
+    expect(java).toContain('"daily-run"');
+    expect(ruby).toContain('FileFairy::Client.new');
+    expect(ruby).toContain('create_named_tasks_job');
+    expect(ruby).toContain('wait_for_job');
+    expect(ruby).toContain('"daily-run"');
+    expect(dotnet).toContain('using FileFairy.Sdk;');
+    expect(dotnet).toContain('CreateNamedTasksJobAsync');
+    expect(dotnet).toContain('WaitForJobAsync');
+    expect(dotnet).toContain('"daily-run"');
     expect(cli).toContain('filefairy');
     expect(cli).toContain('$FILEFAIRY_API_KEY');
     expect(cli).toContain('jobs create');
-    for (const snippet of [curl, ts, py, cli]) {
+    for (const snippet of [curl, ts, py, go, php, java, ruby, dotnet, cli]) {
+      expect(snippet).toContain(origin);
+      expect(snippet).toContain('FILEFAIRY_API_KEY');
       expect(snippet).not.toContain('EASYCONVERT_API_KEY');
+    }
+  });
+
+  it('emits valid ignore_error and depends_on DAG controls while filtering self or stale task names', () => {
+    const payload = buildJobPayload(
+      [
+        { ...INITIAL_BUILDER_TASKS[0]!, ignore_error: true, depends_on: ['import-1', 'deleted-step'] },
+        { ...INITIAL_BUILDER_TASKS[1]!, depends_on: ['import-1'] },
+        { ...INITIAL_BUILDER_TASKS[2]!, ignore_error: true, depends_on: ['import-1', 'convert-1', 'convert-1'] },
+      ],
+      ''
+    );
+
+    expect(payload.tasks['import-1']).toMatchObject({ operation: 'import/url', ignore_error: true });
+    expect(payload.tasks['import-1']?.depends_on).toBeUndefined();
+    expect(payload.tasks['convert-1']?.depends_on).toBe('import-1');
+    expect(payload.tasks['convert-1']?.ignore_error).toBeUndefined();
+    expect(payload.tasks['export-1']).toMatchObject({
+      operation: 'export/url',
+      ignore_error: true,
+      depends_on: ['import-1', 'convert-1'],
+    });
+
+    const translated = namedTasksToJobGraph(payload.tasks);
+    expect(translated.ok).toBe(true);
+    if (translated.ok) {
+      expect(translated.graph.nodes?.['import-1']?.ignoreError).toBe(true);
+      expect(translated.graph.nodes?.['convert-1']?.dependsOn).toBe('import-1');
+      expect(translated.graph.nodes?.['export-1']?.dependsOn).toEqual(['import-1', 'convert-1']);
     }
   });
 

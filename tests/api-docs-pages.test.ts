@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateStaticParams, dynamicParams } from '../src/app/[locale]/api-docs/[topic]/page';
 import { API_DOC_TOPICS, apiDocsHref, type ApiDocTopicSlug } from '../src/components/api-docs/topics';
 import ApiDocsPageView from '../src/components/pages/ApiDocsPageView';
+import { ASSIGNABLE_API_KEY_SCOPES } from '../src/lib/api-keys/types';
 import { buildOpenApiDocument } from '../src/lib/api/openapi';
 import { allElements, attrOf, links, renderDom, select, visibleText, type DomElement } from './helpers/rendered-dom';
 import { testMessages, type TestLocale } from './helpers/intl-messages';
@@ -20,9 +21,6 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
   'GET /api/webhooks/dlq/{id}': 'webhook dead letters are an operator tool',
   'DELETE /api/webhooks/dlq/{id}': 'webhook dead letters are an operator tool',
   'POST /api/webhooks/dlq/{id}/replay': 'webhook dead letters are an operator tool',
-  'GET /api/v1/operations': 'published in OpenAPI; UI API docs topic deferred pending visual approval',
-  'POST /api/v1/jobs/{id}/nodes/{nodeId}/cancel': 'per-node graph control docs are added with the UI update',
-  'POST /api/v1/jobs/{id}/nodes/{nodeId}/retry': 'per-node graph control docs are added with the UI update',
 };
 
 function publishedOperations(): string[] {
@@ -147,6 +145,16 @@ describe('what the documentation shows', () => {
     const jobsText = visibleText(main(page('jobs')));
     for (const nodeProp of ['op', 'input', 'storageKey', 'url', 'targetFormat', 'options']) {
       expect(jobsText).toContain(nodeProp);
+    }
+    expect(jobsText).toContain('/api/v1/jobs/{id}/nodes/{nodeId}/cancel');
+    expect(jobsText).toContain('/api/v1/jobs/{id}/nodes/{nodeId}/retry');
+
+    const formatsText = visibleText(main(page('formats')));
+    expect(formatsText).toContain('/api/v1/operations');
+
+    const introText = visibleText(main(page('introduction')));
+    for (const scope of ASSIGNABLE_API_KEY_SCOPES) {
+      expect(introText).toContain(scope);
     }
   });
 });

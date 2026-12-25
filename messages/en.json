@@ -122,9 +122,19 @@
       "scopeColumn": "Scope",
       "allowsColumn": "Allows",
       "scopeAllows": {
-        "convert:write": "Convert files, upload files, and create and cancel jobs.",
+        "convert:write": "Convert files, upload files, and create, cancel, or retry jobs.",
         "convert:read": "Show and list jobs, read the OCR languages and the offset of an upload.",
-        "storage:download": "Download the results of conversions made with the key."
+        "storage:download": "Download the results of conversions made with the key.",
+        "credentials:read": "List saved storage credential references and inspect remote buckets.",
+        "credentials:write": "Create and delete saved storage credentials.",
+        "webhooks:read": "List webhook subscriptions and delivery logs.",
+        "webhooks:write": "Create, update, test, and delete webhook subscriptions, and rotate webhook secrets.",
+        "presets:read": "List and inspect saved conversion presets.",
+        "presets:write": "Create, update, and delete saved conversion presets.",
+        "signed_urls:read": "List and inspect signed URL bases.",
+        "signed_urls:write": "Create and delete signed URL bases.",
+        "watched_sources:read": "List and inspect watched storage sources.",
+        "watched_sources:write": "Create, update, poll, and delete watched storage sources."
       },
       "errors1": "A refused or failed request is answered with a status of 400 or more and a problem details body (RFC 9457) of type <code>application/problem+json</code>:",
       "problemFields": {
@@ -267,6 +277,14 @@
       "retry-a-job": {
         "title": "Retry a job",
         "lead": "Starts a new job from the input and options of a failed job and returns the new job id."
+      },
+      "cancel-a-job-node": {
+        "title": "Cancel a job node",
+        "lead": "Cancels one pending, waiting, or running node inside an active graph job, skipping only its data descendants while sibling branches continue."
+      },
+      "retry-a-job-node": {
+        "title": "Retry a job node",
+        "lead": "Re-queues one failed or cancelled node inside an active graph job and restores eligible skipped descendants."
       },
       "create-a-preset": {
         "title": "Create a preset",
@@ -439,6 +457,10 @@
       "list-formats": {
         "title": "List formats",
         "lead": "Lists every format with its category and the formats it converts to."
+      },
+      "list-operations": {
+        "title": "List operations",
+        "lead": "Lists every supported DAG operation with its public task name, category, runtime availability, and credit rules."
       },
       "list-ocr-languages": {
         "title": "List OCR languages",
@@ -657,10 +679,28 @@
       "name": "Key name",
       "namePlaceholder": "Production backend",
       "scopesLegend": "Scopes",
+      "scopeGroups": {
+        "core": "Core conversions",
+        "credentials": "Storage credentials",
+        "webhooks": "Webhooks",
+        "presets": "Presets",
+        "signedUrls": "Signed URLs",
+        "watchedSources": "Watched sources"
+      },
       "scopes": {
         "convertWrite": "{scope} (upload and convert)",
         "convertRead": "{scope} (job status)",
-        "storageDownload": "{scope} (download results)"
+        "storageDownload": "{scope} (download results)",
+        "credentialsRead": "{scope} (list credentials)",
+        "credentialsWrite": "{scope} (manage credentials)",
+        "webhooksRead": "{scope} (list webhooks)",
+        "webhooksWrite": "{scope} (manage webhooks)",
+        "presetsRead": "{scope} (list presets)",
+        "presetsWrite": "{scope} (manage presets)",
+        "signedUrlsRead": "{scope} (list signed URLs)",
+        "signedUrlsWrite": "{scope} (manage signed URLs)",
+        "watchedSourcesRead": "{scope} (list watched sources)",
+        "watchedSourcesWrite": "{scope} (manage watched sources)"
       },
       "scopesRequired": "Select at least one scope to generate a key.",
       "expiry": "Key expiry",
@@ -1834,6 +1874,11 @@
       "curl": "cURL",
       "typescript": "TypeScript SDK",
       "python": "Python SDK",
+      "go": "Go SDK",
+      "php": "PHP SDK",
+      "java": "Java SDK",
+      "ruby": "Ruby SDK",
+      "dotnet": ".NET SDK",
       "cli": "CLI"
     },
     "copy": "Copy",
@@ -1874,7 +1919,9 @@
       "prefixLabel": "Prefix (optional)",
       "directoryLabel": "Directory (optional)",
       "optionsJsonLabel": "Task options JSON (optional)",
-      "optionsJsonPlaceholder": "e.g. {sample}"
+      "optionsJsonPlaceholder": "e.g. {sample}",
+      "ignoreErrorLabel": "Ignore error (continue other branches)",
+      "dependsOnLabel": "Wait for tasks:"
     },
     "run": {
       "button": "Run Job",

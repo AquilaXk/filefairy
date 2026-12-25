@@ -4,7 +4,8 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Loader2, Pencil, RotateCw, X } from 'lucide-react';
 import { useTranslations } from '#intl';
 import { useModalDialog } from '@/hooks/useModalDialog';
-import { ALL_API_KEY_SCOPES, type ApiKey, type ApiKeyScope } from '@/lib/api-keys/types';
+import { ASSIGNABLE_API_KEY_SCOPES, type ApiKey, type ApiKeyScope } from '@/lib/api-keys/types';
+import { ApiKeyScopeGroups } from './ApiKeyScopeGroups';
 
 export interface ApiKeyEditPayload {
   name: string;
@@ -25,9 +26,9 @@ const FIELD_CLASS =
 
 function resolveInitialScopes(scopes?: readonly ApiKeyScope[]): ApiKeyScope[] {
   if (!scopes || scopes.length === 0 || scopes.includes('*')) {
-    return ['convert:write', 'convert:read', 'storage:download'];
+    return [...ASSIGNABLE_API_KEY_SCOPES];
   }
-  return scopes.filter((scope): scope is ApiKeyScope => ALL_API_KEY_SCOPES.includes(scope));
+  return scopes.filter((scope): scope is ApiKeyScope => ASSIGNABLE_API_KEY_SCOPES.includes(scope));
 }
 
 function parseCommaList(raw: string): string[] {
@@ -113,7 +114,7 @@ export function EditApiKeyDialog({
           onClose();
         }
       }}
-      className="!m-auto bg-surface rounded-md border border-rule shadow-elev-2 text-ink max-w-lg w-[calc(100%-2rem)] p-0"
+      className="!m-auto bg-surface rounded-md border border-rule shadow-elev-2 text-ink max-w-xl w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto p-0"
     >
       <div className="p-6 space-y-4">
         <div className="flex items-start justify-between gap-3">
@@ -163,31 +164,15 @@ export function EditApiKeyDialog({
             />
           </div>
 
-          <fieldset className="border-0 p-0 m-0">
-            <legend className="block text-sm font-medium text-ink mb-2">{t('scopesLabel')}</legend>
-            <div className="space-y-1">
-              {ALL_API_KEY_SCOPES.map((scope) => (
-                <label
-                  key={scope}
-                  className="min-h-[44px] sm:min-h-[36px] flex items-center gap-2.5 text-xs font-mono text-ink cursor-pointer select-none"
-                >
-                  <input
-                    type="checkbox"
-                    disabled={pending}
-                    checked={scopes.includes(scope)}
-                    onChange={(event) => toggleScope(scope, event.target.checked)}
-                    className="size-4 cursor-pointer"
-                  />
-                  <span>{scope}</span>
-                </label>
-              ))}
-            </div>
-            {scopes.length === 0 && (
-              <p role="alert" className="text-xs text-danger mt-1">
-                {t('scopesRequired')}
-              </p>
-            )}
-          </fieldset>
+          <ApiKeyScopeGroups
+            idPrefix="edit-scope-checkbox"
+            legend={t('scopesLabel')}
+            legendClassName="block text-sm font-medium text-ink mb-2"
+            selectedScopes={scopes}
+            requiredMessage={t('scopesRequired')}
+            disabled={pending}
+            onToggleScope={toggleScope}
+          />
 
           <div>
             <label htmlFor="edit-key-webhook-input" className="block text-sm font-medium text-ink">

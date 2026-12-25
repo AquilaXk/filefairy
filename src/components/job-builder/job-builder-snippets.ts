@@ -1,5 +1,6 @@
 import type { NamedTask, NamedTaskMap } from '@/lib/jobs/named-tasks';
 import { PUBLIC_DEFAULT_ORIGIN } from '@/lib/public-origin';
+import { buildExtendedSdkSnippet, type ExtendedSdkSnippetLanguage } from './job-builder-sdk-snippets';
 
 export type BuilderOperationGroup = 'import' | 'process' | 'export';
 
@@ -119,6 +120,8 @@ export interface BuilderTaskItem {
   path?: string;
   max_objects?: string;
   entries?: string;
+  ignore_error?: boolean;
+  depends_on?: string[];
 }
 
 export const INITIAL_BUILDER_TASKS: readonly BuilderTaskItem[] = [
@@ -228,7 +231,29 @@ function applyStorageFields(entry: NamedTask, task: BuilderTaskItem, style: Buil
   else if (task.directory.trim()) entry.directory = task.directory.trim();
 }
 
-function buildNamedTaskEntry(task: BuilderTaskItem): NamedTask {
+function parseDependsOn(
+  raw: readonly string[] | undefined,
+  selfName: string,
+  validNames: ReadonlySet<string>
+): string | string[] | undefined {
+  if (!raw || raw.length === 0) return undefined;
+  const seen = new Set<string>();
+  const deps: string[] = [];
+  for (const item of raw) {
+    const trimmed = item.trim();
+    if (!trimmed || trimmed === selfName || !validNames.has(trimmed) || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    deps.push(trimmed);
+  }
+  if (deps.length === 0) return undefined;
+  return deps.length === 1 ? deps[0] : deps;
+}
+
+function buildNamedTaskEntry(
+  task: BuilderTaskItem,
+  taskName: string,
+  validNames: ReadonlySet<string>
+): NamedTask {
   const spec = operationSpecOf(task.operation);
   const entry: NamedTask = { operation: task.operation };
 
@@ -259,6 +284,9 @@ function buildNamedTaskEntry(task: BuilderTaskItem): NamedTask {
   if (spec.storageStyle) {
     applyStorageFields(entry, task, spec.storageStyle);
   }
+  const dependsOn = parseDependsOn(task.depends_on, taskName, validNames);
+  if (dependsOn !== undefined) entry.depends_on = dependsOn;
+  if (task.ignore_error === true) entry.ignore_error = true;
   return entry;
 }
 
@@ -318,11 +346,12 @@ export function buildJobPayload(
   tasks: readonly BuilderTaskItem[],
   tag: string
 ): { tasks: NamedTaskMap; tag?: string } {
+  const resolvedNames = tasks.map((task, i) => task.name.trim() || `task-${i + 1}`);
+  const validNames = new Set(resolvedNames);
   const map: NamedTaskMap = {};
   for (let i = 0; i < tasks.length; i++) {
-    const task = tasks[i];
-    const name = task.name.trim() || `task-${i + 1}`;
-    map[name] = buildNamedTaskEntry(task);
+    const name = resolvedNames[i];
+    map[name] = buildNamedTaskEntry(tasks[i], name, validNames);
   }
   return {
     tasks: map,
@@ -330,7 +359,7 @@ export function buildJobPayload(
   };
 }
 
-export type BuilderSnippetLanguage = 'curl' | 'typescript' | 'python' | 'cli';
+export type BuilderSnippetLanguage = 'curl' | 'typescript' | 'python' | ExtendedSdkSnippetLanguage | 'cli';
 
 function escapeSingleQuotedShell(value: string): string {
   return value.replaceAll("'", String.raw`'\''`);
@@ -389,6 +418,16 @@ export function buildJobSnippet(
       `finished = client.wait_for_job(res.json()["jobId"])`,
       `print(finished)`,
     ].join('\n');
+  }
+
+  if (
+    language === 'go' ||
+    language === 'php' ||
+    language === 'java' ||
+    language === 'ruby' ||
+    language === 'dotnet'
+  ) {
+    return buildExtendedSdkSnippet(language, payload, cleanOrigin);
   }
 
   return [

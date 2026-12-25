@@ -27,7 +27,18 @@ import {
 
 type OutputTab = 'json' | BuilderSnippetLanguage;
 
-const OUTPUT_TABS: readonly OutputTab[] = ['json', 'curl', 'typescript', 'python', 'cli'];
+const OUTPUT_TABS: readonly OutputTab[] = [
+  'json',
+  'curl',
+  'typescript',
+  'python',
+  'go',
+  'php',
+  'java',
+  'ruby',
+  'dotnet',
+  'cli',
+];
 
 interface JobRunState {
   phase: 'idle' | 'submitting' | 'polling' | 'completed' | 'failed' | 'unauthenticated';
@@ -313,6 +324,11 @@ export default function JobBuilderPageView() {
     curl: null,
     typescript: null,
     python: null,
+    go: null,
+    php: null,
+    java: null,
+    ruby: null,
+    dotnet: null,
     cli: null,
   });
 
@@ -471,7 +487,9 @@ export default function JobBuilderPageView() {
     if (next) {
       event.preventDefault();
       setActiveTab(next);
-      tabRefs.current[next]?.focus();
+      const nextEl = tabRefs.current[next];
+      nextEl?.focus();
+      nextEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }
   };
 

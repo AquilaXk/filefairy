@@ -122,9 +122,19 @@
       "scopeColumn": "Permiso",
       "allowsColumn": "Permite",
       "scopeAllows": {
-        "convert:write": "Convertir archivos, subir archivos y crear o cancelar trabajos.",
+        "convert:write": "Convertir archivos, subir archivos y crear, cancelar o reintentar trabajos.",
         "convert:read": "Consultar y listar trabajos, leer los idiomas de OCR y el desplazamiento de una subida.",
-        "storage:download": "Descargar los resultados de las conversiones creadas con esa clave."
+        "storage:download": "Descargar los resultados de las conversiones creadas con esa clave.",
+        "credentials:read": "Listar referencias de credenciales de almacenamiento e inspeccionar depósitos remotos.",
+        "credentials:write": "Crear y eliminar credenciales de almacenamiento guardadas.",
+        "webhooks:read": "Listar suscripciones de webhooks y registros de entrega.",
+        "webhooks:write": "Crear, actualizar, probar y eliminar suscripciones de webhooks, y rotar secretos.",
+        "presets:read": "Listar y consultar ajustes predefinidos de conversión.",
+        "presets:write": "Crear, actualizar y eliminar ajustes predefinidos de conversión.",
+        "signed_urls:read": "Listar y consultar bases de URL firmadas.",
+        "signed_urls:write": "Crear y eliminar bases de URL firmadas.",
+        "watched_sources:read": "Listar y consultar orígenes de almacenamiento supervisados.",
+        "watched_sources:write": "Crear, actualizar, sondear y eliminar orígenes de almacenamiento supervisados."
       },
       "errors1": "Una solicitud rechazada o fallida devuelve un estado 400 o superior con un cuerpo de detalles del problema (RFC 9457) de tipo <code>application/problem+json</code>:",
       "problemFields": {
@@ -267,6 +277,14 @@
       "retry-a-job": {
         "title": "Reintentar un trabajo",
         "lead": "Inicia un trabajo nuevo con la entrada y las opciones de un trabajo fallido y devuelve el id del trabajo nuevo."
+      },
+      "cancel-a-job-node": {
+        "title": "Cancelar un nodo de trabajo",
+        "lead": "Cancela un nodo pendiente, en espera o en ejecución dentro de un trabajo de grafo activo; omite solo sus descendientes de datos mientras las demás ramas continúan."
+      },
+      "retry-a-job-node": {
+        "title": "Reintentar un nodo de trabajo",
+        "lead": "Vuelve a poner en cola un nodo fallido o cancelado dentro de un trabajo de grafo activo y restaura los descendientes omitidos."
       },
       "create-a-preset": {
         "title": "Crear un preajuste",
@@ -439,6 +457,10 @@
       "list-formats": {
         "title": "Listar formatos",
         "lead": "Lista cada formato con su categoría y los formatos de destino disponibles."
+      },
+      "list-operations": {
+        "title": "Listar operaciones",
+        "lead": "Lista cada operación DAG admitida con su nombre público de tarea, categoría, disponibilidad actual y reglas de créditos."
       },
       "list-ocr-languages": {
         "title": "Listar idiomas de OCR",
@@ -657,10 +679,28 @@
       "name": "Nombre de la clave",
       "namePlaceholder": "Backend de producción",
       "scopesLegend": "Permisos",
+      "scopeGroups": {
+        "core": "Conversiones principales",
+        "credentials": "Credenciales de almacenamiento",
+        "webhooks": "Webhooks",
+        "presets": "Ajustes predefinidos",
+        "signedUrls": "URL firmadas",
+        "watchedSources": "Orígenes supervisados"
+      },
       "scopes": {
         "convertWrite": "{scope} (subir y convertir)",
         "convertRead": "{scope} (estado de trabajos)",
-        "storageDownload": "{scope} (descargar resultados)"
+        "storageDownload": "{scope} (descargar resultados)",
+        "credentialsRead": "{scope} (listar credenciales)",
+        "credentialsWrite": "{scope} (gestionar credenciales)",
+        "webhooksRead": "{scope} (listar webhooks)",
+        "webhooksWrite": "{scope} (gestionar webhooks)",
+        "presetsRead": "{scope} (listar ajustes)",
+        "presetsWrite": "{scope} (gestionar ajustes)",
+        "signedUrlsRead": "{scope} (listar URL firmadas)",
+        "signedUrlsWrite": "{scope} (gestionar URL firmadas)",
+        "watchedSourcesRead": "{scope} (listar orígenes supervisados)",
+        "watchedSourcesWrite": "{scope} (gestionar orígenes supervisados)"
       },
       "scopesRequired": "Selecciona al menos un permiso para generar una clave.",
       "expiry": "Caducidad de la clave",
@@ -1834,6 +1874,11 @@
       "curl": "cURL",
       "typescript": "TypeScript SDK",
       "python": "Python SDK",
+      "go": "Go SDK",
+      "php": "PHP SDK",
+      "java": "Java SDK",
+      "ruby": "Ruby SDK",
+      "dotnet": ".NET SDK",
       "cli": "CLI"
     },
     "copy": "Copiar",
@@ -1874,7 +1919,9 @@
       "prefixLabel": "Prefijo (opcional)",
       "directoryLabel": "Directorio (opcional)",
       "optionsJsonLabel": "Opciones de tarea JSON (opcional)",
-      "optionsJsonPlaceholder": "p. ej., {sample}"
+      "optionsJsonPlaceholder": "p. ej., {sample}",
+      "ignoreErrorLabel": "Ignorar error (continuar otras ramas)",
+      "dependsOnLabel": "Esperar tareas:"
     },
     "run": {
       "button": "Ejecutar trabajo",

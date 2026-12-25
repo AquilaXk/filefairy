@@ -373,6 +373,77 @@ function TaskCardHeader({
   );
 }
 
+function TaskCardDagControls({
+  baseId,
+  task,
+  availableDependsOn,
+  onChange,
+  t,
+}: Readonly<{
+  baseId: string;
+  task: BuilderTaskItem;
+  availableDependsOn: readonly string[];
+  onChange: (patch: Partial<BuilderTaskItem>) => void;
+  t: TaskCardT;
+}>) {
+  const selectedDeps = task.depends_on ?? [];
+  const selfName = task.name.trim();
+  const uniqueDependsOn = Array.from(new Set(availableDependsOn)).filter((name) => name && name !== selfName);
+  const toggleDep = (depName: string, checked: boolean) => {
+    if (checked) {
+      onChange({ depends_on: selectedDeps.includes(depName) ? selectedDeps : [...selectedDeps, depName] });
+      return;
+    }
+    onChange({ depends_on: selectedDeps.filter((item) => item !== depName) });
+  };
+
+  return (
+    <div className="border-t border-rule/70 pt-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5">
+      <label
+        htmlFor={`${baseId}-ignore-error`}
+        className="min-h-[44px] md:min-h-[32px] inline-flex items-center gap-2 text-xs text-ink-2 cursor-pointer select-none"
+      >
+        <input
+          id={`${baseId}-ignore-error`}
+          type="checkbox"
+          checked={Boolean(task.ignore_error)}
+          onChange={(event) => onChange({ ignore_error: event.target.checked })}
+          className="size-4 shrink-0 cursor-pointer"
+        />
+        <span>{t('ignoreErrorLabel')}</span>
+      </label>
+
+      {uniqueDependsOn.length > 0 && (
+        <fieldset className="border-0 p-0 m-0 min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <legend className="sr-only">{t('dependsOnLabel')}</legend>
+          <span aria-hidden="true" className="text-xs font-medium text-ink-3 shrink-0">
+            {t('dependsOnLabel')}
+          </span>
+          {uniqueDependsOn.map((depName) => {
+            const depId = `${baseId}-dep-${depName}`;
+            return (
+              <label
+                key={depName}
+                htmlFor={depId}
+                className="min-h-[44px] md:min-h-[32px] inline-flex items-center gap-1.5 text-xs font-mono text-ink-2 cursor-pointer select-none"
+              >
+                <input
+                  id={depId}
+                  type="checkbox"
+                  checked={selectedDeps.includes(depName)}
+                  onChange={(event) => toggleDep(depName, event.target.checked)}
+                  className="size-4 shrink-0 cursor-pointer"
+                />
+                <span className="break-all">{depName}</span>
+              </label>
+            );
+          })}
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
 export function JobBuilderTaskCard({
   task,
   index,
@@ -536,6 +607,14 @@ export function JobBuilderTaskCard({
             t={t}
           />
         </div>
+
+        <TaskCardDagControls
+          baseId={baseId}
+          task={task}
+          availableDependsOn={availableInputs}
+          onChange={onChange}
+          t={t}
+        />
       </div>
     </div>
   );

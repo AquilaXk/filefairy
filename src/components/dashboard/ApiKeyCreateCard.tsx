@@ -4,18 +4,12 @@ import { Check, Copy, Key, Loader2 } from 'lucide-react';
 import type { ApiKeyScope } from '@/lib/api-keys/types';
 import { Link } from '@/i18n/navigation';
 import { LEGAL_DOCUMENTS } from '@/lib/legal/documents';
+import { ApiKeyScopeGroups } from './ApiKeyScopeGroups';
 import {
   isKeyExpiryOption,
   KEY_EXPIRY_OPTIONS,
   type KeyExpiryOption,
 } from './dashboard-types';
-
-/** The scopes a new key can hold; each one's description is `dashboard.keys.scopes.<key>` in the messages. */
-const RBAC_SCOPE_ITEMS: ReadonlyArray<{ id: ApiKeyScope; key: 'convertWrite' | 'convertRead' | 'storageDownload' }> = [
-  { id: 'convert:write', key: 'convertWrite' },
-  { id: 'convert:read', key: 'convertRead' },
-  { id: 'storage:download', key: 'storageDownload' },
-];
 
 export function GeneratedSecretBanner({
   secret,
@@ -135,61 +129,29 @@ export function CreateApiKeyForm({
     <div className="mb-6 p-5 rounded-md border border-rule">
       <h3 className="text-sm font-semibold text-ink mb-4">{t('createHeading')}</h3>
       <form onSubmit={onSubmit} className="space-y-4">
-        <div>
-          <label
-            htmlFor="new-key-name-input"
-            className="block text-xs font-medium text-ink-2 mb-1.5"
-          >
-            {t('name')}
-          </label>
-          <input
-            id="new-key-name-input"
-            type="text"
-            required
-            placeholder={t('namePlaceholder')}
-            value={newKeyName}
-            onChange={(e) => onNameChange(e.target.value)}
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-sm border border-rule-strong bg-surface/80 text-base text-ink"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <fieldset className="border-0 p-0 m-0 min-w-0">
-            <legend className="block text-xs font-medium text-ink-2 mb-2">
-              {t('scopesLegend')}
-            </legend>
-            <div className="space-y-1.5">
-              {RBAC_SCOPE_ITEMS.map((scopeItem) => {
-                const checkboxId = `scope-checkbox-${scopeItem.id.replace(':', '-')}`;
-                return (
-                  <label
-                    key={scopeItem.id}
-                    htmlFor={checkboxId}
-                    className="min-h-[44px] sm:min-h-[36px] flex items-center gap-2.5 text-xs cursor-pointer select-none text-ink"
-                  >
-                    <input
-                      id={checkboxId}
-                      type="checkbox"
-                      checked={selectedScopes.includes(scopeItem.id)}
-                      onChange={(e) => onToggleScope(scopeItem.id, e.target.checked)}
-                      className="w-4 h-4 rounded-md text-base text-accent-ink"
-                    />
-                    <span className="font-mono">{t(`scopes.${scopeItem.key}`, { scope: scopeItem.id })}</span>
-                  </label>
-                );
-              })}
-            </div>
-            {selectedScopes.length === 0 && (
-              <p role="alert" className="text-xs font-medium text-danger mt-1.5">
-                {t('scopesRequired')}
-              </p>
-            )}
-          </fieldset>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+          <div>
+            <label
+              htmlFor="new-key-name-input"
+              className="block text-xs font-medium text-ink-2 mb-1.5"
+            >
+              {t('name')}
+            </label>
+            <input
+              id="new-key-name-input"
+              type="text"
+              required
+              placeholder={t('namePlaceholder')}
+              value={newKeyName}
+              onChange={(e) => onNameChange(e.target.value)}
+              className="w-full min-h-[44px] px-3.5 py-2 rounded-sm border border-rule-strong bg-surface/80 text-base text-ink"
+            />
+          </div>
 
           <div>
             <label
               htmlFor="key-expiry-select"
-              className="block text-xs font-semibold text-ink-2 mb-1.5"
+              className="block text-xs font-medium text-ink-2 mb-1.5"
             >
               {t('expiry')}
             </label>
@@ -209,11 +171,20 @@ export function CreateApiKeyForm({
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-ink-3 mt-2">
+            <p className="text-[11px] text-ink-3 mt-1.5">
               {t.rich('expiryNote', { code: (chunks) => <code>{chunks}</code> })}
             </p>
           </div>
         </div>
+
+        <ApiKeyScopeGroups
+          idPrefix="scope-checkbox"
+          legend={t('scopesLegend')}
+          legendClassName="block text-xs font-medium text-ink-2 mb-2"
+          selectedScopes={selectedScopes}
+          requiredMessage={t('scopesRequired')}
+          onToggleScope={onToggleScope}
+        />
 
         <div className="flex items-start gap-3 min-h-[44px] py-1">
           <input

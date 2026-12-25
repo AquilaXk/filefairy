@@ -32,6 +32,8 @@ export const API_DOC_TOPICS = [
       { anchor: 'cancel-a-job', method: 'delete', path: '/api/v1/jobs/{id}' },
       { anchor: 'wait-for-a-job', method: 'get', path: '/api/v1/jobs/{id}/wait' },
       { anchor: 'retry-a-job', method: 'post', path: '/api/v1/jobs/{id}/retry' },
+      { anchor: 'cancel-a-job-node', method: 'post', path: '/api/v1/jobs/{id}/nodes/{nodeId}/cancel' },
+      { anchor: 'retry-a-job-node', method: 'post', path: '/api/v1/jobs/{id}/nodes/{nodeId}/retry' },
     ],
   },
   {
@@ -125,7 +127,10 @@ export const API_DOC_TOPICS = [
   {
     slug: 'formats',
     group: 'reference',
-    operations: [{ anchor: 'list-formats', method: 'get', path: '/api/formats' }],
+    operations: [
+      { anchor: 'list-formats', method: 'get', path: '/api/formats' },
+      { anchor: 'list-operations', method: 'get', path: '/api/v1/operations' },
+    ],
   },
   {
     slug: 'ocr-languages',

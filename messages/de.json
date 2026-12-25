@@ -122,9 +122,19 @@
       "scopeColumn": "Berechtigung",
       "allowsColumn": "Erlaubt",
       "scopeAllows": {
-        "convert:write": "Dateien konvertieren, Dateien hochladen sowie Aufträge erstellen und stornieren.",
+        "convert:write": "Dateien konvertieren, Dateien hochladen sowie Aufträge erstellen, stornieren und erneut versuchen.",
         "convert:read": "Aufträge anzeigen und auflisten, OCR-Sprachen abrufen und den Offset eines Uploads lesen.",
-        "storage:download": "Ergebnisse von Konvertierungen herunterladen, die mit diesem Schlüssel erstellt wurden."
+        "storage:download": "Ergebnisse von Konvertierungen herunterladen, die mit diesem Schlüssel erstellt wurden.",
+        "credentials:read": "Gespeicherte Speicher-Zugangsdaten auflisten und entfernte Speicher prüfen.",
+        "credentials:write": "Gespeicherte Speicher-Zugangsdaten erstellen und löschen.",
+        "webhooks:read": "Webhook-Abonnements und Zustellprotokolle auflisten.",
+        "webhooks:write": "Webhook-Abonnements erstellen, ändern, testen, löschen und Geheimnisse rotieren.",
+        "presets:read": "Gespeicherte Konvertierungsvorlagen auflisten und anzeigen.",
+        "presets:write": "Gespeicherte Konvertierungsvorlagen erstellen, ändern und löschen.",
+        "signed_urls:read": "Signierte URL-Vorlagen auflisten und anzeigen.",
+        "signed_urls:write": "Signierte URL-Vorlagen erstellen und löschen.",
+        "watched_sources:read": "Überwachte Speicherquellen auflisten und anzeigen.",
+        "watched_sources:write": "Überwachte Speicherquellen erstellen, ändern, abrufen und löschen."
       },
       "errors1": "Abgelehnte oder fehlgeschlagene Anfragen liefern den Status 400 oder höher mit einem Problem-Details-Body (RFC 9457) vom Typ <code>application/problem+json</code>:",
       "problemFields": {
@@ -267,6 +277,14 @@
       "retry-a-job": {
         "title": "Auftrag erneut versuchen",
         "lead": "Startet aus Eingabe und Optionen eines fehlgeschlagenen Auftrags einen neuen Auftrag und liefert dessen ID."
+      },
+      "cancel-a-job-node": {
+        "title": "Auftragsknoten abbrechen",
+        "lead": "Bricht einen einzelnen wartenden oder laufenden Knoten in einem aktiven Graph-Auftrag ab; überspringt nur seine Daten-Nachfolger, während andere Zweige weiterlaufen."
+      },
+      "retry-a-job-node": {
+        "title": "Auftragsknoten erneut versuchen",
+        "lead": "Reiht einen fehlgeschlagenen oder abgebrochenen Knoten in einem aktiven Graph-Auftrag erneut ein und stellt übersprungene Nachfolger wieder her."
       },
       "create-a-preset": {
         "title": "Vorlage erstellen",
@@ -439,6 +457,10 @@
       "list-formats": {
         "title": "Formate auflisten",
         "lead": "Listet jedes Format mit seiner Kategorie und allen verfügbaren Zielformaten auf."
+      },
+      "list-operations": {
+        "title": "Operationen auflisten",
+        "lead": "Listet alle unterstützten DAG-Operationen mit öffentlichem Aufgabennamen, Kategorie, aktueller Verfügbarkeit und Credit-Regeln auf."
       },
       "list-ocr-languages": {
         "title": "OCR-Sprachen auflisten",
@@ -657,10 +679,28 @@
       "name": "Schlüsselname",
       "namePlaceholder": "Produktions-Backend",
       "scopesLegend": "Berechtigungen",
+      "scopeGroups": {
+        "core": "Kernkonvertierung",
+        "credentials": "Speicher-Zugangsdaten",
+        "webhooks": "Webhooks",
+        "presets": "Vorlagen",
+        "signedUrls": "Signierte URLs",
+        "watchedSources": "Überwachte Quellen"
+      },
       "scopes": {
         "convertWrite": "{scope} (Hochladen und Konvertieren)",
         "convertRead": "{scope} (Auftragsstatus)",
-        "storageDownload": "{scope} (Ergebnisse herunterladen)"
+        "storageDownload": "{scope} (Ergebnisse herunterladen)",
+        "credentialsRead": "{scope} (Zugangsdaten auflisten)",
+        "credentialsWrite": "{scope} (Zugangsdaten verwalten)",
+        "webhooksRead": "{scope} (Webhooks auflisten)",
+        "webhooksWrite": "{scope} (Webhooks verwalten)",
+        "presetsRead": "{scope} (Vorlagen auflisten)",
+        "presetsWrite": "{scope} (Vorlagen verwalten)",
+        "signedUrlsRead": "{scope} (Signierte URLs auflisten)",
+        "signedUrlsWrite": "{scope} (Signierte URLs verwalten)",
+        "watchedSourcesRead": "{scope} (Überwachte Quellen auflisten)",
+        "watchedSourcesWrite": "{scope} (Überwachte Quellen verwalten)"
       },
       "scopesRequired": "Wähle mindestens eine Berechtigung, um einen Schlüssel zu erstellen.",
       "expiry": "Ablaufzeit",
@@ -1834,6 +1874,11 @@
       "curl": "cURL",
       "typescript": "TypeScript SDK",
       "python": "Python SDK",
+      "go": "Go SDK",
+      "php": "PHP SDK",
+      "java": "Java SDK",
+      "ruby": "Ruby SDK",
+      "dotnet": ".NET SDK",
       "cli": "CLI"
     },
     "copy": "Kopieren",
@@ -1874,7 +1919,9 @@
       "prefixLabel": "Präfix (optional)",
       "directoryLabel": "Verzeichnis (optional)",
       "optionsJsonLabel": "Aufgabenoptionen als JSON (optional)",
-      "optionsJsonPlaceholder": "z. B. {sample}"
+      "optionsJsonPlaceholder": "z. B. {sample}",
+      "ignoreErrorLabel": "Fehler ignorieren (andere Zweige fortsetzen)",
+      "dependsOnLabel": "Warten auf Aufgaben:"
     },
     "run": {
       "button": "Auftrag starten",

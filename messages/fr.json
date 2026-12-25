@@ -122,9 +122,19 @@
       "scopeColumn": "Portée",
       "allowsColumn": "Autorise",
       "scopeAllows": {
-        "convert:write": "Convertir des fichiers, envoyer des fichiers, créer et annuler des tâches.",
+        "convert:write": "Convertir des fichiers, envoyer des fichiers, créer, annuler et relancer des tâches.",
         "convert:read": "Afficher et lister les tâches, lire les langues OCR et le décalage d'un envoi.",
-        "storage:download": "Télécharger les résultats des conversions créées avec cette clé."
+        "storage:download": "Télécharger les résultats des conversions créées avec cette clé.",
+        "credentials:read": "Lister les identifiants de stockage enregistrés et parcourir les emplacements distants.",
+        "credentials:write": "Créer et supprimer des identifiants de stockage enregistrés.",
+        "webhooks:read": "Lister les abonnements webhook et les journaux d'envoi.",
+        "webhooks:write": "Créer, modifier, tester et supprimer des abonnements webhook, et renouveler leurs secrets.",
+        "presets:read": "Lister et consulter les préréglages de conversion enregistrés.",
+        "presets:write": "Créer, modifier et supprimer des préréglages de conversion.",
+        "signed_urls:read": "Lister et consulter les bases d'URL signées.",
+        "signed_urls:write": "Créer et supprimer des bases d'URL signées.",
+        "watched_sources:read": "Lister et consulter les sources de stockage surveillées.",
+        "watched_sources:write": "Créer, modifier, sonder et supprimer les sources de stockage surveillées."
       },
       "errors1": "Une requête refusée ou en échec renvoie un statut 400 ou supérieur accompagné d'un corps de détails de problème (RFC 9457) de type <code>application/problem+json</code> :",
       "problemFields": {
@@ -267,6 +277,14 @@
       "retry-a-job": {
         "title": "Relancer une tâche",
         "lead": "Démarre une nouvelle tâche à partir de l'entrée et des options d'une tâche en échec et renvoie son identifiant."
+      },
+      "cancel-a-job-node": {
+        "title": "Annuler une étape de tâche",
+        "lead": "Annule une étape en attente ou en cours dans une tâche graphe active ; ignore uniquement ses descendants de données tandis que les autres branches continuent."
+      },
+      "retry-a-job-node": {
+        "title": "Relancer une étape de tâche",
+        "lead": "Replace en file d'attente une étape en échec ou annulée dans une tâche graphe active et restaure ses descendants ignorés."
       },
       "create-a-preset": {
         "title": "Créer un préréglage",
@@ -439,6 +457,10 @@
       "list-formats": {
         "title": "Lister les formats",
         "lead": "Liste chaque format avec sa catégorie et les formats de sortie disponibles."
+      },
+      "list-operations": {
+        "title": "Lister les opérations",
+        "lead": "Liste chaque opération DAG prise en charge avec son nom public, sa catégorie, sa disponibilité actuelle et ses règles de crédits."
       },
       "list-ocr-languages": {
         "title": "Lister les langues OCR",
@@ -657,10 +679,28 @@
       "name": "Nom de la clé",
       "namePlaceholder": "Backend de production",
       "scopesLegend": "Portées",
+      "scopeGroups": {
+        "core": "Conversions de base",
+        "credentials": "Identifiants de stockage",
+        "webhooks": "Webhooks",
+        "presets": "Préréglages",
+        "signedUrls": "URL signées",
+        "watchedSources": "Sources surveillées"
+      },
       "scopes": {
         "convertWrite": "{scope} (envoyer et convertir)",
         "convertRead": "{scope} (statut des tâches)",
-        "storageDownload": "{scope} (télécharger les résultats)"
+        "storageDownload": "{scope} (télécharger les résultats)",
+        "credentialsRead": "{scope} (lister les identifiants)",
+        "credentialsWrite": "{scope} (gérer les identifiants)",
+        "webhooksRead": "{scope} (lister les webhooks)",
+        "webhooksWrite": "{scope} (gérer les webhooks)",
+        "presetsRead": "{scope} (lister les préréglages)",
+        "presetsWrite": "{scope} (gérer les préréglages)",
+        "signedUrlsRead": "{scope} (lister les URL signées)",
+        "signedUrlsWrite": "{scope} (gérer les URL signées)",
+        "watchedSourcesRead": "{scope} (lister les sources surveillées)",
+        "watchedSourcesWrite": "{scope} (gérer les sources surveillées)"
       },
       "scopesRequired": "Sélectionnez au moins une portée pour générer une clé.",
       "expiry": "Expiration de la clé",
@@ -1834,6 +1874,11 @@
       "curl": "cURL",
       "typescript": "TypeScript SDK",
       "python": "Python SDK",
+      "go": "Go SDK",
+      "php": "PHP SDK",
+      "java": "Java SDK",
+      "ruby": "Ruby SDK",
+      "dotnet": ".NET SDK",
       "cli": "CLI"
     },
     "copy": "Copier",
@@ -1874,7 +1919,9 @@
       "prefixLabel": "Préfixe (optionnel)",
       "directoryLabel": "Répertoire (optionnel)",
       "optionsJsonLabel": "Options de tâche JSON (optionnel)",
-      "optionsJsonPlaceholder": "ex. {sample}"
+      "optionsJsonPlaceholder": "ex. {sample}",
+      "ignoreErrorLabel": "Ignorer l'erreur (continuer les autres branches)",
+      "dependsOnLabel": "Attendre les tâches :"
     },
     "run": {
       "button": "Exécuter la tâche",
