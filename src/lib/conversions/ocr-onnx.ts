@@ -600,6 +600,82 @@ function enclosing(points: [number, number][]): { x: number; y: number; width: n
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
+const RTL_SCRIPT_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+const LTR_RUN_CHAR = /[0-9A-Za-z\u0660-\u0669\u06F0-\u06F9]/;
+const LTR_INNER_PUNCT = /[.,:/-]/;
+
+/** Whether `recognizer` emits RTL script tokens in visual left-to-right order (PaddleOCR `pred_reverse`). */
+export function onnxRecognizerIsRtl(recognizer: OnnxRecognizer): boolean {
+  return recognizer === 'arabic';
+}
+
+/**
+ * Reverses a visual left-to-right token emitted by an RTL CTC recognizer into logical RTL order,
+ * keeping contiguous Latin/digit runs (`0-9`, `A-Z`, `a-z`, Arabic-Indic digits, and internal numeric punctuation)
+ * in forward LTR order. Follows PaddleOCR `CTCLabelDecode.pred_reverse` (Apache-2.0).
+ */
+export function normalizeVisualRtlWord(token: string): string {
+  const chars = [...token];
+  const units: string[] = [];
+  for (let i = 0; i < chars.length; ) {
+    if (LTR_RUN_CHAR.test(chars[i])) {
+      let end = i + 1;
+      while (end < chars.length) {
+        if (LTR_RUN_CHAR.test(chars[end])) {
+          end++;
+        } else if (LTR_INNER_PUNCT.test(chars[end]) && end + 1 < chars.length && LTR_RUN_CHAR.test(chars[end + 1])) {
+          end += 2;
+        } else {
+          break;
+        }
+      }
+      units.push(chars.slice(i, end).join(''));
+      i = end;
+    } else {
+      units.push(chars[i]);
+      i++;
+    }
+  }
+  return units.reverse().join('');
+}
+
+/**
+ * Converts a line block emitted in visual left-to-right order by an RTL recognizer into logical RTL order:
+ * each word keeps its visual `bbox`, its characters are reversed with LTR/digit runs preserved, `words` is
+ * reversed so `words[0]` is the rightmost (first logical) word, and `text` is joined in logical order.
+ * Purely LTR lines (containing no RTL code points) are returned unchanged.
+ */
+export function normalizeVisualRtlLineBlock(block: OcrLineBlock): OcrLineBlock {
+  if (!RTL_SCRIPT_CHAR.test(block.text)) return block;
+  const words: OcrWord[] = block.words
+    .map((word) => ({ ...word, text: normalizeVisualRtlWord(word.text) }))
+    .reverse();
+  return {
+    ...block,
+    text: words.map((w) => w.text).join(' '),
+    words,
+  };
+}
+
+function joinRowLineBlocks(parts: readonly OcrLineBlock[], isRtlRecognizer: boolean): OcrLineBlock {
+  if (parts.length === 1) return parts[0];
+  const logicalParts =
+    isRtlRecognizer && parts.some((p) => RTL_SCRIPT_CHAR.test(p.text))
+      ? parts.slice().reverse()
+      : parts;
+  return {
+    ...parts[0],
+    text: logicalParts.map((p) => p.text).join(' '),
+    words: logicalParts.flatMap((p) => p.words),
+    bbox: unionBox(parts.map((p) => p.bbox)),
+    baseline: {
+      ...(parts[0].baseline as NonNullable<OcrLineBlock['baseline']>),
+      x1: (parts[parts.length - 1].baseline as NonNullable<OcrLineBlock['baseline']>).x1,
+      y1: (parts[parts.length - 1].baseline as NonNullable<OcrLineBlock['baseline']>).y1,
+    },
+  };
+}
+
 /**
  * Builds the line block of one recognized box: words with their own boxes, the baseline along the box's lower edge. `box` is the strip the
  * line was read from, which `widenLineEnds` made longer than the detector's box; the line's own box, baseline and row height are those of
@@ -854,7 +930,9 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   if (!modelDir) throw new OcrEngineUnavailableError('The ONNX OCR engine needs a model directory.');
   const { signal } = options;
   const { rgb, width, height } = input;
-  const models = await loadModels(modelDir, options.threads ?? availableCpus(), options.runtime, options.recognizer);
+  const recognizerKind: OnnxRecognizer = options.recognizer ?? 'kor';
+  const models = await loadModels(modelDir, options.threads ?? availableCpus(), options.runtime, recognizerKind);
+  const isRtlRecognizer = onnxRecognizerIsRtl(recognizerKind);
   const { ort } = models;
   const { session: recognizerSession, characters: alphabet } = models.recognizer;
 
@@ -915,20 +993,13 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   const rows = setInColumns(boxes, width) ? items.map((item) => [item]) : groupRows(items);
   for (const row of rows) {
     const parts = row
-      .map((item) => buildLineBlock(reads[item.index], lines.get(item.index) as DecodedLine, width, height, item.box))
+      .map((item) => {
+        const block = buildLineBlock(reads[item.index], lines.get(item.index) as DecodedLine, width, height, item.box);
+        return block && isRtlRecognizer ? normalizeVisualRtlLineBlock(block) : block;
+      })
       .filter((block): block is OcrLineBlock => block !== null);
     if (parts.length === 0) continue;
-    lineBlocks.push(
-      parts.length === 1
-        ? parts[0]
-        : {
-            ...parts[0],
-            text: parts.map((p) => p.text).join(' '),
-            words: parts.flatMap((p) => p.words),
-            bbox: unionBox(parts.map((p) => p.bbox)),
-            baseline: { ...(parts[0].baseline as NonNullable<OcrLineBlock['baseline']>), x1: (parts[parts.length - 1].baseline as NonNullable<OcrLineBlock['baseline']>).x1, y1: (parts[parts.length - 1].baseline as NonNullable<OcrLineBlock['baseline']>).y1 },
-          }
-    );
+    lineBlocks.push(joinRowLineBlocks(parts, isRtlRecognizer));
   }
   const ordered = sortLineBlocksTopological(lineBlocks, width, height);
   const words = ordered.flatMap((b) => b.words);

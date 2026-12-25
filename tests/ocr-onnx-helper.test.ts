@@ -28,6 +28,7 @@ import {
 import {
   koreanOnnxLanguages,
   onnxPrimaryRecognizer,
+  onnxRecognizerIsRtl,
   onnxRecognizerRecoverSpaces,
   onnxSecondReadingRecognizer,
 } from '../src/lib/conversions/ocr-onnx-route';
@@ -167,6 +168,8 @@ describe('where the ONNX engine is used', () => {
     expect(onnxPrimaryRecognizer(['kor', 'jpn'])).toBeNull();
     expect(onnxRecognizerRecoverSpaces('cjk')).toBe(false);
     expect(onnxRecognizerRecoverSpaces('kor')).toBe(true);
+    expect(onnxRecognizerIsRtl('arabic')).toBe(true);
+    expect(onnxRecognizerIsRtl('kor')).toBe(false);
   });
 
   it('asks for the files of the recognizer it needs: English is missing where Korean is present', () => {

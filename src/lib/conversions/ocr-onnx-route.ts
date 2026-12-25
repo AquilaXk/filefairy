@@ -74,6 +74,8 @@ export function onnxPrimaryRecognizer(traineddata: readonly string[]): OnnxRecog
   return null;
 }
 
+export { onnxRecognizerIsRtl } from './ocr-onnx';
+
 /** Whether gap-based space recovery should run for `recognizer` (off for Chinese/Japanese scripts written without spaces). */
 export function onnxRecognizerRecoverSpaces(recognizer: OnnxRecognizer): boolean {
   return recognizer !== 'cjk';

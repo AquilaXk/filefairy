@@ -11,9 +11,12 @@ import {
   extractTextBoxes,
   groupRows,
   minAreaBox,
+  normalizeVisualRtlLineBlock,
+  normalizeVisualRtlWord,
   ONNX_OCR_MODEL_DIR_ENV,
   ONNX_RECOGNIZER_FILES,
   onnxOcrAvailable,
+  onnxRecognizerIsRtl,
   planDetectorSize,
   recoverSpaces,
   setInColumns,
@@ -27,6 +30,9 @@ import {
   type RotatedBox,
 } from '../src/lib/conversions/ocr-onnx';
 import { prepareOnnxInput, recognizePageOnnx } from '../src/lib/conversions/ocr-onnx-input';
+import { createLosslessSandwichPdfFromImage } from '../src/lib/conversions/ocr-pdf-combiner';
+import { placeWords } from '../src/lib/conversions/ocr-text-layer';
+import { extractTextFromPdf } from '../src/lib/conversions/document';
 import { OcrEngineUnavailableError } from '../src/lib/types';
 
 function rotatedRectPoints(cx: number, cy: number, width: number, height: number, angle: number): [number, number][] {
@@ -631,6 +637,165 @@ describe('ONNX dark-mode polarity, transparent light ink, vertical crop rotation
     // Left side of strip (u = 10) samples the dark top marker (-1); right side (u = 340) samples white bottom (+1).
     expect(crop.data[24 * crop.width + 10]).toBeLessThan(-0.5);
     expect(crop.data[24 * crop.width + 340]).toBeGreaterThan(0.5);
+  });
+});
+
+describe('ONNX Arabic RTL visual-to-logical normalization (pred_reverse)', () => {
+  function decodedVisualLine(text: string): { text: string; confidence: number; steps: number; chars: { char: string; step: number; probability: number }[] } {
+    const chars = [...text];
+    const stepPitch = 4;
+    return {
+      text,
+      confidence: 0.96,
+      steps: Math.max(10, (chars.length + 2) * stepPitch),
+      chars: chars.map((char, index) => ({ char, step: (index + 1) * stepPitch, probability: 0.96 })),
+    };
+  }
+
+  it('flags only the arabic recognizer as visual-RTL', () => {
+    expect(onnxRecognizerIsRtl('arabic')).toBe(true);
+    for (const ltr of ['kor', 'eng', 'cjk', 'latin', 'eslav'] as const) {
+      expect(onnxRecognizerIsRtl(ltr)).toBe(false);
+    }
+  });
+
+  it('normalizes a visual left-to-right Arabic line to logical RTL order with rightmost bbox on words[0]', () => {
+    const box: RotatedBox = { cx: 400, cy: 100, width: 600, height: 40, angle: 0, score: 0.95 };
+    const visual = buildLineBlock(box, decodedVisualLine('فورحلا ىلع ملاعلاب ابحرم'), 1000, 400)!;
+    const logical = normalizeVisualRtlLineBlock(visual);
+
+    expect(logical.text).toBe('مرحبا بالعالم على الحروف');
+    expect(logical.words.map((w) => w.text)).toEqual(['مرحبا', 'بالعالم', 'على', 'الحروف']);
+    // Visual left-to-right word boxes stay pinned to each word's scan coordinates, so words[0] is rightmost.
+    expect(logical.words[0].bbox.x).toBeGreaterThan(logical.words[1].bbox.x);
+    expect(logical.words[1].bbox.x).toBeGreaterThan(logical.words[2].bbox.x);
+    expect(logical.words[2].bbox.x).toBeGreaterThan(logical.words[3].bbox.x);
+  });
+
+  it('keeps contiguous LTR digits and Latin tokens forward inside mixed Arabic lines', () => {
+    const box: RotatedBox = { cx: 400, cy: 100, width: 600, height: 40, angle: 0, score: 0.95 };
+    const visual = buildLineBlock(box, decodedVisualLine('2026 ماع لماشلا ةدوجلا ريرقت'), 1000, 400)!;
+    const logical = normalizeVisualRtlLineBlock(visual);
+
+    expect(logical.text).toBe('تقرير الجودة الشامل عام 2026');
+    expect(logical.words.map((w) => w.text)).toEqual(['تقرير', 'الجودة', 'الشامل', 'عام', '2026']);
+    expect(logical.words[0].bbox.x).toBeGreaterThan(logical.words[4].bbox.x);
+    // Digit word "2026" sits on the far left of the visual line and stays un-reversed.
+    expect(logical.words[4].text).toBe('2026');
+    expect(logical.words[4].bbox.x).toBe(Math.min(...logical.words.map((w) => w.bbox.x)));
+    expect(normalizeVisualRtlWord('3.14')).toBe('3.14');
+    expect(normalizeVisualRtlWord('.ابحرم')).toBe('مرحبا.');
+  });
+
+  it('leaves purely LTR lines untouched under the arabic recognizer', () => {
+    const box: RotatedBox = { cx: 300, cy: 100, width: 400, height: 40, angle: 0, score: 0.95 };
+    const ltrBlock = buildLineBlock(box, decodedVisualLine('Invoice 2026'), 1000, 400)!;
+    const unchanged = normalizeVisualRtlLineBlock(ltrBlock);
+
+    expect(unchanged.text).toBe('Invoice 2026');
+    expect(unchanged.words.map((w) => w.text)).toEqual(['Invoice', '2026']);
+    expect(unchanged.words[0].bbox.x).toBeLessThan(unchanged.words[1].bbox.x);
+  });
+
+  it('produces logical Arabic text in ocr-text-layer and lossless searchable PDF round-trip', async () => {
+    const box: RotatedBox = { cx: 300, cy: 80, width: 500, height: 36, angle: 0, score: 0.95 };
+    const visual = buildLineBlock(box, decodedVisualLine('2026 ماع لماشلا ةدوجلا ريرقت'), 600, 200)!;
+    const logical = normalizeVisualRtlLineBlock(visual);
+
+    const ocrResult = {
+      text: logical.text,
+      confidence: 0.96,
+      wordCount: logical.words.length,
+      lines: [logical.text],
+      lineBlocks: [logical],
+      imageWidth: 600,
+      imageHeight: 200,
+      language: 'ara',
+    };
+    const placed = placeWords(ocrResult, 1, 1, 200);
+    expect(placed[0].text).toBe('تقرير');
+    expect(placed[0].visualText).toBe('ريرقت');
+    expect(placed[0].x).toBeGreaterThan(placed[4].x);
+    expect(placed[4].text).toBe('2026');
+    expect(placed[4].visualText).toBeUndefined();
+
+    const scanPng = await sharp({ create: { width: 600, height: 200, channels: 3, background: '#ffffff' } }).png().toBuffer();
+    const searchablePdf = await createLosslessSandwichPdfFromImage(scanPng, ocrResult);
+    const extracted = await extractTextFromPdf(searchablePdf);
+    for (const word of ['تقرير', 'الجودة', 'الشامل', 'عام', '2026']) {
+      expect(extracted).toContain(word);
+    }
+  });
+
+  it('applies RTL normalization automatically inside recognizePageOnnx for recognizer: arabic', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-onnx-arabic-'));
+    const alphabet = ['ا', 'ب', 'ح', 'ر', 'م', '2', '0', '6', ' '];
+    fs.writeFileSync(path.join(tmpDir, 'det.onnx'), 'stand-in');
+    fs.writeFileSync(path.join(tmpDir, 'rec-arabic.onnx'), 'stand-in');
+    fs.writeFileSync(path.join(tmpDir, 'dict-arabic.txt'), 'ا\nب\nح\nر\nم\n2\n0\n6\n');
+    class Tensor {
+      constructor(
+        readonly type: string,
+        readonly data: Float32Array,
+        readonly dims: number[]
+      ) {}
+    }
+    const arabicRuntime: OnnxRuntime = {
+      Tensor: Tensor as unknown as OnnxRuntime['Tensor'],
+      InferenceSession: {
+        async create(file: string) {
+          const isDet = path.basename(file) === 'det.onnx';
+          return {
+            inputNames: ['x'],
+            async run(feeds: Record<string, { dims: readonly number[] }>) {
+              const dims = feeds.x.dims;
+              if (isDet) {
+                const [, , h, w] = dims;
+                const map = new Float32Array(h * w);
+                for (let y = 20; y < 44; y++) for (let x = 8; x < 120; x++) map[y * w + x] = 0.9;
+                return { out: new Tensor('float32', map, [1, 1, h, w]) };
+              }
+              const [n, , , w] = dims;
+              const steps = Math.max(24, Math.ceil(w / 8));
+              const classes = alphabet.length + 1;
+              const out = new Float32Array(n * steps * classes).fill(0.01);
+              // Visual left-to-right tokens: "2026 ابحرم" -> logical "مرحبا 2026"
+              const emitted = ['2', '0', '2', '6', ' ', 'ا', 'ب', 'ح', 'ر', 'م'];
+              for (let b = 0; b < n; b++) {
+                for (let t = 0; t < steps; t++) out[(b * steps + t) * classes] = 0.95;
+                emitted.forEach((ch, idx) => {
+                  const step = idx * 2 + 1;
+                  const cls = alphabet.indexOf(ch) + 1;
+                  out[(b * steps + step) * classes] = 0.01;
+                  out[(b * steps + step) * classes + cls] = 0.95;
+                });
+              }
+              return { out: new Tensor('float32', out, [n, steps, classes]) };
+            },
+          };
+        },
+      },
+    };
+    try {
+      await releaseOnnxOcr();
+      const page = await sharp({ create: { width: 128, height: 64, channels: 3, background: '#fff' } }).png().toBuffer();
+      const res = await recognizePageOnnx(page, {
+        modelDir: tmpDir,
+        runtime: arabicRuntime,
+        recognizer: 'arabic',
+        language: 'ara',
+        threads: 1,
+        detectorMinSide: 32,
+        detectorMaxSide: 128,
+        recoverSpaces: false,
+      });
+      expect(res.text).toBe('مرحبا 2026');
+      expect(res.lineBlocks![0].words.map((w) => w.text)).toEqual(['مرحبا', '2026']);
+      expect(res.lineBlocks![0].words[0].bbox.x).toBeGreaterThan(res.lineBlocks![0].words[1].bbox.x);
+    } finally {
+      await releaseOnnxOcr();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 
