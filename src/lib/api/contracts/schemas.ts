@@ -1,6 +1,7 @@
 import { GRAPH_OPERATIONS } from '@/lib/jobs/graph-operations';
 import { MAX_OUTPUT_DIMENSION } from '@/lib/conversions/image-limits';
 import { ARCHIVE_COMPRESSION_LEVEL_MAX, ARCHIVE_COMPRESSION_LEVEL_MIN } from '@/lib/conversions/archive-compression-level';
+import { MAX_CUSTOM_FONT_FACES, MAX_CUSTOM_FONT_FILENAME_LENGTH, MAX_CUSTOM_FONT_KEY_LENGTH } from '@/lib/conversions/custom-fonts';
 import { ALLOWED_LIBREOFFICE_FILTERS } from '@/lib/conversions/pdf-export-options';
 
 import { PIPELINE_OPERATIONS } from './enums';
@@ -840,6 +841,25 @@ export const ConversionOptionsSchema = {
       type: 'string',
       enum: [...ALLOWED_LIBREOFFICE_FILTERS],
       description: 'Explicit LibreOffice export filter name.',
+    },
+    customFonts: {
+      type: 'array',
+      maxItems: MAX_CUSTOM_FONT_FACES,
+      items: {
+        oneOf: [
+          { type: 'string', minLength: 1, maxLength: MAX_CUSTOM_FONT_KEY_LENGTH },
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['storageKey'],
+            properties: {
+              storageKey: { type: 'string', minLength: 1, maxLength: MAX_CUSTOM_FONT_KEY_LENGTH },
+              filename: { type: 'string', minLength: 1, maxLength: MAX_CUSTOM_FONT_FILENAME_LENGTH },
+            },
+          },
+        ],
+      },
+      description: `Uploaded custom font bundle references (storage keys for TTF, OTF, or WOFF2 files, at most ${MAX_CUSTOM_FONT_FACES} faces) staged read-only for Office rendering.`,
     },
     losslessImageCompression: {
       type: 'boolean',

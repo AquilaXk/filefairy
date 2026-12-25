@@ -32,6 +32,8 @@ export type {
   ResourceClass,
 } from './format-definition-types';
 
+export type CustomFontRef = string | { storageKey: string; filename?: string };
+
 export interface ConversionOptions {
   // Image options
   quality?: number;
@@ -217,6 +219,8 @@ export interface ConversionOptions {
   pdfStandard?: 'pdfa' | 'pdfa-1b' | 'pdfa-2b' | 'pdfa-3b';
   pdfVersion?: string;
   libreOfficeFilter?: string;
+  /** Uploaded custom font references (storage keys for TTF/OTF/WOFF2, at most 16 faces) staged read-only for Office rendering. */
+  customFonts?: CustomFontRef[];
   losslessImageCompression?: boolean;
   /** Office to PDF: downsample embedded images to this resolution (72-1200). Default: keep them. */
   imageDpi?: number;

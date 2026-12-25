@@ -219,7 +219,7 @@
     },
     {
       "families": ["image", "raw", "vectorize"],
-      "match": "^src/lib/conversions/(bitmap-pipeline|bmp|png-scanlines|picture-file|image[^/]*)\\.ts$"
+      "match": "^src/lib/conversions/(bitmap-pipeline|bmp|png-scanlines|picture-file|image[^/]*|sharp-sandbox[^/]*)\\.ts$"
     },
     {
       "families": ["image", "raw"],
@@ -341,6 +341,10 @@
     {
       "families": ["font"],
       "match": "^src/lib/conversions/font[^/]*\\.ts$"
+    },
+    {
+      "families": ["document", "font"],
+      "match": "^src/lib/conversions/custom-fonts\\.ts$"
     },
     {
       "families": ["data"],

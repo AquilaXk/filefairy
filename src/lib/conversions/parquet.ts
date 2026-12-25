@@ -35,5 +35,5 @@ export { encodeParquet, inferColumnSchemas } from './parquet-writer';
 export type { ColumnCellFormatter, ColumnFormatterFactory, FormattedRowWindow } from './parquet-formatted';
 export { FormattedParquetTable } from './parquet-formatted';
 export type { DecodedParquetColumns, ParquetRecords } from './parquet-table';
-export { decodeParquet, decodeParquetColumns, decodeParquetTable } from './parquet-table';
+export { decodeParquet, decodeParquetColumns, decodeParquetTable, decodeParquetTableAsync } from './parquet-table';
 export type { CellShape } from './parquet-schema';

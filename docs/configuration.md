@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-FileFairy reads 209 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+FileFairy reads 210 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -67,6 +67,7 @@ Generate a secret with `openssl rand -hex 32`.
 | `SANDBOX_HIDE_PROC` | `true` or `false` | `true` | no | web, worker |
 | `SANDBOX_CONFINE_FILES` | `true` or `false` | `true` | no | web, worker |
 | `SANDBOX_LAUNCHER` | one of `auto`, `off` (any case) | `auto` | no | web, worker |
+| `SANDBOX_SHARP_HELPER` | one of `auto`, `on`, `off` (any case) | `auto` | no | web, worker |
 | `HTML_IMAGE_FETCH` | one of `on`, `off` (any case) | `on` | no | web, worker |
 | `TRUSTED_PROXIES` | comma-separated IPv4/IPv6 addresses or CIDR ranges or `none`, at most 256 entries | none | no | web |
 | `TRUSTED_CDN` | one of `cloudflare` (any case) | none | no | web |
@@ -79,6 +80,7 @@ Generate a secret with `openssl rand -hex 32`.
 - `SANDBOX_HIDE_PROC`: Set to `false` to start sandboxed programs without the Landlock ruleset that refuses them the /proc entries (command line, status) of the other runs (on by default; `pid-init --keep-proc`). With `STRICT_SANDBOX=true` the process does not start while this is `false` (as with `SANDBOX_CONFINE_FILES=false` and `SANDBOX_PID_NAMESPACE=false`). The PID namespace stays. A single call can opt out with `sandboxOptions.hideProc: false`.
 - `SANDBOX_CONFINE_FILES`: Set to `false` to start sandboxed programs without the Landlock ruleset that confines their files to the directory of their job (on by default; `pid-init --confine`). Without it a program can read and write every file its user can, such as the stored files of other people. With `STRICT_SANDBOX=true` the process does not start while this is `false` (as with `SANDBOX_PID_NAMESPACE=false`). The PID namespace and the /proc hiding stay.
 - `SANDBOX_LAUNCHER`: Whether sandboxed native tools are started by the persistent low-heap launcher process instead of forked directly from the worker. `auto` (the default) uses the launcher when available and falls back to a direct start; `off` always starts programs directly.
+- `SANDBOX_SHARP_HELPER`: Whether untrusted `sharp` (libvips) metadata and decode/transcode operations run in a secret-free sandboxed child process (`src/lib/conversions/sharp-sandbox-helper.ts`). `auto` (the default) isolates on Linux production containers when `dist/sharp-sandbox-child.js` is built and falls back cleanly in-process in tests and non-Linux development; `on` enables child isolation; `off` always runs `sharp` in-process.
 - `HTML_IMAGE_FETCH`: Whether the public http and https images of an HTML page are fetched and embedded when it is converted to PDF. `on` (the default) fetches them in a separate, credential-free child process that needs outbound TCP 80 and 443 to public addresses (see docker/AIRGAP.md for the network policy). `off` for deployments without egress: no image is fetched, and each external image is left out of the PDF with a warning (a request with `requireResources` is refused).
 - `TRUSTED_PROXIES`: Comma-separated IPv4/IPv6 addresses or CIDR ranges of the reverse proxies in front of the server, or `none` for a directly exposed server. Production should declare one of TRUSTED_PROXIES or TRUSTED_CDN; the edge middleware answers API requests with 503 until it does (docs/client-ip-trust.md).
 - `TRUSTED_CDN`: Name of the CDN whose edge ranges are trusted to forward client addresses.

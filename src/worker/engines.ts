@@ -109,6 +109,7 @@ import {
 import { resolveArchiveCompressionLevel } from '../lib/conversions/archive-compression-level';
 import { runWithDirectoryGrowthWatch } from './directory-growth-watch';
 import { LIBREOFFICE_ADDRESS_SPACE_BYTES, LIBREOFFICE_MAX_FILE_SIZE, LIBREOFFICE_MEMORY_LIMIT_MB, LIBREOFFICE_POOL_ENGINE_NAME, LibreOfficePoolManager, LibreOfficePoolTimeoutError, libreOfficeDiskBudgetBytes, officeInputBytes, resolveLibreOfficeFilter, standaloneProfileArguments } from './libreoffice-pool';
+import { CustomFontError, stageCustomFonts, type StagedCustomFonts } from '../lib/conversions/custom-fonts';
 import { BUILT_IN_ENGINE, engineAllowsRoute, type EngineId } from '../lib/conversions/engine-ids';
 import { activeBinaryOverride } from '../lib/runtime/binary-overrides';
 
@@ -196,7 +197,12 @@ async function runHeadlessOffice(
       return await libreOfficePool.convert(input, src, tgt, options, originalFilename);
     } catch (poolErr) {
       rethrowSandboxUnavailable(poolErr);
-      if (options.signal?.aborted || poolErr instanceof SandboxedMemoryLimitError || poolErr instanceof SandboxedTimeoutError) {
+      if (
+        options.signal?.aborted ||
+        poolErr instanceof CustomFontError ||
+        poolErr instanceof SandboxedMemoryLimitError ||
+        poolErr instanceof SandboxedTimeoutError
+      ) {
         throw poolErr;
       }
       if (poolErr instanceof LibreOfficePoolTimeoutError) {
@@ -213,37 +219,57 @@ async function runHeadlessOffice(
 
   try {
     return await withSandboxDir('easyconvert-office-', async (tempDir) => {
-      const { inputPath } = resolveOfficeInputContext(input, src, tempDir);
-      const timeout = sizedStageTimeoutMs(options, officeInputBytes(inputPath), OFFICE_STAGE);
-      const maxBuffer = Math.min(options.maxBufferBytes || 100 * 1024 * 1024, 500 * 1024 * 1024);
-      const diskLimit = libreOfficeDiskBudgetBytes(officeInputBytes(inputPath)), pipeScope = libreOfficeSandboxPipeScope(tempDir);
-      await runWithDirectoryGrowthWatch(
-        { root: tempDir, limits: { maxBytes: diskLimit, maxEntries: ARCHIVE_SECURITY_LIMITS.MAX_FILES }, label: 'LibreOffice', callerSignal: options.signal },
-        (watchSignal) =>
-          launchSandboxedBinary(
-            sofficeBin,
-            ['--headless', '--norestore', '--nofirststartwizard', '--nologo', ...standaloneProfileArguments(tempDir, options, src, inputPath), '--convert-to', filterSpec, '--outdir', tempDir, inputPath],
-            {
-              cwd: tempDir, workDir: tempDir, readDirs: [fs.realpathSync(inputPath), ...pipeScope.readDirs],
-              timeoutMs: timeout, maxBuffer, maxFileSize: LIBREOFFICE_MAX_FILE_SIZE, memoryLimitMb: LIBREOFFICE_MEMORY_LIMIT_MB,
-              rlimits: { asBytes: LIBREOFFICE_ADDRESS_SPACE_BYTES }, env: { HOME: tempDir, SAL_USE_VCLPLUGIN: 'svp', ...pipeScope.env },
-              networkIsolated: true, signal: watchSignal, expectedOutputBytes: 0, autoStart: false,
-            }
-          )
-      );
-      const tempOutputPath = findOfficeOutput(tempDir);
-      if (tempOutputPath === undefined) throw new Error(`LibreOffice execution completed without producing expected output file for target format "${tgt}"`);
-      const vfsPayload = Buffer.isBuffer(input) ? undefined : input;
-      const persistedPath = preserveOutput(tempOutputPath, tgt, options, vfsPayload);
-      return createConversionResult(
-        persistedPath,
-        tgt,
-        baseName,
-        'native-soffice',
-        Date.now() - startTime
-      );
+      let stagedFonts: StagedCustomFonts | null = null;
+      try {
+        if (options.customFonts && options.customFonts.length > 0) {
+          stagedFonts = await stageCustomFonts(options.customFonts, {
+            cacheDir: path.join(tempDir, 'fc-cache'),
+          });
+        }
+        const { inputPath } = resolveOfficeInputContext(input, src, tempDir);
+        const timeout = sizedStageTimeoutMs(options, officeInputBytes(inputPath), OFFICE_STAGE);
+        const maxBuffer = Math.min(options.maxBufferBytes || 100 * 1024 * 1024, 500 * 1024 * 1024);
+        const diskLimit = libreOfficeDiskBudgetBytes(officeInputBytes(inputPath)), pipeScope = libreOfficeSandboxPipeScope(tempDir);
+        await runWithDirectoryGrowthWatch(
+          { root: tempDir, limits: { maxBytes: diskLimit, maxEntries: ARCHIVE_SECURITY_LIMITS.MAX_FILES }, label: 'LibreOffice', callerSignal: options.signal },
+          (watchSignal) =>
+            launchSandboxedBinary(
+              sofficeBin,
+              ['--headless', '--norestore', '--nofirststartwizard', '--nologo', ...standaloneProfileArguments(tempDir, options, src, inputPath), '--convert-to', filterSpec, '--outdir', tempDir, inputPath],
+              {
+                cwd: tempDir, workDir: tempDir,
+                readDirs: [fs.realpathSync(inputPath), ...pipeScope.readDirs, ...(stagedFonts ? [stagedFonts.fontsDir] : [])],
+                timeoutMs: timeout, maxBuffer, maxFileSize: LIBREOFFICE_MAX_FILE_SIZE, memoryLimitMb: LIBREOFFICE_MEMORY_LIMIT_MB,
+                rlimits: { asBytes: LIBREOFFICE_ADDRESS_SPACE_BYTES },
+                env: {
+                  HOME: tempDir,
+                  SAL_USE_VCLPLUGIN: 'svp',
+                  ...pipeScope.env,
+                  ...(stagedFonts ? { FONTCONFIG_FILE: stagedFonts.fontconfigFile } : {}),
+                },
+                networkIsolated: true, signal: watchSignal, expectedOutputBytes: 0, autoStart: false,
+              }
+            )
+        );
+        const tempOutputPath = findOfficeOutput(tempDir);
+        if (tempOutputPath === undefined) throw new Error(`LibreOffice execution completed without producing expected output file for target format "${tgt}"`);
+        const vfsPayload = Buffer.isBuffer(input) ? undefined : input;
+        const persistedPath = preserveOutput(tempOutputPath, tgt, options, vfsPayload);
+        return createConversionResult(
+          persistedPath,
+          tgt,
+          baseName,
+          'native-soffice',
+          Date.now() - startTime
+        );
+      } finally {
+        await stagedFonts?.cleanup().catch(() => undefined);
+      }
     });
   } catch (err) {
+    if (err instanceof CustomFontError) {
+      throw err;
+    }
     if (options.throwOnUnavailable) {
       throw err;
     }

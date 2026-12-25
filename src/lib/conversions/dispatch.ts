@@ -31,6 +31,7 @@ import { checkConversionOutput } from './output-check';
 import { applyPdfPostProcessing, assertPdfPostProcessOptions, normalisePdfADates, verifyPdfA } from './index';
 import { directPdfAExportConformance, pdfaMetadata, resolvePdfAConformance } from './pdf-export-options';
 import { assertConversionOptionsObject } from './options-guard';
+import { assertValidCustomFontRefs } from './custom-fonts';
 import { canConvertPair } from './route-formats';
 import {
   executeWorkerConversion,
@@ -270,6 +271,9 @@ export async function dispatchConversion(
   dispatchOptions?: { keepFileBacked?: boolean }
 ): Promise<WorkerConversionResult> {
   assertConversionOptionsObject(options, targetFormat);
+  if (options.customFonts !== undefined) {
+    assertValidCustomFontRefs(options.customFonts);
+  }
   const declaredSrc = normalizeFormat(sourceFormat);
   const tgt = normalizeFormat(targetFormat);
   assertAdvertised(declaredSrc, tgt, options);

@@ -69,7 +69,13 @@ export const BUNDLE_MANIFEST = {
     groups: ['web', 'worker'],
   },
 
-  // Worker daemon + production operator scripts bundled into `Dockerfile.worker`.
+  // Worker daemon + worker-only sandbox helpers + production operator scripts bundled into `Dockerfile.worker`.
+  'sharp-sandbox-child': {
+    entry: 'src/lib/conversions/sharp-sandbox-child.ts',
+    outfile: 'dist/sharp-sandbox-child.js',
+    metafile: 'dist/sharp-sandbox-child.meta.json',
+    groups: ['worker'],
+  },
   worker: {
     entry: 'src/worker/index.ts',
     outfile: 'dist/worker.js',

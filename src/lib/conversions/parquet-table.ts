@@ -1,6 +1,8 @@
 import { setOwn } from './data-json';
 import type { DataObject, DataValue } from './data-json';
-import { PARQUET_MAX_DECODED_VALUE_BYTES, ParquetFormatError } from './parquet-format';
+import { isMainThread } from 'node:worker_threads';
+import { runCpuTask, shareBytes } from '../workers/cpu-pool';
+import { PARQUET_MAX_DECODED_VALUE_BYTES, ParquetFormatError, ParquetUnsupportedError } from './parquet-format';
 import type { ParquetValue } from './parquet-logical';
 import { assembleRowGroup, decodeNestedChunk } from './parquet-nested';
 import type { LeafStream } from './parquet-nested';
@@ -161,6 +163,41 @@ export function decodeParquetTable(buffer: Buffer): ParquetRecords {
   }
 }
 
+export const PARQUET_POOL_MIN_BYTES = 128 * 1024;
+
+export interface ParquetDecodeTaskPayload {
+  data: Uint8Array;
+}
+
+export type ParquetDecodeTaskOutcome =
+  | { ok: { records: Record<string, unknown>[]; shapes: Array<[string, CellShape]> } }
+  | { failure: { kind: 'format' | 'unsupported'; message: string } };
+
 export function decodeParquet(buffer: Buffer): Record<string, unknown>[] {
   return decodeParquetTable(buffer).records;
+}
+
+/**
+ * Deserializes a Parquet table, offloading large inputs (`>= PARQUET_POOL_MIN_BYTES`, or forced via `forcePool`)
+ * to the env-scrubbed `cpu-pool` worker thread with bounded memory.
+ */
+export async function decodeParquetTableAsync(
+  buffer: Buffer,
+  options: { signal?: AbortSignal; timeoutMs?: number; forcePool?: boolean } = {}
+): Promise<ParquetRecords> {
+  if ((!options.forcePool && buffer.length < PARQUET_POOL_MIN_BYTES) || !isMainThread) {
+    return decodeParquetTable(buffer);
+  }
+  const payload: ParquetDecodeTaskPayload = { data: await shareBytes(buffer) };
+  const outcome = await runCpuTask<ParquetDecodeTaskOutcome>('parquetDecode', payload, {
+    signal: options.signal,
+    timeoutMs: options.timeoutMs,
+  });
+  if ('failure' in outcome) {
+    if (outcome.failure.kind === 'unsupported') {
+      throw new ParquetUnsupportedError(outcome.failure.message);
+    }
+    throw new ParquetFormatError(outcome.failure.message);
+  }
+  return { records: outcome.ok.records, shapes: new Map(outcome.ok.shapes) };
 }

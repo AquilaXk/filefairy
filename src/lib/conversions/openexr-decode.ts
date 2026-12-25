@@ -1,4 +1,6 @@
 import { inflateSync } from 'node:zlib';
+import { isMainThread } from 'node:worker_threads';
+import { runCpuTask, shareBytes } from '../workers/cpu-pool';
 import { getFloat16DecodeTable } from './float16';
 import { OpenExrDecodeError } from './openexr-decode-error';
 import { decodePizBlock, PizWorkspace } from './openexr-decode-piz';
@@ -24,6 +26,29 @@ export const MAX_OPENEXR_BLOCK_BYTES = 256 * 1024 * 1024;
 export const MAX_OPENEXR_TOTAL_BYTES = 1024 * 1024 * 1024;
 /** Upper bound on the channels in one image; real multi-layer files stay far below it. */
 export const MAX_OPENEXR_CHANNELS = 1024;
+/** Inputs at or above this size offload to the env-scrubbed CPU worker pool when called on the main thread. */
+export const OPENEXR_POOL_MIN_BYTES = 256 * 1024;
+
+export interface OpenExrDecodeTaskPayload {
+  data: Uint8Array;
+}
+
+export type OpenExrDecodeTaskOutcome =
+  | {
+      ok: {
+        width: number;
+        height: number;
+        rgb: Float32Array;
+        isHalf: boolean;
+        attrs: Record<string, { type: string; val: Uint8Array }>;
+      };
+    }
+  | {
+      failure: {
+        message: string;
+        kind: import('./openexr-decode-error').OpenExrErrorKind;
+      };
+    };
 
 const MAGIC = [0x76, 0x2f, 0x31, 0x01] as const;
 const MAGIC_BYTES = MAGIC.length;
@@ -681,6 +706,41 @@ export function decodeOpenExr(buf: Buffer): DecodedOpenExr {
 
   const isHalf = mapping.indices.some((index) => channels[index].pixelType === PIXEL_TYPE_HALF);
   return { width, height, rgb: scatter.rgb, isHalf, attrs };
+}
+
+/**
+ * Decodes an OpenEXR buffer, offloading large inputs (`>= OPENEXR_POOL_MIN_BYTES`, or forced via `forcePool`)
+ * to the env-scrubbed `cpu-pool` worker thread with bounded V8 heap and zero-copy Float32Array transfer.
+ */
+export async function decodeOpenExrAsync(
+  buf: Buffer,
+  options: { signal?: AbortSignal; timeoutMs?: number; forcePool?: boolean } = {}
+): Promise<DecodedOpenExr> {
+  if ((!options.forcePool && buf.length < OPENEXR_POOL_MIN_BYTES) || !isMainThread) {
+    return decodeOpenExr(buf);
+  }
+  const payload: OpenExrDecodeTaskPayload = { data: await shareBytes(buf) };
+  const outcome = await runCpuTask<OpenExrDecodeTaskOutcome>('openexrDecode', payload, {
+    signal: options.signal,
+    timeoutMs: options.timeoutMs,
+  });
+  if ('failure' in outcome) {
+    throw new OpenExrDecodeError(outcome.failure.message, outcome.failure.kind);
+  }
+  const attrs: Record<string, { type: string; val: Buffer }> = {};
+  for (const [name, attr] of Object.entries(outcome.ok.attrs)) {
+    attrs[name] = {
+      type: attr.type,
+      val: Buffer.from(attr.val.buffer, attr.val.byteOffset, attr.val.byteLength),
+    };
+  }
+  return {
+    width: outcome.ok.width,
+    height: outcome.ok.height,
+    rgb: outcome.ok.rgb,
+    isHalf: outcome.ok.isHalf,
+    attrs,
+  };
 }
 
 /** Rejects images whose decoded channel data would exceed the total cap, before anything is allocated. */
