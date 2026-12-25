@@ -1,8 +1,8 @@
 {
   "version": "1.0.0",
-  "generatedAt": "2026-09-28T04:25:57.887Z",
+  "generatedAt": "2026-12-25T13:55:46.552Z",
   "totalFiles": 15,
-  "totalSizeBytes": 64798,
+  "totalSizeBytes": 64772,
   "files": [
     {
       "name": "multi-sheet-enterprise.xlsx",
@@ -10,7 +10,7 @@
       "format": "xlsx",
       "relativePath": "tests/fixtures/golden/office/multi-sheet-enterprise.xlsx",
       "sizeBytes": 3890,
-      "sha256": "af3458645c6ea5a3d3510e0f0d637c528ec02f30512ce1558831b1be0b0b5b89",
+      "sha256": "d8298690888fe00a1c27068cf0a4883c181f3dc3d8a49a81fc8de037df2a9a4a",
       "verified": true,
       "description": "3-sheet workbook with custom number formats ($#,##0.00, 0.0%) and SUM/AVERAGE formula trees"
     },
@@ -30,7 +30,7 @@
       "format": "pptx",
       "relativePath": "tests/fixtures/golden/office/drawingml-shapes-presentation.pptx",
       "sizeBytes": 3744,
-      "sha256": "c725c370ed3bc186febc061fe655a4bc1acb341aa19b4af227fdb0961d9c4d77",
+      "sha256": "f27fafa90672170592b11f43b969f1b260d9d54ad50935569cbfe9618b780897",
       "verified": true,
       "description": "3-slide 16:9 presentation with DrawingML vector preset shapes (rect, ellipse, triangle) and tables"
     },
@@ -40,7 +40,7 @@
       "format": "docx",
       "relativePath": "tests/fixtures/golden/office/multi-column-annotated.docx",
       "sizeBytes": 2185,
-      "sha256": "aa75e68f5a07fe330b70304092d7a68ebb7a220d83677ed7579be08376d156c8",
+      "sha256": "05ebc1570d97618ea6743fc6cc754a9efe132925870266c538d237c8bb6b9a46",
       "verified": true,
       "description": "WordprocessingML document with multi-column layout, footnotes, and nested 2x2 data table"
     },
@@ -49,8 +49,8 @@
       "category": "document",
       "format": "pdf",
       "relativePath": "tests/fixtures/golden/document/differential-layout.pdf",
-      "sizeBytes": 1723,
-      "sha256": "fdced84ea260ce02debbe5d60c3d6fb6cfcaef606725ab328b2e0d1b769f9358",
+      "sizeBytes": 1705,
+      "sha256": "11ed127d22090f568f94b76920bbce18cfaae452984d54b452780e065ffb625c",
       "verified": true,
       "description": "A4 multi-column PDF with Helvetica font embedding, compressed object streams, and sandwich OCR"
     },
@@ -60,7 +60,7 @@
       "format": "hwp",
       "relativePath": "tests/fixtures/golden/document/enterprise-compound-document.hwp",
       "sizeBytes": 3584,
-      "sha256": "5b5865ab60f799d5aaffec3c427c98154c36ab8609d6816d5eff42f89ffdbddc",
+      "sha256": "f9127ca98acc01b697c6b7b277745a3a3a00eaf5e45c912164aebba67b333a3e",
       "verified": true,
       "description": "HWP 5.0 document written record by record: FileHeader, DocInfo, three paragraphs, three EqEdit equations and a 3 x 3 table"
     },
@@ -69,8 +69,8 @@
       "category": "cad",
       "format": "step",
       "relativePath": "tests/fixtures/golden/cad/brep-solid.step",
-      "sizeBytes": 2723,
-      "sha256": "6c595a2c1c1906b39a54ae798fdd6664258b73774f553b2f9fc0d76ea81764cf",
+      "sizeBytes": 2717,
+      "sha256": "944a1859cec9e2471914e2b2bd045f49e074393dee724703dbd3dca430b9d01e",
       "verified": true,
       "description": "ISO-10303-21 STEP B-Rep manifold solid with Euler characteristic χ = 2 and vertex topologies"
     },
@@ -79,8 +79,8 @@
       "category": "cad",
       "format": "dxf",
       "relativePath": "tests/fixtures/golden/cad/multi-layer-drawing.dxf",
-      "sizeBytes": 794,
-      "sha256": "fb7c4d218465f09676305081f109b0a646b3163e66d7bf7dffe85b13c521c11a",
+      "sizeBytes": 792,
+      "sha256": "d150d5b90dc4799239446fe4ee1e90298474343cb3749696a2769afaa43e4e26",
       "verified": true,
       "description": "AutoCAD DXF (AC1015) drawing with two LINE, one CIRCLE, one 3DFACE and one TEXT entity on two layers"
     },
@@ -91,7 +91,7 @@
       "relativePath": "tests/fixtures/golden/media/sensor-raw-frame.raw",
       "sizeBytes": 8192,
       "sha256": "ea9d7590ff5bb785e4379493473b287abf3912e9f5dcf6b87c5d34dad050ce84",
-      "verified": true,
+      "verified": false,
       "description": "64x64 14-bit RGGB Bayer Color Filter Array (CFA) raw camera sensor frame with color checker patches"
     },
     {
@@ -121,7 +121,7 @@
       "relativePath": "tests/fixtures/golden/font/variable-geometric.otf",
       "sizeBytes": 952,
       "sha256": "969718815245727f9d64a058f5b336d45fb398e092c0d04d661d3ce73ccdfbc7",
-      "verified": true,
+      "verified": false,
       "description": "OpenType variable font with head, hhea, maxp, OS/2, fvar, and STAT tables for dynamic weight/width axes"
     },
     {

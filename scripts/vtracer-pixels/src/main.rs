@@ -15,7 +15,7 @@ use clap::Parser;
 use visioncortex::{Color, ColorImage};
 use vtracer::{Clustering, Config, FitMode, Hierarchical, Preset};
 
-// easyconvert: the allocator (see Cargo.toml).
+// filefairy: the allocator (see Cargo.toml).
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -249,7 +249,7 @@ fn build_config(args: &Args) -> Result<Config, String> {
     Ok(config)
 }
 
-/// easyconvert: the input is not an image file but the pixels the caller has already decoded: the width and the height as two
+/// filefairy: the input is not an image file but the pixels the caller has already decoded: the width and the height as two
 /// little-endian u32, then width * height * 4 bytes of RGBA, from the file at `path` or from standard input when it is `-`.
 /// This replaces `image::open(path)?.to_rgba8()` and nothing else in this file; `ColorImage` is built as it was.
 ///

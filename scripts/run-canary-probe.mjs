@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Automated synthetic canary probe for EasyConvert public and internal endpoints.
+ * Automated synthetic canary probe for FileFairy public and internal endpoints.
  *
  *   node scripts/run-canary-probe.mjs --base-url https://convert.aquilaxk.site --mode public
  *   node scripts/run-canary-probe.mjs --base-url http://127.0.0.1:8090 --mode internal --allow-http
@@ -46,7 +46,7 @@ const PNG_IHDR_LENGTH = 13;
 const PNG_MIN_BYTES = 33;
 const PPM_1X1_BYTES = Buffer.from([0x50, 0x36, 0x0a, 0x31, 0x20, 0x31, 0x0a, 0x32, 0x35, 0x35, 0x0a, 0xff, 0x00, 0x00]);
 const CANARY_CSV_BYTES = Buffer.from('name,value\ncanary,42\n', 'utf8');
-const MULTIPART_BOUNDARY = '----EasyConvertCanaryBoundary7a9e1c3f';
+const MULTIPART_BOUNDARY = '----FileFairyCanaryBoundary7a9e1c3f';
 
 class CanaryUsageError extends Error {
   constructor(message) {

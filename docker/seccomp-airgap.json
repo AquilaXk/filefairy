@@ -30,7 +30,7 @@
       ],
       "action": "SCMP_ACT_ERRNO",
       "args": [],
-      "comment": "EasyConvert Zero-Trust Air-Gap: Block network egress system calls"
+      "comment": "FileFairy Zero-Trust Air-Gap: Block network egress system calls"
     },
     {
       "names": [

@@ -139,7 +139,7 @@ function createAuthenticOggOpusBuffer(): Buffer {
   const opusTagsPayload = Buffer.concat([
     Buffer.from('OpusTags', 'ascii'),
     Buffer.from([0x08, 0x00, 0x00, 0x00]), // vendor len 8
-    Buffer.from('EasyConv', 'ascii'),
+    Buffer.from('FileFair', 'ascii'),
     Buffer.from([0x00, 0x00, 0x00, 0x00]), // 0 user comments
   ]);
   const page1 = makeOggPage(opusTagsPayload, 0x00, 0, 1);

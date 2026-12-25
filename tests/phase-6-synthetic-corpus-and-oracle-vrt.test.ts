@@ -94,7 +94,7 @@ describe('Phase 6: Automated Synthetic Corpus Generator & Differential Oracle VR
         // PDF (poppler): two pages, the title and the text of both.
         expect(pdfFacts(bytesOf('differential-layout.pdf'))).toEqual({
           pages: 2,
-          title: 'EasyConvert Enterprise Golden PDF Standard',
+          title: 'FileFairy Enterprise Golden PDF Standard',
           text:
             'Enterprise High-Fidelity Differential Architecture Column A: Distributed Core Engine Column B: Differential Oracle Gate ' +
             'Zero-heap multipart chunk streaming ensures Automated cross-comparison against reference safe bounded RAM consumption. ' +

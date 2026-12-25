@@ -5,7 +5,7 @@ fs.mkdirSync('.screenshots', { recursive: true });
 
 async function captureAllSubpages() {
   const tabs = await fetch('http://localhost:9222/json/list').then((r) => r.json());
-  let targetTab = tabs.find((t) => t.url && (t.url.includes('localhost:3000') || t.url.includes('easyconvert') || t.type === 'page'));
+  let targetTab = tabs.find((t) => t.url && (t.url.includes('localhost:3000') || t.url.includes('filefairy') || t.url.includes('easyconvert') || t.type === 'page'));
 
   if (!targetTab) {
     throw new Error('No suitable Chrome page tab found on port 9222');

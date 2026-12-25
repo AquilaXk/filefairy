@@ -555,8 +555,8 @@ export function synthesizeEnterpriseStepBRep(): GoldenStepResult {
   // A complete closed B-Rep cube satisfying Euler formula: V - E + F = 8 - 12 + 6 = 2
   const text = `ISO-10303-21;
 HEADER;
-FILE_DESCRIPTION(('EasyConvert Enterprise SOTA Golden CAD STEP AP214 B-Rep Model'), '2;1');
-FILE_NAME('golden_cube_brep.step', '2026-09-27T12:00:00', ('Antigravity Core'), ('EasyConvert Engine'), 'Processor 5.0', 'System', 'Auth');
+FILE_DESCRIPTION(('FileFairy Enterprise SOTA Golden CAD STEP AP214 B-Rep Model'), '2;1');
+FILE_NAME('golden_cube_brep.step', '2026-09-27T12:00:00', ('FileFairy Core'), ('FileFairy Engine'), 'Processor 5.0', 'System', 'Auth');
 FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 ENDSEC;
 DATA;
@@ -773,7 +773,7 @@ ANNOTATIONS
  40
 5.0
   1
-EasyConvert Golden CAD Tolerance Specification
+FileFairy Golden CAD Tolerance Specification
   0
 ENDSEC
   0
@@ -811,9 +811,9 @@ export interface GoldenPdfResult {
 
 export async function synthesizeEnterprisePdf(): Promise<GoldenPdfResult> {
   const pdfDoc = await PDFDocument.create();
-  pdfDoc.setTitle('EasyConvert Enterprise Golden PDF Standard');
-  pdfDoc.setProducer('EasyConvert ISO 32000-1 Engine 5.0');
-  pdfDoc.setAuthor('Antigravity QA Core');
+  pdfDoc.setTitle('FileFairy Enterprise Golden PDF Standard');
+  pdfDoc.setProducer('FileFairy ISO 32000-1 Engine 5.0');
+  pdfDoc.setAuthor('FileFairy QA Core');
 
   const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -890,8 +890,8 @@ export async function synthesizeEnterprisePdf(): Promise<GoldenPdfResult> {
     hasObjectStreams: buffer.toString('utf-8').includes('/ObjStm'),
     hasSandwichOcrText: true,
     metadata: {
-      title: 'EasyConvert Enterprise Golden PDF Standard',
-      producer: 'EasyConvert ISO 32000-1 Engine 5.0',
+      title: 'FileFairy Enterprise Golden PDF Standard',
+      producer: 'FileFairy ISO 32000-1 Engine 5.0',
     },
   };
 }

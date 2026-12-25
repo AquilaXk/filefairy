@@ -102,7 +102,7 @@ API 문서는 `/api-docs`에서 볼 수 있습니다. [`/api-docs/quickstart`](h
 
 ```bash
 curl -X POST https://convert.aquilaxk.site/api/v1/convert \
-  -H "Authorization: Bearer $EASYCONVERT_API_KEY" \
+  -H "Authorization: Bearer $FILEFAIRY_API_KEY" \
   -F "file=@report.docx" \
   -F "targetFormat=pdf" \
   -o response.json
@@ -112,7 +112,7 @@ API 키는 `x-api-key` 헤더로도 보낼 수 있습니다. 응답은 `fileId`,
 
 ```bash
 curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
-  -H "Authorization: Bearer $EASYCONVERT_API_KEY" \
+  -H "Authorization: Bearer $FILEFAIRY_API_KEY" \
   -F "file=@photo.png" -F "targetFormat=webp" -o photo.webp
 ```
 

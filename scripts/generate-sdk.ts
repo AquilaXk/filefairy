@@ -215,7 +215,7 @@ function replaceDirectory(target: string, source: string): void {
 }
 
 async function main(): Promise<void> {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'easyconvert-sdk-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'filefairy-sdk-'));
   try {
     const specFile = path.join(work, 'openapi.json');
     fs.writeFileSync(specFile, JSON.stringify(normalizeOpenApiForSdk(buildOpenApiDocument()), null, 2));

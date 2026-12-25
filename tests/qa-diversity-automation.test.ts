@@ -612,7 +612,7 @@ fi
           ...process.env,
           PATH: `${binDir}:${process.env.PATH ?? ''}`,
           GH_TOKEN: 'stub-token',
-          GITHUB_REPOSITORY: 'AquilaXk/easyconvert',
+          GITHUB_REPOSITORY: 'AquilaXk/filefairy',
           DISPATCH_RETRY_DELAY_SECONDS: '0',
         },
       });
@@ -622,7 +622,7 @@ fi
 
     const ok = runDispatch(0);
     expect(ok.status, ok.stderr).toBe(0);
-    expect(ok.log).toContain('repos/AquilaXk/easyconvert/actions/workflows/production-probe.yml/dispatches');
+    expect(ok.log).toContain('repos/AquilaXk/filefairy/actions/workflows/production-probe.yml/dispatches');
     expect(ok.log).toContain('BODY={"ref":"main","inputs":{"mode":"weekly"}}');
     expect(ok.log.trim().split('\n')).toHaveLength(1);
 

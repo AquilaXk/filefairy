@@ -87,7 +87,7 @@ async function seedDlq(): Promise<string> {
       await webhookDispatcher.saveToDlq({
         id,
         originalDeliveryId: `wh_${id}`,
-        targetUrl: 'https://93.184.215.14/hooks/easyconvert',
+        targetUrl: 'https://93.184.215.14/hooks/filefairy',
         event: 'job.failed',
         payload,
         secret: 'whsec_bench',

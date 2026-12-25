@@ -314,7 +314,7 @@ process.exit(1);
       env: {
         ...process.env,
         PATH: `${bin}:${process.env.PATH ?? ''}`,
-        GITHUB_REPOSITORY: 'AquilaXk/easyconvert',
+        GITHUB_REPOSITORY: 'AquilaXk/filefairy',
         BASELINE_BRANCH: workflow.env?.BASELINE_BRANCH ?? 'main',
         GITHUB_OUTPUT: output,
         STUB_CANDIDATES: JSON.stringify(options.candidates ?? []),

@@ -102,7 +102,7 @@ Convert a file synchronously:
 
 ```bash
 curl -X POST https://convert.aquilaxk.site/api/v1/convert \
-  -H "Authorization: Bearer $EASYCONVERT_API_KEY" \
+  -H "Authorization: Bearer $FILEFAIRY_API_KEY" \
   -F "file=@report.docx" \
   -F "targetFormat=pdf" \
   -o response.json
@@ -112,7 +112,7 @@ The key can also be sent in an `x-api-key` header. The response is JSON with `fi
 
 ```bash
 curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
-  -H "Authorization: Bearer $EASYCONVERT_API_KEY" \
+  -H "Authorization: Bearer $FILEFAIRY_API_KEY" \
   -F "file=@photo.png" -F "targetFormat=webp" -o photo.webp
 ```
 

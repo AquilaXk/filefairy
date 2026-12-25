@@ -110,7 +110,7 @@ describe('deep-review P1 fixes', () => {
       const info = resolvePythonGeneratorVenv(ROOT);
       expect(info.hashPrefix).toMatch(/^[0-9a-f]{8}$/);
       expect(info.venvDir).toBe(
-        path.join(ROOT, 'node_modules', '.cache', `easyconvert-sdk-python-generator-${info.hashPrefix}`)
+        path.join(ROOT, 'node_modules', '.cache', `filefairy-sdk-python-generator-${info.hashPrefix}`)
       );
       expect(info.pythonBin).toBe(path.join(info.venvDir, 'bin', 'python'));
       expect(info.legacyPythonBin).not.toBe(info.pythonBin);

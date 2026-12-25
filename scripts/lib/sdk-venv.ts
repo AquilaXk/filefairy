@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const PY_VENV_STAMP_FILE = 'requirements.sha256';
-export const PY_VENV_PREFIX = 'easyconvert-sdk-python-generator';
+export const PY_VENV_PREFIX = 'filefairy-sdk-python-generator';
 
 export interface PythonGeneratorVenvInfo {
   requirementsPath: string;

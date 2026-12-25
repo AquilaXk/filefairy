@@ -104,7 +104,7 @@ describe('Universal Format Matrix & Parity Verification', () => {
     expect(missingOutputsMap.size).toBe(0);
     expect(Object.keys(existingFmtMissingTargets).length).toBe(0);
 
-    // Total unique formats in EasyConvert
+    // Total unique formats in FileFairy
     const allDefs = getAllFormats();
     expect(allDefs.length).toBeGreaterThanOrEqual(292);
 

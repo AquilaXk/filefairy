@@ -82,22 +82,22 @@ describe('Phase 6: Product-Level Differential Oracles & Mutation Sensitivity Gat
 
     it('computes Character Error Rate (CER) with precise edit distance metrics', () => {
       // 1. Exact match
-      const cerExact = calculateCharacterErrorRate('EasyConvert Standard', 'EasyConvert Standard');
+      const cerExact = calculateCharacterErrorRate('FileFairy Standard', 'FileFairy Standard');
       expect(cerExact.cer).toBe(0.0);
       expect(cerExact.editDistance).toBe(0);
-      expect(cerExact.referenceLength).toBe(20);
+      expect(cerExact.referenceLength).toBe(18);
 
-      // 2. 1 substitution ('Eazy' vs 'Easy')
-      const cerSub = calculateCharacterErrorRate('EazyConvert', 'EasyConvert');
-      expect(cerSub.cer).toBeCloseTo(1 / 11, 4);
+      // 2. 1 substitution ('Fyle' vs 'File')
+      const cerSub = calculateCharacterErrorRate('FyleFairy', 'FileFairy');
+      expect(cerSub.cer).toBeCloseTo(1 / 9, 4);
       expect(cerSub.substitutions).toBe(1);
       expect(cerSub.insertions).toBe(0);
       expect(cerSub.deletions).toBe(0);
 
-      // 3. Deletion ('Easy' vs 'EasyConvert')
-      const cerDel = calculateCharacterErrorRate('Easy', 'EasyConvert');
-      expect(cerDel.cer).toBeCloseTo(7 / 11, 4);
-      expect(cerDel.deletions).toBe(7);
+      // 3. Deletion ('File' vs 'FileFairy')
+      const cerDel = calculateCharacterErrorRate('File', 'FileFairy');
+      expect(cerDel.cer).toBeCloseTo(5 / 9, 4);
+      expect(cerDel.deletions).toBe(5);
 
       // 4. Empty reference
       const cerEmptyRef = calculateCharacterErrorRate('NonEmpty', '');

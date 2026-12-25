@@ -62,7 +62,7 @@ describe('Subpages & Routes Verification', () => {
       expect(security.isInfoPage).toBe(true);
       expect(security.infoType).toBe('security');
 
-      // forgot-password is completely purged as EasyConvert has zero auth/accounts
+      // forgot-password is not a converter or informational page slug
       expect(parseConverterSlug('forgot-password')).toBeNull();
     });
   });

@@ -262,7 +262,7 @@ describe('Phase 4: Universal Golden Corpus Synthesizer & Enterprise Testnet', ()
       expect(audioCorpus.wav.subarray(8, 12).toString('ascii')).toBe('WAVE');
       expect(audioCorpus.wav.length).toBeGreaterThan(44);
 
-      // Verify with EasyConvert's pure audio decoder
+      // Verify with FileFairy's pure audio decoder
       const decoded = decodeAudioBuffer(audioCorpus.wav, 'wav');
       expect(decoded.sampleRate).toBe(44100);
       expect(decoded.channels).toBe(2);
@@ -291,7 +291,7 @@ describe('Phase 4: Universal Golden Corpus Synthesizer & Enterprise Testnet', ()
       // Length = 34 bytes
       expect(audioCorpus.flac.readUInt16BE(6)).toBe(34);
 
-      // Verify with EasyConvert's pure audio decoder
+      // Verify with FileFairy's pure audio decoder
       const decoded = decodeAudioBuffer(audioCorpus.flac, 'flac');
       expect(decoded.sampleRate).toBe(44100);
       expect(decoded.channels).toBe(2);

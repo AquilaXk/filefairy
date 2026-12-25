@@ -8,8 +8,8 @@ Every vector listed in the repository's tests/files-toml-1.0.0 is included (205 
 documents with their expected JSON, 474 invalid documents), copied byte for byte together
 with that list itself. Run from the toml-test checkout's tests/ directory:
 
-  xargs cp --parents -t <easyconvert>/tests/fixtures/toml-test < files-toml-1.0.0
-  cp files-toml-1.0.0 <easyconvert>/tests/fixtures/toml-test/
+  xargs cp --parents -t <filefairy>/tests/fixtures/toml-test < files-toml-1.0.0
+  cp files-toml-1.0.0 <filefairy>/tests/fixtures/toml-test/
 
 Each valid/<name>.toml has valid/<name>.json in toml-test's tagged form: every scalar is
 {"type": T, "value": "text"} with T one of string, integer, float, bool, datetime,

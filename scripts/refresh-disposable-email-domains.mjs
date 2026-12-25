@@ -20,7 +20,7 @@ const MODULE_PATH = join(ROOT, 'src', 'lib', 'auth', 'disposable-email-domains.g
 const DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 
 async function getText(url) {
-  const response = await fetch(url, { headers: { 'user-agent': 'easyconvert-refresh-disposable-email-domains' } });
+  const response = await fetch(url, { headers: { 'user-agent': 'filefairy-refresh-disposable-email-domains' } });
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   return response.text();
 }

@@ -53,7 +53,7 @@ LISTENER_WAIT_TRIES=50
 LISTENER_WAIT_SECONDS=0.1
 CONVERSION_TIMEOUT_SECONDS=120
 EXEC_DENIED_STATUS=126
-MARKER_TEXT="EasyConvertContainerCheck"
+MARKER_TEXT="FileFairyContainerCheck"
 STL_ONE_TRIANGLE_BYTES=134
 WAV_HEADER_BYTES=44
 
@@ -210,8 +210,8 @@ fi
 cat > "$work_dir/input.step" << 'STEP'
 ISO-10303-21;
 HEADER;
-FILE_DESCRIPTION(('EasyConvert CAD STEP AP214 B-Rep Model'), '2;1');
-FILE_NAME('cube.step', '2026-10-17T12:37:12', ('EasyConvert Core'), ('EasyConvert Engine'), 'Processor 2.0', 'EasyConvert', 'Authorization');
+FILE_DESCRIPTION(('FileFairy CAD STEP AP214 B-Rep Model'), '2;1');
+FILE_NAME('cube.step', '2026-10-17T12:37:12', ('FileFairy Core'), ('FileFairy Engine'), 'Processor 2.0', 'FileFairy', 'Authorization');
 FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 ENDSEC;
 DATA;

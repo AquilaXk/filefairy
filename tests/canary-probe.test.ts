@@ -103,7 +103,7 @@ async function startCanaryServer(behavior: MockCanaryBehavior = {}): Promise<{ b
             headers['content-security-policy'] = behavior.cspHeader ?? "default-src 'self'; script-src 'nonce-abc123'";
           }
           res.writeHead(200, headers);
-          res.end('<!DOCTYPE html><html lang="en"><body>EasyConvert</body></html>');
+          res.end('<!DOCTYPE html><html lang="en"><body>FileFairy</body></html>');
           return;
         }
         if (urlPath === '/api/convert' && req.method === 'POST') {

@@ -166,7 +166,7 @@ describe('runFromEnv and pagination', () => {
 
     const decision = await runFromEnv(
       {
-        GITHUB_REPOSITORY: 'AquilaXk/easyconvert',
+        GITHUB_REPOSITORY: 'AquilaXk/filefairy',
         WORKFLOW_RUN_ID: '123456',
         WORKFLOW_RUN_ATTEMPT: '1',
         MAX_ATTEMPTS: '3',
@@ -180,7 +180,7 @@ describe('runFromEnv and pagination', () => {
     expect(decision.shouldRerun).toBe(true);
     expect(calls).toHaveLength(3);
     expect(calls[2]).toEqual({
-      url: 'https://api.github.com/repos/AquilaXk/easyconvert/actions/runs/123456/rerun-failed-jobs',
+      url: 'https://api.github.com/repos/AquilaXk/filefairy/actions/runs/123456/rerun-failed-jobs',
       method: 'POST',
     });
     const summary = fs.readFileSync(summaryPath, 'utf8');
@@ -197,7 +197,7 @@ describe('runFromEnv and pagination', () => {
 
     const realDecision = await runFromEnv(
       {
-        GITHUB_REPOSITORY: 'AquilaXk/easyconvert',
+        GITHUB_REPOSITORY: 'AquilaXk/filefairy',
         WORKFLOW_RUN_ID: '999',
         WORKFLOW_RUN_ATTEMPT: '1',
         MAX_ATTEMPTS: '3',
@@ -210,7 +210,7 @@ describe('runFromEnv and pagination', () => {
 
     const cappedDecision = await runFromEnv(
       {
-        GITHUB_REPOSITORY: 'AquilaXk/easyconvert',
+        GITHUB_REPOSITORY: 'AquilaXk/filefairy',
         WORKFLOW_RUN_ID: '999',
         WORKFLOW_RUN_ATTEMPT: '3',
         MAX_ATTEMPTS: '3',

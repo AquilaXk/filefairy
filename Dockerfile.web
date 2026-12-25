@@ -1,4 +1,4 @@
-# EasyConvert OCI Web Server (Next.js), linux/arm64 (OCI Ampere A1) and linux/amd64
+# FileFairy OCI Web Server (Next.js), linux/arm64 (OCI Ampere A1) and linux/amd64
 #
 # Production builds the stateless `webslim` target (`--target webslim`): pure Node.js + Next.js on the pinned
 # Debian slim base with no native conversion engines, running in `WEB_EXECUTION_MODE=queue-only` behind a non-userns

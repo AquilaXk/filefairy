@@ -1,7 +1,7 @@
 ISO-10303-21;
 HEADER;
-FILE_DESCRIPTION(('EasyConvert Enterprise SOTA Golden CAD STEP AP214 B-Rep Model'), '2;1');
-FILE_NAME('golden_cube_brep.step', '2026-09-27T12:00:00', ('Antigravity Core'), ('EasyConvert Engine'), 'Processor 5.0', 'System', 'Auth');
+FILE_DESCRIPTION(('FileFairy Enterprise SOTA Golden CAD STEP AP214 B-Rep Model'), '2;1');
+FILE_NAME('golden_cube_brep.step', '2026-09-27T12:00:00', ('FileFairy Core'), ('FileFairy Engine'), 'Processor 5.0', 'System', 'Auth');
 FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 ENDSEC;
 DATA;

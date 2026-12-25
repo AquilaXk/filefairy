@@ -109,7 +109,7 @@ services:
           memory: 512M
           pids: 64
 
-  # 2. EasyConvert OCI Backend Worker Daemon (all queues: the local default)
+  # 2. FileFairy OCI Backend Worker Daemon (all queues: the local default)
   worker:
     <<: *worker
     container_name: easyconvert-oci-worker

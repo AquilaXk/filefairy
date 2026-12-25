@@ -1,5 +1,5 @@
 /**
- * EasyConvert 2GB Endurance Soak Test Runner
+ * FileFairy 2GB Endurance Soak Test Runner
  *
  * Drives high-throughput streaming workloads (up to 2GB+ payload cycles) together with
  * real in-process, archive, and native worker conversion engine cycles over extended
@@ -67,14 +67,14 @@ const MIN_SNAPSHOT_INTERVAL_MS = 100;
 const WARMUP_ITERATIONS = 3;
 const HEAP_STABILITY_LIMIT_MB = 35;
 const FD_STABILITY_LIMIT = 3;
-const PDF_SOAK_TEXT = 'EasyConvert Soak PDF 123';
+const PDF_SOAK_TEXT = 'FileFairy Soak PDF 123';
 const SOAK_ZIP_ENTRY_NAME = 'soak.txt';
-const SOAK_ZIP_ENTRY_BODY = 'EasyConvert endurance soak archive entry.\n'.repeat(16);
+const SOAK_ZIP_ENTRY_BODY = 'FileFairy endurance soak archive entry.\n'.repeat(16);
 const POOL_TEMP_DIR_PATTERN = /^(?:libreoffice_(?:probe_)?(?:profile|work)_|tsx-\d+$)/;
 
 function printUsage(): void {
   console.log(`
-EasyConvert 2GB Endurance Soak Test Runner
+FileFairy 2GB Endurance Soak Test Runner
 
 Usage:
   npx tsx scripts/run-endurance-soak.ts [options]
@@ -222,7 +222,7 @@ async function buildSoakFixtures(): Promise<SoakFixtures> {
     .png()
     .toBuffer();
 
-  const html = Buffer.from('<html><body><h1>EasyConvert Soak</h1><p>Endurance verification paragraph.</p></body></html>', 'utf-8');
+  const html = Buffer.from('<html><body><h1>FileFairy Soak</h1><p>Endurance verification paragraph.</p></body></html>', 'utf-8');
   const docx = (await tsEngine.convert(html, 'html', 'docx', {}, 'soak.html')).buffer;
 
   const pdfDoc = await PDFDocument.create();
@@ -425,7 +425,7 @@ async function main(): Promise<void> {
 
   if (!options.quiet) {
     console.log('================================================================');
-    console.log('  EasyConvert 2GB Endurance Soak Test Runner');
+    console.log('  FileFairy 2GB Endurance Soak Test Runner');
     console.log('================================================================');
     console.log(`  Duration Budget:    ${(options.durationMs / 1000 / 60).toFixed(2)} minutes`);
     console.log(`  Iteration Payload:  ${(options.targetBytes / (1024 * 1024)).toFixed(2)} MB`);
@@ -438,7 +438,7 @@ async function main(): Promise<void> {
   }
 
   const prevTmpDir = process.env.TMPDIR;
-  const soakTmpRoot = options.streamOnly ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'easyconvert-soak-'));
+  const soakTmpRoot = options.streamOnly ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'filefairy-soak-'));
   if (soakTmpRoot) {
     process.env.TMPDIR = soakTmpRoot;
   }

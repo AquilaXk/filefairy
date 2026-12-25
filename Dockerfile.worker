@@ -1,4 +1,4 @@
-# EasyConvert OCI Backend Container Worker
+# FileFairy OCI Backend Container Worker
 # Enterprise Multi-Stage Build: linux/arm64 (OCI Ampere A1), linux/amd64
 
 # Base of every stage: Node.js 24 (active LTS) on Debian 13 (trixie). The exact release tag and the digest of its

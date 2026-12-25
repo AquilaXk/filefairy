@@ -109,7 +109,7 @@ Training data provenance (Livathinos et al., arXiv:2509.11720):
   - DocLayNet-v2         (internal unpublished IBM dataset)
 
 The ONNX file is read as data by onnxruntime-node (MIT) inside the sandboxed helper process
-ocr-layout-onnx-child. No model weights are modified or redistributed inside the EasyConvert
+ocr-layout-onnx-child. No model weights are modified or redistributed inside the FileFairy
 repository or default worker image.
 NOTICE
 

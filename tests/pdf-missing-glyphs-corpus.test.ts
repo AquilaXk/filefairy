@@ -39,7 +39,7 @@ async function corpusFile(id: string): Promise<Buffer | null> {
 
 /**
  * How often each of the digits and marks that this font's glyphs name occurs in `text` (leaving out `[`, which Poppler's
- * reader drops while EasyConvert now keeps it alongside `]`, `,`, `1`, and `4`).
+ * reader drops while FileFairy now keeps it alongside `]`, `,`, `1`, and `4`).
  */
 function countOf(text: string): Map<string, number> {
   const counts = new Map<string, number>();

@@ -13,7 +13,7 @@ const REQUEST_TIMEOUT_MS = 120_000;
 /** Node gives each address of a host 250 ms to connect before it tries the next one, which a host across an ocean does not meet. */
 const CONNECT_ATTEMPT_TIMEOUT_MS = 3000;
 /** Names the project to the hosts, as some (Wikimedia) refuse anonymous clients. */
-const USER_AGENT = 'easyconvert-realworld-corpus/1.0 (+https://github.com/AquilaXk/easyconvert)';
+const USER_AGENT = 'filefairy-realworld-corpus/1.0 (+https://github.com/AquilaXk/filefairy)';
 
 net.setDefaultAutoSelectFamilyAttemptTimeout(CONNECT_ATTEMPT_TIMEOUT_MS);
 

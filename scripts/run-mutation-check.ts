@@ -207,7 +207,7 @@ function writeOverlayConfig(
   const pluginBlock = overlay
     ? [
         `  plugins: [{`,
-        `    name: 'easyconvert-mutant-overlay',`,
+        `    name: 'filefairy-mutant-overlay',`,
         `    enforce: 'pre',`,
         `    load(id) {`,
         `      let clean = id.split('?')[0];`,

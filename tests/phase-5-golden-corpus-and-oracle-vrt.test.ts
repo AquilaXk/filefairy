@@ -191,7 +191,7 @@ describe('Phase 5: Real-World Golden Corpus & Differential Oracle VRT CI Gates (
       assertFormatIntegrity(golden.buffer, 'pdf');
       expect(golden.pageCount).toBe(2);
       expect(golden.hasObjectStreams).toBe(true);
-      expect(golden.metadata.title).toBe('EasyConvert Enterprise Golden PDF Standard');
+      expect(golden.metadata.title).toBe('FileFairy Enterprise Golden PDF Standard');
 
       const ast = await parsePdfToAst(golden.buffer);
       expect(ast.pageCount).toBe(2);

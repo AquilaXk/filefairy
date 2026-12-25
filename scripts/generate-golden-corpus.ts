@@ -1,5 +1,5 @@
 /**
- * EasyConvert Automated Synthetic Golden Corpus Generator
+ * FileFairy Automated Synthetic Golden Corpus Generator
  *
  * Synthesizes high-fidelity, adversarial, and edge-case stress fixtures
  * across all core conversion domains (Office, Document, Media, CAD,
@@ -332,7 +332,7 @@ export async function generateGoldenCorpus(
  */
 function printCorpusSummary(manifest: CorpusManifest, outputDir: string): void {
   console.log('\n================================================================================');
-  console.log(' EasyConvert Automated Golden Corpus Generator');
+  console.log(' FileFairy Automated Golden Corpus Generator');
   console.log('================================================================================');
   console.log(` Target Directory: ${outputDir}`);
   console.log(` Total Files:      ${manifest.totalFiles}`);
@@ -365,7 +365,7 @@ async function main(): Promise<void> {
     const arg = args[i];
     if (arg === '--help' || arg === '-h') {
       console.log(`
-EasyConvert Automated Synthetic Golden Corpus Generator
+FileFairy Automated Synthetic Golden Corpus Generator
 
 Usage:
   npx tsx scripts/generate-golden-corpus.ts [options]

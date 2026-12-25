@@ -2312,7 +2312,7 @@ export function runAntiCheatGuard(options: {
 
 // CLI entry point
 if (require.main === module || process.argv[1]?.endsWith('guard-anti-cheat.ts')) {
-  console.log('\n🔒 Running EasyConvert Anti-Cheating & Integrity Guard...\n');
+  console.log('\n🔒 Running FileFairy Anti-Cheating & Integrity Guard...\n');
 
   const args = process.argv.slice(2);
   const updateBaseline = args.includes('--update-baseline');

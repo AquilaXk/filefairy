@@ -43,7 +43,7 @@ const CONNECT_ATTEMPT_TIMEOUT_MS = 3000;
 const HTTP_OK = 200;
 const HTTP_PARTIAL = 206;
 const ZIP_LOCAL_HEADER_PROBE_BYTES = 30;
-const USER_AGENT = 'easyconvert-parity-bench/1.0 (+https://github.com/AquilaXk/easyconvert)';
+const USER_AGENT = 'filefairy-parity-bench/1.0 (+https://github.com/AquilaXk/filefairy)';
 
 net.setDefaultAutoSelectFamilyAttemptTimeout(CONNECT_ATTEMPT_TIMEOUT_MS);
 

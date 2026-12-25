@@ -128,7 +128,7 @@ async function captureLocalFidelity() {
 
   const samplePath = process.cwd() + '/public/sample.pdf';
   if (!fs.existsSync(samplePath)) {
-    fs.writeFileSync(samplePath, '%PDF-1.4 sample pdf content for easyconvert queue testing');
+    fs.writeFileSync(samplePath, '%PDF-1.4 sample pdf content for filefairy queue testing');
   }
 
   await send('DOM.setFileInputFiles', {

@@ -22,10 +22,10 @@ FileFairy enforces strict air-gap isolation for untrusted transcoding and docume
 apiVersion: v1
 kind: Pod
 metadata:
-  name: easyconvert-worker-airgap
-  namespace: easyconvert
+  name: filefairy-worker-airgap
+  namespace: filefairy
   labels:
-    app: easyconvert-worker
+    app: filefairy-worker
 spec:
   securityContext:
     runAsNonRoot: true
@@ -37,7 +37,7 @@ spec:
       localhostProfile: seccomp-worker.json
   containers:
     - name: worker
-      image: easyconvert-worker:latest
+      image: filefairy-worker:latest # prebuilt GHCR images use ghcr.io/aquilaxk/easyconvert-worker
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -56,12 +56,12 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: easyconvert-worker-airgap-policy
-  namespace: easyconvert
+  name: filefairy-worker-airgap-policy
+  namespace: filefairy
 spec:
   podSelector:
     matchLabels:
-      app: easyconvert-worker
+      app: filefairy-worker
   policyTypes:
     - Ingress
     - Egress
@@ -70,7 +70,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app: easyconvert-redis
+              app: filefairy-redis
       ports:
         - protocol: TCP
           port: 6379
