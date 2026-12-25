@@ -358,6 +358,40 @@ export async function cancelGraphNodeJob(
   return actualQueue.cancelJob(jobId, reason);
 }
 
+/**
+ * Removes any stored terminal queue job for a graph node so an explicit node retry can re-enqueue
+ * under the deterministic `${graphId}:${nodeId}` job ID.
+ */
+export async function removeGraphNodeJob(
+  graphId: string,
+  nodeId: NodeId,
+  node: GraphNode | undefined,
+  resourceClass?: ResourceClass
+): Promise<boolean> {
+  if (!node && !resourceClass) {
+    return false;
+  }
+  const jobId = graphNodeJobId(graphId, nodeId);
+  const primaryClass = resourceClass ?? resolveNodeResourceClass(node);
+  const removed = await getQueueForResourceClass(primaryClass).remove(jobId);
+  if (removed || resourceClass !== undefined || isStaticLightNodeOp(node?.op)) {
+    return removed;
+  }
+  const alternateClasses = RESOURCE_CLASSES.filter((cls) => cls !== primaryClass);
+  const located = await Promise.all(
+    alternateClasses.map(async (cls) => {
+      const queue = getQueueForResourceClass(cls);
+      const job = await queue.getJob(jobId);
+      return job ? queue : undefined;
+    })
+  );
+  const actualQueue = located.find(Boolean);
+  if (!actualQueue) {
+    return false;
+  }
+  return actualQueue.remove(jobId);
+}
+
 /** Tries of the cancel of one node job; the wait before a retry is GRAPH_NODE_CANCEL_RETRY_DELAY_MS times the try. */
 export const GRAPH_NODE_CANCEL_ATTEMPTS = 3;
 const GRAPH_NODE_CANCEL_RETRY_DELAY_MS = 100;

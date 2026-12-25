@@ -1113,6 +1113,10 @@ export const JobGraphSchema = {
             type: 'boolean',
             description: 'export.internal or export.url: bundle multiple input files into one ZIP archive.',
           },
+          ignoreError: {
+            type: 'boolean',
+            description: 'When true, a failure of this node does not fail the graph: only data `input` descendants are skipped, while `dependsOn`-only dependents and sibling branches continue.',
+          },
         },
       },
     },

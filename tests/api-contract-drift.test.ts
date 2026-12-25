@@ -195,6 +195,19 @@ describe('API Contract SSOT & Schema Drift Safeguards', () => {
     expect(jsonReqSchema.properties.tasks).toEqual(expectedJobCreateRequest.properties.tasks);
     expect(openApiSpec.components.schemas.JobCreateRequest).toEqual(expectedJobCreateRequest);
     expect(openApiSpec.components.schemas.JobCreateRequest.$id).toBeUndefined();
+
+    // Per-node control endpoints and DAG control schema fields are registered in both full and public OpenAPI docs
+    const publicDoc = buildPublicOpenApiDocument() as unknown as {
+      paths: Record<string, Record<string, unknown>>;
+      components: { schemas: Record<string, { properties?: Record<string, unknown> }> };
+    };
+    expect(publicDoc.paths['/api/v1/jobs/{id}/nodes/{nodeId}/cancel']?.post).toBeDefined();
+    expect(publicDoc.paths['/api/v1/jobs/{id}/nodes/{nodeId}/retry']?.post).toBeDefined();
+    expect(publicDoc.components.schemas.NamedTask.properties?.ignore_error).toBeDefined();
+    expect(publicDoc.components.schemas.TaskReport.properties?.waiting_reason).toBeDefined();
+    expect(publicDoc.components.schemas.TaskReport.properties?.waiting_on).toBeDefined();
+    expect(publicDoc.components.schemas.GraphNodeReport.properties?.waiting_reason).toBeDefined();
+    expect(publicDoc.components.schemas.GraphNodeReport.properties?.waiting_on).toBeDefined();
   });
 
   it('validates RFC 3986 uri formats strictly and in linear time', () => {

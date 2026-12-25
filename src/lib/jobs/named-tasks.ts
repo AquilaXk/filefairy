@@ -63,6 +63,8 @@ export interface NamedTask {
   inline?: boolean;
   /** `export/url`: bundle multiple input files into a single ZIP archive before exporting. */
   archive_multiple_files?: boolean;
+  /** When true, failure of this task skips only data `input` descendants instead of failing the job. */
+  ignore_error?: boolean;
 }
 
 export type NamedTaskMap = Record<string, NamedTask>;
@@ -88,7 +90,7 @@ const STORAGE_OPERATIONS: ReadonlySet<string> = new Set([
   'export/swift',
 ]);
 const TARGET_OPERATIONS: ReadonlySet<string> = new Set(['convert', 'thumbnail', 'merge', 'archive/create', 'capture/website']);
-const INPUT_FIELDS = ['operation', 'input', 'depends_on', 'input_format'] as const;
+const INPUT_FIELDS = ['operation', 'input', 'depends_on', 'input_format', 'ignore_error'] as const;
 const URL_FIELDS = ['url', 'headers'] as const;
 const STORAGE_FIELDS = ['credential_ref', 'credentials'] as const;
 
@@ -96,14 +98,14 @@ const STORAGE_FIELDS = ['credential_ref', 'credentials'] as const;
 function allowedFields(operation: string): ReadonlySet<string> {
   switch (operation) {
     case 'import/url':
-      return new Set(['operation', ...URL_FIELDS, 'filename', 'input_format', 'depends_on']);
+      return new Set(['operation', ...URL_FIELDS, 'filename', 'input_format', 'depends_on', 'ignore_error']);
     case 'capture/website':
-      return new Set(['operation', 'url', 'options', 'output_format', 'filename', 'depends_on']);
+      return new Set(['operation', 'url', 'options', 'output_format', 'filename', 'depends_on', 'ignore_error']);
     case 'import/upload':
-      return new Set(['operation', 'upload_id', 'storage_key', 'filename', 'input_format', 'depends_on']);
+      return new Set(['operation', 'upload_id', 'storage_key', 'filename', 'input_format', 'depends_on', 'ignore_error']);
     case 'import/base64':
     case 'import/raw':
-      return new Set(['operation', 'file', 'filename', 'input_format', 'depends_on']);
+      return new Set(['operation', 'file', 'filename', 'input_format', 'depends_on', 'ignore_error']);
     case 'export/url':
       return new Set([...INPUT_FIELDS, ...URL_FIELDS, 'method', 'filename', 'inline', 'archive_multiple_files']);
     case 'archive/extract':
@@ -112,10 +114,10 @@ function allowedFields(operation: string): ReadonlySet<string> {
     case 'import/gcs':
     case 'import/azure-blob':
     case 'import/swift':
-      return new Set(['operation', ...STORAGE_FIELDS, 'key', 'prefix', 'max_objects', 'input_format', 'depends_on']);
+      return new Set(['operation', ...STORAGE_FIELDS, 'key', 'prefix', 'max_objects', 'input_format', 'depends_on', 'ignore_error']);
     case 'import/sftp':
     case 'import/webdav':
-      return new Set(['operation', ...STORAGE_FIELDS, 'path', 'directory', 'max_objects', 'input_format', 'depends_on']);
+      return new Set(['operation', ...STORAGE_FIELDS, 'path', 'directory', 'max_objects', 'input_format', 'depends_on', 'ignore_error']);
     case 'export/s3':
     case 'export/gcs':
     case 'export/azure-blob':
@@ -145,6 +147,7 @@ function applyCommonTaskFields(node: TaskNode, task: NamedTask): void {
   if (task.depends_on !== undefined) node.dependsOn = task.depends_on;
   if (task.inline !== undefined) node.inline = task.inline;
   if (task.archive_multiple_files !== undefined) node.archiveMultipleFiles = task.archive_multiple_files;
+  if (task.ignore_error !== undefined) node.ignoreError = task.ignore_error;
 }
 
 /** The graph node of a task, or the errors that say why the task is not one. */
@@ -218,7 +221,8 @@ function taskFieldNames(text: string): string {
     .replaceAll('maxObjects', 'max_objects')
     .replaceAll('inputFormat', 'input_format')
     .replaceAll('dependsOn', 'depends_on')
-    .replaceAll('archiveMultipleFiles', 'archive_multiple_files');
+    .replaceAll('archiveMultipleFiles', 'archive_multiple_files')
+    .replaceAll('ignoreError', 'ignore_error');
 }
 
 export type NamedTaskTranslation = { ok: true; graph: JobGraph } | { ok: false; errors: GraphValidationErrorDetail[] };

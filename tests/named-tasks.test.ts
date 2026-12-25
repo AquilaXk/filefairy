@@ -367,4 +367,68 @@ describe('the schema of `tasks` takes an array or an object and words a fault of
   it('names the value that is neither', () => {
     expect(invalidParams('x').map((p) => p.name)).toEqual(['tasks', 'tasks', 'tasks']);
   });
+
+  it('accepts ignore_error on named tasks, rejects non-boolean values, and derives waiting_reason/waiting_on cleanly', () => {
+    const withIgnore = {
+      up: { operation: 'import/upload', storage_key: 'uploads/a.docx' },
+      opt: { operation: 'convert', input: 'up', output_format: 'pdf', ignore_error: true },
+      after: { operation: 'convert', input: 'up', depends_on: 'opt', output_format: 'txt' },
+      exp: { operation: 'export/url', input: 'after' },
+    };
+    expect(validateOrProblem(JobCreateRequestSchema, { tasks: withIgnore }).ok).toBe(true);
+
+    const translated = namedTasksToJobGraph(withIgnore as never);
+    expect(translated.ok).toBe(true);
+    if (!translated.ok) throw new Error('expected valid translation');
+    expect(translated.graph.nodes?.opt.ignoreError).toBe(true);
+
+    const badIgnore = validateOrProblem(JobCreateRequestSchema, {
+      tasks: { up: { operation: 'import/upload', storage_key: 'uploads/a.docx', ignore_error: 'yes' } },
+    });
+    expect(badIgnore.ok).toBe(false);
+
+    // Derive waiting_reason and waiting_on while running (no extra writes)
+    const graph = translated.graph as never;
+    const runningState = {
+      graphId: 'g_wait_reason',
+      status: 'running' as const,
+      policy: 'fail_fast' as const,
+      createdAt: 1,
+      totalNodes: 4,
+      completedNodes: 1,
+      failedNodes: 0,
+      graph,
+      nodes: {
+        up: { id: 'up', op: 'import.upload' as const, status: 'completed' as const, outputs: ['a.docx'] },
+        opt: { id: 'opt', op: 'convert' as const, status: 'waiting' as const, outputs: [], ignoreError: true },
+        after: { id: 'after', op: 'convert' as const, status: 'pending' as const, outputs: [] },
+        exp: { id: 'exp', op: 'export.internal' as const, status: 'pending' as const, outputs: [] },
+      },
+    };
+    const runningReports = namedTaskReports(runningState);
+    expect(runningReports.up.waiting_reason).toBeUndefined();
+    expect(runningReports.up.waiting_on).toBeUndefined();
+    expect(runningReports.opt.waiting_reason).toBe('queue');
+    expect(runningReports.opt.waiting_on).toBeUndefined();
+    expect(runningReports.after.waiting_reason).toBe('dependencies');
+    expect(runningReports.after.waiting_on).toEqual(['opt']);
+    expect(runningReports.exp.waiting_reason).toBe('dependencies');
+    expect(runningReports.exp.waiting_on).toEqual(['after']);
+
+    // When ignore_error task fails and ordering-only dependent proceeds, it is NOT marked dependency_failed
+    const afterIgnoreFail = {
+      ...runningState,
+      failedNodes: 1,
+      nodes: {
+        ...runningState.nodes,
+        opt: { id: 'opt', op: 'convert' as const, status: 'failed' as const, outputs: [], ignoreError: true, error: 'optional failed' },
+        after: { id: 'after', op: 'convert' as const, status: 'active' as const, outputs: [] },
+      },
+    };
+    const midReports = namedTaskReports(afterIgnoreFail);
+    expect(midReports.opt.status).toBe('failed');
+    expect(midReports.after.status).toBe('active');
+    expect(midReports.after.error).toBeUndefined();
+    expect(midReports.after.waiting_reason).toBeUndefined();
+  });
 });

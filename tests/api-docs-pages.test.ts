@@ -20,6 +20,8 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
   'GET /api/webhooks/dlq/{id}': 'webhook dead letters are an operator tool',
   'DELETE /api/webhooks/dlq/{id}': 'webhook dead letters are an operator tool',
   'POST /api/webhooks/dlq/{id}/replay': 'webhook dead letters are an operator tool',
+  'POST /api/v1/jobs/{id}/nodes/{nodeId}/cancel': 'per-node graph control docs are added with the UI update',
+  'POST /api/v1/jobs/{id}/nodes/{nodeId}/retry': 'per-node graph control docs are added with the UI update',
 };
 
 function publishedOperations(): string[] {

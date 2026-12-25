@@ -25,6 +25,10 @@ export const MAX_TASK_RESULT_FILES = 100;
 export interface TaskReport {
   operation: string;
   status: TaskStatus;
+  /** Derived wait reason when `status` is `waiting`: blocked on upstream tasks (`dependencies`) or queued for a worker (`queue`). */
+  waiting_reason?: 'dependencies' | 'queue';
+  /** Incomplete upstream task names blocking this task when `waiting_reason` is `dependencies`. */
+  waiting_on?: string[];
   /** The names of the tasks it reads. */
   input?: string[];
   /** Id of the engine that ran the task's conversions when all ran on one engine (as `GET /api/formats` lists it). */
@@ -97,6 +101,41 @@ function writtenFiles(node: GraphNodeState, graphNode: GraphExecutionState['grap
   };
 }
 
+const OPEN_NODE_STATUSES: ReadonlySet<NodeExecutionStatus> = new Set(['pending', 'waiting', 'active']);
+
+export interface DerivedWaitingFields {
+  waiting_reason?: 'dependencies' | 'queue';
+  waiting_on?: string[];
+}
+
+/** Derives `waiting_reason` and `waiting_on` from graph topology and node states without extra Redis writes. */
+export function deriveNodeWaitingFields(state: GraphExecutionState, nodeId: string): DerivedWaitingFields {
+  const nodeState = state.nodes[nodeId];
+  if (!nodeState) return {};
+  if (nodeState.status === 'waiting') {
+    return { waiting_reason: 'queue' };
+  }
+  if (nodeState.status !== 'pending') {
+    return {};
+  }
+  const graphNode = state.graph?.nodes?.[nodeId];
+  if (!graphNode) {
+    return { waiting_reason: 'dependencies', waiting_on: [] };
+  }
+  const inputs = new Set(inputNames(graphNode));
+  const waitingOn: string[] = [];
+  for (const dep of dependencyNames(graphNode)) {
+    const depStatus = state.nodes[dep]?.status;
+    if (!depStatus) continue;
+    if (inputs.has(dep)) {
+      if (depStatus !== 'completed') waitingOn.push(dep);
+    } else if (OPEN_NODE_STATUSES.has(depStatus)) {
+      waitingOn.push(dep);
+    }
+  }
+  return { waiting_reason: 'dependencies', waiting_on: waitingOn };
+}
+
 /**
  * The tasks of a job that was submitted as named tasks, by name: what each is doing, the files an export task kept (with their
  * download URLs), and for a task that did not complete why. A task that did not run because a task it reads failed (directly or
@@ -109,9 +148,12 @@ export function namedTaskReports(state: GraphExecutionState): Record<string, Tas
   const failedInputOf = (name: string): string | undefined => {
     if (failedUpstream.has(name)) return failedUpstream.get(name);
     failedUpstream.set(name, undefined);
+    const graphNode = state.graph.nodes[name];
+    const inputs = new Set(inputNames(graphNode));
     let found: string | undefined;
-    for (const dep of dependencyNames(state.graph.nodes[name])) {
+    for (const dep of dependencyNames(graphNode)) {
       const status = state.nodes[dep]?.status;
+      if (!inputs.has(dep) && state.graph.nodes[dep]?.ignoreError === true) continue;
       if (status === 'failed') found ??= dep;
       else if (status !== 'completed') found ??= failedInputOf(dep);
     }
@@ -123,7 +165,12 @@ export function namedTaskReports(state: GraphExecutionState): Record<string, Tas
   for (const [name, graphNode] of Object.entries(state.graph.nodes)) {
     const node = state.nodes[name];
     const inputs = inputNames(graphNode);
-    const report: TaskReport = { operation: publicOperationName(graphNode.op), status: STATUS_OF_NODE[node.status] };
+    const waitingFields = deriveNodeWaitingFields(state, name);
+    const report: TaskReport = {
+      operation: publicOperationName(graphNode.op),
+      status: STATUS_OF_NODE[node.status],
+      ...waitingFields,
+    };
     if (inputs.length > 0) report.input = inputs;
     const engine = normalizeNodeCompletionEngine(node);
     if (engine) {
@@ -138,7 +185,7 @@ export function namedTaskReports(state: GraphExecutionState): Record<string, Tas
     if (node.status === 'completed' && STORAGE_EXPORT_OPERATIONS.has(graphNode.op)) report.result = writtenFiles(node, graphNode);
     if (node.status === 'failed') {
       report.error = { code: node.errorCode ?? TASK_FAILED_CODE, message: maskServerText(node.error ?? '') };
-    } else if (node.status !== 'completed') {
+    } else if (node.status === 'skipped' || node.status === 'cancelled') {
       const failed = failedInputOf(name);
       if (failed) {
         report.status = 'failed';
@@ -152,7 +199,11 @@ export function namedTaskReports(state: GraphExecutionState): Record<string, Tas
 
 /** The name of the task that failed the job, if one did. */
 export function failedTaskName(state: GraphExecutionState): string | undefined {
-  return Object.values(state.nodes).find((node) => node.status === 'failed')?.id;
+  if (state.status !== 'failed') return undefined;
+  return (
+    Object.values(state.nodes).find((node) => node.status === 'failed' && !state.graph.nodes[node.id]?.ignoreError)?.id ??
+    Object.values(state.nodes).find((node) => node.status === 'failed')?.id
+  );
 }
 
 /** The fields of a named-task job the job API, the list and the webhooks add to what any graph job answers. */
