@@ -45,7 +45,7 @@ import { decryptSecret } from './secret-encryption';
 import { RedisUserFileHistory } from './user-file-history';
 import { isIpInCidr, isIpAllowed } from './ip-utils';
 import { resolveRetentionPolicy } from '../storage/result-retention';
-import { createConfiguredRedisClient, hasConfiguredRedis, resolveRedisPort } from '../redis/client-factory';
+import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole, resolveRedisPort } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import {
   CREATE_API_KEY_LUA_SCRIPT,
@@ -116,8 +116,8 @@ function connectFromEnvironment(endpoint: RedisEndpoint): Redis | undefined {
       const port = endpoint.port || resolveRedisPort();
       return readyGatedRedis(new Redis({ host: endpoint.host, port, ...failFast }));
     }
-    if (hasConfiguredRedis()) {
-      return readyGatedRedis(createConfiguredRedisClient(failFast));
+    if (hasConfiguredRedisForRole('state')) {
+      return readyGatedRedis(createConfiguredRedisClientForRole('state', failFast));
     }
   } catch {}
   return undefined;

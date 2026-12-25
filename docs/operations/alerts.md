@@ -1,6 +1,6 @@
 # Alert runbook
 
-One entry for each alert rule in [`deploy/oci/prometheus-alerts.yml`](../../deploy/oci/prometheus-alerts.yml) that [slo.md](../slo.md) names: the burn of the error budget ([`EasyConvertErrorBudgetBurn`](#alert-error-budget-burn)), the age of the queue ([`EasyConvertQueueAgeHigh`](#alert-queue-age)), the restarts of the worker ([`EasyConvertWorkerRestarts`](#alert-worker-restarts)), a subscription that no account holds ([`EasyConvertBillingUnmatched`](#alert-billing-unmatched)), the daily authentication mail budget warning ([`EasyConvertAuthMailBudgetWarning`](#alert-auth-mail-budget-warn)) and cap ([`EasyConvertAuthMailBudgetReached`](#alert-auth-mail-budget)), a failed Redis backup run ([`EasyConvertRedisBackupFailed`](#alert-redis-backup-failed)), no successful off-host Redis backup in the last 7 hours ([`EasyConvertRedisBackupStale`](#alert-redis-backup-stale)), the web target down ([`EasyConvertWebDown`](#alert-web-down)) or restarting ([`EasyConvertWebRestarts`](#alert-web-restarts)), Redis unreachable ([`EasyConvertRedisDown`](#alert-redis-down)) or above 85 percent of its memory cap ([`EasyConvertRedisMemoryHigh`](#alert-redis-memory-high)), a host disk at 90 percent ([`EasyConvertHostDiskHigh`](#alert-host-disk)), and a spike of browser crash reports ([`EasyConvertClientErrorSpike`](#alert-client-error-spike)). Each rule in `deploy/oci/prometheus-alerts.yml` links to the anchor of its entry below, and the entries are also what to follow when you see the same symptom by hand. The thresholds (how fast a burn, how many seconds of age, how many restarts) are set with the rules in `deploy/oci/prometheus-alerts.yml`, not here; every entry starts from "the alert fired" or "you saw this".
+One entry for each alert rule in [`deploy/oci/prometheus-alerts.yml`](../../deploy/oci/prometheus-alerts.yml) that [slo.md](../slo.md) names: the burn of the error budget ([`EasyConvertErrorBudgetBurn`](#alert-error-budget-burn)), the age of the queue ([`EasyConvertQueueAgeHigh`](#alert-queue-age)), the restarts of the worker ([`EasyConvertWorkerRestarts`](#alert-worker-restarts)), a subscription that no account holds ([`EasyConvertBillingUnmatched`](#alert-billing-unmatched)), the daily authentication mail budget warning ([`EasyConvertAuthMailBudgetWarning`](#alert-auth-mail-budget-warn)) and cap ([`EasyConvertAuthMailBudgetReached`](#alert-auth-mail-budget)), a failed Redis backup run ([`EasyConvertRedisBackupFailed`](#alert-redis-backup-failed)), no successful off-host Redis backup in the last 7 hours ([`EasyConvertRedisBackupStale`](#alert-redis-backup-stale)), the web target down ([`EasyConvertWebDown`](#alert-web-down)) or restarting ([`EasyConvertWebRestarts`](#alert-web-restarts)), Redis unreachable ([`EasyConvertRedisDown`](#alert-redis-down)), above 85 percent of its memory cap ([`EasyConvertRedisMemoryHigh`](#alert-redis-memory-high)), or reporting an AOF write/rewrite error ([`EasyConvertRedisAofError`](#alert-redis-aof-error)), a host disk at 90 percent ([`EasyConvertHostDiskHigh`](#alert-host-disk)), and a spike of browser crash reports ([`EasyConvertClientErrorSpike`](#alert-client-error-spike)). Each rule in `deploy/oci/prometheus-alerts.yml` links to the anchor of its entry below, and the entries are also what to follow when you see the same symptom by hand. The thresholds (how fast a burn, how many seconds of age, how many restarts) are set with the rules in `deploy/oci/prometheus-alerts.yml`, not here; every entry starts from "the alert fired" or "you saw this".
 
 Commands use the shell function `C` of the [README](README.md#your-shell-on-the-host). Each entry ends with how to know it is over. For the incident levels and who is told, see [incidents.md](incidents.md).
 
@@ -296,6 +296,29 @@ Never edit the subscription keys in Redis by hand: the record, its index and the
 | A larger host budget is needed | QA changes `EASYCONVERT_BUDGET_MEMORY_GB` and redeploys; the derived `maxmemory` scales with it |
 
 **Over when.** `easyconvert_redis_used_memory_bytes / easyconvert_redis_maxmemory_bytes` is below 0.80 for 5 minutes and Redis answers writes.
+
+<a id="alert-redis-aof-error"></a>
+## Alert: Redis AOF write or rewrite error
+
+**Anchor for the alert:** `docs/operations/alerts.md#alert-redis-aof-error`.
+
+**Means.** `easyconvert_redis_aof_last_write_ok{role}` or `easyconvert_redis_aof_last_bgrewrite_ok{role}` is `0` (`aof_last_write_status:err` or `aof_last_bgrewrite_status:err` from `INFO persistence`) for 1 minute. Durable append-only persistence on the state Redis is failing, usually because the volume is full, read-only, or hitting I/O errors during `fsync` or `BGREWRITEAOF`. Level: SEV1 while writes cannot be persisted durably.
+
+**Check.**
+
+1. `C exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli INFO persistence'` to inspect `aof_last_write_status`, `aof_last_bgrewrite_status`, `aof_current_size`, and `aof_rewrite_in_progress`.
+2. `C logs --no-color --tail 100 redis` for AOF write, `fsync`, or permission errors.
+3. `df -h / /var/lib/filefairy-data` and `dmesg -T | tail -n 30` for disk exhaustion or block-device I/O errors.
+
+**Do.**
+
+| Cause | Action |
+| --- | --- |
+| Disk full on the data volume | Free space as in [Host disk high](#alert-host-disk), then run `BGREWRITEAOF` and verify `aof_last_write_status:ok` and `aof_last_bgrewrite_status:ok` |
+| Transient rewrite failure after I/O spike | Trigger `BGREWRITEAOF` once the volume is healthy and confirm both status fields return to `ok` |
+| Corrupt AOF or unrecoverable volume error | Follow [Restore](backup-and-restore.md#restore) from the latest verified backup |
+
+**Over when.** `INFO persistence` reports `aof_last_write_status:ok` and `aof_last_bgrewrite_status:ok`, both gauges return to `1`, and the alert resolves.
 
 <a id="alert-host-disk"></a>
 ## Alert: host disk high

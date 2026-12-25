@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type Redis from 'ioredis';
-import { createConfiguredRedisClient, hasConfiguredRedis } from '../../redis/client-factory';
+import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole } from '../../redis/client-factory';
 import { readyGatedRedis } from '../../redis/when-ready';
 import { StorageAdapterError, StorageAuthenticationError } from './adapter-interface';
 import { sftpKnownHostsLine } from './sftp-protocol';
@@ -34,13 +34,13 @@ function tofuStoreKey(host: string, port: number): string {
 }
 
 function getRedisClient(): Redis | null {
-  if (!hasConfiguredRedis()) {
+  if (!hasConfiguredRedisForRole('state')) {
     return null;
   }
   if (!redisClient) {
     try {
       redisClient = readyGatedRedis(
-        createConfiguredRedisClient({ maxRetriesPerRequest: 1, enableOfflineQueue: false })
+        createConfiguredRedisClientForRole('state', { maxRetriesPerRequest: 1, enableOfflineQueue: false })
       );
     } catch (err) {
       throw new StorageAdapterError(

@@ -164,12 +164,12 @@ groups:
       - alert: EasyConvertRedisMemoryHigh
         expr: |
           (
-            max(easyconvert_redis_used_memory_bytes{job=~"easyconvert-web|easyconvert-worker"})
+            max by (role) (easyconvert_redis_used_memory_bytes{job=~"easyconvert-web|easyconvert-worker"})
             /
-            clamp_min(max(easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}), 1)
+            clamp_min(max by (role) (easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}), 1)
           ) > 0.85
           and
-          max(easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}) > 0
+          max by (role) (easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}) > 0
         for: 5m
         labels:
           severity: page
@@ -177,6 +177,19 @@ groups:
           summary: "EasyConvert Redis memory is above 85 percent of maxmemory"
           description: "used_memory of Redis stayed above 85 percent of maxmemory for 5 minutes. Redis uses noeviction, so writes fail once it is full."
           runbook: docs/operations/alerts.md#alert-redis-memory-high
+
+      - alert: EasyConvertRedisAofError
+        expr: |
+          min by (role) (easyconvert_redis_aof_last_write_ok{job=~"easyconvert-web|easyconvert-worker"}) == 0
+          or
+          min by (role) (easyconvert_redis_aof_last_bgrewrite_ok{job=~"easyconvert-web|easyconvert-worker"}) == 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "EasyConvert Redis AOF write or rewrite failed for role {{ $labels.role }}"
+          description: "Redis reported aof_last_write_status or aof_last_bgrewrite_status as err for role {{ $labels.role }}, so durable append-only persistence is failing."
+          runbook: docs/operations/alerts.md#alert-redis-aof-error
 
       - alert: EasyConvertHostDiskHigh
         expr: |

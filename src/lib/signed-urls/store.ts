@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { decryptSecret, encryptSecret, SecretEncryptionKeyMissingError } from '../api-keys/secret-encryption';
-import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole } from '../redis/client-factory';
 import { deleteKeysClusterSafe, isClusterRedis } from '../redis/cluster-ops';
 import { readyGatedRedis } from '../redis/when-ready';
 
@@ -181,9 +181,9 @@ export class SignedUrlStore {
     if (this.redisOverride !== undefined) {
       return this.redisOverride ? readyGatedRedis(this.redisOverride) : null;
     }
-    if (hasConfiguredRedis()) {
+    if (hasConfiguredRedisForRole('state')) {
       if (!this.configuredRedis) {
-        this.configuredRedis = readyGatedRedis(createConfiguredRedisClient());
+        this.configuredRedis = readyGatedRedis(createConfiguredRedisClientForRole('state'));
       }
       return this.configuredRedis;
     }

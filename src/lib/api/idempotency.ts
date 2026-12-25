@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import Redis from 'ioredis';
-import { createConfiguredRedisClient, hasConfiguredRedis, resolveRedisPort } from '../redis/client-factory';
+import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole, resolveRedisPort } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import { clearKeysMatching } from '../redis/clear-keys';
 
@@ -418,7 +418,7 @@ export class RedisIdempotencyStore implements IdempotencyStore {
       const port = options.redisPort || resolveRedisPort();
       this.redis = readyGatedRedis(new Redis({ host: options.redisHost, port, enableOfflineQueue: false, maxRetriesPerRequest: 1 }));
     } else {
-      this.redis = readyGatedRedis(createConfiguredRedisClient({ enableOfflineQueue: false, maxRetriesPerRequest: 1 }));
+      this.redis = readyGatedRedis(createConfiguredRedisClientForRole('queue', { enableOfflineQueue: false, maxRetriesPerRequest: 1 }));
     }
   }
 
@@ -520,7 +520,7 @@ let activeStore: IdempotencyStore | null = null;
 
 export function getIdempotencyStore(): IdempotencyStore {
   if (!activeStore) {
-    activeStore = hasConfiguredRedis() ? new RedisIdempotencyStore() : new InMemoryIdempotencyStore();
+    activeStore = hasConfiguredRedisForRole('queue') ? new RedisIdempotencyStore() : new InMemoryIdempotencyStore();
   }
   return activeStore;
 }

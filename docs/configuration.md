@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-FileFairy reads 205 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+FileFairy reads 209 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -49,12 +49,14 @@ Generate a secret with `openssl rand -hex 32`.
 | `METRICS_PORT` | integer, 0 to 65535 | 9464 in the web process, 9465 in the worker | no | web, worker |
 | `METRICS_HOST` | text | `127.0.0.1` | no | web, worker |
 | `NEXT_PUBLIC_APP_URL` | URL with the scheme `http` or `https` | none | no | web |
+| `DEPLOYMENT_REGION` | text | none | no | web, worker |
 
 - `APP_URL`: Public origin of this application, used to build the URLs of local-driver uploads. Required in production when STORAGE_DRIVER is `local`.
 - `APP_ORIGIN`: Canonical origin used for OAuth redirects and the same-origin check of the API; takes precedence over NEXT_PUBLIC_APP_URL.
 - `METRICS_PORT`: Port of the metrics listener (GET /metrics), which every process opens beside its own service. `0` turns the listener off. It is not the web application's port and must not be published or proxied (docs/slo.md).
 - `METRICS_HOST`: Address the metrics listener binds to. Defaults to `127.0.0.1` so the listener is unreachable from any bridge when monitoring is disabled. Setting `backend` on Linux binds strictly to the non-default-route internal container interface (used by `--profile monitoring`), failing closed to `127.0.0.1` when no separate internal interface exists.
 - `NEXT_PUBLIC_APP_URL`: Public origin exposed to the browser; used when APP_ORIGIN is not set.
+- `DEPLOYMENT_REGION`: Optional region identifier for this deployment (for example `us-east-1` or `eu-frankfurt-1`). Exposed via `X-FileFairy-Region` and checked fail-closed when callers declare a target region.
 
 ### Client address trust and sandbox
 
@@ -245,6 +247,8 @@ Generate a secret with `openssl rand -hex 32`.
 | Variable | Type and rule | Default | Required in production | Process |
 | --- | --- | --- | --- | --- |
 | `REDIS_URL` | URL with the scheme `redis` or `rediss`; secret, never logged | none | no | web, worker |
+| `REDIS_STATE_URL` | URL with the scheme `redis` or `rediss`; secret, never logged | none | no | web, worker |
+| `REDIS_QUEUE_URL` | URL with the scheme `redis` or `rediss`; secret, never logged | none | no | web, worker |
 | `REDIS_HOST` | text | none | no | web, worker |
 | `REDIS_PORT` | integer, 1 to 65535 | `6379` | no | web, worker |
 | `REDIS_MODE` | one of `standalone`, `sentinel`, `cluster` | `standalone` | no | web, worker |
@@ -257,7 +261,9 @@ Generate a secret with `openssl rand -hex 32`.
 | `WEB_EXECUTION_MODE` | one of `hybrid`, `queue-only` | `hybrid` | no | web |
 | `EASYCONVERT_WORKER_ENABLED` | `true` or `false` | `false` | no | web |
 
-- `REDIS_URL`: Redis connection URL (`redis://` or `rediss://`, may carry a password). With neither REDIS_URL nor REDIS_HOST set, the queue and stores run in memory (development only).
+- `REDIS_URL`: Redis connection URL (`redis://` or `rediss://`, may carry a password). With neither REDIS_URL, REDIS_STATE_URL, REDIS_QUEUE_URL nor REDIS_HOST set, the queue and stores run in memory (development only).
+- `REDIS_STATE_URL`: Optional Redis connection URL (`redis://` or `rediss://`) dedicated to persistent control-plane state (users, subscriptions, API keys, credit ledger, credentials vault, webhooks, presets, signed URLs, watched sources, retention ledger). Falls back to REDIS_URL when unset.
+- `REDIS_QUEUE_URL`: Optional Redis connection URL (`redis://` or `rediss://`) dedicated to volatile queue and coordination workloads (BullMQ queues, DAG graph scheduler, idempotency locks, TUS upload sessions and staging). Falls back to REDIS_URL when unset.
 - `REDIS_HOST`: Redis host, used when REDIS_URL is not set.
 - `REDIS_PORT`: Redis port, used with REDIS_HOST.
 - `REDIS_MODE`: Redis topology mode (`standalone`, `sentinel`, or `cluster`).
@@ -433,6 +439,7 @@ Generate a secret with `openssl rand -hex 32`.
 | `QPDF_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `FC_LIST_PATH` | path or command name of an executable (existence is not checked at start-up) | none | no | web, worker |
 | `JAVA_HOME` | file or directory path | none | no | web, worker |
+| `ENGINE_VERSIONS_ROOT` | file or directory path | none | no | web, worker |
 
 - `QPDF_RUNNER`: Whether the qpdf jobs of the PDF operations run in a child of `qpdf-runner` (native/qpdf-runner) that has libqpdf loaded already, each in a user and network namespace of its own, instead of starting the `qpdf` program. `auto` (the default) uses the runner when it is installed and starts, and starts the program otherwise (and for any job the runner declines or cannot isolate). `off` always starts the program.
 - `EASYCONVERT_OCR_ONNX`: Whether Korean pages (`kor`, `kor+eng`) are read by the ONNX OCR engine (PP-OCRv5 models in a sandboxed helper process, `src/lib/conversions/ocr-onnx-helper.ts`). `auto` (the default) uses it when the models, the `onnxruntime-node` package and the helper program are present, and reads Korean with Tesseract otherwise (the result carries `engineFallback`). `off` always reads Korean with Tesseract, and also switches off `EASYCONVERT_OCR_ONNX_ENGLISH`.
@@ -493,3 +500,4 @@ Generate a secret with `openssl rand -hex 32`.
 - `QPDF_PATH`: Path of the `qpdf` executable that encrypts PDF output.
 - `FC_LIST_PATH`: Path of the fontconfig `fc-list` executable.
 - `JAVA_HOME`: Java installation handed to LibreOffice for PDF/A export.
+- `ENGINE_VERSIONS_ROOT`: Optional directory holding versioned engine manifests or pinned tool shims for deployment inspection; unused when unset.

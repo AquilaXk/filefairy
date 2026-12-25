@@ -128,11 +128,24 @@ describe('docker-compose.prod.yml network exposure', () => {
     expect(redis.memswap_limit).toBe('${EASYCONVERT_REDIS_MEMORY:-512m}');
     expect(command).toContain('--maxmemory-policy noeviction');
     expect(command).toContain('--appendonly yes');
-    expect(command).toContain('--no-appendfsync-on-rewrite yes');
+    expect(command).toContain('--no-appendfsync-on-rewrite no');
     expect(command).toContain('--auto-aof-rewrite-min-size 16mb');
     expect(command).toContain('--protected-mode yes');
     expect(redis.image).toMatch(/^redis:[0-9.]+-alpine@sha256:[0-9a-f]{64}$/);
     expect(redis.profiles).toEqual(['redis']);
+
+    const redisQueue = compose.services['redis-queue'];
+    const queueCmd = (redisQueue.command ?? []).join(' ');
+    expect(redisQueue.ports).toBeUndefined();
+    expect(redisQueue.networks).toEqual(['backend']);
+    expect(redisQueue.profiles).toEqual(['redis-queue']);
+    expect(queueCmd).toContain('--maxmemory-policy noeviction');
+    expect(queueCmd).toContain('--appendonly no');
+    expect(queueCmd).toContain('--protected-mode yes');
+    expect(redisQueue.image).toBe(redis.image);
+    expect(redisQueue.environment?.REDIS_MAXMEMORY).toBe('${EASYCONVERT_REDIS_QUEUE_MAXMEMORY:-512mb}');
+    expect(redisQueue.mem_limit).toBe('${EASYCONVERT_REDIS_QUEUE_MEMORY:-768m}');
+    expect(redisQueue.memswap_limit).toBe('${EASYCONVERT_REDIS_QUEUE_MEMORY:-768m}');
   });
 
   it('is named so that it cannot touch the containers of another project', () => {
@@ -164,7 +177,7 @@ describe('docker-compose.prod.yml container hardening', () => {
     expect(web.pids_limit).toBe(256);
   });
 
-  it.each(['redis', 'prometheus', 'alertmanager'])('%s keeps Compose init: true because its upstream image has no tini entrypoint', (name) => {
+  it.each(['redis', 'redis-queue', 'prometheus', 'alertmanager'])('%s keeps Compose init: true because its upstream image has no tini entrypoint', (name) => {
     expect(compose.services[name].init).toBe(true);
   });
 
@@ -174,23 +187,25 @@ describe('docker-compose.prod.yml container hardening', () => {
     for (const name of APP_SERVICES) expect(compose.services[name].ulimits?.nproc, name).toBeGreaterThan(pidsOfAllContainers);
   });
 
-  it.each(['redis', ...APP_SERVICES])('%s is the first choice of the kernel OOM killer, ahead of the other service on the host', (name) => {
+  it.each(['redis', 'redis-queue', ...APP_SERVICES])('%s is the first choice of the kernel OOM killer, ahead of the other service on the host', (name) => {
     expect(compose.services[name].oom_score_adj).toBe(500);
   });
 
   it('hardens Redis the same way, as a non-root user', () => {
-    const redis = compose.services.redis;
-    expect(redis.cap_drop).toEqual(['ALL']);
-    expect(redis.security_opt).toEqual(['no-new-privileges:true']);
-    expect(redis.read_only).toBe(true);
-    expect(redis.user).toMatch(/^[1-9]\d*:\d+$/);
+    for (const name of ['redis', 'redis-queue'] as const) {
+      const redis = compose.services[name];
+      expect(redis.cap_drop, name).toEqual(['ALL']);
+      expect(redis.security_opt, name).toEqual(['no-new-privileges:true']);
+      expect(redis.read_only, name).toBe(true);
+      expect(redis.user, name).toMatch(/^[1-9]\d*:\d+$/);
+    }
   });
 
   it('gives the sign-in redirects the public origin, not the forwarded Host header, unless the env file names another', () => {
     for (const name of ['web', 'worker']) expect(compose.services[name].environment?.APP_ORIGIN, name).toBe('${APP_ORIGIN:-${APP_URL}}');
   });
 
-  it.each(['redis', ...APP_SERVICES])('%s rotates its json-file log at 5 MB and keeps 3 files', (name) => {
+  it.each(['redis', 'redis-queue', ...APP_SERVICES])('%s rotates its json-file log at 5 MB and keeps 3 files', (name) => {
     expect(compose.services[name].logging).toEqual({ driver: 'json-file', options: { 'max-size': '5m', 'max-file': '3' } });
   });
 
@@ -366,7 +381,7 @@ describe('docker-compose.prod.yml scale-out shape', () => {
       expect(env.EASYCONVERT_STORAGE_DIR, name).toBe('/shared/storage');
       expect(compose.services[name].depends_on?.redis.required, name).toBe(false);
     }
-    expect(compose.services.web.depends_on && Object.keys(compose.services.web.depends_on)).toEqual(['redis']);
+    expect(compose.services.web.depends_on && Object.keys(compose.services.web.depends_on)).toEqual(['redis', 'redis-queue']);
   });
 
   it('runs the web service queue-only, so that no request converts a file on the event loop of the web process', () => {

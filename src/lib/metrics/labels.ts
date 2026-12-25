@@ -62,6 +62,10 @@ export type AuthMailBudgetLevel = (typeof AUTH_MAIL_BUDGET_LEVELS)[number];
 export const CLIENT_ERROR_KINDS = ['error', 'unhandledrejection', 'boundary'] as const;
 export type ClientErrorKind = (typeof CLIENT_ERROR_KINDS)[number];
 
+/** Logical Redis roles sampled by `sampleRedisHealth` (`state` for persistent control-plane state, `queue` for volatile queue/coordination). */
+export const REDIS_ROLES = ['state', 'queue'] as const;
+export type MetricRedisRole = (typeof REDIS_ROLES)[number];
+
 const HTTP_BAD_REQUEST = 400;
 const HTTP_SERVER_ERROR = 500;
 const HTTP_GATEWAY_TIMEOUT = 504;

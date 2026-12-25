@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { readConfigVar } from '../config';
-import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole } from '../redis/client-factory';
 import { isClusterRedis, scanClusterSafe } from '../redis/cluster-ops';
 import { pipelineReplies } from '../redis/pipeline-replies';
 import { readyGatedRedis } from '../redis/when-ready';
@@ -135,7 +135,7 @@ export class RedisTusSessionStore implements TusSessionStore {
     if (redisClient) {
       this.redis = redisClient;
     } else {
-      this.redis = readyGatedRedis(createConfiguredRedisClient({ maxRetriesPerRequest: 2, enableOfflineQueue: false }));
+      this.redis = readyGatedRedis(createConfiguredRedisClientForRole('queue', { maxRetriesPerRequest: 2, enableOfflineQueue: false }));
     }
     this.skipLegacyOwnerScan =
       options?.skipLegacyOwnerScan ?? readConfigVar('TUS_SKIP_LEGACY_OWNER_SCAN');
@@ -614,7 +614,7 @@ let activeTusSessionStore: TusSessionStore | null = null;
 
 export function getTusSessionStore(): TusSessionStore {
   if (!activeTusSessionStore) {
-    activeTusSessionStore = hasConfiguredRedis() ? new RedisTusSessionStore() : new InMemoryTusSessionStore();
+    activeTusSessionStore = hasConfiguredRedisForRole('queue') ? new RedisTusSessionStore() : new InMemoryTusSessionStore();
   }
   return activeTusSessionStore;
 }
