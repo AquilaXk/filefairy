@@ -23,8 +23,8 @@
  *
  * Copyright (c) 2017-2026, Daniel Roethlisberger and contributors. All rights reserved.
  */
-import zlib from 'node:zlib';
 import iconv from 'iconv-lite';
+import { crc32 } from './crc32';
 import {
   ArchivePasswordRequiredError,
   CorruptStreamError,
@@ -113,7 +113,7 @@ function malformed(detail: string): CorruptStreamError {
 
 /** ACE CRC-32 is the bitwise inverse of the standard CRC-32. */
 function aceCrc32(data: Uint8Array): number {
-  return (zlib.crc32(data) ^ 0xffffffff) >>> 0;
+  return (crc32(data) ^ 0xffffffff) >>> 0;
 }
 
 function aceCrc16(data: Uint8Array): number {

@@ -2,14 +2,6 @@ import type { Readable } from 'node:stream';
 import { Readable as NodeReadable } from 'node:stream';
 import { NextResponse } from 'next/server';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
-import {
-  appendVaryHeader,
-  bufferToBodyInit,
-  compressReadableStream,
-  compressResponse,
-  isEligibleForCompression,
-  negotiateContentEncoding,
-} from '@/lib/api/http-compression';
 import { frameMetadataFields, frameMetadataHeaders } from '@/lib/api/frame-headers';
 import { engineTraceFields, engineTraceHeaders, ocrTraceFields, ocrTraceHeaders } from '@/lib/api/engine-trace';
 import { conversionWarningsFields, conversionWarningsHeaders } from '@/lib/api/conversion-warnings';
@@ -141,16 +133,7 @@ export function buildAsyncAcceptedResponse(payload: AsyncAcceptedPayload): NextR
 
 interface StreamedResponseMeta {
   source: Readable;
-  size: number;
   cleanupOnce: () => Promise<void>;
-  started: boolean;
-}
-
-const streamedRawResponses = new WeakMap<Response, StreamedResponseMeta>();
-
-/** Returns true when `res` carries a lazy file/storage-backed binary stream registered for streaming compression. */
-export function isStreamedRawResponse(res: Response): boolean {
-  return streamedRawResponses.has(res);
 }
 
 function createIdempotentCleanup(onCleanup?: () => Promise<void> | void): () => Promise<void> {
@@ -176,7 +159,6 @@ function createLazyCleanupWebStream(meta: StreamedResponseMeta): ReadableStream<
       async pull(controller) {
         try {
           if (!reader) {
-            meta.started = true;
             reader = NodeReadable.toWeb(meta.source).getReader() as ReadableStreamDefaultReader<Uint8Array>;
           }
           const next = await reader.read();
@@ -207,8 +189,8 @@ function createLazyCleanupWebStream(meta: StreamedResponseMeta): ReadableStream<
 }
 
 /**
- * Wraps a Node `Readable` into a pull-driven streaming `NextResponse` with deterministic cleanup on EOF, error, or cancel,
- * and registers it so `compressConversionResponse` can apply `compressReadableStream()` without buffering the payload.
+ * Wraps a Node `Readable` into a pull-driven uncompressed streaming `NextResponse`
+ * with deterministic cleanup on EOF, error, or cancel.
  */
 export function createStreamedBinaryResponse(options: {
   source: Readable;
@@ -218,19 +200,23 @@ export function createStreamedBinaryResponse(options: {
 }): NextResponse {
   const meta: StreamedResponseMeta = {
     source: options.source,
-    size: options.size,
     cleanupOnce: createIdempotentCleanup(options.onCleanup),
-    started: false,
   };
-  const response = new NextResponse(createLazyCleanupWebStream(meta), {
+  return new NextResponse(createLazyCleanupWebStream(meta), {
     status: 200,
     headers: {
       ...options.headers,
       'Content-Length': String(options.size),
     },
   });
-  streamedRawResponses.set(response, meta);
-  return response;
+}
+
+/** Zero-copy view of a Node `Buffer` as `Uint8Array<ArrayBuffer>` for Web `Response` bodies. */
+export function bufferToBodyInit(buf: Buffer): Uint8Array<ArrayBuffer> {
+  if (buf.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  return new Uint8Array(buf);
 }
 
 /** Builds a raw binary response for a finished synchronous conversion (streams large payloads; zero-copy for buffered payloads). */
@@ -265,48 +251,6 @@ export function buildRawConversionResponse(a: ConversionAnswer): NextResponse {
       'Content-Length': conversionResult.buffer.byteLength.toString(),
     },
   });
-}
-
-/** Negotiates HTTP compression (`zstd`/`br`/`gzip`) for compressible conversion responses above the threshold. */
-export async function compressConversionResponse(res: NextResponse | Response, req: Request): Promise<NextResponse | Response> {
-  const streamed = streamedRawResponses.get(res);
-  if (!streamed) {
-    return compressResponse(res, req);
-  }
-  streamedRawResponses.delete(res);
-  if (streamed.started) {
-    return res;
-  }
-  const eligible = isEligibleForCompression({
-    method: req.method,
-    status: res.status,
-    contentType: res.headers.get('content-type'),
-    contentEncoding: res.headers.get('content-encoding'),
-    cacheControl: res.headers.get('cache-control'),
-    hasRangeHeader: req.headers.has('range'),
-    byteLength: streamed.size,
-  });
-  if (!eligible) return res;
-
-  const encoding = negotiateContentEncoding(req.headers.get('accept-encoding'));
-  if (!encoding) {
-    res.headers.set('Vary', appendVaryHeader(res.headers.get('vary'), 'Accept-Encoding'));
-    return res;
-  }
-
-  streamed.started = true;
-  streamed.source.once('close', () => {
-    void streamed.cleanupOnce();
-  });
-  const compressedStream = compressReadableStream(streamed.source, encoding, {
-    sizeHint: streamed.size,
-    onComplete: streamed.cleanupOnce,
-  });
-  const headers = new Headers(res.headers);
-  headers.delete('content-length');
-  headers.set('Vary', appendVaryHeader(headers.get('vary'), 'Accept-Encoding'));
-  headers.set('Content-Encoding', encoding);
-  return new NextResponse(compressedStream, { status: res.status, headers });
 }
 
 /** Builds a JSON response for a finished synchronous conversion, including a data URI for small outputs. */

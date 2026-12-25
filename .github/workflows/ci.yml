@@ -54,6 +54,8 @@ jobs:
       conformance_run: ${{ steps.scope.outputs.conformance_run }}
       integration_run: ${{ steps.scope.outputs.integration_run }}
       coverage_run: ${{ steps.scope.outputs.coverage_run }}
+      sdk: ${{ steps.scope.outputs.sdk }}
+      feature_packages: ${{ steps.scope.outputs.feature_packages }}
       # Benchmark families the push or pull request changes (comma list), the conversion families it changes that have no
       # reference-compared bench rows yet, and whether either is non-empty (see bench/family-map.json).
       bench_families: ${{ steps.families.outputs.families }}
@@ -169,10 +171,27 @@ jobs:
           if grep -qx 'test_scope=full' <<< "$result"; then
             base=""
           fi
+          domains_line="$(printf '%s\n' "$result" | sed -n 's/^domains=//p')"
+          scope_line="$(printf '%s\n' "$result" | sed -n 's/^test_scope=//p')"
+          sdk_changed=false
+          feature_packages_changed=false
+          if [ "$scope_line" = full ]; then
+            sdk_changed=true
+            feature_packages_changed=true
+          else
+            case ",$domains_line," in
+              *,sdk,*) sdk_changed=true ;;
+            esac
+            case ",$domains_line," in
+              *,feature-packages,*) feature_packages_changed=true ;;
+            esac
+          fi
           printf '%s\n' "$result"
           {
             printf '%s\n' "$result" | grep -E '^(test_scope|test_shards|conformance_run|integration_run|coverage_run)='
             echo "base_sha=$base"
+            echo "sdk=$sdk_changed"
+            echo "feature_packages=$feature_packages_changed"
           } >> "$GITHUB_OUTPUT"
 
       # Which benchmark families the quality job must measure; the map is bench/family-map.json and the mapper needs no
@@ -330,6 +349,33 @@ jobs:
           git show "$parent:.github/code-smell-baseline.json" > "$RUNNER_TEMP/base-code-smell-baseline.json" 2>/dev/null || rm -f "$RUNNER_TEMP/base-code-smell-baseline.json"
           npm run guard:code-smells -- --check-base "$RUNNER_TEMP/base-code-smell-baseline.json"
 
+      - name: Verify public API surface snapshots
+        run: npm run guard:api-surface
+
+      - name: Check public API surface SemVer compatibility against the base branch
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          zero_sha=0000000000000000000000000000000000000000
+          if [ "$EVENT_NAME" = pull_request ]; then
+            parent="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
+            parent="${parent:-$EVENT_BASE_SHA}"
+          else
+            parent="$PUSH_BEFORE_SHA"
+          fi
+          if [ -z "$parent" ] || [ "$parent" = "$zero_sha" ] || ! git fetch --no-tags --depth=1 origin "$parent"; then
+            echo "skipped: no comparable base commit"
+            exit 0
+          fi
+          if git show "$parent:.github/ci/package-api-snapshots.json" > "$RUNNER_TEMP/base-package-api-snapshots.json" 2>/dev/null; then
+            npx --no-install tsx scripts/guard-api-surface.ts --check-base "$RUNNER_TEMP/base-package-api-snapshots.json"
+          else
+            rm -f "$RUNNER_TEMP/base-package-api-snapshots.json"
+            echo "skipped: base commit has no .github/ci/package-api-snapshots.json"
+          fi
+
       # The licence gate runs only when the dependency set or the notices tooling changes: an unchanged
       # lockfile cannot bring in a new licence.
       - name: Decide whether dependencies changed
@@ -392,6 +438,106 @@ jobs:
 
       - name: Build application
         run: npm run build
+
+  # Packs all six publishable npm packages once on Node 24 so the runtime compatibility matrix below
+  # verifies the actual published tarballs across Node 20, 22, and 24 without root npm ci.
+  package-tarballs:
+    name: Build and pack npm tarballs
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true' || needs.changes.outputs.feature_packages == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build and pack all six npm packages
+        run: |
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          npm --prefix sdk/typescript run build
+          npm run build:packages
+          mkdir -p dist/npm dist/runtime-deps
+          for pkg_dir in \
+            ./sdk/typescript \
+            ./sdk/cli \
+            ./packages/filefairy-archive \
+            ./packages/filefairy-format-signatures \
+            ./packages/filefairy-subtitles \
+            ./packages/filefairy-mcp; do
+            npm pack "$pkg_dir" --pack-destination dist/npm
+          done
+          for dep in openapi-fetch openapi-typescript-helpers iconv-lite safer-buffer; do
+            test -d "node_modules/$dep" || { echo "missing runtime dep: $dep" >&2; exit 1; }
+          done
+          tar -czf dist/runtime-deps/runtime-deps.tar.gz -C node_modules \
+            openapi-fetch openapi-typescript-helpers iconv-lite safer-buffer
+
+      - name: Upload packed npm tarballs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-npm-tarballs
+          path: dist/npm/*.tgz
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload offline npm runtime dependencies
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-npm-runtime-deps
+          path: dist/runtime-deps/runtime-deps.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  package-runtime-matrix:
+    name: package runtime (Node ${{ matrix.node-version }})
+    needs: [changes, package-tarballs]
+    if: needs.changes.outputs.sdk == 'true' || needs.changes.outputs.feature_packages == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['20', '22', '24']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Download packed npm tarballs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ci-npm-tarballs
+          path: dist/npm
+
+      - name: Download offline npm runtime dependencies
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ci-npm-runtime-deps
+          path: dist/runtime-deps
+
+      - name: Verify packed npm tarballs on Node runtime
+        run: >-
+          node scripts/verify-packages-runtime.mjs
+          --tarballs-dir dist/npm
+          --deps-dir dist/runtime-deps
+          --fixtures-dir tests/fixtures
 
   # The unit and integration suites, in shards of about equal recorded duration.
   # Impact-scoped pushes run only affected test files across 1..6 dynamic shards; full/scheduled/manual runs execute all 8 shards.
@@ -1173,7 +1319,7 @@ jobs:
   # scope flag fails the gate.
   verify:
     if: always()
-    needs: [changes, workflow-lint, pin-digest, sharp-libvips, checks, tests, conformance, integration, coverage, container, parity-quality]
+    needs: [changes, workflow-lint, pin-digest, sharp-libvips, checks, package-tarballs, package-runtime-matrix, tests, conformance, integration, coverage, container, parity-quality]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1184,12 +1330,16 @@ jobs:
           CONFORMANCE_RUN: ${{ needs.changes.outputs.conformance_run }}
           INTEGRATION_RUN: ${{ needs.changes.outputs.integration_run }}
           COVERAGE_RUN: ${{ needs.changes.outputs.coverage_run }}
+          SDK_CHANGED: ${{ needs.changes.outputs.sdk }}
+          FEATURE_PACKAGES_CHANGED: ${{ needs.changes.outputs.feature_packages }}
           BENCH_CHANGED: ${{ needs.changes.outputs.bench_changed }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}
           PIN_DIGEST_RESULT: ${{ needs.pin-digest.result }}
           SHARP_LIBVIPS_RESULT: ${{ needs.sharp-libvips.result }}
           CHECKS_RESULT: ${{ needs.checks.result }}
+          PACKAGE_TARBALLS_RESULT: ${{ needs.package-tarballs.result }}
+          PACKAGE_RUNTIME_MATRIX_RESULT: ${{ needs.package-runtime-matrix.result }}
           TESTS_RESULT: ${{ needs.tests.result }}
           CONFORMANCE_RESULT: ${{ needs.conformance.result }}
           INTEGRATION_RESULT: ${{ needs.integration.result }}
@@ -1197,8 +1347,8 @@ jobs:
           CONTAINER_RESULT: ${{ needs.container.result }}
           PARITY_QUALITY_RESULT: ${{ needs.parity-quality.result }}
         run: |
-          echo "code changed: $CODE_CHANGED, test scope: $TEST_SCOPE, conformance: $CONFORMANCE_RUN, integration: $INTEGRATION_RUN, coverage: $COVERAGE_RUN, conversion family changed: $BENCH_CHANGED"
-          echo "changes: $CHANGES_RESULT, workflow-lint: $WORKFLOW_LINT_RESULT, pin-digest: $PIN_DIGEST_RESULT, sharp-libvips: $SHARP_LIBVIPS_RESULT, checks: $CHECKS_RESULT, tests: $TESTS_RESULT, conformance: $CONFORMANCE_RESULT, integration: $INTEGRATION_RESULT, coverage: $COVERAGE_RESULT, container: $CONTAINER_RESULT, parity quality: $PARITY_QUALITY_RESULT"
+          echo "code changed: $CODE_CHANGED, test scope: $TEST_SCOPE, conformance: $CONFORMANCE_RUN, integration: $INTEGRATION_RUN, coverage: $COVERAGE_RUN, sdk: $SDK_CHANGED, feature packages: $FEATURE_PACKAGES_CHANGED, conversion family changed: $BENCH_CHANGED"
+          echo "changes: $CHANGES_RESULT, workflow-lint: $WORKFLOW_LINT_RESULT, pin-digest: $PIN_DIGEST_RESULT, sharp-libvips: $SHARP_LIBVIPS_RESULT, checks: $CHECKS_RESULT, package-tarballs: $PACKAGE_TARBALLS_RESULT, package-runtime-matrix: $PACKAGE_RUNTIME_MATRIX_RESULT, tests: $TESTS_RESULT, conformance: $CONFORMANCE_RESULT, integration: $INTEGRATION_RESULT, coverage: $COVERAGE_RESULT, container: $CONTAINER_RESULT, parity quality: $PARITY_QUALITY_RESULT"
           failed=0
           if [ "$CHANGES_RESULT" != success ] || [ "$WORKFLOW_LINT_RESULT" != success ] || [ "$PIN_DIGEST_RESULT" != success ] || [ "$SHARP_LIBVIPS_RESULT" != success ] || [ "$CONTAINER_RESULT" != success ]; then failed=1; fi
 
@@ -1219,13 +1369,22 @@ jobs:
           expect_by_flag "$INTEGRATION_RUN" "$INTEGRATION_RESULT"
           expect_by_flag "$COVERAGE_RUN" "$COVERAGE_RESULT"
 
+          pkg_matrix_run=false
+          case "$SDK_CHANGED:$FEATURE_PACKAGES_CHANGED" in
+            true:true|true:false|false:true) pkg_matrix_run=true ;;
+            false:false) pkg_matrix_run=false ;;
+            *) pkg_matrix_run=invalid; failed=1 ;;
+          esac
+          expect_by_flag "$pkg_matrix_run" "$PACKAGE_TARBALLS_RESULT"
+          expect_by_flag "$pkg_matrix_run" "$PACKAGE_RUNTIME_MATRIX_RESULT"
+
           # Fail closed on inconsistent scope flags from `changes`.
           case "$CODE_CHANGED:$TEST_SCOPE" in
             true:scoped|true:full|false:none) ;;
             *) failed=1 ;;
           esac
           if [ "$CODE_CHANGED" = false ]; then
-            if [ "$CONFORMANCE_RUN" != false ] || [ "$INTEGRATION_RUN" != false ] || [ "$COVERAGE_RUN" != false ]; then failed=1; fi
+            if [ "$CONFORMANCE_RUN" != false ] || [ "$INTEGRATION_RUN" != false ] || [ "$COVERAGE_RUN" != false ] || [ "$SDK_CHANGED" != false ] || [ "$FEATURE_PACKAGES_CHANGED" != false ]; then failed=1; fi
           fi
           if [ "$COVERAGE_RUN" = true ]; then
             if [ "$TEST_SCOPE" != full ] || [ "$CONFORMANCE_RUN" != true ] || [ "$INTEGRATION_RUN" != true ]; then failed=1; fi

@@ -19,7 +19,7 @@ const DEFAULT_SESSION_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_SESSIONS = 1_000;
 const JSON_RPC_PARSE_ERROR = -32700;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+const LOOPBACK_HOSTNAMES = /* @__PURE__ */ new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const ALLOW_METHODS_HEADER = 'POST, DELETE, OPTIONS';
 const ALLOW_HEADERS_HEADER =
   'Content-Type, Accept, Authorization, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version';

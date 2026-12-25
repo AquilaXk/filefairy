@@ -174,6 +174,28 @@ function resolveRetryWebhook(input: {
   };
 }
 
+async function authorizeRetryCustomFonts(
+  customFontKeys: readonly string[],
+  userId: string,
+  instanceUri: string
+): Promise<NextResponse | undefined> {
+  if (customFontKeys.length === 0) return undefined;
+  const allowed = await Promise.all(customFontKeys.map((key) => mayUseStorageKeyAsJobInput(key, userId)));
+  if (allowed.some((ok) => !ok)) {
+    return createProblemDetailsResponse(404, STORAGE_OBJECT_NOT_FOUND, instanceUri, 'Not Found');
+  }
+  return undefined;
+}
+
+function openOptionalJobWebhookSecret(encryptedSecret: unknown, jobId: string): string | undefined {
+  if (!encryptedSecret) return undefined;
+  try {
+    return openWebhookSecret(encryptedSecret as Parameters<typeof openWebhookSecret>[0], jobId) as string | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function retryAuthorizedJob(
   jobId: string,
   auth: AuthorizedRetry,
@@ -240,12 +262,8 @@ async function retryAuthorizedJob(
   }
 
   const customFontKeys = collectCustomFontStorageKeys(options);
-  if (customFontKeys.length > 0) {
-    const allowed = await Promise.all(customFontKeys.map((key) => mayUseStorageKeyAsJobInput(key, auth.user.id)));
-    if (allowed.some((ok) => !ok)) {
-      return createProblemDetailsResponse(404, STORAGE_OBJECT_NOT_FOUND, instanceUri, 'Not Found');
-    }
-  }
+  const fontRefusal = await authorizeRetryCustomFonts(customFontKeys, auth.user.id, instanceUri);
+  if (fontRefusal) return fontRefusal;
 
   if (auth.sandbox) {
     const sandboxRefusal = await verifySandboxJobOrRefusal({
@@ -261,14 +279,7 @@ async function retryAuthorizedJob(
     if (sandboxRefusal) return sandboxRefusal;
   }
 
-  let openedSecret: string | undefined;
-  if (job.data.webhookSecret) {
-    try {
-      openedSecret = openWebhookSecret(job.data.webhookSecret, jobId) as string | undefined;
-    } catch {
-      openedSecret = undefined;
-    }
-  }
+  const openedSecret = openOptionalJobWebhookSecret(job.data.webhookSecret, jobId);
   const webhook = resolveRetryWebhook({
     existingUrl: job.data.webhookUrl,
     existingSecret: openedSecret,
@@ -428,12 +439,8 @@ async function retryFailedGraph(
   }
 
   const customFontKeys = collectCustomFontStorageKeys(undefined, graph);
-  if (customFontKeys.length > 0) {
-    const allowed = await Promise.all(customFontKeys.map((key) => mayUseStorageKeyAsJobInput(key, auth.user.id)));
-    if (allowed.some((ok) => !ok)) {
-      return createProblemDetailsResponse(404, STORAGE_OBJECT_NOT_FOUND, instanceUri, 'Not Found');
-    }
-  }
+  const fontRefusal = await authorizeRetryCustomFonts(customFontKeys, auth.user.id, instanceUri);
+  if (fontRefusal) return fontRefusal;
 
   if (auth.sandbox) {
     const maxInputSize = stats.reduce((max, info) => Math.max(max, info?.size ?? 0), 0);

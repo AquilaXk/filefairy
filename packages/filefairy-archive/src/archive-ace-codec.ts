@@ -514,7 +514,7 @@ class Lz77Engine {
   }
 }
 
-const SOUND_QUANTIZER = (() => {
+const SOUND_QUANTIZER = /* @__PURE__ */ (() => {
   const table = new Uint8Array(256);
   for (let i = 1; i <= 128; i++) {
     const width = bitLength(i);
@@ -700,14 +700,14 @@ class SoundEngine {
   }
 }
 
-const PIC_DIF_BIT_WIDTH = (() => {
+const PIC_DIF_BIT_WIDTH = /* @__PURE__ */ (() => {
   const table = new Uint8Array(256);
   for (let i = 0; i < 128; i++) table[i] = bitLength(2 * i);
   for (let i = -128; i < 0; i++) table[i + 256] = bitLength(-2 * i - 1);
   return table;
 })();
 
-const PIC_QUANTIZER = (() => {
+const PIC_QUANTIZER = /* @__PURE__ */ (() => {
   const table: number[] = [];
   const append = (from: number, to: number, value: number): void => {
     for (let i = from; i < to; i++) table.push(value);

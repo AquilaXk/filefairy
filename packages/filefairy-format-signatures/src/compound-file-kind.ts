@@ -81,7 +81,7 @@ const STREAM_OBJECT = 2;
 const ROOT_STORAGE = 5;
 const NO_ENTRY = 0xffffffff;
 
-const UTF16LE = new TextDecoder('utf-16le');
+const UTF16LE = /* @__PURE__ */ new TextDecoder('utf-16le');
 
 /** The kinds by the extension that names them: `sdd` (StarImpress), `smf`, `sds`, `sgl`, `wpd`, `wpg` and `xls` are the neighbours that a claimed kind must not be taken for. */
 type Kind = string;

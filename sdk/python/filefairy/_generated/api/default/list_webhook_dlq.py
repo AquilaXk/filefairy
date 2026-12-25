@@ -52,7 +52,7 @@ def sync_detailed(
     """List Webhook DLQ Entries
 
      Retrieves the caller's failed webhook dispatches stored in the Dead Letter Queue. Requires
-    "convert:read" scope.
+    "webhooks:read" scope.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -78,7 +78,7 @@ def sync(
     """List Webhook DLQ Entries
 
      Retrieves the caller's failed webhook dispatches stored in the Dead Letter Queue. Requires
-    "convert:read" scope.
+    "webhooks:read" scope.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -100,7 +100,7 @@ async def asyncio_detailed(
     """List Webhook DLQ Entries
 
      Retrieves the caller's failed webhook dispatches stored in the Dead Letter Queue. Requires
-    "convert:read" scope.
+    "webhooks:read" scope.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -124,7 +124,7 @@ async def asyncio(
     """List Webhook DLQ Entries
 
      Retrieves the caller's failed webhook dispatches stored in the Dead Letter Queue. Requires
-    "convert:read" scope.
+    "webhooks:read" scope.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

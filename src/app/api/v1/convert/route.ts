@@ -46,7 +46,6 @@ import type { ConversionOptions } from '@/lib/types';
 import {
   buildJsonConversionResponse,
   buildRawConversionResponse,
-  compressConversionResponse,
   errorResponseForConvert,
   type ConversionAnswer,
 } from '@/lib/api/v1/convert-response';
@@ -257,18 +256,17 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
       rateLimit: auth.rateLimit,
     });
     if (admission.response) {
-      return withSandboxHeader(await compressConversionResponse(admission.response, req), auth.sandbox);
+      return withSandboxHeader(admission.response, auth.sandbox);
     }
 
     const { body } = admission;
     const { idempotencyCtx, rateLimitHeaders } = state;
     // Only a success is kept under the key, and the answer stands whatever the idempotency store does: a store failure after
     // a conversion was charged must not turn its success into an error the client would retry, and pay for again.
-    // The canonical uncompressed answer is stored under the idempotency key first, then compressed per request Accept-Encoding.
-    const reply = async (res: NextResponse | Response) => {
-      const recorded = await replyUnderKey(idempotencyCtx, res, instanceUri);
-      return withSandboxHeader(await compressConversionResponse(recorded, req), auth.sandbox);
-    };
+    // Route Handlers return canonical uncompressed bodies because Next.js `sendResponse()` strips `Content-Encoding`;
+    // nginx and the edge proxy handle wire compression cleanly.
+    const reply = async (res: NextResponse | Response) =>
+      withSandboxHeader(await replyUnderKey(idempotencyCtx, res, instanceUri), auth.sandbox);
 
     if (body.malformed) {
       trace.cause = body.malformed;

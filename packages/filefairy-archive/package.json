@@ -1,6 +1,6 @@
 {
   "name": "filefairy-archive",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "In-process, fail-closed readers for rare and legacy archives: ACE 1.0/2.0, ALZ, SEA ARC, Classic HFS, RZIP (.rz), and stored RAR 4.x.",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -17,14 +17,16 @@
       }
     }
   },
+  "sideEffects": false,
   "files": [
     "dist",
+    "CHANGELOG.md",
     "README.md",
     "LICENSE",
     "NOTICE"
   ],
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
     "build": "node ../../scripts/build-feature-package.mjs filefairy-archive",

@@ -103,7 +103,7 @@ def sync_detailed(
     """Update Webhook Subscription
 
      Updates the destination URL, event filter, or paused state of a webhook subscription owned by the
-    caller. Requires "convert:write" scope.
+    caller. Requires "webhooks:write" scope.
 
     Args:
         id (str):
@@ -138,7 +138,7 @@ def sync(
     """Update Webhook Subscription
 
      Updates the destination URL, event filter, or paused state of a webhook subscription owned by the
-    caller. Requires "convert:write" scope.
+    caller. Requires "webhooks:write" scope.
 
     Args:
         id (str):
@@ -168,7 +168,7 @@ async def asyncio_detailed(
     """Update Webhook Subscription
 
      Updates the destination URL, event filter, or paused state of a webhook subscription owned by the
-    caller. Requires "convert:write" scope.
+    caller. Requires "webhooks:write" scope.
 
     Args:
         id (str):
@@ -201,7 +201,7 @@ async def asyncio(
     """Update Webhook Subscription
 
      Updates the destination URL, event filter, or paused state of a webhook subscription owned by the
-    caller. Requires "convert:write" scope.
+    caller. Requires "webhooks:write" scope.
 
     Args:
         id (str):

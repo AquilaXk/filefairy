@@ -62,7 +62,7 @@ def sync_detailed(
     """Get Webhook DLQ Entry
 
      Inspects one of the caller's failed webhook payloads and delivery attempt details. Entries owned by
-    other users return 404. Requires "convert:read" scope.
+    other users return 404. Requires "webhooks:read" scope.
 
     Args:
         id (str):
@@ -94,7 +94,7 @@ def sync(
     """Get Webhook DLQ Entry
 
      Inspects one of the caller's failed webhook payloads and delivery attempt details. Entries owned by
-    other users return 404. Requires "convert:read" scope.
+    other users return 404. Requires "webhooks:read" scope.
 
     Args:
         id (str):
@@ -121,7 +121,7 @@ async def asyncio_detailed(
     """Get Webhook DLQ Entry
 
      Inspects one of the caller's failed webhook payloads and delivery attempt details. Entries owned by
-    other users return 404. Requires "convert:read" scope.
+    other users return 404. Requires "webhooks:read" scope.
 
     Args:
         id (str):
@@ -151,7 +151,7 @@ async def asyncio(
     """Get Webhook DLQ Entry
 
      Inspects one of the caller's failed webhook payloads and delivery attempt details. Entries owned by
-    other users return 404. Requires "convert:read" scope.
+    other users return 404. Requires "webhooks:read" scope.
 
     Args:
         id (str):

@@ -87,6 +87,8 @@ class JobGraphNodesAdditionalProperty:
             types.
         archive_multiple_files (bool | Unset): export.internal or export.url: bundle multiple input files into one ZIP
             archive.
+        ignore_error (bool | Unset): When true, a failure of this node does not fail the graph: only data `input`
+            descendants are skipped, while `dependsOn`-only dependents and sibling branches continue.
     """
 
     op: JobGraphNodesAdditionalPropertyOp
@@ -111,6 +113,7 @@ class JobGraphNodesAdditionalProperty:
     depends_on: list[str] | str | Unset = UNSET
     inline: bool | Unset = UNSET
     archive_multiple_files: bool | Unset = UNSET
+    ignore_error: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -182,6 +185,8 @@ class JobGraphNodesAdditionalProperty:
 
         archive_multiple_files = self.archive_multiple_files
 
+        ignore_error = self.ignore_error
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -231,6 +236,8 @@ class JobGraphNodesAdditionalProperty:
             field_dict["inline"] = inline
         if archive_multiple_files is not UNSET:
             field_dict["archiveMultipleFiles"] = archive_multiple_files
+        if ignore_error is not UNSET:
+            field_dict["ignoreError"] = ignore_error
 
         return field_dict
 
@@ -337,6 +344,8 @@ class JobGraphNodesAdditionalProperty:
 
         archive_multiple_files = d.pop("archiveMultipleFiles", UNSET)
 
+        ignore_error = d.pop("ignoreError", UNSET)
+
         job_graph_nodes_additional_property = cls(
             op=op,
             input_=input_,
@@ -360,6 +369,7 @@ class JobGraphNodesAdditionalProperty:
             depends_on=depends_on,
             inline=inline,
             archive_multiple_files=archive_multiple_files,
+            ignore_error=ignore_error,
         )
 
         job_graph_nodes_additional_property.additional_properties = d

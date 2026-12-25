@@ -82,12 +82,21 @@ describe('package metadata and build targets', () => {
 describe('CI Node.js setup', () => {
   const workflowDir = path.join(ROOT, '.github', 'workflows');
   const actionDir = path.join(ROOT, '.github', 'actions');
-  const files = [
-    ...readdirSync(workflowDir).filter((name) => name.endsWith('.yml')).map((name) => path.join(workflowDir, name)),
-    ...readdirSync(actionDir).map((name) => path.join(actionDir, name, 'action.yml')),
-  ];
+  const workflowFiles = readdirSync(workflowDir)
+    .filter((name) => name.endsWith('.yml'))
+    .sort()
+    .map((name) => path.join(workflowDir, name));
+  const actionFiles = readdirSync(actionDir)
+    .sort()
+    .map((name) => path.join(actionDir, name, 'action.yml'));
 
-  /** Every `node-version` input of an actions/setup-node step in one parsed workflow or action. */
+  /** Package tarball runtime-compatibility matrix jobs explicitly allowed to vary `node-version`. */
+  const ALLOWED_RUNTIME_MATRIX_JOBS: Record<string, readonly string[]> = {
+    'workflows/ci.yml:package-runtime-matrix': ['20', '22', '24'],
+    'workflows/publish-sdk.yml:verify-node-matrix': ['20.0.0', '20', '22', '24'],
+  };
+
+  /** Every `node-version` input of an actions/setup-node step inside one job or action tree. */
   function nodeVersions(node: unknown, found: string[] = []): string[] {
     if (Array.isArray(node)) {
       node.forEach((item) => nodeVersions(item, found));
@@ -100,9 +109,42 @@ describe('CI Node.js setup', () => {
     return found;
   }
 
-  it('sets up Node.js 24 in every job that sets up Node.js', () => {
-    const all = files.flatMap((file) => nodeVersions(parse(readFileSync(file, 'utf-8'))).map((version) => ({ file: path.basename(path.dirname(file)) + '/' + path.basename(file), version })));
-    expect(all.length).toBeGreaterThanOrEqual(15);
-    expect(all.filter((entry) => entry.version !== String(NODE_MAJOR))).toEqual([]);
+  it('sets up Node.js 24 in every app, worker, CI, and npm publish job while verifying package compatibility matrices on Node 20, 22, and 24', () => {
+    const nonMatrixEntries: Array<{ where: string; version: string }> = [];
+    const seenMatrixJobs = new Set<string>();
+
+    for (const file of workflowFiles) {
+      const rel = `${path.basename(path.dirname(file))}/${path.basename(file)}`;
+      const parsed = parse(readFileSync(file, 'utf-8')) as {
+        jobs?: Record<string, { strategy?: { matrix?: Record<string, unknown[]> }; steps?: unknown[] }>;
+      };
+      for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+        const key = `${rel}:${jobName}`;
+        const versions = nodeVersions(job);
+        const expectedMatrix = ALLOWED_RUNTIME_MATRIX_JOBS[key];
+        if (expectedMatrix) {
+          seenMatrixJobs.add(key);
+          expect(versions, key).toEqual(['${{ matrix.node-version }}']);
+          const matrixVersions = (job.strategy?.matrix?.['node-version'] ?? []).map(String);
+          expect(matrixVersions, key).toEqual(expectedMatrix);
+          expect(matrixVersions, key).toEqual(expect.arrayContaining(['20', '22', '24']));
+        } else {
+          for (const version of versions) {
+            nonMatrixEntries.push({ where: key, version });
+          }
+        }
+      }
+    }
+
+    for (const file of actionFiles) {
+      const rel = `${path.basename(path.dirname(file))}/${path.basename(file)}`;
+      for (const version of nodeVersions(parse(readFileSync(file, 'utf-8')))) {
+        nonMatrixEntries.push({ where: rel, version });
+      }
+    }
+
+    expect([...seenMatrixJobs].sort()).toEqual(Object.keys(ALLOWED_RUNTIME_MATRIX_JOBS).sort());
+    expect(nonMatrixEntries.length).toBeGreaterThanOrEqual(15);
+    expect(nonMatrixEntries.filter((entry) => entry.version !== String(NODE_MAJOR))).toEqual([]);
   });
 });

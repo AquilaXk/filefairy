@@ -167,7 +167,14 @@ describe('the pull request workflow', () => {
     const uses = ci.jobs.checks.steps.map((step) => step.uses ?? '');
     expect(uses).not.toContain('./.github/actions/ci-setup');
     expect(ci.jobs.checks.steps.map((step) => step.run)).toEqual(
-      expect.arrayContaining(['npm run guard:anti-cheat', 'npm run guard:code-smells', 'npm run guard:lockfile', 'npm run lint', 'npm run build'])
+      expect.arrayContaining([
+        'npm run guard:anti-cheat',
+        'npm run guard:api-surface',
+        'npm run guard:code-smells',
+        'npm run guard:lockfile',
+        'npm run lint',
+        'npm run build',
+      ])
     );
     const semgrep = ci.jobs.checks.steps.find((step) => (step.run ?? '').includes('semgrep scan'));
     expect(semgrep).toBeDefined();
@@ -182,13 +189,18 @@ describe('the pull request workflow', () => {
   });
 
   it('gives the heavy jobs a dependency on the change filter and gates them on its verdict', () => {
-    for (const name of ['checks', 'integration']) expect(ci.jobs[name].needs, name).toBe('changes');
+    for (const name of ['checks', 'integration', 'package-tarballs']) expect(ci.jobs[name].needs, name).toBe('changes');
+    expect(ci.jobs['package-runtime-matrix'].needs).toEqual(['changes', 'package-tarballs']);
     // The suites that convert pictures also wait for the libvips build of the worker image.
     for (const name of ['tests', 'conformance']) expect(ci.jobs[name].needs, name).toEqual(['changes', 'sharp-libvips']);
     expect(ci.jobs.coverage.needs).toEqual(['changes', 'tests', 'conformance', 'integration']);
     for (const name of ['checks', 'tests']) {
       expect(ci.jobs[name].if, name).toBe("needs.changes.outputs.code == 'true'");
     }
+    for (const name of ['package-tarballs', 'package-runtime-matrix']) {
+      expect(ci.jobs[name].if, name).toBe("needs.changes.outputs.sdk == 'true' || needs.changes.outputs.feature_packages == 'true'");
+    }
+    expect(ci.jobs['package-runtime-matrix'].strategy?.matrix?.['node-version']).toEqual(['20', '22', '24']);
     expect(ci.jobs.conformance.if).toBe("needs.changes.outputs.conformance_run == 'true'");
     expect(ci.jobs.integration.if).toBe("needs.changes.outputs.integration_run == 'true'");
     expect(ci.jobs.coverage.if).toBe("needs.changes.outputs.coverage_run == 'true'");
@@ -714,13 +726,13 @@ describe('the runner image of every workflow job', () => {
     });
 
   const EXPECTED_JOBS_PER_WORKFLOW: Record<string, { runner: number; reusable: number }> = {
-    'ci.yml': { runner: 11, reusable: 1 },
+    'ci.yml': { runner: 13, reusable: 1 },
     'deploy-docs.yml': { runner: 2, reusable: 0 },
     'deploy-oci.yml': { runner: 6, reusable: 0 },
     'e2e-browser.yml': { runner: 1, reusable: 0 },
     'nightly.yml': { runner: 12, reusable: 1 },
     'production-probe.yml': { runner: 1, reusable: 0 },
-    'publish-sdk.yml': { runner: 7, reusable: 0 },
+    'publish-sdk.yml': { runner: 9, reusable: 0 },
     'regression-corpus.yml': { runner: 3, reusable: 1 },
     'rerun-unacquired.yml': { runner: 1, reusable: 0 },
     'restore-drill.yml': { runner: 1, reusable: 0 },
@@ -729,7 +741,7 @@ describe('the runner image of every workflow job', () => {
     'uptime.yml': { runner: 1, reusable: 0 },
   };
 
-  it('reads every job of every workflow file: 49 on a runner and 3 that call a reusable workflow', () => {
+  it('reads every job of every workflow file: 53 on a runner and 3 that call a reusable workflow', () => {
     const actualByFile: Record<string, { runner: number; reusable: number }> = {};
     for (const { where, job } of jobs) {
       const file = where.split(' ')[0];
@@ -738,8 +750,8 @@ describe('the runner image of every workflow job', () => {
       if (job.uses !== undefined) actualByFile[file].reusable += 1;
     }
     expect(actualByFile).toEqual(EXPECTED_JOBS_PER_WORKFLOW);
-    expect(jobs).toHaveLength(52);
-    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(49);
+    expect(jobs).toHaveLength(56);
+    expect(jobs.filter(({ job }) => job['runs-on'] !== undefined)).toHaveLength(53);
     expect(jobs.filter(({ job }) => job.uses !== undefined)).toHaveLength(3);
   });
 
@@ -1103,12 +1115,38 @@ describe('the verify gate of ci.yml', () => {
   const bash = spawnSync('bash', ['--version'], { encoding: 'utf-8' });
   const script = stepRun(ci, 'verify', 'Require every job to pass, or to be skipped for a documentation-only change');
 
-  type JobName = 'changes' | 'workflow-lint' | 'pin-digest' | 'sharp-libvips' | 'checks' | 'tests' | 'conformance' | 'integration' | 'coverage' | 'container';
+  type JobName =
+    | 'changes'
+    | 'workflow-lint'
+    | 'pin-digest'
+    | 'sharp-libvips'
+    | 'checks'
+    | 'package-tarballs'
+    | 'package-runtime-matrix'
+    | 'tests'
+    | 'conformance'
+    | 'integration'
+    | 'coverage'
+    | 'container';
   /** A pull request that changes no conversion family: the parity jobs are skipped (quality) or say there is nothing to measure (speed). */
   const NO_BENCH = { EVENT_NAME: 'pull_request', BENCH_CHANGED: 'false', HAS_AUTOMERGE_LABEL: 'false', PARITY_QUALITY_RESULT: 'skipped', PARITY_SPEED_RESULT: 'success' };
 
   function gate(code: string, results: Partial<Record<JobName, string>>, parity: Record<string, string> = NO_BENCH): number {
-    const all = { changes: 'success', 'workflow-lint': 'success', 'pin-digest': 'success', 'sharp-libvips': 'success', checks: 'success', tests: 'success', conformance: 'success', integration: 'success', coverage: 'success', container: 'success', ...results };
+    const all = {
+      changes: 'success',
+      'workflow-lint': 'success',
+      'pin-digest': 'success',
+      'sharp-libvips': 'success',
+      checks: 'success',
+      'package-tarballs': 'success',
+      'package-runtime-matrix': 'success',
+      tests: 'success',
+      conformance: 'success',
+      integration: 'success',
+      coverage: 'success',
+      container: 'success',
+      ...results,
+    };
     const defaultScope = code === 'false' ? 'none' : code === 'true' ? 'full' : '';
     const result = spawnSync('bash', ['-c', script], {
       encoding: 'utf-8',
@@ -1119,12 +1157,16 @@ describe('the verify gate of ci.yml', () => {
         CONFORMANCE_RUN: code,
         INTEGRATION_RUN: code,
         COVERAGE_RUN: code,
+        SDK_CHANGED: code,
+        FEATURE_PACKAGES_CHANGED: code,
         ...parity,
         CHANGES_RESULT: all.changes,
         WORKFLOW_LINT_RESULT: all['workflow-lint'],
         PIN_DIGEST_RESULT: all['pin-digest'],
         SHARP_LIBVIPS_RESULT: all['sharp-libvips'],
         CHECKS_RESULT: all.checks,
+        PACKAGE_TARBALLS_RESULT: all['package-tarballs'],
+        PACKAGE_RUNTIME_MATRIX_RESULT: all['package-runtime-matrix'],
         TESTS_RESULT: all.tests,
         CONFORMANCE_RESULT: all.conformance,
         INTEGRATION_RESULT: all.integration,
@@ -1135,7 +1177,15 @@ describe('the verify gate of ci.yml', () => {
     return result.status ?? -1;
   }
 
-  const skippedHeavy = { checks: 'skipped', tests: 'skipped', conformance: 'skipped', integration: 'skipped', coverage: 'skipped' };
+  const skippedHeavy = {
+    checks: 'skipped',
+    'package-tarballs': 'skipped',
+    'package-runtime-matrix': 'skipped',
+    tests: 'skipped',
+    conformance: 'skipped',
+    integration: 'skipped',
+    coverage: 'skipped',
+  };
 
   it.skipIf(skipUnless('bash', bash.status === 0))('passes when every job succeeded', () => {
     expect(gate('true', {})).toBe(0);
@@ -1143,21 +1193,36 @@ describe('the verify gate of ci.yml', () => {
 
   it.skipIf(skipUnless('bash', bash.status === 0))('passes an impact-scoped run when only out-of-scope heavy jobs were skipped', () => {
     expect(
+      gate('true', { 'package-tarballs': 'skipped', 'package-runtime-matrix': 'skipped', conformance: 'skipped', integration: 'skipped', coverage: 'skipped' }, {
+        ...NO_BENCH,
+        TEST_SCOPE: 'scoped',
+        CONFORMANCE_RUN: 'false',
+        INTEGRATION_RUN: 'false',
+        COVERAGE_RUN: 'false',
+        SDK_CHANGED: 'false',
+        FEATURE_PACKAGES_CHANGED: 'false',
+      })
+    ).toBe(0);
+    expect(
       gate('true', { conformance: 'skipped', integration: 'skipped', coverage: 'skipped' }, {
         ...NO_BENCH,
         TEST_SCOPE: 'scoped',
         CONFORMANCE_RUN: 'false',
         INTEGRATION_RUN: 'false',
         COVERAGE_RUN: 'false',
+        SDK_CHANGED: 'true',
+        FEATURE_PACKAGES_CHANGED: 'false',
       })
     ).toBe(0);
     expect(
-      gate('true', { conformance: 'skipped', coverage: 'skipped' }, {
+      gate('true', { 'package-tarballs': 'skipped', 'package-runtime-matrix': 'skipped', conformance: 'skipped', coverage: 'skipped' }, {
         ...NO_BENCH,
         TEST_SCOPE: 'scoped',
         CONFORMANCE_RUN: 'false',
         INTEGRATION_RUN: 'true',
         COVERAGE_RUN: 'false',
+        SDK_CHANGED: 'false',
+        FEATURE_PACKAGES_CHANGED: 'false',
       })
     ).toBe(0);
   });
@@ -1181,6 +1246,17 @@ describe('the verify gate of ci.yml', () => {
         COVERAGE_RUN: 'false',
       })
     ).toBe(1);
+    expect(
+      gate('true', { 'package-runtime-matrix': 'skipped', conformance: 'skipped', integration: 'skipped', coverage: 'skipped' }, {
+        ...NO_BENCH,
+        TEST_SCOPE: 'scoped',
+        CONFORMANCE_RUN: 'false',
+        INTEGRATION_RUN: 'false',
+        COVERAGE_RUN: 'false',
+        SDK_CHANGED: 'true',
+        FEATURE_PACKAGES_CHANGED: 'false',
+      })
+    ).toBe(1);
   });
 
   it.skipIf(skipUnless('bash', bash.status === 0))('passes a documentation-only change whose heavy jobs were skipped', () => {
@@ -1190,6 +1266,7 @@ describe('the verify gate of ci.yml', () => {
   it.skipIf(skipUnless('bash', bash.status === 0))('fails when a heavy job was skipped although code changed', () => {
     expect(gate('true', { tests: 'skipped' })).toBe(1);
     expect(gate('true', { coverage: 'skipped' })).toBe(1);
+    expect(gate('true', { 'package-runtime-matrix': 'skipped' })).toBe(1);
     expect(gate('true', skippedHeavy)).toBe(1);
   });
 
@@ -1200,7 +1277,7 @@ describe('the verify gate of ci.yml', () => {
 
   it.skipIf(skipUnless('bash', bash.status === 0))('fails on any failed or cancelled job', () => {
     for (const result of ['failure', 'cancelled']) {
-      for (const job of ['checks', 'tests', 'conformance', 'integration', 'coverage', 'container', 'changes', 'workflow-lint', 'pin-digest', 'sharp-libvips'] as const) {
+      for (const job of ['checks', 'package-tarballs', 'package-runtime-matrix', 'tests', 'conformance', 'integration', 'coverage', 'container', 'changes', 'workflow-lint', 'pin-digest', 'sharp-libvips'] as const) {
         expect(gate('true', { [job]: result }), `${job} ${result}`).toBe(1);
       }
     }
@@ -1278,7 +1355,11 @@ describe('files of the base that a job compares with', () => {
   it('are read from the first parent of the tested merge, never from the base branch as it is now', () => {
     const readers = stepsOf(ci).filter(({ step }) => /git show "[^"]*:/.test(step.run ?? ''));
     expect(readers.map(({ step }) => step.name)).toEqual(
-      expect.arrayContaining(['Check the code-smell baseline does not grow against the base branch', 'Read the gap file and the baseline of the base'])
+      expect.arrayContaining([
+        'Check the code-smell baseline does not grow against the base branch',
+        'Check public API surface SemVer compatibility against the base branch',
+        'Read the gap file and the baseline of the base',
+      ])
     );
     for (const { job, step } of readers) {
       const script = step.run ?? '';
@@ -1467,39 +1548,55 @@ describe('the browser E2E workflow triggers', () => {
 });
 
 describe('the SDK publish workflow', () => {
-  it('starts with empty permissions and runs the seven expected publish pipeline jobs', () => {
+  it('starts with empty permissions and runs the nine expected publish pipeline jobs', () => {
     expect(publishSdkWorkflow.permissions).toEqual({});
     expect(Object.keys(publishSdkWorkflow.jobs)).toEqual([
       'verify-and-build',
+      'verify-node-matrix',
       'publish-npm-ts',
       'publish-npm-cli',
       'publish-npm-archive',
       'publish-npm-format-signatures',
       'publish-npm-subtitles',
+      'publish-npm-mcp',
       'publish-pypi',
     ]);
+    const dispatchInputs = (
+      publishSdkWorkflow.on.workflow_dispatch as { inputs?: { target?: { options?: string[] } } } | undefined
+    )?.inputs;
+    expect(dispatchInputs?.target?.options).toContain('npm-mcp');
   });
 
   it('disables setup-node caching on every Node.js job to prevent cache poisoning in tag-triggered publishing', () => {
     const setupNodeSteps = stepsOf(publishSdkWorkflow).filter(({ step }) => String(step.uses ?? '').startsWith('actions/setup-node@'));
-    expect(setupNodeSteps).toHaveLength(6);
+    expect(setupNodeSteps).toHaveLength(8);
     for (const { job, step } of setupNodeSteps) {
       expect(step.with?.cache, `${job}: cache must not be enabled`).toBeUndefined();
       expect(step.with?.['package-manager-cache'], `${job}: package-manager-cache must be false`).toBe(false);
     }
   });
 
-  it('enforces OIDC Trusted Publishing, provenance, npm environment, and verify-and-build dependency on every npm publish job', () => {
+  it('verifies packed npm tarballs across Node 20.0.0, 20, 22, and 24 before any npm publish job runs', () => {
+    const matrixJob = publishSdkWorkflow.jobs['verify-node-matrix'];
+    expect(matrixJob.needs).toBe('verify-and-build');
+    expect(matrixJob.permissions).toEqual({ contents: 'read' });
+    expect(matrixJob.strategy?.matrix?.['node-version']).toEqual(['20.0.0', '20', '22', '24']);
+    const runSteps = matrixJob.steps.map((step) => step.run ?? '').join('\n');
+    expect(runSteps).toContain('node scripts/verify-packages-runtime.mjs');
+  });
+
+  it('enforces OIDC Trusted Publishing, provenance, npm environment, and verify-and-build + verify-node-matrix dependencies on every npm publish job', () => {
     const npmJobs = [
       'publish-npm-ts',
       'publish-npm-cli',
       'publish-npm-archive',
       'publish-npm-format-signatures',
       'publish-npm-subtitles',
+      'publish-npm-mcp',
     ] as const;
     for (const jobName of npmJobs) {
       const job = publishSdkWorkflow.jobs[jobName];
-      expect(job.needs, jobName).toBe('verify-and-build');
+      expect(job.needs, jobName).toEqual(['verify-and-build', 'verify-node-matrix']);
       expect(job.environment?.name, jobName).toBe('npm');
       expect(job.permissions, jobName).toEqual({ contents: 'read', 'id-token': 'write' });
       const publishStep = job.steps.find((step) => (step.run ?? '').includes('npm publish'));

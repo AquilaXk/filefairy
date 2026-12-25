@@ -1,6 +1,6 @@
 {
   "name": "filefairy-sdk",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Official type-safe TypeScript/JavaScript client SDK for the FileFairy platform.",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -17,16 +17,18 @@
       }
     }
   },
+  "sideEffects": false,
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=neutral --packages=external --outfile=dist/index.mjs && node -e \"const fs=require('fs');fs.cpSync('src/generated','dist/generated',{recursive:true});const dts=fs.readFileSync('dist/index.d.ts','utf8').replace(/(from\\s+['\\\"]\\.\\/[^'\\\"]+?)(?<!\\.js)(['\\\"])/g,(_,p,q)=>p+'.js'+q);fs.writeFileSync('dist/index.d.mts',dts);\"",
+    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=neutral --target=es2022 --packages=external --outfile=dist/index.mjs && node -e \"const fs=require('fs');fs.cpSync('src/generated','dist/generated',{recursive:true});const dts=fs.readFileSync('dist/index.d.ts','utf8').replace(/(from\\s+['\\\"]\\.\\/[^'\\\"]+?)(?<!\\.js)(['\\\"])/g,(_,p,q)=>p+'.js'+q);fs.writeFileSync('dist/index.d.mts',dts);\"",
     "prepublishOnly": "npm run build"
   },
   "keywords": [

@@ -153,6 +153,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Supported DAG Operations
+         * @description Returns the 40 DAG graph operations with public named-task names, categories (`import`, `process`, `export`), honest runtime availability (reflecting `CAPTURE_WEBSITE_ENABLED` and live worker engines in `queue-only` web mode), credit billing rules/weights/surcharge eligibility, deployment region, and optional options schemas or engine versions.
+         */
+        get: operations["listOperationsV1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/formats": {
         parameters: {
             query?: never;
@@ -167,6 +187,46 @@ export interface paths {
         get: operations["getFormats"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{id}/nodes/{nodeId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel One Node of a Running Job Graph
+         * @description Cancels a single `pending`, `waiting`, or `active` node inside a running job graph. Marks only its incomplete data `input` descendants as `skipped`, unblocks `dependsOn`-only ordering dependents, and keeps sibling branches running. If no open nodes remain, finishes the graph as `completed` (when at least one node succeeded) or `cancelled` (when none did). Requires "convert:write" scope.
+         */
+        post: operations["cancelJobNodeV1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{id}/nodes/{nodeId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry One Failed or Cancelled Node of a Running Job Graph
+         * @description Retries a single `failed` or `cancelled` node inside a running job graph (for example under `failurePolicy: "continue"` or `ignore_error: true`). Verifies that required upstream output keys still exist in object storage (returning 410 Gone if expired), resets the node to `waiting`, restores eligible `skipped` descendants to `pending` with recomputed in-degrees, and re-enqueues the node under the graph's live reservation. If the graph has already reached a terminal state, returns 409 Conflict with `code: "graph_terminal"` and `retryUrl: "/api/v1/jobs/{id}/retry"`. Requires "convert:write" scope.
+         */
+        post: operations["retryJobNodeV1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -706,13 +766,13 @@ export interface paths {
         };
         /**
          * List Webhook Subscriptions
-         * @description Lists account-level webhook subscriptions owned by the authenticated account without exposing signing secrets. Requires "convert:read" scope.
+         * @description Lists account-level webhook subscriptions owned by the authenticated account without exposing signing secrets. Requires "webhooks:read" scope.
          */
         get: operations["listWebhookSubscriptionsV1"];
         put?: never;
         /**
          * Create Webhook Subscription
-         * @description Creates an account-level webhook subscription with a destination URL, event filter and generated signing secret. The secret is returned only once in this response. Requires "convert:write" scope.
+         * @description Creates an account-level webhook subscription with a destination URL, event filter and generated signing secret. The secret is returned only once in this response. Requires "webhooks:write" scope (pre-v2 legacy keys may fall back to "convert:write" with a Warning header).
          */
         post: operations["createWebhookSubscriptionV1"];
         delete?: never;
@@ -730,21 +790,21 @@ export interface paths {
         };
         /**
          * Get Webhook Subscription
-         * @description Returns one webhook subscription owned by the caller. Subscriptions of other accounts return 404. Requires "convert:read" scope.
+         * @description Returns one webhook subscription owned by the caller. Subscriptions of other accounts return 404. Requires "webhooks:read" scope.
          */
         get: operations["getWebhookSubscriptionV1"];
         put?: never;
         post?: never;
         /**
          * Delete Webhook Subscription
-         * @description Deletes a webhook subscription and its signing secret. Requires "convert:write" scope.
+         * @description Deletes a webhook subscription and its signing secret. Requires "webhooks:write" scope.
          */
         delete: operations["deleteWebhookSubscriptionV1"];
         options?: never;
         head?: never;
         /**
          * Update Webhook Subscription
-         * @description Updates the destination URL, event filter, or paused state of a webhook subscription owned by the caller. Requires "convert:write" scope.
+         * @description Updates the destination URL, event filter, or paused state of a webhook subscription owned by the caller. Requires "webhooks:write" scope.
          */
         patch: operations["updateWebhookSubscriptionV1"];
         trace?: never;
@@ -760,7 +820,7 @@ export interface paths {
         put?: never;
         /**
          * Send Test Webhook Delivery
-         * @description Sends a signed `webhook.test` event to the subscription URL and answers the delivery result. Requires "convert:write" scope.
+         * @description Sends a signed `webhook.test` event to the subscription URL and answers the delivery result. Requires "webhooks:write" scope.
          */
         post: operations["testWebhookSubscriptionV1"];
         delete?: never;
@@ -778,7 +838,7 @@ export interface paths {
         };
         /**
          * List Webhook Subscription Deliveries
-         * @description Lists recent delivery attempts for one webhook subscription owned by the caller, newest first. Requires "convert:read" scope.
+         * @description Lists recent delivery attempts for one webhook subscription owned by the caller, newest first. Requires "webhooks:read" scope.
          */
         get: operations["listWebhookSubscriptionDeliveriesV1"];
         put?: never;
@@ -818,7 +878,7 @@ export interface paths {
         };
         /**
          * List Webhook DLQ Entries
-         * @description Retrieves the caller's failed webhook dispatches stored in the Dead Letter Queue. Requires "convert:read" scope.
+         * @description Retrieves the caller's failed webhook dispatches stored in the Dead Letter Queue. Requires "webhooks:read" scope.
          */
         get: operations["listWebhookDlq"];
         put?: never;
@@ -842,7 +902,7 @@ export interface paths {
         };
         /**
          * Get Webhook DLQ Entry
-         * @description Inspects one of the caller's failed webhook payloads and delivery attempt details. Entries owned by other users return 404. Requires "convert:read" scope.
+         * @description Inspects one of the caller's failed webhook payloads and delivery attempt details. Entries owned by other users return 404. Requires "webhooks:read" scope.
          */
         get: operations["getWebhookDlqEntry"];
         put?: never;
@@ -888,7 +948,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate Webhook Signing Secret
-         * @description Programmatically rotates the signing secret of one webhook target, an endpoint (`endpointId`) or an API key (`apiKeyId`), with dual-signature grace period support, and answers the new secret in plaintext. Requires "convert:write" scope. A signed-in session or a key of the admin scope (`*`) may rotate any secret of its account; any other key may rotate only its own (`apiKeyId` equal to the id of the calling key, no `endpointId`). A named `apiKeyId` must be an active key of the caller's account. An account holds at most 25 endpoint secrets (a rotation of an existing one is always allowed), and an endpoint secret expires 90 days after its last rotation. A request that names neither target is rejected; there is no shared default secret.
+         * @description Programmatically rotates the signing secret of one webhook target, an endpoint (`endpointId`) or an API key (`apiKeyId`), with dual-signature grace period support, and answers the new secret in plaintext. Requires "webhooks:write" scope (pre-v2 legacy keys may fall back to "convert:write" with a Warning header). A signed-in session or a key of the admin scope (`*`) may rotate any secret of its account; any other key may rotate only its own (`apiKeyId` equal to the id of the calling key, no `endpointId`). A named `apiKeyId` must be an active key of the caller's account. An account holds at most 25 endpoint secrets (a rotation of an existing one is always allowed), and an endpoint secret expires 90 days after its last rotation. A request that names neither target is rejected; there is no shared default secret.
          */
         post: operations["rotateWebhookSecretV1"];
         delete?: never;
@@ -1427,6 +1487,11 @@ export interface components {
             /** @description Target PDF specification version. */
             pdfVersion?: string;
             libreOfficeFilter?: components["schemas"]["LibreOfficeFilter"];
+            /** @description Uploaded custom font bundle references (storage keys for TTF, OTF, or WOFF2 files, at most 16 faces) staged read-only for Office rendering. */
+            customFonts?: (string | {
+                storageKey: string;
+                filename?: string;
+            })[];
             /** @description Preserve lossless pixel compression during document export. */
             losslessImageCompression?: boolean;
             /** @description Office to PDF: downsample embedded images to this resolution (72-1200). Defaults to keeping images at their source resolution. */
@@ -1760,6 +1825,8 @@ export interface components {
             inline?: boolean;
             /** @description `export/url`: bundle multiple input files into a single ZIP archive before keeping or uploading. */
             archive_multiple_files?: boolean;
+            /** @description When true, a failure of this task does not fail the job: only tasks consuming its output via `input` are skipped, while `depends_on`-only dependents and sibling branches continue. */
+            ignore_error?: boolean;
         };
         TaskReport: {
             /**
@@ -1772,6 +1839,13 @@ export interface components {
              * @enum {string}
              */
             status: "waiting" | "active" | "completed" | "failed" | "cancelled";
+            /**
+             * @description Derived wait reason while the task is waiting: `dependencies` while blocked on upstream tasks, or `queue` while ready for a worker slot.
+             * @enum {string}
+             */
+            waiting_reason?: "dependencies" | "queue";
+            /** @description Incomplete upstream task names blocking this task when `waiting_reason` is `dependencies`. */
+            waiting_on?: string[];
             /** @description The names of the tasks it reads. */
             input?: string[];
             /** @description Id of the engine that converted, as `GET /api/formats` lists it for the pair, for example `libreoffice`, `ffmpeg` or `easyconvert` (the in-process converter). */
@@ -1813,6 +1887,13 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "waiting" | "active" | "completed" | "failed" | "cancelled" | "skipped";
+            /**
+             * @description Derived wait reason: `dependencies` when `pending` on upstream nodes, or `queue` when `waiting` for a worker slot.
+             * @enum {string}
+             */
+            waiting_reason?: "dependencies" | "queue";
+            /** @description Incomplete predecessor node IDs blocking this node when `waiting_reason` is `dependencies`. */
+            waiting_on?: string[];
             /** @description Storage keys produced by the node. */
             outputs: string[];
             /** @description Masked failure reason when the node failed. */
@@ -1925,6 +2006,8 @@ export interface components {
                     inline?: boolean;
                     /** @description export.internal or export.url: bundle multiple input files into one ZIP archive. */
                     archiveMultipleFiles?: boolean;
+                    /** @description When true, a failure of this node does not fail the graph: only data `input` descendants are skipped, while `dependsOn`-only dependents and sibling branches continue. */
+                    ignoreError?: boolean;
                 };
             };
         };
@@ -2339,7 +2422,12 @@ export interface components {
             webhookUrl?: string;
             /** @description Whether a webhook signing secret is configured; the secret itself is never returned. */
             hasWebhookSecret?: boolean;
-            scopes?: ("convert:read" | "convert:write" | "storage:download" | "*")[];
+            scopes?: ("convert:read" | "convert:write" | "storage:download" | "credentials:read" | "credentials:write" | "webhooks:read" | "webhooks:write" | "presets:read" | "presets:write" | "signed_urls:read" | "signed_urls:write" | "watched_sources:read" | "watched_sources:write" | "*")[];
+            /**
+             * @description Scope enforcement version. Keys created or scope-updated on v2 enforce strict least-privilege granular scopes without legacy convert:* fallback.
+             * @enum {integer}
+             */
+            scopeVersion?: 2;
             /** @description Version (effective date) of the terms of service in force when the key was created; absent on older keys. */
             acceptedTermsVersion?: string;
             /** @description True for sandbox (`ff_sandbox_...`) keys. */
@@ -2656,6 +2744,48 @@ export interface components {
                 };
             };
             /** @description Sent only when `source`, `target` or `engine` is set: the engines of each pair they select. */
+            pairs?: components["schemas"]["PairEngines"][];
+        };
+        OperationBilling: {
+            /** @enum {string} */
+            rule: "free" | "per-output" | "per-gained-output" | "once";
+            baseWeight: number;
+            surchargeEligible: boolean;
+        };
+        OperationEngine: {
+            /** @enum {string} */
+            id: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw";
+            name: string;
+            available: boolean;
+            version?: string;
+            versions?: components["schemas"]["EngineVersion"][];
+        };
+        OperationCatalogEntry: {
+            /** @description Canonical DAG graph operation identifier. */
+            id: string;
+            /** @description Public named-task operation name. */
+            operation: string;
+            /** @enum {string} */
+            category: "import" | "process" | "export";
+            /** @description Honest runtime availability on this deployment. */
+            available: boolean;
+            billing: components["schemas"]["OperationBilling"];
+            targetFormatRequired: boolean;
+            inputFormats: "any" | string[];
+            outputFormats: "any" | string[];
+            engines: components["schemas"]["OperationEngine"][];
+            optionsSchema?: components["schemas"]["ConversionOptionSchema"];
+        };
+        OperationsResponse: {
+            /** @constant */
+            success: true;
+            count: number;
+            /** @description Deployment region identifier (`DEPLOYMENT_REGION`), or null when unset. */
+            region: string | null;
+            operations: components["schemas"]["OperationCatalogEntry"][];
+            /** @description Present when `include` contains `engine_versions`. */
+            engines?: components["schemas"]["Engine"][];
+            /** @description Present when filtered by `input_format`, `output_format`, or `engine`. */
             pairs?: components["schemas"]["PairEngines"][];
         };
         PdfWatermarkOptions: {
@@ -3658,7 +3788,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Payload Too Large: the request body is over 64 MiB of file and form fields. A larger file is uploaded in parts through `/api/v1/uploads` and converted by `POST /api/v1/jobs` on the stored file. Or: the file would decode past a size limit: a compressed stream or table larger than 64 MiB, more than 256 MiB of decoded data in one document, or more text blocks or character mappings than the engine allows. The quota reservation is rolled back. Or: Payload Too Large: an image (or an image inside the document) declares more than 100 megapixels by default, or a lower limit of a conversion path that holds the whole picture in memory. The detail states the limit. Operators can change the default with EASYCONVERT_MAX_INPUT_PIXELS (at most 268402689 pixels). */
+            /** @description Payload Too Large: the request body is over 64 MiB of file and form fields. A larger file is uploaded in parts through `/api/v1/uploads` and converted by `POST /api/v1/jobs` on the stored file. Or: the file would decode past a size limit: a compressed stream or table larger than 64 MiB, more than 256 MiB of decoded data in one document, or more text blocks or character mappings than the engine allows. The quota reservation is rolled back. Or: Payload Too Large: an image (or an image inside the document) declares more than 100 megapixels by default, or a lower limit of a conversion path that holds the whole picture in memory. The detail states the limit. Deployment configuration can adjust the default up to 268402689 pixels. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -4554,6 +4684,62 @@ export interface operations {
             };
         };
     };
+    listOperationsV1: {
+        parameters: {
+            query?: {
+                /** @description Filter by canonical (`capture.website`) or public (`capture/website`) operation name. */
+                operation?: string;
+                /** @description Filter operations that accept this input format extension. */
+                input_format?: string;
+                /** @description Filter operations that produce this output format extension. */
+                output_format?: string;
+                /** @description Filter operations and conversion pairs that use this engine. */
+                engine?: "easyconvert" | "libreoffice" | "ffmpeg" | "poppler" | "7zip" | "ghostscript" | "ghostxps" | "djvulibre" | "calibre" | "pandoc" | "librsvg" | "libraw";
+                /** @description Comma-separated optional expansions: `options_schema`, `engine_versions`. */
+                include?: string;
+            };
+            header?: {
+                /** @description Optional target deployment region. Fails closed with 422 (`region_mismatch`) if this deployment serves a different region. */
+                "X-FileFairy-Region"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Filtered catalog of supported DAG operations and deployment capabilities. */
+            200: {
+                headers: {
+                    /** @description Deployment region identifier (`DEPLOYMENT_REGION`), sent when configured. */
+                    "X-FileFairy-Region"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationsResponse"];
+                };
+            };
+            /** @description Unknown `operation`, `input_format`, `output_format`, `engine`, or `include` value. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requested `X-FileFairy-Region` header does not match this deployment (`code: "region_mismatch"`, with `availableRegions`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getFormats: {
         parameters: {
             query?: {
@@ -4583,6 +4769,329 @@ export interface operations {
             };
             /** @description A `category` that names no category (the answer lists the known ids in `categories`), or a `source`, `target` or `engine` that names no format or engine (an unknown engine answers with the known ids in `engines`). */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelJobNodeV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifier of the running graph job. */
+                id: string;
+                /** @description Identifier of the node to cancel. */
+                nodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Node cancelled and data descendants skipped. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        success: true;
+                        /** @example job_1720000000000_abc123 */
+                        jobId: string;
+                        /** @example convert_webp */
+                        nodeId: string;
+                        /** @constant */
+                        status: "cancelled";
+                        /** @enum {string} */
+                        graphStatus: "running" | "completed" | "cancelled";
+                        graphFinished: boolean;
+                        skippedNodes: string[];
+                        readyNodes: string[];
+                        message: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid job or node identifier. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing, expired, or invalid API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Access denied due to IP address or missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job or node not found (foreign jobs answer 404 as well). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The graph is no longer running or the node is not in a cancellable state (`pending`, `waiting`, or `active`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: the credits are used up or too few are left for the request: 1 credit for most conversions, 2 for Office or iWork documents to PDF, 4 for PDF to Office documents, per conversion (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow, which is 5 for anonymous and free callers and 25 for an account with package credits or a subscription (`limit` in the body, `Retry-After` 5); the request takes no quota. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request is repeated (RFC 9110 delay-seconds, at least 1). Sent with every 429 except a `quota-exceeded` that leaves some credits (a conversion or batch that needs more than are left); there it is the time to the reset (midnight UTC for a day, the renewal of the subscription for a period) when none is left, and for `concurrency-limit` it is 5. */
+                    "Retry-After"?: number;
+                    /** @description The credits of the period (a day, or the billing period of a subscription, with the package credits) as `limit=<n>, remaining=<n>, reset=<seconds>`. Sent with `quota-exceeded`, and on `POST /api/v1/convert` with every 429 its guard answers. */
+                    RateLimit?: string;
+                    /** @description Credits the caller can spend in the period: the credits of the window (a day for anonymous callers and the free plan, the billing period of a subscription) and the package credits. */
+                    "RateLimit-Limit"?: number;
+                    /** @description Credits left: what is left of the window and the package credits. */
+                    "RateLimit-Remaining"?: number;
+                    /** @description Seconds until the credits of the window reset; package credits do not reset. */
+                    "RateLimit-Reset"?: number;
+                    /** @description The credit window, for example `10;w=86400;comment="free daily credits"`; a subscriber reads `w=2592000` (a nominal month of 30 days) and "paid monthly credits". */
+                    "RateLimit-Policy"?: string;
+                    /** @description Legacy copy of `RateLimit-Limit`. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description Legacy copy of `RateLimit-Remaining`. */
+                    "X-RateLimit-Remaining"?: number;
+                    /** @description Legacy copy of `RateLimit-Reset`. */
+                    "X-RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"] & {
+                        /** @description `quota-exceeded` only: credits the window gives in the period (`period`), a day or a billing period. */
+                        dailyLimit?: number;
+                        /**
+                         * @description `quota-exceeded` only: how long the credits of the window are counted before the count starts again.
+                         * @enum {string}
+                         */
+                        period?: "day" | "month";
+                        /** @description `quota-exceeded` only: credits left, the window and the package together. */
+                        remaining?: number;
+                        /** @description `quota-exceeded` only: credits the request needs: the cost of the class of each conversion in it. */
+                        requiredUnits?: number;
+                        /** @description `concurrency-limit` only: conversions the account may have in flight. */
+                        limit?: number;
+                    };
+                    "application/json": components["schemas"]["ProblemDetails"] & {
+                        /** @description `quota-exceeded` only: credits the window gives in the period (`period`), a day or a billing period. */
+                        dailyLimit?: number;
+                        /**
+                         * @description `quota-exceeded` only: how long the credits of the window are counted before the count starts again.
+                         * @enum {string}
+                         */
+                        period?: "day" | "month";
+                        /** @description `quota-exceeded` only: credits left, the window and the package together. */
+                        remaining?: number;
+                        /** @description `quota-exceeded` only: credits the request needs: the cost of the class of each conversion in it. */
+                        requiredUnits?: number;
+                        /** @description `concurrency-limit` only: conversions the account may have in flight. */
+                        limit?: number;
+                    };
+                };
+            };
+            /** @description The queue or graph scheduler is unavailable; `Retry-After` says how long to wait. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    retryJobNodeV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifier of the running graph job. */
+                id: string;
+                /** @description Identifier of the failed or cancelled node to retry. */
+                nodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Node queued for retry and skipped descendants restored. */
+            202: {
+                headers: {
+                    /** @description Path of the parent job status. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        success: true;
+                        /** @example job_1720000000000_abc123 */
+                        jobId: string;
+                        /** @example convert_webp */
+                        nodeId: string;
+                        /** @constant */
+                        status: "waiting";
+                        /** @constant */
+                        graphStatus: "running";
+                        restoredNodes: string[];
+                        /** @example /api/v1/jobs/job_1720000000000_abc123 */
+                        statusUrl: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid job or node identifier. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Missing, expired, or invalid API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Access denied due to IP address or missing "convert:write" scope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job or node not found (foreign jobs answer 404 as well). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The graph is already terminal (`code: "graph_terminal"`, with `retryUrl`), the node is not `failed` or `cancelled`, upstream inputs are incomplete, or the sandbox mode does not match. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description One or more upstream outputs required by the node have expired or been removed. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests, by problem type. `https://convert.aquilaxk.site/api-docs/errors#rate-limited`: the burst limit of the API key, of the client address or of the edge is spent; wait `Retry-After` seconds. `https://convert.aquilaxk.site/api-docs/errors#quota-exceeded`: the credits are used up or too few are left for the request: 1 credit for most conversions, 2 for Office or iWork documents to PDF, 4 for PDF to Office documents, per conversion (`dailyLimit`, `remaining`, `requiredUnits` in the body, the quota headers, and `Retry-After` until the reset when none is left). `https://convert.aquilaxk.site/api-docs/errors#concurrency-limit`: the account already has the most conversions in flight its limits allow, which is 5 for anonymous and free callers and 25 for an account with package credits or a subscription (`limit` in the body, `Retry-After` 5); the request takes no quota. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request is repeated (RFC 9110 delay-seconds, at least 1). Sent with every 429 except a `quota-exceeded` that leaves some credits (a conversion or batch that needs more than are left); there it is the time to the reset (midnight UTC for a day, the renewal of the subscription for a period) when none is left, and for `concurrency-limit` it is 5. */
+                    "Retry-After"?: number;
+                    /** @description The credits of the period (a day, or the billing period of a subscription, with the package credits) as `limit=<n>, remaining=<n>, reset=<seconds>`. Sent with `quota-exceeded`, and on `POST /api/v1/convert` with every 429 its guard answers. */
+                    RateLimit?: string;
+                    /** @description Credits the caller can spend in the period: the credits of the window (a day for anonymous callers and the free plan, the billing period of a subscription) and the package credits. */
+                    "RateLimit-Limit"?: number;
+                    /** @description Credits left: what is left of the window and the package credits. */
+                    "RateLimit-Remaining"?: number;
+                    /** @description Seconds until the credits of the window reset; package credits do not reset. */
+                    "RateLimit-Reset"?: number;
+                    /** @description The credit window, for example `10;w=86400;comment="free daily credits"`; a subscriber reads `w=2592000` (a nominal month of 30 days) and "paid monthly credits". */
+                    "RateLimit-Policy"?: string;
+                    /** @description Legacy copy of `RateLimit-Limit`. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description Legacy copy of `RateLimit-Remaining`. */
+                    "X-RateLimit-Remaining"?: number;
+                    /** @description Legacy copy of `RateLimit-Reset`. */
+                    "X-RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"] & {
+                        /** @description `quota-exceeded` only: credits the window gives in the period (`period`), a day or a billing period. */
+                        dailyLimit?: number;
+                        /**
+                         * @description `quota-exceeded` only: how long the credits of the window are counted before the count starts again.
+                         * @enum {string}
+                         */
+                        period?: "day" | "month";
+                        /** @description `quota-exceeded` only: credits left, the window and the package together. */
+                        remaining?: number;
+                        /** @description `quota-exceeded` only: credits the request needs: the cost of the class of each conversion in it. */
+                        requiredUnits?: number;
+                        /** @description `concurrency-limit` only: conversions the account may have in flight. */
+                        limit?: number;
+                    };
+                    "application/json": components["schemas"]["ProblemDetails"] & {
+                        /** @description `quota-exceeded` only: credits the window gives in the period (`period`), a day or a billing period. */
+                        dailyLimit?: number;
+                        /**
+                         * @description `quota-exceeded` only: how long the credits of the window are counted before the count starts again.
+                         * @enum {string}
+                         */
+                        period?: "day" | "month";
+                        /** @description `quota-exceeded` only: credits left, the window and the package together. */
+                        remaining?: number;
+                        /** @description `quota-exceeded` only: credits the request needs: the cost of the class of each conversion in it. */
+                        requiredUnits?: number;
+                        /** @description `concurrency-limit` only: conversions the account may have in flight. */
+                        limit?: number;
+                    };
+                };
+            };
+            /** @description The queue, storage admission gate, or graph scheduler is unavailable; `Retry-After` says how long to wait. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4625,7 +5134,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:read" scope. */
+            /** @description Missing "presets:read" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4692,7 +5201,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "presets:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4768,7 +5277,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:read" scope. */
+            /** @description Missing "presets:read" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4829,7 +5338,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "presets:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4909,7 +5418,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "presets:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4973,7 +5482,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:read" scope. */
+            /** @description Missing "watched_sources:read" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5040,7 +5549,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "watched_sources:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5116,7 +5625,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:read" scope. */
+            /** @description Missing "watched_sources:read" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5177,7 +5686,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "watched_sources:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5257,7 +5766,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "watched_sources:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5320,7 +5829,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "watched_sources:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5387,6 +5896,11 @@ export interface operations {
                     /** @description RFC 9110 date after which the session expires. */
                     "Upload-Expires"?: string;
                     /** @description Storage key, present once the upload is complete. */
+                    "X-Storage-Key"?: string;
+                    /**
+                     * @deprecated
+                     * @description Deprecated legacy alias for `X-Storage-Key`. Read `X-Storage-Key` instead; scheduled for removal in API v2.
+                     */
                     "EasyConvert-Storage-Key"?: string;
                     [name: string]: unknown;
                 };
@@ -5633,6 +6147,11 @@ export interface operations {
                     /** @description RFC 9110 date after which the session expires. */
                     "Upload-Expires"?: string;
                     /** @description Storage key, present once the upload is complete. */
+                    "X-Storage-Key"?: string;
+                    /**
+                     * @deprecated
+                     * @description Deprecated legacy alias for `X-Storage-Key`. Read `X-Storage-Key` instead; scheduled for removal in API v2.
+                     */
                     "EasyConvert-Storage-Key"?: string;
                     [name: string]: unknown;
                 };
@@ -6334,7 +6853,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:read" scope. */
+            /** @description Missing "signed_urls:read" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6404,7 +6923,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "signed_urls:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6480,7 +6999,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:read" scope. */
+            /** @description Missing "signed_urls:read" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6546,7 +7065,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "signed_urls:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7078,7 +7597,7 @@ export interface operations {
                     /** Format: uri */
                     webhookUrl?: string;
                     webhookSecret?: string;
-                    scopes?: ("convert:read" | "convert:write" | "storage:download" | "*")[];
+                    scopes?: ("convert:read" | "convert:write" | "storage:download" | "credentials:read" | "credentials:write" | "webhooks:read" | "webhooks:write" | "presets:read" | "presets:write" | "signed_urls:read" | "signed_urls:write" | "watched_sources:read" | "watched_sources:write" | "*")[];
                     /** @description Unix timestamp in milliseconds when the key expires. */
                     expiresAt?: number;
                     /** @description When true, issues an `ff_sandbox_...` key that charges 0 quota units and processes only hash-allowlisted files up to 5 MiB. */
@@ -7172,7 +7691,7 @@ export interface operations {
                     /** Format: uri */
                     webhookUrl?: string;
                     webhookSecret?: string;
-                    scopes?: ("convert:read" | "convert:write" | "storage:download" | "*")[];
+                    scopes?: ("convert:read" | "convert:write" | "storage:download" | "credentials:read" | "credentials:write" | "webhooks:read" | "webhooks:write" | "presets:read" | "presets:write" | "signed_urls:read" | "signed_urls:write" | "watched_sources:read" | "watched_sources:write" | "*")[];
                     /** @description Future Unix timestamp in milliseconds. */
                     expiresAt?: number;
                 };
@@ -7385,7 +7904,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:read" scope. */
+            /** @description Missing "webhooks:read" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7454,7 +7973,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "webhooks:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7530,7 +8049,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:read" scope. */
+            /** @description Missing "webhooks:read" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7591,7 +8110,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "webhooks:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7671,7 +8190,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "webhooks:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7744,7 +8263,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:write" scope. */
+            /** @description Missing "webhooks:write" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7827,7 +8346,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:read" scope. */
+            /** @description Missing "webhooks:read" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7909,7 +8428,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Missing "convert:read" scope. */
+            /** @description Missing "webhooks:read" scope. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8178,14 +8697,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;
@@ -8250,14 +8778,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;
@@ -8355,14 +8892,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;
@@ -8421,14 +8967,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;
@@ -8501,14 +9056,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;
@@ -8581,14 +9145,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;

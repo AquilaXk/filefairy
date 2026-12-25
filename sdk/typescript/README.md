@@ -1,6 +1,6 @@
 # FileFairy TypeScript SDK
 
-Node.js 24 or newer. Ships dual ESM and CommonJS entrypoints with TypeScript declarations.
+Node.js 20 or newer. Ships dual ESM and CommonJS entrypoints with TypeScript declarations.
 
 ## Install
 

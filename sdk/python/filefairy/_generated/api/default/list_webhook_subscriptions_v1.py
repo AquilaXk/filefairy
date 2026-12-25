@@ -70,7 +70,7 @@ def sync_detailed(
     """List Webhook Subscriptions
 
      Lists account-level webhook subscriptions owned by the authenticated account without exposing
-    signing secrets. Requires "convert:read" scope.
+    signing secrets. Requires "webhooks:read" scope.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -96,7 +96,7 @@ def sync(
     """List Webhook Subscriptions
 
      Lists account-level webhook subscriptions owned by the authenticated account without exposing
-    signing secrets. Requires "convert:read" scope.
+    signing secrets. Requires "webhooks:read" scope.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -118,7 +118,7 @@ async def asyncio_detailed(
     """List Webhook Subscriptions
 
      Lists account-level webhook subscriptions owned by the authenticated account without exposing
-    signing secrets. Requires "convert:read" scope.
+    signing secrets. Requires "webhooks:read" scope.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,7 +142,7 @@ async def asyncio(
     """List Webhook Subscriptions
 
      Lists account-level webhook subscriptions owned by the authenticated account without exposing
-    signing secrets. Requires "convert:read" scope.
+    signing secrets. Requires "webhooks:read" scope.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

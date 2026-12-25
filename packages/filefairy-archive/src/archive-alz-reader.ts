@@ -43,6 +43,7 @@ import { resolveArchiveEntryCollisions } from './archive-entry-collisions';
 import { canonicalEntryPath } from './archive-entry-path';
 import { assertArchivePasswordSafe } from './archive-password-validation';
 import { decodeBzip2BlockProbe } from './bzip2-decode';
+import { IEEE_CRC32_TABLE, crc32 } from './crc32';
 import { matchArchiveGlob } from './archive-glob';
 import { multiVolumeMessage } from './archive-refusal-reasons';
 
@@ -300,18 +301,8 @@ export function readAlzArchive(
   return { entries, isEncrypted };
 }
 
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < table.length; i++) {
-    let crc = i;
-    for (let bit = 0; bit < 8; bit++) crc = (crc & 1) !== 0 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
-    table[i] = crc >>> 0;
-  }
-  return table;
-})();
-
 function crc32Byte(crc: number, byte: number): number {
-  return (CRC32_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8)) >>> 0;
+  return (IEEE_CRC32_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8)) >>> 0;
 }
 
 class ZipCrypto {
@@ -599,7 +590,7 @@ async function decodeEntry(
       throw malformed(`'${entry.name}' decodes to ${output.length} bytes but declares ${entry.uncompressedSize}`);
     }
   }
-  if (zlib.crc32(output) !== entry.crc) {
+  if (crc32(output) !== entry.crc) {
     throw malformed(`'${entry.name}' does not match its CRC-32`);
   }
   return output;

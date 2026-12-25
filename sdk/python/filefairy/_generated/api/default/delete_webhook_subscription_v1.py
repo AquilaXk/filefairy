@@ -76,7 +76,7 @@ def sync_detailed(
 ) -> Response[Any | ProblemDetails]:
     """Delete Webhook Subscription
 
-     Deletes a webhook subscription and its signing secret. Requires "convert:write" scope.
+     Deletes a webhook subscription and its signing secret. Requires "webhooks:write" scope.
 
     Args:
         id (str):
@@ -107,7 +107,7 @@ def sync(
 ) -> Any | ProblemDetails | None:
     """Delete Webhook Subscription
 
-     Deletes a webhook subscription and its signing secret. Requires "convert:write" scope.
+     Deletes a webhook subscription and its signing secret. Requires "webhooks:write" scope.
 
     Args:
         id (str):
@@ -133,7 +133,7 @@ async def asyncio_detailed(
 ) -> Response[Any | ProblemDetails]:
     """Delete Webhook Subscription
 
-     Deletes a webhook subscription and its signing secret. Requires "convert:write" scope.
+     Deletes a webhook subscription and its signing secret. Requires "webhooks:write" scope.
 
     Args:
         id (str):
@@ -162,7 +162,7 @@ async def asyncio(
 ) -> Any | ProblemDetails | None:
     """Delete Webhook Subscription
 
-     Deletes a webhook subscription and its signing secret. Requires "convert:write" scope.
+     Deletes a webhook subscription and its signing secret. Requires "webhooks:write" scope.
 
     Args:
         id (str):

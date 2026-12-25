@@ -45,6 +45,9 @@ if TYPE_CHECKING:
     )
     from ..models.conversion_options_audio import ConversionOptionsAudio
     from ..models.conversion_options_capture import ConversionOptionsCapture
+    from ..models.conversion_options_custom_fonts_item_type_1 import (
+        ConversionOptionsCustomFontsItemType1,
+    )
     from ..models.conversion_options_metadata import ConversionOptionsMetadata
     from ..models.conversion_options_optimize import ConversionOptionsOptimize
     from ..models.conversion_options_packaging import ConversionOptionsPackaging
@@ -248,6 +251,8 @@ class ConversionOptions:
             'pdfa'). Applies to Office and non-Office sources converted to PDF. The bare value 'pdfa' means pdfa-2b.
         pdf_version (str | Unset): Target PDF specification version.
         libre_office_filter (LibreOfficeFilter | Unset): Explicit LibreOffice export filter name.
+        custom_fonts (list[ConversionOptionsCustomFontsItemType1 | str] | Unset): Uploaded custom font bundle references
+            (storage keys for TTF, OTF, or WOFF2 files, at most 16 faces) staged read-only for Office rendering.
         lossless_image_compression (bool | Unset): Preserve lossless pixel compression during document export.
         image_dpi (int | Unset): Office to PDF: downsample embedded images to this resolution (72-1200). Defaults to
             keeping images at their source resolution.
@@ -377,6 +382,7 @@ class ConversionOptions:
     pdf_standard: PdfStandard | Unset = UNSET
     pdf_version: str | Unset = UNSET
     libre_office_filter: LibreOfficeFilter | Unset = UNSET
+    custom_fonts: list[ConversionOptionsCustomFontsItemType1 | str] | Unset = UNSET
     lossless_image_compression: bool | Unset = UNSET
     image_dpi: int | Unset = UNSET
     jpeg_quality: int | Unset = UNSET
@@ -396,6 +402,9 @@ class ConversionOptions:
     def to_dict(self) -> dict[str, Any]:
         from ..models.conversion_options_aspect_ratio_type_1 import (
             ConversionOptionsAspectRatioType1,
+        )
+        from ..models.conversion_options_custom_fonts_item_type_1 import (
+            ConversionOptionsCustomFontsItemType1,
         )
 
         quality = self.quality
@@ -692,6 +701,19 @@ class ConversionOptions:
         if not isinstance(self.libre_office_filter, Unset):
             libre_office_filter = self.libre_office_filter.value
 
+        custom_fonts: list[dict[str, Any] | str] | Unset = UNSET
+        if not isinstance(self.custom_fonts, Unset):
+            custom_fonts = []
+            for custom_fonts_item_data in self.custom_fonts:
+                custom_fonts_item: dict[str, Any] | str
+                if isinstance(
+                    custom_fonts_item_data, ConversionOptionsCustomFontsItemType1
+                ):
+                    custom_fonts_item = custom_fonts_item_data.to_dict()
+                else:
+                    custom_fonts_item = custom_fonts_item_data
+                custom_fonts.append(custom_fonts_item)
+
         lossless_image_compression = self.lossless_image_compression
 
         image_dpi = self.image_dpi
@@ -941,6 +963,8 @@ class ConversionOptions:
             field_dict["pdfVersion"] = pdf_version
         if libre_office_filter is not UNSET:
             field_dict["libreOfficeFilter"] = libre_office_filter
+        if custom_fonts is not UNSET:
+            field_dict["customFonts"] = custom_fonts
         if lossless_image_compression is not UNSET:
             field_dict["losslessImageCompression"] = lossless_image_compression
         if image_dpi is not UNSET:
@@ -979,6 +1003,9 @@ class ConversionOptions:
         )
         from ..models.conversion_options_audio import ConversionOptionsAudio
         from ..models.conversion_options_capture import ConversionOptionsCapture
+        from ..models.conversion_options_custom_fonts_item_type_1 import (
+            ConversionOptionsCustomFontsItemType1,
+        )
         from ..models.conversion_options_metadata import ConversionOptionsMetadata
         from ..models.conversion_options_optimize import ConversionOptionsOptimize
         from ..models.conversion_options_packaging import ConversionOptionsPackaging
@@ -1429,6 +1456,31 @@ class ConversionOptions:
         else:
             libre_office_filter = LibreOfficeFilter(_libre_office_filter)
 
+        _custom_fonts = d.pop("customFonts", UNSET)
+        custom_fonts: list[ConversionOptionsCustomFontsItemType1 | str] | Unset = UNSET
+        if _custom_fonts is not UNSET:
+            custom_fonts = []
+            for custom_fonts_item_data in _custom_fonts:
+
+                def _parse_custom_fonts_item(
+                    data: object,
+                ) -> ConversionOptionsCustomFontsItemType1 | str:
+                    try:
+                        if not isinstance(data, dict):
+                            raise TypeError()
+                        custom_fonts_item_type_1 = (
+                            ConversionOptionsCustomFontsItemType1.from_dict(data)
+                        )
+
+                        return custom_fonts_item_type_1
+                    except (TypeError, ValueError, AttributeError, KeyError):
+                        pass
+                    return cast(ConversionOptionsCustomFontsItemType1 | str, data)
+
+                custom_fonts_item = _parse_custom_fonts_item(custom_fonts_item_data)
+
+                custom_fonts.append(custom_fonts_item)
+
         lossless_image_compression = d.pop("losslessImageCompression", UNSET)
 
         image_dpi = d.pop("imageDpi", UNSET)
@@ -1611,6 +1663,7 @@ class ConversionOptions:
             pdf_standard=pdf_standard,
             pdf_version=pdf_version,
             libre_office_filter=libre_office_filter,
+            custom_fonts=custom_fonts,
             lossless_image_compression=lossless_image_compression,
             image_dpi=image_dpi,
             jpeg_quality=jpeg_quality,

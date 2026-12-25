@@ -33,6 +33,7 @@
   "tests/api-key-scope-hardening.test.ts": 0.2,
   "tests/api-request-validation.test.ts": 0.6,
   "tests/api-response-openapi-contract.test.ts": 2,
+  "tests/api-surface-guard.test.ts": 1.5,
   "tests/api.test.ts": 0.3,
   "tests/api/auth-distributed.test.ts": 2.4,
   "tests/archive-7z-aes-work.test.ts": 4.8,

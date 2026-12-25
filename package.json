@@ -31,6 +31,7 @@
     "licenses:generate": "node scripts/third-party-notices.mjs",
     "licenses:check": "node scripts/third-party-notices.mjs --check",
     "guard:anti-cheat": "tsx scripts/guard-anti-cheat.ts",
+    "guard:api-surface": "tsx scripts/guard-api-surface.ts",
     "guard:code-smells": "tsx scripts/guard-code-smells.ts",
     "guard:lockfile": "node scripts/guard-lockfile-and-licenses.mjs",
     "guard:policy-decisions": "node scripts/guard-policy-decisions.mjs",

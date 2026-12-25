@@ -29,6 +29,14 @@ const headerSchema = (description: string, schema: Record<string, unknown> = { t
   description,
 });
 
+const tusStorageKeyHeaders = {
+  'X-Storage-Key': headerSchema('Storage key, present once the upload is complete.'),
+  'EasyConvert-Storage-Key': {
+    ...headerSchema('Deprecated legacy alias for `X-Storage-Key`. Read `X-Storage-Key` instead; scheduled for removal in API v2.'),
+    deprecated: true,
+  },
+};
+
 const tusPlainText = (description: string) => ({
   description,
   content: { 'text/plain': { schema: { type: 'string' } } },
@@ -111,7 +119,7 @@ export const uploadPaths = {
             Location: headerSchema('URL of the upload session.'),
             'Upload-Offset': headerSchema('Bytes received so far.', { type: 'integer' }),
             'Upload-Expires': headerSchema('RFC 9110 date after which the session expires.'),
-            'EasyConvert-Storage-Key': headerSchema('Storage key, present once the upload is complete.'),
+            ...tusStorageKeyHeaders,
           },
         },
         '400': createProblemResponse('Missing or invalid `Upload-Length`, malformed checksum header, or body longer than the declared length.'),
@@ -176,7 +184,7 @@ export const uploadPaths = {
           headers: {
             'Upload-Offset': headerSchema('New offset.', { type: 'integer' }),
             'Upload-Expires': headerSchema('RFC 9110 date after which the session expires.'),
-            'EasyConvert-Storage-Key': headerSchema('Storage key, present once the upload is complete.'),
+            ...tusStorageKeyHeaders,
           },
         },
         '400': createProblemResponse('Missing or invalid `Upload-Offset`, or a failed write.'),

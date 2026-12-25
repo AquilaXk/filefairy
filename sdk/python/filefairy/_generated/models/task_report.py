@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 
 from ..models.task_report_operation import TaskReportOperation
 from ..models.task_report_status import TaskReportStatus
+from ..models.task_report_waiting_reason import TaskReportWaitingReason
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -28,6 +29,10 @@ class TaskReport:
             `failed`. A task that did not run because a task it reads failed is `failed` too, with the code
             `dependency_failed`; a task the job stopped (after a failure elsewhere, or a cancel) that reads no failed task
             is `cancelled`.
+        waiting_reason (TaskReportWaitingReason | Unset): Derived wait reason while the task is waiting: `dependencies`
+            while blocked on upstream tasks, or `queue` while ready for a worker slot.
+        waiting_on (list[str] | Unset): Incomplete upstream task names blocking this task when `waiting_reason` is
+            `dependencies`.
         input_ (list[str] | Unset): The names of the tasks it reads.
         engine (str | Unset): Id of the engine that converted, as `GET /api/formats` lists it for the pair, for example
             `libreoffice`, `ffmpeg` or `easyconvert` (the in-process converter).
@@ -46,6 +51,8 @@ class TaskReport:
 
     operation: TaskReportOperation
     status: TaskReportStatus
+    waiting_reason: TaskReportWaitingReason | Unset = UNSET
+    waiting_on: list[str] | Unset = UNSET
     input_: list[str] | Unset = UNSET
     engine: str | Unset = UNSET
     engine_version: str | Unset = UNSET
@@ -60,6 +67,14 @@ class TaskReport:
         operation = self.operation.value
 
         status = self.status.value
+
+        waiting_reason: str | Unset = UNSET
+        if not isinstance(self.waiting_reason, Unset):
+            waiting_reason = self.waiting_reason.value
+
+        waiting_on: list[str] | Unset = UNSET
+        if not isinstance(self.waiting_on, Unset):
+            waiting_on = self.waiting_on
 
         input_: list[str] | Unset = UNSET
         if not isinstance(self.input_, Unset):
@@ -93,6 +108,10 @@ class TaskReport:
                 "status": status,
             }
         )
+        if waiting_reason is not UNSET:
+            field_dict["waiting_reason"] = waiting_reason
+        if waiting_on is not UNSET:
+            field_dict["waiting_on"] = waiting_on
         if input_ is not UNSET:
             field_dict["input"] = input_
         if engine is not UNSET:
@@ -121,6 +140,15 @@ class TaskReport:
         operation = TaskReportOperation(d.pop("operation"))
 
         status = TaskReportStatus(d.pop("status"))
+
+        _waiting_reason = d.pop("waiting_reason", UNSET)
+        waiting_reason: TaskReportWaitingReason | Unset
+        if isinstance(_waiting_reason, Unset):
+            waiting_reason = UNSET
+        else:
+            waiting_reason = TaskReportWaitingReason(_waiting_reason)
+
+        waiting_on = cast(list[str], d.pop("waiting_on", UNSET))
 
         input_ = cast(list[str], d.pop("input", UNSET))
 
@@ -151,6 +179,8 @@ class TaskReport:
         task_report = cls(
             operation=operation,
             status=status,
+            waiting_reason=waiting_reason,
+            waiting_on=waiting_on,
             input_=input_,
             engine=engine,
             engine_version=engine_version,

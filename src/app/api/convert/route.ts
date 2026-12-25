@@ -11,11 +11,9 @@ import { bindJobLimits } from '@/lib/conversions/job-time';
 import { deadlineErrorResponse, runUnderDeadline } from '@/lib/api/sync-deadline';
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
 import { DATA_URI_MAX_BYTES, withinSingleRequest } from '@/lib/api/file-size-limit';
-import { bufferToBodyInit } from '@/lib/api/http-compression';
 import {
-  compressConversionResponse,
+  bufferToBodyInit,
   createStreamedBinaryResponse,
-  isStreamedRawResponse,
 } from '@/lib/api/v1/convert-response';
 import { storageProvider } from '@/lib/storage';
 import { eraseOwnedFile } from '@/lib/storage/retention-service';
@@ -228,8 +226,7 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
       })
     );
     const replied = await replyUnderKey(idempotencyCtx, response, instanceUri);
-    const finalResponse = isStreamedRawResponse(replied) ? await compressConversionResponse(replied, req) : replied;
-    return withRateLimitHeaders(finalResponse, auth.rateLimit);
+    return withRateLimitHeaders(replied, auth.rateLimit);
   } catch (error) {
     await releaseKey(idempotencyCtx, instanceUri);
     throw error;

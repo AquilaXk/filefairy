@@ -1,7 +1,7 @@
 name: Publish SDKs (npm & PyPI)
 
 # Verifies, builds, and publishes the TypeScript SDK (filefairy-sdk), CLI (filefairy-cli), Python SDK (filefairy-sdk),
-# and standalone feature packages (filefairy-archive, filefairy-format-signatures, filefairy-subtitles).
+# and standalone feature packages (filefairy-archive, filefairy-format-signatures, filefairy-subtitles, filefairy-mcp).
 # Uses OIDC Trusted Publishing + Sigstore provenance for npm and OIDC Trusted Publishing + PEP 740 attestations for PyPI.
 # Manual runs default to dry_run=true so packaging can be validated in CI without touching public registries.
 on:
@@ -25,6 +25,7 @@ on:
           - npm-archive
           - npm-format-signatures
           - npm-subtitles
+          - npm-mcp
       dry_run:
         description: "Run verification and dry-run packaging only (do not publish)"
         required: true
@@ -92,6 +93,8 @@ jobs:
             tests/filefairy-cli.test.ts \
             tests/sdk-python-roundtrip.test.ts \
             tests/feature-packages.test.ts \
+            tests/filefairy-mcp.test.ts \
+            tests/api-surface-guard.test.ts \
             --maxWorkers=2
 
       - name: Build npm SDKs and feature packages and dry-run npm pack
@@ -101,17 +104,27 @@ jobs:
           npm --prefix packages/filefairy-archive run build
           npm --prefix packages/filefairy-format-signatures run build
           npm --prefix packages/filefairy-subtitles run build
-          mkdir -p dist/npm
+          npm --prefix packages/filefairy-mcp run build
+          mkdir -p dist/npm dist/runtime-deps
           for pkg_dir in \
             ./sdk/typescript \
             ./sdk/cli \
             ./packages/filefairy-archive \
             ./packages/filefairy-format-signatures \
-            ./packages/filefairy-subtitles; do
+            ./packages/filefairy-subtitles \
+            ./packages/filefairy-mcp; do
             npm pack "$pkg_dir" --dry-run
             npm pack "$pkg_dir" --pack-destination dist/npm
           done
-          ls -lh dist/npm
+          for dep in openapi-fetch openapi-typescript-helpers iconv-lite safer-buffer; do
+            test -d "node_modules/$dep" || { echo "missing runtime dep: $dep" >&2; exit 1; }
+          done
+          tar -czf dist/runtime-deps/runtime-deps.tar.gz -C node_modules \
+            openapi-fetch openapi-typescript-helpers iconv-lite safer-buffer
+          ls -lh dist/npm dist/runtime-deps
+
+      - name: Verify public API surface snapshots
+        run: npm run guard:api-surface
 
       - name: Build Python SDK distributions and validate metadata
         run: |
@@ -130,6 +143,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Upload offline npm runtime dependencies
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-runtime-deps
+          path: dist/runtime-deps/runtime-deps.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload verified Python distributions
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -138,9 +159,51 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  verify-node-matrix:
+    name: Verify npm tarballs on Node ${{ matrix.node-version }}
+    needs: verify-and-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20.0.0", "20", "22", "24"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+
+      - name: Download verified npm tarballs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-sdk-dist
+          path: dist/npm
+
+      - name: Download offline npm runtime dependencies
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-runtime-deps
+          path: dist/runtime-deps
+
+      - name: Verify packed npm tarballs on Node runtime
+        run: >-
+          node scripts/verify-packages-runtime.mjs
+          --tarballs-dir dist/npm
+          --deps-dir dist/runtime-deps
+          --fixtures-dir tests/fixtures
+
   publish-npm-ts:
     name: Publish filefairy-sdk to npm
-    needs: verify-and-build
+    needs: [verify-and-build, verify-node-matrix]
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/sdk-v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && (inputs.target == 'all' || inputs.target == 'npm-ts'))
@@ -199,7 +262,7 @@ jobs:
 
   publish-npm-cli:
     name: Publish filefairy-cli to npm
-    needs: verify-and-build
+    needs: [verify-and-build, verify-node-matrix]
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/sdk-v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && (inputs.target == 'all' || inputs.target == 'npm-cli'))
@@ -251,7 +314,7 @@ jobs:
 
   publish-npm-archive:
     name: Publish filefairy-archive to npm
-    needs: verify-and-build
+    needs: [verify-and-build, verify-node-matrix]
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/packages-v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && (inputs.target == 'all' || inputs.target == 'packages-all' || inputs.target == 'npm-archive'))
@@ -310,7 +373,7 @@ jobs:
 
   publish-npm-format-signatures:
     name: Publish filefairy-format-signatures to npm
-    needs: verify-and-build
+    needs: [verify-and-build, verify-node-matrix]
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/packages-v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && (inputs.target == 'all' || inputs.target == 'packages-all' || inputs.target == 'npm-format-signatures'))
@@ -369,7 +432,7 @@ jobs:
 
   publish-npm-subtitles:
     name: Publish filefairy-subtitles to npm
-    needs: verify-and-build
+    needs: [verify-and-build, verify-node-matrix]
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/packages-v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && (inputs.target == 'all' || inputs.target == 'packages-all' || inputs.target == 'npm-subtitles'))
@@ -411,6 +474,65 @@ jobs:
 
       - name: Publish filefairy-subtitles to npm with provenance
         working-directory: packages/filefairy-subtitles
+        env:
+          # Leave NPM_TOKEN unset when npm Trusted Publishing (OIDC) is configured.
+          # Only set NPM_TOKEN temporarily if bootstrapping a brand-new package via CI.
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            cfg="$(mktemp)"
+            chmod 600 "$cfg"
+            trap 'rm -f "$cfg"' EXIT
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$cfg"
+            export NPM_CONFIG_USERCONFIG="$cfg"
+          fi
+          npm publish --provenance --access public
+
+  publish-npm-mcp:
+    name: Publish filefairy-mcp to npm
+    needs: [verify-and-build, verify-node-matrix]
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/packages-v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && (inputs.target == 'all' || inputs.target == 'packages-all' || inputs.target == 'npm-mcp'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/filefairy-mcp
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Verify npm CLI supports OIDC Trusted Publishing (>= 11.5.1)
+        run: |
+          node -e '
+            const ver = require("node:child_process").execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [maj, min, pat] = ver.split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            if (!ok) { console.error(`npm >= 11.5.1 is required for OIDC Trusted Publishing, got ${ver}`); process.exit(1); }
+            console.log(`npm ${ver} supports OIDC Trusted Publishing and provenance.`);
+          '
+
+      - name: Install build tooling and build filefairy-mcp
+        run: |
+          npm ci --ignore-scripts
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          npm --prefix packages/filefairy-mcp run build
+
+      - name: Publish filefairy-mcp to npm with provenance
+        working-directory: packages/filefairy-mcp
         env:
           # Leave NPM_TOKEN unset when npm Trusted Publishing (OIDC) is configured.
           # Only set NPM_TOKEN temporarily if bootstrapping a brand-new package via CI.

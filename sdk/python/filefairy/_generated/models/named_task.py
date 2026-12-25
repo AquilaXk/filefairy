@@ -83,6 +83,8 @@ class NamedTask:
                 types render inline.
             archive_multiple_files (bool | Unset): `export/url`: bundle multiple input files into a single ZIP archive
                 before keeping or uploading.
+            ignore_error (bool | Unset): When true, a failure of this task does not fail the job: only tasks consuming its
+                output via `input` are skipped, while `depends_on`-only dependents and sibling branches continue.
     """
 
     operation: NamedTaskOperation
@@ -108,6 +110,7 @@ class NamedTask:
     depends_on: list[str] | str | Unset = UNSET
     inline: bool | Unset = UNSET
     archive_multiple_files: bool | Unset = UNSET
+    ignore_error: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         operation = self.operation.value
@@ -180,6 +183,8 @@ class NamedTask:
 
         archive_multiple_files = self.archive_multiple_files
 
+        ignore_error = self.ignore_error
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -231,6 +236,8 @@ class NamedTask:
             field_dict["inline"] = inline
         if archive_multiple_files is not UNSET:
             field_dict["archive_multiple_files"] = archive_multiple_files
+        if ignore_error is not UNSET:
+            field_dict["ignore_error"] = ignore_error
 
         return field_dict
 
@@ -333,6 +340,8 @@ class NamedTask:
 
         archive_multiple_files = d.pop("archive_multiple_files", UNSET)
 
+        ignore_error = d.pop("ignore_error", UNSET)
+
         named_task = cls(
             operation=operation,
             input_=input_,
@@ -357,6 +366,7 @@ class NamedTask:
             depends_on=depends_on,
             inline=inline,
             archive_multiple_files=archive_multiple_files,
+            ignore_error=ignore_error,
         )
 
         return named_task

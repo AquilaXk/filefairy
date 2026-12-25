@@ -23,12 +23,15 @@ const NONCHAR_FFFF = 0xffff;
  * Permits NUL (`0x00`, filtered separately by `isUtf16LeText`), standard whitespace/formatting/escape
  * controls (`0x07..0x0F`, `0x1A`, `0x1B`), and printable ASCII (`0x20..0x7E`).
  */
-const ASCII_TEXT_FLAG = new Uint8Array(ASCII_LIMIT);
-ASCII_TEXT_FLAG[0x00] = 1;
-for (let c = 0x07; c <= 0x0f; c += 1) ASCII_TEXT_FLAG[c] = 1;
-ASCII_TEXT_FLAG[0x1a] = 1;
-ASCII_TEXT_FLAG[0x1b] = 1;
-for (let c = 0x20; c <= 0x7e; c += 1) ASCII_TEXT_FLAG[c] = 1;
+const ASCII_TEXT_FLAG = /* @__PURE__ */ (() => {
+  const table = new Uint8Array(ASCII_LIMIT);
+  table[0x00] = 1;
+  for (let c = 0x07; c <= 0x0f; c += 1) table[c] = 1;
+  table[0x1a] = 1;
+  table[0x1b] = 1;
+  for (let c = 0x20; c <= 0x7e; c += 1) table[c] = 1;
+  return table;
+})();
 
 function isUnicodeNoncharacter(unit: number): boolean {
   return (

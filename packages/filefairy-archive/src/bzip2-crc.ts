@@ -16,21 +16,24 @@ const TOP_BYTE_SHIFT = 24;
 const SLICE_STRIDE = 8;
 
 /** TABLES[k * 256 + b] is the checksum contribution of the byte b followed by k zero bytes. */
-const TABLES = new Uint32Array(SLICE_STRIDE * BYTE_VALUES);
-for (let value = 0; value < BYTE_VALUES; value++) {
-  let c = value << TOP_BYTE_SHIFT;
-  for (let bit = 0; bit < BYTE_BITS; bit++) c = c & BZ_CRC_TOP_BIT ? (c << 1) ^ BZ_CRC_POLY : c << 1;
-  TABLES[value] = c >>> 0;
-}
-for (let k = 1; k < SLICE_STRIDE; k++) {
+const TABLES = /* @__PURE__ */ (() => {
+  const tables = new Uint32Array(SLICE_STRIDE * BYTE_VALUES);
   for (let value = 0; value < BYTE_VALUES; value++) {
-    const shorter = TABLES[(k - 1) * BYTE_VALUES + value];
-    TABLES[k * BYTE_VALUES + value] = ((shorter << BYTE_BITS) ^ TABLES[shorter >>> TOP_BYTE_SHIFT]) >>> 0;
+    let c = value << TOP_BYTE_SHIFT;
+    for (let bit = 0; bit < BYTE_BITS; bit++) c = c & BZ_CRC_TOP_BIT ? (c << 1) ^ BZ_CRC_POLY : c << 1;
+    tables[value] = c >>> 0;
   }
-}
+  for (let k = 1; k < SLICE_STRIDE; k++) {
+    for (let value = 0; value < BYTE_VALUES; value++) {
+      const shorter = tables[(k - 1) * BYTE_VALUES + value];
+      tables[k * BYTE_VALUES + value] = ((shorter << BYTE_BITS) ^ tables[shorter >>> TOP_BYTE_SHIFT]) >>> 0;
+    }
+  }
+  return tables;
+})();
 
 /** Single-byte MSB-first 0x04C11DB7 lookup table (first slice of {@link TABLES}). */
-export const CRC32_MSB_TABLE: Uint32Array = TABLES.subarray(0, BYTE_VALUES);
+export const CRC32_MSB_TABLE: Uint32Array = /* @__PURE__ */ TABLES.subarray(0, BYTE_VALUES);
 
 /**
  * Slicing-by-8 MSB-first CRC-32 with polynomial 0x04C11DB7 (non-reflected).

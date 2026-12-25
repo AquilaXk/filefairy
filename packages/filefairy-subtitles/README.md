@@ -2,7 +2,7 @@
 
 Zero-dependency subtitle structure parser, header sniffer, cue counter, and format metadata for SubRip (`.srt`), WebVTT (`.vtt`), Advanced SubStation Alpha (`.ass`), SubStation Alpha (`.ssa`), and MicroDVD (`.sub`).
 
-Ships dual ESM and CommonJS entrypoints with TypeScript declarations. Requires Node.js 24 or newer (or any runtime with `TextDecoder`).
+Ships dual ESM and CommonJS entrypoints with TypeScript declarations. Requires Node.js 20 or newer (or any runtime with `TextDecoder`).
 
 ## Install
 

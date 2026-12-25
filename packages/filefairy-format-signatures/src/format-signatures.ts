@@ -28,9 +28,9 @@ export function startsWithBytes(buf: Uint8Array, prefix: readonly number[], offs
 }
 
 /** The prolog is ASCII; every byte maps to one character, whatever the rest of the file holds. */
-const LATIN1 = new TextDecoder('latin1');
+const LATIN1 = /* @__PURE__ */ new TextDecoder('latin1');
 /** ZIP entry names, read as UTF-8 the way the package writers store them. */
-const UTF8 = new TextDecoder('utf-8');
+const UTF8 = /* @__PURE__ */ new TextDecoder('utf-8');
 
 /**
  * Gzip members that hold an XML document, by extension, and the element that document opens with: compressed SVG
@@ -326,7 +326,7 @@ export function isJxl(buf: Uint8Array): boolean {
  * signatures of the format specifications, as listed by shared-mime-info and libmagic). The executable signatures (ELF, DOS
  * and Windows PE) are the security gate of the spoof check.
  */
-const FIXED_SIGNATURES: readonly { mime: string; prefix: readonly number[] }[] = [
+const FIXED_SIGNATURES: readonly { mime: string; prefix: readonly number[] }[] = /* @__PURE__ */ (() => [
   { mime: 'image/png', prefix: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
   { mime: 'application/pdf', prefix: [0x25, 0x50, 0x44, 0x46] },
   { mime: 'image/jpeg', prefix: [0xff, 0xd8, 0xff] },
@@ -358,19 +358,22 @@ const FIXED_SIGNATURES: readonly { mime: string; prefix: readonly number[] }[] =
   },
   { mime: 'application/x-elf', prefix: [0x7f, 0x45, 0x4c, 0x46] },
   { mime: 'application/x-dosexec', prefix: [0x4d, 0x5a] },
-];
+])();
 
 type FixedSignatureEntry = { mime: string; prefix: readonly number[] };
-const FIXED_SIGNATURES_BY_FIRST_BYTE: (FixedSignatureEntry[] | undefined)[] = Array.from({ length: 256 }, () => undefined);
-for (const entry of FIXED_SIGNATURES) {
-  const first = entry.prefix[0];
-  let bucket = FIXED_SIGNATURES_BY_FIRST_BYTE[first];
-  if (!bucket) {
-    bucket = [];
-    FIXED_SIGNATURES_BY_FIRST_BYTE[first] = bucket;
+const FIXED_SIGNATURES_BY_FIRST_BYTE: (FixedSignatureEntry[] | undefined)[] = /* @__PURE__ */ (() => {
+  const buckets: (FixedSignatureEntry[] | undefined)[] = Array.from({ length: 256 }, () => undefined);
+  for (const entry of FIXED_SIGNATURES) {
+    const first = entry.prefix[0];
+    let bucket = buckets[first];
+    if (!bucket) {
+      bucket = [];
+      buckets[first] = bucket;
+    }
+    bucket.push(entry);
   }
-  bucket.push(entry);
-}
+  return buckets;
+})();
 
 const ZSTD_SKIPPABLE_HEADER_BYTES = 8;
 const ZSTD_SKIPPABLE_FIRST_BYTE_MASK = 0xf0;
@@ -708,9 +711,10 @@ function isCompoundFileOfKind(ext: string, buf: Uint8Array): boolean {
   return verdict === 'match' || (verdict === 'unreadable' && buf.length === HEADER_WINDOW_BYTES);
 }
 
-const COMPOUND_FILE_CHECKS: Readonly<Record<string, (buf: Uint8Array) => boolean>> = Object.fromEntries(
-  [...COMPOUND_FILE_ONLY_EXTENSIONS].map((ext) => [ext, (buf: Uint8Array) => isCompoundFileOfKind(ext, buf)])
-);
+const COMPOUND_FILE_CHECKS: Readonly<Record<string, (buf: Uint8Array) => boolean>> = /* @__PURE__ */ (() =>
+  Object.fromEntries(
+    [...COMPOUND_FILE_ONLY_EXTENSIONS].map((ext) => [ext, (buf: Uint8Array) => isCompoundFileOfKind(ext, buf)])
+  ))();
 
 const LOTUS_WORD_PRO_MAGICS: readonly (readonly number[])[] = [
   [0x57, 0x6f, 0x72, 0x64, 0x50, 0x72, 0x6f, 0x00],
@@ -929,7 +933,7 @@ function subtitleCheck(format: SubtitleFormat): (buf: Uint8Array) => boolean {
   return (buf) => isSubtitleHead(format, buf.subarray(0, HEADER_WINDOW_BYTES));
 }
 
-const OWN_SIGNATURE_CHECKS: Readonly<Record<string, (buf: Uint8Array) => boolean>> = {
+const OWN_SIGNATURE_CHECKS: Readonly<Record<string, (buf: Uint8Array) => boolean>> = /* @__PURE__ */ (() => ({
   jxl: isJxl,
   srt: subtitleCheck('srt'),
   vtt: subtitleCheck('vtt'),
@@ -964,7 +968,7 @@ const OWN_SIGNATURE_CHECKS: Readonly<Record<string, (buf: Uint8Array) => boolean
   azw4: isMobiPalmDb,
   prc: isMobiPalmDb,
   ...COMPOUND_FILE_CHECKS,
-};
+}))();
 
 export function ownSignatureVerdict(ext: string, buf: Uint8Array, sniffed?: string): boolean | undefined {
   if (isMachO(buf)) return false;

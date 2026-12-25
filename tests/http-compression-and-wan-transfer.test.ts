@@ -2,33 +2,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
+import zlib from 'node:zlib';
 import { NextRequest, NextResponse } from 'next/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DATA_URI_MAX_BYTES } from '../src/lib/api/file-size-limit';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
 import * as workerEngines from '../src/worker/engines';
 import {
-  MIN_COMPRESS_BYTES,
-  appendVaryHeader,
   bufferToBodyInit,
-  compressBuffer,
-  compressReadableStream,
-  compressResponse,
-  hasNoTransformDirective,
-  isCompressibleMimeType,
-  negotiateContentEncoding,
-  parseAcceptEncoding,
-  weakEncodingEtag,
-  type ContentEncoding,
-} from '../src/lib/api/http-compression';
-import {
   buildJsonConversionResponse,
   buildRawConversionResponse,
-  compressConversionResponse,
   createStreamedBinaryResponse,
-  isStreamedRawResponse,
   type ConversionAnswer,
 } from '../src/lib/api/v1/convert-response';
 import { InMemoryIdempotencyStore } from '../src/lib/api/idempotency';
@@ -48,12 +33,6 @@ const BASE_URL = 'http://localhost:3000';
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const createdKeys: string[] = [];
 
-function decompressByEncoding(buf: Buffer, encoding: ContentEncoding): Buffer {
-  if (encoding === 'zstd') return zlib.zstdDecompressSync(buf);
-  if (encoding === 'br') return zlib.brotliDecompressSync(buf);
-  return zlib.gunzipSync(buf);
-}
-
 function generateSvgFixture(targetBytes = 69_000): Buffer {
   const header = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000">\n';
   const row = '  <rect x="10" y="20" width="980" height="12" fill="#2563eb" opacity="0.85" rx="3" />\n';
@@ -67,31 +46,6 @@ function generateCsvFixture(rows = 400): Buffer {
     lines.push(`${i},Item-${i},conversion-output,${(i * 1.25).toFixed(2)},USD,completed`);
   }
   return Buffer.from(lines.join('\n') + '\n', 'utf8');
-}
-
-function generateAltoXmlFixture(lines = 250): Buffer {
-  const chunks = ['<?xml version="1.0" encoding="UTF-8"?><alto xmlns="http://www.loc.gov/standards/alto/ns-v4#"><Layout><Page ID="P1">'];
-  for (let i = 0; i < lines; i++) {
-    chunks.push(`<TextLine ID="L${i}" HPOS="100" VPOS="${100 + i * 24}" WIDTH="600" HEIGHT="20"><String CONTENT="EasyConvert" WC="0.98"/></TextLine>`);
-  }
-  chunks.push('</Page></Layout></alto>');
-  return Buffer.from(chunks.join('\n'), 'utf8');
-}
-
-function generateUncompressedBmpFixture(width = 128, height = 64): Buffer {
-  const rowBytes = width * 3;
-  const pixelBytes = rowBytes * height;
-  const header = Buffer.alloc(54);
-  header.write('BM', 0, 'ascii');
-  header.writeUInt32LE(54 + pixelBytes, 2);
-  header.writeUInt32LE(54, 10);
-  header.writeUInt32LE(40, 14);
-  header.writeInt32LE(width, 18);
-  header.writeInt32LE(height, 22);
-  header.writeUInt16LE(1, 26);
-  header.writeUInt16LE(24, 28);
-  const pixels = Buffer.alloc(pixelBytes, 0x7f);
-  return Buffer.concat([header, pixels]);
 }
 
 function makeConversionAnswer(buffer: Buffer, mimeType: string, outFileName: string): ConversionAnswer {
@@ -120,382 +74,142 @@ async function storeTestObject(key: string, buf: Buffer, mimeType: string, filen
   return key;
 }
 
-afterEach(() => {
+async function makeDownloadRequest(
+  key: string,
+  headers: Record<string, string>,
+  method: 'GET' | 'HEAD' = 'GET'
+): Promise<Response> {
+  const encodedKey = encodeURIComponent(key);
+  const req = new NextRequest(`${BASE_URL}/api/storage/file/${encodedKey}`, {
+    method,
+    headers,
+  });
+  return downloadRoute(req, { params: Promise.resolve({ key: [encodedKey] }) });
+}
+
+function collectRouteFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectRouteFiles(full));
+    else if (entry.name === 'route.ts') out.push(full);
+  }
+  return out;
+}
+
+afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  workerPresence.resetLocalLiveWorkersForTests();
-  for (const key of createdKeys.splice(0)) {
-    storageProvider.deleteObject(key);
+  while (createdKeys.length > 0) {
+    const key = createdKeys.pop()!;
+    await Promise.resolve(storageProvider.deleteObject(key)).catch(() => undefined);
   }
 });
 
-describe('http-compression RFC 9110 Accept-Encoding negotiation', () => {
-  it('prefers zstd > br > gzip for equal quality weights', () => {
-    expect(negotiateContentEncoding('gzip, deflate, br, zstd')).toBe('zstd');
-    expect(negotiateContentEncoding('gzip, deflate, br')).toBe('br');
-    expect(negotiateContentEncoding('gzip, deflate')).toBe('gzip');
-    expect(negotiateContentEncoding('x-gzip')).toBe('gzip');
-    expect(negotiateContentEncoding(null)).toBeNull();
-    expect(negotiateContentEncoding('')).toBeNull();
-  });
-
-  it('respects q-values, explicit q=0 exclusions, wildcards, and identity;q=0', () => {
-    expect(negotiateContentEncoding('zstd;q=0.3, br;q=0.5, gzip;q=0.9')).toBe('gzip');
-    expect(negotiateContentEncoding('zstd;q=0.2, br;q=1.0, gzip;q=0.8')).toBe('br');
-    expect(negotiateContentEncoding('zstd;q=0, br;q=0, gzip;q=0.5')).toBe('gzip');
-    expect(negotiateContentEncoding('zstd;q=0, br;q=0, gzip;q=0')).toBeNull();
-    expect(negotiateContentEncoding('*')).toBe('gzip');
-    expect(negotiateContentEncoding('gzip;q=0, *')).toBeNull();
-    expect(negotiateContentEncoding('identity;q=1.0, gzip;q=0.5')).toBeNull();
-
-    const gzipNoIdentity = parseAcceptEncoding('gzip;q=0.2, identity;q=0');
-    expect(gzipNoIdentity).toEqual({ encoding: 'gzip', identityAcceptable: false });
-
-    const wildcardNoIdentity = parseAcceptEncoding('identity;q=0, *');
-    expect(wildcardNoIdentity).toEqual({ encoding: 'gzip', identityAcceptable: false });
-
-    const unsupportedNoIdentity = parseAcceptEncoding('deflate, identity;q=0');
-    expect(unsupportedNoIdentity).toEqual({ encoding: null, identityAcceptable: false });
-
-    const rejectAll = parseAcceptEncoding('*;q=0');
-    expect(rejectAll).toEqual({ encoding: null, identityAcceptable: false });
-  });
-
-  it('fails closed to identity on oversized or malformed Accept-Encoding headers', () => {
-    expect(negotiateContentEncoding('gzip, '.repeat(300))).toBeNull();
-    expect(negotiateContentEncoding(Array.from({ length: 40 }, () => 'gzip').join(','))).toBeNull();
-    expect(negotiateContentEncoding('gzip;q=invalid, br;q=1.5, zstd;q=-0.1')).toBeNull();
-  });
-
-  it('computes RFC 9110 weak encoding-aware ETags and deduplicated Vary headers', () => {
-    expect(weakEncodingEtag('"abc123"', 'br')).toBe('W/"abc123-br"');
-    expect(weakEncodingEtag('W/"abc123"', 'gzip')).toBe('W/"abc123-gzip"');
-    expect(weakEncodingEtag('"deadbeef"', 'zstd')).toBe('W/"deadbeef-zstd"');
-
-    expect(appendVaryHeader(null, 'Accept-Encoding')).toBe('Accept-Encoding');
-    expect(appendVaryHeader('Accept-Language', 'Accept-Encoding')).toBe('Accept-Language, Accept-Encoding');
-    expect(appendVaryHeader('accept-encoding, Cookie', 'Accept-Encoding')).toBe('accept-encoding, Cookie');
-    expect(appendVaryHeader('*', 'Accept-Encoding')).toBe('*');
-
-    expect(hasNoTransformDirective('private, no-store, no-transform')).toBe(true);
-    expect(hasNoTransformDirective('private, no-store')).toBe(false);
-  });
-});
-
-describe('http-compression MIME compressibility classification', () => {
-  it.each([
-    'text/plain',
-    'text/plain; charset=utf-8',
-    'text/csv',
-    'text/html',
-    'application/json',
-    'application/json; charset=utf-8',
-    'application/problem+json',
-    'application/xml',
-    'application/alto+xml',
-    'image/svg+xml',
-    'image/bmp',
-    'audio/wav',
-    'image/x-portable-bitmap',
-    'image/x-portable-graymap',
-    'image/x-portable-pixmap',
-    'image/x-portable-anymap',
-    'model/obj',
-    'model/stl',
-    'image/vnd.dxf',
-    'application/postscript',
-    'application/rtf',
-    'font/ttf',
-    'font/otf',
-  ])('marks compressible format %s as true', (mime) => {
-    expect(isCompressibleMimeType(mime)).toBe(true);
-  });
-
-  it.each([
-    'image/jpeg',
-    'image/png',
-    'image/webp',
-    'image/avif',
-    'image/gif',
-    'video/mp4',
-    'video/webm',
-    'audio/mpeg',
-    'audio/aac',
-    'audio/ogg',
-    'audio/flac',
-    'application/zip',
-    'application/x-7z-compressed',
-    'application/gzip',
-    'application/zstd',
-    'font/woff2',
-    'font/woff',
-    'application/pdf',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    'application/epub+zip',
-    'application/octet-stream',
-    '',
-  ])('skips already-compressed or opaque binary format %s', (mime) => {
-    expect(isCompressibleMimeType(mime)).toBe(false);
-  });
-});
-
-describe('GET /api/storage/file streaming compression and RFC 9110 safeguards', () => {
-  it.each<ContentEncoding>(['zstd', 'br', 'gzip'])(
-    'streams compressed %s for a 69 KB SVG with >80% wire reduction, Vary, weak ETag, and byte-exact round-trip',
-    async (encoding) => {
-      const svg = generateSvgFixture(69_000);
-      const key = await storeTestObject(
-        `uploads/comp_${encoding}_${crypto.randomBytes(4).toString('hex')}.svg`,
-        svg,
-        'image/svg+xml',
-        'diagram.svg'
+describe('Next.js 15 App Router Content-Encoding safety invariant', () => {
+  it('never sets Content-Encoding inside any App Router API route (Next.js sendResponse strips FORBIDDEN_HEADERS)', () => {
+    const routesDir = path.resolve(__dirname, '../src/app/api');
+    const routeFiles = collectRouteFiles(routesDir);
+    expect(routeFiles.length).toBeGreaterThan(20);
+    for (const file of routeFiles) {
+      const src = fs.readFileSync(file, 'utf8');
+      expect(src, `${path.relative(routesDir, file)} must not emit Content-Encoding`).not.toMatch(
+        /['"]Content-Encoding['"]\s*:/i
       );
-      const encodedKey = encodeURIComponent(key);
-      const req = new NextRequest(`${BASE_URL}/api/storage/file/${encodedKey}`, {
-        headers: { 'Accept-Encoding': encoding },
-      });
-      const res = await downloadRoute(req, { params: Promise.resolve({ key: [encodedKey] }) });
-
-      expect(res.status).toBe(200);
-      expect(res.headers.get('content-encoding')).toBe(encoding);
-      expect(res.headers.get('vary')).toContain('Accept-Encoding');
-      expect(res.headers.get('content-length')).toBeNull();
-      const origEtag = (await storageProvider.stat(key))!.etag;
-      expect(res.headers.get('etag')).toBe(weakEncodingEtag(origEtag, encoding));
-
-      const wireBytes = Buffer.from(await res.arrayBuffer());
-      expect(wireBytes.byteLength).toBeLessThan(svg.byteLength * 0.15);
-      const decoded = decompressByEncoding(wireBytes, encoding);
-      expect(decoded.equals(svg)).toBe(true);
-    }
-  );
-
-  it('sets Vary: Accept-Encoding on uncompressed full downloads of compressible files above threshold', async () => {
-    const csv = generateCsvFixture(200);
-    const key = await storeTestObject(
-      `uploads/vary_${crypto.randomBytes(4).toString('hex')}.csv`,
-      csv,
-      'text/csv',
-      'data.csv'
-    );
-    const encodedKey = encodeURIComponent(key);
-    const req = new NextRequest(`${BASE_URL}/api/storage/file/${encodedKey}`);
-    const res = await downloadRoute(req, { params: Promise.resolve({ key: [encodedKey] }) });
-
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-encoding')).toBeNull();
-    expect(res.headers.get('vary')).toBe('Accept-Encoding');
-    expect(res.headers.get('content-length')).toBe(String(csv.byteLength));
-    expect(Buffer.from(await res.arrayBuffer()).equals(csv)).toBe(true);
-  });
-
-  it('skips compression completely on incompressible binary formats (PNG, JPEG, MP4, ZIP) with 0 byte mutation', async () => {
-    const payload = crypto.randomBytes(16_384);
-    for (const [mime, ext] of [
-      ['image/png', 'png'],
-      ['image/jpeg', 'jpg'],
-      ['video/mp4', 'mp4'],
-      ['application/zip', 'zip'],
-    ] as const) {
-      const key = await storeTestObject(
-        `uploads/incomp_${ext}_${crypto.randomBytes(4).toString('hex')}.${ext}`,
-        payload,
-        mime,
-        `file.${ext}`
+      expect(src, `${path.relative(routesDir, file)} must not set Content-Encoding header`).not.toMatch(
+        /headers\.set\(\s*['"]content-encoding['"]/i
       );
-      const encodedKey = encodeURIComponent(key);
-      const req = new NextRequest(`${BASE_URL}/api/storage/file/${encodedKey}`, {
-        headers: { 'Accept-Encoding': 'zstd, br, gzip' },
-      });
-      const res = await downloadRoute(req, { params: Promise.resolve({ key: [encodedKey] }) });
-
-      expect(res.status, mime).toBe(200);
-      expect(res.headers.get('content-encoding'), mime).toBeNull();
-      expect(res.headers.get('vary'), mime).toBeNull();
-      expect(res.headers.get('content-length'), mime).toBe(String(payload.byteLength));
-      expect(res.headers.get('etag'), mime).toBe((await storageProvider.stat(key))!.etag);
-      expect(Buffer.from(await res.arrayBuffer()).equals(payload), mime).toBe(true);
     }
   });
 
-  it('NEVER compresses 206 Partial Content Range requests, HEAD requests, or payloads below MIN_COMPRESS_BYTES', async () => {
-    const svg = generateSvgFixture(20_000);
+  it('serves canonical uncompressed bytes with strong ETag and exact Content-Length on GET /api/storage/file even with Accept-Encoding', async () => {
+    const svg = generateSvgFixture(69_000);
+    const owner = await userStore.createUser({
+      email: `no-ce-${crypto.randomBytes(4).toString('hex')}@example.com`,
+      name: 'NoCE Owner',
+      passwordHash: 'test-hash',
+    });
     const key = await storeTestObject(
-      `uploads/bypass_${crypto.randomBytes(4).toString('hex')}.svg`,
+      `conversions/${owner.id}/tiger.svg`,
       svg,
       'image/svg+xml',
-      'bypass.svg'
-    );
-    const encodedKey = encodeURIComponent(key);
-
-    // 206 Partial Content
-    const rangeReq = new NextRequest(`${BASE_URL}/api/storage/file/${encodedKey}`, {
-      headers: { Range: 'bytes=0-4095', 'Accept-Encoding': 'zstd, br, gzip' },
-    });
-    const rangeRes = await downloadRoute(rangeReq, { params: Promise.resolve({ key: [encodedKey] }) });
-    expect(rangeRes.status).toBe(206);
-    expect(rangeRes.headers.get('content-encoding')).toBeNull();
-    expect(rangeRes.headers.get('content-range')).toBe(`bytes 0-4095/${svg.byteLength}`);
-    expect(rangeRes.headers.get('content-length')).toBe('4096');
-    expect(rangeRes.headers.get('etag')).toBe((await storageProvider.stat(key))!.etag);
-    expect(Buffer.from(await rangeRes.arrayBuffer()).equals(svg.subarray(0, 4096))).toBe(true);
-
-    // HEAD request
-    const headReq = new NextRequest(`${BASE_URL}/api/storage/file/${encodedKey}`, {
-      method: 'HEAD',
-      headers: { 'Accept-Encoding': 'zstd, br, gzip' },
-    });
-    const headRes = await downloadRoute(headReq, { params: Promise.resolve({ key: [encodedKey] }) });
-    expect(headRes.status).toBe(200);
-    expect(headRes.headers.get('content-encoding')).toBeNull();
-    expect(headRes.headers.get('content-length')).toBe(String(svg.byteLength));
-
-    // Tiny payload (< 1024 bytes)
-    const tiny = Buffer.from('<svg></svg>'.repeat(10), 'utf8');
-    expect(tiny.byteLength).toBeLessThan(MIN_COMPRESS_BYTES);
-    const tinyKey = await storeTestObject(
-      `uploads/tiny_${crypto.randomBytes(4).toString('hex')}.svg`,
-      tiny,
-      'image/svg+xml',
-      'tiny.svg'
-    );
-    const encodedTiny = encodeURIComponent(tinyKey);
-    const tinyReq = new NextRequest(`${BASE_URL}/api/storage/file/${encodedTiny}`, {
-      headers: { 'Accept-Encoding': 'zstd, br, gzip' },
-    });
-    const tinyRes = await downloadRoute(tinyReq, { params: Promise.resolve({ key: [encodedTiny] }) });
-    expect(tinyRes.status).toBe(200);
-    expect(tinyRes.headers.get('content-encoding')).toBeNull();
-    expect(tinyRes.headers.get('content-length')).toBe(String(tiny.byteLength));
-    expect(Buffer.from(await tinyRes.arrayBuffer()).equals(tiny)).toBe(true);
-  });
-
-  it('records full uncompressed delivery on retained keys after compressed stream EOF and destroys source on cancel', async () => {
-    const owner = userStore.sanitizeUser(
-      await userStore.createUser({
-        email: `comp_retain_${crypto.randomBytes(4).toString('hex')}@test.local`,
-        name: 'Retain Tester',
-        tier: 'paid',
-      })
-    );
-    const alto = generateAltoXmlFixture(200);
-    const key = await storeTestObject(
-      `conversions/${owner.id}/${Date.now()}_ocr.alto.xml`,
-      alto,
-      'application/alto+xml',
-      'ocr.alto.xml'
+      'tiger.svg'
     );
     const recordServedSpy = vi.spyOn(retentionService, 'recordServed').mockResolvedValue(undefined);
 
-    const encodedKey = encodeURIComponent(key);
-    const req = new NextRequest(`${BASE_URL}/api/storage/file/${encodedKey}`, {
-      headers: {
-        Cookie: `easyconvert_session=${createSessionToken(owner)}`,
-        'Accept-Encoding': 'br',
-      },
+    const res = await makeDownloadRequest(key, {
+      'Accept-Encoding': 'zstd, br, gzip',
+      Cookie: `easyconvert_session=${createSessionToken(owner)}`,
     });
-    const res = await downloadRoute(req, { params: Promise.resolve({ key: [encodedKey] }) });
     expect(res.status).toBe(200);
-    expect(res.headers.get('content-encoding')).toBe('br');
+    expect(res.headers.get('content-encoding')).toBeNull();
+    expect(res.headers.get('content-length')).toBe(String(svg.byteLength));
+    expect(res.headers.get('etag')).toMatch(/^"[^"]+"$/);
 
-    const decoded = zlib.brotliDecompressSync(Buffer.from(await res.arrayBuffer()));
-    expect(decoded.equals(alto)).toBe(true);
+    const wire = Buffer.from(await res.arrayBuffer());
+    expect(wire.equals(svg)).toBe(true);
     expect(recordServedSpy).toHaveBeenCalledWith(key, {
       first: 0,
-      last: alto.byteLength - 1,
-      size: alto.byteLength,
+      last: svg.byteLength - 1,
+      size: svg.byteLength,
     });
+  });
 
-    // Cancellation destroys underlying Node stream and does not fire onComplete
-    const source = Readable.from([Buffer.alloc(64 * 1024, 0x41), Buffer.alloc(64 * 1024, 0x42)]);
-    const onComplete = vi.fn(async () => undefined);
-    const stream = compressReadableStream(source, 'gzip', { onComplete });
-    const reader = stream.getReader();
-    await reader.cancel('client disconnected');
-    expect(onComplete).not.toHaveBeenCalled();
-    expect(source.destroyed).toBe(true);
+  it('preserves 206 Partial Content byte ranges and HEAD semantics on GET /api/storage/file', async () => {
+    const csv = generateCsvFixture(300);
+    const key = await storeTestObject(
+      `uploads/range_edge_${crypto.randomBytes(4).toString('hex')}.csv`,
+      csv,
+      'text/csv',
+      'report.csv'
+    );
+
+    const partial = await makeDownloadRequest(key, {
+      'Accept-Encoding': 'zstd, br, gzip',
+      Range: 'bytes=0-127',
+    });
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get('content-encoding')).toBeNull();
+    expect(partial.headers.get('content-range')).toBe(`bytes 0-127/${csv.byteLength}`);
+    expect(partial.headers.get('content-length')).toBe('128');
+    expect(Buffer.from(await partial.arrayBuffer()).equals(csv.subarray(0, 128))).toBe(true);
+
+    const headRes = await makeDownloadRequest(
+      key,
+      {
+        'Accept-Encoding': 'br, gzip',
+      },
+      'HEAD'
+    );
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get('content-encoding')).toBeNull();
+    expect(headRes.headers.get('content-length')).toBe(String(csv.byteLength));
   });
 });
 
-describe('v1/convert response compression, zero-copy body, and idempotency safety', () => {
-  it('sets accurate Content-Length zero-copy on raw answers and compresses compressible raw & JSON answers', async () => {
-    const bmp = generateUncompressedBmpFixture();
-    const rawAns = buildRawConversionResponse(makeConversionAnswer(bmp, 'image/bmp', 'frame.bmp'));
-    expect(rawAns.headers.get('content-length')).toBe(String(bmp.byteLength));
-    expect(bufferToBodyInit(bmp).buffer).toBe(bmp.buffer);
+describe('v1/convert zero-copy response, idempotency safety, and edge nginx gzip', () => {
+  it('sets accurate Content-Length zero-copy on raw answers and leaves Content-Encoding unset for edge compression', async () => {
+    const csv = generateCsvFixture(200);
+    const rawAns = buildRawConversionResponse(makeConversionAnswer(csv, 'text/csv', 'report.csv'));
+    expect(rawAns.headers.get('content-encoding')).toBeNull();
+    expect(rawAns.headers.get('content-length')).toBe(String(csv.byteLength));
+    expect(bufferToBodyInit(csv).buffer).toBe(csv.buffer);
+    expect(Buffer.from(await rawAns.arrayBuffer()).equals(csv)).toBe(true);
 
-    const compressedRaw = await compressConversionResponse(
-      rawAns,
-      new Request(`${BASE_URL}/api/v1/convert`, {
-        method: 'POST',
-        headers: { 'Accept-Encoding': 'br, gzip' },
-      })
-    );
-    expect(compressedRaw.headers.get('content-encoding')).toBe('br');
-    expect(compressedRaw.headers.get('vary')).toBe('Accept-Encoding');
-    const rawWire = Buffer.from(await compressedRaw.arrayBuffer());
-    expect(compressedRaw.headers.get('content-length')).toBe(String(rawWire.byteLength));
-    expect(rawWire.byteLength).toBeLessThan(bmp.byteLength * 0.05);
-    expect(zlib.brotliDecompressSync(rawWire).equals(bmp)).toBe(true);
-
-    // JSON response with inline SVG dataUri also compresses cleanly
-    const svg = generateSvgFixture(8_000);
-    const jsonAns = buildJsonConversionResponse(makeConversionAnswer(svg, 'image/svg+xml', 'inline.svg'));
-    const compressedJson = await compressConversionResponse(
-      jsonAns,
-      new Request(`${BASE_URL}/api/v1/convert`, {
-        method: 'POST',
-        headers: { 'Accept-Encoding': 'zstd, br, gzip' },
-      })
-    );
-    expect(compressedJson.headers.get('content-encoding')).toBe('zstd');
-    const jsonWire = Buffer.from(await compressedJson.arrayBuffer());
-    const parsed = JSON.parse(zlib.zstdDecompressSync(jsonWire).toString('utf8')) as {
-      success: boolean;
-      dataUri: string;
-    };
+    const jsonAns = buildJsonConversionResponse(makeConversionAnswer(csv, 'text/csv', 'report.csv'));
+    expect(jsonAns.headers.get('content-encoding')).toBeNull();
+    const parsed = (await jsonAns.json()) as { success: boolean; fileName: string; size: number };
     expect(parsed.success).toBe(true);
-    expect(parsed.dataUri.startsWith('data:image/svg+xml;base64,')).toBe(true);
+    expect(parsed.fileName).toBe('report.csv');
+    expect(parsed.size).toBe(csv.byteLength);
   });
 
-  it('never inflates incompressible high-entropy data or violates Cache-Control: no-transform', async () => {
-    const randomText = crypto.randomBytes(4096);
-    const raw = new NextResponse(bufferToBodyInit(randomText), {
-      status: 200,
-      headers: { 'Content-Type': 'text/plain', 'Content-Length': String(randomText.byteLength) },
-    });
-    const out = await compressResponse(
-      raw,
-      new Request(`${BASE_URL}/api/v1/convert`, { headers: { 'Accept-Encoding': 'gzip' } })
-    );
-    expect(out.headers.get('content-encoding')).toBeNull();
-    expect(Buffer.from(await out.arrayBuffer()).equals(randomText)).toBe(true);
-
-    const noTransformBody = generateCsvFixture(200);
-    const protectedRes = new NextResponse(bufferToBodyInit(noTransformBody), {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'no-store, no-transform',
-        ETag: '"strong-part-etag"',
-      },
-    });
-    const outProtected = await compressResponse(
-      protectedRes,
-      new Request(`${BASE_URL}/api/v1/uploads/direct/part`, { headers: { 'Accept-Encoding': 'br, gzip' } })
-    );
-    expect(outProtected.headers.get('content-encoding')).toBeNull();
-    expect(outProtected.headers.get('etag')).toBe('"strong-part-etag"');
-  });
-
-  it('keeps idempotency storage binary-safe when Content-Encoding is present and re-negotiates encoding on replay', async () => {
+  it('keeps idempotency storage binary-safe when Content-Encoding is present and replays uncompressed bodies cleanly', async () => {
     const store = new InMemoryIdempotencyStore();
     const csv = generateCsvFixture(150);
 
-    // 1) Defense-in-depth: storing an already-compressed text/csv response keeps raw binary intact (no UTF-8 corruption)
-    const preCompressed = await compressBuffer(csv, 'gzip');
+    // Defense-in-depth: storing a pre-encoded payload never corrupts bytes via UTF-8 decoding
+    const preCompressed = zlib.gzipSync(csv, { level: 5 });
     const preRes = new NextResponse(bufferToBodyInit(preCompressed), {
       status: 200,
       headers: {
@@ -506,40 +220,33 @@ describe('v1/convert response compression, zero-copy body, and idempotency safet
     });
     await store.acquire('idem:u1:pre', 'fp1', 60_000, 'tok1');
     expect(await storeCompletedResponse(store, 'idem:u1:pre', 'fp1', preRes, 'tok1')).toBe(true);
-    const preReplayAcquire = await store.acquire('idem:u1:pre', 'fp1', 60_000, 'tok2');
-    const preReplay = handleAcquireOutcome(preReplayAcquire, '/api/v1/convert')!;
+    const preReplay = handleAcquireOutcome(await store.acquire('idem:u1:pre', 'fp1', 60_000, 'tok2'), '/api/v1/convert')!;
     expect(preReplay.headers.get('idempotent-replayed')).toBe('true');
     expect(zlib.gunzipSync(Buffer.from(await preReplay.arrayBuffer())).equals(csv)).toBe(true);
 
-    // 2) Canonical route flow: store uncompressed, compress per-request (br on req 1, gzip on replay 2, identity on replay 3)
+    // Canonical uncompressed idempotency flow
     const canonical = buildRawConversionResponse(makeConversionAnswer(csv, 'text/csv', 'report.csv'));
     await store.acquire('idem:u1:canon', 'fp2', 60_000, 'tokA');
     expect(await storeCompletedResponse(store, 'idem:u1:canon', 'fp2', canonical, 'tokA')).toBe(true);
+    const replay = handleAcquireOutcome(await store.acquire('idem:u1:canon', 'fp2', 60_000, 'tokB'), '/api/v1/convert')!;
+    expect(replay.headers.get('idempotent-replayed')).toBe('true');
+    expect(replay.headers.get('content-encoding')).toBeNull();
+    expect(Buffer.from(await replay.arrayBuffer()).equals(csv)).toBe(true);
+  });
 
-    const first = await compressConversionResponse(
-      canonical,
-      new Request(`${BASE_URL}/api/v1/convert`, { method: 'POST', headers: { 'Accept-Encoding': 'br' } })
-    );
-    expect(first.headers.get('content-encoding')).toBe('br');
-    expect(zlib.brotliDecompressSync(Buffer.from(await first.arrayBuffer())).equals(csv)).toBe(true);
-
-    const replayAcquire2 = await store.acquire('idem:u1:canon', 'fp2', 60_000, 'tokB');
-    const replay2 = await compressConversionResponse(
-      handleAcquireOutcome(replayAcquire2, '/api/v1/convert')!,
-      new Request(`${BASE_URL}/api/v1/convert`, { method: 'POST', headers: { 'Accept-Encoding': 'gzip' } })
-    );
-    expect(replay2.headers.get('idempotent-replayed')).toBe('true');
-    expect(replay2.headers.get('content-encoding')).toBe('gzip');
-    expect(zlib.gunzipSync(Buffer.from(await replay2.arrayBuffer())).equals(csv)).toBe(true);
-
-    const replayAcquire3 = await store.acquire('idem:u1:canon', 'fp2', 60_000, 'tokC');
-    const replay3 = await compressConversionResponse(
-      handleAcquireOutcome(replayAcquire3, '/api/v1/convert')!,
-      new Request(`${BASE_URL}/api/v1/convert`, { method: 'POST' })
-    );
-    expect(replay3.headers.get('idempotent-replayed')).toBe('true');
-    expect(replay3.headers.get('content-encoding')).toBeNull();
-    expect(Buffer.from(await replay3.arrayBuffer()).equals(csv)).toBe(true);
+  it('enables edge gzip compression and upstream keepalive in deploy/oci/nginx-easyconvert.conf while protecting multipart ETags', () => {
+    const conf = fs.readFileSync(path.resolve(__dirname, '../deploy/oci/nginx-easyconvert.conf'), 'utf8');
+    expect(conf).toContain('keepalive 32;');
+    expect(conf).toContain('keepalive_requests 1000;');
+    expect(conf).toContain('gzip on;');
+    expect(conf).toContain('gzip_vary on;');
+    expect(conf).toContain('gzip_proxied any;');
+    expect(conf).toContain('gzip_min_length 1024;');
+    expect(conf).toContain('application/json');
+    expect(conf).toContain('image/svg+xml');
+    expect(conf).toContain('text/csv');
+    expect(conf).toMatch(/location \^~ \/api\/v1\/uploads \{[\s\S]*?gzip off;/);
+    expect(conf).toMatch(/location \^~ \/api\/storage\/multipart \{[\s\S]*?gzip off;/);
   });
 });
 
@@ -591,12 +298,12 @@ describe('queue sync-wait poll & happy-path cleanup optimization', () => {
 });
 
 describe('streaming large raw sync responses (> DATA_URI_MAX_BYTES)', () => {
-  it('streams buildRawConversionResponse through compressReadableStream without buffering and cleans up on EOF and cancel', async () => {
+  it('streams buildRawConversionResponse directly as uncompressed ReadableStream without buffering and cleans up on EOF and cancel', async () => {
     const line = 'col1,col2\n';
     const payload = Buffer.from(line.repeat(Math.ceil((DATA_URI_MAX_BYTES + 1024) / line.length)), 'utf8');
     expect(payload.byteLength).toBeGreaterThan(DATA_URI_MAX_BYTES);
 
-    // 1) Compressed streaming path (gzip) + EOF cleanup
+    // 1) Plain uncompressed streaming path + EOF cleanup (never emits in-route Content-Encoding)
     let eofCleanups = 0;
     const rawAns = buildRawConversionResponse({
       conversionResult: {
@@ -619,16 +326,10 @@ describe('streaming large raw sync responses (> DATA_URI_MAX_BYTES)', () => {
         eofCleanups += 1;
       },
     });
-    expect(isStreamedRawResponse(rawAns)).toBe(true);
-    const compressed = await compressConversionResponse(
-      rawAns,
-      new Request(`${BASE_URL}/api/v1/convert`, { method: 'POST', headers: { 'Accept-Encoding': 'gzip' } })
-    );
-    expect(compressed.headers.get('content-encoding')).toBe('gzip');
-    expect(compressed.headers.get('content-length')).toBeNull();
-    expect(compressed.headers.get('vary')).toContain('Accept-Encoding');
-    const body = Buffer.from(await compressed.arrayBuffer());
-    expect(zlib.gunzipSync(body).equals(payload)).toBe(true);
+    expect(rawAns.headers.get('content-encoding')).toBeNull();
+    expect(rawAns.headers.get('content-length')).toBe(String(payload.byteLength));
+    const body = Buffer.from(await rawAns.arrayBuffer());
+    expect(body.equals(payload)).toBe(true);
     expect(eofCleanups).toBe(1);
 
     // 2) Uncompressed streaming path + cleanup on stream cancel
@@ -644,6 +345,8 @@ describe('streaming large raw sync responses (> DATA_URI_MAX_BYTES)', () => {
         await fs.promises.rm(tmpFile, { force: true });
       },
     });
+    expect(streamed.headers.get('content-encoding')).toBeNull();
+    expect(streamed.headers.get('content-length')).toBe(String(DATA_URI_MAX_BYTES + 64));
     const reader = streamed.body!.getReader();
     const firstChunk = await reader.read();
     expect(firstChunk.done).toBe(false);

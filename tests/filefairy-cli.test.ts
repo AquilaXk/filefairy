@@ -63,28 +63,69 @@ describe('FileFairy zero-dependency CLI (sdk/cli)', () => {
     baseUrl = `http://127.0.0.1:${addr.port}`;
   }
 
-  it('declares zero runtime dependencies and executes bin/filefairy.mjs --help cleanly', () => {
-    const pkgText = execFileSync(process.execPath, ['-e', `console.log(require('fs').readFileSync('${path.join(CLI_ROOT, 'package.json')}', 'utf8'))`], {
-      encoding: 'utf8',
-    });
+  it('declares zero runtime dependencies and executes bin/filefairy.mjs --help cleanly', async () => {
+    const pkgText = await fs.readFile(path.join(CLI_ROOT, 'package.json'), 'utf8');
     const pkg = JSON.parse(pkgText) as {
       name: string;
       version: string;
       type: string;
+      engines?: { node?: string };
+      sideEffects?: boolean | string[];
       files?: string[];
       publishConfig?: { access?: string; provenance?: boolean; registry?: string };
       dependencies?: Record<string, string>;
     };
     expect(pkg.name).toBe('filefairy-cli');
-    expect(pkg.version).toBe('1.0.1');
+    expect(pkg.version).toBe('1.1.0');
     expect(pkg.type).toBe('module');
+    expect(pkg.engines?.node).toBe('>=20.0.0');
+    expect(pkg.sideEffects).toEqual(['./bin/filefairy.mjs']);
     expect(pkg.dependencies).toBeUndefined();
-    expect(pkg.files).toEqual(expect.arrayContaining(['bin', 'src', 'README.md', 'LICENSE']));
+    expect(pkg.files).toEqual(expect.arrayContaining(['bin', 'src', 'README.md', 'CHANGELOG.md', 'LICENSE']));
     expect(pkg.publishConfig).toEqual({
       access: 'public',
       provenance: true,
       registry: 'https://registry.npmjs.org/',
     });
+
+    const packOut = execFileSync('npm', ['pack', CLI_ROOT, '--pack-destination', tmpDir], {
+      cwd: tmpDir,
+      encoding: 'utf8',
+    });
+    const tgzName = packOut
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.endsWith('.tgz'));
+    expect(tgzName, `npm pack failed to report tarball: ${packOut}`).toBeTruthy();
+
+    const extractDir = path.join(tmpDir, 'packed-cli');
+    await fs.mkdir(extractDir, { recursive: true });
+    execFileSync('tar', ['-xzf', path.join(tmpDir, tgzName!), '-C', extractDir], { stdio: 'pipe' });
+    const packedDir = path.join(extractDir, 'package');
+
+    const packedFiles: string[] = [];
+    const walk = async (dir: string, rel = ''): Promise<void> => {
+      for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+        const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) await walk(path.join(dir, entry.name), nextRel);
+        else packedFiles.push(nextRel);
+      }
+    };
+    await walk(packedDir);
+    expect(packedFiles).toEqual(expect.arrayContaining(['package.json', 'CHANGELOG.md', 'README.md', 'LICENSE', 'bin/filefairy.mjs', 'src/cli.mjs']));
+
+    const packedPkg = JSON.parse(await fs.readFile(path.join(packedDir, 'package.json'), 'utf8')) as {
+      engines?: { node?: string };
+      sideEffects?: string[];
+    };
+    expect(packedPkg.engines?.node).toBe('>=20.0.0');
+    expect(packedPkg.sideEffects).toEqual(['./bin/filefairy.mjs']);
+
+    for (const rel of packedFiles) {
+      const content = await fs.readFile(path.join(packedDir, rel), 'utf8');
+      expect(content.toLowerCase(), `packed filefairy-cli/${rel} must not contain legacy brand strings`).not.toContain('easyconvert');
+    }
 
     const helpOut = execFileSync(process.execPath, [path.join(CLI_ROOT, 'bin/filefairy.mjs'), '--help'], {
       encoding: 'utf8',

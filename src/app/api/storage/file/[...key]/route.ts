@@ -14,15 +14,6 @@ import {
   isSafeInlineMimeType,
 } from '@/lib/api/content-disposition';
 import { parseByteRange, satisfiedContentRange, unsatisfiedContentRange } from '@/lib/api/http-range';
-import {
-  MIN_COMPRESS_BYTES,
-  appendVaryHeader,
-  compressReadableStream,
-  hasNoTransformDirective,
-  isCompressibleMimeType,
-  negotiateContentEncoding,
-  weakEncodingEtag,
-} from '@/lib/api/http-compression';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { deliveryTrackedStream } from '@/lib/api/delivery-stream';
 import { deleteResult, eraseOwnedFile, recordServed, resultAvailability } from '@/lib/storage/retention-service';
@@ -233,7 +224,7 @@ export async function GET(
     return withLimits(buildPartialDownloadResponse(nodeStream as Readable, resolvedKey, stored.size, range, contentHeaders));
   }
 
-  return withLimits(buildFullDownloadResponse(req, nodeStream as Readable, resolvedKey, stored, contentHeaders));
+  return withLimits(buildFullDownloadResponse(nodeStream as Readable, resolvedKey, stored.size, contentHeaders));
 }
 
 function wrapDownloadStream(
@@ -270,49 +261,22 @@ function buildPartialDownloadResponse(
   });
 }
 
+/**
+ * Returns the canonical uncompressed download stream. Next.js App Router `sendResponse()` strips
+ * `Content-Encoding` (`FORBIDDEN_HEADERS`), so wire compression is performed by nginx and the edge proxy.
+ */
 function buildFullDownloadResponse(
-  req: NextRequest,
   nodeStream: Readable,
   resolvedKey: string,
-  stored: { size: number; mimeType: string; etag: string },
+  totalSize: number,
   contentHeaders: Record<string, string>
 ): NextResponse {
-  const compressibleFull =
-    stored.size >= MIN_COMPRESS_BYTES &&
-    isCompressibleMimeType(stored.mimeType) &&
-    !hasNoTransformDirective(contentHeaders['Cache-Control']);
-  if (compressibleFull) {
-    contentHeaders['Vary'] = appendVaryHeader(contentHeaders['Vary'], 'Accept-Encoding');
-  }
-
-  const encoding =
-    compressibleFull && req.method !== 'HEAD'
-      ? negotiateContentEncoding(req.headers.get('accept-encoding'))
-      : null;
-
-  if (encoding) {
-    const compressedStream = compressReadableStream(nodeStream, encoding, {
-      sizeHint: stored.size,
-      onComplete: isRetainedKey(resolvedKey)
-        ? () => noteDelivery(resolvedKey, { first: 0, last: stored.size - 1, size: stored.size })
-        : undefined,
-    });
-    return new NextResponse(compressedStream, {
-      status: 200,
-      headers: {
-        ...contentHeaders,
-        'Content-Encoding': encoding,
-        'ETag': weakEncodingEtag(stored.etag, encoding),
-      },
-    });
-  }
-
-  const webStream = wrapDownloadStream(nodeStream, resolvedKey, 0, stored.size, stored.size);
+  const webStream = wrapDownloadStream(nodeStream, resolvedKey, 0, totalSize, totalSize);
   return new NextResponse(webStream, {
     status: 200,
     headers: {
       ...contentHeaders,
-      'Content-Length': stored.size.toString(),
+      'Content-Length': totalSize.toString(),
     },
   });
 }

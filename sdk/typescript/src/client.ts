@@ -287,12 +287,16 @@ export class FileFairyApiError extends Error {
 
 type FormValue = Blob | string | number | boolean | undefined;
 
+function resolveBlobFilename(value: Blob, explicit: string | undefined, fallback: string): string {
+  return explicit ?? (typeof File !== 'undefined' && value instanceof File ? value.name : fallback);
+}
+
 /** multipart/form-data from an object: a Blob is sent as a file, anything else as text, `options` as its JSON. */
 function multipartBody(fields: object, filename: string | undefined): FormData {
   const form = new FormData();
   for (const [name, value] of Object.entries(fields) as [string, FormValue | object][]) {
     if (value === undefined) continue;
-    if (value instanceof Blob) form.append(name, value, filename ?? (value instanceof File ? value.name : 'upload.bin'));
+    if (value instanceof Blob) form.append(name, value, resolveBlobFilename(value, filename, 'upload.bin'));
     else form.append(name, typeof value === 'object' ? JSON.stringify(value) : String(value));
   }
   return form;
@@ -616,7 +620,7 @@ export class FileFairyClient {
     const chunkSize = validateTusChunkSize(options.chunkSize ?? 5 * 1024 * 1024);
     const totalSize = file.size;
     const metadataParts: string[] = [];
-    const filename = options.filename ?? (file instanceof File ? file.name : 'upload.bin');
+    const filename = resolveBlobFilename(file, options.filename, 'upload.bin');
     const toB64 = encodeUtf8Base64;
     metadataParts.push(`filename ${toB64(filename)}`);
     if (options.mimeType || file.type) {
@@ -777,7 +781,7 @@ export class FileFairyClient {
     if (options.partSize !== undefined) {
       validateMultipartPartSize(options.partSize);
     }
-    const filename = options.filename ?? (file instanceof File ? file.name : 'upload.bin');
+    const filename = resolveBlobFilename(file, options.filename, 'upload.bin');
     const mimeType = options.mimeType ?? (file.type || undefined);
     const baseKey = this.resolveIdempotencyKey(options.idempotencyKey);
     const initHeaders: Record<string, string> = {
@@ -913,7 +917,7 @@ export class FileFairyClient {
     let res: Response;
     if (params.file) {
       const formData = new FormData();
-      formData.append('file', params.file, params.filename ?? (params.file instanceof File ? params.file.name : 'archive.zip'));
+      formData.append('file', params.file, resolveBlobFilename(params.file, params.filename, 'archive.zip'));
       if (params.password) formData.append('password', params.password);
       res = await this.fetchWithRetry(
         new URL('/api/v1/archives/inspect', this.baseUrl),
@@ -1330,7 +1334,8 @@ export class FileFairyClient {
 }
 
 function extractTusStorageKey(headers: Headers): string | undefined {
-  return headers.get('EasyConvert-Storage-Key') || headers.get('X-Storage-Key') || headers.get('Storage-Key') || undefined;
+  // Prefer X-Storage-Key; fall back to deprecated EasyConvert-Storage-Key (scheduled for removal in API v2) and Storage-Key.
+  return headers.get('X-Storage-Key') || headers.get('EasyConvert-Storage-Key') || headers.get('Storage-Key') || undefined;
 }
 
 function encodeUtf8Base64(input: string): string {
@@ -1410,13 +1415,13 @@ function constantTimeEqual(a: string, b: string): boolean {
   return mismatch === 0;
 }
 
-/** @deprecated Use `FileFairyClientConfig`. */
+/** @deprecated Use `FileFairyClientConfig` instead. Scheduled for removal in v2.0.0. */
 export type EasyConvertClientConfig = FileFairyClientConfig;
-/** @deprecated Use `FileFairyApiError`. */
+/** @deprecated Use `FileFairyApiError` instead. Scheduled for removal in v2.0.0. */
 export type EasyConvertApiError = FileFairyApiError;
-/** @deprecated Use `FileFairyApiError`. */
+/** @deprecated Use `FileFairyApiError` instead. Scheduled for removal in v2.0.0. */
 export const EasyConvertApiError = FileFairyApiError;
-/** @deprecated Use `FileFairyClient`. */
+/** @deprecated Use `FileFairyClient` instead. Scheduled for removal in v2.0.0. */
 export type EasyConvertClient = FileFairyClient;
-/** @deprecated Use `FileFairyClient`. */
+/** @deprecated Use `FileFairyClient` instead. Scheduled for removal in v2.0.0. */
 export const EasyConvertClient = FileFairyClient;

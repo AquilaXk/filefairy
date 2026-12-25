@@ -98,7 +98,8 @@ def sync_detailed(
     """Create Webhook Subscription
 
      Creates an account-level webhook subscription with a destination URL, event filter and generated
-    signing secret. The secret is returned only once in this response. Requires "convert:write" scope.
+    signing secret. The secret is returned only once in this response. Requires "webhooks:write" scope
+    (pre-v2 legacy keys may fall back to "convert:write" with a Warning header).
 
     Args:
         body (WebhookSubscriptionCreateRequest):
@@ -130,7 +131,8 @@ def sync(
     """Create Webhook Subscription
 
      Creates an account-level webhook subscription with a destination URL, event filter and generated
-    signing secret. The secret is returned only once in this response. Requires "convert:write" scope.
+    signing secret. The secret is returned only once in this response. Requires "webhooks:write" scope
+    (pre-v2 legacy keys may fall back to "convert:write" with a Warning header).
 
     Args:
         body (WebhookSubscriptionCreateRequest):
@@ -157,7 +159,8 @@ async def asyncio_detailed(
     """Create Webhook Subscription
 
      Creates an account-level webhook subscription with a destination URL, event filter and generated
-    signing secret. The secret is returned only once in this response. Requires "convert:write" scope.
+    signing secret. The secret is returned only once in this response. Requires "webhooks:write" scope
+    (pre-v2 legacy keys may fall back to "convert:write" with a Warning header).
 
     Args:
         body (WebhookSubscriptionCreateRequest):
@@ -187,7 +190,8 @@ async def asyncio(
     """Create Webhook Subscription
 
      Creates an account-level webhook subscription with a destination URL, event filter and generated
-    signing secret. The secret is returned only once in this response. Requires "convert:write" scope.
+    signing secret. The secret is returned only once in this response. Requires "webhooks:write" scope
+    (pre-v2 legacy keys may fall back to "convert:write" with a Warning header).
 
     Args:
         body (WebhookSubscriptionCreateRequest):

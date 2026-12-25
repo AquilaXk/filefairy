@@ -7,6 +7,7 @@ from typing import Any, Self, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.api_key_scope_version import ApiKeyScopeVersion
 from ..models.api_key_scopes_item import ApiKeyScopesItem
 from ..models.api_key_status import ApiKeyStatus
 from ..types import UNSET, Unset
@@ -31,6 +32,8 @@ class ApiKey:
         has_webhook_secret (bool | Unset): Whether a webhook signing secret is configured; the secret itself is never
             returned.
         scopes (list[ApiKeyScopesItem] | Unset):
+        scope_version (ApiKeyScopeVersion | Unset): Scope enforcement version. Keys created or scope-updated on v2
+            enforce strict least-privilege granular scopes without legacy convert:* fallback.
         accepted_terms_version (str | Unset): Version (effective date) of the terms of service in force when the key was
             created; absent on older keys.
         sandbox (bool | Unset): True for sandbox (`ff_sandbox_...`) keys.
@@ -48,6 +51,7 @@ class ApiKey:
     webhook_url: str | Unset = UNSET
     has_webhook_secret: bool | Unset = UNSET
     scopes: list[ApiKeyScopesItem] | Unset = UNSET
+    scope_version: ApiKeyScopeVersion | Unset = UNSET
     accepted_terms_version: str | Unset = UNSET
     sandbox: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -86,6 +90,10 @@ class ApiKey:
                 scopes_item = scopes_item_data.value
                 scopes.append(scopes_item)
 
+        scope_version: int | Unset = UNSET
+        if not isinstance(self.scope_version, Unset):
+            scope_version = self.scope_version.value
+
         accepted_terms_version = self.accepted_terms_version
 
         sandbox = self.sandbox
@@ -117,6 +125,8 @@ class ApiKey:
             field_dict["hasWebhookSecret"] = has_webhook_secret
         if scopes is not UNSET:
             field_dict["scopes"] = scopes
+        if scope_version is not UNSET:
+            field_dict["scopeVersion"] = scope_version
         if accepted_terms_version is not UNSET:
             field_dict["acceptedTermsVersion"] = accepted_terms_version
         if sandbox is not UNSET:
@@ -163,6 +173,13 @@ class ApiKey:
 
                 scopes.append(scopes_item)
 
+        _scope_version = d.pop("scopeVersion", UNSET)
+        scope_version: ApiKeyScopeVersion | Unset
+        if isinstance(_scope_version, Unset):
+            scope_version = UNSET
+        else:
+            scope_version = ApiKeyScopeVersion(_scope_version)
+
         accepted_terms_version = d.pop("acceptedTermsVersion", UNSET)
 
         sandbox = d.pop("sandbox", UNSET)
@@ -180,6 +197,7 @@ class ApiKey:
             webhook_url=webhook_url,
             has_webhook_secret=has_webhook_secret,
             scopes=scopes,
+            scope_version=scope_version,
             accepted_terms_version=accepted_terms_version,
             sandbox=sandbox,
         )

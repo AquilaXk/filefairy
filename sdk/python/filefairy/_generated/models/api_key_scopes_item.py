@@ -5,8 +5,18 @@ from enum import StrEnum
 class ApiKeyScopesItem(StrEnum):
     CONVERTREAD = "convert:read"
     CONVERTWRITE = "convert:write"
+    CREDENTIALSREAD = "credentials:read"
+    CREDENTIALSWRITE = "credentials:write"
+    PRESETSREAD = "presets:read"
+    PRESETSWRITE = "presets:write"
+    SIGNED_URLSREAD = "signed_urls:read"
+    SIGNED_URLSWRITE = "signed_urls:write"
     STORAGEDOWNLOAD = "storage:download"
-    VALUE_3 = "*"
+    VALUE_13 = "*"
+    WATCHED_SOURCESREAD = "watched_sources:read"
+    WATCHED_SOURCESWRITE = "watched_sources:write"
+    WEBHOOKSREAD = "webhooks:read"
+    WEBHOOKSWRITE = "webhooks:write"
 
     def __str__(self) -> str:
         return str(self.value)

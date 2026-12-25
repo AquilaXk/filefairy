@@ -222,7 +222,8 @@ def _origin(url: httpx2.URL) -> tuple[str, str, int | None]:
 
 
 def _extract_tus_storage_key(headers: Mapping[str, str]) -> str | None:
-    return headers.get("EasyConvert-Storage-Key") or headers.get("X-Storage-Key") or headers.get("Storage-Key")
+    # Prefer X-Storage-Key; fall back to deprecated EasyConvert-Storage-Key (scheduled for removal in API v2).
+    return headers.get("X-Storage-Key") or headers.get("EasyConvert-Storage-Key") or headers.get("Storage-Key")
 
 
 def _stream_bounds(file: bytes | bytearray | memoryview | BinaryIO) -> tuple[int, int]:
@@ -1423,5 +1424,6 @@ def _webhook_signing_key(secret: str) -> bytes:
 
 
 # Deprecated compatibility aliases for pre-rename imports.
+# Use FileFairyApiError and FileFairyClient instead; scheduled for removal in v2.0.0.
 EasyConvertApiError = FileFairyApiError
 EasyConvertClient = FileFairyClient

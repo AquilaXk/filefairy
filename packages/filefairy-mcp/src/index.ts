@@ -13,7 +13,7 @@ import {
 } from './http-transport';
 
 export const MCP_SERVER_NAME = 'filefairy-mcp';
-export const MCP_SERVER_VERSION = '1.0.0';
+export const MCP_SERVER_VERSION: string = '1.0.0';
 export const DEFAULT_BASE_URL = 'https://convert.aquilaxk.site';
 export const DEFAULT_HTTP_HOST = HTTP_DEFAULT_HOST;
 export const DEFAULT_HTTP_PORT = HTTP_DEFAULT_PORT;
@@ -23,14 +23,20 @@ export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11
 export const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const CONVERT_DEFAULT_TIMEOUT_MS = 95_000;
+const DEFAULT_MAX_STDIO_LINE_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_UPLOAD_BYTES = 256 * 1024 * 1024;
+const DEFAULT_MAX_INLINE_DOWNLOAD_BYTES = 4 * 1024 * 1024;
 const DEFAULT_WAIT_TIMEOUT_SECONDS = 30;
 const MAX_WAIT_TIMEOUT_SECONDS = 300;
 const MAX_LIST_LIMIT = 1_000;
 const MAX_ERROR_BODY_CHARS = 500;
+const MAX_SECRET_SCAN_DEPTH = 16;
 const JSON_RPC_PARSE_ERROR = -32700;
 const JSON_RPC_INVALID_REQUEST = -32600;
 const JSON_RPC_METHOD_NOT_FOUND = -32601;
 const JSON_RPC_INVALID_PARAMS = -32602;
+const JSON_RPC_INTERNAL_ERROR = -32603;
 
 export type JsonRpcId = string | number | null;
 
@@ -80,6 +86,9 @@ export interface McpServerConfig {
   baseUrl?: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  maxUploadBytes?: number;
+  maxInlineDownloadBytes?: number;
+  maxStdioLineBytes?: number;
 }
 
 export interface McpServer {
@@ -129,6 +138,7 @@ export interface ParsedCliArgs {
   version: boolean;
   apiKey?: string;
   baseUrl?: string;
+  timeoutMs?: number;
   transport?: McpTransportMode;
   host?: string;
   port?: number;
@@ -141,6 +151,10 @@ interface ServerContext {
   baseOrigin: string;
   fetchImpl: typeof fetch;
   timeoutMs: number;
+  convertTimeoutMs: number;
+  maxUploadBytes: number;
+  maxInlineDownloadBytes: number;
+  maxStdioLineBytes: number;
 }
 
 interface ApiRequestOptions {
@@ -195,17 +209,21 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'create_job',
     description:
-      'Uploads a local file and creates an asynchronous conversion job. Returns the job identifier and status URL.',
+      'Uploads a local file or submits a remote source or task pipeline to create an asynchronous conversion job. Returns the job identifier and status URL.',
     inputSchema: {
       type: 'object',
-      required: ['filePath'],
       properties: {
         filePath: { type: 'string', description: 'Path to the local input file.' },
+        storageKey: { type: 'string', description: 'Storage key for a pre-uploaded input file.' },
+        uploadId: { type: 'string', description: 'Upload identifier for a pre-uploaded input file.' },
         targetFormat: { type: 'string', description: 'Target format extension.' },
         presetId: { type: 'string', description: 'Saved preset identifier.' },
         sourceFormat: { type: 'string', description: 'Source format extension.' },
         options: { type: 'object', description: 'Conversion options object.' },
-        tasks: { type: 'object', description: 'Pipeline task array or named-task map.' },
+        tasks: {
+          oneOf: [{ type: 'object' }, { type: 'array' }],
+          description: 'Pipeline task array or named-task map.',
+        },
         graph: { type: 'object', description: 'Processing graph specification.' },
         export: { type: 'object', description: 'Export destination specification for a tasks preset.' },
         webhookUrl: { type: 'string', description: 'Webhook destination URL for job events.' },
@@ -283,10 +301,28 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
 ];
 
-const TOOL_NAMES = new Set(TOOL_DEFINITIONS.map((tool) => tool.name));
+const TOOL_NAMES = /* @__PURE__ */ new Set(TOOL_DEFINITIONS.map((tool) => tool.name));
+const SECRET_FIELD_NAMES = /* @__PURE__ */ new Set([
+  'password',
+  'userpassword',
+  'ownerpassword',
+  'secret',
+  'apikey',
+  'webhooksecret',
+  'token',
+]);
+const JSON_SECRET_CONTAINER_KEYS = /* @__PURE__ */ new Set(['options', 'tasks', 'graph', 'export']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function resolvePositiveLimit(value: number | undefined, fallback: number, name: string): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`${name} must be a positive finite number`);
+  }
+  return Math.floor(value);
 }
 
 function normalizeBaseUrl(rawUrl: string | undefined): string {
@@ -306,12 +342,27 @@ function normalizeBaseUrl(rawUrl: string | undefined): string {
 function createContext(config: McpServerConfig): ServerContext {
   const apiKey = typeof config.apiKey === 'string' && config.apiKey.trim() ? config.apiKey.trim() : undefined;
   const baseUrl = normalizeBaseUrl(config.baseUrl);
+  const timeoutMs = resolvePositiveLimit(config.timeoutMs, DEFAULT_TIMEOUT_MS, 'timeoutMs');
+  const convertTimeoutMs =
+    config.timeoutMs !== undefined ? timeoutMs : CONVERT_DEFAULT_TIMEOUT_MS;
   return {
     apiKey,
     baseUrl,
     baseOrigin: new URL(baseUrl).origin,
     fetchImpl: config.fetch ?? fetch,
-    timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    timeoutMs,
+    convertTimeoutMs,
+    maxUploadBytes: resolvePositiveLimit(config.maxUploadBytes, DEFAULT_MAX_UPLOAD_BYTES, 'maxUploadBytes'),
+    maxInlineDownloadBytes: resolvePositiveLimit(
+      config.maxInlineDownloadBytes,
+      DEFAULT_MAX_INLINE_DOWNLOAD_BYTES,
+      'maxInlineDownloadBytes',
+    ),
+    maxStdioLineBytes: resolvePositiveLimit(
+      config.maxStdioLineBytes,
+      DEFAULT_MAX_STDIO_LINE_BYTES,
+      'maxStdioLineBytes',
+    ),
   };
 }
 
@@ -326,13 +377,44 @@ export function redactMcpText(text: string, secrets: readonly (string | undefine
   return out;
 }
 
-function collectSecrets(ctx: ServerContext, args: Record<string, unknown> = {}): string[] {
-  const secrets: (string | undefined)[] = [ctx.apiKey];
-  for (const key of ['webhookSecret', 'password', 'secret']) {
-    const value = args[key];
-    if (typeof value === 'string') secrets.push(value);
+function collectSecretsFromValue(
+  value: unknown,
+  out: Set<string>,
+  seen: WeakSet<object>,
+  depth: number,
+): void {
+  if (depth > MAX_SECRET_SCAN_DEPTH || value === null || typeof value !== 'object') return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectSecretsFromValue(item, out, seen, depth + 1);
+    }
+    return;
   }
-  return secrets.filter((secret): secret is string => typeof secret === 'string' && secret.length > 0);
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const normalizedKey = key.toLowerCase();
+    if (typeof entry === 'string' && entry.length > 0) {
+      if (SECRET_FIELD_NAMES.has(normalizedKey)) {
+        out.add(entry);
+      } else if (JSON_SECRET_CONTAINER_KEYS.has(normalizedKey)) {
+        try {
+          collectSecretsFromValue(JSON.parse(entry) as unknown, out, seen, depth + 1);
+        } catch {
+          // Ignore invalid JSON strings during secret scanning.
+        }
+      }
+    } else if (typeof entry === 'object' && entry !== null) {
+      collectSecretsFromValue(entry, out, seen, depth + 1);
+    }
+  }
+}
+
+function collectSecrets(ctx: ServerContext, args: Record<string, unknown> = {}): string[] {
+  const secrets = new Set<string>();
+  if (typeof ctx.apiKey === 'string' && ctx.apiKey.length > 0) secrets.add(ctx.apiKey);
+  collectSecretsFromValue(args, secrets, new WeakSet<object>(), 0);
+  return [...secrets].sort((left, right) => right.length - left.length);
 }
 
 function requireApiKey(ctx: ServerContext): string {
@@ -400,7 +482,8 @@ function serializeJsonField(
 }
 
 function buildUrl(ctx: ServerContext, pathname: string, query?: Record<string, string | number | undefined>): URL {
-  const url = new URL(pathname, ctx.baseUrl);
+  const relativePath = pathname.replace(/^\/+/, '');
+  const url = new URL(relativePath, `${ctx.baseUrl}/`);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined) url.searchParams.set(key, String(value));
@@ -467,11 +550,30 @@ function appendOptionalFields(
   }
 }
 
-async function buildUploadForm(args: Record<string, unknown>): Promise<FormData> {
+async function readBoundedUploadFile(filePath: string, maxUploadBytes: number): Promise<Buffer> {
+  const stat = await fs.stat(filePath);
+  if (!stat.isFile()) {
+    throw new Error('filePath must point to a regular file');
+  }
+  if (stat.size > maxUploadBytes) {
+    throw new Error(
+      `Input file exceeds maximum upload size of ${maxUploadBytes} bytes (got ${stat.size} bytes)`,
+    );
+  }
+  const bytes = await fs.readFile(filePath);
+  if (bytes.byteLength > maxUploadBytes) {
+    throw new Error(
+      `Input file exceeds maximum upload size of ${maxUploadBytes} bytes (got ${bytes.byteLength} bytes)`,
+    );
+  }
+  return bytes;
+}
+
+async function buildUploadForm(ctx: ServerContext, args: Record<string, unknown>): Promise<FormData> {
   const form = new FormData();
   const filePath = optionalString(args, 'filePath') ?? optionalString(args, 'path');
   if (filePath !== undefined) {
-    const bytes = await fs.readFile(filePath);
+    const bytes = await readBoundedUploadFile(filePath, ctx.maxUploadBytes);
     form.append('file', new Blob([new Uint8Array(bytes)]), path.basename(filePath));
   }
   appendOptionalFields(form, args, [
@@ -523,11 +625,66 @@ function decodeDataUri(dataUri: string): Uint8Array {
   return new Uint8Array(Buffer.from(decodeURIComponent(payload), 'utf8'));
 }
 
-async function downloadBytes(ctx: ServerContext, downloadUrl: string, timeoutMs: number): Promise<DownloadResult> {
+async function readBoundedResponseBytes(
+  response: Response,
+  maxBytes: number | undefined,
+  limitErrorMessage: string,
+): Promise<Uint8Array> {
+  if (maxBytes !== undefined) {
+    const contentLengthHeader = response.headers.get('content-length');
+    if (contentLengthHeader !== null) {
+      const declared = Number(contentLengthHeader);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error(limitErrorMessage);
+      }
+    }
+  }
+  if (maxBytes === undefined || response.body === null || typeof response.body.getReader !== 'function') {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (maxBytes !== undefined && bytes.byteLength > maxBytes) {
+      throw new Error(limitErrorMessage);
+    }
+    return bytes;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(limitErrorMessage);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+async function downloadBytes(
+  ctx: ServerContext,
+  downloadUrl: string,
+  timeoutMs: number,
+  maxBytes?: number,
+  limitErrorMessage?: string,
+): Promise<DownloadResult> {
   requireApiKey(ctx);
   let url: URL;
   try {
-    url = new URL(downloadUrl, ctx.baseUrl);
+    url = new URL(downloadUrl, `${ctx.baseUrl}/`);
   } catch {
     throw new Error(`Invalid downloadUrl "${downloadUrl}"`);
   }
@@ -543,7 +700,11 @@ async function downloadBytes(ctx: ServerContext, downloadUrl: string, timeoutMs:
   if (!response.ok) {
     throw new Error(await readApiError(response));
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = await readBoundedResponseBytes(
+    response,
+    maxBytes,
+    limitErrorMessage ?? `Downloaded result exceeds maximum allowed size of ${maxBytes ?? 0} bytes`,
+  );
   const contentType = response.headers.get('content-type') || 'application/octet-stream';
   return { bytes, contentType, url };
 }
@@ -562,13 +723,17 @@ async function handleConvertFile(ctx: ServerContext, args: Record<string, unknow
   if (optionalString(args, 'filePath') === undefined && optionalString(args, 'path') === undefined) {
     throw new Error('filePath is required');
   }
-  const form = await buildUploadForm(args);
+  const form = await buildUploadForm(ctx, args);
   const respondAsync = optionalBoolean(args, 'respondAsync');
   const headers: Record<string, string> = {
     ...buildIdempotencyHeaders(args),
     ...(respondAsync === true ? { Prefer: 'respond-async' } : {}),
   };
-  const data = await requestJson(ctx, 'POST', '/api/v1/convert', { body: form, headers });
+  const data = await requestJson(ctx, 'POST', '/api/v1/convert', {
+    body: form,
+    headers,
+    timeoutMs: ctx.convertTimeoutMs,
+  });
   const outputPath = optionalString(args, 'outputPath');
   if (outputPath === undefined || !isRecord(data)) return data;
 
@@ -587,9 +752,9 @@ async function handleConvertFile(ctx: ServerContext, args: Record<string, unknow
 
 async function handleCreateJob(ctx: ServerContext, args: Record<string, unknown>): Promise<unknown> {
   if (!hasUploadSource(args)) {
-    throw new Error('filePath is required');
+    throw new Error('filePath is required (or provide storageKey, uploadId, tasks, or graph)');
   }
-  const form = await buildUploadForm(args);
+  const form = await buildUploadForm(ctx, args);
   return requestJson(ctx, 'POST', '/api/v1/jobs', {
     body: form,
     headers: buildIdempotencyHeaders(args),
@@ -652,8 +817,15 @@ async function handleDownloadResult(ctx: ServerContext, args: Record<string, unk
       filename = job.result.filename;
     }
   }
-  const downloaded = await downloadBytes(ctx, downloadUrl, ctx.timeoutMs);
   const outputPath = optionalString(args, 'outputPath');
+  const inlineLimitMessage = `Downloaded result exceeds the inline base64 limit of ${ctx.maxInlineDownloadBytes} bytes; pass outputPath to save the file to disk.`;
+  const downloaded = await downloadBytes(
+    ctx,
+    downloadUrl,
+    ctx.timeoutMs,
+    outputPath === undefined ? ctx.maxInlineDownloadBytes : undefined,
+    inlineLimitMessage,
+  );
   const metadata: Record<string, unknown> = {
     success: true,
     ...(jobId !== undefined ? { jobId } : {}),
@@ -829,8 +1001,8 @@ async function handleRpcMessage(
   }
   const hasId = Object.prototype.hasOwnProperty.call(message, 'id');
   const id = responseIdOf(message);
-  if (message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
-    return hasId ? jsonRpcError(id, JSON_RPC_INVALID_REQUEST, 'Invalid Request') : null;
+  if (message.jsonrpc !== '2.0' || typeof message.method !== 'string' || message.method.length === 0) {
+    return jsonRpcError(hasId ? id : null, JSON_RPC_INVALID_REQUEST, 'Invalid Request');
   }
   if (!hasId) return null;
   const outcome = await dispatchRpcMethod(ctx, message.method, message.params);
@@ -862,12 +1034,40 @@ export async function handleJsonRpcMessage(
 export async function serveStdio(config: McpServerConfig = {}, io: StdioIo = {}): Promise<void> {
   const input = io.stdin ?? process.stdin;
   const output = io.stdout ?? process.stdout;
+  const ctx = createContext(config);
   const server = createMcpServer(config);
+  const maxLineBytes = ctx.maxStdioLineBytes;
   let buffer = '';
+  let oversizedLine = false;
   let chain: Promise<void> = Promise.resolve();
 
   const writeResponse = (response: JsonRpcResponse | JsonRpcResponse[]): void => {
     output.write(`${JSON.stringify(response)}\n`);
+  };
+
+  const enqueueTask = (task: () => Promise<void> | void): void => {
+    chain = chain.then(task).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      try {
+        writeResponse(
+          jsonRpcError(null, JSON_RPC_INTERNAL_ERROR, redactMcpText(`Internal error: ${message}`, [ctx.apiKey])),
+        );
+      } catch {
+        // Ignore secondary write failures so one broken line never stalls subsequent stdio requests.
+      }
+    });
+  };
+
+  const enqueueOversizedError = (): void => {
+    enqueueTask(() => {
+      writeResponse(
+        jsonRpcError(
+          null,
+          JSON_RPC_INVALID_REQUEST,
+          `Invalid Request: stdio line exceeds maximum size of ${maxLineBytes} bytes`,
+        ),
+      );
+    });
   };
 
   const processLine = async (line: string): Promise<void> => {
@@ -880,31 +1080,61 @@ export async function serveStdio(config: McpServerConfig = {}, io: StdioIo = {})
       writeResponse(jsonRpcError(null, JSON_RPC_PARSE_ERROR, 'Parse error'));
       return;
     }
-    const response = await server.handleMessage(parsed);
-    if (response !== null) writeResponse(response);
+    try {
+      const response = await server.handleMessage(parsed);
+      if (response !== null) writeResponse(response);
+    } catch (err) {
+      const id = isRecord(parsed) && Object.prototype.hasOwnProperty.call(parsed, 'id') ? responseIdOf(parsed) : null;
+      const message = err instanceof Error ? err.message : String(err);
+      writeResponse(
+        jsonRpcError(id, JSON_RPC_INTERNAL_ERROR, redactMcpText(`Internal error: ${message}`, [ctx.apiKey])),
+      );
+    }
   };
 
   const enqueueLine = (line: string): void => {
-    chain = chain.then(() => processLine(line));
+    if (Buffer.byteLength(line, 'utf8') > maxLineBytes) {
+      enqueueOversizedError();
+      return;
+    }
+    enqueueTask(() => processLine(line));
   };
 
   input.setEncoding?.('utf8');
   input.on('data', (chunk: unknown) => {
-    const text = typeof chunk === 'string' ? chunk : Buffer.from(chunk as Uint8Array).toString('utf8');
-    buffer += text;
-    let newlineIndex = buffer.indexOf('\n');
+    let text = typeof chunk === 'string' ? chunk : Buffer.from(chunk as Uint8Array).toString('utf8');
+    if (oversizedLine) {
+      const newlineIndex = text.indexOf('\n');
+      if (newlineIndex === -1) return;
+      text = text.slice(newlineIndex + 1);
+      oversizedLine = false;
+    }
+    let start = 0;
+    let newlineIndex = text.indexOf('\n', start);
     while (newlineIndex !== -1) {
-      const line = buffer.slice(0, newlineIndex);
-      buffer = buffer.slice(newlineIndex + 1);
+      const segment = text.slice(start, newlineIndex);
+      const line = buffer.length > 0 ? buffer + segment : segment;
+      buffer = '';
       enqueueLine(line);
-      newlineIndex = buffer.indexOf('\n');
+      start = newlineIndex + 1;
+      newlineIndex = text.indexOf('\n', start);
+    }
+    if (start < text.length) {
+      const tail = text.slice(start);
+      if (Buffer.byteLength(buffer, 'utf8') + Buffer.byteLength(tail, 'utf8') > maxLineBytes) {
+        buffer = '';
+        oversizedLine = true;
+        enqueueOversizedError();
+      } else {
+        buffer += tail;
+      }
     }
   });
 
   await new Promise<void>((resolve, reject) => {
     input.on('error', reject);
     input.on('end', () => {
-      if (buffer.length > 0) {
+      if (!oversizedLine && buffer.length > 0) {
         enqueueLine(buffer);
         buffer = '';
       }
@@ -923,10 +1153,10 @@ export async function serveStreamableHttp(config: StreamableHttpConfig = {}): Pr
   return serveStreamableHttpImpl(config);
 }
 
-export const CLI_USAGE = `FileFairy MCP Server
+export const CLI_USAGE: string = `FileFairy MCP Server
 
 Usage:
-  filefairy-mcp [--transport stdio|http] [--api-key <key>] [--base-url <url>]
+  filefairy-mcp [--transport stdio|http] [--api-key <key>] [--base-url <url>] [--timeout <ms>]
                 [--host <host>] [--port <port>] [--allowed-origins <csv>]
 
 Options:
@@ -936,6 +1166,7 @@ Options:
   --allowed-origins <csv>  Comma-separated extra Origin URLs allowed for HTTP requests
   --api-key <key>          API key (or set FILEFAIRY_API_KEY)
   --base-url <url>         API base URL (or set FILEFAIRY_BASE_URL; default ${DEFAULT_BASE_URL})
+  --timeout <ms>           Request timeout in milliseconds (default ${DEFAULT_TIMEOUT_MS}; convert_file default ${CONVERT_DEFAULT_TIMEOUT_MS})
   --version                Print the server version
   -h, --help               Show this help message
 
@@ -944,14 +1175,27 @@ Transports:
   http   MCP Streamable HTTP (POST/DELETE ${HTTP_DEFAULT_PATH})
 `;
 
-const CLI_VALUE_FLAGS = new Set([
+const CLI_VALUE_FLAGS = /* @__PURE__ */ new Set([
   '--api-key',
   '--base-url',
+  '--timeout',
   '--transport',
   '--host',
   '--port',
   '--allowed-origins',
 ]);
+
+function parseTimeoutFlagValue(raw: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid value for --timeout: "${raw}" (expected a positive integer in milliseconds)`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`Invalid value for --timeout: "${raw}" (expected a positive integer in milliseconds)`);
+  }
+  return value;
+}
 
 function parsePortValue(raw: string): number {
   const trimmed = raw.trim();
@@ -980,6 +1224,8 @@ function assignCliFlag(parsed: ParsedCliArgs, name: string, value: string): void
     parsed.apiKey = value;
   } else if (name === '--base-url') {
     parsed.baseUrl = value;
+  } else if (name === '--timeout') {
+    parsed.timeoutMs = parseTimeoutFlagValue(value);
   } else if (name === '--transport') {
     const mode = value.trim().toLowerCase();
     if (mode !== 'stdio' && mode !== 'http') {
@@ -1018,9 +1264,12 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     let value: string | undefined;
     if (eqIndex !== -1) {
       value = token.slice(eqIndex + 1);
+      if (value.trim() === '') throw new Error(`Missing value for ${name}`);
     } else {
       value = argv[index + 1];
-      if (value === undefined) throw new Error(`Missing value for ${name}`);
+      if (value === undefined || value.trim() === '' || value.startsWith('-')) {
+        throw new Error(`Missing value for ${name}`);
+      }
       index += 1;
     }
     assignCliFlag(parsed, name, value);
@@ -1075,8 +1324,11 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<n
   const rawSecrets: (string | undefined)[] = [env.FILEFAIRY_API_KEY];
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
-    if (token === '--api-key' && argv[index + 1] !== undefined) rawSecrets.push(argv[index + 1]);
-    else if (token.startsWith('--api-key=')) rawSecrets.push(token.slice('--api-key='.length));
+    if (token === '--api-key' && argv[index + 1] !== undefined && !argv[index + 1].startsWith('-')) {
+      rawSecrets.push(argv[index + 1]);
+    } else if (token.startsWith('--api-key=')) {
+      rawSecrets.push(token.slice('--api-key='.length));
+    }
   }
   try {
     const parsed = parseCliArgs(argv);
@@ -1095,7 +1347,7 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<n
         apiKey: parsed.apiKey ?? env.FILEFAIRY_API_KEY,
         baseUrl: parsed.baseUrl ?? env.FILEFAIRY_BASE_URL,
         fetch: io.fetch,
-        timeoutMs: io.timeoutMs,
+        timeoutMs: parsed.timeoutMs ?? io.timeoutMs,
         host: parsed.host ?? DEFAULT_HTTP_HOST,
         port: parsed.port ?? DEFAULT_HTTP_PORT,
         allowedOrigins: parsed.allowedOrigins,
@@ -1110,7 +1362,7 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<n
         apiKey: parsed.apiKey ?? env.FILEFAIRY_API_KEY,
         baseUrl: parsed.baseUrl ?? env.FILEFAIRY_BASE_URL,
         fetch: io.fetch,
-        timeoutMs: io.timeoutMs,
+        timeoutMs: parsed.timeoutMs ?? io.timeoutMs,
       },
       { stdin: io.stdin, stdout: io.stdout },
     );

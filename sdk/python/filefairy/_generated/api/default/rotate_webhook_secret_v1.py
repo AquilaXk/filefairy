@@ -101,12 +101,13 @@ def sync_detailed(
 
      Programmatically rotates the signing secret of one webhook target, an endpoint (`endpointId`) or an
     API key (`apiKeyId`), with dual-signature grace period support, and answers the new secret in
-    plaintext. Requires "convert:write" scope. A signed-in session or a key of the admin scope (`*`) may
-    rotate any secret of its account; any other key may rotate only its own (`apiKeyId` equal to the id
-    of the calling key, no `endpointId`). A named `apiKeyId` must be an active key of the caller's
-    account. An account holds at most 25 endpoint secrets (a rotation of an existing one is always
-    allowed), and an endpoint secret expires 90 days after its last rotation. A request that names
-    neither target is rejected; there is no shared default secret.
+    plaintext. Requires "webhooks:write" scope (pre-v2 legacy keys may fall back to "convert:write" with
+    a Warning header). A signed-in session or a key of the admin scope (`*`) may rotate any secret of
+    its account; any other key may rotate only its own (`apiKeyId` equal to the id of the calling key,
+    no `endpointId`). A named `apiKeyId` must be an active key of the caller's account. An account holds
+    at most 25 endpoint secrets (a rotation of an existing one is always allowed), and an endpoint
+    secret expires 90 days after its last rotation. A request that names neither target is rejected;
+    there is no shared default secret.
 
     Args:
         body (WebhookSecretRotateRequest | Unset):
@@ -139,12 +140,13 @@ def sync(
 
      Programmatically rotates the signing secret of one webhook target, an endpoint (`endpointId`) or an
     API key (`apiKeyId`), with dual-signature grace period support, and answers the new secret in
-    plaintext. Requires "convert:write" scope. A signed-in session or a key of the admin scope (`*`) may
-    rotate any secret of its account; any other key may rotate only its own (`apiKeyId` equal to the id
-    of the calling key, no `endpointId`). A named `apiKeyId` must be an active key of the caller's
-    account. An account holds at most 25 endpoint secrets (a rotation of an existing one is always
-    allowed), and an endpoint secret expires 90 days after its last rotation. A request that names
-    neither target is rejected; there is no shared default secret.
+    plaintext. Requires "webhooks:write" scope (pre-v2 legacy keys may fall back to "convert:write" with
+    a Warning header). A signed-in session or a key of the admin scope (`*`) may rotate any secret of
+    its account; any other key may rotate only its own (`apiKeyId` equal to the id of the calling key,
+    no `endpointId`). A named `apiKeyId` must be an active key of the caller's account. An account holds
+    at most 25 endpoint secrets (a rotation of an existing one is always allowed), and an endpoint
+    secret expires 90 days after its last rotation. A request that names neither target is rejected;
+    there is no shared default secret.
 
     Args:
         body (WebhookSecretRotateRequest | Unset):
@@ -172,12 +174,13 @@ async def asyncio_detailed(
 
      Programmatically rotates the signing secret of one webhook target, an endpoint (`endpointId`) or an
     API key (`apiKeyId`), with dual-signature grace period support, and answers the new secret in
-    plaintext. Requires "convert:write" scope. A signed-in session or a key of the admin scope (`*`) may
-    rotate any secret of its account; any other key may rotate only its own (`apiKeyId` equal to the id
-    of the calling key, no `endpointId`). A named `apiKeyId` must be an active key of the caller's
-    account. An account holds at most 25 endpoint secrets (a rotation of an existing one is always
-    allowed), and an endpoint secret expires 90 days after its last rotation. A request that names
-    neither target is rejected; there is no shared default secret.
+    plaintext. Requires "webhooks:write" scope (pre-v2 legacy keys may fall back to "convert:write" with
+    a Warning header). A signed-in session or a key of the admin scope (`*`) may rotate any secret of
+    its account; any other key may rotate only its own (`apiKeyId` equal to the id of the calling key,
+    no `endpointId`). A named `apiKeyId` must be an active key of the caller's account. An account holds
+    at most 25 endpoint secrets (a rotation of an existing one is always allowed), and an endpoint
+    secret expires 90 days after its last rotation. A request that names neither target is rejected;
+    there is no shared default secret.
 
     Args:
         body (WebhookSecretRotateRequest | Unset):
@@ -208,12 +211,13 @@ async def asyncio(
 
      Programmatically rotates the signing secret of one webhook target, an endpoint (`endpointId`) or an
     API key (`apiKeyId`), with dual-signature grace period support, and answers the new secret in
-    plaintext. Requires "convert:write" scope. A signed-in session or a key of the admin scope (`*`) may
-    rotate any secret of its account; any other key may rotate only its own (`apiKeyId` equal to the id
-    of the calling key, no `endpointId`). A named `apiKeyId` must be an active key of the caller's
-    account. An account holds at most 25 endpoint secrets (a rotation of an existing one is always
-    allowed), and an endpoint secret expires 90 days after its last rotation. A request that names
-    neither target is rejected; there is no shared default secret.
+    plaintext. Requires "webhooks:write" scope (pre-v2 legacy keys may fall back to "convert:write" with
+    a Warning header). A signed-in session or a key of the admin scope (`*`) may rotate any secret of
+    its account; any other key may rotate only its own (`apiKeyId` equal to the id of the calling key,
+    no `endpointId`). A named `apiKeyId` must be an active key of the caller's account. An account holds
+    at most 25 endpoint secrets (a rotation of an existing one is always allowed), and an endpoint
+    secret expires 90 days after its last rotation. A request that names neither target is rejected;
+    there is no shared default secret.
 
     Args:
         body (WebhookSecretRotateRequest | Unset):

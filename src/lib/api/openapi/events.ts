@@ -34,7 +34,8 @@ const webhookHeaders = [
     required: true,
     deprecated: true,
     schema: { type: 'string', pattern: '^sha256=[0-9a-f]{64}$' },
-    description: 'Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.',
+    description:
+      'Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.',
   },
   {
     name: 'X-EasyConvert-Timestamp',
@@ -42,6 +43,7 @@ const webhookHeaders = [
     required: true,
     deprecated: true,
     schema: { type: 'string', pattern: '^[0-9]+$' },
+    description: 'Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.',
   },
   {
     name: 'X-EasyConvert-Event',
@@ -49,6 +51,7 @@ const webhookHeaders = [
     required: true,
     deprecated: true,
     schema: { type: 'string' },
+    description: 'Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.',
   },
   {
     name: 'X-EasyConvert-Delivery',
@@ -56,6 +59,7 @@ const webhookHeaders = [
     required: true,
     deprecated: true,
     schema: { type: 'string' },
+    description: 'Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.',
   },
 ];
 

@@ -1,4 +1,8 @@
-"""FileFairy Official Python SDK."""
+"""FileFairy Official Python SDK.
+
+Legacy aliases ``EasyConvertClient`` and ``EasyConvertApiError`` are deprecated in favor of
+``FileFairyClient`` and ``FileFairyApiError`` and are scheduled for removal in v2.0.0.
+"""
 
 from .client import (
     EasyConvertApiError,
@@ -17,4 +21,4 @@ __all__ = [
     "parse_retry_after_seconds",
     "compute_retry_delay_seconds",
 ]
-__version__ = "1.0.1"
+__version__ = "1.1.0"

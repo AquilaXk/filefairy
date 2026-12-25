@@ -51,27 +51,27 @@
     },
     {
       "name": "ci-tooling",
-      "match": "^(\\.github/(workflows/|actions/|ci/test-durations\\.json$|zizmor\\.yml$|actionlint\\.yaml$|code-smell-baseline\\.json$|FUNDING\\.yml$|ISSUE_TEMPLATE/|DISCUSSION_TEMPLATE/)|scripts/(ci-[^/]*\\.(sh|mjs)$|guard-[^/]*\\.(ts|mjs)$|run-check\\.mjs$|anti-cheat-baseline\\.json$|prefetch-test-samples\\.ts$|worktree-setup\\.sh$|README\\.md$))",
+      "match": "^(\\.github/(workflows/|actions/|ci/(test-durations|package-api-snapshots)\\.json$|zizmor\\.yml$|actionlint\\.yaml$|code-smell-baseline\\.json$|FUNDING\\.yml$|ISSUE_TEMPLATE/|DISCUSSION_TEMPLATE/)|scripts/(ci-[^/]*\\.(sh|mjs)$|guard-[^/]*\\.(ts|mjs)$|run-check\\.mjs$|anti-cheat-baseline\\.json$|prefetch-test-samples\\.ts$|worktree-setup\\.sh$|README\\.md$))",
       "testPatterns": [
-        "^tests/(ci-[^/]*|container-ci-job|regression-corpus-workflow|policy-decisions-numbering|guard-[^/]*|lockfile-and-license-guard|prefetch-test-samples)\\.test\\.ts$"
+        "^tests/(ci-[^/]*|container-ci-job|regression-corpus-workflow|policy-decisions-numbering|guard-[^/]*|api-surface-guard|lockfile-and-license-guard|prefetch-test-samples)\\.test\\.ts$"
       ],
       "runConformance": false,
       "runIntegration": false
     },
     {
       "name": "sdk",
-      "match": "^(sdk/|scripts/generate-sdk\\.ts$)",
+      "match": "^(sdk/|scripts/(generate-sdk\\.ts|verify-sdk-publish\\.mjs)$)",
       "testPatterns": [
-        "^tests/(sdk-[^/]*|filefairy-cli|openapi-[^/]*|ci-pin-digest-check|lockfile-and-license-guard)\\.test\\.ts$"
+        "^tests/(sdk-[^/]*|filefairy-cli|api-surface-guard|openapi-[^/]*|ci-pin-digest-check|lockfile-and-license-guard)\\.test\\.ts$"
       ],
       "runConformance": false,
       "runIntegration": false
     },
     {
       "name": "feature-packages",
-      "match": "^(packages/|scripts/build-feature-package\\.mjs$)",
+      "match": "^(packages/|scripts/(build-feature-package|verify-packages-runtime)\\.mjs$)",
       "testPatterns": [
-        "^tests/(feature-packages|lockfile-and-license-guard)\\.test\\.ts$"
+        "^tests/(feature-packages|filefairy-mcp|api-surface-guard|lockfile-and-license-guard)\\.test\\.ts$"
       ],
       "runConformance": false,
       "runIntegration": false

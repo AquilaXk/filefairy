@@ -1,6 +1,6 @@
 {
   "name": "filefairy-subtitles",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Zero-dependency subtitle structure parser, header sniffer, cue counter, and format metadata for SRT, WebVTT, ASS, SSA, and MicroDVD.",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -17,13 +17,15 @@
       }
     }
   },
+  "sideEffects": false,
   "files": [
     "dist",
+    "CHANGELOG.md",
     "README.md",
     "LICENSE"
   ],
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
     "build": "node ../../scripts/build-feature-package.mjs filefairy-subtitles",

@@ -81,7 +81,7 @@ def sync_detailed(
     """Get Webhook Subscription
 
      Returns one webhook subscription owned by the caller. Subscriptions of other accounts return 404.
-    Requires "convert:read" scope.
+    Requires "webhooks:read" scope.
 
     Args:
         id (str):
@@ -113,7 +113,7 @@ def sync(
     """Get Webhook Subscription
 
      Returns one webhook subscription owned by the caller. Subscriptions of other accounts return 404.
-    Requires "convert:read" scope.
+    Requires "webhooks:read" scope.
 
     Args:
         id (str):
@@ -140,7 +140,7 @@ async def asyncio_detailed(
     """Get Webhook Subscription
 
      Returns one webhook subscription owned by the caller. Subscriptions of other accounts return 404.
-    Requires "convert:read" scope.
+    Requires "webhooks:read" scope.
 
     Args:
         id (str):
@@ -170,7 +170,7 @@ async def asyncio(
     """Get Webhook Subscription
 
      Returns one webhook subscription owned by the caller. Subscriptions of other accounts return 404.
-    Requires "convert:read" scope.
+    Requires "webhooks:read" scope.
 
     Args:
         id (str):

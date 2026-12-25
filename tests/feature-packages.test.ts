@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import zlib from 'node:zlib';
+import esbuild from 'esbuild';
 import { afterAll, describe, expect, it } from 'vitest';
+import { crc32, crc32Fallback } from '../packages/filefairy-archive/src/crc32';
 import { buildStoredRar4 } from './helpers/rar4-stored';
 
 const execFileAsync = promisify(execFile);
@@ -23,23 +26,40 @@ const PACKAGES: readonly PackageSpec[] = [
   {
     dir: 'filefairy-archive',
     name: 'filefairy-archive',
-    version: '1.0.0',
+    version: '1.0.1',
     hasDependencies: true,
-    requiredFiles: ['package.json', 'README.md', 'LICENSE', 'NOTICE', 'dist/index.js', 'dist/index.mjs', 'dist/index.d.ts', 'dist/index.d.mts'],
+    requiredFiles: ['package.json', 'CHANGELOG.md', 'README.md', 'LICENSE', 'NOTICE', 'dist/index.js', 'dist/index.mjs', 'dist/index.d.ts', 'dist/index.d.mts'],
   },
   {
     dir: 'filefairy-format-signatures',
     name: 'filefairy-format-signatures',
-    version: '1.0.0',
+    version: '1.0.1',
     hasDependencies: false,
-    requiredFiles: ['package.json', 'README.md', 'LICENSE', 'dist/index.js', 'dist/index.mjs', 'dist/index.d.ts', 'dist/index.d.mts'],
+    requiredFiles: ['package.json', 'CHANGELOG.md', 'README.md', 'LICENSE', 'dist/index.js', 'dist/index.mjs', 'dist/index.d.ts', 'dist/index.d.mts'],
   },
   {
     dir: 'filefairy-subtitles',
     name: 'filefairy-subtitles',
+    version: '1.0.1',
+    hasDependencies: false,
+    requiredFiles: ['package.json', 'CHANGELOG.md', 'README.md', 'LICENSE', 'dist/index.js', 'dist/index.mjs', 'dist/index.d.ts', 'dist/index.d.mts'],
+  },
+  {
+    dir: 'filefairy-mcp',
+    name: 'filefairy-mcp',
     version: '1.0.0',
     hasDependencies: false,
-    requiredFiles: ['package.json', 'README.md', 'LICENSE', 'dist/index.js', 'dist/index.mjs', 'dist/index.d.ts', 'dist/index.d.mts'],
+    requiredFiles: [
+      'package.json',
+      'CHANGELOG.md',
+      'README.md',
+      'LICENSE',
+      'bin/filefairy-mcp.mjs',
+      'dist/index.js',
+      'dist/index.mjs',
+      'dist/index.d.ts',
+      'dist/index.d.mts',
+    ],
   },
 ];
 
@@ -268,18 +288,20 @@ describe('standalone feature packages metadata and publish verification', () => 
 
     const noTagOut = execFileSync(process.execPath, [verifyScript], { cwd: ROOT, encoding: 'utf8' });
     expect(noTagOut).toContain('verify-sdk-publish: ok');
-    expect(noTagOut).toContain('featurePackagesVersion=1.0.0');
+    expect(noTagOut).toContain('version=1.1.0');
+    expect(noTagOut).toContain('featurePackagesVersion=mixed');
     expect(noTagOut).toContain('filefairy-archive[npm]');
     expect(noTagOut).toContain('filefairy-format-signatures[npm]');
+    expect(noTagOut).toContain('filefairy-mcp[npm]');
     expect(noTagOut).toContain('filefairy-subtitles[npm]');
 
-    const pkgTagOut = execFileSync(process.execPath, [verifyScript, '--tag', 'refs/tags/packages-v1.0.0'], {
+    const sdkTagOut = execFileSync(process.execPath, [verifyScript, '--tag', 'refs/tags/sdk-v1.1.0'], {
       cwd: ROOT,
       encoding: 'utf8',
     });
-    expect(pkgTagOut).toContain('verify-sdk-publish: ok');
+    expect(sdkTagOut).toContain('verify-sdk-publish: ok');
 
-    for (const badTag of ['refs/tags/packages-v9.9.9', 'refs/tags/other-v1.0.0']) {
+    for (const badTag of ['refs/tags/packages-v1.0.1', 'refs/tags/packages-v1.0.0', 'refs/tags/packages-v9.9.9', 'refs/tags/other-v1.0.0']) {
       let exitCode = 0;
       try {
         execFileSync(process.execPath, [verifyScript, '--tag', badTag], { cwd: ROOT, stdio: 'pipe' });
@@ -749,4 +771,175 @@ describe('filefairy-archive packed tarball verification', () => {
     expect(JSON.parse(cjsOut)).toEqual(expected);
     expect(JSON.parse(esmOut)).toEqual(expected);
   }, 30_000);
+});
+
+describe('filefairy-mcp packed tarball verification', () => {
+  it('packs cleanly with zero dependencies, executes in CJS/ESM/NodeNext TypeScript, and runs bin --version/--help', async () => {
+    const spec = PACKAGES[3];
+    const { scratch, installedDir, packedFiles } = await unpackBuiltPackage(spec);
+
+    for (const required of spec.requiredFiles) {
+      expect(packedFiles, `missing ${required}`).toContain(required);
+    }
+    assertNoLeakedMapsOrLegacyStrings(installedDir, packedFiles);
+
+    const checkScript = `
+      (async () => {
+        const server = api.createMcpServer({ apiKey: 'ff_packed_test_key' });
+        const init = await api.handleJsonRpcMessage(
+          { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
+          server
+        );
+        const tools = server.getTools().map((t) => t.name);
+        const parsed = api.parseCliArgs(['--api-key', 'ff_k', '--timeout', '60000']);
+        console.log(JSON.stringify({
+          serverName: api.MCP_SERVER_NAME,
+          serverVersion: api.MCP_SERVER_VERSION,
+          initVersion: init.result.protocolVersion,
+          toolCount: tools.length,
+          parsedTimeout: parsed.timeoutMs,
+          redacted: api.redactMcpText('key=ff_k', ['ff_k']),
+        }));
+      })().catch((err) => { console.error(err); process.exit(1); });
+    `;
+
+    const expected = {
+      serverName: 'filefairy-mcp',
+      serverVersion: '1.0.0',
+      initVersion: '2025-06-18',
+      toolCount: 8,
+      parsedTimeout: 60_000,
+      redacted: 'key=***',
+    };
+
+    const binPath = path.join(installedDir, 'bin', 'filefairy-mcp.mjs');
+    const [{ stdout: cjsOut }, { stdout: esmOut }, { stdout: versionOut }, { stdout: helpOut }] = await Promise.all([
+      execFileAsync(process.execPath, ['-e', `const api = require('filefairy-mcp');\n${checkScript}`], {
+        cwd: scratch,
+        encoding: 'utf8',
+      }),
+      execFileAsync(process.execPath, ['--input-type=module', '-e', `import * as api from 'filefairy-mcp';\n${checkScript}`], {
+        cwd: scratch,
+        encoding: 'utf8',
+      }),
+      execFileAsync(process.execPath, [binPath, '--version'], { cwd: scratch, encoding: 'utf8' }),
+      execFileAsync(process.execPath, [binPath, '--help'], { cwd: scratch, encoding: 'utf8' }),
+      typecheckConsumerAndReadme(
+        scratch,
+        path.join(installedDir, 'README.md'),
+        [
+          `import { createMcpServer, handleJsonRpcMessage, parseCliArgs, redactMcpText, type McpServer } from 'filefairy-mcp';`,
+          `const server: McpServer = createMcpServer({ apiKey: 'ff_test', timeoutMs: 95_000, maxInlineDownloadBytes: 1024 });`,
+          `void handleJsonRpcMessage({ jsonrpc: '2.0', id: 1, method: 'ping' }, server);`,
+          `void server.callTool('list_formats', {});`,
+          `void parseCliArgs(['--timeout', '5000']);`,
+          `void redactMcpText('secret', ['secret']);`,
+        ].join('\n')
+      ),
+    ]);
+
+    expect(JSON.parse(cjsOut)).toEqual(expected);
+    expect(JSON.parse(esmOut)).toEqual(expected);
+    expect(versionOut.trim()).toBe('1.0.0');
+    expect(helpOut).toContain('FileFairy MCP Server');
+    expect(helpOut).toContain('--timeout <ms>');
+  }, 30_000);
+});
+
+describe('feature package bundle hygiene, tree-shaking, and Node 20 CRC-32 fallback', () => {
+  it('excludes unused packages/internal exports from filefairy-archive dist/index.mjs', () => {
+    const internalPkg = JSON.parse(fs.readFileSync(path.join(PACKAGES_DIR, 'internal', 'package.json'), 'utf8')) as {
+      sideEffects?: boolean;
+    };
+    expect(internalPkg.sideEffects).toBe(false);
+
+    for (const spec of PACKAGES) {
+      const pkg = JSON.parse(fs.readFileSync(path.join(PACKAGES_DIR, spec.dir, 'package.json'), 'utf8')) as {
+        engines?: { node?: string };
+        sideEffects?: boolean | string[];
+      };
+      expect(pkg.engines?.node).toBe('>=20.0.0');
+      expect(pkg.sideEffects).toEqual(spec.dir === 'filefairy-mcp' ? ['./bin/filefairy-mcp.mjs'] : false);
+    }
+
+    const archiveDist = fs.readFileSync(path.join(PACKAGES_DIR, 'filefairy-archive', 'dist', 'index.mjs'), 'utf8');
+    expect(archiveDist).toContain('extractAceArchive');
+    expect(archiveDist).not.toContain('SUBTITLE_UTF16LE');
+    expect(archiveDist).not.toContain('PROBLEM_TYPE_BASE');
+  });
+
+  it('tree-shakes single-function imports meaningfully with esbuild', async () => {
+    const fmtFullPath = path.join(PACKAGES_DIR, 'filefairy-format-signatures', 'dist', 'index.mjs');
+    const subFullPath = path.join(PACKAGES_DIR, 'filefairy-subtitles', 'dist', 'index.mjs');
+    const fmtFullBytes = fs.statSync(fmtFullPath).size;
+    const subFullBytes = fs.statSync(subFullPath).size;
+
+    const [fmtBundle, subBundle] = await Promise.all([
+      esbuild.build({
+        stdin: {
+          contents: `import { isUtf16LeText } from ${JSON.stringify(fmtFullPath)}; export const check = isUtf16LeText;`,
+          resolveDir: ROOT,
+          loader: 'js',
+        },
+        bundle: true,
+        format: 'esm',
+        write: false,
+        treeShaking: true,
+      }),
+      esbuild.build({
+        stdin: {
+          contents: `import { isSubtitleFormat } from ${JSON.stringify(subFullPath)}; export const check = isSubtitleFormat;`,
+          resolveDir: ROOT,
+          loader: 'js',
+        },
+        bundle: true,
+        format: 'esm',
+        write: false,
+        treeShaking: true,
+      }),
+    ]);
+
+    const fmtShakenBytes = fmtBundle.outputFiles[0].contents.byteLength;
+    const subShakenBytes = subBundle.outputFiles[0].contents.byteLength;
+
+    expect(fmtShakenBytes).toBeLessThan(Math.floor(fmtFullBytes * 0.2));
+    expect(subShakenBytes).toBeLessThan(Math.floor(subFullBytes * 0.6));
+  });
+
+  it('matches native zlib.crc32 across empty, short, binary, and seeded inputs in crc32Fallback', () => {
+    const samples: Uint8Array[] = [
+      new Uint8Array(0),
+      new TextEncoder().encode('a'),
+      new TextEncoder().encode('123456789'),
+      new TextEncoder().encode('The quick brown fox jumps over the lazy dog'),
+      Uint8Array.from({ length: 256 }, (_v, i) => i),
+      Uint8Array.from({ length: 4096 }, (_v, i) => (i * 37 + 13) & 0xff),
+    ];
+
+    for (const sample of samples) {
+      const expected = zlib.crc32(sample) >>> 0;
+      expect(crc32Fallback(sample)).toBe(expected);
+      expect(crc32(sample)).toBe(expected);
+    }
+
+    // Standard IEEE 802.3 check value for "123456789"
+    expect(crc32Fallback(new TextEncoder().encode('123456789'))).toBe(0xcbf43926);
+
+    // Seeded incremental CRC-32 identity across chunk boundaries and arbitrary seeds
+    const part1 = new TextEncoder().encode('hello ');
+    const part2 = new TextEncoder().encode('filefairy archive!');
+    const combined = new Uint8Array([...part1, ...part2]);
+    const seededFallback = crc32Fallback(part2, crc32Fallback(part1));
+    const seededHelper = crc32(part2, crc32(part1));
+    const expectedCombined = zlib.crc32(combined) >>> 0;
+    expect(seededFallback).toBe(expectedCombined);
+    expect(seededHelper).toBe(expectedCombined);
+
+    for (const seed of [0, 1, 0x12345678, 0xdeadbeef, 0xffffffff]) {
+      const sample = samples[4];
+      const expectedSeeded = zlib.crc32(sample, seed) >>> 0;
+      expect(crc32Fallback(sample, seed)).toBe(expectedSeeded);
+      expect(crc32(sample, seed)).toBe(expectedSeeded);
+    }
+  });
 });

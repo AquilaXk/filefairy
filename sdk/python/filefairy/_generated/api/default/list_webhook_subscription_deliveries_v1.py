@@ -102,7 +102,7 @@ def sync_detailed(
     """List Webhook Subscription Deliveries
 
      Lists recent delivery attempts for one webhook subscription owned by the caller, newest first.
-    Requires "convert:read" scope.
+    Requires "webhooks:read" scope.
 
     Args:
         id (str):
@@ -140,7 +140,7 @@ def sync(
     """List Webhook Subscription Deliveries
 
      Lists recent delivery attempts for one webhook subscription owned by the caller, newest first.
-    Requires "convert:read" scope.
+    Requires "webhooks:read" scope.
 
     Args:
         id (str):
@@ -173,7 +173,7 @@ async def asyncio_detailed(
     """List Webhook Subscription Deliveries
 
      Lists recent delivery attempts for one webhook subscription owned by the caller, newest first.
-    Requires "convert:read" scope.
+    Requires "webhooks:read" scope.
 
     Args:
         id (str):
@@ -209,7 +209,7 @@ async def asyncio(
     """List Webhook Subscription Deliveries
 
      Lists recent delivery attempts for one webhook subscription owned by the caller, newest first.
-    Requires "convert:read" scope.
+    Requires "webhooks:read" scope.
 
     Args:
         id (str):

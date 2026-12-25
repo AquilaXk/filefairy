@@ -2,6 +2,7 @@
   "name": "filefairy-internal",
   "version": "1.0.0",
   "private": true,
+  "sideEffects": false,
   "license": "Apache-2.0",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

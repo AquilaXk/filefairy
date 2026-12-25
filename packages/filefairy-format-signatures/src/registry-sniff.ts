@@ -218,13 +218,14 @@ const BZIP_EXTENSIONS: ReadonlySet<string> = new Set(['bz2', 'bz', 'tbz', 'tbz2'
 const ZSTD_EXTENSIONS: ReadonlySet<string> = new Set(['zst', 'zstd', 'tar.zst', 'tzst']);
 const RAR_EXTENSIONS: ReadonlySet<string> = new Set(['rar', 'cbr']);
 
-const STRICT_SNIFFED_ONLY_EXTENSIONS: ReadonlySet<string> = new Set([
-  ...PNG_EXTENSIONS, ...GIF_EXTENSIONS, ...WEBP_EXTENSIONS, ...BMP_EXTENSIONS, ...AVIF_EXTENSIONS, ...HEIF_EXTENSIONS,
-  ...TIFF_EXTENSIONS, 'jpg', 'jpeg', 'jpe', 'jif', 'jfif', 'ultrahdr', 'ai', 'parquet', 'woff', 'woff2', 'otf', 'ttf',
-  ...ZIP_EXTENSIONS, ...CFBF_EXTENSIONS, ...SEVEN_ZIP_EXTENSIONS, ...GZIP_EXTENSIONS, ...BZIP_EXTENSIONS, ...ZSTD_EXTENSIONS,
-  ...RAR_EXTENSIONS, ...WAV_EXTENSIONS, ...FLAC_EXTENSIONS, ...OGG_EXTENSIONS,
-  ...MP3_EXTENSIONS, ...MKV_EXTENSIONS, ...WEBM_EXTENSIONS,
-]);
+const STRICT_SNIFFED_ONLY_EXTENSIONS: ReadonlySet<string> = /* @__PURE__ */ (() =>
+  new Set([
+    ...PNG_EXTENSIONS, ...GIF_EXTENSIONS, ...WEBP_EXTENSIONS, ...BMP_EXTENSIONS, ...AVIF_EXTENSIONS, ...HEIF_EXTENSIONS,
+    ...TIFF_EXTENSIONS, 'jpg', 'jpeg', 'jpe', 'jif', 'jfif', 'ultrahdr', 'ai', 'parquet', 'woff', 'woff2', 'otf', 'ttf',
+    ...ZIP_EXTENSIONS, ...CFBF_EXTENSIONS, ...SEVEN_ZIP_EXTENSIONS, ...GZIP_EXTENSIONS, ...BZIP_EXTENSIONS, ...ZSTD_EXTENSIONS,
+    ...RAR_EXTENSIONS, ...WAV_EXTENSIONS, ...FLAC_EXTENSIONS, ...OGG_EXTENSIONS,
+    ...MP3_EXTENSIONS, ...MKV_EXTENSIONS, ...WEBM_EXTENSIONS,
+  ]))();
 
 /** The MIME type a ZIP package sniffs as for the extensions of its own kind (a package that sniffs as plain ZIP is accepted under each of them). */
 const ZIP_PACKAGE_MIME_OF_EXTENSION: Readonly<Record<string, string>> = {
@@ -241,10 +242,11 @@ const ZIP_PACKAGE_MIME_OF_EXTENSION: Readonly<Record<string, string>> = {
   hwpx: 'application/hwp+zip',
 };
 
-const ZIP_SNIFFED_MIMES: ReadonlySet<string> = new Set([
-  'application/zip',
-  ...Object.values(ZIP_PACKAGE_MIME_OF_EXTENSION),
-]);
+const ZIP_SNIFFED_MIMES: ReadonlySet<string> = /* @__PURE__ */ (() =>
+  new Set([
+    'application/zip',
+    ...Object.values(ZIP_PACKAGE_MIME_OF_EXTENSION),
+  ]))();
 const CFBF_SNIFFED_MIMES: ReadonlySet<string> = new Set([
   'application/x-cfbf', 'application/x-hwp', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint',
 ]);

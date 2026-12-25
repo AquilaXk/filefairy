@@ -79,7 +79,7 @@ def sync_detailed(
     """Send Test Webhook Delivery
 
      Sends a signed `webhook.test` event to the subscription URL and answers the delivery result.
-    Requires "convert:write" scope.
+    Requires "webhooks:write" scope.
 
     Args:
         id (str):
@@ -111,7 +111,7 @@ def sync(
     """Send Test Webhook Delivery
 
      Sends a signed `webhook.test` event to the subscription URL and answers the delivery result.
-    Requires "convert:write" scope.
+    Requires "webhooks:write" scope.
 
     Args:
         id (str):
@@ -138,7 +138,7 @@ async def asyncio_detailed(
     """Send Test Webhook Delivery
 
      Sends a signed `webhook.test` event to the subscription URL and answers the delivery result.
-    Requires "convert:write" scope.
+    Requires "webhooks:write" scope.
 
     Args:
         id (str):
@@ -168,7 +168,7 @@ async def asyncio(
     """Send Test Webhook Delivery
 
      Sends a signed `webhook.test` event to the subscription URL and answers the delivery result.
-    Requires "convert:write" scope.
+    Requires "webhooks:write" scope.
 
     Args:
         id (str):

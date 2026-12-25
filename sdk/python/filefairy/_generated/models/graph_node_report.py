@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.graph_node_report_status import GraphNodeReportStatus
+from ..models.graph_node_report_waiting_reason import GraphNodeReportWaitingReason
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="GraphNodeReport")
@@ -19,6 +20,10 @@ class GraphNodeReport:
     Attributes:
         status (GraphNodeReportStatus): Current execution state of the graph node.
         outputs (list[str]): Storage keys produced by the node.
+        waiting_reason (GraphNodeReportWaitingReason | Unset): Derived wait reason: `dependencies` when `pending` on
+            upstream nodes, or `queue` when `waiting` for a worker slot.
+        waiting_on (list[str] | Unset): Incomplete predecessor node IDs blocking this node when `waiting_reason` is
+            `dependencies`.
         error (str | Unset): Masked failure reason when the node failed.
         engine (str | Unset): Id of the engine that converted, as `GET /api/formats` lists it for the pair, for example
             `libreoffice`, `ffmpeg` or `easyconvert` (the in-process converter).
@@ -31,6 +36,8 @@ class GraphNodeReport:
 
     status: GraphNodeReportStatus
     outputs: list[str]
+    waiting_reason: GraphNodeReportWaitingReason | Unset = UNSET
+    waiting_on: list[str] | Unset = UNSET
     error: str | Unset = UNSET
     engine: str | Unset = UNSET
     engine_version: str | Unset = UNSET
@@ -41,6 +48,14 @@ class GraphNodeReport:
         status = self.status.value
 
         outputs = self.outputs
+
+        waiting_reason: str | Unset = UNSET
+        if not isinstance(self.waiting_reason, Unset):
+            waiting_reason = self.waiting_reason.value
+
+        waiting_on: list[str] | Unset = UNSET
+        if not isinstance(self.waiting_on, Unset):
+            waiting_on = self.waiting_on
 
         error = self.error
 
@@ -60,6 +75,10 @@ class GraphNodeReport:
                 "outputs": outputs,
             }
         )
+        if waiting_reason is not UNSET:
+            field_dict["waiting_reason"] = waiting_reason
+        if waiting_on is not UNSET:
+            field_dict["waiting_on"] = waiting_on
         if error is not UNSET:
             field_dict["error"] = error
         if engine is not UNSET:
@@ -78,6 +97,15 @@ class GraphNodeReport:
 
         outputs = cast(list[str], d.pop("outputs"))
 
+        _waiting_reason = d.pop("waiting_reason", UNSET)
+        waiting_reason: GraphNodeReportWaitingReason | Unset
+        if isinstance(_waiting_reason, Unset):
+            waiting_reason = UNSET
+        else:
+            waiting_reason = GraphNodeReportWaitingReason(_waiting_reason)
+
+        waiting_on = cast(list[str], d.pop("waiting_on", UNSET))
+
         error = d.pop("error", UNSET)
 
         engine = d.pop("engine", UNSET)
@@ -89,6 +117,8 @@ class GraphNodeReport:
         graph_node_report = cls(
             status=status,
             outputs=outputs,
+            waiting_reason=waiting_reason,
+            waiting_on=waiting_on,
             error=error,
             engine=engine,
             engine_version=engine_version,
