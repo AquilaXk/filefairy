@@ -1000,28 +1000,8 @@ const SCHEMA_ENTRIES = [
     { min: 1, max: 99, default: 95 }
   ),
   stringVar('OCI_NAMESPACE', 'storage', 'OCI Object Storage namespace (a single DNS label). Required when STORAGE_DRIVER is `oci`; checked when storage is selected.', 64),
-  {
-    name: 'OCI_REGION',
-    area: 'storage',
-    description:
-      'OCI region (lowercase letters, digits, hyphens). Required when STORAGE_DRIVER is `oci`; only the in-memory OCI emulation falls back to a region.',
-    kind: { type: 'string', maxLength: 64 },
-    computedDefault: 'ap-seoul-1 (in-memory OCI emulation only)',
-    requiredInProduction: false,
-    secret: false,
-    roles: BOTH,
-  },
-  {
-    name: 'OCI_BUCKET',
-    area: 'storage',
-    description:
-      'OCI bucket name. Required when STORAGE_DRIVER is `oci` (OCI_BUCKET_NAME is accepted instead); only the in-memory OCI emulation falls back to a bucket.',
-    kind: { type: 'string', maxLength: 256 },
-    computedDefault: 'easyconvert-transcode-bucket (in-memory OCI emulation only)',
-    requiredInProduction: false,
-    secret: false,
-    roles: BOTH,
-  },
+  stringVar('OCI_REGION', 'storage', 'OCI region (lowercase letters, digits, hyphens). Required when STORAGE_DRIVER is `oci`.', 64),
+  stringVar('OCI_BUCKET', 'storage', 'OCI bucket name. Required when STORAGE_DRIVER is `oci` (OCI_BUCKET_NAME is accepted instead).', 256),
   stringVar('OCI_BUCKET_NAME', 'storage', 'Alternative name of OCI_BUCKET; used when OCI_BUCKET is not set.', 256),
   {
     name: 'OCI_ENDPOINT',

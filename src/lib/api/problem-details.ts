@@ -6,7 +6,7 @@ import { formatSafeLogError } from '../security/redact';
 
 /**
  * RFC 9457 Problem Details for HTTP APIs (supersedes RFC 7807).
- * Standardized machine-readable error payload format for EasyConvert REST APIs.
+ * Standardized machine-readable error payload format for FileFairy REST APIs.
  */
 export interface ProblemDetails {
   /**

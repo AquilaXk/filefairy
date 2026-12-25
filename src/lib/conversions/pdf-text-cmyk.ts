@@ -11,7 +11,7 @@ import { writeCmykAsRgb } from './cmyk-to-srgb';
  * pdf.js converts the colour operators in its worker before the operator list reaches us (`k`, `K`, `sc` in a CMYK space, the alternate
  * space of a Separation or DeviceN colour, shading stops): the operator list carries `#rrggbb` and the operands are gone, so the
  * conversion has to change where it is made. The worker module is read, the single-colour method of its `DeviceCmykCS` (`getRgbItem`) is
- * made to call `globalThis.easyconvertCmykToRgb`, and the changed module is loaded as the worker of this thread (pdf.js runs its worker in
+ * made to call `globalThis.filefairyCmykToRgb`, and the changed module is loaded as the worker of this thread (pdf.js runs its worker in
  * the thread in Node, and takes `globalThis.pdfjsWorker` when it is set). The buffer method that decodes the pixels of a CMYK picture
  * is left as it is. The changed copy is written to a directory only this process can read, loaded, and removed.
  *
@@ -22,17 +22,17 @@ const WORKER_FILE = path.join('legacy', 'build', 'pdf.worker.mjs');
 const CLASS_START = 'class DeviceCmykCS extends ColorSpace {';
 const ITEM_METHOD = /  getRgbItem\(src, srcOffset, dest, destOffset\) \{\n    this\.#toRgb\(src, srcOffset, 1, dest, destOffset\);\n  \}/;
 const ITEM_REPLACEMENT =
-  '  getRgbItem(src, srcOffset, dest, destOffset) {\n    globalThis.easyconvertCmykToRgb(src[srcOffset], src[srcOffset + 1], src[srcOffset + 2], src[srcOffset + 3], dest, destOffset);\n  }';
+  '  getRgbItem(src, srcOffset, dest, destOffset) {\n    globalThis.filefairyCmykToRgb(src[srcOffset], src[srcOffset + 1], src[srcOffset + 2], src[srcOffset + 3], dest, destOffset);\n  }';
 const PRIVATE_DIRECTORY_MODE = 0o700;
 /** The map of the original module is not beside the copy. */
 const SOURCE_MAP_COMMENT = /\n\/\/# sourceMappingURL=\S+\s*$/;
 
 interface HookGlobals {
-  easyconvertCmykToRgb?: typeof writeCmykAsRgb;
+  filefairyCmykToRgb?: typeof writeCmykAsRgb;
   pdfjsWorker?: unknown;
 }
 
-/** The worker module with the single-colour conversion of DeviceCMYK handed to `easyconvertCmykToRgb`; null when its text is not the expected one. */
+/** The worker module with the single-colour conversion of DeviceCMYK handed to `filefairyCmykToRgb`; null when its text is not the expected one. */
 export function withAdobeCmyk(workerSource: string): string | null {
   const start = workerSource.indexOf(CLASS_START);
   if (start < 0) return null;
@@ -49,7 +49,7 @@ async function load(): Promise<void> {
     await loadPatchedWorker(hooks);
   } catch {
     // A thread that cannot write or import the copy (no writable temp directory, a missing package) keeps pdf.js's own conversion.
-    delete hooks.easyconvertCmykToRgb;
+    delete hooks.filefairyCmykToRgb;
   }
 }
 
@@ -63,7 +63,7 @@ async function loadPatchedWorker(hooks: HookGlobals): Promise<void> {
     fs.chmodSync(directory, PRIVATE_DIRECTORY_MODE);
     const file = path.join(directory, 'pdf.worker.mjs');
     fs.writeFileSync(file, patched.replace(SOURCE_MAP_COMMENT, '\n'));
-    hooks.easyconvertCmykToRgb = writeCmykAsRgb;
+    hooks.filefairyCmykToRgb = writeCmykAsRgb;
     hooks.pdfjsWorker = await import(/* webpackIgnore: true */ /* @vite-ignore */ pathToFileURL(file).href);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });

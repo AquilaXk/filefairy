@@ -141,7 +141,7 @@ async function fetchFollowingRedirects(
         signal: AbortSignal.any([controller.signal, signal]),
         redirect: 'manual',
         headers: {
-          'User-Agent': 'EasyConvert-Universal-Ingestion/1.0',
+          'User-Agent': 'FileFairy-Universal-Ingestion/1.0',
           ...currentHeaders,
         },
       })) as unknown as Response;

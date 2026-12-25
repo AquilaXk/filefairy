@@ -121,7 +121,7 @@ export function resolveReadinessTimeoutMs(env: NodeJS.ProcessEnv = process.env):
 
 const READINESS_PROBE_INPUT_NAME = 'probe.txt';
 const READINESS_PROBE_OUTPUT_NAME = 'probe.pdf';
-const READINESS_PROBE_TEXT = 'EasyConvert LibreOffice pool readiness probe\n';
+const READINESS_PROBE_TEXT = 'FileFairy LibreOffice pool readiness probe\n';
 const PDF_MAGIC = '%PDF-';
 
 export type WorkerLifecycleState = 'INITIALIZING' | 'READY' | 'BUSY' | 'RECYCLING' | 'DEAD';

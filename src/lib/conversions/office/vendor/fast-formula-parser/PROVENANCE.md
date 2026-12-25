@@ -6,7 +6,7 @@
 - Files copied: `index.js`, `LICENSE`, `formulas/`, `grammar/` (without `grammar/diagram.js`, a documentation tool that reads the file system) and `ssf/`, byte for byte from the repository at that commit. Tests, examples, logos, the webpack config and the build output were left out.
 - Part under another licence: `ssf/ssf.js` is the SheetJS number format code (ssf 0.10.3, Apache-2.0, Copyright 2013-present SheetJS LLC), carried inside the repository.
 - Runtime dependencies, from npm: chevrotain (Apache-2.0), jstat (MIT), bessel (Apache-2.0). (`bahttext` was replaced with an inline Excel `BAHTTEXT` implementation in `formulas/functions/text.js`.)
-- Local changes are listed under "Local changes" below; they were made in the commit after the copy. `index.d.ts` is a type declaration written for EasyConvert. The adapter that bounds ranges, narrows the function set and fills the functions this version does not implement is `../../spreadsheet-formula.ts`.
+- Local changes are listed under "Local changes" below; they were made in the commit after the copy. `index.d.ts` is a type declaration written for FileFairy. The adapter that bounds ranges, narrows the function set and fills the functions this version does not implement is `../../spreadsheet-formula.ts`.
 
 SHA-256 of each file as copied:
 

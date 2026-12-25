@@ -299,7 +299,7 @@ const config = getWorkerLifecycleConfig();
 const subscribedQueues = resolveSubscribedQueues();
 
 console.log(
-  `[EasyConvert OCI Worker] Initializing daemon (Concurrency: ${config.concurrency}, Queues: ${subscribedQueues.map((q) => q.name).join(', ')})...`
+  `[FileFairy OCI Worker] Initializing daemon (Concurrency: ${config.concurrency}, Queues: ${subscribedQueues.map((q) => q.name).join(', ')})...`
 );
 
 // Resolve the native binaries and probe ffmpeg's hardware encoders once at startup. The probe is
@@ -332,7 +332,7 @@ export const ociWorker = new Worker<ConversionJobData, ConversionJobResult>(
 // drains and exits through the recycle path, and the supervisor starts a fresh one.
 ociWorker.on('stuck', (job: Job<ConversionJobData, ConversionJobResult>) => {
   console.error(
-    `[EasyConvert OCI Worker] Job ${job.id} ignored its abort for ${workerConfig.JOB_STUCK_RECYCLE_MS}ms. Recycling the worker...`
+    `[FileFairy OCI Worker] Job ${job.id} ignored its abort for ${workerConfig.JOB_STUCK_RECYCLE_MS}ms. Recycling the worker...`
   );
   if (isDraining) return;
   void drainWorker('RECYCLE').then(() => {
@@ -355,7 +355,7 @@ function onOciJobSettled(): void {
   const recycle = checkRecycleNeeded(config);
   if (!recycle.needed) return;
   console.log(
-    `[EasyConvert OCI Worker] Self-recycling triggered (reason: ${recycle.reason}, processed: ${processedJobsCount}). Draining worker cleanly...`
+    `[FileFairy OCI Worker] Self-recycling triggered (reason: ${recycle.reason}, processed: ${processedJobsCount}). Draining worker cleanly...`
   );
   // Stop polling synchronously before the microtask execution.finally() can pop another job.
   ociWorker.pause();
@@ -392,7 +392,7 @@ export async function shutdownEngines(timeoutMs: number = ENGINE_SHUTDOWN_TIMEOU
       try {
         await stop();
       } catch (error) {
-        console.warn(`[EasyConvert OCI Worker] The ${name} did not stop cleanly: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`[FileFairy OCI Worker] The ${name} did not stop cleanly: ${error instanceof Error ? error.message : String(error)}`);
       }
     })
   ).then(() => 'stopped' as const);
@@ -405,7 +405,7 @@ export async function shutdownEngines(timeoutMs: number = ENGINE_SHUTDOWN_TIMEOU
   ]);
   if (timer) clearTimeout(timer);
   if (outcome === 'timeout') {
-    console.warn(`[EasyConvert OCI Worker] The engines were still stopping after ${timeoutMs}ms; the process goes on without waiting for them.`);
+    console.warn(`[FileFairy OCI Worker] The engines were still stopping after ${timeoutMs}ms; the process goes on without waiting for them.`);
   }
 }
 
@@ -425,7 +425,7 @@ export async function drainWorker(
   isDraining = true;
   const drainDeadline = Date.now() + Math.max(0, timeoutMs);
   console.log(
-    `[EasyConvert OCI Worker] Received ${signal}. Draining active jobs (active: ${activeJobs.size}, timeout: ${timeoutMs}ms)...`
+    `[FileFairy OCI Worker] Received ${signal}. Draining active jobs (active: ${activeJobs.size}, timeout: ${timeoutMs}ms)...`
   );
   writeHeartbeatSync('draining');
   // Stop polling for new jobs immediately while preserving lifecycle listeners
@@ -457,7 +457,7 @@ export async function drainWorker(
       const outcome = await Promise.race([drainPromise, timeoutPromise]);
       if (outcome === 'timeout' && activeJobs.size > 0) {
         console.warn(
-          `[EasyConvert OCI Worker] Grace timeout (${timeoutMs}ms) expired with ${activeJobs.size} jobs still active. Forcing termination...`
+          `[FileFairy OCI Worker] Grace timeout (${timeoutMs}ms) expired with ${activeJobs.size} jobs still active. Forcing termination...`
         );
         for (const job of activeJobs) {
           try {
@@ -491,7 +491,7 @@ export async function drainWorker(
     // Refresh the marker right before exit so container restart and Node startup get the full grace window.
     await markWorkerRecycling(DEFAULT_WORKER_RECYCLE_MARKER_TTL_MS);
   }
-  console.log(`[EasyConvert OCI Worker] Worker daemon drain completed cleanly.`);
+  console.log(`[FileFairy OCI Worker] Worker daemon drain completed cleanly.`);
 }
 
 // Attach signal listeners in non-test environments
@@ -523,7 +523,7 @@ if (readConfigVar('NODE_ENV') !== 'test') {
     void drainWorker('SIGINT')
       .then(() => process.exit(0))
       .catch((err) => {
-        console.error(`[EasyConvert OCI Worker] Shutdown error on SIGINT:`, err);
+        console.error(`[FileFairy OCI Worker] Shutdown error on SIGINT:`, err);
         process.exit(1);
       });
   });
@@ -532,7 +532,7 @@ if (readConfigVar('NODE_ENV') !== 'test') {
     void drainWorker('SIGTERM')
       .then(() => process.exit(0))
       .catch((err) => {
-        console.error(`[EasyConvert OCI Worker] Shutdown error on SIGTERM:`, err);
+        console.error(`[FileFairy OCI Worker] Shutdown error on SIGTERM:`, err);
         process.exit(1);
       });
   });
@@ -541,4 +541,4 @@ if (readConfigVar('NODE_ENV') !== 'test') {
   startHeartbeat();
 }
 
-console.log(`[EasyConvert OCI Worker] Worker daemon online and listening for jobs.`);
+console.log(`[FileFairy OCI Worker] Worker daemon online and listening for jobs.`);

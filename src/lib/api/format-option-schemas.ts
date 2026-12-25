@@ -12,14 +12,14 @@ export interface ConversionOptionJsonSchema {
   properties: Record<string, unknown>;
 }
 
-const CUSTOM_KEYWORD_PREFIX = 'x-easyconvert-';
+const CUSTOM_KEYWORD_PREFIXES = ['x-filefairy-', 'x-easyconvert-'] as const;
 
 function stripCustomKeywords(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stripCustomKeywords);
   if (value === null || typeof value !== 'object') return value;
   const clean: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (key.startsWith(CUSTOM_KEYWORD_PREFIX)) continue;
+    if (CUSTOM_KEYWORD_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
     clean[key] = stripCustomKeywords(child);
   }
   return clean;

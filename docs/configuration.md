@@ -185,8 +185,8 @@ Generate a secret with `openssl rand -hex 32`.
 | `RESULT_DISK_LOW_PERCENT` | integer, 1 to 99 | `80` | no | web, worker |
 | `RESULT_DISK_REFUSE_PERCENT` | integer, 1 to 99 | `95` | no | web, worker |
 | `OCI_NAMESPACE` | text | none | no | web, worker |
-| `OCI_REGION` | text | ap-seoul-1 (in-memory OCI emulation only) | no | web, worker |
-| `OCI_BUCKET` | text | easyconvert-transcode-bucket (in-memory OCI emulation only) | no | web, worker |
+| `OCI_REGION` | text | none | no | web, worker |
+| `OCI_BUCKET` | text | none | no | web, worker |
 | `OCI_BUCKET_NAME` | text | none | no | web, worker |
 | `OCI_ENDPOINT` | URL with the scheme `http` or `https`, `https` only in production, no user info | none | no | web, worker |
 | `OCI_ACCESS_KEY_ID` | secret text; secret, never logged | none | no | web, worker |
@@ -218,8 +218,8 @@ Generate a secret with `openssl rand -hex 32`.
 - `RESULT_DISK_LOW_PERCENT`: Disk use, in percent, at or below which the early deletion that RESULT_DISK_HIGH_PERCENT starts stops again. Local storage driver only; must be below RESULT_DISK_HIGH_PERCENT.
 - `RESULT_DISK_REFUSE_PERCENT`: Disk use, in percent, above which new uploads and conversions answer 503 with Retry-After, after an early deletion of results did not bring the use down to it, measured on the fuller of the file system that holds EASYCONVERT_STORAGE_DIR and the temporary directory; the parts, completion and abort of a running upload go on. Local storage driver only; must be above RESULT_DISK_HIGH_PERCENT and at most 99.
 - `OCI_NAMESPACE`: OCI Object Storage namespace (a single DNS label). Required when STORAGE_DRIVER is `oci`; checked when storage is selected.
-- `OCI_REGION`: OCI region (lowercase letters, digits, hyphens). Required when STORAGE_DRIVER is `oci`; only the in-memory OCI emulation falls back to a region.
-- `OCI_BUCKET`: OCI bucket name. Required when STORAGE_DRIVER is `oci` (OCI_BUCKET_NAME is accepted instead); only the in-memory OCI emulation falls back to a bucket.
+- `OCI_REGION`: OCI region (lowercase letters, digits, hyphens). Required when STORAGE_DRIVER is `oci`.
+- `OCI_BUCKET`: OCI bucket name. Required when STORAGE_DRIVER is `oci` (OCI_BUCKET_NAME is accepted instead).
 - `OCI_BUCKET_NAME`: Alternative name of OCI_BUCKET; used when OCI_BUCKET is not set.
 - `OCI_ENDPOINT`: Overrides the S3-compatible endpoint derived from the namespace and region (private endpoint, test server). https in production.
 - `OCI_ACCESS_KEY_ID`: Customer secret key id of the OCI S3-compatible API. Required when STORAGE_DRIVER is `oci`.

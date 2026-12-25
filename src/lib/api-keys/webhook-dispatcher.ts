@@ -755,7 +755,7 @@ export class WebhookDispatcher {
       );
       const requestHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
-        'User-Agent': 'EasyConvert-Webhook/1.0',
+        'User-Agent': 'FileFairy-Webhook/1.0',
         'Webhook-Id': deliveryId,
         'Webhook-Timestamp': attemptTimestamp.toString(),
         'Webhook-Signature': webhookSignatureHeader,

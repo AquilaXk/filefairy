@@ -1,7 +1,7 @@
 import type { WorkerEngineOptions, WorkerVfsPayload } from '@/worker/worker-types';
 
 /** Schema keyword listing the keys an object of a request must not carry: the options only server code sets. */
-export const SERVER_ONLY_KEYWORD = 'x-easyconvert-server-only';
+export const SERVER_ONLY_KEYWORD = 'x-filefairy-server-only';
 
 /** Reason named in `invalidParams` for a key the request may not set. */
 export const SERVER_ONLY_REASON = 'server_only_option';

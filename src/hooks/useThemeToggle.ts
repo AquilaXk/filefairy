@@ -51,9 +51,9 @@ export function useThemeToggle() {
       }
     };
 
-    window.addEventListener('easyconvert-theme-change', handleThemeChange);
+    window.addEventListener('filefairy-theme-change', handleThemeChange);
     return () => {
-      window.removeEventListener('easyconvert-theme-change', handleThemeChange);
+      window.removeEventListener('filefairy-theme-change', handleThemeChange);
     };
   }, []);
 
@@ -63,7 +63,7 @@ export function useThemeToggle() {
     writeStoredTheme(nextTheme);
     setIsDark(nextTheme === 'dark');
     window.dispatchEvent(
-      new CustomEvent('easyconvert-theme-change', { detail: { theme: nextTheme } })
+      new CustomEvent('filefairy-theme-change', { detail: { theme: nextTheme } })
     );
   }, [isDark]);
 

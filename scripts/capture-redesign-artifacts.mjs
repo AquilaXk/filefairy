@@ -156,7 +156,7 @@ await send('Runtime.evaluate', {
     localStorage.clear();
     localStorage.theme = 'light';
     document.documentElement.classList.remove('dark');
-    window.dispatchEvent(new CustomEvent('easyconvert-theme-change', { detail: { theme: 'light' } }));
+    window.dispatchEvent(new CustomEvent('filefairy-theme-change', { detail: { theme: 'light' } }));
   `
 });
 await new Promise(r => setTimeout(r, 600));

@@ -449,7 +449,7 @@ function resolveClientIpForAuth(request: Request): { clientIp: string } | { reje
 function buildAnonymousUser(id: string): User {
   return {
     id,
-    email: 'anonymous@easyconvert.local',
+    email: 'anonymous@filefairy.local',
     name: 'Anonymous Client',
     tier: 'free',
     provider: 'email',

@@ -635,12 +635,12 @@ export async function probeEngineVersionsAtStartup(
     .join(', ');
 
   logger.info(
-    `[EasyConvert OCI Worker] Engine version probe finished in ${durationMs}ms ` +
+    `[FileFairy OCI Worker] Engine version probe finished in ${durationMs}ms ` +
       `(${installedCount}/${ENGINE_IDS.length} installed, ${probedVersionCount} versioned): ${versionSummary || 'none'}.`
   );
   if (timedOut || failedIds.length > 0) {
     logger.warn(
-      `[EasyConvert OCI Worker] Engine version probe incomplete ` +
+      `[FileFairy OCI Worker] Engine version probe incomplete ` +
         `(timedOut: ${timedOutIds.join(', ') || 'none'}, failed: ${failedIds.join(', ') || 'none'}).`
     );
   }

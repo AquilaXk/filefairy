@@ -61,7 +61,7 @@ function buildOpenApiValidator(spec: OpenApiDocument): Ajv2020 {
     coerceTypes: false,
   });
   addFormats(validator);
-  validator.addKeyword('x-easyconvert-status');
+  validator.addKeyword('x-filefairy-status');
   validator.addKeyword(SERVER_ONLY_KEYWORD);
   validator.addSchema({ ...spec, $id: SPEC_URI });
   return validator;

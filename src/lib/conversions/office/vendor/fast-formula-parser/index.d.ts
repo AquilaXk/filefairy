@@ -1,5 +1,5 @@
 /**
- * Types for the vendored `index.js` (written for EasyConvert; the JavaScript next to it is unmodified). Only the part the
+ * Types for the vendored `index.js` (written for FileFairy; the JavaScript next to it is unmodified). Only the part the
  * formula adapter uses is declared.
  */
 export interface FormulaCellRef {

@@ -1,8 +1,8 @@
 /* Shared Linux Landlock ABI constants, structs, and ruleset helpers for native/pid-init and native/qpdf-runner.
  * Declared directly so builds do not depend on kernel header versions. Supports ABI v2..v6 (including ABI v6
  * LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET and LANDLOCK_SCOPE_SIGNAL on Linux 6.12+). */
-#ifndef EASYCONVERT_NATIVE_LANDLOCK_H
-#define EASYCONVERT_NATIVE_LANDLOCK_H
+#ifndef FILEFAIRY_NATIVE_LANDLOCK_H
+#define FILEFAIRY_NATIVE_LANDLOCK_H
 
 #include <dirent.h>
 #include <errno.h>

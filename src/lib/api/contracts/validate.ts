@@ -173,7 +173,7 @@ ajv.addFormat('uri', isRfc3986Uri);
 
 // Add custom keyword for tracking and rejecting planned options
 ajv.addKeyword({
-  keyword: 'x-easyconvert-status',
+  keyword: 'x-filefairy-status',
   validate: function validatePlannedStatus(schemaVal: unknown, data: unknown) {
     if (schemaVal === 'planned' && data !== undefined) {
       return false;
@@ -277,7 +277,7 @@ function withoutUnionNoise(errors: readonly ErrorObject[]): ErrorObject[] {
 }
 
 /**
- * Drops duplicate `additionalProperties` errors for keys already refused by `x-easyconvert-server-only`
+ * Drops duplicate `additionalProperties` errors for keys already refused by `x-filefairy-server-only`
  * at the same instance path so `invalidParams` reports the specific `server_only_option` reason once.
  */
 function withoutDuplicateServerOnlyErrors(errors: readonly ErrorObject[]): ErrorObject[] {
@@ -362,7 +362,7 @@ export function validateOrProblem<T = unknown>(
       serverOnlyProperty?: string;
     };
     const isPlanned =
-      err.keyword === 'x-easyconvert-status' ||
+      err.keyword === 'x-filefairy-status' ||
       err.message === 'option_not_supported' ||
       keyParams?.code === 'option_not_supported';
     if (isPlanned) {

@@ -118,7 +118,7 @@ interface CachedRangeEntry {
 /**
  * Evaluates one formula over the cells `cellLookup` returns. The grammar, the operators and the functions are those of the
  * vendored fast-formula-parser (functions it lacks come from formulajs, see `spreadsheet-functions.ts`); this class holds
- * what EasyConvert adds around them: the range limits, the grid bounds, the function allowlist, and the mapping of every
+ * what FileFairy adds around them: the range limits, the grid bounds, the function allowlist, and the mapping of every
  * library failure to an Excel error. A formula that cannot be evaluated gives an error code (`#NAME?` for a function that is
  * not offered, `#REF!` for a reference outside this sheet), and only a `PayloadLimitError` is thrown.
  */

@@ -493,5 +493,5 @@ export function enforceFfmpegMinimumVersion(ffmpegBin: string | null, ffprobeBin
   if (problems.length === 0) return;
   const problem = problems.join(' ');
   if (strictSandboxEnabled()) throw new EngineUnavailableError('ffmpeg', problem);
-  console.warn(`[EasyConvert] ${problem}`);
+  console.warn(`[FileFairy] ${problem}`);
 }

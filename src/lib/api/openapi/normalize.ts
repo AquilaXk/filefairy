@@ -9,7 +9,9 @@
  *    `AudioChannels`, etc.) so property-name-based generators do not collide.
  * 3. Drops `const` literals on header parameter schemas (such as `Tus-Resumable: 1.0.0`) that break strict
  *    header generators while keeping the documented requirement in the description.
- * 4. When `dropInternal` is true (public document), drops operations marked `x-internal: true` and path
+ * 4. Drops internal Ajv schema validation keywords (`x-filefairy-*`, `x-easyconvert-*`) so they never appear
+ *    in published OpenAPI documents.
+ * 5. When `dropInternal` is true (public document), drops operations marked `x-internal: true` and path
  *    items left without public operations.
  */
 
@@ -18,6 +20,11 @@ type JsonObject = { [key: string]: Json };
 
 const SCHEMA_REF_PREFIX = '#/components/schemas/';
 const OPENAPI_HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
+const INTERNAL_SCHEMA_KEYWORD_PREFIXES = ['x-filefairy-', 'x-easyconvert-'] as const;
+
+function isInternalSchemaKeyword(key: string): boolean {
+  return INTERNAL_SCHEMA_KEYWORD_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
 
 function isObject(value: Json | undefined): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -72,7 +79,7 @@ function localizeRefs(node: Json, names: Map<string, string>): Json {
   if (!isObject(node)) return node;
   const out: JsonObject = {};
   for (const [key, value] of Object.entries(node)) {
-    if (key === '$id') continue;
+    if (key === '$id' || isInternalSchemaKeyword(key)) continue;
     const name = key === '$ref' && typeof value === 'string' ? names.get(value) : undefined;
     out[key] = name === undefined ? localizeRefs(value, names) : SCHEMA_REF_PREFIX + name;
   }

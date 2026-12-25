@@ -110,7 +110,7 @@ export function startWorkerSandboxSweep(intervalMs: number = SANDBOX_SWEEP_INTER
     if (Date.now() < sweepFrom) return;
     const removed = sweepWorkerSandboxDirs();
     if (removed.length > 0) {
-      console.warn(`[EasyConvert OCI Worker] Removed ${removed.length} sandbox director${removed.length === 1 ? 'y' : 'ies'} left by a worker that did not exit cleanly.`);
+      console.warn(`[FileFairy OCI Worker] Removed ${removed.length} sandbox director${removed.length === 1 ? 'y' : 'ies'} left by a worker that did not exit cleanly.`);
     }
   };
   tick();

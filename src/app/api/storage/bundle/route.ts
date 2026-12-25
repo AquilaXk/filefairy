@@ -519,7 +519,7 @@ function anonymousTicketAuth(anonUserId: string): ApiAuthResult {
     authorized: true,
     user: {
       id: anonUserId,
-      email: 'anonymous@easyconvert.local',
+      email: 'anonymous@filefairy.local',
       name: 'Anonymous Client',
       tier: 'free',
       provider: 'email',

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { Validator } from '@seriousme/openapi-schema-validator';
 import { GET as getOpenApiSpec } from '../src/app/api/openapi.json/route';
+import { buildOpenApiDocument, buildPublicOpenApiDocument } from '../src/lib/api/openapi';
+import { SERVER_ONLY_KEYWORD } from '../src/lib/api/contracts/server-only-options';
 import { PIPELINE_OPERATIONS } from '../src/lib/api/contracts/enums';
 import {
   PipelineTaskSchema,
@@ -26,6 +28,31 @@ describe('API Contract SSOT & Schema Drift Safeguards', () => {
 
     expect(validationResult.valid).toBe(true);
     expect(validationResult.errors).toBeUndefined();
+  });
+
+  it('strips internal Ajv validation keywords from full and public OpenAPI documents', () => {
+    expect(SERVER_ONLY_KEYWORD).toBe('x-filefairy-server-only');
+    expect(Object.hasOwn(ConversionOptionsSchema, SERVER_ONLY_KEYWORD)).toBe(true);
+
+    const collectInternalKeys = (node: unknown, path = ''): string[] => {
+      if (Array.isArray(node)) return node.flatMap((child, i) => collectInternalKeys(child, `${path}[${i}]`));
+      if (node === null || typeof node !== 'object') return [];
+      const found: string[] = [];
+      for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+        const nextPath = path ? `${path}.${key}` : key;
+        if (key.startsWith('x-easyconvert-') || key.startsWith('x-filefairy-')) found.push(nextPath);
+        found.push(...collectInternalKeys(value, nextPath));
+      }
+      return found;
+    };
+
+    for (const doc of [buildOpenApiDocument(), buildPublicOpenApiDocument()]) {
+      expect(doc.openapi).toBe('3.1.0');
+      expect(collectInternalKeys(doc)).toEqual([]);
+      const serialized = JSON.stringify(doc);
+      expect(serialized).not.toContain('x-easyconvert-');
+      expect(serialized).not.toContain('x-filefairy-');
+    }
   });
 
   it('(b) guarantees PipelineTaskSchema operation enum strictly mirrors PIPELINE_OPERATIONS SSOT', () => {
@@ -75,7 +102,7 @@ describe('API Contract SSOT & Schema Drift Safeguards', () => {
     // aspectRatio, fastStart and duration were planned; the engines read them now, with ranges.
     for (const key of ['aspectRatio', 'fastStart', 'duration']) {
       expect(properties[key]).toBeDefined();
-      expect(properties[key]['x-easyconvert-status']).toBeUndefined();
+      expect(properties[key]['x-filefairy-status']).toBeUndefined();
     }
     expect(properties.duration.exclusiveMinimum).toBe(0);
     expect(properties.fastStart.type).toBe('boolean');
@@ -83,42 +110,42 @@ describe('API Contract SSOT & Schema Drift Safeguards', () => {
 
     // WP-40 promoted 'pages' to a fully active, supported conversion option
     expect(properties.pages).toBeDefined();
-    expect(properties.pages['x-easyconvert-status']).toBeUndefined();
+    expect(properties.pages['x-filefairy-status']).toBeUndefined();
 
     // WP-43 promoted 'sheetIndex' and added 'sheetMode' as fully active, supported conversion options
     expect(properties.sheetIndex).toBeDefined();
-    expect(properties.sheetIndex['x-easyconvert-status']).toBeUndefined();
+    expect(properties.sheetIndex['x-filefairy-status']).toBeUndefined();
     expect(properties.sheetMode).toBeDefined();
-    expect(properties.sheetMode['x-easyconvert-status']).toBeUndefined();
+    expect(properties.sheetMode['x-filefairy-status']).toBeUndefined();
 
     // WP-44a added 'video' and 'trim' as fully active, supported conversion options
     expect(properties.video).toBeDefined();
     expect(properties.video.type).toBe('object');
-    expect(properties.video['x-easyconvert-status']).toBeUndefined();
+    expect(properties.video['x-filefairy-status']).toBeUndefined();
     expect(properties.trim).toBeDefined();
     expect(properties.trim.type).toBe('object');
-    expect(properties.trim['x-easyconvert-status']).toBeUndefined();
+    expect(properties.trim['x-filefairy-status']).toBeUndefined();
 
     // WP-44b added 'audio', 'subtitles', and 'thumbnail' as fully active, supported conversion options
     expect(properties.audio).toBeDefined();
     expect(properties.audio.type).toBe('object');
-    expect(properties.audio['x-easyconvert-status']).toBeUndefined();
+    expect(properties.audio['x-filefairy-status']).toBeUndefined();
     expect(properties.subtitles).toBeDefined();
     expect(properties.subtitles.type).toBe('object');
-    expect(properties.subtitles['x-easyconvert-status']).toBeUndefined();
+    expect(properties.subtitles['x-filefairy-status']).toBeUndefined();
     expect(properties.thumbnail).toBeDefined();
     expect(properties.thumbnail.type).toBe('object');
-    expect(properties.thumbnail['x-easyconvert-status']).toBeUndefined();
+    expect(properties.thumbnail['x-filefairy-status']).toBeUndefined();
 
     // WP-44c added 'packaging' as a fully active, supported conversion option
     expect(properties.packaging).toBeDefined();
     expect(properties.packaging.type).toBe('object');
-    expect(properties.packaging['x-easyconvert-status']).toBeUndefined();
+    expect(properties.packaging['x-filefairy-status']).toBeUndefined();
   });
 
   it('still rejects an option a schema marks planned with 422 option_not_supported', () => {
     // No shipped option is planned now, so the keyword is exercised on a schema of its own.
-    const schema = { type: 'object', properties: { later: { type: 'string', 'x-easyconvert-status': 'planned' }, now: { type: 'string' } } };
+    const schema = { type: 'object', properties: { later: { type: 'string', 'x-filefairy-status': 'planned' }, now: { type: 'string' } } };
     expect(validateOrProblem(schema, { now: 'x' }).ok).toBe(true);
     const rejected = validateOrProblem(schema, { later: 'x' });
     expect(rejected.ok).toBe(false);

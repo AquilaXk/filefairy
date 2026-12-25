@@ -5,7 +5,7 @@ import { createChunkedInflateRawStream } from '../conversions/bounded-inflate';
 import { createZipBuffer, type ZipEntryInput } from '../conversions/zip-writer';
 
 /**
- * Clean-room in-memory ZIP package reader/writer built on EasyConvert's PKWARE APPNOTE 6.3.10
+ * Clean-room in-memory ZIP package reader/writer built on FileFairy's PKWARE APPNOTE 6.3.10
  * central-directory parser (`archive-zip-reader`), native zlib streaming inflater (`bounded-inflate`),
  * and streaming ZIP writer (`zip-writer`).
  */

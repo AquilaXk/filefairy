@@ -391,7 +391,7 @@ describe('duration, fast start and aspect ratio (arguments and schema)', () => {
     }
     const planned = ConversionOptionsSchema.properties as Record<string, Record<string, unknown>>;
     for (const key of ['duration', 'fastStart', 'aspectRatio']) {
-      expect(planned[key]['x-easyconvert-status'], key).toBeUndefined();
+      expect(planned[key]['x-filefairy-status'], key).toBeUndefined();
     }
   });
 });
@@ -698,5 +698,5 @@ describe('burned-in subtitles change only their own region', () => {
 
 it('keeps the request type free of a planned marker for the new options', () => {
   const properties = ConversionOptionsSchema.properties as Record<string, Record<string, unknown>>;
-  expect(Object.keys(properties).filter((key) => properties[key]['x-easyconvert-status'] === 'planned')).toEqual([]);
+  expect(Object.keys(properties).filter((key) => properties[key]['x-filefairy-status'] === 'planned')).toEqual([]);
 });

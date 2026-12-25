@@ -254,7 +254,7 @@ function createParser(): MarkdownIt {
   parser.validateLink = (url: string): boolean => classifyUrl(url, 'link') || classifyUrl(url, 'image');
   // Runs before every block rule on each block start, so an oversized document is rejected while block
   // parsing is still in progress instead of after all of its tokens were allocated.
-  parser.block.ruler.before('table', 'easyconvert_block_budget', (state) => {
+  parser.block.ruler.before('table', 'filefairy_block_budget', (state) => {
     if (state.tokens.length > MAX_MARKDOWN_BLOCK_TOKENS) {
       throw new MarkdownSanitizationError(
         `Markdown document exceeds the ${MAX_MARKDOWN_BLOCK_TOKENS} block token limit`
@@ -262,11 +262,11 @@ function createParser(): MarkdownIt {
     }
     return false;
   });
-  parser.core.ruler.push('easyconvert_heading_ids', (state) => {
+  parser.core.ruler.push('filefairy_heading_ids', (state) => {
     addHeadingIds(state.tokens);
     return true;
   });
-  parser.core.ruler.push('easyconvert_token_policy', (state) => {
+  parser.core.ruler.push('filefairy_token_policy', (state) => {
     applyTokenPolicy(state.tokens);
     return true;
   });

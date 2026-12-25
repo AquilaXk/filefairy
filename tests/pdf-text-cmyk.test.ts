@@ -43,7 +43,7 @@ describe('the changed pdf.js worker module', () => {
   it('changes only the single-colour method of DeviceCMYK in the installed release', () => {
     const changed = withAdobeCmyk(source);
     expect(changed).not.toBeNull();
-    expect(changed!.match(/easyconvertCmykToRgb/g)).toHaveLength(1);
+    expect(changed!.match(/filefairyCmykToRgb/g)).toHaveLength(1);
     expect(changed!.length).toBeLessThan(source.length + 200);
     // The method that decodes the pixels of a CMYK picture keeps the polynomial.
     expect(changed).toContain('getRgbBuffer(src, srcOffset, count, dest, destOffset, bits, alpha01) {\n    const scale = 1 / ((1 << bits) - 1);\n    for (let i = 0; i < count; i++) {\n      this.#toRgb(src, srcOffset, scale, dest, destOffset);');

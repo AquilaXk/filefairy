@@ -124,6 +124,7 @@ describe('HTML to PDF with images fetched from a public address (in-process rout
     const pngFile = found.files.find((file) => !file.name.endsWith('.jpg'));
     expect(pngFile && (await rawPixels(pngFile.bytes))).toEqual(await rawPixels(png));
     expect(server.requests.map((request) => request.url).sort()).toEqual(['/photo.jpg', '/photo.png']);
+    expect(server.requests.every((request) => request.headers['user-agent'] === 'FileFairy-HTML-Image-Loader')).toBe(true);
   });
 
   oracleTest('redraws a fetched GIF and WebP as PNG', ['pdfimages'], async () => {

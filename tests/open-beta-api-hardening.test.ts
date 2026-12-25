@@ -91,6 +91,9 @@ describe('Open Beta API boundary error classification (400 / 502 / 504 instead o
       expect(res.status).toBe(502);
       const body = await res.json();
       expect(body).toMatchObject({ success: false, code: 'fetch_failed' });
+      expect(vi.mocked(undiciFetch).mock.calls.at(-1)?.[1]).toMatchObject({
+        headers: { 'User-Agent': 'FileFairy-Universal-Ingestion/1.0' },
+      });
     });
 
     it('maps per-hop 12 s header timeout to 504 fetch_timeout instead of 500', async () => {
@@ -148,6 +151,9 @@ describe('Open Beta API boundary error classification (400 / 502 / 504 instead o
       expect(res.status).toBe(502);
       const body = await res.json();
       expect(body).toMatchObject({ success: false, code: 'fetch_failed' });
+      expect(vi.mocked(undiciFetch).mock.calls.at(-1)?.[1]).toMatchObject({
+        headers: { 'User-Agent': 'FileFairy-Universal-Ingestion/1.0' },
+      });
     });
   });
 

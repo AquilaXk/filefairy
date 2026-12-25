@@ -189,6 +189,7 @@ describe('WP-12 Enterprise Webhooks: Rotating Secrets, Multi-Signature Headers &
       expect(receivedRequests).toHaveLength(1);
 
       const req = receivedRequests[0];
+      expect(req.headers['user-agent']).toBe('FileFairy-Webhook/1.0');
       const deliveryId = req.headers['webhook-id'] as string;
       const timestampStr = req.headers['webhook-timestamp'] as string;
       const signatureHeader = req.headers['webhook-signature'] as string;
@@ -267,6 +268,7 @@ describe('WP-12 Enterprise Webhooks: Rotating Secrets, Multi-Signature Headers &
       expect(receivedRequests).toHaveLength(1);
 
       const req = receivedRequests[0];
+      expect(req.headers['user-agent']).toBe('FileFairy-Webhook/1.0');
       const deliveryId = req.headers['webhook-id'] as string;
       const timestamp = parseInt(req.headers['webhook-timestamp'] as string, 10);
       const signatureHeader = req.headers['webhook-signature'] as string;

@@ -88,6 +88,7 @@ describe('GET /api/formats pair and engine option schemas', () => {
   it('strips internal validator keywords from the published schemas', async () => {
     const pair = await getPair('pdf', 'png');
     expect(JSON.stringify(pair.optionsSchema)).not.toContain('x-easyconvert-');
+    expect(JSON.stringify(pair.optionsSchema)).not.toContain('x-filefairy-');
     expect(pair.optionsSchema.additionalProperties).toBe(true);
     expect(Object.keys(pair.optionsSchema.properties)).toEqual(expect.arrayContaining(['pages', 'dpi', 'quality']));
     const ajv = new Ajv2020({ strict: true });

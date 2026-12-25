@@ -73,7 +73,7 @@ const UNREACHABLE_CODES: ReadonlySet<string> = new Set(['ETIMEDOUT', 'ECONNREFUS
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 const OCTET_STREAM_TYPES: ReadonlySet<string> = new Set(['application/octet-stream', 'binary/octet-stream']);
 const ACCEPT_HEADER = 'image/png,image/jpeg,image/gif,image/webp';
-const USER_AGENT = 'EasyConvert-HTML-Image-Loader';
+const USER_AGENT = 'FileFairy-HTML-Image-Loader';
 const NOT_PUBLIC = 'the host is not a public address';
 const GATE_REFUSAL_HEADER = 'x-capture-gate';
 
