@@ -168,7 +168,7 @@
         "convert-a-large-file": "Convert a large file",
         "download-the-result": "Download the result"
       },
-      "lead": "This guide sends a file to the API and saves the converted file, first in one request and then through an upload and a job. The commands use curl and read the key from the <code>EASYCONVERT_API_KEY</code> environment variable.",
+      "lead": "This guide sends a file to the API and saves the converted file, first in one request and then through an upload and a job. The commands use curl and read the key from the <code>FILEFAIRY_API_KEY</code> environment variable.",
       "createKey1": "Sign in and open the <keys>API keys</keys> page of the dashboard. Create a key with the <code>convert:write</code>, <code>convert:read</code> and <code>storage:download</code> scopes.",
       "createKey2": "Copy the key when it is shown; it is shown only once. Keep it on the server and never put it in a web page or an app.",
       "convert1": "Send the file and the target format as a form to <code>POST /api/v1/convert</code>. With <code>Accept: application/octet-stream</code> the answer is the converted file:",

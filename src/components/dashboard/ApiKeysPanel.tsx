@@ -163,7 +163,7 @@ export function ApiKeysPanel({ state, actions, quotaUnavailable = false }: Reado
   } = state;
   const t = useTranslations('dashboard.keys');
   const siteOrigin = useSiteOrigin();
-  const sampleKeyDisplay = generatedSecret || '$EASYCONVERT_API_KEY';
+  const sampleKeyDisplay = generatedSecret || '$FILEFAIRY_API_KEY';
 
   return (
     <div
