@@ -113,7 +113,7 @@ export class WebhookDeliveryLogStore {
         return entries;
       } catch (err) {
         console.error(
-          '[WebhookDeliveryLogStore] Redis record failed; falling back to process memory:',
+          '[WebhookDeliveryLogStore] Redis read failed; falling back to process memory:',
           maskFailure(err)
         );
       }

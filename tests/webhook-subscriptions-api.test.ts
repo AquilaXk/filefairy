@@ -278,12 +278,14 @@ describe('Account webhook subscriptions API', () => {
     });
     expect(recorded.id).toMatch(/^dlv_/);
     expect(errSpy).toHaveBeenCalledTimes(1);
-    expect(String(errSpy.mock.calls[0]?.[0])).toContain('[WebhookDeliveryLogStore]');
+    expect(String(errSpy.mock.calls[0]?.[0])).toContain('Redis record failed');
     expect(String(errSpy.mock.calls[0]?.[1])).not.toContain('redispass');
 
     const page = await webhookDeliveryLogStore.list('usr_log_err');
     expect(page.total).toBe(1);
     expect(page.entries[0]?.id).toBe(recorded.id);
+    expect(errSpy).toHaveBeenCalledTimes(2);
+    expect(String(errSpy.mock.calls[1]?.[0])).toContain('Redis read failed');
   });
 
   it('uses readyGatedRedis via hasConfiguredRedis in WebhookSubscriptionStore when REDIS_URL is set without a shared client', async () => {
