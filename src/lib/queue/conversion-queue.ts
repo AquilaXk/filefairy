@@ -25,12 +25,20 @@ import { isFinalFailure } from './job-failure';
 import { publicErrorFailureMessage } from '../api/typed-failure-response';
 import { refusalCodeList } from '../refusal-codes';
 import { dispatchEngine } from './dispatch-engine';
-import { resolveResourceClass } from './resource-class';
+import {
+  parseVersionedEngineQueueToken,
+  resolveResourceClass,
+  resolveVersionedEngineQueueName,
+} from './resource-class';
 import { endedJobRetentionMs, legacyJobTimeoutMs } from './enqueue';
 import { graphScheduler } from './graph/scheduler';
 import { recordJobCompleted, recordJobFailed } from '../metrics/recorders';
 import { withRedisLeaderLock } from '../redis/leader-lock';
-import { registerLiveWorkerHeartbeat, unregisterLiveWorkerHeartbeat } from './worker-presence';
+import {
+  hasLiveQueueWorkerForQueue,
+  registerLiveWorkerHeartbeat,
+  unregisterLiveWorkerHeartbeat,
+} from './worker-presence';
 import { tenantSlotOptions } from './tenant-fairness';
 
 // 1. Initialize Conversion Queue (Pluggable In-Memory or Distributed Redis/BullMQ Engine)
@@ -51,6 +59,65 @@ export const allConversionQueues: readonly IQueueEngine<ConversionJobData, Conve
   resourceQueues.memory,
   resourceQueues.gpu,
 ];
+
+const MAX_VERSIONED_ENGINE_QUEUES = 32;
+const versionedEngineQueues = new Map<string, IQueueEngine<ConversionJobData, ConversionJobResult>>();
+
+function forwardQueueEvents(q: IQueueEngine<ConversionJobData, ConversionJobResult>): void {
+  q.on('waiting', (job) => {
+    conversionQueue.emit('waiting', job);
+  });
+  q.on('progress', (job, progress) => {
+    conversionQueue.emit('progress', job, progress);
+  });
+  q.on('completed', (job, result) => {
+    conversionQueue.emit('completed', job, result);
+  });
+  q.on('failed', (job, err) => {
+    conversionQueue.emit('failed', job, err);
+  });
+  q.on('cancelled', (job) => {
+    conversionQueue.emit('cancelled', job);
+  });
+}
+
+function secondaryConversionQueues(): IQueueEngine<ConversionJobData, ConversionJobResult>[] {
+  return [...Object.values(resourceQueues), ...versionedEngineQueues.values()];
+}
+
+/**
+ * Returns or creates the queue engine for an explicit versioned engine lane (`easyconvert-jobs:engine:<id>@<ver>`).
+ * Returns null if `tokenOrQueueName` is not a valid versioned engine queue identifier or the cache cap is reached.
+ */
+export function getVersionedEngineQueue(
+  tokenOrQueueName: string
+): IQueueEngine<ConversionJobData, ConversionJobResult> | null {
+  const parsed = parseVersionedEngineQueueToken(tokenOrQueueName);
+  if (!parsed) return null;
+  const existing = versionedEngineQueues.get(parsed.queueName);
+  if (existing) return existing;
+  if (versionedEngineQueues.size >= MAX_VERSIONED_ENGINE_QUEUES) return null;
+  const created = createQueueEngine<ConversionJobData, ConversionJobResult>(parsed.queueName);
+  forwardQueueEvents(created);
+  versionedEngineQueues.set(parsed.queueName, created);
+  return created;
+}
+
+/**
+ * Routes a pinned `engine` + `engineVersion` job to its dedicated versioned engine queue when at least
+ * one live worker explicitly advertises that queue, falling back to the standard resource-class queue otherwise.
+ */
+export async function resolveTargetQueueForConversion(
+  resourceClass: ResourceClass,
+  options?: { engine?: string; engineVersion?: string }
+): Promise<IQueueEngine<ConversionJobData, ConversionJobResult>> {
+  const versionedQueueName = resolveVersionedEngineQueueName(options?.engine, options?.engineVersion);
+  if (versionedQueueName !== null && (await hasLiveQueueWorkerForQueue(versionedQueueName))) {
+    const versionedQueue = getVersionedEngineQueue(versionedQueueName);
+    if (versionedQueue) return versionedQueue;
+  }
+  return getQueueForResourceClass(resourceClass);
+}
 
 /**
  * Standard Conversion Job Processor for in-process fallback / development workers.
@@ -413,7 +480,7 @@ const origConversionQueueGetJob = conversionQueue.getJob.bind(conversionQueue);
 conversionQueue.getJob = async (id: string) => {
   const results = await Promise.all([
     origConversionQueueGetJob(id),
-    ...Object.values(resourceQueues).map((q) => q.getJob(id)),
+    ...secondaryConversionQueues().map((q) => q.getJob(id)),
   ]);
   return results.find(Boolean);
 };
@@ -423,7 +490,7 @@ if (origConversionQueueGetJobWaitSnapshot) {
   conversionQueue.getJobWaitSnapshot = async (id: string) => {
     const results = await Promise.all([
       origConversionQueueGetJobWaitSnapshot(id),
-      ...Object.values(resourceQueues).map((q) => q.getJobWaitSnapshot?.(id)),
+      ...secondaryConversionQueues().map((q) => q.getJobWaitSnapshot?.(id)),
     ]);
     return results.find(Boolean);
   };
@@ -433,7 +500,7 @@ const origConversionQueueCancelJob = conversionQueue.cancelJob.bind(conversionQu
 conversionQueue.cancelJob = async (id: string, reason?: string) => {
   const cancelled = await Promise.all([
     origConversionQueueCancelJob(id, reason),
-    ...Object.values(resourceQueues).map((q) => q.cancelJob(id, reason)),
+    ...secondaryConversionQueues().map((q) => q.cancelJob(id, reason)),
   ]);
   return cancelled.includes(true);
 };
@@ -444,7 +511,7 @@ export const defaultQueueOwnJobCounts = origConversionQueueGetJobCounts;
 conversionQueue.getJobCounts = async () => {
   const [counts, ...queueCounts] = await Promise.all([
     origConversionQueueGetJobCounts(),
-    ...Object.values(resourceQueues).map((q) => q.getJobCounts()),
+    ...secondaryConversionQueues().map((q) => q.getJobCounts()),
   ]);
   for (const qCounts of queueCounts) {
     for (const [state, count] of Object.entries(qCounts) as [JobState, number][]) {
@@ -458,7 +525,7 @@ const origConversionQueueGetJobs = conversionQueue.getJobs.bind(conversionQueue)
 conversionQueue.getJobs = async (types) => {
   const [direct, ...otherLists] = await Promise.all([
     origConversionQueueGetJobs(types),
-    ...Object.values(resourceQueues).map((q) => q.getJobs(types)),
+    ...secondaryConversionQueues().map((q) => q.getJobs(types)),
   ]);
   return direct.concat(...otherLists);
 };
@@ -468,7 +535,7 @@ conversionQueue._popOwnWaiting = origConversionQueuePopNextWaiting;
 conversionQueue._popNextWaiting = async (opts) => {
   const direct = await origConversionQueuePopNextWaiting?.(opts);
   if (direct) return direct;
-  for (const q of Object.values(resourceQueues)) {
+  for (const q of secondaryConversionQueues()) {
     if (q._popNextWaiting) {
       const popped = await q._popNextWaiting(opts);
       if (popped) return popped;
@@ -482,7 +549,7 @@ if (origConversionQueueOnJobCompleted) {
   conversionQueue._onJobCompleted = async (job, result) => {
     const direct = await origConversionQueueOnJobCompleted(job, result);
     if (direct) return true;
-    for (const q of Object.values(resourceQueues)) {
+    for (const q of secondaryConversionQueues()) {
       if (q._onJobCompleted) {
         const res = await q._onJobCompleted(job, result);
         if (res) return true;
@@ -497,7 +564,7 @@ if (origConversionQueueOnJobFailed) {
   conversionQueue._onJobFailed = async (job, err) => {
     const direct = await origConversionQueueOnJobFailed(job, err);
     if (direct) return true;
-    for (const q of Object.values(resourceQueues)) {
+    for (const q of secondaryConversionQueues()) {
       if (q._onJobFailed) {
         const res = await q._onJobFailed(job, err);
         if (res) return true;
@@ -514,7 +581,7 @@ if (origConversionQueueClaimDeadline) {
   conversionQueue._claimDeadline = async (job, candidateAt) => {
     const direct = await origConversionQueueClaimDeadline(job, candidateAt);
     if (direct !== undefined) return direct;
-    for (const q of Object.values(resourceQueues)) {
+    for (const q of secondaryConversionQueues()) {
       if (q._claimDeadline) {
         const recorded = await q._claimDeadline(job, candidateAt);
         if (recorded !== undefined) return recorded;
@@ -529,7 +596,7 @@ if (origConversionQueueRequeue) {
   conversionQueue._requeue = async (job, delayMs) => {
     const direct = await origConversionQueueRequeue(job, delayMs);
     if (direct) return true;
-    for (const q of Object.values(resourceQueues)) {
+    for (const q of secondaryConversionQueues()) {
       if (q._requeue) {
         const res = await q._requeue(job, delayMs);
         if (res) return true;
@@ -542,7 +609,7 @@ if (origConversionQueueRequeue) {
 const origConversionQueueClean = conversionQueue.clean.bind(conversionQueue);
 conversionQueue.clean = async (grace: number, limit: number, type: 'completed' | 'failed' | 'cancelled') => {
   const removed: string[] = [];
-  for (const q of [{ clean: origConversionQueueClean }, ...Object.values(resourceQueues)]) {
+  for (const q of [{ clean: origConversionQueueClean }, ...secondaryConversionQueues()]) {
     if (removed.length >= limit) break;
     removed.push(...(await q.clean(grace, limit - removed.length, type)));
   }
@@ -552,14 +619,20 @@ conversionQueue.clean = async (grace: number, limit: number, type: 'completed' |
 const origConversionQueueForgetUser = conversionQueue.forgetUser?.bind(conversionQueue);
 if (origConversionQueueForgetUser) {
   conversionQueue.forgetUser = async (userId: string, processed: ReadonlySet<string>) => {
-    const left = await Promise.all([origConversionQueueForgetUser(userId, processed), ...Object.values(resourceQueues).map((q) => q.forgetUser?.(userId, processed) ?? [])]);
+    const left = await Promise.all([
+      origConversionQueueForgetUser(userId, processed),
+      ...secondaryConversionQueues().map((q) => q.forgetUser?.(userId, processed) ?? []),
+    ]);
     return left.flat();
   };
 }
 
 const origConversionQueueRemove = conversionQueue.remove.bind(conversionQueue);
 conversionQueue.remove = async (id: string) => {
-  const removed = await Promise.all([origConversionQueueRemove(id), ...Object.values(resourceQueues).map((q) => q.remove(id))]);
+  const removed = await Promise.all([
+    origConversionQueueRemove(id),
+    ...secondaryConversionQueues().map((q) => q.remove(id)),
+  ]);
   return removed.includes(true);
 };
 
@@ -567,7 +640,7 @@ const origConversionQueueGetJobsByUser = conversionQueue.getJobsByUser.bind(conv
 conversionQueue.getJobsByUser = async (userId: string, states?: JobState[], limit: number = 50, offset: number = 0, options?: UserJobsOptions) => {
   const [direct, ...otherLists] = await Promise.all([
     origConversionQueueGetJobsByUser(userId, states, limit + offset, 0, options),
-    ...Object.values(resourceQueues).map((q) => q.getJobsByUser(userId, states, limit + offset, 0, options)),
+    ...secondaryConversionQueues().map((q) => q.getJobsByUser(userId, states, limit + offset, 0, options)),
   ]);
   const flattened = direct.concat(...otherLists);
   flattened.sort((a, b) => {
@@ -600,7 +673,7 @@ conversionQueue.countJobsByUser = async (
     origConversionQueueCountJobsByUser
       ? origConversionQueueCountJobsByUser(userId, states, cap, options)
       : origConversionQueueGetJobsByUser(userId, states, cap, 0, options).then((jobs) => jobs.length),
-    ...Object.values(resourceQueues).map((q) =>
+    ...secondaryConversionQueues().map((q) =>
       q.countJobsByUser
         ? q.countJobsByUser(userId, states, cap, options)
         : q.getJobsByUser(userId, states, cap, 0, options).then((jobs) => jobs.length)
@@ -611,21 +684,7 @@ conversionQueue.countJobsByUser = async (
 
 // Forward lifecycle events from resource queues to default conversionQueue
 for (const q of Object.values(resourceQueues)) {
-  q.on('waiting', (job) => {
-    conversionQueue.emit('waiting', job);
-  });
-  q.on('progress', (job, progress) => {
-    conversionQueue.emit('progress', job, progress);
-  });
-  q.on('completed', (job, result) => {
-    conversionQueue.emit('completed', job, result);
-  });
-  q.on('failed', (job, err) => {
-    conversionQueue.emit('failed', job, err);
-  });
-  q.on('cancelled', (job) => {
-    conversionQueue.emit('cancelled', job);
-  });
+  forwardQueueEvents(q);
 }
 
 const ENDED_RECORD_SWEEP_INTERVAL_MS = 5 * 60 * 1000;

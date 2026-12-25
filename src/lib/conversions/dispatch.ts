@@ -2,6 +2,7 @@
 import './wasm-import-wrappers';
 import { constants as bufferConstants } from 'node:buffer';
 import fs from 'node:fs';
+import { DATA_URI_MAX_BYTES } from '../api/file-size-limit';
 import { FORMAT_REGISTRY } from '../registry';
 import { normalizeFormat } from '../type-guards';
 import { engineSourceFormat } from '../format-aliases';
@@ -265,7 +266,8 @@ export async function dispatchConversion(
   sourceFormat: string,
   targetFormat: string,
   options: WorkerEngineOptions = {},
-  originalFilename = 'file'
+  originalFilename = 'file',
+  dispatchOptions?: { keepFileBacked?: boolean }
 ): Promise<WorkerConversionResult> {
   assertConversionOptionsObject(options, targetFormat);
   const declaredSrc = normalizeFormat(sourceFormat);
@@ -287,7 +289,13 @@ export async function dispatchConversion(
   } catch (err) {
     throw toEngineUnavailable(err, src, tgt);
   }
-  const keepOnDisk = !Buffer.isBuffer(input) || Boolean(options.zeroHeap) || Boolean((options as { outputPath?: string }).outputPath);
+  const keepOnDisk =
+    !Buffer.isBuffer(input) ||
+    Boolean(options.zeroHeap) ||
+    Boolean((options as { outputPath?: string }).outputPath) ||
+    (Boolean(dispatchOptions?.keepFileBacked) &&
+      Boolean(converted.filePath) &&
+      converted.size > DATA_URI_MAX_BYTES);
   const processed = await checkConversionOutput(await postProcessNativePdf(converted, tgt, options, keepOnDisk), src, tgt);
   const result = await withEngine(processed, src, tgt, choice?.engine, workerOptions, choice?.version);
 

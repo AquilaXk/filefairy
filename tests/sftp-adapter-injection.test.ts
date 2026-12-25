@@ -250,7 +250,7 @@ import {
   persistSftpHostKeyFirstUse,
   resetSftpHostKeyStoreForTests,
 } from '../src/lib/storage/adapters/sftp-host-key-store';
-import { resetUnshareCapabilityCache } from '../src/lib/security/process-sandbox';
+import { resetUnshareCapabilityCache, resolveSandboxedCommand } from '../src/lib/security/process-sandbox';
 import { SandboxUnavailableError } from '../src/lib/types';
 import {
   StorageAdapterError,
@@ -936,11 +936,18 @@ describe('SFTP adapter: the boundary between caller data and the sftp client', (
         expect(upCall.args).toContain('-r');
         expect(upCall.args).not.toContain('-n');
         expect(upCall.args).toContain('/usr/local/bin/pid-init');
+        expect(upCall.args).toContain('--keep-network');
         expect(upCall.args).toContain('--confine');
         const readArgIndex = upCall.args.indexOf('--read');
         expect(readArgIndex).toBeGreaterThan(-1);
         expect(path.basename(upCall.args[readArgIndex + 1])).toMatch(/^easyconvert-sftp-up-/);
         expect(sftpArgsOf(upCall).slice(0, 2)).toEqual(['-F', '/dev/null']);
+
+        const isolated = resolveSandboxedCommand('/usr/bin/true', [], {
+          networkIsolated: true,
+          workDir: '/tmp/easyconvert-isolated-job',
+        });
+        expect(isolated.args).not.toContain('--keep-network');
 
         mocks.behavior.current = 'download';
         const stream = await adapter().downloadStream('down.txt');

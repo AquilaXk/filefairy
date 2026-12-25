@@ -852,7 +852,12 @@ function pidIsolationOf(
     return { wrapper: [], levelsAboveProgram: 1 };
   }
   if (unshare?.pidInitPath) {
-    const flags = [...launcher, ...(options.hideProc === false || procHidingDisabled() ? ['--keep-proc'] : []), ...confinement];
+    const flags = [
+      ...launcher,
+      ...(options.hideProc === false || procHidingDisabled() ? ['--keep-proc'] : []),
+      ...(options.keepNetwork === true ? ['--keep-network'] : []),
+      ...confinement,
+    ];
     // `pidNamespace: false` still hides the /proc entries of the other runs: pid-init applies the ruleset and becomes the program (no process in between).
     if (options.pidNamespace === false) return { wrapper: [unshare.pidInitPath, '--no-pid-namespace', ...flags, '--'], levelsAboveProgram: 0 };
     if (options.pidNamespace === undefined) return { wrapper: [unshare.pidInitPath, ...flags, '--'], levelsAboveProgram: 2 };

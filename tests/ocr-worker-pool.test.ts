@@ -4,9 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { performOcr, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
 import {
+  OCR_POOL_DEFAULT_MAX_RSS_MB,
+  OCR_POOL_MAX_JOBS_PER_WORKER,
   OcrWorkerPool,
   getSharedOcrWorkerPool,
   isNoisyTesseractWasmLog,
+  resolveOcrPoolMaxRssMb,
   type OcrPooledWorker,
   type OcrWorkerHealth,
   type OcrWorkerSpec,
@@ -117,6 +120,36 @@ describe('OcrWorkerPool', () => {
     await recognizeOnce(pool, { ...baseSpec, langs: 'deu' });
     await recognizeOnce(pool);
     expect(pool.created).toHaveLength(2);
+  });
+
+  it('tightens default OCR_POOL_MAX_JOBS_PER_WORKER to 50 and parses OCR_POOL_MAX_RSS_MB safely', () => {
+    expect(OCR_POOL_MAX_JOBS_PER_WORKER).toBe(50);
+    expect(resolveOcrPoolMaxRssMb({})).toBe(OCR_POOL_DEFAULT_MAX_RSS_MB);
+    expect(resolveOcrPoolMaxRssMb({ OCR_POOL_MAX_RSS_MB: '768' })).toBe(768);
+    expect(resolveOcrPoolMaxRssMb({ OCR_POOL_MAX_RSS_MB: '0' })).toBe(0);
+    expect(resolveOcrPoolMaxRssMb({ OCR_POOL_MAX_RSS_MB: 'not-a-number' })).toBe(OCR_POOL_DEFAULT_MAX_RSS_MB);
+    expect(resolveOcrPoolMaxRssMb({ OCR_POOL_MAX_RSS_MB: '-50' })).toBe(OCR_POOL_DEFAULT_MAX_RSS_MB);
+  });
+
+  it('recycles a worker on release when process RSS reaches maxRssMb', async () => {
+    let simulatedRssMb = 256;
+    const pool = makePool({ maxRssMb: 1024, readRssMb: () => simulatedRssMb });
+
+    await recognizeOnce(pool);
+    expect(pool.created).toHaveLength(1);
+    expect(pool.created[0].terminated).toBe(false);
+
+    // Next job completes above RSS threshold: worker must be recycled on release.
+    simulatedRssMb = 1200;
+    await recognizeOnce(pool);
+    expect(pool.created).toHaveLength(1);
+    await vi.waitFor(() => expect(pool.created[0].terminated).toBe(true));
+
+    // Following job starts a fresh worker.
+    simulatedRssMb = 300;
+    await recognizeOnce(pool);
+    expect(pool.created).toHaveLength(2);
+    expect(pool.created[1].terminated).toBe(false);
   });
 
   it('evicts an idle worker of another language set when the total cap is reached', async () => {

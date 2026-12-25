@@ -1,8 +1,8 @@
 // pid-init: runs a program in a PID namespace of its own, with the program as PID 2 and this code as PID 1.
 //
-//   pid-init [--userns-net] [--rlimit <name>=<soft>:<hard>]... [--keep-proc] [--confine [--require] [--write <dir>]... [--read <dir>]... [--sockets <dir>]...] -- <program> [argument...]
-//   pid-init --no-pid-namespace [--userns-net] [--rlimit ...] [--keep-proc] [--confine ...] -- <program> [argument...]
-//   pid-init [--userns-net] --check [--confine]
+//   pid-init [--userns-net] [--rlimit <name>=<soft>:<hard>]... [--keep-proc] [--keep-network] [--confine [--require] [--write <dir>]... [--read <dir>]... [--sockets <dir>]...] -- <program> [argument...]
+//   pid-init --no-pid-namespace [--userns-net] [--rlimit ...] [--keep-proc] [--keep-network] [--confine ...] -- <program> [argument...]
+//   pid-init [--userns-net] [--keep-network] --check [--confine]
 //
 // It runs inside a user namespace, where it holds the capability to make a PID namespace: either one that `unshare -r -n -- pid-init -- ...`
 // made, or, with `--userns-net`, one that it makes itself (see below).
@@ -141,8 +141,8 @@ static int limit_count = 0;
    and every right below the directories of `confine`. "self" is a link to the directory of this process, so the entries of /proc that are
    not numbers include its own. Returns its descriptor, or -1 (with hide_failure set) when it cannot be made: no Landlock, or a version
    that is too old (the first refuses every move between directories, the first two cannot refuse a truncate). */
-static int make_ruleset(const struct confinement *confine, int keep_proc) {
-  int ruleset = create_landlock_ruleset(confine != NULL);
+static int make_ruleset(const struct confinement *confine, int keep_proc, int block_tcp) {
+  int ruleset = create_landlock_ruleset(confine != NULL, block_tcp);
   if (ruleset < 0) return -1;
   int failed = 0;
   if (confine == NULL) {
@@ -332,8 +332,8 @@ static int move_pinned_up(void) {
 /* Makes the ruleset, keeps the open /proc entries it names (with PID 1, or in this process when there is no PID 1) and puts it in force on
    this process. Returns 0 when it is in force and -1, with hide_failure set, when it is not; nothing is put in force unless the entries are
    kept first. */
-static int put_ruleset_in_force(const struct confinement *confine, int keep_proc, int keeper) {
-  int ruleset = make_ruleset(confine, keep_proc);
+static int put_ruleset_in_force(const struct confinement *confine, int keep_proc, int block_tcp, int keeper) {
+  int ruleset = make_ruleset(confine, keep_proc, block_tcp);
   if (ruleset < 0) return -1;
   int kept = keeper >= 0 ? send_pinned(keeper) : move_pinned_up();
   if (kept != 0) {
@@ -353,10 +353,10 @@ static int put_ruleset_in_force(const struct confinement *confine, int keep_proc
    Never returns. `keeper` is the end of the socket to PID 1 that takes the open /proc entries of the ruleset, or -1 when the program stays
    alone (--no-pid-namespace): they then stay open in the program itself, at numbers of 200 and up. A program that must be confined and
    cannot be is not started. */
-static void exec_program(char *const *argv, int keep_proc, int keeper, const struct confinement *confine) {
+static void exec_program(char *const *argv, int keep_proc, int block_tcp, int keeper, const struct confinement *confine) {
   int confined = 0;
   if (confine->enabled) {
-    if (put_ruleset_in_force(confine, keep_proc, keeper) == 0) {
+    if (put_ruleset_in_force(confine, keep_proc, block_tcp, keeper) == 0) {
       confined = 1;
     } else if (confine->required) {
       fprintf(stderr, CANNOT_CONFINE_REFUSAL "%s\n", hide_failure);
@@ -366,7 +366,7 @@ static void exec_program(char *const *argv, int keep_proc, int keeper, const str
     }
   }
   /* The ruleset that confines the files hides /proc as well; the one that only hides it is what a host without the first has left. */
-  if (!confined && !keep_proc && put_ruleset_in_force(NULL, 0, keeper) != 0) fprintf(stderr, NOT_HIDDEN_NOTICE "%s\n", hide_failure);
+  if (!confined && !keep_proc && put_ruleset_in_force(NULL, 0, block_tcp, keeper) != 0) fprintf(stderr, NOT_HIDDEN_NOTICE "%s\n", hide_failure);
   /* What PID 1 holds is closed here; the program does not carry it. */
   if (keeper >= 0) {
     release_pinned();
@@ -381,7 +381,7 @@ static void exec_program(char *const *argv, int keep_proc, int keeper, const str
 }
 
 /* PID 1 of the namespace. Never returns. */
-static void run_init(char *const *argv, int keep_proc, const struct confinement *confine, int report_fd, int unused_fd, int watch_fd, int parent_end_fd) {
+static void run_init(char *const *argv, int keep_proc, int block_tcp, const struct confinement *confine, int report_fd, int unused_fd, int watch_fd, int parent_end_fd) {
   close(unused_fd);
   close(parent_end_fd);
   prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
@@ -396,7 +396,7 @@ static void run_init(char *const *argv, int keep_proc, const struct confinement 
   if (program == 0) {
     close(report_fd);
     close(keeper[0]);
-    exec_program(argv, keep_proc, keeper[1], confine);
+    exec_program(argv, keep_proc, block_tcp, keeper[1], confine);
   }
   close(keeper[1]);
   /* The program sends the /proc entries the ruleset names before it executes, or closes its end (exec does) when there are none; this process
@@ -418,6 +418,7 @@ static void run_init(char *const *argv, int keep_proc, const struct confinement 
 
 int main(int argc, char **argv) {
   int keep_proc = 0;
+  int block_tcp = 1;
   int own_namespace = 1;
   int check = 0;
   int user_and_net = 0;
@@ -425,6 +426,7 @@ int main(int argc, char **argv) {
   int first = 1;
   for (; first < argc; first++) {
     if (strcmp(argv[first], "--keep-proc") == 0) keep_proc = 1;
+    else if (strcmp(argv[first], "--keep-network") == 0) block_tcp = 0;
     else if (strcmp(argv[first], "--no-pid-namespace") == 0) own_namespace = 0;
     else if (strcmp(argv[first], "--confine") == 0) confine.enabled = 1;
     else if (strcmp(argv[first], "--require") == 0) confine.required = 1;
@@ -443,22 +445,22 @@ int main(int argc, char **argv) {
   }
   if (check) {
     if (first != argc) {
-      fprintf(stderr, "usage: pid-init --check [--confine] [--userns-net]\n");
+      fprintf(stderr, "usage: pid-init --check [--confine] [--userns-net] [--keep-network]\n");
       return 2;
     }
     if (user_and_net && enter_user_and_net_namespaces() != 0) return EXIT_NAMESPACE;
-    int ruleset = make_ruleset(confine.enabled ? &confine : NULL, 0);
+    int ruleset = make_ruleset(confine.enabled ? &confine : NULL, 0, block_tcp);
     if (ruleset >= 0 && enforce_ruleset(ruleset) == 0) return 0;
     fprintf(stderr, "%s%s\n", confine.enabled ? NOT_CONFINED_NOTICE : NOT_HIDDEN_NOTICE, hide_failure);
     return EXIT_NO_LANDLOCK;
   }
   if (first + 1 >= argc || strcmp(argv[first], "--") != 0) {
-    fprintf(stderr, "usage: pid-init [--userns-net] [--rlimit <name>=<soft>:<hard>]... [--keep-proc] [--confine [--require] [--write <dir>]... [--read <dir>]...] -- program [argument...]\n");
+    fprintf(stderr, "usage: pid-init [--userns-net] [--rlimit <name>=<soft>:<hard>]... [--keep-proc] [--keep-network] [--confine [--require] [--write <dir>]... [--read <dir>]...] -- program [argument...]\n");
     return 2;
   }
   char *const *program_argv = argv + first + 1;
   if (user_and_net && enter_user_and_net_namespaces() != 0) return EXIT_NAMESPACE;
-  if (!own_namespace) exec_program(program_argv, keep_proc, -1, &confine);
+  if (!own_namespace) exec_program(program_argv, keep_proc, block_tcp, -1, &confine);
   if (unshare(CLONE_NEWPID) != 0) {
     fprintf(stderr, "pid-init: cannot make a PID namespace: %s\n", strerror(errno));
     return EXIT_NAMESPACE;
@@ -469,7 +471,7 @@ int main(int argc, char **argv) {
   if (pipe2(alive, O_CLOEXEC) != 0) return EXIT_NAMESPACE;
   pid_t init = fork();
   if (init < 0) return EXIT_NAMESPACE;
-  if (init == 0) run_init(program_argv, keep_proc, &confine, report[1], report[0], alive[0], alive[1]);
+  if (init == 0) run_init(program_argv, keep_proc, block_tcp, &confine, report[1], report[0], alive[0], alive[1]);
   close(report[1]);
   close(alive[0]);
   int wstatus = 0;

@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import JSZip from 'jszip';
@@ -17,6 +20,12 @@ import type { ConversionEnginePort } from '../src/lib/queue/engine-port';
 import { s3Storage } from '../src/lib/storage/s3-storage';
 import { getLiveWorkerEngines, publishLiveWorkerEngines, resetLocalLiveWorkersForTests } from '../src/lib/queue/worker-presence';
 import { installedEngineVersion } from '../src/worker/engine-registry';
+import {
+  DEFAULT_ENGINE_VERSIONS_ROOT,
+  ENGINE_VERSION_BINARIES,
+  resolveEngineVersionsRoot,
+  versionDirectoryBinaries,
+} from '../src/worker/engines-binary';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 import { oracleTest } from './helpers/oracle-test';
 
@@ -694,8 +703,11 @@ describe('GET /api/formats with engines', () => {
         id: 'ffmpeg',
         name: 'FFmpeg',
         installed: true,
-        version: '7.1.0',
-        versions: [{ version: '7.1.0', default: true, latest: true }],
+        version: '7.1.1',
+        versions: [
+          { version: '7.1.1', default: true, latest: true },
+          { version: '7.1.0', default: false, latest: false },
+        ],
       });
       expect(catalogue.pairs[0].engines[0].versions).toEqual([
         { version: '26.8.3.1', default: true, latest: true },
@@ -703,6 +715,131 @@ describe('GET /api/formats with engines', () => {
     } finally {
       resetLocalLiveWorkersForTests();
       vi.unstubAllEnvs();
+    }
+  });
+
+  it('unions versions[] across multiple live workers, deduplicates, and recomputes default and latest accurately', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    resetLocalLiveWorkersForTests();
+    try {
+      const now = Date.now();
+      await publishLiveWorkerEngines(
+        [
+          {
+            id: 'libreoffice',
+            installed: true,
+            version: '25.2.3.2',
+            versions: [
+              { version: '25.2.3.2', default: true, latest: true },
+              { version: '24.2.7.2', default: false, latest: false },
+            ],
+          },
+        ],
+        'worker-legacy:10',
+        now
+      );
+      await publishLiveWorkerEngines(
+        [
+          {
+            id: 'libreoffice',
+            installed: true,
+            version: '26.8.3.1',
+            versions: [
+              { version: '26.8.3.1', default: true, latest: true },
+              { version: '25.2.3.2', default: false, latest: false },
+            ],
+          },
+        ],
+        'worker-modern:20',
+        now
+      );
+
+      const merged = await getLiveWorkerEngines(now);
+      expect(merged?.get('libreoffice')).toEqual({
+        id: 'libreoffice',
+        name: 'LibreOffice',
+        installed: true,
+        version: '26.8.3.1',
+        versions: [
+          { version: '26.8.3.1', default: true, latest: true },
+          { version: '25.2.3.2', default: false, latest: false },
+          { version: '24.2.7.2', default: false, latest: false },
+        ],
+      });
+    } finally {
+      resetLocalLiveWorkersForTests();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('validates requested engineVersion against live worker snapshots in queue-only /api/v1/convert before reserving quota', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    resetLocalLiveWorkersForTests();
+    try {
+      const now = Date.now();
+      await publishLiveWorkerEngines(
+        [
+          {
+            id: '7zip',
+            installed: true,
+            version: '24.09',
+            versions: [
+              { version: '24.09', default: true, latest: true },
+              { version: '23.01', default: false, latest: false },
+            ],
+          },
+        ],
+        'worker-7z:1',
+        now
+      );
+
+      const before = await remaining();
+      const refused = await v1ConvertPost(await convertRequest({ engine: '7zip', engineVersion: '99.99' }));
+      expect(refused.status).toBe(HTTP_UNPROCESSABLE);
+      const problem = await refused.json();
+      expect(problem).toMatchObject({
+        code: 'engine_version_unavailable',
+        engine: '7zip',
+        installedVersion: '24.09',
+      });
+      expect(await remaining()).toBe(before);
+
+      // With zero live workers publishing engines, pinned engineVersion also fails closed before quota reservation.
+      resetLocalLiveWorkersForTests();
+      const noFleetRes = await v1ConvertPost(await convertRequest({ engine: '7zip', engineVersion: '24.09' }));
+      expect(noFleetRes.status).toBe(HTTP_UNPROCESSABLE);
+      expect(await noFleetRes.json()).toMatchObject({ code: 'engine_version_unavailable', engine: '7zip' });
+      expect(await remaining()).toBe(before);
+    } finally {
+      resetLocalLiveWorkersForTests();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('supports ENGINE_VERSIONS_ROOT env override and includes djvused alongside ddjvu in ENGINE_VERSION_BINARIES', () => {
+    expect(resolveEngineVersionsRoot({})).toBe(DEFAULT_ENGINE_VERSIONS_ROOT);
+    expect(resolveEngineVersionsRoot({ ENGINE_VERSIONS_ROOT: '/custom/engines' })).toBe('/custom/engines');
+    expect(resolveEngineVersionsRoot({ ENGINE_VERSIONS_ROOT: 'relative/path' })).toBe(DEFAULT_ENGINE_VERSIONS_ROOT);
+
+    const djvuReqs = ENGINE_VERSION_BINARIES.djvulibre;
+    expect(djvuReqs?.flatMap((req) => req.names)).toEqual(['ddjvu', 'djvused']);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'djvu-ver-bin-'));
+    try {
+      const ddjvu = path.join(dir, 'ddjvu');
+      const djvused = path.join(dir, 'djvused');
+      fs.writeFileSync(ddjvu, '#!/bin/sh\n', { mode: 0o755 });
+      fs.writeFileSync(djvused, '#!/bin/sh\n', { mode: 0o755 });
+      const resolved = versionDirectoryBinaries('djvulibre', dir);
+      expect(resolved).toEqual({
+        probeBinary: ddjvu,
+        overrides: {
+          DDJVU_PATH: ddjvu,
+          DJVUSED_PATH: djvused,
+        },
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 

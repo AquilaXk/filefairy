@@ -17,6 +17,7 @@ import {
 } from '../types';
 import { Woff2LimitError } from '../conversions/font-woff2-primitives';
 import { CONVERSION_REFUSAL_CODES, isCodeOf, type ConversionRefusalCode } from '../refusal-codes';
+import { getSanitizedEnvironment } from '../security/process-sandbox';
 import { availableCpus, availableMemoryBytes } from './available-cpus';
 import { olderThanSource } from './compiled-worker';
 
@@ -159,9 +160,13 @@ export function resolveCpuWorkerEntry(): WorkerEntry {
  */
 export function spawnCpuWorker(entry: WorkerEntry = resolveCpuWorkerEntry()): Worker {
   const resourceLimits = { maxOldGenerationSizeMb: THREAD_HEAP_LIMIT_MB, maxYoungGenerationSizeMb: THREAD_YOUNG_LIMIT_MB };
+  const env = getSanitizedEnvironment();
   // The bundle needs no loader: a thread inherits the `--import` of its parent, which under a development or benchmark process would load
   // the bundle's own modules through the TypeScript loader.
-  const worker = entry.kind === 'compiled' ? new Worker(entry.file, { resourceLimits, execArgv: [] }) : new Worker(entry.bootstrap, { eval: true, resourceLimits });
+  const worker =
+    entry.kind === 'compiled'
+      ? new Worker(entry.file, { resourceLimits, execArgv: [], env })
+      : new Worker(entry.bootstrap, { eval: true, resourceLimits, env });
   worker.unref();
   return worker;
 }

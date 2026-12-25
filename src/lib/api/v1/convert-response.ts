@@ -1,6 +1,15 @@
+import type { Readable } from 'node:stream';
+import { Readable as NodeReadable } from 'node:stream';
 import { NextResponse } from 'next/server';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
-import { bufferToBodyInit, compressResponse } from '@/lib/api/http-compression';
+import {
+  appendVaryHeader,
+  bufferToBodyInit,
+  compressReadableStream,
+  compressResponse,
+  isEligibleForCompression,
+  negotiateContentEncoding,
+} from '@/lib/api/http-compression';
 import { frameMetadataFields, frameMetadataHeaders } from '@/lib/api/frame-headers';
 import { engineTraceFields, engineTraceHeaders, ocrTraceFields, ocrTraceHeaders } from '@/lib/api/engine-trace';
 import { conversionWarningsFields, conversionWarningsHeaders } from '@/lib/api/conversion-warnings';
@@ -31,6 +40,10 @@ export interface ConversionAnswer {
   sourceFormat: string;
   targetFormat: string;
   rateLimitHeaders: Record<string, string>;
+  /** Optional unread Node stream for large raw binary responses (`> DATA_URI_MAX_BYTES`) to avoid heap materialization. */
+  rawStream?: Readable;
+  /** Optional cleanup hook invoked once when `rawStream` completes, errors, or is cancelled. */
+  onRawStreamCleanup?: () => Promise<void> | void;
 }
 
 export interface AsyncAcceptedPayload {
@@ -126,31 +139,174 @@ export function buildAsyncAcceptedResponse(payload: AsyncAcceptedPayload): NextR
   );
 }
 
-/** Builds a raw binary response for a finished synchronous conversion (Zero-Copy: avoids buffer duplication and base64). */
+interface StreamedResponseMeta {
+  source: Readable;
+  size: number;
+  cleanupOnce: () => Promise<void>;
+  started: boolean;
+}
+
+const streamedRawResponses = new WeakMap<Response, StreamedResponseMeta>();
+
+/** Returns true when `res` carries a lazy file/storage-backed binary stream registered for streaming compression. */
+export function isStreamedRawResponse(res: Response): boolean {
+  return streamedRawResponses.has(res);
+}
+
+function createIdempotentCleanup(onCleanup?: () => Promise<void> | void): () => Promise<void> {
+  let promise: Promise<void> | undefined;
+  return () => {
+    if (!promise) {
+      promise = Promise.resolve()
+        .then(() => onCleanup?.())
+        .catch(() => undefined);
+    }
+    return promise;
+  };
+}
+
+function createLazyCleanupWebStream(meta: StreamedResponseMeta): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let cancelled = false;
+  const destroySource = (): void => {
+    if (!meta.source.destroyed) meta.source.destroy();
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          if (!reader) {
+            meta.started = true;
+            reader = NodeReadable.toWeb(meta.source).getReader() as ReadableStreamDefaultReader<Uint8Array>;
+          }
+          const next = await reader.read();
+          if (cancelled) return;
+          if (next.done) {
+            await meta.cleanupOnce();
+            controller.close();
+            return;
+          }
+          controller.enqueue(next.value);
+        } catch (err) {
+          destroySource();
+          await meta.cleanupOnce();
+          controller.error(err);
+        }
+      },
+      async cancel(reason) {
+        cancelled = true;
+        destroySource();
+        if (reader) {
+          await reader.cancel(reason).catch(() => undefined);
+        }
+        await meta.cleanupOnce();
+      },
+    },
+    { highWaterMark: 0 }
+  );
+}
+
+/**
+ * Wraps a Node `Readable` into a pull-driven streaming `NextResponse` with deterministic cleanup on EOF, error, or cancel,
+ * and registers it so `compressConversionResponse` can apply `compressReadableStream()` without buffering the payload.
+ */
+export function createStreamedBinaryResponse(options: {
+  source: Readable;
+  size: number;
+  headers: Record<string, string>;
+  onCleanup?: () => Promise<void> | void;
+}): NextResponse {
+  const meta: StreamedResponseMeta = {
+    source: options.source,
+    size: options.size,
+    cleanupOnce: createIdempotentCleanup(options.onCleanup),
+    started: false,
+  };
+  const response = new NextResponse(createLazyCleanupWebStream(meta), {
+    status: 200,
+    headers: {
+      ...options.headers,
+      'Content-Length': String(options.size),
+    },
+  });
+  streamedRawResponses.set(response, meta);
+  return response;
+}
+
+/** Builds a raw binary response for a finished synchronous conversion (streams large payloads; zero-copy for buffered payloads). */
 export function buildRawConversionResponse(a: ConversionAnswer): NextResponse {
   const { conversionResult, rateLimitHeaders } = a;
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': conversionResult.mimeType,
+    ...DOWNLOAD_SECURITY_HEADERS,
+    'Content-Disposition': attachmentContentDisposition(a.outFileName),
+    'X-Conversion-Time-Ms': a.durationMs.toString(),
+    'X-File-Id': a.fileId,
+    ...frameMetadataHeaders(conversionResult),
+    ...engineTraceHeaders(conversionResult),
+    ...ocrTraceHeaders(conversionResult),
+    ...droppedStreamsHeaders(conversionResult),
+    ...conversionWarningsHeaders(conversionResult),
+    ...rateLimitHeaders,
+  };
+  if (a.rawStream) {
+    const outputSize = conversionResult.size ?? conversionResult.buffer.byteLength;
+    return createStreamedBinaryResponse({
+      source: a.rawStream,
+      size: outputSize,
+      headers: baseHeaders,
+      onCleanup: a.onRawStreamCleanup,
+    });
+  }
   return new NextResponse(bufferToBodyInit(conversionResult.buffer), {
     status: 200,
     headers: {
-      'Content-Type': conversionResult.mimeType,
+      ...baseHeaders,
       'Content-Length': conversionResult.buffer.byteLength.toString(),
-      ...DOWNLOAD_SECURITY_HEADERS,
-      'Content-Disposition': attachmentContentDisposition(a.outFileName),
-      'X-Conversion-Time-Ms': a.durationMs.toString(),
-      'X-File-Id': a.fileId,
-      ...frameMetadataHeaders(conversionResult),
-      ...engineTraceHeaders(conversionResult),
-      ...ocrTraceHeaders(conversionResult),
-      ...droppedStreamsHeaders(conversionResult),
-      ...conversionWarningsHeaders(conversionResult),
-      ...rateLimitHeaders,
     },
   });
 }
 
 /** Negotiates HTTP compression (`zstd`/`br`/`gzip`) for compressible conversion responses above the threshold. */
-export function compressConversionResponse(res: NextResponse | Response, req: Request): Promise<NextResponse | Response> {
-  return compressResponse(res, req);
+export async function compressConversionResponse(res: NextResponse | Response, req: Request): Promise<NextResponse | Response> {
+  const streamed = streamedRawResponses.get(res);
+  if (!streamed) {
+    return compressResponse(res, req);
+  }
+  streamedRawResponses.delete(res);
+  if (streamed.started) {
+    return res;
+  }
+  const eligible = isEligibleForCompression({
+    method: req.method,
+    status: res.status,
+    contentType: res.headers.get('content-type'),
+    contentEncoding: res.headers.get('content-encoding'),
+    cacheControl: res.headers.get('cache-control'),
+    hasRangeHeader: req.headers.has('range'),
+    byteLength: streamed.size,
+  });
+  if (!eligible) return res;
+
+  const encoding = negotiateContentEncoding(req.headers.get('accept-encoding'));
+  if (!encoding) {
+    res.headers.set('Vary', appendVaryHeader(res.headers.get('vary'), 'Accept-Encoding'));
+    return res;
+  }
+
+  streamed.started = true;
+  streamed.source.once('close', () => {
+    void streamed.cleanupOnce();
+  });
+  const compressedStream = compressReadableStream(streamed.source, encoding, {
+    sizeHint: streamed.size,
+    onComplete: streamed.cleanupOnce,
+  });
+  const headers = new Headers(res.headers);
+  headers.delete('content-length');
+  headers.set('Vary', appendVaryHeader(headers.get('vary'), 'Accept-Encoding'));
+  headers.set('Content-Encoding', encoding);
+  return new NextResponse(compressedStream, { status: res.status, headers });
 }
 
 /** Builds a JSON response for a finished synchronous conversion, including a data URI for small outputs. */

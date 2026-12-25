@@ -1,10 +1,21 @@
 import type { ConversionOptions, FormatCategory, ResourceClass } from '../types';
 import { getFormatByExtension } from '../registry';
+import { isEngineId, type EngineId } from '../conversions/engine-ids';
 import { RAW_CAMERA_FORMATS } from '../conversions/raw-formats';
 import { isVectorizePair } from '../conversions/raster-vectorize-options';
 
 export type { ResourceClass };
 export const RESOURCE_CLASSES: readonly ResourceClass[] = ['light', 'cpu', 'memory', 'gpu'] as const;
+export const VERSIONED_ENGINE_QUEUE_PREFIX = 'easyconvert-jobs:engine:';
+const VERSIONED_ENGINE_TOKEN_PREFIX = 'engine:';
+const VERSIONED_ENGINE_VERSION_PATTERN = /^[A-Za-z0-9._+-]{1,48}$/;
+const MAX_VERSIONED_ENGINE_QUEUE_NAME_LENGTH = 64;
+
+export interface VersionedEngineQueueSpec {
+  readonly engine: EngineId;
+  readonly version: string;
+  readonly queueName: string;
+}
 
 const RESOURCE_CLASS_RANK: Readonly<Record<ResourceClass, number>> = {
   light: 0,
@@ -247,6 +258,53 @@ export function resolveResourceClass(
  */
 export function resolveQueueName(resourceClass: ResourceClass): string {
   return `easyconvert-jobs:${resourceClass}`;
+}
+
+/** Returns true when `queueName` identifies a dedicated versioned engine lane (`easyconvert-jobs:engine:<id>@<ver>`). */
+export function isVersionedEngineQueueName(queueName: string): boolean {
+  return queueName.startsWith(VERSIONED_ENGINE_QUEUE_PREFIX);
+}
+
+/**
+ * Returns canonical queue name for a pinned engine + version pair (`easyconvert-jobs:engine:<id>@<ver>`),
+ * or null if either value is missing or contains unsafe characters.
+ */
+export function resolveVersionedEngineQueueName(
+  engine: string | undefined,
+  engineVersion: string | undefined
+): string | null {
+  if (typeof engine !== 'string' || typeof engineVersion !== 'string') return null;
+  const normalizedEngine = engine.trim().toLowerCase();
+  const trimmedVersion = engineVersion.trim();
+  if (!isEngineId(normalizedEngine) || !VERSIONED_ENGINE_VERSION_PATTERN.test(trimmedVersion)) {
+    return null;
+  }
+  const queueName = `${VERSIONED_ENGINE_QUEUE_PREFIX}${normalizedEngine}@${trimmedVersion}`;
+  return queueName.length <= MAX_VERSIONED_ENGINE_QUEUE_NAME_LENGTH ? queueName : null;
+}
+
+/**
+ * Parses an optional `WORKER_QUEUES` token or canonical queue name (`engine:<id>@<ver>` or
+ * `easyconvert-jobs:engine:<id>@<ver>`) into its validated engine, version, and canonical queue name.
+ */
+export function parseVersionedEngineQueueToken(rawToken: string): VersionedEngineQueueSpec | null {
+  const trimmed = rawToken.trim();
+  const lower = trimmed.toLowerCase();
+  let specBody: string;
+  if (lower.startsWith(VERSIONED_ENGINE_QUEUE_PREFIX)) {
+    specBody = trimmed.slice(VERSIONED_ENGINE_QUEUE_PREFIX.length);
+  } else if (lower.startsWith(VERSIONED_ENGINE_TOKEN_PREFIX)) {
+    specBody = trimmed.slice(VERSIONED_ENGINE_TOKEN_PREFIX.length);
+  } else {
+    return null;
+  }
+  const atIndex = specBody.indexOf('@');
+  if (atIndex <= 0 || specBody.indexOf('@', atIndex + 1) !== -1) return null;
+  const engine = specBody.slice(0, atIndex).trim().toLowerCase();
+  const version = specBody.slice(atIndex + 1).trim();
+  const queueName = resolveVersionedEngineQueueName(engine, version);
+  if (!queueName || !isEngineId(engine)) return null;
+  return { engine, version, queueName };
 }
 
 /**

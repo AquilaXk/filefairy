@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { processNodeJob, nativeEngine, type ConversionEnginePort } from '../src/lib/queue/node-processor';
 import { dispatchEngine } from '../src/lib/queue/dispatch-engine';
+import * as dispatchMod from '../src/lib/conversions/dispatch';
 import { Queue } from '../src/lib/queue/bullmq-engine';
 import { s3Storage } from '../src/lib/storage/s3-storage';
 import { globalSharedObjects } from '../src/lib/storage/shared-store';
@@ -135,5 +136,41 @@ describe('in-memory size guard applies to every engine', () => {
     });
     await expect(processNodeJob(job, tsEngine, s3Storage)).rejects.toBeInstanceOf(PayloadTooLargeForMemoryError);
     expect(calls).toBe(0);
+  });
+
+  it('preserves lazy buffer property descriptors in dispatchEngine.convert without eager materialization', async () => {
+    const payload = Buffer.from('lazy-file-backed-output');
+    const getterSpy = vi.fn(() => payload);
+    const lazyResult = {
+      size: payload.byteLength,
+      mimeType: 'application/pdf',
+      filename: 'report.pdf',
+      engineUsed: 'native-soffice' as const,
+      filePath: '/tmp/easyconvert-lazy-output.pdf',
+    };
+    Object.defineProperty(lazyResult, 'buffer', {
+      get: getterSpy,
+      enumerable: true,
+      configurable: true,
+    });
+    const dispatchSpy = vi.spyOn(dispatchMod, 'dispatchConversion').mockResolvedValue(lazyResult as never);
+    try {
+      const converted = await dispatchEngine.convert(
+        { inputPath: '/tmp/input.docx' },
+        'docx',
+        'pdf',
+        {},
+        'report.docx'
+      );
+      expect(dispatchSpy).toHaveBeenCalledTimes(1);
+      expect(getterSpy).not.toHaveBeenCalled();
+      expect(converted.filePath).toBe('/tmp/easyconvert-lazy-output.pdf');
+      expect(converted.size).toBe(payload.byteLength);
+      expect(Object.getOwnPropertyDescriptor(converted, 'buffer')?.get).toBe(getterSpy);
+      expect(converted.buffer).toEqual(payload);
+      expect(getterSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      dispatchSpy.mockRestore();
+    }
   });
 });

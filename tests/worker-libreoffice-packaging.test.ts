@@ -58,6 +58,20 @@ describe('LibreOffice in the worker image', () => {
     expect(LICENSING).toMatch(/### 2\.4 LibreOffice \(MPL 2\.0\)[\s\S]*?26\.8/);
   });
 
+  it('installs the three permissive Office metric-compatible Debian font packages before fc-cache and documents their licences', () => {
+    const fcCacheIndex = RUNNER.indexOf('fc-cache -f -s');
+    expect(fcCacheIndex).toBeGreaterThan(0);
+    for (const pkg of ['fonts-crosextra-carlito', 'fonts-crosextra-caladea', 'fonts-liberation']) {
+      const match = new RegExp(`^\\s+${pkg} \\\\$`, 'm').exec(RUNNER);
+      expect(match, `${pkg} installed in runner stage`).not.toBeNull();
+      expect(match!.index).toBeLessThan(fcCacheIndex);
+      expect(LICENSING).toContain(pkg);
+    }
+    expect(LICENSING).toMatch(/fonts-crosextra-carlito[^\n]*SIL OFL-1\.1/);
+    expect(LICENSING).toMatch(/fonts-crosextra-caladea[^\n]*Apache-2\.0/);
+    expect(LICENSING).toMatch(/fonts-liberation[^\n]*SIL OFL-1\.1/);
+  });
+
   const buildPolicySample = (
     spec: ReturnType<typeof readDockerfileBackportsSpec>,
     overrides: Partial<Record<string, { amd64?: string[]; arm64?: string[]; candidate?: string }>> = {},

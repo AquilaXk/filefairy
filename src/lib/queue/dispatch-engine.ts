@@ -10,8 +10,7 @@ export const dispatchEngine: ConversionEnginePort = {
   name: 'dispatch-engine',
   async convert(input, sourceFormat, targetFormat, options, originalFilename): Promise<EngineResult> {
     const res = await dispatchConversion(input, sourceFormat, targetFormat, options, originalFilename);
-    return {
-      buffer: res.buffer,
+    const out: Omit<EngineResult, 'buffer'> = {
       size: res.size,
       mimeType: res.mimeType,
       filename: res.filename,
@@ -30,5 +29,18 @@ export const dispatchEngine: ConversionEnginePort = {
       sourceFrameCount: res.sourceFrameCount,
       frameUsed: res.frameUsed,
     };
+    // Preserve lazy `buffer` property descriptors so disk-backed outputs are not eagerly loaded into RAM.
+    const bufferDescriptor = Object.getOwnPropertyDescriptor(res, 'buffer');
+    if (bufferDescriptor) {
+      Object.defineProperty(out, 'buffer', bufferDescriptor);
+    } else {
+      Object.defineProperty(out, 'buffer', {
+        value: res.buffer,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    return out as EngineResult;
   },
 };

@@ -4,6 +4,7 @@ import { setFlagsFromString } from 'node:v8';
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
 import { readConfigVar } from '../config';
+import { getSanitizedEnvironment } from '../security/process-sandbox';
 import { EngineUnavailableError } from '../types';
 import { availableCpus, availableMemoryBytes } from '../workers/available-cpus';
 import { olderThanSource } from '../workers/compiled-worker';
@@ -182,6 +183,7 @@ function startWorker(entry: WorkerEntry, warmUp: boolean, images: boolean): Work
   const options = {
     resourceLimits: { maxOldGenerationSizeMb: THREAD_HEAP_LIMIT_MB, maxYoungGenerationSizeMb: THREAD_YOUNG_LIMIT_MB },
     workerData: { warmUp, images },
+    env: getSanitizedEnvironment(),
   };
   holdInitialOldSpace();
   let worker: Worker;

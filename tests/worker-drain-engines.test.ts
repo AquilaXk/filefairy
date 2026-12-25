@@ -3,6 +3,9 @@ import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { isWorkerRecycling, resetLocalLiveWorkersForTests } from '../src/lib/queue/worker-presence';
 import * as qpdfRunner from '../src/lib/conversions/pdf-postprocess/qpdf-runner';
 import * as pdfTextHost from '../src/lib/conversions/pdf-text-host';
+import * as ocrMod from '../src/lib/conversions/ocr';
+import * as ocrOnnxHelper from '../src/lib/conversions/ocr-onnx-helper';
+import * as ocrWorkerPool from '../src/lib/conversions/ocr-worker-pool';
 import { libreOfficePool } from '../src/worker/engines';
 import {
   drainWorker,
@@ -35,13 +38,19 @@ function spyOnEngines() {
 }
 
 describe('drainWorker', () => {
-  it('stops the LibreOffice pool, the qpdf runner and the PDF text threads', async () => {
+  it('stops the LibreOffice pool, the qpdf runner, the PDF text threads, and the OCR pool with ONNX helpers', async () => {
     const engines = spyOnEngines();
+    const ocrShutdownSpy = vi.spyOn(ocrMod, 'shutdownOcrWorkerPool');
+    const onnxHelperShutdownSpy = vi.spyOn(ocrOnnxHelper, 'shutdownOnnxOcrHelpers').mockImplementation(() => undefined);
+    const sharedPoolShutdownSpy = vi.spyOn(ocrWorkerPool, 'shutdownSharedOcrWorkerPool').mockResolvedValue(undefined);
     vi.spyOn(console, 'log').mockImplementation(() => {});
     await drainWorker('RECYCLE', 50);
     expect(engines.pool).toHaveBeenCalledTimes(1);
     expect(engines.runner).toHaveBeenCalledTimes(1);
     expect(engines.threads).toHaveBeenCalledTimes(1);
+    expect(ocrShutdownSpy).toHaveBeenCalledTimes(1);
+    expect(onnxHelperShutdownSpy).toHaveBeenCalledTimes(1);
+    expect(sharedPoolShutdownSpy).toHaveBeenCalledTimes(1);
     resetLocalLiveWorkersForTests();
   });
 

@@ -11,6 +11,7 @@ import {
   conversionQueue,
   resourceQueues,
   allConversionQueues,
+  getVersionedEngineQueue,
   attachJobLifecycleListeners,
   attachInputCleanupOnCompletion,
   defaultQueueOwnJobCounts,
@@ -54,7 +55,7 @@ import { assertSealingKeyConfigured } from '../lib/security/job-secret-seal';
 import { getFfmpegPath } from '../lib/conversions/media';
 import { enforceFfmpegMinimumVersion } from '../lib/conversions/media-process';
 import { findFfprobeBinary } from '../lib/conversions/media-ffprobe';
-import { shutdownSharedOcrWorkerPool } from '../lib/conversions/ocr-worker-pool';
+import { shutdownOcrWorkerPool } from '../lib/conversions/ocr';
 import { shutdownOnnxLayoutHelpers } from '../lib/conversions/ocr-layout-onnx-helper';
 import { startMetricsFromConfig } from '../lib/metrics/server';
 import { sampleQueues, type QueueSource } from '../lib/metrics/queue-sampler';
@@ -246,8 +247,8 @@ export function stopHeartbeat(filePath?: string): void {
 }
 
 /**
- * Parses WORKER_QUEUES environment variable (e.g. 'light,cpu') to determine subscribed queues.
- * Defaults to all queues (all resource queues + default conversion queue) for unified local DX.
+ * Parses WORKER_QUEUES environment variable (e.g. 'light,cpu,engine:libreoffice@25.2.3.2') to determine subscribed queues.
+ * Defaults to all standard queues (all resource queues + default conversion queue) for unified local DX.
  */
 export function resolveSubscribedQueues(): IQueueEngine<ConversionJobData, ConversionJobResult>[] {
   const envQueues = readConfigVar('WORKER_QUEUES')?.trim();
@@ -255,19 +256,25 @@ export function resolveSubscribedQueues(): IQueueEngine<ConversionJobData, Conve
     return allConversionQueues as IQueueEngine<ConversionJobData, ConversionJobResult>[];
   }
 
-  const tokens = envQueues.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+  const rawTokens = envQueues.split(',').map((t) => t.trim()).filter(Boolean);
   const selected: IQueueEngine<ConversionJobData, ConversionJobResult>[] = [];
+  const seenNames = new Set<string>();
+  const addQueue = (queue: IQueueEngine<ConversionJobData, ConversionJobResult> | null): void => {
+    if (!queue || seenNames.has(queue.name)) return;
+    seenNames.add(queue.name);
+    selected.push(queue);
+  };
 
-  for (const token of tokens) {
-    if (token === 'default' || token === 'easyconvert-jobs') {
-      selected.push(conversionQueue);
-    } else if (token in resourceQueues) {
-      selected.push(resourceQueues[token as ResourceClass]);
-    } else if (token.startsWith('easyconvert-jobs:')) {
-      const cls = token.replace('easyconvert-jobs:', '') as ResourceClass;
-      if (cls in resourceQueues) {
-        selected.push(resourceQueues[cls]);
-      }
+  for (const rawToken of rawTokens) {
+    const lower = rawToken.toLowerCase();
+    if (lower === 'default' || lower === 'easyconvert-jobs') {
+      addQueue(conversionQueue);
+    } else if (lower in resourceQueues) {
+      addQueue(resourceQueues[lower as ResourceClass]);
+    } else if (lower.startsWith('easyconvert-jobs:') && lower.slice('easyconvert-jobs:'.length) in resourceQueues) {
+      addQueue(resourceQueues[lower.slice('easyconvert-jobs:'.length) as ResourceClass]);
+    } else {
+      addQueue(getVersionedEngineQueue(rawToken));
     }
   }
 
@@ -479,7 +486,7 @@ export async function drainWorker(
   await flushPendingLifecycleListeners();
   await flushPendingCancellationListeners();
   await webhookDispatcher.close();
-  await shutdownSharedOcrWorkerPool();
+  await shutdownOcrWorkerPool();
   await shutdownEngines();
   stopWorkerSandboxSweep();
   stopWatchedSourcesPoller();

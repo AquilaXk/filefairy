@@ -1,8 +1,14 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
 import { NextRequest, NextResponse } from 'next/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DATA_URI_MAX_BYTES } from '../src/lib/api/file-size-limit';
+import { dispatchConversion } from '../src/lib/conversions/dispatch';
+import * as workerEngines from '../src/worker/engines';
 import {
   MIN_COMPRESS_BYTES,
   appendVaryHeader,
@@ -21,6 +27,8 @@ import {
   buildJsonConversionResponse,
   buildRawConversionResponse,
   compressConversionResponse,
+  createStreamedBinaryResponse,
+  isStreamedRawResponse,
   type ConversionAnswer,
 } from '../src/lib/api/v1/convert-response';
 import { InMemoryIdempotencyStore } from '../src/lib/api/idempotency';
@@ -578,6 +586,168 @@ describe('queue sync-wait poll & happy-path cleanup optimization', () => {
       expect(removeSpy).toHaveBeenCalledTimes(1);
     } finally {
       await worker.close();
+    }
+  });
+});
+
+describe('streaming large raw sync responses (> DATA_URI_MAX_BYTES)', () => {
+  it('streams buildRawConversionResponse through compressReadableStream without buffering and cleans up on EOF and cancel', async () => {
+    const line = 'col1,col2\n';
+    const payload = Buffer.from(line.repeat(Math.ceil((DATA_URI_MAX_BYTES + 1024) / line.length)), 'utf8');
+    expect(payload.byteLength).toBeGreaterThan(DATA_URI_MAX_BYTES);
+
+    // 1) Compressed streaming path (gzip) + EOF cleanup
+    let eofCleanups = 0;
+    const rawAns = buildRawConversionResponse({
+      conversionResult: {
+        buffer: Buffer.alloc(0),
+        mimeType: 'text/csv',
+        filename: 'large.csv',
+        size: payload.byteLength,
+        engineUsed: 'internal-fallback',
+        executionTimeMs: 5,
+      },
+      outFileName: 'large.csv',
+      durationMs: 5,
+      fileId: 'file_stream_eof',
+      downloadUrl: '/api/storage/file/large',
+      sourceFormat: 'xlsx',
+      targetFormat: 'csv',
+      rateLimitHeaders: {},
+      rawStream: Readable.from([payload]),
+      onRawStreamCleanup: () => {
+        eofCleanups += 1;
+      },
+    });
+    expect(isStreamedRawResponse(rawAns)).toBe(true);
+    const compressed = await compressConversionResponse(
+      rawAns,
+      new Request(`${BASE_URL}/api/v1/convert`, { method: 'POST', headers: { 'Accept-Encoding': 'gzip' } })
+    );
+    expect(compressed.headers.get('content-encoding')).toBe('gzip');
+    expect(compressed.headers.get('content-length')).toBeNull();
+    expect(compressed.headers.get('vary')).toContain('Accept-Encoding');
+    const body = Buffer.from(await compressed.arrayBuffer());
+    expect(zlib.gunzipSync(body).equals(payload)).toBe(true);
+    expect(eofCleanups).toBe(1);
+
+    // 2) Uncompressed streaming path + cleanup on stream cancel
+    let cancelCleanups = 0;
+    const tmpFile = path.join(os.tmpdir(), `stream-cancel-${crypto.randomBytes(6).toString('hex')}.bin`);
+    fs.writeFileSync(tmpFile, Buffer.alloc(DATA_URI_MAX_BYTES + 64, 0x41));
+    const streamed = createStreamedBinaryResponse({
+      source: fs.createReadStream(tmpFile),
+      size: DATA_URI_MAX_BYTES + 64,
+      headers: { 'Content-Type': 'application/octet-stream' },
+      onCleanup: async () => {
+        cancelCleanups += 1;
+        await fs.promises.rm(tmpFile, { force: true });
+      },
+    });
+    const reader = streamed.body!.getReader();
+    const firstChunk = await reader.read();
+    expect(firstChunk.done).toBe(false);
+    await reader.cancel('client-disconnect');
+    expect(cancelCleanups).toBe(1);
+    expect(fs.existsSync(tmpFile)).toBe(false);
+  });
+
+  it('preserves default Buffer materialization on dispatchConversion while keepFileBacked retains > DATA_URI_MAX_BYTES outputs on disk', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-keep-file-'));
+    const largeBytes = Buffer.alloc(DATA_URI_MAX_BYTES + 128, 0x25);
+    const makeLazyDiskResult = (fileName: string) => {
+      const filePath = path.join(dir, fileName);
+      fs.writeFileSync(filePath, largeBytes);
+      const getterSpy = vi.fn(() => fs.readFileSync(filePath));
+      const res = {
+        size: largeBytes.byteLength,
+        mimeType: 'application/octet-stream',
+        filename: fileName,
+        engineUsed: 'native-7z' as const,
+        filePath,
+      };
+      Object.defineProperty(res, 'buffer', { get: getterSpy, enumerable: true, configurable: true });
+      return { filePath, getterSpy, res };
+    };
+
+    try {
+      // 1) Opt-in keepFileBacked keeps large file on disk without invoking lazy getter
+      const kept = makeLazyDiskResult('kept.tar');
+      const spy = vi.spyOn(workerEngines, 'executeWorkerConversion').mockResolvedValueOnce(kept.res as never);
+      const keptResult = await dispatchConversion(
+        Buffer.from('dummy'),
+        'zip',
+        'tar',
+        { engine: 'easyconvert' },
+        'bundle.zip',
+        { keepFileBacked: true }
+      );
+      expect(keptResult.filePath).toBe(kept.filePath);
+      expect(kept.getterSpy).not.toHaveBeenCalled();
+      expect(fs.existsSync(kept.filePath)).toBe(true);
+      fs.rmSync(kept.filePath, { force: true });
+
+      // 2) Default dispatchConversion(Buffer, ...) still materializes into Buffer and removes temp file
+      const materialized = makeLazyDiskResult('materialized.tar');
+      spy.mockResolvedValueOnce(materialized.res as never);
+      const defaultResult = await dispatchConversion(
+        Buffer.from('dummy'),
+        'zip',
+        'tar',
+        { engine: 'easyconvert' },
+        'bundle.zip'
+      );
+      expect(defaultResult.filePath).toBeUndefined();
+      expect(Buffer.isBuffer(defaultResult.buffer)).toBe(true);
+      expect(defaultResult.buffer.byteLength).toBe(largeBytes.byteLength);
+      expect(fs.existsSync(materialized.filePath)).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('defers queue-only output buffer reads above DATA_URI_MAX_BYTES when deferOutputRead is above-data-uri', async () => {
+    vi.stubEnv('WEB_EXECUTION_MODE', 'queue-only');
+    vi.spyOn(workerPresence, 'hasLiveQueueWorker').mockResolvedValue(true);
+    const largeBytes = Buffer.alloc(DATA_URI_MAX_BYTES + 256, 0x62);
+    const outKey = `results/sync_large_${crypto.randomBytes(4).toString('hex')}.bin`;
+    await storeTestObject(outKey, largeBytes, 'application/octet-stream', 'large.bin');
+    const getObjectSpy = vi.spyOn(storageProvider, 'getObject');
+
+    const worker = new Worker<ConversionJobData, ConversionJobResult>(
+      [resourceQueues.light],
+      async (job) => ({
+        jobId: job.id,
+        status: 'completed',
+        resultKey: outKey,
+        downloadUrl: `/api/storage/file/${encodeURIComponent(outKey)}`,
+        filename: 'large.bin',
+        mimeType: 'application/octet-stream',
+        size: largeBytes.byteLength,
+        durationMs: 4,
+        engineUsed: 'internal-fallback',
+      }),
+      { concurrency: 1 }
+    );
+
+    try {
+      const result = await dispatchSyncRouteConversion({
+        inputBuffer: Buffer.from('hello world', 'utf8'),
+        sourceFormat: 'txt',
+        targetFormat: 'md',
+        options: {},
+        originalFilename: 'hello.txt',
+        userId: 'user_sync_large',
+        tier: 'paid',
+        deferOutputRead: 'above-data-uri',
+      });
+      expect(result.transientResultKey).toBe(outKey);
+      expect(result.buffer.byteLength).toBe(0);
+      expect(result.size).toBe(largeBytes.byteLength);
+      expect(getObjectSpy).not.toHaveBeenCalled();
+    } finally {
+      await worker.close();
+      await Promise.resolve(storageProvider.deleteObject(outKey)).catch(() => undefined);
     }
   });
 });

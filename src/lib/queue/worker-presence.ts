@@ -2,6 +2,7 @@ import os from 'node:os';
 import { redisKeyStore } from '../api-keys/redis-key-store';
 import { readConfigVar } from '../config';
 import { ENGINE_IDS, ENGINE_NAMES, isEngineId, type EngineId } from '../conversions/engine-ids';
+import { isVersionedEngineQueueName } from './resource-class';
 import { isClusterRedis } from '../redis/cluster-ops';
 import { QueueUnavailableError } from '../types';
 
@@ -302,6 +303,90 @@ export async function publishLiveWorkerEngines(
   }
 }
 
+function compareWorkerEngineVersions(first: string, second: string): number {
+  const parts = (version: string): number[] =>
+    version
+      .split(/[^0-9]+/)
+      .filter((part) => part !== '')
+      .slice(0, 4)
+      .map(Number);
+  const left = parts(first);
+  const right = parts(second);
+  for (let index = 0; index < Math.max(left.length, right.length); index++) {
+    const delta = (left[index] ?? 0) - (right[index] ?? 0);
+    if (delta !== 0) return delta;
+  }
+  return first.localeCompare(second);
+}
+
+interface EngineVersionAccumulator {
+  sawVersionsArray: boolean;
+  byVersion: Map<string, { version: string; isDefault: boolean }>;
+}
+
+function collectEntryVersions(
+  acc: EngineVersionAccumulator,
+  entry: StoredWorkerEngines['engines'][number]
+): void {
+  const recordVersion = (version: string, isDefault: boolean): void => {
+    const existing = acc.byVersion.get(version);
+    if (existing) {
+      if (isDefault) existing.isDefault = true;
+      return;
+    }
+    if (acc.byVersion.size < MAX_ENGINE_VERSIONS) {
+      acc.byVersion.set(version, { version, isDefault });
+    }
+  };
+  if (entry.versions !== undefined && entry.versions.length > 0) {
+    acc.sawVersionsArray = true;
+    for (const v of entry.versions) {
+      recordVersion(v.version, v.default);
+    }
+  } else if (entry.version !== undefined) {
+    recordVersion(entry.version, true);
+  }
+}
+
+function mergeLiveWorkerSnapshots(
+  snapshots: ReadonlyArray<readonly [workerId: string, snapshot: StoredWorkerEngines]>
+): Map<EngineId, WorkerEngineEntry> {
+  const merged = new Map<EngineId, WorkerEngineEntry>();
+  const accumulators = new Map<EngineId, EngineVersionAccumulator>();
+  for (const id of ENGINE_IDS) {
+    merged.set(id, { id, name: ENGINE_NAMES[id], installed: false });
+  }
+  for (const [, snapshot] of snapshots) {
+    for (const entry of snapshot.engines) {
+      const current = merged.get(entry.id);
+      if (!current || !entry.installed) continue;
+      current.installed = true;
+      let acc = accumulators.get(entry.id);
+      if (!acc) {
+        acc = { sawVersionsArray: false, byVersion: new Map() };
+        accumulators.set(entry.id, acc);
+      }
+      collectEntryVersions(acc, entry);
+    }
+  }
+  for (const [id, acc] of accumulators.entries()) {
+    const current = merged.get(id);
+    if (!current || acc.byVersion.size === 0) continue;
+    const ordered = [...acc.byVersion.values()].sort((a, b) => compareWorkerEngineVersions(b.version, a.version));
+    const latestVersion = ordered[0].version;
+    const defaultVersion = (ordered.find((item) => item.isDefault) ?? ordered[0]).version;
+    current.version = defaultVersion;
+    if (acc.sawVersionsArray || ordered.length > 1) {
+      current.versions = ordered.map((item) => ({
+        version: item.version,
+        default: item.version === defaultVersion,
+        latest: item.version === latestVersion,
+      }));
+    }
+  }
+  return merged;
+}
+
 export async function getLiveWorkerEngines(now: number = Date.now()): Promise<Map<EngineId, WorkerEngineEntry> | null> {
   const staleMs = workerStaleWindowMs();
   const minUpdatedAt = now - staleMs;
@@ -350,25 +435,7 @@ export async function getLiveWorkerEngines(now: number = Date.now()): Promise<Ma
     return null;
   }
 
-  const merged = new Map<EngineId, WorkerEngineEntry>();
-  for (const id of ENGINE_IDS) {
-    merged.set(id, { id, name: ENGINE_NAMES[id], installed: false });
-  }
-  for (const [, snapshot] of snapshots) {
-    for (const entry of snapshot.engines) {
-      const current = merged.get(entry.id);
-      if (!current) continue;
-      if (entry.installed) {
-        current.installed = true;
-        if (current.version === undefined && entry.version !== undefined) {
-          current.version = entry.version;
-        }
-        if (current.versions === undefined && entry.versions !== undefined) {
-          current.versions = entry.versions.map((version) => ({ ...version }));
-        }
-      }
-    }
-  }
+  const merged = mergeLiveWorkerSnapshots(snapshots);
   liveWorkerEnginesCache = {
     redis,
     key,
@@ -621,9 +688,12 @@ export async function hasLiveQueueWorker(now: number = Date.now(), queueName?: s
 }
 
 function hasLocalLiveWorkerForQueue(queueName: string): boolean {
+  const versioned = isVersionedEngineQueueName(queueName);
   for (const workerId of localLiveWorkers) {
     const subscribed = localLiveWorkerQueues.get(workerId);
-    if (subscribed === undefined || subscribed === '*' || subscribed.has(queueName)) {
+    if (versioned) {
+      if (subscribed instanceof Set && subscribed.has(queueName)) return true;
+    } else if (subscribed === undefined || subscribed === '*' || subscribed.has(queueName)) {
       return true;
     }
   }
@@ -633,17 +703,19 @@ function hasLocalLiveWorkerForQueue(queueName: string): boolean {
 /**
  * Checks whether at least one live worker is subscribed to `queueName`, preventing split-profile
  * deployments (e.g. `--profile split` without `--profile gpu`) from enqueuing work into a queue
- * with zero consumers.
+ * with zero consumers. Versioned engine queues (`easyconvert-jobs:engine:<id>@<ver>`) only match
+ * workers that explicitly advertise that exact queue name.
  */
 export async function hasLiveQueueWorkerForQueue(queueName: string, now: number = Date.now()): Promise<boolean> {
   return hasLiveQueueWorker(now, queueName);
 }
 
 async function hasLiveQueueWorkerForQueueInternal(queueName: string, now: number): Promise<boolean> {
+  const versioned = isVersionedEngineQueueName(queueName);
   if (hasLocalLiveWorkerForQueue(queueName)) {
     return true;
   }
-  if (localLiveWorkers.size === 0 && readConfigVar('EASYCONVERT_WORKER_ENABLED')) {
+  if (!versioned && localLiveWorkers.size === 0 && readConfigVar('EASYCONVERT_WORKER_ENABLED')) {
     return true;
   }
   const redis = redisKeyStore.getRedisClient();
@@ -671,7 +743,7 @@ async function hasLiveQueueWorkerForQueueInternal(queueName: string, now: number
     const hasZrangeByScore = typeof (redis as { zrangebyscore?: unknown }).zrangebyscore === 'function';
     const hasHgetall = typeof (redis as { hgetall?: unknown }).hgetall === 'function';
     if (!hasZrangeByScore || !hasHgetall) {
-      return await hasLiveQueueWorker(now);
+      return versioned ? false : await hasLiveQueueWorker(now);
     }
     const [liveIds, rawQueues] = await Promise.all([
       (redis as { zrangebyscore: (k: string, min: string, max: string) => Promise<string[]> }).zrangebyscore(
@@ -693,12 +765,13 @@ async function hasLiveQueueWorkerForQueueInternal(queueName: string, now: number
     let live = false;
     for (const workerId of liveIds) {
       if (!(workerId in queueMap)) {
+        if (versioned) continue;
         // Rolling-upgrade compatibility: a worker running an older build that only writes workers:live serves all queues.
         live = true;
         break;
       }
       const parsed = parseStoredWorkerQueues(queueMap[workerId], minScore);
-      if (parsed && (parsed.queues === '*' || parsed.queues.includes(queueName))) {
+      if (parsed && ((!versioned && parsed.queues === '*') || (parsed.queues !== '*' && parsed.queues.includes(queueName)))) {
         live = true;
         break;
       }
