@@ -1,6 +1,7 @@
 import {
   PDFDocument,
   concatTransformationMatrix,
+  degrees,
   drawObject,
   popGraphicsState,
   pushGraphicsState,
@@ -126,6 +127,13 @@ export async function createLosslessSandwichPdfFromImages(
       const scaleY = pageHeight / (entry.ocrResult.imageHeight || imgHeight);
       const placed = injectInvisibleTextLayer(page, entry.ocrResult, scaleX, scaleY);
       if (options.ocrDeskew === true) levelPageToText(page, placed);
+      const appliedRotation = entry.ocrResult.orientation?.rotationApplied;
+      if (
+        options.ocrDetectOrientation === true &&
+        (appliedRotation === 90 || appliedRotation === 180 || appliedRotation === 270)
+      ) {
+        page.setRotation(degrees(appliedRotation));
+      }
     }
   }
 

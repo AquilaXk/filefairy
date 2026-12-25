@@ -23,6 +23,7 @@ import {
   countTextRows,
   isDarkBackgroundGray,
 } from '../src/lib/conversions/ocr-config';
+import { readDeclaredDpi } from '../src/lib/conversions/ocr-dpi';
 import {
   OCR_MAX_UPSCALE,
   OCR_PREPROCESS_MAX_CONCURRENCY,
@@ -804,5 +805,60 @@ describe('preprocessOcrImage', () => {
     const unbinarized = await preprocessOcrImage(darkPng, { rescale: false, deskew: true, binarize: false });
     const unbinGray = await grayPixels(unbinarized.image);
     expect(unbinGray.data[0]).toBeGreaterThan(200);
+  });
+
+  it('reads declared DPI from TIFF headers and WebP EXIF chunks while failing closed on malformed inputs', () => {
+    const buildTiff = (little: boolean, numerator: number, denominator: number, unit: number): Buffer => {
+      const u16 = (v: number) => {
+        const b = Buffer.alloc(2);
+        if (little) b.writeUInt16LE(v);
+        else b.writeUInt16BE(v);
+        return b;
+      };
+      const u32 = (v: number) => {
+        const b = Buffer.alloc(4);
+        if (little) b.writeUInt32LE(v);
+        else b.writeUInt32BE(v);
+        return b;
+      };
+      const directoryAt = 8;
+      const entryCount = 2;
+      const valueAt = directoryAt + 2 + entryCount * 12 + 4;
+      return Buffer.concat([
+        Buffer.from(little ? 'II' : 'MM', 'ascii'),
+        u16(42),
+        u32(directoryAt),
+        u16(entryCount),
+        u16(0x011a), u16(5), u32(1), u32(valueAt),
+        u16(0x0128), u16(3), u32(1), Buffer.concat([u16(unit), Buffer.alloc(2)]),
+        u32(0),
+        u32(numerator), u32(denominator),
+      ]);
+    };
+    const buildWebp = (exifPayload: Buffer): Buffer => {
+      const vp8x = Buffer.alloc(10);
+      const chunk = (fourcc: string, payload: Buffer): Buffer => {
+        const size = Buffer.alloc(4);
+        size.writeUInt32LE(payload.length);
+        const pad = payload.length % 2 === 1 ? Buffer.alloc(1) : Buffer.alloc(0);
+        return Buffer.concat([Buffer.from(fourcc, 'ascii'), size, payload, pad]);
+      };
+      const body = Buffer.concat([Buffer.from('WEBP', 'ascii'), chunk('VP8X', vp8x), chunk('EXIF', exifPayload)]);
+      const riffSize = Buffer.alloc(4);
+      riffSize.writeUInt32LE(body.length);
+      return Buffer.concat([Buffer.from('RIFF', 'ascii'), riffSize, body]);
+    };
+
+    const tiffLe300 = buildTiff(true, 300, 1, 2);
+    const tiffBe200 = buildTiff(false, 400, 2, 2);
+    const tiffCm = buildTiff(true, 118, 1, 3);
+    expect(readDeclaredDpi(tiffLe300)).toBe(300);
+    expect(readDeclaredDpi(tiffBe200)).toBe(200);
+    expect(readDeclaredDpi(tiffCm)).toBeCloseTo(299.7, 1);
+
+    expect(readDeclaredDpi(buildWebp(tiffLe300))).toBe(300);
+    expect(readDeclaredDpi(buildWebp(Buffer.concat([Buffer.from('Exif\0\0', 'binary'), tiffBe200])))).toBe(200);
+    // Truncated RIFF/WEBP chunk must fail closed to null.
+    expect(readDeclaredDpi(Buffer.from('RIFF\xff\x00\x00\x00WEBPEXIF\xff\xff\x00\x00', 'binary'))).toBeNull();
   });
 });

@@ -13,7 +13,11 @@ import { locateLanguageData } from '../src/lib/conversions/ocr-language-data';
 import * as onnxHelper from '../src/lib/conversions/ocr-onnx-helper';
 import { onnxOcrUnavailableReason } from '../src/lib/conversions/ocr-onnx-helper';
 import { createLosslessSandwichPdfFromImage, type OcrLineBlock } from '../src/lib/conversions/ocr-pdf-combiner';
-import { createLosslessSandwichPdfFromPdf, filterRedoOcrPages } from '../src/lib/conversions/ocr-pdf-sandwich';
+import {
+  createLosslessSandwichPdfFromImages,
+  createLosslessSandwichPdfFromPdf,
+  filterRedoOcrPages,
+} from '../src/lib/conversions/ocr-pdf-sandwich';
 import { preprocessOcrImage } from '../src/lib/conversions/ocr-preprocess';
 import {
   detectBorderlessTablesFromLines,
@@ -420,6 +424,41 @@ describe('Prior invisible OCR (3 Tr) layer stripping and ocrMode=redo (ocr-strip
     const pdfBytes = Buffer.from(await doc.save());
     const kept = await filterRedoOcrPages(pdfBytes, [1, 2, 3]);
     expect(kept).toEqual([2, 3]);
+  });
+
+  it('applies lossless /Rotate in createLosslessSandwichPdfFromImages when ocrDetectOrientation is true', async () => {
+    const pageImg = await sharp({ create: { width: 200, height: 100, channels: 3, background: '#ffffff' } }).png().toBuffer();
+    const rotatedOcr = {
+      text: 'Rotated Page',
+      confidence: 0.95,
+      wordCount: 2,
+      lines: ['Rotated Page'],
+      imageWidth: 200,
+      imageHeight: 100,
+      orientation: { status: 'applied' as const, rotationApplied: 90 as const, confidence: 8.5, suggestedRotation: 90 as const },
+      lineBlocks: [
+        {
+          text: 'Rotated Page',
+          bbox: { x: 10, y: 10, width: 120, height: 24 },
+          words: [{ text: 'Rotated', bbox: { x: 10, y: 10, width: 60, height: 24 }, confidence: 0.95 }],
+        },
+      ],
+    };
+    const withRotate = await createLosslessSandwichPdfFromImages(
+      [{ image: pageImg, ocrResult: rotatedOcr }],
+      { ocrDetectOrientation: true },
+      'rotated'
+    );
+    const loadedWithRotate = await PDFDocument.load(withRotate);
+    expect(loadedWithRotate.getPage(0).getRotation().angle).toBe(90);
+
+    const withoutRotate = await createLosslessSandwichPdfFromImages(
+      [{ image: pageImg, ocrResult: rotatedOcr }],
+      {},
+      'unrotated'
+    );
+    const loadedWithoutRotate = await PDFDocument.load(withoutRotate);
+    expect(loadedWithoutRotate.getPage(0).getRotation().angle).toBe(0);
   });
 });
 
