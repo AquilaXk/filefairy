@@ -817,6 +817,63 @@ public final class FileFairyClient {
         return jsonRequest("GET", path.toString(), null, null, timeout);
     }
 
+    /** Returns the account's credits, window limits, and recent charges (`GET /api/keys/usage`). */
+    public Map<String, Object> getUsage() {
+        return jsonRequest("GET", "/api/keys/usage", null, null, timeout);
+    }
+
+    /** Lists failed webhook deliveries from the account's dead-letter queue (`GET /api/webhooks/dlq`). */
+    public Map<String, Object> listDlqEntries() {
+        return listDlqEntries(null, null);
+    }
+
+    /** Lists failed webhook deliveries from the dead-letter queue with optional pagination (`GET /api/webhooks/dlq`). */
+    public Map<String, Object> listDlqEntries(Integer limit, Integer offset) {
+        if (limit != null && limit < 1) {
+            throw new IllegalArgumentException("Invalid DLQ limit: " + limit);
+        }
+        if (offset != null && offset < 0) {
+            throw new IllegalArgumentException("Invalid DLQ offset: " + offset);
+        }
+        StringBuilder path = new StringBuilder("/api/webhooks/dlq");
+        StringBuilder q = new StringBuilder();
+        if (limit != null) appendQuery(q, "limit", limit.toString());
+        if (offset != null) appendQuery(q, "offset", offset.toString());
+        if (q.length() > 0) {
+            path.append('?').append(q);
+        }
+        return jsonRequest("GET", path.toString(), null, null, timeout);
+    }
+
+    /** Returns one dead-lettered webhook entry and its delivery attempts (`GET /api/webhooks/dlq/{id}`). */
+    public Map<String, Object> getDlqEntry(String id) {
+        if (id == null || id.trim().isEmpty()) {
+            throw new IllegalArgumentException("DLQ entry ID is required");
+        }
+        return jsonRequest("GET", "/api/webhooks/dlq/" + FileFairyCrypto.encodePathSegment(id), null, null, timeout);
+    }
+
+    /** Replays one dead-lettered webhook with a fresh signature (`POST /api/webhooks/dlq/{id}/replay`). */
+    public Map<String, Object> replayDlqEntry(String id) {
+        if (id == null || id.trim().isEmpty()) {
+            throw new IllegalArgumentException("DLQ entry ID is required");
+        }
+        return jsonRequest("POST", "/api/webhooks/dlq/" + FileFairyCrypto.encodePathSegment(id) + "/replay", null, null, timeout);
+    }
+
+    /** Deletes one dead-lettered webhook entry (`DELETE /api/webhooks/dlq/{id}`). */
+    public void deleteDlqEntry(String id) {
+        if (id == null || id.trim().isEmpty()) {
+            throw new IllegalArgumentException("DLQ entry ID is required");
+        }
+        deleteRequest("/api/webhooks/dlq/" + FileFairyCrypto.encodePathSegment(id));
+    }
+
+    /** Purges every dead-lettered webhook entry of the account (`DELETE /api/webhooks/dlq`). */
+    public Map<String, Object> clearDlq() {
+        return jsonRequest("DELETE", "/api/webhooks/dlq", null, null, timeout);
+    }
+
     public long getTusUploadOffset(String uploadId) {
         HttpRequest req = newAuthorizedRequest("/api/v1/uploads/" + FileFairyCrypto.encodePathSegment(uploadId), timeout)
                 .header("Tus-Resumable", "1.0.0")

@@ -340,6 +340,37 @@ function createApiRouter(rec: StubRecorder, getForeignOrigin: () => string): htt
         return sendJson(res, 200, { pairs: [{ source: url.searchParams.get('source'), target: url.searchParams.get('target') }] });
       }
 
+      if (method === 'GET' && url.pathname === '/api/keys/usage') {
+        return sendJson(res, 200, { creditsRemaining: 420, plan: 'pro', windowLimit: 1000 });
+      }
+
+      if (method === 'GET' && url.pathname === '/api/webhooks/dlq') {
+        return sendJson(res, 200, {
+          entries: [{ id: 'dlq_1', event: 'job.completed' }],
+          total: 1,
+          limit: url.searchParams.get('limit'),
+          offset: url.searchParams.get('offset'),
+        });
+      }
+
+      if (method === 'GET' && url.pathname === '/api/webhooks/dlq/dlq_1') {
+        return sendJson(res, 200, { entry: { id: 'dlq_1', attempts: 3 } });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/webhooks/dlq/dlq_1/replay') {
+        return sendJson(res, 200, { replayed: true, id: 'dlq_1' });
+      }
+
+      if (method === 'DELETE' && url.pathname === '/api/webhooks/dlq/dlq_1') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if (method === 'DELETE' && url.pathname === '/api/webhooks/dlq') {
+        return sendJson(res, 200, { deleted: 2 });
+      }
+
       if (method === 'GET' && url.pathname === '/api/v1/jobs/rate_limited') {
         return sendJson(res, 429, {
           type: 'https://convert.aquilaxk.site/api-docs/errors#rate-limited',
@@ -403,7 +434,9 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
   });
 
   it('ships valid manifests, READMEs, Apache-2.0 licenses, zero external dependencies, and full method parity across all 5 languages', () => {
-    expect(fs.readFileSync(path.join(SDK_ROOT, 'README.md'), 'utf8')).toContain('sdk/go');
+    const sdkReadme = fs.readFileSync(path.join(SDK_ROOT, 'README.md'), 'utf8');
+    expect(sdkReadme).toContain('sdk/go');
+    expect(sdkReadme).toContain('all 8 SDKs and the CLI');
 
     // Go
     const goMod = fs.readFileSync(path.join(SDK_ROOT, 'go', 'go.mod'), 'utf8');
@@ -428,6 +461,8 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
       'func (c *Client) ListSignedURLs(', 'func (c *Client) CreateSignedURL(', 'func (c *Client) DeleteSignedURL(',
       'func (c *Client) ListSandboxHashes(', 'func (c *Client) RegisterSandboxHash(', 'func (c *Client) DeleteSandboxHash(',
       'func (c *Client) ListOCRLanguages(', 'func (c *Client) ListFormats(',
+      'func (c *Client) GetUsage(', 'func (c *Client) ListDLQEntries(', 'func (c *Client) GetDLQEntry(',
+      'func (c *Client) ReplayDLQEntry(', 'func (c *Client) DeleteDLQEntry(', 'func (c *Client) ClearDLQ(',
       'func SignURL(', 'func VerifyWebhookSignature(', 'hmac.Equal', 'MaxMultipartParts',
     ]) {
       expect(goClient, `Go SDK missing ${sym}`).toContain(sym);
@@ -455,6 +490,8 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
       'function listSignedUrls(', 'function createSignedUrl(', 'function deleteSignedUrl(',
       'function listSandboxHashes(', 'function registerSandboxHash(', 'function deleteSandboxHash(',
       'function listOcrLanguages(', 'function listFormats(',
+      'function getUsage(', 'function listDlqEntries(', 'function getDlqEntry(',
+      'function replayDlqEntry(', 'function deleteDlqEntry(', 'function clearDlq(',
       'function signUrl(', 'function verifyWebhookSignature(', 'hash_equals(', 'MAX_MULTIPART_PARTS',
     ]) {
       expect(phpClient, `PHP SDK missing ${sym}`).toContain(sym);
@@ -465,6 +502,12 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
     expect(pom).toContain('<artifactId>filefairy-sdk</artifactId>');
     expect(pom).toContain('Apache License, Version 2.0');
     expect(pom).not.toContain('<dependencies>');
+    const javaClient = fs.readFileSync(path.join(SDK_ROOT, 'java', 'src', 'main', 'java', 'io', 'filefairy', 'sdk', 'FileFairyClient.java'), 'utf8');
+    for (const sym of [
+      'getUsage(', 'listDlqEntries(', 'getDlqEntry(', 'replayDlqEntry(', 'deleteDlqEntry(', 'clearDlq(',
+    ]) {
+      expect(javaClient, `Java SDK missing ${sym}`).toContain(sym);
+    }
 
     // Ruby
     const gemspec = fs.readFileSync(path.join(SDK_ROOT, 'ruby', 'filefairy-sdk.gemspec'), 'utf8');
@@ -472,6 +515,13 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
     expect(gemspec).toContain('spec.license = "Apache-2.0"');
     expect(gemspec).not.toContain('add_dependency');
     expect(gemspec).not.toContain('add_runtime_dependency');
+    const rubyClient = fs.readFileSync(path.join(SDK_ROOT, 'ruby', 'lib', 'filefairy', 'client.rb'), 'utf8');
+    for (const sym of [
+      'def get_usage', 'def list_dlq_entries(', 'def get_dlq_entry(',
+      'def replay_dlq_entry(', 'def delete_dlq_entry(', 'def clear_dlq',
+    ]) {
+      expect(rubyClient, `Ruby SDK missing ${sym}`).toContain(sym);
+    }
 
     // .NET
     const csproj = fs.readFileSync(path.join(SDK_ROOT, 'dotnet', 'FileFairy.Sdk.csproj'), 'utf8');
@@ -491,7 +541,9 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
       'UpdateWatchedSourceAsync(', 'DeleteWatchedSourceAsync(', 'PollWatchedSourceAsync(',
       'ListSignedUrlsAsync(', 'CreateSignedUrlAsync(', 'DeleteSignedUrlAsync(',
       'ListSandboxHashesAsync(', 'RegisterSandboxHashAsync(', 'DeleteSandboxHashAsync(',
-      'ListOcrLanguagesAsync(', 'ListFormatsAsync(', 'SignUrl(', 'VerifyWebhookSignature(',
+      'ListOcrLanguagesAsync(', 'ListFormatsAsync(', 'GetUsageAsync(',
+      'ListDlqEntriesAsync(', 'GetDlqEntryAsync(', 'ReplayDlqEntryAsync(', 'DeleteDlqEntryAsync(', 'ClearDlqAsync(',
+      'SignUrl(', 'VerifyWebhookSignature(',
       'CryptographicOperations.FixedTimeEquals', 'MaxMultipartParts',
     ]) {
       expect(csCode, `.NET SDK missing ${sym}`).toContain(sym);
@@ -637,6 +689,19 @@ public final class JavaSdkDriver {
         Map<String, Object> ocr = client.listOcrLanguages();
         Map<String, Object> formats = client.listFormats("png", "webp");
 
+        Map<String, Object> usage = client.getUsage();
+        Map<String, Object> dlqList = client.listDlqEntries(10, 5);
+        boolean dlqBadLimitRejected = false;
+        try { client.listDlqEntries(0, null); } catch (IllegalArgumentException e) { dlqBadLimitRejected = true; }
+        boolean dlqBadOffsetRejected = false;
+        try { client.listDlqEntries(null, -1); } catch (IllegalArgumentException e) { dlqBadOffsetRejected = true; }
+        Map<String, Object> dlqEntry = client.getDlqEntry("dlq_1");
+        Map<String, Object> dlqReplay = client.replayDlqEntry("dlq_1");
+        client.deleteDlqEntry("dlq_1");
+        boolean dlqBlankIdRejected = false;
+        try { client.deleteDlqEntry("  "); } catch (IllegalArgumentException e) { dlqBlankIdRejected = true; }
+        Map<String, Object> dlqClear = client.clearDlq();
+
         int err429Status = 0;
         String err429Detail = "";
         try { client.getJob("rate_limited"); } catch (FileFairyApiException e) {
@@ -706,6 +771,15 @@ public final class JavaSdkDriver {
         summary.put("polled", polled.get("polled"));
         summary.put("ocrCount", ((List<?>) ocr.get("languages")).size());
         summary.put("formatsCount", ((List<?>) formats.get("pairs")).size());
+        summary.put("usagePlan", usage.get("plan"));
+        summary.put("dlqListLimit", dlqList.get("limit"));
+        summary.put("dlqListOffset", dlqList.get("offset"));
+        summary.put("dlqBadLimitRejected", dlqBadLimitRejected);
+        summary.put("dlqBadOffsetRejected", dlqBadOffsetRejected);
+        summary.put("dlqEntryPresent", dlqEntry.get("entry") != null);
+        summary.put("dlqReplayed", dlqReplay.get("replayed"));
+        summary.put("dlqBlankIdRejected", dlqBlankIdRejected);
+        summary.put("dlqCleared", dlqClear.get("deleted"));
         summary.put("err429Status", err429Status);
         summary.put("err429Detail", err429Detail);
         summary.put("signedWithExp", signedWithExp.getUrl());
@@ -785,6 +859,15 @@ public final class JavaSdkDriver {
           polled: true,
           ocrCount: 2,
           formatsCount: 1,
+          usagePlan: 'pro',
+          dlqListLimit: '10',
+          dlqListOffset: '5',
+          dlqBadLimitRejected: true,
+          dlqBadOffsetRejected: true,
+          dlqEntryPresent: true,
+          dlqReplayed: true,
+          dlqBlankIdRejected: true,
+          dlqCleared: 2,
           err429Status: 429,
           err429Detail: 'Rate limit exceeded',
           badExpRejected: true,
@@ -970,6 +1053,31 @@ client.delete_sandbox_hash("d41d8cd98f00b204e9800998ecf8427e")
 ocr = client.list_ocr_languages
 formats = client.list_formats(source: "png", target: "webp")
 
+usage = client.get_usage
+dlq_list = client.list_dlq_entries(limit: 10, offset: 5)
+dlq_bad_limit_rejected = begin
+  client.list_dlq_entries(limit: 0)
+  false
+rescue ArgumentError
+  true
+end
+dlq_bad_offset_rejected = begin
+  client.list_dlq_entries(offset: -1)
+  false
+rescue ArgumentError
+  true
+end
+dlq_entry = client.get_dlq_entry("dlq_1")
+dlq_replay = client.replay_dlq_entry("dlq_1")
+client.delete_dlq_entry("dlq_1")
+dlq_blank_id_rejected = begin
+  client.delete_dlq_entry("  ")
+  false
+rescue ArgumentError
+  true
+end
+dlq_clear = client.clear_dlq
+
 err_429 = nil
 begin
   client.get_job("rate_limited")
@@ -1032,6 +1140,15 @@ puts JSON.generate({
   polled: polled["polled"],
   ocrCount: ocr["languages"].length,
   formatsCount: formats["pairs"].length,
+  usagePlan: usage["plan"],
+  dlqListLimit: dlq_list["limit"],
+  dlqListOffset: dlq_list["offset"],
+  dlqBadLimitRejected: dlq_bad_limit_rejected,
+  dlqBadOffsetRejected: dlq_bad_offset_rejected,
+  dlqEntryPresent: !dlq_entry["entry"].nil?,
+  dlqReplayed: dlq_replay["replayed"],
+  dlqBlankIdRejected: dlq_blank_id_rejected,
+  dlqCleared: dlq_clear["deleted"],
   err429: err_429,
   signedWithExp: signed_with_exp["url"],
   signedNoExp: signed_no_exp["url"],
@@ -1097,6 +1214,15 @@ puts JSON.generate({
         polled: true,
         ocrCount: 2,
         formatsCount: 1,
+        usagePlan: 'pro',
+        dlqListLimit: '10',
+        dlqListOffset: '5',
+        dlqBadLimitRejected: true,
+        dlqBadOffsetRejected: true,
+        dlqEntryPresent: true,
+        dlqReplayed: true,
+        dlqBlankIdRejected: true,
+        dlqCleared: 2,
         err429: [429, 'Rate limit exceeded'],
         badExpRejected: true,
         whStdOk: true,
@@ -1149,6 +1275,7 @@ puts JSON.generate({
       expect(stdout).toMatch(/--- PASS: TestSignURLAndVerifyWebhookSignature/);
       expect(stdout).toMatch(/--- PASS: TestUploadsAndBounds/);
       expect(stdout).toMatch(/--- PASS: TestSecurityAndEdgeCaseRegressions/);
+      expect(stdout).toMatch(/--- PASS: TestUsageAndWebhookDLQ/);
       expect(stdout).toMatch(/\bok\s+github\.com\/AquilaXk\/filefairy\/sdk\/go\b/);
     }, 60_000);
   });
@@ -1186,6 +1313,12 @@ $streamed = '';
 $client->downloadStream($argv[3] . '/stream.bin', static function (string $c) use (&$streamed): void { $streamed .= $c; });
 $tus = $client->uploadTus('123456789', '한글.pdf', 'application/pdf', 4);
 $mp = $client->uploadMultipart('AAAABBBBCC', 'large.bin', null, 4);
+$usage = $client->getUsage();
+$dlqList = $client->listDlqEntries(10, 5);
+$dlqEntry = $client->getDlqEntry('dlq_1');
+$dlqReplay = $client->replayDlqEntry('dlq_1');
+$client->deleteDlqEntry('dlq_1');
+$dlqClear = $client->clearDlq();
 $signed = FileFairy\\FileFairyClient::signUrl(
   baseId: 'su_php_live',
   secret: 'php-secret-xyz',
@@ -1201,6 +1334,12 @@ echo json_encode([
   'streamed' => $streamed,
   'tusKey' => $tus['storageKey'] ?? null,
   'mpKey' => $mp['storageKey'],
+  'usagePlan' => $usage['plan'] ?? null,
+  'dlqListLimit' => $dlqList['limit'] ?? null,
+  'dlqListOffset' => $dlqList['offset'] ?? null,
+  'dlqEntryPresent' => isset($dlqEntry['entry']),
+  'dlqReplayed' => $dlqReplay['replayed'] ?? null,
+  'dlqCleared' => $dlqClear['deleted'] ?? null,
   'signedUrl' => $signed['url'],
 ], JSON_THROW_ON_ERROR);
 `;
@@ -1213,6 +1352,12 @@ echo json_encode([
         streamed: 'FOREIGN-ORIGIN-DATA',
         tusKey: 'uploads/tus_ok/doc.pdf',
         mpKey: 'uploads/mp_ok_1/final.bin',
+        usagePlan: 'pro',
+        dlqListLimit: '10',
+        dlqListOffset: '5',
+        dlqEntryPresent: true,
+        dlqReplayed: true,
+        dlqCleared: 2,
       });
       expect(rec.uploadedConvertBodies[0]).toContain('filename="한글.csv"');
       expect(rec.sameOriginDownloadAuths).toEqual([`Bearer ${API_KEY}`]);
@@ -1292,6 +1437,18 @@ var tusBadRejected = false;
 try { await client.UploadTusAsync(Encoding.UTF8.GetBytes("1234"), "bad-offset.bin", null, 2); } catch (InvalidOperationException) { tusBadRejected = true; }
 var mp = await client.UploadMultipartAsync(Encoding.UTF8.GetBytes("AAAABBBBCC"), "large.bin", null, 4);
 var mpLarge = await client.UploadMultipartAsync(Encoding.UTF8.GetBytes("ABCD"), "large-partsize.bin", null, 4);
+var usage = await client.GetUsageAsync();
+var dlqList = await client.ListDlqEntriesAsync(limit: 10, offset: 5);
+var dlqBadLimit = false;
+try { await client.ListDlqEntriesAsync(limit: 0); } catch (ArgumentOutOfRangeException) { dlqBadLimit = true; }
+var dlqBadOffset = false;
+try { await client.ListDlqEntriesAsync(offset: -1); } catch (ArgumentOutOfRangeException) { dlqBadOffset = true; }
+var dlqEntry = await client.GetDlqEntryAsync("dlq_1");
+var dlqReplay = await client.ReplayDlqEntryAsync("dlq_1");
+await client.DeleteDlqEntryAsync("dlq_1");
+var dlqBlankId = false;
+try { await client.DeleteDlqEntryAsync("  "); } catch (ArgumentException) { dlqBlankId = true; }
+var dlqClear = await client.ClearDlqAsync();
 var signed = FileFairyClient.SignUrl(new SignUrlParams
 {
     BaseId = "su_cs_live",
@@ -1312,6 +1469,15 @@ Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object?>
     ["tusBadRejected"] = tusBadRejected,
     ["mpKey"] = mp.StorageKey,
     ["mpLargeKey"] = mpLarge.StorageKey,
+    ["usagePlan"] = usage.GetProperty("plan").GetString(),
+    ["dlqListLimit"] = dlqList.GetProperty("limit").GetString(),
+    ["dlqListOffset"] = dlqList.GetProperty("offset").GetString(),
+    ["dlqBadLimit"] = dlqBadLimit,
+    ["dlqBadOffset"] = dlqBadOffset,
+    ["dlqEntryPresent"] = dlqEntry.TryGetProperty("entry", out _),
+    ["dlqReplayed"] = dlqReplay.GetProperty("replayed").GetBoolean(),
+    ["dlqBlankId"] = dlqBlankId,
+    ["dlqCleared"] = dlqClear.GetProperty("deleted").GetInt32(),
     ["signedUrl"] = signed.Url,
     ["whStdOk"] = FileFairyClient.VerifyWebhookSignature(whPayload, "v1,bad " + stdSig, whNow, whSecret, 300, "msg_cs_1"),
     ["whEmptySecret"] = FileFairyClient.VerifyWebhookSignature(whPayload, stdSig, whNow, "", 300, "msg_cs_1"),
@@ -1362,6 +1528,15 @@ Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object?>
           tusBadRejected: true,
           mpKey: 'uploads/mp_ok_1/final.bin',
           mpLargeKey: 'uploads/mp_ok_1/final.bin',
+          usagePlan: 'pro',
+          dlqListLimit: '10',
+          dlqListOffset: '5',
+          dlqBadLimit: true,
+          dlqBadOffset: true,
+          dlqEntryPresent: true,
+          dlqReplayed: true,
+          dlqBlankId: true,
+          dlqCleared: 2,
           whStdOk: true,
           whEmptySecret: false,
           whNegTol: false,

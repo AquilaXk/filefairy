@@ -547,6 +547,57 @@ public sealed partial class FileFairyClient : IDisposable
         return JsonRequestAsync(HttpMethod.Get, path, null, null, _timeout, cancellationToken);
     }
 
+    /// <summary>Returns the account's credits, window limits, and recent charges (<c>GET /api/keys/usage</c>).</summary>
+    public Task<JsonElement> GetUsageAsync(CancellationToken cancellationToken = default) =>
+        JsonRequestAsync(HttpMethod.Get, "/api/keys/usage", null, null, _timeout, cancellationToken);
+
+    /// <summary>Lists failed webhook deliveries from the account's dead-letter queue (<c>GET /api/webhooks/dlq</c>).</summary>
+    public Task<JsonElement> ListDlqEntriesAsync(
+        int? limit = null,
+        int? offset = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (limit is < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limit), limit, "Invalid DLQ limit");
+        }
+        if (offset is < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(offset), offset, "Invalid DLQ offset");
+        }
+        var path = "/api/webhooks/dlq";
+        var query = new List<string>();
+        if (limit.HasValue) query.Add($"limit={limit.Value}");
+        if (offset.HasValue) query.Add($"offset={offset.Value}");
+        if (query.Count > 0) path += "?" + string.Join('&', query);
+        return JsonRequestAsync(HttpMethod.Get, path, null, null, _timeout, cancellationToken);
+    }
+
+    /// <summary>Returns one dead-lettered webhook entry and its delivery attempts (<c>GET /api/webhooks/dlq/{id}</c>).</summary>
+    public Task<JsonElement> GetDlqEntryAsync(string id, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        return JsonRequestAsync(HttpMethod.Get, $"/api/webhooks/dlq/{Uri.EscapeDataString(id)}", null, null, _timeout, cancellationToken);
+    }
+
+    /// <summary>Replays one dead-lettered webhook with a fresh signature (<c>POST /api/webhooks/dlq/{id}/replay</c>).</summary>
+    public Task<JsonElement> ReplayDlqEntryAsync(string id, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        return JsonRequestAsync(HttpMethod.Post, $"/api/webhooks/dlq/{Uri.EscapeDataString(id)}/replay", null, null, _timeout, cancellationToken);
+    }
+
+    /// <summary>Deletes one dead-lettered webhook entry (<c>DELETE /api/webhooks/dlq/{id}</c>).</summary>
+    public Task DeleteDlqEntryAsync(string id, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        return DeleteRequestAsync($"/api/webhooks/dlq/{Uri.EscapeDataString(id)}", cancellationToken);
+    }
+
+    /// <summary>Purges every dead-lettered webhook entry of the account (<c>DELETE /api/webhooks/dlq</c>).</summary>
+    public Task<JsonElement> ClearDlqAsync(CancellationToken cancellationToken = default) =>
+        JsonRequestAsync(HttpMethod.Delete, "/api/webhooks/dlq", null, null, _timeout, cancellationToken);
+
     public async Task<long> GetTusUploadOffsetAsync(string uploadId, CancellationToken cancellationToken = default)
     {
         using var res = await SendWithRetryAsync(

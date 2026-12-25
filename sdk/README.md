@@ -20,4 +20,4 @@ Every SDK enforces the same security invariants:
 - Bounded direct multipart uploads (`MAX_MULTIPART_PARTS = 10_000`, positive integer part size, contiguous/unique part numbers, on-demand presign pagination, 10 s expiry leeway refresh).
 - Bounded TUS 1.0 chunked uploads with strict `Upload-Offset` forward-progress validation.
 - Local HMAC-SHA256 Signed URL signing (`signUrl`) and constant-time Standard Webhooks / legacy signature verification (`verifyWebhookSignature`) with timestamp replay tolerance.
-- Retry-After-aware exponential backoff helpers, plus usage and webhook dead-letter queue helpers in the TypeScript/Python SDKs and CLI (`getUsage`, `listDlqEntries`, `replayDlqEntry`, `deleteDlqEntry`, `clearDlq`, and `filefairy usage` / `filefairy dlq`).
+- Retry-After-aware exponential backoff helpers, plus account quota usage and webhook dead-letter queue helpers across all 8 SDKs and the CLI (`getUsage` / `get_usage` / `GetUsage` / `GetUsageAsync`, `listDlqEntries`, `getDlqEntry`, `replayDlqEntry`, `deleteDlqEntry`, `clearDlq`, and `filefairy usage` / `filefairy dlq`).

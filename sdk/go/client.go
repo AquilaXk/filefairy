@@ -679,6 +679,70 @@ func (c *Client) ListFormatsWithOptions(ctx context.Context, params *ListFormats
 	return c.jsonRequest(ctx, http.MethodGet, endpoint, nil, nil)
 }
 
+// ListDLQParams filters GET /api/webhooks/dlq pagination.
+type ListDLQParams struct {
+	Limit  int
+	Offset int
+}
+
+// GetUsage returns the account's credits, window limits, and recent charges (GET /api/keys/usage).
+func (c *Client) GetUsage(ctx context.Context) (map[string]any, error) {
+	return c.jsonRequest(ctx, http.MethodGet, "/api/keys/usage", nil, nil)
+}
+
+// ListDLQEntries lists failed webhook deliveries from the account's dead-letter queue (GET /api/webhooks/dlq).
+func (c *Client) ListDLQEntries(ctx context.Context, params *ListDLQParams) (map[string]any, error) {
+	endpoint := "/api/webhooks/dlq"
+	if params != nil {
+		if params.Limit < 0 {
+			return nil, fmt.Errorf("filefairy: invalid DLQ limit %d", params.Limit)
+		}
+		if params.Offset < 0 {
+			return nil, fmt.Errorf("filefairy: invalid DLQ offset %d", params.Offset)
+		}
+		q := url.Values{}
+		if params.Limit > 0 {
+			q.Set("limit", strconv.Itoa(params.Limit))
+		}
+		if params.Offset > 0 {
+			q.Set("offset", strconv.Itoa(params.Offset))
+		}
+		if encoded := q.Encode(); encoded != "" {
+			endpoint += "?" + encoded
+		}
+	}
+	return c.jsonRequest(ctx, http.MethodGet, endpoint, nil, nil)
+}
+
+// GetDLQEntry fetches one dead-lettered webhook entry and its delivery attempts (GET /api/webhooks/dlq/{id}).
+func (c *Client) GetDLQEntry(ctx context.Context, id string) (map[string]any, error) {
+	if strings.TrimSpace(id) == "" {
+		return nil, errors.New("filefairy: DLQ entry ID is required")
+	}
+	return c.jsonRequest(ctx, http.MethodGet, "/api/webhooks/dlq/"+url.PathEscape(id), nil, nil)
+}
+
+// ReplayDLQEntry replays one dead-lettered webhook with a fresh signature (POST /api/webhooks/dlq/{id}/replay).
+func (c *Client) ReplayDLQEntry(ctx context.Context, id string) (map[string]any, error) {
+	if strings.TrimSpace(id) == "" {
+		return nil, errors.New("filefairy: DLQ entry ID is required")
+	}
+	return c.jsonRequest(ctx, http.MethodPost, "/api/webhooks/dlq/"+url.PathEscape(id)+"/replay", nil, nil)
+}
+
+// DeleteDLQEntry deletes one dead-lettered webhook entry (DELETE /api/webhooks/dlq/{id}).
+func (c *Client) DeleteDLQEntry(ctx context.Context, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("filefairy: DLQ entry ID is required")
+	}
+	return c.deleteRequest(ctx, "/api/webhooks/dlq/"+url.PathEscape(id))
+}
+
+// ClearDLQ purges every dead-lettered webhook entry of the account (DELETE /api/webhooks/dlq).
+func (c *Client) ClearDLQ(ctx context.Context) (map[string]any, error) {
+	return c.jsonRequest(ctx, http.MethodDelete, "/api/webhooks/dlq", nil, nil)
+}
+
 // GetTusUploadOffset queries HEAD /api/v1/uploads/{id} and returns the received byte offset.
 func (c *Client) GetTusUploadOffset(ctx context.Context, uploadID string) (int64, error) {
 	status, rawResp, hdr, err := c.doAuthorized(ctx, http.MethodHead, "/api/v1/uploads/"+url.PathEscape(uploadID), map[string]string{

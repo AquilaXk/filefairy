@@ -33,5 +33,5 @@ byte[] output = await client.DownloadAsync(downloadUrl);
 - Job lifecycle management (`GetJobAsync`, `ListJobsAsync`, `CancelJobAsync`, `WaitForJobAsync`, `WaitForJobServerAsync`)
 - Origin-isolated result downloads (`DownloadAsync`, `DownloadStreamAsync`)
 - Resumable TUS 1.0 uploads (`UploadTusAsync`) and bounded direct multipart uploads (`UploadMultipartAsync`)
-- Archive inspection, storage credentials, conversion presets, watched sources, signed URLs, sandbox hashes, OCR languages, and formats
+- Archive inspection, storage credentials, conversion presets, watched sources, signed URLs, sandbox hashes, OCR languages, formats, account usage (`GetUsageAsync`), and webhook DLQ (`ListDlqEntriesAsync`, `GetDlqEntryAsync`, `ReplayDlqEntryAsync`, `DeleteDlqEntryAsync`, `ClearDlqAsync`)
 - Local HMAC-SHA256 Signed URL generation (`FileFairyClient.SignUrl`) and Standard Webhooks / legacy signature verification (`FileFairyClient.VerifyWebhookSignature`)

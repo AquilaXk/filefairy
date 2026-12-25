@@ -377,3 +377,69 @@ func TestSecurityAndEdgeCaseRegressions(t *testing.T) {
 		t.Fatal("expected empty secret to fail closed")
 	}
 }
+
+func TestUsageAndWebhookDLQ(t *testing.T) {
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/keys/usage":
+			_ = json.NewEncoder(w).Encode(map[string]any{"creditsRemaining": 420, "plan": "pro"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/webhooks/dlq":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"entries": []map[string]any{{"id": "dlq_1", "event": "job.completed"}},
+				"total":   1,
+				"limit":   r.URL.Query().Get("limit"),
+				"offset":  r.URL.Query().Get("offset"),
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/webhooks/dlq/dlq_1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"entry": map[string]any{"id": "dlq_1", "attempts": 3}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/webhooks/dlq/dlq_1/replay":
+			_ = json.NewEncoder(w).Encode(map[string]any{"replayed": true, "id": "dlq_1"})
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/webhooks/dlq/dlq_1":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/webhooks/dlq":
+			_ = json.NewEncoder(w).Encode(map[string]any{"deleted": 2})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer apiServer.Close()
+
+	client, err := NewClient("ec_live_go_dlq", WithBaseURL(apiServer.URL))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ctx := context.Background()
+
+	usage, err := client.GetUsage(ctx)
+	if err != nil || usage["plan"] != "pro" {
+		t.Fatalf("GetUsage failed: %+v err=%v", usage, err)
+	}
+	listed, err := client.ListDLQEntries(ctx, &ListDLQParams{Limit: 10, Offset: 5})
+	if err != nil || listed["limit"] != "10" || listed["offset"] != "5" {
+		t.Fatalf("ListDLQEntries failed: %+v err=%v", listed, err)
+	}
+	if _, err := client.ListDLQEntries(ctx, &ListDLQParams{Limit: -1}); err == nil {
+		t.Fatal("expected error for negative DLQ limit")
+	}
+	if _, err := client.ListDLQEntries(ctx, &ListDLQParams{Offset: -1}); err == nil {
+		t.Fatal("expected error for negative DLQ offset")
+	}
+	entry, err := client.GetDLQEntry(ctx, "dlq_1")
+	if err != nil || entry["entry"] == nil {
+		t.Fatalf("GetDLQEntry failed: %+v err=%v", entry, err)
+	}
+	replayed, err := client.ReplayDLQEntry(ctx, "dlq_1")
+	if err != nil || replayed["replayed"] != true {
+		t.Fatalf("ReplayDLQEntry failed: %+v err=%v", replayed, err)
+	}
+	if err := client.DeleteDLQEntry(ctx, "dlq_1"); err != nil {
+		t.Fatalf("DeleteDLQEntry failed: %v", err)
+	}
+	if err := client.DeleteDLQEntry(ctx, "  "); err == nil {
+		t.Fatal("expected error for blank DLQ entry ID")
+	}
+	cleared, err := client.ClearDLQ(ctx)
+	if err != nil || cleared["deleted"] != float64(2) {
+		t.Fatalf("ClearDLQ failed: %+v err=%v", cleared, err)
+	}
+}

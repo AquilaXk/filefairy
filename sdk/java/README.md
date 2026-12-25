@@ -44,5 +44,5 @@ byte[] output = client.download((String) result.get("downloadUrl"));
 - Job lifecycle management (`getJob`, `listJobs`, `cancelJob`, `waitForJob`, `waitForJobServer`)
 - Origin-isolated result downloads (`download`, `downloadStream`)
 - Resumable TUS 1.0 uploads (`uploadTus`) and bounded direct multipart uploads (`uploadMultipart`)
-- Archive inspection, storage credentials, conversion presets, watched sources, signed URLs, sandbox hashes, OCR languages, and formats
+- Archive inspection, storage credentials, conversion presets, watched sources, signed URLs, sandbox hashes, OCR languages, formats, account usage (`getUsage`), and webhook DLQ (`listDlqEntries`, `getDlqEntry`, `replayDlqEntry`, `deleteDlqEntry`, `clearDlq`)
 - Local HMAC-SHA256 Signed URL generation (`FileFairyClient.signUrl`) and Standard Webhooks / legacy signature verification (`FileFairyClient.verifyWebhookSignature`)

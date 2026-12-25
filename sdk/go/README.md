@@ -55,5 +55,5 @@ func main() {
 - Job lifecycle management (`GetJob`, `ListJobs`, `CancelJob`, `WaitForJob`, `WaitForJobServer`)
 - Origin-isolated result downloads (`Download`, `DownloadStream`)
 - Resumable TUS 1.0 uploads (`UploadTus`) and bounded direct multipart uploads (`UploadMultipart`)
-- Archive inspection, storage credentials, conversion presets, watched sources, signed URLs, sandbox hashes, OCR languages, and formats
+- Archive inspection, storage credentials, conversion presets, watched sources, signed URLs, sandbox hashes, OCR languages, formats, account usage (`GetUsage`), and webhook DLQ (`ListDLQEntries`, `GetDLQEntry`, `ReplayDLQEntry`, `DeleteDLQEntry`, `ClearDLQ`)
 - Local HMAC-SHA256 Signed URL generation (`SignURL`) and Standard Webhooks / legacy signature verification (`VerifyWebhookSignature`)

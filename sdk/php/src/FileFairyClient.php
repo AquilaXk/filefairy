@@ -679,6 +679,88 @@ final class FileFairyClient
     }
 
     /**
+     * Returns the account's credits, window limits, and recent charges (`GET /api/keys/usage`).
+     *
+     * @return array<string, mixed>
+     */
+    public function getUsage(): array
+    {
+        return $this->jsonRequest('GET', '/api/keys/usage');
+    }
+
+    /**
+     * Lists failed webhook deliveries from the account's dead-letter queue (`GET /api/webhooks/dlq`).
+     *
+     * @return array<string, mixed>
+     */
+    public function listDlqEntries(?int $limit = null, ?int $offset = null): array
+    {
+        if ($limit !== null && $limit < 1) {
+            throw new InvalidArgumentException("Invalid DLQ limit: {$limit}");
+        }
+        if ($offset !== null && $offset < 0) {
+            throw new InvalidArgumentException("Invalid DLQ offset: {$offset}");
+        }
+        $query = [];
+        if ($limit !== null) {
+            $query['limit'] = (string) $limit;
+        }
+        if ($offset !== null) {
+            $query['offset'] = (string) $offset;
+        }
+        $path = '/api/webhooks/dlq';
+        if ($query !== []) {
+            $path .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+        }
+        return $this->jsonRequest('GET', $path);
+    }
+
+    /**
+     * Returns one dead-lettered webhook entry and its delivery attempts (`GET /api/webhooks/dlq/{id}`).
+     *
+     * @return array<string, mixed>
+     */
+    public function getDlqEntry(string $id): array
+    {
+        if (trim($id) === '') {
+            throw new InvalidArgumentException('DLQ entry ID is required');
+        }
+        return $this->jsonRequest('GET', '/api/webhooks/dlq/' . rawurlencode($id));
+    }
+
+    /**
+     * Replays one dead-lettered webhook with a fresh signature (`POST /api/webhooks/dlq/{id}/replay`).
+     *
+     * @return array<string, mixed>
+     */
+    public function replayDlqEntry(string $id): array
+    {
+        if (trim($id) === '') {
+            throw new InvalidArgumentException('DLQ entry ID is required');
+        }
+        return $this->jsonRequest('POST', '/api/webhooks/dlq/' . rawurlencode($id) . '/replay');
+    }
+
+    /** Deletes one dead-lettered webhook entry (`DELETE /api/webhooks/dlq/{id}`). */
+    public function deleteDlqEntry(string $id): void
+    {
+        if (trim($id) === '') {
+            throw new InvalidArgumentException('DLQ entry ID is required');
+        }
+        $this->deleteRequest('/api/webhooks/dlq/' . rawurlencode($id));
+    }
+
+    /**
+     * Purges every dead-lettered webhook entry of the account (`DELETE /api/webhooks/dlq`).
+     *
+     * @return array<string, mixed>
+     */
+    public function clearDlq(): array
+    {
+        return $this->jsonRequest('DELETE', '/api/webhooks/dlq');
+    }
+
+    /**
      * Queries HEAD /api/v1/uploads/{id} and returns the received byte offset.
      *
      * @return array{offset: int, length?: int}

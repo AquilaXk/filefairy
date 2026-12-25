@@ -35,5 +35,5 @@ output = client.download(done.dig("result", "downloadUrl"))
 - Job lifecycle management (`get_job`, `list_jobs`, `cancel_job`, `wait_for_job`, `wait_for_job_server`)
 - Origin-isolated result downloads (`download`, `download_stream`)
 - Resumable TUS 1.0 uploads (`upload_tus`) and bounded direct multipart uploads (`upload_multipart`)
-- Archive inspection, storage credentials, conversion presets, watched sources, signed URLs, sandbox hashes, OCR languages, and formats
+- Archive inspection, storage credentials, conversion presets, watched sources, signed URLs, sandbox hashes, OCR languages, formats, account usage (`get_usage`), and webhook DLQ (`list_dlq_entries`, `get_dlq_entry`, `replay_dlq_entry`, `delete_dlq_entry`, `clear_dlq`)
 - Local HMAC-SHA256 Signed URL generation (`FileFairy::Client.sign_url`) and Standard Webhooks / legacy signature verification (`FileFairy::Client.verify_webhook_signature`)

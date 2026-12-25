@@ -126,6 +126,34 @@ final class StubTransport implements TransportInterface
         if ($method === 'POST' && str_ends_with($url, '/api/v1/uploads/direct/complete')) {
             return new HttpResponse(200, [], json_encode(['storageKey' => 'uploads/mp_php_1/final.bin'], JSON_THROW_ON_ERROR));
         }
+        if ($method === 'GET' && str_ends_with($url, '/api/keys/usage')) {
+            return new HttpResponse(200, [], json_encode(['creditsRemaining' => 420, 'plan' => 'pro'], JSON_THROW_ON_ERROR));
+        }
+        if ($method === 'GET' && str_contains($url, '/api/webhooks/dlq?')) {
+            $parsedQuery = [];
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $parsedQuery);
+            return new HttpResponse(200, [], json_encode([
+                'entries' => [['id' => 'dlq_1', 'event' => 'job.completed']],
+                'total' => 1,
+                'limit' => $parsedQuery['limit'] ?? null,
+                'offset' => $parsedQuery['offset'] ?? null,
+            ], JSON_THROW_ON_ERROR));
+        }
+        if ($method === 'GET' && str_ends_with($url, '/api/webhooks/dlq')) {
+            return new HttpResponse(200, [], json_encode(['entries' => [['id' => 'dlq_1']], 'total' => 1], JSON_THROW_ON_ERROR));
+        }
+        if ($method === 'GET' && str_ends_with($url, '/api/webhooks/dlq/dlq_1')) {
+            return new HttpResponse(200, [], json_encode(['entry' => ['id' => 'dlq_1', 'attempts' => 3]], JSON_THROW_ON_ERROR));
+        }
+        if ($method === 'POST' && str_ends_with($url, '/api/webhooks/dlq/dlq_1/replay')) {
+            return new HttpResponse(200, [], json_encode(['replayed' => true, 'id' => 'dlq_1'], JSON_THROW_ON_ERROR));
+        }
+        if ($method === 'DELETE' && str_ends_with($url, '/api/webhooks/dlq/dlq_1')) {
+            return new HttpResponse(204, [], '');
+        }
+        if ($method === 'DELETE' && str_ends_with($url, '/api/webhooks/dlq')) {
+            return new HttpResponse(200, [], json_encode(['deleted' => 2], JSON_THROW_ON_ERROR));
+        }
         return new HttpResponse(404, [], json_encode(['status' => 404, 'title' => 'Not Found', 'detail' => 'Missing'], JSON_THROW_ON_ERROR));
     }
 
@@ -239,5 +267,50 @@ assert(FileFairyClient::verifyWebhookSignature($payload, "v1,bad {$sig}", $now, 
 assert(FileFairyClient::verifyWebhookSignature($payload, $sig, $now - 600, $secret, 300, $msgId) === false);
 assert(FileFairyClient::verifyWebhookSignature($payload, $sig, $now, $secret, -1, $msgId) === false);
 assert(FileFairyClient::verifyWebhookSignature($payload, $sig, $now, '', 300, $msgId) === false);
+
+// Usage and Webhook DLQ helpers
+$usage = $client->getUsage();
+assert(($usage['plan'] ?? null) === 'pro');
+assert(($usage['creditsRemaining'] ?? null) === 420);
+
+$dlqListed = $client->listDlqEntries(10, 5);
+assert(($dlqListed['limit'] ?? null) === '10');
+assert(($dlqListed['offset'] ?? null) === '5');
+assert(($dlqListed['total'] ?? null) === 1);
+
+$badLimitRejected = false;
+try {
+    $client->listDlqEntries(0);
+} catch (InvalidArgumentException) {
+    $badLimitRejected = true;
+}
+assert($badLimitRejected === true);
+
+$badOffsetRejected = false;
+try {
+    $client->listDlqEntries(10, -1);
+} catch (InvalidArgumentException) {
+    $badOffsetRejected = true;
+}
+assert($badOffsetRejected === true);
+
+$dlqEntry = $client->getDlqEntry('dlq_1');
+assert(($dlqEntry['entry']['id'] ?? null) === 'dlq_1');
+
+$dlqReplayed = $client->replayDlqEntry('dlq_1');
+assert(($dlqReplayed['replayed'] ?? null) === true);
+
+$client->deleteDlqEntry('dlq_1');
+
+$blankDlqIdRejected = false;
+try {
+    $client->deleteDlqEntry('   ');
+} catch (InvalidArgumentException) {
+    $blankDlqIdRejected = true;
+}
+assert($blankDlqIdRejected === true);
+
+$dlqCleared = $client->clearDlq();
+assert(($dlqCleared['deleted'] ?? null) === 2);
 
 echo "PHP_SDK_TESTS_OK\n";

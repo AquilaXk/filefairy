@@ -447,6 +447,47 @@ module FileFairy
       json_request("GET", path)
     end
 
+    def get_usage
+      json_request("GET", "/api/keys/usage")
+    end
+
+    def list_dlq_entries(limit: nil, offset: nil)
+      unless limit.nil? || (limit.is_a?(Integer) && limit >= 1)
+        raise ArgumentError, "Invalid DLQ limit: #{limit.inspect}"
+      end
+      unless offset.nil? || (offset.is_a?(Integer) && offset >= 0)
+        raise ArgumentError, "Invalid DLQ offset: #{offset.inspect}"
+      end
+
+      params = []
+      params << ["limit", limit.to_s] unless limit.nil?
+      params << ["offset", offset.to_s] unless offset.nil?
+      path = params.empty? ? "/api/webhooks/dlq" : "/api/webhooks/dlq?#{URI.encode_www_form(params)}"
+      json_request("GET", path)
+    end
+
+    def get_dlq_entry(entry_id)
+      raise ArgumentError, "DLQ entry ID is required" if entry_id.to_s.strip.empty?
+
+      json_request("GET", "/api/webhooks/dlq/#{Crypto.encode_path_segment(entry_id)}")
+    end
+
+    def replay_dlq_entry(entry_id)
+      raise ArgumentError, "DLQ entry ID is required" if entry_id.to_s.strip.empty?
+
+      json_request("POST", "/api/webhooks/dlq/#{Crypto.encode_path_segment(entry_id)}/replay")
+    end
+
+    def delete_dlq_entry(entry_id)
+      raise ArgumentError, "DLQ entry ID is required" if entry_id.to_s.strip.empty?
+
+      delete_request("/api/webhooks/dlq/#{Crypto.encode_path_segment(entry_id)}")
+    end
+
+    def clear_dlq
+      json_request("DELETE", "/api/webhooks/dlq")
+    end
+
     def get_tus_upload_offset(upload_id)
       res = request_raw("HEAD", "/api/v1/uploads/#{Crypto.encode_path_segment(upload_id)}", headers: { "Tus-Resumable" => "1.0.0" })
       raise_api_error(res) if res.code.to_i >= 400
