@@ -15,7 +15,9 @@ import { formText, releaseMultipartForm } from '@/lib/api/multipart-body';
 import { AuthStoreUnavailableError } from '@/lib/auth/store-unavailable';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
-import { isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
+import { getLiveWorkerEngines, isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
+import { EngineVersionNotOfferedError } from '@/lib/conversions/engine-errors';
+import type { EngineId } from '@/lib/conversions/engine-ids';
 import { resolveEffectiveWebhook } from '@/lib/security/ssrf';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { buildRateLimitHeaders } from '@/lib/api/rate-limit';
@@ -122,6 +124,42 @@ async function validateSandboxUpload(
   }
 }
 
+/**
+ * In `queue-only` mode, validates a requested `engineVersion` against live worker engine snapshots
+ * BEFORE quota reservation or job enqueueing so unoffered versions fail closed with HTTP 422.
+ */
+async function assertLiveWorkerEngineVersion(engine: EngineId, requestedVersion: string): Promise<void> {
+  const fleet = await getLiveWorkerEngines();
+  const liveEntry = fleet?.get(engine);
+  if (!liveEntry?.installed) {
+    throw new EngineVersionNotOfferedError(
+      `Engine '${engine}' has no live worker offering version ${requestedVersion}.`,
+      engine,
+      undefined
+    );
+  }
+  const offeredVersions =
+    liveEntry.versions && liveEntry.versions.length > 0
+      ? liveEntry.versions.map((entry) => entry.version)
+      : liveEntry.version !== undefined
+        ? [liveEntry.version]
+        : [];
+  if (offeredVersions.includes(requestedVersion)) return;
+  const defaultVersion =
+    (liveEntry.versions?.find((entry) => entry.default) ?? liveEntry.versions?.[0])?.version ?? liveEntry.version;
+  const availableText =
+    offeredVersions.length === 0
+      ? 'no live worker advertises a version for it'
+      : offeredVersions.length === 1
+        ? `the live worker version is ${offeredVersions[0]}`
+        : `the live worker versions are ${offeredVersions.join(', ')}`;
+  throw new EngineVersionNotOfferedError(
+    `Engine '${engine}' has no live worker offering version ${requestedVersion}: ${availableText}.`,
+    engine,
+    defaultVersion
+  );
+}
+
 export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/convert', async function POST(req: NextRequest, trace: ConversionTrace) {
   const startTime = Date.now();
   const instanceUri = req.nextUrl?.pathname || '/api/v1/convert';
@@ -182,7 +220,13 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
     }
 
     // An engine the pair does not list, or a version that is not installed, is refused before anything is reserved.
-    await resolveEngineChoice(sourceDef.id, targetDef.id, options, { checkLocalInstall: !isQueueOnlyWebMode() });
+    const queueOnlyMode = isQueueOnlyWebMode();
+    const engineChoice = await resolveEngineChoice(sourceDef.id, targetDef.id, options, {
+      checkLocalInstall: !queueOnlyMode,
+    });
+    if (queueOnlyMode && engineChoice?.version !== undefined) {
+      await assertLiveWorkerEngineVersion(engineChoice.engine, engineChoice.version);
+    }
 
     trace.keepPrivate(sanitizeNodeOutputFilename(file.name, 'upload'), options);
 

@@ -12,6 +12,8 @@ import {
   getQueueForJob,
   getJobAcrossQueues,
   cancelJobAcrossQueues,
+  getVersionedEngineQueue,
+  resolveTargetQueueForConversion,
   processConversionJob,
   attachJobLifecycleListeners,
   attachInputCleanupOnCompletion,
@@ -20,6 +22,8 @@ import {
   resolveResourceClass,
   resolveNodeResourceClass,
   resolveQueueName,
+  resolveVersionedEngineQueueName,
+  parseVersionedEngineQueueToken,
   tierToPriority,
   RESOURCE_CLASSES,
 } from '../src/lib/queue/resource-class';
@@ -1423,6 +1427,75 @@ describe('WP-33: Resource-Class Queues and Priority Scheduling', () => {
       expect(deleteSpy).toHaveBeenCalledWith(spilledKey);
       expect(await storageProvider.stat(spilledKey)).toBeNull();
       expect(await getRetentionLedger().get(spilledKey)).toBeUndefined();
+    });
+  });
+
+  describe('versioned engine queue lanes (engine:<id>@<ver>)', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      resetLocalLiveWorkersForTests();
+    });
+
+    it('parses WORKER_QUEUES versioned engine tokens and subscribes worker to dedicated lanes', () => {
+      expect(parseVersionedEngineQueueToken('engine:libreoffice@25.2.3.2')).toEqual({
+        engine: 'libreoffice',
+        version: '25.2.3.2',
+        queueName: 'easyconvert-jobs:engine:libreoffice@25.2.3.2',
+      });
+      expect(parseVersionedEngineQueueToken('easyconvert-jobs:engine:FFMPEG@7.1-RC1')).toEqual({
+        engine: 'ffmpeg',
+        version: '7.1-RC1',
+        queueName: 'easyconvert-jobs:engine:ffmpeg@7.1-RC1',
+      });
+      expect(parseVersionedEngineQueueToken('engine:unknown@1.0')).toBeNull();
+      expect(parseVersionedEngineQueueToken('engine:libreoffice@bad/ver')).toBeNull();
+      expect(resolveVersionedEngineQueueName('libreoffice', '25.2.3.2')).toBe(
+        'easyconvert-jobs:engine:libreoffice@25.2.3.2'
+      );
+
+      vi.stubEnv('WORKER_QUEUES', 'light,engine:libreoffice@25.2.3.2,engine:libreoffice@25.2.3.2');
+      const queues = resolveSubscribedQueues();
+      expect(queues.map((q) => q.name)).toEqual([
+        'easyconvert-jobs:light',
+        'easyconvert-jobs:engine:libreoffice@25.2.3.2',
+      ]);
+    });
+
+    it('routes pinned engine+engineVersion jobs to the versioned queue only when explicitly advertised by a live worker', async () => {
+      const versionedName = 'easyconvert-jobs:engine:libreoffice@25.2.3.2';
+      vi.stubEnv('EASYCONVERT_WORKER_ENABLED', 'true');
+      resetLocalLiveWorkersForTests();
+
+      // Default wildcard worker must NOT advertise a versioned engine lane.
+      await registerLiveWorkerHeartbeat('default-worker:1', Date.now());
+      expect(await hasLiveQueueWorkerForQueue(versionedName)).toBe(false);
+      const fallbackQueue = await resolveTargetQueueForConversion('cpu', {
+        engine: 'libreoffice',
+        engineVersion: '25.2.3.2',
+      });
+      expect(fallbackQueue.name).toBe('easyconvert-jobs:cpu');
+
+      // Dedicated versioned worker advertising the exact queue triggers routing.
+      await registerLiveWorkerHeartbeat('legacy-lo-worker:2', Date.now(), [versionedName]);
+      expect(await hasLiveQueueWorkerForQueue(versionedName)).toBe(true);
+      const routedQueue = await resolveTargetQueueForConversion('cpu', {
+        engine: 'libreoffice',
+        engineVersion: '25.2.3.2',
+      });
+      expect(routedQueue.name).toBe(versionedName);
+      expect(routedQueue).toBe(getVersionedEngineQueue(versionedName));
+
+      // Cross-queue lookup finds jobs stored in the versioned queue.
+      const added = await routedQueue.add('convert', {
+        jobId: 'job_versioned_lane_1',
+        sourceFormat: 'docx',
+        targetFormat: 'pdf',
+        originalFilename: 'legacy.docx',
+        fileSize: 10,
+        options: { engine: 'libreoffice', engineVersion: '25.2.3.2' },
+      });
+      expect((await getJobAcrossQueues(added.id))?.id).toBe(added.id);
+      await routedQueue.remove(added.id);
     });
   });
 });

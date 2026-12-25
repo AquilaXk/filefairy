@@ -90,11 +90,18 @@ const BINARY_ENV_VARS = {
 
 export type BinaryKey = keyof typeof BINARY_ENV_VARS;
 
-export interface EngineBinaryRequirement {
-  readonly key: BinaryKey;
-  /** Executable names tried in a version directory, first match wins. */
-  readonly names: readonly string[];
-}
+export type EngineBinaryRequirement =
+  | {
+      readonly key: BinaryKey;
+      /** Executable names tried in a version directory, first match wins. */
+      readonly names: readonly string[];
+    }
+  | {
+      /** Environment variable override name when not mapped via `BINARY_ENV_VARS`. */
+      readonly envVar: string;
+      /** Executable names tried in a version directory, first match wins. */
+      readonly names: readonly string[];
+    };
 
 /** Programs that make up one engine, for a co-installed second version under `ENGINE_VERSIONS_ROOT`. */
 export const ENGINE_VERSION_BINARIES: Partial<Record<EngineId, readonly EngineBinaryRequirement[]>> = {
@@ -110,14 +117,28 @@ export const ENGINE_VERSION_BINARIES: Partial<Record<EngineId, readonly EngineBi
   '7zip': [{ key: 'p7zip', names: ['7zz', '7z', '7za', '7zr'] }],
   ghostscript: [{ key: 'ps2pdf', names: ['ps2pdf'] }],
   ghostxps: [{ key: 'gxps', names: ['gxps'] }],
-  djvulibre: [{ key: 'ddjvu', names: ['ddjvu'] }],
+  djvulibre: [
+    { key: 'ddjvu', names: ['ddjvu'] },
+    { envVar: 'DJVUSED_PATH', names: ['djvused'] },
+  ],
   calibre: [{ key: 'ebookConvert', names: ['ebook-convert'] }],
   pandoc: [{ key: 'pandoc', names: ['pandoc'] }],
   librsvg: [{ key: 'rsvgConvert', names: ['rsvg-convert'] }],
 };
 
+/** Default root directory where co-installed engine versions live: `<root>/<engine>/<label>/<program>`. */
+export const DEFAULT_ENGINE_VERSIONS_ROOT = '/opt/easyconvert/engine-versions';
+
+/** Resolves the co-installed engine versions root, allowing override via `ENGINE_VERSIONS_ROOT`. */
+export function resolveEngineVersionsRoot(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string {
+  const configured = env.ENGINE_VERSIONS_ROOT?.trim();
+  return configured && path.isAbsolute(configured) ? configured : DEFAULT_ENGINE_VERSIONS_ROOT;
+}
+
 /** Where co-installed engine versions live: `<root>/<engine>/<label>/<program>`. */
-export const ENGINE_VERSIONS_ROOT = '/opt/easyconvert/engine-versions';
+export const ENGINE_VERSIONS_ROOT = resolveEngineVersionsRoot();
 
 export interface EngineVersionBinaries {
   /** Environment-variable path overrides consumed by `resolveBinaryFor` and the library resolvers. */
@@ -146,7 +167,8 @@ export function versionDirectoryBinaries(id: EngineId, directory: string): Engin
     for (const name of requirement.names) {
       const candidate = path.join(directory, name);
       if (!isExecutableFile(candidate)) continue;
-      overrides[BINARY_ENV_VARS[requirement.key]] = candidate;
+      const envKey = 'key' in requirement ? BINARY_ENV_VARS[requirement.key] : requirement.envVar;
+      overrides[envKey] = candidate;
       if (requirement === requirements[0]) probeBinary = candidate;
       break;
     }
