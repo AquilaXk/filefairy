@@ -153,7 +153,9 @@ export function composeDetachedHangulJamo(text: string): string {
         let t = 0;
         let advance = 2;
         if (i + 2 < len) {
-          const candT = compatJongseongIndex(source.charCodeAt(i + 2));
+          const c2 = source.charCodeAt(i + 2);
+          const isRepeatedJamoRun = i + 3 < len && source.charCodeAt(i + 3) === c2;
+          const candT = isRepeatedJamoRun ? -1 : compatJongseongIndex(c2);
           const nextV = i + 3 < len ? compatJungseongIndex(source.charCodeAt(i + 3)) : -1;
           if (candT > 0 && nextV < 0) {
             t = candT;
@@ -171,7 +173,10 @@ export function composeDetachedHangulJamo(text: string): string {
       (c0 - HANGUL_SYLLABLE_BASE) % HANGUL_JONGSEONG_COUNT === 0 &&
       i + 1 < len
     ) {
-      const candT = compatJongseongIndex(source.charCodeAt(i + 1));
+      const c1 = source.charCodeAt(i + 1);
+      // Keep repeated identical compatibility Jamo runs (e.g. `ㅋㅋㅋ`, `ㅎㅎ`, `ㅠㅠ`, `ㅜㅜ`) untouched.
+      const isRepeatedJamoRun = i + 2 < len && source.charCodeAt(i + 2) === c1;
+      const candT = isRepeatedJamoRun ? -1 : compatJongseongIndex(c1);
       const nextV = i + 2 < len ? compatJungseongIndex(source.charCodeAt(i + 2)) : -1;
       if (candT > 0 && nextV < 0) {
         out.push(c0 + candT);
@@ -282,20 +287,29 @@ interface CompactLineStats {
   readonly allNoiseJamoOrFiller: boolean;
 }
 
+const REPEATED_EXPRESSION_JAMO = new Set([0x314b /* ㅋ */, 0x314e /* ㅎ */, 0x3160 /* ㅠ */, 0x315c /* ㅜ */]);
+
 function inspectCompactLine(text: string): CompactLineStats {
   let nonSpaceLength = 0;
   let hasCompatJamo = false;
   let allNoiseJamoOrFiller = true;
+  let firstCode = -1;
+  let allSameCode = true;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
     if (code <= 0x20 || code === 0x00a0) continue;
     nonSpaceLength++;
+    if (firstCode < 0) firstCode = code;
+    else if (code !== firstCode) allSameCode = false;
     const isJamo = isCompatOrConjoiningJamoCode(code);
     if (isJamo) hasCompatJamo = true;
     // '으' (0xc73c) and '르' (0xb974) are common single-glyph border/deskew artifacts under PSM 3.
     if (!isJamo && code !== 0xc73c && code !== 0xb974) {
       allNoiseJamoOrFiller = false;
     }
+  }
+  if (nonSpaceLength >= 2 && allSameCode && REPEATED_EXPRESSION_JAMO.has(firstCode)) {
+    allNoiseJamoOrFiller = false;
   }
   return { nonSpaceLength, hasCompatJamo, allNoiseJamoOrFiller };
 }
@@ -401,6 +415,52 @@ export function includesKoreanLanguage(language: string | undefined): boolean {
  * 3. Preserves the original `OcrResult` (including `\n\n` paragraph breaks) when nothing was pruned or composed,
  *    and recalculates `confidence` from `finalBlocks` when noise lines are pruned.
  */
+interface KeptBlockEntry {
+  readonly block: OcrLineBlock;
+  readonly originalText: string;
+}
+
+/**
+ * Joins kept line blocks while preserving `\n\n` paragraph breaks from `originalText` or distinct
+ * layout paragraph groups when lines are composed or pruned.
+ */
+function joinPreservingParagraphBreaks(entries: readonly KeptBlockEntry[], originalText: string): string {
+  const nonEmpty = entries.filter((entry) => entry.block.text.trim().length > 0);
+  if (nonEmpty.length === 0) return '';
+  if (nonEmpty.length === 1) return nonEmpty[0].block.text;
+
+  const offsets: Array<{ start: number; end: number } | null> = [];
+  let cursor = 0;
+  for (const entry of nonEmpty) {
+    const needle = entry.originalText.trim();
+    const found = needle ? originalText.indexOf(needle, cursor) : -1;
+    if (found >= 0) {
+      offsets.push({ start: found, end: found + needle.length });
+      cursor = found + needle.length;
+    } else {
+      offsets.push(null);
+    }
+  }
+
+  let out = nonEmpty[0].block.text;
+  for (let i = 1; i < nonEmpty.length; i++) {
+    const prevBlock = nonEmpty[i - 1].block;
+    const currBlock = nonEmpty[i].block;
+    const prevSpan = offsets[i - 1];
+    const currSpan = offsets[i];
+    const groupBreak =
+      prevBlock.paragraph !== undefined &&
+      currBlock.paragraph !== undefined &&
+      prevBlock.paragraph !== currBlock.paragraph;
+    const textBreak =
+      prevSpan !== null &&
+      currSpan !== null &&
+      /\r?\n[ \t]*\r?\n/.test(originalText.slice(prevSpan.end, currSpan.start));
+    out += (groupBreak || textBreak ? '\n\n' : '\n') + currBlock.text;
+  }
+  return out;
+}
+
 export function postCorrectKoreanOcrResult(result: OcrResult): OcrResult {
   if (!result.text || !includesKoreanLanguage(result.language)) return result;
   const blocks = result.lineBlocks ?? [];
@@ -421,7 +481,7 @@ export function postCorrectKoreanOcrResult(result: OcrResult): OcrResult {
     }
   }
 
-  const filteredBlocks: OcrLineBlock[] = [];
+  const keptEntries: KeptBlockEntry[] = [];
   let pruned = false;
   let anyBlockChanged = false;
 
@@ -448,13 +508,16 @@ export function postCorrectKoreanOcrResult(result: OcrResult): OcrResult {
 
     if (anyWordChanged || lineText !== block.text) {
       anyBlockChanged = true;
-      filteredBlocks.push({
-        ...block,
-        text: lineText,
-        words: correctedWords,
+      keptEntries.push({
+        originalText: block.text,
+        block: {
+          ...block,
+          text: lineText,
+          words: correctedWords,
+        },
       });
     } else {
-      filteredBlocks.push(block);
+      keptEntries.push({ originalText: block.text, block });
     }
   }
 
@@ -462,9 +525,13 @@ export function postCorrectKoreanOcrResult(result: OcrResult): OcrResult {
     return result;
   }
 
-  const finalBlocks = filteredBlocks.length > 0 ? filteredBlocks : blocks;
+  const finalEntries =
+    keptEntries.length > 0
+      ? keptEntries
+      : blocks.map((block) => ({ originalText: block.text, block }));
+  const finalBlocks = finalEntries.map((entry) => entry.block);
   const lines = finalBlocks.map((b) => b.text).filter((line) => line.trim().length > 0);
-  const text = lines.join('\n');
+  const text = joinPreservingParagraphBreaks(finalEntries, result.text);
   const wordCount = finalBlocks.reduce((sum, b) => sum + b.words.length, 0);
   return {
     ...result,

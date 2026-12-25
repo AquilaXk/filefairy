@@ -8,6 +8,8 @@ import type {
 import { HocrExportOptions, AltoExportOptions } from '../types';
 import { OcrMarkupError } from './ocr-markup';
 import { escapeXml10 } from '../text/escape';
+import { ocrLanguageBcp47Tag } from './ocr-languages';
+import { detectBorderlessTablesFromLines } from './ocr-ruled-table';
 
 export { unescapeXml } from './ocr-markup';
 export { parseHocr, parseAlto } from './ocr-import';
@@ -36,25 +38,7 @@ const UNDETERMINED_LANGUAGE = 'und';
 const MAX_LANGUAGE_TAG_CHARS = 35;
 const MAX_LANGUAGE_SUBTAG_CHARS = 8;
 
-/**
- * BCP 47 tags for the recognition language codes the pipeline accepts (see ocr.ts). The `_vert`
- * (vertical writing) models keep the plain language tag: hOCR and ALTO tag the language, and the
- * writing direction is not carried over.
- */
-const ENGINE_LANGUAGE_TAGS: ReadonlyMap<string, string> = new Map([
-  ['eng', 'en'],
-  ['kor', 'ko'],
-  ['deu', 'de'],
-  ['fra', 'fr'],
-  ['spa', 'es'],
-  ['jpn', 'ja'],
-  ['jpn_vert', 'ja'],
-  ['chi_sim', 'zh-Hans'],
-  ['chi_sim_vert', 'zh-Hans'],
-  ['chi_tra', 'zh-Hant'],
-  ['chi_tra_vert', 'zh-Hant'],
-]);
-
+const LANGUAGE_SEPARATOR = '+';
 const CH_HYPHEN = 0x2d;
 const CH_UPPER_A = 0x41;
 const CH_UPPER_Z = 0x5a;
@@ -90,12 +74,36 @@ function isLanguageTag(tag: string): boolean {
   return subtagLength > 0;
 }
 
-/** BCP 47 tag for an engine language code or tag, or undefined when it is neither. */
-function languageTag(language: string | undefined): string | undefined {
+function singleLanguageTag(code: string): string | undefined {
+  const trimmed = code.trim();
+  if (!trimmed) return undefined;
+  const fromTable = ocrLanguageBcp47Tag(trimmed);
+  if (fromTable && isLanguageTag(fromTable)) return fromTable;
+  return isLanguageTag(trimmed) ? trimmed : undefined;
+}
+
+/**
+ * BCP 47 tag for an engine language code, `+`-joined multi-language list (`eng+kor` -> `'en'`),
+ * or valid BCP 47 tag; returns undefined when none is valid.
+ */
+export function languageTag(language: string | undefined): string | undefined {
   if (!language) return undefined;
-  const mapped = ENGINE_LANGUAGE_TAGS.get(language);
-  if (mapped) return mapped;
-  return isLanguageTag(language) ? language : undefined;
+  if (!language.includes(LANGUAGE_SEPARATOR)) return singleLanguageTag(language);
+  for (const part of language.split(LANGUAGE_SEPARATOR)) {
+    const tag = singleLanguageTag(part);
+    if (tag !== undefined) return tag;
+  }
+  return undefined;
+}
+
+function allLanguageTags(language: string | undefined): string[] {
+  if (!language) return [];
+  const tags: string[] = [];
+  for (const part of language.split(LANGUAGE_SEPARATOR)) {
+    const tag = singleLanguageTag(part);
+    if (tag !== undefined && !tags.includes(tag)) tags.push(tag);
+  }
+  return tags;
 }
 
 /** Characters escapeXml dropped since the current export began; reported once when it ends. */
@@ -410,7 +418,7 @@ export function exportHocr(
   const docTitle = options.documentTitle || options.filename || 'OCR Document';
   const pageTags = pages.map((page) => languageTag(page.language));
   const documentLanguage = pageTags.find((tag) => tag !== undefined) ?? UNDETERMINED_LANGUAGE;
-  const usedLanguages = [...new Set(pageTags.filter((tag): tag is string => tag !== undefined))];
+  const usedLanguages = [...new Set(pages.flatMap((page) => allLanguageTags(page.language)))];
 
   const out: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -617,4 +625,145 @@ export function exportAlto(
   out.push('  </Layout>', '</alto>', '');
   finishExport();
   return out.join('\n');
+}
+
+export const OCR_JSON_SCHEMA_VERSION = '1.0' as const;
+
+export interface OcrJsonBBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface OcrJsonWord {
+  text: string;
+  confidence: number | null;
+  bbox: OcrJsonBBox;
+}
+
+export interface OcrJsonLine {
+  text: string;
+  confidence: number | null;
+  bbox: OcrJsonBBox;
+  words: OcrJsonWord[];
+}
+
+export interface OcrJsonTable {
+  rowCount: number;
+  columnCount: number;
+  bbox: OcrJsonBBox;
+  rows: string[][];
+}
+
+export interface OcrJsonPage {
+  pageNumber: number;
+  width: number;
+  height: number;
+  text: string;
+  confidence: number | null;
+  lines: OcrJsonLine[];
+  tables: OcrJsonTable[];
+}
+
+export interface OcrJsonExportMetadata {
+  language?: string;
+  filename?: string;
+  tablesByPage?: ReadonlyMap<number, readonly OcrJsonTable[]>;
+}
+
+export interface OcrJsonDocument {
+  version: typeof OCR_JSON_SCHEMA_VERSION;
+  language: string;
+  pageCount: number;
+  filename?: string;
+  pages: OcrJsonPage[];
+}
+
+function jsonBboxOf(bbox: LooseBBox): OcrJsonBBox {
+  const x = typeof bbox.x === 'number' ? bbox.x : (bbox.x0 ?? 0);
+  const y = typeof bbox.y === 'number' ? bbox.y : (bbox.y0 ?? 0);
+  const width = typeof bbox.width === 'number' ? bbox.width : Math.max(0, (bbox.x1 ?? x) - x);
+  const height = typeof bbox.height === 'number' ? bbox.height : Math.max(0, (bbox.y1 ?? y) - y);
+  return {
+    x: Number.isFinite(x) ? Math.round(x) : 0,
+    y: Number.isFinite(y) ? Math.round(y) : 0,
+    width: Number.isFinite(width) ? Math.max(0, Math.round(width)) : 0,
+    height: Number.isFinite(height) ? Math.max(0, Math.round(height)) : 0,
+  };
+}
+
+function lineConfidenceOf(line: OcrLineBlock, fallback: number | null): number | null {
+  let weighted = 0;
+  let chars = 0;
+  for (const w of line.words) {
+    const frac = confidenceFraction(w.confidence);
+    if (frac === null) continue;
+    const len = Math.max(1, w.text.length);
+    weighted += frac * len;
+    chars += len;
+  }
+  return chars > 0 ? Math.round((weighted / chars) * 10_000) / 10_000 : fallback;
+}
+
+function isPageResultList(input: OcrResult | OcrResult[] | readonly OcrPageResult[]): input is readonly OcrPageResult[] {
+  return Array.isArray(input) && input.length > 0 && 'pageNumber' in input[0] && 'width' in input[0];
+}
+
+/**
+ * Exports OCR results or normalized OCR pages to structured JSON containing document metadata,
+ * per-page geometry, line/word bounding boxes and confidences, and recovered tables.
+ */
+export function exportOcrToJson(
+  ocrInput: OcrResult | OcrResult[] | readonly OcrPageResult[],
+  metadata: OcrJsonExportMetadata = {}
+): string {
+  const pages: OcrPageResult[] = isPageResultList(ocrInput)
+    ? ocrInput.map((page, index) => ({ ...page, pageNumber: index + 1 }))
+    : normalizePages(ocrInput);
+  const resolvedLanguage =
+    languageTag(metadata.language) ??
+    pages.map((p) => languageTag(p.language)).find((t) => t !== undefined) ??
+    UNDETERMINED_LANGUAGE;
+
+  const jsonPages: OcrJsonPage[] = pages.map((page) => {
+    const pageConfidence = confidenceFraction(page.confidence ?? undefined);
+    const lines: OcrJsonLine[] = (page.lineBlocks ?? []).map((line) => ({
+      text: line.text,
+      confidence: lineConfidenceOf(line, pageConfidence),
+      bbox: jsonBboxOf(line.bbox),
+      words: line.words.map((word) => ({
+        text: word.text,
+        confidence: confidenceFraction(word.confidence),
+        bbox: jsonBboxOf(word.bbox),
+      })),
+    }));
+    const suppliedTables = metadata.tablesByPage?.get(page.pageNumber);
+    const tables: OcrJsonTable[] = suppliedTables
+      ? suppliedTables.map((t) => ({ ...t, rows: t.rows.map((r) => [...r]) }))
+      : detectBorderlessTablesFromLines(page.lineBlocks ?? [], page.width).map((t) => ({
+          rowCount: t.rows.length,
+          columnCount: t.columnWidths.length,
+          bbox: jsonBboxOf(t.bbox),
+          rows: t.rows,
+        }));
+    return {
+      pageNumber: page.pageNumber,
+      width: Math.max(0, Math.round(page.width)),
+      height: Math.max(0, Math.round(page.height)),
+      text: page.text,
+      confidence: pageConfidence,
+      lines,
+      tables,
+    };
+  });
+
+  const doc: OcrJsonDocument = {
+    version: OCR_JSON_SCHEMA_VERSION,
+    language: resolvedLanguage,
+    pageCount: jsonPages.length,
+    ...(metadata.filename ? { filename: metadata.filename } : {}),
+    pages: jsonPages,
+  };
+  return JSON.stringify(doc, null, 2);
 }

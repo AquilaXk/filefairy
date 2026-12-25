@@ -15,6 +15,7 @@ const RTL_ATTRIBUTE = ' dir="rtl"';
 const PX_PER_POINT = 4 / 3;
 const OL_TYPES: Record<string, string> = { decimal: '1', lowerLetter: 'a', upperLetter: 'A', lowerRoman: 'i', upperRoman: 'I' };
 const FIRST_LIST_NUMBER = 1;
+const FULL_PAGE_SCAN_COVERAGE = 0.85;
 
 export interface HtmlRenderOptions {
   /** `src` for a picture; defaults to a data: URI holding the original bytes. */
@@ -27,6 +28,8 @@ export interface HtmlRenderOptions {
   noteIdPrefix?: string;
   /** Keep `<table>` structure; when false, flatten table rows into `<p>` elements. */
   preserveTables?: boolean;
+  /** Omit full-page scanned background images on OCR documents that carry text, while keeping real figures. */
+  omitFullPageScanImages?: boolean;
 }
 
 export function dataUri(image: DocumentImage): string {
@@ -42,8 +45,21 @@ export class HtmlWriter {
 
   constructor(
     private readonly images: ReadonlyMap<number, DocumentImage>,
-    private readonly options: HtmlRenderOptions = {}
+    private readonly options: HtmlRenderOptions = {},
+    private readonly pageFrame?: { widthPt: number; heightPt: number; hasTextBlocks: boolean }
   ) {}
+
+  private isFullPageScanBackdrop(widthPt: number, heightPt: number): boolean {
+    return (
+      this.options.omitFullPageScanImages === true &&
+      this.pageFrame !== undefined &&
+      this.pageFrame.hasTextBlocks &&
+      this.pageFrame.widthPt > 0 &&
+      this.pageFrame.heightPt > 0 &&
+      widthPt >= this.pageFrame.widthPt * FULL_PAGE_SCAN_COVERAGE &&
+      heightPt >= this.pageFrame.heightPt * FULL_PAGE_SCAN_COVERAGE
+    );
+  }
 
   private imageSource(image: DocumentImage): string {
     return (this.options.imageSource ?? dataUri)(image);
@@ -213,6 +229,7 @@ export class HtmlWriter {
       case 'table':
         return this.table(block);
       case 'image': {
+        if (this.isFullPageScanBackdrop(block.widthPt, block.heightPt)) return '';
         const image = this.images.get(block.imageId);
         if (!image) return '';
         return `<p><img src="${attribute(this.imageSource(image))}" width="${Math.round(block.widthPt)}" height="${Math.round(block.heightPt)}" alt="${attribute(block.alt ?? '')}"/></p>`;
@@ -243,9 +260,17 @@ export class HtmlWriter {
   }
 }
 
+function htmlPageFrameOf(model: DocumentModel, options: HtmlRenderOptions): { widthPt: number; heightPt: number; hasTextBlocks: boolean } | undefined {
+  if (options.omitFullPageScanImages !== true) return undefined;
+  const hasTextBlocks = model.sections.some((section) =>
+    section.blocks.some((block) => block.type !== 'image' && block.type !== 'pageBreak' && block.type !== 'rule')
+  );
+  return { widthPt: model.pageWidthPt, heightPt: model.pageHeightPt, hasTextBlocks };
+}
+
 /** The body markup of `model`: every block, then the footnotes and endnotes. */
 export function documentBodyHtml(model: DocumentModel, options: HtmlRenderOptions = {}): string {
-  const writer = new HtmlWriter(imagesById(model), options);
+  const writer = new HtmlWriter(imagesById(model), options, htmlPageFrameOf(model, options));
   return [writer.blocks(bodyBlocks(model)), writer.notes('footnote', model.footnotes ?? []), writer.notes('endnote', model.endnotes ?? [])]
     .filter((part) => part !== '')
     .join('\n');
@@ -258,7 +283,7 @@ const STYLE =
 
 /** A complete HTML page. `title` is escaped; a title the document states takes its place. */
 export function documentToHtml(model: DocumentModel, title: string, options: HtmlRenderOptions = {}): string {
-  const writer = new HtmlWriter(imagesById(model), options);
+  const writer = new HtmlWriter(imagesById(model), options, htmlPageFrameOf(model, options));
   const body = bodyBlocks(model)
     .map((block) => writer.block(block))
     .filter((html) => html !== '');

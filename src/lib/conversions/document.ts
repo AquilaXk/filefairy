@@ -36,11 +36,17 @@ import { pageSelectionOf, type PageSelectionOptions } from './page-range';
 import { PdfTextGeometryError } from './pdf-text-types';
 import { openPdfForRebuilding, openPdfForReading, type PdfAccess } from './pdf-access';
 import { assertPdfHeader, extractPdfDocument, readPdfDocument, type ExtractedPdfDocument, type ReadPdfResult } from './pdf-text-document';
-import type { DocumentModel } from './document-model/model';
+import type { Block, DocumentModel, ParagraphBlock } from './document-model/model';
 import { documentToHtml } from './document-model/html';
 import { documentToMarkdown } from './document-model/markdown';
 import { rethrowInputPixelLimit } from './image-input-limits';
-import { createLosslessSandwichPdfFromPdf } from './ocr-pdf-sandwich';
+import {
+  createLosslessSandwichPdfFromPdf,
+  filterRedoOcrPages,
+  pdfHasInvisibleOcrText,
+} from './ocr-pdf-sandwich';
+import { exportOcrToJson } from './ocr-export';
+import { detectBorderlessTablesFromLines } from './ocr-ruled-table';
 import { characterWeightedConfidence } from './ocr-calibration';
 import { renderPdfBlocks } from './pdf-blocks';
 import { renderPlainTextPdf } from './text-pdf-render';
@@ -138,18 +144,102 @@ function structuredPdfModel(pdf: ExtractedPdfDocument | null, text: string, reco
   return text.trim() !== '' || pdf.model.images.length > 0 ? pdf.model : null;
 }
 
+const FULL_PAGE_IMAGE_COVERAGE_RATIO = 0.85;
+
+function modelHasFullPageImage(model: DocumentModel): boolean {
+  if (model.images.length === 0 || model.pageWidthPt <= 0 || model.pageHeightPt <= 0) return false;
+  return model.sections.some((section) =>
+    section.blocks.some(
+      (block) =>
+        block.type === 'image' &&
+        block.widthPt >= model.pageWidthPt * FULL_PAGE_IMAGE_COVERAGE_RATIO &&
+        block.heightPt >= model.pageHeightPt * FULL_PAGE_IMAGE_COVERAGE_RATIO
+    )
+  );
+}
+
 /** HTML or Markdown written from the structure the layout analysis found (headings, lists, tables, columns), or null for another target. */
-function structuredPdfResult(target: string, model: DocumentModel | null, baseName: string, options: ConversionOptions): ConversionResult | null {
+function structuredPdfResult(
+  target: string,
+  model: DocumentModel | null,
+  baseName: string,
+  options: ConversionOptions,
+  omitFullPageScanImages = false
+): ConversionResult | null {
   if (model === null) return null;
   if (target === 'html') {
-    const buffer = Buffer.from(documentToHtml(model, baseName, { preserveTables: options.preserveTables }), 'utf-8');
+    const buffer = Buffer.from(
+      documentToHtml(model, baseName, { preserveTables: options.preserveTables, omitFullPageScanImages }),
+      'utf-8'
+    );
     return { buffer, mimeType: 'text/html', filename: `${baseName}.html`, size: buffer.length };
   }
   if (target === 'md') {
-    const buffer = Buffer.from(`${documentToMarkdown(model, { preserveTables: options.preserveTables })}\n`, 'utf-8');
+    const buffer = Buffer.from(
+      `${documentToMarkdown(model, { preserveTables: options.preserveTables, omitFullPageScanImages })}\n`,
+      'utf-8'
+    );
     return { buffer, mimeType: 'text/markdown', filename: `${baseName}.md`, size: buffer.length };
   }
   return null;
+}
+
+function ocrParagraphBlock(text: string): ParagraphBlock {
+  return {
+    type: 'paragraph',
+    runs: [{ text, bold: false, italic: false, monospace: false }],
+    rtl: false,
+    align: 'left',
+  };
+}
+
+/**
+ * Builds a DocumentModel with structured `TableBlock`s for recognized OCR pages that contain
+ * detected borderless tables (preserving every column for Markdown/HTML output), or null when no
+ * borderless table was found on any OCR page.
+ */
+function buildOcrBorderlessTableModel(pageOcrResults: ReadonlyMap<number, OcrResult>): DocumentModel | null {
+  let detectedAny = false;
+  const allBlocks: Block[] = [];
+  let pageWidthPt = 612;
+  let pageHeightPt = 792;
+
+  for (const [, ocr] of [...pageOcrResults].sort(([a], [b]) => a - b)) {
+    const lineBlocks = ocr.lineBlocks ?? [];
+    const tables = detectBorderlessTablesFromLines(lineBlocks, ocr.imageWidth);
+    if (tables.length === 0) {
+      if (ocr.text.trim()) allBlocks.push(ocrParagraphBlock(ocr.text.trim()));
+      continue;
+    }
+    detectedAny = true;
+    if (ocr.imageWidth && ocr.imageHeight) {
+      pageWidthPt = ocr.imageWidth;
+      pageHeightPt = ocr.imageHeight;
+    }
+    const tableLineSet = new Set<number>(tables.flatMap((t) => t.lineIndices));
+    const ordered: Array<{ y: number; block: Block }> = [];
+    for (const t of tables) ordered.push({ y: t.bbox.y, block: t.tableBlock });
+    for (let i = 0; i < lineBlocks.length; i++) {
+      if (tableLineSet.has(i)) continue;
+      const text = lineBlocks[i].text.trim();
+      if (text) ordered.push({ y: lineBlocks[i].bbox.y, block: ocrParagraphBlock(text) });
+    }
+    ordered.sort((a, b) => a.y - b.y);
+    for (const item of ordered) allBlocks.push(item.block);
+  }
+
+  if (!detectedAny) return null;
+  return {
+    sections: [{ columns: 1, blocks: allBlocks }],
+    images: [],
+    pageWidthPt,
+    pageHeightPt,
+    margins: { top: 36, right: 36, bottom: 36, left: 36 },
+    bodySize: 11,
+    bodyFont: 'sans',
+    headingSizes: [],
+    pageCount: Math.max(1, pageOcrResults.size),
+  };
 }
 
 /** The text of a PDF (its text layer, in reading order); see `extractPdfDocument` for the failures. */
@@ -272,10 +362,16 @@ interface PdfOcrMarkupSources {
 }
 
 /**
- * hOCR or ALTO of a PDF. Pages OCR recognized keep their OCR result; the others take their word boxes from the text layer. A page
- * below the density threshold that recognition found nothing on (a page that holds only its number) has not been read for geometry yet.
+ * hOCR, ALTO, or structured OCR JSON of a PDF. Pages OCR recognized keep their OCR result; the others take their word boxes
+ * from the text layer. A page below the density threshold that recognition found nothing on has not been read for geometry yet.
  */
-async function pdfOcrMarkupResult(tgt: 'hocr' | 'alto', sources: PdfOcrMarkupSources, baseName: string, originalFilename: string): Promise<ConversionResult> {
+async function pdfOcrMarkupResult(
+  tgt: 'hocr' | 'alto' | 'json',
+  sources: PdfOcrMarkupSources,
+  baseName: string,
+  originalFilename: string,
+  ocrLanguage?: string
+): Promise<ConversionResult> {
   const { pdfBytes, pageAnalyses, textLayerResults, pageOcrResults } = sources;
   const unread = pageAnalyses.filter((page) => page.text !== '' && !textLayerResults.has(page.pageNumber) && !pageOcrResults.has(page.pageNumber));
   const sparseLayerResults = await extractPdfTextLayerPages(pdfBytes, new Set(unread.map((page) => page.pageNumber)));
@@ -285,6 +381,19 @@ async function pdfOcrMarkupResult(tgt: 'hocr' | 'alto', sources: PdfOcrMarkupSou
     sources.extractedText,
     sources.confidence
   );
+  if (tgt === 'json') {
+    const json = exportOcrToJson(combinedResult, { language: ocrLanguage, filename: originalFilename });
+    const buffer = Buffer.from(json, 'utf-8');
+    return {
+      buffer,
+      mimeType: 'application/json',
+      filename: `${baseName}.json`,
+      size: buffer.length,
+      ocrExtractedText: combinedResult.text,
+      ocrConfidence: combinedResult.confidence,
+      ...(sources.ocrMetadata ? { metadata: sources.ocrMetadata } : {}),
+    };
+  }
   const isHocr = tgt === 'hocr';
   const xml = isHocr
     ? exportHocr(combinedResult, { documentTitle: baseName, filename: originalFilename })
@@ -380,6 +489,11 @@ async function convertOcrMarkupSource(
     const html = src === 'hocr' ? content : exportHocr(ocrResult, { documentTitle: baseName, filename: originalFilename });
     const buffer = Buffer.from(html, 'utf-8');
     return { buffer, mimeType: 'text/html', filename: `${baseName}.html`, size: buffer.length, ...ocrFields };
+  }
+  if (tgt === 'json') {
+    const json = exportOcrToJson(ocrResult, { language: options.ocrLanguage, filename: originalFilename });
+    const buffer = Buffer.from(json, 'utf-8');
+    return { buffer, mimeType: 'application/json', filename: `${baseName}.json`, size: buffer.length, ...ocrFields };
   }
   if (tgt === 'pdf') {
     const res = await generatePdfFromText(ocrResult.text, src, options, baseName);
@@ -589,20 +703,53 @@ function renderPdfTextTarget(params: {
   return null;
 }
 
-async function convertPdfDocumentSource(
-  inputBuffer: Buffer,
+async function renderStructuredOrOcrTableHtmlMd(params: {
+  tgt: string;
+  pdfBytes: Buffer;
+  structuredPdf: ExtractedPdfDocument | null;
+  extractedText: string;
+  pageOcrResults: ReadonlyMap<number, OcrResult>;
+  baseName: string;
+  options: ConversionOptions;
+  ocrInfo: { text?: string; confidence?: number | null };
+  ocrMetadata: Record<string, unknown> | undefined;
+}): Promise<ConversionResult | null> {
+  const { tgt, pdfBytes, structuredPdf, extractedText, pageOcrResults, baseName, options, ocrInfo, ocrMetadata } = params;
+  if (tgt !== 'html' && tgt !== 'md') return null;
+  const structuredModel = structuredPdfModel(structuredPdf, extractedText, pageOcrResults.size);
+  if (structuredModel !== null) {
+    const omitScanBackdrop =
+      extractedText.trim() !== '' &&
+      modelHasFullPageImage(structuredModel) &&
+      (options.ocrEnabled === true || (await pdfHasInvisibleOcrText(pdfBytes)));
+    return structuredPdfResult(tgt, structuredModel, baseName, options, omitScanBackdrop);
+  }
+  if (pageOcrResults.size === 0 || options.preserveTables === false) return null;
+  const ocrTableResult = structuredPdfResult(tgt, buildOcrBorderlessTableModel(pageOcrResults), baseName, options, true);
+  if (ocrTableResult === null) return null;
+  return {
+    ...ocrTableResult,
+    ocrExtractedText: ocrInfo.text,
+    ocrConfidence: ocrInfo.confidence,
+    ...(ocrMetadata ? { metadata: ocrMetadata } : {}),
+  };
+}
+
+async function readPdfWithOcrPlan(
+  pdfBytes: Buffer,
   tgt: string,
   options: ConversionOptions,
-  baseName: string,
-  originalFilename: string
-): Promise<ConversionResult | null> {
-  assertPdfHeader(inputBuffer);
-  const pdfBytes = await openPdfForConversion(inputBuffer, tgt, options);
-  const pageOcrResults = new Map<number, OcrResult>();
-
-  const ocrMode = options.ocrMode || 'skip_text';
+  ocrMode: string,
+  isOcrJsonTarget: boolean
+): Promise<{
+  structuredPdf: ExtractedPdfDocument | null;
+  initialText: string;
+  pageAnalyses: PdfPageAnalysis[];
+  textLayerResults: Map<number, OcrResult>;
+  pagesNeedingOcr: number[];
+}> {
   const densityThreshold = options.ocrDensityThreshold || 15;
-  const geometryWanted = (tgt === 'hocr' || tgt === 'alto') && ocrMode !== 'force' && ocrMode !== 'redo';
+  const geometryWanted = (tgt === 'hocr' || tgt === 'alto' || isOcrJsonTarget) && ocrMode !== 'force' && ocrMode !== 'redo';
   let read: ReadPdfResult | null = null;
   try {
     read = await readPdfDocument(pdfBytes, {
@@ -616,14 +763,55 @@ async function convertPdfDocumentSource(
   } catch (err) {
     assertRecognizable(err, tgt, options);
   }
+  const structuredPdf = read?.extracted ?? null;
+  const pageAnalyses = read?.analyses ?? [];
+  let { pagesNeedingOcr } = evaluatePageOcrDecisions(pageAnalyses, ocrMode);
+  if (ocrMode === 'redo' && pagesNeedingOcr.length > 0) {
+    pagesNeedingOcr = await filterRedoOcrPages(pdfBytes, pagesNeedingOcr);
+  }
+  return {
+    structuredPdf,
+    initialText: structuredPdf?.text ?? '',
+    pageAnalyses,
+    textLayerResults: read?.geometry ?? new Map<number, OcrResult>(),
+    pagesNeedingOcr,
+  };
+}
 
-  const structuredPdf: ExtractedPdfDocument | null = read?.extracted ?? null;
-  const initialText = structuredPdf?.text ?? '';
-  const pageAnalyses: PdfPageAnalysis[] = read?.analyses ?? [];
-  const textLayerResults = read?.geometry ?? new Map<number, OcrResult>();
-  const { pagesNeedingOcr } = evaluatePageOcrDecisions(pageAnalyses, ocrMode);
+function unsupportedDirectPdfTarget(tgt: string): never | null {
+  if (PDF_RASTER_TARGETS.has(tgt)) {
+    throw new EngineUnavailableError('pdftoppm', 'PDF page rasterization requires the native worker with Poppler pdftoppm.');
+  }
+  if (tgt === 'svg') {
+    throw new UnsupportedTargetError('Direct PDF to SVG conversion without vector graphics renderer is unsupported.');
+  }
+  if (tgt === 'dxf') {
+    throw new UnsupportedTargetError('Direct PDF to DXF conversion without vector CAD geometry is unsupported.');
+  }
+  return null;
+}
+
+async function convertPdfDocumentSource(
+  inputBuffer: Buffer,
+  tgt: string,
+  options: ConversionOptions,
+  baseName: string,
+  originalFilename: string
+): Promise<ConversionResult | null> {
+  assertPdfHeader(inputBuffer);
+  const pdfBytes = await openPdfForConversion(inputBuffer, tgt, options);
+  const pageOcrResults = new Map<number, OcrResult>();
+  const ocrMode = options.ocrMode || 'skip_text';
+  const isOcrJsonTarget = tgt === 'json' && options.ocrEnabled === true;
+
+  const { structuredPdf, initialText, pageAnalyses, textLayerResults, pagesNeedingOcr } = await readPdfWithOcrPlan(
+    pdfBytes,
+    tgt,
+    options,
+    ocrMode,
+    isOcrJsonTarget
+  );
   const isScanned = initialText.trim() === '';
-
   const { extractedText, ocrInfo, ocrSkippedWarned } = await runPdfOcrPass({
     pdfBytes,
     tgt,
@@ -639,29 +827,23 @@ async function convertPdfDocumentSource(
   const dlaLayout = resolveSinglePageDlaLayout(collectDlaBoxes(pageOcrResults), pageOcrResults, pageAnalyses);
 
   if (tgt === 'txt') {
-    return renderPdfTextTarget({
-      tgt,
-      extractedText,
-      dlaLayout,
-      baseName,
-      ocrInfo,
-      ocrMetadata,
-      preserveTables: options.preserveTables,
-    });
+    return renderPdfTextTarget({ tgt, extractedText, dlaLayout, baseName, ocrInfo, ocrMetadata, preserveTables: options.preserveTables });
   }
 
-  const structuredResult = structuredPdfResult(tgt, structuredPdfModel(structuredPdf, extractedText, pageOcrResults.size), baseName, options);
-  if (structuredResult !== null) return structuredResult;
-
-  const textTarget = renderPdfTextTarget({
+  const structuredResult = await renderStructuredOrOcrTableHtmlMd({
     tgt,
+    pdfBytes,
+    structuredPdf,
     extractedText,
-    dlaLayout,
+    pageOcrResults,
     baseName,
+    options,
     ocrInfo,
     ocrMetadata,
-    preserveTables: options.preserveTables,
   });
+  if (structuredResult !== null) return structuredResult;
+
+  const textTarget = renderPdfTextTarget({ tgt, extractedText, dlaLayout, baseName, ocrInfo, ocrMetadata, preserveTables: options.preserveTables });
   if (textTarget !== null) return textTarget;
 
   if (tgt === 'pdf') {
@@ -671,19 +853,16 @@ async function convertPdfDocumentSource(
       baseName
     );
   }
-  if (tgt === 'hocr' || tgt === 'alto') {
-    return pdfOcrMarkupResult(tgt, { pdfBytes, pageAnalyses, textLayerResults, pageOcrResults, extractedText, confidence: ocrInfo.confidence, ocrMetadata }, baseName, originalFilename);
+  if (tgt === 'hocr' || tgt === 'alto' || isOcrJsonTarget) {
+    return pdfOcrMarkupResult(
+      isOcrJsonTarget ? 'json' : (tgt as 'hocr' | 'alto'),
+      { pdfBytes, pageAnalyses, textLayerResults, pageOcrResults, extractedText, confidence: ocrInfo.confidence, ocrMetadata },
+      baseName,
+      originalFilename,
+      options.ocrLanguage
+    );
   }
-  if (PDF_RASTER_TARGETS.has(tgt)) {
-    throw new EngineUnavailableError('pdftoppm', 'PDF page rasterization requires the native worker with Poppler pdftoppm.');
-  }
-  if (tgt === 'svg') {
-    throw new UnsupportedTargetError(`Direct PDF to ${tgt.toUpperCase()} conversion without vector graphics renderer is unsupported.`);
-  }
-  if (tgt === 'dxf') {
-    throw new UnsupportedTargetError(`Direct PDF to ${tgt.toUpperCase()} conversion without vector CAD geometry is unsupported.`);
-  }
-  return null;
+  return unsupportedDirectPdfTarget(tgt);
 }
 
 async function extractTextSourceContent(inputBuffer: Buffer, src: string, tgt: string): Promise<string> {

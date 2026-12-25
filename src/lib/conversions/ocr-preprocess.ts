@@ -5,7 +5,7 @@ import { estimateSkew, lineHeightFromProfile } from './ocr-text-metrics';
 import { identityGeometry, type OcrGeometry, type OcrQuarterTurn } from './ocr-geometry';
 import { ocrQueue } from './ocr-cli';
 import { Semaphore } from '../workers/semaphore';
-import { countTextRows, OCR_SMALL_CROP_MAX_HEIGHT_PX } from './ocr-config';
+import { countTextRows, isDarkBackgroundGray, OCR_SMALL_CROP_MAX_HEIGHT_PX } from './ocr-config';
 import { encodePbm, encodePgm, encodePpm, isBitonal } from './pnm';
 import { measureInk, OCR_BAND_MIN_LINES, type OcrInkProfile } from './ocr-bands';
 import { withImageThreads } from './image-threads';
@@ -80,7 +80,17 @@ export const OCR_INK_LEVEL_PERCENTILE = 0.01;
 export const OCR_UNEVEN_BACKGROUND_RATIO = 0.25;
 const GRAY_CHANNELS = 1;
 const RGB_CHANNELS = 3;
+const RGBA_CHANNELS = 4;
 const GRAY_LEVELS = 256;
+const GRAY_MAX = 255;
+/** Alpha value at or above which a pixel counts as opaque foreground when choosing a flatten matte. */
+const ALPHA_OPAQUE_MIN = 128;
+/** Mean opaque foreground luminance at or above which transparent images carry light ink and matte onto black. */
+const LIGHT_INK_MIN_LUMA = 140;
+/** BT.601 integer luma weights summing to 256 for fast single-pass RGBA-to-gray compositing. */
+const LUMA_R = 77;
+const LUMA_G = 150;
+const LUMA_B = 29;
 const DEGREES_TO_RADIANS = Math.PI / 180;
 
 export interface OcrPreprocessResult {
@@ -150,6 +160,46 @@ interface GrayPage {
   data: Buffer;
   width: number;
   height: number;
+  /** True when dark-background or light-ink-on-alpha polarity was inverted to dark-on-light. */
+  inverted?: boolean;
+}
+
+/** Inverts 8-bit grayscale pixels in place (`255 - p`) so light-on-dark pages become dark-on-light. */
+export function invertGrayInPlace(data: Uint8Array): void {
+  for (let i = 0; i < data.length; i++) data[i] = GRAY_MAX - data[i];
+}
+
+/**
+ * Composites 8-bit RGBA pixels to 8-bit gray in a single pass with polarity-aware matting:
+ * light ink on transparent pixels composites onto `#000000` and inverts, while dark ink composites
+ * onto `#ffffff`. Modeled on Leptonica histogram polarity (`DanBloomberg/leptonica`, BSD-2-Clause).
+ */
+function flattenRgbaWithPolarity(rgba: Buffer, width: number, height: number): GrayPage {
+  const pixelCount = width * height;
+  let transparentCount = 0;
+  let opaqueCount = 0;
+  let opaqueLumaSum = 0;
+  for (let i = 0, p = 0; i < pixelCount; i++, p += RGBA_CHANNELS) {
+    const a = rgba[p + 3];
+    if (a < ALPHA_OPAQUE_MIN) {
+      transparentCount++;
+    } else {
+      opaqueCount++;
+      opaqueLumaSum += (LUMA_R * rgba[p] + LUMA_G * rgba[p + 1] + LUMA_B * rgba[p + 2] + 128) >> 8;
+    }
+  }
+  const lightOnTransparent =
+    transparentCount > 0 && opaqueCount > 0 && opaqueLumaSum / opaqueCount >= LIGHT_INK_MIN_LUMA;
+  const bg = lightOnTransparent ? 0 : GRAY_MAX;
+  const data = Buffer.allocUnsafe(pixelCount);
+  for (let i = 0, p = 0; i < pixelCount; i++, p += RGBA_CHANNELS) {
+    const luma = (LUMA_R * rgba[p] + LUMA_G * rgba[p + 1] + LUMA_B * rgba[p + 2] + 128) >> 8;
+    const a = rgba[p + 3];
+    data[i] = a === GRAY_MAX ? luma : Math.round((luma * a + bg * (GRAY_MAX - a)) / GRAY_MAX);
+  }
+  const inverted = lightOnTransparent || isDarkBackgroundGray(data, width, height);
+  if (inverted) invertGrayInPlace(data);
+  return { data, width, height, inverted };
 }
 
 /** Reads a pipeline's output as one 8-bit gray channel. */
@@ -165,15 +215,42 @@ function fromGray(page: GrayPage): Sharp {
   return sharp(page.data, { raw: { width: page.width, height: page.height, channels: GRAY_CHANNELS } });
 }
 
-function decodeGray(source: Buffer, meta?: Metadata): Promise<GrayPage> {
+/**
+ * Decodes `source` upright (EXIF orientation applied) as 8-bit gray with alpha-aware matting and
+ * dark-background polarity normalization so light-on-dark and light-on-transparent pages reach
+ * downstream binarization, skew estimation, and OSD as crisp dark ink on light paper.
+ */
+export async function decodeGrayWithPolarity(source: Buffer, meta?: Metadata, maxPixels?: number): Promise<GrayPage> {
+  const info = meta ?? (await sharp(source).metadata());
+  const swapped = info.orientation !== undefined && info.orientation >= 5;
+  const width = (swapped ? info.height : info.width) ?? 0;
+  const height = (swapped ? info.width : info.height) ?? 0;
   let pipeline = sharp(source);
-  if (meta === undefined || (meta.orientation !== undefined && meta.orientation !== 1)) {
+  if (info.orientation !== undefined && info.orientation !== 1) {
     pipeline = pipeline.rotate();
   }
-  if (meta === undefined || meta.hasAlpha) {
-    pipeline = pipeline.flatten({ background: '#ffffff' });
+  if (maxPixels !== undefined && width * height > maxPixels) {
+    const shrink = Math.sqrt(maxPixels / (width * height));
+    pipeline = pipeline.resize({
+      width: Math.max(1, Math.floor(width * shrink)),
+      height: Math.max(1, Math.floor(height * shrink)),
+      fit: 'fill',
+    });
   }
-  return toGrayPage(pipeline);
+  if (info.hasAlpha) {
+    const decoded = await pipeline.ensureAlpha().raw({ depth: 'uchar' }).toBuffer({ resolveWithObject: true });
+    return flattenRgbaWithPolarity(decoded.data, decoded.info.width, decoded.info.height);
+  }
+  const gray = await toGrayPage(pipeline);
+  if (isDarkBackgroundGray(gray.data, gray.width, gray.height)) {
+    invertGrayInPlace(gray.data);
+    gray.inverted = true;
+  }
+  return gray;
+}
+
+function decodeGray(source: Buffer, meta?: Metadata): Promise<GrayPage> {
+  return decodeGrayWithPolarity(source, meta);
 }
 
 async function analysisCopy(page: GrayPage): Promise<GrayPage> {
@@ -220,10 +297,13 @@ function percentileOfHistogram(histogram: Uint32Array, total: number, fraction: 
 export function measureUnevenBackground(page: GrayPage): number {
   const cellsAcross = Math.floor(page.width / OCR_BACKGROUND_CELL_PX);
   const cellsDown = Math.floor(page.height / OCR_BACKGROUND_CELL_PX);
-  if (cellsAcross * cellsDown < OCR_BACKGROUND_MIN_CELLS) return 0;
-  const levels: number[] = [];
+  const cellCount = cellsAcross * cellsDown;
+  if (cellCount < OCR_BACKGROUND_MIN_CELLS) return 0;
+  const levels = new Uint8Array(cellCount);
   const pageHistogram = new Uint32Array(GRAY_LEVELS);
   const cellHistogram = new Uint32Array(GRAY_LEVELS);
+  const cellPixels = OCR_BACKGROUND_CELL_PX * OCR_BACKGROUND_CELL_PX;
+  let cellIndex = 0;
   for (let cy = 0; cy < cellsDown; cy++) {
     for (let cx = 0; cx < cellsAcross; cx++) {
       cellHistogram.fill(0);
@@ -231,15 +311,14 @@ export function measureUnevenBackground(page: GrayPage): number {
         const row = y * page.width + cx * OCR_BACKGROUND_CELL_PX;
         for (let x = 0; x < OCR_BACKGROUND_CELL_PX; x++) cellHistogram[page.data[row + x]]++;
       }
-      const cellPixels = OCR_BACKGROUND_CELL_PX * OCR_BACKGROUND_CELL_PX;
-      levels.push(percentileOfHistogram(cellHistogram, cellPixels, OCR_BACKGROUND_PERCENTILE));
+      levels[cellIndex++] = percentileOfHistogram(cellHistogram, cellPixels, OCR_BACKGROUND_PERCENTILE);
       for (let level = 0; level < GRAY_LEVELS; level++) pageHistogram[level] += cellHistogram[level];
     }
   }
-  levels.sort((a, b) => a - b);
+  levels.sort();
   const at = (fraction: number): number => levels[Math.min(levels.length - 1, Math.floor(levels.length * fraction))];
   const paper = at(0.5);
-  const ink = percentileOfHistogram(pageHistogram, levels.length * OCR_BACKGROUND_CELL_PX * OCR_BACKGROUND_CELL_PX, OCR_INK_LEVEL_PERCENTILE);
+  const ink = percentileOfHistogram(pageHistogram, cellCount * cellPixels, OCR_INK_LEVEL_PERCENTILE);
   const contrast = paper - ink;
   if (contrast <= 0) return 0;
   return (at(OCR_BACKGROUND_SPREAD_PERCENTILES.high) - at(OCR_BACKGROUND_SPREAD_PERCENTILES.low)) / contrast;
@@ -426,6 +505,7 @@ async function prepare(
   precheckedMeta?: Metadata
 ): Promise<OcrPreprocessResult> {
   const meta = precheckedMeta ?? (await sharp(source).metadata());
+  const sourceIsGray = meta.space === 'b-w' || meta.space === 'grey16';
   const swapped = meta.orientation !== undefined && meta.orientation >= 5;
   const width = (swapped ? meta.height : meta.width) ?? 0;
   const height = (swapped ? meta.width : meta.height) ?? 0;
@@ -433,9 +513,13 @@ async function prepare(
     lineHeightPx: number | null,
     skewDegrees: number,
     unevenBackground = 0,
-    binarizable = false
+    binarizable = false,
+    alreadyDecodedGray?: GrayPage
   ): Promise<OcrPreprocessResult> => {
-    const page = await turnByQuarters(await decodeUprightPage(source, meta), quarterTurn);
+    const reuseGray = alreadyDecodedGray !== undefined && (sourceIsGray || alreadyDecodedGray.inverted === true);
+    const page: DecodedPage = reuseGray
+      ? { data: alreadyDecodedGray.data, width: alreadyDecodedGray.width, height: alreadyDecodedGray.height, channels: GRAY_CHANNELS }
+      : await turnByQuarters(await decodeUprightPage(source, meta), quarterTurn);
     return {
       image: encodeDecodedPage(page),
       textRows: await smallCropTextRows(page, page.height),
@@ -455,9 +539,10 @@ async function prepare(
   let page = await decodeGray(source, meta);
   const sourceWidth = page.width;
   const sourceHeight = page.height;
+  const polarityInverted = page.inverted === true;
   if (quarterTurn !== 0) {
     const turnedPage = await turnByQuarters({ ...page, channels: GRAY_CHANNELS }, quarterTurn);
-    page = { data: turnedPage.data, width: turnedPage.width, height: turnedPage.height };
+    page = { data: turnedPage.data, width: turnedPage.width, height: turnedPage.height, inverted: polarityInverted };
   }
   const analysis = await analysisCopy(page);
   const analysisScale = analysis.width / page.width;
@@ -480,7 +565,10 @@ async function prepare(
   const binarizableWindow = sauvolaWindowFor(scaledLineHeight);
   const binarizeWindow = steps.binarize ? binarizableWindow : null;
   if (scale === 1 && !turned && binarizeWindow === null) {
-    return unchanged(lineHeightPx, skew.degrees, unevenBackground, binarizableWindow !== null);
+    return unchanged(lineHeightPx, skew.degrees, unevenBackground, binarizableWindow !== null, {
+      ...page,
+      inverted: polarityInverted,
+    });
   }
 
   const pixels =
@@ -494,7 +582,7 @@ async function prepare(
     channels: GRAY_CHANNELS,
   };
   return {
-    image: encodeGrayPage(pixels, page.width, page.height),
+    image: binarizeWindow === null ? encodeGrayPage(pixels, page.width, page.height) : encodePbm(pixels, page.width, page.height),
     // A label is judged by its height as submitted, before it is enlarged; after a quarter turn that is its width.
     textRows: await smallCropTextRows(finalPage, quarterTurn === 90 || quarterTurn === 270 ? sourceWidth : sourceHeight),
     geometry: {

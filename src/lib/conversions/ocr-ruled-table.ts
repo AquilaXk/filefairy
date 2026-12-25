@@ -1,4 +1,5 @@
-import type { OcrLineBlock } from './ocr-pdf-combiner';
+import type { OcrBBox, OcrLineBlock } from './ocr-pdf-combiner';
+import type { ParagraphBlock, TableBlock, TableCellBlock } from './document-model/model';
 
 /**
  * Detects bordered/ruled tables in which Tesseract skipped cells while scoring its partial reading
@@ -319,4 +320,383 @@ export function hasUncoveredRuledTableInk(pnmImage: Uint8Array, lineBlocks: read
   const { totalInk, coveredInk } = countGridGlyphInk(view, grid, { rowRules, colRules, tiles, tileCols: cols }, cells);
   if (totalInk < MIN_GRID_GLYPH_INK_PX) return false;
   return (totalInk - coveredInk) / totalInk >= MIN_UNCOVERED_INK_SHARE || hasDroppedCell(cells);
+}
+
+/**
+ * Clean-room borderless table column recovery via whitespace-gutter vertical projection.
+ * Modeled on `jsvine/pdfplumber` (MIT) word-gap clustering and `docling-project/docling`
+ * (MIT/Apache-2.0) tabular cell projection, implemented from scratch without copying code.
+ */
+const BORDERLESS_MIN_ROWS = 3;
+const BORDERLESS_MIN_GUTTERS = 2;
+const BORDERLESS_STRONG_GUTTERS = 3;
+const BORDERLESS_MAX_PROJECTION_BINS = 4096;
+const BORDERLESS_MIN_GUTTER_PX = 12;
+const BORDERLESS_GUTTER_HEIGHT_FACTOR = 1.15;
+const BORDERLESS_ROW_CENTER_FACTOR = 0.6;
+const BORDERLESS_MIN_ROW_OVERLAP = 0.4;
+const BORDERLESS_MIN_MULTI_COL_ROW_SHARE = 0.7;
+const BORDERLESS_MIN_COL_OCCUPANCY = 0.5;
+const BORDERLESS_STRONG_COL_OCCUPANCY = 0.7;
+const BORDERLESS_NUMERIC_CELL_SHARE = 0.5;
+const BORDERLESS_THREE_COL_NUMERIC_SHARE = 0.6;
+const BORDERLESS_MAX_PROSE_MEDIAN_WORDS = 5;
+const BORDERLESS_MAX_TEXT_ONLY_MEDIAN_WORDS = 3;
+const BORDERLESS_OUTLIER_ROW_FRACTION = 0.1;
+const NUMERIC_TABULAR_TOKEN =
+  /^[+\-−]?[$€£¥₩]?\s*\d{1,3}(?:[,\s]\d{3})*(?:\.\d+)?%?$|^[+\-−]?[$€£¥₩]?\d+(?:\.\d+)?%?$|^[$€£¥₩]\s*\d/;
+
+interface WordToken {
+  readonly text: string;
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+  readonly lineIndex: number;
+}
+
+interface RowChunk {
+  readonly text: string;
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+  readonly wordCount: number;
+}
+
+interface VisualRow {
+  readonly y0: number;
+  readonly y1: number;
+  readonly x0: number;
+  readonly x1: number;
+  readonly chunks: RowChunk[];
+  readonly lineIndices: number[];
+}
+
+export interface DetectedBorderlessTable {
+  readonly bbox: OcrBBox;
+  readonly columnWidths: number[];
+  readonly rows: string[][];
+  readonly hasHeader: boolean;
+  readonly lineIndices: number[];
+  readonly tableBlock: TableBlock;
+}
+
+function isNumericCell(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed === '') return false;
+  return NUMERIC_TABULAR_TOKEN.test(trimmed);
+}
+
+function extractWordTokens(lineBlocks: readonly OcrLineBlock[]): WordToken[] {
+  const tokens: WordToken[] = [];
+  for (let lineIndex = 0; lineIndex < lineBlocks.length; lineIndex++) {
+    const block = lineBlocks[lineIndex];
+    if (block.words.length > 0) {
+      for (const word of block.words) {
+        const text = word.text.trim();
+        if (!text || word.bbox.width <= 0 || word.bbox.height <= 0) continue;
+        tokens.push({
+          text,
+          x0: word.bbox.x,
+          y0: word.bbox.y,
+          x1: word.bbox.x + word.bbox.width,
+          y1: word.bbox.y + word.bbox.height,
+          lineIndex,
+        });
+      }
+    } else if (block.text.trim() !== '' && block.bbox.width > 0 && block.bbox.height > 0) {
+      tokens.push({
+        text: block.text.trim(),
+        x0: block.bbox.x,
+        y0: block.bbox.y,
+        x1: block.bbox.x + block.bbox.width,
+        y1: block.bbox.y + block.bbox.height,
+        lineIndex,
+      });
+    }
+  }
+  return tokens;
+}
+
+function medianOf(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[sorted.length >> 1];
+}
+
+function groupTokensIntoVisualRows(tokens: readonly WordToken[], medianHeight: number): VisualRow[] {
+  const sorted = [...tokens].sort((a, b) => (a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2 || a.x0 - b.x0);
+  const tolerance = Math.max(4, medianHeight * BORDERLESS_ROW_CENTER_FACTOR);
+  const groups: WordToken[][] = [];
+  const centers: number[] = [];
+
+  for (const token of sorted) {
+    const cy = (token.y0 + token.y1) / 2;
+    let matched = -1;
+    for (let i = groups.length - 1; i >= 0; i--) {
+      const sample = groups[i][0];
+      const overlap = Math.min(token.y1, sample.y1) - Math.max(token.y0, sample.y0);
+      const minH = Math.min(token.y1 - token.y0, sample.y1 - sample.y0);
+      if (Math.abs(cy - centers[i]) <= tolerance || (minH > 0 && overlap / minH >= BORDERLESS_MIN_ROW_OVERLAP)) {
+        matched = i;
+        break;
+      }
+      if (cy - centers[i] > tolerance * 2) break;
+    }
+    if (matched >= 0) {
+      groups[matched].push(token);
+      centers[matched] = (centers[matched] * (groups[matched].length - 1) + cy) / groups[matched].length;
+    } else {
+      groups.push([token]);
+      centers.push(cy);
+    }
+  }
+
+  const minGutter = Math.max(BORDERLESS_MIN_GUTTER_PX, Math.round(medianHeight * BORDERLESS_GUTTER_HEIGHT_FACTOR));
+  return groups.map((rowTokens) => {
+    rowTokens.sort((a, b) => a.x0 - b.x0);
+    const chunks: RowChunk[] = [];
+    const lineSet = new Set<number>();
+    let curText = rowTokens[0].text;
+    let curX0 = rowTokens[0].x0;
+    let curY0 = rowTokens[0].y0;
+    let curX1 = rowTokens[0].x1;
+    let curY1 = rowTokens[0].y1;
+    let curWords = 1;
+    lineSet.add(rowTokens[0].lineIndex);
+
+    for (let i = 1; i < rowTokens.length; i++) {
+      const tok = rowTokens[i];
+      lineSet.add(tok.lineIndex);
+      if (tok.x0 - curX1 < minGutter) {
+        curText += ` ${tok.text}`;
+        curX1 = Math.max(curX1, tok.x1);
+        curY0 = Math.min(curY0, tok.y0);
+        curY1 = Math.max(curY1, tok.y1);
+        curWords++;
+      } else {
+        chunks.push({ text: curText, x0: curX0, y0: curY0, x1: curX1, y1: curY1, wordCount: curWords });
+        curText = tok.text;
+        curX0 = tok.x0;
+        curY0 = tok.y0;
+        curX1 = tok.x1;
+        curY1 = tok.y1;
+        curWords = 1;
+      }
+    }
+    chunks.push({ text: curText, x0: curX0, y0: curY0, x1: curX1, y1: curY1, wordCount: curWords });
+    const y0 = Math.min(...chunks.map((c) => c.y0));
+    const y1 = Math.max(...chunks.map((c) => c.y1));
+    const x0 = chunks[0].x0;
+    const x1 = chunks[chunks.length - 1].x1;
+    return { y0, y1, x0, x1, chunks, lineIndices: [...lineSet] };
+  });
+}
+
+function projectVerticalGutters(
+  rows: readonly VisualRow[],
+  minX: number,
+  maxX: number,
+  minGutterPx: number
+): number[] {
+  const span = maxX - minX;
+  if (span <= minGutterPx * 2) return [];
+  const scale = span > BORDERLESS_MAX_PROJECTION_BINS ? BORDERLESS_MAX_PROJECTION_BINS / span : 1;
+  const bins = Math.max(1, Math.ceil(span * scale));
+  const occ = new Uint16Array(bins);
+  for (const row of rows) {
+    for (const chunk of row.chunks) {
+      const b0 = Math.max(0, Math.floor((chunk.x0 - minX) * scale));
+      const b1 = Math.min(bins, Math.ceil((chunk.x1 - minX) * scale));
+      for (let b = b0; b < b1; b++) occ[b]++;
+    }
+  }
+  const minBins = Math.max(2, Math.round(minGutterPx * scale));
+  const scanValleys = (maxOcc: number): number[] => {
+    let firstOcc = 0;
+    while (firstOcc < bins && occ[firstOcc] <= maxOcc) firstOcc++;
+    let lastOcc = bins - 1;
+    while (lastOcc >= 0 && occ[lastOcc] <= maxOcc) lastOcc--;
+    const cuts: number[] = [];
+    let gapStart = -1;
+    for (let b = firstOcc; b <= lastOcc + 1; b++) {
+      const empty = b <= lastOcc && occ[b] <= maxOcc;
+      if (empty && gapStart < 0) gapStart = b;
+      else if (!empty && gapStart >= 0) {
+        if (b - gapStart >= minBins) {
+          const midBin = (gapStart + b) / 2;
+          cuts.push(minX + midBin / scale);
+        }
+        gapStart = -1;
+      }
+    }
+    return cuts;
+  };
+  const strictCuts = scanValleys(0);
+  if (strictCuts.length >= BORDERLESS_MIN_GUTTERS) return strictCuts;
+  const maxOutliers = Math.floor(rows.length * BORDERLESS_OUTLIER_ROW_FRACTION);
+  return maxOutliers >= 1 ? scanValleys(maxOutliers) : strictCuts;
+}
+
+function makeCellParagraph(text: string): ParagraphBlock {
+  return {
+    type: 'paragraph',
+    runs: text ? [{ text, bold: false, italic: false, monospace: false }] : [],
+    rtl: false,
+    align: 'left',
+  };
+}
+
+/** Builds a DocumentModel `TableBlock` from a detected borderless table grid. */
+export function buildBorderlessTableBlock(
+  rows: readonly (readonly string[])[],
+  columnWidths: readonly number[],
+  hasHeader: boolean
+): TableBlock {
+  const tableRows: TableCellBlock[][] = rows.map((row, rowIndex) =>
+    row.map((cellText) => ({
+      paragraphs: [makeCellParagraph(cellText)],
+      colSpan: 1,
+      rowSpan: 1,
+      continuation: false,
+      header: hasHeader && rowIndex === 0,
+    }))
+  );
+  return {
+    type: 'table',
+    rows: tableRows,
+    columnWidths: [...columnWidths],
+    bordered: false,
+  };
+}
+
+function evaluateCandidateBand(
+  band: readonly VisualRow[],
+  medianHeight: number
+): DetectedBorderlessTable | null {
+  if (band.length < BORDERLESS_MIN_ROWS) return null;
+  const minX = Math.min(...band.map((r) => r.x0));
+  const maxX = Math.max(...band.map((r) => r.x1));
+  const minGutterPx = Math.max(BORDERLESS_MIN_GUTTER_PX, Math.round(medianHeight * BORDERLESS_GUTTER_HEIGHT_FACTOR));
+  const cuts = projectVerticalGutters(band, minX, maxX, minGutterPx);
+  if (cuts.length < BORDERLESS_MIN_GUTTERS) return null;
+
+  const colCount = cuts.length + 1;
+  const grid: string[][] = [];
+  const colFilled = new Uint32Array(colCount);
+  const colNumeric = new Uint32Array(colCount);
+  const cellWordCounts: number[] = [];
+  let multiColRows = 0;
+
+  for (let rowIdx = 0; rowIdx < band.length; rowIdx++) {
+    const row = band[rowIdx];
+    const cells = new Array<string>(colCount).fill('');
+    for (const chunk of row.chunks) {
+      const cx = (chunk.x0 + chunk.x1) / 2;
+      let col = 0;
+      while (col < cuts.length && cx >= cuts[col]) col++;
+      cells[col] = cells[col] ? `${cells[col]} ${chunk.text}` : chunk.text;
+    }
+    let filledInRow = 0;
+    for (let c = 0; c < colCount; c++) {
+      if (cells[c] !== '') {
+        filledInRow++;
+        colFilled[c]++;
+        cellWordCounts.push(cells[c].split(/\s+/).filter(Boolean).length);
+        if (rowIdx > 0 && isNumericCell(cells[c])) colNumeric[c]++;
+      }
+    }
+    if (filledInRow >= 2) multiColRows++;
+    grid.push(cells);
+  }
+
+  if (multiColRows / band.length < BORDERLESS_MIN_MULTI_COL_ROW_SHARE) return null;
+  const minOcc = Math.max(2, Math.ceil(band.length * BORDERLESS_MIN_COL_OCCUPANCY));
+  for (let c = 0; c < colCount; c++) {
+    if (colFilled[c] < minOcc) return null;
+  }
+
+  const dataRowCount = Math.max(1, band.length - 1);
+  const numericShareThreshold =
+    cuts.length >= BORDERLESS_STRONG_GUTTERS ? BORDERLESS_NUMERIC_CELL_SHARE : BORDERLESS_THREE_COL_NUMERIC_SHARE;
+  let numericColumns = 0;
+  for (let c = 0; c < colCount; c++) {
+    const dataFilled = Math.max(1, colFilled[c] - (grid[0][c] !== '' ? 1 : 0));
+    if (colNumeric[c] / Math.min(dataRowCount, dataFilled) >= numericShareThreshold && colNumeric[c] >= 2) {
+      numericColumns++;
+    }
+  }
+
+  const medianCellWords = medianOf(cellWordCounts);
+  const strongOccupancy = Array.from(colFilled).every((count) => count / band.length >= BORDERLESS_STRONG_COL_OCCUPANCY);
+  const isTabular =
+    (numericColumns >= 1 && medianCellWords <= BORDERLESS_MAX_PROSE_MEDIAN_WORDS) ||
+    (cuts.length >= BORDERLESS_STRONG_GUTTERS && strongOccupancy && medianCellWords <= BORDERLESS_MAX_TEXT_ONLY_MEDIAN_WORDS);
+  if (!isTabular) return null;
+
+  const firstRowNumeric = grid[0].filter((cell) => isNumericCell(cell)).length;
+  const hasHeader = firstRowNumeric === 0 && numericColumns >= 1;
+  const boundaries = [minX, ...cuts, maxX];
+  const columnWidths = boundaries.slice(1).map((end, idx) => Math.max(1, Math.round(end - boundaries[idx])));
+  const y0 = Math.min(...band.map((r) => r.y0));
+  const y1 = Math.max(...band.map((r) => r.y1));
+  const lineIndices = [...new Set(band.flatMap((r) => r.lineIndices))].sort((a, b) => a - b);
+
+  return {
+    bbox: { x: minX, y: y0, width: Math.max(1, maxX - minX), height: Math.max(1, y1 - y0) },
+    columnWidths,
+    rows: grid,
+    hasHeader,
+    lineIndices,
+    tableBlock: buildBorderlessTableBlock(grid, columnWidths, hasHeader),
+  };
+}
+
+/**
+ * Detects borderless tables from OCR line/word geometry by projecting vertical whitespace gutters
+ * across consecutive multi-column rows. Returns structured `TableBlock`s while staying silent on
+ * multi-column prose newsletters (`twocol`).
+ */
+export function detectBorderlessTablesFromLines(
+  lineBlocks: readonly OcrLineBlock[],
+  _pageWidth?: number
+): DetectedBorderlessTable[] {
+  const tokens = extractWordTokens(lineBlocks);
+  if (tokens.length < BORDERLESS_MIN_ROWS * 3) return [];
+  const medianHeight = medianOf(tokens.map((t) => t.y1 - t.y0));
+  if (medianHeight <= 0) return [];
+  const visualRows = groupTokensIntoVisualRows(tokens, medianHeight);
+  if (visualRows.length < BORDERLESS_MIN_ROWS) return [];
+
+  const tables: DetectedBorderlessTable[] = [];
+  const maxRowGap = Math.max(medianHeight * 3.5, 48);
+  let bandStart = -1;
+
+  const flushBand = (end: number): void => {
+    if (bandStart < 0 || end - bandStart < BORDERLESS_MIN_ROWS) {
+      bandStart = -1;
+      return;
+    }
+    const detected = evaluateCandidateBand(visualRows.slice(bandStart, end), medianHeight);
+    if (detected) tables.push(detected);
+    bandStart = -1;
+  };
+
+  for (let i = 0; i < visualRows.length; i++) {
+    const row = visualRows[i];
+    const tabularCandidate = row.chunks.length >= 2;
+    const largeGap = i > 0 && row.y0 - visualRows[i - 1].y1 > maxRowGap;
+    if (!tabularCandidate) {
+      flushBand(i);
+      continue;
+    }
+    if (bandStart >= 0 && largeGap) {
+      flushBand(i);
+    }
+    if (bandStart < 0) bandStart = i;
+  }
+  flushBand(visualRows.length);
+
+  return tables;
 }

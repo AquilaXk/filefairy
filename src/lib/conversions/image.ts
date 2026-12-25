@@ -76,7 +76,19 @@ import {
   rgbToOklab,
   oklabToRgb,
 } from './color-quantizer';
-import { performOcr, generateSearchablePdf, exportHocr, exportAlto, STRUCTURED_OCR_TARGETS } from './ocr';
+import {
+  performOcr,
+  generateSearchablePdf,
+  exportHocr,
+  exportAlto,
+  recognizeEncodedImagePages,
+  STRUCTURED_OCR_TARGETS,
+  type OcrResult,
+} from './ocr';
+import { exportOcrToJson } from './ocr-export';
+import { createLosslessSandwichPdfFromImages, type SandwichImagePageInput } from './ocr-pdf-sandwich';
+import { assertPageImageCount } from './page-range';
+import { remainingJobMs } from './job-time';
 import { isSvg, sanitizeSvgBuffer } from '../security/svg-sanitizer';
 import { normalizeSvgBufferForRendering } from './svg-render-normalize';
 import { DirectAvifSlot, startDirectAvifOn } from './image-avif-direct';
@@ -547,6 +559,52 @@ function targetColorSpaceIcc(targetColorSpace: ConversionOptions['targetColorSpa
   return undefined;
 }
 
+async function recognizeImagePagesForOcr(
+  inputBuffer: Buffer,
+  src: string,
+  options: ConversionOptions,
+  parallelBands: boolean
+): Promise<OcrResult[]> {
+  const isBmp = src === 'bmp' || inputBuffer.subarray(0, 2).toString('ascii') === 'BM';
+  if (isBmp) {
+    const png = await (await pipelineFromBitmap(decodeBmp(inputBuffer))).png().toBuffer();
+    return [await performOcr(png, options.ocrLanguage, undefined, options.ocrDetectOrientation, parallelBands)];
+  }
+  const header = await assertEncodedImageWithinLimit(inputBuffer);
+  if ((header.pages ?? 1) <= 1 && options.page === undefined && options.pages === undefined) {
+    return [await performOcr(inputBuffer, options.ocrLanguage, undefined, options.ocrDetectOrientation, parallelBands)];
+  }
+  const { pages } = await decodePdfPages(inputBuffer, options, src, true);
+  assertPageImageCount(pages.length);
+  if (pages.length === 1) {
+    return [await performOcr(pages[0].png, options.ocrLanguage, undefined, options.ocrDetectOrientation, parallelBands)];
+  }
+  const recognized = await recognizeEncodedImagePages(
+    pages.map((p, idx) => ({ pageNumber: idx + 1, read: async () => p.png })),
+    {
+      language: options.ocrLanguage,
+      detectOrientation: options.ocrDetectOrientation,
+      parallelBands: parallelBands ? undefined : false,
+      jobDeadlineMs: remainingJobMs(options),
+      signal: options.signal,
+    }
+  );
+  return pages.map((_, idx) => recognized.get(idx + 1) ?? { text: '', confidence: null, wordCount: 0, lines: [] });
+}
+
+function summarizeOcrPageResults(results: readonly OcrResult[]): { text: string; confidence: number | null } {
+  const texts = results.map((r) => r.text.trim()).filter(Boolean);
+  let confSum = 0;
+  let confCount = 0;
+  for (const r of results) {
+    if (r.confidence !== null) {
+      confSum += r.confidence;
+      confCount++;
+    }
+  }
+  return { text: texts.join('\n\n'), confidence: confCount > 0 ? confSum / confCount : null };
+}
+
 async function convertImageToOcrXml(
   inputBuffer: Buffer,
   src: string,
@@ -555,22 +613,57 @@ async function convertImageToOcrXml(
   baseName: string,
   originalFilename: string
 ): Promise<ConversionResult> {
-  const isBmp = src === 'bmp' || inputBuffer.subarray(0, 2).toString('ascii') === 'BM';
-  const ocrInput = isBmp ? await (await pipelineFromBitmap(decodeBmp(inputBuffer))).png().toBuffer() : inputBuffer;
-  if (!isBmp) await assertEncodedImageWithinLimit(inputBuffer);
-  const ocrResult = await performOcr(ocrInput, options.ocrLanguage, undefined, options.ocrDetectOrientation, !STRUCTURED_OCR_TARGETS.has(fmt));
+  const results = await recognizeImagePagesForOcr(inputBuffer, src, options, !STRUCTURED_OCR_TARGETS.has(fmt));
+  const payload = results.length === 1 ? results[0] : results;
+  const summary = summarizeOcrPageResults(results);
   const isHocr = fmt === 'hocr';
   const xml = isHocr
-    ? exportHocr(ocrResult, { documentTitle: baseName, filename: originalFilename })
-    : exportAlto(ocrResult, { filename: originalFilename });
+    ? exportHocr(payload, { documentTitle: baseName, filename: originalFilename })
+    : exportAlto(payload, { filename: originalFilename });
   const buffer = Buffer.from(xml, 'utf-8');
   return {
     buffer,
     mimeType: isHocr ? 'application/xhtml+xml' : 'application/xml',
     filename: `${baseName}.${isHocr ? 'hocr' : 'xml'}`,
     size: buffer.length,
-    ocrExtractedText: ocrResult.text,
-    ocrConfidence: ocrResult.confidence,
+    ocrExtractedText: summary.text,
+    ocrConfidence: summary.confidence,
+  };
+}
+
+async function convertImageToOcrStructured(
+  inputBuffer: Buffer,
+  src: string,
+  fmt: 'json' | 'txt',
+  options: ConversionOptions,
+  baseName: string,
+  originalFilename: string
+): Promise<ConversionResult> {
+  const results = await recognizeImagePagesForOcr(inputBuffer, src, options, fmt === 'txt');
+  const summary = summarizeOcrPageResults(results);
+  if (fmt === 'json') {
+    const json = exportOcrToJson(results.length === 1 ? results[0] : results, {
+      language: options.ocrLanguage,
+      filename: originalFilename,
+    });
+    const buffer = Buffer.from(json, 'utf-8');
+    return {
+      buffer,
+      mimeType: 'application/json',
+      filename: `${baseName}.json`,
+      size: buffer.length,
+      ocrExtractedText: summary.text,
+      ocrConfidence: summary.confidence,
+    };
+  }
+  const buffer = Buffer.from(summary.text, 'utf-8');
+  return {
+    buffer,
+    mimeType: 'text/plain',
+    filename: `${baseName}.txt`,
+    size: buffer.length,
+    ocrExtractedText: summary.text,
+    ocrConfidence: summary.confidence,
   };
 }
 
@@ -1179,6 +1272,9 @@ async function convertImageWithDeadline(
   if (fmt === 'hocr' || fmt === 'alto') {
     return convertImageToOcrXml(inputBuffer, src, fmt, options, baseName, originalFilename);
   }
+  if ((fmt === 'json' || fmt === 'txt') && options.ocrEnabled) {
+    return convertImageToOcrStructured(inputBuffer, src, fmt, options, baseName, originalFilename);
+  }
 
   let activeBuffer = inputBuffer;
   if (src === 'svg' || isSvg(activeBuffer)) {
@@ -1378,12 +1474,38 @@ async function convertImageToPdf(
 
   // If OCR is requested, generate an authentic Searchable PDF with invisible text layer
   if (options.ocrEnabled) {
-    if (pages.length !== 1) {
-      throw new ConversionFailedError(
-        `OCR reads one page at a time but this image has ${pages.length} pages: select one with the "page" option`
-      );
+    if (pages.length === 1) {
+      return renderOcrSearchablePdf(pages[0].png, options, baseName, statesDensity, undefined, frameFields);
     }
-    return renderOcrSearchablePdf(pages[0].png, options, baseName, statesDensity, undefined, frameFields);
+    assertPageImageCount(pages.length);
+    const recognized = await recognizeEncodedImagePages(
+      pages.map((p, idx) => ({ pageNumber: idx + 1, read: async () => p.png })),
+      {
+        language: options.ocrLanguage,
+        detectOrientation: options.ocrDetectOrientation,
+        jobDeadlineMs: remainingJobMs(options),
+        signal: options.signal,
+      }
+    );
+    const sandwichPages: SandwichImagePageInput[] = pages.map((p, idx) => ({
+      image: p.png,
+      ocrResult: recognized.get(idx + 1),
+      dpi: statesDensity ? p.density.x : DEFAULT_PRINT_DENSITY.x,
+    }));
+    const orderedResults = pages
+      .map((_, idx) => recognized.get(idx + 1))
+      .filter((r): r is OcrResult => r !== undefined);
+    const summary = summarizeOcrPageResults(orderedResults);
+    const buffer = await createLosslessSandwichPdfFromImages(sandwichPages, options, baseName);
+    return {
+      buffer,
+      mimeType: 'application/pdf',
+      filename: `${baseName}.pdf`,
+      size: buffer.length,
+      ocrExtractedText: summary.text,
+      ocrConfidence: summary.confidence,
+      ...frameFields,
+    };
   }
 
   const buffer = await assemblePicturePdf(pages, options.orientation);

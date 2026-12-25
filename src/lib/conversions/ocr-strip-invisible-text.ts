@@ -14,6 +14,8 @@ import { DecompressionLimitError } from '../types';
  */
 
 export const MAX_PAGE_CONTENT_DECOMPRESSED_BYTES = 32 * 1024 * 1024;
+const MAX_FORM_XOBJECT_DEPTH = 8;
+const MAX_FORM_XOBJECTS_PER_PAGE = 64;
 const INVISIBLE_RENDER_MODE = 3;
 const TEXT_SHOW_OPS = new Set(['Tj', 'TJ', "'", '"']);
 
@@ -244,7 +246,11 @@ function decodeContentStream(stream: PDFRawStream, budgetRemaining: number): Uin
   }
 }
 
-function collectPageStreamSlots(page: PDFPage): StreamSlot[] | null {
+interface BudgetState {
+  remaining: number;
+}
+
+function collectPageStreamSlots(page: PDFPage, budget: BudgetState): StreamSlot[] | null {
   const contents = page.node.get(PDFName.of('Contents'));
   if (!contents) return [];
   const ctx = page.doc.context;
@@ -268,16 +274,84 @@ function collectPageStreamSlots(page: PDFPage): StreamSlot[] | null {
     refsAndObjs.push({ ref: null, obj: contents });
   }
 
-  let budget = MAX_PAGE_CONTENT_DECOMPRESSED_BYTES;
   const slots: StreamSlot[] = [];
   for (const { ref, obj } of refsAndObjs) {
     if (!(obj instanceof PDFRawStream) || !(obj.dict instanceof PDFDict)) return null;
-    const decoded = decodeContentStream(obj, budget);
+    const decoded = decodeContentStream(obj, budget.remaining);
     if (decoded === null) return null;
-    budget -= decoded.byteLength;
+    budget.remaining -= decoded.byteLength;
     slots.push({ ref, stream: obj, decoded });
   }
   return slots;
+}
+
+function lookupDict(ctx: PDFPage['doc']['context'], value: unknown): PDFDict | null {
+  const resolved = value instanceof PDFRef ? ctx.lookup(value) : value;
+  return resolved instanceof PDFDict ? resolved : null;
+}
+
+function isFormXObject(stream: PDFRawStream): boolean {
+  const subtype = stream.dict.get(PDFName.of('Subtype'));
+  return subtype instanceof PDFName && subtype.decodeText() === 'Form';
+}
+
+function replaceFormStreamBytes(page: PDFPage, ref: PDFRef, original: PDFRawStream, updatedBytes: Uint8Array): void {
+  const ctx = page.doc.context;
+  const compressed = zlib.deflateSync(updatedBytes);
+  const clonedDict = original.dict.clone(ctx);
+  clonedDict.set(PDFName.of('Filter'), PDFName.of('FlateDecode'));
+  clonedDict.delete(PDFName.of('DecodeParms'));
+  clonedDict.set(PDFName.of('Length'), ctx.obj(compressed.byteLength));
+  ctx.assign(ref, PDFRawStream.of(clonedDict, compressed));
+}
+
+interface FormTraversalState {
+  budget: BudgetState;
+  visited: Set<PDFRef>;
+  count: number;
+  mutate: boolean;
+  totalStripped: number;
+  totalVisible: number;
+}
+
+function processFormXObjects(
+  page: PDFPage,
+  resourcesObj: unknown,
+  depth: number,
+  state: FormTraversalState
+): void {
+  if (depth >= MAX_FORM_XOBJECT_DEPTH || state.count >= MAX_FORM_XOBJECTS_PER_PAGE) return;
+  const ctx = page.doc.context;
+  const resources = lookupDict(ctx, resourcesObj);
+  if (!resources) return;
+  const xObjects = lookupDict(ctx, resources.get(PDFName.of('XObject')));
+  if (!xObjects) return;
+
+  for (const [, entryValue] of xObjects.entries()) {
+    if (state.count >= MAX_FORM_XOBJECTS_PER_PAGE) break;
+    const ref = entryValue instanceof PDFRef ? entryValue : null;
+    if (ref && state.visited.has(ref)) continue;
+    const obj = ref ? ctx.lookup(ref) : entryValue;
+    if (!(obj instanceof PDFRawStream) || !(obj.dict instanceof PDFDict) || !isFormXObject(obj)) continue;
+    if (ref) state.visited.add(ref);
+    state.count++;
+
+    const decoded = decodeContentStream(obj, state.budget.remaining);
+    if (decoded !== null) {
+      state.budget.remaining -= decoded.byteLength;
+      // ISO 32000-1 §8.10.1: Form XObjects execute inside an isolated graphics state.
+      const res = stripInvisibleTextBlocks(decoded, { tr: 0, stack: [] });
+      state.totalStripped += res.strippedInvisibleBlocks;
+      state.totalVisible += res.visibleTextBlocks;
+      if (state.mutate && res.strippedInvisibleBlocks > 0 && ref) {
+        replaceFormStreamBytes(page, ref, obj, res.bytes);
+      }
+    }
+    const nestedResources = obj.dict.get(PDFName.of('Resources'));
+    if (nestedResources !== undefined) {
+      processFormXObjects(page, nestedResources, depth + 1, state);
+    }
+  }
 }
 
 export interface PageInvisibleTextSummary {
@@ -285,28 +359,58 @@ export interface PageInvisibleTextSummary {
   visibleTextBlocks: number;
 }
 
-/**
- * Strips prior `3 Tr` invisible OCR text objects from `page` in place and reports how many
- * invisible vs visible (`0..2 Tr`) text blocks were encountered across the page's content streams.
- */
-export function stripPageInvisibleOcrText(page: PDFPage): PageInvisibleTextSummary {
-  const slots = collectPageStreamSlots(page);
-  if (!slots || slots.length === 0) return { strippedInvisibleBlocks: 0, visibleTextBlocks: 0 };
-  const gs: GraphicsState = { tr: 0, stack: [] };
+function processPageInvisibleText(page: PDFPage, mutate: boolean): PageInvisibleTextSummary {
+  const budget: BudgetState = { remaining: MAX_PAGE_CONTENT_DECOMPRESSED_BYTES };
+  const slots = collectPageStreamSlots(page, budget);
   let totalStripped = 0;
   let totalVisible = 0;
-  for (const slot of slots) {
-    const res = stripInvisibleTextBlocks(slot.decoded, gs);
-    totalStripped += res.strippedInvisibleBlocks;
-    totalVisible += res.visibleTextBlocks;
-    if (res.strippedInvisibleBlocks > 0) {
-      const updated = page.doc.context.flateStream(res.bytes);
-      if (slot.ref) {
-        page.doc.context.assign(slot.ref, updated);
-      } else {
-        page.node.set(PDFName.of('Contents'), page.doc.context.register(updated));
+  if (slots && slots.length > 0) {
+    const gs: GraphicsState = { tr: 0, stack: [] };
+    for (const slot of slots) {
+      const res = stripInvisibleTextBlocks(slot.decoded, gs);
+      totalStripped += res.strippedInvisibleBlocks;
+      totalVisible += res.visibleTextBlocks;
+      if (mutate && res.strippedInvisibleBlocks > 0) {
+        const updated = page.doc.context.flateStream(res.bytes);
+        if (slot.ref) {
+          page.doc.context.assign(slot.ref, updated);
+        } else {
+          page.node.set(PDFName.of('Contents'), page.doc.context.register(updated));
+        }
       }
     }
   }
-  return { strippedInvisibleBlocks: totalStripped, visibleTextBlocks: totalVisible };
+  const formState: FormTraversalState = {
+    budget,
+    visited: new Set<PDFRef>(),
+    count: 0,
+    mutate,
+    totalStripped: 0,
+    totalVisible: 0,
+  };
+  processFormXObjects(page, page.node.get(PDFName.of('Resources')), 0, formState);
+  return {
+    strippedInvisibleBlocks: totalStripped + formState.totalStripped,
+    visibleTextBlocks: totalVisible + formState.totalVisible,
+  };
+}
+
+/**
+ * Non-mutating inspection of `page` content streams and Form XObjects: counts invisible (`3 Tr`)
+ * and visible (`0..2 Tr`) text blocks without modifying the PDF.
+ */
+export function inspectPageTextRenderModes(page: PDFPage): { invisibleTextBlocks: number; visibleTextBlocks: number } {
+  const summary = processPageInvisibleText(page, false);
+  return {
+    invisibleTextBlocks: summary.strippedInvisibleBlocks,
+    visibleTextBlocks: summary.visibleTextBlocks,
+  };
+}
+
+/**
+ * Strips prior `3 Tr` invisible OCR text objects from `page` content streams and Form XObjects in
+ * place and reports how many invisible vs visible (`0..2 Tr`) text blocks were encountered.
+ */
+export function stripPageInvisibleOcrText(page: PDFPage): PageInvisibleTextSummary {
+  return processPageInvisibleText(page, true);
 }

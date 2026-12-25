@@ -577,9 +577,50 @@ export async function detectPageLayoutWithOnnxHelper(
   return pool.detect(input, options);
 }
 
+const LAYOUT_ERROR_LOG_WINDOW_MS = 60_000;
+const LAYOUT_ERROR_LOG_MAX_PER_WINDOW = 5;
+const LAYOUT_ERROR_LOG_MAX_CHARS = 200;
+const PATH_REDACT_PATTERN = /(?:[A-Za-z]:\\|\/)[^\s:'",;)\]]+/g;
+
+let layoutErrorWindowStartMs = 0;
+let layoutErrorWindowCount = 0;
+
+function redactLayoutErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const redacted = raw.replace(PATH_REDACT_PATTERN, '<path>').replace(/\s+/g, ' ').trim();
+  return redacted.length > LAYOUT_ERROR_LOG_MAX_CHARS
+    ? `${redacted.slice(0, LAYOUT_ERROR_LOG_MAX_CHARS)}...`
+    : redacted;
+}
+
+function layoutErrorReason(error: unknown): string {
+  if (error instanceof OnnxLayoutUnavailableError || error instanceof OnnxLayoutFailedError) {
+    return error.reason;
+  }
+  return error instanceof Error ? error.name : 'unknown';
+}
+
+function logLayoutHelperFallback(error: unknown): void {
+  const now = Date.now();
+  if (now - layoutErrorWindowStartMs >= LAYOUT_ERROR_LOG_WINDOW_MS) {
+    layoutErrorWindowStartMs = now;
+    layoutErrorWindowCount = 0;
+  }
+  layoutErrorWindowCount++;
+  if (layoutErrorWindowCount > LAYOUT_ERROR_LOG_MAX_PER_WINDOW) return;
+  console.warn(`[ocr-layout-onnx] layout probe failed (${layoutErrorReason(error)}): ${redactLayoutErrorMessage(error)}`);
+}
+
+/** Resets rate-limit state for layout helper warning logs (for tests). */
+export function resetOnnxLayoutErrorLogLimiter(): void {
+  layoutErrorWindowStartMs = 0;
+  layoutErrorWindowCount = 0;
+}
+
 /**
  * Best-effort learned layout probe for the OCR/DLA pipeline: returns `null` when switched off (default),
- * unavailable, or when a helper fails on a page. Never swallows `SandboxUnavailableError` or abort errors.
+ * unavailable, or when a helper fails on a page. Logs failures rate-limited with paths redacted.
+ * Never swallows `SandboxUnavailableError` or abort errors.
  */
 export async function tryDetectPageLayoutWithOnnx(
   imageBuffer: Buffer,
@@ -593,6 +634,7 @@ export async function tryDetectPageLayoutWithOnnx(
   } catch (error) {
     rethrowSandboxUnavailable(error);
     if (options.signal?.aborted) throw error;
+    logLayoutHelperFallback(error);
     return null;
   }
 }

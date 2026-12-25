@@ -8,12 +8,14 @@ import { performOcr, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
 import { mapBoxToSource, type OcrGeometry } from '../src/lib/conversions/ocr-geometry';
 import {
   decideOrientation,
+  densestTextWindow,
   languageForScript,
   OSD_MIN_CONFIDENCE,
   parseOsdOutput,
   readOrientation,
   type OsdReading,
 } from '../src/lib/conversions/ocr-osd';
+import { getSharedOcrWorkerPool } from '../src/lib/conversions/ocr-worker-pool';
 import type { OcrBBox } from '../src/lib/conversions/ocr-pdf-combiner';
 import { OcrEngineUnavailableError } from '../src/lib/types';
 import { oracleTest } from './helpers/oracle-test';
@@ -116,12 +118,72 @@ describe('deciding what to do with a reading', () => {
   it('picks a language from the script only for a trusted reading of a script that has one', () => {
     const korean = decideOrientation(reading(0, 6, 'Korean', 1)).orientation;
     expect(languageForScript(korean)).toBe('kor');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Hangul', 1)).orientation)).toBe('kor');
     expect(languageForScript(decideOrientation(reading(0, 6, 'Japanese', 0.2)).orientation)).toBe('jpn');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Hiragana', 0.2)).orientation)).toBe('jpn');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Katakana', 0.2)).orientation)).toBe('jpn');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Han', 0.2)).orientation)).toBe('chi_sim');
     expect(languageForScript(decideOrientation(reading(0, 6, 'HanS', 0.2)).orientation)).toBe('chi_sim');
-    expect(languageForScript(decideOrientation(reading(0, 6, 'Latin', 9)).orientation)).toBeNull();
+    expect(languageForScript(decideOrientation(reading(0, 6, 'HanT', 0.2)).orientation)).toBe('chi_tra');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Arabic', 1)).orientation)).toBe('ara');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Cyrillic', 1)).orientation)).toBe('rus');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Hebrew', 1)).orientation)).toBe('heb');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Devanagari', 1)).orientation)).toBe('hin');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Greek', 1)).orientation)).toBe('ell');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Thai', 1)).orientation)).toBe('tha');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Tamil', 1)).orientation)).toBe('tam');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Bengali', 1)).orientation)).toBe('ben');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'Latin', 9)).orientation)).toBe('eng');
+    expect(languageForScript(decideOrientation(reading(0, 6, 'UnknownScript', 9)).orientation)).toBeNull();
     expect(languageForScript(decideOrientation(reading(0, 6, 'Korean', 0.05)).orientation)).toBeNull();
     expect(languageForScript(decideOrientation(reading(90, 1, 'Korean', 1)).orientation)).toBeNull();
     expect(languageForScript(decideOrientation(null).orientation)).toBeNull();
+  });
+
+  it('extracts a dark-on-light OSD window for dark-mode pages instead of returning too-little-text', async () => {
+    const width = 400;
+    const height = 240;
+    const pixels = Buffer.alloc(width * height, 18);
+    // Draw light text-like bands on dark background.
+    for (let band = 0; band < 4; band++) {
+      const y0 = 30 + band * 45;
+      for (let y = y0; y < y0 + 14; y++) {
+        for (let x = 30; x < 370; x++) {
+          if (x % 12 < 8) pixels[y * width + x] = 235;
+        }
+      }
+    }
+    const darkPng = await sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
+    const win = await densestTextWindow(darkPng);
+    expect(win).not.toBeNull();
+    expect(win!.inkRatio).toBeGreaterThan(0.01);
+    // PGM header followed by inverted background pixels (~237, light paper).
+    const headerEnd = win!.pgm.indexOf('\n255\n') + 5;
+    expect(win!.pgm[headerEnd]).toBeGreaterThan(200);
+  });
+
+  it('forwards AbortSignal to the WASM worker pool and stops without CLI fallback when aborted', async () => {
+    const width = 200;
+    const height = 120;
+    const pixels = Buffer.alloc(width * height, 250);
+    for (let y = 20; y < 100; y += 20) {
+      for (let dy = 0; dy < 10; dy++) {
+        for (let x = 20; x < 180; x++) pixels[(y + dy) * width + x] = 15;
+      }
+    }
+    const png = await sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
+    const controller = new AbortController();
+    const abortErr = new Error('osd cancelled');
+    const pool = getSharedOcrWorkerPool();
+    const runSpy = vi.spyOn(pool, 'run').mockImplementation((_spec, _job, signal) => {
+      expect(signal).toBe(controller.signal);
+      controller.abort(abortErr);
+      return Promise.reject(abortErr);
+    });
+    await expect(
+      readOrientation(png, { tessdataDir: '/nonexistent', gzip: false, cliPath: '/usr/bin/tesseract' }, controller.signal)
+    ).rejects.toBe(abortErr);
+    expect(runSpy).toHaveBeenCalledTimes(1);
   });
 });
 

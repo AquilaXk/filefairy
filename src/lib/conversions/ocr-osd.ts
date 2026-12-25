@@ -1,10 +1,10 @@
-import sharp from 'sharp';
 import { OcrEngineUnavailableError } from '../types';
 import { OCR_OEM_LEGACY_ONLY } from './ocr-config';
 import type { OcrQuarterTurn } from './ocr-geometry';
 import { encodePgm } from './pnm';
 import { getSharedOcrWorkerPool } from './ocr-worker-pool';
 import { runOsdWithCli } from './ocr-cli';
+import { decodeGrayWithPolarity } from './ocr-preprocess';
 
 /**
  * Orientation and script detection (Tesseract's OSD). A page scanned sideways or upside down comes
@@ -161,19 +161,14 @@ interface GrayPixels {
   height: number;
 }
 
-/** The page upright and flat on white as 8-bit gray, scaled down once when it is very large. */
+/**
+ * The page upright and flat as 8-bit gray with polarity normalized (dark ink on light paper),
+ * scaled down once when it is very large. Handles dark-mode and light-on-transparent pages so
+ * rotated dark-mode pages do not return `too-little-text`.
+ */
 async function decodeForDetection(source: Buffer): Promise<GrayPixels> {
-  const meta = await sharp(source).metadata();
-  const swapped = meta.orientation !== undefined && meta.orientation >= 5;
-  const width = (swapped ? meta.height : meta.width) ?? 0;
-  const height = (swapped ? meta.width : meta.height) ?? 0;
-  let pipeline = sharp(source).rotate().flatten({ background: '#ffffff' }).greyscale();
-  if (width * height > OSD_MAX_DECODE_PIXELS) {
-    const shrink = Math.sqrt(OSD_MAX_DECODE_PIXELS / (width * height));
-    pipeline = pipeline.resize({ width: Math.max(1, Math.floor(width * shrink)), height: Math.max(1, Math.floor(height * shrink)), fit: 'fill' });
-  }
-  const { data, info } = await pipeline.raw({ depth: 'uchar' }).toBuffer({ resolveWithObject: true });
-  return { data, width: info.width, height: info.height };
+  const decoded = await decodeGrayWithPolarity(source, undefined, OSD_MAX_DECODE_PIXELS);
+  return { data: decoded.data, width: decoded.width, height: decoded.height };
 }
 
 /** Paper level of the grid: its median, so a toned or shaded sheet does not count as ink. */
@@ -262,10 +257,11 @@ export interface OsdEngines {
 }
 
 /** `null` means the engine found too little text to read. */
-async function readWithWasm(pgm: Buffer, engines: OsdEngines): Promise<OsdReading | null> {
+async function readWithWasm(pgm: Buffer, engines: OsdEngines, signal?: AbortSignal): Promise<OsdReading | null> {
   const detected = await getSharedOcrWorkerPool().run(
     { langs: OSD_LANGUAGE, langPath: engines.tessdataDir, gzip: engines.gzip, engineMode: OCR_OEM_LEGACY_ONLY, parameters: {} },
-    (_recognize, _recognizeWith, detect) => detect(pgm)
+    (_recognize, _recognizeWith, detect) => detect(pgm),
+    signal
   );
   const data = detected.data;
   if (data.orientation_degrees === null || data.orientation_degrees === undefined) return null;
@@ -283,12 +279,14 @@ async function readWithWasm(pgm: Buffer, engines: OsdEngines): Promise<OsdReadin
  * text, and throws OcrEngineUnavailableError (503) when neither engine could read it.
  */
 export async function readOrientation(source: Buffer, engines: OsdEngines, signal?: AbortSignal): Promise<OsdReading | null> {
+  signal?.throwIfAborted();
   const window = await densestTextWindow(source);
+  signal?.throwIfAborted();
   if (window === null) return null;
   try {
-    return await readWithWasm(window.pgm, engines);
+    return await readWithWasm(window.pgm, engines, signal);
   } catch (err) {
-    if (!engines.cliPath) throw err;
+    if (signal?.aborted || !engines.cliPath) throw err;
     // Fall back to the native tool below.
   }
   const output = await runOsdWithCli({
@@ -323,17 +321,51 @@ export function decideOrientation(reading: OsdReading | null): { orientation: Oc
   };
 }
 
-/** Recognition language for a script, for requests that did not name one. */
+/**
+ * Recognition language for a Tesseract OSD script name (`tesseract-ocr/tesseract`, Apache-2.0,
+ * `osd.traineddata` unicharset), used when a request did not name a language (`auto`).
+ */
 const LANGUAGE_FOR_SCRIPT: Readonly<Record<string, string>> = {
   Korean: 'kor',
+  Hangul: 'kor',
   Japanese: 'jpn',
+  Hiragana: 'jpn',
+  Katakana: 'jpn',
+  Han: 'chi_sim',
   HanS: 'chi_sim',
   HanT: 'chi_tra',
+  Arabic: 'ara',
+  Cyrillic: 'rus',
+  Hebrew: 'heb',
+  Devanagari: 'hin',
+  Greek: 'ell',
+  Thai: 'tha',
+  Tamil: 'tam',
+  Bengali: 'ben',
+  Latin: 'eng',
+  Armenian: 'hye',
+  Georgian: 'kat',
+  Gujarati: 'guj',
+  Gurmukhi: 'pan',
+  Kannada: 'kan',
+  Khmer: 'khm',
+  Lao: 'lao',
+  Malayalam: 'mal',
+  Myanmar: 'mya',
+  Oriya: 'ori',
+  Sinhala: 'sin',
+  Telugu: 'tel',
+  Tibetan: 'bod',
+  Ethiopic: 'amh',
+  Syriac: 'syr',
+  Thaana: 'div',
+  Cherokee: 'chr',
+  Canadian_Aboriginal: 'iku',
 };
 
 /**
- * The language the detected script calls for, or null when there is none to pick (Latin text keeps
- * the default), the reading is not trusted, or the script's own confidence is too low.
+ * The language the detected script calls for, or null when the script is unmapped, the reading is
+ * not trusted, or the script's own confidence is too low.
  */
 export function languageForScript(orientation: OcrOrientation): string | null {
   if (orientation.script === undefined || orientation.scriptConfidence === undefined) return null;

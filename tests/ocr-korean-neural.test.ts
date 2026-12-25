@@ -160,6 +160,47 @@ describe('Hangul Jamo grapheme decomposition, composition, and visual distance',
     expect(composed.text).toBe('가');
   });
 
+  it('keeps repeated identical compatibility Jamo runs untouched and preserves paragraph breaks after correction', () => {
+    expect(composeDetachedHangulJamo('진짜ㅋㅋㅋ')).toBe('진짜ㅋㅋㅋ');
+    expect(composeDetachedHangulJamo('하ㅎㅎ')).toBe('하ㅎㅎ');
+    expect(composeDetachedHangulJamo('ㅠㅠ ㅜㅜ')).toBe('ㅠㅠ ㅜㅜ');
+    expect(composeDetachedHangulJamo('\u3131\u314fㅋㅋㅋ')).toBe('가ㅋㅋㅋ');
+    // Single trailing Jongseong still composes as before.
+    expect(composeDetachedHangulJamo('하\u3134')).toBe('한');
+
+    const withParagraphsAndJamo: OcrResult = {
+      text: '하\u3134글 첫 번째 문단\n\n으\n\n두 번째 문단 진짜ㅋㅋㅋ\nㅎㅎ',
+      confidence: 0.88,
+      wordCount: 8,
+      lines: ['하\u3134글 첫 번째 문단', '으', '두 번째 문단 진짜ㅋㅋㅋ', 'ㅎㅎ'],
+      language: 'kor',
+      lineBlocks: [
+        {
+          text: '하\u3134글 첫 번째 문단',
+          bbox: { x: 100, y: 100, width: 600, height: 32 },
+          words: [{ text: '하\u3134글', confidence: 0.94, bbox: { x: 100, y: 100, width: 120, height: 32 } }],
+        },
+        {
+          text: '으',
+          bbox: { x: 100, y: 180, width: 30, height: 24 },
+          words: [{ text: '으', confidence: 0.35, bbox: { x: 100, y: 180, width: 30, height: 24 } }],
+        },
+        {
+          text: '두 번째 문단 진짜ㅋㅋㅋ',
+          bbox: { x: 100, y: 260, width: 620, height: 32 },
+          words: [{ text: '진짜ㅋㅋㅋ', confidence: 0.95, bbox: { x: 400, y: 260, width: 200, height: 32 } }],
+        },
+        {
+          text: 'ㅎㅎ',
+          bbox: { x: 100, y: 310, width: 60, height: 28 },
+          words: [{ text: 'ㅎㅎ', confidence: 0.65, bbox: { x: 100, y: 310, width: 60, height: 28 } }],
+        },
+      ],
+    };
+    const corrected = postCorrectKoreanOcrResult(withParagraphsAndJamo);
+    expect(corrected.text).toBe('한글 첫 번째 문단\n\n두 번째 문단 진짜ㅋㅋㅋ\nㅎㅎ');
+  });
+
   it('recognizes a genuine two-column Korean layout without flagging it as fragmented', () => {
     const twoColumn: OcrResult = {
       text: '왼쪽 첫째 줄\n왼쪽 둘째 줄\n왼쪽 셋째 줄\n오른쪽 첫째 줄\n오른쪽 둘째 줄\n오른쪽 셋째 줄',

@@ -20,6 +20,10 @@ import {
   OCR_DESKEW_MAX_DEGREES,
 } from '../src/lib/conversions/ocr-text-metrics';
 import {
+  countTextRows,
+  isDarkBackgroundGray,
+} from '../src/lib/conversions/ocr-config';
+import {
   OCR_MAX_UPSCALE,
   OCR_PREPROCESS_MAX_CONCURRENCY,
   OCR_PREPROCESS_MAX_PIXELS,
@@ -742,5 +746,63 @@ describe('preprocessOcrImage', () => {
 
   it('rejects bytes that are not an image', async () => {
     await expect(preprocessOcrImage(Buffer.from('not an image'))).rejects.toThrow(/unsupported image format/);
+  });
+
+  it('composites light ink on transparent background onto black and inverts to dark ink on white', async () => {
+    const width = 700;
+    const height = 420;
+    const bands = bandPage(width, height, 8, 14, 46);
+    const rgba = Buffer.alloc(width * height * 4);
+    for (let i = 0; i < width * height; i++) {
+      const ink = bands[i] === SAUVOLA_INK;
+      // White ink (250, 250, 250, alpha 255) over fully transparent background (0, 0, 0, alpha 0).
+      rgba[i * 4] = ink ? 250 : 0;
+      rgba[i * 4 + 1] = ink ? 250 : 0;
+      rgba[i * 4 + 2] = ink ? 250 : 0;
+      rgba[i * 4 + 3] = ink ? 255 : 0;
+    }
+    const png = await sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
+    const result = await preprocessOcrImage(png);
+    expect(result.lineHeightPx).toBe(14);
+    const { data } = await grayPixels(result.image);
+    const inkShare = Array.from(data).filter((value) => value === SAUVOLA_INK).length / data.length;
+    expect(inkShare).toBeGreaterThan(0.1);
+    expect(inkShare).toBeLessThan(0.35);
+  });
+
+  it('inverts opaque dark-mode pages cleanly for binarization, line height, and countTextRows', async () => {
+    const width = 700;
+    const height = 420;
+    const lightOnWhite = bandPage(width, height, 6, 16, 56);
+    // Convert to dark mode: dark background (20), bright light ink (235).
+    const darkMode = new Uint8Array(lightOnWhite.length);
+    for (let i = 0; i < lightOnWhite.length; i++) {
+      darkMode[i] = lightOnWhite[i] === SAUVOLA_INK ? 235 : 20;
+    }
+    expect(isDarkBackgroundGray(darkMode, width, height)).toBe(true);
+    expect(countTextRows(darkMode, width, height)).toBe(6);
+
+    // Uniform black page and light page with a thin dark scanner border must not trigger inversion.
+    expect(isDarkBackgroundGray(new Uint8Array(width * height).fill(10), width, height)).toBe(false);
+    const whiteWithDarkFrame = new Uint8Array(width * height).fill(240);
+    for (let x = 0; x < width; x++) {
+      whiteWithDarkFrame[x] = 5;
+      whiteWithDarkFrame[(height - 1) * width + x] = 5;
+    }
+    expect(isDarkBackgroundGray(whiteWithDarkFrame, width, height)).toBe(false);
+
+    const darkPng = await sharp(Buffer.from(darkMode), { raw: { width, height, channels: 1 } }).png().toBuffer();
+    const result = await preprocessOcrImage(darkPng);
+    expect(result.lineHeightPx).toBeGreaterThanOrEqual(14);
+    expect(result.lineHeightPx).toBeLessThanOrEqual(18);
+    const { data } = await grayPixels(result.image);
+    const inkShare = Array.from(data).filter((value) => value === SAUVOLA_INK).length / data.length;
+    expect(inkShare).toBeGreaterThan(0.08);
+    expect(inkShare).toBeLessThan(0.35);
+
+    // Unbinarized pass also reuses inverted dark-mode gray cleanly (dark ink on light paper).
+    const unbinarized = await preprocessOcrImage(darkPng, { rescale: false, deskew: true, binarize: false });
+    const unbinGray = await grayPixels(unbinarized.image);
+    expect(unbinGray.data[0]).toBeGreaterThan(200);
   });
 });

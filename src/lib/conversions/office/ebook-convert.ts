@@ -15,9 +15,14 @@ import { convertModelTarget } from './convert-docx';
 import { safeExtractAllText, safeExtractFirstXmlElement } from './xml-helpers';
 import { escapeMarkupAttribute } from '../../text/escape';
 import { generateDocxFromExtractedText, generateEpubFromText } from './office-from-text';
-import { pageSelectionSpec } from '../page-range';
+import { pageSelectionSpec, parsePageRanges, assertPageImageCount } from '../page-range';
 import { extractPdfPages } from '../pdf-postprocess/page-ops';
 import { configurePdfKitFontFallback, renderSafePdfText } from './pdf-text';
+import { recognizeEncodedImagePages } from '../ocr';
+import { createLosslessSandwichPdfFromImages, type SandwichImagePageInput } from '../ocr-pdf-sandwich';
+import { remainingJobMs } from '../job-time';
+import { decodeBmp } from '../image';
+import { openInputImage, openLimitedSharp, rethrowInputPixelLimit } from '../image-input-limits';
 
 /**
  * EPUB Source Parser & Converter
@@ -256,6 +261,16 @@ export async function viaPdf(pdf: Buffer, tgt: string, options: ConversionOption
       spec !== undefined
         ? await extractPdfPages(pdf, spec, { password: options.password, confirmEditRights: options.confirmEditRights })
         : pdf;
+    if (options.ocrEnabled) {
+      const { convertFile } = await import('../index');
+      return convertFile(
+        buffer,
+        'pdf',
+        'pdf',
+        { ...options, page: undefined, pages: undefined, libreOfficeFilter: undefined },
+        `${baseName}.pdf`
+      );
+    }
     return { buffer, mimeType: 'application/pdf', filename: `${baseName}.pdf`, size: buffer.length };
   }
   const { convertFile } = await import('../index');
@@ -305,6 +320,93 @@ async function comicTextResult(pages: ComicPage[], tgt: string, options: Convers
   }
 }
 
+const COMIC_PDF_EMBEDDABLE_FORMATS: ReadonlySet<string> = new Set(['png', 'jpeg']);
+
+async function decodeComicPageForPdfOcr(bytes: Buffer, name: string, format: string): Promise<Buffer> {
+  try {
+    if (bytes.subarray(0, 2).toString('ascii') === 'BM') {
+      const bmp = decodeBmp(bytes);
+      const sharp = (await import('sharp')).default;
+      return await sharp(bmp.raw, { raw: { width: bmp.width, height: bmp.height, channels: bmp.channels } })
+        .png()
+        .toBuffer();
+    }
+    const image = await openInputImage(bytes);
+    const imgFormat = (await image.metadata()).format ?? '';
+    if (COMIC_PDF_EMBEDDABLE_FORMATS.has(imgFormat)) {
+      await openLimitedSharp(bytes).stats();
+      return bytes;
+    }
+    return await image.png().toBuffer();
+  } catch (err) {
+    rethrowInputPixelLimit(err);
+    throw new ConversionFailedError(`${format} page "${name}" cannot be decoded: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/**
+ * Recognizes comic pages directly from their encoded images and builds a lossless searchable PDF
+ * with an invisible OCR text layer (avoiding a 300 dpi re-rasterization round trip).
+ */
+async function comicPagesToSearchablePdf(
+  pages: ComicPage[],
+  format: string,
+  options: ConversionOptions,
+  baseName: string
+): Promise<ConversionResult> {
+  if (pages.length === 0) {
+    throw new ConversionFailedError(`The ${format} archive holds no page images.`);
+  }
+  const spec = pageSelectionSpec(options);
+  const selectedPages =
+    spec !== undefined
+      ? parsePageRanges(spec, pages.length).map((pageNumber) => pages[pageNumber - 1])
+      : pages;
+  assertPageImageCount(selectedPages.length);
+
+  const decodedImages = new Map<number, Buffer>();
+  const encodedPages = selectedPages.map((comicPage, index) => ({
+    pageNumber: index + 1,
+    read: async () => {
+      const img = await decodeComicPageForPdfOcr(await comicPage.read(), comicPage.name, format);
+      decodedImages.set(index + 1, img);
+      return img;
+    },
+  }));
+  const recognized = await recognizeEncodedImagePages(encodedPages, {
+    language: options.ocrLanguage,
+    detectOrientation: options.ocrDetectOrientation,
+    jobDeadlineMs: remainingJobMs(options),
+    signal: options.signal,
+  });
+
+  const sandwichPages: SandwichImagePageInput[] = [];
+  const textParts: string[] = [];
+  let confSum = 0;
+  let confCount = 0;
+  for (let i = 0; i < selectedPages.length; i++) {
+    const pageNum = i + 1;
+    const image = decodedImages.get(pageNum) ?? (await decodeComicPageForPdfOcr(await selectedPages[i].read(), selectedPages[i].name, format));
+    const ocrResult = recognized.get(pageNum);
+    sandwichPages.push({ image, ocrResult });
+    if (ocrResult?.text.trim()) textParts.push(ocrResult.text.trim());
+    if (ocrResult && ocrResult.confidence !== null) {
+      confSum += ocrResult.confidence;
+      confCount++;
+    }
+  }
+
+  const buffer = await createLosslessSandwichPdfFromImages(sandwichPages, options, baseName);
+  return {
+    buffer,
+    mimeType: 'application/pdf',
+    filename: `${baseName}.pdf`,
+    size: buffer.length,
+    ocrExtractedText: textParts.join('\n\n'),
+    ocrConfidence: confCount > 0 ? confSum / confCount : null,
+  };
+}
+
 /**
  * Comic Book Zip (CBZ), RAR (CBR), 7z (CB7) and TAR (CBT) sources: an archive of page images in natural name order. The PDF binds the
  * pages, one image per page, and the EPUB (which the Palm, Kindle, Sony and Open eBook writers read) is an image book with the
@@ -324,6 +426,9 @@ export async function convertComicSource(
   const pages = await readComicPages(inputBuffer, src as ComicSource);
   if (tgt === 'epub') return comicPagesToEpub(pages, format, baseName, options);
   if (tgt === 'txt' || tgt === 'rtf') return comicTextResult(pages, tgt, options, baseName, format);
+  if (tgt === 'pdf' && options.ocrEnabled) {
+    return comicPagesToSearchablePdf(pages, format, options, baseName);
+  }
   const pdf = await bindComicPagesToPdf(pages, format, baseName);
   return viaPdf(pdf.buffer, tgt, options, baseName);
 }
@@ -343,6 +448,9 @@ export async function convertCbcSource(
   const pages = await readCbcPages(inputBuffer);
   if (tgt === 'epub') return comicPagesToEpub(pages, 'CBC', baseName, options);
   if (tgt === 'txt' || tgt === 'rtf') return comicTextResult(pages, tgt, options, baseName, 'CBC');
+  if (tgt === 'pdf' && options.ocrEnabled) {
+    return comicPagesToSearchablePdf(pages, 'CBC', options, baseName);
+  }
   const pdf = await bindComicPagesToPdf(pages, 'CBC', baseName);
   return viaPdf(pdf.buffer, tgt, options, baseName);
 }

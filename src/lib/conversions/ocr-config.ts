@@ -33,6 +33,18 @@ export const OCR_PSM_SINGLE_LINE = '7';
 const TEXT_ROW_INK_THRESHOLD = 128;
 /** Ink bands thinner than this many rows are specks, not text rows. */
 const TEXT_ROW_MIN_HEIGHT_PX = 2;
+/** Border and page median luminance below this indicates a dark background (Leptonica histogram polarity). */
+export const OCR_DARK_BACKGROUND_MAX_MEDIAN = 96;
+/** Foreground strokes must exceed the dark background median by at least this many gray levels. */
+export const OCR_DARK_BACKGROUND_MIN_CONTRAST = 40;
+/** Minimum share of sampled pixels brighter than background + contrast to confirm light-on-dark content. */
+const DARK_BACKGROUND_MIN_FG_SHARE = 0.001;
+const DARK_BACKGROUND_MIN_FG_PIXELS = 4;
+const DARK_BACKGROUND_BORDER_SHARE = 0.04;
+const DARK_BACKGROUND_MAX_BORDER_PX = 8;
+const DARK_BACKGROUND_SAMPLE_TARGET = 200_000;
+const GRAY_LEVEL_COUNT = 256;
+const GRAY_MAX_VALUE = 255;
 /** The single-block retry replaces an empty automatic reading when it recognizes at least this many more words. */
 export const OCR_FALLBACK_MIN_WORD_GAIN = 1;
 /** PSM 5: a single uniform block of vertically aligned text, for `_vert` traineddata. */
@@ -68,19 +80,76 @@ export function ocrSegmentationFor(tesseractLang: string, imageHeight?: number, 
   return { pageSegMode, engineMode: OCR_OEM_LSTM_ONLY };
 }
 
+function histogramMedian(histogram: Uint32Array, total: number): number {
+  const half = (total + 1) >> 1;
+  let seen = 0;
+  for (let level = 0; level < GRAY_LEVEL_COUNT; level++) {
+    seen += histogram[level];
+    if (seen >= half) return level;
+  }
+  return GRAY_MAX_VALUE;
+}
+
+/**
+ * Clean-room dark-background polarity detector modeled on Leptonica histogram polarity
+ * (`DanBloomberg/leptonica`, BSD-2-Clause): returns true when both the border frame and the
+ * overall page have median luminance below `OCR_DARK_BACKGROUND_MAX_MEDIAN` (96) and the page
+ * carries brighter foreground strokes at least `OCR_DARK_BACKGROUND_MIN_CONTRAST` (40) levels
+ * above the dark background.
+ */
+export function isDarkBackgroundGray(gray: Uint8Array, width: number, height: number): boolean {
+  if (width <= 0 || height <= 0 || gray.length < width * height) return false;
+  const pageHist = new Uint32Array(GRAY_LEVEL_COUNT);
+  const borderHist = new Uint32Array(GRAY_LEVEL_COUNT);
+  const borderY = Math.max(1, Math.min(DARK_BACKGROUND_MAX_BORDER_PX, Math.floor(height * DARK_BACKGROUND_BORDER_SHARE)));
+  const borderX = Math.max(1, Math.min(DARK_BACKGROUND_MAX_BORDER_PX, Math.floor(width * DARK_BACKGROUND_BORDER_SHARE)));
+  const step = Math.max(1, Math.floor(Math.sqrt((width * height) / DARK_BACKGROUND_SAMPLE_TARGET)));
+  let pageCount = 0;
+  let borderCount = 0;
+  for (let y = 0; y < height; y += step) {
+    const row = y * width;
+    const onBorderY = y < borderY || y >= height - borderY;
+    for (let x = 0; x < width; x += step) {
+      const value = gray[row + x];
+      pageHist[value]++;
+      pageCount++;
+      if (onBorderY || x < borderX || x >= width - borderX) {
+        borderHist[value]++;
+        borderCount++;
+      }
+    }
+  }
+  if (pageCount === 0 || borderCount === 0) return false;
+  const borderMedian = histogramMedian(borderHist, borderCount);
+  if (borderMedian >= OCR_DARK_BACKGROUND_MAX_MEDIAN) return false;
+  const pageMedian = histogramMedian(pageHist, pageCount);
+  if (pageMedian >= OCR_DARK_BACKGROUND_MAX_MEDIAN) return false;
+  const fgFloor = Math.min(GRAY_MAX_VALUE, borderMedian + OCR_DARK_BACKGROUND_MIN_CONTRAST);
+  let brightPixels = 0;
+  for (let level = fgFloor; level < GRAY_LEVEL_COUNT; level++) brightPixels += pageHist[level];
+  const minBright = Math.max(DARK_BACKGROUND_MIN_FG_PIXELS, Math.floor(pageCount * DARK_BACKGROUND_MIN_FG_SHARE));
+  return brightPixels >= minBright;
+}
+
 /**
  * Counts horizontal ink bands in an 8-bit gray image (one byte per pixel): runs of rows holding
- * at least one dark pixel, separated by blank rows. Bands thinner than TEXT_ROW_MIN_HEIGHT_PX are
- * ignored as specks.
+ * at least one ink pixel, separated by blank rows. Handles both dark-on-light and light-on-dark
+ * pages via `isDarkBackgroundGray`. Bands thinner than TEXT_ROW_MIN_HEIGHT_PX are ignored as specks.
  */
 export function countTextRows(gray: Uint8Array, width: number, height: number): number {
+  const darkBackground = isDarkBackgroundGray(gray, width, height);
+  const brightInkThreshold = GRAY_MAX_VALUE - TEXT_ROW_INK_THRESHOLD;
   let rows = 0;
   let run = 0;
   for (let y = 0; y <= height; y++) {
     let ink = false;
     if (y < height) {
       const start = y * width;
-      for (let x = 0; x < width && !ink; x++) ink = gray[start + x] < TEXT_ROW_INK_THRESHOLD;
+      if (darkBackground) {
+        for (let x = 0; x < width && !ink; x++) ink = gray[start + x] > brightInkThreshold;
+      } else {
+        for (let x = 0; x < width && !ink; x++) ink = gray[start + x] < TEXT_ROW_INK_THRESHOLD;
+      }
     }
     if (ink) {
       run++;

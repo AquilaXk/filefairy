@@ -157,11 +157,43 @@ describe('convertImage to pdf', () => {
     expect(error.name).toBe('InvalidPageRangeError');
   });
 
-  it.skipIf(SKIP_WITHOUT_MAGICK)('refuses OCR over several pages at once', async () => {
-    const error = await captureError(() =>
-      convertImage(buildMultiPageTiff(), 'pdf', { ocrEnabled: true }, 'scan.tif', 'tiff')
-    );
-    expect(error.name).toBe('ConversionFailedError');
-    expect(error.message).toMatch(/OCR reads one page at a time/);
-  });
+  it.skipIf(SKIP_PDF || SKIP_WITHOUT_MAGICK)('recognizes every page of a multi-page TIFF into a searchable PDF when ocrEnabled is true', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'tiff-ocr-'));
+    try {
+      const makeTextPage = async (label: string, outPath: string): Promise<void> => {
+        const sharp = (await import('sharp')).default;
+        const buf = await sharp(
+          Buffer.from(
+            `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180">` +
+              `<rect width="640" height="180" fill="#ffffff"/>` +
+              `<text x="40" y="110" font-family="DejaVu Sans, Arial, sans-serif" font-size="44" fill="#000000">${label}</text>` +
+              `</svg>`
+          )
+        )
+          .png()
+          .toBuffer();
+        writeFileSync(outPath, buf);
+      };
+      const p1 = path.join(dir, 'p1.png');
+      const p2 = path.join(dir, 'p2.png');
+      await makeTextPage('TIFF PAGE ALPHA 1122', p1);
+      await makeTextPage('TIFF PAGE BETA 3344', p2);
+      const tiffPath = path.join(dir, 'multi.tif');
+      runConvert([p1, p2, tiffPath], Buffer.alloc(0));
+      const tiff = readFileSync(tiffPath);
+
+      const pdfResult = await convertImage(tiff, 'pdf', { ocrEnabled: true, ocrLanguage: 'eng' }, 'multi.tif', 'tiff');
+      expect(pdfInfo(pdfResult.buffer).pages).toBe(2);
+      expect(pdfResult.ocrExtractedText).toContain('1122');
+      expect(pdfResult.ocrExtractedText).toContain('3344');
+
+      const jsonResult = await convertImage(tiff, 'json', { ocrEnabled: true, ocrLanguage: 'eng' }, 'multi.tif', 'tiff');
+      const parsed = JSON.parse(jsonResult.buffer.toString('utf-8'));
+      expect(parsed.pageCount).toBe(2);
+      expect(parsed.pages[0].text).toContain('1122');
+      expect(parsed.pages[1].text).toContain('3344');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

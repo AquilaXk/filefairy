@@ -109,6 +109,38 @@ interface RowWindow {
   dynamicRange: number;
 }
 
+interface ClippedSpanContext {
+  readonly gray: Uint8Array;
+  readonly out: Uint8Array;
+  readonly ring: IntegralRing;
+  readonly window: RowWindow;
+  readonly base: number;
+  readonly topSlot: number;
+  readonly bottomSlot: number;
+  readonly rows: number;
+  readonly oneMinusK: number;
+  readonly kOverDynamicRange: number;
+}
+
+function thresholdClippedSpan(ctx: ClippedSpanContext, startX: number, endX: number): void {
+  const { gray, out, base, topSlot, bottomSlot, rows, oneMinusK, kOverDynamicRange } = ctx;
+  const { sum, sumSquares } = ctx.ring;
+  const { left, right } = ctx.window;
+  for (let x = startX; x < endX; x++) {
+    const x0 = left[x];
+    const x1 = right[x];
+    const invArea = 1 / (rows * (x1 - x0));
+    const total = (sum[bottomSlot + x1] - sum[topSlot + x1] - sum[bottomSlot + x0] + sum[topSlot + x0]) >>> 0;
+    const squares =
+      (sumSquares[bottomSlot + x1] - sumSquares[topSlot + x1] - sumSquares[bottomSlot + x0] + sumSquares[topSlot + x0]) >>> 0;
+    const mean = total * invArea;
+    const variance = squares * invArea - mean * mean;
+    const deviation = variance > 0 ? Math.sqrt(variance) : 0;
+    const threshold = mean * (oneMinusK + kOverDynamicRange * deviation);
+    out[base + x] = gray[base + x] <= threshold ? SAUVOLA_INK : SAUVOLA_PAPER;
+  }
+}
+
 /** Thresholds image row `y` from the window between integral rows `top` and `bottom`. */
 function thresholdRow(
   gray: Uint8Array,
@@ -121,39 +153,23 @@ function thresholdRow(
   window: RowWindow
 ): void {
   const { sum, sumSquares, stride } = ring;
-  const { left, right, half, k, dynamicRange } = window;
+  const { half, k, dynamicRange } = window;
   const topSlot = (top % ring.rows) * stride;
   const bottomSlot = (bottom % ring.rows) * stride;
   const rows = bottom - top;
   const base = y * width;
-  const invDynamicRange = 1 / dynamicRange;
   const oneMinusK = 1 - k;
-  const kOverDynamicRange = k * invDynamicRange;
-
-  const thresholdClippedSpan = (startX: number, endX: number): void => {
-    for (let x = startX; x < endX; x++) {
-      const x0 = left[x];
-      const x1 = right[x];
-      const invArea = 1 / (rows * (x1 - x0));
-      const total = (sum[bottomSlot + x1] - sum[topSlot + x1] - sum[bottomSlot + x0] + sum[topSlot + x0]) >>> 0;
-      const squares =
-        (sumSquares[bottomSlot + x1] - sumSquares[topSlot + x1] - sumSquares[bottomSlot + x0] + sumSquares[topSlot + x0]) >>> 0;
-      const mean = total * invArea;
-      const variance = squares * invArea - mean * mean;
-      const deviation = variance > 0 ? Math.sqrt(variance) : 0;
-      const threshold = mean * (oneMinusK + kOverDynamicRange * deviation);
-      out[base + x] = gray[base + x] <= threshold ? SAUVOLA_INK : SAUVOLA_PAPER;
-    }
-  };
+  const kOverDynamicRange = k / dynamicRange;
+  const spanCtx: ClippedSpanContext = { gray, out, ring, window, base, topSlot, bottomSlot, rows, oneMinusK, kOverDynamicRange };
 
   if (width <= 2 * half) {
-    thresholdClippedSpan(0, width);
+    thresholdClippedSpan(spanCtx, 0, width);
     return;
   }
 
   const interiorStart = half;
   const interiorEnd = width - half;
-  thresholdClippedSpan(0, interiorStart);
+  thresholdClippedSpan(spanCtx, 0, interiorStart);
 
   const fullWindowWidth = 2 * half + 1;
   const invArea = 1 / (rows * fullWindowWidth);
@@ -173,7 +189,7 @@ function thresholdRow(
     out[base + x] = gray[base + x] <= threshold ? SAUVOLA_INK : SAUVOLA_PAPER;
   }
 
-  thresholdClippedSpan(interiorEnd, width);
+  thresholdClippedSpan(spanCtx, interiorEnd, width);
 }
 
 /**

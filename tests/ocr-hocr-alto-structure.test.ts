@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exportAlto, exportHocr, parseAlto, parseHocr } from '../src/lib/conversions/ocr-export';
+import { exportAlto, exportHocr, exportOcrToJson, languageTag, parseAlto, parseHocr } from '../src/lib/conversions/ocr-export';
 import { parseTesseractTsv } from '../src/lib/conversions/ocr-cli';
 import { parseTesseractBlocks, type OcrLayoutGroup, type OcrLineBlock, type OcrResult } from '../src/lib/conversions/ocr-pdf-combiner';
 import { OcrMarkupError } from '../src/lib/conversions/ocr-markup';
@@ -698,4 +698,43 @@ describe('exporter output read by the reference XML tools', () => {
       }
     }
   );
+
+  it('maps all installed languages and multi-language + codes to valid BCP 47 tags and emits structured OCR JSON', () => {
+    const installedCases: ReadonlyArray<readonly [string, string]> = [
+      ['eng', 'en'], ['kor', 'ko'], ['jpn', 'ja'], ['chi_sim', 'zh-Hans'], ['chi_tra', 'zh-Hant'],
+      ['deu', 'de'], ['fra', 'fr'], ['spa', 'es'], ['ita', 'it'], ['por', 'pt'], ['nld', 'nl'],
+      ['pol', 'pl'], ['rus', 'ru'], ['ukr', 'uk'], ['ara', 'ar'], ['heb', 'he'], ['hin', 'hi'],
+      ['tha', 'th'], ['vie', 'vi'], ['tur', 'tr'], ['ell', 'el'], ['ces', 'cs'], ['ron', 'ro'],
+      ['hun', 'hu'], ['swe', 'sv'], ['nor', 'no'], ['dan', 'da'], ['fin', 'fi'], ['ind', 'id'],
+      ['msa', 'ms'], ['tam', 'ta'], ['ben', 'bn'], ['fas', 'fa'], ['urd', 'ur'], ['bul', 'bg'],
+      ['hrv', 'hr'], ['eng+kor', 'en'], ['kor+eng', 'ko'], ['chi_sim+eng', 'zh-Hans'],
+    ];
+    for (const [code, expectedTag] of installedCases) {
+      expect(languageTag(code), code).toBe(expectedTag);
+    }
+
+    const multiLang = groupedResult();
+    multiLang.language = 'eng+kor';
+    const hocr = exportHocr(multiLang, { filename: 'bilingual.png' });
+    expect(hocr).toContain('lang="en"');
+    expect(hocr).toContain('<meta name="ocr-langs" content="en ko" />');
+
+    const json = JSON.parse(exportOcrToJson(multiLang, { filename: 'bilingual.png' }));
+    expect(json).toMatchObject({
+      version: '1.0',
+      language: 'en',
+      pageCount: 1,
+      filename: 'bilingual.png',
+    });
+    expect(json.pages).toHaveLength(1);
+    expect(json.pages[0]).toMatchObject({
+      pageNumber: 1,
+      width: 1000,
+      height: 800,
+    });
+    expect(json.pages[0].lines.length).toBeGreaterThan(0);
+    expect(json.pages[0].lines[0].words.length).toBeGreaterThan(0);
+    expect(json.pages[0].lines[0].words[0]).toHaveProperty('bbox');
+    expect(Array.isArray(json.pages[0].tables)).toBe(true);
+  });
 });

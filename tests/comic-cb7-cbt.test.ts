@@ -4,11 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { convertFile } from '../src/lib/conversions';
-import { create7zArchive, createTarArchive } from '../src/lib/conversions/archive';
+import { convertFile, extractTextFromPdf } from '../src/lib/conversions';
+import { create7zArchive, createTarArchive, createZipArchive } from '../src/lib/conversions/archive';
+import { locateLanguageData } from '../src/lib/conversions/ocr-language-data';
 import { ConversionFailedError } from '../src/lib/types';
 import { requireOracleTool } from './helpers/differential-oracle';
 import { oracleTest } from './helpers/oracle-test';
+import { skipUnless } from './helpers/strict-skip';
 
 /**
  * Comic archives packed as 7z (CB7) and TAR (CBT) are bound into a PDF as a CBZ is: the pages are the images, in natural name order.
@@ -70,4 +72,42 @@ describe.each([
     expect(failure).toBeInstanceOf(ConversionFailedError);
     expect((failure as Error).message).toBe(`The ${source.toUpperCase()} archive holds no page images.`);
   });
+});
+
+const engMissing = skipUnless('eng.traineddata (Tesseract English data)', locateLanguageData('eng') !== null);
+
+describe.skipIf(engMissing)('comic archive to searchable PDF with ocrEnabled', () => {
+  it('runs OCR on CBZ pages when ocrEnabled is true and embeds a searchable text layer', async () => {
+    const page1 = await sharp(
+      Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180">' +
+          '<rect width="640" height="180" fill="#ffffff"/>' +
+          '<text x="40" y="110" font-family="DejaVu Sans, Arial, sans-serif" font-size="44" fill="#000000">COMIC PANEL ONE 4201</text>' +
+          '</svg>'
+      )
+    )
+      .png()
+      .toBuffer();
+    const page2 = await sharp(
+      Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180">' +
+          '<rect width="640" height="180" fill="#ffffff"/>' +
+          '<text x="40" y="110" font-family="DejaVu Sans, Arial, sans-serif" font-size="44" fill="#000000">COMIC PANEL TWO 8309</text>' +
+          '</svg>'
+      )
+    )
+      .png()
+      .toBuffer();
+    const cbz = await createZipArchive([
+      { filename: 'page1.png', buffer: page1 },
+      { filename: 'page2.png', buffer: page2 },
+    ]);
+    const result = await convertFile(cbz.buffer, 'cbz', 'pdf', { ocrEnabled: true, ocrLanguage: 'eng' }, 'issue1.cbz');
+    expect(result.buffer.toString('latin1', 0, PDF_MAGIC.length)).toBe(PDF_MAGIC);
+    const extracted = await extractTextFromPdf(result.buffer);
+    expect(extracted).toContain('4201');
+    expect(extracted).toContain('8309');
+    expect(result.ocrExtractedText).toContain('4201');
+    expect(result.ocrExtractedText).toContain('8309');
+  }, 120_000);
 });

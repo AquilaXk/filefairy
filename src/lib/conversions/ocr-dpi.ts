@@ -4,9 +4,10 @@
  * scanned page was: pixels x 72 / dpi points.
  *
  * Read: PNG `pHYs` (ISO/IEC 15948 section 11.3.5.3, pixels per metre), JPEG JFIF density (JFIF
- * 1.02: units 1 is dots per inch, 2 is dots per centimetre) and the XResolution of a JPEG's Exif
- * block (Exif 2.32 section 4.6.4: ResolutionUnit 2 is inch, 3 is centimetre). Anything else, and any
- * value outside OCR_DPI_RANGE, counts as undeclared.
+ * 1.02: units 1 is dots per inch, 2 is dots per centimetre), JPEG Exif XResolution (Exif 2.32
+ * section 4.6.4: ResolutionUnit 2 is inch, 3 is centimetre), TIFF IFD0 XResolution, and WebP
+ * RIFF `EXIF` chunk XResolution. Anything else, and any value outside OCR_DPI_RANGE, counts as
+ * undeclared.
  */
 
 /**
@@ -60,6 +61,15 @@ const JFIF_UNIT_DPI = 1;
 const JFIF_UNIT_DPCM = 2;
 /** Segments looked at before giving up; JFIF's APP0 must be the first segment after SOI. */
 const JPEG_MAX_SEGMENTS_SCANNED = 16;
+const TIFF_LE_HEADER = [0x49, 0x49, 0x2a, 0x00];
+const TIFF_BE_HEADER = [0x4d, 0x4d, 0x00, 0x2a];
+const RIFF_SIGNATURE = [0x52, 0x49, 0x46, 0x46];
+const WEBP_SIGNATURE = [0x57, 0x45, 0x42, 0x50];
+const WEBP_EXIF_FOURCC = [0x45, 0x58, 0x49, 0x46];
+const WEBP_HEADER_BYTES = 12;
+const RIFF_CHUNK_HEADER_BYTES = 8;
+/** RIFF chunks scanned before giving up on a WebP header. */
+const WEBP_MAX_CHUNKS_SCANNED = 64;
 
 export interface ImageDpi {
   dpi: number;
@@ -157,11 +167,36 @@ function jpegDpi(bytes: Uint8Array): number | null {
   return exif;
 }
 
+function readUint32Le(bytes: Uint8Array, at: number): number {
+  return (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) >>> 0;
+}
+
+function webpDpi(bytes: Uint8Array): number | null {
+  if (bytes.length < WEBP_HEADER_BYTES) return null;
+  if (!startsWith(bytes, RIFF_SIGNATURE, 0) || !startsWith(bytes, WEBP_SIGNATURE, 8)) return null;
+  let at = WEBP_HEADER_BYTES;
+  for (let chunk = 0; chunk < WEBP_MAX_CHUNKS_SCANNED; chunk++) {
+    if (at + RIFF_CHUNK_HEADER_BYTES > bytes.length) return null;
+    const size = readUint32Le(bytes, at + 4);
+    const payloadStart = at + RIFF_CHUNK_HEADER_BYTES;
+    const payloadEnd = payloadStart + size;
+    if (payloadEnd > bytes.length || payloadEnd < payloadStart) return null;
+    if (startsWith(bytes, WEBP_EXIF_FOURCC, at)) {
+      const tiff = startsWith(bytes, EXIF_ID, payloadStart) ? payloadStart + EXIF_ID.length : payloadStart;
+      return exifDpi(bytes, tiff, payloadEnd);
+    }
+    at = payloadEnd + (size & 1);
+  }
+  return null;
+}
+
 /** The resolution the image declares, or null when it declares none that is believable. */
 export function readDeclaredDpi(bytes: Uint8Array): number | null {
   let dpi: number | null = null;
   if (startsWith(bytes, PNG_SIGNATURE)) dpi = pngDpi(bytes);
   else if (startsWith(bytes, JPEG_SOI)) dpi = jpegDpi(bytes);
+  else if (startsWith(bytes, TIFF_LE_HEADER) || startsWith(bytes, TIFF_BE_HEADER)) dpi = exifDpi(bytes, 0, bytes.length);
+  else if (startsWith(bytes, RIFF_SIGNATURE)) dpi = webpDpi(bytes);
   if (dpi === null) return null;
   // A density stored in pixels per metre is a rounded figure (300 dpi is 11811 per metre): undo the rounding.
   const rounded = Math.round(dpi * DPI_ROUNDING_STEPS_PER_UNIT) / DPI_ROUNDING_STEPS_PER_UNIT;

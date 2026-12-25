@@ -33,6 +33,7 @@ import {
   OnnxLayoutFailedError,
   OnnxLayoutPool,
   OnnxLayoutUnavailableError,
+  resetOnnxLayoutErrorLogLimiter,
   tryDetectPageLayoutWithOnnx,
 } from '../src/lib/conversions/ocr-layout-onnx-helper';
 
@@ -535,5 +536,32 @@ describe('DLA fusion with learned layout regions and provenance pins', () => {
     expect(script).toContain('canonical-DocLayNet');
     expect(script).toContain('WordScape');
     expect(script).toContain('DocLayNet-v2');
+  });
+
+  it('logs rate-limited path-redacted warnings when tryDetectPageLayoutWithOnnx falls back', async () => {
+    const prevSwitch = process.env[ONNX_LAYOUT_SWITCH_ENV];
+    const prevDir = process.env[ONNX_LAYOUT_MODEL_DIR_ENV];
+    process.env[ONNX_LAYOUT_SWITCH_ENV] = 'auto';
+    process.env[ONNX_LAYOUT_MODEL_DIR_ENV] = '/secret/nonexistent/heron-model-dir';
+    resetOnnxLayoutErrorLogLimiter();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const tinyPng = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#ffffff' } }).png().toBuffer();
+      for (let i = 0; i < 8; i++) {
+        expect(await tryDetectPageLayoutWithOnnx(tinyPng)).toBeNull();
+      }
+      // Rate-limited to 5 warnings per window, and host paths must be redacted.
+      expect(warnSpy).toHaveBeenCalledTimes(5);
+      const logged = String(warnSpy.mock.calls[0]?.[0] ?? '');
+      expect(logged).toContain('[ocr-layout-onnx]');
+      expect(logged).toContain('<path>');
+      expect(logged).not.toContain('/secret/nonexistent');
+    } finally {
+      if (prevSwitch === undefined) delete process.env[ONNX_LAYOUT_SWITCH_ENV];
+      else process.env[ONNX_LAYOUT_SWITCH_ENV] = prevSwitch;
+      if (prevDir === undefined) delete process.env[ONNX_LAYOUT_MODEL_DIR_ENV];
+      else process.env[ONNX_LAYOUT_MODEL_DIR_ENV] = prevDir;
+      resetOnnxLayoutErrorLogLimiter();
+    }
   });
 });

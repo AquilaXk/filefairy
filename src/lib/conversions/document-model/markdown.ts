@@ -35,15 +35,40 @@ function escapeMarkdown(text: string): string {
     .replace(LINE_START_MARKUP, '$1\\$2$3');
 }
 
+const FULL_PAGE_SCAN_COVERAGE = 0.85;
+
 interface Renderer {
   markdown: boolean;
   preserveTables: boolean;
+  omitFullPageScanImages: boolean;
+  pageWidthPt: number;
+  pageHeightPt: number;
+  hasTextBlocks: boolean;
   images: ReadonlyMap<number, DocumentImage>;
 }
 
 export interface MarkdownRenderOptions {
   /** Keep table syntax (`| ... |`); when false, flatten table rows into plain lines. */
   preserveTables?: boolean;
+  /** Omit full-page scanned background images on OCR documents that carry text, while keeping real figures. */
+  omitFullPageScanImages?: boolean;
+}
+
+function modelHasTextBlocks(model: DocumentModel): boolean {
+  return model.sections.some((section) =>
+    section.blocks.some((block) => block.type !== 'image' && block.type !== 'pageBreak' && block.type !== 'rule')
+  );
+}
+
+function isFullPageScanBackdrop(widthPt: number, heightPt: number, renderer: Renderer): boolean {
+  return (
+    renderer.omitFullPageScanImages &&
+    renderer.hasTextBlocks &&
+    renderer.pageWidthPt > 0 &&
+    renderer.pageHeightPt > 0 &&
+    widthPt >= renderer.pageWidthPt * FULL_PAGE_SCAN_COVERAGE &&
+    heightPt >= renderer.pageHeightPt * FULL_PAGE_SCAN_COVERAGE
+  );
 }
 
 function dataUri(image: DocumentImage): string {
@@ -187,6 +212,7 @@ function blockMarkdown(block: Block, renderer: Renderer): string {
     case 'rule':
       return renderer.markdown ? '---' : '';
     case 'image': {
+      if (isFullPageScanBackdrop(block.widthPt, block.heightPt, renderer)) return '';
       const image = renderer.images.get(block.imageId);
       return renderer.markdown && image ? `![${escapeMarkdown(block.alt ?? '')}](${dataUri(image)})` : '';
     }
@@ -231,6 +257,10 @@ function render(model: DocumentModel, markdown: boolean, options: MarkdownRender
   const renderer: Renderer = {
     markdown,
     preserveTables: options.preserveTables ?? true,
+    omitFullPageScanImages: options.omitFullPageScanImages === true,
+    pageWidthPt: model.pageWidthPt,
+    pageHeightPt: model.pageHeightPt,
+    hasTextBlocks: options.omitFullPageScanImages === true && modelHasTextBlocks(model),
     images: imagesById(model),
   };
   const parts: string[] = [...furnitureMarkdown(model.pageHeader, renderer)];

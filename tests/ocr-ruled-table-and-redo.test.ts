@@ -13,10 +13,20 @@ import { locateLanguageData } from '../src/lib/conversions/ocr-language-data';
 import * as onnxHelper from '../src/lib/conversions/ocr-onnx-helper';
 import { onnxOcrUnavailableReason } from '../src/lib/conversions/ocr-onnx-helper';
 import { createLosslessSandwichPdfFromImage, type OcrLineBlock } from '../src/lib/conversions/ocr-pdf-combiner';
-import { createLosslessSandwichPdfFromPdf } from '../src/lib/conversions/ocr-pdf-sandwich';
+import { createLosslessSandwichPdfFromPdf, filterRedoOcrPages } from '../src/lib/conversions/ocr-pdf-sandwich';
 import { preprocessOcrImage } from '../src/lib/conversions/ocr-preprocess';
-import { hasUncoveredRuledTableInk, parsePnmView } from '../src/lib/conversions/ocr-ruled-table';
-import { stripInvisibleTextBlocks, stripPageInvisibleOcrText } from '../src/lib/conversions/ocr-strip-invisible-text';
+import {
+  detectBorderlessTablesFromLines,
+  hasUncoveredRuledTableInk,
+  parsePnmView,
+} from '../src/lib/conversions/ocr-ruled-table';
+import {
+  inspectPageTextRenderModes,
+  stripInvisibleTextBlocks,
+  stripPageInvisibleOcrText,
+} from '../src/lib/conversions/ocr-strip-invisible-text';
+import { documentToHtml } from '../src/lib/conversions/document-model/html';
+import { documentToMarkdown } from '../src/lib/conversions/document-model/markdown';
 import { encodePgm } from '../src/lib/conversions/pnm';
 import { DecompressionLimitError } from '../src/lib/types';
 import { characterErrorRatePercent } from './helpers/ocr-cer';
@@ -354,5 +364,163 @@ describe('Prior invisible OCR (3 Tr) layer stripping and ocrMode=redo (ocr-strip
     },
     TIMEOUT_MS
   );
+  });
+
+  it('traverses Form XObjects when stripping prior 3 Tr invisible OCR text and handles cyclic references safely', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([400, 300]);
+    const formBytes = Buffer.from(
+      'BT /F1 12 Tf 1 0 0 1 20 200 Tm (VISIBLE FORM TITLE) Tj ET\n' +
+        'q 3 Tr BT /F1 12 Tf 1 0 0 1 20 150 Tm (STALE FORM OCR LAYER) Tj ET Q\n',
+      'latin1'
+    );
+    const formStream = doc.context.flateStream(formBytes, {
+      Type: 'XObject',
+      Subtype: 'Form',
+      BBox: [0, 0, 400, 300],
+    });
+    const formRef = doc.context.register(formStream);
+    // Add a cyclic self-reference in the Form XObject's own Resources to verify cycle termination.
+    const formResources = doc.context.obj({ XObject: { SelfForm: formRef } });
+    formStream.dict.set(PDFName.of('Resources'), formResources);
+    page.node.set(PDFName.of('Resources'), doc.context.obj({ XObject: { Fm0: formRef } }));
+    const pageStream = doc.context.flateStream(Buffer.from('q /Fm0 Do Q\n', 'latin1'));
+    page.node.set(PDFName.of('Contents'), doc.context.register(pageStream));
+
+    const modesBefore = inspectPageTextRenderModes(page);
+    expect(modesBefore).toEqual({ invisibleTextBlocks: 1, visibleTextBlocks: 1 });
+
+    const stripped = stripPageInvisibleOcrText(page);
+    expect(stripped).toEqual({ strippedInvisibleBlocks: 1, visibleTextBlocks: 1 });
+
+    const modesAfter = inspectPageTextRenderModes(page);
+    expect(modesAfter).toEqual({ invisibleTextBlocks: 0, visibleTextBlocks: 1 });
+
+    // Confirm the updated Form XObject kept /Subtype /Form and dropped the 3 Tr text.
+    const reloaded = await PDFDocument.load(await doc.save());
+    const afterReload = inspectPageTextRenderModes(reloaded.getPage(0));
+    expect(afterReload).toEqual({ invisibleTextBlocks: 0, visibleTextBlocks: 1 });
+  });
+
+  it('skips purely digital pages in filterRedoOcrPages before running OCR while retaining scanned and 3 Tr pages', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    // Page 1: purely born-digital visible text (0 Tr) -> must be skipped before OCR.
+    const p1 = doc.addPage([400, 200]);
+    p1.drawText('BORN DIGITAL PAGE ONLY', { x: 20, y: 100, size: 14, font, color: rgb(0, 0, 0) });
+    // Page 2: image-only page (no text blocks) -> must remain candidate for OCR.
+    doc.addPage([400, 200]);
+    // Page 3: prior invisible 3 Tr OCR text -> must remain candidate for redo OCR.
+    const p3 = doc.addPage([400, 200]);
+    const invStream = doc.context.flateStream(
+      Buffer.from('q 3 Tr BT /F1 12 Tf 1 0 0 1 20 100 Tm (OLD OCR) Tj ET Q\n', 'latin1')
+    );
+    p3.node.set(PDFName.of('Contents'), doc.context.register(invStream));
+
+    const pdfBytes = Buffer.from(await doc.save());
+    const kept = await filterRedoOcrPages(pdfBytes, [1, 2, 3]);
+    expect(kept).toEqual([2, 3]);
+  });
+});
+
+describe('Borderless table column recovery via whitespace-gutter projection (ocr-ruled-table)', () => {
+  const makeRowLine = (y: number, cols: Array<[x: number, width: number, text: string]>): OcrLineBlock => {
+    const words = cols.flatMap(([x, width, text]) => {
+      const parts = text.split(' ');
+      const partW = Math.max(10, Math.floor((width - (parts.length - 1) * 6) / parts.length));
+      return parts.map((part, idx) => ({
+        text: part,
+        confidence: 0.96,
+        bbox: { x: x + idx * (partW + 6), y, width: partW, height: 22 },
+      }));
+    });
+    const x0 = cols[0][0];
+    const last = cols[cols.length - 1];
+    return {
+      text: cols.map((c) => c[2]).join(' '),
+      bbox: { x: x0, y, width: last[0] + last[1] - x0, height: 22 },
+      words,
+    };
+  };
+
+  it('recovers all 4 columns of a borderless invoice table into a structured TableBlock for Markdown and HTML', () => {
+    const invoiceLines: OcrLineBlock[] = [
+      makeRowLine(80, [[40, 180, 'Item'], [320, 60, 'Qty'], [460, 120, 'Unit price'], [660, 90, 'Total']]),
+      makeRowLine(120, [[40, 180, 'Copper pipe'], [320, 60, '120'], [460, 90, '4.50'], [660, 100, '540.00']]),
+      makeRowLine(160, [[40, 170, 'Valve DN50'], [320, 50, '16'], [460, 90, '38.20'], [660, 100, '611.20']]),
+      makeRowLine(200, [[40, 190, 'Pump seal kit'], [320, 40, '8'], [460, 90, '72.00'], [660, 100, '576.00']]),
+      makeRowLine(240, [[40, 170, 'Gasket set'], [320, 50, '40'], [460, 90, '6.75'], [660, 100, '270.00']]),
+    ];
+
+    const tables = detectBorderlessTablesFromLines(invoiceLines, 820);
+    expect(tables).toHaveLength(1);
+    expect(tables[0].hasHeader).toBe(true);
+    expect(tables[0].columnWidths).toHaveLength(4);
+    expect(tables[0].rows).toEqual([
+      ['Item', 'Qty', 'Unit price', 'Total'],
+      ['Copper pipe', '120', '4.50', '540.00'],
+      ['Valve DN50', '16', '38.20', '611.20'],
+      ['Pump seal kit', '8', '72.00', '576.00'],
+      ['Gasket set', '40', '6.75', '270.00'],
+    ]);
+
+    const model = {
+      sections: [{ columns: 1, blocks: [tables[0].tableBlock] }],
+      images: [],
+      pageWidthPt: 820,
+      pageHeightPt: 400,
+      margins: { top: 20, right: 20, bottom: 20, left: 20 },
+      bodySize: 11,
+      bodyFont: 'sans' as const,
+      headingSizes: [],
+      pageCount: 1,
+    };
+    const md = documentToMarkdown(model);
+    expect(md).toContain('| Item | Qty | Unit price | Total |');
+    expect(md).toContain('| Copper pipe | 120 | 4.50 | 540.00 |');
+    const html = documentToHtml(model, 'invoice');
+    expect(html).toContain('<th>Qty</th><th>Unit price</th>');
+    expect(html).toContain('<td>120</td><td>4.50</td><td>540.00</td>');
+  });
+
+  it('produces zero false positives on two-column and three-column prose newsletters', () => {
+    const twoColProse: OcrLineBlock[] = [
+      makeRowLine(80, [
+        [40, 340, 'The committee reviewed the quarterly report on'],
+        [440, 340, 'Photosynthesis converts light energy into chemical'],
+      ]),
+      makeRowLine(115, [
+        [40, 340, 'March and approved a budget for the regional'],
+        [440, 340, 'energy stored in glucose during the reactions'],
+      ]),
+      makeRowLine(150, [
+        [40, 340, 'water project delays at the northern station'],
+        [440, 340, 'where water is split and oxygen is released'],
+      ]),
+      makeRowLine(185, [
+        [40, 340, 'were attributed to supplier shortages before'],
+        [440, 340, 'while the Calvin cycle fixes carbon dioxide'],
+      ]),
+    ];
+    expect(detectBorderlessTablesFromLines(twoColProse, 820)).toEqual([]);
+
+    const threeColProse: OcrLineBlock[] = [
+      makeRowLine(80, [
+        [30, 220, 'The committee met on Tuesday morning'],
+        [300, 220, 'Volunteers will sweep the access road'],
+        [570, 220, 'Members asked for written estimates'],
+      ]),
+      makeRowLine(115, [
+        [30, 220, 'and approved the revised paint schedule'],
+        [300, 220, 'before the autumn open day event starts'],
+        [570, 220, 'from each vendor within working days'],
+      ]),
+      makeRowLine(150, [
+        [30, 220, 'while rust on the lantern gallery rail'],
+        [300, 220, 'the treasurer noted fuel costs had fallen'],
+        [570, 220, 'the next meeting is set for first week'],
+      ]),
+    ];
+    expect(detectBorderlessTablesFromLines(threeColProse, 820)).toEqual([]);
   });
 });

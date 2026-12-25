@@ -270,3 +270,33 @@ export function resolveOcrLanguages(request: string | undefined): ResolvedOcrLan
 export function ocrLanguageCode(language: OcrLanguage): string {
   return language.iso639_1 ?? language.traineddata;
 }
+
+/**
+ * Explicit BCP 47 tags for Tesseract traineddata names whose script, vertical variant, or historical
+ * suffix cannot be derived from `iso639_1` alone.
+ */
+const BCP47_OVERRIDES: Readonly<Record<string, string>> = {
+  aze_cyrl: 'az-Cyrl',
+  chi_sim: 'zh-Hans',
+  chi_sim_vert: 'zh-Hans',
+  chi_tra: 'zh-Hant',
+  chi_tra_vert: 'zh-Hant',
+  frk: 'de-Latf',
+  ita_old: 'it',
+  jpn_vert: 'ja',
+  kat_old: 'ka',
+  kor_vert: 'ko',
+  spa_old: 'es',
+  srp_latn: 'sr-Latn',
+  uzb_cyrl: 'uz-Cyrl',
+};
+
+/**
+ * Returns the canonical BCP 47 language tag for a single OCR language code (`eng` -> `en`,
+ * `chi_sim` -> `zh-Hans`, `rus` -> `ru`, `srp_latn` -> `sr-Latn`), or undefined when unknown.
+ */
+export function ocrLanguageBcp47Tag(code: string): string | undefined {
+  const language = findOcrLanguage(code);
+  if (!language) return undefined;
+  return BCP47_OVERRIDES[language.traineddata] ?? language.iso639_1 ?? language.traineddata;
+}
