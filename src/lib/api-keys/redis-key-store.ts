@@ -776,7 +776,8 @@ export class RedisKeyStore extends KeyStore {
       existing.previousKeyHash !== key.previousKeyHash ||
       existing.status !== key.status ||
       existing.webhookSecret !== key.webhookSecret ||
-      existing.graceExpiresAt !== key.graceExpiresAt
+      existing.graceExpiresAt !== key.graceExpiresAt ||
+      existing.scopeVersion !== key.scopeVersion
     );
   }
 

@@ -84,7 +84,7 @@ export const signedUrlPaths = {
       summary: 'List Signed URL Bases',
       description: 'Lists Signed URL base configurations owned by the authenticated account without exposing signing secrets.',
       operationId: 'listSignedUrlsV1',
-      security: requireScope('convert:read'),
+      security: requireScope('signed_urls:read'),
       responses: {
         '200': createJsonResponse('Signed URL bases owned by the caller.', {
           success: { type: 'boolean' },
@@ -92,7 +92,7 @@ export const signedUrlPaths = {
           maxBases: { type: 'integer', minimum: 1 },
         }),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:read" scope.'),
+        '403': createProblemResponse('Missing "signed_urls:read" scope.'),
         '503': createProblemResponse('Signed URL store temporarily unavailable.'),
       },
     },
@@ -101,7 +101,7 @@ export const signedUrlPaths = {
       description:
         'Creates a Signed URL base configuration with an HMAC-SHA256 signing secret returned once at creation. Maximum 20 bases per account.',
       operationId: 'createSignedUrlV1',
-      security: requireScope('convert:write'),
+      security: requireScope('signed_urls:write'),
       requestBody: {
         required: true,
         content: {
@@ -120,7 +120,7 @@ export const signedUrlPaths = {
         }),
         '400': createProblemResponse('Invalid signed URL configuration.'),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:write" scope.'),
+        '403': createProblemResponse('Missing "signed_urls:write" scope.'),
         '409': createProblemResponse('Signed URL base limit per account reached.'),
         '413': createProblemResponse('Request body exceeds size limit.'),
         '503': createProblemResponse('Signed URL store temporarily unavailable.'),
@@ -132,7 +132,7 @@ export const signedUrlPaths = {
       summary: 'Get Signed URL Base',
       description: 'Returns metadata for a single Signed URL base owned by the caller. Foreign or missing bases return 404.',
       operationId: 'getSignedUrlV1',
-      security: requireScope('convert:read'),
+      security: requireScope('signed_urls:read'),
       parameters: [createPathParameter('id', 'Signed URL base identifier (`su_...`).')],
       responses: {
         '200': createJsonResponse('Signed URL base metadata.', {
@@ -140,7 +140,7 @@ export const signedUrlPaths = {
           signedUrl: { $ref: '#/components/schemas/SignedUrlBase' },
         }),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:read" scope.'),
+        '403': createProblemResponse('Missing "signed_urls:read" scope.'),
         '404': createProblemResponse('Signed URL base not found.'),
         '503': createProblemResponse('Signed URL store temporarily unavailable.'),
       },
@@ -149,7 +149,7 @@ export const signedUrlPaths = {
       summary: 'Delete Signed URL Base',
       description: 'Deletes a Signed URL base owned by the caller and invalidates its signing secret.',
       operationId: 'deleteSignedUrlV1',
-      security: requireScope('convert:write'),
+      security: requireScope('signed_urls:write'),
       parameters: [createPathParameter('id', 'Signed URL base identifier (`su_...`).')],
       responses: {
         '200': createJsonResponse('Signed URL base deleted.', {
@@ -157,7 +157,7 @@ export const signedUrlPaths = {
           id: { type: 'string' },
         }),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:write" scope.'),
+        '403': createProblemResponse('Missing "signed_urls:write" scope.'),
         '404': createProblemResponse('Signed URL base not found.'),
         '503': createProblemResponse('Signed URL store temporarily unavailable.'),
       },

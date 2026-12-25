@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { validateApiAccess, authErrorHeaders } from '@/lib/api-keys/guard';
+import { validateApiAccess, authErrorHeaders, authResponseHeaders } from '@/lib/api-keys/guard';
 import { credentialsVault, CredentialsVaultPersistenceError } from '@/lib/storage';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
@@ -14,7 +14,11 @@ export async function DELETE(
   const { id } = await params;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/storage/credentials/${id}`;
 
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'credentials:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -29,7 +33,11 @@ export async function DELETE(
     );
   }
 
-  return withRateLimitHeaders(await deleteCredentialAuthorized(id, instanceUri, auth.user.id), auth.rateLimit);
+  return withRateLimitHeaders(
+    await deleteCredentialAuthorized(id, instanceUri, auth.user.id),
+    auth.rateLimit,
+    authResponseHeaders(auth)
+  );
 }
 
 async function deleteCredentialAuthorized(id: string, instanceUri: string, userId: string): Promise<NextResponse> {

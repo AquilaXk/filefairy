@@ -131,7 +131,7 @@ export const storagePaths = {
       description:
         'Stores customer storage credentials encrypted at rest and returns a `credentialRef` for import and export tasks. Raw credentials are never returned.',
       operationId: 'createStorageCredentialV1',
-      security: requireScope('convert:write'),
+      security: requireScope('credentials:write'),
       requestBody: jsonBody({
         providerType: { type: 'string', enum: STORAGE_PROVIDER_TYPES },
         credentials: {
@@ -167,7 +167,7 @@ export const storagePaths = {
       summary: 'List Storage Credentials',
       description: 'Lists the caller\'s stored credential references without secret material.',
       operationId: 'listStorageCredentialsV1',
-      security: requireScope('convert:read'),
+      security: requireScope('credentials:read'),
       responses: {
         '200': createJsonResponse('Credential references.', {
           success: { type: 'boolean' },
@@ -184,7 +184,7 @@ export const storagePaths = {
       summary: 'Delete Storage Credentials',
       description: 'Deletes one of the caller\'s stored credentials.',
       operationId: 'deleteStorageCredentialV1',
-      security: requireScope('convert:write'),
+      security: requireScope('credentials:write'),
       parameters: [createPathParameter('id', 'Credential reference (`cred_...`).')],
       responses: {
         '204': { description: 'Credentials deleted.' },

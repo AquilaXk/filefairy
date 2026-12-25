@@ -5,6 +5,7 @@ import {
   BILLING_SOURCES,
   CLIENT_ERROR_KINDS,
   FAMILIES,
+  LEGACY_FALLBACK_SCOPES,
   OUTCOMES,
   QUEUE_DEPTH_STATES,
   QUEUE_NAMES,
@@ -55,6 +56,7 @@ export interface Instruments {
   readonly redisMaxmemoryBytes: Gauge<'role'>;
   readonly redisAofLastWriteOk: Gauge<'role'>;
   readonly redisAofLastBgrewriteOk: Gauge<'role'>;
+  readonly legacyScopeFallbacks: Counter<'scope'>;
 }
 
 function createInstruments(): Instruments {
@@ -165,6 +167,12 @@ function createInstruments(): Instruments {
       labelNames: ['role'] as const,
       registers: [registry],
     }),
+    legacyScopeFallbacks: new Counter({
+      name: 'easyconvert_legacy_scope_fallback_total',
+      help: 'Requests authorized via deprecated convert:read/convert:write scope fallback for pre-v2 API keys, by required granular scope.',
+      labelNames: ['scope'] as const,
+      registers: [registry],
+    }),
   };
 }
 
@@ -223,6 +231,13 @@ export function observeAuthMailBudgetEvent(level: AuthMailBudgetLevel): void {
 export function observeClientError(kind: string): void {
   try {
     instruments().clientErrors.inc({ kind: onList<ClientErrorKind>(CLIENT_ERROR_KINDS, kind, 'error') });
+  } catch {}
+}
+
+/** Counts one deprecated legacy API key scope fallback acceptance by the required granular scope. */
+export function observeLegacyScopeFallback(scope: string): void {
+  try {
+    instruments().legacyScopeFallbacks.inc({ scope: onList(LEGACY_FALLBACK_SCOPES, scope, 'other') });
   } catch {}
 }
 

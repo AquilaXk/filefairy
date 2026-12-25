@@ -583,6 +583,37 @@ export const conversionPaths = {
       },
     },
   },
+  '/api/v1/operations': {
+    get: {
+      summary: 'List Supported DAG Operations',
+      description:
+        'Returns the 40 DAG graph operations with public named-task names, categories (`import`, `process`, `export`), honest runtime availability (reflecting `CAPTURE_WEBSITE_ENABLED` and live worker engines in `queue-only` web mode), credit billing rules/weights/surcharge eligibility, deployment region, and optional options schemas or engine versions.',
+      operationId: 'listOperationsV1',
+      security: PUBLIC_ACCESS,
+      parameters: [
+        { name: 'operation', in: 'query', required: false, schema: { type: 'string', example: 'capture/website' }, description: 'Filter by canonical (`capture.website`) or public (`capture/website`) operation name.' },
+        { name: 'input_format', in: 'query', required: false, schema: { type: 'string', example: 'pdf' }, description: 'Filter operations that accept this input format extension.' },
+        { name: 'output_format', in: 'query', required: false, schema: { type: 'string', example: 'jpg' }, description: 'Filter operations that produce this output format extension.' },
+        { name: 'engine', in: 'query', required: false, schema: { type: 'string', enum: [...ENGINE_IDS] }, description: 'Filter operations and conversion pairs that use this engine.' },
+        { name: 'include', in: 'query', required: false, schema: { type: 'string', example: 'options_schema,engine_versions' }, description: 'Comma-separated optional expansions: `options_schema`, `engine_versions`.' },
+        { name: 'X-FileFairy-Region', in: 'header', required: false, schema: { type: 'string', example: 'us-east-1' }, description: 'Optional target deployment region. Fails closed with 422 (`region_mismatch`) if this deployment serves a different region.' },
+      ],
+      responses: {
+        '200': {
+          description: 'Filtered catalog of supported DAG operations and deployment capabilities.',
+          headers: {
+            'X-FileFairy-Region': {
+              description: 'Deployment region identifier (`DEPLOYMENT_REGION`), sent when configured.',
+              schema: { type: 'string' },
+            },
+          },
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/OperationsResponse' } } },
+        },
+        '400': createProblemResponse('Unknown `operation`, `input_format`, `output_format`, `engine`, or `include` value.'),
+        '422': createProblemResponse('Requested `X-FileFairy-Region` header does not match this deployment (`code: "region_mismatch"`, with `availableRegions`).'),
+      },
+    },
+  },
   '/api/formats': {
     get: {
       summary: 'List Supported Formats and Engines',

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
+import { authErrorHeaders, authResponseHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
@@ -31,7 +31,11 @@ export async function GET(
 ) {
   const { id } = await params;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/presets/${id}`;
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'presets:read',
+    legacyScopeFallback: 'convert:read',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -46,12 +50,13 @@ export async function GET(
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const preset = await presetStore.get(id, auth.user.id);
-    if (!preset) return withRateLimitHeaders(notFoundPreset(id, instanceUri), auth.rateLimit);
-    return withRateLimitHeaders(NextResponse.json({ success: true, preset }), auth.rateLimit);
+    if (!preset) return withRateLimitHeaders(notFoundPreset(id, instanceUri), auth.rateLimit, extraHeaders);
+    return withRateLimitHeaders(NextResponse.json({ success: true, preset }), auth.rateLimit, extraHeaders);
   } catch (err: unknown) {
-    return withRateLimitHeaders(handlePresetStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handlePresetStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }
 
@@ -61,7 +66,11 @@ export async function PATCH(
 ) {
   const { id } = await params;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/presets/${id}`;
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'presets:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -76,20 +85,21 @@ export async function PATCH(
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const existing = await presetStore.get(id, auth.user.id);
-    if (!existing) return withRateLimitHeaders(notFoundPreset(id, instanceUri), auth.rateLimit);
+    if (!existing) return withRateLimitHeaders(notFoundPreset(id, instanceUri), auth.rateLimit, extraHeaders);
 
     const bounded = await readBoundedJsonText(req, SMALL_REQUEST_BODY_MAX_BYTES, instanceUri);
     if ('refusal' in bounded) {
-      return withRateLimitHeaders(bounded.refusal, auth.rateLimit);
+      return withRateLimitHeaders(bounded.refusal, auth.rateLimit, extraHeaders);
     }
 
     let parsedBody: unknown;
     try {
       parsedBody = JSON.parse(bounded.text);
     } catch {
-      return withRateLimitHeaders(createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri), auth.rateLimit);
+      return withRateLimitHeaders(createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri), auth.rateLimit, extraHeaders);
     }
 
     const validation = validatePresetUpdateInput(existing, parsedBody, {
@@ -108,15 +118,16 @@ export async function PATCH(
           validation.invalidParams,
           validation.code ? { code: validation.code } : undefined
         ),
-        auth.rateLimit
+        auth.rateLimit,
+        extraHeaders
       );
     }
 
     const updated = await presetStore.update(id, auth.user.id, validation.data);
-    if (!updated) return withRateLimitHeaders(notFoundPreset(id, instanceUri), auth.rateLimit);
-    return withRateLimitHeaders(NextResponse.json({ success: true, preset: updated }), auth.rateLimit);
+    if (!updated) return withRateLimitHeaders(notFoundPreset(id, instanceUri), auth.rateLimit, extraHeaders);
+    return withRateLimitHeaders(NextResponse.json({ success: true, preset: updated }), auth.rateLimit, extraHeaders);
   } catch (err: unknown) {
-    return withRateLimitHeaders(handlePresetStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handlePresetStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }
 
@@ -126,7 +137,11 @@ export async function DELETE(
 ) {
   const { id } = await params;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/presets/${id}`;
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'presets:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -141,11 +156,12 @@ export async function DELETE(
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const deleted = await presetStore.delete(id, auth.user.id);
-    if (!deleted) return withRateLimitHeaders(notFoundPreset(id, instanceUri), auth.rateLimit);
-    return withRateLimitHeaders(new NextResponse(null, { status: 204 }), auth.rateLimit);
+    if (!deleted) return withRateLimitHeaders(notFoundPreset(id, instanceUri), auth.rateLimit, extraHeaders);
+    return withRateLimitHeaders(new NextResponse(null, { status: 204 }), auth.rateLimit, extraHeaders);
   } catch (err: unknown) {
-    return withRateLimitHeaders(handlePresetStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handlePresetStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }

@@ -447,7 +447,7 @@ export const internalToolPaths = {
       summary: 'List Saved Cloud Storage Files (Web Application)',
       description: 'Lists up to 100 files under a user-owned saved BYOS storage credential for the web file picker.',
       operationId: 'listByosStorageInternal',
-      security: requireScope('convert:write'),
+      security: requireScope('credentials:read'),
       requestBody: jsonBody(
         {
           credentialId: { type: 'string', maxLength: 128, description: 'Saved storage credential reference owned by the caller.' },
@@ -474,7 +474,7 @@ export const internalToolPaths = {
         }),
         '400': createProblemResponse('Invalid JSON, credentialId, prefix, or unsupported HTTP credential.'),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('API key lacks required scope "convert:write" or outbound connection blocked (SSRF protection).'),
+        '403': createProblemResponse('API key lacks required scope "credentials:read" or outbound connection blocked (SSRF protection).'),
         '404': createProblemResponse('Saved storage credential not found.'),
         '429': createTooManyRequestsResponse(CONCURRENCY_LIMIT_NOTE),
         '500': createProblemResponse('Failed to access saved cloud storage.'),
@@ -490,7 +490,7 @@ export const internalToolPaths = {
       summary: 'Import Saved Cloud Storage File (Web Application)',
       description: 'Streams one file from a user-owned saved BYOS storage credential under strict byte bounds for the web workbench.',
       operationId: 'importByosStorageInternal',
-      security: requireScope('convert:write'),
+      security: requireScope('credentials:read'),
       requestBody: jsonBody(
         {
           credentialId: { type: 'string', maxLength: 128, description: 'Saved storage credential reference owned by the caller.' },
@@ -508,7 +508,7 @@ export const internalToolPaths = {
         },
         '400': createProblemResponse('Invalid JSON, credentialId, remote key, empty remote file, or unsupported HTTP credential.'),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('API key lacks required scope "convert:write" or outbound connection blocked (SSRF protection).'),
+        '403': createProblemResponse('API key lacks required scope "credentials:read" or outbound connection blocked (SSRF protection).'),
         '404': createProblemResponse('Saved storage credential or remote file not found.'),
         '413': createProblemResponse('Remote file exceeds the browser import or plan file size limit.'),
         '429': createTooManyRequestsResponse(CONCURRENCY_LIMIT_NOTE),

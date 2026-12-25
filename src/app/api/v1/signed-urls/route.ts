@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
+import { authErrorHeaders, authResponseHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { SecretEncryptionKeyMissingError } from '@/lib/api-keys/secret-encryption';
 import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
@@ -58,7 +58,11 @@ function handleSignedUrlStoreError(err: unknown, instanceUri: string): NextRespo
 
 export async function GET(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/signed-urls';
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'signed_urls:read',
+    legacyScopeFallback: 'convert:read',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -73,20 +77,26 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const signedUrls = await signedUrlStore.list(auth.user.id);
     return withRateLimitHeaders(
       NextResponse.json({ success: true, signedUrls, maxBases: MAX_SIGNED_URL_BASES_PER_ACCOUNT }),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   } catch (err) {
-    return withRateLimitHeaders(handleSignedUrlStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handleSignedUrlStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }
 
 export async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/signed-urls';
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'signed_urls:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -101,16 +111,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   const bounded = await readBoundedJsonText(req, SMALL_REQUEST_BODY_MAX_BYTES, instanceUri);
   if ('refusal' in bounded) {
-    return withRateLimitHeaders(bounded.refusal, auth.rateLimit);
+    return withRateLimitHeaders(bounded.refusal, auth.rateLimit, extraHeaders);
   }
 
   let parsedBody: unknown;
   try {
     parsedBody = JSON.parse(bounded.text);
   } catch {
-    return withRateLimitHeaders(createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri), auth.rateLimit, extraHeaders);
   }
 
   const validation = validateCreateSignedUrlBaseInput(parsedBody);
@@ -126,7 +137,8 @@ export async function POST(req: NextRequest) {
         undefined,
         { code: validation.code }
       ),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   }
 
@@ -156,5 +168,5 @@ export async function POST(req: NextRequest) {
     },
     { parsedBody, afterFailedRecord: 'keep-lock' }
   );
-  return withRateLimitHeaders(response, auth.rateLimit);
+  return withRateLimitHeaders(response, auth.rateLimit, extraHeaders);
 }

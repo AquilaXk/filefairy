@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
+import { authErrorHeaders, authResponseHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { getWebhookSecretStore, generateWebhookSecret } from '@/lib/api-keys/webhook-secret-store';
 import { webhookDispatcher } from '@/lib/api-keys/webhook-dispatcher';
 import { createProblemDetailsResponse, RATE_LIMITED_PROBLEM_TYPE } from '@/lib/api/problem-details';
@@ -13,7 +13,11 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/webhooks/${id}/test`;
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'webhooks:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -27,12 +31,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       auth.rateLimit
     );
   }
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const subscription = await webhookSubscriptionStore.get(id, auth.user.id);
     if (!subscription) {
       return withRateLimitHeaders(
         createProblemDetailsResponse(404, `Webhook subscription "${id}" not found.`, instanceUri, 'Not Found'),
-        auth.rateLimit
+        auth.rateLimit,
+        extraHeaders
       );
     }
     const cooldown = await webhookSubscriptionStore.acquireTestCooldown(auth.user.id, subscription.id);
@@ -46,7 +52,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           RATE_LIMITED_PROBLEM_TYPE,
           { 'Retry-After': String(cooldown.retryAfterSeconds) }
         ),
-        auth.rateLimit
+        auth.rateLimit,
+        extraHeaders
       );
     }
     let secret = await subscriptionSecret(auth.user.id, subscription.id);
@@ -81,19 +88,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         durationMs: result.durationMs,
         ...(errorMessage !== undefined ? { error: errorMessage } : {}),
       }),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   } catch (err) {
     if (err instanceof WebhookSubscriptionStoreUnavailableError) {
       return withRateLimitHeaders(
         createProblemDetailsResponse(503, err.message, instanceUri, 'Service Unavailable'),
-        auth.rateLimit
+        auth.rateLimit,
+        extraHeaders
       );
     }
     console.error('[v1/webhooks/[id]/test]', maskFailure(err));
     return withRateLimitHeaders(
       createProblemDetailsResponse(500, 'Failed to send test webhook.', instanceUri, 'Internal Server Error'),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   }
 }

@@ -11,13 +11,17 @@ interface RouteContext {
 }
 
 export async function GET(req: NextRequest, context: RouteContext) {
-  const caller = await resolveDashboardCaller(req, { action: 'read failed webhooks', scope: 'convert:read' });
+  const caller = await resolveDashboardCaller(req, {
+    action: 'read failed webhooks',
+    scope: 'webhooks:read',
+    legacyScopeFallback: 'convert:read',
+  });
   if ('refused' in caller) return caller.refused;
   const { id } = await context.params;
 
   const entry = await webhookDispatcher.getDlqEntry(id, caller.user.id);
   if (!entry) {
-    return withRateLimitHeaders(notFoundRefusal(`DLQ entry "${id}" not found.`), caller.rateLimit);
+    return withRateLimitHeaders(notFoundRefusal(`DLQ entry "${id}" not found.`), caller.rateLimit, caller.responseHeaders);
   }
 
   return withRateLimitHeaders(
@@ -25,7 +29,8 @@ export async function GET(req: NextRequest, context: RouteContext) {
       success: true,
       entry: toPublicDlqEntry(entry),
     }),
-    caller.rateLimit
+    caller.rateLimit,
+    caller.responseHeaders
   );
 }
 

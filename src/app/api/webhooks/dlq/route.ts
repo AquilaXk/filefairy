@@ -16,7 +16,11 @@ function parseBoundedNonNegativeInt(raw: string | null, defaultValue: number, mi
 }
 
 export async function GET(req: NextRequest) {
-  const caller = await resolveDashboardCaller(req, { action: 'read failed webhooks', scope: 'convert:read' });
+  const caller = await resolveDashboardCaller(req, {
+    action: 'read failed webhooks',
+    scope: 'webhooks:read',
+    legacyScopeFallback: 'convert:read',
+  });
   if ('refused' in caller) return caller.refused;
 
   const { searchParams } = new URL(req.url);
@@ -24,14 +28,16 @@ export async function GET(req: NextRequest) {
   if (limit === null) {
     return withRateLimitHeaders(
       dashboardRefusal(400, undefined, `Invalid "limit" parameter: must be an integer between 1 and ${DLQ_PAGE_MAX}.`),
-      caller.rateLimit
+      caller.rateLimit,
+      caller.responseHeaders
     );
   }
   const offset = parseBoundedNonNegativeInt(searchParams.get('offset'), 0, 0, Number.MAX_SAFE_INTEGER);
   if (offset === null) {
     return withRateLimitHeaders(
       dashboardRefusal(400, undefined, 'Invalid "offset" parameter: must be a non-negative integer.'),
-      caller.rateLimit
+      caller.rateLimit,
+      caller.responseHeaders
     );
   }
   const page = await webhookDispatcher.getDlqPage(caller.user.id, { limit, offset });
@@ -41,7 +47,8 @@ export async function GET(req: NextRequest) {
       total: page.total,
       entries: page.entries.map(toPublicDlqEntry),
     }),
-    caller.rateLimit
+    caller.rateLimit,
+    caller.responseHeaders
   );
 }
 

@@ -6,7 +6,7 @@ import { respondOnce } from '@/lib/api/with-idempotency';
 import type { DashboardRefusalCode } from '@/lib/refusal-codes';
 import { listAccountApiKeys } from '@/lib/api-keys/account-keys';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
-import { ALL_API_KEY_SCOPES, ApiKeyLimitError, ApiKeyScope, MAX_ACTIVE_API_KEYS } from '@/lib/api-keys/types';
+import { ASSIGNABLE_API_KEY_SCOPES, ApiKeyLimitError, ApiKeyScope, MAX_ACTIVE_API_KEYS } from '@/lib/api-keys/types';
 import { toPublicApiKey } from '@/lib/api-keys/public-views';
 import { TERMS_VERSION, termsRefusal, termsRefusalText } from '@/lib/legal/documents';
 import { resolveEffectiveWebhook } from '@/lib/security/ssrf';
@@ -48,10 +48,10 @@ function parseKeyScopes(rawScopes: unknown): { scopes: ApiKeyScope[] } | { error
   if (!Array.isArray(rawScopes) || rawScopes.length === 0) {
     return { error: 'scopes must be a non-empty array of valid scopes or omitted.' };
   }
-  const valid = new Set<ApiKeyScope>([...ALL_API_KEY_SCOPES, '*']);
+  const valid = new Set<ApiKeyScope>([...ASSIGNABLE_API_KEY_SCOPES, '*']);
   for (const s of rawScopes) {
     if (typeof s !== 'string' || !valid.has(s as ApiKeyScope)) {
-      return { error: `Invalid scope '${String(s)}'. Valid scopes are: ${[...ALL_API_KEY_SCOPES, '*'].join(', ')}.` };
+      return { error: `Invalid scope '${String(s)}'. Valid scopes are: ${[...ASSIGNABLE_API_KEY_SCOPES, '*'].join(', ')}.` };
     }
   }
   return { scopes: [...new Set(rawScopes as ApiKeyScope[])] };
@@ -135,6 +135,7 @@ export async function POST(req: NextRequest) {
           webhookUrl: parsed.webhookUrl,
           webhookSecret: parsed.webhookSecret,
           scopes: parsed.scopes,
+          scopeVersion: 2,
           expiresAt: parsed.expiresAt,
           acceptedTermsVersion: TERMS_VERSION,
           maxActiveKeys: MAX_ACTIVE_API_KEYS,

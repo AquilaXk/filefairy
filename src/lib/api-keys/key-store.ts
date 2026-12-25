@@ -7,6 +7,7 @@ import { redisUserStore } from '../auth/redis-user-store';
 import type { User } from '../auth/types';
 import {
   ApiKeyLimitError,
+  hasGranularApiKeyScope,
   MAX_ACTIVE_API_KEYS,
   type ApiKey,
   type ApiKeyCreateOptions,
@@ -318,6 +319,8 @@ export class KeyStore {
     const prefix = `${secretKey.substring(0, isSandbox ? 15 : 12)}...`;
 
     const keyId = crypto.randomUUID();
+    const resolvedScopeVersion =
+      options.scopeVersion ?? (hasGranularApiKeyScope(options.scopes) ? 2 : undefined);
     const storedKey: ApiKey = {
       id: keyId,
       userId,
@@ -331,6 +334,7 @@ export class KeyStore {
       webhookUrl: options.webhookUrl,
       webhookSecret: encryptSecret(options.webhookSecret, apiKeySecretAad(userId, keyId)),
       scopes: options.scopes,
+      ...(resolvedScopeVersion !== undefined ? { scopeVersion: resolvedScopeVersion } : {}),
       acceptedTermsVersion: options.acceptedTermsVersion,
       ...(isSandbox ? { sandbox: true } : {}),
     };
@@ -661,6 +665,9 @@ export class KeyStore {
     }
     if (updates.scopes !== undefined) {
       key.scopes = updates.scopes;
+      key.scopeVersion = updates.scopeVersion ?? 2;
+    } else if (updates.scopeVersion !== undefined) {
+      key.scopeVersion = updates.scopeVersion;
     }
     if (updates.expiresAt !== undefined) {
       key.expiresAt = updates.expiresAt;

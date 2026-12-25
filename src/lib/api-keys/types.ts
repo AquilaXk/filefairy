@@ -1,7 +1,24 @@
 import type { UserTier } from '../auth/types';
 import type { QuotaPeriod } from '../plan-limits';
 
-export type ApiKeyScope = 'convert:read' | 'convert:write' | 'storage:download' | '*';
+export type ApiKeyScope =
+  | 'convert:read'
+  | 'convert:write'
+  | 'storage:download'
+  | 'credentials:read'
+  | 'credentials:write'
+  | 'webhooks:read'
+  | 'webhooks:write'
+  | 'presets:read'
+  | 'presets:write'
+  | 'signed_urls:read'
+  | 'signed_urls:write'
+  | 'watched_sources:read'
+  | 'watched_sources:write'
+  | '*';
+
+/** Scope enforcement version for API keys. Version 2 enforces strict least-privilege granular scopes without legacy convert:* fallback. */
+export type ApiKeyScopeVersion = 2;
 
 /** The most active API keys an account holds at once (docs/policy-decisions.md, entry 296). */
 export const MAX_ACTIVE_API_KEYS = 20;
@@ -27,11 +44,38 @@ export class ApiKeyConflictError extends Error {
   }
 }
 
+/** Legacy core scopes surfaced in the existing dashboard UI. */
 export const ALL_API_KEY_SCOPES: ApiKeyScope[] = [
   'convert:read',
   'convert:write',
   'storage:download',
 ];
+
+/** Least-privilege 2-segment resource scopes introduced in scopeVersion 2. */
+export const GRANULAR_API_KEY_SCOPES = [
+  'credentials:read',
+  'credentials:write',
+  'webhooks:read',
+  'webhooks:write',
+  'presets:read',
+  'presets:write',
+  'signed_urls:read',
+  'signed_urls:write',
+  'watched_sources:read',
+  'watched_sources:write',
+] as const satisfies readonly ApiKeyScope[];
+
+/** Every assignable non-wildcard API key scope accepted by the key management API and OpenAPI spec. */
+export const ASSIGNABLE_API_KEY_SCOPES: readonly ApiKeyScope[] = [
+  ...ALL_API_KEY_SCOPES,
+  ...GRANULAR_API_KEY_SCOPES,
+];
+
+const GRANULAR_API_KEY_SCOPE_SET: ReadonlySet<string> = new Set(GRANULAR_API_KEY_SCOPES);
+
+export function hasGranularApiKeyScope(scopes: readonly string[] | undefined): boolean {
+  return Array.isArray(scopes) && scopes.some((scope) => GRANULAR_API_KEY_SCOPE_SET.has(scope));
+}
 
 export interface ApiKey {
   id: string;
@@ -50,6 +94,8 @@ export interface ApiKey {
   webhookUrl?: string;
   webhookSecret?: string;
   scopes?: ApiKeyScope[];
+  /** Scope enforcement version; `2` enforces strict least-privilege granular scopes, while absent keys allow legacy convert:* fallback with a deprecation warning. */
+  scopeVersion?: ApiKeyScopeVersion;
   lastExpiryNotifiedAt?: number;
   /** The version of the terms in force when the key was created (`TERMS_VERSION`); absent on keys made before it was recorded. */
   acceptedTermsVersion?: string;
@@ -64,6 +110,7 @@ export interface ApiKeyCreateOptions {
   webhookUrl?: string;
   webhookSecret?: string;
   scopes?: ApiKeyScope[];
+  scopeVersion?: ApiKeyScopeVersion;
   expiresAt?: number;
   acceptedTermsVersion?: string;
   maxActiveKeys?: number;
@@ -76,6 +123,7 @@ export interface ApiKeyUpdateOptions {
   webhookUrl?: string;
   webhookSecret?: string;
   scopes?: ApiKeyScope[];
+  scopeVersion?: ApiKeyScopeVersion;
   expiresAt?: number;
 }
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractApiKeySecret } from '@/lib/api-keys/extract-secret';
+import { getDeploymentRegion, regionResponseHeaders } from '@/lib/api/region';
 import { getHealthStatus } from '@/lib/health/required-probes';
 
 export const dynamic = 'force-dynamic';
@@ -25,5 +26,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const status = await getHealthStatus();
   const code = status === 'healthy' ? HTTP_OK : HTTP_SERVICE_UNAVAILABLE;
-  return NextResponse.json({ status }, { status: code, headers: NO_STORE });
+  const region = getDeploymentRegion();
+  return NextResponse.json(
+    { status, ...(region ? { region } : {}) },
+    { status: code, headers: { ...NO_STORE, ...regionResponseHeaders() } }
+  );
 }

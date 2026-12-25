@@ -13,7 +13,8 @@ import {
   type ResolvedClientIp,
 } from '@/lib/security/client-ip';
 import { requestBodyVerdict, type CountedBody } from '@/lib/api/request-body-limit';
-import { applyV1CorsHeaders, createV1PreflightResponse, isPublicApiCorsPath } from '@/lib/api/v1-cors';
+import { applyRegionHeader, guardRequestRegion } from '@/lib/api/region';
+import { applyV1CorsHeaders, createV1PreflightResponse, isPublicApiCorsPath, isV1ApiPath } from '@/lib/api/v1-cors';
 import { hasSessionCookie } from '@/lib/auth/session-cookie';
 import { isDevelopmentEnv, isProductionEnv, readTrimmedEnv } from '@/lib/config/env-parse';
 import { PROBLEM_TYPE_BASE } from '@/lib/refusal-codes';
@@ -467,6 +468,9 @@ function finalizeApiHeaders(pathname: string, response: NextResponse, requestId:
   if (!response.headers.has('X-Request-Id')) {
     response.headers.set('X-Request-Id', requestId);
   }
+  if (isV1ApiPath(pathname) || pathname === '/api/health') {
+    applyRegionHeader(response);
+  }
   return isPublicApiCorsPath(pathname) ? applyV1CorsHeaders(response) : response;
 }
 
@@ -604,6 +608,12 @@ function handleApiMiddleware(
   if (MUTATING_METHODS.has(request.method.toUpperCase())) {
     const csrfRefusal = checkMutationCsrf(request, pathname);
     if (csrfRefusal) return csrfRefusal;
+  }
+
+  // 4. Region routing guard for /api/v1/* (fail-closed 422 when caller declares a mismatched X-FileFairy-Region)
+  if (isV1ApiPath(pathname)) {
+    const regionRefusal = guardRequestRegion(request, pathname);
+    if (regionRefusal) return regionRefusal;
   }
 
   if (bodyCheck && request.body) return countedBody(request, request.body, bodyCheck, pathname, requestId);

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
+import { authErrorHeaders, authResponseHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { signedUrlBaseCachePrefix } from '@/lib/signed-urls/execute';
@@ -28,7 +28,11 @@ export async function GET(
 ) {
   const { id } = await params;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/signed-urls/${id}`;
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'signed_urls:read',
+    legacyScopeFallback: 'convert:read',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -43,12 +47,13 @@ export async function GET(
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const base = await signedUrlStore.get(id, auth.user.id);
-    if (!base) return withRateLimitHeaders(notFoundResponse(id, instanceUri), auth.rateLimit);
-    return withRateLimitHeaders(NextResponse.json({ success: true, signedUrl: base }), auth.rateLimit);
+    if (!base) return withRateLimitHeaders(notFoundResponse(id, instanceUri), auth.rateLimit, extraHeaders);
+    return withRateLimitHeaders(NextResponse.json({ success: true, signedUrl: base }), auth.rateLimit, extraHeaders);
   } catch (err) {
-    return withRateLimitHeaders(handleStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handleStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }
 
@@ -58,7 +63,11 @@ export async function DELETE(
 ) {
   const { id } = await params;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/signed-urls/${id}`;
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'signed_urls:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -73,12 +82,13 @@ export async function DELETE(
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const deleted = await signedUrlStore.delete(id, auth.user.id);
-    if (!deleted) return withRateLimitHeaders(notFoundResponse(id, instanceUri), auth.rateLimit);
+    if (!deleted) return withRateLimitHeaders(notFoundResponse(id, instanceUri), auth.rateLimit, extraHeaders);
     await purgeStoragePrefixWithLedger(storageProvider, signedUrlBaseCachePrefix(auth.user.id, id));
-    return withRateLimitHeaders(NextResponse.json({ success: true, deleted: true }), auth.rateLimit);
+    return withRateLimitHeaders(NextResponse.json({ success: true, deleted: true }), auth.rateLimit, extraHeaders);
   } catch (err) {
-    return withRateLimitHeaders(handleStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handleStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }

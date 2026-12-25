@@ -199,6 +199,11 @@ export const components = {
           type: 'array',
           items: { type: 'string', enum: API_KEY_SCOPES },
         },
+        scopeVersion: {
+          type: 'integer',
+          enum: [2],
+          description: 'Scope enforcement version. Keys created or scope-updated on v2 enforce strict least-privilege granular scopes without legacy convert:* fallback.',
+        },
         acceptedTermsVersion: {
           type: 'string',
           description: 'Version (effective date) of the terms of service in force when the key was created; absent on older keys.',
@@ -363,6 +368,64 @@ export const components = {
           },
         },
         pairs: { type: 'array', items: { $ref: '#/components/schemas/PairEngines' }, description: 'Sent only when `source`, `target` or `engine` is set: the engines of each pair they select.' },
+      },
+    },
+    OperationBilling: {
+      type: 'object',
+      required: ['rule', 'baseWeight', 'surchargeEligible'],
+      properties: {
+        rule: { type: 'string', enum: ['free', 'per-output', 'per-gained-output', 'once'] },
+        baseWeight: { type: 'integer', minimum: 0 },
+        surchargeEligible: { type: 'boolean' },
+      },
+    },
+    OperationEngine: {
+      type: 'object',
+      required: ['id', 'name', 'available'],
+      properties: {
+        id: { type: 'string', enum: [...ENGINE_IDS] },
+        name: { type: 'string' },
+        available: { type: 'boolean' },
+        version: { type: 'string' },
+        versions: { type: 'array', items: { $ref: '#/components/schemas/EngineVersion' } },
+      },
+    },
+    OperationCatalogEntry: {
+      type: 'object',
+      required: ['id', 'operation', 'category', 'available', 'billing', 'targetFormatRequired', 'inputFormats', 'outputFormats', 'engines'],
+      properties: {
+        id: { type: 'string', description: 'Canonical DAG graph operation identifier.' },
+        operation: { type: 'string', description: 'Public named-task operation name.' },
+        category: { type: 'string', enum: ['import', 'process', 'export'] },
+        available: { type: 'boolean', description: 'Honest runtime availability on this deployment.' },
+        billing: { $ref: '#/components/schemas/OperationBilling' },
+        targetFormatRequired: { type: 'boolean' },
+        inputFormats: {
+          oneOf: [
+            { type: 'string', const: 'any' },
+            { type: 'array', items: { type: 'string' } },
+          ],
+        },
+        outputFormats: {
+          oneOf: [
+            { type: 'string', const: 'any' },
+            { type: 'array', items: { type: 'string' } },
+          ],
+        },
+        engines: { type: 'array', items: { $ref: '#/components/schemas/OperationEngine' } },
+        optionsSchema: { $ref: '#/components/schemas/ConversionOptionSchema' },
+      },
+    },
+    OperationsResponse: {
+      type: 'object',
+      required: ['success', 'count', 'region', 'operations'],
+      properties: {
+        success: { type: 'boolean', const: true },
+        count: { type: 'integer', minimum: 0 },
+        region: { type: ['string', 'null'], description: 'Deployment region identifier (`DEPLOYMENT_REGION`), or null when unset.' },
+        operations: { type: 'array', items: { $ref: '#/components/schemas/OperationCatalogEntry' } },
+        engines: { type: 'array', items: { $ref: '#/components/schemas/Engine' }, description: 'Present when `include` contains `engine_versions`.' },
+        pairs: { type: 'array', items: { $ref: '#/components/schemas/PairEngines' }, description: 'Present when filtered by `input_format`, `output_format`, or `engine`.' },
       },
     },
     PdfWatermarkOptions: {

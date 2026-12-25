@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { validateApiAccess, authErrorHeaders, isScopeAllowed, type ApiAuthResult } from '@/lib/api-keys/guard';
+import { validateApiAccess, authErrorHeaders, authResponseHeaders, isScopeAllowed, type ApiAuthResult } from '@/lib/api-keys/guard';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
 import {
   getWebhookSecretStore,
@@ -32,8 +32,12 @@ export interface WebhookSecretRotateRequest {
 export async function POST(req: NextRequest): Promise<Response> {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/webhooks/secrets/rotate';
 
-  // 1. Authenticate caller (requires 'convert:write' scope or a session). Which secrets it may rotate is decided in step 3b.
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  // 1. Authenticate caller (requires 'webhooks:write' scope, legacy pre-v2 'convert:write' fallback, or a session). Which secrets it may rotate is decided in step 3b.
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'webhooks:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -48,7 +52,11 @@ export async function POST(req: NextRequest): Promise<Response> {
     );
   }
 
-  return withRateLimitHeaders(await rotateSecretAuthorized(req, instanceUri, auth as ApiAuthResult & { user: NonNullable<ApiAuthResult['user']> }), auth.rateLimit);
+  return withRateLimitHeaders(
+    await rotateSecretAuthorized(req, instanceUri, auth as ApiAuthResult & { user: NonNullable<ApiAuthResult['user']> }),
+    auth.rateLimit,
+    authResponseHeaders(auth)
+  );
 }
 
 async function rotateSecretAuthorized(

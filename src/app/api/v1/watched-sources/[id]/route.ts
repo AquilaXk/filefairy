@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
+import { authErrorHeaders, authResponseHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
@@ -33,7 +33,11 @@ export async function GET(
 ) {
   const { id } = await params;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/watched-sources/${id}`;
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'watched_sources:read',
+    legacyScopeFallback: 'convert:read',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -48,15 +52,17 @@ export async function GET(
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const watchedSource = await watchedSourceStore.get(id, auth.user.id);
-    if (!watchedSource) return withRateLimitHeaders(notFoundWatch(id, instanceUri), auth.rateLimit);
+    if (!watchedSource) return withRateLimitHeaders(notFoundWatch(id, instanceUri), auth.rateLimit, extraHeaders);
     return withRateLimitHeaders(
       NextResponse.json({ success: true, watchedSource: serializeWatchedSource(watchedSource) }),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   } catch (err: unknown) {
-    return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }
 
@@ -66,7 +72,11 @@ export async function PATCH(
 ) {
   const { id } = await params;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/watched-sources/${id}`;
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'watched_sources:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -81,20 +91,21 @@ export async function PATCH(
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const existing = await watchedSourceStore.get(id, auth.user.id);
-    if (!existing) return withRateLimitHeaders(notFoundWatch(id, instanceUri), auth.rateLimit);
+    if (!existing) return withRateLimitHeaders(notFoundWatch(id, instanceUri), auth.rateLimit, extraHeaders);
 
     const bounded = await readBoundedJsonText(req, SMALL_REQUEST_BODY_MAX_BYTES, instanceUri);
     if ('refusal' in bounded) {
-      return withRateLimitHeaders(bounded.refusal, auth.rateLimit);
+      return withRateLimitHeaders(bounded.refusal, auth.rateLimit, extraHeaders);
     }
 
     let parsedBody: unknown;
     try {
       parsedBody = JSON.parse(bounded.text);
     } catch {
-      return withRateLimitHeaders(createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri), auth.rateLimit);
+      return withRateLimitHeaders(createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri), auth.rateLimit, extraHeaders);
     }
 
     const validation = await validateWatchedSourceUpdateInput(existing, parsedBody, {
@@ -114,7 +125,8 @@ export async function PATCH(
           undefined,
           validation.code ? { code: validation.code } : undefined
         ),
-        auth.rateLimit
+        auth.rateLimit,
+        extraHeaders
       );
     }
 
@@ -125,13 +137,14 @@ export async function PATCH(
       (parsedBody as { enabled?: unknown }).enabled === true;
 
     const updated = await watchedSourceStore.update(id, auth.user.id, validation.data, { resetFailures });
-    if (!updated) return withRateLimitHeaders(notFoundWatch(id, instanceUri), auth.rateLimit);
+    if (!updated) return withRateLimitHeaders(notFoundWatch(id, instanceUri), auth.rateLimit, extraHeaders);
     return withRateLimitHeaders(
       NextResponse.json({ success: true, watchedSource: serializeWatchedSource(updated) }),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   } catch (err: unknown) {
-    return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }
 
@@ -141,7 +154,11 @@ export async function DELETE(
 ) {
   const { id } = await params;
   const instanceUri = req.nextUrl?.pathname || `/api/v1/watched-sources/${id}`;
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'watched_sources:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -156,11 +173,12 @@ export async function DELETE(
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const deleted = await watchedSourceStore.delete(id, auth.user.id);
-    if (!deleted) return withRateLimitHeaders(notFoundWatch(id, instanceUri), auth.rateLimit);
-    return withRateLimitHeaders(new NextResponse(null, { status: 204 }), auth.rateLimit);
+    if (!deleted) return withRateLimitHeaders(notFoundWatch(id, instanceUri), auth.rateLimit, extraHeaders);
+    return withRateLimitHeaders(new NextResponse(null, { status: 204 }), auth.rateLimit, extraHeaders);
   } catch (err: unknown) {
-    return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }

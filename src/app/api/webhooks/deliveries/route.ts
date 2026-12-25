@@ -8,11 +8,15 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/webhooks/deliveries';
-  const caller = await resolveDashboardCaller(req, { action: 'read webhook deliveries', scope: 'convert:read' });
+  const caller = await resolveDashboardCaller(req, {
+    action: 'read webhook deliveries',
+    scope: 'webhooks:read',
+    legacyScopeFallback: 'convert:read',
+  });
   if ('refused' in caller) return caller.refused;
 
   const pagination = parseWebhookLogPagination(req, instanceUri);
-  if ('refusal' in pagination) return withRateLimitHeaders(pagination.refusal, caller.rateLimit);
+  if ('refusal' in pagination) return withRateLimitHeaders(pagination.refusal, caller.rateLimit, caller.responseHeaders);
   const { searchParams } = new URL(req.url);
   const subscriptionId = searchParams.get('subscriptionId') ?? searchParams.get('webhookId') ?? undefined;
   const page = await listWebhookDeliveries(caller.user.id, {
@@ -27,6 +31,7 @@ export async function GET(req: NextRequest) {
       deliveries: page.entries,
       entries: page.entries,
     }),
-    caller.rateLimit
+    caller.rateLimit,
+    caller.responseHeaders
   );
 }

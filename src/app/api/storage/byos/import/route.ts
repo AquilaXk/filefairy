@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
+import { authErrorHeaders, authResponseHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { attachmentContentDisposition, DOWNLOAD_SECURITY_HEADERS } from '@/lib/api/content-disposition';
 import { readBoundedJson } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
@@ -25,7 +25,11 @@ const IMPORT_DEADLINE_MS = 30_000;
 /** Downloads one file from a user-owned saved BYOS storage credential under strict byte bounds for the web workbench. */
 export const POST = admittingNewFiles(async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/storage/byos/import';
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'credentials:read',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -40,12 +44,14 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   const parsed = await readBoundedJson(req, MAX_IMPORT_BODY_BYTES, instanceUri);
-  if ('refusal' in parsed) return withRateLimitHeaders(parsed.refusal, auth.rateLimit);
+  if ('refusal' in parsed) return withRateLimitHeaders(parsed.refusal, auth.rateLimit, extraHeaders);
   if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(400, 'Expected a JSON object body.', instanceUri, 'Bad Request'),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   }
 
@@ -55,13 +61,15 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
   if (!credentialId || credentialId.length > MAX_BYOS_CREDENTIAL_ID_CHARS) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(400, 'A valid "credentialId" is required.', instanceUri, 'Bad Request'),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   }
   if (!key || !isSafeRemotePathSegment(key, MAX_BYOS_KEY_CHARS)) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(400, 'A valid remote "key" or file path is required.', instanceUri, 'Bad Request'),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   }
 
@@ -76,21 +84,23 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
 
   try {
     const slot = await acquireSyncSlot(auth.user.id, auth.user.tier);
-    if (!slot.granted) return withRateLimitHeaders(concurrencyLimitResponse(slot.limit, instanceUri), auth.rateLimit);
+    if (!slot.granted) return withRateLimitHeaders(concurrencyLimitResponse(slot.limit, instanceUri), auth.rateLimit, extraHeaders);
     releaseSlot = slot.release;
 
     const credentials = await credentialsVault.get(credentialId, auth.user.id);
     if (!credentials) {
       return withRateLimitHeaders(
         createProblemDetailsResponse(404, 'Saved storage credential was not found.', instanceUri, 'Not Found'),
-        auth.rateLimit
+        auth.rateLimit,
+        extraHeaders
       );
     }
 
     if (credentials.type === 'http') {
       return withRateLimitHeaders(
         createProblemDetailsResponse(400, 'HTTP credentials are not supported by the cloud storage picker.', instanceUri, 'Bad Request'),
-        auth.rateLimit
+        auth.rateLimit,
+        extraHeaders
       );
     }
 
@@ -109,7 +119,8 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
       releaseSlotOnce();
       return withRateLimitHeaders(
         createProblemDetailsResponse(400, 'The remote file is empty.', instanceUri, 'Bad Request'),
-        auth.rateLimit
+        auth.rateLimit,
+        extraHeaders
       );
     }
 
@@ -125,9 +136,9 @@ export const POST = admittingNewFiles(async function POST(req: NextRequest) {
       },
     });
     streamHandedOff = true;
-    return withRateLimitHeaders(response, auth.rateLimit);
+    return withRateLimitHeaders(response, auth.rateLimit, extraHeaders);
   } catch (error: unknown) {
-    return withRateLimitHeaders(byosErrorResponse(error, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(byosErrorResponse(error, instanceUri), auth.rateLimit, extraHeaders);
   } finally {
     if (!streamHandedOff) releaseSlotOnce();
   }

@@ -3,7 +3,7 @@ import { dashboardRefusal as refusal, notFoundRefusal, resolveDashboardCaller } 
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { deleteAccountApiKey } from '@/lib/api-keys/account-keys';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
-import { ALL_API_KEY_SCOPES, ApiKeyConflictError, ApiKeyScope, ApiKeyUpdateOptions } from '@/lib/api-keys/types';
+import { ASSIGNABLE_API_KEY_SCOPES, ApiKeyConflictError, ApiKeyScope, ApiKeyUpdateOptions } from '@/lib/api-keys/types';
 import { toPublicApiKey } from '@/lib/api-keys/public-views';
 import { getWebhookSecretStore } from '@/lib/api-keys/webhook-secret-store';
 import { InvalidWebhookConfigError, validateWebhookUrl } from '@/lib/security/ssrf';
@@ -81,13 +81,14 @@ function parseAccessUpdates(
     if (!Array.isArray(body.scopes) || body.scopes.length === 0) {
       return 'scopes must be a non-empty array of valid scopes.';
     }
-    const valid = new Set<ApiKeyScope>([...ALL_API_KEY_SCOPES, '*']);
+    const valid = new Set<ApiKeyScope>([...ASSIGNABLE_API_KEY_SCOPES, '*']);
     for (const s of body.scopes) {
       if (typeof s !== 'string' || !valid.has(s as ApiKeyScope)) {
-        return `Invalid scope '${String(s)}'. Valid scopes are: ${[...ALL_API_KEY_SCOPES, '*'].join(', ')}.`;
+        return `Invalid scope '${String(s)}'. Valid scopes are: ${[...ASSIGNABLE_API_KEY_SCOPES, '*'].join(', ')}.`;
       }
     }
     updates.scopes = [...new Set(body.scopes as ApiKeyScope[])];
+    updates.scopeVersion = 2;
   }
 
   return null;

@@ -93,6 +93,7 @@ const HEALTH_COMPONENT_SCHEMA = {
 const healthResponse = (description: string) =>
   createJsonResponse(description, {
     status: { type: 'string', enum: ['healthy', 'unhealthy'] },
+    region: { type: 'string', description: 'Deployment region identifier (`DEPLOYMENT_REGION`), present when configured.' },
     checkedAt: { type: 'string', format: 'date-time', description: 'Admin view only: when the probes ran.' },
     components: {
       type: 'object',

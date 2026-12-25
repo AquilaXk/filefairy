@@ -38,9 +38,9 @@ export const webhookPaths = {
     post: {
       summary: 'Create Webhook Subscription',
       description:
-        'Creates an account-level webhook subscription with a destination URL, event filter and generated signing secret. The secret is returned only once in this response. Requires "convert:write" scope.',
+        'Creates an account-level webhook subscription with a destination URL, event filter and generated signing secret. The secret is returned only once in this response. Requires "webhooks:write" scope (pre-v2 legacy keys may fall back to "convert:write" with a Warning header).',
       operationId: 'createWebhookSubscriptionV1',
-      security: requireScope('convert:write'),
+      security: requireScope('webhooks:write'),
       requestBody: {
         required: true,
         content: {
@@ -57,7 +57,7 @@ export const webhookPaths = {
         }),
         '400': createProblemResponse('Invalid URL, event filter, or request body.'),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:write" scope.'),
+        '403': createProblemResponse('Missing "webhooks:write" scope.'),
         '409': createProblemResponse('Webhook subscription limit per account reached.'),
         '413': createProblemResponse('Request payload exceeds limit.'),
         '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
@@ -65,9 +65,9 @@ export const webhookPaths = {
     },
     get: {
       summary: 'List Webhook Subscriptions',
-      description: 'Lists account-level webhook subscriptions owned by the authenticated account without exposing signing secrets. Requires "convert:read" scope.',
+      description: 'Lists account-level webhook subscriptions owned by the authenticated account without exposing signing secrets. Requires "webhooks:read" scope.',
       operationId: 'listWebhookSubscriptionsV1',
-      security: requireScope('convert:read'),
+      security: requireScope('webhooks:read'),
       responses: {
         '200': createJsonResponse('Webhook subscriptions owned by the caller.', {
           success: { type: 'boolean' },
@@ -75,7 +75,7 @@ export const webhookPaths = {
           webhooks: { type: 'array', items: { $ref: '#/components/schemas/WebhookSubscription' } },
         }),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:read" scope.'),
+        '403': createProblemResponse('Missing "webhooks:read" scope.'),
         '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
       },
     },
@@ -83,9 +83,9 @@ export const webhookPaths = {
   '/api/v1/webhooks/{id}': {
     get: {
       summary: 'Get Webhook Subscription',
-      description: 'Returns one webhook subscription owned by the caller. Subscriptions of other accounts return 404. Requires "convert:read" scope.',
+      description: 'Returns one webhook subscription owned by the caller. Subscriptions of other accounts return 404. Requires "webhooks:read" scope.',
       operationId: 'getWebhookSubscriptionV1',
-      security: requireScope('convert:read'),
+      security: requireScope('webhooks:read'),
       parameters: [createPathParameter('id', 'Webhook subscription identifier (`whsub_...`).')],
       responses: {
         '200': createJsonResponse('Webhook subscription details.', {
@@ -93,16 +93,16 @@ export const webhookPaths = {
           webhook: { $ref: '#/components/schemas/WebhookSubscription' },
         }),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:read" scope.'),
+        '403': createProblemResponse('Missing "webhooks:read" scope.'),
         '404': createProblemResponse('Webhook subscription not found.'),
         '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
       },
     },
     patch: {
       summary: 'Update Webhook Subscription',
-      description: 'Updates the destination URL, event filter, or paused state of a webhook subscription owned by the caller. Requires "convert:write" scope.',
+      description: 'Updates the destination URL, event filter, or paused state of a webhook subscription owned by the caller. Requires "webhooks:write" scope.',
       operationId: 'updateWebhookSubscriptionV1',
-      security: requireScope('convert:write'),
+      security: requireScope('webhooks:write'),
       parameters: [createPathParameter('id', 'Webhook subscription identifier (`whsub_...`).')],
       requestBody: {
         required: true,
@@ -119,7 +119,7 @@ export const webhookPaths = {
         }),
         '400': createProblemResponse('Invalid URL, event filter, or request body.'),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:write" scope.'),
+        '403': createProblemResponse('Missing "webhooks:write" scope.'),
         '404': createProblemResponse('Webhook subscription not found.'),
         '413': createProblemResponse('Request payload exceeds limit.'),
         '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
@@ -127,14 +127,14 @@ export const webhookPaths = {
     },
     delete: {
       summary: 'Delete Webhook Subscription',
-      description: 'Deletes a webhook subscription and its signing secret. Requires "convert:write" scope.',
+      description: 'Deletes a webhook subscription and its signing secret. Requires "webhooks:write" scope.',
       operationId: 'deleteWebhookSubscriptionV1',
-      security: requireScope('convert:write'),
+      security: requireScope('webhooks:write'),
       parameters: [createPathParameter('id', 'Webhook subscription identifier (`whsub_...`).')],
       responses: {
         '204': { description: 'Webhook subscription deleted.' },
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:write" scope.'),
+        '403': createProblemResponse('Missing "webhooks:write" scope.'),
         '404': createProblemResponse('Webhook subscription not found.'),
         '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
       },
@@ -143,9 +143,9 @@ export const webhookPaths = {
   '/api/v1/webhooks/{id}/test': {
     post: {
       summary: 'Send Test Webhook Delivery',
-      description: 'Sends a signed `webhook.test` event to the subscription URL and answers the delivery result. Requires "convert:write" scope.',
+      description: 'Sends a signed `webhook.test` event to the subscription URL and answers the delivery result. Requires "webhooks:write" scope.',
       operationId: 'testWebhookSubscriptionV1',
-      security: requireScope('convert:write'),
+      security: requireScope('webhooks:write'),
       parameters: [createPathParameter('id', 'Webhook subscription identifier (`whsub_...`).')],
       responses: {
         '200': {
@@ -157,7 +157,7 @@ export const webhookPaths = {
           },
         },
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:write" scope.'),
+        '403': createProblemResponse('Missing "webhooks:write" scope.'),
         '404': createProblemResponse('Webhook subscription not found.'),
         '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
       },
@@ -166,9 +166,9 @@ export const webhookPaths = {
   '/api/v1/webhooks/{id}/deliveries': {
     get: {
       summary: 'List Webhook Subscription Deliveries',
-      description: 'Lists recent delivery attempts for one webhook subscription owned by the caller, newest first. Requires "convert:read" scope.',
+      description: 'Lists recent delivery attempts for one webhook subscription owned by the caller, newest first. Requires "webhooks:read" scope.',
       operationId: 'listWebhookSubscriptionDeliveriesV1',
-      security: requireScope('convert:read'),
+      security: requireScope('webhooks:read'),
       parameters: [
         createPathParameter('id', 'Webhook subscription identifier (`whsub_...`).'),
         ...paginationParameters(),
@@ -177,7 +177,7 @@ export const webhookPaths = {
         '200': webhookLogResponse('Delivery log entries of the subscription.'),
         '400': createProblemResponse('Invalid pagination parameter.'),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:read" scope.'),
+        '403': createProblemResponse('Missing "webhooks:read" scope.'),
         '404': createProblemResponse('Webhook subscription not found.'),
         '503': createProblemResponse('Webhook subscription store temporarily unavailable.'),
       },
@@ -188,7 +188,7 @@ export const webhookPaths = {
       summary: 'List Webhook Delivery Log',
       description: 'Lists recent webhook delivery attempts of the signed-in account for the dashboard, newest first. Accepts an optional `subscriptionId` filter.',
       operationId: 'listWebhookDeliveries',
-      security: requireScope('convert:read'),
+      security: requireScope('webhooks:read'),
       parameters: [
         {
           name: 'subscriptionId',
@@ -203,16 +203,16 @@ export const webhookPaths = {
         '200': webhookLogResponse('Delivery log entries of the account.'),
         '400': createProblemResponse('Invalid pagination parameter.'),
         '401': createProblemResponse('Authentication required.'),
-        '403': createProblemResponse('Missing "convert:read" scope.'),
+        '403': createProblemResponse('Missing "webhooks:read" scope.'),
       },
     },
   },
   '/api/webhooks/dlq': {
     get: {
       summary: 'List Webhook DLQ Entries',
-      description: 'Retrieves the caller\'s failed webhook dispatches stored in the Dead Letter Queue. Requires "convert:read" scope.',
+      description: 'Retrieves the caller\'s failed webhook dispatches stored in the Dead Letter Queue. Requires "webhooks:read" scope.',
       operationId: 'listWebhookDlq',
-      security: requireScope('convert:read'),
+      security: requireScope('webhooks:read'),
       responses: {
         '200': {
           description: 'List of dead-lettered webhook entries.',
@@ -260,9 +260,9 @@ export const webhookPaths = {
   '/api/webhooks/dlq/{id}': {
     get: {
       summary: 'Get Webhook DLQ Entry',
-      description: 'Inspects one of the caller\'s failed webhook payloads and delivery attempt details. Entries owned by other users return 404. Requires "convert:read" scope.',
+      description: 'Inspects one of the caller\'s failed webhook payloads and delivery attempt details. Entries owned by other users return 404. Requires "webhooks:read" scope.',
       operationId: 'getWebhookDlqEntry',
-      security: requireScope('convert:read'),
+      security: requireScope('webhooks:read'),
       parameters: [
         createPathParameter('id', 'DLQ entry identifier.'),
       ],
@@ -336,9 +336,9 @@ export const webhookPaths = {
     post: {
       summary: 'Rotate Webhook Signing Secret',
       description:
-        'Programmatically rotates the signing secret of one webhook target, an endpoint (`endpointId`) or an API key (`apiKeyId`), with dual-signature grace period support, and answers the new secret in plaintext. Requires "convert:write" scope. A signed-in session or a key of the admin scope (`*`) may rotate any secret of its account; any other key may rotate only its own (`apiKeyId` equal to the id of the calling key, no `endpointId`). A named `apiKeyId` must be an active key of the caller\'s account. An account holds at most 25 endpoint secrets (a rotation of an existing one is always allowed), and an endpoint secret expires 90 days after its last rotation. A request that names neither target is rejected; there is no shared default secret.',
+        'Programmatically rotates the signing secret of one webhook target, an endpoint (`endpointId`) or an API key (`apiKeyId`), with dual-signature grace period support, and answers the new secret in plaintext. Requires "webhooks:write" scope (pre-v2 legacy keys may fall back to "convert:write" with a Warning header). A signed-in session or a key of the admin scope (`*`) may rotate any secret of its account; any other key may rotate only its own (`apiKeyId` equal to the id of the calling key, no `endpointId`). A named `apiKeyId` must be an active key of the caller\'s account. An account holds at most 25 endpoint secrets (a rotation of an existing one is always allowed), and an endpoint secret expires 90 days after its last rotation. A request that names neither target is rejected; there is no shared default secret.',
       operationId: 'rotateWebhookSecretV1',
-      security: requireScope('convert:write'),
+      security: requireScope('webhooks:write'),
       requestBody: {
         required: false,
         content: {

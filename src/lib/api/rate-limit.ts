@@ -1,4 +1,5 @@
 import type { QuotaUsage } from '../api-keys/types';
+import { applyRegionHeader } from './region';
 
 const MIN_RETRY_AFTER_SECONDS = 1;
 
@@ -37,8 +38,20 @@ export function buildRateLimitHeaders(quota: QuotaUsage): Record<string, string>
   return headers;
 }
 
-/** Applies IETF `RateLimit-*` and `X-RateLimit-*` headers onto an outgoing Response without overwriting an existing Retry-After. */
-export function withRateLimitHeaders<T extends Response>(response: T, quota: QuotaUsage | undefined): T {
+/** Applies IETF `RateLimit-*`, `X-RateLimit-*`, optional extra headers (e.g. `Warning`), and `X-FileFairy-Region` onto an outgoing Response without overwriting an existing Retry-After. */
+export function withRateLimitHeaders<T extends Response>(
+  response: T,
+  quota: QuotaUsage | undefined,
+  extraHeaders?: Record<string, string>
+): T {
+  applyRegionHeader(response);
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      if (!response.headers.has(key)) {
+        response.headers.set(key, value);
+      }
+    }
+  }
   if (!quota) return response;
   for (const [key, value] of Object.entries(buildRateLimitHeaders(quota))) {
     if (key === 'Retry-After' && response.headers.has('Retry-After')) continue;

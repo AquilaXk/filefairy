@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { getDeploymentRegion, regionResponseHeaders } from '@/lib/api/region';
 import { readConfigVar } from '@/lib/config';
 import { hasExternalProxyForwardingHeaders } from '@/lib/security/loopback-only-guard';
 import { getHealthReport } from './probes';
@@ -65,5 +66,9 @@ export async function detailedHealthResponse(req: NextRequest, instanceUri: stri
 
   const report = await getHealthReport();
   const status = report.status === 'healthy' ? HTTP_OK : HTTP_SERVICE_UNAVAILABLE;
-  return NextResponse.json(report, { status, headers: NO_STORE });
+  const region = getDeploymentRegion();
+  return NextResponse.json(
+    { ...report, ...(region ? { region } : {}) },
+    { status, headers: { ...NO_STORE, ...regionResponseHeaders() } }
+  );
 }

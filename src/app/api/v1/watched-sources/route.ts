@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
+import { authErrorHeaders, authResponseHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
@@ -42,7 +42,11 @@ function handleWatchStoreError(err: unknown, instanceUri: string): NextResponse 
 
 export async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/watched-sources';
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'watched_sources:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -57,16 +61,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   const bounded = await readBoundedJsonText(req, SMALL_REQUEST_BODY_MAX_BYTES, instanceUri);
   if ('refusal' in bounded) {
-    return withRateLimitHeaders(bounded.refusal, auth.rateLimit);
+    return withRateLimitHeaders(bounded.refusal, auth.rateLimit, extraHeaders);
   }
 
   let parsedBody: unknown;
   try {
     parsedBody = JSON.parse(bounded.text);
   } catch {
-    return withRateLimitHeaders(createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri), auth.rateLimit, extraHeaders);
   }
 
   try {
@@ -87,7 +92,8 @@ export async function POST(req: NextRequest) {
           undefined,
           validation.code ? { code: validation.code } : undefined
         ),
-        auth.rateLimit
+        auth.rateLimit,
+        extraHeaders
       );
     }
 
@@ -106,15 +112,19 @@ export async function POST(req: NextRequest) {
       },
       { parsedBody, afterFailedRecord: 'keep-lock' }
     );
-    return withRateLimitHeaders(response, auth.rateLimit);
+    return withRateLimitHeaders(response, auth.rateLimit, extraHeaders);
   } catch (err: unknown) {
-    return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }
 
 export async function GET(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/watched-sources';
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'watched_sources:read',
+    legacyScopeFallback: 'convert:read',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -129,6 +139,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const watchedSources = await watchedSourceStore.list(auth.user.id);
     return withRateLimitHeaders(
@@ -137,9 +148,10 @@ export async function GET(req: NextRequest) {
         total: watchedSources.length,
         watchedSources: watchedSources.map(serializeWatchedSource),
       }),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   } catch (err: unknown) {
-    return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handleWatchStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
+import { authErrorHeaders, authResponseHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { getWebhookSecretStore, generateWebhookSecret } from '@/lib/api-keys/webhook-secret-store';
 import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
@@ -62,20 +62,25 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
 
 export async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/webhooks';
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'webhooks:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) return unauthorized(auth, instanceUri);
   const userId = auth.user.id;
+  const extraHeaders = authResponseHeaders(auth);
 
   const bounded = await readBoundedJsonText(req, SMALL_REQUEST_BODY_MAX_BYTES, instanceUri);
-  if ('refusal' in bounded) return withRateLimitHeaders(bounded.refusal, auth.rateLimit);
+  if ('refusal' in bounded) return withRateLimitHeaders(bounded.refusal, auth.rateLimit, extraHeaders);
   const parsedBody = parseJsonObject(bounded.text);
   if (!parsedBody) {
-    return withRateLimitHeaders(createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(createProblemDetailsResponse(400, 'Invalid JSON request body.', instanceUri), auth.rateLimit, extraHeaders);
   }
   const validation = validateWebhookCreateInput(parsedBody);
   if (!validation.ok) {
     const { status, title, detail } = validation.failure;
-    return withRateLimitHeaders(createProblemDetailsResponse(status, detail, instanceUri, title), auth.rateLimit);
+    return withRateLimitHeaders(createProblemDetailsResponse(status, detail, instanceUri, title), auth.rateLimit, extraHeaders);
   }
 
   try {
@@ -104,16 +109,21 @@ export async function POST(req: NextRequest) {
       },
       { parsedBody, afterFailedRecord: 'keep-lock' }
     );
-    return withRateLimitHeaders(response, auth.rateLimit);
+    return withRateLimitHeaders(response, auth.rateLimit, extraHeaders);
   } catch (err) {
-    return withRateLimitHeaders(handleStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handleStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }
 
 export async function GET(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/webhooks';
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'webhooks:read',
+    legacyScopeFallback: 'convert:read',
+  });
   if (!auth.authorized || !auth.user) return unauthorized(auth, instanceUri);
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const webhooks = await webhookSubscriptionStore.list(auth.user.id);
     return withRateLimitHeaders(
@@ -122,9 +132,10 @@ export async function GET(req: NextRequest) {
         total: webhooks.length,
         webhooks: webhooks.map(serializeWebhookSubscription),
       }),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   } catch (err) {
-    return withRateLimitHeaders(handleStoreError(err, instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(handleStoreError(err, instanceUri), auth.rateLimit, extraHeaders);
   }
 }

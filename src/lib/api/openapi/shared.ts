@@ -1,4 +1,4 @@
-import { ALL_API_KEY_SCOPES } from '@/lib/api-keys/types';
+import { ASSIGNABLE_API_KEY_SCOPES } from '@/lib/api-keys/types';
 import { ENGINE_HEADER, ENGINE_USED_HEADER, ENGINE_VERSION_HEADER, FALLBACK_REASON_HEADER, MAX_FALLBACK_REASON_CHARS } from '@/lib/api/engine-trace';
 import { CONVERSION_WARNINGS_HEADER } from '@/lib/api/conversion-warnings';
 import { DROPPED_STREAMS_HEADER } from '@/lib/api/dropped-streams';
@@ -14,8 +14,8 @@ import {
   MAX_INPUT_PIXELS_ENV,
 } from '@/lib/conversions/image-input-limit-config';
 
-/** Assignable API key scopes, including the admin wildcard. */
-export const API_KEY_SCOPES = [...ALL_API_KEY_SCOPES, '*'];
+/** Assignable API key scopes, including granular resource scopes and the admin wildcard. */
+export const API_KEY_SCOPES = [...ASSIGNABLE_API_KEY_SCOPES, '*'];
 
 /** Response headers describing the frames of a multi-frame image source (animated GIF/WebP/APNG, multi-page TIFF/HEIF). */
 export const FRAME_RESPONSE_HEADERS = {

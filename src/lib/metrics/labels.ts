@@ -66,6 +66,22 @@ export type ClientErrorKind = (typeof CLIENT_ERROR_KINDS)[number];
 export const REDIS_ROLES = ['state', 'queue'] as const;
 export type MetricRedisRole = (typeof REDIS_ROLES)[number];
 
+/** Granular API key scopes that may fall back to legacy `convert:read` / `convert:write` scopes for pre-v2 keys. */
+export const LEGACY_FALLBACK_SCOPES = [
+  'credentials:read',
+  'credentials:write',
+  'webhooks:read',
+  'webhooks:write',
+  'presets:read',
+  'presets:write',
+  'signed_urls:read',
+  'signed_urls:write',
+  'watched_sources:read',
+  'watched_sources:write',
+  'other',
+] as const;
+export type LegacyFallbackScope = (typeof LEGACY_FALLBACK_SCOPES)[number];
+
 const HTTP_BAD_REQUEST = 400;
 const HTTP_SERVER_ERROR = 500;
 const HTTP_GATEWAY_TIMEOUT = 504;

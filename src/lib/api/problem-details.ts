@@ -3,6 +3,7 @@ import { PdfAValidationError, type EngineMissingError, type PdfPostprocessError 
 import { PROBLEM_TYPE_BASE } from '../refusal-codes';
 import { AuthStoreUnavailableError } from '../auth/store-unavailable';
 import { formatSafeLogError } from '../security/redact';
+import { getAvailableRegions, REGION_MISMATCH_CODE, REGION_MISMATCH_PROBLEM_TYPE, regionResponseHeaders } from './region';
 
 /**
  * RFC 9457 Problem Details for HTTP APIs (supersedes RFC 7807).
@@ -133,14 +134,21 @@ export function createProblemDetailsResponse(
     title: status >= 500 ? 'Internal Error' : 'Request Error',
   };
 
-  const implicitExtensions =
-    customType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE && !extensions?.code
-      ? { code: 'sandbox_route_not_allowed' }
-      : undefined;
+  let implicitExtensions: Record<string, unknown> | undefined;
+  let resolvedTitle = customTitle;
+  if (customType === SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE && !extensions?.code) {
+    implicitExtensions = { code: 'sandbox_route_not_allowed' };
+  } else if (customType === REGION_MISMATCH_PROBLEM_TYPE) {
+    resolvedTitle = customTitle || 'Region Mismatch';
+    implicitExtensions = {
+      ...(extensions?.code ? {} : { code: REGION_MISMATCH_CODE }),
+      ...(extensions?.availableRegions ? {} : { availableRegions: getAvailableRegions() }),
+    };
+  }
 
   const payload: ProblemDetails = {
     type: customType || fallback.type,
-    title: customTitle || fallback.title,
+    title: resolvedTitle || fallback.title,
     status,
     detail,
     instance,
@@ -155,6 +163,7 @@ export function createProblemDetailsResponse(
     status,
     headers: {
       'Content-Type': 'application/problem+json',
+      ...regionResponseHeaders(),
       ...extraHeaders,
     },
   });

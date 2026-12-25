@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { validateApiAccess, authErrorHeaders } from '@/lib/api-keys/guard';
+import { validateApiAccess, authErrorHeaders, authResponseHeaders } from '@/lib/api-keys/guard';
 import {
   credentialsVault,
   CredentialsVaultLimitError,
@@ -38,7 +38,11 @@ function unclassifiedFailure(error: unknown, sentence: string, instanceUri: stri
 export async function POST(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/storage/credentials';
 
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:write' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'credentials:write',
+    legacyScopeFallback: 'convert:write',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -53,7 +57,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  return withRateLimitHeaders(await postCredentialsAuthorized(req, instanceUri, auth.user.id), auth.rateLimit);
+  return withRateLimitHeaders(
+    await postCredentialsAuthorized(req, instanceUri, auth.user.id),
+    auth.rateLimit,
+    authResponseHeaders(auth)
+  );
 }
 
 async function postCredentialsAuthorized(req: NextRequest, instanceUri: string, userId: string): Promise<Response> {
@@ -217,7 +225,11 @@ async function postCredentialsAuthorized(req: NextRequest, instanceUri: string, 
 export async function GET(req: NextRequest) {
   const instanceUri = req.nextUrl?.pathname || '/api/v1/storage/credentials';
 
-  const auth = await validateApiAccess(req, { requiredUnits: 0, requiredScope: 'convert:read' });
+  const auth = await validateApiAccess(req, {
+    requiredUnits: 0,
+    requiredScope: 'credentials:read',
+    legacyScopeFallback: 'convert:read',
+  });
   if (!auth.authorized || !auth.user) {
     return withRateLimitHeaders(
       createProblemDetailsResponse(
@@ -232,6 +244,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const extraHeaders = authResponseHeaders(auth);
   try {
     const list = await credentialsVault.list(auth.user.id);
     return withRateLimitHeaders(
@@ -239,12 +252,13 @@ export async function GET(req: NextRequest) {
         success: true,
         credentials: list,
       }),
-      auth.rateLimit
+      auth.rateLimit,
+      extraHeaders
     );
   } catch (err: unknown) {
     if (err instanceof CredentialsVaultPersistenceError) {
-      return withRateLimitHeaders(createProblemDetailsResponse(503, err.message, instanceUri), auth.rateLimit);
+      return withRateLimitHeaders(createProblemDetailsResponse(503, err.message, instanceUri), auth.rateLimit, extraHeaders);
     }
-    return withRateLimitHeaders(unclassifiedFailure(err, 'Failed to retrieve credentials.', instanceUri), auth.rateLimit);
+    return withRateLimitHeaders(unclassifiedFailure(err, 'Failed to retrieve credentials.', instanceUri), auth.rateLimit, extraHeaders);
   }
 }
