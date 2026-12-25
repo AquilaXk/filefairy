@@ -101,14 +101,27 @@ Additional summary notes below table.`;
     expect(html).toContain('Invoice 9042');
     expect(html).not.toContain('data:image/png;base64,');
 
-    // Structured JSON export from searchable PDF with ocrEnabled: true
-    const jsonRes = await convertDocument(searchablePdf, 'pdf', 'json', { ocrEnabled: true, ocrLanguage: 'eng' }, 'scan.pdf');
+    // Structured JSON export from searchable PDF via public convertFile (both with ocrEnabled and default text-layer options)
+    const jsonRes = await convertFile(searchablePdf, 'pdf', 'json', { ocrEnabled: true, ocrLanguage: 'eng' }, 'scan.pdf');
     expect(jsonRes.mimeType).toBe('application/json');
+    expect(jsonRes.filename).toBe('scan.json');
     const parsed = JSON.parse(jsonRes.buffer.toString('utf-8'));
     expect(parsed.version).toBe('1.0');
     expect(parsed.language).toBe('en');
     expect(parsed.pageCount).toBe(1);
     expect(parsed.pages[0].text).toContain('Invoice 9042');
+    expect(parsed.pages[0].lines.length).toBeGreaterThan(0);
+
+    const defaultJsonRes = await convertFile(searchablePdf, 'pdf', 'json', {}, 'scan.pdf');
+    expect(defaultJsonRes.mimeType).toBe('application/json');
+    const defaultParsed = JSON.parse(defaultJsonRes.buffer.toString('utf-8'));
+    expect(defaultParsed.version).toBe('1.0');
+    expect(defaultParsed.pageCount).toBe(1);
+    expect(defaultParsed.pages[0].text).toContain('Invoice 9042');
+
+    const selectedJsonRes = await convertFile(searchablePdf, 'pdf', 'json', { pages: '1' }, 'scan.pdf');
+    expect(JSON.parse(selectedJsonRes.buffer.toString('utf-8')).pageCount).toBe(1);
+    await expect(convertFile(searchablePdf, 'pdf', 'json', { pages: '9' }, 'scan.pdf')).rejects.toThrow();
 
     // Real embedded figure (non-full-page) in a normal DocumentModel remains preserved.
     const smallFigure = await sharp({ create: { width: 80, height: 60, channels: 3, background: '#336699' } }).png().toBuffer();

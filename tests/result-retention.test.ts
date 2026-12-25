@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -1046,6 +1047,67 @@ describe('the sweep timer', () => {
       await settles(() => deletions.includes(second));
     }
     expect(deletions).toEqual([first, second]);
+  });
+
+  it('defers the start-up sweep quietly while a Redis ledger is still connecting and runs once ready', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const zrangebyscore = vi.fn<() => Promise<string[]>>(async () => {
+      throw new Error("Stream isn't writeable and enableOfflineQueue options is false");
+    });
+    const zremrangebyscore = vi.fn(async () => 0);
+    const get = vi.fn(async () => null);
+    const evalCmd = vi.fn(async () => 1);
+    const mockRedis = Object.assign(new EventEmitter(), {
+      status: 'connecting',
+      zrangebyscore,
+      zremrangebyscore,
+      get,
+      eval: evalCmd,
+    });
+    setRetentionLedger(new RedisRetentionLedger(mockRedis as unknown as Redis));
+
+    const deletions: string[] = [];
+    const storage = { deleteObject: async (key: string) => (deletions.push(key), true) };
+    startRetentionSweep(storage);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    // No Redis command or startup enableOfflineQueue warning while connecting.
+    expect(zrangebyscore).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+
+    // Once Redis becomes ready, the deferred startup sweep runs immediately.
+    const due = 'conversions/startup-ready/due.bin';
+    zrangebyscore.mockResolvedValueOnce([due]);
+    mockRedis.status = 'ready';
+    mockRedis.emit('ready');
+
+    await vi.waitFor(() => {
+      expect(deletions).toEqual([due]);
+    });
+    expect(zrangebyscore).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('still logs real unexpected Redis errors once the Redis ledger is ready', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const mockRedis = Object.assign(new EventEmitter(), {
+      status: 'ready',
+      zremrangebyscore: vi.fn(async () => 0),
+      zrangebyscore: vi.fn(async () => {
+        throw new Error('READONLY You can not write against a read only replica.');
+      }),
+    });
+    setRetentionLedger(new RedisRetentionLedger(mockRedis as unknown as Redis));
+
+    const storage = { deleteObject: async () => true };
+    startRetentionSweep(storage);
+
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(
+        '[Retention] Sweep failed:',
+        expect.objectContaining({ message: expect.stringContaining('READONLY') })
+      );
+    });
   });
 });
 

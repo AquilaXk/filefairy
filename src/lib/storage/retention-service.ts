@@ -870,6 +870,7 @@ export function admitsNewFiles(storage: SweptStorage): Promise<boolean> {
 
 let sweepTimer: NodeJS.Timeout | undefined;
 let sweepInFlight: Promise<void> | undefined;
+let sweepReadyCleanup: (() => void) | undefined;
 
 const RETENTION_SWEEP_LOCK_TTL_MS = 55_000;
 const RETENTION_SWEEP_HOLD_MS = 45_000;
@@ -908,6 +909,16 @@ export function startRetentionSweep(storage: SweptStorage): void {
   bindRetentionStorage(storage);
   const run = (): void => {
     if (sweepInFlight) return;
+    const ledger = getRetentionLedger();
+    if (ledger.isReadyForSweep && !ledger.isReadyForSweep()) {
+      if (!sweepReadyCleanup && ledger.onReady) {
+        sweepReadyCleanup = ledger.onReady(() => {
+          sweepReadyCleanup = undefined;
+          run();
+        });
+      }
+      return;
+    }
     sweepInFlight = runSweep(storage)
       .catch((error: unknown) => console.warn('[Retention] Sweep failed:', error))
       .finally(() => {
@@ -922,4 +933,6 @@ export function startRetentionSweep(storage: SweptStorage): void {
 export function stopRetentionSweep(): void {
   if (sweepTimer) clearInterval(sweepTimer);
   sweepTimer = undefined;
+  sweepReadyCleanup?.();
+  sweepReadyCleanup = undefined;
 }

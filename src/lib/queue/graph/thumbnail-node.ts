@@ -53,9 +53,10 @@ export function thumbnailPlan(
       throw new UnsupportedOptionError(`"thumbnail.${name}" takes a whole number from ${MIN_EDGE_PX} to ${MAX_EDGE_PX}.`);
     }
   }
+  const hasExplicitEdge = thumbnail?.width !== undefined || thumbnail?.height !== undefined;
   const scaling: ConversionOptions = {
-    width: thumbnail?.width ?? DEFAULT_THUMBNAIL_EDGE_PX,
-    height: thumbnail?.height ?? DEFAULT_THUMBNAIL_EDGE_PX,
+    width: hasExplicitEdge ? thumbnail?.width : DEFAULT_THUMBNAIL_EDGE_PX,
+    height: hasExplicitEdge ? thumbnail?.height : DEFAULT_THUMBNAIL_EDGE_PX,
     fit: thumbnail?.fit ?? 'inside',
   };
   return {

@@ -182,7 +182,7 @@ export function recognizePdfPages(
  * Targets that carry the paragraph and block structure of a page. Reading a page in bands can change that
  * structure, so these targets read each page whole.
  */
-export const STRUCTURED_OCR_TARGETS: ReadonlySet<string> = new Set(['hocr', 'alto']);
+export const STRUCTURED_OCR_TARGETS: ReadonlySet<string> = new Set(['hocr', 'alto', 'json']);
 
 export interface RenderedPdfOcrOptions {
   /** Resolution the pages are rendered at; OCR_DEFAULT_DPI when unset, at most OCR_MAX_DPI. */

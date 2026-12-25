@@ -153,7 +153,8 @@ class ConversionOptions:
             script or common words make it clear; otherwise it is recorded as undetermined (`und`). A value that is not a
             language tag is a 400.
         ocr_enabled (bool | Unset): Enable optical character recognition for raster and scanned PDF inputs (supported
-            OCR targets are pdf, hocr, and alto; for plain text from an image, run an ocr task followed by convert to txt).
+            OCR targets are pdf, hocr, alto, and json for PDF; for plain text from an image, run an ocr task followed by
+            convert to txt).
         ocr_language (str | Unset): OCR language: `auto` (English), or a language by traineddata name, ISO 639-1 code or
             BCP 47 tag (`kor`, `ko`, `zh-Hans`, `sr-Latn`). Join up to 4 with `+` (`eng+kor`). An unknown code or too many
             languages is a 400; a known language whose data is not installed is a 503. GET /api/v1/ocr/languages lists the

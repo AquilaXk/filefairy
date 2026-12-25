@@ -247,7 +247,7 @@ export async function extractTextFromPdf(pdfBuffer: Buffer): Promise<string> {
 }
 
 /** The targets whose reader selects the pages a request names (`page`, `pages`); the others read every page. */
-const PAGE_SELECTING_TARGETS: ReadonlySet<string> = new Set(['txt', 'html', 'rtf', 'md', 'hocr', 'alto']);
+const PAGE_SELECTING_TARGETS: ReadonlySet<string> = new Set(['txt', 'html', 'rtf', 'md', 'hocr', 'alto', 'json']);
 
 function pageSelectionFor(tgt: string, options: ConversionOptions): PageSelectionOptions | undefined {
   return PAGE_SELECTING_TARGETS.has(tgt) ? pageSelectionOf(options) : undefined;
@@ -601,7 +601,7 @@ async function runPdfOcrPass(params: {
   pageOcrResults: Map<number, OcrResult>;
 }): Promise<PdfOcrPassResult> {
   const { pdfBytes, tgt, options, pagesNeedingOcr, pageAnalyses, isScanned, pageOcrResults } = params;
-  const shouldRunOcr = options.ocrEnabled || isScanned || tgt === 'hocr' || tgt === 'alto';
+  const shouldRunOcr = options.ocrEnabled || isScanned || STRUCTURED_OCR_TARGETS.has(tgt);
   const needsRecognition = pagesNeedingOcr.length > 0 || (pageAnalyses.length === 0 && (options.ocrEnabled || isScanned));
   if (!shouldRunOcr || !needsRecognition) {
     return { extractedText: params.extractedText, ocrInfo: {}, ocrSkippedWarned: false };
@@ -737,8 +737,7 @@ async function readPdfWithOcrPlan(
   pdfBytes: Buffer,
   tgt: string,
   options: ConversionOptions,
-  ocrMode: string,
-  isOcrJsonTarget: boolean
+  ocrMode: string
 ): Promise<{
   structuredPdf: ExtractedPdfDocument | null;
   initialText: string;
@@ -747,7 +746,7 @@ async function readPdfWithOcrPlan(
   pagesNeedingOcr: number[];
 }> {
   const densityThreshold = options.ocrDensityThreshold || 15;
-  const geometryWanted = (tgt === 'hocr' || tgt === 'alto' || isOcrJsonTarget) && ocrMode !== 'force' && ocrMode !== 'redo';
+  const geometryWanted = STRUCTURED_OCR_TARGETS.has(tgt) && ocrMode !== 'force' && ocrMode !== 'redo';
   let read: ReadPdfResult | null = null;
   try {
     read = await readPdfDocument(pdfBytes, {
@@ -800,14 +799,12 @@ async function convertPdfDocumentSource(
   const pdfBytes = await openPdfForConversion(inputBuffer, tgt, options);
   const pageOcrResults = new Map<number, OcrResult>();
   const ocrMode = options.ocrMode || 'skip_text';
-  const isOcrJsonTarget = tgt === 'json' && options.ocrEnabled === true;
 
   const { structuredPdf, initialText, pageAnalyses, textLayerResults, pagesNeedingOcr } = await readPdfWithOcrPlan(
     pdfBytes,
     tgt,
     options,
-    ocrMode,
-    isOcrJsonTarget
+    ocrMode
   );
   const isScanned = initialText.trim() === '';
   const { extractedText, ocrInfo, ocrSkippedWarned } = await runPdfOcrPass({
@@ -850,9 +847,9 @@ async function convertPdfDocumentSource(
       baseName
     );
   }
-  if (tgt === 'hocr' || tgt === 'alto' || isOcrJsonTarget) {
+  if (tgt === 'hocr' || tgt === 'alto' || tgt === 'json') {
     return pdfOcrMarkupResult(
-      isOcrJsonTarget ? 'json' : (tgt as 'hocr' | 'alto'),
+      tgt,
       { pdfBytes, pageAnalyses, textLayerResults, pageOcrResults, extractedText, confidence: ocrInfo.confidence, ocrMetadata },
       baseName,
       originalFilename,

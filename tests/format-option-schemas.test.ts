@@ -157,5 +157,26 @@ describe('GET /api/formats pair and engine option schemas', () => {
         'ocrEngineMarkup',
       ])
     );
+
+    expect(FORMAT_REGISTRY.pdf.targetFormats).toContain('json');
+    const pdfJsonPair = await getPair('pdf', 'json');
+    expect(pdfJsonPair.engines.map((engine) => engine.id)).toContain('easyconvert');
+    expect(Object.keys(pdfJsonPair.optionsSchema.properties)).toEqual(
+      expect.arrayContaining([
+        'page',
+        'pages',
+        'password',
+        'ocrEnabled',
+        'ocrLanguage',
+        'ocrMode',
+        'ocrDetectOrientation',
+        'ocrDeskew',
+        'ocrDensityThreshold',
+        'ocrEngineMarkup',
+      ])
+    );
+
+    const csvJsonPair = await getPair('csv', 'json');
+    expect(csvJsonPair.optionsSchema.properties.ocrEnabled).toBeUndefined();
   });
 });

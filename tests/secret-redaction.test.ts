@@ -101,6 +101,17 @@ describe('redactText', () => {
     const text = 'Node "n1" converted 2 artifact(s) to json in 14ms';
     expect(redactText(text)).toBe(text);
   });
+
+  it('preserves password-protected prose while still redacting password credentials', () => {
+    const detail = 'PDF is password-protected: the password is missing or incorrect.';
+    expect(redactText(detail)).toBe(detail);
+    expect(redactText('PDF is password-protected: password=hunter2')).toBe('PDF is password-protected: password=***');
+    expect(redactText('password: my-secret-value')).toBe('password: ***');
+    expect(redactSecrets({ passwordProtected: true, password: 'secret' })).toEqual({
+      passwordProtected: true,
+      password: '***',
+    });
+  });
 });
 
 describe('scrubError', () => {

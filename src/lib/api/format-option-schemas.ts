@@ -111,6 +111,7 @@ function collectPairOptionKeys(source: string, target: string): Set<string> {
   if (OCR_TARGETS.has(target)) addKnown(keys, OCR_OPTIONS);
   if (source === 'pdf' || source === 'pdfa') {
     addKnown(keys, ['page', 'pages', 'multiPageOutput', 'pageCount', 'password', 'confirmEditRights']);
+    if (target === 'json') addKnown(keys, OCR_OPTIONS);
   }
   if ((source === 'pdf' || source === 'pdfa') && (target === 'zip' || target === '7z')) {
     addKnown(keys, ['password']);

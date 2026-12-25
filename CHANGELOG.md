@@ -2,6 +2,18 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [Unreleased]
+
+### Added
+
+- Advertise `pdf -> json` (structured OCR JSON v1.0) in the format registry, `/api/formats` pair schemas, OpenAPI/SDK docs, and workbench options with page selection and text-layer/OCR parity alongside `hocr` and `alto` (policy 621).
+
+### Fixed
+
+- Defer the initial and periodic retention sweeps in `startRetentionSweep` while the `RedisRetentionLedger` client is still connecting and trigger immediately on `ready`, eliminating startup `Stream isn't writeable and enableOfflineQueue options is false` warnings while still logging runtime Redis errors (policy 621).
+- Apply `DEFAULT_THUMBNAIL_EDGE_PX` (256 px) in `thumbnailPlan` only when both `width` and `height` are omitted so single-axis `create-thumbnail` requests scale proportionally to the requested edge without clamping the omitted axis to 256 px (policy 621).
+- Allowlist `passwordprotected` in `HARMLESS_KEY_NAMES` (`src/lib/security/redact.ts`) so `"PDF is password-protected: the password is missing or incorrect."` is not over-redacted to `"***"` while credential key/value pairs remain masked (policy 621).
+
 ## [0.15.6] - 2026-12-25
 
 ### Added

@@ -359,6 +359,46 @@ describe('Phase 3 Watermark Image Mode and 4 New Dedicated Web Tools', () => {
     expect(badJson.code).toBe('invalid_options');
   });
 
+  it('preserves aspect ratio for single-axis create-thumbnail requests without clamping the omitted axis to 256px', async () => {
+    const samplePng = await sharp({ create: { width: 640, height: 480, channels: 3, background: '#336699' } }).png().toBuffer();
+
+    const widthOnly = await runWebTool(
+      'create-thumbnail',
+      [{ name: 'photo.png', buffer: samplePng }],
+      parseToolOptions('create-thumbnail', JSON.stringify({ thumbnail: { format: 'png', width: 400 } }))
+    );
+    expect(widthOnly.kind).toBe('file');
+    if (widthOnly.kind === 'file') {
+      const meta = await sharp(widthOnly.buffer).metadata();
+      expect(meta.width).toBe(400);
+      expect(meta.height).toBe(300);
+    }
+
+    const heightOnly = await runWebTool(
+      'create-thumbnail',
+      [{ name: 'photo.png', buffer: samplePng }],
+      parseToolOptions('create-thumbnail', JSON.stringify({ thumbnail: { format: 'png', height: 300 } }))
+    );
+    expect(heightOnly.kind).toBe('file');
+    if (heightOnly.kind === 'file') {
+      const meta = await sharp(heightOnly.buffer).metadata();
+      expect(meta.width).toBe(400);
+      expect(meta.height).toBe(300);
+    }
+
+    const defaultEdge = await runWebTool(
+      'create-thumbnail',
+      [{ name: 'photo.png', buffer: samplePng }],
+      parseToolOptions('create-thumbnail', JSON.stringify({ thumbnail: { format: 'png' } }))
+    );
+    expect(defaultEdge.kind).toBe('file');
+    if (defaultEdge.kind === 'file') {
+      const meta = await sharp(defaultEdge.buffer).metadata();
+      expect(meta.width).toBe(256);
+      expect(meta.height).toBe(192);
+    }
+  });
+
   it('routes create-thumbnail and edit-metadata to the input format resource class', () => {
     expect(webToolResourceFormat('create-thumbnail', 'clip.mp4')).toBe('mp4');
     expect(webToolResourceFormat('edit-metadata', 'song.mp3')).toBe('mp3');

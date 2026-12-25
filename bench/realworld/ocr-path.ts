@@ -7,7 +7,7 @@ import { evaluatePageOcrDecisions, inspectPdfPagesTextDensity } from '../../src/
 
 /** The density threshold document.ts uses when the request gives none. */
 const DEFAULT_DENSITY_THRESHOLD = 15;
-const ALWAYS_OCR_TARGETS: ReadonlySet<string> = new Set(['hocr', 'alto']);
+const ALWAYS_OCR_TARGETS: ReadonlySet<string> = new Set(['hocr', 'alto', 'json']);
 
 export interface PdfOcrPageCounts {
   /** Pages recognized for ordinary targets (0 when any page has text). */

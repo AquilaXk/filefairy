@@ -1019,5 +1019,11 @@ describe('OCR options sanitization and modal controls', () => {
     expect(docOpts.ocrDetectOrientation).toBe(true);
     findControlProps(renderPdfDoc(), 'opt-doc-ocr-deskew')!.onChange!({ target: { value: '', checked: true } });
     expect(docOpts.ocrDeskew).toBe(true);
+
+    const pdfJsonVis = computeVisibleSections('pdf', 'json');
+    expect(pdfJsonVis.canSelectPages).toBe(true);
+    expect(pdfJsonVis.canConfigureOcr).toBe(true);
+    expect(pdfJsonVis.ocrAlwaysEnabled).toBe(true);
+    expect(computeVisibleSections('csv', 'json').canConfigureOcr).toBe(false);
   });
 });

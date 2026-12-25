@@ -148,7 +148,7 @@ const SECRET_KEY_SUFFIXES: readonly string[] = [
 const SECRET_KEY_WORDS: ReadonlySet<string> = new Set(['password', 'passwd', 'passphrase', 'secret']);
 
 /** Names that match the rules above but hold no credential. */
-const HARMLESS_KEY_NAMES: ReadonlySet<string> = new Set(['haswebhooksecret']);
+const HARMLESS_KEY_NAMES: ReadonlySet<string> = new Set(['haswebhooksecret', 'passwordprotected']);
 
 function stripTrailingDigits(value: string): string {
   let end = value.length;

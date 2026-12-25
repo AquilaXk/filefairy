@@ -43,6 +43,13 @@ export interface RetentionLedger {
   liveRecords(): Promise<RetentionRecord[]>;
   /** Every key the ledger holds a record of, live or gone. */
   allKeys?(): Promise<string[]>;
+  /**
+   * False while a network-backed ledger (Redis) is still handshaking or reconnecting, so periodic
+   * background sweeps defer until ready instead of logging startup `enableOfflineQueue` failures.
+   */
+  isReadyForSweep?(): boolean;
+  /** Runs `listener` once the underlying connection reaches `ready`; returns a cleanup callback. */
+  onReady?(listener: () => void): (() => void) | undefined;
 }
 
 const RECORD_SUFFIX = '.json';
@@ -464,6 +471,28 @@ export class RedisRetentionLedger implements RetentionLedger {
     const keys = new Set<string>(dueKeys);
     for (const key of indexedKeys) keys.add(key);
     return [...keys];
+  }
+
+  isReadyForSweep(): boolean {
+    const status = (this.redis as { status?: string }).status;
+    return status === undefined || status === 'ready';
+  }
+
+  onReady(listener: () => void): (() => void) | undefined {
+    const client = this.redis as {
+      status?: string;
+      connect?: () => Promise<unknown>;
+      once?: (event: string, cb: () => void) => unknown;
+      off?: (event: string, cb: () => void) => unknown;
+    };
+    if (client.status === 'end' || typeof client.once !== 'function') return undefined;
+    client.once('ready', listener);
+    if (client.status === 'wait' && typeof client.connect === 'function') {
+      client.connect().catch(() => undefined);
+    }
+    return () => {
+      client.off?.('ready', listener);
+    };
   }
 
   async close(): Promise<void> {

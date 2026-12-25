@@ -130,7 +130,7 @@ function computeMediaCaps(
  */
 const PDF_PAGE_SELECTING_TARGETS: ReadonlySet<string> = new Set([
   'pdf', 'txt', 'html', 'md', 'docx', 'xlsx', 'xls', 'pptx', 'rtf', 'doc', 'ppt',
-  'epub', 'azw3', 'mobi', 'lrf', 'oeb', 'pdb', 'hocr', 'alto', 'ps', 'dxf', 'odd', 'emf', 'wmf',
+  'epub', 'azw3', 'mobi', 'lrf', 'oeb', 'pdb', 'hocr', 'alto', 'json', 'ps', 'dxf', 'odd', 'emf', 'wmf',
 ]);
 
 function canSelectSourcePages(
@@ -168,8 +168,9 @@ function computeDocumentCaps({
   const canSelectPages = canSelectSourcePages(src, tgt, targetCategory);
   const canConfigureLayout = canConfigurePdfOrientation(src, tgt, sourceCategory);
   const isPdfInput = src === 'pdf' || src === 'pdfa';
-  const canConfigureOcr = (isPdfInput || sourceCategory === 'image') && OCR_TARGETS.has(tgt);
-  const ocrAlwaysEnabled = tgt === 'hocr' || tgt === 'alto';
+  const isPdfJson = isPdfInput && tgt === 'json';
+  const canConfigureOcr = ((isPdfInput || sourceCategory === 'image') && OCR_TARGETS.has(tgt)) || isPdfJson;
+  const ocrAlwaysEnabled = tgt === 'hocr' || tgt === 'alto' || isPdfJson;
   const canConfigureOcrPdfOptions = canConfigureOcr && tgt === 'pdf';
   const canConfigurePdfOptimize = (src === 'pdf' || src === 'pdfa') && tgt === 'pdf' && operation === 'compress';
   const canConfigurePdfa = tgt === 'pdf' && operation === 'pdfa';

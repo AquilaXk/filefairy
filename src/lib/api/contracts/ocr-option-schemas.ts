@@ -8,7 +8,7 @@ export const OcrOptionProperties = {
   ocrEnabled: {
     type: 'boolean',
     description:
-      'Enable optical character recognition for raster and scanned PDF inputs (supported OCR targets are pdf, hocr, and alto; for plain text from an image, run an ocr task followed by convert to txt).',
+      'Enable optical character recognition for raster and scanned PDF inputs (supported OCR targets are pdf, hocr, alto, and json for PDF; for plain text from an image, run an ocr task followed by convert to txt).',
   },
   ocrLanguage: {
     type: 'string',

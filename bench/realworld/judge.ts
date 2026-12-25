@@ -16,7 +16,7 @@ import type { JobRecord } from './report';
 
 const FETCH_CONCURRENCY = 8;
 const PROGRESS_EVERY = 100;
-const MARKUP_OCR_TARGETS: ReadonlySet<string> = new Set(['hocr', 'alto']);
+const MARKUP_OCR_TARGETS: ReadonlySet<string> = new Set(['hocr', 'alto', 'json']);
 
 export interface JudgeOptions {
   cacheDir: string;
