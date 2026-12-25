@@ -334,7 +334,7 @@ function resolveAuthFlag(
     return null;
   }
   const trimmedKey = apiKeyInput.trim();
-  const token = trimmedKey ? escapeDoubleQuoted(trimmedKey) : '$EASYCONVERT_API_KEY';
+  const token = trimmedKey ? escapeDoubleQuoted(trimmedKey) : '$FILEFAIRY_API_KEY';
   return `  -H "Authorization: Bearer ${token}"`;
 }
 

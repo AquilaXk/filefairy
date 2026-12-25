@@ -84,7 +84,8 @@ describe('OpenAPI schema resolution, union unwrapping, and cURL synthesis', () =
       '/',
       { schemas, runtimeOrigin: 'https://console.example.com' }
     );
-    expect(defaultAuthCurl).toContain('-H "Authorization: Bearer $EASYCONVERT_API_KEY"');
+    expect(defaultAuthCurl).toContain('-H "Authorization: Bearer $FILEFAIRY_API_KEY"');
+    expect(defaultAuthCurl).not.toContain('$EASYCONVERT_API_KEY');
     expect(defaultAuthCurl).not.toContain('YOUR_API_KEY');
 
     const resolvedByLocalRef = dereferenceSchema(

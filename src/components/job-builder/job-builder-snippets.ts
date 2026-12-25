@@ -347,14 +347,14 @@ export function buildJobSnippet(
     const compact = escapeSingleQuotedShell(JSON.stringify(payload));
     return [
       `curl -sS -X POST "${cleanOrigin}/api/v1/jobs" \\`,
-      `  -H "Authorization: Bearer $EASYCONVERT_API_KEY" \\`,
+      `  -H "Authorization: Bearer $FILEFAIRY_API_KEY" \\`,
       `  -H "Content-Type: application/json" \\`,
       `  -d '${compact}'`,
     ].join('\n');
   }
 
   if (language === 'typescript') {
-    const apiKeyExpr = ['process', 'env', 'EASYCONVERT_API_KEY'].join('.') + '!';
+    const apiKeyExpr = ['process', 'env', 'FILEFAIRY_API_KEY'].join('.') + '!';
     return [
       `import { FileFairyClient } from 'filefairy-sdk';`,
       ``,
@@ -379,7 +379,7 @@ export function buildJobSnippet(
       `from filefairy import FileFairyClient`,
       ``,
       `client = FileFairyClient(`,
-      `    api_key=os.environ["EASYCONVERT_API_KEY"],`,
+      `    api_key=os.environ["FILEFAIRY_API_KEY"],`,
       `    base_url="${cleanOrigin}",`,
       `)`,
       `payload = ${prettyJson.replaceAll(': true', ': True').replaceAll(': false', ': False').replaceAll(': null', ': None')}`,
@@ -395,7 +395,8 @@ export function buildJobSnippet(
     prettyJson,
     `EOF`,
     ``,
-    `JOB_ID=$(FILEFAIRY_API_KEY="$EASYCONVERT_API_KEY" filefairy --base-url "${cleanOrigin}" --json jobs create --file job.json | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.jobId)")`,
-    `FILEFAIRY_API_KEY="$EASYCONVERT_API_KEY" filefairy --base-url "${cleanOrigin}" jobs wait "$JOB_ID"`,
+    `# Uses $FILEFAIRY_API_KEY from your environment`,
+    `JOB_ID=$(filefairy --base-url "${cleanOrigin}" --json jobs create --file job.json | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.jobId)")`,
+    `filefairy --base-url "${cleanOrigin}" jobs wait "$JOB_ID"`,
   ].join('\n');
 }

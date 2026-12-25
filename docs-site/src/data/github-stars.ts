@@ -2,7 +2,8 @@
 // the landing page. One unauthenticated request per build, shared by every
 // page. Any failure (offline build, rate limit, timeout, unexpected payload)
 // yields null and the UI renders the link without a number, so the build never
-// depends on the network. EASYCONVERT_DOCS_OFFLINE=1 skips the request entirely.
+// depends on the network. FILEFAIRY_DOCS_OFFLINE=1 (or legacy
+// EASYCONVERT_DOCS_OFFLINE=1) skips the request entirely.
 // No token is read on purpose: the count is public and the build must not
 // handle credentials for it.
 
@@ -22,7 +23,7 @@ export function getStarCount(): Promise<number | null> {
 
 async function load(): Promise<number | null> {
 	const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
-	if (env?.EASYCONVERT_DOCS_OFFLINE === '1') return null;
+	if (env?.FILEFAIRY_DOCS_OFFLINE === '1' || env?.EASYCONVERT_DOCS_OFFLINE === '1') return null;
 	try {
 		const res = await fetch(GITHUB_API_URL, {
 			headers: { accept: 'application/vnd.github+json', 'user-agent': 'filefairy-docs-build' },

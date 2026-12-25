@@ -9,7 +9,7 @@ import { Link } from '@/i18n/navigation';
 export function apiCurlExample(origin: string): string {
   return [
     `curl -X POST ${origin}/api/v1/convert \\`,
-    '  -H "Authorization: Bearer $EASYCONVERT_API_KEY" \\',
+    '  -H "Authorization: Bearer $FILEFAIRY_API_KEY" \\',
     '  -F "file=@report.pdf" \\',
     '  -F "targetFormat=docx" \\',
     '  -o report.docx',

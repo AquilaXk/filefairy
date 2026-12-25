@@ -168,7 +168,7 @@
         "convert-a-large-file": "Convertir un archivo grande",
         "download-the-result": "Descargar el resultado"
       },
-      "lead": "Esta guía envía un archivo a la API y guarda el resultado, primero en una solicitud directa y después mediante subida por partes y trabajo. Los comandos usan curl y leen la clave desde la variable de entorno <code>EASYCONVERT_API_KEY</code>.",
+      "lead": "Esta guía envía un archivo a la API y guarda el resultado, primero en una solicitud directa y después mediante subida por partes y trabajo. Los comandos usan curl y leen la clave desde la variable de entorno <code>FILEFAIRY_API_KEY</code>.",
       "createKey1": "Inicia sesión y abre la página <keys>Claves de API</keys> del panel. Crea una clave con los permisos <code>convert:write</code>, <code>convert:read</code> y <code>storage:download</code>.",
       "createKey2": "Copia la clave cuando aparezca; solo se muestra una vez. Guárdala en tu servidor y no la expongas en páginas web ni aplicaciones cliente.",
       "convert1": "Envía el archivo y el formato de destino como formulario a <code>POST /api/v1/convert</code>. Con <code>Accept: application/octet-stream</code> la respuesta es el archivo convertido:",

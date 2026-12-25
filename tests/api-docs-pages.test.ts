@@ -122,9 +122,10 @@ describe('what the documentation shows', () => {
     expect(links(main(page('introduction'))).filter((link) => link.href === '/api/v1/openapi.json')).toHaveLength(1);
   });
 
-  it('uses $EASYCONVERT_API_KEY in authenticated curl snippets and never YOUR_API_KEY', () => {
+  it('uses $FILEFAIRY_API_KEY in authenticated curl snippets and never EASYCONVERT_API_KEY or YOUR_API_KEY', () => {
     const snippets = API_DOC_TOPICS.flatMap((topic) => select(main(page(topic.slug)), 'pre').map(visibleText));
-    expect(snippets.some((code) => code.includes('$EASYCONVERT_API_KEY'))).toBe(true);
+    expect(snippets.some((code) => code.includes('$FILEFAIRY_API_KEY'))).toBe(true);
+    expect(snippets.filter((code) => code.includes('EASYCONVERT_API_KEY'))).toEqual([]);
     expect(snippets.filter((code) => code.includes('YOUR_API_KEY'))).toEqual([]);
   });
 

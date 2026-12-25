@@ -1,9 +1,9 @@
-const KEY_HEADER = '-H "x-api-key: $EASYCONVERT_API_KEY"';
+const KEY_HEADER = '-H "x-api-key: $FILEFAIRY_API_KEY"';
 
 export function authenticationSample(origin: string): string {
   return [
     `curl "${origin}/api/v1/jobs" \\\n  ${KEY_HEADER}`,
-    `curl "${origin}/api/v1/jobs" \\\n  -H "Authorization: Bearer $EASYCONVERT_API_KEY"`,
+    `curl "${origin}/api/v1/jobs" \\\n  -H "Authorization: Bearer $FILEFAIRY_API_KEY"`,
   ].join('\n\n');
 }
 

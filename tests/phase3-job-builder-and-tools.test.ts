@@ -149,13 +149,20 @@ describe('Phase 3 Job Builder Payload and Snippet Generation', () => {
 
     expect(curl).toContain(`${origin}/api/v1/jobs`);
     expect(curl).toContain('"daily-run"');
+    expect(curl).toContain('$FILEFAIRY_API_KEY');
     expect(ts).toContain('filefairy-sdk');
     expect(ts).toContain('FileFairyClient');
+    expect(ts).toContain('FILEFAIRY_API_KEY');
     expect(ts).toContain('waitForJob');
     expect(py).toContain('FileFairyClient');
+    expect(py).toContain('FILEFAIRY_API_KEY');
     expect(py).toContain('wait_for_job');
     expect(cli).toContain('filefairy');
+    expect(cli).toContain('$FILEFAIRY_API_KEY');
     expect(cli).toContain('jobs create');
+    for (const snippet of [curl, ts, py, cli]) {
+      expect(snippet).not.toContain('EASYCONVERT_API_KEY');
+    }
   });
 
   it('extracts named-task tasks[name].result.files[].downloadUrl and filenames alongside top-level result.downloadUrl', () => {
