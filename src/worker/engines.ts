@@ -320,7 +320,7 @@ export async function convertWithNativeFfmpeg(
         for (let i = 0; i < options.thumbnail.at.length; i++) {
           const ts = options.thumbnail.at[i];
           const partOut = path.join(tempDir, `output_${i}.${effectiveTgt}`);
-          const partArgs = await buildFfmpegArguments(media, partOut, effectiveTgt, options, ffmpegBin, ts);
+          const partArgs = await buildFfmpegArguments(media, partOut, effectiveTgt, options, ffmpegBin, { overrideTimestamp: ts });
           await runFfmpegClassified(ffmpegBin, partArgs, { cwd: tempDir, workDir: tempDir, readDirs: [inputPath], timeoutMs: timeout, maxBuffer, signal: options.signal });
           const partBytes = readSandboxOutputIfPresent(partOut);
           if (partBytes !== null && partBytes.length > 0) {
@@ -393,10 +393,10 @@ export async function convertWithNativeFfmpeg(
 
       if (isTwoPassRequested(options)) {
         // The pass logs go to the job's sandbox directory (the working directory), which is removed with it.
-        const passes = await buildTwoPassArguments(media, tempOutputPath, effectiveTgt, options, ffmpegBin, TWO_PASS_LOG_PREFIX, loudnessStage);
+        const passes = await buildTwoPassArguments(media, tempOutputPath, effectiveTgt, options, ffmpegBin, { logPrefix: TWO_PASS_LOG_PREFIX, loudnessStage });
         await runTwoPass(passes, twoPassBudgetMs(timeout), runFfmpegWith);
       } else {
-        const args = await buildFfmpegArguments(media, tempOutputPath, effectiveTgt, options, ffmpegBin, undefined, loudnessStage);
+        const args = await buildFfmpegArguments(media, tempOutputPath, effectiveTgt, options, ffmpegBin, { loudnessStage });
         try {
           await runTranscode(args);
         } catch (err) {
@@ -408,7 +408,7 @@ export async function convertWithNativeFfmpeg(
             throw err;
           }
           const softwareArgs = await buildFfmpegArguments(
-            media, tempOutputPath, effectiveTgt, { ...options, disableHwaccel: true }, ffmpegBin, undefined, loudnessStage
+            media, tempOutputPath, effectiveTgt, { ...options, disableHwaccel: true }, ffmpegBin, { loudnessStage }
           );
           try {
             await runTranscode(softwareArgs);

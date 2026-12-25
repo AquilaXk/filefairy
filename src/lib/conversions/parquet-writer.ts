@@ -656,15 +656,18 @@ interface UncompressedPage {
   statistics: ChunkStatistics;
 }
 
-function encodeColumnChunk(
-  plan: ColumnPlan,
-  rowStart: number,
-  rowEnd: number,
-  fileOffset: number,
-  options: ResolvedOptions,
-  sink: ByteSink,
-  totalColumns = 1
-): EncodedChunk {
+interface EncodeColumnChunkParams {
+  plan: ColumnPlan;
+  rowStart: number;
+  rowEnd: number;
+  fileOffset: number;
+  options: ResolvedOptions;
+  sink: ByteSink;
+  totalColumns?: number;
+}
+
+function encodeColumnChunk(params: EncodeColumnChunkParams): EncodedChunk {
+  const { plan, rowStart, rowEnd, fileOffset, options, sink, totalColumns = 1 } = params;
   const g = gatherChunk(plan, rowStart, rowEnd);
   const rows = rowEnd - rowStart;
   const nullCount = rows - g.nonNullCount;
@@ -1021,7 +1024,15 @@ export function encodeParquet(records: Record<string, unknown>[], options: Parqu
       totalCompressed: 0,
     };
     for (const plan of plans) {
-      const chunk = encodeColumnChunk(plan, rowStart, rowEnd, offset, resolved, pageSink, plans.length);
+      const chunk = encodeColumnChunk({
+        plan,
+        rowStart,
+        rowEnd,
+        fileOffset: offset,
+        options: resolved,
+        sink: pageSink,
+        totalColumns: plans.length,
+      });
       for (const part of chunk.parts) {
         body.push(part);
         offset += part.length;

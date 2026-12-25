@@ -131,15 +131,17 @@ function reorderContentStreamUnder(page: PDFPage): void {
 /** Maximum watermark tile draws allowed per page so a huge /MediaBox cannot stall the worker. */
 export const MAX_WATERMARK_TILES_PER_PAGE = 4_096;
 
-function renderTiled(
-  pageWidth: number,
-  pageHeight: number,
-  stepX: number,
-  stepY: number,
-  startX: number,
-  startY: number,
-  drawAt: (x: number, y: number) => void
-): void {
+interface TiledWatermarkGrid {
+  pageWidth: number;
+  pageHeight: number;
+  stepX: number;
+  stepY: number;
+  startX: number;
+  startY: number;
+}
+
+function renderTiled(grid: TiledWatermarkGrid, drawAt: (x: number, y: number) => void): void {
+  const { pageWidth, pageHeight, stepX, stepY, startX, startY } = grid;
   if (
     !Number.isFinite(pageWidth) ||
     !Number.isFinite(pageHeight) ||
@@ -195,12 +197,14 @@ function renderImageWatermarkOnPage({
 
   if (position === 'tile') {
     renderTiled(
-      pageWidth,
-      pageHeight,
-      Math.max(imgWidth + 60, 150),
-      Math.max(imgHeight + 60, 150),
-      30,
-      30,
+      {
+        pageWidth,
+        pageHeight,
+        stepX: Math.max(imgWidth + 60, 150),
+        stepY: Math.max(imgHeight + 60, 150),
+        startX: 30,
+        startY: 30,
+      },
       (x, y) => {
         page.drawImage(image, {
           x,
@@ -263,12 +267,14 @@ function renderTextWatermarkOnPage({ page, text, position, rotationDegrees }: Re
 
   if (position === 'tile') {
     renderTiled(
-      pageWidth,
-      pageHeight,
-      Math.max(textWidth + 80, 200),
-      Math.max(textHeight + 100, 200),
-      40,
-      40,
+      {
+        pageWidth,
+        pageHeight,
+        stepX: Math.max(textWidth + 80, 200),
+        stepY: Math.max(textHeight + 100, 200),
+        startX: 40,
+        startY: 40,
+      },
       (x, y) => text.draw(page, { x, y }, rotationDegrees)
     );
     return;

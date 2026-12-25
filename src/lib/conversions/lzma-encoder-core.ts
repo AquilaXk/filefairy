@@ -511,7 +511,24 @@ export class LzmaEncoderCore {
     this.pushMove(1, -1);
   }
 
-  private relax(node: number, price: number, len: number, dist: number, previous: number, state: number, r0: number, r1: number, r2: number, r3: number): void {
+  // Reused scalar target fields set once per candidate group before inner relax() loops (zero allocation).
+  private relaxPrevious = 0;
+  private relaxState = 0;
+  private relaxR0 = 0;
+  private relaxR1 = 0;
+  private relaxR2 = 0;
+  private relaxR3 = 0;
+
+  private setRelaxTarget(previous: number, state: number, r0: number, r1: number, r2: number, r3: number): void {
+    this.relaxPrevious = previous;
+    this.relaxState = state;
+    this.relaxR0 = r0;
+    this.relaxR1 = r1;
+    this.relaxR2 = r2;
+    this.relaxR3 = r3;
+  }
+
+  private relax(node: number, price: number, len: number, dist: number): void {
     if (node > this.optEnd) {
       // Prices past the last node reached are set when the window grows to them, not for the whole window up front.
       for (let i = this.optEnd + 1; i < node; i++) this.optPrice[i] = PRICE_INFINITY;
@@ -522,12 +539,12 @@ export class LzmaEncoderCore {
     this.optPrice[node] = price;
     this.optLength[node] = len;
     this.optDistance[node] = dist;
-    this.optPrevious[node] = previous;
-    this.optState[node] = state;
-    this.optRep0[node] = r0;
-    this.optRep1[node] = r1;
-    this.optRep2[node] = r2;
-    this.optRep3[node] = r3;
+    this.optPrevious[node] = this.relaxPrevious;
+    this.optState[node] = this.relaxState;
+    this.optRep0[node] = this.relaxR0;
+    this.optRep1[node] = this.relaxR1;
+    this.optRep2[node] = this.relaxR2;
+    this.optRep3[node] = this.relaxR3;
   }
 
   /**
@@ -637,14 +654,15 @@ export class LzmaEncoderCore {
       const maxLen = Math.min(lengths[k], avail);
       // The distance price depends on the length only up to the last length state, so it is looked up once for the rest.
       const shortEnd = Math.min(maxLen, MATCH_LEN_MIN + LEN_TO_POS_STATES - 2);
+      this.setRelaxTarget(cur, matchState, dist, r0, r1, r2);
       let l = lenStart;
       for (; l <= shortEnd; l++) {
-        this.relax(cur + l, matchBase + this.matchLenPrice(l, posState) + this.distancePrice(dist, l), l, dist, cur, matchState, dist, r0, r1, r2);
+        this.relax(cur + l, matchBase + this.matchLenPrice(l, posState) + this.distancePrice(dist, l), l, dist);
       }
       if (l <= maxLen) {
         const longBase = matchBase + this.distancePrice(dist, l);
         for (; l <= maxLen; l++) {
-          this.relax(cur + l, longBase + this.matchLenPrice(l, posState), l, dist, cur, matchState, dist, r0, r1, r2);
+          this.relax(cur + l, longBase + this.matchLenPrice(l, posState), l, dist);
         }
       }
       if (maxLen >= nice) return maxLen;
@@ -675,13 +693,15 @@ export class LzmaEncoderCore {
     // Literal.
     const byte = data[pos];
     const literal = price0 + isMatchZero + this.literalPrice(pos, state, r0, byte);
-    this.relax(cur + 1, literal, 1, -1, cur, STATE_AFTER_LITERAL[state], r0, r1, r2, r3);
+    this.setRelaxTarget(cur, STATE_AFTER_LITERAL[state], r0, r1, r2, r3);
+    this.relax(cur + 1, literal, 1, -1);
 
     const repBase = price0 + isMatchOne + this.bitPrice(IS_REP + state, 1);
     // One-byte repeat of the last distance.
     if (r0 < pos && data[pos - r0 - 1] === byte) {
       const price = repBase + this.bitPrice(IS_REP_G0 + state, 0) + this.bitPrice(IS_REP0_LONG + (state << 4) + posState, 0);
-      this.relax(cur + 1, price, 1, r0, cur, state < 7 ? 9 : 11, r0, r1, r2, r3);
+      this.setRelaxTarget(cur, state < 7 ? 9 : 11, r0, r1, r2, r3);
+      this.relax(cur + 1, price, 1, r0);
     }
 
     // Repeats of each of the four last distances.
@@ -706,8 +726,9 @@ export class LzmaEncoderCore {
       const n1 = r === 0 ? r1 : r0;
       const n2 = r <= 1 ? r2 : r1;
       const n3 = r <= 2 ? r3 : r2;
+      this.setRelaxTarget(cur, repState, n0, n1, n2, n3);
       for (let l = MATCH_LEN_MIN; l <= len; l++) {
-        this.relax(cur + l, total + this.repLenPrice(l, posState), l, dist, cur, repState, n0, n1, n2, n3);
+        this.relax(cur + l, total + this.repLenPrice(l, posState), l, dist);
       }
       if (len >= nice) return len;
     }

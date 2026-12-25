@@ -609,6 +609,14 @@ function lpcResidual(
   }
 }
 
+/** Subframe channel parameters shared across all LPC candidates of one channel. */
+interface LpcChannelContext {
+  readonly n: number;
+  readonly bps: number;
+  readonly wasted: number;
+  readonly maxAbs: number;
+}
+
 /**
  * Codes one (order, precision) LPC candidate into ws.trial and keeps it when it is the
  * cheapest subframe so far. Returns its exact size, or Infinity when it is unusable.
@@ -616,13 +624,11 @@ function lpcResidual(
 function tryLpc(
   ws: EncoderWorkspace,
   slot: ChannelSlot,
-  n: number,
-  bps: number,
-  wasted: number,
-  maxAbs: number,
+  channel: LpcChannelContext,
   order: number,
   precision: number
 ): number {
+  const { n, bps, wasted, maxAbs } = channel;
   const trial = ws.trial;
   const shift = quantizeWeights(ws, slot, order, precision, trial);
   if (shift < 0) return Number.POSITIVE_INFINITY;
@@ -714,6 +720,7 @@ function planLpc(
   const usable = slot.usable;
   if (usable === 0) return;
   const basePrecision = defaultQlpPrecision(ws.bitsPerSample, n);
+  const channelCtx: LpcChannelContext = { n, bps, wasted, maxAbs };
   estimateOrderBits(ws, slot, n, bps, wasted);
 
   for (let attempt = 0; attempt < LPC_EXACT_ORDER_CANDIDATES; attempt++) {
@@ -733,7 +740,7 @@ function planLpc(
     const steps = attempt === 0 ? QLP_PRECISION_SEARCH_STEPS : 0;
     const lastPrecision = Math.min(MAX_QLP_PRECISION, basePrecision + steps);
     for (let precision = Math.max(MIN_QLP_PRECISION, basePrecision); precision <= lastPrecision; precision++) {
-      const cost = tryLpc(ws, slot, n, bps, wasted, maxAbs, order, precision);
+      const cost = tryLpc(ws, slot, channelCtx, order, precision);
       if (cost < bestCost) bestCost = cost;
       else if (bestCost < Number.POSITIVE_INFINITY) break;
     }

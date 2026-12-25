@@ -99,20 +99,23 @@ function arcPieceError(angle: number, radius: number): number {
   return (ARC_ERROR_COEFFICIENT * radius * Math.sin(quarter) ** 6) / Math.cos(quarter) ** 2;
 }
 
+interface EllipticalArcParams {
+  from: SvgPoint;
+  radiusX: number;
+  radiusY: number;
+  rotationDegrees: number;
+  largeArc: boolean;
+  sweep: boolean;
+  to: SvgPoint;
+  tolerance: number;
+}
+
 /**
  * Converts an elliptical arc to cubic segments (SVG 1.1 F.6.5 endpoint to center conversion).
  * Zero radii give a straight line; identical end points give no segment at all.
  */
-function arcToSegments(
-  from: SvgPoint,
-  radiusX: number,
-  radiusY: number,
-  rotationDegrees: number,
-  largeArc: boolean,
-  sweep: boolean,
-  to: SvgPoint,
-  tolerance: number
-): SvgSegment[] {
+function arcToSegments(params: EllipticalArcParams): SvgSegment[] {
+  const { from, radiusX, radiusY, rotationDegrees, largeArc, sweep, to, tolerance } = params;
   if (from.x === to.x && from.y === to.y) return [];
   let rx = Math.abs(radiusX);
   let ry = Math.abs(radiusY);
@@ -446,7 +449,16 @@ function executeSvgPathCommand(state: SvgPathParseState, kind: string, relative:
       const p = readPathPair(reader, false);
       const to = targetPathPoint(state, relative, p.x, p.y);
       const from = state.cursor;
-      for (const segment of arcToSegments(from, rx, ry, rotation, largeArc, sweep, to, state.arcTolerance)) {
+      for (const segment of arcToSegments({
+        from,
+        radiusX: rx,
+        radiusY: ry,
+        rotationDegrees: rotation,
+        largeArc,
+        sweep,
+        to,
+        tolerance: state.arcTolerance,
+      })) {
         if (segment.kind === 'cubic') {
           checkedPathPoint(state, segment.c1);
           checkedPathPoint(state, segment.c2);

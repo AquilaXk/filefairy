@@ -484,13 +484,13 @@ async function executeFfmpegTranscode(
       // Pass logs live in a job directory of their own, removed whether the passes succeed or fail.
       const passDir = fs.mkdtempSync(path.join(jobDir, 'easyconvert_pass_'));
       try {
-        const passes = await buildTwoPassArguments(input, outputPath, tgt, options, ffmpegBin, TWO_PASS_LOG_PREFIX, loudnessStage);
+        const passes = await buildTwoPassArguments(input, outputPath, tgt, options, ffmpegBin, { logPrefix: TWO_PASS_LOG_PREFIX, loudnessStage });
         await runTwoPass(passes, twoPassBudgetMs(timeoutMs), (passArgs, limitMs) => runFfmpegWith(passArgs, limitMs, passDir));
       } finally {
         fs.rmSync(passDir, { recursive: true, force: true });
       }
     } else {
-      const args = await buildFfmpegArguments(input, outputPath, tgt, options, ffmpegBin, undefined, loudnessStage);
+      const args = await buildFfmpegArguments(input, outputPath, tgt, options, ffmpegBin, { loudnessStage });
       try {
         await runTranscode(args);
       } catch (err) {
@@ -504,7 +504,7 @@ async function executeFfmpegTranscode(
           throw err;
         }
         const softwareArgs = await buildFfmpegArguments(
-          input, outputPath, tgt, { ...options, disableHwaccel: true }, ffmpegBin, undefined, loudnessStage
+          input, outputPath, tgt, { ...options, disableHwaccel: true }, ffmpegBin, { loudnessStage }
         );
         try {
           await runTranscode(softwareArgs);
@@ -587,7 +587,7 @@ async function executeFfmpegThumbnails(
       const ts = timestamps[i];
       const outputPath = path.join(jobDir, `easyconvert_thumb_${Date.now()}_${token}_${i}.${actualTgt}`);
 
-      const args = await buildFfmpegArguments(input, outputPath, actualTgt, options, ffmpegBin, ts);
+      const args = await buildFfmpegArguments(input, outputPath, actualTgt, options, ffmpegBin, { overrideTimestamp: ts });
       await runFfmpegClassified(ffmpegBin, args, {
         workDir: jobDir,
         timeoutMs: 30000,

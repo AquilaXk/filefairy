@@ -73,7 +73,7 @@ function mapInStripes(pixels: Uint8Array, width: number, height: number, image: 
 
 function serialMap(pixels: Uint8Array, width: number, height: number, image: IndexedImage, runTolerance: number): Uint8Array {
   const opaqueSize = image.transparentIndex >= 0 ? image.transparentIndex : image.paletteSize;
-  return mapToPalette(pixels, width, height, image.palette, opaqueSize, 'none', image.transparentIndex, runTolerance);
+  return mapToPalette(pixels, width, height, image.palette, opaqueSize, { dither: 'none', transparentIndex: image.transparentIndex, runTolerance });
 }
 
 afterAll(async () => {

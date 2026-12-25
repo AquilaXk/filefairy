@@ -296,17 +296,20 @@ interface SymbolTableRead {
   next: number;
 }
 
-function readSymbolTable(
-  mode: number,
-  src: Uint8Array,
-  pos: number,
-  end: number,
-  predefined: FseDecodeTable,
-  previous: FseDecodeTable | null,
-  maxCode: number,
-  maxAccuracyLog: number,
-  fieldName: string
-): SymbolTableRead {
+interface ReadSymbolTableParams {
+  mode: number;
+  src: Uint8Array;
+  pos: number;
+  end: number;
+  predefined: FseDecodeTable;
+  previous: FseDecodeTable | null;
+  maxCode: number;
+  maxAccuracyLog: number;
+  fieldName: string;
+}
+
+function readSymbolTable(params: ReadSymbolTableParams): SymbolTableRead {
+  const { mode, src, pos, end, predefined, previous, maxCode, maxAccuracyLog, fieldName } = params;
   if (mode === MODE_PREDEFINED) return { table: predefined, next: pos };
   if (mode === MODE_RLE) {
     if (pos >= end) zstdFail(`Malformed Zstandard sequences: truncated ${fieldName} RLE symbol.`);
@@ -391,7 +394,15 @@ function readLiteralsSection(src: Uint8Array, start: number, end: number, state:
   }
   const out = new Uint8Array(regenerated);
   if (regenerated === 0) zstdFail('Malformed Zstandard literals: compressed literals with zero size.');
-  decodeHuffmanLiterals(table, src, streamStart, payloadEnd, out, regenerated, sizeFormat !== 0);
+  decodeHuffmanLiterals({
+    table,
+    buf: src,
+    start: streamStart,
+    end: payloadEnd,
+    out,
+    regeneratedSize: regenerated,
+    fourStreams: sizeFormat !== 0,
+  });
   return { literals: out, next: payloadEnd };
 }
 
@@ -489,9 +500,39 @@ function readSequenceSectionHeader(
   const modes = src[pos++];
   if ((modes & SEQ_RESERVED_MODE_MASK) !== 0) zstdFail('Malformed Zstandard sequences: reserved bits set in modes byte.');
   const predefined = getPredefinedTables();
-  const llRead = readSymbolTable((modes >> LL_MODE_SHIFT) & MODE_FIELD_MASK, src, pos, end, predefined.ll, state.llTable, ZSTD_LL_MAX_CODE, ZSTD_LL_MAX_ACCURACY_LOG, 'literal-length');
-  const ofRead = readSymbolTable((modes >> OF_MODE_SHIFT) & MODE_FIELD_MASK, src, llRead.next, end, predefined.of, state.ofTable, ZSTD_OF_MAX_CODE, ZSTD_OF_MAX_ACCURACY_LOG, 'offset');
-  const mlRead = readSymbolTable((modes >> ML_MODE_SHIFT) & MODE_FIELD_MASK, src, ofRead.next, end, predefined.ml, state.mlTable, ZSTD_ML_MAX_CODE, ZSTD_ML_MAX_ACCURACY_LOG, 'match-length');
+  const llRead = readSymbolTable({
+    mode: (modes >> LL_MODE_SHIFT) & MODE_FIELD_MASK,
+    src,
+    pos,
+    end,
+    predefined: predefined.ll,
+    previous: state.llTable,
+    maxCode: ZSTD_LL_MAX_CODE,
+    maxAccuracyLog: ZSTD_LL_MAX_ACCURACY_LOG,
+    fieldName: 'literal-length',
+  });
+  const ofRead = readSymbolTable({
+    mode: (modes >> OF_MODE_SHIFT) & MODE_FIELD_MASK,
+    src,
+    pos: llRead.next,
+    end,
+    predefined: predefined.of,
+    previous: state.ofTable,
+    maxCode: ZSTD_OF_MAX_CODE,
+    maxAccuracyLog: ZSTD_OF_MAX_ACCURACY_LOG,
+    fieldName: 'offset',
+  });
+  const mlRead = readSymbolTable({
+    mode: (modes >> ML_MODE_SHIFT) & MODE_FIELD_MASK,
+    src,
+    pos: ofRead.next,
+    end,
+    predefined: predefined.ml,
+    previous: state.mlTable,
+    maxCode: ZSTD_ML_MAX_CODE,
+    maxAccuracyLog: ZSTD_ML_MAX_ACCURACY_LOG,
+    fieldName: 'match-length',
+  });
   state.llTable = llRead.table;
   state.ofTable = ofRead.table;
   state.mlTable = mlRead.table;

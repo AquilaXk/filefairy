@@ -81,11 +81,25 @@ function periodHead(f: FunctionBody, k: number, n: number, q: number, frameShift
   f.localGet(P_X).localGet(k).localGet(P_DOWN).i32Mul().localGet(P_BASE).i32Add().i32Const(frameShift).i32Shl().i32Add().localSet(q);
 }
 
+interface MultiPeriodLoopRegs {
+  t: number;
+  tEnd: number;
+  c0: number;
+  c1: number;
+}
+
 /**
  * Emits the loop over taps for several consecutive periods that share the kernel row, two taps per pass with the even
  * tap in `even[i]` and the odd tap in `odd[i]` of period i; `addresses[i]` is the input address of period i.
  */
-function multiPeriodLoop(f: FunctionBody, t: number, tEnd: number, c0: number, c1: number, even: number[], odd: number[], addresses: number[]): void {
+function multiPeriodLoop(
+  f: FunctionBody,
+  regs: MultiPeriodLoopRegs,
+  even: readonly number[],
+  odd: readonly number[],
+  addresses: readonly number[]
+): void {
+  const { t, tEnd, c0, c1 } = regs;
   f.localGet(P_ROW).localSet(t);
   f.loop();
   loadSplat(f, c0, t, 0);
@@ -112,6 +126,7 @@ function buildStereo(f: FunctionBody): void {
   const c1 = f.addLocal(V128);
   const c2 = f.addLocal(V128);
   const c3 = f.addLocal(V128);
+  const loopRegs: MultiPeriodLoopRegs = { t, tEnd, c0, c1 };
 
   // tEnd = row + taps * 8; k = firstPeriod
   f.localGet(P_ROW).localGet(P_TAPS).i32Const(MONO_FRAME_SHIFT).i32Shl().i32Add().localSet(tEnd);
@@ -128,7 +143,7 @@ function buildStereo(f: FunctionBody): void {
       f.localGet(addresses[i - 1]).localGet(P_DOWN).i32Const(STEREO_FRAME_SHIFT).i32Shl().i32Add().localSet(addresses[i]);
     }
     zero(f, ...even, ...odd);
-    multiPeriodLoop(f, t, tEnd, c0, c1, even, odd, [qa, qb, qc, qd]);
+    multiPeriodLoop(f, loopRegs, even, odd, [qa, qb, qc, qd]);
     // out[n + i up] = even[i] + odd[i]
     for (let i = 0; i < PERIODS_PER_QUAD; i++) {
       outAddress(f, P_OUT, n, STEREO_FRAME_SHIFT);
@@ -142,7 +157,7 @@ function buildStereo(f: FunctionBody): void {
   {
     f.localGet(qa).localGet(P_DOWN).i32Const(STEREO_FRAME_SHIFT).i32Shl().i32Add().localSet(qb);
     zero(f, even[0], even[1], odd[0], odd[1]);
-    multiPeriodLoop(f, t, tEnd, c0, c1, [even[0], even[1]], [odd[0], odd[1]], [qa, qb]);
+    multiPeriodLoop(f, loopRegs, [even[0], even[1]], [odd[0], odd[1]], [qa, qb]);
     outAddress(f, P_OUT, n, STEREO_FRAME_SHIFT);
     f.localGet(even[0]).localGet(odd[0]).f64x2Add().v128Store(0);
     f.localGet(n).localGet(P_UP).i32Add().localSet(n);

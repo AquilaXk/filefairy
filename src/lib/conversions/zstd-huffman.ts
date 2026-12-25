@@ -122,8 +122,30 @@ export function readHuffmanTable(
   return { table: weightsToDecodeTable(weights, count), bytesRead };
 }
 
+/** Shared immutable buffers and decode table for one Huffman literals block (reused across all stream calls). */
+export interface HuffmanDecodeTarget {
+  readonly table: HuffmanDecodeTable;
+  readonly buf: Uint8Array;
+  readonly out: Uint8Array;
+}
+
+/** Reused slice descriptor for finishing one Huffman stream without allocating per stream. */
+interface HuffmanStreamSlice {
+  start: number;
+  end: number;
+  outStart: number;
+  count: number;
+}
+
+export interface DecodeHuffmanLiteralsParams extends HuffmanDecodeTarget {
+  readonly start: number;
+  readonly end: number;
+  readonly regeneratedSize: number;
+  readonly fourStreams: boolean;
+}
+
 /**
- * Decodes exactly `count` symbols from one backward Huffman stream into `out`.
+ * Decodes exactly `count` symbols from one backward Huffman stream into `target.out`.
  *
  * The hot loop reads the next `maxBits` bits straight from the byte array (a 32-bit little-endian window shifted to the
  * bit position) instead of going through ReverseBitReader. Bytes past `end` can enter the window only in bits above the
@@ -131,11 +153,9 @@ export function readHuffmanTable(
  * (bits before the stream start read as zero, as in ReverseBitReader).
  */
 export function decodeHuffmanStream(
-  table: HuffmanDecodeTable,
-  buf: Uint8Array,
+  target: HuffmanDecodeTarget,
   start: number,
   end: number,
-  out: Uint8Array,
   outStart: number,
   count: number
 ): void {
@@ -143,31 +163,28 @@ export function decodeHuffmanStream(
     if (end - start !== 0) zstdFail('Malformed Zstandard Huffman stream: unexpected data for empty stream.');
     return;
   }
-  const reader = new ReverseBitReader(buf, start, end);
-  finishHuffmanStream(table, buf, start, end, reader, out, outStart, count, 0, reader.bitsLeft);
+  const reader = new ReverseBitReader(target.buf, start, end);
+  finishHuffmanStream(target, { start, end, outStart, count }, reader, 0, reader.bitsLeft);
 }
 
 /**
- * Decodes the symbols from `done` to `count` of a stream whose first `done` symbols are written and whose unread bits
- * are `bitsLeft`: in bulk while a 32-bit container can be refilled from inside the stream, then one at a time for the
+ * Decodes the symbols from `done` to `slice.count` of a stream whose first `done` symbols are written and whose unread bits
+ * are `bitsLeftNow`: in bulk while a 32-bit container can be refilled from inside the stream, then one at a time for the
  * last few bytes.
  */
 function finishHuffmanStream(
-  table: HuffmanDecodeTable,
-  buf: Uint8Array,
-  start: number,
-  end: number,
+  target: HuffmanDecodeTarget,
+  slice: HuffmanStreamSlice,
   reader: ReverseBitReader,
-  out: Uint8Array,
-  outStart: number,
-  count: number,
   done: number,
   bitsLeftNow: number
 ): void {
+  const { table, buf, out } = target;
+  const { start, outStart, count } = slice;
   const { maxBits, symbol, nbBits } = table;
   const mask = (1 << maxBits) - 1;
   const bufLength = buf.length;
-  const decoded = decodeHuffmanBulk(table, buf, start, bitsLeftNow, out, outStart, count, done);
+  const decoded = decodeHuffmanBulk(target, start, bitsLeftNow, outStart, count, done);
   let bitsLeft = decoded.bitsLeft;
   for (let i = decoded.symbols; i < count; i++) {
     const pos = bitsLeft - maxBits;
@@ -197,15 +214,14 @@ const CONTAINER_BITS = 32;
  * last symbols one at a time. The result is exactly what the one-at-a-time reader produces.
  */
 function decodeHuffmanBulk(
-  table: HuffmanDecodeTable,
-  buf: Uint8Array,
+  target: HuffmanDecodeTarget,
   start: number,
   bitsLeftAtEnd: number,
-  out: Uint8Array,
   outStart: number,
   count: number,
   done: number
 ): { symbols: number; bitsLeft: number } {
+  const { table, buf, out } = target;
   const topBit = bitsLeftAtEnd - 1;
   const topByte = topBit >> 3;
   if (topByte < CONTAINER_BYTES - 1) return { symbols: done, bitsLeft: bitsLeftAtEnd };
@@ -232,18 +248,11 @@ function decodeHuffmanBulk(
   return { symbols: i, bitsLeft: (ptr - start + CONTAINER_BYTES) * 8 - consumed };
 }
 
-/** Decodes a Huffman-coded literals payload of 1 or 4 streams into `out`. */
-export function decodeHuffmanLiterals(
-  table: HuffmanDecodeTable,
-  buf: Uint8Array,
-  start: number,
-  end: number,
-  out: Uint8Array,
-  regeneratedSize: number,
-  fourStreams: boolean
-): void {
+/** Decodes a Huffman-coded literals payload of 1 or 4 streams into `params.out`. */
+export function decodeHuffmanLiterals(params: DecodeHuffmanLiteralsParams): void {
+  const { buf, start, end, regeneratedSize, fourStreams } = params;
   if (!fourStreams) {
-    decodeHuffmanStream(table, buf, start, end, out, 0, regeneratedSize);
+    decodeHuffmanStream(params, start, end, 0, regeneratedSize);
     return;
   }
   if (end - start < JUMP_TABLE_BYTES) zstdFail('Malformed Zstandard literals: truncated jump table.');
@@ -261,23 +270,26 @@ export function decodeHuffmanLiterals(
   const readers = starts.map((at, k) => new ReverseBitReader(buf, at, ends[k]));
   const positions = readers.map((reader) => reader.bitsLeft);
   // The streams advance in lockstep, so that the four chains of dependent table reads overlap.
-  const lockstep = decodeFourStreamsLockstep(table, buf, starts, positions, out, segment, lastSegment);
+  const lockstep = decodeFourStreamsLockstep(params, starts, positions, segment, lastSegment);
+  const slice: HuffmanStreamSlice = { start: 0, end: 0, outStart: 0, count: 0 };
   for (let k = 0; k < STREAM_COUNT; k++) {
-    const length = k < STREAM_COUNT - 1 ? segment : lastSegment;
-    finishHuffmanStream(table, buf, starts[k], ends[k], readers[k], out, k * segment, length, lockstep.symbols, lockstep.bitsLeft[k]);
+    slice.start = starts[k];
+    slice.end = ends[k];
+    slice.outStart = k * segment;
+    slice.count = k < STREAM_COUNT - 1 ? segment : lastSegment;
+    finishHuffmanStream(params, slice, readers[k], lockstep.symbols, lockstep.bitsLeft[k]);
   }
 }
 
 /** Four streams of a block carry `segment`, `segment`, `segment` and `lastSegment` symbols. */
 function decodeFourStreamsLockstep(
-  table: HuffmanDecodeTable,
-  buf: Uint8Array,
+  target: HuffmanDecodeTarget,
   starts: readonly number[],
   bitsLeftAtEnd: readonly number[],
-  out: Uint8Array,
   segment: number,
   lastSegment: number
 ): { symbols: number; bitsLeft: number[] } {
+  const { table, buf, out } = target;
   const entry = table.entry;
   const shift = CONTAINER_BITS - table.maxBits;
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);

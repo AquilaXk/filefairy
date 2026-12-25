@@ -890,15 +890,18 @@ function decodeByteStreamSplitValues(page: Buffer, pos: number, nonNull: number,
   return plain.values;
 }
 
-export function decodeEncodedValues(
-  page: Buffer,
-  pos: number,
-  nonNull: number,
-  encoding: number,
-  leaf: LeafColumn,
-  dictionary: Dictionary | null,
-  budget: DecodeBudget
-): ColumnValue[] {
+export interface DecodeEncodedValuesParams {
+  page: Buffer;
+  pos: number;
+  nonNull: number;
+  encoding: number;
+  leaf: LeafColumn;
+  dictionary: Dictionary | null;
+  budget: DecodeBudget;
+}
+
+export function decodeEncodedValues(params: DecodeEncodedValuesParams): ColumnValue[] {
+  const { page, pos, nonNull, encoding, leaf, dictionary, budget } = params;
   if (DICTIONARY_DATA_ENCODINGS.has(encoding)) {
     if (!dictionary) {
       throw new ParquetFormatError(`Corrupted Parquet file: dictionary-encoded page without a dictionary in column '${leaf.name}'`);
@@ -1009,7 +1012,7 @@ function decodeDataPage(
   budget: DecodeBudget
 ): ColumnValue[] {
   const { levels, nonNull, pos } = decodeDataPageLevels(page, header, leaf, budget);
-  const present = decodeEncodedValues(page, pos, nonNull, header.encoding, leaf, dictionary, budget);
+  const present = decodeEncodedValues({ page, pos, nonNull, encoding: header.encoding, leaf, dictionary, budget });
   return assembleNulls(levels, present, header.numValues, leaf.name);
 }
 
@@ -1085,7 +1088,7 @@ function decodeDataPageV2(
   budget: DecodeBudget
 ): ColumnValue[] {
   const { levels, nonNull, valuesPage } = decodeDataPageV2LevelsAndValues(rawBody, codec, header, leaf, budget);
-  const present = decodeEncodedValues(valuesPage, 0, nonNull, header.encoding, leaf, dictionary, budget);
+  const present = decodeEncodedValues({ page: valuesPage, pos: 0, nonNull, encoding: header.encoding, leaf, dictionary, budget });
   return assembleNulls(levels, present, header.numValues, leaf.name);
 }
 

@@ -699,9 +699,9 @@ export function decodeOpenExr(buf: Buffer): DecodedOpenExr {
   };
 
   if (tiles) {
-    decodeTiled(buf, header.end, tiles, compression, scatter, width, height);
+    decodeTiled({ buf, tableStart: header.end, tiles, compression, scatter, width, height });
   } else {
-    decodeScanlines(buf, header.end, compression, scatter, window.yMin, width, height);
+    decodeScanlines({ buf, tableStart: header.end, compression, scatter, yMin: window.yMin, width, height });
   }
 
   const isHalf = mapping.indices.some((index) => channels[index].pixelType === PIXEL_TYPE_HALF);
@@ -757,7 +757,18 @@ function checkBlockSize(blockWidth: number, rows: number, bytesPerPixel: number)
   return bytes;
 }
 
-function decodeScanlines(buf: Buffer, tableStart: number, compression: number, scatter: Scatter, yMin: number, width: number, height: number): void {
+interface DecodeScanlinesParams {
+  buf: Buffer;
+  tableStart: number;
+  compression: number;
+  scatter: Scatter;
+  yMin: number;
+  width: number;
+  height: number;
+}
+
+function decodeScanlines(params: DecodeScanlinesParams): void {
+  const { buf, tableStart, compression, scatter, yMin, width, height } = params;
   const perChunk = SCANLINES_PER_CHUNK.get(compression) as number;
   const chunkCount = Math.ceil(height / perChunk);
   checkBlockSize(width, Math.min(perChunk, height), scatter.bytesPerPixel);
@@ -777,7 +788,18 @@ function decodeScanlines(buf: Buffer, tableStart: number, compression: number, s
   }
 }
 
-function decodeTiled(buf: Buffer, tableStart: number, tiles: TileLayout, compression: number, scatter: Scatter, width: number, height: number): void {
+interface DecodeTiledParams {
+  buf: Buffer;
+  tableStart: number;
+  tiles: TileLayout;
+  compression: number;
+  scatter: Scatter;
+  width: number;
+  height: number;
+}
+
+function decodeTiled(params: DecodeTiledParams): void {
+  const { buf, tableStart, tiles, compression, scatter, width, height } = params;
   const chunkCount = totalTileCount(width, height, tiles);
   checkBlockSize(Math.min(tiles.xSize, width), Math.min(tiles.ySize, height), scatter.bytesPerPixel);
   const tableEnd = tableStart + chunkCount * BYTES_PER_OFFSET;

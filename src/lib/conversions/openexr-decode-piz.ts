@@ -384,8 +384,19 @@ function decode16(low: number, high: number): void {
 
 type WaveletStep = (low: number, high: number) => void;
 
+/** Strided 2D word plane for inverse Haar wavelet decoding (reused across parts and levels). */
+interface WaveletPlane {
+  readonly data: Uint16Array;
+  base: number;
+  readonly nx: number;
+  readonly ox: number;
+  readonly ny: number;
+  readonly oy: number;
+}
+
 /** One level of the inverse transform over the grid with spacing `p` (the previous level had 2p). */
-function waveletLevel(data: Uint16Array, base: number, nx: number, ox: number, ny: number, oy: number, p: number, step: WaveletStep): void {
+function waveletLevel(plane: WaveletPlane, p: number, step: WaveletStep): void {
+  const { data, base, nx, ox, ny, oy } = plane;
   const p2 = p << 1;
   const oy1 = oy * p;
   const oy2 = oy * p2;
@@ -432,15 +443,15 @@ function waveletLevel(data: Uint16Array, base: number, nx: number, ox: number, n
   }
 }
 
-function waveletDecode(data: Uint16Array, base: number, nx: number, ox: number, ny: number, oy: number, maxValue: number): void {
+function waveletDecode(plane: WaveletPlane, maxValue: number): void {
   const step = maxValue < WAVELET_14_BIT_LIMIT ? decode14 : decode16;
-  const smaller = Math.min(nx, ny);
+  const smaller = Math.min(plane.nx, plane.ny);
   let top = 1;
   while (top <= smaller) top <<= 1;
   top >>= 1;
   // Levels run from the coarsest grid (spacing top / 2) down to spacing 1.
   for (let p = top >> 1; p >= 1; p >>= 1) {
-    waveletLevel(data, base, nx, ox, ny, oy, p, step);
+    waveletLevel(plane, p, step);
   }
 }
 
@@ -505,8 +516,10 @@ function waveletPlanes(words: Uint16Array, width: number, rows: number, wordsPer
   const planeStarts: number[] = [];
   for (const channelWords of wordsPerChannel) {
     planeStarts.push(planeStart);
+    const plane: WaveletPlane = { data: words, base: planeStart, nx: width, ox: channelWords, ny: rows, oy: width * channelWords };
     for (let part = 0; part < channelWords; part++) {
-      waveletDecode(words, planeStart + part, width, channelWords, rows, width * channelWords, maxValue);
+      plane.base = planeStart + part;
+      waveletDecode(plane, maxValue);
     }
     planeStart += width * rows * channelWords;
   }

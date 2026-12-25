@@ -149,7 +149,7 @@ describe('the arguments of a conversion from a WAVE file', () => {
     const stage = options.audio?.loudness
       ? { kind: 'apply' as const, measurement: { inputI: -20, inputTp: -3, inputLra: 5, inputThresh: -30, targetOffset: 0, sampleRate: RATE } }
       : undefined;
-    const args = await buildFfmpegArguments(openMediaInput(input, 'wav'), path.join(workDir, `o24.${target}`), target, options, ffmpeg(), undefined, stage);
+    const args = await buildFfmpegArguments(openMediaInput(input, 'wav'), path.join(workDir, `o24.${target}`), target, options, ffmpeg(), { loudnessStage: stage });
     expect(packetSizeOf(args)).toBeUndefined();
   });
 
@@ -160,7 +160,7 @@ describe('the arguments of a conversion from a WAVE file', () => {
     expect(measure).toContain('-af');
     expect(packetSizeOf(measure)).toBeUndefined();
     const stage = { kind: 'apply' as const, measurement: { inputI: -20, inputTp: -3, inputLra: 5, inputThresh: -30, targetOffset: 0, sampleRate: RATE } };
-    const apply = await buildFfmpegArguments(openMediaInput(input, 'wav'), path.join(workDir, 'o.flac'), 'flac', options, ffmpeg(), undefined, stage);
+    const apply = await buildFfmpegArguments(openMediaInput(input, 'wav'), path.join(workDir, 'o.flac'), 'flac', options, ffmpeg(), { loudnessStage: stage });
     expect(apply).toContain('-filter:a');
     expect(packetSizeOf(apply)).toBeUndefined();
   });

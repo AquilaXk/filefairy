@@ -878,16 +878,18 @@ function diffusedError(error: number): number {
   return error * FS_ERROR_DAMPING;
 }
 
+/** Reused Floyd-Steinberg error-diffusion state (allocated once per image, mutated per pixel/row). */
+interface DiffusionRows {
+  current: Float32Array;
+  following: Float32Array;
+  forwardNeighbour: number;
+  backwardNeighbour: number;
+  here: number;
+}
+
 /** Floyd-Steinberg weights (7, 3, 5, 1) / 16 of one channel's error: ahead on this row, behind/below/ahead on the next. */
-function diffuse(
-  error: number,
-  channel: number,
-  current: Float32Array,
-  following: Float32Array,
-  forwardNeighbour: number,
-  backwardNeighbour: number,
-  here: number
-): void {
+function diffuse(rows: DiffusionRows, channel: number, error: number): void {
+  const { current, following, forwardNeighbour, backwardNeighbour, here } = rows;
   current[forwardNeighbour + channel] += (error * 7) / 16;
   following[backwardNeighbour + channel] += (error * 3) / 16;
   following[here + channel] += (error * 5) / 16;
@@ -899,14 +901,20 @@ function mapFloydSteinberg(pixels: ArrayLike<number>, width: number, height: num
   const out = new Uint8Array(width * height);
   if (width * height >= GRID_MIN_PIXELS) model.tree.enableGrid();
   // Error rows carry a one-pixel margin on each side so the kernel needs no bounds checks.
-  let current = new Float32Array((width + 2) * RGB_STRIDE);
-  let following = new Float32Array((width + 2) * RGB_STRIDE);
+  const rows: DiffusionRows = {
+    current: new Float32Array((width + 2) * RGB_STRIDE),
+    following: new Float32Array((width + 2) * RGB_STRIDE),
+    forwardNeighbour: 0,
+    backwardNeighbour: 0,
+    here: 0,
+  };
   const lab = new Float64Array(RGB_STRIDE);
   let hint = 0;
   for (let y = 0; y < height; y += 1) {
     const forward = (y & 1) === 0;
     const direction = forward ? 1 : -1;
-    following.fill(0);
+    const current = rows.current;
+    rows.following.fill(0);
     for (let step = 0; step < width; step += 1) {
       const x = forward ? step : width - 1 - step;
       const p = y * width + x;
@@ -925,15 +933,15 @@ function mapFloydSteinberg(pixels: ArrayLike<number>, width: number, height: num
       hint = model.tree.nearestIndex(lab[0], lab[1], lab[2], hint, y > 0 ? out[p - width] : -1);
       out[p] = hint;
       const q = hint * RGB_STRIDE;
-      const forwardNeighbour = (x + 1 + direction) * RGB_STRIDE;
-      const backwardNeighbour = (x + 1 - direction) * RGB_STRIDE;
-      diffuse(diffusedError(r - model.linear[q]), 0, current, following, forwardNeighbour, backwardNeighbour, e);
-      diffuse(diffusedError(g - model.linear[q + 1]), 1, current, following, forwardNeighbour, backwardNeighbour, e);
-      diffuse(diffusedError(b - model.linear[q + 2]), 2, current, following, forwardNeighbour, backwardNeighbour, e);
+      rows.here = e;
+      rows.forwardNeighbour = (x + 1 + direction) * RGB_STRIDE;
+      rows.backwardNeighbour = (x + 1 - direction) * RGB_STRIDE;
+      diffuse(rows, 0, diffusedError(r - model.linear[q]));
+      diffuse(rows, 1, diffusedError(g - model.linear[q + 1]));
+      diffuse(rows, 2, diffusedError(b - model.linear[q + 2]));
     }
-    const swap = current;
-    current = following;
-    following = swap;
+    rows.current = rows.following;
+    rows.following = current;
   }
   return out;
 }
@@ -1100,7 +1108,11 @@ export function quantizeImage(
   // Whoever calls: the dithering paths hold far more per pixel than the plain mapping, so each has its own line.
   assertPixelBudget(width, height, (options.dither ?? 'none') === 'none' ? GIF_PHOTO_PIXEL_BUDGET : QUANTIZER_PIXEL_BUDGET);
   const { palette, opaqueSize, transparentIndex } = paletteOfImage(pixels, width * height, maxColors, options.transparency === 'threshold');
-  const indices = mapToPalette(pixels, width, height, palette, opaqueSize, options.dither ?? 'none', transparentIndex, options.runTolerance);
+  const indices = mapToPalette(pixels, width, height, palette, opaqueSize, {
+    dither: options.dither ?? 'none',
+    transparentIndex,
+    runTolerance: options.runTolerance,
+  });
   return { palette, paletteSize: palette.length / RGB_STRIDE, indices, transparentIndex };
 }
 
@@ -1346,6 +1358,12 @@ async function quantizeInStripes(
   return { palette, paletteSize: palette.length / RGB_STRIDE, indices, transparentIndex };
 }
 
+export interface MapToPaletteOptions {
+  dither?: DitherKind;
+  transparentIndex?: number;
+  runTolerance?: number;
+}
+
 /**
  * Maps every pixel of an RGBA raster to the nearest colour of a given palette (r, g, b triples, `paletteSize`
  * of them) in Oklab, dithered as asked. With `transparentIndex` set, pixels below `QUANT_ALPHA_THRESHOLD` alpha
@@ -1357,10 +1375,11 @@ export function mapToPalette(
   height: number,
   palette: Uint8Array,
   paletteSize: number,
-  dither: DitherKind = 'none',
-  transparentIndex: number = -1,
-  runTolerance: number = 0
+  options: DitherKind | MapToPaletteOptions = 'none'
 ): Uint8Array {
+  const dither: DitherKind = typeof options === 'string' ? options : (options.dither ?? 'none');
+  const transparentIndex = typeof options === 'string' ? -1 : (options.transparentIndex ?? -1);
+  const runTolerance = typeof options === 'string' ? 0 : (options.runTolerance ?? 0);
   assertRaster(pixels, width, height);
   if (!Number.isInteger(paletteSize) || paletteSize < 1 || paletteSize > QUANT_MAX_COLORS || palette.length < paletteSize * RGB_STRIDE) {
     throw new ConversionFailedError(`A palette holds 1 to ${QUANT_MAX_COLORS} colours; got ${paletteSize}.`);

@@ -184,7 +184,7 @@ describe('loudness normalisation (arguments and report parsing)', () => {
     const options = { audio: { loudness: {} } };
     await expect(buildFfmpegArguments(openMediaInput(SOURCE, 'wav'), '/tmp/out.wav', 'wav', options as never)).rejects.toThrow(/measuring pass/);
     // Without an input to inspect, a video target cannot say which track to measure.
-    await expect(buildFfmpegArguments(openMediaInput(SOURCE, 'wav'), OUT, 'mp4', options as never, null, undefined, apply)).rejects.toThrow(/needs an input file/);
+    await expect(buildFfmpegArguments(openMediaInput(SOURCE, 'wav'), OUT, 'mp4', options as never, null, { loudnessStage: apply })).rejects.toThrow(/needs an input file/);
   });
 
   it('builds the audio-only measuring pass: same map and format arguments, loudnorm at the target, null sink', async () => {
@@ -270,8 +270,7 @@ describe('resampler and dither (arguments)', () => {
       const normalised = await buildFfmpegArguments(
         openMediaInput(SOURCE, 'wav'), '/tmp/out.opus', 'opus',
         { audio: { sampleRate: 48000, loudness: {} } } as never, withSoxr,
-        undefined,
-        { kind: 'apply', measurement: { inputI: -20, inputTp: -3, inputLra: 5, inputThresh: -30, targetOffset: 0, sampleRate: 44100 } }
+        { loudnessStage: { kind: 'apply', measurement: { inputI: -20, inputTp: -3, inputLra: 5, inputThresh: -30, targetOffset: 0, sampleRate: 44100 } } }
       );
       expect(after(normalised, '-filter:a')).toContain('resampler=soxr:precision=28');
     } finally {

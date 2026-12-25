@@ -482,17 +482,20 @@ function requestedVideoCodecs(
  * (presentation order), VideoFrame.close() runs in a finally on every frame, and a missing or unsupporting
  * decoder or encoder throws EdgeUnsupportedError instead of producing substitute frames.
  */
-async function encodeVideoTrack(
-  codecs: readonly string[],
-  family: LevelFamily | undefined,
-  width: number,
-  height: number,
-  framerate: number,
-  videoBitrate: number,
-  flowController: WatermarkFlowController,
-  demuxedTrack: DemuxedTrackInfo,
-  onFraction?: (fraction: number) => void
-): Promise<VideoEncodeResult> {
+interface EncodeVideoTrackParams {
+  codecs: readonly string[];
+  family: LevelFamily | undefined;
+  width: number;
+  height: number;
+  framerate: number;
+  videoBitrate: number;
+  flowController: WatermarkFlowController;
+  demuxedTrack: DemuxedTrackInfo;
+  onFraction?: (fraction: number) => void;
+}
+
+async function encodeVideoTrack(params: EncodeVideoTrackParams): Promise<VideoEncodeResult> {
+  const { codecs, family, width, height, framerate, videoBitrate, flowController, demuxedTrack, onFraction } = params;
   const g: WebCodecsGlobals = globalThis;
   const VideoFrameClass = g.VideoFrame;
   const VideoDecoderClass = g.VideoDecoder;
@@ -978,17 +981,17 @@ async function convertVideoTrack(
   const videoEnd = hasAudio ? PROGRESS_VIDEO_ENCODED_WITH_AUDIO : PROGRESS_ENCODED;
   // Chosen before anything is decoded: a video no level admits, or a source the VP9 profile cannot be read from, throws now
   const codecs = requestedVideoCodecs(config, { width, height, framerate }, demuxedTrack);
-  const video = await encodeVideoTrack(
+  const video = await encodeVideoTrack({
     codecs,
-    config.deriveLevel,
+    family: config.deriveLevel,
     width,
     height,
     framerate,
-    options.videoBitrate || DEFAULT_VIDEO_BITRATE_BPS,
+    videoBitrate: options.videoBitrate || DEFAULT_VIDEO_BITRATE_BPS,
     flowController,
     demuxedTrack,
-    scaledProgress(onProgress, PROGRESS_INPUT_READ, videoEnd)
-  );
+    onFraction: scaledProgress(onProgress, PROGRESS_INPUT_READ, videoEnd),
+  });
 
   // Audio track preservation during video transcoding
   let audio: AudioEncodeResult | undefined;

@@ -365,40 +365,67 @@ export async function executeSharpOperationInProcess(
   };
 }
 
+function checkedBoundedInt(value: unknown, min: number, max: number): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : null;
+}
+
+function checkedShortString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length <= 32 ? value : undefined;
+}
+
+function checkedNonNegativeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+function applyOptionalMetadataFields(obj: Record<string, unknown>, safe: SharpMetadataResult): void {
+  const space = checkedShortString(obj.space);
+  if (space !== undefined) safe.space = space;
+  const depth = checkedShortString(obj.depth);
+  if (depth !== undefined) safe.depth = depth;
+  const chroma = checkedShortString(obj.chromaSubsampling);
+  if (chroma !== undefined) safe.chromaSubsampling = chroma;
+  if (typeof obj.density === 'number' && Number.isFinite(obj.density) && obj.density >= 0) safe.density = obj.density;
+  if (typeof obj.hasAlpha === 'boolean') safe.hasAlpha = obj.hasAlpha;
+  if (typeof obj.hasProfile === 'boolean') safe.hasProfile = obj.hasProfile;
+  if (typeof obj.isProgressive === 'boolean') safe.isProgressive = obj.isProgressive;
+  if (typeof obj.orientation === 'number' && Number.isInteger(obj.orientation)) safe.orientation = obj.orientation;
+  const pages = checkedNonNegativeInt(obj.pages);
+  if (pages !== undefined) safe.pages = pages;
+  const pageHeight = checkedNonNegativeInt(obj.pageHeight);
+  if (pageHeight !== undefined) safe.pageHeight = pageHeight;
+  const loop = checkedNonNegativeInt(obj.loop);
+  if (loop !== undefined) safe.loop = loop;
+  const size = checkedNonNegativeInt(obj.size);
+  if (size !== undefined) safe.size = size;
+  if (Array.isArray(obj.delay) && obj.delay.every((d) => typeof d === 'number' && Number.isFinite(d))) safe.delay = obj.delay;
+}
+
 /** Validates an untrusted metadata object returned by the child process. */
 export function checkedMetadataReply(raw: unknown): SharpMetadataResult | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   const safe: SharpMetadataResult = {};
   if (obj.format !== undefined) {
-    if (typeof obj.format !== 'string' || obj.format.length > 32) return null;
-    safe.format = obj.format;
+    const format = checkedShortString(obj.format);
+    if (format === undefined) return null;
+    safe.format = format;
   }
   if (obj.width !== undefined) {
-    if (typeof obj.width !== 'number' || !Number.isInteger(obj.width) || obj.width < 0 || obj.width > MAX_DIMENSION) return null;
-    safe.width = obj.width;
+    const width = checkedBoundedInt(obj.width, 0, MAX_DIMENSION);
+    if (width === null) return null;
+    safe.width = width;
   }
   if (obj.height !== undefined) {
-    if (typeof obj.height !== 'number' || !Number.isInteger(obj.height) || obj.height < 0 || obj.height > MAX_DIMENSION) return null;
-    safe.height = obj.height;
+    const height = checkedBoundedInt(obj.height, 0, MAX_DIMENSION);
+    if (height === null) return null;
+    safe.height = height;
   }
   if (obj.channels !== undefined) {
-    if (typeof obj.channels !== 'number' || !Number.isInteger(obj.channels) || obj.channels < 1 || obj.channels > MAX_CHANNELS) return null;
-    safe.channels = obj.channels;
+    const channels = checkedBoundedInt(obj.channels, 1, MAX_CHANNELS);
+    if (channels === null) return null;
+    safe.channels = channels;
   }
-  if (typeof obj.space === 'string' && obj.space.length <= 32) safe.space = obj.space;
-  if (typeof obj.depth === 'string' && obj.depth.length <= 32) safe.depth = obj.depth;
-  if (typeof obj.density === 'number' && Number.isFinite(obj.density) && obj.density >= 0) safe.density = obj.density;
-  if (typeof obj.hasAlpha === 'boolean') safe.hasAlpha = obj.hasAlpha;
-  if (typeof obj.hasProfile === 'boolean') safe.hasProfile = obj.hasProfile;
-  if (typeof obj.orientation === 'number' && Number.isInteger(obj.orientation)) safe.orientation = obj.orientation;
-  if (typeof obj.pages === 'number' && Number.isInteger(obj.pages) && obj.pages >= 0) safe.pages = obj.pages;
-  if (typeof obj.pageHeight === 'number' && Number.isInteger(obj.pageHeight) && obj.pageHeight >= 0) safe.pageHeight = obj.pageHeight;
-  if (typeof obj.loop === 'number' && Number.isInteger(obj.loop) && obj.loop >= 0) safe.loop = obj.loop;
-  if (Array.isArray(obj.delay) && obj.delay.every((d) => typeof d === 'number' && Number.isFinite(d))) safe.delay = obj.delay;
-  if (typeof obj.isProgressive === 'boolean') safe.isProgressive = obj.isProgressive;
-  if (typeof obj.chromaSubsampling === 'string' && obj.chromaSubsampling.length <= 32) safe.chromaSubsampling = obj.chromaSubsampling;
-  if (typeof obj.size === 'number' && Number.isInteger(obj.size) && obj.size >= 0) safe.size = obj.size;
+  applyOptionalMetadataFields(obj, safe);
   return safe;
 }
 

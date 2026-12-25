@@ -202,7 +202,7 @@ describe('the arguments of a software encode', () => {
         const passes = await buildTwoPassArguments(
           openMediaInput(source, 'mp4'), path.join(workDir, 'out.mp4'), 'mp4',
           { disableHwaccel: true, video: { codec, rateControl: { mode: 'vbr', bitrateK: 800, twoPass: true } } } as never,
-          tool(), 'pass'
+          tool(), { logPrefix: 'pass' }
         );
         expect(passes).toHaveLength(2);
         for (const pass of passes) {

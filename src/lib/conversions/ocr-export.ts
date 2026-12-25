@@ -489,10 +489,9 @@ function writeAltoLine(
   pageNumber: number,
   lineNumber: number,
   indent: string,
-  scratch: Box,
-  nextScratch: Box
+  scratch: AltoScratch
 ): void {
-  const lb = fillBox(scratch, line.bbox, 'a line box');
+  const lb = fillBox(scratch.line, line.bbox, 'a line box');
   out.push(
     `${indent}<TextLine ID="TL_${pageNumber}_${lineNumber}" HPOS="${lb.x0}" VPOS="${lb.y0}" WIDTH="${lb.x1 - lb.x0}" HEIGHT="${lb.y1 - lb.y0}"${altoBaselineAttribute(line)}>`
   );
@@ -500,7 +499,7 @@ function writeAltoLine(
   const wordIndent = `${indent}  `;
   for (let wIdx = 0; wIdx < words.length; wIdx++) {
     const w = words[wIdx];
-    const wb = fillBox(scratch, w.bbox, 'a word box');
+    const wb = fillBox(scratch.line, w.bbox, 'a word box');
     const fraction = confidenceFraction(w.confidence);
     const wc = fraction === null ? '' : ` WC="${fraction.toFixed(ALTO_CONFIDENCE_DECIMALS)}"`;
     out.push(
@@ -509,7 +508,7 @@ function writeAltoLine(
     // Standard <SP> whitespace delimiter between consecutive words in a line
     if (wIdx < words.length - 1) {
       const spX = wb.x1;
-      const spW = Math.max(1, fillBox(nextScratch, words[wIdx + 1].bbox, 'a word box').x0 - spX);
+      const spW = Math.max(1, fillBox(scratch.nextLine, words[wIdx + 1].bbox, 'a word box').x0 - spX);
       out.push(`${wordIndent}<SP HPOS="${spX}" VPOS="${wb.y0}" WIDTH="${spW}" />`);
     }
   }
@@ -578,7 +577,7 @@ function writeAltoBlock(out: string[], block: BlockPlan, page: OcrPageResult, co
     const lang = tag === undefined ? '' : ` LANG="${tag}"`;
     out.push(`${indent}<TextBlock ID="TB_${pNum}_${++counters.textBlock}" ${altoBoxAttributes(pb)}${lang}>`);
     for (const line of paragraph.lines) {
-      writeAltoLine(out, line, pNum, ++counters.line, `${indent}  `, scratch.line, scratch.nextLine);
+      writeAltoLine(out, line, pNum, ++counters.line, `${indent}  `, scratch);
     }
     out.push(`${indent}</TextBlock>`);
   }

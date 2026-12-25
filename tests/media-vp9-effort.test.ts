@@ -186,7 +186,7 @@ describe.skipIf(skip)('the arguments of a VP9 encode', () => {
       'webm',
       { disableHwaccel: true, video: { rateControl: { mode: 'vbr', bitrateK: 2000, twoPass: true } } } as never,
       requireOracleTool('ffmpeg'),
-      'pass-log'
+      { logPrefix: 'pass-log' }
     );
     for (const args of passes) expect(flagValue(args, '-deadline')).toBe('good');
   });
