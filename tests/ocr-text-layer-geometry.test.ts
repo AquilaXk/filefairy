@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { generateSearchablePdf, performOcr, recognizePage, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
 import { OCR_DEFAULT_DPI, readDeclaredDpi, resolveImageDpi } from '../src/lib/conversions/ocr-dpi';
 import {
@@ -16,6 +16,8 @@ import {
   OCR_MAX_WORDS_PER_PAGE,
   OcrGeometryUnavailableError,
   OcrTextLayerLimitError,
+  placeWords,
+  toPdfVisualText,
 } from '../src/lib/conversions/ocr-text-layer';
 import { OcrEngineUnavailableError } from '../src/lib/types';
 import { oracleTest } from './helpers/oracle-test';
@@ -262,7 +264,11 @@ describe('word placement, worked out by hand', () => {
     );
     const { content } = await layerOf(result);
     expect([...content.matchAll(/\/\S+ ([\d.]+) Tf/g)].map((m) => Number(m[1]))).toEqual([12, 12]);
-    expect([...content.matchAll(/([\d.]+) Tz/g)].map((m) => Number(m[1]))).toEqual([200, 20]);
+    // Word Tz values match each word's box width unclamped (200% and 20%); the trailing space after 'ab' resets Tz <= 100%.
+    const wordScalings = [...content.matchAll(/\/\S+ [\d.]+ Tf\s+([\d.]+) Tz/g)].map((m) => Number(m[1]));
+    expect(wordScalings).toEqual([200, 20]);
+    const allScalings = [...content.matchAll(/([\d.]+) Tz/g)].map((m) => Number(m[1]));
+    expect(allScalings).toEqual([200, 100, 20]);
   });
 
   it('measures a CJK word by its full-width advance: two Hangul syllables are two ems', async () => {
@@ -302,9 +308,9 @@ describe('word placement, worked out by hand', () => {
     const { content, doc } = await layerOf(result);
     expect(content).toContain('3 Tr');
     expect(shownWords(doc)).toEqual(['one', 'two', 'three']);
-    // The first two carry a trailing space glyph (one more CID than their letters), the last does not.
+    // Each word's Tj holds only its own glyphs (never compressed by a trailing space); non-final words emit a separate 1-CID space Tj.
     const hexLengths = [...content.matchAll(/<([0-9A-F]+)> Tj/g)].map((m) => m[1].length / 4);
-    expect(hexLengths).toEqual(['one'.length + 1, 'two'.length + 1, 'three'.length]);
+    expect(hexLengths).toEqual(['one'.length, 1, 'two'.length, 1, 'three'.length]);
   });
 });
 
@@ -487,4 +493,235 @@ describe('the clamp is gone', () => {
     );
     for (const source of sources) expect(source).not.toMatch(/Math\.min\(130/);
   });
+});
+
+describe('RTL searchable PDF, CJK spacing, CIDToGIDMap, rotated scans, and EXIF JPEG preservation', () => {
+  const stripBidiControls = (value: string): string => value.replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
+
+  function rtlLine(words: Array<{ text: string; x: number; width: number }>): OcrResult {
+    const text = words.map((w) => w.text).join(' ');
+    const minX = Math.min(...words.map((w) => w.x));
+    const maxX = Math.max(...words.map((w) => w.x + w.width));
+    return {
+      text,
+      confidence: 0.95,
+      wordCount: words.length,
+      lines: [text],
+      imageWidth: 1000,
+      imageHeight: 200,
+      lineBlocks: [
+        {
+          text,
+          bbox: { x: minX, y: 60, width: maxX - minX, height: 40 },
+          words: words.map((w) => ({ text: w.text, bbox: { x: w.x, y: 60, width: w.width, height: 40 } })),
+        },
+      ],
+    };
+  }
+
+  oracleTest('extracts Arabic, harakat, Hebrew, and Persian searchable PDFs in exact logical order via pdftotext', ['pdftotext', 'qpdf'], async () => {
+    const png = await sharp({ create: { width: 1000, height: 200, channels: 3, background: '#ffffff' } }).png().toBuffer();
+    const cases: Array<{ name: string; expected: string; checkRaw?: boolean; words: Array<{ text: string; x: number; width: number }> }> = [
+      {
+        name: 'Arabic',
+        expected: 'مرحبا بكم في العالم',
+        words: [
+          { text: 'مرحبا', x: 750, width: 110 },
+          { text: 'بكم', x: 630, width: 95 },
+          { text: 'في', x: 540, width: 65 },
+          { text: 'العالم', x: 390, width: 125 },
+        ],
+      },
+      {
+        name: 'Arabic with harakat',
+        expected: 'مَرْحَباً بِكُمْ',
+        checkRaw: false,
+        words: [
+          { text: 'مَرْحَباً', x: 600, width: 150 },
+          { text: 'بِكُمْ', x: 430, width: 145 },
+        ],
+      },
+      {
+        name: 'Hebrew',
+        expected: 'שלום עולם',
+        words: [
+          { text: 'שלום', x: 600, width: 120 },
+          { text: 'עולם', x: 455, width: 120 },
+        ],
+      },
+      {
+        name: 'Persian',
+        expected: 'سلام دنیا',
+        words: [
+          { text: 'سلام', x: 600, width: 120 },
+          { text: 'دنیا', x: 455, width: 120 },
+        ],
+      },
+    ];
+
+    const pdftotext = getOracleToolPath('pdftotext') as string;
+    const qpdf = getOracleToolPath('qpdf') as string;
+    for (const c of cases) {
+      const pdf = await createLosslessSandwichPdfFromImage(png, rtlLine(c.words));
+      withPdf(pdf, (file) => {
+        const extracted = stripBidiControls(execFileSync(pdftotext, ['-enc', 'UTF-8', file, '-'], { encoding: 'utf8' }))
+          .replace(/\s+/g, ' ')
+          .trim();
+        expect(extracted, c.name).toBe(c.expected);
+        if (c.checkRaw !== false) {
+          const raw = stripBidiControls(execFileSync(pdftotext, ['-raw', '-enc', 'UTF-8', file, '-'], { encoding: 'utf8' }))
+            .replace(/\s+/g, ' ')
+            .trim();
+          expect(raw, `${c.name} (-raw)`).toBe(c.expected);
+        }
+        const check = execFileSync(qpdf, ['--check', file], { encoding: 'utf8' });
+        expect(check).toContain('No syntax or stream encoding errors found');
+      });
+    }
+  });
+
+  it('keeps astral surrogate pairs intact inside an RTL run in toPdfVisualText', () => {
+    const withAstral = 'م\u{1F600}ا';
+    const visual = toPdfVisualText(withAstral, 'rtl');
+    expect([...visual]).toEqual(['ا', '\u{1F600}', 'م']);
+  });
+
+  oracleTest('suppresses spurious ASCII space between tightly adjacent Japanese/Chinese tokens while keeping Korean spaces', ['pdftotext'], async () => {
+    const png = await sharp({ create: { width: 600, height: 160, channels: 3, background: '#ffffff' } }).png().toBuffer();
+    const jpResult: OcrResult = {
+      text: '東京都渋谷区',
+      confidence: 0.95,
+      wordCount: 3,
+      lines: ['東京都渋谷区'],
+      imageWidth: 600,
+      imageHeight: 160,
+      lineBlocks: [
+        {
+          text: '東京都渋谷区',
+          bbox: { x: 20, y: 40, width: 196, height: 32 },
+          words: [
+            { text: '東京', bbox: { x: 20, y: 40, width: 64, height: 32 } },
+            { text: '都', bbox: { x: 86, y: 40, width: 32, height: 32 } },
+            { text: '渋谷区', bbox: { x: 120, y: 40, width: 96, height: 32 } },
+          ],
+        },
+      ],
+    };
+    const placedJp = placeWords(jpResult, 72 / 300, 72 / 300, 160 * (72 / 300));
+    expect(placedJp.map((w) => w.spaceAfter)).toEqual([false, false, false]);
+    const jpPdf = await createLosslessSandwichPdfFromImage(png, jpResult);
+    withPdf(jpPdf, (file) => {
+      const extracted = execFileSync(getOracleToolPath('pdftotext') as string, ['-enc', 'UTF-8', file, '-'], { encoding: 'utf8' }).trim();
+      expect(extracted).toBe('東京都渋谷区');
+    });
+
+    const koResult: OcrResult = {
+      text: '한글 문서',
+      confidence: 0.95,
+      wordCount: 2,
+      lines: ['한글 문서'],
+      imageWidth: 600,
+      imageHeight: 160,
+      lineBlocks: [
+        {
+          text: '한글 문서',
+          bbox: { x: 20, y: 40, width: 132, height: 32 },
+          words: [
+            { text: '한글', bbox: { x: 20, y: 40, width: 64, height: 32 } },
+            { text: '문서', bbox: { x: 88, y: 40, width: 64, height: 32 } },
+          ],
+        },
+      ],
+    };
+    const placedKo = placeWords(koResult, 72 / 300, 72 / 300, 160 * (72 / 300));
+    expect(placedKo.map((w) => w.spaceAfter)).toEqual([true, false]);
+  });
+
+  it('emits an explicit /CIDToGIDMap stream mapping every allocated CID to GID 0', async () => {
+    const png = await blankLetterPage(300);
+    const pdf = await createLosslessSandwichPdfFromImage(
+      png,
+      oneLine([
+        { text: 'Alpha', x: 300, width: 120 },
+        { text: '한글', x: 450, width: 100 },
+      ])
+    );
+    const doc = await PDFDocument.load(pdf);
+    const resources = doc.getPage(0).node.Resources() as PDFDict;
+    const fonts = resources.lookup(PDFName.of('Font'), PDFDict);
+    const type0 = fonts
+      .keys()
+      .map((key) => fonts.lookup(key, PDFDict))
+      .find((dict) => dict.get(PDFName.of('Subtype'))?.toString() === '/Type0') as PDFDict;
+    const cidFont = type0.lookup(PDFName.of('DescendantFonts'), PDFArray).lookup(0, PDFDict);
+    const cidToGid = cidFont.lookup(PDFName.of('CIDToGIDMap')) as PDFRawStream;
+    expect(cidToGid).toBeInstanceOf(PDFRawStream);
+    const decoded = decodePDFRawStream(cidToGid).decode();
+    // 2 bytes per CID (CID 0..N), every entry mapped to GID 0x0000 for the 1-glyph invisible TTF.
+    expect(decoded.length).toBeGreaterThanOrEqual(4);
+    expect(decoded.length % 2).toBe(0);
+    expect(decoded.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it('preserves JPEG DCT encoding when EXIF-rotating a JPEG in generateSearchablePdf', async () => {
+    const exifJpeg = await sharp({ create: { width: 240, height: 120, channels: 3, background: '#f5f5f5' } })
+      .jpeg({ quality: 85 })
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+    const pdf = await generateSearchablePdf(exifJpeg, {
+      text: 'Photo',
+      confidence: 0.9,
+      wordCount: 1,
+      lines: ['Photo'],
+      imageWidth: 120,
+      imageHeight: 240,
+      lineBlocks: [
+        {
+          text: 'Photo',
+          bbox: { x: 10, y: 20, width: 80, height: 24 },
+          words: [{ text: 'Photo', bbox: { x: 10, y: 20, width: 80, height: 24 } }],
+        },
+      ],
+    });
+    const doc = await PDFDocument.load(pdf);
+    const page = doc.getPage(0);
+    const { width, height } = page.getSize();
+    // Orientation 6 swaps 240x120 into upright portrait 120x240.
+    expect(height).toBeGreaterThan(width);
+    const resources = page.node.Resources() as PDFDict;
+    const xobjects = resources.lookup(PDFName.of('XObject'), PDFDict);
+    const imageStream = xobjects.lookup(xobjects.keys()[0]) as PDFRawStream;
+    expect(imageStream.dict.get(PDFName.of('Filter'))?.toString()).toBe('/DCTDecode');
+  });
+
+  oracleTest(
+    'rotates 90, 180, and 270 degree scans upright in searchable PDFs when ocrDetectOrientation is true',
+    ['pdfinfo', 'pdftotext', 'tesseract'],
+    async () => {
+      requireTessdata('eng');
+      requireTessdata('osd');
+      const truth = groundTruth('en_a');
+      const pdftotext = getOracleToolPath('pdftotext') as string;
+      const pdfinfo = getOracleToolPath('pdfinfo') as string;
+      for (const turn of [90, 180, 270] as const) {
+        const expectedRot = (360 - turn) % 360;
+        const rotated = await sharp(fixtureImage('en_a', 'clean300'))
+          .rotate(turn)
+          .png()
+          .withMetadata({ density: 300 })
+          .toBuffer();
+        const ocr = await performOcr(rotated, 'eng', undefined, true);
+        expect(ocr.orientation?.rotationApplied, `turn ${turn}`).toBe(expectedRot);
+        const pdf = await generateSearchablePdf(rotated, ocr, { ocrDetectOrientation: true });
+        withPdf(pdf, (file) => {
+          const info = execFileSync(pdfinfo, [file], { encoding: 'utf8' });
+          expect(info, `pdfinfo turn ${turn}`).toContain(`Page rot:        ${expectedRot}`);
+          const extracted = execFileSync(pdftotext, ['-enc', 'UTF-8', file, '-'], { encoding: 'utf8' });
+          expect(characterErrorRatePercent(truth, extracted), `CER turn ${turn}`).toBeLessThanOrEqual(2);
+        });
+      }
+      await shutdownOcrWorkerPool();
+    },
+    TEST_TIMEOUT_MS
+  );
 });

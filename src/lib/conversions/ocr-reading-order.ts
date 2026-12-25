@@ -24,8 +24,70 @@ interface SpanningBandPair {
   pairs: BlockPair[];
 }
 
+const STRONG_RTL_CHAR =
+  /[\u0590-\u05FF\u0600-\u06FF\u0700-\u074F\u0750-\u077F\u0780-\u07BF\u07C0-\u07FF\u08A0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+const STRONG_LTR_CHAR = /[A-Za-z\u00C0-\u024F\u0400-\u04FF\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/;
+
+function isRtlText(text: string): boolean {
+  let rtl = 0;
+  let ltr = 0;
+  for (const ch of text) {
+    if (STRONG_RTL_CHAR.test(ch)) rtl++;
+    else if (STRONG_LTR_CHAR.test(ch)) ltr++;
+  }
+  return rtl > 0 && rtl >= ltr;
+}
+
+function isRtlDocument(blocks: readonly OcrLineBlock[]): boolean {
+  let rtl = 0;
+  let ltr = 0;
+  for (const block of blocks) {
+    for (const ch of block.text || '') {
+      if (STRONG_RTL_CHAR.test(ch)) rtl++;
+      else if (STRONG_LTR_CHAR.test(ch)) ltr++;
+    }
+  }
+  return rtl > 0 && rtl >= ltr;
+}
+
+function reorderVisualRtlWords(words: OcrWord[]): OcrWord[] {
+  const rtlWords = words.filter((w) => w?.bbox && isRtlText(w.text || ''));
+  if (rtlWords.length < 2) return words;
+  // Already in logical right-to-left order when RTL words step right-to-left.
+  if (rtlWords[0].bbox.x >= rtlWords[rtlWords.length - 1].bbox.x) return words;
+  const descending = [...words].sort((a, b) => b.bbox.x - a.bbox.x);
+  // Keep contiguous embedded LTR runs in left-to-right order inside an RTL line.
+  const ordered: OcrWord[] = [];
+  let i = 0;
+  while (i < descending.length) {
+    if (STRONG_RTL_CHAR.test(descending[i].text || '') || !STRONG_LTR_CHAR.test(descending[i].text || '')) {
+      ordered.push(descending[i]);
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < descending.length && !STRONG_RTL_CHAR.test(descending[i].text || '') && STRONG_LTR_CHAR.test(descending[i].text || '')) {
+      i++;
+    }
+    ordered.push(...descending.slice(start, i).reverse());
+  }
+  return ordered;
+}
+
+function normalizeRtlBlockWords(block: OcrLineBlock): OcrLineBlock {
+  if (!block.words || block.words.length < 2 || !isRtlText(block.text || '')) return block;
+  const reordered = reorderVisualRtlWords(block.words);
+  if (reordered === block.words) return block;
+  const joinedBefore = block.words.map((w) => w.text.trim()).filter(Boolean).join(' ');
+  const text = block.text.trim() === joinedBefore ? reordered.map((w) => w.text.trim()).filter(Boolean).join(' ') : block.text;
+  return { ...block, text, words: reordered };
+}
+
 function explicitRotationAngle(b: OcrLineBlock): number | undefined {
   if (!b?.bbox) return undefined;
+  if (b.angleDegrees !== undefined && Number.isFinite(b.angleDegrees)) {
+    return (b.angleDegrees * Math.PI) / 180;
+  }
   if (b.bbox.rotationRadians !== undefined && Number.isFinite(b.bbox.rotationRadians)) {
     return b.bbox.rotationRadians;
   }
@@ -46,9 +108,12 @@ function estimateBaselineAngle(b: OcrLineBlock): number | undefined {
   const first = b.words[0];
   const last = b.words[b.words.length - 1];
   if (!first?.bbox || !last?.bbox) return undefined;
-  const dx = (last.bbox.x + last.bbox.width / 2) - (first.bbox.x + first.bbox.width / 2);
-  if (Math.abs(dx) < 30) return undefined;
-  const dy = (last.bbox.y + last.bbox.height / 2) - (first.bbox.y + first.bbox.height / 2);
+  const firstX = first.bbox.x + first.bbox.width / 2;
+  const lastX = last.bbox.x + last.bbox.width / 2;
+  const [left, right] = firstX <= lastX ? [first, last] : [last, first];
+  const dx = right.bbox.x + right.bbox.width / 2 - (left.bbox.x + left.bbox.width / 2);
+  if (dx < 30) return undefined;
+  const dy = right.bbox.y + right.bbox.height / 2 - (left.bbox.y + left.bbox.height / 2);
   const angle = Math.atan2(dy, dx);
   return Math.abs(angle) <= Math.PI / 4 ? angle : undefined;
 }
@@ -114,6 +179,7 @@ export function deskewBlock(b: OcrLineBlock, angleRad: number, cx: number, cy: n
 
   return {
     ...b,
+    angleDegrees: 0,
     bbox: {
       ...b.bbox,
       x: dcx - b.bbox.width / 2,
@@ -376,7 +442,8 @@ export function sortTableBlocksReadingOrder(blocks: OcrLineBlock[]): OcrLineBloc
         xClusters.push({ minX: px, maxX: px + pw, midX: px + pw / 2 });
       }
     }
-    xClusters.sort((a, b) => a.midX - b.midX);
+    const isRtl = isRtlDocument(blocks);
+    xClusters.sort((a, b) => (isRtl ? b.midX - a.midX : a.midX - b.midX));
 
     const yClusters: { minY: number; maxY: number; midY: number }[] = [];
     const sortedByY = [...blocks].sort((a, b) => a.bbox.y - b.bbox.y);
@@ -450,7 +517,7 @@ function isFiniteBbox(b: OcrLineBlock): boolean {
   );
 }
 
-function sortStandardPairs(pairsToSort: BlockPair[], hasSkew: boolean): OcrLineBlock[] {
+function sortStandardPairs(pairsToSort: BlockPair[], hasSkew: boolean, isRtl: boolean): OcrLineBlock[] {
   if (pairsToSort.length <= 1) return pairsToSort.map((p) => p.original);
   const sorted = [...pairsToSort].sort((a, b) => a.geo.bbox.y - b.geo.bbox.y);
   const clusters: BlockPair[][] = [];
@@ -469,13 +536,13 @@ function sortStandardPairs(pairsToSort: BlockPair[], hasSkew: boolean): OcrLineB
   }
   const res: OcrLineBlock[] = [];
   for (const cluster of clusters) {
-    cluster.sort((a, b) => a.geo.bbox.x - b.geo.bbox.x);
+    cluster.sort((a, b) => (isRtl ? b.geo.bbox.x - a.geo.bbox.x : a.geo.bbox.x - b.geo.bbox.x));
     res.push(...cluster.map((p) => p.original));
   }
   return res;
 }
 
-function sortIntraColumnPairs(colPairs: BlockPair[], isVerticalMode: boolean, hasSkew: boolean): OcrLineBlock[] {
+function sortIntraColumnPairs(colPairs: BlockPair[], isVerticalMode: boolean, hasSkew: boolean, isRtl: boolean): OcrLineBlock[] {
   if (colPairs.length <= 1) return colPairs.map((p) => p.original);
 
   if (isVerticalMode) {
@@ -505,7 +572,7 @@ function sortIntraColumnPairs(colPairs: BlockPair[], isVerticalMode: boolean, ha
     }
   }
 
-  if (tableGroups.size === 0) return sortStandardPairs(colPairs, hasSkew);
+  if (tableGroups.size === 0) return sortStandardPairs(colPairs, hasSkew, isRtl);
 
   const sections: ColumnSection[] = [];
   for (const tPairs of tableGroups.values()) {
@@ -526,14 +593,14 @@ function sortIntraColumnPairs(colPairs: BlockPair[], isVerticalMode: boolean, ha
         return tMinY >= prev.geo.bbox.y && tMaxY <= curr.geo.bbox.y + curr.geo.bbox.height;
       });
       if (hasInterveningTable || gap > 40) {
-        sections.push({ minY: currentCluster[0].geo.bbox.y, blocks: sortStandardPairs(currentCluster, hasSkew) });
+        sections.push({ minY: currentCluster[0].geo.bbox.y, blocks: sortStandardPairs(currentCluster, hasSkew, isRtl) });
         currentCluster = [curr];
       } else {
         currentCluster.push(curr);
       }
     }
     if (currentCluster.length > 0) {
-      sections.push({ minY: currentCluster[0].geo.bbox.y, blocks: sortStandardPairs(currentCluster, hasSkew) });
+      sections.push({ minY: currentCluster[0].geo.bbox.y, blocks: sortStandardPairs(currentCluster, hasSkew, isRtl) });
     }
   }
 
@@ -685,23 +752,28 @@ export function sortLineBlocksTopological(
   pageWidth?: number,
   _pageHeight?: number
 ): OcrLineBlock[] {
-  if (!blocks || blocks.length <= 1) return blocks ? [...blocks] : [];
+  if (!blocks || blocks.length === 0) return [];
+  if (blocks.length === 1) return [normalizeRtlBlockWords(blocks[0])];
 
   const validBlocks = blocks.filter(isFiniteBbox);
   const invalidBlocks = blocks.filter((b) => !isFiniteBbox(b));
-  if (validBlocks.length <= 1) return [...validBlocks, ...invalidBlocks];
+  if (validBlocks.length <= 1) return [...validBlocks.map(normalizeRtlBlockWords), ...invalidBlocks];
 
   const dominantAngle = extractDominantRotationRadians(validBlocks);
   const hasSkew = Math.abs(dominantAngle) > 0.003 && Math.abs(dominantAngle) <= Math.PI / 4;
   const { cx, cy } = computeBlocksEnvelope(validBlocks);
-  const pairs: BlockPair[] = validBlocks.map((b) => ({
-    original: b,
-    geo: hasSkew ? deskewBlock(b, dominantAngle, cx, cy) : b,
-  }));
+  const pairs: BlockPair[] = validBlocks.map((b) => {
+    const normalized = normalizeRtlBlockWords(b);
+    return {
+      original: normalized,
+      geo: hasSkew ? deskewBlock(normalized, dominantAngle, cx, cy) : normalized,
+    };
+  });
 
   const verticalCount = validBlocks.filter((b) => b.bbox.height > b.bbox.width * 1.3).length;
   const isVerticalMode = verticalCount > validBlocks.length * 0.5;
-  const sortIntra = (items: BlockPair[]): OcrLineBlock[] => sortIntraColumnPairs(items, isVerticalMode, hasSkew);
+  const isRtl = isRtlDocument(validBlocks);
+  const sortIntra = (items: BlockPair[]): OcrLineBlock[] => sortIntraColumnPairs(items, isVerticalMode, hasSkew, isRtl);
 
   const { minX, maxX, docWidth, docHeight } = computePairsEnvelope(pairs, pageWidth);
   if (docWidth <= 0 || docHeight <= 0) return [...sortIntra(pairs), ...invalidBlocks];
@@ -719,7 +791,7 @@ export function sortLineBlocksTopological(
   const { headerPairs, footerPairs, middleSpanningPairs } = classifySpanningPairs(spanningPairs, allColPairs);
 
   const columnCount = gutters.length + 1;
-  const colIndices = isVerticalMode
+  const colIndices = isVerticalMode || isRtl
     ? Array.from({ length: columnCount }, (_, i) => columnCount - 1 - i)
     : Array.from({ length: columnCount }, (_, i) => i);
 

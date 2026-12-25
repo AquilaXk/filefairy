@@ -1,5 +1,5 @@
 import type { DlaLayoutRegion } from './dla-engine';
-import { PDFDocument, PDFFont, PDFPage, StandardFonts, PDFNumber, PDFHexString, PDFName, PDFArray, PDFDict, PDFString, type PDFRef, concatTransformationMatrix, drawObject, popGraphicsState,
+import { PDFContext, PDFDocument, PDFFont, PDFPage, StandardFonts, PDFNumber, PDFHexString, PDFName, PDFArray, PDFDict, PDFRawStream, PDFString, type PDFRef, concatTransformationMatrix, degrees, drawObject, popGraphicsState,
   pushGraphicsState,
 } from 'pdf-lib';
 import { ConversionOptions } from '../types';
@@ -637,6 +637,58 @@ function unusedFontResourceName(doc: PDFDocument, base: string): string {
 }
 
 /**
+ * Explicit /CIDToGIDMap stream for the 1-glyph invisible TrueType font (ISO 32000-1 §9.7.4.2, PDF/A compliance).
+ * Maps every allocated CID (0..cids.size) to GID 0 (.notdef) as 2-byte big-endian entries, materialized at save time.
+ */
+const ExtensibleCidMapStream = PDFRawStream as unknown as new (dict: PDFDict, contents: Uint8Array) => PDFRawStream;
+
+class LazyCidToGidMapStream extends ExtensibleCidMapStream {
+  private cachedSize = -1;
+  private cachedBytes: Uint8Array = new Uint8Array(0);
+
+  constructor(
+    dict: PDFDict,
+    private readonly cids: TextLayerCidMap
+  ) {
+    super(dict, new Uint8Array(0));
+    dict.set(PDFName.of('Filter'), PDFName.of('FlateDecode'));
+    Object.defineProperty(this, 'contents', { get: () => this.render(), set: () => undefined, configurable: true });
+  }
+
+  private render(): Uint8Array {
+    if (this.cachedSize !== this.cids.size) {
+      // Every CID maps to GID 0 (the single glyph in buildMinimalTrueTypeFont, maxp.numGlyphs = 1).
+      const table = new Uint8Array((this.cids.size + 1) * 2);
+      this.cachedBytes = this.dict.context.flateStream(table).getContents();
+      this.cachedSize = this.cids.size;
+    }
+    return this.cachedBytes;
+  }
+
+  override asUint8Array(): Uint8Array {
+    return this.render().slice();
+  }
+
+  override getContents(): Uint8Array {
+    return this.render();
+  }
+
+  override getContentsSize(): number {
+    return this.render().length;
+  }
+
+  override getContentsString(): string {
+    let text = '';
+    for (const byte of this.render()) text += String.fromCodePoint(byte);
+    return text;
+  }
+
+  override clone(context?: PDFContext): PDFRawStream {
+    return PDFRawStream.of(this.dict.clone(context ?? this.dict.context), this.render().slice());
+  }
+}
+
+/**
  * Ensures a Type 0 CIDFont with an embedded TrueType stream (/FontFile2)
  * and a 16-bit /ToUnicode CMap stream into the PDFDocument per ISO 32000-1.
  */
@@ -659,6 +711,8 @@ export function ensureUnicodeFont(doc: PDFDocument): UnicodeFontInfo {
   });
   const cmapStream = new LazyToUnicodeStream(doc.context.obj({}), cids);
   const cmapRef = doc.context.register(cmapStream);
+  const cidToGidStream = new LazyCidToGidMapStream(doc.context.obj({}), cids);
+  const cidToGidRef = doc.context.register(cidToGidStream);
 
   const ttfBuffer = buildMinimalTrueTypeFont();
   const fontStream = doc.context.flateStream(ttfBuffer);
@@ -690,6 +744,7 @@ export function ensureUnicodeFont(doc: PDFDocument): UnicodeFontInfo {
       Supplement: 0,
     },
     FontDescriptor: fontDescRef,
+    CIDToGIDMap: cidToGidRef,
     DW: WIDE_GLYPH_ADVANCE,
     // ISO 32000-1 §9.7.4.3: `c [w1 w2 ...]` lists consecutive CIDs starting at c.
     W: widths,
@@ -932,6 +987,10 @@ export async function createLosslessSandwichPdfFromImage(
   const [scaleX, scaleY] = [pageWidth / (ocrResult.imageWidth || imgWidth), pageHeight / (ocrResult.imageHeight || imgHeight)];
   const placed = injectInvisibleTextLayer(page, ocrResult, scaleX, scaleY);
   if (options.ocrDeskew === true) levelPageToText(page, placed);
+  const rotation = ocrResult.orientation?.rotationApplied ?? 0;
+  if (options.ocrDetectOrientation === true && (rotation === 90 || rotation === 180 || rotation === 270)) {
+    page.setRotation(degrees(rotation));
+  }
 
   const pdfBytes = await doc.save();
   return Buffer.from(pdfBytes);

@@ -4,6 +4,7 @@ import { readConfigVar } from '../config';
 import { availableCpus } from '../workers/available-cpus';
 import { OcrEngineUnavailableError } from '../types';
 import { OCR_SMALL_CROP_MAX_HEIGHT_PX } from './ocr-config';
+import type { OcrGeometry } from './ocr-geometry';
 import { sortLineBlocksTopological, type OcrLineBlock, type OcrResult, type OcrWord } from './ocr-pdf-combiner';
 
 /**
@@ -27,14 +28,17 @@ export const ONNX_OCR_RECOGNIZER_FILE = 'rec.onnx';
 export const ONNX_OCR_DICTIONARY_FILE = 'dict.txt';
 
 /**
- * The line recognizers of the model directory. The detector is shared; Korean keeps the file names the first version used, and the other
- * recognizers (the PP-OCRv5 English and Latin mobile models) sit beside it under their own names.
+ * The line recognizers of the model directory. The detector is shared; Korean keeps the file names the first version used, and the
+ * optional PP-OCRv5 mobile recognizers sit beside it under their canonical RapidOCR/PaddleOCR script names.
  */
-export type OnnxRecognizer = 'kor' | 'eng' | 'latin';
+export type OnnxRecognizer = 'kor' | 'eng' | 'cjk' | 'latin' | 'arabic' | 'eslav';
 export const ONNX_RECOGNIZER_FILES: Readonly<Record<OnnxRecognizer, { model: string; dictionary: string }>> = {
   kor: { model: ONNX_OCR_RECOGNIZER_FILE, dictionary: ONNX_OCR_DICTIONARY_FILE },
   eng: { model: 'rec-eng.onnx', dictionary: 'dict-eng.txt' },
+  cjk: { model: 'rec-cjk.onnx', dictionary: 'dict-cjk.txt' },
   latin: { model: 'rec-latin.onnx', dictionary: 'dict-latin.txt' },
+  arabic: { model: 'rec-arabic.onnx', dictionary: 'dict-arabic.txt' },
+  eslav: { model: 'rec-eslav.onnx', dictionary: 'dict-eslav.txt' },
 };
 
 /** Detector input is scaled so that its short side is at least this (small scans are enlarged) ... */
@@ -235,8 +239,22 @@ export function unclipBox<T extends Omit<RotatedBox, 'score'>>(box: T, ratio: nu
  */
 export const ONNX_LINE_END_MARGIN_SHARE = 0.3;
 
-/** The box with ONNX_LINE_END_MARGIN_SHARE of its height added at both ends of its length (the centre, height, angle and score stay). */
+/** Aspect ratio above which a detected box is treated as vertical and rotated 90 degrees counterclockwise before recognition (PaddleOCR rule). */
+export const ONNX_VERTICAL_BOX_ASPECT_RATIO = 1.5;
+
+/** Turns a tall vertical box (height > 1.5 * width) 90 degrees counterclockwise so its text runs horizontally for the recognizer. */
+function orientCropBox<T extends Omit<RotatedBox, 'score'>>(box: T): T {
+  if (box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO) {
+    return { ...box, width: box.height, height: box.width, angle: box.angle + Math.PI / 2 };
+  }
+  return box;
+}
+
+/** The box with ONNX_LINE_END_MARGIN_SHARE of its cross-axis added at both ends of its length (the centre, angle and score stay). */
 export function widenLineEnds(box: RotatedBox): RotatedBox {
+  if (box.height > box.width * ONNX_VERTICAL_BOX_ASPECT_RATIO) {
+    return { ...box, height: box.height + 2 * ONNX_LINE_END_MARGIN_SHARE * box.width };
+  }
   return { ...box, width: box.width + 2 * ONNX_LINE_END_MARGIN_SHARE * box.height };
 }
 
@@ -359,17 +377,18 @@ export function cropLine(
   imageHeight: number,
   box: Omit<RotatedBox, 'score'>
 ): { data: Float32Array; width: number } {
-  const width = Math.min(RECOGNIZER_MAX_WIDTH, Math.max(RECOGNIZER_MIN_WIDTH, Math.ceil((RECOGNIZER_HEIGHT * box.width) / box.height)));
+  const oriented = orientCropBox(box);
+  const width = Math.min(RECOGNIZER_MAX_WIDTH, Math.max(RECOGNIZER_MIN_WIDTH, Math.ceil((RECOGNIZER_HEIGHT * oriented.width) / oriented.height)));
   const plane = RECOGNIZER_HEIGHT * width;
   const data = new Float32Array(3 * plane);
-  const cos = Math.cos(box.angle);
-  const sin = Math.sin(box.angle);
+  const cos = Math.cos(oriented.angle);
+  const sin = Math.sin(oriented.angle);
   for (let v = 0; v < RECOGNIZER_HEIGHT; v++) {
-    const ly = ((v + 0.5) / RECOGNIZER_HEIGHT - 0.5) * box.height;
+    const ly = ((v + 0.5) / RECOGNIZER_HEIGHT - 0.5) * oriented.height;
     for (let u = 0; u < width; u++) {
-      const lx = ((u + 0.5) / width - 0.5) * box.width;
-      const sx = Math.min(imageWidth - 1, Math.max(0, box.cx + lx * cos - ly * sin - 0.5));
-      const sy = Math.min(imageHeight - 1, Math.max(0, box.cy + lx * sin + ly * cos - 0.5));
+      const lx = ((u + 0.5) / width - 0.5) * oriented.width;
+      const sx = Math.min(imageWidth - 1, Math.max(0, oriented.cx + lx * cos - ly * sin - 0.5));
+      const sy = Math.min(imageHeight - 1, Math.max(0, oriented.cy + lx * sin + ly * cos - 0.5));
       const x0 = Math.floor(sx);
       const y0 = Math.floor(sy);
       const x1 = Math.min(imageWidth - 1, x0 + 1);
@@ -420,23 +439,32 @@ export function decodeCtc(
   return { text: chars.map((c) => c.char).join(''), confidence, chars, steps };
 }
 
-/** Number of ink pixels in each column of a planar strip: a pixel is ink when its grey level is in the darker part of the strip's own range. */
+/** Number of ink pixels in each column of a planar strip, adapting automatically to dark-on-light and light-on-dark polarity. */
 function darkPixelsPerColumn(strip: Float32Array, width: number): number[] {
   const plane = RECOGNIZER_HEIGHT * width;
   const grey = new Float32Array(plane);
   let low = Infinity;
   let high = -Infinity;
+  const sample: number[] = [];
   for (let i = 0; i < plane; i++) {
-    grey[i] = (strip[i] + strip[plane + i] + strip[2 * plane + i]) / 3;
-    if (grey[i] < low) low = grey[i];
-    if (grey[i] > high) high = grey[i];
+    const value = (strip[i] + strip[plane + i] + strip[2 * plane + i]) / 3;
+    grey[i] = value;
+    if (value < low) low = value;
+    if (value > high) high = value;
+    if (i % 7 === 0) sample.push(value);
   }
-  const midpoint = high - GAP_INK_LEVEL * (high - low);
+  sample.sort((a, b) => a - b);
+  const paperMedian = sample[sample.length >> 1] ?? high;
+  const isDarkBackground = paperMedian < (low + high) / 2;
+  const threshold = isDarkBackground ? low + GAP_INK_LEVEL * (high - low) : high - GAP_INK_LEVEL * (high - low);
   const counts: number[] = [];
   for (let x = 0; x < width; x++) {
-    let dark = 0;
-    for (let y = 0; y < RECOGNIZER_HEIGHT; y++) if (grey[y * width + x] < midpoint) dark++;
-    counts.push(dark);
+    let ink = 0;
+    for (let y = 0; y < RECOGNIZER_HEIGHT; y++) {
+      const value = grey[y * width + x];
+      if (isDarkBackground ? value > threshold : value < threshold) ink++;
+    }
+    counts.push(ink);
   }
   return counts;
 }
@@ -580,6 +608,8 @@ function enclosing(points: [number, number][]): { x: number; y: number; width: n
 export function buildLineBlock(box: RotatedBox, line: DecodedLine, imageWidth: number, imageHeight: number, layoutBox: RotatedBox = box): OcrLineBlock | null {
   const spans = wordSpans(line).filter((w) => w.text.length > 0);
   if (spans.length === 0) return null;
+  const orientedBox = orientCropBox(box);
+  const orientedLayout = orientCropBox(layoutBox);
   const clampBox = (b: { x: number; y: number; width: number; height: number }) => {
     const x = Math.max(0, Math.min(imageWidth, b.x));
     const y = Math.max(0, Math.min(imageHeight, b.y));
@@ -590,24 +620,24 @@ export function buildLineBlock(box: RotatedBox, line: DecodedLine, imageWidth: n
     confidence: span.confidence,
     bbox: clampBox(
       enclosing([
-        pointAlong(box, span.start, -0.5),
-        pointAlong(box, span.end, -0.5),
-        pointAlong(box, span.end, 0.5),
-        pointAlong(box, span.start, 0.5),
+        pointAlong(orientedBox, span.start, -0.5),
+        pointAlong(orientedBox, span.end, -0.5),
+        pointAlong(orientedBox, span.end, 0.5),
+        pointAlong(orientedBox, span.start, 0.5),
       ])
     ),
   }));
-  const [x0, y0] = pointAlong(layoutBox, 0, 0.5);
-  const [x1, y1] = pointAlong(layoutBox, 1, 0.5);
+  const [x0, y0] = pointAlong(orientedLayout, 0, 0.5);
+  const [x1, y1] = pointAlong(orientedLayout, 1, 0.5);
   const lineBox = clampBox(enclosing(boxCorners(layoutBox)));
   const block: OcrLineBlock = {
     text: words.map((w) => w.text).join(' '),
     bbox: lineBox,
     words,
     baseline: { x0, y0, x1, y1 },
-    rowHeight: layoutBox.height,
+    rowHeight: orientedLayout.height,
   };
-  const degrees = (layoutBox.angle * 180) / Math.PI;
+  const degrees = (orientedLayout.angle * 180) / Math.PI;
   if (Math.abs(degrees) > 0.05) block.angleDegrees = degrees;
   return block;
 }
@@ -736,11 +766,11 @@ async function recognizerOf(models: LoadedModels, kind: OnnxRecognizer): Promise
   }
 }
 
-async function loadModels(modelDir: string, threads: number, runtime?: OnnxRuntime, recognizer: OnnxRecognizer = 'kor'): Promise<LoadedModels & { recognizer: LoadedRecognizer }> {
+async function loadDetector(modelDir: string, threads: number, runtime?: OnnxRuntime): Promise<LoadedModels> {
   const key = `${modelDir}|${threads}`;
   if (loaded) {
     const current = await loaded;
-    if (current.key === key) return { ...current, recognizer: await recognizerOf(current, recognizer) };
+    if (current.key === key) return current;
     await releaseOnnxOcr();
   }
   const detectorFile = modelFile(modelDir, ONNX_OCR_DETECTOR_FILE);
@@ -759,13 +789,17 @@ async function loadModels(modelDir: string, threads: number, runtime?: OnnxRunti
   })();
   loaded = promise;
   try {
-    const models = await promise;
-    return { ...models, recognizer: await recognizerOf(models, recognizer) };
+    return await promise;
   } catch (err) {
     loaded = null;
     if (err instanceof OcrEngineUnavailableError) throw err;
     throw new OcrEngineUnavailableError(`The ONNX OCR models could not be loaded: ${err instanceof Error ? err.message : String(err)}`);
   }
+}
+
+async function loadModels(modelDir: string, threads: number, runtime?: OnnxRuntime, recognizer: OnnxRecognizer = 'kor'): Promise<LoadedModels & { recognizer: LoadedRecognizer }> {
+  const models = await loadDetector(modelDir, threads, runtime);
+  return { ...models, recognizer: await recognizerOf(models, recognizer) };
 }
 
 /** Releases the sessions; the next call loads them again. */
@@ -782,9 +816,13 @@ export async function releaseOnnxOcr(): Promise<void> {
   }
 }
 
-/** Loads the sessions now (the helper does this before it says it is ready) with the thread count the pages will be read with. */
-export async function warmOnnxOcr(modelDir: string, threads: number, runtime?: OnnxRuntime, recognizer: OnnxRecognizer = 'kor'): Promise<void> {
-  await loadModels(modelDir, threads, runtime, recognizer);
+/**
+ * Loads the detector session now (and an optional recognizer when named) with the thread count pages will run with.
+ * Leaving `recognizer` unset keeps script recognizers lazy-loaded on first request.
+ */
+export async function warmOnnxOcr(modelDir: string, threads: number, runtime?: OnnxRuntime, recognizer?: OnnxRecognizer): Promise<void> {
+  const models = await loadDetector(modelDir, threads, runtime);
+  if (recognizer !== undefined) await recognizerOf(models, recognizer);
 }
 
 /** Whether the engine could run here: the package resolves and the model directory is complete. */
@@ -806,6 +844,8 @@ export interface OnnxPageInput {
   /** Packed RGB, `width * height * 3` bytes. */
   rgb: Uint8Array;
   detector: { width: number; height: number; rgb: Uint8Array };
+  /** Relationship between these pixels and the upright source image (for mapping boxes back after quarterTurn or >16 MP downscale). */
+  geometry?: OcrGeometry;
 }
 
 /** Recognizes a page that `prepareOnnxInput` (ocr-onnx-input.ts) made; this is what the helper process runs. */

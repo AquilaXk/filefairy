@@ -3,8 +3,9 @@ import { recognizeOnnxInput, warmOnnxOcr } from './ocr-onnx';
 import { encodeFrame, FrameReader, validateRunRequest, type OnnxReply, type OnnxRunRequest } from './ocr-onnx-protocol';
 
 /**
- * The ONNX OCR helper process (ocr-onnx-helper.ts starts it): it loads the detector and the recognizer once, says it is ready, and
- * then reads one page at a time, as raw pixels, from its standard input and answers with the page's lines on its standard output.
+ * The ONNX OCR helper process (ocr-onnx-helper.ts starts it): it loads the detector once at boot, lazy-loads each
+ * script recognizer on the first request that asks for it, says it is ready, and then reads one page at a time, as
+ * raw pixels, from its standard input and answers with the page's lines on its standard output.
  * It never sees an encoded image (the host decodes it), opens no network connection, and writes no file; it is started with its own
  * namespaces and limits by the host. It ends when its input closes.
  *

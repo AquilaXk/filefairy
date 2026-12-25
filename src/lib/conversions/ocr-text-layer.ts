@@ -1,3 +1,4 @@
+import bidiFactory from 'bidi-js';
 import {
   PDFNumber,
   PDFHexString,
@@ -41,8 +42,10 @@ export const OCR_MAX_WORDS_PER_PAGE = 50_000;
 export const OCR_MAX_TEXT_LAYER_CHARS_PER_PAGE = 2_000_000;
 
 const PERCENT = 100;
+const MIN_SPACE_SCALING_PERCENT = 10;
 const ASCENT_FRACTION = GLYPHLESS_ASCENT / GLYPH_UNITS_PER_EM;
 const SPACE_CHARACTER = ' ';
+const SPACE_ADVANCE_FRACTION = glyphAdvanceForCodePoint(SPACE_CHARACTER.codePointAt(0) as number) / GLYPH_UNITS_PER_EM;
 const COORDINATE_DECIMALS = 4;
 const MATRIX_DECIMALS = 6;
 const DEGREES_TO_RADIANS = Math.PI / 180;
@@ -53,6 +56,74 @@ const DEGREES_TO_RADIANS = Math.PI / 180;
  */
 const MIN_TILT_SINE = Math.sin(0.25 * DEGREES_TO_RADIANS);
 const MIN_TILT_COS_DOUBLE = 0.1;
+/** Maximum gap (as a share of row height) between adjacent Han/Kana tokens that suppresses a spurious ASCII space. */
+const CJK_TIGHT_GAP_SHARE = 0.25;
+/** Strong right-to-left scripts (Hebrew, Arabic, Syriac, Thaana, N'Ko, presentation forms). */
+const STRONG_RTL_CHAR =
+  /[\u0590-\u05FF\u0600-\u06FF\u0700-\u074F\u0750-\u077F\u0780-\u07BF\u07C0-\u07FF\u08A0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+/** Strong left-to-right letters and syllabaries used to judge dominant line direction. */
+const STRONG_LTR_CHAR = /[A-Za-z\u00C0-\u024F\u0400-\u04FF\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/;
+/** Chinese and Japanese scripts written without inter-word spaces (Hangul is intentionally excluded). */
+const NO_SPACE_CJK_CHAR =
+  /[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF01-\uFF60\u{20000}-\u{2FA1F}]/u;
+
+let cachedBidi: ReturnType<typeof bidiFactory> | null = null;
+function bidi(): ReturnType<typeof bidiFactory> {
+  cachedBidi ??= bidiFactory();
+  return cachedBidi;
+}
+
+/**
+ * Reorders logical Unicode text into left-to-right PDF visual order per UAX #9 and ISO 32000-1 §14.8.2.3.3.
+ * Pure LTR strings return untouched; RTL runs reverse code points while keeping surrogate pairs intact and mirroring brackets.
+ */
+export function toPdfVisualText(text: string, baseDirection: 'ltr' | 'rtl' | 'auto' = 'auto'): string {
+  if (!STRONG_RTL_CHAR.test(text) && baseDirection !== 'rtl') return text;
+  const engine = bidi();
+  const levels = engine.getEmbeddingLevels(text, baseDirection);
+  if (!levels.levels.some((level) => (level & 1) === 1)) return text;
+  const mirrored = engine.getMirroredCharactersMap(text, levels.levels);
+  const indices = engine.getReorderedIndices(text, levels);
+  let visual = '';
+  for (let i = 0; i < indices.length; i++) {
+    const idx = indices[i];
+    const unit = text.charCodeAt(idx);
+    if (unit >= 0xdc00 && unit <= 0xdfff && i + 1 < indices.length && indices[i + 1] === idx - 1) {
+      visual += text.slice(idx - 1, idx + 1);
+      i++;
+      continue;
+    }
+    if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < indices.length && indices[i + 1] === idx + 1) {
+      visual += text.slice(idx, idx + 2);
+      i++;
+      continue;
+    }
+    visual += mirrored.get(idx) ?? text[idx];
+  }
+  return visual;
+}
+
+function isRtlLine(words: readonly OcrWord[]): boolean {
+  let rtl = 0;
+  let ltr = 0;
+  for (const word of words) {
+    for (const ch of word.text) {
+      if (STRONG_RTL_CHAR.test(ch)) rtl++;
+      else if (STRONG_LTR_CHAR.test(ch)) ltr++;
+    }
+  }
+  return rtl > 0 && rtl >= ltr;
+}
+
+function firstChar(text: string): string {
+  const cp = text.codePointAt(0);
+  return cp === undefined ? '' : String.fromCodePoint(cp);
+}
+
+function lastChar(text: string): string {
+  const chars = [...text];
+  return chars.length === 0 ? '' : chars[chars.length - 1];
+}
 
 /**
  * Raised when a result has text but no line or word boxes to place it with. Nothing is invented: an
@@ -83,8 +154,12 @@ export class OcrTextLayerLimitError extends ConversionFailedError {
 /** One word of the layer, in PDF user space (points, y up). */
 export interface PlacedWord {
   text: string;
+  /** Left-to-right PDF visual glyph order when BiDi reordering changed `text` (RTL scripts). */
+  visualText?: string;
   /** Whether a space follows, so that copied text keeps the words apart. */
   spaceAfter: boolean;
+  /** Horizontal scaling (Tz) in percent for the separately emitted trailing space. */
+  spaceHorizontalScaling?: number;
   /** The word's origin on its baseline. */
   x: number;
   y: number;
@@ -136,6 +211,8 @@ interface WordFrame {
   /** Origin of the word on its baseline, in the page as scanned (pixels, y down). */
   originX: number;
   originY: number;
+  /** Coordinate of the word's start along the baseline vector `d`, in pixels. */
+  uStart: number;
   /** Length of the word's box along the baseline, and the height of the text row, in pixels. */
   along: number;
   across: number;
@@ -179,6 +256,7 @@ function frameOf(word: OcrWord, block: OcrLineBlock, d: Vector, n: Vector): Word
     return {
       originX: reference.x + uMin * d.x,
       originY: reference.y + uMin * d.y,
+      uStart: uMin,
       along: uMax - uMin,
       across: block.rowHeight && block.rowHeight > 0 ? block.rowHeight : boxHeight,
     };
@@ -187,6 +265,7 @@ function frameOf(word: OcrWord, block: OcrLineBlock, d: Vector, n: Vector): Word
   return {
     originX: reference.x + uMin * d.x + v * n.x,
     originY: reference.y + uMin * d.y + v * n.y,
+    uStart: uMin,
     along: uMax - uMin,
     across: boxHeight,
   };
@@ -216,6 +295,37 @@ function assertWithinLimits(words: number, characters: number): void {
       `The page has more than ${OCR_MAX_TEXT_LAYER_CHARS_PER_PAGE} characters; no text layer is written.`
     );
   }
+}
+
+function gapAlongBaseline(current: WordFrame, next: WordFrame, d: Vector): number {
+  const dx = next.originX - current.originX;
+  const dy = next.originY - current.originY;
+  return dx * d.x + dy * d.y - current.along;
+}
+
+function shouldEmitSpaceAfter(
+  currentText: string,
+  nextText: string,
+  gapPx: number,
+  rowHeightPx: number,
+  rtlLine: boolean
+): boolean {
+  // On RTL lines words step right-to-left, so a trailing space after the visual word lands on the wrong edge.
+  if (rtlLine) return false;
+  if (
+    NO_SPACE_CJK_CHAR.test(lastChar(currentText)) &&
+    NO_SPACE_CJK_CHAR.test(firstChar(nextText)) &&
+    gapPx < CJK_TIGHT_GAP_SHARE * rowHeightPx
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function spaceScalingForGap(gapPts: number, fontSize: number): number {
+  const nominalSpace = SPACE_ADVANCE_FRACTION * fontSize;
+  if (!(nominalSpace > 0) || !(gapPts > 0)) return PERCENT;
+  return Math.min(PERCENT, Math.max(MIN_SPACE_SCALING_PERCENT, (gapPts / nominalSpace) * PERCENT));
 }
 
 /**
@@ -251,16 +361,38 @@ export function placeWords(
     const d = lineDirection(block);
     const n: Vector = { x: -d.y, y: d.x };
     const angle = -Math.atan2(d.y * scaleY, d.x * scaleX);
-    words.forEach((word, index) => {
-      const text = word.text.trim();
+    const rtlLine = isRtlLine(words);
+    const baseDir = rtlLine ? 'rtl' : 'auto';
+    const trimmedTexts = words.map((word) => word.text.trim());
+    const frames = words.map((word) => frameOf(word, block, d, n));
+    for (let index = 0; index < words.length; index++) {
+      const text = trimmedTexts[index];
       characters += text.length + 1;
       assertWithinLimits(placed.length + 1, characters);
-      const frame = frameOf(word, block, d, n);
+      const frame = frames[index];
       const fontSize = frame.across * scaleY;
       const advance = (advanceUnits(text) / GLYPH_UNITS_PER_EM) * fontSize;
+      const visual = toPdfVisualText(text, baseDir);
+      let spaceAfter = false;
+      let spaceHorizontalScaling: number | undefined;
+      if (index < words.length - 1) {
+        const gapPx = gapAlongBaseline(frame, frames[index + 1], d);
+        spaceAfter = shouldEmitSpaceAfter(
+          text,
+          trimmedTexts[index + 1],
+          gapPx,
+          Math.max(frame.across, frames[index + 1].across),
+          rtlLine
+        );
+        if (spaceAfter) {
+          spaceHorizontalScaling = spaceScalingForGap(gapPx * scaleX, fontSize);
+        }
+      }
       placed.push({
         text,
-        spaceAfter: index < words.length - 1,
+        ...(visual !== text ? { visualText: visual } : {}),
+        spaceAfter,
+        ...(spaceHorizontalScaling !== undefined ? { spaceHorizontalScaling } : {}),
         x: originX + frame.originX * scaleX,
         y: pageHeight - frame.originY * scaleY,
         angle,
@@ -268,7 +400,7 @@ export function placeWords(
         // Exactly as wide as the box; a word with no advance (combining marks only) has nothing to scale.
         horizontalScaling: advance > 0 ? ((frame.along * scaleX) / advance) * PERCENT : PERCENT,
       });
-    });
+    }
   }
   return placed;
 }
@@ -289,6 +421,7 @@ export function writeTextLayer(
     if (!(word.fontSize > 0) || !Number.isFinite(word.fontSize)) continue;
     const cos = Math.cos(word.angle);
     const sin = Math.sin(word.angle);
+    const shown = word.visualText ?? word.text;
     operators.push(
       beginText(),
       setFontAndSize(font.fontName, Number(word.fontSize.toFixed(COORDINATE_DECIMALS))),
@@ -301,11 +434,17 @@ export function writeTextLayer(
         Number(word.x.toFixed(COORDINATE_DECIMALS)),
         Number(word.y.toFixed(COORDINATE_DECIMALS))
       ),
-      PDFOperator.of(PDFOperatorNames.ShowText, [
-        PDFHexString.of(font.encodeText(word.spaceAfter ? `${word.text}${SPACE_CHARACTER}` : word.text)),
-      ]),
-      endText()
+      PDFOperator.of(PDFOperatorNames.ShowText, [PDFHexString.of(font.encodeText(shown))])
     );
+    if (word.spaceAfter) {
+      operators.push(
+        PDFOperator.of(PDFOperatorNames.SetTextHorizontalScaling, [
+          fixed(word.spaceHorizontalScaling ?? PERCENT, COORDINATE_DECIMALS),
+        ]),
+        PDFOperator.of(PDFOperatorNames.ShowText, [PDFHexString.of(font.encodeText(SPACE_CHARACTER))])
+      );
+    }
+    operators.push(endText());
   }
   operators.push(popGraphicsState());
   page.pushOperators(...operators);

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import sharp from 'sharp';
 import {
   checkedResult,
   onnxHelperPlan,
@@ -13,6 +14,7 @@ import {
   ONNX_MAX_HELPER_THREADS,
   ONNX_OCR_SWITCH_ENV,
   ONNX_OCR_THREADS_ENV,
+  recognizePageWithOnnxHelper,
 } from '../src/lib/conversions/ocr-onnx-helper';
 import { ONNX_OCR_MODEL_DIR_ENV, type OnnxPageInput } from '../src/lib/conversions/ocr-onnx';
 import {
@@ -23,7 +25,12 @@ import {
   validateRunRequest,
   type OnnxRunRequest,
 } from '../src/lib/conversions/ocr-onnx-protocol';
-import { koreanOnnxLanguages, onnxSecondReadingRecognizer } from '../src/lib/conversions/ocr-onnx-route';
+import {
+  koreanOnnxLanguages,
+  onnxPrimaryRecognizer,
+  onnxRecognizerRecoverSpaces,
+  onnxSecondReadingRecognizer,
+} from '../src/lib/conversions/ocr-onnx-route';
 
 const FAKE_CHILD = path.join(__dirname, 'helpers', 'fake-onnx-child.cjs');
 const entryFor = (mode: string) => ({ binary: process.execPath, args: [FAKE_CHILD, `--mode=${mode}`] });
@@ -144,6 +151,20 @@ describe('where the ONNX engine is used', () => {
     expect(koreanOnnxLanguages(['kor', 'deu'])).toBe(false);
     expect(onnxSecondReadingRecognizer(['deu'])).toBeNull();
     expect(onnxSecondReadingRecognizer(['eng', 'deu'])).toBeNull();
+    expect(onnxPrimaryRecognizer(['kor'])).toBe('kor');
+    expect(onnxPrimaryRecognizer(['kor', 'eng'])).toBe('kor');
+    expect(onnxPrimaryRecognizer(['chi_sim'])).toBe('cjk');
+    expect(onnxPrimaryRecognizer(['jpn', 'eng'])).toBe('cjk');
+    expect(onnxPrimaryRecognizer(['deu'])).toBe('latin');
+    expect(onnxPrimaryRecognizer(['vie', 'eng'])).toBe('latin');
+    expect(onnxPrimaryRecognizer(['ara'])).toBe('arabic');
+    expect(onnxPrimaryRecognizer(['fas'])).toBe('arabic');
+    expect(onnxPrimaryRecognizer(['rus'])).toBe('eslav');
+    expect(onnxPrimaryRecognizer(['ukr'])).toBe('eslav');
+    expect(onnxPrimaryRecognizer(['eng'])).toBeNull();
+    expect(onnxPrimaryRecognizer(['kor', 'jpn'])).toBeNull();
+    expect(onnxRecognizerRecoverSpaces('cjk')).toBe(false);
+    expect(onnxRecognizerRecoverSpaces('kor')).toBe(true);
   });
 
   it('asks for the files of the recognizer it needs: English is missing where Korean is present', () => {
@@ -312,6 +333,63 @@ describe('the helper pool, with a stand-in helper program', () => {
     controller.abort(new Error('already over'));
     await expect(pool.read(page(), { language: 'kor', signal: controller.signal })).rejects.toThrow('already over');
     expect(pool.size).toBe(0);
+  });
+
+  it('does not reset busy while child is still booting on abort and awaits whenReady for the next caller', async () => {
+    const pool = makePool('slow-boot');
+    const controller = new AbortController();
+    const first = pool.read(page(), { language: 'kor', signal: controller.signal });
+    await vi.waitFor(() => expect(pool.size).toBe(1));
+    const [helper] = (pool as unknown as { helpers: Set<{ busy: boolean; isReady: boolean; idleTimer: unknown }> }).helpers;
+    controller.abort(new Error('boot aborted'));
+    await expect(first).rejects.toThrow('boot aborted');
+    // Still booting: busy stays true so no caller can hand out an unready child without awaiting whenReady().
+    expect(helper.isReady).toBe(false);
+    expect(helper.busy).toBe(true);
+    // Next caller claims the booting helper, awaits whenReady(), and succeeds without spawning a second child.
+    const next = await pool.read(page(), { language: 'kor' });
+    expect(next.text).toMatch(/^p[0-9a-f]+n1$/);
+    expect(pool.size).toBe(1);
+    expect(helper.isReady).toBe(true);
+  });
+
+  it('does not arm the idle timer while a freshly ready helper is still busy', async () => {
+    const pool = makePool('hang', { pageTimeoutMs: 10_000 });
+    const reading = pool.read(page(), { language: 'kor' });
+    await vi.waitFor(() => expect(pool.size).toBe(1));
+    const [helper] = (pool as unknown as { helpers: Set<{ busy: boolean; isReady: boolean; idleTimer: unknown; waiting: unknown }> }).helpers;
+    await vi.waitFor(() => expect(helper.waiting).not.toBeNull(), { timeout: 10_000 });
+    expect(helper.isReady).toBe(true);
+    expect(helper.busy).toBe(true);
+    expect(helper.idleTimer).toBeNull();
+    pool.shutdown();
+    await expect(reading).rejects.toThrow(/stopped/);
+  });
+
+  it('maps helper boxes and dimensions back to source pixels for quarterTurn and maxPixels downscale', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-onnx-helper-map-'));
+    const savedDir = process.env[ONNX_OCR_MODEL_DIR_ENV];
+    const savedSwitch = process.env[ONNX_OCR_SWITCH_ENV];
+    try {
+      for (const name of ['det.onnx', 'rec.onnx', 'dict.txt']) fs.writeFileSync(path.join(dir, name), 'x');
+      process.env[ONNX_OCR_MODEL_DIR_ENV] = dir;
+      delete process.env[ONNX_OCR_SWITCH_ENV];
+      const pool = makePool('ok', { modelDir: dir });
+      // Source 120x60 -> quarterTurn 90 -> oriented 60x120 -> maxPixels 1800 -> 30x60.
+      const img = await sharp({ create: { width: 120, height: 60, channels: 3, background: '#fff' } }).png().toBuffer();
+      const res = await recognizePageWithOnnxHelper(img, { language: 'kor', quarterTurn: 90, maxPixels: 1800 }, pool);
+      expect(res.imageWidth).toBe(120);
+      expect(res.imageHeight).toBe(60);
+      const line = res.lineBlocks![0];
+      expect(line.bbox).toEqual({ x: 0, y: 0, width: 120, height: 60 });
+      expect(line.angleDegrees).toBeCloseTo(-90, 0);
+    } finally {
+      if (savedDir === undefined) delete process.env[ONNX_OCR_MODEL_DIR_ENV];
+      else process.env[ONNX_OCR_MODEL_DIR_ENV] = savedDir;
+      if (savedSwitch === undefined) delete process.env[ONNX_OCR_SWITCH_ENV];
+      else process.env[ONNX_OCR_SWITCH_ENV] = savedSwitch;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('says the engine is unavailable when the helper does not boot, and does not try again at once', async () => {

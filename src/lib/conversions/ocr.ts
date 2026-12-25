@@ -82,15 +82,17 @@ import {
   OnnxOcrFailedError,
   OnnxOcrUnavailableError,
   onnxEnglishSecondReadingOn,
+  onnxOcrUnavailableReason,
   recognizePageWithOnnxHelper,
   shutdownOnnxOcrHelpers,
 } from './ocr-onnx-helper';
 import type { OnnxRecognizer } from './ocr-onnx';
 import {
   chainEngineFallbacks,
-  koreanOnnxLanguages,
   OCR_DOCUMENT_ONNX_SWITCH_PAGES,
   ONNX_PRODUCT_DETECTOR_MAX_SIDE,
+  onnxPrimaryRecognizer,
+  onnxRecognizerRecoverSpaces,
   onnxSecondReadingRecognizer,
   sayOnnxFallbackOnce,
   shouldSwitchDocumentToOnnx,
@@ -482,6 +484,68 @@ async function detectPageOrientation(
   }
 }
 
+interface AttemptOnnxPlan {
+  primary: OnnxRecognizer | null;
+  switchedEnglish: boolean;
+  second: OnnxRecognizer | null;
+}
+
+function resolveAttemptOnnxPlan(
+  tesseractLang: string,
+  enginePath: OcrEnginePath | undefined,
+  preferOnnx: boolean | undefined,
+  failedRecognizers: ReadonlySet<OnnxRecognizer>
+): AttemptOnnxPlan {
+  const langs = tesseractLang.split('+').filter(Boolean);
+  const primaryCandidate = onnxPrimaryRecognizer(langs);
+  const secondCandidate = onnxSecondReadingRecognizer(langs);
+  const switchedEnglish =
+    enginePath === undefined &&
+    preferOnnx === true &&
+    secondCandidate !== null &&
+    onnxEnglishSecondReadingOn();
+  const second =
+    enginePath === undefined &&
+    secondCandidate !== null &&
+    onnxEnglishSecondReadingOn()
+      ? secondCandidate
+      : null;
+
+  let primary: OnnxRecognizer | null = null;
+  if (enginePath === 'onnx') {
+    primary = primaryCandidate ?? secondCandidate ?? 'kor';
+  } else if (switchedEnglish) {
+    primary = secondCandidate;
+  } else if (enginePath === undefined && primaryCandidate !== null) {
+    // Korean always enters the ONNX path (recording fallback if unavailable); optional script models run when installed.
+    if (primaryCandidate === 'kor' || onnxOcrUnavailableReason(undefined, primaryCandidate) === null) {
+      primary = primaryCandidate;
+    }
+  }
+  if (primary !== null && failedRecognizers.has(primary)) {
+    primary = null;
+  }
+  return { primary, switchedEnglish, second };
+}
+
+function resolveScriptSwitch(
+  requested: { auto: boolean },
+  requestedLanguage: string,
+  orientation: OcrOrientation
+): { switchTo: string | null; scriptData: LanguageData | undefined } {
+  const scriptLanguage = requested.auto ? languageForScript(orientation) : null;
+  if (scriptLanguage === null || scriptLanguage === requestedLanguage) {
+    return { switchTo: null, scriptData: undefined };
+  }
+  const scriptData = locateLanguageData(scriptLanguage);
+  if (scriptData) return { switchTo: scriptLanguage, scriptData };
+  const onnxRec = onnxPrimaryRecognizer([scriptLanguage]);
+  if (onnxRec !== null && onnxOcrUnavailableReason(undefined, onnxRec) === null) {
+    return { switchTo: scriptLanguage, scriptData: undefined };
+  }
+  return { switchTo: null, scriptData: undefined };
+}
+
 /**
  * Recognizes one page and returns the engine's raw scores. `performOcr` calibrates them, and the
  * calibration tables are fitted on this output, so it is exported.
@@ -506,6 +570,7 @@ export async function recognizePage(
   const imageDpi = resolveImageDpi(imageBuffer);
   let onnxFallback: OcrEngineFallback | undefined;
   let onnxDeclined = false;
+  const failedRecognizers = new Set<OnnxRecognizer>();
   const fallbackOf = (tesseract: OcrEngineFallback | undefined): { engineFallback?: OcrEngineFallback } => {
     const chained = chainEngineFallbacks(onnxFallback, tesseract);
     return chained ? { engineFallback: chained } : {};
@@ -522,16 +587,11 @@ export async function recognizePage(
     };
   };
 
-  // The ONNX engine reads Korean (and the Latin text beside it); a page whose script was found to be another one goes to Tesseract.
-  const onnxRecognizer: OnnxRecognizer = onnxSecondReadingRecognizer(requested.traineddata) ?? 'kor';
-  const switchedEnglish = enginePath === undefined && preferOnnx === true && onnxSecondReadingRecognizer(requested.traineddata) !== null && onnxEnglishSecondReadingOn();
-  let onnxWanted = enginePath === 'onnx' || (enginePath === undefined && koreanOnnxLanguages(requested.traineddata)) || switchedEnglish;
-  // English alone is read by Tesseract and, when that reading is poor, a second time by the ONNX engine (see recognizeAttempt).
-  const secondReading = enginePath === undefined && onnxSecondReadingRecognizer(requested.traineddata) !== null && onnxEnglishSecondReadingOn();
   const attempt = async (quarterTurn: OcrQuarterTurn, tesseractLang: string, languageData: () => LanguageData): Promise<RecognizedPage> => {
-    if (onnxWanted && tesseractLang === requestedLanguage) {
+    const plan = resolveAttemptOnnxPlan(tesseractLang, enginePath, preferOnnx, failedRecognizers);
+    if (plan.primary !== null) {
       try {
-        const read = await recognizeOnnxAttempt(imageBuffer, requestedLanguage, onnxRecognizer, quarterTurn, signal);
+        const read = await recognizeOnnxAttempt(imageBuffer, tesseractLang, plan.primary, quarterTurn, signal);
         // A label or a cropped line in which the engine found no text (a bitmap font, a few pixels of text) is read by Tesseract, which has
         // a mode for it; a blank page of any other size is left empty.
         const emptyCrop = (read.result.lineBlocks ?? []).length === 0 && (read.result.imageHeight ?? Infinity) <= OCR_SMALL_CROP_MAX_HEIGHT_PX;
@@ -540,8 +600,8 @@ export async function recognizePage(
         rethrowSandboxUnavailable(err);
         if (enginePath === 'onnx' || signal?.aborted || !(err instanceof OnnxOcrUnavailableError || err instanceof OnnxOcrFailedError)) throw err;
         // The page is still read by Tesseract; a document switch records no fallback and skips a redundant second reading on the same page.
-        onnxWanted = false;
-        if (switchedEnglish) {
+        failedRecognizers.add(plan.primary);
+        if (plan.switchedEnglish) {
           onnxDeclined = true;
         } else {
           onnxFallback = { from: 'onnx', to: 'wasm', reason: `onnx-${err.reason}` };
@@ -549,18 +609,32 @@ export async function recognizePage(
         sayOnnxFallbackOnce(err);
       }
     }
+    const secondRecognizer = plan.second;
     const onnxSecondReading =
-      secondReading && !onnxDeclined && tesseractLang === requestedLanguage
+      secondRecognizer !== null && !onnxDeclined
         ? async (): Promise<RecognizedPage | null> => {
             // A page without ink (a blank page) holds no text for the detector either: starting the engine would only cost its load. The
             // check decodes the page, so it runs after the gate: a document that has no second reading to spare does not pay it for each page.
             const read = async (): Promise<RecognizedPage | null> =>
-              (await imageHasInk(imageBuffer)) ? recognizeOnnxAttempt(imageBuffer, requestedLanguage, onnxRecognizer, quarterTurn, signal) : null;
+              (await imageHasInk(imageBuffer)) ? recognizeOnnxAttempt(imageBuffer, tesseractLang, secondRecognizer, quarterTurn, signal) : null;
             return rescue ? rescue.run(read) : read();
           }
         : undefined;
     return recognizeAttempt({ imageBuffer, steps, quarterTurn, tesseractLang, languageData: languageData(), enginePath: enginePath === 'onnx' ? undefined : enginePath, language, parallelBands, onnxSecondReading, signal, precheckedHeader });
   };
+
+  // Explicit orientation detection runs upfront so 90/270-degree scans are rotated before recognition even if Tesseract reads sideways text.
+  if (detectOrientation === true) {
+    signal?.throwIfAborted();
+    const detection = await detectPageOrientation(imageBuffer, true, signal);
+    signal?.throwIfAborted();
+    const { switchTo, scriptData } = resolveScriptSwitch(requested, requestedLanguage, detection.orientation);
+    const targetLang = switchTo ?? requestedLanguage;
+    const targetData = switchTo === null ? requestedData : () => scriptData ?? locateLanguagesData(switchTo, [switchTo]);
+    const read = await attempt(detection.quarterTurn, targetLang, targetData);
+    return finish(read, switchTo === null ? detection.orientation : { ...detection.orientation, languageFromScript: switchTo });
+  }
+
   const first = await attempt(0, requestedLanguage, requestedData);
   if (detectOrientation === false) return finish(first, { status: 'disabled', rotationApplied: 0 });
   if (!looksMisread(first.result)) return finish(first, { status: 'not-needed', rotationApplied: 0 });
@@ -596,16 +670,14 @@ async function tryOrientationRetry(params: {
   signal?.throwIfAborted();
   const detection = await detectPageOrientation(imageBuffer, detectOrientation === true, signal);
   signal?.throwIfAborted();
-  const scriptLanguage = requested.auto ? languageForScript(detection.orientation) : null;
-  const scriptData = scriptLanguage === null ? undefined : locateLanguageData(scriptLanguage);
-  const switchTo = scriptLanguage !== null && scriptData && scriptLanguage !== requestedLanguage ? scriptLanguage : null;
+  const { switchTo, scriptData } = resolveScriptSwitch(requested, requestedLanguage, detection.orientation);
   if (detection.quarterTurn === 0 && switchTo === null) return finish(first, detection.orientation);
   let second: RecognizedPage;
   try {
     second = await attempt(
       detection.quarterTurn,
       switchTo ?? requestedLanguage,
-      switchTo === null ? requestedData : () => scriptData as LanguageData
+      switchTo === null ? requestedData : () => scriptData ?? locateLanguagesData(switchTo, [switchTo])
     );
   } catch (err) {
     rethrowSandboxUnavailable(err);
@@ -629,6 +701,7 @@ async function recognizeOnnxAttempt(imageBuffer: Buffer, language: string, recog
     language,
     recognizer,
     quarterTurn,
+    recoverSpaces: onnxRecognizerRecoverSpaces(recognizer),
     detectorMaxSide: ONNX_PRODUCT_DETECTOR_MAX_SIDE,
     signal,
   });
@@ -1047,17 +1120,25 @@ export async function generateSearchablePdf(
 /** EXIF orientation value for pixels that are already stored upright. */
 const EXIF_ORIENTATION_UPRIGHT = 1;
 
+/** JPEG quality used when re-encoding an EXIF-rotated JPEG upright for PDF embedding. */
+const UPRIGHT_JPEG_QUALITY = 92;
+
 /**
  * PDF image embedding ignores EXIF orientation, while OCR coordinates refer to the displayed
- * image. A rotated photo is re-encoded upright so the page and its text layer line up.
+ * image. A rotated photo is re-encoded upright so the page and its text layer line up, keeping
+ * JPEG inputs as JPEG instead of inflating them to PNG.
  */
 async function uprightImage(imageBuffer: Buffer): Promise<Buffer> {
   await assertEncodedImageWithinLimit(imageBuffer);
-  const { orientation } = await sharp(imageBuffer).metadata();
+  const { orientation, format } = await sharp(imageBuffer).metadata();
   if (!orientation || orientation === EXIF_ORIENTATION_UPRIGHT) {
     return imageBuffer;
   }
-  return openLimitedSharp(imageBuffer).rotate().png().toBuffer();
+  const rotated = openLimitedSharp(imageBuffer).rotate();
+  if (format === 'jpeg') {
+    return rotated.jpeg({ quality: UPRIGHT_JPEG_QUALITY }).toBuffer();
+  }
+  return rotated.png().toBuffer();
 }
 
 /**

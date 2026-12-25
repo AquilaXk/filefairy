@@ -16,6 +16,7 @@ import { availableCpus, availableMemoryBytes } from '../workers/available-cpus';
 import { olderThanSource } from '../workers/compiled-worker';
 import { Semaphore } from '../workers/semaphore';
 import { prepareOnnxInput, type OnnxPrepareOptions } from './ocr-onnx-input';
+import { mapOcrResultToSource } from './ocr-geometry';
 import {
   ONNX_OCR_DETECTOR_FILE,
   ONNX_OCR_MODEL_DIR_ENV,
@@ -431,6 +432,7 @@ class OnnxHelper {
   pages = 0;
   ended = false;
   busy = false;
+  claimed = false;
   private bootWaiters: Array<(ready: boolean) => void> = [];
   private ready = false;
   onEnd: () => void = () => undefined;
@@ -483,6 +485,10 @@ class OnnxHelper {
     return this.process.pid;
   }
 
+  get isReady(): boolean {
+    return this.ready;
+  }
+
   /** The first bytes the helper wrote to its standard error, as one printable line. */
   get stderrText(): string {
     return boundedText(this.stderr.toString('utf8'));
@@ -507,6 +513,7 @@ class OnnxHelper {
   whenReady(signal?: AbortSignal): Promise<boolean> {
     if (this.ready) return Promise.resolve(true);
     if (this.ended) return Promise.resolve(false);
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('The operation was aborted'));
     return new Promise<boolean>((resolve, reject) => {
       const onAbort = (): void => reject(signal?.reason ?? new Error('The operation was aborted'));
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -540,7 +547,13 @@ class OnnxHelper {
         const waiters = this.bootWaiters;
         this.bootWaiters = [];
         for (const wake of waiters) wake(true);
-        this.armIdle();
+        if (!this.claimed) {
+          this.busy = false;
+          this.armIdle();
+          this.unref();
+        } else if (!this.busy) {
+          this.armIdle();
+        }
       } else if (this.waiting && header.id === this.waiting.id) {
         const waiting = this.waiting;
         this.waiting = null;
@@ -593,6 +606,7 @@ class OnnxHelper {
       this.memoryTimer = null;
       this.waiting = null;
       this.busy = false;
+      this.claimed = false;
       this.pages++;
       if (!this.ended) {
         this.armIdle();
@@ -676,32 +690,17 @@ export class OnnxOcrPool {
     return this.options.modelDir ?? onnxOcrModelDirectory();
   }
 
-  private async acquire(signal?: AbortSignal): Promise<OnnxHelper> {
-    if (this.closed) throw new Error(POOL_STOPPED);
-    const maxPages = this.options.maxPagesPerHelper ?? ONNX_HELPER_MAX_PAGES;
-    for (const helper of this.helpers) {
-      if (!helper.busy && !helper.ended && helper.pages >= maxPages) helper.stop();
-    }
-    // The helper is reserved before anything is awaited, so that a page that arrives while this one waits cannot be given the same helper.
-    for (const helper of this.helpers) {
-      if (helper.busy || helper.ended) continue;
-      helper.busy = true;
-      return helper;
-    }
-    if (Date.now() < this.retryAfter) throw new OnnxOcrUnavailableError('helper-not-starting', 'The ONNX OCR helper did not start a moment ago; it is not tried again yet.');
-    const entry = this.options.entry ?? resolveChildEntry();
-    if (!entry) throw new OnnxOcrUnavailableError('helper-missing', `The ONNX OCR helper (${CHILD_FILE}.js) is not built.`);
-    // resolveSandboxedCommand throws SandboxUnavailableError on a host that cannot confine the helper: not caught, the request is refused.
-    const helper = new OnnxHelper(entry, this.modelDir(), this.plan.threads);
-    helper.busy = true;
-    this.helpers.add(helper);
-    helper.onEnd = () => this.helpers.delete(helper);
+  private async waitForReadyHelper(helper: OnnxHelper, signal?: AbortSignal): Promise<OnnxHelper> {
     let ready: boolean;
     try {
       ready = await helper.whenReady(signal);
     } catch (error) {
-      // The job was aborted while the helper was starting: the page is not read, and the helper goes on to boot for the next one.
-      helper.busy = false;
+      // The job was aborted while the helper was starting: release our claim while keeping `busy` set until boot completes
+      // so the helper can never be handed out without awaiting `whenReady()`.
+      helper.claimed = false;
+      if (helper.isReady && !helper.ended) {
+        helper.busy = false;
+      }
       throw error;
     }
     if (this.closed) throw new Error(POOL_STOPPED);
@@ -714,6 +713,38 @@ export class OnnxOcrPool {
       );
     }
     return helper;
+  }
+
+  private async acquire(signal?: AbortSignal): Promise<OnnxHelper> {
+    if (this.closed) throw new Error(POOL_STOPPED);
+    const maxPages = this.options.maxPagesPerHelper ?? ONNX_HELPER_MAX_PAGES;
+    for (const helper of this.helpers) {
+      if (!helper.busy && !helper.ended && helper.pages >= maxPages) helper.stop();
+    }
+    // Reserve a ready idle helper before awaiting anything so concurrent pages never share one process.
+    for (const helper of this.helpers) {
+      if (helper.busy || helper.ended || !helper.isReady) continue;
+      helper.busy = true;
+      helper.claimed = true;
+      return helper;
+    }
+    // Reuse a booting helper whose original caller aborted, always awaiting `whenReady()` before handing it out.
+    for (const helper of this.helpers) {
+      if (helper.ended || helper.isReady || helper.claimed) continue;
+      helper.claimed = true;
+      helper.busy = true;
+      return this.waitForReadyHelper(helper, signal);
+    }
+    if (Date.now() < this.retryAfter) throw new OnnxOcrUnavailableError('helper-not-starting', 'The ONNX OCR helper did not start a moment ago; it is not tried again yet.');
+    const entry = this.options.entry ?? resolveChildEntry();
+    if (!entry) throw new OnnxOcrUnavailableError('helper-missing', `The ONNX OCR helper (${CHILD_FILE}.js) is not built.`);
+    // resolveSandboxedCommand throws SandboxUnavailableError on a host that cannot confine the helper: not caught, the request is refused.
+    const helper = new OnnxHelper(entry, this.modelDir(), this.plan.threads);
+    helper.busy = true;
+    helper.claimed = true;
+    this.helpers.add(helper);
+    helper.onEnd = () => this.helpers.delete(helper);
+    return this.waitForReadyHelper(helper, signal);
   }
 
   /** Reads one prepared page with the next free helper. */
@@ -846,5 +877,6 @@ export async function recognizePageWithOnnxHelper(imageBuffer: Buffer, options: 
   if (unavailable) throw new OnnxOcrUnavailableError(unavailable.reason, unavailable.message);
   const input = await prepareOnnxInput(imageBuffer, options);
   options.signal?.throwIfAborted();
-  return pool.read(input, options);
+  const result = await pool.read(input, options);
+  return input.geometry ? mapOcrResultToSource(result, input.geometry) : result;
 }

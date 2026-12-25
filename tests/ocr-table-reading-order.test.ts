@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  extractDominantRotationRadians,
   sortTableBlocksReadingOrder,
   sortLineBlocksTopological,
   OcrLineBlock,
@@ -156,6 +157,59 @@ describe('OCR Table Reading Order & Cell Integrity', () => {
         'Header Right',
         'Value Left',
         'Value Right',
+      ]);
+    });
+  });
+
+  describe('3. RTL Reading Order and angleDegrees Skew Support', () => {
+    it('reads block.angleDegrees when extracting dominant skew rotation', () => {
+      const blocks: OcrLineBlock[] = [
+        { text: 'Line 1', angleDegrees: 4.5, bbox: { x: 40, y: 100, width: 300, height: 20 }, words: [] },
+        { text: 'Line 2', angleDegrees: 4.5, bbox: { x: 40, y: 140, width: 300, height: 20 }, words: [] },
+      ];
+      expect((extractDominantRotationRadians(blocks) * 180) / Math.PI).toBeCloseTo(4.5, 6);
+    });
+
+    it('orders two-column RTL pages right column first and normalizes visually L->R RTL words', () => {
+      const blocks: OcrLineBlock[] = [
+        // Left column (read second in RTL)
+        { text: 'العمود الأيسر الأول', bbox: { x: 40, y: 100, width: 220, height: 20 }, words: [] },
+        { text: 'العمود الأيسر الثاني', bbox: { x: 40, y: 140, width: 220, height: 20 }, words: [] },
+        // Right column (read first in RTL), with words given visually left-to-right
+        {
+          text: 'الأول الأيمن العمود',
+          bbox: { x: 340, y: 100, width: 220, height: 20 },
+          words: [
+            { text: 'الأول', bbox: { x: 340, y: 100, width: 60, height: 20 } },
+            { text: 'الأيمن', bbox: { x: 410, y: 100, width: 70, height: 20 } },
+            { text: 'العمود', bbox: { x: 490, y: 100, width: 70, height: 20 } },
+          ],
+        },
+        { text: 'العمود الأيمن الثاني', bbox: { x: 340, y: 140, width: 220, height: 20 }, words: [] },
+      ];
+
+      const sorted = sortLineBlocksTopological(blocks, 600, 300);
+      expect(sorted.map((b) => b.text)).toEqual([
+        'العمود الأيمن الأول',
+        'العمود الأيمن الثاني',
+        'العمود الأيسر الأول',
+        'العمود الأيسر الثاني',
+      ]);
+      expect(sorted[0].words.map((w) => w.text)).toEqual(['العمود', 'الأيمن', 'الأول']);
+    });
+
+    it('orders geometrically inferred RTL table columns right-to-left', () => {
+      const gridBlocks: OcrLineBlock[] = [
+        { text: 'القيمة', bbox: { x: 50, y: 100, width: 80, height: 14 }, words: [] },
+        { text: 'البند', bbox: { x: 250, y: 100, width: 80, height: 14 }, words: [] },
+        { text: 'مائة', bbox: { x: 50, y: 140, width: 80, height: 14 }, words: [] },
+        { text: 'المجموع', bbox: { x: 250, y: 140, width: 80, height: 14 }, words: [] },
+      ];
+      expect(sortTableBlocksReadingOrder(gridBlocks).map((b) => b.text)).toEqual([
+        'البند',
+        'القيمة',
+        'المجموع',
+        'مائة',
       ]);
     });
   });

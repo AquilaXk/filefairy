@@ -12,6 +12,7 @@ import {
   groupRows,
   minAreaBox,
   ONNX_OCR_MODEL_DIR_ENV,
+  ONNX_RECOGNIZER_FILES,
   onnxOcrAvailable,
   planDetectorSize,
   recoverSpaces,
@@ -19,12 +20,13 @@ import {
   releaseOnnxOcr,
   ONNX_LINE_END_MARGIN_SHARE,
   unclipBox,
+  warmOnnxOcr,
   widenLineEnds,
   wordSpans,
   type OnnxRuntime,
   type RotatedBox,
 } from '../src/lib/conversions/ocr-onnx';
-import { recognizePageOnnx } from '../src/lib/conversions/ocr-onnx-input';
+import { prepareOnnxInput, recognizePageOnnx } from '../src/lib/conversions/ocr-onnx-input';
 import { OcrEngineUnavailableError } from '../src/lib/types';
 
 function rotatedRectPoints(cx: number, cy: number, width: number, height: number, angle: number): [number, number][] {
@@ -476,6 +478,159 @@ describe('ONNX OCR pipeline with stand-in models', () => {
 
   it('refuses bytes that are not an image', async () => {
     await expect(recognizePageOnnx(Buffer.from('not an image'), { modelDir: dir, runtime })).rejects.toThrow(/Invalid image/);
+  });
+
+  it('lazy-loads script recognizers so warming and English-only pages never load Korean rec.onnx', async () => {
+    await releaseOnnxOcr();
+    const created: string[] = [];
+    const trackingRuntime: OnnxRuntime = {
+      Tensor: runtime.Tensor,
+      InferenceSession: {
+        async create(file: string, opts: Record<string, unknown>) {
+          created.push(path.basename(file));
+          return runtime.InferenceSession.create(file, opts);
+        },
+      },
+    };
+    await warmOnnxOcr(dir, 1, trackingRuntime);
+    expect(created).toEqual(['det.onnx']);
+    const page = await sharp({ create: { width: 128, height: 64, channels: 3, background: '#fff' } }).png().toBuffer();
+    const res = await recognizePageOnnx(page, { modelDir: dir, runtime: trackingRuntime, threads: 1, recognizer: 'eng', detectorMinSide: 32, detectorMaxSide: 128 });
+    expect(res.text).toBe('ab');
+    expect(created).toEqual(['det.onnx', 'rec-eng.onnx']);
+    await releaseOnnxOcr();
+  });
+
+  it('maps ONNX boxes and page size back to source pixels through quarterTurn and maxPixels downscale', async () => {
+    // Source 128x64 -> quarterTurn 90 -> oriented 64x128 -> maxPixels 2048 downscales to 32x64.
+    const page = await sharp({ create: { width: 128, height: 64, channels: 3, background: '#fff' } }).png().toBuffer();
+    const localRuntime: OnnxRuntime = {
+      Tensor: runtime.Tensor,
+      InferenceSession: {
+        async create(file: string, opts: Record<string, unknown>) {
+          if (path.basename(file) !== 'det.onnx') return runtime.InferenceSession.create(file, opts);
+          return {
+            inputNames: ['x'],
+            async run(feeds: Record<string, { dims: readonly number[] }>) {
+              const [, , h, w] = feeds.x.dims;
+              const map = new Float32Array(h * w);
+              // Bar in top half of the 32x64 oriented+downscaled page.
+              for (let y = Math.floor(h * 0.25); y < Math.floor(h * 0.45); y++) {
+                for (let x = Math.floor(w * 0.15); x < Math.floor(w * 0.85); x++) map[y * w + x] = 0.9;
+              }
+              return { out: new Tensor('float32', map, [1, 1, h, w]) };
+            },
+          };
+        },
+      },
+    };
+    await releaseOnnxOcr();
+    const result = await recognizePageOnnx(page, {
+      modelDir: dir,
+      runtime: localRuntime,
+      threads: 1,
+      quarterTurn: 90,
+      maxPixels: 2048,
+      detectorMinSide: 32,
+      detectorMaxSide: 64,
+    });
+    expect(result.imageWidth).toBe(128);
+    expect(result.imageHeight).toBe(64);
+    const [line] = result.lineBlocks!;
+    expect(line.bbox.x).toBeGreaterThanOrEqual(0);
+    expect(line.bbox.x + line.bbox.width).toBeLessThanOrEqual(128);
+    expect(line.bbox.y).toBeGreaterThanOrEqual(0);
+    expect(line.bbox.y + line.bbox.height).toBeLessThanOrEqual(64);
+    // A 90-degree clockwise turn maps horizontal reading direction back to -90 degrees in source space.
+    expect(line.angleDegrees).toBeCloseTo(-90, 0);
+    await releaseOnnxOcr();
+  });
+});
+
+describe('ONNX dark-mode polarity, transparent light ink, vertical crop rotation, and multilingual model registry', () => {
+  it('registers all six canonical PP-OCRv5 recognizer file pairs', () => {
+    expect(ONNX_RECOGNIZER_FILES).toEqual({
+      kor: { model: 'rec.onnx', dictionary: 'dict.txt' },
+      eng: { model: 'rec-eng.onnx', dictionary: 'dict-eng.txt' },
+      cjk: { model: 'rec-cjk.onnx', dictionary: 'dict-cjk.txt' },
+      latin: { model: 'rec-latin.onnx', dictionary: 'dict-latin.txt' },
+      arabic: { model: 'rec-arabic.onnx', dictionary: 'dict-arabic.txt' },
+      eslav: { model: 'rec-eslav.onnx', dictionary: 'dict-eslav.txt' },
+    });
+  });
+
+  it('handles dark-mode strips (white ink on black paper) in blankBeyondRules and recoverSpaces without false blanking', () => {
+    const width = 300;
+    const height = 48;
+    const plane = height * width;
+    const darkStrip = new Float32Array(3 * plane).fill(-1);
+    const paint = (x0: number, x1: number, y0: number, y1: number) => {
+      for (let c = 0; c < 3; c++) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) darkStrip[c * plane + y * width + x] = 1;
+    };
+    // White table rule in left margin (x=4), four narrow-spaced blocks + wide black gap + fifth block, plus dot in right margin.
+    paint(4, 5, 0, height);
+    paint(20, 44, 10, 38);
+    paint(50, 74, 10, 38);
+    paint(80, 104, 10, 38);
+    paint(110, 134, 10, 38);
+    paint(200, 224, 10, 38);
+    paint(width - 6, width - 4, 38, 40);
+    blankBeyondRules(darkStrip, width);
+    // White rule in left margin is blanked to dark paper (-1), while interior white ink and right-margin dot stay bright (+1).
+    expect(darkStrip[10 * width + 4]).toBe(-1);
+    expect(darkStrip[20 * width + 30]).toBe(1);
+    expect(darkStrip[39 * width + (width - 5)]).toBe(1);
+
+    const decoded = {
+      text: '가나다라마',
+      confidence: 0.9,
+      steps: 40,
+      chars: [4, 8, 12, 16, 28].map((step, i) => ({
+        char: '가나다라마'[i],
+        step,
+        probability: 0.9,
+        spaceBefore: 0.01,
+      })),
+    };
+    expect(recoverSpaces(decoded, darkStrip, width).text).toBe('가나다라 마');
+  });
+
+  it('flattens transparent light-ink PNGs onto black to preserve stroke contrast', async () => {
+    const raw = Buffer.alloc(64 * 32 * 4, 0);
+    // Draw bright white opaque text pixels (alpha=255) on fully transparent background (alpha=0).
+    for (let y = 10; y < 22; y++) {
+      for (let x = 16; x < 48; x++) {
+        const idx = (y * 64 + x) * 4;
+        raw[idx] = 255;
+        raw[idx + 1] = 255;
+        raw[idx + 2] = 255;
+        raw[idx + 3] = 255;
+      }
+    }
+    const png = await sharp(raw, { raw: { width: 64, height: 32, channels: 4 } }).png().toBuffer();
+    const prepared = await prepareOnnxInput(png, { detectorMinSide: 32, detectorMaxSide: 64 });
+    // Transparent corner flattens to black (0), white foreground stays white (255).
+    expect(prepared.rgb[0]).toBe(0);
+    expect(prepared.rgb[(15 * 64 + 24) * 3]).toBe(255);
+  });
+
+  it('rotates tall vertical boxes (height > 1.5 * width) 90 degrees counterclockwise in cropLine', () => {
+    const width = 100;
+    const height = 240;
+    const rgb = new Uint8Array(width * height * 3).fill(255);
+    // Paint a dark marker near the TOP of the vertical box (y=30..45) -> should map to the LEFT side of the rotated strip.
+    for (let y = 30; y < 45; y++) {
+      for (let x = 40; x < 60; x++) {
+        for (let c = 0; c < 3; c++) rgb[(y * width + x) * 3 + c] = 0;
+      }
+    }
+    const verticalBox: RotatedBox = { cx: 50, cy: 120, width: 24, height: 180, angle: 0, score: 0.95 };
+    const crop = cropLine(rgb, width, height, verticalBox);
+    // Rotated strip width follows box.height / box.width * 48 = 360 (not squeezed 8 px).
+    expect(crop.width).toBe(360);
+    // Left side of strip (u = 10) samples the dark top marker (-1); right side (u = 340) samples white bottom (+1).
+    expect(crop.data[24 * crop.width + 10]).toBeLessThan(-0.5);
+    expect(crop.data[24 * crop.width + 340]).toBeGreaterThan(0.5);
   });
 });
 

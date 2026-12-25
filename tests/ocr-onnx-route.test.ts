@@ -14,7 +14,9 @@ vi.mock('../src/lib/conversions/ocr-onnx-helper', async (importOriginal) => ({
 import { performOcr, recognizePage, recognizeRenderedPdfPages, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
 import { OnnxOcrFailedError, OnnxOcrUnavailableError } from '../src/lib/conversions/ocr-onnx-helper';
 import { calibrationTableFor } from '../src/lib/conversions/ocr-calibration';
-import { locateLanguageData } from '../src/lib/conversions/ocr-language-data';
+import * as ocrLanguageData from '../src/lib/conversions/ocr-language-data';
+import * as ocrOsd from '../src/lib/conversions/ocr-osd';
+const { locateLanguageData } = ocrLanguageData;
 import { OcrEngineUnavailableError } from '../src/lib/types';
 import {
   chainEngineFallbacks,
@@ -65,6 +67,39 @@ describe('Korean pages are read by the ONNX engine by default', () => {
     const result = await performOcr(page, 'kor', undefined, false);
     expect(calibrationTableFor('kor', 'onnx')).not.toBeNull();
     expect(result.confidenceCalibrated).toBe(true);
+  });
+
+  it('routes auto-detected Korean script to the ONNX Korean recognizer on both lazy retry and explicit detectOrientation', async () => {
+    const realLocate = ocrLanguageData.locateLanguageData;
+    vi.spyOn(ocrLanguageData, 'locateLanguageData').mockImplementation((lang) => {
+      if (lang === 'osd' || lang === 'kor') return { dir: '/tmp', gzip: false };
+      return realLocate(lang);
+    });
+    vi.spyOn(ocrOsd, 'readOrientation').mockResolvedValue({
+      rotateDegrees: 0,
+      orientationConfidence: 12,
+      script: 'Korean',
+      scriptConfidence: 8,
+    });
+    helper.recognize.mockImplementation(async (_buf, opts) => {
+      if (opts.recognizer === 'kor') return READING;
+      throw new OnnxOcrUnavailableError('models-missing', 'no eng model');
+    });
+    try {
+      for (const detectOrientation of [undefined, true] as const) {
+        helper.recognize.mockClear();
+        const read = await recognizePage(page, 'auto', { detectOrientation });
+        expect(read.enginePath).toBe('onnx');
+        expect(read.result.language).toBe('kor');
+        expect(read.result.orientation?.languageFromScript).toBe('kor');
+        expect(helper.recognize).toHaveBeenCalledWith(
+          expect.any(Buffer),
+          expect.objectContaining({ language: 'kor', recognizer: 'kor' })
+        );
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('passes the job signal and the page turn to the helper', async () => {

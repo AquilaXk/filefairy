@@ -12,6 +12,13 @@ import type { OcrEngineFallback } from './ocr-pdf-combiner';
  */
 
 const ONNX_LANGUAGES: ReadonlySet<string> = new Set(['kor', 'eng']);
+const CJK_ONNX_LANGUAGES: ReadonlySet<string> = new Set(['chi_sim', 'chi_tra', 'jpn']);
+const LATIN_ONNX_LANGUAGES: ReadonlySet<string> = new Set([
+  'deu', 'fra', 'spa', 'ita', 'por', 'nld', 'pol', 'ces', 'dan', 'fin',
+  'hrv', 'hun', 'ind', 'msa', 'nor', 'ron', 'slk', 'swe', 'tur', 'vie',
+]);
+const ARABIC_ONNX_LANGUAGES: ReadonlySet<string> = new Set(['ara', 'fas']);
+const ESLAV_ONNX_LANGUAGES: ReadonlySet<string> = new Set(['rus', 'ukr', 'bul']);
 
 /** Contiguous text-bearing pages scored by Tesseract before switching the rest of an English scan to the ONNX recognizer. */
 export const OCR_DOCUMENT_ONNX_SWITCH_PAGES = 4;
@@ -43,6 +50,32 @@ export function shouldSwitchDocumentToOnnx(scores: ReadonlyArray<number | null |
 /** Whether a request's traineddata names (`kor`, `kor+eng`, `eng+kor`) are all ones the ONNX recognizer reads, with Korean among them. */
 export function koreanOnnxLanguages(traineddata: readonly string[]): boolean {
   return traineddata.includes('kor') && traineddata.every((name) => ONNX_LANGUAGES.has(name));
+}
+
+function matchesScriptFamily(traineddata: readonly string[], primary: ReadonlySet<string>, allowEnglish: boolean): boolean {
+  return (
+    traineddata.some((name) => primary.has(name)) &&
+    traineddata.every((name) => primary.has(name) || (allowEnglish && name === 'eng'))
+  );
+}
+
+/**
+ * Primary PP-OCRv5 recognizer for a request's traineddata list, or null when Tesseract owns the primary reading
+ * (English alone stays on Tesseract with ONNX rescue/switch; cross-script mixes stay on Tesseract).
+ */
+export function onnxPrimaryRecognizer(traineddata: readonly string[]): OnnxRecognizer | null {
+  if (traineddata.length === 0) return null;
+  if (koreanOnnxLanguages(traineddata)) return 'kor';
+  if (matchesScriptFamily(traineddata, CJK_ONNX_LANGUAGES, true)) return 'cjk';
+  if (matchesScriptFamily(traineddata, LATIN_ONNX_LANGUAGES, true)) return 'latin';
+  if (matchesScriptFamily(traineddata, ARABIC_ONNX_LANGUAGES, false)) return 'arabic';
+  if (matchesScriptFamily(traineddata, ESLAV_ONNX_LANGUAGES, false)) return 'eslav';
+  return null;
+}
+
+/** Whether gap-based space recovery should run for `recognizer` (off for Chinese/Japanese scripts written without spaces). */
+export function onnxRecognizerRecoverSpaces(recognizer: OnnxRecognizer): boolean {
+  return recognizer !== 'cjk';
 }
 
 /** The recognizer that gives the second reading of a page Tesseract read poorly, or null when the request has none (every language but English alone). */
