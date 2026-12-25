@@ -474,16 +474,27 @@ export async function recordServed(key: string, range: { first: number; last: nu
   );
 }
 
-let heldStorage: Pick<IStorageBackend, 'extendExpiry'> | undefined;
-let missingExtensionReported = false;
+const HELD_STORAGE_SYMBOL = Symbol.for('easyconvert.retention.heldStorage');
+const MISSING_EXTENSION_REPORTED_SYMBOL = Symbol.for('easyconvert.retention.missingExtensionReported');
+
+type RetentionGlobalStore = typeof globalThis & {
+  [HELD_STORAGE_SYMBOL]?: Pick<IStorageBackend, 'extendExpiry'>;
+  [MISSING_EXTENSION_REPORTED_SYMBOL]?: boolean;
+};
+
+function retentionGlobalStore(): RetentionGlobalStore {
+  return globalThis as RetentionGlobalStore;
+}
 
 /**
  * Names the storage whose objects a hold keeps alive (see `holdResultForJob`). The web server and the worker bind the
- * one they sweep when they start the sweep; `undefined` unbinds it.
+ * one they sweep when they start the sweep; `undefined` unbinds it. Stored on `globalThis` via `Symbol.for` so
+ * `src/instrumentation.ts` and separate Next.js route chunks share one binding.
  */
 export function bindRetentionStorage(storage: Pick<IStorageBackend, 'extendExpiry'> | undefined): void {
-  heldStorage = storage;
-  missingExtensionReported = false;
+  const store = retentionGlobalStore();
+  store[HELD_STORAGE_SYMBOL] = storage;
+  store[MISSING_EXTENSION_REPORTED_SYMBOL] = false;
 }
 
 /**
@@ -492,9 +503,11 @@ export function bindRetentionStorage(storage: Pick<IStorageBackend, 'extendExpir
  * record alone keeps the result until then.
  */
 async function extendObjectLifetime(key: string, until: number): Promise<void> {
+  const store = retentionGlobalStore();
+  const heldStorage = store[HELD_STORAGE_SYMBOL];
   if (!heldStorage?.extendExpiry) {
-    if (!missingExtensionReported) {
-      missingExtensionReported = true;
+    if (!store[MISSING_EXTENSION_REPORTED_SYMBOL]) {
+      store[MISSING_EXTENSION_REPORTED_SYMBOL] = true;
       console.warn('[Retention] No bound storage can extend the lifetime of an object; a held file keeps the lifetime it was stored with');
     }
     return;

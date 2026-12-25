@@ -4,6 +4,10 @@ import { NextRequest } from 'next/server';
 import { validateApiAccess } from '../src/lib/api-keys/guard';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
+import * as enqueueModule from '../src/lib/queue/enqueue';
+import { markUnknownHandOffError } from '../src/lib/api-keys/hand-off';
+import { storageProvider } from '../src/lib/storage';
+import * as retentionService from '../src/lib/storage/retention-service';
 import { POST as v1ConvertRoute } from '../src/app/api/v1/convert/route';
 
 /**
@@ -72,5 +76,67 @@ describe('POST /api/v1/convert rejection while the quota lookup fails', () => {
     expect(res.status).toBe(HTTP_TOO_MANY_REQUESTS);
     expect(res.headers.get('retry-after')).toBe(BURST_RETRY_AFTER_SECONDS);
     expect(res.headers.get('ratelimit-limit')).not.toBeNull();
+  });
+});
+
+describe('POST /api/v1/convert 422 rate-limit headers and async hand-off storage cleanup', () => {
+  let secretKey: string;
+
+  beforeEach(async () => {
+    const email = `conv_fix_${Date.now()}_${crypto.randomBytes(4).toString('hex')}@convert-fix.test`;
+    const user = userStore.sanitizeUser(await userStore.createUser({ email, name: 'Convert Fix', tier: 'paid' }));
+    secretKey = (await redisKeyStore.generateApiKey(user.id, 'convert fix key', { scopes: ['convert:write'] })).secretKey;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('attaches rateLimitHeaders to HTTP 422 ConversionOptionsSchema validation refusals', async () => {
+    const form = new FormData();
+    form.append('file', new File(['a,b\n1,2\n'], 'a.csv', { type: 'text/csv' }));
+    form.append('targetFormat', 'json');
+    form.append('options', JSON.stringify({ quality: 9999 }));
+    const req = new NextRequest(`${BASE_URL}/api/v1/convert`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secretKey}` },
+      body: form,
+    });
+
+    const res = await v1ConvertRoute(req);
+    expect(res.status).toBe(422);
+    expect(res.headers.get('ratelimit-limit')).not.toBeNull();
+    expect(res.headers.get('ratelimit-remaining')).not.toBeNull();
+  });
+
+  it('erases the staged upload immediately when handOffConversionJob fails definitively, but preserves it on unknown hand-off', async () => {
+    const eraseSpy = vi.spyOn(retentionService, 'eraseOwnedFile');
+    vi.spyOn(enqueueModule, 'handOffConversionJob').mockRejectedValueOnce(new Error('redis down'));
+
+    const buildAsyncReq = () => {
+      const form = new FormData();
+      form.append('file', new File(['a,b\n1,2\n'], 'a.csv', { type: 'text/csv' }));
+      form.append('targetFormat', 'json');
+      return new NextRequest(`${BASE_URL}/api/v1/convert`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${secretKey}`, Prefer: 'respond-async' },
+        body: form,
+      });
+    };
+
+    const failRes = await v1ConvertRoute(buildAsyncReq());
+    expect(failRes.status).toBeGreaterThanOrEqual(500);
+    expect(eraseSpy).toHaveBeenCalledTimes(1);
+    const cleanedKey = eraseSpy.mock.calls[0][1];
+    expect(await storageProvider.stat(cleanedKey)).toBeNull();
+
+    eraseSpy.mockClear();
+    const unknownErr = new Error('write outcome unknown');
+    markUnknownHandOffError(unknownErr);
+    vi.spyOn(enqueueModule, 'handOffConversionJob').mockRejectedValueOnce(unknownErr);
+
+    const unknownRes = await v1ConvertRoute(buildAsyncReq());
+    expect(unknownRes.status).toBeGreaterThanOrEqual(500);
+    expect(eraseSpy).not.toHaveBeenCalled();
   });
 });

@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { extractRarArchive } from '../src/lib/conversions/archive';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ARCHIVE_SECURITY_LIMITS, extractRarArchive, repairZipArchive } from '../src/lib/conversions/archive';
+import * as sandboxLauncher from '../src/lib/security/sandbox-launcher';
 import { buildStoredRar4 } from './helpers/rar4-stored';
+import { expectNoHang } from './helpers/timing';
 
 /**
  * The file count of the caller is held for every file unrar leaves on disk, not only for those the request selects: an extraction
@@ -53,19 +55,19 @@ afterAll(() => {
 describe('the file count of an RAR extraction', () => {
   const rar = buildStoredRar4([{ name: 'wanted.txt', data: Buffer.from('wanted') }]);
 
-  it('is held for the files on disk when the request selects one entry', () => {
-    expect(() => extractRarArchive(rar, { limits: CALLER_LIMITS, entries: ['wanted.txt'] })).toThrow(/file count exceeds limit of 1000/);
+  it('is held for the files on disk when the request selects one entry', async () => {
+    await expect(extractRarArchive(rar, { limits: CALLER_LIMITS, entries: ['wanted.txt'] })).rejects.toThrow(/file count exceeds limit of 1000/);
   });
 
-  it('is held for the files on disk when the request selects every entry', () => {
-    expect(() => extractRarArchive(rar, { limits: CALLER_LIMITS })).toThrow(/file count exceeds limit of 1000/);
+  it('is held for the files on disk when the request selects every entry', async () => {
+    await expect(extractRarArchive(rar, { limits: CALLER_LIMITS })).rejects.toThrow(/file count exceeds limit of 1000/);
   });
 
-  it('refuses the archive with the link sentence when unrar cannot write the link, instead of reading the stored entries', () => {
+  it('refuses the archive with the link sentence when unrar cannot write the link, instead of reading the stored entries', async () => {
     const marker = path.join(workDir, 'link-denied-mode');
     fs.writeFileSync(marker, '1');
     try {
-      expect(() => extractRarArchive(rar, { limits: CALLER_LIMITS })).toThrow(
+      await expect(extractRarArchive(rar, { limits: CALLER_LIMITS })).rejects.toThrow(
         'Archive contains symbolic links, which are not permitted for security reasons'
       );
     } finally {
@@ -73,22 +75,97 @@ describe('the file count of an RAR extraction', () => {
     }
   });
 
-  it('lets an extraction within the count return the selected entry', () => {
-    const files = extractRarArchive(rar, { limits: { ...CALLER_LIMITS, MAX_FILES: 2_000 }, entries: ['wanted.txt'] });
+  it('lets an extraction within the count return the selected entry', async () => {
+    const files = await extractRarArchive(rar, { limits: { ...CALLER_LIMITS, MAX_FILES: 2_000 }, entries: ['wanted.txt'] });
     expect(files.map((file) => file.filename)).toEqual(['wanted.txt']);
   });
 
   // Where the sandbox may not make links (Landlock without MAKE_SYM on Linux) unrar fails to write it and exits with an error, which
   // refuses the archive with the same sentence; elsewhere the link is written and the walk of the directory refuses it.
-  it('refuses an archive whose extraction writes a symbolic link', () => {
+  it('refuses an archive whose extraction writes a symbolic link', async () => {
     const marker = path.join(workDir, 'symlink-mode');
     fs.writeFileSync(marker, '1');
     try {
-      expect(() => extractRarArchive(rar, { limits: CALLER_LIMITS })).toThrow(
+      await expect(extractRarArchive(rar, { limits: CALLER_LIMITS })).rejects.toThrow(
         'Archive contains symbolic links, which are not permitted for security reasons'
       );
     } finally {
       fs.rmSync(marker, { force: true });
+    }
+  });
+});
+
+describe('sandboxed async execution and AbortSignal for unrar and zip repair', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  const rar = buildStoredRar4([{ name: 'wanted.txt', data: Buffer.from('wanted') }]);
+
+  it('invokes unrar via launchSandboxedBinary with memoryLimitMb, maxFileSize, rlimits, and signal', async () => {
+    const spy = vi.spyOn(sandboxLauncher, 'launchSandboxedBinary');
+    const controller = new AbortController();
+
+    const files = await extractRarArchive(rar, {
+      limits: { ...CALLER_LIMITS, MAX_FILES: 2_000 },
+      entries: ['wanted.txt'],
+      signal: controller.signal,
+    });
+    expect(files.map((f) => f.filename)).toEqual(['wanted.txt']);
+    expect(spy).toHaveBeenCalledTimes(2);
+    for (const [, , opts] of spy.mock.calls) {
+      expect(opts?.networkIsolated).toBe(true);
+      expect(opts?.memoryLimitMb).toBeGreaterThan(0);
+      expect(opts?.maxFileSize).toBe(CALLER_LIMITS.MAX_UNCOMPRESSED_SIZE);
+      expect(opts?.rlimits?.cpuSeconds).toBeGreaterThan(0);
+      expect(opts?.rlimits?.coreBytes).toBe(0);
+      expect(opts?.signal).toBe(controller.signal);
+    }
+  });
+
+  it('aborts an in-flight unrar extraction cleanly via AbortSignal', async () => {
+    const slowUnrar = path.join(workDir, 'slow-unrar');
+    fs.writeFileSync(slowUnrar, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+    const prevUnrar = process.env.UNRAR_PATH;
+    process.env.UNRAR_PATH = slowUnrar;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('unrar cancelled')), 100);
+    try {
+      await expectNoHang('unrar AbortSignal cancellation', async () => {
+        await expect(extractRarArchive(rar, { signal: controller.signal })).rejects.toThrow(/unrar cancelled|abort/i);
+      });
+    } finally {
+      clearTimeout(timer);
+      if (prevUnrar === undefined) delete process.env.UNRAR_PATH;
+      else process.env.UNRAR_PATH = prevUnrar;
+    }
+  });
+
+  it('invokes zip -FF repair via launchSandboxedBinary with resource limits and honors AbortSignal', async () => {
+    const slowZip = path.join(workDir, 'slow-zip');
+    fs.writeFileSync(slowZip, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+    vi.stubEnv('ZIP_PATH', slowZip);
+    const spy = vi.spyOn(sandboxLauncher, 'launchSandboxedBinary');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('zip repair cancelled')), 100);
+    try {
+      await expectNoHang('zip repair AbortSignal cancellation', async () => {
+        await expect(repairZipArchive(Buffer.from('PK\x03\x04corrupt'), { signal: controller.signal })).rejects.toThrow(
+          /zip repair cancelled|abort/i
+        );
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      const [, args, opts] = spy.mock.calls[0];
+      expect(args).toContain('-FF');
+      expect(opts?.networkIsolated).toBe(true);
+      expect(opts?.memoryLimitMb).toBeGreaterThan(0);
+      expect(opts?.maxFileSize).toBe(ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE);
+      expect(opts?.rlimits?.cpuSeconds).toBeGreaterThan(0);
+      expect(opts?.rlimits?.coreBytes).toBe(0);
+      expect(opts?.signal).toBe(controller.signal);
+    } finally {
+      clearTimeout(timer);
     }
   });
 });

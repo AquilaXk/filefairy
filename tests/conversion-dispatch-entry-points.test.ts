@@ -14,7 +14,9 @@ import type { Job } from '../src/lib/queue/bullmq-engine';
 import { s3Storage } from '../src/lib/storage/s3-storage';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
-import { EngineUnavailableError } from '../src/lib/types';
+import { EngineUnavailableError, UnsupportedTargetError } from '../src/lib/types';
+import { convertFile } from '../src/lib/conversions';
+import * as mediaModule from '../src/lib/conversions/media';
 import type { ConversionJobData, ConversionJobResult } from '../src/lib/types';
 import { withMissingBinary } from './helpers/native-tools';
 import { skipWithoutTools } from './helpers/strict-skip';
@@ -308,4 +310,49 @@ describe('entry points answer typed input errors from the dispatcher with 400', 
     );
     await expectBadRequestProblem(res, /^Range 50-60 exceeds document page count of 1\.$/);
   }, 60_000);
+});
+
+describe('convertFile task-driven media routing and unsupported-pair refusals', () => {
+  const FAKE_MP4 = Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex');
+
+  it('routes video thumbnail, packaging, and subtitle extraction pairs to convertMedia before registry rejection', async () => {
+    const mediaSpy = vi.spyOn(mediaModule, 'convertMedia').mockResolvedValue({
+      buffer: Buffer.from('ok'),
+      mimeType: 'application/octet-stream',
+      filename: 'out.bin',
+      size: 2,
+    });
+    try {
+      await convertFile(FAKE_MP4, 'mp4', 'jpg', { thumbnail: { at: ['00:00:01'] } }, 'clip.mp4');
+      await convertFile(FAKE_MP4, 'mp4', 'hls', { packaging: { format: 'hls' } }, 'clip.mp4');
+      await convertFile(FAKE_MP4, 'mp4', 'dash', { packaging: { format: 'dash' } }, 'clip.mp4');
+      await convertFile(FAKE_MP4, 'mp4', 'srt', { subtitles: { mode: 'extract' } }, 'clip.mp4');
+      expect(mediaSpy).toHaveBeenCalledTimes(4);
+      expect(mediaSpy.mock.calls.map((c) => c[2])).toEqual(['jpg', 'hls', 'dash', 'srt']);
+    } finally {
+      mediaSpy.mockRestore();
+    }
+  });
+
+  it('still refuses unsupported pairs and non-video sources carrying task-driven media options', async () => {
+    const mediaSpy = vi.spyOn(mediaModule, 'convertMedia');
+    const cases: Array<{ buf: Buffer; src: string; tgt: string; opts: Record<string, unknown>; name: string; expected: RegExp }> = [
+      { buf: FAKE_MP4, src: 'mp4', tgt: 'hls', opts: {}, name: 'clip.mp4', expected: /to target format \.hls/ },
+      { buf: FAKE_MP4, src: 'mp4', tgt: 'jpg', opts: {}, name: 'clip.mp4', expected: /to target format \.jpg/ },
+      { buf: FAKE_MP4, src: 'mp4', tgt: 'srt', opts: {}, name: 'clip.mp4', expected: /to target format \.srt/ },
+      { buf: Buffer.from('a,b\n1,2\n'), src: 'csv', tgt: 'hls', opts: { packaging: { format: 'hls' } }, name: 'data.csv', expected: /to target format \.hls/ },
+      { buf: Buffer.from('a,b\n1,2\n'), src: 'csv', tgt: 'jpg', opts: { thumbnail: { at: ['00:00:01'] } }, name: 'data.csv', expected: /Unsupported data conversion from csv to jpg/ },
+      { buf: FAKE_MP4, src: 'mp4', tgt: 'pdf', opts: { packaging: { format: 'hls' } }, name: 'clip.mp4', expected: /to target format \.pdf/ },
+    ];
+    try {
+      for (const c of cases) {
+        const failure = await convertFile(c.buf, c.src, c.tgt, c.opts, c.name).catch((err: unknown) => err);
+        expect(failure).toBeInstanceOf(UnsupportedTargetError);
+        expect((failure as Error).message).toMatch(c.expected);
+      }
+      expect(mediaSpy).not.toHaveBeenCalled();
+    } finally {
+      mediaSpy.mockRestore();
+    }
+  });
 });

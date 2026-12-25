@@ -6,6 +6,7 @@ import { performOcr, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
 import {
   OcrWorkerPool,
   getSharedOcrWorkerPool,
+  isNoisyTesseractWasmLog,
   type OcrPooledWorker,
   type OcrWorkerHealth,
   type OcrWorkerSpec,
@@ -277,6 +278,17 @@ describe('OcrWorkerPool', () => {
     await expect(stuck).rejects.toBeInstanceOf(OcrEngineUnavailableError);
     expect(pool.created[0].terminated).toBe(true);
     expect(pool.size).toBe(0);
+  });
+
+  it('classifies noisy Tesseract WASM diagnostics separately from real errors', () => {
+    expect(isNoisyTesseractWasmLog('Estimating resolution as 193')).toBe(true);
+    expect(isNoisyTesseractWasmLog('Warning. Invalid resolution 0 dpi. Using 70 instead.')).toBe(true);
+    expect(isNoisyTesseractWasmLog('Warning: Invalid resolution 25 dpi. Using 70 instead.')).toBe(true);
+    expect(isNoisyTesseractWasmLog('Too few characters. Skipping this page')).toBe(true);
+    expect(isNoisyTesseractWasmLog('Empty page!!')).toBe(true);
+    expect(isNoisyTesseractWasmLog('Error opening data file ./missing.traineddata')).toBe(false);
+    expect(isNoisyTesseractWasmLog('Fatal WASM abort')).toBe(false);
+    expect(isNoisyTesseractWasmLog(null)).toBe(false);
   });
 
   it('terminates idle and busy workers on shutdown and rejects queued jobs', async () => {

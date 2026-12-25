@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -48,7 +47,7 @@ import {
 } from 'filefairy-archive';
 import { ZSTD_MAGIC_LE } from './zstd';
 import { decompressZstdNative } from './zstd-native';
-import { SandboxedBufferLimitError, execFileSyncConfined, getSanitizedEnvironment, resolveSandboxedCommand } from '../security/process-sandbox';
+import { SandboxedBufferLimitError, rethrowSandboxUnavailable } from '../security/process-sandbox';
 import { launchSandboxedBinary } from '../security/sandbox-launcher';
 import { SEVEN_ZIP_LISTING_TIMEOUT_MS, archiveFailureStderr, isArchivePasswordError, isArchivePasswordFailure, sevenZipReadPasswordInput } from './archive-password';
 import { readSandboxOutputIfPresent } from '../security/sandbox-output';
@@ -82,31 +81,48 @@ export function getZipBinaryPath(): string | null {
   return null;
 }
 
+/** Longest one `zip -FF` repair invocation may run. */
+const ZIP_REPAIR_TIMEOUT_MS = 60_000;
+/** Stdout/stderr buffer cap for quiet `zip -FF -q` repair output. */
+const ZIP_REPAIR_MAX_BUFFER_BYTES = 1024 * 1024;
+/** Memory cap (MiB) enforced on sandboxed `zip -FF` repair runs. */
+const ZIP_REPAIR_MEMORY_LIMIT_MB = 512;
+/** CPU time cap (seconds) enforced via RLIMIT_CPU on sandboxed `zip -FF` repair runs. */
+const ZIP_REPAIR_CPU_SECONDS = Math.ceil(ZIP_REPAIR_TIMEOUT_MS / 1000);
+
 /**
  * Repairs a damaged or truncated ZIP archive.
  * First attempts sandboxed `zip -FF <in> --out <out> -q -y`.
  * Falls back to pure TypeScript Local File Header scanner that salvages all valid entries
  * and rebuilds an intact Central Directory structure.
  */
-async function tryRepairZipWithCli(zipBin: string, zipBuffer: Buffer): Promise<Buffer | null> {
+async function tryRepairZipWithCli(zipBin: string, zipBuffer: Buffer, signal?: AbortSignal): Promise<Buffer | null> {
+  signal?.throwIfAborted();
   const workDir = path.join(os.tmpdir(), `easyconvert_zip_repair_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`);
-  fs.mkdirSync(workDir, { recursive: true });
+  await fs.promises.mkdir(workDir, { recursive: true });
   try {
     const inPath = path.join(workDir, 'corrupt.zip');
     const outPath = path.join(workDir, 'repaired.zip');
-    fs.writeFileSync(inPath, zipBuffer);
+    await fs.promises.writeFile(inPath, zipBuffer);
 
-    const resolved = resolveSandboxedCommand(zipBin, [inPath, '-FF', '--out', outPath, '-q'], {
-      networkIsolated: true, workDir,
-    });
     try {
-      execFileSyncConfined(resolved.binary, resolved.args, {
+      await launchSandboxedBinary(zipBin, [inPath, '-FF', '--out', outPath, '-q'], {
         cwd: workDir,
-        env: getSanitizedEnvironment({}, true, workDir),
-        timeout: 60000,
-        input: Buffer.from('y\ny\ny\ny\n'),
+        workDir,
+        networkIsolated: true,
+        timeoutMs: ZIP_REPAIR_TIMEOUT_MS,
+        maxBuffer: ZIP_REPAIR_MAX_BUFFER_BYTES,
+        memoryLimitMb: ZIP_REPAIR_MEMORY_LIMIT_MB,
+        maxFileSize: ARCHIVE_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE,
+        rlimits: { cpuSeconds: ZIP_REPAIR_CPU_SECONDS, coreBytes: 0 },
+        stdin: Buffer.from('y\ny\ny\ny\n'),
+        signal,
+        expectedOutputBytes: 0,
+        autoStart: false,
       });
-    } catch {
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      rethrowSandboxUnavailable(err);
       return null;
     }
     const repaired = readSandboxOutputIfPresent(outPath);
@@ -123,13 +139,15 @@ async function tryRepairZipWithCli(zipBin: string, zipBuffer: Buffer): Promise<B
 
 export async function repairZipArchive(
   zipBuffer: Buffer,
-  _options: ConversionOptions = {}
+  options: ConversionOptions = {}
 ): Promise<Buffer> {
+  options.signal?.throwIfAborted();
   const zipBin = getZipBinaryPath();
   if (zipBin) {
-    const cliRepaired = await tryRepairZipWithCli(zipBin, zipBuffer);
+    const cliRepaired = await tryRepairZipWithCli(zipBin, zipBuffer, options.signal);
     if (cliRepaired) return cliRepaired;
   }
+  options.signal?.throwIfAborted();
 
   // Pure TypeScript ZIP recovery:
   // Scans for Local File Header magic bytes (0x04034b50 / PK\x03\x04),

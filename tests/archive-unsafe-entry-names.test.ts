@@ -206,7 +206,7 @@ describe('RAR entries with an unsafe name are refused', () => {
         expect(['path-traversal', 'absolute-path']).toContain(error.reason);
         // unrar prints a backslash as a separator, the in-process reader as it is stored; either way the entry is named.
         expect([unsafe.name, slashes(unsafe.name)].some((spelling) => error.message.includes(spelling))).toBe(true);
-        expect(() => extractRarArchive(archive)).toThrow(UnsafeArchiveError);
+        await expect(extractRarArchive(archive)).rejects.toThrow(UnsafeArchiveError);
       },
       TEST_TIMEOUT_MS
     );
@@ -509,7 +509,7 @@ describe('stored RAR 4 names with a Unicode form', () => {
 
   it('reads the Unicode name, as 7-Zip lists it, and not the OEM name or an error', async () => {
     const archive = rarWithUnicodeMember(CJK_NAME);
-    const files = extractRarArchive(archive);
+    const files = await extractRarArchive(archive);
     expect(files.map((file) => file.filename)).toEqual(['ok.txt', CJK_NAME]);
     expect(files[1].buffer.equals(BODY)).toBe(true);
     const converted = await convertArchive(archive, 'rar', 'zip', {}, 'cjk.rar');
@@ -526,8 +526,8 @@ describe('stored RAR 4 names with a Unicode form', () => {
     TEST_TIMEOUT_MS
   );
 
-  it('refuses a Unicode form that spells a traversal', () => {
-    expect(() => extractRarArchive(rarWithUnicodeMember('..\uFF0Fevil.txt'))).toThrow(expect.objectContaining({ name: 'UnsafeArchiveError', reason: 'path-traversal' }));
+  it('refuses a Unicode form that spells a traversal', async () => {
+    await expect(extractRarArchive(rarWithUnicodeMember('..\uFF0Fevil.txt'))).rejects.toThrow(expect.objectContaining({ name: 'UnsafeArchiveError', reason: 'path-traversal' }));
   });
 
   it('decodes every command of the encoding, bounded by the length of the name field', () => {

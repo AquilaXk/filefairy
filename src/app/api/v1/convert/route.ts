@@ -168,7 +168,10 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
     if (options && Object.keys(options).length > 0) {
       const optionsValidation = validateOrProblem(ConversionOptionsSchema, options, instanceUri);
       if (!optionsValidation.ok) {
-        return reply(optionsValidation.response as NextResponse);
+        for (const [header, value] of Object.entries(rateLimitHeaders)) {
+          optionsValidation.response.headers.set(header, value);
+        }
+        return reply(optionsValidation.response);
       }
     }
 

@@ -2,7 +2,7 @@
 import './wasm-import-wrappers';
 import { ConversionOptions, ConversionResult, ConversionFailedError, UnsupportedOptionError, UnsupportedTargetError, type FormatDefinition } from '../types';
 import { assertNotSubtitlePair } from './subtitle';
-import { isArchiveRoutePair, isMediaRoutePair } from './route-formats';
+import { isArchiveRoutePair, isMediaRoutePair, isTaskDrivenMediaTarget } from './route-formats';
 import { engineSourceFormat } from '../format-aliases';
 import { normalizeFormat } from '../type-guards';
 import { FORMAT_REGISTRY, sniffMimeTypeFromMagicBytes, isFormatCompatibleWithMagicBytes } from '../registry';
@@ -450,14 +450,8 @@ async function convertDocumentOrDirectPdf(
   return convertDocument(inputBuffer, src, tgt, options, originalFilename);
 }
 
-function shouldRouteToMedia(category: string, tgt: string, options: ConversionOptions): boolean {
-  return (
-    isMediaRoutePair(category, tgt) ||
-    (Boolean(options.thumbnail) && ['jpg', 'jpeg', 'png'].includes(tgt)) ||
-    (options.subtitles?.mode === 'extract' && ['srt', 'vtt', 'ass'].includes(tgt)) ||
-    Boolean(options.packaging) ||
-    ['hls', 'dash'].includes(tgt)
-  );
+function shouldRouteToMedia(declaredSrc: string, category: string, tgt: string, options: ConversionOptions): boolean {
+  return isMediaRoutePair(category, tgt) || isTaskDrivenMediaTarget(declaredSrc, tgt, options);
 }
 
 async function convertFileInScope(
@@ -482,8 +476,9 @@ async function convertFileInScope(
     throw new UnsupportedTargetError(`Unsupported source format: "${sourceFormat}". Please check available formats.`);
   }
 
-  // Verify that the requested conversion is allowed in registry
-  if (!srcDef.targetFormats.includes(tgt)) {
+  // Verify that the requested conversion is allowed in registry or is an option-driven media target
+  const taskDrivenMedia = isTaskDrivenMediaTarget(declaredSrc, tgt, options);
+  if (!srcDef.targetFormats.includes(tgt) && !taskDrivenMedia) {
     throw new UnsupportedTargetError(
       `Cannot convert from ${srcDef.name} (.${declaredSrc}) to target format .${tgt}. Available targets: ${srcDef.targetFormats.join(
         ', '
@@ -508,7 +503,7 @@ async function convertFileInScope(
   assertReadableInProcess(src, inputBuffer);
 
   // 2. Media (Audio & Video) routing
-  if (shouldRouteToMedia(srcDef.category, tgt, options)) {
+  if (shouldRouteToMedia(declaredSrc, srcDef.category, tgt, options)) {
     return convertMedia(inputBuffer, src, tgt, options, originalFilename);
   }
 

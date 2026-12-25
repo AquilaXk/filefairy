@@ -414,15 +414,15 @@ describe('archive password delivery to the real 7z binary', () => {
     });
 
     oracleTest('extractRarArchive decrypts with the right password', ['unrar'], async () => {
-      expectFilesMatch(extractRarArchive(encryptedRar(), { password: PASSWORD }), RAR_FILES);
+      expectFilesMatch(await extractRarArchive(encryptedRar(), { password: PASSWORD }), RAR_FILES);
     });
 
     oracleTest('extractRarArchive rejects a wrong password with InvalidArchivePasswordError', ['unrar'], async () => {
-      expect(() => extractRarArchive(encryptedRar(), { password: WRONG_PASSWORD })).toThrow(InvalidArchivePasswordError);
+      await expect(extractRarArchive(encryptedRar(), { password: WRONG_PASSWORD })).rejects.toThrow(InvalidArchivePasswordError);
     });
 
     oracleTest('extractRarArchive without a password throws ArchivePasswordRequiredError', ['unrar'], async () => {
-      expect(() => extractRarArchive(encryptedRar(), {})).toThrow(ArchivePasswordRequiredError);
+      await expect(extractRarArchive(encryptedRar(), {})).rejects.toThrow(ArchivePasswordRequiredError);
     });
 
     oracleTest('7z reads the encrypted RAR with the right password and types both failures', ['7z', 'unrar'], async () => {
@@ -472,7 +472,7 @@ describe('archive password delivery to the real 7z binary', () => {
       });
 
       oracleTest(`extractRarArchive decrypts RAR5 ${variant.label} with the right password`, ['unrar'], async () => {
-        expectFilesMatch(extractRarArchive(encryptedRar5(), { password: PASSWORD }), RAR5_FILES);
+        expectFilesMatch(await extractRarArchive(encryptedRar5(), { password: PASSWORD }), RAR5_FILES);
       });
 
       oracleTest(`extractRarArchive reads RAR5 ${variant.label} entries whose stored Unix mode forbids reading`, ['unrar'], async () => {
@@ -480,16 +480,16 @@ describe('archive password delivery to the real 7z binary', () => {
         if (process.getuid?.() === 0) throw new OracleToolMissingError('non-root user', 'root ignores file modes, so unreadable extracted entries go unnoticed');
         for (const fileAttributes of NON_READABLE_UNIX_MODES) {
           const archive = buildEncryptedRar5(RAR5_FILES, { password: PASSWORD, headerEncrypted: variant.headerEncrypted, fileAttributes });
-          expectFilesMatch(extractRarArchive(archive, { password: PASSWORD }), RAR5_FILES);
+          expectFilesMatch(await extractRarArchive(archive, { password: PASSWORD }), RAR5_FILES);
         }
       });
 
       oracleTest(`extractRarArchive rejects a wrong password for RAR5 ${variant.label} with InvalidArchivePasswordError`, ['unrar'], async () => {
-        expect(() => extractRarArchive(encryptedRar5(), { password: WRONG_PASSWORD })).toThrow(InvalidArchivePasswordError);
+        await expect(extractRarArchive(encryptedRar5(), { password: WRONG_PASSWORD })).rejects.toThrow(InvalidArchivePasswordError);
       });
 
       oracleTest(`extractRarArchive without a password throws ArchivePasswordRequiredError for RAR5 ${variant.label}`, ['unrar'], async () => {
-        expect(() => extractRarArchive(encryptedRar5(), {})).toThrow(ArchivePasswordRequiredError);
+        await expect(extractRarArchive(encryptedRar5(), {})).rejects.toThrow(ArchivePasswordRequiredError);
       });
 
       oracleTest(`convertArchive keeps the typed password errors for RAR5 ${variant.label}`, ['unrar'], async () => {

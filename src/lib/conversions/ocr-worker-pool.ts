@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { Worker as TesseractWorker } from 'tesseract.js';
 import { OcrEngineUnavailableError } from '../types';
@@ -37,6 +38,54 @@ export const OCR_POOL_CREATE_TIMEOUT_MS = 60_000;
 export const OCR_POOL_SHUTDOWN_TIMEOUT_MS = 5_000;
 
 const LANGUAGE_SEPARATOR = '+';
+const TESSERACT_SILENT_CONFIG = 'debug_file /dev/null';
+/**
+ * Diagnostic lines that Tesseract and Leptonica WASM print directly to stdout/stderr during normal
+ * recognition and OSD runs on scanned images without embedded DPI metadata or sparse text regions.
+ */
+export const NOISY_TESSERACT_WASM_LOG_PATTERN =
+  /^(?:Estimating resolution as \d+|Warning[.:]\s*Invalid resolution \d+ dpi\.|Invalid resolution \d+ dpi\.|Too few characters\. Skipping this page|Empty page!!)/;
+
+/** Whether `line` is one of the routine Tesseract WASM diagnostic lines suppressed from worker stdout/stderr. */
+export function isNoisyTesseractWasmLog(line: unknown): boolean {
+  return typeof line === 'string' && NOISY_TESSERACT_WASM_LOG_PATTERN.test(line.trim());
+}
+
+let cachedQuietWorkerUrl: URL | null | undefined;
+
+/**
+ * Resolves an in-memory ESM `data:` URL wrapper around tesseract.js's Node worker script that filters
+ * noisy Emscripten `print`/`printErr` diagnostic lines before `tesseract-core` binds `console.log`/`console.error`.
+ * Unexpected errors and real worker rejections pass through untouched.
+ */
+function resolveQuietTesseractWorkerUrl(): URL | null {
+  if (cachedQuietWorkerUrl !== undefined) return cachedQuietWorkerUrl;
+  try {
+    const req = createRequire(path.join(process.cwd(), 'package.json'));
+    const pkgPath = req.resolve('tesseract.js/package.json');
+    const workerEntry = path.join(path.dirname(pkgPath), 'src', 'worker-script', 'node', 'index.js');
+    if (!fs.existsSync(workerEntry)) {
+      cachedQuietWorkerUrl = null;
+      return null;
+    }
+    const wrapperSource = [
+      'import { createRequire } from "node:module";',
+      `const NOISY = ${NOISY_TESSERACT_WASM_LOG_PATTERN.toString()};`,
+      'const wrap = (orig) => (...args) => {',
+      '  if (typeof args[0] === "string" && NOISY.test(args[0].trim())) return;',
+      '  return orig(...args);',
+      '};',
+      'console.log = wrap(console.log.bind(console));',
+      'console.error = wrap(console.error.bind(console));',
+      `const req = createRequire(${JSON.stringify(workerEntry)});`,
+      `req(${JSON.stringify(workerEntry)});`,
+    ].join('\n');
+    cachedQuietWorkerUrl = new URL(`data:text/javascript,${encodeURIComponent(wrapperSource)}`);
+  } catch {
+    cachedQuietWorkerUrl = null;
+  }
+  return cachedQuietWorkerUrl;
+}
 
 export type OcrRecognizeResult = Awaited<ReturnType<TesseractWorker['recognize']>>;
 export type OcrRecognizeFn = TesseractWorker['recognize'];
@@ -226,17 +275,24 @@ export class OcrWorkerPool {
     const startFailed = new Promise<never>((_, reject) => {
       failStart = reject;
     });
-    const started = Tesseract.createWorker(spec.langs, spec.engineMode, {
-      langPath: spec.langPath,
-      cacheMethod: 'none',
-      gzip: spec.gzip,
-      // A worker failure already rejects the pending job; without a handler it is also rethrown
-      // from the message listener as an uncaught exception. The pool retires the worker instead.
-      errorHandler: () => {
-        health.failed = true;
-        failStart(new OcrEngineUnavailableError(`OCR worker for '${spec.langs}' failed to start.`));
+    const quietWorkerUrl = resolveQuietTesseractWorkerUrl();
+    const started = Tesseract.createWorker(
+      spec.langs,
+      spec.engineMode,
+      {
+        langPath: spec.langPath,
+        cacheMethod: 'none',
+        gzip: spec.gzip,
+        ...(quietWorkerUrl ? { workerPath: quietWorkerUrl as unknown as string } : {}),
+        // A worker failure already rejects the pending job; without a handler it is also rethrown
+        // from the message listener as an uncaught exception. The pool retires the worker instead.
+        errorHandler: () => {
+          health.failed = true;
+          failStart(new OcrEngineUnavailableError(`OCR worker for '${spec.langs}' failed to start.`));
+        },
       },
-    });
+      TESSERACT_SILENT_CONFIG
+    );
     const worker = await Promise.race([started, startFailed]);
     return worker as unknown as OcrPooledWorker;
   }

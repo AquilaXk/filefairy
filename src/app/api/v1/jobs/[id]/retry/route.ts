@@ -3,11 +3,17 @@ import { validateApiAccess, authErrorHeaders, reserveConversionUnit, withReserve
 import { withSandboxHeader } from '@/lib/api-keys/sandbox-hashes';
 import { baseCredits } from '@/lib/billing/credits';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
+import { MAX_WEBHOOK_SECRET_LENGTH } from '@/lib/api/field-limits';
+import { readBoundedJsonText } from '@/lib/api/json-body-bounds';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { withQueueErrors } from '@/lib/api/queue-error-response';
+import { SMALL_REQUEST_BODY_MAX_BYTES } from '@/lib/api/request-body-limit';
+import { admittingNewFiles } from '@/lib/api/storage-full-response';
 import { jobNotFoundResponse } from '@/lib/api/job-status-view';
+import { verifySandboxJobOrRefusal } from '@/lib/api/v1/jobs-sandbox';
 import { queueReservedJob, type ReservedSubmission } from '@/lib/api/v1/jobs-service';
+import { resolveTaskDrivenTargetDef } from '@/lib/conversions/route-formats';
 import { acquireEnqueueLease, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { conversionQueue } from '@/lib/queue/conversion-queue';
 import { graphScheduler } from '@/lib/queue/graph';
@@ -20,22 +26,65 @@ import { openPasswordOption } from '@/lib/queue/option-secrets';
 import { graphReservationUnits, STORAGE_EXPORT_OPERATIONS, STORAGE_IMPORT_OPERATIONS } from '@/lib/jobs/graph-operations';
 import { getFormatByExtension } from '@/lib/registry';
 import { openWebhookSecret } from '@/lib/security/sealed-webhook-secret';
+import { validateWebhookUrl } from '@/lib/security/ssrf';
 import { StorageNotFoundError, storageProvider as s3Storage } from '@/lib/storage';
 import { isInlineInputKey } from '@/lib/storage/key-namespace';
-import type { ConversionOptions, FormatDefinition } from '@/lib/types';
+import type { ConversionOptions, FormatDefinition, JobGraph } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
 const JOBS_PATH = '/api/v1/jobs';
 const HTTP_CONFLICT = 409;
 const HTTP_GONE = 410;
+const WEBHOOK_OMITTED_WARNING =
+  'Webhook delivery was omitted on retry because the original webhook secret is no longer stored; provide webhookSecret in the retry request body to re-enable it.';
 
 interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-export async function POST(req: NextRequest, context: RouteContext) {
+interface RetryBodyOptions {
+  webhookSecret?: string;
+}
+
+export const POST = admittingNewFiles(async function POST(req: NextRequest, context: RouteContext) {
   return withQueueErrors(req.nextUrl?.pathname || JOBS_PATH, () => retryJobRequest(req, context));
+});
+
+async function parseOptionalRetryBody(
+  req: NextRequest,
+  instanceUri: string
+): Promise<{ options: RetryBodyOptions } | { refusal: NextResponse }> {
+  const read = await readBoundedJsonText(req, SMALL_REQUEST_BODY_MAX_BYTES, instanceUri);
+  if ('refusal' in read) return read;
+  const trimmed = read.text.trim();
+  if (!trimmed) return { options: {} };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { refusal: createProblemDetailsResponse(400, 'Invalid JSON body provided in retry request.', instanceUri, 'Bad Request') };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { refusal: createProblemDetailsResponse(400, 'Retry request body must be a JSON object.', instanceUri, 'Bad Request') };
+  }
+  const rawSecret = (parsed as Record<string, unknown>).webhookSecret;
+  if (rawSecret === undefined) return { options: {} };
+  if (typeof rawSecret !== 'string' || !rawSecret.trim()) {
+    return { refusal: createProblemDetailsResponse(400, 'Field "webhookSecret" must be a non-empty string.', instanceUri, 'Bad Request') };
+  }
+  const webhookSecret = rawSecret.trim();
+  if (webhookSecret.length > MAX_WEBHOOK_SECRET_LENGTH) {
+    return {
+      refusal: createProblemDetailsResponse(
+        400,
+        `webhookSecret must be at most ${MAX_WEBHOOK_SECRET_LENGTH} characters long.`,
+        instanceUri,
+        'Bad Request'
+      ),
+    };
+  }
+  return { options: { webhookSecret } };
 }
 
 async function retryJobRequest(req: NextRequest, context: RouteContext) {
@@ -58,7 +107,12 @@ async function retryJobRequest(req: NextRequest, context: RouteContext) {
     );
   }
 
-  const response = await retryAuthorizedJob(jobId, { ...auth, user: auth.user }, instanceUri);
+  const bodyParsed = await parseOptionalRetryBody(req, instanceUri);
+  if ('refusal' in bodyParsed) {
+    return withRateLimitHeaders(withSandboxHeader(bodyParsed.refusal, auth.sandbox), auth.rateLimit);
+  }
+
+  const response = await retryAuthorizedJob(jobId, { ...auth, user: auth.user }, bodyParsed.options, instanceUri);
   return withRateLimitHeaders(withSandboxHeader(response, auth.sandbox), auth.rateLimit);
 }
 
@@ -70,9 +124,58 @@ function goneResponse(instanceUri: string, detail: string): NextResponse {
   return createProblemDetailsResponse(HTTP_GONE, detail, instanceUri, 'Gone', undefined, undefined, undefined, { code: 'input_unavailable' });
 }
 
+function sandboxModeMismatchResponse(
+  originalSandbox: boolean,
+  callerSandbox: boolean,
+  jobId: string,
+  instanceUri: string
+): NextResponse | undefined {
+  if (originalSandbox === callerSandbox) return undefined;
+  const detail = originalSandbox
+    ? `Job "${jobId}" was created in sandbox mode and can only be retried with a sandbox API key.`
+    : `Job "${jobId}" was created in live mode and cannot be retried with a sandbox API key.`;
+  return conflictResponse(instanceUri, detail, { code: 'sandbox_mode_mismatch' });
+}
+
+interface ResolvedRetryWebhook {
+  webhookUrl: string | undefined;
+  webhookSecret: string | undefined;
+  webhookKeyId: string | undefined;
+  warning?: string;
+}
+
+function resolveRetryWebhook(input: {
+  existingUrl: string | undefined;
+  existingSecret: string | undefined;
+  existingKeyId: string | undefined;
+  overrideSecret: string | undefined;
+  apiKey: AuthorizedRetry['apiKey'];
+}): ResolvedRetryWebhook {
+  const { existingUrl, existingSecret, existingKeyId, overrideSecret, apiKey } = input;
+  if (!existingUrl) {
+    return { webhookUrl: undefined, webhookSecret: undefined, webhookKeyId: undefined };
+  }
+  if (existingSecret) {
+    return { webhookUrl: existingUrl, webhookSecret: existingSecret, webhookKeyId: existingKeyId };
+  }
+  if (overrideSecret && validateWebhookUrl(existingUrl).valid) {
+    return { webhookUrl: existingUrl, webhookSecret: overrideSecret, webhookKeyId: undefined };
+  }
+  if (existingKeyId && apiKey?.id === existingKeyId && apiKey.webhookUrl === existingUrl && apiKey.webhookSecret) {
+    return { webhookUrl: existingUrl, webhookSecret: apiKey.webhookSecret, webhookKeyId: existingKeyId };
+  }
+  return {
+    webhookUrl: undefined,
+    webhookSecret: undefined,
+    webhookKeyId: undefined,
+    warning: WEBHOOK_OMITTED_WARNING,
+  };
+}
+
 async function retryAuthorizedJob(
   jobId: string,
-  auth: Awaited<ReturnType<typeof validateApiAccess>> & { user: NonNullable<Awaited<ReturnType<typeof validateApiAccess>>['user']> },
+  auth: AuthorizedRetry,
+  retryBody: RetryBodyOptions,
   instanceUri: string
 ): Promise<NextResponse> {
   if (!jobId) {
@@ -86,11 +189,14 @@ async function retryAuthorizedJob(
     if (graphState.status !== 'failed') {
       return conflictResponse(instanceUri, `Job "${jobId}" is in state "${graphState.status}", not "failed".`, { state: graphState.status });
     }
-    return retryFailedGraph(graphState, jobId, auth, instanceUri);
+    return retryFailedGraph(graphState, jobId, auth, retryBody, instanceUri);
   }
 
   // Foreign jobs answer 404 so job ids cannot be probed.
   if (!job.data?.userId || job.data.userId !== auth.user.id) return jobNotFoundResponse(jobId, instanceUri);
+
+  const modeMismatch = sandboxModeMismatchResponse(Boolean(job.data.sandbox), Boolean(auth.sandbox), jobId, instanceUri);
+  if (modeMismatch) return modeMismatch;
 
   const nodeGraphId = job.data.graphId;
   const nodeId = job.data.graphNodeId;
@@ -116,12 +222,6 @@ async function retryAuthorizedJob(
     return goneResponse(instanceUri, `The input of job "${jobId}" has expired; upload the input again.`);
   }
 
-  const sourceDef = getFormatByExtension(job.data.sourceFormat);
-  const targetDef = getFormatByExtension(job.data.targetFormat);
-  if (!sourceDef || !targetDef) {
-    return conflictResponse(instanceUri, `Job "${jobId}" names a format this deployment no longer offers.`);
-  }
-
   let options: ConversionOptions;
   try {
     options = openPasswordOption(job.data.options ?? {}, jobId);
@@ -129,16 +229,43 @@ async function retryAuthorizedJob(
     return conflictResponse(instanceUri, `The stored options of job "${jobId}" can no longer be opened.`, { code: 'retry_unavailable' });
   }
 
-  const hadWebhookSecret = Boolean(job.data.webhookSecret);
-  let webhookSecret: string | undefined;
-  if (hadWebhookSecret) {
+  const sourceDef = getFormatByExtension(job.data.sourceFormat);
+  const targetDef =
+    getFormatByExtension(job.data.targetFormat) ??
+    resolveTaskDrivenTargetDef(job.data.targetFormat, options);
+  if (!sourceDef || !targetDef) {
+    return conflictResponse(instanceUri, `Job "${jobId}" names a format this deployment no longer offers.`);
+  }
+
+  if (auth.sandbox) {
+    const sandboxRefusal = await verifySandboxJobOrRefusal({
+      userId: auth.user.id,
+      fileSize: stored.size,
+      uploadedBuffer: null,
+      inputBufferBase64: undefined,
+      graph: undefined,
+      storedKeys: [storageKey],
+      instanceUri,
+      rateLimit: auth.rateLimit,
+    });
+    if (sandboxRefusal) return sandboxRefusal;
+  }
+
+  let openedSecret: string | undefined;
+  if (job.data.webhookSecret) {
     try {
-      webhookSecret = openWebhookSecret(job.data.webhookSecret, jobId) as string | undefined;
+      openedSecret = openWebhookSecret(job.data.webhookSecret, jobId) as string | undefined;
     } catch {
-      webhookSecret = undefined;
+      openedSecret = undefined;
     }
   }
-  const webhookUrl = hadWebhookSecret && webhookSecret === undefined ? undefined : job.data.webhookUrl;
+  const webhook = resolveRetryWebhook({
+    existingUrl: job.data.webhookUrl,
+    existingSecret: openedSecret,
+    existingKeyId: job.data.webhookKeyId,
+    overrideSecret: retryBody.webhookSecret,
+    apiKey: auth.apiKey,
+  });
 
   const submission: ReservedSubmission = {
     user: auth.user,
@@ -151,14 +278,21 @@ async function retryAuthorizedJob(
     namedTasks: false,
     input: { storageKey, uploadedBuffer: null, fileMeta: null, inputBufferBase64: undefined },
     statStorageKey: (key) => s3Storage.stat(key),
-    webhookUrl,
-    webhookSecret,
-    webhookKeyId: job.data.webhookKeyId,
+    webhookUrl: webhook.webhookUrl,
+    webhookSecret: webhook.webhookSecret,
+    webhookKeyId: webhook.webhookKeyId,
     tag: job.data.tag,
     requestId: job.data.requestId,
     apiKeyId: auth.apiKey?.id ?? job.data.apiKeyId,
   };
-  return reserveAndQueueRetry(auth, jobId, baseCredits(sourceDef.id, targetDef.id), submission, instanceUri);
+  return reserveAndQueueRetry(
+    auth,
+    jobId,
+    baseCredits(sourceDef.id, targetDef.id),
+    submission,
+    instanceUri,
+    webhook.warning ? [webhook.warning] : undefined
+  );
 }
 
 type AuthorizedRetry = Awaited<ReturnType<typeof validateApiAccess>> & { user: NonNullable<Awaited<ReturnType<typeof validateApiAccess>>['user']> };
@@ -168,13 +302,14 @@ async function reserveAndQueueRetry(
   retriedFrom: string,
   credits: number,
   submission: ReservedSubmission,
-  instanceUri: string
+  instanceUri: string,
+  warnings?: string[]
 ): Promise<NextResponse> {
   const lease = await acquireEnqueueLease(auth.user.id, auth.user.tier);
   if (!lease.granted) return concurrencyLimitResponse(lease.limit, instanceUri);
   try {
     const unit = await reserveConversionUnit(auth.user, credits, {
-      sandbox: Boolean(auth.sandbox),
+      sandbox: Boolean(submission.sandbox),
       rateLimit: auth.rateLimit,
     });
     if (!unit.reserved) return conversionRefusalResponse(unit.refusal, instanceUri);
@@ -185,7 +320,10 @@ async function reserveAndQueueRetry(
         const payload = (await queued.json().catch(() => null)) as Record<string, unknown> | null;
         if (!queued.ok || payload === null) return queued as NextResponse;
         const statusUrl = typeof payload.statusUrl === 'string' ? payload.statusUrl : `/api/v1/jobs/${String(payload.jobId ?? '')}`;
-        const response = NextResponse.json({ ...payload, retriedFrom }, { status: queued.status });
+        const response = NextResponse.json(
+          { ...payload, retriedFrom, ...(warnings && warnings.length > 0 ? { warnings } : {}) },
+          { status: queued.status }
+        );
         response.headers.set('Location', statusUrl);
         return response;
       } catch (error: unknown) {
@@ -255,8 +393,12 @@ async function retryFailedGraph(
   state: GraphExecutionState,
   graphId: string,
   auth: AuthorizedRetry,
+  retryBody: RetryBodyOptions,
   instanceUri: string
 ): Promise<NextResponse> {
+  const modeMismatch = sandboxModeMismatchResponse(Boolean(state.sandbox), Boolean(auth.sandbox), graphId, instanceUri);
+  if (modeMismatch) return modeMismatch;
+
   let graph: GraphExecutionState['graph'];
   try {
     graph = rebuiltGraph(graphId, state.graph);
@@ -270,16 +412,39 @@ async function retryFailedGraph(
   const inputKeys = [...new Set([...(state.sourceStorageKey ? [state.sourceStorageKey] : []), ...graphInputKeys(graph.nodes)])].filter(
     (key) => !isInlineInputKey(key)
   );
-  const present = await Promise.all(inputKeys.map((key) => Promise.resolve(s3Storage.stat(key)).then((info) => Boolean(info)).catch(() => false)));
-  if (present.some((ok) => !ok)) {
+  const stats = await Promise.all(inputKeys.map((key) => Promise.resolve(s3Storage.stat(key)).catch(() => null)));
+  if (stats.some((info) => !info)) {
     return goneResponse(instanceUri, `The input of job "${graphId}" has expired; upload the input again.`);
   }
+
+  if (auth.sandbox) {
+    const maxInputSize = stats.reduce((max, info) => Math.max(max, info?.size ?? 0), 0);
+    const sandboxRefusal = await verifySandboxJobOrRefusal({
+      userId: auth.user.id,
+      fileSize: maxInputSize,
+      uploadedBuffer: null,
+      inputBufferBase64: undefined,
+      graph: graph as unknown as JobGraph,
+      storedKeys: inputKeys,
+      instanceUri,
+      rateLimit: auth.rateLimit,
+    });
+    if (sandboxRefusal) return sandboxRefusal;
+  }
+
+  const webhook = resolveRetryWebhook({
+    existingUrl: state.webhookUrl,
+    existingSecret: state.webhookSecret || undefined,
+    existingKeyId: state.webhookKeyId,
+    overrideSecret: retryBody.webhookSecret,
+    apiKey: auth.apiKey,
+  });
 
   const sourceDef = fallbackFormat(state.sourceFormat);
   const targetDef = fallbackFormat(state.targetFormat);
   const submission: ReservedSubmission = {
     user: auth.user,
-    sandbox: Boolean(state.sandbox || auth.sandbox),
+    sandbox: Boolean(auth.sandbox),
     sourceDef,
     targetDef,
     originalFilename: state.originalFilename ?? 'graph',
@@ -290,9 +455,9 @@ async function retryFailedGraph(
     namedTasks: Boolean(state.namedTasks),
     input: { storageKey: state.sourceStorageKey, uploadedBuffer: null, fileMeta: null, inputBufferBase64: undefined },
     statStorageKey: (key) => s3Storage.stat(key),
-    webhookUrl: state.webhookUrl,
-    webhookSecret: state.webhookSecret,
-    webhookKeyId: state.webhookKeyId,
+    webhookUrl: webhook.webhookUrl,
+    webhookSecret: webhook.webhookSecret,
+    webhookKeyId: webhook.webhookKeyId,
     tag: state.tag,
     requestId: state.requestId,
     apiKeyId: auth.apiKey?.id ?? state.apiKeyId,
@@ -301,5 +466,12 @@ async function retryFailedGraph(
     1,
     graphReservationUnits(graph.nodes as unknown as Readonly<Record<string, { op?: string; input?: string | string[]; targetFormat?: string }>>)
   );
-  return reserveAndQueueRetry(auth, graphId, credits, submission, instanceUri);
+  return reserveAndQueueRetry(
+    auth,
+    graphId,
+    credits,
+    submission,
+    instanceUri,
+    webhook.warning ? [webhook.warning] : undefined
+  );
 }

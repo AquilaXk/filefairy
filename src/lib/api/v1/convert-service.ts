@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
+import { isUnknownHandOffError } from '@/lib/api-keys/hand-off';
 import type { ConversionTrace } from '@/lib/api/conversion-outcome-log';
 import type { User } from '@/lib/auth/types';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
@@ -99,6 +100,7 @@ export async function queueReservedConversion(c: ReservedConversion, unit: Reser
   let inputBytes: number | undefined;
   let resClass: ReturnType<typeof resolveResourceClass>;
   let targetQueue: ReturnType<typeof getQueueForResourceClass>;
+  let job: Awaited<ReturnType<typeof handOffConversionJob>>;
   try {
     inputBytes = await trustedInputBytes({ storageKey: uploadedStorageKey }, storageProvider);
     const routedBytes = inputBytes ?? file.size;
@@ -116,37 +118,39 @@ export async function queueReservedConversion(c: ReservedConversion, unit: Reser
     if (c.lockLostSignal?.aborted) {
       throw new RequestAbortedError();
     }
+
+    job = await handOffConversionJob(
+      unit,
+      targetQueue,
+      {
+        jobId: '',
+        originalFilename: safeFilename,
+        sourceFormat: sourceDef.id,
+        targetFormat: targetDef.id,
+        fileSize: file.size,
+        storageKey: uploadedStorageKey,
+        options: cleanOptions,
+        webhookUrl: c.webhookUrl,
+        webhookSecret: c.webhookSecret,
+        webhookKeyId: c.webhookKeyId,
+        apiKeyId: trace.apiKeyId,
+        requestId: trace.requestId,
+        userId: user.id,
+        resourceClass: resClass,
+        sandbox: c.sandbox,
+      },
+      {
+        ...DEFAULT_JOB_RETRY_OPTIONS,
+        priority: tierToPriority(user.tier),
+      },
+      { tier: user.tier, inputBytes }
+    );
   } catch (err: unknown) {
-    await eraseOwnedFile(storageProvider, uploadedStorageKey).catch(() => undefined);
+    if (!isUnknownHandOffError(err)) {
+      await eraseOwnedFile(storageProvider, uploadedStorageKey).catch(() => undefined);
+    }
     throw err;
   }
-
-  const job = await handOffConversionJob(
-    unit,
-    targetQueue,
-    {
-      jobId: '',
-      originalFilename: safeFilename,
-      sourceFormat: sourceDef.id,
-      targetFormat: targetDef.id,
-      fileSize: file.size,
-      storageKey: uploadedStorageKey,
-      options: cleanOptions,
-      webhookUrl: c.webhookUrl,
-      webhookSecret: c.webhookSecret,
-      webhookKeyId: c.webhookKeyId,
-      apiKeyId: trace.apiKeyId,
-      requestId: trace.requestId,
-      userId: user.id,
-      resourceClass: resClass,
-      sandbox: c.sandbox,
-    },
-    {
-      ...DEFAULT_JOB_RETRY_OPTIONS,
-      priority: tierToPriority(user.tier),
-    },
-    { tier: user.tier, inputBytes }
-  );
 
   return reply(
     buildAsyncAcceptedResponse({

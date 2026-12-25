@@ -16,6 +16,7 @@ import { storageProvider } from '../src/lib/storage';
 import {
   FileRetentionLedger,
   RedisRetentionLedger,
+  getRetentionLedger,
   setRetentionLedger,
   type RetentionLedger,
 } from '../src/lib/storage/retention-ledger';
@@ -863,6 +864,34 @@ describe('the file ledger shared by the web server and the workers', () => {
 
       expect(warn.mock.calls.filter((call) => /No bound storage can extend/.test(String(call[0])))).toHaveLength(1);
       vi.restoreAllMocks();
+    });
+
+    it('shares the bound storage across separate module chunks via globalThis Symbol.for without missing-storage warnings', async () => {
+      const { key, storedAt } = await storeForOneHour();
+      const extendExpiry = vi.fn(async (targetKey: string, until: number) => {
+        return storageProvider.extendExpiry ? storageProvider.extendExpiry(targetKey, until) : true;
+      });
+      const boundStorage = { extendExpiry };
+      bindRetentionStorage(boundStorage);
+      expect((globalThis as Record<symbol, unknown>)[Symbol.for('easyconvert.retention.heldStorage')]).toBe(boundStorage);
+
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const sharedLedger = getRetentionLedger();
+      vi.resetModules();
+      const separateLedger = await import('../src/lib/storage/retention-ledger');
+      separateLedger.setRetentionLedger(sharedLedger);
+      const separateChunk = await import('../src/lib/storage/retention-service');
+      try {
+        expect(await separateChunk.holdResultForJob(key, 'job-cross-chunk', storedAt + 50 * MINUTE_MS)).toBe(true);
+        expect(extendExpiry).toHaveBeenCalledWith(key, expect.any(Number));
+        expect(warn.mock.calls.filter((call) => /No bound storage can extend/.test(String(call[0])))).toHaveLength(0);
+      } finally {
+        await separateChunk.releaseResultHold(key, 'job-cross-chunk');
+        separateChunk.bindRetentionStorage(undefined);
+        separateLedger.setRetentionLedger(undefined);
+        bindRetentionStorage(undefined);
+        vi.restoreAllMocks();
+      }
     });
 
     it('removes the object of a result that no job holds when its lifetime ends', async () => {

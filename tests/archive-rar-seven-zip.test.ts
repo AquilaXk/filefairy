@@ -53,7 +53,7 @@ const TIKA_DOCUMENTS: Array<[string, number]> = [
 describe.skipIf(needsRarDecoder)('extracting a compressed RAR without unrar', () => {
   it('reads a RAR 4.x archive of compressed files, with the bytes of the originals', async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, 'tika-test-documents.rar');
-    const files = extractRarArchive(bytes);
+    const files = await extractRarArchive(bytes);
     expect(files.map((file) => [file.filename, file.buffer.length]).sort()).toEqual([...TIKA_DOCUMENTS].sort());
     const text = files.find((file) => file.filename.endsWith('testTXT.txt'));
     expect(text?.buffer.toString('utf-8')).toContain('Test d');
@@ -61,13 +61,13 @@ describe.skipIf(needsRarDecoder)('extracting a compressed RAR without unrar', ()
 
   it('selects entries by name, as the other readers do', async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, 'tika-test-documents.rar');
-    const files = extractRarArchive(bytes, { entries: ['test-documents/testXML.xml', 'test-documents/testTXT.txt'] });
+    const files = await extractRarArchive(bytes, { entries: ['test-documents/testXML.xml', 'test-documents/testTXT.txt'] });
     expect(files.map((file) => file.filename).sort()).toEqual(['test-documents/testTXT.txt', 'test-documents/testXML.xml']);
   });
 
   it('reads a RAR 5.0 archive, whose files are compressed by the new method', async (ctx) => {
     const { bytes } = await requireRealworldSample(ctx, 'rarfile-rar5-crc.rar');
-    const files = extractRarArchive(bytes);
+    const files = await extractRarArchive(bytes);
     expect(files.map((file) => file.filename).sort()).toEqual(['stest1.txt', 'stest2.txt']);
     for (const file of files) {
       expect(file.buffer.length).toBe(2048);
@@ -80,7 +80,7 @@ describe.skipIf(needsRarDecoder)('extracting a compressed RAR without unrar', ()
     const damaged = Buffer.from(bytes);
     // The compressed data of the first file is inside the first kilobytes; flipping bytes there breaks its CRC.
     for (let offset = 300; offset < 900; offset += 7) damaged[offset] ^= 0xff;
-    expect(() => extractRarArchive(damaged)).toThrow(/RAR|archive|rar/i);
+    await expect(extractRarArchive(damaged)).rejects.toThrow(/RAR|archive|rar/i);
   });
 });
 
@@ -104,14 +104,14 @@ esac
     return script;
   }
 
-  it('answers with the refusal that names the missing decoder, not with the failed command', () => {
+  it('answers with the refusal that names the missing decoder, not with the failed command', async () => {
     const rar5 = Buffer.concat([Buffer.from('Rar!\x1a\x07\x01\x00', 'latin1'), Buffer.alloc(40)]);
     const previous = process.env.P7ZIP_PATH;
     process.env.P7ZIP_PATH = stubSevenZip();
     try {
       let failure: unknown;
       try {
-        extractRarArchive(rar5);
+        await extractRarArchive(rar5);
       } catch (error) {
         failure = error;
       }

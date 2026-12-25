@@ -71,8 +71,9 @@ import {
   type VirtualSpannedStreamOptions,
   type SpannedArchiveMetadata,
 } from './archive-split';
-import { execFileSyncConfined, getSanitizedEnvironment, resolveSandboxedCommand } from '../security/process-sandbox';
-import { archivePasswordError, assertArchivePasswordSafe, execFileSyncWithPasswordStdin, unrarLinkRefusal } from './archive-password';
+import { SandboxedBufferLimitError, rethrowSandboxUnavailable } from '../security/process-sandbox';
+import { launchSandboxedBinary } from '../security/sandbox-launcher';
+import { archivePasswordError, assertArchivePasswordSafe, unrarLinkRefusal } from './archive-password';
 import { createEncryptedArchiveVia7zAsync } from './archive-encrypted';
 import {
   compressWithZstdDict,
@@ -250,6 +251,12 @@ async function decodeZstdArchivePayload(payload: Buffer, zstdDict: unknown, sign
 
 /** Longest one unrar extraction may run. */
 const UNRAR_EXTRACT_TIMEOUT_MS = 30_000;
+/** Memory cap (MiB) enforced on sandboxed unrar invocations. */
+const UNRAR_MEMORY_LIMIT_MB = 512;
+/** CPU time cap (seconds) enforced via RLIMIT_CPU on sandboxed unrar invocations. */
+const UNRAR_CPU_SECONDS = Math.ceil(UNRAR_EXTRACT_TIMEOUT_MS / 1000);
+/** Expected stdout size (bytes) for an unrar entry listing. */
+const UNRAR_LISTING_EXPECTED_OUTPUT_BYTES = 4096;
 
 /** unrar restores the Unix mode stored in the archive; the owner needs these bits to read and remove the result. */
 const EXTRACTED_DIRECTORY_MODE = 0o700;
@@ -293,13 +300,12 @@ export function createRarArchive(
 
 let resolvedUnrarPath: string | null = null;
 export function getUnrarBinaryPath(): string | null {
-  if (resolvedUnrarPath !== null) return resolvedUnrarPath || null;
   if (currentEnv().UNRAR_PATH !== undefined) {
     const envPath = readConfigVar('UNRAR_PATH');
     // A value is authoritative, as P7ZIP_PATH is: a path that is no file means "no unrar", and the compressed RAR is read by 7-Zip.
-    resolvedUnrarPath = envPath && fs.existsSync(envPath) ? envPath : '';
-    return resolvedUnrarPath || null;
+    return envPath && fs.existsSync(envPath) ? envPath : null;
   }
+  if (resolvedUnrarPath !== null) return resolvedUnrarPath || null;
   const fixedLocations = [
     '/usr/bin/unrar',
     '/usr/local/bin/unrar',
@@ -382,36 +388,59 @@ function walkUnrarExtractedTree(
   return extracted;
 }
 
-function tryExtractRarWithUnrar(
+async function tryExtractRarWithUnrar(
   unrarBin: string,
   rarBuffer: Buffer,
-  options: { password?: string; entries?: string[] },
+  options: { password?: string; entries?: string[]; signal?: AbortSignal },
   limits: ArchiveExtractionLimits
-): { filename: string; buffer: Buffer }[] | null {
+): Promise<{ filename: string; buffer: Buffer }[] | null> {
+  options.signal?.throwIfAborted();
   const tmpDir = os.tmpdir();
   const token = crypto.randomBytes(8).toString('hex');
   const tmpFile = path.join(tmpDir, `easyconvert_rar_${Date.now()}_${token}.rar`);
   const extractDir = path.join(tmpDir, `easyconvert_rar_out_${Date.now()}_${token}`);
-  fs.writeFileSync(tmpFile, rarBuffer);
-  fs.mkdirSync(extractDir, { recursive: true });
+  await fs.promises.writeFile(tmpFile, rarBuffer);
+  await fs.promises.mkdir(extractDir, { recursive: true });
 
   try {
     const pwArgs = options.password ? ['-p'] : ['-p-'];
-    const runUnrar = (args: string[], maxBuffer: number): Buffer => {
-      const resolved = resolveSandboxedCommand(unrarBin, args, { networkIsolated: true, workDir: extractDir, readDirs: [tmpFile] });
-      const unrarOptions = { cwd: extractDir, env: getSanitizedEnvironment({}, true, extractDir), timeout: UNRAR_EXTRACT_TIMEOUT_MS, maxBuffer };
+    const stdin = options.password ? Buffer.from(`${options.password}\n`, 'utf-8') : undefined;
+    const runUnrar = async (args: string[], maxBuffer: number, expectedOutputBytes: number): Promise<Buffer> => {
       try {
-        return options.password
-          ? execFileSyncWithPasswordStdin(resolved.binary, resolved.args, { ...unrarOptions, input: Buffer.from(`${options.password}\n`, 'utf-8') })
-          : execFileSyncConfined(resolved.binary, resolved.args, unrarOptions);
+        const result = await launchSandboxedBinary(unrarBin, args, {
+          cwd: extractDir,
+          workDir: extractDir,
+          readDirs: [tmpFile],
+          networkIsolated: true,
+          timeoutMs: UNRAR_EXTRACT_TIMEOUT_MS,
+          maxBuffer,
+          memoryLimitMb: UNRAR_MEMORY_LIMIT_MB,
+          maxFileSize: limits.MAX_UNCOMPRESSED_SIZE,
+          rlimits: { cpuSeconds: UNRAR_CPU_SECONDS, coreBytes: 0 },
+          stdin,
+          signal: options.signal,
+          expectedOutputBytes,
+          autoStart: false,
+        });
+        return result.stdout;
       } catch (err) {
+        if (options.signal?.aborted) throw err;
+        rethrowSandboxUnavailable(err);
+        if (err instanceof SandboxedBufferLimitError) {
+          throw new DecompressionLimitError(
+            `Archive bomb detected: uncompressed size exceeds limit of ${limits.MAX_UNCOMPRESSED_SIZE} bytes`
+          );
+        }
         throw archivePasswordError(err, { password: options.password, label: 'RAR archive', tool: 'unrar' }) ?? unrarLinkRefusal(err) ?? err;
       }
     };
-    assertListedNamesSafe(runUnrar(['lb', ...pwArgs, tmpFile], listingBufferLimit(limits)).toString('utf-8'), limits);
-    runUnrar(['x', '-idq', '-y', ...pwArgs, tmpFile, extractDir], limits.MAX_UNCOMPRESSED_SIZE);
+    const listing = await runUnrar(['lb', ...pwArgs, tmpFile], listingBufferLimit(limits), UNRAR_LISTING_EXPECTED_OUTPUT_BYTES);
+    assertListedNamesSafe(listing.toString('utf-8'), limits);
+    await runUnrar(['x', '-idq', '-y', ...pwArgs, tmpFile, extractDir], limits.MAX_UNCOMPRESSED_SIZE, 0);
     return walkUnrarExtractedTree(extractDir, rarBuffer.length, options.entries, limits);
   } catch (err) {
+    if (options.signal?.aborted) throw err;
+    rethrowSandboxUnavailable(err);
     if (err instanceof ConversionFailedError) throw err;
     if (err instanceof Error && err.message.includes('Archive bomb detected')) throw err;
     return null;
@@ -497,10 +526,11 @@ function extractStoredRar4(
   return files;
 }
 
-export function extractRarArchive(
+export async function extractRarArchive(
   rarBuffer: Buffer,
-  options: { password?: string; entries?: string[]; limits?: ArchiveExtractionLimits } = {}
-): { filename: string; buffer: Buffer }[] {
+  options: { password?: string; entries?: string[]; limits?: ArchiveExtractionLimits; signal?: AbortSignal } = {}
+): Promise<{ filename: string; buffer: Buffer }[]> {
+  options.signal?.throwIfAborted();
   const limits = limitsOrDefault(options.limits);
   if (!rarBuffer || rarBuffer.length < 14) {
     throw new CorruptStreamError('Invalid RAR archive: buffer too small');
@@ -515,7 +545,7 @@ export function extractRarArchive(
 
   const unrarBin = getUnrarBinaryPath();
   if (unrarBin) {
-    const extracted = tryExtractRarWithUnrar(unrarBin, rarBuffer, options, limits);
+    const extracted = await tryExtractRarWithUnrar(unrarBin, rarBuffer, options, limits);
     if (extracted !== null) return extracted;
   }
 
@@ -730,13 +760,13 @@ async function extractSourceArchiveEntries(
   }
   if (src === 'rar') {
     try {
-      let files = extractRarArchive(effectiveBuffer, options);
+      let files = await extractRarArchive(effectiveBuffer, options);
       if (options.entries && options.entries.length > 0) {
         files = files.filter((f) => matchArchiveGlob(f.filename, options.entries));
       }
       return { files, skippedLinks };
     } catch (err: unknown) {
-      if (isTypedArchiveFailure(err)) throw err;
+      if (isPassThroughFailure(err, options.signal)) throw err;
       throw new ConversionFailedError(`Failed to extract RAR archive '${effectiveFilename}': ${errorMessageOf(err)}`);
     }
   }

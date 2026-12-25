@@ -296,7 +296,7 @@ describe('Archive Domain: Pure TS LZMA/LZMA2, Multi-Volume Splitting/Stitching &
       expect(sha256(extracted[0].buffer)).toBe(sha256(content));
     });
 
-    it('stitches multi-volume RAR archive parts and successfully extracts original files', () => {
+    it('stitches multi-volume RAR archive parts and successfully extracts original files', async () => {
       const content = Buffer.from('Multi-volume RAR test payload data.\n'.repeat(40));
       const rarBuffer = storedRar([
         { filename: 'document.txt', buffer: content },
@@ -315,7 +315,7 @@ describe('Archive Domain: Pure TS LZMA/LZMA2, Multi-Volume Splitting/Stitching &
       expect(sha256(stitched.buffer)).toBe(sha256(rarBuffer));
 
       // Extract from stitched buffer
-      const extracted = extractRarArchive(stitched.buffer);
+      const extracted = await extractRarArchive(stitched.buffer);
       expect(extracted).toHaveLength(1);
       expect(extracted[0].filename).toBe('document.txt');
       expect(sha256(extracted[0].buffer)).toBe(sha256(content));

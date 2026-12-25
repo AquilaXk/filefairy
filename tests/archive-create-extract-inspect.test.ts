@@ -605,10 +605,10 @@ describe('WP-45: Archive Creation, Selective Extraction, Inspection, and Multi-V
       expect(totalFormatsChecked).toBe(Object.keys(FORMAT_REGISTRY).length);
     });
 
-    it('preserves full extraction support for RAR archives', () => {
+    it('preserves full extraction support for RAR archives', async () => {
       const files = [{ filename: 'extracted.txt', buffer: Buffer.from('Stored rar content') }];
       const rarBuffer = storedRar(files);
-      const extracted = extractRarArchive(rarBuffer);
+      const extracted = await extractRarArchive(rarBuffer);
       expect(extracted).toHaveLength(1);
       expect(extracted[0].filename).toBe('extracted.txt');
       expect(extracted[0].buffer.toString('utf-8')).toBe('Stored rar content');

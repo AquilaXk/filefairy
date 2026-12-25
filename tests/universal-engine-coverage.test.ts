@@ -70,7 +70,7 @@ describe('Universal Engine Conversion Coverage', () => {
     const syntheticRar = storedRar([
       { filename: 'test.txt', buffer: rawContent },
     ]);
-    const rarExtract = extractRarArchive(syntheticRar);
+    const rarExtract = await extractRarArchive(syntheticRar);
     expect(rarExtract.length).toBeGreaterThan(0);
     expect(rarExtract[0].buffer.toString('utf-8')).toBe('Archive test content for universal conversion');
 

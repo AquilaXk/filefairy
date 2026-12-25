@@ -159,7 +159,7 @@ async function cbcVolumePages(name: string, bytes: Buffer, budget: InflateBudget
   }
   let members: { filename: string; buffer: Buffer }[];
   try {
-    members = lower.endsWith('.cbr') ? extractRarArchive(bytes) : extract7zArchive(bytes);
+    members = lower.endsWith('.cbr') ? await extractRarArchive(bytes) : extract7zArchive(bytes);
   } catch (err) {
     throw new ConversionFailedError(`The CBC volume "${name}" cannot be unpacked: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -169,7 +169,12 @@ async function cbcVolumePages(name: string, bytes: Buffer, budget: InflateBudget
 /** The comic archives that are one book, by the archive they are written as. */
 export type ComicSource = 'cbz' | 'cbr' | 'cb7' | 'cbt';
 
-const ARCHIVE_READERS: Readonly<Record<Exclude<ComicSource, 'cbz'>, { label: string; extract: (input: Buffer) => { filename: string; buffer: Buffer }[] }>> = {
+const ARCHIVE_READERS: Readonly<
+  Record<
+    Exclude<ComicSource, 'cbz'>,
+    { label: string; extract: (input: Buffer) => { filename: string; buffer: Buffer }[] | Promise<{ filename: string; buffer: Buffer }[]> }
+  >
+> = {
   cbr: { label: 'CBR', extract: (input) => extractRarArchive(input) },
   cb7: { label: 'CB7', extract: (input) => extract7zArchive(input) },
   cbt: { label: 'CBT', extract: (input) => extractTarArchive(input) },
@@ -184,7 +189,7 @@ export async function readComicPages(input: Buffer, src: ComicSource): Promise<C
   const { label, extract } = ARCHIVE_READERS[src];
   let members: { filename: string; buffer: Buffer }[];
   try {
-    members = extract(input);
+    members = await extract(input);
   } catch (err) {
     if (err instanceof ConversionFailedError) throw err;
     throw new ConversionFailedError(`The ${label} archive cannot be unpacked: ${err instanceof Error ? err.message : String(err)}`);

@@ -383,7 +383,7 @@ describe('Phase 6: Zstandard FSE Entropy & Archive Native Parity', () => {
       }
     });
 
-    it('authentically creates and extracts RAR archives with valid block headers and CRC32', () => {
+    it('authentically creates and extracts RAR archives with valid block headers and CRC32', async () => {
       // D8 Enforcement: Production RAR creation is permanently disabled
       expect(() => createRarArchive(testFiles, {}, 'dataset.rar')).toThrow(ConversionFailedError);
 
@@ -394,7 +394,7 @@ describe('Phase 6: Zstandard FSE Entropy & Archive Native Parity', () => {
         Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00])
       );
 
-      const extracted = extractRarArchive(rarBuffer);
+      const extracted = await extractRarArchive(rarBuffer);
       expect(extracted.length).toBe(testFiles.length);
 
       for (const expected of testFiles) {

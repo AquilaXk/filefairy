@@ -156,7 +156,7 @@ describe('Phase 1: Authentic Archive Decompression & Media Codec Fidelity (#107)
   // 2. RAR Archive Fail-Closed Validation & Stored Archive Extraction
   // ==========================================================================
   describe('2. RAR Fail-Closed Validation and Stored Archive Support', () => {
-    it('successfully extracts stored (uncompressed) RAR archive with CRC validation', () => {
+    it('successfully extracts stored (uncompressed) RAR archive with CRC validation', async () => {
       const files = [
         { filename: 'stored1.txt', buffer: Buffer.from('Uncompressed stored RAR test file 1') },
         { filename: 'stored2.txt', buffer: Buffer.from('Uncompressed stored RAR test file 2') },
@@ -168,7 +168,7 @@ describe('Phase 1: Authentic Archive Decompression & Media Codec Fidelity (#107)
       const rarBuffer = storedRar(files);
       expect(rarBuffer.subarray(0, 7)).toEqual(Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00]));
 
-      const extracted = extractRarArchive(rarBuffer);
+      const extracted = await extractRarArchive(rarBuffer);
       expect(extracted).toHaveLength(2);
       expect(extracted[0].filename).toBe('stored1.txt');
       expect(extracted[0].buffer.toString('utf-8')).toBe('Uncompressed stored RAR test file 1');
@@ -210,30 +210,30 @@ describe('Phase 1: Authentic Archive Decompression & Media Codec Fidelity (#107)
       return Buffer.concat([marker, mainHead, fileHead, rawCompressedPayload]);
     }
 
-    it('fails closed with the missing-decoder refusal when no unrar and no 7-Zip is available', () => {
+    it('fails closed with the missing-decoder refusal when no unrar and no 7-Zip is available', async () => {
       // A P7ZIP_PATH naming no file is authoritative: no 7-Zip, whatever the host has installed.
       vi.stubEnv('P7ZIP_PATH', '/nonexistent/easyconvert-no-7z');
       try {
-        expect(() => extractRarArchive(syntheticCompressedRar())).toThrow(/Unsupported RAR compression method \(0x33\): unrar binary is required/);
+        await expect(extractRarArchive(syntheticCompressedRar())).rejects.toThrow(/Unsupported RAR compression method \(0x33\): unrar binary is required/);
       } finally {
         vi.unstubAllEnvs();
       }
     });
 
-    it('fails closed on the host 7-Zip, with the refusal or the 7-Zip rejection, instead of slicing the raw payload', () => {
+    it('fails closed on the host 7-Zip, with the refusal or the 7-Zip rejection, instead of slicing the raw payload', async () => {
       // The distributions' 7-Zip has no RAR decoder and the program answers with the refusal naming unrar; a 7-Zip with the
       // decoders (the upstream build, Homebrew's) reads the bogus stream and rejects it as malformed. Both refuse the archive.
-      expect(() => extractRarArchive(syntheticCompressedRar())).toThrow(
+      await expect(extractRarArchive(syntheticCompressedRar())).rejects.toThrow(
         /Unsupported RAR compression method \(0x33\): unrar binary is required|7-Zip rejected the RAR archive as malformed or unsupported/
       );
     });
 
-    it('fails closed on corrupt RAR buffer signatures and truncated headers', () => {
+    it('fails closed on corrupt RAR buffer signatures and truncated headers', async () => {
       const corrupt = Buffer.from('NOT_A_VALID_RAR_FILE_HEADER');
-      expect(() => extractRarArchive(corrupt)).toThrow(/Invalid RAR archive/i);
+      await expect(extractRarArchive(corrupt)).rejects.toThrow(/Invalid RAR archive/i);
 
       const shortBuffer = Buffer.from([0x52, 0x61, 0x72]);
-      expect(() => extractRarArchive(shortBuffer)).toThrow(/Invalid RAR archive: buffer too small/i);
+      await expect(extractRarArchive(shortBuffer)).rejects.toThrow(/Invalid RAR archive: buffer too small/i);
     });
   });
 
@@ -322,7 +322,7 @@ describe('Phase 1: Authentic Archive Decompression & Media Codec Fidelity (#107)
       expect(read7zVarint(Buffer.from(arr16384), 0)).toEqual({ value: 16384, nextOffset: 3 });
     });
 
-    it('fails closed on RAR archives with uncompressed size exceeding bomb limits', () => {
+    it('fails closed on RAR archives with uncompressed size exceeding bomb limits', async () => {
       const filename = 'huge.txt';
       const filenameBuf = Buffer.from(filename, 'utf-8');
       const headSize = 32 + filenameBuf.length;
@@ -351,7 +351,7 @@ describe('Phase 1: Authentic Archive Decompression & Media Codec Fidelity (#107)
       filenameBuf.copy(fileHead, 32);
 
       const syntheticRar = Buffer.concat([marker, mainHead, fileHead, crypto.randomBytes(10)]);
-      expect(() => extractRarArchive(syntheticRar)).toThrow(/Archive bomb detected/i);
+      await expect(extractRarArchive(syntheticRar)).rejects.toThrow(/Archive bomb detected/i);
     });
   });
 
