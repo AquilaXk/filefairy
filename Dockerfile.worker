@@ -483,6 +483,9 @@ RUN echo "security updates of ${SECURITY_UPDATES}" \
         fonts-noto-core \
         fonts-noto-ui-core \
         fonts-noto-color-emoji \
+        fonts-crosextra-carlito \
+        fonts-crosextra-caladea \
+        fonts-liberation \
         libreoffice-calc-nogui=${LIBREOFFICE_VERSION} \
         libreoffice-draw-nogui=${LIBREOFFICE_VERSION} \
         libreoffice-impress-nogui=${LIBREOFFICE_VERSION} \
