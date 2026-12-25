@@ -82,41 +82,39 @@ redis.call('SET', KEYS[1], updated, 'EX', tonumber(ARGV[1]), 'XX')
 return {1, updated}
 `;
 
-const GLOBAL_STORE_SYMBOL = Symbol.for('easyconvert.toolJobStore');
-const GLOBAL_ABORT_SYMBOL = Symbol.for('easyconvert.toolJobAbortControllers');
-const GLOBAL_ABORT_USERS_SYMBOL = Symbol.for('easyconvert.toolJobAbortUsers');
-const GLOBAL_RUNNING_SYMBOL = Symbol.for('easyconvert.toolJobRunningPromises');
+declare global {
+  var __easyconvertToolJobStore: Map<string, ToolJobState> | undefined;
+  var __easyconvertToolJobAbortControllers: Map<string, AbortController> | undefined;
+  var __easyconvertToolJobAbortUsers: Map<string, string> | undefined;
+  var __easyconvertToolJobRunningPromises: Map<string, { userId: string; promise: Promise<void> }> | undefined;
+}
 
 function localStore(): Map<string, ToolJobState> {
-  const g = globalThis as unknown as Record<symbol, Map<string, ToolJobState> | undefined>;
-  if (!g[GLOBAL_STORE_SYMBOL]) {
-    g[GLOBAL_STORE_SYMBOL] = new Map<string, ToolJobState>();
+  if (!globalThis.__easyconvertToolJobStore) {
+    globalThis.__easyconvertToolJobStore = new Map<string, ToolJobState>();
   }
-  return g[GLOBAL_STORE_SYMBOL];
+  return globalThis.__easyconvertToolJobStore;
 }
 
 function localAbortMap(): Map<string, AbortController> {
-  const g = globalThis as unknown as Record<symbol, Map<string, AbortController> | undefined>;
-  if (!g[GLOBAL_ABORT_SYMBOL]) {
-    g[GLOBAL_ABORT_SYMBOL] = new Map<string, AbortController>();
+  if (!globalThis.__easyconvertToolJobAbortControllers) {
+    globalThis.__easyconvertToolJobAbortControllers = new Map<string, AbortController>();
   }
-  return g[GLOBAL_ABORT_SYMBOL];
+  return globalThis.__easyconvertToolJobAbortControllers;
 }
 
 function localAbortUserMap(): Map<string, string> {
-  const g = globalThis as unknown as Record<symbol, Map<string, string> | undefined>;
-  if (!g[GLOBAL_ABORT_USERS_SYMBOL]) {
-    g[GLOBAL_ABORT_USERS_SYMBOL] = new Map<string, string>();
+  if (!globalThis.__easyconvertToolJobAbortUsers) {
+    globalThis.__easyconvertToolJobAbortUsers = new Map<string, string>();
   }
-  return g[GLOBAL_ABORT_USERS_SYMBOL];
+  return globalThis.__easyconvertToolJobAbortUsers;
 }
 
 function localRunningMap(): Map<string, { userId: string; promise: Promise<void> }> {
-  const g = globalThis as unknown as Record<symbol, Map<string, { userId: string; promise: Promise<void> }> | undefined>;
-  if (!g[GLOBAL_RUNNING_SYMBOL]) {
-    g[GLOBAL_RUNNING_SYMBOL] = new Map<string, { userId: string; promise: Promise<void> }>();
+  if (!globalThis.__easyconvertToolJobRunningPromises) {
+    globalThis.__easyconvertToolJobRunningPromises = new Map<string, { userId: string; promise: Promise<void> }>();
   }
-  return g[GLOBAL_RUNNING_SYMBOL];
+  return globalThis.__easyconvertToolJobRunningPromises;
 }
 
 export function registerLocalToolRun(jobId: string, userId: string, promise: Promise<void>): void {

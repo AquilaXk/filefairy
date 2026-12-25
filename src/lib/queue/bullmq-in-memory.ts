@@ -17,8 +17,22 @@ import {
 import { tenantActiveLimitFor } from './tenant-fairness';
 import { dropEndedData, finishedData, keepJobsOf, type KeepJobs } from './ended-jobs';
 import {
+  calculateBackoffWithJitter,
+  canRequeueJobState,
+  compareJobsDesc,
+  evaluateJobRetry,
+  isGraphNodeJob,
+  isJobCancellableState,
+  isJobTerminalState,
+  matchesUserJobFilter,
+  normalizeJobProgress,
+  resolveInitialJobState,
+  shouldMoveFailedJobToDlq,
+  type JobListKeysetCursor,
+  type UserJobsFilterOptions,
+} from './job-fsm';
+import {
   ATTEMPT_TOKEN_BYTES,
-  CANCELLABLE_JOB_STATES,
   COMPLETION_COMMIT_MAX_ATTEMPTS,
   COMPLETION_COMMIT_RETRY_BASE_DELAY_MS,
   generateJobId,
@@ -29,11 +43,12 @@ import {
   STALL_TIMEOUT_MS,
   STALLED_JOB_FAILURE_REASON,
   STALLED_SWEEP_INTERVAL_MS,
-  TERMINAL_JOB_STATES,
   type JobCounts,
   type JobOptions,
   type JobState,
 } from './bullmq-constants';
+
+export { calculateBackoffWithJitter, type JobListKeysetCursor };
 export class Job<T = unknown, R = unknown> {
   id: string;
   name: string;
@@ -112,18 +127,16 @@ export class Job<T = unknown, R = unknown> {
       this.onUpdateHook = hooks.onUpdate;
       this.onLogHook = hooks.onLog;
     }
-    if (this.opts.delay && this.opts.delay > 0) {
-      this.state = 'delayed';
-    }
+    this.state = resolveInitialJobState(this.opts.delay);
   }
 
   async updateProgress(progress: number): Promise<void> {
-    if (this.signal?.aborted || TERMINAL_JOB_STATES.has(this.state) || !Number.isFinite(progress)) return;
-    const next = Math.max(0, Math.min(100, Math.round(progress)));
-    if (next === this.progress) return;
+    if (this.signal?.aborted || isJobTerminalState(this.state)) return;
+    const next = normalizeJobProgress(progress);
+    if (next === null || next === this.progress) return;
     this.progress = next;
     this.emitter.emit('progress', this, this.progress);
-    if (this.onUpdateHook && !this.signal?.aborted && !TERMINAL_JOB_STATES.has(this.state)) {
+    if (this.onUpdateHook && !this.signal?.aborted && !isJobTerminalState(this.state)) {
       try { await this.onUpdateHook(this); } catch {}
     }
   }
@@ -223,29 +236,9 @@ interface TenantWaitingBucket {
   head: number;
 }
 
-/** Keyset pagination boundary in `(createdAt DESC, id DESC)` order. */
-export interface JobListKeysetCursor {
-  createdAt: number;
-  id: string;
-}
+export type UserJobsOptions = UserJobsFilterOptions;
 
-/**
- * What a list of the jobs of a user leaves out:
- * - `excludeGraphNodes` drops the node jobs of graphs before `offset` and `limit` apply.
- * - `summaryOnly` reads scalar summary fields via `HMGET` instead of `HGETALL`, skipping inline payloads, logs, and stacktraces.
- * - `before` restricts results to jobs strictly after `(createdAt DESC, id DESC)` in descending order.
- * - `tag` restricts results to jobs whose `data.tag` equals `tag`.
- */
-export interface UserJobsOptions {
-  excludeGraphNodes?: boolean;
-  summaryOnly?: boolean;
-  before?: JobListKeysetCursor;
-  tag?: string;
-}
-
-export function isGraphNode(job: { data?: unknown }): boolean {
-  return Boolean((job.data as { graphId?: unknown } | undefined)?.graphId);
-}
+export const isGraphNode = isGraphNodeJob;
 
 export interface IQueueEngine<T = unknown, R = unknown> extends EventEmitter {
   readonly name: string;
@@ -560,29 +553,14 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
         userSet.delete(id);
         continue;
       }
-      const jobData = job.data as { transientSyncWait?: unknown; tag?: unknown } | undefined;
-      const matchesState = !validStates || validStates.has(job.state);
-      const matchesGraph = !(options.excludeGraphNodes && isGraphNode(job));
-      const matchesTransient = !jobData?.transientSyncWait;
-      const matchesTag = options.tag === undefined || jobData?.tag === options.tag;
-      const matchesCursor =
-        !options.before ||
-        job.timestamp < options.before.createdAt ||
-        (job.timestamp === options.before.createdAt && job.id < options.before.id);
-      if (matchesState && matchesGraph && matchesTransient && matchesTag && matchesCursor) {
+      if (matchesUserJobFilter(job, userId, validStates, options)) {
         matching.push(job);
       }
     }
     if (userSet.size === 0) {
       this.userJobs.delete(userId);
     }
-    matching.sort((a, b) => {
-      const dt = b.timestamp - a.timestamp;
-      if (dt !== 0) return dt;
-      if (b.id > a.id) return 1;
-      if (b.id < a.id) return -1;
-      return 0;
-    });
+    matching.sort(compareJobsDesc);
     return matching.slice(offset, offset + limit);
   }
 
@@ -600,7 +578,7 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
     for (const id of userSet) {
       const job = this.jobs.get(id);
       if (!job) continue;
-      if ((!validStates || validStates.has(job.state)) && !(options.excludeGraphNodes && isGraphNode(job)) && !(job.data as { transientSyncWait?: unknown } | undefined)?.transientSyncWait) {
+      if (matchesUserJobFilter(job, userId, validStates, options)) {
         count += 1;
         if (count >= cap) return count;
       }
@@ -735,7 +713,7 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
 
   _requeue(job: Job<T, R>, delayMs: number = 0): boolean {
     // Only an active attempt of a job this queue holds may be retried (a cancel wins; a delegated pop retries in its queue).
-    if (job.state !== 'active' || this.jobs.get(job.id) !== job) {
+    if (!canRequeueJobState(job.state) || this.jobs.get(job.id) !== job) {
       return false;
     }
     if (delayMs > 0) {
@@ -866,7 +844,7 @@ export class Queue<T = unknown, R = unknown> extends EventEmitter implements IQu
 
   async cancelJob(id: string, reason: string = 'Cancelled by user'): Promise<boolean> {
     const job = this.jobs.get(id);
-    if (!job || !CANCELLABLE_JOB_STATES.has(job.state)) return false;
+    if (!job || !isJobCancellableState(job.state)) return false;
 
     // Every state change happens before the first await, so no worker step can interleave with it.
     const wasActive = job.state === 'active';
@@ -939,12 +917,6 @@ const WORKER_IDLE_POLL_MAX_MS = 1_500;
 
 export const DEFAULT_STUCK_PROCESSOR_MS = 30_000;
 export type Processor<T, R> = (job: Job<T, R>) => Promise<R>;
-
-export function calculateBackoffWithJitter(attempt: number, baseDelayMs: number = 1000, maxDelayMs: number = 30000): number {
-  const capped = Math.min(baseDelayMs * Math.pow(2, Math.max(0, attempt - 1)), maxDelayMs);
-  const minFloor = Math.max(10, Math.floor(baseDelayMs * 0.25));
-  return capped <= minFloor ? capped : Math.min(capped, crypto.randomInt(minFloor, capped + 1));
-}
 
 /** An attempt whose job was cancelled or taken over by another attempt must not record anything. */
 function isAttemptDiscarded<T, R>(job: Job<T, R>): boolean {
@@ -1382,14 +1354,9 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
       job.stacktrace.push(redactText(err.stack));
     }
 
-    const maxAttempts = job.opts.attempts || 1;
-    if (failure.retryable && job.attemptsMade < maxAttempts) {
-      const backoffCfg = job.opts.backoff || { type: 'exponential', delay: 1000 };
-      const delay =
-        backoffCfg.type === 'exponential'
-          ? calculateBackoffWithJitter(job.attemptsMade, backoffCfg.delay)
-          : backoffCfg.delay;
-
+    const retryDecision = evaluateJobRetry(job.attemptsMade, job.opts, failure.retryable);
+    if (retryDecision.shouldRetry) {
+      const delay = retryDecision.delayMs;
       await job.log(`Job attempt ${job.attemptsMade} failed. Retrying in ${delay}ms...`);
       // The engine refuses the requeue when the job stopped being active (for example, it was cancelled).
       if (queue._requeue) {
@@ -1409,9 +1376,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
     }
     job.state = 'failed';
     job.finishedOn = Date.now();
-    const isDeterministicClientRejection =
-      !failure.retryable && failure.status !== undefined && failure.status >= 400 && failure.status < 500;
-    if (queue.moveToDlq && !isDeterministicClientRejection) {
+    if (queue.moveToDlq && shouldMoveFailedJobToDlq(failure)) {
       await queue.moveToDlq(job, errorMessage);
     }
     this.emitTracked('failed', job, err);

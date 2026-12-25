@@ -35,35 +35,10 @@ export function createGraphScheduler(options?: {
 }
 
 let defaultGraphScheduler: IGraphScheduler | null = null;
-type BoundMethodEntry = { raw: (...args: unknown[]) => unknown; bound: (...args: unknown[]) => unknown };
-const boundMethodCache = new WeakMap<IGraphScheduler, Map<PropertyKey, BoundMethodEntry>>();
-
-function getBoundPrototypeMethod(
-  instance: IGraphScheduler,
-  prop: PropertyKey,
-  fn: (...args: unknown[]) => unknown
-): (...args: unknown[]) => unknown {
-  let methods = boundMethodCache.get(instance);
-  if (!methods) {
-    methods = new Map();
-    boundMethodCache.set(instance, methods);
-  }
-  const cached = methods.get(prop);
-  if (cached && cached.raw === fn) {
-    return cached.bound;
-  }
-  const bound = fn.bind(instance) as (...args: unknown[]) => unknown;
-  methods.set(prop, { raw: fn, bound });
-  return bound;
-}
 
 /**
- * Returns the process-wide default graph scheduler, constructing it lazily on first access.
- *
- * Lazy construction breaks the module initialization cycle
- * (`redis-scheduler.ts` -> `node-jobs.ts` -> `conversion-queue.ts` -> `node-executor.ts` -> `scheduler.ts`)
- * that otherwise throws `TypeError: RedisGraphScheduler is not a constructor` when a caller imports
- * `redis-scheduler.ts` before `scheduler.ts` while Redis is configured.
+ * Returns the process-wide default graph scheduler, constructing it lazily on first access so
+ * runtime Redis configuration changes in tests or process bootstrap are respected.
  */
 export function getGraphScheduler(): IGraphScheduler {
   if (!defaultGraphScheduler) {
@@ -72,47 +47,79 @@ export function getGraphScheduler(): IGraphScheduler {
   return defaultGraphScheduler;
 }
 
-export const graphScheduler: IGraphScheduler = new Proxy({} as IGraphScheduler, {
-  get(_target, prop) {
-    const instance = getGraphScheduler();
-    const value = Reflect.get(instance, prop, instance);
-    if (typeof value === 'function' && !Object.prototype.hasOwnProperty.call(instance, prop)) {
-      return getBoundPrototypeMethod(instance, prop, value as (...args: unknown[]) => unknown);
+/**
+ * Plain forwarding facade over `getGraphScheduler()`.
+ * Avoids `Proxy`/`Reflect` traps while keeping `vi.spyOn(graphScheduler, ...)` test compatibility.
+ */
+export const graphScheduler: Required<IGraphScheduler> = {
+  initGraph(graphId, graph, meta) {
+    return getGraphScheduler().initGraph(graphId, graph, meta);
+  },
+  onNodeStarted(graphId, nodeId) {
+    return getGraphScheduler().onNodeStarted(graphId, nodeId);
+  },
+  queueReadyNodes(graphId) {
+    return getGraphScheduler().queueReadyNodes(graphId);
+  },
+  onNodeCompleted(graphId, nodeId, outputs, actualUnits, metadata) {
+    return getGraphScheduler().onNodeCompleted(graphId, nodeId, outputs, actualUnits, metadata);
+  },
+  onNodeFailed(graphId, nodeId, error, errorCode) {
+    return getGraphScheduler().onNodeFailed(graphId, nodeId, error, errorCode);
+  },
+  getGraphState(graphId) {
+    return getGraphScheduler().getGraphState(graphId);
+  },
+  getGraphWaitSnapshot(graphId) {
+    const scheduler = getGraphScheduler();
+    if (scheduler.getGraphWaitSnapshot) {
+      return scheduler.getGraphWaitSnapshot(graphId);
     }
-    return value;
+    return graphScheduler.getGraphState(graphId).then((state) =>
+      state ? { status: state.status, ownerUserId: state.ownerUserId } : undefined
+    );
   },
-  set(_target, prop, value) {
-    const instance = getGraphScheduler();
-    return Reflect.set(instance, prop, value, instance);
+  recoverStart(graphId) {
+    return getGraphScheduler().recoverStart(graphId);
   },
-  has(_target, prop) {
-    return Reflect.has(getGraphScheduler(), prop);
+  cancelGraph(graphId, reason) {
+    return getGraphScheduler().cancelGraph(graphId, reason);
   },
-  ownKeys() {
-    return Reflect.ownKeys(getGraphScheduler());
+  getNodeOutputs(graphId, nodeIds) {
+    return getGraphScheduler().getNodeOutputs(graphId, nodeIds);
   },
-  getOwnPropertyDescriptor(target, prop) {
-    const descriptor = Reflect.getOwnPropertyDescriptor(getGraphScheduler(), prop);
-    if (descriptor && !descriptor.configurable && !Object.prototype.hasOwnProperty.call(target, prop) && Object.isExtensible(target)) {
-      Reflect.defineProperty(target, prop, descriptor);
+  graphsOfUser(userId, options) {
+    return getGraphScheduler().graphsOfUser(userId, options);
+  },
+  listGraphsOfUser(userId, limit, statuses, options) {
+    return getGraphScheduler().listGraphsOfUser(userId, limit, statuses, options);
+  },
+  listGraphSummariesOfUser(userId, limit, statuses, options) {
+    const scheduler = getGraphScheduler();
+    if (scheduler.listGraphSummariesOfUser) {
+      return scheduler.listGraphSummariesOfUser(userId, limit, statuses, options);
     }
-    return descriptor;
+    return graphScheduler.listGraphsOfUser(userId, limit, statuses, options);
   },
-  defineProperty(target, prop, descriptor) {
-    const ok = Reflect.defineProperty(getGraphScheduler(), prop, descriptor);
-    if (ok && descriptor.configurable === false && Object.isExtensible(target)) {
-      Reflect.defineProperty(target, prop, descriptor);
+  deleteGraph(graphId) {
+    return getGraphScheduler().deleteGraph(graphId);
+  },
+  subscribeToGraphEvents(graphId, cb) {
+    const scheduler = getGraphScheduler();
+    return scheduler.subscribeToGraphEvents ? scheduler.subscribeToGraphEvents(graphId, cb) : () => {};
+  },
+  cancelGraphNode(graphId, nodeId, reason) {
+    const scheduler = getGraphScheduler();
+    if (!scheduler.cancelGraphNode) {
+      throw new Error('Graph node cancellation is not supported by the active scheduler.');
     }
-    return ok;
+    return scheduler.cancelGraphNode(graphId, nodeId, reason);
   },
-  deleteProperty(target, prop) {
-    const ok = Reflect.deleteProperty(getGraphScheduler(), prop);
-    if (ok && Object.prototype.hasOwnProperty.call(target, prop)) {
-      Reflect.deleteProperty(target, prop);
+  retryGraphNode(graphId, nodeId) {
+    const scheduler = getGraphScheduler();
+    if (!scheduler.retryGraphNode) {
+      throw new Error('Graph node retry is not supported by the active scheduler.');
     }
-    return ok;
+    return scheduler.retryGraphNode(graphId, nodeId);
   },
-  getPrototypeOf() {
-    return Reflect.getPrototypeOf(getGraphScheduler());
-  },
-});
+};

@@ -8,7 +8,7 @@ import { validatePdfProtectOptions } from '@/lib/conversions/pdf-postprocess/pro
 import { pickPdfOpOptions, validatePdfRedactOptions, validatePdfSignOptions } from '@/lib/conversions/pdf-postprocess';
 import type { UserTier } from '@/lib/auth/types';
 import type { ConversionOptions, PipelineTask } from '@/lib/types';
-import type { FailurePolicy } from '@/lib/queue/graph/types';
+import type { FailurePolicy, GraphNode, JobGraph as SchedulerJobGraph } from '@/lib/queue/graph/types';
 import { captureUrlProblem } from './capture-url';
 import { validateCaptureOptions } from '../capture-options';
 import { OPTIMIZABLE_FORMATS, hasOptimizer, optimizeUnavailableMessage } from './optimize-formats';
@@ -42,7 +42,8 @@ export interface TaskDependency {
   asName?: string;
 }
 
-export interface TaskNode {
+/** Untrusted, pre-validation task node shape accepted from API requests and legacy callers. */
+export interface RawTaskNode {
   id: string;
   /** Canonical operation after normalization (see graph-operations). */
   op?: string;
@@ -65,14 +66,55 @@ export interface TaskNode {
   inline?: boolean;
   archiveMultipleFiles?: boolean;
   ignoreError?: boolean;
+  credentialRef?: string;
+  credentials?: unknown;
+  sealed?: string;
+  key?: string;
+  prefix?: string;
+  path?: string;
+  directory?: string;
+  maxObjects?: number;
+}
+
+/** Backwards-compatible alias for pre-validation task node inputs. */
+export type TaskNode = RawTaskNode;
+
+/** A validated, canonical `GraphNode` carrying its normalized node `id`. */
+export type NormalizedGraphNode = GraphNode & { id: string };
+
+export interface JobGraph {
+  nodes?: Record<string, RawTaskNode>;
+  tasks?: Record<string, RawTaskNode> | RawTaskNode[];
+  failurePolicy?: GraphFailurePolicy;
   [key: string]: unknown;
 }
 
-export interface JobGraph {
-  nodes?: Record<string, TaskNode>;
-  tasks?: Record<string, TaskNode> | TaskNode[];
-  failurePolicy?: GraphFailurePolicy;
-  [key: string]: unknown;
+/** Type guard verifying that a normalized node carries a canonical GraphNode operation. */
+export function isGraphNode(node: RawTaskNode): node is NormalizedGraphNode {
+  return typeof node.op === 'string' && GRAPH_OPERATION_SET.has(node.op);
+}
+
+/** Narrows a validated/normalized node map to typed `GraphNode` records. */
+export function toGraphNodes(nodes: Readonly<Record<string, RawTaskNode>>): Record<string, NormalizedGraphNode> {
+  const typed: Record<string, NormalizedGraphNode> = {};
+  for (const [id, node] of Object.entries(nodes)) {
+    if (!isGraphNode(node)) {
+      throw new Error(`Node "${id}" has non-canonical operation "${String(node.op ?? '')}".`);
+    }
+    typed[id] = node;
+  }
+  return typed;
+}
+
+/** Converts normalized nodes and failure policy into a typed scheduler `JobGraph`. */
+export function toSchedulerJobGraph(
+  nodes: Readonly<Record<string, RawTaskNode>>,
+  failurePolicy?: FailurePolicy
+): SchedulerJobGraph {
+  return {
+    nodes: toGraphNodes(nodes),
+    ...(failurePolicy !== undefined ? { failurePolicy } : {}),
+  };
 }
 
 /** Graph shapes accepted for validation: raw API submissions and typed scheduler graphs. */
@@ -100,8 +142,8 @@ export interface GraphValidationResult {
   topologicalOrder?: string[];
   depth?: number;
   inferredOutputFormats?: Record<string, string>;
-  /** Nodes with canonical `op` names, as they must be stored and executed. Set when valid. */
-  normalizedNodes?: Record<string, TaskNode>;
+  /** Nodes with canonical `op` names narrowed to `GraphNode`, as they must be stored and executed. Set when valid. */
+  normalizedNodes?: Record<string, NormalizedGraphNode>;
 }
 
 export class JobGraphValidationError extends Error {
@@ -926,13 +968,14 @@ export function validateJobGraph(
   const computedMaxDepth = computeGraphDepth(topologicalOrder, edges.incoming, options.maxDepth ?? DEFAULT_MAX_DEPTH, errors);
   const inferredFormats = validateNodeFormatTransitions(topologicalOrder, nodes, options, errors);
 
+  const isValid = errors.length === 0;
   return {
-    valid: errors.length === 0,
+    valid: isValid,
     errors,
-    topologicalOrder: errors.length === 0 ? topologicalOrder : undefined,
+    topologicalOrder: isValid ? topologicalOrder : undefined,
     depth: computedMaxDepth,
     inferredOutputFormats: inferredFormats,
-    normalizedNodes: errors.length === 0 ? nodes : undefined,
+    normalizedNodes: isValid ? toGraphNodes(nodes) : undefined,
   };
 }
 

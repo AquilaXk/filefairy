@@ -7,8 +7,6 @@ import { redisUserStore } from '../auth/redis-user-store';
 import type { User } from '../auth/types';
 import {
   ApiKeyLimitError,
-  hasGranularApiKeyScope,
-  MAX_ACTIVE_API_KEYS,
   type ApiKey,
   type ApiKeyCreateOptions,
   type ApiKeyCreateResult,
@@ -16,7 +14,15 @@ import {
   type UserConversionFile,
   type UserConversionFileInput,
 } from './types';
-import { isIpAllowed } from './ip-utils';
+import {
+  apiKeySecretAad,
+  clampRotationGraceSeconds,
+  formatSecretKeyAndPrefix,
+  resolveInitialScopeVersion,
+  resolveMaxActiveKeys,
+  resolveUpdatedScopeVersion,
+  validateApiKeyConstraints,
+} from './key-lifecycle';
 import { getAnonymousDailyLimit } from '../plan-limits';
 import { dayWindow, quotaAllowanceOf } from './quota-window';
 import { globalSharedObjects } from '../storage/shared-store';
@@ -117,17 +123,7 @@ export interface ListApiKeysOptions {
   keyId?: string;
 }
 
-export function apiKeySecretAad(userId: string, keyId: string): string {
-  return `apikey:${userId}:${keyId}`;
-}
-
-export function resolveMaxActiveKeys(options: ApiKeyCreateOptions): number {
-  if (options.maxActiveKeys === undefined) return MAX_ACTIVE_API_KEYS;
-  if (!Number.isSafeInteger(options.maxActiveKeys) || options.maxActiveKeys < 1) {
-    throw new RangeError('maxActiveKeys must be a positive safe integer.');
-  }
-  return options.maxActiveKeys;
-}
+export { apiKeySecretAad, resolveMaxActiveKeys };
 
 export class KeyStore {
   private static readonly MAX_MIRRORED_KEYS = 4096;
@@ -314,13 +310,11 @@ export class KeyStore {
   ): { storedKey: ApiKey; result: ApiKeyCreateResult } {
     const rawRandom = crypto.randomBytes(24).toString('hex');
     const isSandbox = Boolean(options.sandbox);
-    const secretKey = `${isSandbox ? 'ff_sandbox_' : 'ec_live_'}${rawRandom}`;
+    const { secretKey, prefix } = formatSecretKeyAndPrefix(rawRandom, isSandbox);
     const keyHash = hashApiKeySecret(secretKey);
-    const prefix = `${secretKey.substring(0, isSandbox ? 15 : 12)}...`;
 
     const keyId = crypto.randomUUID();
-    const resolvedScopeVersion =
-      options.scopeVersion ?? (hasGranularApiKeyScope(options.scopes) ? 2 : undefined);
+    const resolvedScopeVersion = resolveInitialScopeVersion(options.scopes, options.scopeVersion);
     const storedKey: ApiKey = {
       id: keyId,
       userId,
@@ -432,19 +426,6 @@ export class KeyStore {
     return true;
   }
 
-  private validateKeyConstraints(key: ApiKey, clientIp?: string): string | null {
-    if (key.status !== 'active') {
-      return 'API key has been revoked';
-    }
-    if (key.expiresAt && Date.now() > key.expiresAt) {
-      return 'API key has expired';
-    }
-    if (key.allowedIps && key.allowedIps.length > 0 && clientIp && !isIpAllowed(clientIp, key.allowedIps)) {
-      return 'Client IP address is not permitted by API key IP whitelist';
-    }
-    return null;
-  }
-
   public async verifyApiKey(
     secretKey: string,
     clientIp?: string
@@ -472,13 +453,8 @@ export class KeyStore {
     if (!matchedCurrentKey && !matchedPreviousKey) {
       return { valid: false, error: 'Invalid or non-existent API key' };
     }
-    if (matchedPreviousKey) {
-      if (key.graceExpiresAt && Date.now() > key.graceExpiresAt) {
-        return { valid: false, error: 'Previous API key has expired following key rotation' };
-      }
-    }
 
-    const constraintError = this.validateKeyConstraints(key, clientIp);
+    const constraintError = validateApiKeyConstraints(key, { matchedPreviousKey, clientIp });
     if (constraintError) {
       return { valid: false, error: constraintError };
     }
@@ -581,11 +557,10 @@ export class KeyStore {
 
     const rawRandom = crypto.randomBytes(24).toString('hex');
     const isSandbox = Boolean(key.sandbox);
-    const newSecretKey = `${isSandbox ? 'ff_sandbox_' : 'ec_live_'}${rawRandom}`;
+    const { secretKey: newSecretKey, prefix } = formatSecretKeyAndPrefix(rawRandom, isSandbox);
     const newKeyHash = hashApiKeySecret(newSecretKey);
-    const prefix = `${newSecretKey.substring(0, isSandbox ? 15 : 12)}...`;
 
-    const gracePeriodSeconds = Math.max(0, Math.min(options.gracePeriodSeconds ?? 3600, 7 * 24 * 3600));
+    const gracePeriodSeconds = clampRotationGraceSeconds(options.gracePeriodSeconds);
     const graceExpiresAt = Date.now() + gracePeriodSeconds * 1000;
 
     const expectedKeyHash = key.keyHash;
@@ -665,9 +640,10 @@ export class KeyStore {
     }
     if (updates.scopes !== undefined) {
       key.scopes = updates.scopes;
-      key.scopeVersion = updates.scopeVersion ?? 2;
-    } else if (updates.scopeVersion !== undefined) {
-      key.scopeVersion = updates.scopeVersion;
+    }
+    const nextScopeVersion = resolveUpdatedScopeVersion(key.scopeVersion, updates);
+    if (nextScopeVersion !== undefined) {
+      key.scopeVersion = nextScopeVersion;
     }
     if (updates.expiresAt !== undefined) {
       key.expiresAt = updates.expiresAt;

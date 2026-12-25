@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { GraphExecutionState, GraphNodeJobMetadata, IGraphScheduler, SealedJobGraph } from './scheduler-types';
 import { foundOrUnknown, RECOVERY_UNKNOWN, type Recovery } from '../../api-keys/hand-off';
 import type { GraphNode, JobGraph, NodeId } from './types';
-import { getQueueForResourceClass } from '../conversion-queue';
+import { getQueueForResourceClass } from '../queue-registry';
 import { enqueueConversionJob, tierForOwner } from '../enqueue';
 import { tierMaxDeadlineMs } from '../job-deadline';
 import {

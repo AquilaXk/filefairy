@@ -77,12 +77,25 @@ export interface WebhookDispatchOptions {
   retrySchedule?: readonly number[];
 }
 
+export type WebhookErrorCode = 'ESSRFBLOCKED' | 'EINVALIDURL';
+
 export interface WebhookDeliveryAttempt {
   attemptNumber: number;
   timestamp: number;
   statusCode?: number;
   error?: string;
+  errorCode?: WebhookErrorCode;
   durationMs: number;
+}
+
+export interface DualSecretSignatureVerificationParams {
+  deliveryId: string;
+  timestamp: number;
+  bodyString: string;
+  signatureHeader: string;
+  primarySecret: string;
+  secondarySecret?: string;
+  toleranceSeconds?: number;
 }
 
 export interface WebhookDispatchResult {
@@ -154,7 +167,7 @@ function classifyStatusCode(code: number): WebhookStatusAction {
 }
 
 function classifyErrorMessage(err: string): WebhookStatusAction {
-  if (err.includes('SSRF blocked') || err.includes('restricted')) {
+  if (err.includes('SSRF blocked')) {
     return 'dlq_immediate';
   }
   return 'retry';
@@ -166,8 +179,16 @@ function classifyErrorMessage(err: string): WebhookStatusAction {
  * - 410: Permanent deactivation (no retries, no DLQ)
  * - 4xx (except 408, 429): Non-retryable client error (immediate DLQ transfer)
  * - 5xx, 408, 429, timeouts: Retryable
+ * - Typed SSRF/invalid-URL error codes: immediate DLQ transfer
  */
-export function classifyWebhookStatus(statusCode?: number, error?: string): WebhookStatusAction {
+export function classifyWebhookStatus(
+  statusCode?: number,
+  error?: string,
+  errorCode?: WebhookErrorCode
+): WebhookStatusAction {
+  if (errorCode === 'ESSRFBLOCKED' || errorCode === 'EINVALIDURL') {
+    return 'dlq_immediate';
+  }
   if (statusCode !== undefined) {
     return classifyStatusCode(statusCode);
   }
@@ -452,14 +473,17 @@ export class WebhookDispatcher {
    * Verifies an incoming standard multi-signature header with dual secret support (primary and optional secondary).
    */
   public static verifyStandardSignatureWithDualSecrets(
-    deliveryId: string,
-    timestamp: number,
-    bodyString: string,
-    signatureHeader: string,
-    primarySecret: string,
-    secondarySecret?: string,
-    toleranceSeconds: number = 300
+    params: DualSecretSignatureVerificationParams
   ): boolean {
+    const {
+      deliveryId,
+      timestamp,
+      bodyString,
+      signatureHeader,
+      primarySecret,
+      secondarySecret,
+      toleranceSeconds = 300,
+    } = params;
     if (
       WebhookDispatcher.verifyStandardSignature(
         deliveryId,
@@ -556,14 +580,16 @@ export class WebhookDispatcher {
     } catch (err: unknown) {
       const attemptDuration = Date.now() - attemptStart;
       const errMsg = this.formatFetchError(err);
-      const statusAction = isSsrfBlockedError(err)
-        ? 'dlq_immediate'
-        : classifyWebhookStatus(undefined, errMsg);
+      const errorCode: WebhookErrorCode | undefined = isSsrfBlockedError(err)
+        ? 'ESSRFBLOCKED'
+        : undefined;
+      const statusAction = classifyWebhookStatus(undefined, errMsg, errorCode);
       return {
         attemptEntry: {
           attemptNumber: attempt,
           timestamp: Date.now(),
           error: errMsg,
+          ...(errorCode ? { errorCode } : {}),
           durationMs: attemptDuration,
         },
         statusAction,
@@ -681,6 +707,7 @@ export class WebhookDispatcher {
             attemptNumber: 1,
             timestamp: Date.now(),
             error: errMsg,
+            errorCode: 'EINVALIDURL',
             durationMs: Date.now() - startTime,
           },
         ],
@@ -705,6 +732,7 @@ export class WebhookDispatcher {
             attemptNumber: 1,
             timestamp: Date.now(),
             error: `SSRF blocked: host ${parsedUrl.hostname} is restricted`,
+            errorCode: 'ESSRFBLOCKED',
             durationMs: Date.now() - startTime,
           },
         ],
@@ -1330,9 +1358,11 @@ export class WebhookDispatcher {
       return attemptResult;
     }
 
+    const lastAttempt = attemptResult.attempts.at(-1);
     const action = classifyWebhookStatus(
       attemptResult.finalStatusCode,
-      attemptResult.attempts.at(-1)?.error
+      lastAttempt?.error,
+      lastAttempt?.errorCode
     );
     if (action === 'retry') {
       await this.recordCircuitFailure(circuitKey);
@@ -1472,21 +1502,7 @@ export function verifyStandardSignature(
 }
 
 export function verifyStandardSignatureWithDualSecrets(
-  deliveryId: string,
-  timestamp: number,
-  bodyString: string,
-  signatureHeader: string,
-  primarySecret: string,
-  secondarySecret?: string,
-  toleranceSeconds: number = 300
+  params: DualSecretSignatureVerificationParams
 ): boolean {
-  return WebhookDispatcher.verifyStandardSignatureWithDualSecrets(
-    deliveryId,
-    timestamp,
-    bodyString,
-    signatureHeader,
-    primarySecret,
-    secondarySecret,
-    toleranceSeconds
-  );
+  return WebhookDispatcher.verifyStandardSignatureWithDualSecrets(params);
 }

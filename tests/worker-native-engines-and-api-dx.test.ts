@@ -175,14 +175,14 @@ describe('Worker Native Engines & API DX Enterprise Enhancements', () => {
     });
 
     it('formats standardized RFC 9457 Problem Details responses', async () => {
-      const response = createProblemDetailsResponse(
-        400,
-        'Unsupported conversion pair: XYZ to ABC.',
-        '/api/v1/convert',
-        'Bad Request',
-        'https://convert.aquilaxk.site/api-docs/errors#unsupported-conversion',
-        { 'X-Custom-Header': 'val' }
-      );
+      const response = createProblemDetailsResponse({
+        status: 400,
+        detail: 'Unsupported conversion pair: XYZ to ABC.',
+        instance: '/api/v1/convert',
+        title: 'Bad Request',
+        type: 'https://convert.aquilaxk.site/api-docs/errors#unsupported-conversion',
+        headers: { 'X-Custom-Header': 'val' },
+      });
 
       expect(response.status).toBe(400);
       expect(response.headers.get('content-type')).toContain('application/problem+json');

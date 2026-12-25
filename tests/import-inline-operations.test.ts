@@ -25,7 +25,7 @@ const BASE_URL = 'https://easyconvert.app';
 
 let seq = 0;
 
-function makeNodeJob(graphNode: Record<string, unknown>, inputArtifacts: string[] = [], logs: string[] = []) {
+function makeNodeJob(graphNode: object, inputArtifacts: string[] = [], logs: string[] = []) {
   seq += 1;
   const graphId = `g_inline_${Date.now()}_${seq}`;
   return {
@@ -105,7 +105,7 @@ describe('inline import operations (import.base64 and import.raw)', () => {
     expect(validation.inferredOutputFormats?.conv).toBe('json');
 
     const logs: string[] = [];
-    const importJob = makeNodeJob(translated.graph.nodes!.src as Record<string, unknown>, [], logs);
+    const importJob = makeNodeJob(translated.graph.nodes!.src, [], logs);
     const importResult = await processGraphNodeJob(importJob, undefined, s3Storage);
     expect(importResult.resultKey).toMatch(/^intermediate\/[^/]+\/src\/0\/scores\.csv$/);
     createdStorageKeys.push(importResult.resultKey);
@@ -115,7 +115,7 @@ describe('inline import operations (import.base64 and import.raw)', () => {
     expect(saved?.buffer?.toString('utf8')).toBe(rawCsv);
     expect(saved?.mimeType).toBe('text/csv');
 
-    const convJobBase = makeNodeJob(translated.graph.nodes!.conv as Record<string, unknown>, [importResult.resultKey]);
+    const convJobBase = makeNodeJob(translated.graph.nodes!.conv, [importResult.resultKey]);
     const convJob = {
       ...convJobBase,
       data: {
@@ -153,7 +153,7 @@ describe('inline import operations (import.base64 and import.raw)', () => {
     expect(validation.inferredOutputFormats?.conv).toBe('html');
 
     const logs: string[] = [];
-    const importJob = makeNodeJob(translated.graph.nodes!.src as Record<string, unknown>, [], logs);
+    const importJob = makeNodeJob(translated.graph.nodes!.src, [], logs);
     const importResult = await processGraphNodeJob(importJob, undefined, s3Storage);
     expect(importResult.resultKey).toMatch(/^intermediate\/[^/]+\/src\/0\/readme\.md$/);
     createdStorageKeys.push(importResult.resultKey);
@@ -162,7 +162,7 @@ describe('inline import operations (import.base64 and import.raw)', () => {
     const saved = await s3Storage.getObject(importResult.resultKey);
     expect(saved?.buffer?.toString('utf8')).toBe(markdown);
 
-    const convJobBase = makeNodeJob(translated.graph.nodes!.conv as Record<string, unknown>, [importResult.resultKey]);
+    const convJobBase = makeNodeJob(translated.graph.nodes!.conv, [importResult.resultKey]);
     const convJob = {
       ...convJobBase,
       data: {

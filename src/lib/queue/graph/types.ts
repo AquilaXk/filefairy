@@ -14,6 +14,8 @@ export type NodeId = string;
 export type FailurePolicy = 'fail_fast' | 'continue';
 
 export interface GraphNodeCommon {
+  /** Optional node identifier echoed by normalized graphs. */
+  id?: NodeId;
   /** Optional sanitized output filename override for this task. */
   filename?: string;
   /** Optional explicit source format override when input lacks or has a misleading extension. */

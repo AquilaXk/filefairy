@@ -116,19 +116,73 @@ export const RATE_LIMITED_PROBLEM_TYPE = `${PROBLEM_TYPE_BASE}rate-limited`;
 /** Problem type for a sandbox API key rejected on a non-sandbox endpoint. */
 export const SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE = `${PROBLEM_TYPE_BASE}sandbox-route-not-allowed`;
 
-/**
- * Formats and returns an RFC 9457 compliant problem details JSON response with Content-Type: application/problem+json.
- */
-export function createProblemDetailsResponse(
-  status: number,
-  detail: string,
-  instance: string = '/api/v1/convert',
+export interface ProblemDetailsOptions {
+  status: number;
+  detail: string;
+  instance?: string;
+  title?: string;
+  type?: string;
+  headers?: Record<string, string>;
+  invalidParams?: Array<{ name: string; reason: string }>;
+  extensions?: Record<string, unknown>;
+}
+
+type ProblemDetailsPositionalTail = [
   customTitle?: string,
   customType?: string,
   extraHeaders?: Record<string, string>,
   invalidParams?: Array<{ name: string; reason: string }>,
-  extensions?: Record<string, unknown>
+  extensions?: Record<string, unknown>,
+];
+
+function normalizeProblemDetailsOptions(
+  statusOrOptions: number | ProblemDetailsOptions,
+  detailArg?: string,
+  instanceArg: string = '/api/v1/convert',
+  rest: ProblemDetailsPositionalTail = []
+): ProblemDetailsOptions {
+  if (typeof statusOrOptions === 'object') {
+    return statusOrOptions;
+  }
+  const [title, type, headers, invalidParams, extensions] = rest;
+  return {
+    status: statusOrOptions,
+    detail: detailArg ?? '',
+    instance: instanceArg,
+    title,
+    type,
+    headers,
+    invalidParams,
+    extensions,
+  };
+}
+
+/**
+ * Formats and returns an RFC 9457 compliant problem details JSON response with Content-Type: application/problem+json.
+ */
+export function createProblemDetailsResponse(options: ProblemDetailsOptions): NextResponse;
+export function createProblemDetailsResponse(
+  status: number,
+  detail: string,
+  instance?: string,
+  ...rest: ProblemDetailsPositionalTail
+): NextResponse;
+export function createProblemDetailsResponse(
+  statusOrOptions: number | ProblemDetailsOptions,
+  detailArg?: string,
+  instanceArg: string = '/api/v1/convert',
+  ...rest: ProblemDetailsPositionalTail
 ): NextResponse {
+  const {
+    status,
+    detail,
+    instance = '/api/v1/convert',
+    title: customTitle,
+    type: customType,
+    headers: extraHeaders,
+    invalidParams,
+    extensions,
+  } = normalizeProblemDetailsOptions(statusOrOptions, detailArg, instanceArg, rest);
   const fallback = DEFAULT_PROBLEM_TYPES[status] || {
     type: 'about:blank',
     title: status >= 500 ? 'Internal Error' : 'Request Error',
@@ -178,16 +232,15 @@ export function createEngineUnavailableResponse(
   instance: string,
   extraHeaders?: Record<string, string>
 ): NextResponse {
-  return createProblemDetailsResponse(
-    HTTP_SERVICE_UNAVAILABLE,
-    error.message,
+  return createProblemDetailsResponse({
+    status: HTTP_SERVICE_UNAVAILABLE,
+    detail: error.message,
     instance,
-    'Engine Unavailable',
-    ENGINE_UNAVAILABLE_PROBLEM_TYPE,
-    { 'Retry-After': String(SERVICE_RETRY_AFTER_SECONDS), ...extraHeaders },
-    undefined,
-    { code: error.refusalCode }
-  );
+    title: 'Engine Unavailable',
+    type: ENGINE_UNAVAILABLE_PROBLEM_TYPE,
+    headers: { 'Retry-After': String(SERVICE_RETRY_AFTER_SECONDS), ...extraHeaders },
+    extensions: { code: error.refusalCode },
+  });
 }
 
 /** Problem type for a PDF post-processing step (PDF/A, watermark, protection) the document made fail. */
@@ -204,27 +257,25 @@ export function createPdfPostprocessResponse(
   extraHeaders?: Record<string, string>
 ): NextResponse {
   if (error instanceof PdfAValidationError) {
-    return createProblemDetailsResponse(
-      HTTP_UNPROCESSABLE_ENTITY,
-      error.message,
+    return createProblemDetailsResponse({
+      status: HTTP_UNPROCESSABLE_ENTITY,
+      detail: error.message,
       instance,
-      'PDF/A Validation Failed',
-      PDFA_VALIDATION_PROBLEM_TYPE,
-      extraHeaders,
-      undefined,
-      { code: error.refusalCode, profile: error.profile, failedRules: [...error.failedRules] }
-    );
+      title: 'PDF/A Validation Failed',
+      type: PDFA_VALIDATION_PROBLEM_TYPE,
+      headers: extraHeaders,
+      extensions: { code: error.refusalCode, profile: error.profile, failedRules: [...error.failedRules] },
+    });
   }
-  return createProblemDetailsResponse(
-    HTTP_UNPROCESSABLE_ENTITY,
-    error.message,
+  return createProblemDetailsResponse({
+    status: HTTP_UNPROCESSABLE_ENTITY,
+    detail: error.message,
     instance,
-    'PDF Post-processing Failed',
-    PDF_POSTPROCESS_PROBLEM_TYPE,
-    extraHeaders,
-    undefined,
-    { code: error.refusalCode }
-  );
+    title: 'PDF Post-processing Failed',
+    type: PDF_POSTPROCESS_PROBLEM_TYPE,
+    headers: extraHeaders,
+    extensions: { code: error.refusalCode },
+  });
 }
 
 /**

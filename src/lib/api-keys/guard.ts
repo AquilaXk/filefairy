@@ -352,6 +352,46 @@ interface VerifyKeyAccessParams {
   allowSandbox?: boolean;
 }
 
+async function enforceApiKeyRateLimit(
+  user: User,
+  apiKey: ApiKey,
+  isSandbox: boolean
+): Promise<ApiAuthResult | null> {
+  const effectiveTier = isUserTier(user.tier) ? user.tier : 'free';
+  const rateCheck = isSandbox
+    ? await redisKeyStore.checkTokenBucketRateLimit(`sandbox_user:${user.id}`, SANDBOX_HOURLY_RATE_LIMIT)
+    : await redisKeyStore.checkTokenBucketRateLimit(
+        `${API_KEY_RATE_LIMIT_PREFIX}${apiKey.id}`,
+        API_KEY_BURST_LIMITS[effectiveTier]
+      );
+  if (rateCheck.allowed) return null;
+  const sandboxFlag = isSandbox ? { sandbox: true } : {};
+  if (rateCheck.serviceUnavailable) {
+    return {
+      authorized: false,
+      user,
+      apiKey,
+      ...sandboxFlag,
+      error: rateCheck.error || 'Service Unavailable: distributed rate limit engine is temporarily offline',
+      status: 503,
+      retryAfterSeconds: 5,
+      problemType: SERVICE_UNAVAILABLE_PROBLEM_TYPE,
+    };
+  }
+  return {
+    authorized: false,
+    user,
+    apiKey,
+    ...sandboxFlag,
+    error: isSandbox
+      ? 'Rate limit exceeded: too many sandbox requests for this account. Retry after the delay in the Retry-After header.'
+      : 'Rate limit exceeded: too many requests for this API key. Retry after the delay in the Retry-After header.',
+    status: 429,
+    retryAfterSeconds: toRetryAfterSeconds(rateCheck.retryAfterMs),
+    problemType: RATE_LIMITED_PROBLEM_TYPE,
+  };
+}
+
 async function verifyKeyAccess({
   request,
   apiKeySecret,
@@ -429,39 +469,8 @@ async function verifyKeyAccess({
       problemType: SANDBOX_ROUTE_NOT_ALLOWED_PROBLEM_TYPE,
     };
   }
-  const effectiveTier = isUserTier(verification.user.tier) ? verification.user.tier : 'free';
-  const rateCheck = isSandbox
-    ? await redisKeyStore.checkTokenBucketRateLimit(`sandbox_user:${verification.user.id}`, SANDBOX_HOURLY_RATE_LIMIT)
-    : await redisKeyStore.checkTokenBucketRateLimit(
-        `${API_KEY_RATE_LIMIT_PREFIX}${verification.key.id}`,
-        API_KEY_BURST_LIMITS[effectiveTier]
-      );
-  if (!rateCheck.allowed) {
-    if (rateCheck.serviceUnavailable) {
-      return {
-        authorized: false,
-        user: verification.user,
-        apiKey: verification.key,
-        ...(isSandbox ? { sandbox: true } : {}),
-        error: rateCheck.error || 'Service Unavailable: distributed rate limit engine is temporarily offline',
-        status: 503,
-        retryAfterSeconds: 5,
-        problemType: SERVICE_UNAVAILABLE_PROBLEM_TYPE,
-      };
-    }
-    return {
-      authorized: false,
-      user: verification.user,
-      apiKey: verification.key,
-      ...(isSandbox ? { sandbox: true } : {}),
-      error: isSandbox
-        ? 'Rate limit exceeded: too many sandbox requests for this account. Retry after the delay in the Retry-After header.'
-        : 'Rate limit exceeded: too many requests for this API key. Retry after the delay in the Retry-After header.',
-      status: 429,
-      retryAfterSeconds: toRetryAfterSeconds(rateCheck.retryAfterMs),
-      problemType: RATE_LIMITED_PROBLEM_TYPE,
-    };
-  }
+  const rateLimitRefusal = await enforceApiKeyRateLimit(verification.user, verification.key, isSandbox);
+  if (rateLimitRefusal) return rateLimitRefusal;
 
   const unconfirmed = await accessOfUnconfirmedAccount(request, verification.user, need, allowAnonymous);
   if (unconfirmed) return unconfirmed;

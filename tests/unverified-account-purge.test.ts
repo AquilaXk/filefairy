@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import Redis from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eraseAccount, planAccountErasure } from '../scripts/erase-account';
 import { POST as confirmVerification } from '../src/app/api/auth/email-verification/confirm/route';
@@ -15,7 +16,13 @@ import {
   unverifiedPurgeMode,
 } from '../src/lib/auth/purge-unverified-accounts';
 import { AuthStoreUnavailableError } from '../src/lib/auth/store-unavailable';
-import { redisUserStore } from '../src/lib/auth/redis-user-store';
+import { RedisUserStore, redisUserStore } from '../src/lib/auth/redis-user-store';
+import {
+  applyUserEmailChange,
+  applyUserRecordUpdates,
+  claimUserRecordForPurge,
+  normalizeUserEmail,
+} from '../src/lib/auth/user-mutations';
 import { TERMS_VERSION } from '../src/lib/legal/documents';
 import { resetLocalSweepLocksForTests } from '../src/lib/redis/leader-lock';
 import { credentialsVault } from '../src/lib/storage/credentials-vault';
@@ -347,5 +354,109 @@ describe('the scan of unverified accounts', () => {
 
     expect(pages.flat().sort()).toEqual([...old].sort());
     expect(new Set(pages.flat()).size).toBe(old.length);
+  });
+});
+
+function registerUserMutationsDualBackendContract(
+  label: string,
+  createStore: () => Promise<{ store: RedisUserStore; cleanup: () => Promise<void> }>
+): void {
+  describe(`Dual-Backend User Mutations Contract [${label}]`, () => {
+    let store: RedisUserStore;
+    let cleanup: () => Promise<void>;
+    const userIds: string[] = [];
+
+    beforeEach(async () => {
+      const ctx = await createStore();
+      store = ctx.store;
+      cleanup = ctx.cleanup;
+    });
+
+    afterEach(async () => {
+      for (const id of userIds.splice(0)) {
+        await store.deleteUser(id).catch(() => undefined);
+      }
+      await cleanup();
+    });
+
+    it('enforces shared email-change, purge-claim vs verify race, 2FA replay, and session-version invariants', async () => {
+      expect(normalizeUserEmail('  Alice@Example.COM  ')).toBe('alice@example.com');
+      const emailA = `twin_a_${crypto.randomUUID()}@example.com`;
+      const emailB = `twin_b_${crypto.randomUUID()}@example.com`;
+      const emailC = `twin_c_${crypto.randomUUID()}@example.com`;
+
+      const userA = await store.createUser({ email: emailA, name: 'Alice', emailVerified: true });
+      const userB = await store.createUser({ email: emailB, name: 'Bob', emailVerified: false });
+      userIds.push(userA.id, userB.id);
+
+      // Pure mutation invariants match store behavior
+      const pureChanged = applyUserEmailChange({ ...userA, verifiedAt: 1000 }, emailC, 2000);
+      expect(pureChanged.emailVerified).toBe(false);
+      expect(pureChanged.verifiedAt).toBeUndefined();
+      expect(pureChanged.unverifiedSince).toBe(2000);
+
+      // Conflicting email change rejected without moving index
+      expect(await store.changeEmail(userA.id, emailB)).toBe('conflict');
+      expect((await store.findByEmail(emailA))?.id).toBe(userA.id);
+
+      // Successful email change moves index atomically and marks address unverified
+      expect(await store.changeEmail(userA.id, ` ${emailC.toUpperCase()} `)).toBe('ok');
+      expect(await store.findByEmail(emailA)).toBeNull();
+      const movedA = await store.findByEmail(emailC);
+      expect(movedA?.id).toBe(userA.id);
+      expect(movedA?.emailVerified).toBe(false);
+      expect(movedA?.verifiedAt).toBeUndefined();
+
+      // Purge claim on eligible unverified account blocks subsequent emailVerified: true confirmation
+      const cutoff = Date.now() + 10_000;
+      const pureClaimed = claimUserRecordForPurge(userB, cutoff, Date.now());
+      expect(pureClaimed?.purgingAt).toBeDefined();
+      expect(applyUserRecordUpdates(pureClaimed!, { emailVerified: true }, undefined)).toBeNull();
+
+      expect(await store.claimUnverifiedForPurge(userB.id, cutoff)).toBe(true);
+      expect(await store.updateUser(userB.id, { emailVerified: true })).toBeNull();
+
+      // 2FA challenge consumption & monotonic TOTP step anti-replay
+      await store.updateUser(userA.id, { twoFactorEnabled: true, twoFactorSecret: 'enc_secret' });
+      const jti = `jti_${crypto.randomUUID()}`;
+      expect(await store.consumeTwoFactorChallenge(userA.id, jti, 100, 1, 60)).toBe('ok');
+      expect(await store.consumeTwoFactorChallenge(userA.id, jti, 101, 1, 60)).toBe('replayed_jti');
+      expect(await store.consumeTwoFactorChallenge(userA.id, `jti_${crypto.randomUUID()}`, 100, 1, 60)).toBe('replayed_step');
+      expect(await store.consumeTotpStep(userA.id, 100)).toBe('replayed_step');
+      expect(await store.consumeTotpStep(userA.id, 101)).toBe('ok');
+
+      // Session version increment invalidates stale challenge version
+      const v2 = await store.incrementSessionVersion(userA.id);
+      expect(v2).toBeGreaterThanOrEqual(2);
+      expect(await store.consumeTwoFactorChallenge(userA.id, `jti_${crypto.randomUUID()}`, 102, 1, 60)).toBe('invalid_state');
+    });
+  });
+}
+
+registerUserMutationsDualBackendContract('in-memory', async () => {
+  const store = new RedisUserStore({ keyPrefix: `twin_user_mem_${crypto.randomUUID()}:` });
+  store.setRedisClient(null);
+  return {
+    store,
+    cleanup: async () => {
+      store.resetStore();
+    },
+  };
+});
+
+// skip-ok: mode selection. The shards run without REDIS_URL; the Redis-mode CI step (npm run test:redis) sets it and runs this file.
+describe.runIf(Boolean(process.env.REDIS_URL))('Dual-Backend User Mutations Contract (Real Redis)', () => {
+  registerUserMutationsDualBackendContract('redis', async () => {
+    const client = new Redis(process.env.REDIS_URL!, { maxRetriesPerRequest: 1, connectTimeout: 2000 });
+    const keyPrefix = `twin_user_{user}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}:`;
+    const store = new RedisUserStore({ redisClient: client, keyPrefix });
+    return {
+      store,
+      cleanup: async () => {
+        const keys = await client.keys(`${keyPrefix}*`);
+        if (keys.length > 0) await client.del(...keys);
+        await store.close();
+      },
+    };
   });
 });

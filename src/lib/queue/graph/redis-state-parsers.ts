@@ -335,6 +335,57 @@ function parseNodeWarnings(graphId: string, nodeId: string, value: unknown): str
   throw corrupt(graphId, `node "${nodeId}" field "warnings" is not a list of strings`);
 }
 
+function parseNodeOutputs(graphId: string, nodeId: string, rawOutputs: unknown): string[] {
+  if (Array.isArray(rawOutputs) && rawOutputs.every((o) => typeof o === 'string')) {
+    return rawOutputs as string[];
+  }
+  if (isEmptyObject(rawOutputs)) {
+    return [];
+  }
+  throw corrupt(graphId, `node "${nodeId}" field "outputs" is not a list of keys`);
+}
+
+function parseNodeEngineMeta(
+  graphId: string,
+  nodeId: string,
+  parsed: Record<string, unknown>
+): Pick<GraphNodeState, 'engine' | 'engineVersion'> {
+  if (parsed.engine !== undefined && (typeof parsed.engine !== 'string' || parsed.engine.trim() === '')) {
+    throw corrupt(graphId, `node "${nodeId}" field "engine" is not a non-empty string`);
+  }
+  if (parsed.engineVersion !== undefined && (typeof parsed.engineVersion !== 'string' || parsed.engineVersion.trim() === '')) {
+    throw corrupt(graphId, `node "${nodeId}" field "engineVersion" is not a non-empty string`);
+  }
+  if (parsed.engineVersion !== undefined && parsed.engine === undefined) {
+    throw corrupt(graphId, `node "${nodeId}" field "engineVersion" requires "engine"`);
+  }
+  return {
+    ...(parsed.engine !== undefined ? { engine: parsed.engine } : {}),
+    ...(parsed.engineVersion !== undefined ? { engineVersion: parsed.engineVersion } : {}),
+  };
+}
+
+function parseNodeFailureMeta(
+  graphId: string,
+  nodeId: string,
+  parsed: Record<string, unknown>
+): Pick<GraphNodeState, 'error' | 'errorCode' | 'ignoreError'> {
+  if (parsed.error !== undefined && typeof parsed.error !== 'string') {
+    throw corrupt(graphId, `node "${nodeId}" field "error" is not a string`);
+  }
+  if (parsed.errorCode !== undefined && typeof parsed.errorCode !== 'string') {
+    throw corrupt(graphId, `node "${nodeId}" field "errorCode" is not a string`);
+  }
+  if (parsed.ignoreError !== undefined && typeof parsed.ignoreError !== 'boolean') {
+    throw corrupt(graphId, `node "${nodeId}" field "ignoreError" is not a boolean`);
+  }
+  return {
+    error: parsed.error,
+    ...(parsed.errorCode !== undefined ? { errorCode: parsed.errorCode } : {}),
+    ...(parsed.ignoreError === true ? { ignoreError: true } : {}),
+  };
+}
+
 /** Validates one node's JSON document; `nodeId` is the hash field it was stored under. */
 export function parseNodeState(graphId: string, nodeId: string, text: string | undefined): GraphNodeState {
   if (typeof text !== 'string' || text === '') {
@@ -353,32 +404,9 @@ export function parseNodeState(graphId: string, nodeId: string, text: string | u
   if (typeof parsed.status !== 'string' || !NODE_STATUSES.has(parsed.status)) {
     throw corrupt(graphId, `node "${nodeId}" field "status" is missing or unknown`);
   }
-  let outputs: string[];
-  if (Array.isArray(parsed.outputs) && parsed.outputs.every((o) => typeof o === 'string')) {
-    outputs = parsed.outputs as string[];
-  } else if (isEmptyObject(parsed.outputs)) {
-    outputs = [];
-  } else {
-    throw corrupt(graphId, `node "${nodeId}" field "outputs" is not a list of keys`);
-  }
-  if (parsed.engine !== undefined && (typeof parsed.engine !== 'string' || parsed.engine.trim() === '')) {
-    throw corrupt(graphId, `node "${nodeId}" field "engine" is not a non-empty string`);
-  }
-  if (parsed.engineVersion !== undefined && (typeof parsed.engineVersion !== 'string' || parsed.engineVersion.trim() === '')) {
-    throw corrupt(graphId, `node "${nodeId}" field "engineVersion" is not a non-empty string`);
-  }
-  if (parsed.engineVersion !== undefined && parsed.engine === undefined) {
-    throw corrupt(graphId, `node "${nodeId}" field "engineVersion" requires "engine"`);
-  }
-  if (parsed.error !== undefined && typeof parsed.error !== 'string') {
-    throw corrupt(graphId, `node "${nodeId}" field "error" is not a string`);
-  }
-  if (parsed.errorCode !== undefined && typeof parsed.errorCode !== 'string') {
-    throw corrupt(graphId, `node "${nodeId}" field "errorCode" is not a string`);
-  }
-  if (parsed.ignoreError !== undefined && typeof parsed.ignoreError !== 'boolean') {
-    throw corrupt(graphId, `node "${nodeId}" field "ignoreError" is not a boolean`);
-  }
+  const outputs = parseNodeOutputs(graphId, nodeId, parsed.outputs);
+  const engineMeta = parseNodeEngineMeta(graphId, nodeId, parsed);
+  const failureMeta = parseNodeFailureMeta(graphId, nodeId, parsed);
   const warnings = parseNodeWarnings(graphId, nodeId, parsed.warnings);
 
   return {
@@ -386,12 +414,9 @@ export function parseNodeState(graphId: string, nodeId: string, text: string | u
     op: parsed.op as GraphNodeState['op'],
     status: parsed.status as NodeExecutionStatus,
     outputs,
-    ...(parsed.engine !== undefined ? { engine: parsed.engine } : {}),
-    ...(parsed.engineVersion !== undefined ? { engineVersion: parsed.engineVersion } : {}),
+    ...engineMeta,
     ...(warnings !== undefined && warnings.length > 0 ? { warnings } : {}),
-    error: parsed.error,
-    ...(parsed.errorCode !== undefined ? { errorCode: parsed.errorCode } : {}),
-    ...(parsed.ignoreError === true ? { ignoreError: true } : {}),
+    ...failureMeta,
     startedAt: optionalTimestamp(graphId, nodeId, parsed.startedAt, 'startedAt'),
     finishedAt: optionalTimestamp(graphId, nodeId, parsed.finishedAt, 'finishedAt'),
   };

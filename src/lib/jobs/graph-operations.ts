@@ -253,7 +253,16 @@ function declaredInputCount(input: string | string[] | undefined): number {
  * charged per output one for each input it declares (the most it charges when each input holds one file), a `once` node
  * one, a `free` node none.
  */
-function staticallyKnownOutputFormat(upstreamNode: Record<string, unknown> | undefined): string | undefined {
+export interface ReservableGraphNode {
+  op?: string;
+  input?: string | string[];
+  targetFormat?: string;
+  filename?: string;
+  key?: string;
+  url?: string;
+}
+
+function staticallyKnownOutputFormat(upstreamNode: ReservableGraphNode | undefined): string | undefined {
   if (!upstreamNode) return undefined;
   const op = typeof upstreamNode.op === 'string' ? upstreamNode.op : undefined;
   if (!op) return undefined;
@@ -278,8 +287,8 @@ function staticallyKnownOutputFormat(upstreamNode: Record<string, unknown> | und
 }
 
 function convertNodeReservedUnits(
-  node: { op?: string; input?: string | string[]; targetFormat?: string; [key: string]: unknown },
-  allNodes?: Readonly<Record<string, Record<string, unknown>>>
+  node: ReservableGraphNode,
+  allNodes?: Readonly<Record<string, ReservableGraphNode>>
 ): number {
   if (!allNodes || !node.targetFormat) return declaredInputCount(node.input);
   let inputs: string[] = [];
@@ -304,8 +313,8 @@ function convertNodeReservedUnits(
  * one, a `free` node none.
  */
 export function graphNodeReservedUnits(
-  node: { op?: string; input?: string | string[]; targetFormat?: string; [key: string]: unknown },
-  allNodes?: Readonly<Record<string, Record<string, unknown>>>
+  node: ReservableGraphNode,
+  allNodes?: Readonly<Record<string, ReservableGraphNode>>
 ): number {
   const spec = chargeSpecOf(node.op);
   if (spec.rule === 'per-output' || spec.rule === 'per-gained-output') {
@@ -331,11 +340,10 @@ export function isChargedPerOutput(op: string | undefined): boolean {
  * files than it declares adds the rest to the reservation when it starts.
  */
 export function graphReservationUnits(
-  nodes: Readonly<Record<string, { op?: string; input?: string | string[]; targetFormat?: string; [key: string]: unknown }>>
+  nodes: Readonly<Record<string, ReservableGraphNode>>
 ): number {
   let units = 0;
-  const allNodes = nodes as Readonly<Record<string, Record<string, unknown>>>;
-  for (const node of Object.values(nodes)) units += graphNodeReservedUnits(node, allNodes);
+  for (const node of Object.values(nodes)) units += graphNodeReservedUnits(node, nodes);
   return units;
 }
 

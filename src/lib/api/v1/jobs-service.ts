@@ -11,7 +11,7 @@ import { withGraphInputsHeld } from '@/lib/queue/graph/input-cleanup';
 import { graphScheduler } from '@/lib/queue/graph';
 import { sealGraph } from '@/lib/queue/graph/node-jobs';
 import { stripEngineControls } from '@/lib/conversions/job-time';
-import { normalizeGraphNodes } from '@/lib/jobs';
+import { normalizeGraphNodes, toSchedulerJobGraph } from '@/lib/jobs';
 import { namedJobFields } from '@/lib/jobs/named-task-report';
 import { redactForOutput } from '@/lib/security/redact';
 import { storageProvider as s3Storage } from '@/lib/storage';
@@ -20,9 +20,6 @@ import { isInlineInputKey } from '@/lib/storage/key-namespace';
 import { storeUploadedBuffer } from '@/lib/api/completed-upload';
 import type { ConversionOptions, FormatDefinition, JobGraph, PipelineTask } from '@/lib/types';
 import { isUnboundUploadKey, type StatFn } from './jobs-validation';
-
-/** The graph the scheduler runs; the request's graph is the same document under the job-graph type. */
-type SchedulerJobGraph = Parameters<typeof sealGraph>[1];
 
 /** The input of a submission as the request gave it: a key it named, a multipart file, or base64 in the body. */
 export interface SubmittedInput {
@@ -106,10 +103,11 @@ export async function queueReservedJob(submission: ReservedSubmission, unit: Res
     // A graph (including legacy linear tasks) runs only through the graph scheduler, which
     // enqueues each node; a separate conversion job would run the pipeline a second time.
     if (graph) {
-      graph.nodes = storageKey ? withInlineInputStored(normalizeGraphNodes(graph), storageKey) : normalizeGraphNodes(graph);
+      const boundNodes = storageKey ? withInlineInputStored(normalizeGraphNodes(graph), storageKey) : normalizeGraphNodes(graph);
+      graph.nodes = boundNodes;
       const graphId = generateJobId();
       // Sealed before the hand-off, so a secret that cannot be sealed gives the unit back at once.
-      const sealedGraph = sealGraph(graphId, graph as unknown as SchedulerJobGraph);
+      const sealedGraph = sealGraph(graphId, toSchedulerJobGraph(boundNodes, graph.failurePolicy));
       if (isQueueOnlyWebMode()) {
         const requiredQueues = [
           ...new Set(

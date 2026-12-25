@@ -1,7 +1,21 @@
 import { EventEmitter } from 'node:events';
 import { publicConversionWarnings } from '../../api/conversion-warnings';
 import type { NodeId } from './types';
-import { getNodeAllDependencies, getNodeDependsOn, getNodeInputs } from './validate-graph';
+import { getNodeInputs } from './validate-graph';
+import {
+  allGraphNodesEnded,
+  buildGraphTopology,
+  compareGraphsDesc,
+  matchesGraphListFilter,
+  resolveCancelNodeTerminalStatus,
+  resolveGraphReservationSettlement,
+  restoreSkippedDescendants,
+  RUNNABLE_NODE_STATUSES,
+  skipDownstreamNodes,
+  unblockOrderOnlyChildren,
+  validateNodeCancelEligibility,
+  validateNodeRetryEligibility,
+} from './graph-fsm';
 import {
   normalizeNodeCompletionEngine,
   type CancelNodeResult,
@@ -39,9 +53,6 @@ import { maskServerText } from '../../security/server-paths';
 import { emitJobCreatedWebhook } from '../../api-keys/webhook-outbox';
 import { finishGraph, type EndedGraph, type GraphEnd } from './graph-end';
 
-/** Node states from which a node can still complete or fail. */
-const RUNNABLE_NODE_STATUSES: ReadonlySet<NodeExecutionStatus> = new Set<NodeExecutionStatus>(['waiting', 'active']);
-
 interface InternalGraphData {
   state: GraphExecutionState;
   remainingDeps: Map<NodeId, number>;
@@ -69,49 +80,17 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
       throw new Error(`Graph already exists: ${graphId}`);
     }
 
-    const nodeEntries = Object.entries(graph.nodes);
-    const totalNodes = nodeEntries.length;
+    const totalNodes = Object.keys(graph.nodes).length;
     const policy = graph.failurePolicy || 'fail_fast';
     const createdAt = meta.createdAt || Date.now();
-
-    const remainingDeps = new Map<NodeId, number>();
-    const children = new Map<NodeId, NodeId[]>();
-    const dataChildren = new Map<NodeId, NodeId[]>();
-    const orderOnlyChildren = new Map<NodeId, NodeId[]>();
-    const nodesRecord: Record<NodeId, GraphNodeState> = {};
-
-    for (const [nodeId, node] of nodeEntries) {
-      children.set(nodeId, []);
-      dataChildren.set(nodeId, []);
-      orderOnlyChildren.set(nodeId, []);
-      const deps = getNodeAllDependencies(node);
-      remainingDeps.set(nodeId, deps.length);
-
-      const initialStatus = deps.length === 0 ? 'waiting' : 'pending';
-      nodesRecord[nodeId] = {
-        id: nodeId,
-        op: node.op,
-        status: initialStatus,
-        outputs: [],
-        ...(node.ignoreError === true ? { ignoreError: true } : {}),
-      };
-    }
-
-    // Build children mappings (all, data-only, and ordering-only)
-    for (const [nodeId, node] of nodeEntries) {
-      const inputs = getNodeInputs(node);
-      const inputSet = new Set(inputs);
-      for (const depNodeId of inputs) {
-        dataChildren.get(depNodeId)?.push(nodeId);
-        children.get(depNodeId)?.push(nodeId);
-      }
-      for (const depNodeId of getNodeDependsOn(node)) {
-        if (!inputSet.has(depNodeId)) {
-          orderOnlyChildren.get(depNodeId)?.push(nodeId);
-          children.get(depNodeId)?.push(nodeId);
-        }
-      }
-    }
+    const topology = buildGraphTopology(graph.nodes);
+    const {
+      initialInDegrees: remainingDeps,
+      children,
+      dataChildren,
+      orderOnlyChildren,
+      initialNodeStates: nodesRecord,
+    } = topology;
 
     const state: GraphExecutionState = {
       graphId,
@@ -268,7 +247,7 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
       }
     }
 
-    const graphCompleted = allNodesEnded(data.state) && this.recordEndAndEmit(data.state, 'completed');
+    const graphCompleted = allGraphNodesEnded(data.state.nodes) && this.recordEndAndEmit(data.state, 'completed');
     if (graphCompleted) await finishGraph(endedGraph(data), completedEnd(data));
 
     return {
@@ -310,7 +289,7 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     if (data.state.policy === 'fail_fast') {
       this.recordEndAndEmit(data.state, 'failed', error);
       const stopped = cancelUnended(data.state, ['completed', 'failed', 'cancelled']);
-      const reservation = hasCompletedExport(data.state) ? { kind: 'settle' as const, units: data.accumulatedUnits } : { kind: 'rollback' as const };
+      const reservation = resolveGraphReservationSettlement(data.state.nodes, data.accumulatedUnits);
       const cancelledJobIds = await finishGraph(endedGraph(data), { outcome: { status: 'failed', error }, reservation }, async () => {
         const cancelled: string[] = [];
         for (const nid of stopped) {
@@ -338,43 +317,23 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
       };
     } else {
       // Continue policy: cascade skip downstream descendants of failed node
-      const skippedNodeIds: NodeId[] = [];
-      const queue: NodeId[] = [nodeId];
-      const visited = new Set<NodeId>([nodeId]);
-
-      let queueHead = 0;
-      while (queueHead < queue.length) {
-        const curr = queue[queueHead++];
-        const children = data.children.get(curr) || [];
-        for (const childId of children) {
-          if (!visited.has(childId)) {
-            visited.add(childId);
-            queue.push(childId);
-
-            const childState = data.state.nodes[childId];
-            if (
-              childState &&
-              childState.status !== 'completed' &&
-              childState.status !== 'failed' &&
-              childState.status !== 'skipped'
-            ) {
-              childState.status = 'skipped';
-              skippedNodeIds.push(childId);
-              await cancelGraphNodeJobOrLog(
-                graphId,
-                childId,
-                data.state.graph.nodes[childId],
-                `Skipped because upstream node ${nodeId} failed`,
-                undefined,
-                childState.resourceClass
-              );
-            }
-          }
-        }
+      const skippedNodeIds = skipDownstreamNodes(data.state.nodes, data.children, nodeId, {
+        includeActive: true,
+        includeCancelled: true,
+      });
+      for (const childId of skippedNodeIds) {
+        await cancelGraphNodeJobOrLog(
+          graphId,
+          childId,
+          data.state.graph.nodes[childId],
+          `Skipped because upstream node ${nodeId} failed`,
+          undefined,
+          data.state.nodes[childId]?.resourceClass
+        );
       }
 
       // The cancels above awaited, so another node may have ended the graph meanwhile: recordEnd acts only on a running graph.
-      if (allNodesEnded(data.state) && this.recordEndAndEmit(data.state, 'completed')) {
+      if (allGraphNodesEnded(data.state.nodes) && this.recordEndAndEmit(data.state, 'completed')) {
         await finishGraph(endedGraph(data), completedEnd(data));
       }
 
@@ -392,8 +351,16 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     nodeId: NodeId,
     data: InternalGraphData
   ): Promise<NodeFailureResult> {
-    const skippedNodeIds = this.skipDataDescendants(data, nodeId, false);
-    const readyNodeIds = this.unblockOrderOnlyChildren(data, [nodeId, ...skippedNodeIds]);
+    const skippedNodeIds = skipDownstreamNodes(data.state.nodes, data.dataChildren, nodeId, {
+      includeActive: false,
+      finishedAt: Date.now(),
+    });
+    const readyNodeIds = unblockOrderOnlyChildren(
+      data.state.nodes,
+      data.remainingDeps,
+      data.orderOnlyChildren,
+      [nodeId, ...skippedNodeIds]
+    );
 
     for (const sid of skippedNodeIds) {
       await cancelGraphNodeJobOrLog(
@@ -409,7 +376,7 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
       await this.enqueueNodeJob(graphId, rid, data.state.graph.nodes[rid], graphNodeJobMetadata(data.state));
     }
 
-    if (allNodesEnded(data.state) && this.recordEndAndEmit(data.state, 'completed')) {
+    if (allGraphNodesEnded(data.state.nodes) && this.recordEndAndEmit(data.state, 'completed')) {
       await finishGraph(endedGraph(data), completedEnd(data));
     }
 
@@ -420,50 +387,6 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
       skippedNodeIds,
       ...(readyNodeIds.length > 0 ? { readyNodeIds } : {}),
     };
-  }
-
-  private skipDataDescendants(data: InternalGraphData, rootId: NodeId, includeActive: boolean): NodeId[] {
-    const skippedNodeIds: NodeId[] = [];
-    const queue: NodeId[] = [rootId];
-    const visited = new Set<NodeId>([rootId]);
-    const now = Date.now();
-    for (let head = 0; head < queue.length; head++) {
-      const curr = queue[head];
-      for (const childId of data.dataChildren.get(curr) || []) {
-        if (visited.has(childId)) continue;
-        visited.add(childId);
-        queue.push(childId);
-        const childState = data.state.nodes[childId];
-        if (!childState) continue;
-        const canSkip =
-          childState.status === 'pending' ||
-          childState.status === 'waiting' ||
-          (includeActive && childState.status === 'active');
-        if (canSkip) {
-          childState.status = 'skipped';
-          childState.finishedAt = now;
-          skippedNodeIds.push(childId);
-        }
-      }
-    }
-    return skippedNodeIds;
-  }
-
-  private unblockOrderOnlyChildren(data: InternalGraphData, sources: readonly NodeId[]): NodeId[] {
-    const readyNodeIds: NodeId[] = [];
-    for (const src of sources) {
-      for (const childId of data.orderOnlyChildren.get(src) || []) {
-        const childState = data.state.nodes[childId];
-        if (!childState || childState.status !== 'pending') continue;
-        const remaining = (data.remainingDeps.get(childId) || 0) - 1;
-        data.remainingDeps.set(childId, remaining);
-        if (remaining <= 0) {
-          childState.status = 'waiting';
-          readyNodeIds.push(childId);
-        }
-      }
-    }
-    return readyNodeIds;
   }
 
   async getGraphState(graphId: string): Promise<GraphExecutionState | undefined> {
@@ -488,7 +411,7 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     const data = this.graphs.get(graphId);
     if (!data || !this.recordEndAndEmit(data.state, 'cancelled', reason)) return false;
     const stopped = cancelUnended(data.state, ['completed', 'failed', 'skipped']);
-    const reservation = hasCompletedExport(data.state) ? { kind: 'settle' as const, units: data.accumulatedUnits } : { kind: 'rollback' as const };
+    const reservation = resolveGraphReservationSettlement(data.state.nodes, data.accumulatedUnits);
     await finishGraph(endedGraph(data), { outcome: { status: 'cancelled' }, reservation }, async () => {
       for (const nid of stopped) {
         await cancelGraphNodeJobOrLog(
@@ -527,38 +450,12 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     statuses?: readonly GraphStatus[],
     options?: GraphListOptions
   ): Promise<GraphExecutionState[]> {
-    const before = options?.before;
-    const tag = options?.tag;
     const owned = [...this.graphs.values()]
       .map((data) => data.state)
-      .filter((state) => {
-        if (state.ownerUserId !== userId || state.transientSyncWait) return false;
-        if (statuses && !statuses.includes(state.status)) return false;
-        if (tag !== undefined && state.tag !== tag) return false;
-        if (before) {
-          if (state.createdAt > before.createdAt) return false;
-          if (state.createdAt === before.createdAt && state.graphId >= before.id) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const dt = b.createdAt - a.createdAt;
-        if (dt !== 0) return dt;
-        if (b.graphId > a.graphId) return 1;
-        if (b.graphId < a.graphId) return -1;
-        return 0;
-      })
+      .filter((state) => matchesGraphListFilter(state, userId, statuses, options))
+      .sort(compareGraphsDesc)
       .slice(0, Math.max(0, limit));
     return Promise.resolve(JSON.parse(JSON.stringify(owned)) as GraphExecutionState[]);
-  }
-
-  listGraphSummariesOfUser(
-    userId: string,
-    limit: number,
-    statuses?: readonly GraphStatus[],
-    options?: GraphListOptions
-  ): Promise<GraphExecutionState[]> {
-    return this.listGraphsOfUser(userId, limit, statuses, options);
   }
 
   deleteGraph(graphId: string): Promise<boolean> {
@@ -578,24 +475,25 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
 
   async cancelGraphNode(graphId: string, nodeId: NodeId, reason: string = 'Cancelled by user'): Promise<CancelNodeResult> {
     const data = this.graphs.get(graphId);
-    if (!data) {
-      return { applied: false, reason: 'graph_not_found' };
+    const rejected = validateNodeCancelEligibility(data?.state.status, data?.state.nodes[nodeId]);
+    if (rejected || !data) {
+      return rejected ?? { applied: false, reason: 'graph_not_found' };
     }
-    if (data.state.status !== 'running') {
-      return { applied: false, reason: 'graph_not_running', graphStatus: data.state.status };
-    }
-    const nodeState = data.state.nodes[nodeId];
-    if (!nodeState) {
-      return { applied: false, reason: 'node_not_found', graphStatus: data.state.status };
-    }
-    if (nodeState.status !== 'pending' && nodeState.status !== 'waiting' && nodeState.status !== 'active') {
-      return { applied: false, reason: 'node_not_cancellable', graphStatus: data.state.status, nodeStatus: nodeState.status };
-    }
+    const nodeState = data.state.nodes[nodeId]!;
 
+    const now = Date.now();
     nodeState.status = 'cancelled';
-    nodeState.finishedAt = Date.now();
-    const skippedNodeIds = this.skipDataDescendants(data, nodeId, true);
-    const readyNodeIds = this.unblockOrderOnlyChildren(data, [nodeId, ...skippedNodeIds]);
+    nodeState.finishedAt = now;
+    const skippedNodeIds = skipDownstreamNodes(data.state.nodes, data.dataChildren, nodeId, {
+      includeActive: true,
+      finishedAt: now,
+    });
+    const readyNodeIds = unblockOrderOnlyChildren(
+      data.state.nodes,
+      data.remainingDeps,
+      data.orderOnlyChildren,
+      [nodeId, ...skippedNodeIds]
+    );
 
     const cancelTargets = [nodeId, ...skippedNodeIds];
     const cancelJobs = async (): Promise<void> => {
@@ -612,8 +510,8 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     };
 
     let graphFinished = false;
-    if (allNodesEnded(data.state)) {
-      const targetStatus: Exclude<GraphStatus, 'running'> = data.state.completedNodes >= 1 ? 'completed' : 'cancelled';
+    if (allGraphNodesEnded(data.state.nodes)) {
+      const targetStatus = resolveCancelNodeTerminalStatus(data.state.completedNodes);
       if (this.recordEndAndEmit(data.state, targetStatus, targetStatus === 'cancelled' ? reason : undefined)) {
         graphFinished = true;
         const end: GraphEnd =
@@ -641,31 +539,12 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
 
   async retryGraphNode(graphId: string, nodeId: NodeId): Promise<RetryNodeResult> {
     const data = this.graphs.get(graphId);
-    if (!data) {
-      return { applied: false, reason: 'graph_not_found' };
+    const rejected = validateNodeRetryEligibility(data?.state, nodeId);
+    if (rejected || !data) {
+      return rejected ?? { applied: false, reason: 'graph_not_found' };
     }
-    if (data.state.status !== 'running') {
-      return { applied: false, reason: 'graph_terminal', graphStatus: data.state.status };
-    }
-    const nodeState = data.state.nodes[nodeId];
-    const graphNode = data.state.graph.nodes[nodeId];
-    if (!nodeState || !graphNode) {
-      return { applied: false, reason: 'node_not_found', graphStatus: data.state.status };
-    }
-    if (nodeState.status !== 'failed' && nodeState.status !== 'cancelled') {
-      return { applied: false, reason: 'node_not_retryable', graphStatus: data.state.status, nodeStatus: nodeState.status };
-    }
-
-    const missingUpstream = findIncompleteUpstream(data.state, graphNode);
-    if (missingUpstream.length > 0) {
-      return {
-        applied: false,
-        reason: 'upstream_not_completed',
-        graphStatus: data.state.status,
-        nodeStatus: nodeState.status,
-        missingUpstreamIds: missingUpstream,
-      };
-    }
+    const nodeState = data.state.nodes[nodeId]!;
+    const graphNode = data.state.graph.nodes[nodeId]!;
 
     if (nodeState.status === 'failed' && data.state.failedNodes > 0) {
       data.state.failedNodes--;
@@ -678,7 +557,13 @@ export class InMemoryGraphScheduler implements IGraphScheduler, StartingGraphSch
     nodeState.outputs = [];
     data.remainingDeps.set(nodeId, 0);
 
-    const restoredNodeIds = restoreSkippedDescendants(data, nodeId);
+    const restoredNodeIds = restoreSkippedDescendants(
+      data.state,
+      data.remainingDeps,
+      data.children,
+      data.orderOnlyChildren,
+      nodeId
+    );
     for (const nid of [nodeId, ...restoredNodeIds]) {
       await removeGraphNodeJob(graphId, nid, data.state.graph.nodes[nid], data.state.nodes[nid]?.resourceClass).catch(() => false);
     }
@@ -758,113 +643,6 @@ function cancelUnended(state: GraphExecutionState, ended: readonly NodeExecution
 /** The end of the completed graph of `data`, settled to the units its nodes charged. */
 function completedEnd(data: InternalGraphData): GraphEnd {
   return { outcome: { status: 'completed' }, reservation: { kind: 'settle', units: data.accumulatedUnits } };
-}
-
-/** Whether any export node of `state` already finished delivering its output. */
-function hasCompletedExport(state: GraphExecutionState): boolean {
-  return Object.values(state.nodes).some((n) => n.status === 'completed' && n.op.startsWith('export.'));
-}
-
-/** Whether every node of `state` ended, by completing, failing, being cancelled or being skipped. */
-function allNodesEnded(state: GraphExecutionState): boolean {
-  return Object.values(state.nodes).every(
-    (n) => n.status === 'completed' || n.status === 'failed' || n.status === 'skipped' || n.status === 'cancelled'
-  );
-}
-
-const OPEN_NODE_STATUSES: ReadonlySet<NodeExecutionStatus> = new Set(['pending', 'waiting', 'active']);
-
-function findIncompleteUpstream(state: GraphExecutionState, graphNode: GraphExecutionState['graph']['nodes'][string]): NodeId[] {
-  const inputs = getNodeInputs(graphNode);
-  const inputSet = new Set(inputs);
-  const missing: NodeId[] = [];
-  for (const dep of inputs) {
-    if (state.nodes[dep]?.status !== 'completed') missing.push(dep);
-  }
-  for (const dep of getNodeDependsOn(graphNode)) {
-    if (inputSet.has(dep)) continue;
-    const status = state.nodes[dep]?.status;
-    if (status && OPEN_NODE_STATUSES.has(status)) missing.push(dep);
-  }
-  return missing;
-}
-
-function computeNodeInDegree(state: GraphExecutionState, nodeId: NodeId): number {
-  const graphNode = state.graph.nodes[nodeId];
-  if (!graphNode) return 0;
-  const inputs = getNodeInputs(graphNode);
-  const inputSet = new Set(inputs);
-  let deg = 0;
-  for (const dep of inputs) {
-    if (state.nodes[dep]?.status !== 'completed') deg++;
-  }
-  for (const dep of getNodeDependsOn(graphNode)) {
-    if (inputSet.has(dep)) continue;
-    const status = state.nodes[dep]?.status;
-    if (status && OPEN_NODE_STATUSES.has(status)) deg++;
-  }
-  return deg;
-}
-
-function restoreSkippedDescendants(data: InternalGraphData, rootId: NodeId): NodeId[] {
-  const candidates: NodeId[] = [];
-  const seen = new Set<NodeId>([rootId]);
-  const queue: NodeId[] = [rootId];
-  for (let head = 0; head < queue.length; head++) {
-    const curr = queue[head];
-    for (const childId of data.children.get(curr) || []) {
-      if (seen.has(childId)) continue;
-      seen.add(childId);
-      queue.push(childId);
-      if (data.state.nodes[childId]?.status === 'skipped') {
-        candidates.push(childId);
-      }
-    }
-  }
-
-  const restored: NodeId[] = [];
-  const restoredSet = new Set<NodeId>();
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const cid of candidates) {
-      if (restoredSet.has(cid)) continue;
-      const node = data.state.graph.nodes[cid];
-      const inputs = node ? getNodeInputs(node) : [];
-      const blocked = inputs.some((p) => {
-        const ps = data.state.nodes[p]?.status;
-        return !ps || ps === 'failed' || ps === 'cancelled' || ps === 'skipped';
-      });
-      if (blocked) continue;
-      const cs = data.state.nodes[cid];
-      if (!cs) continue;
-      cs.status = 'pending';
-      delete cs.error;
-      delete cs.errorCode;
-      delete cs.startedAt;
-      delete cs.finishedAt;
-      cs.outputs = [];
-      restoredSet.add(cid);
-      restored.push(cid);
-      changed = true;
-    }
-  }
-
-  for (const cid of restored) {
-    data.remainingDeps.set(cid, computeNodeInDegree(data.state, cid));
-  }
-
-  const recomputedPending = new Set<NodeId>();
-  for (const src of [rootId, ...restored]) {
-    for (const childId of data.orderOnlyChildren.get(src) || []) {
-      const cs = data.state.nodes[childId];
-      if (cs?.status === 'pending' && !restoredSet.has(childId) && !recomputedPending.has(childId)) {
-        recomputedPending.add(childId);
-        data.remainingDeps.set(childId, computeNodeInDegree(data.state, childId));
-      }
-    }
-  }
-  return restored;
 }
 
 /**

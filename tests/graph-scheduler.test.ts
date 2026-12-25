@@ -17,6 +17,12 @@ import { GET as getJobHandler, DELETE as cancelJobHandler } from '../src/app/api
 import { conversionQueue } from '../src/lib/queue/conversion-queue';
 import { isStrictMode } from './helpers/strict-skip';
 import { GraphNotSealedError, sealGraph } from '../src/lib/queue/graph/node-jobs';
+import {
+  buildGraphTopology,
+  resolveCancelNodeTerminalStatus,
+  validateNodeCancelEligibility,
+  validateNodeRetryEligibility,
+} from '../src/lib/queue/graph/graph-fsm';
 
 const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
 
@@ -843,5 +849,116 @@ describe('InMemoryGraphScheduler masks the reason of a failed node', () => {
     expect(state?.nodes.c).not.toHaveProperty('engineVersion');
     expect(state?.nodes.d).not.toHaveProperty('engine');
     expect(state?.nodes.d).not.toHaveProperty('engineVersion');
+  });
+});
+
+function registerGraphFsmDualBackendContract(
+  label: string,
+  createScheduler: () => Promise<{ scheduler: IGraphScheduler; cleanup: () => Promise<void> }>
+): void {
+  describe(`Dual-Backend Graph FSM Contract [${label}]`, () => {
+    let scheduler: IGraphScheduler;
+    let cleanup: () => Promise<void>;
+
+    beforeEach(async () => {
+      const ctx = await createScheduler();
+      scheduler = ctx.scheduler;
+      cleanup = ctx.cleanup;
+    });
+
+    afterEach(async () => {
+      await cleanup();
+    });
+
+    it('matches pure graph-fsm topology, node cancel -> skip -> retry restoration, and per-user list filters', async () => {
+      const graphId = `twin_graph_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const ownerUserId = `twin_user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const graph: JobGraph = {
+        failurePolicy: 'fail_fast',
+        nodes: {
+          imp: { op: 'import.upload', storageKey: 'src.csv' },
+          branch_a: { op: 'convert', input: 'imp', targetFormat: 'json' },
+          out_a: { op: 'export.internal', input: 'branch_a' },
+          branch_b: { op: 'convert', input: 'imp', targetFormat: 'txt', dependsOn: 'branch_a' },
+          out_b: { op: 'export.internal', input: 'branch_b' },
+        },
+      };
+
+      const topology = buildGraphTopology(graph.nodes);
+      expect(topology.initialReadyNodeIds).toEqual(['imp']);
+      expect(topology.initialInDegrees.get('branch_b')).toBe(2);
+      expect(resolveCancelNodeTerminalStatus(1)).toBe('completed');
+      expect(resolveCancelNodeTerminalStatus(0)).toBe('cancelled');
+
+      const init = await scheduler.initGraph(graphId, sealGraph(graphId, graph), {
+        ownerUserId,
+        tag: 'contract-tag',
+      });
+      expect(init.nodes.imp.status).toBe('waiting');
+      expect(init.nodes.branch_a.status).toBe('pending');
+      expect(init.nodes.branch_b.status).toBe('pending');
+
+      await scheduler.onNodeStarted(graphId, 'imp');
+      const afterImp = await scheduler.onNodeCompleted(graphId, 'imp', ['src.csv'], 0);
+      expect(afterImp.readyNodeIds).toEqual(['branch_a']);
+      expect(afterImp.graphCompleted).toBe(false);
+
+      // Cancel branch_a: skips data child out_a, unblocks ordering-only child branch_b
+      const cancelRes = await scheduler.cancelGraphNode!(graphId, 'branch_a', 'operator cancel');
+      expect(cancelRes.applied).toBe(true);
+      if (cancelRes.applied) {
+        expect(cancelRes.nodeStatus).toBe('cancelled');
+        expect(cancelRes.skippedNodeIds).toEqual(['out_a']);
+        expect(cancelRes.readyNodeIds).toEqual(['branch_b']);
+        expect(cancelRes.graphFinished).toBe(false);
+      }
+
+      // Retry branch_a: restores skipped out_a back to pending and re-queues branch_a
+      const retryRes = await scheduler.retryGraphNode!(graphId, 'branch_a');
+      expect(retryRes.applied).toBe(true);
+      if (retryRes.applied) {
+        expect(retryRes.nodeStatus).toBe('waiting');
+        expect(retryRes.restoredNodeIds).toEqual(['out_a']);
+      }
+
+      const listedByTag = await scheduler.listGraphsOfUser(ownerUserId, 10, ['running'], { tag: 'contract-tag' });
+      expect(listedByTag.map((g) => g.graphId)).toEqual([graphId]);
+      const listedOtherTag = await scheduler.listGraphsOfUser(ownerUserId, 10, ['running'], { tag: 'other-tag' });
+      expect(listedOtherTag).toEqual([]);
+
+      await scheduler.cancelGraph(graphId, 'contract cleanup');
+      const terminalState = await scheduler.getGraphState(graphId);
+      expect(terminalState?.status).toBe('cancelled');
+      expect(validateNodeCancelEligibility(terminalState?.status, terminalState?.nodes.branch_a)?.reason).toBe('graph_not_running');
+      expect(validateNodeRetryEligibility(terminalState, 'branch_a')?.reason).toBe('graph_terminal');
+    });
+  });
+}
+
+registerGraphFsmDualBackendContract('in-memory', async () => ({
+  scheduler: new InMemoryGraphScheduler(),
+  cleanup: async () => undefined,
+}));
+
+// skip-ok: mode selection. The shards run without REDIS_URL; the Redis-mode CI step (npm run test:redis) sets it and runs this file.
+describe.runIf(Boolean(process.env.REDIS_URL))('Dual-Backend Graph FSM Contract (Real Redis)', () => {
+  registerGraphFsmDualBackendContract('redis', async () => {
+    const client = new Redis(process.env.REDIS_URL!, { maxRetriesPerRequest: 1, connectTimeout: 2000 });
+    const prefix = `twin_graph_fsm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}:`;
+    const scheduler = new RedisGraphScheduler({
+      redisClient: client,
+      keyPrefix: prefix,
+      enqueueNode: async () => 'light',
+      cancelNode: async () => true,
+      removeNode: async () => true,
+    });
+    return {
+      scheduler,
+      cleanup: async () => {
+        const keys = await client.keys(`${prefix}*`);
+        if (keys.length > 0) await client.del(...keys);
+        await client.quit().catch(() => undefined);
+      },
+    };
   });
 });
