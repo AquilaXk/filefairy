@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { performOcr, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
+import { isPredominantlySideways, performOcr, shutdownOcrWorkerPool } from '../src/lib/conversions/ocr';
 import { mapBoxToSource, type OcrGeometry } from '../src/lib/conversions/ocr-geometry';
 import {
   decideOrientation,
@@ -475,4 +475,45 @@ describe('when the detection data is missing', () => {
     },
     TEST_TIMEOUT_MS
   );
+});
+
+describe('isPredominantlySideways', () => {
+  const makeLine = (angleDegrees?: number) => ({
+    text: 'sample',
+    bbox: { x: 0, y: 0, width: 20, height: 100 },
+    words: [{ text: 'sample', bbox: { x: 0, y: 0, width: 20, height: 100 }, confidence: 0.95 }],
+    ...(angleDegrees !== undefined ? { angleDegrees } : {}),
+  });
+
+  it('flags multi-line horizontal-script results whose blocks are predominantly rotated sideways', () => {
+    const result = {
+      text: 'sample\nsample\nsample',
+      confidence: 0.95,
+      wordCount: 3,
+      lines: ['sample', 'sample', 'sample'],
+      language: 'kor',
+      lineBlocks: [makeLine(90), makeLine(89.5), makeLine(90.2)],
+    };
+    expect(isPredominantlySideways(result, 'kor')).toBe(true);
+    expect(isPredominantlySideways(result, 'jpn_vert')).toBe(false);
+    expect(isPredominantlySideways(result, 'kor+jpn_vert')).toBe(false);
+  });
+
+  it('does not flag upright pages or pages with only a minority of vertical labels', () => {
+    const mostlyHorizontal = {
+      text: 'a\nb\nc\nd',
+      confidence: 0.95,
+      wordCount: 4,
+      lines: ['a', 'b', 'c', 'd'],
+      language: 'kor',
+      lineBlocks: [makeLine(0), makeLine(0.3), makeLine(undefined), makeLine(90)],
+    };
+    expect(isPredominantlySideways(mostlyHorizontal, 'kor')).toBe(false);
+    expect(
+      isPredominantlySideways(
+        { text: 'a', confidence: 0.95, wordCount: 1, lines: ['a'], language: 'kor', lineBlocks: [makeLine(90)] },
+        'kor'
+      )
+    ).toBe(false);
+  });
 });

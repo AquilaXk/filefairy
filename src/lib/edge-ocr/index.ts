@@ -161,12 +161,7 @@ async function createEdgeOcrSlot(
   startFailed: Promise<never>
 ): Promise<WarmEdgeOcrSlot> {
   const Tesseract = await import('tesseract.js');
-  const slot: WarmEdgeOcrSlot = {
-    language,
-    worker: undefined as unknown as EdgeOcrWorkerHandle,
-    onProgress: callbacks.onProgress,
-    onError: callbacks.onError,
-  };
+  let slotRef: WarmEdgeOcrSlot | null = null;
   const started = Tesseract.createWorker(language, 1, {
     workerPath: EDGE_OCR_WORKER_PATH,
     corePath: EDGE_OCR_CORE_PATH,
@@ -175,16 +170,23 @@ async function createEdgeOcrSlot(
     workerBlobURL: false,
     cacheMethod: 'none',
     errorHandler: (err: unknown) => {
-      slot.onError?.(err);
+      (slotRef ? slotRef.onError : callbacks.onError)?.(err);
     },
     logger: (m) => {
       if (m.status === 'recognizing text' && typeof m.progress === 'number') {
-        slot.onProgress?.(Math.round(35 + m.progress * 45));
+        (slotRef ? slotRef.onProgress : callbacks.onProgress)?.(Math.round(35 + m.progress * 45));
       }
     },
   });
   try {
-    slot.worker = (await Promise.race([started, startFailed])) as EdgeOcrWorkerHandle;
+    const worker = (await Promise.race([started, startFailed])) as EdgeOcrWorkerHandle;
+    const slot: WarmEdgeOcrSlot = {
+      language,
+      worker,
+      onProgress: callbacks.onProgress,
+      onError: callbacks.onError,
+    };
+    slotRef = slot;
     return slot;
   } catch (err: unknown) {
     void started.then(

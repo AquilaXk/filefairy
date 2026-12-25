@@ -12,7 +12,8 @@ import type { OcrEngineFallback } from './ocr-pdf-combiner';
  */
 
 const ONNX_LANGUAGES: ReadonlySet<string> = new Set(['kor', 'eng']);
-const CJK_ONNX_LANGUAGES: ReadonlySet<string> = new Set(['chi_sim', 'chi_tra', 'jpn']);
+// Japanese (`jpn`) stays on Tesseract primary because Chinese-first `ch_PP-OCRv5_rec_mobile` regressed degraded Japanese pages (`ja_b`) to 3.7%–14.8% CER.
+const CJK_ONNX_LANGUAGES: ReadonlySet<string> = new Set(['chi_sim', 'chi_tra']);
 const LATIN_ONNX_LANGUAGES: ReadonlySet<string> = new Set([
   'deu', 'fra', 'spa', 'ita', 'por', 'nld', 'pol', 'ces', 'dan', 'fin',
   'hrv', 'hun', 'ind', 'msa', 'nor', 'ron', 'slk', 'swe', 'tur', 'vie',

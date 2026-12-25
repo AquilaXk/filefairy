@@ -462,10 +462,16 @@ async function retryFailedGraph(
     requestId: state.requestId,
     apiKeyId: auth.apiKey?.id ?? state.apiKeyId,
   };
-  const credits = Math.max(
-    1,
-    graphReservationUnits(graph.nodes as unknown as Readonly<Record<string, { op?: string; input?: string | string[]; targetFormat?: string }>>)
-  );
+  const reservationNodes: Record<string, { op?: string; input?: string | string[]; targetFormat?: string }> = {};
+  for (const [nodeId, node] of Object.entries(graph.nodes)) {
+    const record: Record<string, unknown> = { ...node };
+    reservationNodes[nodeId] = {
+      op: typeof record.op === 'string' ? record.op : undefined,
+      input: typeof record.input === 'string' || Array.isArray(record.input) ? (record.input as string | string[]) : undefined,
+      targetFormat: typeof record.targetFormat === 'string' ? record.targetFormat : undefined,
+    };
+  }
+  const credits = Math.max(1, graphReservationUnits(reservationNodes));
   return reserveAndQueueRetry(
     auth,
     graphId,

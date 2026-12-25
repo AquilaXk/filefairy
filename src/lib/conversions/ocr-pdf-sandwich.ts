@@ -56,20 +56,6 @@ export async function filterRedoOcrPages(
   return kept;
 }
 
-/**
- * Returns true when at least one page of `pdfBuffer` carries invisible (`3 Tr`) OCR text blocks
- * in its page content streams or Form XObjects.
- */
-export async function pdfHasInvisibleOcrText(pdfBuffer: Buffer): Promise<boolean> {
-  const doc = await loadPdfLibDocument(pdfBuffer);
-  const numPages = doc.getPageCount();
-  for (let i = 0; i < numPages; i++) {
-    const { invisibleTextBlocks } = inspectPageTextRenderModes(doc.getPage(i));
-    if (invisibleTextBlocks > 0) return true;
-  }
-  return false;
-}
-
 function looksLikeJpegBytes(buf: Buffer): boolean {
   return buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
 }

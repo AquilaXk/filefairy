@@ -8,6 +8,7 @@ import { OCR_PREPROCESS_STEPS, type OcrPreprocessSteps } from '../src/lib/conver
 import { oracleTest } from './helpers/oracle-test';
 import { getOracleToolPath, OracleToolMissingError } from './helpers/differential-oracle';
 import { characterErrorRatePercent } from './helpers/ocr-cer';
+import { requireTessdata } from './helpers/ocr-fixtures';
 
 /**
  * Single-column pages rendered by tests/fixtures/ocr/generate_golden.py from known text and then
@@ -23,20 +24,8 @@ const MAX_SKEWED_CER_PERCENT = 1;
 const MAX_SKEWED_CJK_CER_PERCENT = 3;
 const JAPANESE_PAGES = ['ja_a', 'ja_b'] as const;
 
-const TESSDATA_DIRS = [
-  ...(process.env.TESSDATA_PREFIX ? [process.env.TESSDATA_PREFIX] : []),
-  process.cwd(),
-  '/usr/share/tesseract-ocr/5/tessdata',
-  '/usr/share/tesseract-ocr/4.00/tessdata',
-  '/usr/share/tessdata',
-];
-
 function requireData(lang: string): void {
-  const found = TESSDATA_DIRS.some(
-    (dir) =>
-      fs.existsSync(path.join(dir, `${lang}.traineddata`)) || fs.existsSync(path.join(dir, `${lang}.traineddata.gz`))
-  );
-  if (!found) throw new OracleToolMissingError(`${lang}.traineddata`, `${lang}.traineddata is not installed`);
+  requireTessdata(lang);
 }
 
 function truthFor(page: string): string {

@@ -91,12 +91,12 @@ Additional summary notes below table.`;
       ],
     });
 
-    const mdRes = await convertDocument(searchablePdf, 'pdf', 'md', {}, 'scan.pdf');
+    const mdRes = await convertDocument(searchablePdf, 'pdf', 'md', { ocrEnabled: true }, 'scan.pdf');
     const md = mdRes.buffer.toString('utf-8');
     expect(md).toContain('Invoice 9042');
     expect(md).not.toContain('data:image/png;base64,');
 
-    const htmlRes = await convertDocument(searchablePdf, 'pdf', 'html', {}, 'scan.pdf');
+    const htmlRes = await convertDocument(searchablePdf, 'pdf', 'html', { ocrEnabled: true }, 'scan.pdf');
     const html = htmlRes.buffer.toString('utf-8');
     expect(html).toContain('Invoice 9042');
     expect(html).not.toContain('data:image/png;base64,');

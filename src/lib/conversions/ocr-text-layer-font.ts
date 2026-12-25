@@ -228,3 +228,53 @@ export class LazyToUnicodeStream extends ExtensibleRawStream {
     return PDFRawStream.of(this.dict.clone(context ?? this.dict.context), this.render().slice());
   }
 }
+
+/**
+ * Explicit /CIDToGIDMap stream for the 1-glyph invisible TrueType font (ISO 32000-1 §9.7.4.2, PDF/A compliance).
+ * Maps every allocated CID (0..cids.size) to GID 0 (.notdef) as 2-byte big-endian entries, materialized at save time.
+ */
+export class LazyCidToGidMapStream extends ExtensibleRawStream {
+  private cachedSize = -1;
+  private cachedBytes: Uint8Array = new Uint8Array(0);
+
+  constructor(
+    dict: PDFDict,
+    private readonly cids: TextLayerCidMap
+  ) {
+    super(dict, new Uint8Array(0));
+    dict.set(PDFName.of('Filter'), PDFName.of('FlateDecode'));
+    Object.defineProperty(this, 'contents', { get: () => this.render(), set: () => undefined, configurable: true });
+  }
+
+  private render(): Uint8Array {
+    if (this.cachedSize !== this.cids.size) {
+      // Every CID maps to GID 0 (the single glyph in buildMinimalTrueTypeFont, maxp.numGlyphs = 1).
+      const table = new Uint8Array((this.cids.size + 1) * 2);
+      this.cachedBytes = this.dict.context.flateStream(table).getContents();
+      this.cachedSize = this.cids.size;
+    }
+    return this.cachedBytes;
+  }
+
+  override asUint8Array(): Uint8Array {
+    return this.render().slice();
+  }
+
+  override getContents(): Uint8Array {
+    return this.render();
+  }
+
+  override getContentsSize(): number {
+    return this.render().length;
+  }
+
+  override getContentsString(): string {
+    let text = '';
+    for (const byte of this.render()) text += String.fromCodePoint(byte);
+    return text;
+  }
+
+  override clone(context?: PDFContext): PDFRawStream {
+    return PDFRawStream.of(this.dict.clone(context ?? this.dict.context), this.render().slice());
+  }
+}

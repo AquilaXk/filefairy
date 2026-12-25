@@ -236,7 +236,9 @@ describe('a failure the server did not classify keeps its text in the server log
       { status: 500, body: { success: false, error: 'Sign-in failed on the server.' } },
       { status: 500, body: { success: false, error: 'Registration failed on the server.' } },
     ]);
-    expect(logged.mock.calls.flat().map(String).join(' ')).toContain('/var/run/redis/redis.sock');
+    const authLogs = logged.mock.calls.flat().map(String).join(' ');
+    expect(authLogs).toContain('connect ENOENT');
+    expect(authLogs).not.toContain('/var/run/redis/redis.sock');
   });
 
   it('answers a job the queue could not take with a fixed sentence, and logs the queue error', async () => {
@@ -248,7 +250,9 @@ describe('a failure the server did not classify keeps its text in the server log
       body: JSON.stringify({ filename: 'pixel.png', targetFormat: 'jpg', inputBufferBase64: Buffer.from(png).toString('base64') }),
     }));
     expect({ status: res.status, body: await res.json() }).toEqual({ status: 500, body: { success: false, error: 'Job enqueue error' } });
-    expect(logged.mock.calls.flat().map(String).join(' ')).toContain(MISSING_BINARY);
+    const queueLogs = logged.mock.calls.flat().map(String).join(' ');
+    expect(queueLogs).toContain('EACCES: open');
+    expect(queueLogs).not.toContain(MISSING_BINARY);
   });
 
   it('shows no path on the page for a refused conversion or a failed job', async () => {

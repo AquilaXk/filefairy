@@ -546,6 +546,27 @@ function resolveScriptSwitch(
   return { switchTo: null, scriptData: undefined };
 }
 
+const SIDEWAYS_LINE_MIN_ANGLE_DEGREES = 45;
+const SIDEWAYS_PAGE_MIN_LINE_SHARE = 0.5;
+const SIDEWAYS_PAGE_MIN_LINES = 2;
+
+/**
+ * True when a non-vertical language reading consists mostly of sideways-rotated line blocks
+ * (for example, ONNX vertical crop rotation reading a 90-degree scanned page column-by-column in reverse order).
+ */
+export function isPredominantlySideways(result: OcrResult, tesseractLang: string): boolean {
+  if (tesseractLang.split('+').some((lang) => lang.endsWith('_vert'))) return false;
+  const blocks = result.lineBlocks ?? [];
+  if (blocks.length < SIDEWAYS_PAGE_MIN_LINES) return false;
+  let sidewaysCount = 0;
+  for (const block of blocks) {
+    if (typeof block.angleDegrees === 'number' && Math.abs(block.angleDegrees) >= SIDEWAYS_LINE_MIN_ANGLE_DEGREES) {
+      sidewaysCount++;
+    }
+  }
+  return sidewaysCount / blocks.length >= SIDEWAYS_PAGE_MIN_LINE_SHARE;
+}
+
 /**
  * Recognizes one page and returns the engine's raw scores. `performOcr` calibrates them, and the
  * calibration tables are fitted on this output, so it is exported.
@@ -637,17 +658,19 @@ export async function recognizePage(
 
   const first = await attempt(0, requestedLanguage, requestedData);
   if (detectOrientation === false) return finish(first, { status: 'disabled', rotationApplied: 0 });
-  if (!looksMisread(first.result)) return finish(first, { status: 'not-needed', rotationApplied: 0 });
+  const sideways = isPredominantlySideways(first.result, requestedLanguage);
+  if (!sideways && !looksMisread(first.result)) return finish(first, { status: 'not-needed', rotationApplied: 0 });
 
-  // The page reads badly, so it may be sideways, upside down or in another script: look at it. The
-  // engine's turn is kept only when reading again scores better, so a doubtful reading costs
-  // time and never a page that was read correctly.
+  // The page reads badly or mostly sideways, so it may be sideways, upside down or in another script: look at it. The
+  // engine's turn is kept only when reading again scores better (or restores upright page order on a sideways scan), so a
+  // doubtful reading costs time and never a page that was read correctly.
   return tryOrientationRetry({
     imageBuffer,
     requested,
     requestedLanguage,
     requestedData,
     detectOrientation,
+    sideways,
     signal,
     first,
     attempt,
@@ -661,12 +684,13 @@ async function tryOrientationRetry(params: {
   requestedLanguage: string;
   requestedData: () => LanguageData;
   detectOrientation: boolean | undefined;
+  sideways: boolean;
   signal: AbortSignal | undefined;
   first: RecognizedPage;
   attempt: (quarterTurn: OcrQuarterTurn, tesseractLang: string, languageData: () => LanguageData) => Promise<RecognizedPage>;
   finish: (page: RecognizedPage, orientation: OcrOrientation) => RecognizedPage;
 }): Promise<RecognizedPage> {
-  const { imageBuffer, requested, requestedLanguage, requestedData, detectOrientation, signal, first, attempt, finish } = params;
+  const { imageBuffer, requested, requestedLanguage, requestedData, detectOrientation, sideways, signal, first, attempt, finish } = params;
   signal?.throwIfAborted();
   const detection = await detectPageOrientation(imageBuffer, detectOrientation === true, signal);
   signal?.throwIfAborted();
@@ -684,7 +708,13 @@ async function tryOrientationRetry(params: {
     if (detectOrientation === true || signal?.aborted) throw err;
     return finish(first, { ...detection.orientation, status: 'unavailable', rotationApplied: 0 });
   }
-  if (readingQuality(second.result) >= readingQuality(first.result) + OSD_MIN_QUALITY_GAIN) {
+  const uprightQuality = readingQuality(second.result);
+  const firstQuality = readingQuality(first.result);
+  const sidewaysTurnRestored =
+    sideways &&
+    (detection.quarterTurn === 90 || detection.quarterTurn === 270) &&
+    uprightQuality >= firstQuality - OSD_MIN_QUALITY_GAIN;
+  if (uprightQuality >= firstQuality + OSD_MIN_QUALITY_GAIN || sidewaysTurnRestored) {
     return finish(second, switchTo === null ? detection.orientation : { ...detection.orientation, languageFromScript: switchTo });
   }
   return finish(first, { ...detection.orientation, status: 'not-better', rotationApplied: 0 });

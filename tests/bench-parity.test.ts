@@ -451,7 +451,6 @@ describe('the known gaps', () => {
         const named = [...shipped.gaps, ...(shipped.acceptedSlowdowns ?? [])];
         for (const item of named) expect(policy.includes(`\n## ${item.entry}. `), `${name} ${item.id}`).toBe(true);
       }
-      expect(readGaps(path.join(__dirname, '..', 'bench', 'parity-gaps.json')).gaps.map((gap) => gap.id)).toContain('image/wm-deep-dart.png->avif/throughput');
     });
   });
 
@@ -516,9 +515,8 @@ describe('the known gaps', () => {
     expect(entriesOf('image/', false)).toEqual([]);
     // The AVIF speed rows of the screenshot, the line art and the deep dart reached parity in the nightly run of 2026-10-31, as the VP9 row of the clip and the scan to PDF row did.
     // The AVIF speed row of the JPEG XL photograph followed them once the decoder's samples no longer went through a compressed PNG (entry 252).
-    // The deep dart's AVIF row is tracked again since entry 469 (the sandbox chain and the input handoff cost 2.2 ms the reference does not pay); it is the only image speed gap.
-    expect(entriesOf('image/', true)).toEqual([469]);
-    expect(shipped.gaps.filter((g) => g.id.startsWith('image/') && g.id.endsWith('/throughput')).map((g) => g.id)).toEqual(['image/wm-deep-dart.png->avif/throughput']);
+    // The deep dart's AVIF row reached parity in nightly run 51553848735 (ratio 0.97487, entry 619), leaving no image speed gaps.
+    expect(entriesOf('image/', true)).toEqual([]);
     // The HEVC encode row and the zstd encode row (497) reached parity on the CI runner with room to spare, so they are no longer known gaps.
     // The H.264 row of the clip and the Opus row of the music file reached parity in the nightly run of 2026-10-24, and the VP9 row of the clip in that of 2026-10-31.
     expect(entriesOf('audio/', true)).toEqual([]);
@@ -541,7 +539,7 @@ describe('the known gaps', () => {
     // Every compression row reached parity: the last one, the xz decode of the most compressible Silesia file, in the nightly run of 2026-11-07 (685).
     expect(entriesOf('compression/', true)).toEqual([]);
     expect(Object.keys(byId).filter((id) => id.startsWith('compression/'))).toEqual([]);
-    expect(byId['image/wm-deep-dart.png->avif/throughput']).toBe(469);
+    expect(byId['image/wm-deep-dart.png->avif/throughput']).toBeUndefined();
     expect(byId['video/clip.mp4->hevc/throughput']).toBeUndefined();
     // The PostScript to PDF, Illustrator to PNG, slide and sheet page rows reached parity on the CI runner (735).
     for (const id of [

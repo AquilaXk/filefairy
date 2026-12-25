@@ -276,23 +276,21 @@ export class OcrWorkerPool {
       failStart = reject;
     });
     const quietWorkerUrl = resolveQuietTesseractWorkerUrl();
-    const started = Tesseract.createWorker(
-      spec.langs,
-      spec.engineMode,
-      {
-        langPath: spec.langPath,
-        cacheMethod: 'none',
-        gzip: spec.gzip,
-        ...(quietWorkerUrl ? { workerPath: quietWorkerUrl as unknown as string } : {}),
-        // A worker failure already rejects the pending job; without a handler it is also rethrown
-        // from the message listener as an uncaught exception. The pool retires the worker instead.
-        errorHandler: () => {
-          health.failed = true;
-          failStart(new OcrEngineUnavailableError(`OCR worker for '${spec.langs}' failed to start.`));
-        },
+    const workerOptions: Partial<Parameters<typeof Tesseract.createWorker>[2]> = {
+      langPath: spec.langPath,
+      cacheMethod: 'none',
+      gzip: spec.gzip,
+      // A worker failure already rejects the pending job; without a handler it is also rethrown
+      // from the message listener as an uncaught exception. The pool retires the worker instead.
+      errorHandler: () => {
+        health.failed = true;
+        failStart(new OcrEngineUnavailableError(`OCR worker for '${spec.langs}' failed to start.`));
       },
-      TESSERACT_SILENT_CONFIG
-    );
+    };
+    if (quietWorkerUrl) {
+      Object.assign(workerOptions, { workerPath: quietWorkerUrl });
+    }
+    const started = Tesseract.createWorker(spec.langs, spec.engineMode, workerOptions, TESSERACT_SILENT_CONFIG);
     const worker = await Promise.race([started, startFailed]);
     return worker as unknown as OcrPooledWorker;
   }

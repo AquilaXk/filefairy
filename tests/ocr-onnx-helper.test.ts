@@ -154,7 +154,9 @@ describe('where the ONNX engine is used', () => {
     expect(onnxPrimaryRecognizer(['kor'])).toBe('kor');
     expect(onnxPrimaryRecognizer(['kor', 'eng'])).toBe('kor');
     expect(onnxPrimaryRecognizer(['chi_sim'])).toBe('cjk');
-    expect(onnxPrimaryRecognizer(['jpn', 'eng'])).toBe('cjk');
+    expect(onnxPrimaryRecognizer(['chi_tra', 'eng'])).toBe('cjk');
+    expect(onnxPrimaryRecognizer(['jpn'])).toBeNull();
+    expect(onnxPrimaryRecognizer(['jpn', 'eng'])).toBeNull();
     expect(onnxPrimaryRecognizer(['deu'])).toBe('latin');
     expect(onnxPrimaryRecognizer(['vie', 'eng'])).toBe('latin');
     expect(onnxPrimaryRecognizer(['ara'])).toBe('arabic');

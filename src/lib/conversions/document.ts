@@ -43,7 +43,6 @@ import { rethrowInputPixelLimit } from './image-input-limits';
 import {
   createLosslessSandwichPdfFromPdf,
   filterRedoOcrPages,
-  pdfHasInvisibleOcrText,
 } from './ocr-pdf-sandwich';
 import { exportOcrToJson } from './ocr-export';
 import { detectBorderlessTablesFromLines } from './ocr-ruled-table';
@@ -703,9 +702,8 @@ function renderPdfTextTarget(params: {
   return null;
 }
 
-async function renderStructuredOrOcrTableHtmlMd(params: {
+function renderStructuredOrOcrTableHtmlMd(params: {
   tgt: string;
-  pdfBytes: Buffer;
   structuredPdf: ExtractedPdfDocument | null;
   extractedText: string;
   pageOcrResults: ReadonlyMap<number, OcrResult>;
@@ -713,15 +711,15 @@ async function renderStructuredOrOcrTableHtmlMd(params: {
   options: ConversionOptions;
   ocrInfo: { text?: string; confidence?: number | null };
   ocrMetadata: Record<string, unknown> | undefined;
-}): Promise<ConversionResult | null> {
-  const { tgt, pdfBytes, structuredPdf, extractedText, pageOcrResults, baseName, options, ocrInfo, ocrMetadata } = params;
+}): ConversionResult | null {
+  const { tgt, structuredPdf, extractedText, pageOcrResults, baseName, options, ocrInfo, ocrMetadata } = params;
   if (tgt !== 'html' && tgt !== 'md') return null;
   const structuredModel = structuredPdfModel(structuredPdf, extractedText, pageOcrResults.size);
   if (structuredModel !== null) {
     const omitScanBackdrop =
+      options.ocrEnabled === true &&
       extractedText.trim() !== '' &&
-      modelHasFullPageImage(structuredModel) &&
-      (options.ocrEnabled === true || (await pdfHasInvisibleOcrText(pdfBytes)));
+      modelHasFullPageImage(structuredModel);
     return structuredPdfResult(tgt, structuredModel, baseName, options, omitScanBackdrop);
   }
   if (pageOcrResults.size === 0 || options.preserveTables === false) return null;
@@ -830,9 +828,8 @@ async function convertPdfDocumentSource(
     return renderPdfTextTarget({ tgt, extractedText, dlaLayout, baseName, ocrInfo, ocrMetadata, preserveTables: options.preserveTables });
   }
 
-  const structuredResult = await renderStructuredOrOcrTableHtmlMd({
+  const structuredResult = renderStructuredOrOcrTableHtmlMd({
     tgt,
-    pdfBytes,
     structuredPdf,
     extractedText,
     pageOcrResults,

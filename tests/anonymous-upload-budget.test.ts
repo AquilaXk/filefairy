@@ -359,7 +359,7 @@ describe('a budget store that cannot be reached', () => {
     const failed = await initiate(visitor, MIB);
 
     expect(failed.status).toBe(500);
-    expect(logged.mock.calls.find(([message]) => String(message).includes('initiate failed'))?.[1]).toMatchObject({ message: 'link failed' });
+    expect(String(logged.mock.calls.find(([message]) => String(message).includes('initiate failed'))?.[1])).toContain('link failed');
     expect((await initiate(visitor, MIB)).status).toBe(200);
     expect((await initiate(visitor, MIB)).status).toBe(200);
   });
