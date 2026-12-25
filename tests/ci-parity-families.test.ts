@@ -65,13 +65,16 @@ describe('the map', () => {
 });
 
 describe('every file of the conversion code is classified', () => {
-  function walk(dir: string): string[] {
-    return readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
-      const relative = `${dir}/${entry.name}`;
-      return entry.isDirectory() ? walk(relative) : [relative];
-    });
+  // Include tracked and non-ignored untracked files while excluding gitignored local files.
+  const listed = spawnSync(
+    'git',
+    ['ls-files', '--cached', '--others', '--exclude-standard', 'src/lib/conversions', 'src/worker', 'src/lib/workers'],
+    { cwd: ROOT, encoding: 'utf8' }
+  );
+  if (listed.status !== 0) {
+    throw new Error(`git ls-files failed: ${listed.stderr}`);
   }
-  const files = ['src/lib/conversions', 'src/worker', 'src/lib/workers'].flatMap(walk);
+  const files = listed.stdout.split('\n').filter(Boolean);
 
   it('leaves no file in the scope without a rule, so a new conversion file cannot escape the gate', () => {
     expect(files.length).toBeGreaterThan(200);

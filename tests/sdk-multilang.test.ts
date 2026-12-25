@@ -8,6 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { verifySignedUrlSignature } from '../src/lib/signed-urls/verify';
+import { skipUnless } from './helpers/strict-skip';
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, '..');
@@ -502,8 +503,7 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
     }
   });
 
-  // skip-ok: optional host toolchain. Runs whenever javac and java are present on the host or CI runner.
-  describe.skipIf(!HAS_JAVA)('Java SDK live round-trip against stub HTTP servers', () => {
+  describe.skipIf(skipUnless('javac and java', HAS_JAVA))('Java SDK live round-trip against stub HTTP servers', () => {
     it('compiles with --release 11 -Xlint:all -Werror and executes full client, upload bounds, origin isolation, and crypto checks', async () => {
       const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-java-sdk-'));
       rec = createRecorder();
@@ -832,8 +832,7 @@ public final class JavaSdkDriver {
     }, 60_000);
   });
 
-  // skip-ok: optional host toolchain. Runs whenever ruby is present on the host or CI runner.
-  describe.skipIf(!HAS_RUBY)('Ruby SDK live round-trip against stub HTTP servers', () => {
+  describe.skipIf(skipUnless('ruby', HAS_RUBY))('Ruby SDK live round-trip against stub HTTP servers', () => {
     it('passes ruby -wc on every file and executes full client, upload bounds, origin isolation, and crypto checks', async () => {
       const rubyDir = path.join(SDK_ROOT, 'ruby');
       const rubyFiles = [
@@ -1141,8 +1140,7 @@ puts JSON.generate({
     }, 60_000);
   });
 
-  // skip-ok: optional host toolchain. Runs whenever go is installed (including GitHub ubuntu-24.04 runners).
-  describe.skipIf(!HAS_GO)('Go SDK live go test suite', () => {
+  describe.skipIf(skipUnless('go', HAS_GO))('Go SDK live go test suite', () => {
     it('passes go vet and go test ./... cleanly', async () => {
       const goDir = path.join(SDK_ROOT, 'go');
       await execFileAsync('go', ['vet', './...'], { cwd: goDir });
@@ -1155,8 +1153,7 @@ puts JSON.generate({
     }, 60_000);
   });
 
-  // skip-ok: optional host toolchain. Runs whenever php is installed (including GitHub ubuntu-24.04 runners).
-  describe.skipIf(!HAS_PHP)('PHP SDK live test suite', () => {
+  describe.skipIf(skipUnless('php', HAS_PHP))('PHP SDK live test suite', () => {
     it('passes php -l, FileFairyClientTest.php, and a live CurlTransport round-trip against stub HTTP servers', async () => {
       const phpSrc = path.join(SDK_ROOT, 'php', 'src');
       const phpFiles = fs.readdirSync(phpSrc).filter((f) => f.endsWith('.php')).sort();
@@ -1238,8 +1235,7 @@ echo json_encode([
     }, 60_000);
   });
 
-  // skip-ok: optional host toolchain. Runs whenever dotnet is installed (including GitHub ubuntu-24.04 runners).
-  describe.skipIf(!HAS_DOTNET)('.NET SDK live build and round-trip suite', () => {
+  describe.skipIf(skipUnless('dotnet', HAS_DOTNET))('.NET SDK live build and round-trip suite', () => {
     it('builds FileFairy.Sdk.csproj with /warnaserror in an isolated scratch directory and executes a live round-trip', async () => {
       const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-dotnet-sdk-'));
       try {

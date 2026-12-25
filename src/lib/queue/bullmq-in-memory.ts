@@ -250,6 +250,8 @@ export function isGraphNode(job: { data?: unknown }): boolean {
 export interface IQueueEngine<T = unknown, R = unknown> extends EventEmitter {
   readonly name: string;
   readonly isDistributed: boolean;
+  /** @internal True when a distributed engine can accept commands without offline-queue errors. */
+  _isReadyForCommands?(): boolean;
   add(name: string, data: T, opts?: JobOptions): Promise<Job<T, R>>;
   getJob(id: string): Promise<Job<T, R> | undefined>;
   getJobWaitSnapshot?(id: string): Promise<JobWaitSnapshot<R> | undefined>;
@@ -967,6 +969,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
   private pollingTimer?: NodeJS.Timeout;
   private stalledSweepTimer?: NodeJS.Timeout;
   private waitingListeners: Map<IQueueEngine<T, R>, () => void> = new Map();
+  private readyListeners: Map<IQueueEngine<T, R>, () => void> = new Map();
   private readonly defaultTimeoutMs?: WorkerOptions<T, R>['defaultTimeoutMs'];
   private readonly stuckProcessorMs: number;
   /** Processors that were aborted at their deadline and have not settled yet; each keeps its concurrency slot. */
@@ -1017,6 +1020,10 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
       };
       q.on('waiting', listener);
       this.waitingListeners.set(q, listener);
+      if (q.isDistributed) {
+        q.on('ready', listener);
+        this.readyListeners.set(q, listener);
+      }
     }
 
     // Recover jobs whose worker process died mid-attempt (distributed engines only)
@@ -1029,9 +1036,14 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
       }
     }
 
-    // Start initial polling loop (distributed idle polling backs off 500ms -> 1000ms -> 1500ms when empty
-    // and wakes immediately on Pub/Sub `waiting` events or job completion)
-    void this.checkAndProcess();
+    // Start initial polling loop only when at least one queue is ready for commands; distributed queues
+    // whose Redis client is still handshaking wake via the `ready` listener and idle poll without
+    // spamming enableOfflineQueue errors on worker boot or recycle.
+    if (this.queues.some((q) => q._isReadyForCommands?.() !== false)) {
+      void this.checkAndProcess();
+    } else {
+      this.scheduleIdlePoll();
+    }
   }
 
   private scheduleIdlePoll(): void {
@@ -1085,6 +1097,7 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
     for (let offset = 0; offset < len; offset++) {
       const idx = (start + offset) % len;
       const q = this.queues[idx];
+      if (q._isReadyForCommands?.() === false) continue;
       const isHeavy = this.heavyQueueNames?.has(q.name) ?? false;
       if (isHeavy && this.heavyActiveCount >= this.maxHeavyConcurrency) continue;
       const pop = useOwnPop && q._popOwnWaiting ? q._popOwnWaiting.bind(q) : q._popNextWaiting?.bind(q);
@@ -1418,6 +1431,10 @@ export class Worker<T = unknown, R = unknown> extends EventEmitter implements IQ
       q.removeListener('waiting', listener);
     }
     this.waitingListeners.clear();
+    for (const [q, listener] of this.readyListeners.entries()) {
+      q.removeListener('ready', listener);
+    }
+    this.readyListeners.clear();
   }
 
   /**

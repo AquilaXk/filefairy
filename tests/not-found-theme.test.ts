@@ -3,10 +3,11 @@ import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { NextIntlClientProvider } from '#intl';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import NotFoundPageView from '../src/components/pages/NotFoundPageView';
 import { themeFor } from '../src/hooks/useThemeToggle';
 import { testMessages } from './helpers/intl-messages';
+import { ensureLocalStorage } from './helpers/local-storage';
 
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
@@ -19,6 +20,10 @@ vi.mock('next/navigation', async (importOriginal) => ({
  */
 
 let root: Root | undefined;
+
+beforeEach(() => {
+  ensureLocalStorage();
+});
 
 afterEach(() => {
   act(() => root?.unmount());

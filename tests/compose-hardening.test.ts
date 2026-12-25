@@ -240,11 +240,12 @@ interface ComposeCliResult {
 
 function composeCli(): ComposeCliResult {
   const run = (args: string[], env: Record<string, string> = {}) => {
-    const result = spawnSync('docker', ['compose', ...args], {
+    const composeArgs = args[0] === 'version' ? args : ['--env-file', '/dev/null', ...args];
+    const result = spawnSync('docker', ['compose', ...composeArgs], {
       cwd: ROOT,
       encoding: 'utf-8',
       timeout: COMPOSE_TIMEOUT_MS,
-      // A minimal environment: a developer's own JOB_SECRET_KEK or OCI_* would otherwise show up in the output.
+      // A minimal environment with --env-file /dev/null: a developer's local .env or JOB_SECRET_KEK must never be read or printed.
       env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env } as unknown as NodeJS.ProcessEnv,
     });
     return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };

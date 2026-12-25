@@ -228,6 +228,35 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
   private localActiveJobs = new Map<string, Job<T, R>>();
   private readonly attemptInstancePrefix = crypto.randomBytes(ATTEMPT_TOKEN_BYTES - 4).toString('hex');
   private attemptCounter = 0;
+  private static readonly LOG_COOLDOWN_MS = 10_000;
+  private readonly logRateLimits = new Map<string, { lastLoggedAt: number; suppressed: number }>();
+
+  private logQueueFailure(
+    level: 'warn' | 'error',
+    category: string,
+    message: string,
+    err: unknown
+  ): void {
+    const now = Date.now();
+    const state = this.logRateLimits.get(category);
+    if (state && now - state.lastLoggedAt < DistributedBullMQAdapter.LOG_COOLDOWN_MS) {
+      state.suppressed += 1;
+      return;
+    }
+    const suppressed = state?.suppressed ?? 0;
+    this.logRateLimits.set(category, { lastLoggedAt: now, suppressed: 0 });
+    const detail = redactText(maskServerText(err instanceof Error ? err.message : String(err)));
+    const suffix =
+      suppressed > 0
+        ? ` (suppressed ${suppressed} similar in last ${DistributedBullMQAdapter.LOG_COOLDOWN_MS}ms)`
+        : '';
+    const line = `[DistributedBullMQAdapter:${this.name}] ${message}: ${detail}${suffix}`;
+    if (level === 'error') {
+      console.error(line);
+    } else {
+      console.warn(line);
+    }
+  }
 
   private nextAttemptToken(): string {
     this.attemptCounter = (this.attemptCounter + 1) >>> 0;
@@ -312,6 +341,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       const onReady = () => {
         this.redisConnected = true;
         this.initPubSub();
+        this.emit('ready');
       };
       const onConnect = () => {
         const s = client.status;
@@ -411,9 +441,9 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
 
   private async publishEvent(payload: Record<string, unknown>): Promise<void> {
     if (this.redisClient && this.redisConnected) {
+      const eventName = typeof payload.event === 'string' ? payload.event : undefined;
+      const jobId = typeof payload.jobId === 'string' ? payload.jobId : undefined;
       try {
-        const eventName = typeof payload.event === 'string' ? payload.event : undefined;
-        const jobId = typeof payload.jobId === 'string' ? payload.jobId : undefined;
         if (eventName && jobId) {
           this.markLocalEvent(eventName, jobId);
         }
@@ -430,12 +460,29 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
             await this.redisClient.publish(this.getJobEventsChannel(jobId), serialized);
           }
         }
-      } catch {}
+      } catch (err) {
+        this.logQueueFailure(
+          'warn',
+          'publishEvent',
+          `Failed to publish queue event (${eventName ?? 'unknown'})${jobId ? ` for job ${jobId}` : ''}`,
+          err
+        );
+      }
     }
   }
 
   get isConnected(): boolean {
     return Boolean(this.redisClient && this.redisConnected);
+  }
+
+  /** @internal True when commands can be issued immediately without hitting enableOfflineQueue errors. */
+  _isReadyForCommands(): boolean {
+    if (!this.redisClient) return true;
+    const status = (this.redisClient as { status?: unknown }).status;
+    if (typeof status === 'string') {
+      return status === 'ready';
+    }
+    return this.redisConnected;
   }
 
   getRedisClient(): Redis | null {
@@ -575,7 +622,9 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       } else if (typeof this.redisClient.eval === 'function') await this.redisClient.hset(jobKey, 'progress', String(j.progress));
       else await this.redisClient.hset(jobKey, 'progress', String(j.progress), 'logs', JSON.stringify(j.logs));
       await this.publishEvent({ event: 'progress', jobId: j.id, progress: j.progress });
-    } catch {}
+    } catch (err) {
+      this.logQueueFailure('warn', 'persistProgress', `Failed to persist progress for job ${j.id}`, err);
+    }
   };
 
   private readonly persistLogHook = async (j: Job<T, R>, entry: string): Promise<void> => {
@@ -587,7 +636,9 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       } else {
         await this.redisClient.hset(jobKey, 'progress', String(j.progress), 'logs', JSON.stringify(j.logs));
       }
-    } catch {}
+    } catch (err) {
+      this.logQueueFailure('warn', 'persistLog', `Failed to append log entry for job ${j.id}`, err);
+    }
   };
 
   private get persistenceHooks() {
@@ -602,12 +653,16 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
     let parsedData: T = {} as T;
     try {
       parsedData = JSON.parse(raw.data || '{}');
-    } catch {}
+    } catch (err) {
+      this.logQueueFailure('warn', 'hashToJob:data', `Failed to parse stored data for job ${raw.id || 'unknown'}`, err);
+    }
 
     let parsedOpts: JobOptions = {};
     try {
       parsedOpts = JSON.parse(raw.opts || '{}');
-    } catch {}
+    } catch (err) {
+      this.logQueueFailure('warn', 'hashToJob:opts', `Failed to parse stored options for job ${raw.id || 'unknown'}`, err);
+    }
     // The deadline claimed by the job's first attempt: a later attempt does not get a fresh one.
     const claimedDeadline = Number(raw.deadlineAt);
     if (Number.isFinite(claimedDeadline) && claimedDeadline > 0) {
@@ -703,7 +758,9 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         if (existingRaw && Object.keys(existingRaw).length > 0) {
           return this.hashToJob(existingRaw);
         }
-      } catch {}
+      } catch (err) {
+        this.logQueueFailure('warn', 'addWithPlainCommands:hgetall', `Failed to check existing job ${id}`, err);
+      }
     }
 
     const job = new Job<T, R>(id, name, data, opts, this, this.persistenceHooks);
@@ -993,7 +1050,9 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
         const entry = buildDlqEntry(job, reason);
         await addDeadLetter(this.redisClient, this.dlqKey, entry);
         this.emit('dlq', entry);
-      } catch {}
+      } catch (err) {
+        this.logQueueFailure('error', 'moveToDlq', `Failed to move job ${job.id} to dead-letter queue`, err);
+      }
       return;
     }
     if (this.memoryFallback.moveToDlq) {

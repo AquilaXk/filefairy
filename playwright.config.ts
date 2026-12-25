@@ -18,7 +18,7 @@ export default defineConfig({
     ? undefined
     : {
         command: 'npm run dev -- --hostname 127.0.0.1 --port 3100',
-        url: baseURL,
+        url: `${baseURL}/api/health/live`,
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
       },

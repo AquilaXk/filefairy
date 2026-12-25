@@ -194,7 +194,8 @@ services:
         case "$$REDIS_MAXMEMORY" in '' | *[!0-9kmgtKMGTbB]*) echo "REDIS_MAXMEMORY is invalid" >&2; exit 1 ;; esac;
         { printf 'requirepass "'; printf '%s' "$$REDIS_PASSWORD" | sed 's/[\\"]/\\&/g'; printf '"\n'; } > /tmp/redis.conf;
         exec redis-server /tmp/redis.conf --maxmemory "$$REDIS_MAXMEMORY" --maxmemory-policy noeviction
-        --appendonly yes --appendfsync everysec --auto-aof-rewrite-percentage 100 --auto-aof-rewrite-min-size 16mb
+        --appendonly yes --appendfsync everysec --no-appendfsync-on-rewrite yes
+        --auto-aof-rewrite-percentage 100 --auto-aof-rewrite-min-size 16mb
         --save "" --protected-mode yes
     environment:
       # Required for the web and worker URL below when this Redis is used; empty here only because a stack that sets REDIS_URL to

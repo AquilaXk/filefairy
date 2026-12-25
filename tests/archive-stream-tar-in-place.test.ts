@@ -193,11 +193,12 @@ function expectNoWriteOverBodies(observed: ObservedWrites, bodies: readonly Uint
   expect(targets.filter((target) => overlap(target, regionRange) && !bodyRanges.some((body) => overlap(target, body))).length).toBeGreaterThan(0);
 }
 
-/** A fresh pool slab, so that the copy and the headers written after it fit in it. */
-function startOfPoolSlab(): void {
+/** A fresh pool slab, so that the copy and the headers written after it fit in it. Returns the slab size. */
+function startOfPoolSlab(): number {
   let probe = Buffer.allocUnsafe(1);
   for (let attempt = 0; probe.byteOffset !== 0 && attempt < Buffer.poolSize; attempt++) probe = Buffer.allocUnsafe(1);
   expect(probe.byteOffset).toBe(0);
+  return probe.buffer.byteLength;
 }
 
 interface Routed {
@@ -298,7 +299,7 @@ describe('a tar that gzip, bzip2 or xz carries', () => {
     const canonical = referenceTarFromCopy(
       Buffer.concat([gnuLongName('n'.repeat(130)), hostileTarMember({ name: 'short' }, Buffer.from('body')), hostileTarEnd()])
     );
-    startOfPoolSlab();
+    const poolSlabBytes = startOfPoolSlab();
 
     const { unpacked, segments, bodiesBefore } = await viaGzip(canonical, {}, (decoded) => {
       const pooled = Buffer.allocUnsafe(decoded.length);
@@ -306,7 +307,8 @@ describe('a tar that gzip, bzip2 or xz carries', () => {
       return pooled;
     });
 
-    expect(unpacked.buffer.byteLength).toBe(Buffer.poolSize);
+    expect(unpacked.buffer.byteLength).toBe(poolSlabBytes);
+    expect(unpacked.buffer.byteLength).toBeGreaterThanOrEqual(Buffer.poolSize);
     expectBodiesToBeViewsOf(bodiesBefore, unpacked);
     const generated = tarFromEntries(readTarEntries(unpacked, { ignoreLinks: true })).filter((segment) => !bodiesBefore.includes(segment));
     expect(generated.some((segment) => segment.buffer === unpacked.buffer)).toBe(true);

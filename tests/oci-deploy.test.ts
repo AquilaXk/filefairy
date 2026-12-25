@@ -128,6 +128,7 @@ describe('docker-compose.prod.yml network exposure', () => {
     expect(redis.memswap_limit).toBe('${EASYCONVERT_REDIS_MEMORY:-512m}');
     expect(command).toContain('--maxmemory-policy noeviction');
     expect(command).toContain('--appendonly yes');
+    expect(command).toContain('--no-appendfsync-on-rewrite yes');
     expect(command).toContain('--auto-aof-rewrite-min-size 16mb');
     expect(command).toContain('--protected-mode yes');
     expect(redis.image).toMatch(/^redis:[0-9.]+-alpine@sha256:[0-9a-f]{64}$/);
@@ -486,10 +487,13 @@ describe('Dockerfile.web', () => {
     }
   });
 
-  it('never drops back to root in the web runtime stages and copies assets with non-root ownership', () => {
+  it('never drops back to root in the web runtime stages, sets keepAliveTimeout above nginx 60s upstream keepalive, and copies assets with non-root ownership', () => {
+    const legacyStage = web.slice(web.search(/^FROM \$\{WORKER_IMAGE\} AS web$/m));
     expect(web).not.toMatch(/^USER root/m);
     expect(web).toMatch(/--chown=easyconvert:easyconvert/);
-    expect(web).toMatch(/^CMD \["node", "node_modules\/next\/dist\/bin\/next", "start"/m);
+    for (const stage of [webslimStage, legacyStage]) {
+      expect(stage).toMatch(/^CMD \["node", "node_modules\/next\/dist\/bin\/next", "start", "--hostname", "0\.0\.0\.0", "--port", "3000", "--keepAliveTimeout", "65000"\]$/m);
+    }
   });
 });
 
@@ -2078,6 +2082,21 @@ exit 0`
     expect(result.status, result.stderr).toBe(0);
     expect(calls().some((call) => call.includes('--profile monitoring') && / up -d --wait/.test(call))).toBe(true);
     expect(result.stderr).not.toContain('secret-token-123');
+  });
+
+  it('trims leading and trailing whitespace in COMPOSE_PROFILES and binds metrics to backend when monitoring is enabled via COMPOSE_PROFILES', () => {
+    writeFileSync(envFile, `${ENV_BODY}\nCOMPOSE_PROFILES=split , monitoring \n`);
+    const result = run(['deploy', ref('f')], { env: hostEnv() });
+    expect(result.status, result.stderr).toBe(0);
+    expect(
+      calls().some(
+        (call) => call.includes('--profile split') && call.includes('--profile monitoring') && / up -d --wait/.test(call)
+      )
+    ).toBe(true);
+    const releaseEnv = readFileSync(path.join(home, 'releases', currentRelease(), '.env'), 'utf-8');
+    expect(releaseEnv.split('\n').filter((line) => line.startsWith('EASYCONVERT_METRICS_HOST='))).toEqual([
+      'EASYCONVERT_METRICS_HOST=backend',
+    ]);
   });
 
   describe('the settings that shape the host', () => {

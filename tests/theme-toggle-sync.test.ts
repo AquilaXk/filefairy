@@ -1,17 +1,25 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useThemeToggle } from '../src/hooks/useThemeToggle';
+import { ensureLocalStorage } from './helpers/local-storage';
 
 /** Two theme toggles on one page, as the header and its mobile menu hold: pressing one turns the page dark and the other follows. */
 
 let root: Root | undefined;
+
+beforeEach(() => {
+  ensureLocalStorage();
+});
+
 afterEach(() => {
   root?.unmount();
   root = undefined;
   document.body.innerHTML = '';
   document.documentElement.classList.remove('dark');
+  localStorage.clear();
+  vi.unstubAllGlobals();
 });
 
 function Toggle({ name }: Readonly<{ name: string }>) {

@@ -2,7 +2,7 @@
 
 Gem::Specification.new do |spec|
   spec.name = "filefairy-sdk"
-  spec.version = "2.0.0"
+  spec.version = "1.0.1"
   spec.authors = ["FileFairy Engineering"]
   spec.summary = "Official zero-dependency Ruby client SDK for the FileFairy file conversion API."
   spec.description = "Zero-dependency Ruby SDK using only the Ruby standard library (Net::HTTP, JSON, OpenSSL)."

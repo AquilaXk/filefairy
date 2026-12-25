@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import Redis from 'ioredis';
 import {
   Queue,
+  Worker,
   DistributedBullMQAdapter,
   calculateJobPriorityScore,
   subscribeToJobTelemetry,
@@ -463,6 +465,118 @@ describe('Phase 3-A: Queue Engine Hardening (Priority ZSET, Atomic Lua Add, Pub/
       unsub();
       await job.updateProgress(99);
       expect(events).toHaveLength(2); // no new events after unsub
+    });
+  });
+
+  describe('4. Queue Logging and Worker Startup Readiness', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('emits rate-limited redacted warnings/errors instead of silently swallowing Redis and parse failures', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const mockClient = Object.assign(new EventEmitter(), {
+        status: 'ready',
+        hgetall: vi.fn<() => Promise<Record<string, string>>>(async () => {
+          throw new Error('hgetall failed for https://user:secret-pass@redis.example.test/0?token=abc');
+        }),
+        hset: vi.fn(async () => 1),
+        zadd: vi.fn(async () => 1),
+        publish: vi.fn(async () => {
+          throw new Error('publish failed with Bearer secret-bearer-token');
+        }),
+        multi: vi.fn(() => {
+          throw new Error('dlq write failed with redis://default:dlq-secret@host:6379');
+        }),
+        quit: vi.fn(async () => 'OK'),
+      });
+
+      const adapter = new DistributedBullMQAdapter<Record<string, unknown>, unknown>('log-hardening', {
+        redisClient: mockClient as unknown as Redis,
+      });
+
+      // Trigger plain-command hgetall + publishEvent failures
+      const added = await adapter.add('convert', { ok: true }, { jobId: 'job-log-1' });
+      // Trigger progress + log persistence failures via hset rejection
+      mockClient.hset.mockRejectedValueOnce(new Error('progress hset failed'));
+      await added.updateProgress(50);
+      mockClient.hset.mockRejectedValueOnce(new Error('log hset failed'));
+      await added.log('step');
+      // Trigger moveToDlq failure
+      await adapter.moveToDlq(added, 'exhausted');
+      // Trigger corrupt JSON parse warnings via hashToJob (through addWithPlainCommands existing lookup)
+      mockClient.hgetall.mockResolvedValueOnce({
+        id: 'job-corrupt',
+        name: 'convert',
+        data: '{not-valid-json',
+        opts: '{also-bad',
+      });
+      await adapter.add('convert', { ok: true }, { jobId: 'job-corrupt' });
+
+      // Second publish failure within cooldown is rate-limited
+      const warnsBeforeRepeat = warnSpy.mock.calls.length;
+      await (adapter as unknown as { publishEvent: (p: Record<string, unknown>) => Promise<void> }).publishEvent({
+        event: 'waiting',
+        jobId: 'job-log-2',
+      });
+      expect(warnSpy.mock.calls.length).toBe(warnsBeforeRepeat);
+
+      const allWarnText = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+      const allErrorText = errorSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+
+      expect(allWarnText).toContain('Failed to check existing job job-log-1');
+      expect(allWarnText).toContain('Failed to publish queue event (waiting) for job job-log-1');
+      expect(allWarnText).toContain('Failed to persist progress for job job-log-1');
+      expect(allWarnText).toContain('Failed to append log entry for job job-log-1');
+      expect(allWarnText).toContain('Failed to parse stored data for job job-corrupt');
+      expect(allWarnText).toContain('Failed to parse stored options for job job-corrupt');
+      expect(allErrorText).toContain('Failed to move job job-log-1 to dead-letter queue');
+
+      // Secrets in underlying errors must be redacted
+      expect(allWarnText).not.toContain('secret-pass');
+      expect(allWarnText).not.toContain('secret-bearer-token');
+      expect(allErrorText).not.toContain('dlq-secret');
+
+      await adapter.close();
+    });
+
+    it('defers initial Worker pop until a handshaking distributed Redis client reaches ready', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const evalSpy = vi.fn<() => Promise<unknown>>(async () => {
+        throw new Error("Stream isn't writeable and enableOfflineQueue options is false");
+      });
+      const mockClient = Object.assign(new EventEmitter(), {
+        status: 'connecting',
+        eval: evalSpy,
+        evalsha: evalSpy,
+        quit: vi.fn(async () => 'OK'),
+      });
+
+      const adapter = new DistributedBullMQAdapter<Record<string, unknown>, unknown>('boot-ready-test', {
+        redisClient: mockClient as unknown as Redis,
+      });
+      expect(adapter._isReadyForCommands()).toBe(false);
+
+      const worker = new Worker([adapter], async () => ({ ok: true }), { concurrency: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      // No Redis command or enableOfflineQueue error stack should fire while status === 'connecting'
+      expect(evalSpy).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // Transition to ready: worker wakes immediately and pops once
+      evalSpy.mockResolvedValue(null);
+      mockClient.status = 'ready';
+      mockClient.emit('ready');
+
+      await vi.waitFor(() => {
+        expect(evalSpy).toHaveBeenCalled();
+      });
+
+      await worker.close(true);
+      await adapter.close();
     });
   });
 });

@@ -250,13 +250,30 @@ budget() { # budget <cpus> <memory GiB>, empty for the launch default
   }'
 }
 
+# True when <env-file>'s COMPOSE_PROFILES list contains <profile> after trimming surrounding whitespace.
+has_compose_profile() { # has_compose_profile <env-file> <profile>
+  local extra_profiles p
+  local -a extra_arr
+  extra_profiles="$(env_value "$1" COMPOSE_PROFILES)"
+  [ -n "$extra_profiles" ] || return 1
+  IFS=',' read -ra extra_arr <<< "$extra_profiles"
+  for p in "${extra_arr[@]}"; do
+    p="${p#"${p%%[![:space:]]*}"}"
+    p="${p%"${p##*[![:space:]]}"}"
+    [ "$p" = "$2" ] && return 0
+  done
+  return 1
+}
+
 # The settings of HOST_PINNED_KEYS that deploy() writes to the release env after the filtered secret. The scratch directory is the
 # mounted loop file system of step 2 in docs/deploy-oci.md under $DATA_ROOT. The metrics address is the backend network when the
 # monitoring profile is on and otherwise the compose default (loopback). The egress subnet, gateway, trusted proxies and web port
 # are fixed as literals in the compose file.
 host_settings() { # host_settings <filtered-env>
   printf 'EASYCONVERT_SCRATCH_DIR=%s/easyconvert/scratch\n' "$DATA_ROOT"
-  if [ -n "$(env_value "$1" ALERTMANAGER_WEBHOOK_URL)" ]; then printf 'EASYCONVERT_METRICS_HOST=backend\n'; fi
+  if [ -n "$(env_value "$1" ALERTMANAGER_WEBHOOK_URL)" ] || has_compose_profile "$1" monitoring; then
+    printf 'EASYCONVERT_METRICS_HOST=backend\n'
+  fi
 }
 
 env_is_true() { # env_is_true <env-file> <key>
@@ -325,9 +342,12 @@ guard() {
 
 compose() { # compose <release-dir> <args...>
   local dir="$1"; shift
-  local profiles=()
+  local profiles=() has_monitoring=0
   if ! grep -q '^REDIS_URL=' "$dir/.env"; then profiles+=(--profile redis); fi
-  if [ -n "$(env_value "$dir/.env" ALERTMANAGER_WEBHOOK_URL)" ]; then profiles+=(--profile monitoring); fi
+  if [ -n "$(env_value "$dir/.env" ALERTMANAGER_WEBHOOK_URL)" ]; then
+    profiles+=(--profile monitoring)
+    has_monitoring=1
+  fi
   local extra_profiles
   extra_profiles="$(env_value "$dir/.env" COMPOSE_PROFILES)"
   if [ -n "$extra_profiles" ]; then
@@ -336,9 +356,10 @@ compose() { # compose <release-dir> <args...>
     IFS=',' read -ra extra_arr <<< "$extra_profiles"
     for p in "${extra_arr[@]}"; do
       p="${p#"${p%%[![:space:]]*}"}"
-      p="${p%"${p##*[![:space:]]*}"}"
+      p="${p%"${p##*[![:space:]]}"}"
       if [ -n "$p" ]; then
         [[ "$p" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || die "invalid COMPOSE_PROFILES entry"
+        if [ "$p" = monitoring ] && [ "$has_monitoring" -eq 1 ]; then continue; fi
         profiles+=(--profile "$p")
       fi
     done
