@@ -2,6 +2,21 @@
 
 All notable changes to FileFairy are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in entry 122 of `docs/policy-decisions.md`: one version per production deploy, beta releases are `0.y.z`, and `1.0.0` comes when every conversion feature and the frontend are complete. Each deploy moves the `Unreleased` entries under its version and date.
 
+## [0.15.6] - 2026-12-25
+
+### Added
+
+- Multilingual Apache-2.0 PP-OCRv5 mobile ONNX recognizers (`rec-cjk`, `rec-latin`, `rec-arabic`, `rec-eslav` + paired dictionaries from `RapidAI/RapidOCR` `v3.10.0`, SHA-256 pinned) lazy-loaded per script in `ocr-onnx-child`, plus explicit `tesseract-ocr-osd` pinning in `Dockerfile.worker` (policy 620).
+- Expanded OSD script auto-detection (`Hangul`, `Japanese`, `Han`, `Arabic`, `Cyrillic`, `Hebrew`, `Devanagari`, `Greek`, `Thai`, `Tamil`, `Bengali`, `Latin`) for `ocrLanguage: 'auto'`, clean-room borderless OCR table column recovery, structured OCR JSON v1.0 output (`targetFormat: 'json'` with `ocrEnabled: true`), and additive `ocrEngine`/`ocrConfidence` API fields and `X-Ocr-Engine`/`X-Ocr-Confidence` response headers (policy 620).
+- Web UI OCR controls for all 36 production languages plus `auto`, `ocrMode` (`skip_text`, `redo`, `force`), and `ocrDetectOrientation`, with warm same-language worker reuse in browser Edge OCR (policy 620).
+
+### Fixed
+
+- `Dockerfile.web` (`webslim`) ships the 36 `Architecture: all` `.traineddata` packs and `osd` with zero native binaries, fixing `/api/v1/ocr/languages` reporting 0/124 installed and browser Edge OCR 404 asset fetches (policy 620).
+- Searchable PDF invisible text layers emit RTL runs in UAX #9 visual order (`bidi-js`, fixing reversed Arabic words), bound trailing word spaces and CJK spacing cleanly, and attach an explicit Flate `/CIDToGIDMap` stream (policy 620).
+- ONNX OCR maps rotated (`quarterTurn`) and `>16 MP` downscaled coordinates back to source image space, rotates vertical crops 90 degrees, re-evaluates ONNX eligibility after `auto` language switches, preserves JPEG encoding on EXIF rotation, and fixes `OnnxOcrPool` boot-abort and idle-kill races (policy 620).
+- Explicit `ocrDetectOrientation: true` applies lossless PDF `/Rotate` on single- and multi-image sandwich PDFs (fixing scrambled 90-degree scans), `applySanitizedOcrOptions` preserves `ocrDeskew`, `cbz`/`cbr`/`cb7`/`cbt`/`cbc -> pdf` honors `ocrEnabled: true`, multi-page TIFF OCR runs bounded multi-page recognition, `ocr -> md`/`html` omits full-page base64 scan backdrops, `ocr-osd` forwards `AbortSignal`, dark-mode/transparent-alpha pages normalize polarity, `ocr-preprocess` eliminates redundant PNG decode overhead, `redo` skips purely digital pages pre-OCR and traverses Form XObjects, `ocr-neural` preserves repeated Jamo and paragraph breaks, and local OCR test helpers align with production tessdata paths (policy 620).
+
 ## [0.15.5] - 2026-12-25
 
 ### Security

@@ -22,7 +22,7 @@ import { BUILT_IN_ENGINE, type EngineId } from './engine-ids';
 import { checkFfmpeg } from './media';
 import { resolveOcrLanguages } from './ocr-languages';
 import { onnxOcrUnavailableReason } from './ocr-onnx-helper';
-import { koreanOnnxLanguages } from './ocr-onnx-route';
+import { onnxPrimaryRecognizer } from './ocr-onnx-route';
 import { withBinaryOverrides } from '../runtime/binary-overrides';
 import { engineOfResult, installedEngineVersion, resolveEngineChoice } from '../../worker/engine-registry';
 import { OFFICE_SUITE_SOURCE_FORMATS } from './office/office-suite-sources';
@@ -205,7 +205,8 @@ function resolveOcrEngine(
   if (result.metadata?.ocrEngineMarkup !== undefined) return 'tesseract-cli';
   try {
     const resolved = resolveOcrLanguages(options.ocrLanguage);
-    if (koreanOnnxLanguages(resolved.traineddata) && onnxOcrUnavailableReason() === null) {
+    const primaryRecognizer = onnxPrimaryRecognizer(resolved.traineddata);
+    if (primaryRecognizer && onnxOcrUnavailableReason(undefined, primaryRecognizer) === null) {
       return 'onnx-ppocrv5';
     }
   } catch {
