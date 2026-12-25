@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
+import { readManifest } from '../bench/realworld/manifest';
 import {
   MAX_LIBRARY_NAME_CHARS,
   MAX_LINE_BYTES,
@@ -805,5 +806,18 @@ describe('the helpers that read an OBJ and an MTL file back in tests', () => {
     expect(() => mtlMaterials(Buffer.from('newmtl\nKd 1 1 1\n'))).toThrow(/newmtl needs one name, not 0/);
     expect(() => mtlMaterials(Buffer.from('newmtl A\nKd 1 x 1\n'))).toThrow(/Kd needs three numbers/);
     expect(() => mtlMaterials(Buffer.from('newmtl A\nKd 1 1\n'))).toThrow(/Kd needs three numbers/);
+  });
+});
+
+describe('plain-text empty output for textless corpus inputs', () => {
+  it('marks qpdf-encrypted-with-images.pdf as emptyInput with reference-tool evidence and rejects zero-byte txt when emptyInput is unset', async () => {
+    const entry = readManifest().files.find((file) => file.id === 'qpdf-encrypted-with-images.pdf');
+    expect(entry?.emptyInput).toBe(true);
+    expect(entry?.emptyInputReason).toMatch(/qpdf/);
+    expect(entry?.emptyInputReason).toMatch(/pdftotext/);
+    expect(entry?.emptyInputReason).toMatch(/pdfimages/);
+    expect(await outputProblem(Buffer.alloc(0), 'txt', WORK_DIR, { pdfinfo: '', identify: '', mimeType: 'text/plain', emptyInput: entry?.emptyInput })).toBeNull();
+    expect(await outputProblem(Buffer.alloc(0), 'txt', WORK_DIR, { pdfinfo: '', identify: '', mimeType: 'text/plain', emptyInput: false })).toBe('empty output');
+    expect(await outputProblem(Buffer.alloc(0), 'txt', WORK_DIR, { pdfinfo: '', identify: '', mimeType: 'text/plain' })).toBe('empty output');
   });
 });
