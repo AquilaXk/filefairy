@@ -26,6 +26,7 @@ export const CHECK_GATES = [
   { name: 'typecheck', script: 'typecheck' },
   { name: 'lint', script: 'lint' },
   { name: 'guard:anti-cheat', script: 'guard:anti-cheat' },
+  { name: 'guard:api-surface', script: 'guard:api-surface' },
   { name: 'guard:code-smells', script: 'guard:code-smells' },
 ];
 

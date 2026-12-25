@@ -24,13 +24,18 @@ const EXPECTED_REPO_WEB_URL = 'https://github.com/AquilaXk/filefairy';
 const EXPECTED_NPM_REGISTRY = 'https://registry.npmjs.org/';
 const SDK_TAG_PREFIX = 'sdk-v';
 const PACKAGES_TAG_PREFIX = 'packages-v';
+const TARGET_NODE_LTS_FLOOR = [20, 0, 0];
 
-function readJson(relPath) {
-  return JSON.parse(fs.readFileSync(path.join(ROOT, relPath), 'utf8'));
+function readJson(relPath, root = ROOT) {
+  return JSON.parse(fs.readFileSync(path.join(root, relPath), 'utf8'));
 }
 
-function readText(relPath) {
-  return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+function readText(relPath, root = ROOT) {
+  return fs.readFileSync(path.join(root, relPath), 'utf8');
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function parseTagArg(argv) {
@@ -50,9 +55,159 @@ function parseTagArg(argv) {
   return null;
 }
 
-function checkNpmPackage(relDir, expected, errors) {
-  const manifestRel = path.join(relDir, 'package.json');
-  const pkg = readJson(manifestRel);
+function compareTriples(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+function parseFloorTriple(rawVersion) {
+  const match = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(rawVersion.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)];
+}
+
+/**
+ * Returns true when an npm `engines.node` range supports Node 20.0.0 LTS (`>=20.0.0` or lower floor).
+ * Rejects `>=24.0.0`, `>=22.0.0`, `>=20.15.0`, and malformed ranges.
+ * @param {string | undefined} range
+ * @returns {boolean}
+ */
+export function supportsNode20Lts(range) {
+  if (typeof range !== 'string' || range.trim() === '') return false;
+  const branches = range.split('||').map((part) => part.trim()).filter(Boolean);
+  if (branches.length === 0) return false;
+
+  for (const branch of branches) {
+    const tokens = branch.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) continue;
+    let branchAllowsFloor = true;
+
+    for (const token of tokens) {
+      if (token.startsWith('>=')) {
+        const floor = parseFloorTriple(token.slice(2));
+        if (!floor || compareTriples(floor, TARGET_NODE_LTS_FLOOR) > 0) {
+          branchAllowsFloor = false;
+          break;
+        }
+      } else if (token.startsWith('^')) {
+        const floor = parseFloorTriple(token.slice(1));
+        if (!floor || floor[0] !== TARGET_NODE_LTS_FLOOR[0] || compareTriples(floor, TARGET_NODE_LTS_FLOOR) > 0) {
+          branchAllowsFloor = false;
+          break;
+        }
+      } else if (token.startsWith('>')) {
+        const floor = parseFloorTriple(token.slice(1));
+        if (!floor || compareTriples(floor, TARGET_NODE_LTS_FLOOR) >= 0) {
+          branchAllowsFloor = false;
+          break;
+        }
+      } else if (token.startsWith('<=')) {
+        const ceil = parseFloorTriple(token.slice(2));
+        if (!ceil || compareTriples(TARGET_NODE_LTS_FLOOR, ceil) > 0) {
+          branchAllowsFloor = false;
+          break;
+        }
+      } else if (token.startsWith('<')) {
+        const ceil = parseFloorTriple(token.slice(1));
+        if (!ceil || compareTriples(TARGET_NODE_LTS_FLOOR, ceil) >= 0) {
+          branchAllowsFloor = false;
+          break;
+        }
+      } else {
+        branchAllowsFloor = false;
+        break;
+      }
+    }
+
+    if (branchAllowsFloor) return true;
+  }
+  return false;
+}
+
+/**
+ * Validates that `engines.node` supports Node 20 LTS (`>=20.0.0` or lower floor).
+ * @param {string} manifestRel
+ * @param {string | undefined} enginesNode
+ * @param {string[]} errors
+ */
+export function checkNodeEngineSupport(manifestRel, enginesNode, errors) {
+  if (!supportsNode20Lts(enginesNode)) {
+    errors.push(
+      `${manifestRel}: engines.node must support Node 20 LTS (e.g. ">=20.0.0"), got ${JSON.stringify(enginesNode)}`
+    );
+  }
+}
+
+/**
+ * Validates explicit `sideEffects` declaration (`false` for libraries; `false` or `./bin/...` list for bin packages).
+ * @param {string} manifestRel
+ * @param {{ sideEffects?: unknown }} pkg
+ * @param {{ hasBin: boolean }} expected
+ * @param {string[]} errors
+ */
+export function checkSideEffects(manifestRel, pkg, expected, errors) {
+  const { sideEffects } = pkg;
+  if (!expected.hasBin) {
+    if (sideEffects !== false) {
+      errors.push(`${manifestRel}: library package must declare "sideEffects": false, got ${JSON.stringify(sideEffects)}`);
+    }
+    return;
+  }
+  if (sideEffects === false) return;
+  if (
+    !Array.isArray(sideEffects) ||
+    sideEffects.length === 0 ||
+    sideEffects.some((entry) => typeof entry !== 'string' || !entry.startsWith('./bin/'))
+  ) {
+    errors.push(
+      `${manifestRel}: bin-bearing package must declare "sideEffects": false or an explicit ["./bin/..."] array, got ${JSON.stringify(sideEffects)}`
+    );
+  }
+}
+
+/**
+ * Validates Keep a Changelog structure and a non-empty bulleted section for `version`.
+ * @param {string} relDir
+ * @param {string | undefined} version
+ * @param {string[]} errors
+ * @param {string} [root]
+ */
+export function checkChangelog(relDir, version, errors, root = ROOT) {
+  const changelogRel = path.posix.join(relDir, 'CHANGELOG.md');
+  const changelogAbs = path.join(root, relDir, 'CHANGELOG.md');
+  if (!fs.existsSync(changelogAbs)) {
+    errors.push(`${changelogRel}: missing CHANGELOG.md`);
+    return;
+  }
+  const text = fs.readFileSync(changelogAbs, 'utf8');
+  if (text.trim().length === 0) {
+    errors.push(`${changelogRel}: CHANGELOG.md must not be empty`);
+    return;
+  }
+  if (!/^## \[Unreleased\]\s*$/m.test(text)) {
+    errors.push(`${changelogRel}: missing "## [Unreleased]" heading`);
+  }
+  if (typeof version !== 'string' || !SEMVER_RE.test(version)) return;
+
+  const headingRe = new RegExp(`^## \\[${escapeRegExp(version)}\\] - \\d{4}-\\d{2}-\\d{2}\\s*$`, 'm');
+  const match = headingRe.exec(text);
+  if (!match) {
+    errors.push(`${changelogRel}: missing "## [${version}] - YYYY-MM-DD" section for current version`);
+    return;
+  }
+  const afterHeading = text.slice(match.index + match[0].length);
+  const nextHeadingIdx = afterHeading.search(/^## \[/m);
+  const sectionBody = nextHeadingIdx === -1 ? afterHeading : afterHeading.slice(0, nextHeadingIdx);
+  if (!/^- \S/m.test(sectionBody)) {
+    errors.push(`${changelogRel}: section "## [${version}]" must contain at least one "- " bullet item`);
+  }
+}
+
+function checkNpmPackage(relDir, expected, errors, root = ROOT) {
+  const manifestRel = path.posix.join(relDir, 'package.json');
+  const pkg = readJson(manifestRel, root);
 
   if (pkg.name !== expected.name) {
     errors.push(`${manifestRel}: expected name "${expected.name}", got ${JSON.stringify(pkg.name)}`);
@@ -66,6 +221,9 @@ function checkNpmPackage(relDir, expected, errors) {
   if (pkg.private === true) {
     errors.push(`${manifestRel}: publishable package must not set private=true`);
   }
+  checkNodeEngineSupport(manifestRel, pkg.engines?.node, errors);
+  checkSideEffects(manifestRel, pkg, expected, errors);
+
   if (!Array.isArray(pkg.files)) {
     errors.push(`${manifestRel}: missing "files" allowlist`);
   } else {
@@ -76,11 +234,13 @@ function checkNpmPackage(relDir, expected, errors) {
     }
   }
   for (const requiredStatic of expected.requiredStaticPaths) {
-    const target = path.join(ROOT, relDir, requiredStatic);
+    const target = path.join(root, relDir, requiredStatic);
     if (!fs.existsSync(target)) {
       errors.push(`${relDir}/${requiredStatic}: missing required file for publishing`);
     }
   }
+  checkChangelog(relDir, pkg.version, errors, root);
+
   const publishConfig = pkg.publishConfig ?? {};
   if (publishConfig.access !== 'public') {
     errors.push(`${manifestRel}: publishConfig.access must be "public"`);
@@ -103,11 +263,11 @@ function checkNpmPackage(relDir, expected, errors) {
   return pkg.version;
 }
 
-function checkPythonPackage(errors) {
+function checkPythonPackage(errors, root = ROOT) {
   const pyprojectRel = 'sdk/python/pyproject.toml';
   const initRel = 'sdk/python/filefairy/__init__.py';
-  const pyproject = readText(pyprojectRel);
-  const initPy = readText(initRel);
+  const pyproject = readText(pyprojectRel, root);
+  const initPy = readText(initRel, root);
 
   const nameMatch = /^name\s*=\s*"([^"]+)"/m.exec(pyproject);
   if (nameMatch?.[1] !== 'filefairy-sdk') {
@@ -129,77 +289,102 @@ function checkPythonPackage(errors) {
   if (!pyproject.includes(`Repository = "${EXPECTED_REPO_WEB_URL}"`)) {
     errors.push(`${pyprojectRel}: [project.urls] Repository must be "${EXPECTED_REPO_WEB_URL}"`);
   }
-  for (const requiredPath of ['sdk/python/README.md', 'sdk/python/LICENSE', 'sdk/python/filefairy/py.typed']) {
-    if (!fs.existsSync(path.join(ROOT, requiredPath))) {
+  for (const requiredPath of [
+    'sdk/python/README.md',
+    'sdk/python/CHANGELOG.md',
+    'sdk/python/LICENSE',
+    'sdk/python/filefairy/py.typed',
+  ]) {
+    if (!fs.existsSync(path.join(root, requiredPath))) {
       errors.push(`${requiredPath}: missing required file for PyPI distribution`);
     }
+  }
+  if (fs.existsSync(path.join(root, 'sdk/python/CHANGELOG.md'))) {
+    checkChangelog('sdk/python', pyVersion, errors, root);
   }
   return pyVersion;
 }
 
-export function verifySdkPublishMetadata(tagArg = null) {
+/**
+ * Verifies version sync and publish metadata across all SDK and feature packages.
+ * @param {string | null} [tagArg]
+ * @param {string} [root]
+ */
+export function verifySdkPublishMetadata(tagArg = null, root = ROOT) {
   const errors = [];
   const tsVersion = checkNpmPackage(
     'sdk/typescript',
     {
       name: 'filefairy-sdk',
-      requiredFiles: ['dist', 'README.md', 'LICENSE'],
-      requiredStaticPaths: ['README.md', 'LICENSE'],
+      requiredFiles: ['dist', 'README.md', 'CHANGELOG.md', 'LICENSE'],
+      requiredStaticPaths: ['README.md', 'CHANGELOG.md', 'LICENSE'],
       forbidDependencies: false,
+      hasBin: false,
     },
-    errors
+    errors,
+    root
   );
   const cliVersion = checkNpmPackage(
     'sdk/cli',
     {
       name: 'filefairy-cli',
-      requiredFiles: ['bin', 'src', 'README.md', 'LICENSE'],
-      requiredStaticPaths: ['bin/filefairy.mjs', 'src/cli.mjs', 'README.md', 'LICENSE'],
+      requiredFiles: ['bin', 'src', 'README.md', 'CHANGELOG.md', 'LICENSE'],
+      requiredStaticPaths: ['bin/filefairy.mjs', 'src/cli.mjs', 'README.md', 'CHANGELOG.md', 'LICENSE'],
       forbidDependencies: true,
+      hasBin: true,
     },
-    errors
+    errors,
+    root
   );
-  const pyVersion = checkPythonPackage(errors);
+  const pyVersion = checkPythonPackage(errors, root);
 
   const archiveVersion = checkNpmPackage(
     'packages/filefairy-archive',
     {
       name: 'filefairy-archive',
-      requiredFiles: ['dist', 'README.md', 'LICENSE', 'NOTICE'],
-      requiredStaticPaths: ['README.md', 'LICENSE', 'NOTICE'],
+      requiredFiles: ['dist', 'README.md', 'CHANGELOG.md', 'LICENSE', 'NOTICE'],
+      requiredStaticPaths: ['README.md', 'CHANGELOG.md', 'LICENSE', 'NOTICE'],
       forbidDependencies: false,
+      hasBin: false,
     },
-    errors
+    errors,
+    root
   );
   const signaturesVersion = checkNpmPackage(
     'packages/filefairy-format-signatures',
     {
       name: 'filefairy-format-signatures',
-      requiredFiles: ['dist', 'README.md', 'LICENSE'],
-      requiredStaticPaths: ['README.md', 'LICENSE'],
+      requiredFiles: ['dist', 'README.md', 'CHANGELOG.md', 'LICENSE'],
+      requiredStaticPaths: ['README.md', 'CHANGELOG.md', 'LICENSE'],
       forbidDependencies: true,
+      hasBin: false,
     },
-    errors
+    errors,
+    root
   );
   const mcpVersion = checkNpmPackage(
     'packages/filefairy-mcp',
     {
       name: 'filefairy-mcp',
-      requiredFiles: ['bin', 'dist', 'README.md', 'LICENSE'],
-      requiredStaticPaths: ['bin/filefairy-mcp.mjs', 'README.md', 'LICENSE'],
+      requiredFiles: ['bin', 'dist', 'README.md', 'CHANGELOG.md', 'LICENSE'],
+      requiredStaticPaths: ['bin/filefairy-mcp.mjs', 'README.md', 'CHANGELOG.md', 'LICENSE'],
       forbidDependencies: true,
+      hasBin: true,
     },
-    errors
+    errors,
+    root
   );
   const subtitlesVersion = checkNpmPackage(
     'packages/filefairy-subtitles',
     {
       name: 'filefairy-subtitles',
-      requiredFiles: ['dist', 'README.md', 'LICENSE'],
-      requiredStaticPaths: ['README.md', 'LICENSE'],
+      requiredFiles: ['dist', 'README.md', 'CHANGELOG.md', 'LICENSE'],
+      requiredStaticPaths: ['README.md', 'CHANGELOG.md', 'LICENSE'],
       forbidDependencies: true,
+      hasBin: false,
     },
-    errors
+    errors,
+    root
   );
 
   const versions = new Map([

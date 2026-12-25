@@ -1,0 +1,3765 @@
+{
+  "schemaVersion": 1,
+  "packages": {
+    "packages/filefairy-archive": {
+      "name": "filefairy-archive",
+      "version": "1.0.0",
+      "exportsField": {
+        ".": {
+          "import": {
+            "default": "./dist/index.mjs",
+            "types": "./dist/index.d.mts"
+          },
+          "require": {
+            "default": "./dist/index.js",
+            "types": "./dist/index.d.ts"
+          }
+        }
+      },
+      "binField": null,
+      "symbols": {
+        "AceArchive": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface AceArchive",
+          "members": {
+            "entries": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "AceEntry[]"
+            },
+            "isEncrypted": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "isSolid": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "volume": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "AceEntry": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface AceEntry",
+          "members": {
+            "attribute": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "compressedSize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "crc": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "dataStart": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "dictionarySize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "dosDateTime": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "isDirectory": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "isEncrypted": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "method": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "name": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "params": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "quality": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "uncompressedSize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "AceExtractOptions": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface AceExtractOptions",
+          "members": {
+            "collisionPolicy": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchiveCollisionPolicy | undefined",
+              "optional": true
+            },
+            "entries": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string[] | undefined",
+              "optional": true
+            },
+            "limits": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchiveExtractionLimits | undefined",
+              "optional": true
+            },
+            "onSkippedLinks": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "((names: string[]) => void) | undefined",
+              "optional": true
+            },
+            "password": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "signal": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "AbortSignal | undefined",
+              "optional": true
+            }
+          }
+        },
+        "AlzArchive": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface AlzArchive",
+          "members": {
+            "entries": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "AlzEntry[]"
+            },
+            "isEncrypted": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            }
+          }
+        },
+        "AlzEntry": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface AlzEntry",
+          "members": {
+            "attribute": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "compressedSize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "crc": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "dataStart": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "descriptor": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "dosDateTime": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "encCheck": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Buffer<ArrayBufferLike> | undefined",
+              "optional": true
+            },
+            "isDirectory": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "isEncrypted": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "method": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "name": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "uncompressedSize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "AlzExtractOptions": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface AlzExtractOptions",
+          "members": {
+            "collisionPolicy": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchiveCollisionPolicy | undefined",
+              "optional": true
+            },
+            "entries": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string[] | undefined",
+              "optional": true
+            },
+            "limits": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchiveExtractionLimits | undefined",
+              "optional": true
+            },
+            "onSkippedLinks": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "((names: string[]) => void) | undefined",
+              "optional": true
+            },
+            "password": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "signal": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "AbortSignal | undefined",
+              "optional": true
+            }
+          }
+        },
+        "ArcArchive": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ArcArchive",
+          "members": {
+            "entries": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArcEntry[]"
+            },
+            "isEncrypted": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            }
+          }
+        },
+        "ArcEntry": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ArcEntry",
+          "members": {
+            "compressedSize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "compressionMethod": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "crc": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "dataStart": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "dosDateTime": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "execAddress": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "fileAttributes": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "isArchimedes": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "isDirectory": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "loadAddress": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "method": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "name": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "uncompressedSize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "ArcExtractOptions": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ArcExtractOptions",
+          "members": {
+            "collisionPolicy": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchiveCollisionPolicy | undefined",
+              "optional": true
+            },
+            "entries": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string[] | undefined",
+              "optional": true
+            },
+            "limits": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchiveExtractionLimits | undefined",
+              "optional": true
+            },
+            "onSkippedLinks": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "((names: string[]) => void) | undefined",
+              "optional": true
+            },
+            "password": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "signal": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "AbortSignal | undefined",
+              "optional": true
+            }
+          }
+        },
+        "ARCHIVE_SECURITY_LIMITS": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "ArchiveExtractionLimits"
+        },
+        "ArchiveCollisionPolicy": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "ArchiveCollisionPolicy"
+        },
+        "ArchiveEntryCollisionError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type ArchiveEntryCollisionError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (entryName: string, message?: string): ArchiveEntryCollisionError"
+            },
+            "entryName": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "ArchiveEntryCollisionErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ArchiveEntryCollisionErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (entryName: string, message?: string): ArchiveEntryCollisionError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchiveEntryCollisionError"
+            }
+          }
+        },
+        "ArchiveExtractionLimits": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ArchiveExtractionLimits",
+          "members": {
+            "MAX_FILES": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "MAX_RATIO": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "MAX_UNCOMPRESSED_SIZE": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "ArchiveInputUnprocessableError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type ArchiveInputUnprocessableError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (message: string): ArchiveInputUnprocessableError"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "ArchiveInputUnprocessableErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ArchiveInputUnprocessableErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (message: string): ArchiveInputUnprocessableError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchiveInputUnprocessableError"
+            }
+          }
+        },
+        "ArchivePasswordRequiredError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type ArchivePasswordRequiredError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (message: string): ArchivePasswordRequiredError"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "ArchivePasswordRequiredErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ArchivePasswordRequiredErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (message: string): ArchivePasswordRequiredError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchivePasswordRequiredError"
+            }
+          }
+        },
+        "assertArchivePasswordSafe": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(password: unknown): void"
+        },
+        "assertSafeArchiveEntryName": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(entryPath: string): void"
+        },
+        "canonicalArchivePath": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(filename: string): string | null"
+        },
+        "canonicalEntryPath": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(filename: string): string | null"
+        },
+        "ClassicHfsEntry": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ClassicHfsEntry",
+          "members": {
+            "cnid": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "extents": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "HfsExtentDescriptor[]"
+            },
+            "mtimeMs": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "name": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "resourceForkSize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "size": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "ClassicHfsExtractOptions": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ClassicHfsExtractOptions",
+          "members": {
+            "collisionPolicy": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchiveCollisionPolicy | undefined",
+              "optional": true
+            },
+            "entries": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string[] | undefined",
+              "optional": true
+            },
+            "limits": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ArchiveExtractionLimits | undefined",
+              "optional": true
+            }
+          }
+        },
+        "ClassicHfsMdb": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ClassicHfsMdb",
+          "members": {
+            "allocBlockSize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "catalogFileExtents": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "HfsExtentDescriptor[]"
+            },
+            "catalogFileSize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "extentsFileExtents": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "HfsExtentDescriptor[]"
+            },
+            "extentsFileSize": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "firstAllocSector": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "totalAllocBlocks": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "volumeName": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            }
+          }
+        },
+        "ClassicHfsVolume": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ClassicHfsVolume",
+          "members": {
+            "alternateStreams": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "entries": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ClassicHfsEntry[]"
+            },
+            "mdb": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ClassicHfsMdb"
+            },
+            "overflowExtents": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Map<string, HfsExtentDescriptor[]>"
+            },
+            "volumeName": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            }
+          }
+        },
+        "ConversionFailedError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type ConversionFailedError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (message: string, options?: ErrorOptions): ConversionFailedError"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            }
+          }
+        },
+        "ConversionFailedErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ConversionFailedErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (message: string, options?: ErrorOptions): ConversionFailedError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "ConversionFailedError"
+            }
+          }
+        },
+        "CorruptStreamError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type CorruptStreamError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (message: string): CorruptStreamError"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "CorruptStreamErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface CorruptStreamErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (message: string): CorruptStreamError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "CorruptStreamError"
+            }
+          }
+        },
+        "DecompressionLimitError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type DecompressionLimitError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (message: string): DecompressionLimitError"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "DecompressionLimitErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface DecompressionLimitErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (message: string): DecompressionLimitError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "DecompressionLimitError"
+            }
+          }
+        },
+        "decompressRz": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(input: Buffer, maxOutputBytes: number): Buffer"
+        },
+        "extractAceArchive": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer, options?: AceExtractOptions): Promise<ExtractedArchiveFile[]>"
+        },
+        "extractAlzArchive": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer, options?: AlzExtractOptions): Promise<ExtractedArchiveFile[]>"
+        },
+        "extractArcArchive": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer, options?: ArcExtractOptions): Promise<ExtractedArchiveFile[]>"
+        },
+        "extractClassicHfsArchive": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer, options?: ClassicHfsExtractOptions): { files: ExtractedArchiveFile[]; alternateStreams: number; }"
+        },
+        "extractClassicHfsToDir": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(imagePath: string, extractDir: string, options?: ClassicHfsExtractOptions): { entryCount: number; skippedLinks: string[]; alternateStreams: number; }"
+        },
+        "ExtractedArchiveFile": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ExtractedArchiveFile",
+          "members": {
+            "buffer": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Buffer<ArrayBufferLike>"
+            },
+            "filename": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            }
+          }
+        },
+        "hasRar4Marker": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Uint8Array): boolean"
+        },
+        "HfsExtentDescriptor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface HfsExtentDescriptor",
+          "members": {
+            "blockCount": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "startBlock": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "InvalidArchivePasswordError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type InvalidArchivePasswordError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (message: string): InvalidArchivePasswordError"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "InvalidArchivePasswordErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface InvalidArchivePasswordErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (message: string): InvalidArchivePasswordError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "InvalidArchivePasswordError"
+            }
+          }
+        },
+        "isAceArchive": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer): boolean"
+        },
+        "isAlzArchive": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer): boolean"
+        },
+        "isArcArchive": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer): boolean"
+        },
+        "isClassicHfsBuffer": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer): boolean"
+        },
+        "isClassicHfsFile": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(filePath: string): boolean"
+        },
+        "matchArchiveGlob": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(filePath: string, patterns?: string[]): boolean"
+        },
+        "MissingVolumeError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type MissingVolumeError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (missingVolume: string, message?: string): MissingVolumeError"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "MissingVolumeErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface MissingVolumeErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (missingVolume: string, message?: string): MissingVolumeError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "MissingVolumeError"
+            }
+          }
+        },
+        "readAceArchive": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer, limits?: Pick<ArchiveExtractionLimits, \"MAX_FILES\">): AceArchive"
+        },
+        "readAlzArchive": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer, limits?: Pick<ArchiveExtractionLimits, \"MAX_FILES\">): AlzArchive"
+        },
+        "readArcArchive": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer, limits?: Pick<ArchiveExtractionLimits, \"MAX_FILES\">): ArcArchive"
+        },
+        "readClassicHfsVolume": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer, limits?: ArchiveExtractionLimits): ClassicHfsVolume"
+        },
+        "readStoredRar4": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Buffer, maxEntries: number): StoredRarEntry[] | null"
+        },
+        "resolveArchiveEntryCollisions": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "<T extends { filename: string; }>(files: T[], policy?: ArchiveCollisionPolicy): T[]"
+        },
+        "safeCanonicalArchivePath": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(filename: string): string | null"
+        },
+        "StoredRarEntry": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface StoredRarEntry",
+          "members": {
+            "data": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Buffer<ArrayBufferLike>"
+            },
+            "dosDateTime": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "isDirectory": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "isSymlink": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "mode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "name": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            }
+          }
+        },
+        "UnreadableArchiveError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type UnreadableArchiveError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (message: string): UnreadableArchiveError"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            }
+          }
+        },
+        "UnreadableArchiveErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface UnreadableArchiveErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (message: string): UnreadableArchiveError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "UnreadableArchiveError"
+            }
+          }
+        },
+        "UnsafeArchiveError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type UnsafeArchiveError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (reason: UnsafeArchiveReason, message: string): UnsafeArchiveError"
+            },
+            "reason": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "UnsafeArchiveReason"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            }
+          }
+        },
+        "UnsafeArchiveErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface UnsafeArchiveErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (reason: UnsafeArchiveReason, message: string): UnsafeArchiveError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "UnsafeArchiveError"
+            }
+          }
+        },
+        "UnsafeArchiveReason": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "UnsafeArchiveReason"
+        },
+        "UnsupportedArchiveMethodError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type UnsupportedArchiveMethodError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (message: string): UnsupportedArchiveMethodError"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "UnsupportedArchiveMethodErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface UnsupportedArchiveMethodErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (message: string): UnsupportedArchiveMethodError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "UnsupportedArchiveMethodError"
+            }
+          }
+        },
+        "ValidatedEntryPath": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ValidatedEntryPath",
+          "members": {
+            "error": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "UnsafeArchiveError | null"
+            },
+            "path": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | null"
+            }
+          }
+        },
+        "validateEntryPath": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(filename: string): ValidatedEntryPath"
+        }
+      }
+    },
+    "packages/filefairy-format-signatures": {
+      "name": "filefairy-format-signatures",
+      "version": "1.0.0",
+      "exportsField": {
+        ".": {
+          "import": {
+            "default": "./dist/index.mjs",
+            "types": "./dist/index.d.mts"
+          },
+          "require": {
+            "default": "./dist/index.js",
+            "types": "./dist/index.d.ts"
+          }
+        }
+      },
+      "binField": null,
+      "symbols": {
+        "assertNotSpoofedFile": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Uint8Array, declaredExtensionOrFormatId: string, filename?: string): void"
+        },
+        "AsyncByteSource": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "AsyncByteSource"
+        },
+        "ByteSource": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "ByteSource"
+        },
+        "CFBF_MAGIC": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "readonly number[]"
+        },
+        "CGM_ENCODING_PROBE_BYTES": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "number"
+        },
+        "COMPOUND_FILE_ONLY_EXTENSIONS": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "ReadonlySet<string>"
+        },
+        "CompoundFileRoot": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "CompoundFileRoot"
+        },
+        "compoundFileVerdict": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(ext: string, buf: Uint8Array): CompoundFileVerdict"
+        },
+        "CompoundFileVerdict": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "CompoundFileVerdict"
+        },
+        "compoundFileVerdictFrom": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(ext: string, source: ByteSource): CompoundFileVerdict"
+        },
+        "compoundFileVerdictFromAsync": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(ext: string, source: AsyncByteSource): Promise<CompoundFileVerdict>"
+        },
+        "DGN_V7_MAGIC": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "readonly number[]"
+        },
+        "FileExtensionSpoofError": {
+          "kind": "value+type",
+          "deprecated": false,
+          "signature": "value+type FileExtensionSpoofError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (message: string): FileExtensionSpoofError"
+            },
+            "refusalCode": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "retryable": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            }
+          }
+        },
+        "FileExtensionSpoofErrorConstructor": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface FileExtensionSpoofErrorConstructor",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "deprecated": false,
+              "signature": "new (message: string): FileExtensionSpoofError"
+            },
+            "prototype": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "FileExtensionSpoofError"
+            }
+          }
+        },
+        "GZIP_EXTENSIONS": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "ReadonlySet<string>"
+        },
+        "gzippedXmlRootOf": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(ext: string): string | undefined"
+        },
+        "hasPdfHeader": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): boolean"
+        },
+        "HEADER_WINDOW_BYTES": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "number"
+        },
+        "ID3_MAGIC": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "readonly number[]"
+        },
+        "id3v2Payload": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): Id3v2PayloadKind | undefined"
+        },
+        "Id3v2PayloadKind": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "Id3v2PayloadKind"
+        },
+        "isAdtsFrameAt": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array, offset: number): boolean"
+        },
+        "isBiffStream": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): boolean"
+        },
+        "isClearTextCgm": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(head: Uint8Array): boolean"
+        },
+        "isCompatibleWorksCompoundFile": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array, headerWindowBytes: number): boolean"
+        },
+        "isDgn": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): boolean"
+        },
+        "isDgnV7": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): boolean"
+        },
+        "isDgnV8": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): boolean"
+        },
+        "isFormatCompatibleWithMagicBytes": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Uint8Array, declaredExtensionOrFormatId: string): boolean"
+        },
+        "isGzipFamilyCompatible": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(ext: string, buf: Uint8Array): boolean"
+        },
+        "isJxl": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): boolean"
+        },
+        "isLotusRelease3Bof": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): boolean"
+        },
+        "isMachO": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): boolean"
+        },
+        "isMpegAudioSync": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): boolean"
+        },
+        "isNonOfficeCompoundFile": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): boolean"
+        },
+        "isPostScriptCompatible": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(ext: string, buf: Uint8Array): boolean"
+        },
+        "isUtf16LeText": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(bytes: Uint8Array): boolean"
+        },
+        "JXL_CODESTREAM_SIGNATURE": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "readonly number[]"
+        },
+        "JXL_CONTAINER_SIGNATURE": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "readonly number[]"
+        },
+        "lacksOwnSignature": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(ext: string, sniffed: string | undefined): boolean"
+        },
+        "looksUcs16LittleEndian": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(bytes: Uint8Array): boolean"
+        },
+        "ownSignatureVerdict": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(ext: string, buf: Uint8Array, sniffed?: string): boolean | undefined"
+        },
+        "pdfFromHeader": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "<T extends Uint8Array>(pdf: T): T"
+        },
+        "PRE_OLE2_WORD_SIGNATURES": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "readonly (readonly number[])[]"
+        },
+        "readCompoundFileRoot": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): CompoundFileRoot"
+        },
+        "readCompoundFileRootFrom": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(source: ByteSource): CompoundFileRoot"
+        },
+        "readCompoundFileRootFromAsync": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(source: AsyncByteSource): Promise<CompoundFileRoot>"
+        },
+        "refusedWithoutSignature": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(ext: string, buf: Uint8Array): boolean"
+        },
+        "signatureFormatOf": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(declaredExtensionOrFormatId: string): string"
+        },
+        "sniffAacContainer": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): \"audio/aac\" | undefined"
+        },
+        "sniffFixedSignature": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): string | undefined"
+        },
+        "sniffFlacContainer": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): \"audio/flac\" | undefined"
+        },
+        "sniffMimeTypeFromMagicBytes": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buffer: Uint8Array): string | undefined"
+        },
+        "sniffZipPackage": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array): string"
+        },
+        "startsWithBytes": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(buf: Uint8Array, prefix: readonly number[], offset?: number): boolean"
+        },
+        "xmlRootElementName": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(head: Uint8Array): string | undefined"
+        }
+      }
+    },
+    "packages/filefairy-mcp": {
+      "name": "filefairy-mcp",
+      "version": "1.0.0",
+      "exportsField": {
+        ".": {
+          "import": {
+            "default": "./dist/index.mjs",
+            "types": "./dist/index.d.mts"
+          },
+          "require": {
+            "default": "./dist/index.js",
+            "types": "./dist/index.d.ts"
+          }
+        }
+      },
+      "binField": {
+        "filefairy-mcp": "./bin/filefairy-mcp.mjs"
+      },
+      "symbols": {
+        "CLI_USAGE": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "\"FileFairy MCP Server\\n\\nUsage:\\n filefairy-mcp [--api-key <key>] [--base-url <url>]\\n\\nOptions:\\n --api-key <key> API key (or set FILEFAIRY_API_KEY)\\n --base-url <url> API base URL (or set FILEFAIRY_BASE_URL; default https://convert.aquilaxk.site)\\n --version Print the server version\\n -h, --help Show this help message\\n\\nTransport:\\n stdio (newline-delimited JSON-RPC 2.0)\\n\""
+        },
+        "CliIo": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface CliIo",
+          "members": {
+            "env": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Record<string, string | undefined> | undefined",
+              "optional": true
+            },
+            "fetch": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "((input: string | URL | Request, init?: RequestInit) => Promise<Response>) | undefined",
+              "optional": true
+            },
+            "stderr": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Writable | undefined",
+              "optional": true
+            },
+            "stdin": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Readable | undefined",
+              "optional": true
+            },
+            "stdout": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Writable | undefined",
+              "optional": true
+            },
+            "timeoutMs": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            }
+          }
+        },
+        "createMcpServer": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(config?: McpServerConfig): McpServer"
+        },
+        "DEFAULT_BASE_URL": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "\"https://convert.aquilaxk.site\""
+        },
+        "handleJsonRpcMessage": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(message: unknown, server: McpServer): Promise<JsonRpcResponse | JsonRpcResponse[] | null>"
+        },
+        "JsonRpcErrorObject": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface JsonRpcErrorObject",
+          "members": {
+            "code": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            },
+            "data": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "unknown",
+              "optional": true
+            },
+            "message": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            }
+          }
+        },
+        "JsonRpcId": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "JsonRpcId"
+        },
+        "JsonRpcResponse": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface JsonRpcResponse",
+          "members": {
+            "error": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "JsonRpcErrorObject | undefined",
+              "optional": true
+            },
+            "id": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "JsonRpcId"
+            },
+            "jsonrpc": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "\"2.0\""
+            },
+            "result": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "unknown",
+              "optional": true
+            }
+          }
+        },
+        "LATEST_PROTOCOL_VERSION": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "\"2025-06-18\""
+        },
+        "MCP_SERVER_NAME": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "\"filefairy-mcp\""
+        },
+        "MCP_SERVER_VERSION": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "\"1.0.0\""
+        },
+        "McpContent": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "McpContent"
+        },
+        "McpResourceContent": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface McpResourceContent",
+          "members": {
+            "resource": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "{ uri: string; mimeType?: string; blob?: string; text?: string; }"
+            },
+            "type": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "\"resource\""
+            }
+          }
+        },
+        "McpServer": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface McpServer",
+          "members": {
+            "callTool": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(name: string, args?: Record<string, unknown>): Promise<McpToolResult>"
+            },
+            "getTools": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): McpToolDefinition[]"
+            },
+            "handleMessage": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(message: unknown): Promise<JsonRpcResponse | JsonRpcResponse[] | null>"
+            }
+          }
+        },
+        "McpServerConfig": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface McpServerConfig",
+          "members": {
+            "apiKey": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "baseUrl": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "fetch": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "((input: string | URL | Request, init?: RequestInit) => Promise<Response>) | undefined",
+              "optional": true
+            },
+            "timeoutMs": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            }
+          }
+        },
+        "McpTextContent": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface McpTextContent",
+          "members": {
+            "text": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "type": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "\"text\""
+            }
+          }
+        },
+        "McpToolDefinition": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface McpToolDefinition",
+          "members": {
+            "description": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "inputSchema": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Record<string, unknown>"
+            },
+            "name": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            }
+          }
+        },
+        "McpToolResult": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface McpToolResult",
+          "members": {
+            "content": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "McpContent[]"
+            },
+            "isError": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean | undefined",
+              "optional": true
+            }
+          }
+        },
+        "parseCliArgs": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(argv: readonly string[]): ParsedCliArgs"
+        },
+        "ParsedCliArgs": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ParsedCliArgs",
+          "members": {
+            "apiKey": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "baseUrl": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "help": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "version": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean"
+            }
+          }
+        },
+        "redactMcpText": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(text: string, secrets?: readonly (string | undefined)[]): string"
+        },
+        "runCli": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(argv: readonly string[], io?: CliIo): Promise<number>"
+        },
+        "serveStdio": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(config?: McpServerConfig, io?: StdioIo): Promise<void>"
+        },
+        "StdioIo": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface StdioIo",
+          "members": {
+            "stdin": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Readable | undefined",
+              "optional": true
+            },
+            "stdout": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Writable | undefined",
+              "optional": true
+            }
+          }
+        },
+        "SUPPORTED_PROTOCOL_VERSIONS": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "readonly [\"2025-06-18\", \"2025-03-26\", \"2024-11-05\"]"
+        }
+      },
+      "mcpTools": [
+        "cancel_job",
+        "convert_file",
+        "create_job",
+        "download_result",
+        "get_job",
+        "list_formats",
+        "list_jobs",
+        "wait_for_job"
+      ]
+    },
+    "packages/filefairy-subtitles": {
+      "name": "filefairy-subtitles",
+      "version": "1.0.0",
+      "exportsField": {
+        ".": {
+          "import": {
+            "default": "./dist/index.mjs",
+            "types": "./dist/index.d.mts"
+          },
+          "require": {
+            "default": "./dist/index.js",
+            "types": "./dist/index.d.ts"
+          }
+        }
+      },
+      "binField": null,
+      "symbols": {
+        "countSubtitleCues": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(format: SubtitleFormat, text: string): number"
+        },
+        "hasNonTextControl": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(text: string): boolean"
+        },
+        "hasSubtitleHeader": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(format: SubtitleFormat, text: string): boolean"
+        },
+        "isSubtitleFormat": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(format: string): format is SubtitleFormat"
+        },
+        "isSubtitleHead": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(format: SubtitleFormat, bytes: Uint8Array): boolean"
+        },
+        "SUBTITLE_DEFINITIONS": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "Readonly<Record<SubtitleFormat, SubtitleFormatDefinition>>"
+        },
+        "SUBTITLE_FORMATS": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "readonly SubtitleFormat[]"
+        },
+        "SubtitleFormat": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "SubtitleFormat"
+        },
+        "SubtitleFormatDefinition": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface SubtitleFormatDefinition",
+          "members": {
+            "category": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "description": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "extension": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "id": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "mimeType": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "name": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "targetFormats": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "readonly string[]"
+            }
+          }
+        },
+        "subtitleTextOfBytes": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(bytes: Uint8Array): string"
+        }
+      }
+    },
+    "sdk/cli": {
+      "name": "filefairy-cli",
+      "version": "1.0.1",
+      "exportsField": {
+        ".": "./src/cli.mjs"
+      },
+      "binField": {
+        "filefairy": "./bin/filefairy.mjs"
+      },
+      "symbols": {
+        "DEFAULT_BASE_URL": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "string"
+        },
+        "parseArgs": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(argv) => unknown"
+        },
+        "parseCliRetryDelayMs": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(retryAfter, attempt?, baseDelayMs?) => unknown"
+        },
+        "redactCliText": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(text, secrets?) => unknown"
+        },
+        "runCli": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "async (argv, io?) => unknown"
+        },
+        "signSignedUrl": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "({ baseUrl, baseId, secret, jobJson, cacheKey, exp, inline }) => unknown"
+        }
+      }
+    },
+    "sdk/typescript": {
+      "name": "filefairy-sdk",
+      "version": "1.0.1",
+      "exportsField": {
+        ".": {
+          "import": {
+            "default": "./dist/index.mjs",
+            "types": "./dist/index.d.mts"
+          },
+          "require": {
+            "default": "./dist/index.js",
+            "types": "./dist/index.d.ts"
+          }
+        }
+      },
+      "binField": null,
+      "symbols": {
+        "ArchiveInspectResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ format: string; totalEntries: number; totalUncompressedBytes: number; totalCompressedBytes: number; isEncrypted: boolean; extractable: boolean; unextractableReasons: string[]; entries: { name: string; uncompressedSize: number; compressedSize?: number; isEncrypted: boolean; isDirectory: boolean; modifiedAt?: string; crc32?: string; kind?: \"symlink\" | \"hardlink\" | \"special\"; unsafePath?: boolean; duplicate?: boolean; }[]; }"
+        },
+        "CancelJobResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; jobId?: string; status?: \"cancelled\" | \"deleted\"; cancelled?: boolean; deleted?: boolean; message?: string; quotaRollback?: boolean; }"
+        },
+        "components": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "<openapi-generated>"
+        },
+        "ConversionAccepted": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface ConversionAccepted",
+          "members": {
+            "jobId": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "\"accepted\""
+            },
+            "statusUrl": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            }
+          }
+        },
+        "ConversionOptions": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ quality?: number; optimizePng?: boolean; width?: number; height?: number; fit?: components[\"schemas\"][\"Fit\"]; kernel?: components[\"schemas\"][\"Kernel\"]; stripMetadata?: boolean; background?: string; dpi?: number; layout?: boolean; colorDepth?: number; colors?: number; palette?: boolean; dither?: boolean; quantizer?: string; ditherMethod?: string; useWebGpu?: boolean; gpuAcceleration?: boolean; falseColorSuppression?: boolean | number; allowEmbeddedPreview?: boolean; demosaicMethod?: components[\"schemas\"][\"DemosaicMethod\"]; kelvin?: number; tint?: number; highlightReconstruction?: boolean | (\"clip\" | \"blend\" | \"reconstruct\"); targetColorSpace?: components[\"schemas\"][\"TargetColorSpace\"]; outputDepth?: components[\"schemas\"][\"OutputDepth\"]; gainMap?: boolean; tiffCompression?: components[\"schemas\"][\"TiffCompression\"]; toneMap?: components[\"schemas\"][\"ToneMap\"]; outputUnit?: components[\"schemas\"][\"OutputUnit\"]; autocadVersion?: components[\"schemas\"][\"AutocadVersion\"]; allLayouts?: boolean; vectorize?: { preset?: components[\"schemas\"][\"PresetOfVectorize\"]; clustering?: components[\"schemas\"][\"ClusteringOfVectorize\"]; hierarchical?: components[\"schemas\"][\"HierarchicalOfVectorize\"]; mode?: components[\"schemas\"][\"ModeOfVectorize\"]; filterSpeckle?: number; colorPrecision?: number; gradientStep?: number; watershedDetail?: number; simplify?: number; pathPrecision?: number; maxColors?: number; palette?: string[]; adaptive?: boolean; threshold?: number; optimize?: number; }; page?: number; pages?: string; multiPageOutput?: components[\"schemas\"][\"MultiPageOutput\"]; pageCount?: number; password?: string; confirmEditRights?: boolean; passwords?: (string | null)[]; orientation?: components[\"schemas\"][\"Orientation\"]; preserveTables?: boolean; language?: string; ocrEnabled?: boolean; ocrLanguage?: string; ocrMode?: components[\"schemas\"][\"OcrMode\"]; ocrDetectOrientation?: boolean; ocrDeskew?: boolean; ocrEngineMarkup?: components[\"schemas\"][\"OcrEngineMarkup\"]; ocrDensityThreshold?: number; clientEdgeMode?: boolean; margin?: components[\"schemas\"][\"Margin\"]; validateMagicBytes?: boolean; delimiter?: string; encoding?: string; bom?: boolean; escapeFormulas?: boolean; hasHeaders?: boolean; sheetMode?: components[\"schemas\"][\"SheetMode\"]; sheetIndex?: number; range?: components[\"schemas\"][\"Range\"]; lineEnding?: components[\"schemas\"][\"LineEnding\"]; recalculate?: boolean; compressionLevel?: number; archiveCoder?: components[\"schemas\"][\"ArchiveCoder\"]; splitVolumeBytes?: number; zstdDict?: boolean | (\"data\" | \"office\"); useNative7z?: boolean; solid?: boolean; collisionPolicy?: components[\"schemas\"][\"CollisionPolicy\"]; entries?: string[]; skipLinks?: boolean; repair?: boolean; requireResources?: boolean; audioBitrate?: string; audioChannels?: components[\"schemas\"][\"AudioChannels\"]; audioSampleRate?: components[\"schemas\"][\"AudioSampleRate\"]; audioVolume?: number; audio?: { codec?: components[\"schemas\"][\"CodecOfAudio\"]; bitrateK?: number; channels?: components[\"schemas\"][\"ChannelsOfAudio\"]; sampleRate?: number; volume?: number; downmix?: components[\"schemas\"][\"DownmixOfAudio\"]; loudness?: { preset?: components[\"schemas\"][\"PresetOfLoudnessOfAudio\"]; integrated?: number; truePeak?: number; lra?: number; }; resampler?: components[\"schemas\"][\"ResamplerOfAudio\"]; dither?: components[\"schemas\"][\"DitherOfAudio\"]; track?: number | \"all\"; }; video?: { codec?: components[\"schemas\"][\"CodecOfVideo\"]; profile?: string; level?: string; rateControl?: { mode: \"crf\"; crf: number; maxBitrateK?: number; } | { mode: \"vbr\"; bitrateK: number; maxrateK?: number; bufsizeK?: number; twoPass?: boolean; } | { mode: \"cbr\"; bitrateK: number; }; preset?: string; fps?: number; crop?: { w: number; h: number; x: number; y: number; }; rotate?: components[\"schemas\"][\"RotateOfVideo\"]; deinterlace?: boolean; scale?: { width?: number; height?: number; fit?: components[\"schemas\"][\"FitOfScaleOfVideo\"]; }; }; trim?: { start?: string | number; end?: string | number; }; subtitles?: { mode: components[\"schemas\"][\"ModeOfSubtitles\"]; streamIndex?: number; format?: components[\"schemas\"][\"FormatOfSubtitles\"]; }; thumbnail?: { at?: string[]; format?: components[\"schemas\"][\"FormatOfThumbnail\"]; width?: number; height?: number; fit?: components[\"schemas\"][\"FitOfThumbnail\"]; page?: number; accurate?: boolean; }; packaging?: { format: components[\"schemas\"][\"FormatOfPackaging\"]; segmentSeconds?: number; segmentType?: components[\"schemas\"][\"SegmentTypeOfPackaging\"]; ladder?: { height: number; bitrateK: number; fps?: number; audioBitrateK?: number; }[]; masterPlaylistName?: string; audioCodec?: components[\"schemas\"][\"AudioCodecOfPackaging\"]; videoCodec?: components[\"schemas\"][\"VideoCodecOfPackaging\"]; } & (unknown & unknown); videoResolution?: components[\"schemas\"][\"VideoResolution\"]; videoFps?: components[\"schemas\"][\"VideoFps\"]; videoCodec?: components[\"schemas\"][\"VideoCodec\"]; videoBitrate?: number; duration?: number; engine?: string; engineVersion?: string; useFfmpeg?: boolean; fastStart?: boolean; aspectRatio?: string | { ratio: string; mode?: \"dar\" | \"pad\" | \"crop\"; }; disableHwaccel?: boolean; pdfStandard?: components[\"schemas\"][\"PdfStandard\"]; pdfVersion?: string; libreOfficeFilter?: components[\"schemas\"][\"LibreOfficeFilter\"]; losslessImageCompression?: boolean; imageDpi?: number; jpegQuality?: number; watermark?: { type?: components[\"schemas\"][\"TypeOfWatermark\"]; text?: string; fontSize?: number; fontColor?: string; fontFamily?: string; image?: string; imageType?: components[\"schemas\"][\"ImageTypeOfWatermark\"]; opacity?: number; rotation?: number; position?: components[\"schemas\"][\"PositionOfWatermark\"]; pages?: string; layer?: components[\"schemas\"][\"LayerOfWatermark\"]; scale?: number; }; protect?: { userPassword?: string; ownerPassword?: string; keyLength?: components[\"schemas\"][\"KeyLengthOfProtect\"]; permissions?: { print?: components[\"schemas\"][\"PrintOfPermissionsOfProtect\"]; modify?: components[\"schemas\"][\"ModifyOfPermissionsOfProtect\"]; extract?: boolean; annotate?: boolean; }; }; sign?: { p12Base64?: string; certificatePem?: string; privateKeyPem?: string; passphrase?: string; subFilter?: components[\"schemas\"][\"SubFilterOfSign\"]; digestAlgorithm?: components[\"schemas\"][\"DigestAlgorithmOfSign\"]; reason?: string; location?: string; contactInfo?: string; name?: string; visible?: { page?: number; x?: number; y?: number; width?: number; height?: number; text?: string; fontSize?: number; borderColor?: string; backgroundColor?: string; }; }; redact?: { regions?: { page: number; x: number; y: number; width: number; height: number; }[]; patterns?: string[]; caseSensitive?: boolean; preset?: components[\"schemas\"][\"PresetOfRedact\"]; pages?: string; color?: string; overlayText?: string; mode?: components[\"schemas\"][\"ModeOfRedact\"]; stripMetadata?: boolean; dpi?: number; }; capture?: { viewport?: { width?: number; height?: number; }; fullPage?: boolean; waitUntil?: components[\"schemas\"][\"WaitUntilOfCapture\"]; delayMs?: number; quality?: number; userAgent?: string; timeoutMs?: number; cookies?: { name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: \"Strict\" | \"Lax\" | \"None\"; }[]; headers?: { [key: string]: string; }; cssMediaType?: components[\"schemas\"][\"CssMediaTypeOfCapture\"]; waitForElement?: string; closeCookieBanners?: boolean; addCss?: string; pdf?: { paper?: components[\"schemas\"][\"PaperOfPdfOfCapture\"]; width?: number; height?: number; landscape?: boolean; margin?: number; marginTop?: number; marginRight?: number; marginBottom?: number; marginLeft?: number; printBackground?: boolean; scale?: number; displayHeaderFooter?: boolean; headerTemplate?: string; footerTemplate?: string; pageRanges?: string; }; }; metadata?: { set: { [key: string]: string | number | null | string[]; }; }; pdfa?: { conformance?: components[\"schemas\"][\"ConformanceOfPdfa\"]; recalculate?: boolean; }; split?: { ranges?: string; everyNPages?: number; }; rotate?: { rotation?: components[\"schemas\"][\"RotationOfRotate\"]; pages?: string; rotations?: { rotation: 90 | 180 | 270; pages?: string; }[]; }; reorder?: { order: string; }; optimize?: { profile?: components[\"schemas\"][\"ProfileOfOptimize\"]; flatten_signatures?: boolean; }; }"
+        },
+        "ConversionResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; fileId?: string; fileName?: string; sourceFormat?: string; targetFormat?: string; mimeType?: string; size?: number; durationMs?: number; dataUri?: string; downloadUrl?: string; expiresAt?: number; engine?: string; engineVersion?: string; engineUsed?: string; fallbackReason?: string; droppedStreams?: { index?: number; kind: \"video\" | \"audio\" | \"subtitle\" | \"attachment\" | \"data\" | \"attached_picture\" | \"chapters\"; codec?: string; language?: string; title?: string; reason: \"container_unsupported\" | \"stream_type_unsupported\" | \"additional_video_track\" | \"undecodable\"; }[]; warnings?: string[]; sourceFrameCount?: number; frameUsed?: number; }"
+        },
+        "CreateSignedUrlResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; signedUrl?: components[\"schemas\"][\"SignedUrlBase\"]; signingSecret?: string; baseUrl?: string; warning?: string; }"
+        },
+        "CreateStorageCredentialResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; credentialRef?: string; providerType?: string; name?: string; expiresAt?: number; }"
+        },
+        "default": {
+          "kind": "class",
+          "deprecated": false,
+          "signature": "class FileFairyClient",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (config: FileFairyClientConfig): FileFairyClient"
+            },
+            "abortMultipartUpload": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(uploadId: string): Promise<void>"
+            },
+            "api": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "createClient.Client<paths, `${string}/${string}`>"
+            },
+            "cancelJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string): Promise<CancelJobResponse>"
+            },
+            "clearDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<WebhookDlqClearResponse>"
+            },
+            "clearWebhookDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<WebhookDlqClearResponse>"
+            },
+            "convert": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: UploadParams & { respondAsync?: boolean; raw?: boolean; }): Promise<ConversionResponse | ConversionAccepted | ArrayBuffer>"
+            },
+            "createCredential": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { providerType: \"s3\" | \"gcs\" | \"azure-blob\" | \"webdav\" | \"sftp\" | \"swift\" | \"http\"; credentials: Record<string, unknown>; name?: string; ttlSeconds?: number; idempotencyKey?: string; }): Promise<CreateStorageCredentialResponse>"
+            },
+            "createGraphJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { graph?: Record<string, unknown> | string; tasks?: Record<string, unknown> | string; tag?: string; webhookUrl?: string; webhookSecret?: string; idempotencyKey?: string; }): Promise<{ jobId: string; statusUrl: string; }>"
+            },
+            "createJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: UploadParams): Promise<{ jobId: string; statusUrl: string; }>"
+            },
+            "createNamedTasksJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { tasks: Record<string, unknown> | string; tag?: string; webhookUrl?: string; webhookSecret?: string; idempotencyKey?: string; }): Promise<{ jobId: string; statusUrl: string; }>"
+            },
+            "createPreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: PresetCreateRequest | Record<string, unknown>, options?: { idempotencyKey?: string; }): Promise<PresetResponse>"
+            },
+            "createSignedUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: SignedUrlCreateRequest & { idempotencyKey?: string; }): Promise<CreateSignedUrlResponse>"
+            },
+            "createWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: WatchedSourceCreateRequest | Record<string, unknown>, options?: { idempotencyKey?: string; }): Promise<WatchedSourceResponse>"
+            },
+            "deleteCredential": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deletePreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteSandboxHash": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(hash: string): Promise<void>"
+            },
+            "deleteSignedUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteWebhookDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "download": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(downloadUrl: string): Promise<ArrayBuffer>"
+            },
+            "downloadStream": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(downloadUrl: string): Promise<ReadableStream<Uint8Array>>"
+            },
+            "getDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqEntryResponse>"
+            },
+            "getJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string): Promise<JobDetails>"
+            },
+            "getPreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<PresetResponse>"
+            },
+            "getQuotaUsage": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<QuotaUsageResponse>"
+            },
+            "getSignedUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<GetSignedUrlResponse>"
+            },
+            "getTusUploadOffset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(uploadId: string): Promise<{ offset: number; length?: number; }>"
+            },
+            "getUsage": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<QuotaUsageResponse>"
+            },
+            "getWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WatchedSourceResponse>"
+            },
+            "getWebhookDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqEntryResponse>"
+            },
+            "inspectArchive": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { file?: Blob; storageKey?: string; filename?: string; password?: string; }): Promise<ArchiveInspectResponse>"
+            },
+            "lastIdempotentReplayed": {
+              "kind": "accessor",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "listCredentials": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListStorageCredentialsResponse>"
+            },
+            "listDlqEntries": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: WebhookDlqListParams): Promise<WebhookDlqListResponse>"
+            },
+            "listFormats": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: { category?: string; source?: string; target?: string; engine?: string; }): Promise<FormatsResponse>"
+            },
+            "listJobs": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: { status?: string; limit?: number; tag?: string; cursor?: string; }): Promise<ListJobsResponse>"
+            },
+            "listOcrLanguages": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<OcrLanguagesResponse>"
+            },
+            "listPresets": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListPresetsResponse>"
+            },
+            "listSandboxHashes": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListSandboxHashesResponse>"
+            },
+            "listSignedUrls": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListSignedUrlsResponse>"
+            },
+            "listWatchedSources": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListWatchedSourcesResponse>"
+            },
+            "listWebhookDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: WebhookDlqListParams): Promise<WebhookDlqListResponse>"
+            },
+            "pollWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WatchedSourcePollResult>"
+            },
+            "registerSandboxHash": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: SandboxHashCreateRequest & { idempotencyKey?: string; }): Promise<RegisterSandboxHashResponse>"
+            },
+            "replayDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqReplayResponse>"
+            },
+            "replayWebhookDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqReplayResponse>"
+            },
+            "retryJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string): Promise<RetryJobResponse>"
+            },
+            "rotateWebhookSecret": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: WebhookSecretRotateRequest & { idempotencyKey?: string; }): Promise<WebhookSecretRotateResponse>"
+            },
+            "static.signUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { baseId: string; secret: string; job: Record<string, unknown> | string; baseUrl?: string; cacheKey?: string; exp?: number | string; inline?: boolean; }): Promise<{ url: string; baseId: string; signature: string; cacheKey?: string; exp?: number; }>",
+              "static": true
+            },
+            "static.verifyWebhookSignature": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(payload: string, signature: string, timestamp: number, secret: string, toleranceOrOptions?: number | VerifyWebhookOptions, maybeDeliveryId?: string): Promise<boolean>",
+              "static": true
+            },
+            "terminateTusUpload": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(uploadId: string): Promise<void>"
+            },
+            "updatePreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string, params: PresetUpdateRequest | Record<string, unknown>): Promise<PresetResponse>"
+            },
+            "updateWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string, params: WatchedSourceUpdateRequest | Record<string, unknown>): Promise<WatchedSourceResponse>"
+            },
+            "uploadMultipart": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(file: Blob, options?: { filename?: string; mimeType?: string; partSize?: number; idempotencyKey?: string; }): Promise<{ storageKey: string; uploadId: string; }>"
+            },
+            "uploadTus": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(file: Blob, options?: { filename?: string; mimeType?: string; chunkSize?: number; }): Promise<{ uploadId: string; storageKey?: string; location: string; }>"
+            },
+            "waitForJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string, options?: WaitForJobOptions): Promise<JobDetails>"
+            },
+            "waitForJobServer": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string, options?: { timeoutSeconds?: number; }): Promise<JobDetails & { timedOut?: boolean; }>"
+            }
+          }
+        },
+        "DEFAULT_BASE_URL": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "\"https://convert.aquilaxk.site\""
+        },
+        "DEFAULT_RETRY_BASE_DELAY_MS": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "250"
+        },
+        "EasyConvertApiError": {
+          "kind": "value+type",
+          "deprecated": true,
+          "signature": "value+type EasyConvertApiError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (status: number, problem: ProblemDetails | undefined): FileFairyApiError"
+            },
+            "problem": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "{ type: string; title: string; status: number; detail: string; instance: string; invalidParams?: { name: string; reason: string; }[]; code?: string; success?: boolean; error?: string; } | undefined"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "EasyConvertClient": {
+          "kind": "value+type",
+          "deprecated": true,
+          "signature": "value+type EasyConvertClient",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (config: FileFairyClientConfig): FileFairyClient"
+            },
+            "abortMultipartUpload": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(uploadId: string): Promise<void>"
+            },
+            "api": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "createClient.Client<paths, `${string}/${string}`>"
+            },
+            "cancelJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string): Promise<CancelJobResponse>"
+            },
+            "clearDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<WebhookDlqClearResponse>"
+            },
+            "clearWebhookDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<WebhookDlqClearResponse>"
+            },
+            "convert": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: UploadParams & { respondAsync?: boolean; raw?: boolean; }): Promise<ConversionResponse | ConversionAccepted | ArrayBuffer>"
+            },
+            "createCredential": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { providerType: \"s3\" | \"gcs\" | \"azure-blob\" | \"webdav\" | \"sftp\" | \"swift\" | \"http\"; credentials: Record<string, unknown>; name?: string; ttlSeconds?: number; idempotencyKey?: string; }): Promise<CreateStorageCredentialResponse>"
+            },
+            "createGraphJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { graph?: Record<string, unknown> | string; tasks?: Record<string, unknown> | string; tag?: string; webhookUrl?: string; webhookSecret?: string; idempotencyKey?: string; }): Promise<{ jobId: string; statusUrl: string; }>"
+            },
+            "createJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: UploadParams): Promise<{ jobId: string; statusUrl: string; }>"
+            },
+            "createNamedTasksJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { tasks: Record<string, unknown> | string; tag?: string; webhookUrl?: string; webhookSecret?: string; idempotencyKey?: string; }): Promise<{ jobId: string; statusUrl: string; }>"
+            },
+            "createPreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: PresetCreateRequest | Record<string, unknown>, options?: { idempotencyKey?: string; }): Promise<PresetResponse>"
+            },
+            "createSignedUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: SignedUrlCreateRequest & { idempotencyKey?: string; }): Promise<CreateSignedUrlResponse>"
+            },
+            "createWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: WatchedSourceCreateRequest | Record<string, unknown>, options?: { idempotencyKey?: string; }): Promise<WatchedSourceResponse>"
+            },
+            "deleteCredential": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deletePreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteSandboxHash": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(hash: string): Promise<void>"
+            },
+            "deleteSignedUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteWebhookDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "download": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(downloadUrl: string): Promise<ArrayBuffer>"
+            },
+            "downloadStream": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(downloadUrl: string): Promise<ReadableStream<Uint8Array>>"
+            },
+            "getDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqEntryResponse>"
+            },
+            "getJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string): Promise<JobDetails>"
+            },
+            "getPreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<PresetResponse>"
+            },
+            "getQuotaUsage": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<QuotaUsageResponse>"
+            },
+            "getSignedUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<GetSignedUrlResponse>"
+            },
+            "getTusUploadOffset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(uploadId: string): Promise<{ offset: number; length?: number; }>"
+            },
+            "getUsage": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<QuotaUsageResponse>"
+            },
+            "getWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WatchedSourceResponse>"
+            },
+            "getWebhookDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqEntryResponse>"
+            },
+            "inspectArchive": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { file?: Blob; storageKey?: string; filename?: string; password?: string; }): Promise<ArchiveInspectResponse>"
+            },
+            "lastIdempotentReplayed": {
+              "kind": "accessor",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "listCredentials": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListStorageCredentialsResponse>"
+            },
+            "listDlqEntries": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: WebhookDlqListParams): Promise<WebhookDlqListResponse>"
+            },
+            "listFormats": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: { category?: string; source?: string; target?: string; engine?: string; }): Promise<FormatsResponse>"
+            },
+            "listJobs": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: { status?: string; limit?: number; tag?: string; cursor?: string; }): Promise<ListJobsResponse>"
+            },
+            "listOcrLanguages": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<OcrLanguagesResponse>"
+            },
+            "listPresets": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListPresetsResponse>"
+            },
+            "listSandboxHashes": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListSandboxHashesResponse>"
+            },
+            "listSignedUrls": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListSignedUrlsResponse>"
+            },
+            "listWatchedSources": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListWatchedSourcesResponse>"
+            },
+            "listWebhookDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: WebhookDlqListParams): Promise<WebhookDlqListResponse>"
+            },
+            "pollWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WatchedSourcePollResult>"
+            },
+            "registerSandboxHash": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: SandboxHashCreateRequest & { idempotencyKey?: string; }): Promise<RegisterSandboxHashResponse>"
+            },
+            "replayDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqReplayResponse>"
+            },
+            "replayWebhookDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqReplayResponse>"
+            },
+            "retryJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string): Promise<RetryJobResponse>"
+            },
+            "rotateWebhookSecret": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: WebhookSecretRotateRequest & { idempotencyKey?: string; }): Promise<WebhookSecretRotateResponse>"
+            },
+            "static.signUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { baseId: string; secret: string; job: Record<string, unknown> | string; baseUrl?: string; cacheKey?: string; exp?: number | string; inline?: boolean; }): Promise<{ url: string; baseId: string; signature: string; cacheKey?: string; exp?: number; }>",
+              "static": true
+            },
+            "static.verifyWebhookSignature": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(payload: string, signature: string, timestamp: number, secret: string, toleranceOrOptions?: number | VerifyWebhookOptions, maybeDeliveryId?: string): Promise<boolean>",
+              "static": true
+            },
+            "terminateTusUpload": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(uploadId: string): Promise<void>"
+            },
+            "updatePreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string, params: PresetUpdateRequest | Record<string, unknown>): Promise<PresetResponse>"
+            },
+            "updateWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string, params: WatchedSourceUpdateRequest | Record<string, unknown>): Promise<WatchedSourceResponse>"
+            },
+            "uploadMultipart": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(file: Blob, options?: { filename?: string; mimeType?: string; partSize?: number; idempotencyKey?: string; }): Promise<{ storageKey: string; uploadId: string; }>"
+            },
+            "uploadTus": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(file: Blob, options?: { filename?: string; mimeType?: string; chunkSize?: number; }): Promise<{ uploadId: string; storageKey?: string; location: string; }>"
+            },
+            "waitForJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string, options?: WaitForJobOptions): Promise<JobDetails>"
+            },
+            "waitForJobServer": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string, options?: { timeoutSeconds?: number; }): Promise<JobDetails & { timedOut?: boolean; }>"
+            }
+          }
+        },
+        "EasyConvertClientConfig": {
+          "kind": "type",
+          "deprecated": true,
+          "signature": "FileFairyClientConfig"
+        },
+        "FileFairyApiError": {
+          "kind": "class",
+          "deprecated": false,
+          "signature": "class FileFairyApiError",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (status: number, problem: ProblemDetails | undefined): FileFairyApiError"
+            },
+            "problem": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "{ type: string; title: string; status: number; detail: string; instance: string; invalidParams?: { name: string; reason: string; }[]; code?: string; success?: boolean; error?: string; } | undefined"
+            },
+            "status": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number"
+            }
+          }
+        },
+        "FileFairyClient": {
+          "kind": "class",
+          "deprecated": false,
+          "signature": "class FileFairyClient",
+          "members": {
+            "<new>": {
+              "kind": "constructor",
+              "static": true,
+              "deprecated": false,
+              "signature": "new (config: FileFairyClientConfig): FileFairyClient"
+            },
+            "abortMultipartUpload": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(uploadId: string): Promise<void>"
+            },
+            "api": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "createClient.Client<paths, `${string}/${string}`>"
+            },
+            "cancelJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string): Promise<CancelJobResponse>"
+            },
+            "clearDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<WebhookDlqClearResponse>"
+            },
+            "clearWebhookDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<WebhookDlqClearResponse>"
+            },
+            "convert": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: UploadParams & { respondAsync?: boolean; raw?: boolean; }): Promise<ConversionResponse | ConversionAccepted | ArrayBuffer>"
+            },
+            "createCredential": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { providerType: \"s3\" | \"gcs\" | \"azure-blob\" | \"webdav\" | \"sftp\" | \"swift\" | \"http\"; credentials: Record<string, unknown>; name?: string; ttlSeconds?: number; idempotencyKey?: string; }): Promise<CreateStorageCredentialResponse>"
+            },
+            "createGraphJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { graph?: Record<string, unknown> | string; tasks?: Record<string, unknown> | string; tag?: string; webhookUrl?: string; webhookSecret?: string; idempotencyKey?: string; }): Promise<{ jobId: string; statusUrl: string; }>"
+            },
+            "createJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: UploadParams): Promise<{ jobId: string; statusUrl: string; }>"
+            },
+            "createNamedTasksJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { tasks: Record<string, unknown> | string; tag?: string; webhookUrl?: string; webhookSecret?: string; idempotencyKey?: string; }): Promise<{ jobId: string; statusUrl: string; }>"
+            },
+            "createPreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: PresetCreateRequest | Record<string, unknown>, options?: { idempotencyKey?: string; }): Promise<PresetResponse>"
+            },
+            "createSignedUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: SignedUrlCreateRequest & { idempotencyKey?: string; }): Promise<CreateSignedUrlResponse>"
+            },
+            "createWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: WatchedSourceCreateRequest | Record<string, unknown>, options?: { idempotencyKey?: string; }): Promise<WatchedSourceResponse>"
+            },
+            "deleteCredential": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deletePreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteSandboxHash": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(hash: string): Promise<void>"
+            },
+            "deleteSignedUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "deleteWebhookDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<void>"
+            },
+            "download": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(downloadUrl: string): Promise<ArrayBuffer>"
+            },
+            "downloadStream": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(downloadUrl: string): Promise<ReadableStream<Uint8Array>>"
+            },
+            "getDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqEntryResponse>"
+            },
+            "getJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string): Promise<JobDetails>"
+            },
+            "getPreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<PresetResponse>"
+            },
+            "getQuotaUsage": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<QuotaUsageResponse>"
+            },
+            "getSignedUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<GetSignedUrlResponse>"
+            },
+            "getTusUploadOffset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(uploadId: string): Promise<{ offset: number; length?: number; }>"
+            },
+            "getUsage": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<QuotaUsageResponse>"
+            },
+            "getWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WatchedSourceResponse>"
+            },
+            "getWebhookDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqEntryResponse>"
+            },
+            "inspectArchive": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { file?: Blob; storageKey?: string; filename?: string; password?: string; }): Promise<ArchiveInspectResponse>"
+            },
+            "lastIdempotentReplayed": {
+              "kind": "accessor",
+              "deprecated": false,
+              "signature": "boolean"
+            },
+            "listCredentials": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListStorageCredentialsResponse>"
+            },
+            "listDlqEntries": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: WebhookDlqListParams): Promise<WebhookDlqListResponse>"
+            },
+            "listFormats": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: { category?: string; source?: string; target?: string; engine?: string; }): Promise<FormatsResponse>"
+            },
+            "listJobs": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: { status?: string; limit?: number; tag?: string; cursor?: string; }): Promise<ListJobsResponse>"
+            },
+            "listOcrLanguages": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<OcrLanguagesResponse>"
+            },
+            "listPresets": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListPresetsResponse>"
+            },
+            "listSandboxHashes": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListSandboxHashesResponse>"
+            },
+            "listSignedUrls": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListSignedUrlsResponse>"
+            },
+            "listWatchedSources": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(): Promise<ListWatchedSourcesResponse>"
+            },
+            "listWebhookDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params?: WebhookDlqListParams): Promise<WebhookDlqListResponse>"
+            },
+            "pollWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WatchedSourcePollResult>"
+            },
+            "registerSandboxHash": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: SandboxHashCreateRequest & { idempotencyKey?: string; }): Promise<RegisterSandboxHashResponse>"
+            },
+            "replayDlqEntry": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqReplayResponse>"
+            },
+            "replayWebhookDlq": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string): Promise<WebhookDlqReplayResponse>"
+            },
+            "retryJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string): Promise<RetryJobResponse>"
+            },
+            "rotateWebhookSecret": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: WebhookSecretRotateRequest & { idempotencyKey?: string; }): Promise<WebhookSecretRotateResponse>"
+            },
+            "static.signUrl": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(params: { baseId: string; secret: string; job: Record<string, unknown> | string; baseUrl?: string; cacheKey?: string; exp?: number | string; inline?: boolean; }): Promise<{ url: string; baseId: string; signature: string; cacheKey?: string; exp?: number; }>",
+              "static": true
+            },
+            "static.verifyWebhookSignature": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(payload: string, signature: string, timestamp: number, secret: string, toleranceOrOptions?: number | VerifyWebhookOptions, maybeDeliveryId?: string): Promise<boolean>",
+              "static": true
+            },
+            "terminateTusUpload": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(uploadId: string): Promise<void>"
+            },
+            "updatePreset": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string, params: PresetUpdateRequest | Record<string, unknown>): Promise<PresetResponse>"
+            },
+            "updateWatchedSource": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(id: string, params: WatchedSourceUpdateRequest | Record<string, unknown>): Promise<WatchedSourceResponse>"
+            },
+            "uploadMultipart": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(file: Blob, options?: { filename?: string; mimeType?: string; partSize?: number; idempotencyKey?: string; }): Promise<{ storageKey: string; uploadId: string; }>"
+            },
+            "uploadTus": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(file: Blob, options?: { filename?: string; mimeType?: string; chunkSize?: number; }): Promise<{ uploadId: string; storageKey?: string; location: string; }>"
+            },
+            "waitForJob": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string, options?: WaitForJobOptions): Promise<JobDetails>"
+            },
+            "waitForJobServer": {
+              "kind": "method",
+              "deprecated": false,
+              "signature": "(jobId: string, options?: { timeoutSeconds?: number; }): Promise<JobDetails & { timedOut?: boolean; }>"
+            }
+          }
+        },
+        "FileFairyClientConfig": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface FileFairyClientConfig",
+          "members": {
+            "apiKey": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string"
+            },
+            "autoIdempotencyKey": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "boolean | undefined",
+              "optional": true
+            },
+            "baseUrl": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "fetch": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "{ (input: RequestInfo | URL, init?: RequestInit): Promise<Response>; (input: string | URL | Request, init?: RequestInit): Promise<Response>; } | undefined",
+              "optional": true
+            },
+            "maxRetries": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "retryBaseDelayMs": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "timeoutMs": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            }
+          }
+        },
+        "FormatsQuery": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ category?: \"image\" | \"document\" | \"archive\" | \"video\" | \"audio\" | \"subtitle\" | \"ebook\" | \"spreadsheet\" | \"presentation\" | \"data\" | \"vector\" | \"font\" | \"cad\"; source?: string; target?: string; engine?: \"easyconvert\" | \"libreoffice\" | \"ffmpeg\" | \"poppler\" | \"7zip\" | \"ghostscript\" | \"ghostxps\" | \"djvulibre\" | \"calibre\" | \"pandoc\" | \"librsvg\" | \"libraw\"; }"
+        },
+        "FormatsResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success: true; count: number; categories: { id: string; label: string; count: number; }[]; formats: Record<string, never>[]; engines: components[\"schemas\"][\"Engine\"][]; capture: { website: { enabled: boolean; formats: string[]; }; }; pairs?: components[\"schemas\"][\"PairEngines\"][]; }"
+        },
+        "GetSignedUrlResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; signedUrl?: components[\"schemas\"][\"SignedUrlBase\"]; }"
+        },
+        "JobDetails": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; jobId?: string; status?: \"waiting\" | \"active\" | \"running\" | \"completed\" | \"failed\" | \"delayed\" | \"cancelled\"; progress?: number; sourceFormat?: string; targetFormat?: string; originalFilename?: string; tag?: string; fileSize?: number; createdAt?: number; processedOn?: number; finishedOn?: number; attemptsMade?: number; failedReason?: string; failedCode?: string; failedStatus?: number; retention?: { state: \"available\" | \"deleted\"; deleteAt?: number; deliveredAt?: number; reason?: \"delivered\" | \"expired\" | \"capacity\"; }; engine?: string; engineVersion?: string; engineUsed?: string; fallbackReason?: string; droppedStreams?: { index?: number; kind: \"video\" | \"audio\" | \"subtitle\" | \"attachment\" | \"data\" | \"attached_picture\" | \"chapters\"; codec?: string; language?: string; title?: string; reason: \"container_unsupported\" | \"stream_type_unsupported\" | \"additional_video_track\" | \"undecodable\"; }[]; warnings?: string[]; result?: { downloadUrl?: string; filename?: string; mimeType?: string; size?: number; durationMs?: number; engine?: string; engineVersion?: string; engineUsed?: string; fallbackReason?: string; droppedStreams?: { index?: number; kind: \"video\" | \"audio\" | \"subtitle\" | \"attachment\" | \"data\" | \"attached_picture\" | \"chapters\"; codec?: string; language?: string; title?: string; reason: \"container_unsupported\" | \"stream_type_unsupported\" | \"additional_video_track\" | \"undecodable\"; }[]; warnings?: string[]; sourceFrameCount?: number; frameUsed?: number; }; tasks?: components[\"schemas\"][\"PipelineTask\"][] | { [key: string]: components[\"schemas\"][\"TaskReport\"]; }; failedTask?: string; nodes?: { [key: string]: components[\"schemas\"][\"GraphNodeReport\"]; }; logs?: string[]; }"
+        },
+        "JobSummary": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ jobId?: string; status?: \"waiting\" | \"active\" | \"completed\" | \"failed\" | \"delayed\" | \"cancelled\"; progress?: number; sourceFormat?: string; targetFormat?: string; originalFilename?: string; tag?: string; fileSize?: number; createdAt?: number; processedOn?: number; finishedOn?: number; failedReason?: string; failedCode?: string; failedStatus?: number; tasks?: { [key: string]: components[\"schemas\"][\"TaskReport\"]; }; failedTask?: string; }"
+        },
+        "ListJobsResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; total?: number; nextCursor?: string | null; jobs?: components[\"schemas\"][\"JobSummary\"][]; }"
+        },
+        "ListPresetsResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; total?: number; presets?: components[\"schemas\"][\"Preset\"][]; }"
+        },
+        "ListSandboxHashesResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; hashes?: components[\"schemas\"][\"SandboxHashEntry\"][]; maxEntries?: number; maxFileBytes?: number; }"
+        },
+        "ListSignedUrlsResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; signedUrls?: components[\"schemas\"][\"SignedUrlBase\"][]; maxBases?: number; }"
+        },
+        "ListStorageCredentialsResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "ListStorageCredentialsResponse"
+        },
+        "ListWatchedSourcesResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; total?: number; watchedSources?: components[\"schemas\"][\"WatchedSource\"][]; }"
+        },
+        "MAX_RETRY_DELAY_MS": {
+          "kind": "const",
+          "deprecated": false,
+          "signature": "30000"
+        },
+        "OcrLanguageEntry": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ code: string; traineddata: string; name: string; script: string; direction: \"ltr\" | \"rtl\" | \"ttb\"; installed: boolean; }"
+        },
+        "OcrLanguagesResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success: true; languages: components[\"schemas\"][\"OcrLanguageEntry\"][]; maxLanguagesPerRequest: number; }"
+        },
+        "operations": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "<openapi-generated>"
+        },
+        "parseRetryAfterHeaderMs": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(headerValue: string | null | undefined): number | undefined"
+        },
+        "parseRetryAfterMs": {
+          "kind": "function",
+          "deprecated": false,
+          "signature": "(headerValue: string | null | undefined, attempt?: number, baseDelayMs?: number): number"
+        },
+        "paths": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "<openapi-generated>"
+        },
+        "Preset": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ id: string; userId: string; name: string; description?: string; kind: \"convert\" | \"tasks\"; sourceFormat?: string; targetFormat?: string; options?: components[\"schemas\"][\"ConversionOptions\"]; tasks?: { [key: string]: components[\"schemas\"][\"NamedTask\"]; }; createdAt: number; updatedAt: number; }"
+        },
+        "PresetCreateRequest": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ name: string; description?: string; kind: \"convert\" | \"tasks\"; sourceFormat?: string; targetFormat?: string; options?: components[\"schemas\"][\"ConversionOptions\"]; tasks?: { [key: string]: components[\"schemas\"][\"NamedTask\"]; }; }"
+        },
+        "PresetResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; preset?: components[\"schemas\"][\"Preset\"]; }"
+        },
+        "PresetUpdateRequest": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ name?: string; description?: string | null; kind?: \"convert\" | \"tasks\"; sourceFormat?: string | null; targetFormat?: string | null; options?: components[\"schemas\"][\"ConversionOptions\"] | null; tasks?: { [key: string]: components[\"schemas\"][\"NamedTask\"]; } | null; }"
+        },
+        "ProblemDetails": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ type: string; title: string; status: number; detail: string; instance: string; invalidParams?: { name: string; reason: string; }[]; code?: string; success?: boolean; error?: string; }"
+        },
+        "QuotaUsageResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; usage?: components[\"schemas\"][\"QuotaUsage\"]; charges?: { at?: number; from?: string; to?: string; kind?: \"graph\" | \"batch\"; base?: number; surcharge?: number; credits?: number; fromPromo?: number; fromPackage?: number; uncharged?: number; }[]; }"
+        },
+        "RegisterSandboxHashResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; entry?: components[\"schemas\"][\"SandboxHashEntry\"]; }"
+        },
+        "RetryJobResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success: true; jobId: string; status: string; statusUrl: string; createdAt?: number; retriedFrom: string; tag?: string; sourceFormat?: string; targetFormat?: string; originalFilename?: string; }"
+        },
+        "SandboxHashCreateRequest": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ hash: string; label?: string; }"
+        },
+        "SandboxHashEntry": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ hash: string; algorithm: \"md5\" | \"sha256\"; label?: string; createdAt: number; }"
+        },
+        "Schemas": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ ErrorResponse: { success?: boolean; error?: string; }; ProblemDetails: { type: string; title: string; status: number; detail: string; instance: string; invalidParams?: { name: string; reason: string; }[]; code?: string; success?: boolean; error?: string; }; MetadataReport: { schemaVersion: 1; File: { [key: string]: unknown; }; Image?: { [key: string]: unknown; }; EXIF?: { [key: string]: unknown; }; GPS?: { [key: string]: unknown; }; XMP?: { [key: string]: unknown; }; PDF?: { [key: string]: unknown; }; Document?: { [key: string]: unknown; }; Media?: { [key: string]: unknown; }; Streams?: { [key: string]: unknown; }[]; }; PdfaValidationProblem: components[\"schemas\"][\"ProblemDetails\"] & { profile: \"pdfa-1b\" | \"pdfa-2b\" | \"pdfa-3b\"; failedRules: string[]; }; ConversionOptions: { quality?: number; optimizePng?: boolean; width?: number; height?: number; fit?: components[\"schemas\"][\"Fit\"]; kernel?: components[\"schemas\"][\"Kernel\"]; stripMetadata?: boolean; background?: string; dpi?: number; layout?: boolean; colorDepth?: number; colors?: number; palette?: boolean; dither?: boolean; quantizer?: string; ditherMethod?: string; useWebGpu?: boolean; gpuAcceleration?: boolean; falseColorSuppression?: boolean | number; allowEmbeddedPreview?: boolean; demosaicMethod?: components[\"schemas\"][\"DemosaicMethod\"]; kelvin?: number; tint?: number; highlightReconstruction?: boolean | (\"clip\" | \"blend\" | \"reconstruct\"); targetColorSpace?: components[\"schemas\"][\"TargetColorSpace\"]; outputDepth?: components[\"schemas\"][\"OutputDepth\"]; gainMap?: boolean; tiffCompression?: components[\"schemas\"][\"TiffCompression\"]; toneMap?: components[\"schemas\"][\"ToneMap\"]; outputUnit?: components[\"schemas\"][\"OutputUnit\"]; autocadVersion?: components[\"schemas\"][\"AutocadVersion\"]; allLayouts?: boolean; vectorize?: { preset?: components[\"schemas\"][\"PresetOfVectorize\"]; clustering?: components[\"schemas\"][\"ClusteringOfVectorize\"]; hierarchical?: components[\"schemas\"][\"HierarchicalOfVectorize\"]; mode?: components[\"schemas\"][\"ModeOfVectorize\"]; filterSpeckle?: number; colorPrecision?: number; gradientStep?: number; watershedDetail?: number; simplify?: number; pathPrecision?: number; maxColors?: number; palette?: string[]; adaptive?: boolean; threshold?: number; optimize?: number; }; page?: number; pages?: string; multiPageOutput?: components[\"schemas\"][\"MultiPageOutput\"]; pageCount?: number; password?: string; confirmEditRights?: boolean; passwords?: (string | null)[]; orientation?: components[\"schemas\"][\"Orientation\"]; preserveTables?: boolean; language?: string; ocrEnabled?: boolean; ocrLanguage?: string; ocrMode?: components[\"schemas\"][\"OcrMode\"]; ocrDetectOrientation?: boolean; ocrDeskew?: boolean; ocrEngineMarkup?: components[\"schemas\"][\"OcrEngineMarkup\"]; ocrDensityThreshold?: number; clientEdgeMode?: boolean; margin?: components[\"schemas\"][\"Margin\"]; validateMagicBytes?: boolean; delimiter?: string; encoding?: string; bom?: boolean; escapeFormulas?: boolean; hasHeaders?: boolean; sheetMode?: components[\"schemas\"][\"SheetMode\"]; sheetIndex?: number; range?: components[\"schemas\"][\"Range\"]; lineEnding?: components[\"schemas\"][\"LineEnding\"]; recalculate?: boolean; compressionLevel?: number; archiveCoder?: components[\"schemas\"][\"ArchiveCoder\"]; splitVolumeBytes?: number; zstdDict?: boolean | (\"data\" | \"office\"); useNative7z?: boolean; solid?: boolean; collisionPolicy?: components[\"schemas\"][\"CollisionPolicy\"]; entries?: string[]; skipLinks?: boolean; repair?: boolean; requireResources?: boolean; audioBitrate?: string; audioChannels?: components[\"schemas\"][\"AudioChannels\"]; audioSampleRate?: components[\"schemas\"][\"AudioSampleRate\"]; audioVolume?: number; audio?: { codec?: components[\"schemas\"][\"CodecOfAudio\"]; bitrateK?: number; channels?: components[\"schemas\"][\"ChannelsOfAudio\"]; sampleRate?: number; volume?: number; downmix?: components[\"schemas\"][\"DownmixOfAudio\"]; loudness?: { preset?: components[\"schemas\"][\"PresetOfLoudnessOfAudio\"]; integrated?: number; truePeak?: number; lra?: number; }; resampler?: components[\"schemas\"][\"ResamplerOfAudio\"]; dither?: components[\"schemas\"][\"DitherOfAudio\"]; track?: number | \"all\"; }; video?: { codec?: components[\"schemas\"][\"CodecOfVideo\"]; profile?: string; level?: string; rateControl?: { mode: \"crf\"; crf: number; maxBitrateK?: number; } | { mode: \"vbr\"; bitrateK: number; maxrateK?: number; bufsizeK?: number; twoPass?: boolean; } | { mode: \"cbr\"; bitrateK: number; }; preset?: string; fps?: number; crop?: { w: number; h: number; x: number; y: number; }; rotate?: components[\"schemas\"][\"RotateOfVideo\"]; deinterlace?: boolean; scale?: { width?: number; height?: number; fit?: components[\"schemas\"][\"FitOfScaleOfVideo\"]; }; }; trim?: { start?: string | number; end?: string | number; }; subtitles?: { mode: components[\"schemas\"][\"ModeOfSubtitles\"]; streamIndex?: number; format?: components[\"schemas\"][\"FormatOfSubtitles\"]; }; thumbnail?: { at?: string[]; format?: components[\"schemas\"][\"FormatOfThumbnail\"]; width?: number; height?: number; fit?: components[\"schemas\"][\"FitOfThumbnail\"]; page?: number; accurate?: boolean; }; packaging?: { format: components[\"schemas\"][\"FormatOfPackaging\"]; segmentSeconds?: number; segmentType?: components[\"schemas\"][\"SegmentTypeOfPackaging\"]; ladder?: { height: number; bitrateK: number; fps?: number; audioBitrateK?: number; }[]; masterPlaylistName?: string; audioCodec?: components[\"schemas\"][\"AudioCodecOfPackaging\"]; videoCodec?: components[\"schemas\"][\"VideoCodecOfPackaging\"]; } & (unknown & unknown); videoResolution?: components[\"schemas\"][\"VideoResolution\"]; videoFps?: components[\"schemas\"][\"VideoFps\"]; videoCodec?: components[\"schemas\"][\"VideoCodec\"]; videoBitrate?: number; duration?: number; engine?: string; engineVersion?: string; useFfmpeg?: boolean; fastStart?: boolean; aspectRatio?: string | { ratio: string; mode?: \"dar\" | \"pad\" | \"crop\"; }; disableHwaccel?: boolean; pdfStandard?: components[\"schemas\"][\"PdfStandard\"]; pdfVersion?: string; libreOfficeFilter?: components[\"schemas\"][\"LibreOfficeFilter\"]; losslessImageCompression?: boolean; imageDpi?: number; jpegQuality?: number; watermark?: { type?: components[\"schemas\"][\"TypeOfWatermark\"]; text?: string; fontSize?: number; fontColor?: string; fontFamily?: string; image?: string; imageType?: components[\"schemas\"][\"ImageTypeOfWatermark\"]; opacity?: number; rotation?: number; position?: components[\"schemas\"][\"PositionOfWatermark\"]; pages?: string; layer?: components[\"schemas\"][\"LayerOfWatermark\"]; scale?: number; }; protect?: { userPassword?: string; ownerPassword?: string; keyLength?: components[\"schemas\"][\"KeyLengthOfProtect\"]; permissions?: { print?: components[\"schemas\"][\"PrintOfPermissionsOfProtect\"]; modify?: components[\"schemas\"][\"ModifyOfPermissionsOfProtect\"]; extract?: boolean; annotate?: boolean; }; }; sign?: { p12Base64?: string; certificatePem?: string; privateKeyPem?: string; passphrase?: string; subFilter?: components[\"schemas\"][\"SubFilterOfSign\"]; digestAlgorithm?: components[\"schemas\"][\"DigestAlgorithmOfSign\"]; reason?: string; location?: string; contactInfo?: string; name?: string; visible?: { page?: number; x?: number; y?: number; width?: number; height?: number; text?: string; fontSize?: number; borderColor?: string; backgroundColor?: string; }; }; redact?: { regions?: { page: number; x: number; y: number; width: number; height: number; }[]; patterns?: string[]; caseSensitive?: boolean; preset?: components[\"schemas\"][\"PresetOfRedact\"]; pages?: string; color?: string; overlayText?: string; mode?: components[\"schemas\"][\"ModeOfRedact\"]; stripMetadata?: boolean; dpi?: number; }; capture?: { viewport?: { width?: number; height?: number; }; fullPage?: boolean; waitUntil?: components[\"schemas\"][\"WaitUntilOfCapture\"]; delayMs?: number; quality?: number; userAgent?: string; timeoutMs?: number; cookies?: { name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: \"Strict\" | \"Lax\" | \"None\"; }[]; headers?: { [key: string]: string; }; cssMediaType?: components[\"schemas\"][\"CssMediaTypeOfCapture\"]; waitForElement?: string; closeCookieBanners?: boolean; addCss?: string; pdf?: { paper?: components[\"schemas\"][\"PaperOfPdfOfCapture\"]; width?: number; height?: number; landscape?: boolean; margin?: number; marginTop?: number; marginRight?: number; marginBottom?: number; marginLeft?: number; printBackground?: boolean; scale?: number; displayHeaderFooter?: boolean; headerTemplate?: string; footerTemplate?: string; pageRanges?: string; }; }; metadata?: { set: { [key: string]: string | number | null | string[]; }; }; pdfa?: { conformance?: components[\"schemas\"][\"ConformanceOfPdfa\"]; recalculate?: boolean; }; split?: { ranges?: string; everyNPages?: number; }; rotate?: { rotation?: components[\"schemas\"][\"RotationOfRotate\"]; pages?: string; rotations?: { rotation: 90 | 180 | 270; pages?: string; }[]; }; reorder?: { order: string; }; optimize?: { profile?: components[\"schemas\"][\"ProfileOfOptimize\"]; flatten_signatures?: boolean; }; }; PipelineTask: { name?: string; operation: \"convert\" | \"ocr\" | \"optimize\" | \"thumbnail\" | \"media.thumbnail\" | \"archive\" | \"archive/create\" | \"archive.create\" | \"metadata\" | \"export/url\"; targetFormat?: string; options?: components[\"schemas\"][\"ConversionOptions\"]; credentialRef?: string; remotePath?: string; url?: string; }; NamedTask: { operation: \"import/url\" | \"import/upload\" | \"import/base64\" | \"import/raw\" | \"archive/create\" | \"archive/extract\" | \"import/s3\" | \"import/gcs\" | \"import/azure-blob\" | \"import/sftp\" | \"import/webdav\" | \"import/swift\" | \"export/s3\" | \"export/gcs\" | \"export/azure-blob\" | \"export/sftp\" | \"export/webdav\" | \"export/swift\" | \"metadata/write\" | \"capture/website\" | \"convert\" | \"ocr\" | \"optimize\" | \"thumbnail\" | \"media.package\" | \"watermark\" | \"pdf.watermark\" | \"pdf.protect\" | \"pdf.unlock\" | \"pdf.split-pages\" | \"pdf.extract-pages\" | \"pdf.delete-pages\" | \"pdf.reorder-pages\" | \"pdf.rotate-pages\" | \"pdf.sign\" | \"pdf.redact\" | \"merge\" | \"metadata\" | \"export/url\"; input?: string | string[]; output_format?: string; options?: components[\"schemas\"][\"ConversionOptions\"]; url?: string; headers?: { [key: string]: string; }; method?: \"PUT\" | \"POST\"; upload_id?: string; storage_key?: string; file?: string; entries?: string[]; credential_ref?: string; credentials?: Record<string, never>; key?: string; prefix?: string; path?: string; directory?: string; max_objects?: number; filename?: string; input_format?: string; depends_on?: string | string[]; inline?: boolean; archive_multiple_files?: boolean; }; TaskReport: { operation: \"import/url\" | \"import/upload\" | \"import/base64\" | \"import/raw\" | \"archive/create\" | \"archive/extract\" | \"import/s3\" | \"import/gcs\" | \"import/azure-blob\" | \"import/sftp\" | \"import/webdav\" | \"import/swift\" | \"export/s3\" | \"export/gcs\" | \"export/azure-blob\" | \"export/sftp\" | \"export/webdav\" | \"export/swift\" | \"metadata/write\" | \"capture/website\" | \"convert\" | \"ocr\" | \"optimize\" | \"thumbnail\" | \"media.package\" | \"watermark\" | \"pdf.watermark\" | \"pdf.protect\" | \"pdf.unlock\" | \"pdf.split-pages\" | \"pdf.extract-pages\" | \"pdf.delete-pages\" | \"pdf.reorder-pages\" | \"pdf.rotate-pages\" | \"pdf.sign\" | \"pdf.redact\" | \"merge\" | \"metadata\" | \"export/url\"; status: \"waiting\" | \"active\" | \"completed\" | \"failed\" | \"cancelled\"; input?: string[]; engine?: string; engineVersion?: string; warnings?: string[]; startedAt?: number; finishedAt?: number; result?: { files: { filename: string; downloadUrl?: string; destination?: string; }[]; fileCount: number; }; error?: { code: string; message: string; task?: string; }; }; GraphNodeReport: { status: \"pending\" | \"waiting\" | \"active\" | \"completed\" | \"failed\" | \"cancelled\" | \"skipped\"; outputs: string[]; error?: string; engine?: string; engineVersion?: string; warnings?: string[]; }; JobGraph: { failurePolicy?: \"fail_fast\" | \"continue\"; nodes: { [key: string]: { op: \"import.upload\" | \"import.url\" | \"import.base64\" | \"import.raw\" | \"import.s3\" | \"import.gcs\" | \"import.azure-blob\" | \"import.sftp\" | \"import.webdav\" | \"import.swift\" | \"convert\" | \"ocr\" | \"optimize\" | \"thumbnail\" | \"media.package\" | \"watermark\" | \"pdf.watermark\" | \"pdf.protect\" | \"pdf.unlock\" | \"pdf.split-pages\" | \"pdf.extract-pages\" | \"pdf.delete-pages\" | \"pdf.reorder-pages\" | \"pdf.rotate-pages\" | \"pdf.sign\" | \"pdf.redact\" | \"merge\" | \"metadata\" | \"metadata.write\" | \"capture.website\" | \"archive.create\" | \"archive.extract\" | \"export.url\" | \"export.s3\" | \"export.gcs\" | \"export.azure-blob\" | \"export.sftp\" | \"export.webdav\" | \"export.swift\" | \"export.internal\"; input?: string | string[]; storageKey?: string; file?: string; url?: string; headers?: { [key: string]: string; }; method?: \"PUT\" | \"POST\"; credentialRef?: string; credentials?: { bucket?: string; accessKeyId?: string; secretAccessKey?: string; sessionToken?: string; region?: string; endpoint?: string; forcePathStyle?: boolean; projectId?: string; clientEmail?: string; privateKey?: string; serviceAccountKeyJson?: string; storageAccount?: string; containerName?: string; accountKey?: string; sasToken?: string; connectionString?: string; customEndpoint?: string; host?: string; port?: number; username?: string; password?: string; passphrase?: string; hostKey?: string; basePath?: string; url?: string; container?: string; storageUrl?: string; authToken?: string; authUrl?: string; projectName?: string; projectDomainName?: string; userDomainName?: string; prefix?: string; }; key?: string; prefix?: string; path?: string; directory?: string; maxObjects?: number; targetFormat?: string; options?: components[\"schemas\"][\"ConversionOptions\"]; entries?: string[]; filename?: string; inputFormat?: string; dependsOn?: string | string[]; inline?: boolean; archiveMultipleFiles?: boolean; }; }; }; JobCreateRequest: { filename?: string; originalFilename?: string; targetFormat?: string; presetId?: string; sourceFormat?: string; input?: { [key: string]: unknown; }; export?: { [key: string]: unknown; }; sourceUrl?: string; storageKey?: string; uploadId?: string; inputBufferBase64?: string; fileSize?: number; options?: components[\"schemas\"][\"ConversionOptions\"]; tasks?: components[\"schemas\"][\"PipelineTask\"][] | { [key: string]: components[\"schemas\"][\"NamedTask\"]; }; graph?: components[\"schemas\"][\"JobGraph\"]; webhookUrl?: string; webhookSecret?: string; tag?: string; }; JobResource: { success?: boolean; jobId?: string; status?: \"waiting\" | \"active\" | \"running\" | \"completed\" | \"failed\" | \"delayed\" | \"cancelled\"; progress?: number; sourceFormat?: string; targetFormat?: string; originalFilename?: string; tag?: string; fileSize?: number; createdAt?: number; processedOn?: number; finishedOn?: number; attemptsMade?: number; failedReason?: string; failedCode?: string; failedStatus?: number; retention?: { state: \"available\" | \"deleted\"; deleteAt?: number; deliveredAt?: number; reason?: \"delivered\" | \"expired\" | \"capacity\"; }; engine?: string; engineVersion?: string; engineUsed?: string; fallbackReason?: string; droppedStreams?: { index?: number; kind: \"video\" | \"audio\" | \"subtitle\" | \"attachment\" | \"data\" | \"attached_picture\" | \"chapters\"; codec?: string; language?: string; title?: string; reason: \"container_unsupported\" | \"stream_type_unsupported\" | \"additional_video_track\" | \"undecodable\"; }[]; warnings?: string[]; result?: { downloadUrl?: string; filename?: string; mimeType?: string; size?: number; durationMs?: number; engine?: string; engineVersion?: string; engineUsed?: string; fallbackReason?: string; droppedStreams?: { index?: number; kind: \"video\" | \"audio\" | \"subtitle\" | \"attachment\" | \"data\" | \"attached_picture\" | \"chapters\"; codec?: string; language?: string; title?: string; reason: \"container_unsupported\" | \"stream_type_unsupported\" | \"additional_video_track\" | \"undecodable\"; }[]; warnings?: string[]; sourceFrameCount?: number; frameUsed?: number; }; tasks?: components[\"schemas\"][\"PipelineTask\"][] | { [key: string]: components[\"schemas\"][\"TaskReport\"]; }; failedTask?: string; nodes?: { [key: string]: components[\"schemas\"][\"GraphNodeReport\"]; }; logs?: string[]; }; IdempotencyKeyHeader: string; JobDetails: { success?: boolean; jobId?: string; status?: \"waiting\" | \"active\" | \"running\" | \"completed\" | \"failed\" | \"delayed\" | \"cancelled\"; progress?: number; sourceFormat?: string; targetFormat?: string; originalFilename?: string; tag?: string; fileSize?: number; createdAt?: number; processedOn?: number; finishedOn?: number; attemptsMade?: number; failedReason?: string; failedCode?: string; failedStatus?: number; retention?: { state: \"available\" | \"deleted\"; deleteAt?: number; deliveredAt?: number; reason?: \"delivered\" | \"expired\" | \"capacity\"; }; engine?: string; engineVersion?: string; engineUsed?: string; fallbackReason?: string; droppedStreams?: { index?: number; kind: \"video\" | \"audio\" | \"subtitle\" | \"attachment\" | \"data\" | \"attached_picture\" | \"chapters\"; codec?: string; language?: string; title?: string; reason: \"container_unsupported\" | \"stream_type_unsupported\" | \"additional_video_track\" | \"undecodable\"; }[]; warnings?: string[]; result?: { downloadUrl?: string; filename?: string; mimeType?: string; size?: number; durationMs?: number; engine?: string; engineVersion?: string; engineUsed?: string; fallbackReason?: string; droppedStreams?: { index?: number; kind: \"video\" | \"audio\" | \"subtitle\" | \"attachment\" | \"data\" | \"attached_picture\" | \"chapters\"; codec?: string; language?: string; title?: string; reason: \"container_unsupported\" | \"stream_type_unsupported\" | \"additional_video_track\" | \"undecodable\"; }[]; warnings?: string[]; sourceFrameCount?: number; frameUsed?: number; }; tasks?: components[\"schemas\"][\"PipelineTask\"][] | { [key: string]: components[\"schemas\"][\"TaskReport\"]; }; failedTask?: string; nodes?: { [key: string]: components[\"schemas\"][\"GraphNodeReport\"]; }; logs?: string[]; }; ConversionResponse: { success?: boolean; fileId?: string; fileName?: string; sourceFormat?: string; targetFormat?: string; mimeType?: string; size?: number; durationMs?: number; dataUri?: string; downloadUrl?: string; expiresAt?: number; engine?: string; engineVersion?: string; engineUsed?: string; fallbackReason?: string; droppedStreams?: { index?: number; kind: \"video\" | \"audio\" | \"subtitle\" | \"attachment\" | \"data\" | \"attached_picture\" | \"chapters\"; codec?: string; language?: string; title?: string; reason: \"container_unsupported\" | \"stream_type_unsupported\" | \"additional_video_track\" | \"undecodable\"; }[]; warnings?: string[]; sourceFrameCount?: number; frameUsed?: number; }; JobSummary: { jobId?: string; status?: \"waiting\" | \"active\" | \"completed\" | \"failed\" | \"delayed\" | \"cancelled\"; progress?: number; sourceFormat?: string; targetFormat?: string; originalFilename?: string; tag?: string; fileSize?: number; createdAt?: number; processedOn?: number; finishedOn?: number; failedReason?: string; failedCode?: string; failedStatus?: number; tasks?: { [key: string]: components[\"schemas\"][\"TaskReport\"]; }; failedTask?: string; }; ApiKey: { id?: string; userId?: string; name?: string; prefix?: string; createdAt?: number; lastUsedAt?: number; expiresAt?: number; status?: \"active\"; allowedIps?: string[]; webhookUrl?: string; hasWebhookSecret?: boolean; scopes?: (\"convert:read\" | \"convert:write\" | \"storage:download\" | \"*\")[]; acceptedTermsVersion?: string; sandbox?: boolean; }; WebhookDlqEntry: { id?: string; originalDeliveryId?: string; targetUrl?: string; event?: string; payload?: Record<string, never>; failedAt?: number; finalStatusCode?: number; errorMessage?: string; retryCount?: number; status?: \"failed\" | \"replayed\"; replayedAt?: number; ownerUserId?: string; ownerKeyId?: string; }; QuotaUsage: { tier?: \"free\" | \"paid\"; period?: \"day\" | \"month\"; dailyLimit?: number; usedToday?: number; remaining?: number; packageCredits?: number; promoCredits?: number; promoExpiresAt?: number; resetAt?: number; }; WebhookSecretRotateRequest: { endpointId?: string; apiKeyId?: string; graceSeconds?: number; }; WebhookSecretRotateResponse: { success: true; secret: string; expiresAt: number; graceSeconds: number; previousExpiresAt?: number; }; WebhookSubscription: { id: string; userId: string; url: string; events: string[]; paused: boolean; hasSecret: boolean; createdAt: number; updatedAt: number; }; WebhookSubscriptionCreateRequest: { url: string; events?: string[]; paused?: boolean; secret?: string; }; WebhookSubscriptionUpdateRequest: { url?: string; events?: string[]; paused?: boolean; enabled?: boolean; active?: boolean; }; WebhookTestResponse: { success: boolean; delivered: boolean; webhookId: string; deliveryId: string; url: string; event: \"webhook.test\"; statusCode?: number; attempts: number; durationMs: number; error?: string; }; WebhookDeliveryLogEntry: { id: string; deliveryId: string; subscriptionId?: string; ownerUserId: string; url: string; event: string; success: boolean; statusCode?: number; attempts: number; durationMs: number; errorMessage?: string; createdAt: number; }; OcrLanguageEntry: { code: string; traineddata: string; name: string; script: string; direction: \"ltr\" | \"rtl\" | \"ttb\"; installed: boolean; }; OcrLanguagesResponse: { success: true; languages: components[\"schemas\"][\"OcrLanguageEntry\"][]; maxLanguagesPerRequest: number; }; ArchiveInspectResponse: { format: string; totalEntries: number; totalUncompressedBytes: number; totalCompressedBytes: number; isEncrypted: boolean; extractable: boolean; unextractableReasons: string[]; entries: { name: string; uncompressedSize: number; compressedSize?: number; isEncrypted: boolean; isDirectory: boolean; modifiedAt?: string; crc32?: string; kind?: \"symlink\" | \"hardlink\" | \"special\"; unsafePath?: boolean; duplicate?: boolean; }[]; }; EngineVersion: { version: string; default: boolean; latest: boolean; }; Engine: { id: \"easyconvert\" | \"libreoffice\" | \"ffmpeg\" | \"poppler\" | \"7zip\" | \"ghostscript\" | \"ghostxps\" | \"djvulibre\" | \"calibre\" | \"pandoc\" | \"librsvg\" | \"libraw\"; name: string; installed: boolean; version?: string; versions: components[\"schemas\"][\"EngineVersion\"][]; }; ConversionOptionSchema: { type: \"object\"; description: string; additionalProperties?: boolean; properties: { [key: string]: unknown; }; } & { [key: string]: unknown; }; PairEngine: { id: \"easyconvert\" | \"libreoffice\" | \"ffmpeg\" | \"poppler\" | \"7zip\" | \"ghostscript\" | \"ghostxps\" | \"djvulibre\" | \"calibre\" | \"pandoc\" | \"librsvg\" | \"libraw\"; name: string; version?: string; versions: components[\"schemas\"][\"EngineVersion\"][]; default: boolean; available: boolean; optionsSchema: components[\"schemas\"][\"ConversionOptionSchema\"]; }; PairEngines: { source: string; target: string; optionsSchema: components[\"schemas\"][\"ConversionOptionSchema\"]; engines: components[\"schemas\"][\"PairEngine\"][]; }; FormatsResponse: { success: true; count: number; categories: { id: string; label: string; count: number; }[]; formats: Record<string, never>[]; engines: components[\"schemas\"][\"Engine\"][]; capture: { website: { enabled: boolean; formats: string[]; }; }; pairs?: components[\"schemas\"][\"PairEngines\"][]; }; PdfWatermarkOptions: { type?: \"text\" | \"image\"; text?: string; fontSize?: number; fontColor?: string; fontFamily?: string; image?: string; imageType?: \"png\" | \"jpeg\"; opacity?: number; rotation?: number; position?: \"tile\" | \"top-left\" | \"top-center\" | \"top-right\" | \"center-left\" | \"center\" | \"center-right\" | \"bottom-left\" | \"bottom-center\" | \"bottom-right\"; pages?: string; layer?: \"over\" | \"under\"; scale?: number; }; PdfProtectOptions: { userPassword?: string; ownerPassword?: string; keyLength?: 128 | 256; permissions?: { print?: \"none\" | \"low\" | \"full\"; modify?: \"none\" | \"assembly\" | \"annotate\" | \"form\" | \"all\"; extract?: boolean; annotate?: boolean; }; }; PdfSignOptions: { p12Base64?: string; certificatePem?: string; privateKeyPem?: string; passphrase?: string; subFilter?: \"adbe.pkcs7.detached\" | \"ETSI.CAdES.detached\"; digestAlgorithm?: \"sha256\" | \"sha384\" | \"sha512\"; reason?: string; location?: string; contactInfo?: string; name?: string; visible?: { page?: number; x?: number; y?: number; width?: number; height?: number; text?: string; fontSize?: number; borderColor?: string; backgroundColor?: string; }; }; PdfRedactOptions: { regions?: { page: number; x: number; y: number; width: number; height: number; }[]; patterns?: string[]; caseSensitive?: boolean; preset?: \"pii\" | \"strict\"; pages?: string; color?: string; overlayText?: string; mode?: \"auto\" | \"stream\" | \"rasterize\"; stripMetadata?: boolean; dpi?: number; }; PdfAOptions: { conformance?: \"pdfa-1b\" | \"pdfa-2b\" | \"pdfa-3b\"; recalculate?: boolean; }; PdfSplitOptions: { ranges?: string; everyNPages?: number; }; PdfRotateOptions: { rotation?: 90 | 180 | 270; pages?: string; rotations?: { rotation: 90 | 180 | 270; pages?: string; }[]; }; PdfReorderOptions: { order: string; }; PdfOptimizeOptions: { profile?: \"web\" | \"print\" | \"archive\" | \"max\"; flatten_signatures?: boolean; }; Preset: { id: string; userId: string; name: string; description?: string; kind: \"convert\" | \"tasks\"; sourceFormat?: string; targetFormat?: string; options?: components[\"schemas\"][\"ConversionOptions\"]; tasks?: { [key: string]: components[\"schemas\"][\"NamedTask\"]; }; createdAt: number; updatedAt: number; }; PresetCreateRequest: { name: string; description?: string; kind: \"convert\" | \"tasks\"; sourceFormat?: string; targetFormat?: string; options?: components[\"schemas\"][\"ConversionOptions\"]; tasks?: { [key: string]: components[\"schemas\"][\"NamedTask\"]; }; }; PresetUpdateRequest: { name?: string; description?: string | null; kind?: \"convert\" | \"tasks\"; sourceFormat?: string | null; targetFormat?: string | null; options?: components[\"schemas\"][\"ConversionOptions\"] | null; tasks?: { [key: string]: components[\"schemas\"][\"NamedTask\"]; } | null; }; WatchedSourceConfig: { credentialId: string; prefix: string; includeExtensions?: string[]; excludePrefix?: string; }; WatchedDestinationConfig: { credentialId: string; prefix: string; }; WatchedSourceAction: { presetId?: string; targetFormat?: string; options?: components[\"schemas\"][\"ConversionOptions\"]; }; WatchedSource: { id: string; userId: string; name: string; enabled: boolean; seedExisting: boolean; source: components[\"schemas\"][\"WatchedSourceConfig\"]; action: components[\"schemas\"][\"WatchedSourceAction\"]; destination: components[\"schemas\"][\"WatchedDestinationConfig\"]; pollIntervalSeconds: number; webhookUrl?: string; hasWebhookSecret: boolean; seeded: boolean; lastPolledAt?: number; lastTriggeredAt?: number; lastError?: string; consecutiveFailures: number; createdAt: number; updatedAt: number; }; WatchedSourceCreateRequest: { name: string; enabled?: boolean; seedExisting?: boolean; source: components[\"schemas\"][\"WatchedSourceConfig\"]; action: components[\"schemas\"][\"WatchedSourceAction\"]; destination: components[\"schemas\"][\"WatchedDestinationConfig\"]; pollIntervalSeconds?: number; webhookUrl?: string; webhookSecret?: string; }; WatchedSourceUpdateRequest: { name?: string; enabled?: boolean; seedExisting?: boolean; source?: components[\"schemas\"][\"WatchedSourceConfig\"]; action?: components[\"schemas\"][\"WatchedSourceAction\"]; destination?: components[\"schemas\"][\"WatchedDestinationConfig\"]; pollIntervalSeconds?: number; webhookUrl?: string | null; webhookSecret?: string | null; }; WatchedSourcePollResult: { success: true; polled: true; seeded: boolean; discovered: number; triggeredJobIds: string[]; skipped: number; lastError?: string; }; SignedUrlBase: { id: string; userId: string; name: string; allowedOperations?: string[]; maxCacheTtlSeconds: number; createdAt: number; }; SignedUrlCreateRequest: { name: string; allowedOperations?: string[]; maxCacheTtlSeconds?: number; }; SandboxHashEntry: { hash: string; algorithm: \"md5\" | \"sha256\"; label?: string; createdAt: number; }; SandboxHashCreateRequest: { hash: string; label?: string; }; Fit: \"cover\" | \"contain\" | \"fill\" | \"inside\" | \"outside\"; Kernel: \"lanczos3\" | \"lanczos2\" | \"mitchell\" | \"cubic\" | \"nearest\" | \"mks2021\"; DemosaicMethod: \"amaze\" | \"rcd\" | \"ahd\"; TargetColorSpace: \"sRGB\" | \"display-p3\" | \"rec2020\" | \"linear\"; OutputDepth: 8 | 16 | 32; TiffCompression: \"deflate\" | \"lzw\" | \"none\" | \"jpeg\"; ToneMap: \"none\" | \"clip\" | \"bt2390\"; OutputUnit: \"mm\" | \"cm\" | \"m\" | \"in\"; AutocadVersion: \"25\" | \"26\" | \"9\" | \"10\" | \"11\" | \"12\" | \"13\" | \"14\" | \"2000\" | \"2004\" | \"2007\" | \"2010\"; PresetOfVectorize: \"bw\" | \"poster\" | \"photo\"; ClusteringOfVectorize: \"color-cluster\" | \"bw\" | \"watershed\"; HierarchicalOfVectorize: \"stacked\" | \"cutout\"; ModeOfVectorize: \"spline\" | \"polygon\" | \"pixel\"; MultiPageOutput: \"zip\" | \"first\"; Orientation: \"portrait\" | \"landscape\"; OcrMode: \"skip_text\" | \"skip-text\" | \"force\" | \"redo\"; OcrEngineMarkup: \"hocr\" | \"alto\"; Margin: \"normal\" | \"narrow\" | \"wide\"; SheetMode: \"merged\" | \"split\" | \"index\"; Range: \"used\" | \"printArea\"; LineEnding: \"lf\" | \"crlf\"; ArchiveCoder: \"lzma\" | \"lzma2\" | \"deflate\" | \"copy\"; CollisionPolicy: \"rename\" | \"error\" | \"overwrite\"; AudioChannels: \"mono\" | \"stereo\" | \"5.1\" | \"7.1\"; AudioSampleRate: 16000 | 22050 | 32000 | 44100 | 48000; CodecOfAudio: \"aac\" | \"mp3\" | \"opus\" | \"flac\" | \"vorbis\" | \"pcm_s16le\"; ChannelsOfAudio: 1 | 2 | 6 | 8; DownmixOfAudio: \"itu-r-bs775\"; PresetOfLoudnessOfAudio: \"ebu-r128\" | \"streaming\" | \"podcast\"; ResamplerOfAudio: \"soxr\" | \"swr\"; DitherOfAudio: \"none\" | \"rectangular\" | \"triangular\" | \"triangular_hp\"; CodecOfVideo: \"h264\" | \"hevc\" | \"vp9\" | \"av1\" | \"prores\"; RotateOfVideo: 0 | 90 | 180 | 270; FitOfScaleOfVideo: \"contain\" | \"cover\" | \"stretch\"; ModeOfSubtitles: \"burn\" | \"soft\" | \"extract\"; FormatOfSubtitles: \"srt\" | \"vtt\" | \"ass\"; FormatOfThumbnail: \"jpg\" | \"png\"; FitOfThumbnail: \"cover\" | \"contain\" | \"fill\" | \"inside\" | \"outside\"; FormatOfPackaging: \"hls\" | \"dash\"; SegmentTypeOfPackaging: \"ts\" | \"fmp4\"; AudioCodecOfPackaging: \"aac\" | \"opus\"; VideoCodecOfPackaging: \"h264\" | \"hevc\" | \"vp9\" | \"av1\"; VideoResolution: \"original\" | \"4k\" | \"1080p\" | \"720p\" | \"480p\" | \"360p\"; VideoFps: 24 | 30 | 60; VideoCodec: \"h264\" | \"hevc\" | \"vp9\" | \"av1\"; PdfStandard: \"pdfa\" | \"pdfa-1b\" | \"pdfa-2b\" | \"pdfa-3b\"; LibreOfficeFilter: \"writer_pdf_Export\" | \"calc_pdf_Export\" | \"impress_pdf_Export\" | \"draw_pdf_Export\" | \"MS Word 2007 XML\" | \"Office Open XML Text\" | \"MS Word 97\" | \"writer8\" | \"Rich Text Format\" | \"Text\" | \"Text (encoded)\" | \"Text (encoded):UTF8,LF,,,false\" | \"HTML (StarWriter)\" | \"XHTML Writer File\" | \"HTML (StarCalc)\" | \"XHTML Calc File\" | \"impress_html_Export\" | \"draw_html_Export\" | \"Calc MS Excel 2007 XML\" | \"MS Excel 97\" | \"calc8\" | \"Text - txt - csv (StarCalc)\" | \"Impress MS PowerPoint 2007 XML\" | \"MS PowerPoint 97\" | \"impress8\" | \"draw8\" | \"draw8_template\"; TypeOfWatermark: \"text\" | \"image\"; ImageTypeOfWatermark: \"png\" | \"jpeg\"; PositionOfWatermark: \"tile\" | \"top-left\" | \"top-center\" | \"top-right\" | \"center-left\" | \"center\" | \"center-right\" | \"bottom-left\" | \"bottom-center\" | \"bottom-right\"; LayerOfWatermark: \"over\" | \"under\"; KeyLengthOfProtect: 128 | 256; PrintOfPermissionsOfProtect: \"none\" | \"low\" | \"full\"; ModifyOfPermissionsOfProtect: \"none\" | \"assembly\" | \"annotate\" | \"form\" | \"all\"; SubFilterOfSign: \"adbe.pkcs7.detached\" | \"ETSI.CAdES.detached\"; DigestAlgorithmOfSign: \"sha256\" | \"sha384\" | \"sha512\"; PresetOfRedact: \"pii\" | \"strict\"; ModeOfRedact: \"auto\" | \"stream\" | \"rasterize\"; WaitUntilOfCapture: \"load\" | \"idle\"; CssMediaTypeOfCapture: \"screen\" | \"print\"; PaperOfPdfOfCapture: \"A3\" | \"A4\" | \"A5\" | \"Letter\" | \"Legal\" | \"Tabloid\"; ConformanceOfPdfa: \"pdfa-1b\" | \"pdfa-2b\" | \"pdfa-3b\"; RotationOfRotate: 90 | 180 | 270; ProfileOfOptimize: \"web\" | \"print\" | \"archive\" | \"max\"; }"
+        },
+        "SignedUrlBase": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ id: string; userId: string; name: string; allowedOperations?: string[]; maxCacheTtlSeconds: number; createdAt: number; }"
+        },
+        "SignedUrlCreateRequest": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ name: string; allowedOperations?: string[]; maxCacheTtlSeconds?: number; }"
+        },
+        "StorageCredentialSummary": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "StorageCredentialSummary"
+        },
+        "UploadParams": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface UploadParams",
+          "members": {
+            "file": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "Blob"
+            },
+            "filename": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "idempotencyKey": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "options": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "{ quality?: number; optimizePng?: boolean; width?: number; height?: number; fit?: components[\"schemas\"][\"Fit\"]; kernel?: components[\"schemas\"][\"Kernel\"]; stripMetadata?: boolean; background?: string; dpi?: number; layout?: boolean; colorDepth?: number; colors?: number; palette?: boolean; dither?: boolean; quantizer?: string; ditherMethod?: string; useWebGpu?: boolean; gpuAcceleration?: boolean; falseColorSuppression?: boolean | number; allowEmbeddedPreview?: boolean; demosaicMethod?: components[\"schemas\"][\"DemosaicMethod\"]; kelvin?: number; tint?: number; highlightReconstruction?: boolean | (\"clip\" | \"blend\" | \"reconstruct\"); targetColorSpace?: components[\"schemas\"][\"TargetColorSpace\"]; outputDepth?: components[\"schemas\"][\"OutputDepth\"]; gainMap?: boolean; tiffCompression?: components[\"schemas\"][\"TiffCompression\"]; toneMap?: components[\"schemas\"][\"ToneMap\"]; outputUnit?: components[\"schemas\"][\"OutputUnit\"]; autocadVersion?: components[\"schemas\"][\"AutocadVersion\"]; allLayouts?: boolean; vectorize?: { preset?: components[\"schemas\"][\"PresetOfVectorize\"]; clustering?: components[\"schemas\"][\"ClusteringOfVectorize\"]; hierarchical?: components[\"schemas\"][\"HierarchicalOfVectorize\"]; mode?: components[\"schemas\"][\"ModeOfVectorize\"]; filterSpeckle?: number; colorPrecision?: number; gradientStep?: number; watershedDetail?: number; simplify?: number; pathPrecision?: number; maxColors?: number; palette?: string[]; adaptive?: boolean; threshold?: number; optimize?: number; }; page?: number; pages?: string; multiPageOutput?: components[\"schemas\"][\"MultiPageOutput\"]; pageCount?: number; password?: string; confirmEditRights?: boolean; passwords?: (string | null)[]; orientation?: components[\"schemas\"][\"Orientation\"]; preserveTables?: boolean; language?: string; ocrEnabled?: boolean; ocrLanguage?: string; ocrMode?: components[\"schemas\"][\"OcrMode\"]; ocrDetectOrientation?: boolean; ocrDeskew?: boolean; ocrEngineMarkup?: components[\"schemas\"][\"OcrEngineMarkup\"]; ocrDensityThreshold?: number; clientEdgeMode?: boolean; margin?: components[\"schemas\"][\"Margin\"]; validateMagicBytes?: boolean; delimiter?: string; encoding?: string; bom?: boolean; escapeFormulas?: boolean; hasHeaders?: boolean; sheetMode?: components[\"schemas\"][\"SheetMode\"]; sheetIndex?: number; range?: components[\"schemas\"][\"Range\"]; lineEnding?: components[\"schemas\"][\"LineEnding\"]; recalculate?: boolean; compressionLevel?: number; archiveCoder?: components[\"schemas\"][\"ArchiveCoder\"]; splitVolumeBytes?: number; zstdDict?: boolean | (\"data\" | \"office\"); useNative7z?: boolean; solid?: boolean; collisionPolicy?: components[\"schemas\"][\"CollisionPolicy\"]; entries?: string[]; skipLinks?: boolean; repair?: boolean; requireResources?: boolean; audioBitrate?: string; audioChannels?: components[\"schemas\"][\"AudioChannels\"]; audioSampleRate?: components[\"schemas\"][\"AudioSampleRate\"]; audioVolume?: number; audio?: { codec?: components[\"schemas\"][\"CodecOfAudio\"]; bitrateK?: number; channels?: components[\"schemas\"][\"ChannelsOfAudio\"]; sampleRate?: number; volume?: number; downmix?: components[\"schemas\"][\"DownmixOfAudio\"]; loudness?: { preset?: components[\"schemas\"][\"PresetOfLoudnessOfAudio\"]; integrated?: number; truePeak?: number; lra?: number; }; resampler?: components[\"schemas\"][\"ResamplerOfAudio\"]; dither?: components[\"schemas\"][\"DitherOfAudio\"]; track?: number | \"all\"; }; video?: { codec?: components[\"schemas\"][\"CodecOfVideo\"]; profile?: string; level?: string; rateControl?: { mode: \"crf\"; crf: number; maxBitrateK?: number; } | { mode: \"vbr\"; bitrateK: number; maxrateK?: number; bufsizeK?: number; twoPass?: boolean; } | { mode: \"cbr\"; bitrateK: number; }; preset?: string; fps?: number; crop?: { w: number; h: number; x: number; y: number; }; rotate?: components[\"schemas\"][\"RotateOfVideo\"]; deinterlace?: boolean; scale?: { width?: number; height?: number; fit?: components[\"schemas\"][\"FitOfScaleOfVideo\"]; }; }; trim?: { start?: string | number; end?: string | number; }; subtitles?: { mode: components[\"schemas\"][\"ModeOfSubtitles\"]; streamIndex?: number; format?: components[\"schemas\"][\"FormatOfSubtitles\"]; }; thumbnail?: { at?: string[]; format?: components[\"schemas\"][\"FormatOfThumbnail\"]; width?: number; height?: number; fit?: components[\"schemas\"][\"FitOfThumbnail\"]; page?: number; accurate?: boolean; }; packaging?: { format: components[\"schemas\"][\"FormatOfPackaging\"]; segmentSeconds?: number; segmentType?: components[\"schemas\"][\"SegmentTypeOfPackaging\"]; ladder?: { height: number; bitrateK: number; fps?: number; audioBitrateK?: number; }[]; masterPlaylistName?: string; audioCodec?: components[\"schemas\"][\"AudioCodecOfPackaging\"]; videoCodec?: components[\"schemas\"][\"VideoCodecOfPackaging\"]; } & (unknown & unknown); videoResolution?: components[\"schemas\"][\"VideoResolution\"]; videoFps?: components[\"schemas\"][\"VideoFps\"]; videoCodec?: components[\"schemas\"][\"VideoCodec\"]; videoBitrate?: number; duration?: number; engine?: string; engineVersion?: string; useFfmpeg?: boolean; fastStart?: boolean; aspectRatio?: string | { ratio: string; mode?: \"dar\" | \"pad\" | \"crop\"; }; disableHwaccel?: boolean; pdfStandard?: components[\"schemas\"][\"PdfStandard\"]; pdfVersion?: string; libreOfficeFilter?: components[\"schemas\"][\"LibreOfficeFilter\"]; losslessImageCompression?: boolean; imageDpi?: number; jpegQuality?: number; watermark?: { type?: components[\"schemas\"][\"TypeOfWatermark\"]; text?: string; fontSize?: number; fontColor?: string; fontFamily?: string; image?: string; imageType?: components[\"schemas\"][\"ImageTypeOfWatermark\"]; opacity?: number; rotation?: number; position?: components[\"schemas\"][\"PositionOfWatermark\"]; pages?: string; layer?: components[\"schemas\"][\"LayerOfWatermark\"]; scale?: number; }; protect?: { userPassword?: string; ownerPassword?: string; keyLength?: components[\"schemas\"][\"KeyLengthOfProtect\"]; permissions?: { print?: components[\"schemas\"][\"PrintOfPermissionsOfProtect\"]; modify?: components[\"schemas\"][\"ModifyOfPermissionsOfProtect\"]; extract?: boolean; annotate?: boolean; }; }; sign?: { p12Base64?: string; certificatePem?: string; privateKeyPem?: string; passphrase?: string; subFilter?: components[\"schemas\"][\"SubFilterOfSign\"]; digestAlgorithm?: components[\"schemas\"][\"DigestAlgorithmOfSign\"]; reason?: string; location?: string; contactInfo?: string; name?: string; visible?: { page?: number; x?: number; y?: number; width?: number; height?: number; text?: string; fontSize?: number; borderColor?: string; backgroundColor?: string; }; }; redact?: { regions?: { page: number; x: number; y: number; width: number; height: number; }[]; patterns?: string[]; caseSensitive?: boolean; preset?: components[\"schemas\"][\"PresetOfRedact\"]; pages?: string; color?: string; overlayText?: string; mode?: components[\"schemas\"][\"ModeOfRedact\"]; stripMetadata?: boolean; dpi?: number; }; capture?: { viewport?: { width?: number; height?: number; }; fullPage?: boolean; waitUntil?: components[\"schemas\"][\"WaitUntilOfCapture\"]; delayMs?: number; quality?: number; userAgent?: string; timeoutMs?: number; cookies?: { name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: \"Strict\" | \"Lax\" | \"None\"; }[]; headers?: { [key: string]: string; }; cssMediaType?: components[\"schemas\"][\"CssMediaTypeOfCapture\"]; waitForElement?: string; closeCookieBanners?: boolean; addCss?: string; pdf?: { paper?: components[\"schemas\"][\"PaperOfPdfOfCapture\"]; width?: number; height?: number; landscape?: boolean; margin?: number; marginTop?: number; marginRight?: number; marginBottom?: number; marginLeft?: number; printBackground?: boolean; scale?: number; displayHeaderFooter?: boolean; headerTemplate?: string; footerTemplate?: string; pageRanges?: string; }; }; metadata?: { set: { [key: string]: string | number | null | string[]; }; }; pdfa?: { conformance?: components[\"schemas\"][\"ConformanceOfPdfa\"]; recalculate?: boolean; }; split?: { ranges?: string; everyNPages?: number; }; rotate?: { rotation?: components[\"schemas\"][\"RotationOfRotate\"]; pages?: string; rotations?: { rotation: 90 | 180 | 270; pages?: string; }[]; }; reorder?: { order: string; }; optimize?: { profile?: components[\"schemas\"][\"ProfileOfOptimize\"]; flatten_signatures?: boolean; }; } | undefined",
+              "optional": true
+            },
+            "presetId": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "sourceFormat": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "targetFormat": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "webhookSecret": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "webhookUrl": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            }
+          }
+        },
+        "VerifyWebhookOptions": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface VerifyWebhookOptions",
+          "members": {
+            "deliveryId": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            },
+            "toleranceSeconds": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "webhookId": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "string | undefined",
+              "optional": true
+            }
+          }
+        },
+        "WaitForJobOptions": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface WaitForJobOptions",
+          "members": {
+            "intervalMs": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "timeoutMs": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            }
+          }
+        },
+        "WatchedSource": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ id: string; userId: string; name: string; enabled: boolean; seedExisting: boolean; source: components[\"schemas\"][\"WatchedSourceConfig\"]; action: components[\"schemas\"][\"WatchedSourceAction\"]; destination: components[\"schemas\"][\"WatchedDestinationConfig\"]; pollIntervalSeconds: number; webhookUrl?: string; hasWebhookSecret: boolean; seeded: boolean; lastPolledAt?: number; lastTriggeredAt?: number; lastError?: string; consecutiveFailures: number; createdAt: number; updatedAt: number; }"
+        },
+        "WatchedSourceCreateRequest": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ name: string; enabled?: boolean; seedExisting?: boolean; source: components[\"schemas\"][\"WatchedSourceConfig\"]; action: components[\"schemas\"][\"WatchedSourceAction\"]; destination: components[\"schemas\"][\"WatchedDestinationConfig\"]; pollIntervalSeconds?: number; webhookUrl?: string; webhookSecret?: string; }"
+        },
+        "WatchedSourcePollResult": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success: true; polled: true; seeded: boolean; discovered: number; triggeredJobIds: string[]; skipped: number; lastError?: string; }"
+        },
+        "WatchedSourceResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; watchedSource?: components[\"schemas\"][\"WatchedSource\"]; }"
+        },
+        "WatchedSourceUpdateRequest": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ name?: string; enabled?: boolean; seedExisting?: boolean; source?: components[\"schemas\"][\"WatchedSourceConfig\"]; action?: components[\"schemas\"][\"WatchedSourceAction\"]; destination?: components[\"schemas\"][\"WatchedDestinationConfig\"]; pollIntervalSeconds?: number; webhookUrl?: string | null; webhookSecret?: string | null; }"
+        },
+        "WebhookDlqClearResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; message?: string; }"
+        },
+        "WebhookDlqEntryResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; entry?: components[\"schemas\"][\"WebhookDlqEntry\"]; }"
+        },
+        "WebhookDlqListParams": {
+          "kind": "interface",
+          "deprecated": false,
+          "signature": "interface WebhookDlqListParams",
+          "members": {
+            "limit": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            },
+            "offset": {
+              "kind": "property",
+              "deprecated": false,
+              "signature": "number | undefined",
+              "optional": true
+            }
+          }
+        },
+        "WebhookDlqListResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; total?: number; entries?: components[\"schemas\"][\"WebhookDlqEntry\"][]; }"
+        },
+        "WebhookDlqReplayResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success?: boolean; deliveryId?: string; url?: string; event?: string; statusCode?: number; attempts?: number; durationMs?: number; message?: string; }"
+        },
+        "WebhookSecretRotateRequest": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ endpointId?: string; apiKeyId?: string; graceSeconds?: number; }"
+        },
+        "WebhookSecretRotateResponse": {
+          "kind": "type",
+          "deprecated": false,
+          "signature": "{ success: true; secret: string; expiresAt: number; graceSeconds: number; previousExpiresAt?: number; }"
+        }
+      },
+      "openApiSummary": {
+        "paths": [
+          "/api/formats",
+          "/api/keys",
+          "/api/keys/usage",
+          "/api/keys/{id}",
+          "/api/keys/{id}/rotate",
+          "/api/storage/file/{key}",
+          "/api/v1/archives/inspect",
+          "/api/v1/convert",
+          "/api/v1/jobs",
+          "/api/v1/jobs/{id}",
+          "/api/v1/jobs/{id}/retry",
+          "/api/v1/jobs/{id}/wait",
+          "/api/v1/ocr/languages",
+          "/api/v1/presets",
+          "/api/v1/presets/{id}",
+          "/api/v1/sandbox/hashes",
+          "/api/v1/sandbox/hashes/{hash}",
+          "/api/v1/signed-urls",
+          "/api/v1/signed-urls/{id}",
+          "/api/v1/signed-urls/{id}/run",
+          "/api/v1/storage/credentials",
+          "/api/v1/storage/credentials/{id}",
+          "/api/v1/uploads",
+          "/api/v1/uploads/direct",
+          "/api/v1/uploads/direct/complete",
+          "/api/v1/uploads/direct/part",
+          "/api/v1/uploads/direct/{id}",
+          "/api/v1/uploads/{id}",
+          "/api/v1/watched-sources",
+          "/api/v1/watched-sources/{id}",
+          "/api/v1/watched-sources/{id}/poll",
+          "/api/v1/webhooks",
+          "/api/v1/webhooks/secrets/rotate",
+          "/api/v1/webhooks/{id}",
+          "/api/v1/webhooks/{id}/deliveries",
+          "/api/v1/webhooks/{id}/test",
+          "/api/webhooks/deliveries",
+          "/api/webhooks/dlq",
+          "/api/webhooks/dlq/{id}",
+          "/api/webhooks/dlq/{id}/replay"
+        ],
+        "schemas": [
+          "ApiKey",
+          "ArchiveCoder",
+          "ArchiveInspectResponse",
+          "AudioChannels",
+          "AudioCodecOfPackaging",
+          "AudioSampleRate",
+          "AutocadVersion",
+          "ChannelsOfAudio",
+          "ClusteringOfVectorize",
+          "CodecOfAudio",
+          "CodecOfVideo",
+          "CollisionPolicy",
+          "ConformanceOfPdfa",
+          "ConversionOptionSchema",
+          "ConversionOptions",
+          "ConversionResponse",
+          "CssMediaTypeOfCapture",
+          "DemosaicMethod",
+          "DigestAlgorithmOfSign",
+          "DitherOfAudio",
+          "DownmixOfAudio",
+          "Engine",
+          "EngineVersion",
+          "ErrorResponse",
+          "Fit",
+          "FitOfScaleOfVideo",
+          "FitOfThumbnail",
+          "FormatOfPackaging",
+          "FormatOfSubtitles",
+          "FormatOfThumbnail",
+          "FormatsResponse",
+          "GraphNodeReport",
+          "HierarchicalOfVectorize",
+          "IdempotencyKeyHeader",
+          "ImageTypeOfWatermark",
+          "JobCreateRequest",
+          "JobDetails",
+          "JobGraph",
+          "JobResource",
+          "JobSummary",
+          "Kernel",
+          "KeyLengthOfProtect",
+          "LayerOfWatermark",
+          "LibreOfficeFilter",
+          "LineEnding",
+          "Margin",
+          "MetadataReport",
+          "ModeOfRedact",
+          "ModeOfSubtitles",
+          "ModeOfVectorize",
+          "ModifyOfPermissionsOfProtect",
+          "MultiPageOutput",
+          "NamedTask",
+          "OcrEngineMarkup",
+          "OcrLanguageEntry",
+          "OcrLanguagesResponse",
+          "OcrMode",
+          "Orientation",
+          "OutputDepth",
+          "OutputUnit",
+          "PairEngine",
+          "PairEngines",
+          "PaperOfPdfOfCapture",
+          "PdfAOptions",
+          "PdfOptimizeOptions",
+          "PdfProtectOptions",
+          "PdfRedactOptions",
+          "PdfReorderOptions",
+          "PdfRotateOptions",
+          "PdfSignOptions",
+          "PdfSplitOptions",
+          "PdfStandard",
+          "PdfWatermarkOptions",
+          "PdfaValidationProblem",
+          "PipelineTask",
+          "PositionOfWatermark",
+          "Preset",
+          "PresetCreateRequest",
+          "PresetOfLoudnessOfAudio",
+          "PresetOfRedact",
+          "PresetOfVectorize",
+          "PresetUpdateRequest",
+          "PrintOfPermissionsOfProtect",
+          "ProblemDetails",
+          "ProfileOfOptimize",
+          "QuotaUsage",
+          "Range",
+          "ResamplerOfAudio",
+          "RotateOfVideo",
+          "RotationOfRotate",
+          "SandboxHashCreateRequest",
+          "SandboxHashEntry",
+          "SegmentTypeOfPackaging",
+          "SheetMode",
+          "SignedUrlBase",
+          "SignedUrlCreateRequest",
+          "SubFilterOfSign",
+          "TargetColorSpace",
+          "TaskReport",
+          "TiffCompression",
+          "ToneMap",
+          "TypeOfWatermark",
+          "VideoCodec",
+          "VideoCodecOfPackaging",
+          "VideoFps",
+          "VideoResolution",
+          "WaitUntilOfCapture",
+          "WatchedDestinationConfig",
+          "WatchedSource",
+          "WatchedSourceAction",
+          "WatchedSourceConfig",
+          "WatchedSourceCreateRequest",
+          "WatchedSourcePollResult",
+          "WatchedSourceUpdateRequest",
+          "WebhookDeliveryLogEntry",
+          "WebhookDlqEntry",
+          "WebhookSecretRotateRequest",
+          "WebhookSecretRotateResponse",
+          "WebhookSubscription",
+          "WebhookSubscriptionCreateRequest",
+          "WebhookSubscriptionUpdateRequest",
+          "WebhookTestResponse"
+        ]
+      }
+    }
+  }
+}
