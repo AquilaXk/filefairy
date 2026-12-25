@@ -38,6 +38,7 @@ import {
 import {
   buildJsonConversionResponse,
   buildRawConversionResponse,
+  compressConversionResponse,
   errorResponseForConvert,
   type ConversionAnswer,
 } from '@/lib/api/v1/convert-response';
@@ -144,14 +145,19 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
       sandbox: Boolean(auth.sandbox),
       rateLimit: auth.rateLimit,
     });
-    if (admission.response) return withSandboxHeader(admission.response, auth.sandbox);
+    if (admission.response) {
+      return withSandboxHeader(await compressConversionResponse(admission.response, req), auth.sandbox);
+    }
 
     const { body } = admission;
     const { idempotencyCtx, rateLimitHeaders } = state;
     // Only a success is kept under the key, and the answer stands whatever the idempotency store does: a store failure after
     // a conversion was charged must not turn its success into an error the client would retry, and pay for again.
-    const reply = async (res: NextResponse | Response) =>
-      withSandboxHeader(await replyUnderKey(idempotencyCtx, res, instanceUri), auth.sandbox);
+    // The canonical uncompressed answer is stored under the idempotency key first, then compressed per request Accept-Encoding.
+    const reply = async (res: NextResponse | Response) => {
+      const recorded = await replyUnderKey(idempotencyCtx, res, instanceUri);
+      return withSandboxHeader(await compressConversionResponse(recorded, req), auth.sandbox);
+    };
 
     if (body.malformed) {
       trace.cause = body.malformed;

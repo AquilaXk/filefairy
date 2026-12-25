@@ -14,6 +14,15 @@ import {
   isSafeInlineMimeType,
 } from '@/lib/api/content-disposition';
 import { parseByteRange, satisfiedContentRange, unsatisfiedContentRange } from '@/lib/api/http-range';
+import {
+  MIN_COMPRESS_BYTES,
+  appendVaryHeader,
+  compressReadableStream,
+  hasNoTransformDirective,
+  isCompressibleMimeType,
+  negotiateContentEncoding,
+  weakEncodingEtag,
+} from '@/lib/api/http-compression';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
 import { deliveryTrackedStream } from '@/lib/api/delivery-stream';
 import { deleteResult, eraseOwnedFile, recordServed, resultAvailability } from '@/lib/storage/retention-service';
@@ -219,12 +228,12 @@ export async function GET(
 
   const first = range.kind === 'partial' ? range.start : 0;
   const length = range.kind === 'partial' ? range.end - range.start + 1 : stored.size;
-  const webStream: ReadableStream<Uint8Array> = isRetainedKey(resolvedKey)
-    ? deliveryTrackedStream(nodeStream as Readable, length, (sent) =>
-        sent > 0 || sent === length ? noteDelivery(resolvedKey, { first, last: first + sent - 1, size: stored.size }) : Promise.resolve()
-      )
-    : (Readable.toWeb(nodeStream as Readable) as unknown as ReadableStream<Uint8Array>);
   if (range.kind === 'partial') {
+    const webStream: ReadableStream<Uint8Array> = isRetainedKey(resolvedKey)
+      ? deliveryTrackedStream(nodeStream as Readable, length, (sent) =>
+          sent > 0 || sent === length ? noteDelivery(resolvedKey, { first, last: first + sent - 1, size: stored.size }) : Promise.resolve()
+        )
+      : (Readable.toWeb(nodeStream as Readable) as ReadableStream<Uint8Array>);
     return withLimits(
       new NextResponse(webStream, {
         status: 206,
@@ -236,6 +245,44 @@ export async function GET(
       })
     );
   }
+
+  const compressibleFull =
+    stored.size >= MIN_COMPRESS_BYTES &&
+    isCompressibleMimeType(stored.mimeType) &&
+    !hasNoTransformDirective(contentHeaders['Cache-Control']);
+  if (compressibleFull) {
+    contentHeaders['Vary'] = appendVaryHeader(contentHeaders['Vary'], 'Accept-Encoding');
+  }
+
+  const encoding =
+    compressibleFull && req.method !== 'HEAD'
+      ? negotiateContentEncoding(req.headers.get('accept-encoding'))
+      : null;
+
+  if (encoding) {
+    const compressedStream = compressReadableStream(nodeStream as Readable, encoding, {
+      sizeHint: stored.size,
+      onComplete: isRetainedKey(resolvedKey)
+        ? () => noteDelivery(resolvedKey, { first: 0, last: stored.size - 1, size: stored.size })
+        : undefined,
+    });
+    return withLimits(
+      new NextResponse(compressedStream, {
+        status: 200,
+        headers: {
+          ...contentHeaders,
+          'Content-Encoding': encoding,
+          'ETag': weakEncodingEtag(stored.etag, encoding),
+        },
+      })
+    );
+  }
+
+  const webStream: ReadableStream<Uint8Array> = isRetainedKey(resolvedKey)
+    ? deliveryTrackedStream(nodeStream as Readable, length, (sent) =>
+        sent > 0 || sent === length ? noteDelivery(resolvedKey, { first, last: first + sent - 1, size: stored.size }) : Promise.resolve()
+      )
+    : (Readable.toWeb(nodeStream as Readable) as ReadableStream<Uint8Array>);
 
   return withLimits(
     new NextResponse(webStream, {

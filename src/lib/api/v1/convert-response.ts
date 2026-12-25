@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
+import { bufferToBodyInit, compressResponse } from '@/lib/api/http-compression';
 import { frameMetadataFields, frameMetadataHeaders } from '@/lib/api/frame-headers';
 import { engineTraceFields, engineTraceHeaders, ocrTraceFields, ocrTraceHeaders } from '@/lib/api/engine-trace';
 import { conversionWarningsFields, conversionWarningsHeaders } from '@/lib/api/conversion-warnings';
@@ -125,13 +126,14 @@ export function buildAsyncAcceptedResponse(payload: AsyncAcceptedPayload): NextR
   );
 }
 
-/** Builds a raw binary response for a finished synchronous conversion (Zero-Heap: skips base64). */
+/** Builds a raw binary response for a finished synchronous conversion (Zero-Copy: avoids buffer duplication and base64). */
 export function buildRawConversionResponse(a: ConversionAnswer): NextResponse {
   const { conversionResult, rateLimitHeaders } = a;
-  return new NextResponse(new Uint8Array(conversionResult.buffer), {
+  return new NextResponse(bufferToBodyInit(conversionResult.buffer), {
     status: 200,
     headers: {
       'Content-Type': conversionResult.mimeType,
+      'Content-Length': conversionResult.buffer.byteLength.toString(),
       ...DOWNLOAD_SECURITY_HEADERS,
       'Content-Disposition': attachmentContentDisposition(a.outFileName),
       'X-Conversion-Time-Ms': a.durationMs.toString(),
@@ -144,6 +146,11 @@ export function buildRawConversionResponse(a: ConversionAnswer): NextResponse {
       ...rateLimitHeaders,
     },
   });
+}
+
+/** Negotiates HTTP compression (`zstd`/`br`/`gzip`) for compressible conversion responses above the threshold. */
+export function compressConversionResponse(res: NextResponse | Response, req: Request): Promise<NextResponse | Response> {
+  return compressResponse(res, req);
 }
 
 /** Builds a JSON response for a finished synchronous conversion, including a data URI for small outputs. */

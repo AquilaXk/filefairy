@@ -580,6 +580,7 @@
   "tests/html-pdf-page-edge-fallback.test.ts": 6.7,
   "tests/html-pdf-table-overflow.test.ts": 10.1,
   "tests/html-reader-wrappers-and-anchors.test.ts": 18,
+  "tests/http-compression-and-wan-transfer.test.ts": 0.8,
   "tests/http-header-guards.test.ts": 1.1,
   "tests/hwp-bmp-html-staging.test.ts": 2.5,
   "tests/hwp-doc-target.test.ts": 3,

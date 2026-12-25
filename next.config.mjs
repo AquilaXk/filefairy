@@ -4,6 +4,9 @@ import { PHASE_PRODUCTION_SERVER } from 'next/constants.js';
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Next.js compresses HTML/RSC responses automatically while skipping responses that already carry Content-Encoding
+  // (Route Handlers use src/lib/api/http-compression.ts for negotiated zstd/br/gzip on streaming & binary replies).
+  compress: true,
   // Explicit so API collection routes answer at the bare path without a 308 redirect; the nginx site uses matching
   // non-trailing-slash ^~ locations for /api/v1/signed-urls and /api/v1/watched-sources (tests/oci-deploy.test.ts).
   trailingSlash: false,

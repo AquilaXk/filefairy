@@ -99,7 +99,7 @@ export function webToolResourceFormat(tool: WebTool, firstFilename?: string): st
   return 'pdf';
 }
 
-export const WAIT_POLL_INITIAL_MS = 250;
+export const WAIT_POLL_INITIAL_MS = 50;
 export const WAIT_POLL_MAX_MS = 1_500;
 const WAIT_POLL_BACKOFF_FACTOR = 2;
 const CANCEL_SETTLE_MAX_MS = 1_000;
@@ -222,9 +222,10 @@ async function settleQueueOnlyCleanup(params: {
   inputKeys: readonly string[];
   resultKeysToErase: readonly string[];
   aborted: boolean;
+  alreadyTerminal?: boolean;
   pendingCancel?: Promise<unknown>;
 }): Promise<void> {
-  const { targetQueue, jobId, inputKeys, resultKeysToErase, aborted, pendingCancel } = params;
+  const { targetQueue, jobId, inputKeys, resultKeysToErase, aborted, alreadyTerminal, pendingCancel } = params;
   if (aborted) {
     await (
       pendingCancel ??
@@ -239,30 +240,39 @@ async function settleQueueOnlyCleanup(params: {
     }
   }
 
-  const finalProbe = await tryReadTargetJob(targetQueue, jobId);
   const keysToErase = new Set<string>(resultKeysToErase);
-  // If an abort raced with worker completion, erase any outputs the completed job just wrote before removing the job.
-  if (aborted && finalProbe.ok && finalProbe.job?.returnvalue) {
-    const rv = finalProbe.job.returnvalue;
-    if (rv.toolResult) {
-      for (const key of toolResultStorageKeys(rv.toolResult as StoredToolJobResult)) keysToErase.add(key);
-    } else if (rv.resultKey) {
-      keysToErase.add(rv.resultKey);
+  let settledNotActive: boolean;
+  if (!aborted && alreadyTerminal) {
+    settledNotActive = true;
+  } else {
+    const finalProbe = await tryReadTargetJob(targetQueue, jobId);
+    // If an abort raced with worker completion, erase any outputs the completed job just wrote before removing the job.
+    if (aborted && finalProbe.ok && finalProbe.job?.returnvalue) {
+      const rv = finalProbe.job.returnvalue;
+      if (rv.toolResult) {
+        for (const key of toolResultStorageKeys(rv.toolResult as StoredToolJobResult)) keysToErase.add(key);
+      } else if (rv.resultKey) {
+        keysToErase.add(rv.resultKey);
+      }
     }
-  }
-  const settledNotActive = finalProbe.ok
-    ? !finalProbe.job || (await jobStateOf(finalProbe.job)) !== 'active'
-    : !aborted;
-  if (settledNotActive) {
-    await Promise.all(
-      inputKeys.map((key) => removeStagedInput(storageProvider, key).catch(() => undefined))
-    );
-    await targetQueue.remove(jobId).catch(() => undefined);
+    settledNotActive = finalProbe.ok
+      ? !finalProbe.job || (await jobStateOf(finalProbe.job)) !== 'active'
+      : !aborted;
   }
 
-  await Promise.all(
-    [...keysToErase].map((key) => eraseOwnedFile(storageProvider, key).catch(() => undefined))
-  );
+  const cleanupTasks: Array<Promise<unknown>> = [];
+  if (settledNotActive) {
+    for (const key of inputKeys) {
+      cleanupTasks.push(removeStagedInput(storageProvider, key).catch(() => undefined));
+    }
+    cleanupTasks.push(targetQueue.remove(jobId).catch(() => undefined));
+  }
+  for (const key of keysToErase) {
+    cleanupTasks.push(eraseOwnedFile(storageProvider, key).catch(() => undefined));
+  }
+  if (cleanupTasks.length > 0) {
+    await Promise.all(cleanupTasks);
+  }
 }
 
 async function waitForQueuedJobResult(
@@ -535,6 +545,7 @@ export async function dispatchSyncRouteConversion(
 
   let resultKeyToErase: string | undefined;
   let retainCompletedResult = false;
+  let jobCompleted = false;
   let enqueued = false;
   let pendingCancel: Promise<unknown> | undefined;
   try {
@@ -549,6 +560,7 @@ export async function dispatchSyncRouteConversion(
     const jobResult = await waitForQueuedJobResult(jobId, signal, targetQueue, (promise) => {
       pendingCancel = promise;
     });
+    jobCompleted = true;
     resultKeyToErase = jobResult.resultKey;
     const retainedDirectly = Boolean(retainedPrefix && jobResult.resultKey.startsWith(retainedPrefix));
     if (params.deferOutputRead && !retainedDirectly) {
@@ -591,6 +603,7 @@ export async function dispatchSyncRouteConversion(
       inputKeys: [tempInputKey],
       resultKeysToErase: !retainCompletedResult && resultKeyToErase ? [resultKeyToErase] : [],
       aborted: !retainCompletedResult && Boolean(signal?.aborted || pendingCancel) && enqueued,
+      alreadyTerminal: jobCompleted,
       pendingCancel,
     });
   }

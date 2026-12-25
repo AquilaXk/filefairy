@@ -299,10 +299,12 @@ export async function storeCompletedResponse(
   lockToken?: string
 ): Promise<boolean> {
   const contentType = res.headers.get('content-type') || '';
+  const hasContentEncoding = Boolean(res.headers.get('content-encoding'));
   const isBinary =
-    !contentType.includes('json') &&
-    !contentType.includes('text') &&
-    !contentType.includes('problem');
+    hasContentEncoding ||
+    (!contentType.includes('json') &&
+      !contentType.includes('text') &&
+      !contentType.includes('problem'));
   const clHeader = res.headers.get('content-length');
   const declaredLength = clHeader !== null && /^\d+$/.test(clHeader.trim()) ? Number(clHeader.trim()) : null;
 
