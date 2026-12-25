@@ -3628,7 +3628,7 @@ export interface operations {
                 raw?: boolean;
             };
             header?: {
-                /** @description Optional 1-255 character printable ASCII idempotency key for safe retries. */
+                /** @description Optional 1-255 character printable ASCII idempotency key for safe retries. A replayed response returns `Idempotent-Replayed: true`. */
                 "Idempotency-Key"?: components["schemas"]["IdempotencyKeyHeader"];
                 /** @description Send `respond-async` to have the conversion queued as a job and answered at once with 202 and `Preference-Applied: respond-async`, whatever the size of the file. Without it a file over the synchronous limit is queued too. Other preferences are ignored. */
                 Prefer?: string;
@@ -3682,6 +3682,8 @@ export interface operations {
                     "X-Dropped-Streams"?: string;
                     /** @description What the conversion left out of the document, as comma-separated percent-encoded lines, for example an HTML image that is not embedded. A conversion of an empty document to a text target includes the line `emptyOutput`. Sent only when something was left out; the JSON response lists the same lines as `warnings`. */
                     "X-Conversion-Warnings"?: string;
+                    /** @description Set to `true` when the server replays a stored response from a prior completed request with the same `Idempotency-Key`. */
+                    "Idempotent-Replayed"?: "true";
                     [name: string]: unknown;
                 };
                 content: {
@@ -3694,6 +3696,8 @@ export interface operations {
                 headers: {
                     /** @description Path of the job status. */
                     Location?: string;
+                    /** @description Set to `true` when the server replays a stored response from a prior completed request with the same `Idempotency-Key`. */
+                    "Idempotent-Replayed"?: "true";
                     [name: string]: unknown;
                 };
                 content: {
@@ -4065,7 +4069,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Optional 1-255 character printable ASCII idempotency key for safe retries. */
+                /** @description Optional 1-255 character printable ASCII idempotency key for safe retries. A replayed response returns `Idempotent-Replayed: true`. */
                 "Idempotency-Key"?: components["schemas"]["IdempotencyKeyHeader"];
             };
             path?: never;
@@ -4163,6 +4167,8 @@ export interface operations {
             /** @description Job successfully accepted and enqueued. */
             202: {
                 headers: {
+                    /** @description Set to `true` when the server replays a stored response from a prior completed request with the same `Idempotency-Key`. */
+                    "Idempotent-Replayed"?: "true";
                     [name: string]: unknown;
                 };
                 content: {

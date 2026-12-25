@@ -2808,6 +2808,7 @@
       "service-unavailable": "El servicio no está disponible temporalmente. Inténtalo en breve.",
       "internal-server-error": "Ocurrió un error en nuestro servidor. Inténtalo de nuevo.",
       "unprocessable-entity": "Este archivo no puede convertirse con estos ajustes.",
+      "region-mismatch": "La región solicitada no es atendida por este servidor. Usa una región compatible u omite el encabezado de región.",
       "engine-unavailable": "El motor necesario para esta conversión no está disponible ahora mismo. Inténtalo más tarde.",
       "job-timeout": "La conversión no terminó a tiempo. Inténtalo de nuevo.",
       "client-closed-request": "La conversión se detuvo porque la conexión se cerró. Inténtalo de nuevo.",

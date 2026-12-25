@@ -2808,6 +2808,7 @@
       "service-unavailable": "Der Dienst ist vorübergehend nicht verfügbar. Versuche es in Kürze erneut.",
       "internal-server-error": "Auf unserer Seite ist ein Fehler aufgetreten. Versuche es erneut.",
       "unprocessable-entity": "Diese Datei lässt sich mit diesen Einstellungen nicht konvertieren.",
+      "region-mismatch": "Die angeforderte Region wird von diesem Endpunkt nicht bedient. Verwende eine unterstützte Region oder lasse den Regions-Header weg.",
       "engine-unavailable": "Das benötigte Programm steht derzeit nicht zur Verfügung. Versuche es später erneut.",
       "job-timeout": "Die Konvertierung wurde nicht rechtzeitig fertig. Versuche es erneut.",
       "client-closed-request": "Die Konvertierung wurde abgebrochen, da die Verbindung getrennt wurde. Versuche es erneut.",
