@@ -1,7 +1,12 @@
 import Redis, { ReplyError } from 'ioredis';
 import { isClusterRedis, scanClusterSafe } from '../../redis/cluster-ops';
 import type { GraphNode, NodeId } from './types';
-import { getNodeAllDependencies, getNodeInputs } from './validate-graph';
+import { getNodeInputs } from './validate-graph';
+import {
+  buildGraphTopology,
+  buildInitialNodeStatesFromPlan,
+  matchesGraphListFilter,
+} from './graph-fsm';
 import {
   MAX_INDEXED_GRAPHS_PER_USER,
   normalizeNodeCompletionEngine,
@@ -161,16 +166,7 @@ function buildInitialGraphExecutionState(
     failedNodes: '0',
     remainingNodes: String(nodes.length),
   });
-  const initialNodes: GraphExecutionState['nodes'] = {};
-  for (const node of nodes) {
-    initialNodes[node.id] = {
-      id: node.id,
-      op: node.op,
-      status: node.inDegree === 0 ? 'waiting' : 'pending',
-      outputs: [],
-      ...(node.ignoreError === true ? { ignoreError: true } : {}),
-    };
-  }
+  const initialNodes = buildInitialNodeStatesFromPlan(nodes);
   return { initialMeta, initialState: { ...initialMeta, nodes: initialNodes } };
 }
 
@@ -240,18 +236,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
   async initGraph(graphId: string, graph: SealedJobGraph, meta: GraphMetadata = {}): Promise<GraphExecutionState> {
     assertSealedFor(graphId, graph);
     const k = this.graphKeys(graphId);
-    const entries = Object.entries(graph.nodes);
-    const children = new Map<NodeId, NodeId[]>(entries.map(([id]) => [id, []]));
-    for (const [id, node] of entries) {
-      for (const dep of getNodeAllDependencies(node)) children.get(dep)?.push(id);
-    }
-    const nodes = entries.map(([id, node]) => ({
-      id,
-      op: node.op,
-      inDegree: getNodeAllDependencies(node).length,
-      children: children.get(id) ?? [],
-      ...(node.ignoreError === true ? { ignoreError: true } : {}),
-    }));
+    const { serializedInitNodes: nodes } = buildGraphTopology(graph.nodes);
     const createdAt = meta.createdAt ?? Date.now();
     const fields: Record<string, string> = {
       policy: graph.failurePolicy || 'fail_fast',
@@ -273,7 +258,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       transientSyncWait: meta.transientSyncWait ? '1' : '',
       inputKeys: JSON.stringify(graphInputKeys(graph.nodes)),
       createdAt: String(createdAt),
-      totalNodes: String(entries.length),
+      totalNodes: String(nodes.length),
       graph: JSON.stringify(graph),
     };
 
@@ -794,12 +779,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
             vanished.push(wanted[position]);
             return;
           }
-          if (!state || state.ownerUserId !== userId) return;
-          if (statuses && !statuses.includes(state.status)) return;
-          if (tag !== undefined && state.tag !== tag) return;
-          if (before && (state.createdAt > before.createdAt || (state.createdAt === before.createdAt && state.graphId >= before.id))) {
-            return;
-          }
+          if (!state || !matchesGraphListFilter(state, userId, statuses, options)) return;
           listed.push(state);
         });
       }

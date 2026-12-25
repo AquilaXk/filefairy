@@ -1,12 +1,19 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import crypto from 'node:crypto';
+import Redis from 'ioredis';
 import { NextRequest } from 'next/server';
 import { POST as createKeyRoute } from '../src/app/api/keys/route';
 import { PATCH as updateKeyRoute, DELETE as deleteKeyRoute } from '../src/app/api/keys/[id]/route';
 import { POST as rotateKeyRoute } from '../src/app/api/keys/[id]/rotate/route';
 import { redisKeyStore, RedisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
-import { hashApiKeySecret } from '../src/lib/api-keys/key-store';
+import { hashApiKeySecret, KeyStore } from '../src/lib/api-keys/key-store';
+import {
+  clampRotationGraceSeconds,
+  resolveInitialScopeVersion,
+  resolveUpdatedScopeVersion,
+  validateApiKeyConstraints,
+} from '../src/lib/api-keys/key-lifecycle';
 import { encryptSecret, decryptSecret } from '../src/lib/api-keys/secret-encryption';
 import { isScopeAllowed } from '../src/lib/api-keys/guard';
 import { toPublicApiKey } from '../src/lib/api-keys/public-views';
@@ -374,5 +381,106 @@ describe('Phase 1-A: API Key Scope Integrity, Redis Revocation Sync & Rotation',
       expect(verifyOnB2.valid).toBe(false);
       expect(verifyOnB2.error).toBe('Invalid or non-existent API key');
     });
+  });
+});
+
+function registerApiKeyLifecycleDualBackendContract(
+  label: string,
+  createStore: () => Promise<{ store: KeyStore; cleanup: () => Promise<void> }>
+): void {
+  describe(`Dual-Backend API Key Lifecycle Contract [${label}]`, () => {
+    let store: KeyStore;
+    let cleanup: () => Promise<void>;
+    let ownerId: string;
+
+    beforeEach(async () => {
+      const ctx = await createStore();
+      store = ctx.store;
+      cleanup = ctx.cleanup;
+      const owner = await userStore.createUser({
+        email: `twin-key-owner-${crypto.randomUUID()}@example.com`,
+        name: 'Twin Key Contract Owner',
+      });
+      ownerId = owner.id;
+    });
+
+    afterEach(async () => {
+      await userStore.deleteUser(ownerId).catch(() => undefined);
+      await cleanup();
+    });
+
+    it('enforces shared key-lifecycle validation, rotation grace expiry, IP allowlist, and scopeVersion rules', async () => {
+      expect(clampRotationGraceSeconds(-5)).toBe(0);
+      expect(clampRotationGraceSeconds(999_999_999)).toBe(7 * 24 * 3600);
+      expect(resolveInitialScopeVersion(['webhooks:read'], undefined)).toBe(2);
+      expect(resolveInitialScopeVersion(['convert:read'], undefined)).toBeUndefined();
+      expect(resolveUpdatedScopeVersion(undefined, { scopes: ['webhooks:write'] })).toBe(2);
+      expect(
+        validateApiKeyConstraints(
+          { status: 'revoked', expiresAt: undefined, graceExpiresAt: undefined, allowedIps: undefined },
+          { matchedPreviousKey: false }
+        )
+      ).toBe('API key has been revoked');
+
+      const created = await store.generateApiKey(ownerId, 'Contract Key', {
+        scopes: ['webhooks:read'],
+        allowedIps: ['203.0.113.0/24'],
+      });
+      expect(created.key.scopeVersion).toBe(2);
+      expect(created.secretKey.startsWith('ec_live_')).toBe(true);
+
+      const allowedVerify = await store.verifyApiKey(created.secretKey, '203.0.113.42');
+      expect(allowedVerify.valid).toBe(true);
+      const blockedVerify = await store.verifyApiKey(created.secretKey, '198.51.100.7');
+      expect(blockedVerify.valid).toBe(false);
+      expect(blockedVerify.error).toContain('IP whitelist');
+
+      // Rotate with grace window: both secrets verify during grace
+      const rotated = await store.rotateApiKey(ownerId, created.key.id, { gracePeriodSeconds: 60 });
+      expect(rotated).not.toBeNull();
+      expect((await store.verifyApiKey(rotated!.newSecretKey, '203.0.113.42')).valid).toBe(true);
+      expect((await store.verifyApiKey(created.secretKey, '203.0.113.42')).valid).toBe(true);
+
+      // Rotate again with 0s grace: previous secret expires immediately once clock advances past graceExpiresAt
+      const rotatedZero = await store.rotateApiKey(ownerId, created.key.id, { gracePeriodSeconds: 0 });
+      expect(rotatedZero).not.toBeNull();
+      await new Promise((r) => setTimeout(r, 15));
+      const expiredPrev = await store.verifyApiKey(rotated!.newSecretKey, '203.0.113.42');
+      expect(expiredPrev.valid).toBe(false);
+      expect(expiredPrev.error).toBe('Previous API key has expired following key rotation');
+      expect((await store.verifyApiKey(rotatedZero!.newSecretKey, '203.0.113.42')).valid).toBe(true);
+
+      // Update scopes normalizes scopeVersion to 2 and preserves version increment
+      const updated = await store.updateApiKey(ownerId, created.key.id, { scopes: ['webhooks:write'] });
+      expect(updated?.scopeVersion).toBe(2);
+
+      // Delete immediately blocks verification
+      expect(await store.deleteApiKey(ownerId, created.key.id)).toBe(true);
+      const afterDelete = await store.verifyApiKey(rotatedZero!.newSecretKey, '203.0.113.42');
+      expect(afterDelete.valid).toBe(false);
+      expect(afterDelete.error).toBe('Invalid or non-existent API key');
+    });
+  });
+}
+
+registerApiKeyLifecycleDualBackendContract('in-memory', async () => ({
+  store: new KeyStore(true),
+  cleanup: async () => undefined,
+}));
+
+// skip-ok: mode selection. The shards run without REDIS_URL; the Redis-mode CI step (npm run test:redis) sets it and runs this file.
+describe.runIf(Boolean(process.env.REDIS_URL))('Dual-Backend API Key Lifecycle Contract (Real Redis)', () => {
+  registerApiKeyLifecycleDualBackendContract('redis', async () => {
+    const client = new Redis(process.env.REDIS_URL!, { maxRetriesPerRequest: 1, connectTimeout: 2000 });
+    const keyPrefix = `twin_keys_${Date.now()}_${Math.random().toString(36).slice(2, 7)}:`;
+    const store = new RedisKeyStore({ isolated: true, redisClient: client, keyPrefix });
+    return {
+      store,
+      cleanup: async () => {
+        const keys = await client.keys(`${keyPrefix}*`);
+        if (keys.length > 0) await client.del(...keys);
+        await client.quit().catch(() => undefined);
+      },
+    };
   });
 });

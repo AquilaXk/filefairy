@@ -3,11 +3,26 @@ import Redis from 'ioredis';
 import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole, resolveRedisPort } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import { scanClusterSafe } from '../redis/cluster-ops';
-import { isEmailVerified } from './email-verified';
 import type { User, UserRecord, UserRecordUpdates, UserTier } from './types';
-import { isUserTier } from '../plan-limits';
 import { failClosed } from './store-unavailable';
-import { MAX_AVATAR_URL_LENGTH, MAX_DISPLAY_NAME_LENGTH } from '../api/field-limits';
+import {
+  applyUserEmailChange,
+  applyUserRecordUpdates,
+  assertUserTextLengths,
+  claimUserRecordForPurge,
+  computeNextSessionVersion,
+  evaluateTotpStepConsumption,
+  evaluateTwoFactorChallengeConsumption,
+  isEligibleForUnverifiedPurge,
+  normalizeUserEmail,
+  parseStoredUserRecord,
+  resolveCurrentUserTier,
+  sanitizeUserRecord,
+  type TotpStepConsumption,
+  type TwoFactorChallengeConsumption,
+} from './user-mutations';
+
+export type { TotpStepConsumption, TwoFactorChallengeConsumption };
 
 export interface RedisUserStoreOptions {
   redisHost?: string;
@@ -281,52 +296,6 @@ redis.call('SET', KEYS[1], cjson.encode(user))
 return 'ok'
 `;
 
-export type TwoFactorChallengeConsumption = 'ok' | 'replayed_jti' | 'replayed_step' | 'invalid_state';
-export type TotpStepConsumption = 'ok' | 'replayed_step' | 'invalid_state';
-
-/** Strips JSON `null` optional fields into `undefined` (absent properties) after deserialization. */
-function normalizeOptionalFields(record: UserRecord): UserRecord {
-  if (
-    record.tierUntil !== null &&
-    record.suspendedAt !== null &&
-    record.suspendedReason !== null &&
-    record.avatarUrl !== null &&
-    record.acceptedTermsVersion !== null
-  ) {
-    return record;
-  }
-  const clean = { ...record } as UserRecord & Record<string, unknown>;
-  for (const [key, value] of Object.entries(clean)) {
-    if (value === null) {
-      delete clean[key];
-    }
-  }
-  return clean;
-}
-
-/** The record a stored value holds, or null for a missing value or one that is not a record (a damaged value is left to the operator, not to the purge). */
-function parseUserRecord(raw: string | null): UserRecord | null {
-  if (!raw) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === 'object' && parsed !== null && typeof (parsed as UserRecord).id === 'string' ? (parsed as UserRecord) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The record as a request sees it: a paid tier whose end has passed, or a retired legacy tier name, reads as free. */
-function withCurrentTier(record: UserRecord): UserRecord {
-  const normalized = normalizeOptionalFields(record);
-  if (!isUserTier(normalized.tier)) {
-    return { ...normalized, tier: 'free' };
-  }
-  if (normalized.tierUntil === undefined || normalized.tier === 'free' || normalized.tierUntil > Date.now()) {
-    return normalized;
-  }
-  return { ...normalized, tier: 'free' };
-}
-
 /**
  * Enterprise Distributed User Store.
  * Supports Redis distributed cluster storage with atomic Lua operations. Without Redis it keeps accounts in this process's
@@ -422,39 +391,8 @@ export class RedisUserStore {
     return { ok: true, latencyMs: Date.now() - start };
   }
 
-  private normalizeEmail(email: string): string {
-    if (!email || typeof email !== 'string' || !email.includes('@')) {
-      throw new Error('Invalid email format: email must be a valid email string');
-    }
-    return email.toLowerCase().trim();
-  }
-
-  /** Refuses a name or an avatar address past its limit (`field-limits.ts`): the record is stored whole, and Redis does not evict. */
-  private assertTextLengths(fields: { name?: unknown; avatarUrl?: unknown }): void {
-    if (typeof fields.name === 'string' && fields.name.trim().length > MAX_DISPLAY_NAME_LENGTH) {
-      throw new Error(`Invalid name: name must be at most ${MAX_DISPLAY_NAME_LENGTH} characters`);
-    }
-    if (typeof fields.avatarUrl === 'string' && fields.avatarUrl.length > MAX_AVATAR_URL_LENGTH) {
-      throw new Error(`Invalid avatarUrl: avatarUrl must be at most ${MAX_AVATAR_URL_LENGTH} characters`);
-    }
-  }
-
   public sanitizeUser(record: UserRecord): User {
-    const {
-      passwordHash,
-      salt,
-      passwordIterations,
-      verifiedAt,
-      purgingAt,
-      erasingAt,
-      twoFactorSecret,
-      twoFactorPendingSecret,
-      twoFactorPendingAt,
-      twoFactorLastUsedStep,
-      unverifiedSince,
-      ...safeUser
-    } = record;
-    return safeUser;
+    return sanitizeUserRecord(record);
   }
 
   public async findById(id: string): Promise<UserRecord | null> {
@@ -464,21 +402,21 @@ export class RedisUserStore {
       try {
         const userKey = `${this.keyPrefix}${id}`;
         const raw = await this.redisClient.get(userKey);
-        return raw ? withCurrentTier(JSON.parse(raw)) : null;
+        return raw ? resolveCurrentUserTier(JSON.parse(raw)) : null;
       } catch (err) {
         return failClosed('RedisUserStore', 'findById', err);
       }
     }
 
     const record = this.distributedUsers.get(id);
-    return record ? withCurrentTier(record) : null;
+    return record ? resolveCurrentUserTier(record) : null;
   }
 
   public async findByEmail(email: string): Promise<UserRecord | null> {
     if (!email || typeof email !== 'string') return null;
     let normalized: string;
     try {
-      normalized = this.normalizeEmail(email);
+      normalized = normalizeUserEmail(email);
     } catch {
       return null;
     }
@@ -495,7 +433,7 @@ export class RedisUserStore {
 
     const id = this.distributedEmails.get(normalized);
     const record = id ? this.distributedUsers.get(id) : undefined;
-    return record ? withCurrentTier(record) : null;
+    return record ? resolveCurrentUserTier(record) : null;
   }
 
   public async createUser(data: {
@@ -511,11 +449,11 @@ export class RedisUserStore {
     /** True when the provider vouches for the address (Google sign-in); an email sign-up proves it by the mailed link. */
     emailVerified?: boolean;
   }): Promise<UserRecord> {
-    const normalizedEmail = this.normalizeEmail(data.email);
+    const normalizedEmail = normalizeUserEmail(data.email);
     if (!data.name || typeof data.name !== 'string' || data.name.trim().length === 0) {
       throw new Error('Invalid name: name must be a non-empty string');
     }
-    this.assertTextLengths(data);
+    assertUserTextLengths(data);
 
     const now = Date.now();
     const userRecord: UserRecord = {
@@ -572,7 +510,7 @@ export class RedisUserStore {
     updates: UserRecordUpdates
   ): Promise<UserRecord | null> {
     if (!id || typeof id !== 'string') return null;
-    this.assertTextLengths(updates);
+    assertUserTextLengths(updates);
 
     if (this.redisClient) {
       try {
@@ -587,7 +525,7 @@ export class RedisUserStore {
           String(Date.now())
         );
         if (!updatedRaw) return null;
-        return withCurrentTier(JSON.parse(updatedRaw as string) as UserRecord);
+        return resolveCurrentUserTier(JSON.parse(updatedRaw as string) as UserRecord);
       } catch (err) {
         return failClosed('RedisUserStore', 'updateUser', err);
       }
@@ -595,25 +533,10 @@ export class RedisUserStore {
 
     const existing = this.distributedUsers.get(id);
     if (!existing) return null;
-    if (existing.purgingAt !== undefined && updates.emailVerified === true) return null;
-    const liveVersion = this.userSessionVersions.get(id);
-    const nextRecord: Record<string, unknown> = {
-      ...existing,
-      updatedAt: Date.now(),
-    };
-    for (const [key, value] of Object.entries(updates)) {
-      if (value === null) {
-        delete nextRecord[key];
-      } else if (value !== undefined) {
-        nextRecord[key] = value;
-      }
-    }
-    const updated = nextRecord as unknown as UserRecord;
-    if (liveVersion !== undefined && (updated.sessionVersion ?? 1) < liveVersion) {
-      updated.sessionVersion = liveVersion;
-    }
+    const updated = applyUserRecordUpdates(existing, updates, this.userSessionVersions.get(id));
+    if (!updated) return null;
     this.distributedUsers.set(id, updated);
-    return withCurrentTier(updated);
+    return resolveCurrentUserTier(updated);
   }
 
   /**
@@ -625,7 +548,7 @@ export class RedisUserStore {
     if (!id || typeof id !== 'string') return 'missing';
     let normalized: string;
     try {
-      normalized = this.normalizeEmail(newEmail);
+      normalized = normalizeUserEmail(newEmail);
     } catch {
       return 'conflict';
     }
@@ -633,7 +556,7 @@ export class RedisUserStore {
       try {
         const existing = await this.findById(id);
         if (!existing) return 'missing';
-        const previousEmail = this.normalizeEmail(existing.email);
+        const previousEmail = normalizeUserEmail(existing.email);
         const result = await this.redisClient.eval(
           CHANGE_EMAIL_LUA_SCRIPT,
           3,
@@ -656,18 +579,10 @@ export class RedisUserStore {
     if (!existing) return 'missing';
     const owner = this.distributedEmails.get(normalized);
     if (owner && owner !== id) return 'conflict';
-    const previousEmail = this.normalizeEmail(existing.email);
+    const previousEmail = normalizeUserEmail(existing.email);
     if (previousEmail !== normalized) this.distributedEmails.delete(previousEmail);
     this.distributedEmails.set(normalized, id);
-    const now = Date.now();
-    const next: UserRecord = {
-      ...existing,
-      email: normalized,
-      emailVerified: false,
-      unverifiedSince: now,
-      updatedAt: now,
-    };
-    delete next.verifiedAt;
+    const next = applyUserEmailChange(existing, normalized);
     this.distributedUsers.set(id, next);
     return 'ok';
   }
@@ -724,9 +639,10 @@ export class RedisUserStore {
       }
     }
     const existing = this.distributedUsers.get(id);
-    if (!existing || isEmailVerified(existing)) return false;
-    if (Math.max(existing.createdAt, existing.unverifiedSince ?? 0) > createdBefore) return false;
-    this.distributedUsers.set(id, { ...existing, purgingAt: existing.purgingAt ?? Date.now() });
+    if (!existing) return false;
+    const claimed = claimUserRecordForPurge(existing, createdBefore);
+    if (!claimed) return false;
+    this.distributedUsers.set(id, claimed);
     return true;
   }
 
@@ -745,7 +661,7 @@ export class RedisUserStore {
     const glob = this.keyPrefix.replace(/[\\*?[\]]/g, '\\$&');
     try {
       for await (const keys of scanClusterSafe(client, `${glob}????????-????-????-????-????????????`, pageSize)) {
-        const records = (await client.mget(...keys)).map(parseUserRecord).filter((record): record is UserRecord => Boolean(record));
+        const records = (await client.mget(...keys)).map(parseStoredUserRecord).filter((record): record is UserRecord => Boolean(record));
         if (records.length > 0) yield records;
       }
     } catch (err) {
@@ -760,7 +676,7 @@ export class RedisUserStore {
   public async *scanUnverifiedBefore(createdBefore: number, pageSize = 1000): AsyncGenerator<string[]> {
     for await (const records of this.scanRecords(pageSize)) {
       const ids = records
-        .filter((record) => !isEmailVerified(record) && Math.max(record.createdAt, record.unverifiedSince ?? 0) <= createdBefore)
+        .filter((record) => isEligibleForUnverifiedPurge(record, createdBefore))
         .map((record) => record.id);
       if (ids.length > 0) yield ids;
     }
@@ -883,23 +799,18 @@ export class RedisUserStore {
       }
     }
 
-    if (this.isLocallyRevokedJti(jti)) return 'replayed_jti';
-    const record = this.distributedUsers.get(userId);
-    if (!record || typeof record.suspendedAt === 'number' || !record.twoFactorEnabled || !record.twoFactorSecret) {
-      return 'invalid_state';
-    }
-    const currentVersion = Math.max(record.sessionVersion ?? 1, this.userSessionVersions.get(userId) ?? 1);
-    if (sessionVersionAtChallenge < currentVersion) return 'invalid_state';
-    if (record.twoFactorLastUsedStep !== undefined && step <= record.twoFactorLastUsedStep) {
-      return 'replayed_step';
+    const evaluated = evaluateTwoFactorChallengeConsumption(this.distributedUsers.get(userId), {
+      jtiAlreadyRevoked: this.isLocallyRevokedJti(jti),
+      step,
+      sessionVersionAtChallenge,
+      liveSessionVersion: this.userSessionVersions.get(userId),
+      now,
+    });
+    if (evaluated.outcome !== 'ok' || !evaluated.nextRecord) {
+      return evaluated.outcome;
     }
     this.revokedJtis.set(jti, now + safeTtl * 1000);
-    this.distributedUsers.set(userId, {
-      ...record,
-      twoFactorLastUsedStep: step,
-      sessionVersion: currentVersion,
-      updatedAt: now,
-    });
+    this.distributedUsers.set(userId, evaluated.nextRecord);
     return 'ok';
   }
 
@@ -928,18 +839,11 @@ export class RedisUserStore {
       }
     }
 
-    const record = this.distributedUsers.get(userId);
-    if (!record || typeof record.suspendedAt === 'number' || !record.twoFactorEnabled || !record.twoFactorSecret) {
-      return 'invalid_state';
+    const evaluated = evaluateTotpStepConsumption(this.distributedUsers.get(userId), step, now);
+    if (evaluated.outcome !== 'ok' || !evaluated.nextRecord) {
+      return evaluated.outcome;
     }
-    if (record.twoFactorLastUsedStep !== undefined && step <= record.twoFactorLastUsedStep) {
-      return 'replayed_step';
-    }
-    this.distributedUsers.set(userId, {
-      ...record,
-      twoFactorLastUsedStep: step,
-      updatedAt: now,
-    });
+    this.distributedUsers.set(userId, evaluated.nextRecord);
     return 'ok';
   }
 
@@ -960,8 +864,8 @@ export class RedisUserStore {
       try {
         const [rawUser, rawVersion, rawRevoked] = await this.redisClient.mget(...keys);
         const revoked = jti ? rawRevoked != null || this.isLocallyRevokedJti(jti) : false;
-        const parsed = parseUserRecord(rawUser);
-        const user = parsed ? withCurrentTier(parsed) : null;
+        const parsed = parseStoredUserRecord(rawUser);
+        const user = parsed ? resolveCurrentUserTier(parsed) : null;
         const sessionVersion = rawVersion
           ? parseInt(rawVersion, 10) || 1
           : (this.userSessionVersions.get(userId) ?? user?.sessionVersion ?? 1);
@@ -990,7 +894,7 @@ export class RedisUserStore {
 
     const record = await this.findById(userId);
     const floor = Math.max(record?.sessionVersion ?? 1, this.userSessionVersions.get(userId) ?? 1);
-    let nextVersion = floor + 1;
+    let nextVersion = computeNextSessionVersion(record?.sessionVersion, this.userSessionVersions.get(userId));
     if (this.redisClient) {
       try {
         const versionKey = `${this.keyPrefix}session_version:${userId}`;
@@ -1048,7 +952,7 @@ export class RedisUserStore {
   public async deleteUser(id: string): Promise<boolean> {
     const record = await this.findById(id);
     if (!record) return false;
-    const email = this.normalizeEmail(record.email);
+    const email = normalizeUserEmail(record.email);
     if (this.redisClient) {
       await this.redisClient.del(`${this.keyPrefix}${id}`, `${this.keyPrefix}emailIndex:${email}`, `${this.keyPrefix}session_version:${id}`);
     }

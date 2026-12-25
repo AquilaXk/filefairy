@@ -37,12 +37,14 @@ export interface OgCardSpec {
 const MAX_OG_PATH_LENGTH = 256;
 const FORMAT_COUNT = Object.keys(FORMAT_REGISTRY).length;
 
-const MESSAGES_BY_LOCALE: Readonly<Record<AppLocale, Messages>> = {
-  en: enMessages as unknown as Messages,
-  ko: koMessages as unknown as Messages,
-  es: esMessages as unknown as Messages,
-  de: deMessages as unknown as Messages,
-  fr: frMessages as unknown as Messages,
+type OgLocaleMessages = Pick<Messages, 'meta' | 'apiDocs' | 'slugPages'> & Record<string, unknown>;
+
+const MESSAGES_BY_LOCALE: Readonly<Record<AppLocale, OgLocaleMessages>> = {
+  en: enMessages,
+  ko: koMessages,
+  es: esMessages,
+  de: deMessages,
+  fr: frMessages,
 };
 
 const LEGAL_BY_PATH: ReadonlyMap<string, LegalDocumentId> = new Map(
@@ -158,7 +160,7 @@ function truncateDescription(text: string, locale: AppLocale): string {
   return `${stem.slice(0, end)}...`;
 }
 
-async function resolveStaticPageSpec(locale: AppLocale, pathname: string, messages: Messages): Promise<OgCardSpec | null> {
+async function resolveStaticPageSpec(locale: AppLocale, pathname: string, messages: OgLocaleMessages): Promise<OgCardSpec | null> {
   const footerRight = FOOTER_RIGHT[locale];
   if (pathname === '/') {
     const t = createTranslator({ locale, messages, namespace: 'meta.home' });

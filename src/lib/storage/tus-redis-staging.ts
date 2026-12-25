@@ -1,4 +1,5 @@
 import type Redis from 'ioredis';
+import type { ChainableCommander } from 'ioredis';
 import { deleteKeysClusterSafe, isClusterRedis } from '../redis/cluster-ops';
 import { pipelineReplies } from '../redis/pipeline-replies';
 
@@ -130,41 +131,48 @@ export interface SaveTusSessionParams {
   ownerIndexKey?: string;
 }
 
-type PipelineRecord = Record<string, ((...args: unknown[]) => unknown) | undefined>;
+function createStandalonePipeline(redis: Redis): ChainableCommander | null {
+  if (isClusterRedis(redis) || typeof (redis as { pipeline?: unknown }).pipeline !== 'function') {
+    return null;
+  }
+  return redis.pipeline();
+}
 
-function canPipelineTusWrite(pipe: PipelineRecord, hasRemote: boolean, remoteCompleted: boolean, hasOwner: boolean): boolean {
-  if (typeof pipe.set !== 'function') return false;
+function hasPipelineMethod(pipe: ChainableCommander, method: keyof ChainableCommander): boolean {
+  return typeof pipe[method] === 'function';
+}
+
+function canPipelineTusWrite(pipe: ChainableCommander, hasRemote: boolean, remoteCompleted: boolean, hasOwner: boolean): boolean {
+  if (!hasPipelineMethod(pipe, 'set')) return false;
   if (hasRemote) {
     const remoteOk = remoteCompleted
-      ? typeof pipe.del === 'function' && typeof pipe.zrem === 'function'
-      : typeof pipe.zadd === 'function';
+      ? hasPipelineMethod(pipe, 'del') && hasPipelineMethod(pipe, 'zrem')
+      : hasPipelineMethod(pipe, 'zadd');
     if (!remoteOk) return false;
   }
-  return !hasOwner || (typeof pipe.sadd === 'function' && typeof pipe.expire === 'function');
+  return !hasOwner || (hasPipelineMethod(pipe, 'sadd') && hasPipelineMethod(pipe, 'expire'));
 }
 
 async function tryPipelineWriteTusSession(params: SaveTusSessionParams, hasRemote: boolean, hasOwner: boolean): Promise<boolean> {
   const { redis, sessionKey, serialized, effectiveTtl, sessionId, remoteRecordKey, remoteExpiryKey, remotePayload, remoteCompleted, expiresAt, ownerIndexKey } = params;
-  if (isClusterRedis(redis) || typeof (redis as { pipeline?: unknown }).pipeline !== 'function') return false;
+  const pipe = createStandalonePipeline(redis);
+  if (!pipe || !canPipelineTusWrite(pipe, hasRemote, remoteCompleted, hasOwner)) return false;
 
-  const pipe = redis.pipeline() as unknown as PipelineRecord;
-  if (!canPipelineTusWrite(pipe, hasRemote, remoteCompleted, hasOwner)) return false;
-
-  pipe.set?.(sessionKey, serialized, 'EX', effectiveTtl);
+  pipe.set(sessionKey, serialized, 'EX', effectiveTtl);
   if (hasRemote && remoteRecordKey) {
     if (remoteCompleted) {
-      pipe.del?.(remoteRecordKey);
-      pipe.zrem?.(remoteExpiryKey, sessionId);
+      pipe.del(remoteRecordKey);
+      pipe.zrem(remoteExpiryKey, sessionId);
     } else if (remotePayload) {
-      pipe.set?.(remoteRecordKey, remotePayload, 'EX', effectiveTtl + 7200);
-      pipe.zadd?.(remoteExpiryKey, expiresAt, sessionId);
+      pipe.set(remoteRecordKey, remotePayload, 'EX', effectiveTtl + 7200);
+      pipe.zadd(remoteExpiryKey, expiresAt, sessionId);
     }
   }
   if (hasOwner && ownerIndexKey) {
-    pipe.sadd?.(ownerIndexKey, sessionId);
-    pipe.expire?.(ownerIndexKey, Math.max(86400, effectiveTtl));
+    pipe.sadd(ownerIndexKey, sessionId);
+    pipe.expire(ownerIndexKey, Math.max(86400, effectiveTtl));
   }
-  await pipelineReplies(pipe as unknown as ReturnType<Redis['pipeline']>);
+  await pipelineReplies(pipe);
   return true;
 }
 
@@ -227,24 +235,24 @@ export interface DeleteTusSessionParams {
  */
 export async function deleteTusSessionFromRedis(params: DeleteTusSessionParams): Promise<boolean> {
   const { redis, sessionKey, sessionId, remoteRecordKey, remoteExpiryKey, stageChunksKey, stageLengthKey, ownerIndexKey } = params;
-  if (!isClusterRedis(redis) && typeof (redis as { pipeline?: unknown }).pipeline === 'function') {
-    const pipe = redis.pipeline() as unknown as PipelineRecord;
+  const pipe = createStandalonePipeline(redis);
+  if (pipe) {
     const canPipeline =
-      typeof pipe.del === 'function' &&
-      typeof pipe.zrem === 'function' &&
-      (!ownerIndexKey || typeof pipe.srem === 'function');
+      hasPipelineMethod(pipe, 'del') &&
+      hasPipelineMethod(pipe, 'zrem') &&
+      (!ownerIndexKey || hasPipelineMethod(pipe, 'srem'));
     if (canPipeline) {
-      pipe.del?.(sessionKey);
-      pipe.del?.(remoteRecordKey);
-      pipe.del?.(stageChunksKey, stageLengthKey);
-      pipe.zrem?.(remoteExpiryKey, sessionId);
-      if (typeof pipe.hdel === 'function') {
+      pipe.del(sessionKey);
+      pipe.del(remoteRecordKey);
+      pipe.del(stageChunksKey, stageLengthKey);
+      pipe.zrem(remoteExpiryKey, sessionId);
+      if (hasPipelineMethod(pipe, 'hdel')) {
         pipe.hdel(TUS_STAGE_BUDGET_KEY, sessionId);
       }
       if (ownerIndexKey) {
-        pipe.srem?.(ownerIndexKey, sessionId);
+        pipe.srem(ownerIndexKey, sessionId);
       }
-      const replies = await pipelineReplies(pipe as unknown as ReturnType<Redis['pipeline']>);
+      const replies = await pipelineReplies(pipe);
       return Number(replies[0]) > 0;
     }
   }
@@ -270,22 +278,22 @@ export async function batchDeleteTusSessionsFromRedis(
   items: readonly Omit<DeleteTusSessionParams, 'redis'>[]
 ): Promise<void> {
   if (items.length === 0) return;
-  if (!isClusterRedis(redis) && typeof (redis as { pipeline?: unknown }).pipeline === 'function') {
-    const pipe = redis.pipeline() as unknown as PipelineRecord;
+  const pipe = createStandalonePipeline(redis);
+  if (pipe) {
     const needsSrem = items.some((item) => Boolean(item.ownerIndexKey));
     const canPipeline =
-      typeof pipe.del === 'function' &&
-      typeof pipe.zrem === 'function' &&
-      (!needsSrem || typeof pipe.srem === 'function');
+      hasPipelineMethod(pipe, 'del') &&
+      hasPipelineMethod(pipe, 'zrem') &&
+      (!needsSrem || hasPipelineMethod(pipe, 'srem'));
     if (canPipeline) {
-      const hasHdel = typeof pipe.hdel === 'function';
+      const hasHdel = hasPipelineMethod(pipe, 'hdel');
       for (const item of items) {
-        pipe.del?.(item.sessionKey, item.remoteRecordKey, item.stageChunksKey, item.stageLengthKey);
-        pipe.zrem?.(item.remoteExpiryKey, item.sessionId);
-        if (hasHdel) pipe.hdel?.(TUS_STAGE_BUDGET_KEY, item.sessionId);
-        if (item.ownerIndexKey) pipe.srem?.(item.ownerIndexKey, item.sessionId);
+        pipe.del(item.sessionKey, item.remoteRecordKey, item.stageChunksKey, item.stageLengthKey);
+        pipe.zrem(item.remoteExpiryKey, item.sessionId);
+        if (hasHdel) pipe.hdel(TUS_STAGE_BUDGET_KEY, item.sessionId);
+        if (item.ownerIndexKey) pipe.srem(item.ownerIndexKey, item.sessionId);
       }
-      await pipelineReplies(pipe as unknown as ReturnType<Redis['pipeline']>);
+      await pipelineReplies(pipe);
       return;
     }
   }

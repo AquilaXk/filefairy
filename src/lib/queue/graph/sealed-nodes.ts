@@ -10,13 +10,59 @@ import {
 import { ConversionFailedError } from '../../types';
 import { STORAGE_EXPORT_OPERATIONS, STORAGE_IMPORT_OPERATIONS } from '../../jobs/graph-operations';
 import { SIGN_SECRET_KEYS, sealPasswordOption } from '../option-secrets';
-import type { GraphNode } from './types';
+import type {
+  CaptureWebsiteNode,
+  ExportAzureBlobNode,
+  ExportGcsNode,
+  ExportS3Node,
+  ExportSftpNode,
+  ExportSwiftNode,
+  ExportUrlNode,
+  ExportWebDavNode,
+  GraphNode,
+  ImportAzureBlobNode,
+  ImportGcsNode,
+  ImportS3Node,
+  ImportSftpNode,
+  ImportSwiftNode,
+  ImportUrlNode,
+  ImportWebDavNode,
+} from './types';
+
+/** Graph nodes whose `url` and optional `headers` are bearer secrets. */
+export type SecretUrlNode = ImportUrlNode | ExportUrlNode | CaptureWebsiteNode;
+
+/** Graph nodes whose inline `credentials` are bearer secrets of the customer's store. */
+export type CustomerStorageNode =
+  | ImportS3Node
+  | ImportGcsNode
+  | ImportAzureBlobNode
+  | ImportSftpNode
+  | ImportWebDavNode
+  | ImportSwiftNode
+  | ExportS3Node
+  | ExportGcsNode
+  | ExportAzureBlobNode
+  | ExportSftpNode
+  | ExportWebDavNode
+  | ExportSwiftNode;
 
 /** Operations whose `url` and `headers` are bearer secrets (of customer storage, or the token in the address of a page to capture). */
 const SECRET_URL_OPERATIONS: ReadonlySet<string> = new Set(['import.url', 'export.url', 'capture.website']);
+
 /** Operations whose inline `credentials` are bearer secrets of the customer's store. */
 function hasInlineCredentialsOperation(op: unknown): boolean {
   return typeof op === 'string' && (STORAGE_IMPORT_OPERATIONS.has(op) || STORAGE_EXPORT_OPERATIONS.has(op));
+}
+
+/** Type guard for graph nodes whose `url` and optional `headers` must be sealed. */
+export function isSecretUrlNode(node: GraphNode): node is SecretUrlNode {
+  return node.op === 'import.url' || node.op === 'export.url' || node.op === 'capture.website';
+}
+
+/** Type guard for customer-storage graph nodes whose inline `credentials` must be sealed. */
+export function isCustomerStorageNode(node: GraphNode): node is CustomerStorageNode {
+  return STORAGE_IMPORT_OPERATIONS.has(node.op) || STORAGE_EXPORT_OPERATIONS.has(node.op);
 }
 
 /** Longest URL a sealed node may carry, in characters. */
@@ -37,32 +83,43 @@ export interface UrlNodeSecrets {
 type UrlNodeFields = { op: string; url?: unknown; headers?: unknown; sealed?: unknown };
 
 /**
- * Replaces the plaintext `url` and `headers` of an import.url or export.url node by one sealed
- * blob bound to `jobId`. Other nodes, and nodes without plaintext secrets, are returned as they are.
+ * Replaces the plaintext `url` and `headers` of an import.url, export.url, or capture.website node
+ * (and inline `credentials` of customer-storage nodes) by one sealed blob bound to `jobId`.
+ * Other nodes, and nodes without plaintext secrets, are returned as they are.
  */
 export function sealGraphNode<N extends GraphNode>(node: N, jobId: string): N {
   const withSealedPasswords = sealNodePasswords(node, jobId);
-  const fields = withSealedPasswords as UrlNodeFields;
-  if (hasInlineCredentialsOperation(fields.op)) {
-    return sealInlineCredentials(withSealedPasswords, jobId);
+  if (isCustomerStorageNode(withSealedPasswords)) {
+    return sealInlineCredentials(withSealedPasswords, jobId) as N;
   }
-  if (!SECRET_URL_OPERATIONS.has(fields.op) || (fields.url === undefined && fields.headers === undefined)) {
-    return withSealedPasswords;
+  if (!isSecretUrlNode(withSealedPasswords)) {
+    return withSealedPasswords as N;
   }
-  node = withSealedPasswords;
-  const { url, headers, ...rest } = node as unknown as UrlNodeFields & Record<string, unknown>;
-  const payload: Record<string, unknown> = { url };
+  return sealSecretUrlNode(withSealedPasswords, jobId) as N;
+}
+
+function sealSecretUrlNode(node: SecretUrlNode, jobId: string): SecretUrlNode {
+  if (node.op === 'capture.website') {
+    if (node.url === undefined) return node;
+    const { url, ...rest } = node;
+    return { ...rest, sealed: sealJobSecret(JSON.stringify({ url }), jobId) };
+  }
+  if (node.url === undefined && node.headers === undefined) {
+    return node;
+  }
+  const { url, headers, ...rest } = node;
+  const payload: { url: string | undefined; headers?: Record<string, string> } = { url };
   if (headers !== undefined) {
     payload.headers = headers;
   }
-  return { ...rest, sealed: sealJobSecret(JSON.stringify(payload), jobId) } as unknown as N;
+  return { ...rest, sealed: sealJobSecret(JSON.stringify(payload), jobId) };
 }
 
 /** The node with its inline `credentials` replaced by one sealed blob bound to `jobId`; a node that names a saved credential is returned as it is. */
-function sealInlineCredentials<N extends GraphNode>(node: N, jobId: string): N {
-  const { credentials, ...rest } = node as unknown as { credentials?: unknown } & Record<string, unknown>;
-  if (credentials === undefined) return node;
-  return { ...rest, sealed: sealJobSecret(JSON.stringify({ credentials }), jobId) } as unknown as N;
+function sealInlineCredentials(node: CustomerStorageNode, jobId: string): CustomerStorageNode {
+  if (node.credentials === undefined) return node;
+  const { credentials, ...rest } = node;
+  return { ...rest, sealed: sealJobSecret(JSON.stringify({ credentials }), jobId) };
 }
 
 /**
@@ -89,10 +146,10 @@ export function openStorageNodeCredentials(node: object, jobId: string): Record<
 }
 
 /** The node with the open passwords of its options (`password`, `passwords`) sealed; a node without any is returned as is. */
-function sealNodePasswords<N extends GraphNode>(node: N, jobId: string): N {
-  const options = (node as { options?: unknown }).options;
-  const sealed = sealPasswordOption(options, jobId);
-  return sealed === options ? node : ({ ...node, options: sealed } as N);
+function sealNodePasswords(node: GraphNode, jobId: string): GraphNode {
+  if (!('options' in node) || node.options === undefined) return node;
+  const sealed = sealPasswordOption(node.options, jobId);
+  return sealed === node.options ? node : ({ ...node, options: sealed } as GraphNode);
 }
 
 /**

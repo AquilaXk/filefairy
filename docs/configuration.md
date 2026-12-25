@@ -2,7 +2,7 @@
 
 <!-- Generated from src/lib/config/schema.ts by `npm run config:docs`. Do not edit by hand. -->
 
-FileFairy reads 210 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
+FileFairy reads 211 environment variables. The schema in `src/lib/config/schema.ts` declares each one with its type, default, production requirement and owning area; this page and `docs/configuration.example.env` are generated from it.
 
 ## How the configuration is checked
 
@@ -285,6 +285,7 @@ Generate a secret with `openssl rand -hex 32`.
 | `WORKER_CONCURRENCY` | integer, 1 to 1024 | `3` | no | worker |
 | `WORKER_MAX_JOBS` | integer, 0 to 2147483647 | `1000` | no | worker |
 | `WORKER_MAX_RSS_MB` | integer, 0 to 1048576 | `4096` | no | worker |
+| `OCR_POOL_MAX_RSS_MB` | integer, 0 to 1048576 | `1536` | no | web, worker |
 | `WORKER_DRAIN_TIMEOUT_MS` | integer, 0 to 2147483647 | `60000` | no | worker |
 | `WORKER_HEARTBEAT_INTERVAL_MS` | integer, 1 to 2147483647 | `5000` | no | worker |
 | `WORKER_HEARTBEAT_FILE` | file or directory path | worker-heartbeat.json in the operating system temporary directory | no | worker |
@@ -299,6 +300,7 @@ Generate a secret with `openssl rand -hex 32`.
 - `WORKER_CONCURRENCY`: Jobs a worker runs at once.
 - `WORKER_MAX_JOBS`: Jobs after which the worker drains and exits so the container manager restarts it. `0` turns recycling by job count off.
 - `WORKER_MAX_RSS_MB`: Resident memory in MiB above which the worker drains and exits after a job. `0` turns recycling by memory off.
+- `OCR_POOL_MAX_RSS_MB`: Resident memory ceiling in MiB above which a completed Tesseract OCR worker is recycled on release to reclaim WebAssembly linear memory. `0` turns recycling by memory off.
 - `WORKER_DRAIN_TIMEOUT_MS`: Milliseconds a draining worker waits for active jobs before it aborts them.
 - `WORKER_HEARTBEAT_INTERVAL_MS`: Milliseconds between heartbeat file updates.
 - `WORKER_HEARTBEAT_FILE`: File the worker writes its heartbeat to; the container health check reads it.

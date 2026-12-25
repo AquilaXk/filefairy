@@ -1,5 +1,20 @@
-import { describe, it, expect } from 'vitest';
-import { Queue, Worker } from '../src/lib/queue/bullmq-engine';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import Redis from 'ioredis';
+import {
+  DistributedBullMQAdapter,
+  Queue,
+  Worker,
+  type IQueueEngine,
+} from '../src/lib/queue/bullmq-engine';
+import {
+  evaluateJobRetry,
+  isJobCancellableState,
+  isJobTerminalState,
+  matchesUserJobFilter,
+  normalizeJobProgress,
+  shouldMoveFailedJobToDlq,
+} from '../src/lib/queue/job-fsm';
+import { ConversionFailedError } from '../src/lib/types';
 
 describe('BullMQ Distributed Task Queue Tests', () => {
   it('enqueues jobs and processes them with worker concurrency', async () => {
@@ -182,5 +197,148 @@ describe('BullMQ Distributed Task Queue Tests', () => {
     expect(new Set(waitingIds)).toEqual(new Set([first.id, second.id]));
 
     await queue.close();
+  });
+});
+
+interface ContractJobPayload {
+  userId: string;
+  tag?: string;
+  graphId?: string;
+  mode?: 'ok' | 'transient_fail' | 'client_reject';
+}
+
+function registerQueueFsmDualBackendContract(
+  label: string,
+  createQueue: () => Promise<{
+    queue: IQueueEngine<ContractJobPayload, string>;
+    cleanup: () => Promise<void>;
+  }>
+): void {
+  describe(`Dual-Backend Queue FSM Contract [${label}]`, () => {
+    let queue: IQueueEngine<ContractJobPayload, string>;
+    let cleanup: () => Promise<void>;
+
+    beforeEach(async () => {
+      const ctx = await createQueue();
+      queue = ctx.queue;
+      cleanup = ctx.cleanup;
+    });
+
+    afterEach(async () => {
+      await cleanup();
+    });
+
+    it('enforces shared job-fsm rules for cancellation, retry->DLQ vs 4xx exclusion, and user list filters', async () => {
+      expect(isJobTerminalState('completed')).toBe(true);
+      expect(isJobTerminalState('waiting')).toBe(false);
+      expect(isJobCancellableState('waiting')).toBe(true);
+      expect(isJobCancellableState('completed')).toBe(false);
+      expect(normalizeJobProgress(150)).toBe(100);
+      expect(normalizeJobProgress(Number.NaN)).toBeNull();
+      expect(evaluateJobRetry(1, { attempts: 3, backoff: { type: 'fixed', delay: 25 } }, true)).toEqual({
+        shouldRetry: true,
+        delayMs: 25,
+      });
+      expect(evaluateJobRetry(3, { attempts: 3, backoff: { type: 'fixed', delay: 25 } }, true).shouldRetry).toBe(false);
+      expect(shouldMoveFailedJobToDlq({ retryable: false, status: 422 })).toBe(false);
+      expect(shouldMoveFailedJobToDlq({ retryable: true, status: 500 })).toBe(true);
+
+      const userId = `twin_q_user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const cancelJob = await queue.add('convert', { userId, tag: 'batch-a', mode: 'ok' }, { attempts: 1 });
+      const graphNodeJob = await queue.add('graph-node', { userId, tag: 'batch-a', graphId: 'g1', mode: 'ok' }, { attempts: 1 });
+      expect(matchesUserJobFilter(graphNodeJob, userId, null, { excludeGraphNodes: true })).toBe(false);
+
+      // Cancel waiting job: transitions to cancelled and second cancel returns false
+      expect(await queue.cancelJob(cancelJob.id, 'cancelled by contract')).toBe(true);
+      expect(await queue.cancelJob(cancelJob.id, 'second cancel')).toBe(false);
+
+      // List by user with tag & excludeGraphNodes
+      const listed = await queue.getJobsByUser(userId, ['cancelled', 'waiting'], 10, 0, {
+        excludeGraphNodes: true,
+        tag: 'batch-a',
+      });
+      expect(listed.map((j) => j.id)).toEqual([cancelJob.id]);
+      await queue.cancelJob(graphNodeJob.id, 'cleanup');
+
+      // Worker execution: retryable failure -> DLQ, deterministic 4xx -> NOT in DLQ, success -> cannot cancel
+      const worker = new Worker<ContractJobPayload, string>(
+        queue,
+        async (job) => {
+          if (job.data.mode === 'transient_fail') throw new Error('Transient upstream outage');
+          if (job.data.mode === 'client_reject') throw new ConversionFailedError('Bad user input');
+          return 'done';
+        },
+        { concurrency: 1 }
+      );
+
+      const ended = new Set<string>();
+      const allEnded = new Promise<void>((resolve) => {
+        const mark = (j: { id: string }) => {
+          ended.add(j.id);
+          if (ended.size >= 3) resolve();
+        };
+        worker.on('completed', mark);
+        worker.on('failed', mark);
+      });
+
+      const okJob = await queue.add('ok', { userId, tag: 'run', mode: 'ok' }, { attempts: 1 });
+      const failJob = await queue.add(
+        'fail',
+        { userId, tag: 'run', mode: 'transient_fail' },
+        { attempts: 2, backoff: { type: 'fixed', delay: 20 } }
+      );
+      const rejectJob = await queue.add(
+        'reject',
+        { userId, tag: 'run', mode: 'client_reject' },
+        { attempts: 2, backoff: { type: 'fixed', delay: 20 } }
+      );
+
+      await allEnded;
+      await worker.whenCurrentJobsFinished();
+
+      expect((await queue.getJob(okJob.id))?.state).toBe('completed');
+      expect(await queue.cancelJob(okJob.id, 'too late')).toBe(false);
+
+      expect((await queue.getJob(failJob.id))?.state).toBe('failed');
+      expect((await queue.getJob(rejectJob.id))?.state).toBe('failed');
+
+      const dlqIds = (await queue.getDlqEntries?.())?.map((e) => e.jobId) ?? [];
+      expect(dlqIds).toContain(failJob.id);
+      expect(dlqIds).not.toContain(rejectJob.id);
+
+      await worker.close();
+    });
+  });
+}
+
+registerQueueFsmDualBackendContract('in-memory', async () => {
+  const queue = new Queue<ContractJobPayload, string>(`twin_q_mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  return {
+    queue,
+    cleanup: async () => {
+      await queue.close();
+    },
+  };
+});
+
+// skip-ok: mode selection. The shards run without REDIS_URL; the Redis-mode CI step (npm run test:redis) sets it and runs this file.
+describe.runIf(Boolean(process.env.REDIS_URL))('Dual-Backend Queue FSM Contract (Real Redis)', () => {
+  registerQueueFsmDualBackendContract('redis', async () => {
+    const client = new Redis(process.env.REDIS_URL!, { maxRetriesPerRequest: 1, connectTimeout: 2000 });
+    const keyPrefix = `twin_q_fsm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}:`;
+    const queue = new DistributedBullMQAdapter<ContractJobPayload, string>('contract-q', {
+      redisClient: client,
+      keyPrefix,
+    });
+    return {
+      queue,
+      cleanup: async () => {
+        await queue.close();
+        const cleanupClient = new Redis(process.env.REDIS_URL!, { maxRetriesPerRequest: 1, connectTimeout: 2000 });
+        const keys = await cleanupClient.keys(`${keyPrefix}*`);
+        if (keys.length > 0) await cleanupClient.del(...keys);
+        await cleanupClient.quit().catch(() => undefined);
+      },
+    };
   });
 });

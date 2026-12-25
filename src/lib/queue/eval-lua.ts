@@ -8,15 +8,21 @@ const sha1ByScript = new Map<string, string>();
 const loadedByClient = new WeakMap<object, Set<string>>();
 const preloadedClusterMastersByClient = new WeakMap<object, Set<string>>();
 
-type EvalCapableClient = Pick<Redis, 'eval'> & {
-  evalsha?: (...args: unknown[]) => Promise<unknown>;
-  script?: (...args: unknown[]) => Promise<unknown>;
-  pipeline?: () => ChainableCommander;
-};
-
-type ClusterCapableClient = EvalCapableClient & {
+type ClusterCapableRedis = Redis & {
   nodes?: (role: 'master' | 'slave' | 'all') => Redis[] | Promise<Redis[]>;
 };
+
+function supportsEvalsha(client: Redis): boolean {
+  return typeof (client as Partial<Pick<Redis, 'evalsha'>>).evalsha === 'function';
+}
+
+function supportsScriptLoad(client: Redis): boolean {
+  return typeof (client as Partial<Pick<Redis, 'script'>>).script === 'function';
+}
+
+function hasClusterNodes(client: ClusterCapableRedis): client is Redis & { nodes: (role: 'master' | 'slave' | 'all') => Redis[] | Promise<Redis[]> } {
+  return typeof client.nodes === 'function';
+}
 
 /**
  * Returns the lowercase hex SHA-1 digest Redis assigns to `script` in its Lua script cache
@@ -64,22 +70,21 @@ export async function evalQueueLua(
   numKeys: number,
   ...args: (string | number)[]
 ): Promise<unknown> {
-  const target = client as unknown as EvalCapableClient;
-  if (typeof target.evalsha !== 'function') {
-    return target.eval(script, numKeys, ...args);
+  if (!supportsEvalsha(client)) {
+    return client.eval(script, numKeys, ...args);
   }
   const sha = luaScriptSha1(script);
   try {
-    const result = await target.evalsha(sha, numKeys, ...args);
-    markLoadedSha(loadedByClient, target, sha);
+    const result = await client.evalsha(sha, numKeys, ...args);
+    markLoadedSha(loadedByClient, client, sha);
     return result;
   } catch (err) {
     if (!isNoScriptError(err)) {
       throw err;
     }
-    clearLoadedSha(target, sha);
-    const result = await target.eval(script, numKeys, ...args);
-    markLoadedSha(loadedByClient, target, sha);
+    clearLoadedSha(client, sha);
+    const result = await client.eval(script, numKeys, ...args);
+    markLoadedSha(loadedByClient, client, sha);
     return result;
   }
 }
@@ -90,12 +95,11 @@ export async function evalQueueLua(
  */
 export async function ensureQueueLuaLoaded(client: Redis, script: string): Promise<string> {
   const sha = luaScriptSha1(script);
-  const target = client as unknown as ClusterCapableClient;
-  if (typeof target.evalsha !== 'function') {
+  if (!supportsEvalsha(client)) {
     return sha;
   }
   if (isClusterRedis(client)) {
-    if (hasLoadedSha(preloadedClusterMastersByClient, target, sha)) {
+    if (hasLoadedSha(preloadedClusterMastersByClient, client, sha)) {
       return sha;
     }
     const c = client as { once?: unknown; off?: unknown; status?: unknown; connect?: unknown };
@@ -107,19 +111,20 @@ export async function ensureQueueLuaLoaded(client: Redis, script: string): Promi
     ) {
       await whenReady(client);
     }
-    if (typeof target.nodes === 'function') {
-      const masters = await Promise.resolve(target.nodes('master'));
-      const loaders = masters.filter((node) => typeof (node as unknown as EvalCapableClient).script === 'function');
+    const clusterClient: ClusterCapableRedis = client;
+    if (hasClusterNodes(clusterClient)) {
+      const masters = await Promise.resolve(clusterClient.nodes('master'));
+      const loaders = masters.filter((node) => supportsScriptLoad(node));
       if (loaders.length > 0) {
-        await Promise.all(loaders.map((node) => (node as unknown as EvalCapableClient).script!('LOAD', script)));
-        markLoadedSha(preloadedClusterMastersByClient, target, sha);
+        await Promise.all(loaders.map((node) => node.script('LOAD', script)));
+        markLoadedSha(preloadedClusterMastersByClient, client, sha);
       }
       return sha;
     }
   }
-  if (!hasLoadedSha(loadedByClient, target, sha) && typeof target.script === 'function') {
-    await target.script('LOAD', script);
-    markLoadedSha(loadedByClient, target, sha);
+  if (!hasLoadedSha(loadedByClient, client, sha) && supportsScriptLoad(client)) {
+    await client.script('LOAD', script);
+    markLoadedSha(loadedByClient, client, sha);
   }
   return sha;
 }
@@ -135,11 +140,6 @@ export interface PipelineEvalQueueLuaOptions {
   calls: readonly PipelineLuaCall[];
 }
 
-type PipelineWithEval = ChainableCommander & {
-  evalsha: (...args: unknown[]) => unknown;
-  eval: (...args: unknown[]) => unknown;
-};
-
 /**
  * Executes optional prefix commands plus a batch of identical-script Lua calls in one Redis
  * pipeline using `EVALSHA`, recovering automatically via `EVAL` if Redis flushed its
@@ -152,11 +152,10 @@ export async function execPipelineEvalQueueLua(
   const { script, prefix, calls } = options;
   if (calls.length === 0 && !prefix) return [];
 
-  const target = client as unknown as EvalCapableClient;
-  const canEvalsha = typeof target.evalsha === 'function';
+  const canEvalsha = supportsEvalsha(client);
   const sha = canEvalsha && calls.length > 0 ? await ensureQueueLuaLoaded(client, script) : '';
 
-  const pipeline = client.pipeline() as PipelineWithEval;
+  const pipeline = client.pipeline();
   const prefixCount = prefix ? prefix(pipeline) : 0;
   for (const call of calls) {
     if (canEvalsha) {
@@ -192,8 +191,8 @@ export async function execPipelineEvalQueueLua(
   }
 
   if (missedIndices.length > 0) {
-    clearLoadedSha(target, sha);
-    const retry = client.pipeline() as PipelineWithEval;
+    clearLoadedSha(client, sha);
+    const retry = client.pipeline();
     for (const callIdx of missedIndices) {
       const call = calls[callIdx];
       retry.eval(script, call.numKeys, ...call.args);
@@ -208,7 +207,7 @@ export async function execPipelineEvalQueueLua(
       answers[callIdx] = reply;
     });
     if (!isClusterRedis(client)) {
-      markLoadedSha(loadedByClient, target, sha);
+      markLoadedSha(loadedByClient, client, sha);
     }
   }
 

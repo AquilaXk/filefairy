@@ -13,6 +13,7 @@ import {
   resolveMaxActiveKeys,
   timingSafeHashMatch,
 } from './key-store';
+import { hasApiKeySnapshotChanged, validateApiKeyConstraints } from './key-lifecycle';
 import { quotaAllowanceOf, type QuotaAllowance } from './quota-window';
 
 const QUOTA_ALLOWANCE_SYMBOL: unique symbol = Symbol('quotaAllowance');
@@ -769,18 +770,6 @@ export class RedisKeyStore extends KeyStore {
     }
   }
 
-  private hasLocalKeyChanged(existing: ApiKey | undefined, key: ApiKey): boolean {
-    if (!existing) return true;
-    return (
-      existing.keyHash !== key.keyHash ||
-      existing.previousKeyHash !== key.previousKeyHash ||
-      existing.status !== key.status ||
-      existing.webhookSecret !== key.webhookSecret ||
-      existing.graceExpiresAt !== key.graceExpiresAt ||
-      existing.scopeVersion !== key.scopeVersion
-    );
-  }
-
   private resolveMigratedHashArgs(
     key: ApiKey,
     oldKeyHash: string,
@@ -847,7 +836,7 @@ export class RedisKeyStore extends KeyStore {
       : this.migrateKeyHash(key, candidates.currentHash);
 
     key.lastUsedAt = Date.now();
-    const localDiffers = this.hasLocalKeyChanged(this.keys.get(key.id), key);
+    const localDiffers = hasApiKeySnapshotChanged(this.keys.get(key.id), key);
     this.upsertKeyInMemory(key);
     if (migrated || localDiffers) {
       this.persist();
@@ -901,19 +890,11 @@ export class RedisKeyStore extends KeyStore {
         local.status = 'revoked';
         this.persist();
       }
-      return { valid: false, error: 'API key has been revoked' };
     }
 
-    if (key.expiresAt && Date.now() > key.expiresAt) {
-      return { valid: false, error: 'API key has expired' };
-    }
-
-    if (matchedPreviousKey && key.graceExpiresAt && Date.now() > key.graceExpiresAt) {
-      return { valid: false, error: 'Previous API key has expired following key rotation' };
-    }
-
-    if (key.allowedIps && key.allowedIps.length > 0 && clientIp && !isIpAllowed(clientIp, key.allowedIps)) {
-      return { valid: false, error: 'Client IP address is not permitted by API key IP whitelist' };
+    const constraintError = validateApiKeyConstraints(key, { matchedPreviousKey, clientIp });
+    if (constraintError) {
+      return { valid: false, error: constraintError };
     }
 
     const userRecord = await redisUserStore.findById(key.userId);

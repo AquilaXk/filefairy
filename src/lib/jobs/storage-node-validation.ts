@@ -142,18 +142,29 @@ function importPathProblems(at: string, node: Record<string, unknown>, single: s
   return problems;
 }
 
+export interface StorageNodeFields {
+  credentialRef?: unknown;
+  credentials?: unknown;
+  key?: unknown;
+  prefix?: unknown;
+  path?: unknown;
+  directory?: unknown;
+  maxObjects?: unknown;
+}
+
 /** The problems of a storage node, by its path in the request (`nodes.<id>`); none for any other operation. */
-export function storageNodeProblems(at: string, op: string | undefined, node: Record<string, unknown>): StorageNodeProblem[] {
+export function storageNodeProblems(at: string, op: string | undefined, node: StorageNodeFields): StorageNodeProblem[] {
   const kind = storageKindOf(op);
   if (kind === undefined || op === undefined) return [];
-  const problems = credentialProblems(at, kind, node);
+  const rawNode: Record<string, unknown> = { ...node };
+  const problems = credentialProblems(at, kind, rawNode);
   if (STORAGE_IMPORT_OPERATIONS.has(op)) {
     return KEY_PREFIX_KINDS.has(kind)
-      ? [...problems, ...importPathProblems(at, node, 'key', 'prefix')]
-      : [...problems, ...importPathProblems(at, node, 'path', 'directory')];
+      ? [...problems, ...importPathProblems(at, rawNode, 'key', 'prefix')]
+      : [...problems, ...importPathProblems(at, rawNode, 'path', 'directory')];
   }
   const destination = KEY_PREFIX_KINDS.has(kind) ? 'prefix' : 'directory';
-  return node[destination] === undefined ? problems : [...problems, ...pathProblem(at, destination, node[destination], true)];
+  return rawNode[destination] === undefined ? problems : [...problems, ...pathProblem(at, destination, rawNode[destination], true)];
 }
 
 /** The key or path a single-file storage import names, which gives the job its source format and file name; none for another node or a prefix. */

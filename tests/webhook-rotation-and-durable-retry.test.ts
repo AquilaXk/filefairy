@@ -302,14 +302,14 @@ describe('WP-12 Enterprise Webhooks: Rotating Secrets, Multi-Signature Headers &
       ).toBe(true);
 
       expect(
-        WebhookDispatcher.verifyStandardSignatureWithDualSecrets(
+        WebhookDispatcher.verifyStandardSignatureWithDualSecrets({
           deliveryId,
           timestamp,
-          req.body,
+          bodyString: req.body,
           signatureHeader,
-          newSecret,
-          initialSecret
-        )
+          primarySecret: newSecret,
+          secondarySecret: initialSecret,
+        })
       ).toBe(true);
 
       // Now simulate expired grace period
@@ -348,6 +348,43 @@ describe('WP-12 Enterprise Webhooks: Rotating Secrets, Multi-Signature Headers &
       expect(classifyWebhookStatus(503)).toBe('retry');
       expect(classifyWebhookStatus(undefined, 'ECONNRESET')).toBe('retry');
       expect(classifyWebhookStatus(undefined, 'SSRF blocked: host is restricted')).toBe('dlq_immediate');
+      expect(classifyWebhookStatus(undefined, 'Connection rejected', 'ESSRFBLOCKED')).toBe('dlq_immediate');
+      expect(classifyWebhookStatus(undefined, 'Invalid webhook URL', 'EINVALIDURL')).toBe('dlq_immediate');
+      // Non-SSRF errors containing "restricted" must NOT be misclassified as SSRF / immediate DLQ
+      expect(classifyWebhookStatus(undefined, 'TLS cipher suite restricted by peer')).toBe('retry');
+      expect(classifyWebhookStatus(undefined, 'Upstream bandwidth restricted temporarily')).toBe('retry');
+    });
+
+    it('records typed ESSRFBLOCKED errorCode on pre-flight and connect-time SSRF rejections', async () => {
+      const preflightResult = await webhookDispatcher.dispatch(
+        'http://127.0.0.1:9999/hook',
+        'job.failed',
+        { reason: 'ssrf-preflight' },
+        'secret_123',
+        { maxRetries: 2, initialDelayMs: 5, ownerUserId: testUser.id }
+      );
+      expect(preflightResult.success).toBe(false);
+      expect(preflightResult.finalStatusCode).toBe(403);
+      expect(preflightResult.attempts).toHaveLength(1);
+      expect(preflightResult.attempts[0].errorCode).toBe('ESSRFBLOCKED');
+
+      mockFetchWithHandler(() => {
+        const err = new Error('DNS rebind blocked') as NodeJS.ErrnoException;
+        err.code = 'ESSRFBLOCKED';
+        throw err;
+      });
+      const connectResult = await webhookDispatcher.dispatch(
+        TARGET_URL,
+        'job.failed',
+        { reason: 'ssrf-connect' },
+        'secret_123',
+        { maxRetries: 3, initialDelayMs: 5, ownerUserId: testUser.id }
+      );
+      expect(connectResult.success).toBe(false);
+      expect(connectResult.finalStatusCode).toBe(403);
+      expect(connectResult.totalAttempts).toBe(1);
+      expect(connectResult.attempts).toHaveLength(1);
+      expect(connectResult.attempts[0].errorCode).toBe('ESSRFBLOCKED');
     });
 
     it('immediately halts and does NOT populate DLQ on HTTP 410 Gone (permanent deactivation)', async () => {

@@ -1127,6 +1127,13 @@ const SCHEMA_ENTRIES = [
     WORKER
   ),
   intSetting(
+    'OCR_POOL_MAX_RSS_MB',
+    'worker',
+    'Resident memory ceiling in MiB above which a completed Tesseract OCR worker is recycled on release to reclaim WebAssembly linear memory. `0` turns recycling by memory off.',
+    { min: 0, max: 1_048_576, default: 1536 },
+    BOTH
+  ),
+  intSetting(
     'WORKER_DRAIN_TIMEOUT_MS',
     'worker',
     'Milliseconds a draining worker waits for active jobs before it aborts them.',

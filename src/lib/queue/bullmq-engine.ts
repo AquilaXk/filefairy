@@ -7,6 +7,7 @@ import { redactForOutput, redactText } from '../security/redact';
 import { maskFailure, maskServerText } from '../security/server-paths';
 import { refusalCodeOf, type ConversionRefusalCode } from '../refusal-codes';
 import { classifyJobFailure } from './job-failure';
+import { isJobTerminalState, matchesUserJobFilter } from './job-fsm';
 import { countUserJobs, readUserJobs } from './user-job-list';
 import {
   collectQueueJobIds,
@@ -80,7 +81,6 @@ import {
   STALL_TIMEOUT_MS,
   STALLED_JOB_FAILURE_REASON,
   STALLED_SWEEP_INTERVAL_MS,
-  TERMINAL_JOB_STATES,
   type JobCounts,
   type JobOptions,
   type JobState,
@@ -110,7 +110,6 @@ import {
   buildDlqEntry,
   calculateJobPriorityScore,
   getMonotonicPriorityTimestamp,
-  isGraphNode,
   Job,
   MAX_WAITING_BANDS,
   PRIORITY_SCORE_BAND,
@@ -385,7 +384,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       if (!payload.jobId) return;
       const localJob = this.localActiveJobs.get(payload.jobId);
       if (payload.event === 'progress') {
-        if (localJob && (localJob.signal?.aborted || TERMINAL_JOB_STATES.has(localJob.state))) return;
+        if (localJob && (localJob.signal?.aborted || isJobTerminalState(localJob.state))) return;
         const prog = Number(payload.progress || 0);
         if (localJob) localJob.progress = prog;
         this.emit('progress', localJob ?? { id: payload.jobId, progress: prog, state: 'active' }, prog);
@@ -611,14 +610,14 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
   }
 
   private readonly persistProgressHook = async (j: Job<T, R>): Promise<void> => {
-    if (!this.redisClient || !this.redisConnected || j.signal?.aborted || TERMINAL_JOB_STATES.has(j.state)) return;
+    if (!this.redisClient || !this.redisConnected || j.signal?.aborted || isJobTerminalState(j.state)) return;
     if ((j.data as { transientSyncWait?: boolean } | undefined)?.transientSyncWait) return;
     if (j._attemptToken && j.progress >= 100) return;
     try {
       const jobKey = this.getJobKey(j.id);
       if (typeof this.redisClient.eval === 'function' && j._attemptToken) {
         const updated = await evalQueueLua(this.redisClient, UPDATE_ATTEMPT_PROGRESS_LUA_SCRIPT, 1, jobKey, j._attemptToken, String(j.progress));
-        if (Number(updated) === 0 || j.signal?.aborted || TERMINAL_JOB_STATES.has(j.state)) return;
+        if (Number(updated) === 0 || j.signal?.aborted || isJobTerminalState(j.state)) return;
       } else if (typeof this.redisClient.eval === 'function') await this.redisClient.hset(jobKey, 'progress', String(j.progress));
       else await this.redisClient.hset(jobKey, 'progress', String(j.progress), 'logs', JSON.stringify(j.logs));
       await this.publishEvent({ event: 'progress', jobId: j.id, progress: j.progress });
@@ -931,18 +930,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
           summaryOnly: options.summaryOnly,
           before: options.before,
           tag: options.tag,
-          exclude: (job) => {
-            const data = job.data as { userId?: unknown; transientSyncWait?: unknown; tag?: unknown } | undefined;
-            if (ownerOf(data) !== userId) return true;
-            if (options.excludeGraphNodes === true && isGraphNode(job)) return true;
-            if (data?.transientSyncWait) return true;
-            if (options.tag !== undefined && data?.tag !== options.tag) return true;
-            if (options.before) {
-              if (job.timestamp > options.before.createdAt) return true;
-              if (job.timestamp === options.before.createdAt && job.id >= options.before.id) return true;
-            }
-            return false;
-          },
+          exclude: (job) => !matchesUserJobFilter(job, userId, null, options),
         });
       } catch (err) {
         throw this.toQueueUnavailable(err);
