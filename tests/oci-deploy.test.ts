@@ -3617,7 +3617,8 @@ esac`
 
 describe('operations document and policy entry', () => {
   const doc = read('docs/deploy-oci.md');
-  const policy = read('docs/policy-decisions.md');
+  const policyIndex = read('docs/policy-decisions.md');
+  const policy = read('docs/policy-decisions/001-199.md');
 
   it('has the sections QA needs, and links the issues it updates', () => {
     for (const heading of ['## First-time setup', '## Capacity budget', '## Delete on delivery', '## Rolling back', '## Scaling later', '## Cost']) {
@@ -3694,7 +3695,7 @@ describe('operations document and policy entry', () => {
 
   it('records the hosting and storage decision as entry 122', () => {
     expect(policy).toMatch(/^## 122\. /m);
-    expect(policy).toMatch(/^122\. \[/m);
+    expect(policyIndex).toMatch(/^122\. \[/m);
   });
 });
 

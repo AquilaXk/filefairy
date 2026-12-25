@@ -111,13 +111,32 @@ function validateRecord(entry: Record<string, unknown>, path: string, speedRow: 
 const ACCEPTED_FIELDS: ReadonlySet<string> = new Set(['id', 'entry', 'reason']);
 
 const POLICY_FILE = resolve(__dirname, '..', 'docs', 'policy-decisions.md');
+const POLICY_SHARDS_DIR = resolve(__dirname, '..', 'docs', 'policy-decisions');
 const POLICY_HEADING = /^## (\d+)\. /gm;
 
 let policyEntries: ReadonlySet<number> | undefined;
 
-/** The numbers of the `## <n>.` headings of docs/policy-decisions.md. A missing or unreadable file throws: an entry cannot be checked against nothing. */
+function policyMarkdownFiles(): string[] {
+  const files = [POLICY_FILE];
+  if (fs.existsSync(POLICY_SHARDS_DIR)) {
+    for (const name of fs.readdirSync(POLICY_SHARDS_DIR).sort()) {
+      if (name.endsWith('.md')) files.push(resolve(POLICY_SHARDS_DIR, name));
+    }
+  }
+  return files;
+}
+
+/** The numbers of the `## <n>.` headings of docs/policy-decisions.md and its shards. A missing or unreadable index throws: an entry cannot be checked against nothing. */
 function policyEntryNumbers(): ReadonlySet<number> {
-  policyEntries ??= new Set([...fs.readFileSync(POLICY_FILE, 'utf8').matchAll(POLICY_HEADING)].map((match) => Number(match[1])));
+  if (!policyEntries) {
+    const numbers = new Set<number>();
+    for (const file of policyMarkdownFiles()) {
+      for (const match of fs.readFileSync(file, 'utf8').matchAll(POLICY_HEADING)) {
+        numbers.add(Number(match[1]));
+      }
+    }
+    policyEntries = numbers;
+  }
   return policyEntries;
 }
 

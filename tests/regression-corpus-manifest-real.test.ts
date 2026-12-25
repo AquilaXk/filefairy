@@ -160,7 +160,7 @@ describe('documentation', () => {
     const provenance = read('bench/realworld/PROVENANCE.md');
     expect(provenance).toMatch(/^## Regression corpus$/m);
     expect(provenance).toMatch(/\| `cc-main-2021-31-pdf` \|/);
-    const policy = read('docs/policy-decisions.md');
+    const policy = read('docs/policy-decisions/001-199.md');
     expect(policy).toMatch(/Regression corpus at the scale of the document engines/);
     expect(policy).toMatch(/^## 39\. Layer cache of the worker image in the container registry$/m);
   });

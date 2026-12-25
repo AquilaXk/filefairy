@@ -426,7 +426,8 @@ describe('the backup schedule and the retention promise', () => {
   const timer = read('deploy/oci/easyconvert-redis-backup.timer');
   const service = read('deploy/oci/easyconvert-redis-backup.service');
   const doc = read('docs/operations/backup-and-restore.md');
-  const policy = read('docs/policy-decisions.md');
+  const policyIndex = read('docs/policy-decisions.md');
+  const policy = read('docs/policy-decisions/001-199.md');
   const defaultOf = (name: string): number => Number(new RegExp(`${name}="\\$\\{${name}:-(\\d+)\\}"`).exec(script)?.[1]);
   const ERASURE_TARGET_DAYS = 2;
 
@@ -554,7 +555,7 @@ describe('the backup schedule and the retention promise', () => {
 
   it('is recorded as policy entry 186, which states the retention and the interaction with account deletion', () => {
     expect(policy).toMatch(/^## 186\. /m);
-    expect(policy).toMatch(/^186\. \[/m);
+    expect(policyIndex).toMatch(/^186\. \[/m);
     const entry = policy.slice(policy.indexOf('## 186. '));
     for (const text of ['7 days', 'every 6 hours', 'within 2 days', 'BGREWRITEAOF', 'redis-backup.sh']) expect(entry, text).toContain(text);
   });

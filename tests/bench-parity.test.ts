@@ -445,7 +445,18 @@ describe('the known gaps', () => {
     });
 
     it('loads the shipped files, whose every entry is a heading of the policy log', () => {
-      const policy = fs.readFileSync(path.join(__dirname, '..', 'docs', 'policy-decisions.md'), 'utf8');
+      const policyDir = path.join(__dirname, '..', 'docs', 'policy-decisions');
+      const policyFiles = [
+        path.join(__dirname, '..', 'docs', 'policy-decisions.md'),
+        ...(fs.existsSync(policyDir)
+          ? fs
+              .readdirSync(policyDir)
+              .filter((name) => name.endsWith('.md'))
+              .sort()
+              .map((name) => path.join(policyDir, name))
+          : []),
+      ];
+      const policy = policyFiles.map((file) => fs.readFileSync(file, 'utf8')).join('\n');
       for (const name of ['parity-gaps.json', 'parity-gaps-office-image.json']) {
         const shipped = readGaps(path.join(__dirname, '..', 'bench', name));
         const named = [...shipped.gaps, ...(shipped.acceptedSlowdowns ?? [])];
