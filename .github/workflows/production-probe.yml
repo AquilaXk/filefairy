@@ -8,7 +8,7 @@ name: Production probe
 #   - Every Sunday at 17:41 UTC (Monday 02:41 KST): every pair the production catalogue advertises plus the 52-fixture diversity
 #     corpus (size, encoding, corrupt typed-error, boundary axes), two requests at a time at most.
 #   - After a successful production deployment (`Deploy to the OCI host` `dispatch-probe` job via `workflow_dispatch` on `main`):
-#     runs the full weekly + diversity suite automatically (push image builds and failed/cancelled deploys never trigger a run).
+#     runs the daily set automatically within the 120-credit daily budget (push image builds and failed/cancelled deploys never trigger a run).
 #   - By hand: the mode, and for a trial a list of pairs and a limit.
 #
 # The run protects the service (bench/production/protect.ts): never more than 2 requests in flight, a pause for each Retry-After of a

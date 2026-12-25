@@ -518,10 +518,11 @@ jobs:
           fi
           echo "the edge cache of the zone was purged"
 
-  # After a successful deploy (or rollback) and edge-cache purge on main, dispatch the full weekly + diversity
-  # production probe asynchronously via workflow_dispatch instead of workflow_run (avoids the dangerous-triggers
-  # surface and never spawns skipped probe runs on push image builds). Runs on a hosted runner with actions: write
-  # only and no repository secrets.
+  # After a successful deploy (or rollback) and edge-cache purge on main, dispatch the daily production probe
+  # asynchronously via workflow_dispatch instead of workflow_run (avoids the dangerous-triggers surface and
+  # never spawns skipped probe runs on push image builds). Daily mode stays within the QA account's daily
+  # credit quota, while the Sunday schedule and manual dispatch continue to run the full weekly + diversity suite.
+  # Runs on a hosted runner with actions: write only and no repository secrets.
   dispatch-probe:
     needs: [deploy, purge-edge-cache]
     if: needs.deploy.result == 'success' && needs.purge-edge-cache.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -531,7 +532,7 @@ jobs:
       actions: write # dispatch production-probe.yml via workflow_dispatch
 
     steps:
-      - name: Dispatch full production probe
+      - name: Dispatch daily production probe
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -543,8 +544,8 @@ jobs:
               -H 'Accept: application/vnd.github+json' \
               -H 'X-GitHub-Api-Version: 2022-11-28' \
               "repos/$GITHUB_REPOSITORY/actions/workflows/production-probe.yml/dispatches" \
-              --input - <<< '{"ref":"main","inputs":{"mode":"weekly"}}'; then
-              echo "Dispatched production-probe.yml (mode=weekly) on main"
+              --input - <<< '{"ref":"main","inputs":{"mode":"daily"}}'; then
+              echo "Dispatched production-probe.yml (mode=daily) on main"
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then

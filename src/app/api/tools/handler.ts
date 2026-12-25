@@ -149,8 +149,10 @@ async function runTool(req: NextRequest, caller: User, tool: WebTool, unit: Rese
     });
     // The answer is built before the unit is committed, so an answer that cannot be built is not charged.
     const { response, retainedKeys } = await answerOf(output, caller);
+    const processingMs = Math.max(0, Math.round(Date.now() - toolStartedAt));
+    response.headers.set('X-Processing-Time-Ms', String(processingMs));
     try {
-      await unit.commit({ from: tool, base: 1, processingMs: Date.now() - toolStartedAt, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
+      await unit.commit({ from: tool, base: 1, processingMs, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
     } catch (commitError: unknown) {
       if (retainedKeys.length > 0) {
         await Promise.allSettled(retainedKeys.map((key) => eraseOwnedFile(s3Storage, key)));

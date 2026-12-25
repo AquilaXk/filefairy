@@ -303,6 +303,7 @@ describe('Deep Review 2 — P0-01..P0-09 fixes', () => {
         'Idempotent-Replayed',
         'Preference-Applied',
         'X-Conversion-Time-Ms',
+        'X-Processing-Time-Ms',
         'X-File-Id',
         'X-Engine',
         'X-Engine-Version',
@@ -327,6 +328,7 @@ describe('Deep Review 2 — P0-01..P0-09 fixes', () => {
 
       const resp = applyV1CorsHeaders(new Response('ok'));
       expect(resp.headers.get('Access-Control-Expose-Headers')).toContain('Idempotent-Replayed');
+      expect(resp.headers.get('Access-Control-Expose-Headers')).toContain('X-Processing-Time-Ms');
       expect(resp.headers.get('Access-Control-Expose-Headers')).toContain('X-Engine-Version');
     });
   });

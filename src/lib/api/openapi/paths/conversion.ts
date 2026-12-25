@@ -4,6 +4,7 @@ import {
   CONVERT_WEBHOOK_FORM_PROPERTIES,
   CONVERT_OPTIONS_DESCRIPTION,
   IDEMPOTENCY_KEY_PARAMETER,
+  IDEMPOTENT_REPLAYED_RESPONSE_HEADERS,
   PREFER_RESPOND_ASYNC_PARAMETER,
   RAW_RESULT_PARAMETER,
   createPathParameter,
@@ -153,7 +154,13 @@ export const conversionPaths = {
       responses: {
         '200': {
           description: 'Successful conversion returning file metadata or raw binary stream.',
-          headers: { ...FRAME_RESPONSE_HEADERS, ...ENGINE_RESPONSE_HEADERS, ...DROPPED_STREAMS_RESPONSE_HEADERS, ...CONVERSION_WARNINGS_RESPONSE_HEADERS },
+          headers: {
+            ...FRAME_RESPONSE_HEADERS,
+            ...ENGINE_RESPONSE_HEADERS,
+            ...DROPPED_STREAMS_RESPONSE_HEADERS,
+            ...CONVERSION_WARNINGS_RESPONSE_HEADERS,
+            ...IDEMPOTENT_REPLAYED_RESPONSE_HEADERS,
+          },
           content: {
             'application/json': {
               schema: {
@@ -170,7 +177,10 @@ export const conversionPaths = {
         },
         '202': {
           description: `The file is over ${formatBytes(SYNC_CONVERSION_MAX_BYTES)}, or the request sent \`Prefer: respond-async\`: the conversion is queued as a job. Poll \`statusUrl\` (also in the \`Location\` header) for its result.`,
-          headers: { Location: { description: 'Path of the job status.', schema: { type: 'string', example: '/api/v1/jobs/job_1720000000000_abc123' } } },
+          headers: {
+            Location: { description: 'Path of the job status.', schema: { type: 'string', example: '/api/v1/jobs/job_1720000000000_abc123' } },
+            ...IDEMPOTENT_REPLAYED_RESPONSE_HEADERS,
+          },
           content: {
             'application/json': {
               schema: {
@@ -306,6 +316,7 @@ export const conversionPaths = {
       responses: {
         '202': {
           description: 'Job successfully accepted and enqueued.',
+          headers: { ...IDEMPOTENT_REPLAYED_RESPONSE_HEADERS },
           content: {
             'application/json': {
               schema: {

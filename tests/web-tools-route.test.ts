@@ -13,6 +13,7 @@ import { POST as deletePagesRoute } from '../src/app/api/tools/delete-pages/rout
 import { POST as protectRoute } from '../src/app/api/tools/protect/route';
 import { POST as unlockRoute } from '../src/app/api/tools/unlock/route';
 import { POST as watermarkRoute } from '../src/app/api/tools/watermark/route';
+import { POST as editMetadataInspectRoute } from '../src/app/api/tools/edit-metadata/inspect/route';
 import { POST as convertRoute } from '../src/app/api/convert/route';
 import { storageProvider } from '../src/lib/storage';
 import * as retentionMod from '../src/lib/storage/retention-service';
@@ -127,6 +128,7 @@ describe('merge', () => {
     ]);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/pdf');
+    expect(res.headers.get('x-processing-time-ms')).toMatch(/^\d+$/);
     const merged = await PDFDocument.load(Buffer.from(await res.arrayBuffer()));
     expect(merged.getPages().map((page) => page.getWidth())).toEqual([200, 201, 200, 200, 201, 202]);
     expect(await client.remaining()).toBe(before - 1);
@@ -208,6 +210,7 @@ describe('extract archive', () => {
     const before = await client.remaining();
     const res = await run(client, 'archive-extract', [{ name: 'bundle.zip', content: await zipOf({ 'a.txt': 'alpha', 'dir/b.txt': 'beta' }) }]);
     expect(res.status).toBe(200);
+    expect(res.headers.get('x-processing-time-ms')).toMatch(/^\d+$/);
     const { entries } = await res.json();
     expect(entries.map((entry: { name: string; size: number }) => [entry.name, entry.size])).toEqual([['a.txt', 5], ['b.txt', 4]]);
     expect(entries[1].data).toBeUndefined();
@@ -792,5 +795,45 @@ describe('who may run a tool, and how often', () => {
     const client = visitor();
     const plain = await mergeRoute(new NextRequest('http://localhost/api/tools/merge', { method: 'POST', headers: { ...client.headers, 'content-type': 'application/json' }, body: '{}' }));
     expect(plain.status).toBe(415);
+  });
+
+  it('preserves X-Processing-Time-Ms on idempotent replays with Idempotent-Replayed: true and emits it on edit-metadata/inspect', async () => {
+    const client = visitor();
+    const pdfA = await pdfWith(1);
+    const pdfB = await pdfWith(1);
+    const idemKey = `tool-timing-${Date.now()}`;
+    const makeMergeReq = () => {
+      const form = new FormData();
+      form.append('files', new File([new Uint8Array(pdfA)], 'a.pdf'));
+      form.append('files', new File([new Uint8Array(pdfB)], 'b.pdf'));
+      return new NextRequest('http://localhost/api/tools/merge', {
+        method: 'POST',
+        headers: { ...client.headers, 'Idempotency-Key': idemKey },
+        body: form,
+      });
+    };
+
+    const first = await mergeRoute(makeMergeReq());
+    expect(first.status).toBe(200);
+    const firstTiming = first.headers.get('x-processing-time-ms');
+    expect(firstTiming).toMatch(/^\d+$/);
+    expect(first.headers.get('idempotent-replayed')).toBeNull();
+
+    const replay = await mergeRoute(makeMergeReq());
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get('idempotent-replayed')).toBe('true');
+    expect(replay.headers.get('x-processing-time-ms')).toBe(firstTiming);
+
+    const inspectForm = new FormData();
+    inspectForm.append('file', new File([new Uint8Array(pdfA)], 'sample.pdf', { type: 'application/pdf' }));
+    const inspectRes = await editMetadataInspectRoute(
+      new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+        method: 'POST',
+        headers: client.headers,
+        body: inspectForm,
+      })
+    );
+    expect(inspectRes.status).toBe(200);
+    expect(inspectRes.headers.get('x-processing-time-ms')).toMatch(/^\d+$/);
   });
 });

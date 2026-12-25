@@ -8,7 +8,13 @@ interface Operation {
   'x-internal'?: boolean;
   security: Array<Record<string, unknown>>;
   requestBody: { content: Record<string, { schema: { properties: Record<string, unknown>; required?: string[] } }> };
-  responses: Record<string, { content?: Record<string, { schema: { type?: string; format?: string; properties?: Record<string, unknown> } }> }>;
+  responses: Record<
+    string,
+    {
+      headers?: Record<string, { description?: string; schema?: Record<string, unknown> }>;
+      content?: Record<string, { schema: { type?: string; format?: string; properties?: Record<string, unknown> } }>;
+    }
+  >;
 }
 
 async function operations(): Promise<Record<string, Operation>> {
@@ -59,5 +65,35 @@ describe('the web tool routes in the OpenAPI document', () => {
     for (const word of ['too_few_files', 'application/zip', 'application/pdf', 'application/json', 'everyNPages', 'rotation', 'tar.gz', '1 credit', '8192 characters', 'concurrency slot']) {
       expect(json, word).toContain(word);
     }
+  });
+
+  it('documents X-Processing-Time-Ms on every sync tool route and aligns Idempotent-Replayed headers without stale spelling', async () => {
+    const spec = (await (await getOpenApiSpec()).json()) as {
+      paths: Record<string, { post?: Operation }>;
+    };
+    const serialized = JSON.stringify(spec);
+    expect(serialized).not.toContain('Idempotency-Replayed');
+
+    for (const tool of WEB_TOOLS) {
+      const headers = spec.paths[`/api/tools/${tool}`]?.post?.responses['200']?.headers;
+      expect(headers?.['X-Processing-Time-Ms']?.schema, tool).toEqual({ type: 'integer', minimum: 0 });
+      expect(headers?.['Idempotent-Replayed']?.schema, tool).toEqual({ type: 'string', enum: ['true'] });
+    }
+    expect(spec.paths['/api/tools/edit-metadata/inspect']?.post?.responses['200']?.headers?.['X-Processing-Time-Ms']?.schema).toEqual({
+      type: 'integer',
+      minimum: 0,
+    });
+    expect(spec.paths['/api/v1/convert']?.post?.responses['200']?.headers?.['Idempotent-Replayed']?.schema).toEqual({
+      type: 'string',
+      enum: ['true'],
+    });
+    expect(spec.paths['/api/v1/convert']?.post?.responses['202']?.headers?.['Idempotent-Replayed']?.schema).toEqual({
+      type: 'string',
+      enum: ['true'],
+    });
+    expect(spec.paths['/api/v1/jobs']?.post?.responses['202']?.headers?.['Idempotent-Replayed']?.schema).toEqual({
+      type: 'string',
+      enum: ['true'],
+    });
   });
 });
