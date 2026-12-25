@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { sourceText } from '../office-words';
+import { plainText, sourceText } from '../office-words';
 import { runTool } from '../tools';
 import { wordF1 } from '../text-metrics';
 import { measureSsimPsnr, probeFile } from '../../tests/helpers/ffmpeg-measure';
@@ -38,7 +38,7 @@ const noReader = { server: (): never => { throw new Error('no reader of the 97-2
 
 function textOf(format: string, file: string, tools: ProbeTools): Promise<string> {
   if (format === 'pdf') return Promise.resolve(runTool(tools.pdftotext, ['-q', file, '-']).stdout.toString('utf8'));
-  if (PLAIN_TEXT.has(format)) return Promise.resolve(fs.readFileSync(file, 'utf8'));
+  if (PLAIN_TEXT.has(format)) return Promise.resolve(plainText(fs.readFileSync(file)));
   return sourceText(format, file, noReader);
 }
 

@@ -31,10 +31,11 @@ export function parseCommand(args: string[]): ProbeCommand {
   if (concurrency > MAX_IN_FLIGHT) throw new ArgumentError(`--concurrency is at most ${MAX_IN_FLIGHT}: the probe never has more requests than that in flight`);
   const limitArg = flag(args, '--limit');
   const forceAsync = args.includes('--async');
+  const rawSync = args.includes('--raw-sync');
   const update = args.includes('--update-baseline');
   const strict = args.includes('--strict-tools');
   const includeDiversity = args.includes('--include-diversity');
-  const rest = args.filter((arg) => !['--async', '--update-baseline', '--strict-tools', '--include-diversity'].includes(arg));
+  const rest = args.filter((arg) => !['--async', '--raw-sync', '--update-baseline', '--strict-tools', '--include-diversity'].includes(arg));
   const baseUrl = flag(rest, '--base-url') ?? PRODUCTION_BASE_URL;
   const out = flag(rest, '--out') ?? 'probe-results';
   const baselineFile = flag(rest, '--baseline') ?? DEFAULT_BASELINE;
@@ -48,6 +49,7 @@ export function parseCommand(args: string[]): ProbeCommand {
     limit: limitArg === undefined ? undefined : positiveInt(limitArg, 1, '--limit'),
     concurrency,
     forceAsync,
+    rawSync,
     cacheDir,
     creditReserve,
     creditBudget,

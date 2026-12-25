@@ -64,6 +64,7 @@ export const V1_CORS_EXPOSE_HEADERS = [
   'X-FileFairy-Sandbox',
   'Warning',
   'X-Conversion-Time-Ms',
+  'X-Processing-Time-Ms',
   'X-File-Id',
   'X-Engine',
   'X-Engine-Version',

@@ -3,7 +3,7 @@
  * account's API key, times each step, checks every output with independent readers, scores quality where a metric exists and
  * gates the run against bench/production/baseline.json.
  *
- *   run.ts [--mode daily|weekly] [--pairs a->b,c->d] [--limit N] [--concurrency 1|2] [--async] [--base-url URL]
+ *   run.ts [--mode daily|weekly] [--pairs a->b,c->d] [--limit N] [--concurrency 1|2] [--async] [--raw-sync] [--base-url URL]
  *          [--out DIR] [--cache DIR] [--baseline FILE] [--update-baseline] [--credit-reserve N] [--credit-budget N]
  *          [--include-diversity] [--strict-tools]
  *   run.ts --baseline-from-report REPORT.json [--baseline FILE]     rewrite the baseline from a saved report; sends nothing

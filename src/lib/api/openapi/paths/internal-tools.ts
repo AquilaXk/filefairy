@@ -1,9 +1,11 @@
 import {
   CONCURRENCY_LIMIT_NOTE,
   CLIENT_CLOSED_DESCRIPTION,
+  IDEMPOTENT_REPLAYED_RESPONSE_HEADERS,
   JOB_TIMEOUT_DESCRIPTION,
   LENGTH_REQUIRED_DESCRIPTION,
   PLAN_FILE_LIMIT_DESCRIPTION,
+  PROCESSING_TIME_RESPONSE_HEADERS,
   WEB_SINGLE_REQUEST_LIMIT_DESCRIPTION,
   createCodedErrorResponse,
   createErrorResponse,
@@ -294,11 +296,13 @@ const TOOL_LISTING_SCHEMA = {
 };
 
 const toolAnswer = (answer: ToolAnswer) => {
+  const headers = { ...PROCESSING_TIME_RESPONSE_HEADERS, ...IDEMPOTENT_REPLAYED_RESPONSE_HEADERS };
   if ('listing' in answer) {
-    return { description: answer.description, content: { 'application/json': { schema: TOOL_LISTING_SCHEMA } } };
+    return { description: answer.description, headers, content: { 'application/json': { schema: TOOL_LISTING_SCHEMA } } };
   }
   return {
     description: answer.description,
+    headers,
     content: Object.fromEntries(answer.mediaTypes.map((type) => [type, { schema: { type: 'string', format: 'binary' } }])),
   };
 };
@@ -533,10 +537,13 @@ export const internalToolPaths = {
         ['file']
       ),
       responses: {
-        '200': createJsonResponse('Editable metadata fields extracted from the file.', {
-          success: { type: 'boolean' },
-          fields: { type: 'object', additionalProperties: { type: 'string' } },
-        }),
+        '200': {
+          ...createJsonResponse('Editable metadata fields extracted from the file.', {
+            success: { type: 'boolean' },
+            fields: { type: 'object', additionalProperties: { type: 'string' } },
+          }),
+          headers: { ...PROCESSING_TIME_RESPONSE_HEADERS },
+        },
         '400': createCodedErrorResponse('Malformed multipart body, missing/empty/unsupported/spoofed file.', [
           'multipart_required',
           'file_required',

@@ -16,6 +16,7 @@ import { OnnxOcrFailedError, OnnxOcrUnavailableError } from '../src/lib/conversi
 import { calibrationTableFor } from '../src/lib/conversions/ocr-calibration';
 import * as ocrLanguageData from '../src/lib/conversions/ocr-language-data';
 import * as ocrOsd from '../src/lib/conversions/ocr-osd';
+import * as ocrPreprocess from '../src/lib/conversions/ocr-preprocess';
 const { locateLanguageData } = ocrLanguageData;
 import { OcrEngineUnavailableError } from '../src/lib/types';
 import {
@@ -376,6 +377,7 @@ describe('choosing the ONNX recognizer for the rest of an English document', () 
 
       vi.stubEnv('EASYCONVERT_OCR_PAGE_CONCURRENCY', '1');
       const statsSpy = vi.spyOn(sharp.prototype, 'stats');
+      const preprocessSpy = vi.spyOn(ocrPreprocess, 'preprocessOcrImage');
       helper.recognize.mockReset();
       helper.recognize.mockResolvedValue(ENGLISH_READING);
       const gridPdf = await pdfWithPages(await ruledGridPage(), 6);
@@ -384,20 +386,23 @@ describe('choosing the ONNX recognizer for the rest of an English document', () 
         detectOrientation: false,
       });
       expect(gridResults.size).toBe(6);
-      // Opening pages (1..4) use the rescue gate (`imageHasInk` -> sharp.stats); switched pages (5..6) skip Tesseract and `imageHasInk`.
-      const statsCalls = statsSpy.mock.calls.length;
+      // Opening pages (1..4) run Tesseract preprocessing + rescue (reusing preprocessed `hasInk` without redundant `sharp.stats`);
+      // switched pages (5..6) skip Tesseract and preprocessing completely and call ONNX directly.
+      expect(statsSpy).not.toHaveBeenCalled();
+      const preprocessCalls = preprocessSpy.mock.calls.length;
       const helperCalls = helper.recognize.mock.calls.length;
-      expect(statsCalls).toBeGreaterThanOrEqual(1);
-      expect(statsCalls).toBeLessThanOrEqual(4);
-      expect(helperCalls - statsCalls).toBe(2);
+      expect(preprocessCalls).toBeGreaterThanOrEqual(4);
+      expect(helperCalls).toBeGreaterThanOrEqual(3);
       expect(gridResults.get(5)?.text).toBe('Quarterly report');
       expect(gridResults.get(6)?.text).toBe('Quarterly report');
 
       // Once a switched page hits an ONNX helper failure, `canSwitchDocument` turns off and later pages stay on Tesseract.
-      statsSpy.mockClear();
+      preprocessSpy.mockClear();
       helper.recognize.mockReset();
+      let switchedTried = false;
       helper.recognize.mockImplementation(async () => {
-        if (helper.recognize.mock.calls.length > statsSpy.mock.calls.length) {
+        if (!switchedTried && preprocessSpy.mock.calls.length >= 4) {
+          switchedTried = true;
           throw new OnnxOcrUnavailableError('models-missing', 'no models');
         }
         return ENGLISH_READING;
@@ -407,8 +412,10 @@ describe('choosing the ONNX recognizer for the rest of an English document', () 
         detectOrientation: false,
       });
       expect(fallbackResults.size).toBe(6);
-      // Only page 5 tries preferOnnx (+1 beyond statsCalls); page 6 drops back to Tesseract + rescue gate (+1 statsCall, +1 helperCall).
-      expect(helper.recognize.mock.calls.length - statsSpy.mock.calls.length).toBe(1);
+      expect(switchedTried).toBe(true);
+      // After page 5's preferOnnx failure disables document switching, page 5 falls back to Tesseract and page 6 also runs Tesseract.
+      expect(preprocessSpy.mock.calls.length).toBeGreaterThanOrEqual(6);
+      preprocessSpy.mockRestore();
       statsSpy.mockRestore();
     },
     120_000

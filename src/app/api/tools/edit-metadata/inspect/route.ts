@@ -76,6 +76,7 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
     const buffer = Buffer.from(await rawFile.arrayBuffer());
     assertToolInput('edit-metadata', [{ name: filename, buffer }]);
 
+    const inspectStartedAt = Date.now();
     const report = await runUnderDeadline(req, INSPECT_DEADLINE_MS, (limits) => {
       limits.signal.throwIfAborted();
       const work = dispatchSyncMetadataInspection({
@@ -90,7 +91,11 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
       return work;
     });
     const fields = extractPrefillMetadataFields(report);
-    return withRateLimitHeaders(NextResponse.json({ success: true, fields }), auth.rateLimit);
+    const processingMs = Math.max(0, Math.round(Date.now() - inspectStartedAt));
+    return withRateLimitHeaders(
+      NextResponse.json({ success: true, fields }, { headers: { 'X-Processing-Time-Ms': String(processingMs) } }),
+      auth.rateLimit
+    );
   } catch (error: unknown) {
     if (error instanceof WebToolRefusal) {
       return withRateLimitHeaders(codedRefusal(error.status, error.code, error.message), auth.rateLimit);

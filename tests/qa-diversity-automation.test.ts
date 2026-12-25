@@ -623,7 +623,7 @@ fi
     const ok = runDispatch(0);
     expect(ok.status, ok.stderr).toBe(0);
     expect(ok.log).toContain('repos/AquilaXk/filefairy/actions/workflows/production-probe.yml/dispatches');
-    expect(ok.log).toContain('BODY={"ref":"main","inputs":{"mode":"weekly"}}');
+    expect(ok.log).toContain('BODY={"ref":"main","inputs":{"mode":"daily"}}');
     expect(ok.log.trim().split('\n')).toHaveLength(1);
 
     const retried = runDispatch(2);

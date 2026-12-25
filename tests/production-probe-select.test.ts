@@ -439,8 +439,13 @@ describe('loading a sample', () => {
 describe('the command line', () => {
   it('defaults to the daily mode against production with one request at a time', () => {
     const command = parseCommand([]);
-    expect(command.options).toMatchObject({ mode: 'daily', concurrency: 1, forceAsync: false });
+    expect(command.options).toMatchObject({ mode: 'daily', concurrency: 1, forceAsync: false, rawSync: false });
     expect(command.baseUrl).toBe('https://convert.aquilaxk.site');
+  });
+
+  it('enables single-RTT inline binary sync mode only when --raw-sync is passed', () => {
+    expect(parseCommand(['--raw-sync']).options.rawSync).toBe(true);
+    expect(parseCommand(['--pairs', 'png->jpg', '--raw-sync']).options).toMatchObject({ mode: 'manual', rawSync: true, forceAsync: false });
   });
 
   it('runs the weekly mode with two in flight and a longer cap', () => {

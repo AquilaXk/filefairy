@@ -51,6 +51,8 @@ export interface ConvertRequest {
   targetFormat: string;
   /** Ask for a queued job (`Prefer: respond-async`) even for a file the synchronous route would take. */
   respondAsync: boolean;
+  /** Request inline binary bytes (`Accept: application/octet-stream`) on synchronous conversions to avoid separate download/delete RTTs. */
+  rawSync?: boolean;
 }
 
 async function readBounded(response: Response): Promise<Buffer> {
@@ -131,7 +133,8 @@ export class ProbeClient {
 
   async convert(request: ConvertRequest): Promise<Reply> {
     const { body, contentType } = await multipartBody(request);
-    const headers: Record<string, string> = { 'content-type': contentType, accept: 'application/json' };
+    const accept = request.rawSync === true && !request.respondAsync ? 'application/octet-stream' : 'application/json';
+    const headers: Record<string, string> = { 'content-type': contentType, accept };
     if (request.respondAsync) headers.prefer = 'respond-async';
     return this.request('/api/v1/convert', { method: 'POST', headers, body: new Uint8Array(body) }, REQUEST_TIMEOUT_MS, true);
   }

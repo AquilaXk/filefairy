@@ -78,6 +78,8 @@ export const OCR_INK_LEVEL_PERCENTILE = 0.01;
  * is unevenly lit: one global threshold would put paper on one side of it and ink on the other.
  */
 export const OCR_UNEVEN_BACKGROUND_RATIO = 0.25;
+/** Spread between the darkest and lightest channel sample under which an image is flat (no ink). */
+export const OCR_BLANK_IMAGE_MAX_SPREAD = 24;
 const GRAY_CHANNELS = 1;
 const RGB_CHANNELS = 3;
 const RGBA_CHANNELS = 4;
@@ -119,7 +121,27 @@ export interface OcrPreprocessResult {
    * unknown and a page too short to hold two bands.
    */
   ink?: { profile: OcrInkProfile; lineHeightPx: number };
+  /** Whether the decoded page exceeds `OCR_BLANK_IMAGE_MAX_SPREAD`, or undefined when an RGB page needs per-channel checking. */
+  hasInk?: boolean;
   applied: { rescale: boolean; deskew: boolean; binarize: boolean };
+}
+
+/** True when any pixel pair in an 8-bit grayscale buffer spans more than `threshold` levels; exits early on the first mark. */
+function grayExceedsSpread(data: Uint8Array, threshold: number): boolean {
+  if (data.length === 0) return false;
+  let min = data[0];
+  let max = min;
+  for (let i = 1; i < data.length; i++) {
+    const v = data[i];
+    if (v < min) {
+      min = v;
+      if (max - min > threshold) return true;
+    } else if (v > max) {
+      max = v;
+      if (max - min > threshold) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -514,12 +536,17 @@ async function prepare(
     skewDegrees: number,
     unevenBackground = 0,
     binarizable = false,
-    alreadyDecodedGray?: GrayPage
+    alreadyDecodedGray?: GrayPage,
+    hasInk?: boolean
   ): Promise<OcrPreprocessResult> => {
     const reuseGray = alreadyDecodedGray !== undefined && (sourceIsGray || alreadyDecodedGray.inverted === true);
     const page: DecodedPage = reuseGray
       ? { data: alreadyDecodedGray.data, width: alreadyDecodedGray.width, height: alreadyDecodedGray.height, channels: GRAY_CHANNELS }
       : await turnByQuarters(await decodeUprightPage(source, meta), quarterTurn);
+    let resolvedHasInk = hasInk;
+    if (resolvedHasInk === undefined && page.channels === GRAY_CHANNELS) {
+      resolvedHasInk = grayExceedsSpread(page.data, OCR_BLANK_IMAGE_MAX_SPREAD);
+    }
     return {
       image: encodeDecodedPage(page),
       textRows: await smallCropTextRows(page, page.height),
@@ -529,6 +556,7 @@ async function prepare(
       unevenBackground,
       binarizable,
       ink: page.channels === GRAY_CHANNELS ? bandInk(page.data, page.width, page.height, lineHeightPx) : undefined,
+      ...(resolvedHasInk !== undefined ? { hasInk: resolvedHasInk } : {}),
       applied: { rescale: false, deskew: false, binarize: false },
     };
   };
@@ -540,6 +568,9 @@ async function prepare(
   const sourceWidth = page.width;
   const sourceHeight = page.height;
   const polarityInverted = page.inverted === true;
+  const grayMarked = grayExceedsSpread(page.data, OCR_BLANK_IMAGE_MAX_SPREAD);
+  // A marked gray projection implies at least one RGB channel exceeds the spread; a flat RGB page still defers to per-channel stats.
+  const hasInk: boolean | undefined = sourceIsGray || grayMarked ? grayMarked : undefined;
   if (quarterTurn !== 0) {
     const turnedPage = await turnByQuarters({ ...page, channels: GRAY_CHANNELS }, quarterTurn);
     page = { data: turnedPage.data, width: turnedPage.width, height: turnedPage.height, inverted: polarityInverted };
@@ -565,10 +596,17 @@ async function prepare(
   const binarizableWindow = sauvolaWindowFor(scaledLineHeight);
   const binarizeWindow = steps.binarize ? binarizableWindow : null;
   if (scale === 1 && !turned && binarizeWindow === null) {
-    return unchanged(lineHeightPx, skew.degrees, unevenBackground, binarizableWindow !== null, {
-      ...page,
-      inverted: polarityInverted,
-    });
+    return unchanged(
+      lineHeightPx,
+      skew.degrees,
+      unevenBackground,
+      binarizableWindow !== null,
+      {
+        ...page,
+        inverted: polarityInverted,
+      },
+      hasInk
+    );
   }
 
   const pixels =
@@ -600,6 +638,7 @@ async function prepare(
     unevenBackground,
     binarizable: binarizableWindow !== null,
     ink: bandInk(pixels, page.width, page.height, scaledLineHeight),
+    ...(hasInk !== undefined ? { hasInk } : {}),
     applied: { rescale: scale > 1, deskew: turned, binarize: binarizeWindow !== null },
   };
 }

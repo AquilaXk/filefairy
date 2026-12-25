@@ -236,17 +236,47 @@ describe('v1/convert zero-copy response, idempotency safety, and edge nginx gzip
 
   it('enables edge gzip compression and upstream keepalive in deploy/oci/nginx-easyconvert.conf while protecting multipart ETags', () => {
     const conf = fs.readFileSync(path.resolve(__dirname, '../deploy/oci/nginx-easyconvert.conf'), 'utf8');
-    expect(conf).toContain('keepalive 32;');
-    expect(conf).toContain('keepalive_requests 1000;');
-    expect(conf).toContain('gzip on;');
-    expect(conf).toContain('gzip_vary on;');
-    expect(conf).toContain('gzip_proxied any;');
-    expect(conf).toContain('gzip_min_length 1024;');
-    expect(conf).toContain('application/json');
-    expect(conf).toContain('image/svg+xml');
-    expect(conf).toContain('text/csv');
-    expect(conf).toMatch(/location \^~ \/api\/v1\/uploads \{[\s\S]*?gzip off;/);
-    expect(conf).toMatch(/location \^~ \/api\/storage\/multipart \{[\s\S]*?gzip off;/);
+    const withoutComments = conf.split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
+    expect(withoutComments).toContain('keepalive 32;');
+    expect(withoutComments).toContain('keepalive_requests 1000;');
+    expect(withoutComments).toContain('gzip on;');
+    expect(withoutComments).toContain('gzip_vary on;');
+    expect(withoutComments).toContain('gzip_proxied any;');
+    expect(withoutComments).toContain('gzip_min_length 1024;');
+
+    const gzipTypesMatch = /gzip_types\s+([^;]+);/.exec(withoutComments);
+    expect(gzipTypesMatch).toBeTruthy();
+    const types = gzipTypesMatch![1].trim().split(/\s+/);
+    expect(new Set(types).size, 'gzip_types must not contain duplicate MIME types').toBe(types.length);
+    expect(types).not.toContain('text/html');
+    for (const mime of [
+      'application/json',
+      'application/x-yaml',
+      'text/yaml',
+      'text/vtt',
+      'text/csv',
+      'text/tab-separated-values',
+      'application/x-subrip',
+      'audio/wav',
+      'audio/x-wav',
+      'application/toml',
+      'text/x-ass',
+      'text/x-ssa',
+      'application/x-ndjson',
+      'application/xhtml+xml',
+      'image/svg+xml',
+      'image/vnd.dxf',
+      'model/obj',
+      'model/stl',
+    ]) {
+      expect(types, `missing gzip_types entry: ${mime}`).toContain(mime);
+    }
+
+    // Stock Debian nginx on oci-a1-staging lacks ngx_brotli/zstd/http_v3_module; non-stock directives would fail nginx -t.
+    expect(withoutComments).not.toMatch(/\bbrotli(?:_types|_comp_level)?\b/);
+    expect(withoutComments).not.toMatch(/\bzstd(?:_types|_comp_level)?\b/);
+    expect(withoutComments).toMatch(/location \^~ \/api\/v1\/uploads \{[\s\S]*?gzip off;/);
+    expect(withoutComments).toMatch(/location \^~ \/api\/storage\/multipart \{[\s\S]*?gzip off;/);
   });
 });
 

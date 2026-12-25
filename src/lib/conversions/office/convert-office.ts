@@ -43,6 +43,10 @@ function officeResult(buffer: Buffer, mimeType: string, baseName: string, extens
 
 const DOCX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const PPTX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+/** Targets whose writers draw text with installed fonts via the fontconfig coverage index. */
+const FONT_COVERAGE_TARGETS: ReadonlySet<string> = new Set([
+  'pdf', 'pdfa', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tiff', 'tif', 'avif', 'ico', 'psd', 'eps', 'ps', 'svg',
+]);
 
 /** Sources that have a reader of their own; every other source is read as text for the target's writer. */
 const SOURCE_READERS: ReadonlyArray<readonly [readonly string[], FormatConverter]> = [
@@ -238,7 +242,7 @@ export async function convertOffice(
     throw calibreEngineUnavailable(`Reading .${src} needs the native ebook-convert (calibre) engine; the in-process engine has no reader for it.`);
   }
   // PDF and raster writers draw text with installed fonts found through the coverage index.
-  await loadFontCoverageIndex();
+  if (FONT_COVERAGE_TARGETS.has(tgt)) await loadFontCoverageIndex();
 
   // Macro-enabled, template and slideshow variants: read by the reader of their plain format, macros never run.
   const ooxmlFamily = OOXML_VARIANT_FAMILY[src];

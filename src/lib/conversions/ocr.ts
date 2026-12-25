@@ -98,6 +98,7 @@ import {
   shouldSwitchDocumentToOnnx,
 } from './ocr-onnx-route';
 import {
+  OCR_BLANK_IMAGE_MAX_SPREAD,
   OCR_PREPROCESS_STEPS,
   OCR_UNEVEN_BACKGROUND_RATIO,
   preprocessOcrImage,
@@ -633,13 +634,15 @@ export async function recognizePage(
     const secondRecognizer = plan.second;
     const onnxSecondReading =
       secondRecognizer !== null && !onnxDeclined
-        ? async (): Promise<RecognizedPage | null> => {
-            // A page without ink (a blank page) holds no text for the detector either: starting the engine would only cost its load. The
-            // check decodes the page, so it runs after the gate: a document that has no second reading to spare does not pay it for each page.
-            const read = async (): Promise<RecognizedPage | null> =>
-              (await imageHasInk(imageBuffer))
+        ? async (knownHasInk?: boolean): Promise<RecognizedPage | null> => {
+            // A page without ink (a blank page) holds no text for the detector either: starting the engine would only cost its load.
+            // Reuse `knownHasInk` when preprocessing already inspected the decoded pixels, avoiding a redundant full-page PNG decode.
+            const read = async (): Promise<RecognizedPage | null> => {
+              const marked = knownHasInk !== undefined ? knownHasInk : await imageHasInk(imageBuffer);
+              return marked
                 ? recognizeOnnxAttempt(imageBuffer, tesseractLang, secondRecognizer, quarterTurn, signal, checkedHeader)
                 : null;
+            };
             return rescue ? rescue.run(read) : read();
           }
         : undefined;
@@ -766,16 +769,13 @@ function readingQuality(result: OcrResult): number {
   return characterWeightedConfidence(result.lineBlocks ?? []) ?? 0;
 }
 
-/** The spread between the darkest and the lightest value of a channel under which a picture is taken as one flat colour (no ink). */
-const BLANK_IMAGE_MAX_SPREAD = 24;
-
 /**
- * Whether a page image holds any mark: some channel spans more than BLANK_IMAGE_MAX_SPREAD between its darkest and lightest pixel.
+ * Whether a page image holds any mark: some channel spans more than OCR_BLANK_IMAGE_MAX_SPREAD between its darkest and lightest pixel.
  * A blank scan or an empty rendered page is one flat colour with a little noise.
  */
 export async function imageHasInk(image: Buffer): Promise<boolean> {
   const { channels } = await sharp(image).stats();
-  return channels.some((channel) => channel.max - channel.min > BLANK_IMAGE_MAX_SPREAD);
+  return channels.some((channel) => channel.max - channel.min > OCR_BLANK_IMAGE_MAX_SPREAD);
 }
 
 /** Whether a first reading is poor enough that the page may be turned or in another script. */
@@ -805,7 +805,7 @@ interface RecognitionAttempt {
   language: string;
   parallelBands?: boolean;
   /** Reads the page with the ONNX engine, for the second reading of a page that Tesseract read poorly; absent when the request has none. */
-  onnxSecondReading?: () => Promise<RecognizedPage | null>;
+  onnxSecondReading?: (knownHasInk?: boolean) => Promise<RecognizedPage | null>;
   signal?: AbortSignal;
   precheckedHeader?: Metadata;
 }
@@ -850,7 +850,7 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
   if (!needed) {
     const tesseractQuality = tesseractPageQuality(plain);
     if (attempt.onnxSecondReading && plain.uncoveredRuledTable) {
-      const onnxPage = await readSecondTimeWithOnnx(attempt.onnxSecondReading, plain.page, signal);
+      const onnxPage = await readSecondTimeWithOnnx(() => attempt.onnxSecondReading!(plain.prepared.hasInk), plain.page, signal);
       if (onnxPage) return { ...onnxPage, tesseractQuality, tesseractResult: plain.page.result };
     }
     return { ...plain.page, tesseractQuality };
@@ -860,7 +860,7 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
   let cachedOnnx: RecognizedPage | null = null;
   let onnxProbed = false;
   if (plain.page.result.wordCount === 0 && attempt.onnxSecondReading) {
-    cachedOnnx = await probeOnnxSecondReading(attempt.onnxSecondReading, signal);
+    cachedOnnx = await probeOnnxSecondReading(() => attempt.onnxSecondReading!(plain.prepared.hasInk), signal);
     onnxProbed = true;
     if (isConfirmedEmptyOnnxReading(cachedOnnx)) {
       return { ...plain.page, tesseractQuality: tesseractPageQuality(plain), noTextDetected: true };
@@ -896,7 +896,7 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
   ) {
     const onnxPage = onnxProbed
       ? selectBetterOnnxReading(cachedOnnx, best.page)
-      : await readSecondTimeWithOnnx(attempt.onnxSecondReading, best.page, signal);
+      : await readSecondTimeWithOnnx(() => attempt.onnxSecondReading!(best.prepared.hasInk), best.page, signal);
     if (onnxPage) return { ...onnxPage, tesseractQuality, tesseractResult: best.page.result };
   }
   return { ...best.page, tesseractQuality };

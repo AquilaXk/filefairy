@@ -59,6 +59,23 @@ export const DROPPED_STREAMS_RESPONSE_HEADERS = {
   },
 } as const;
 
+/** Response header sent when a request with `Idempotency-Key` replays a stored result. */
+export const IDEMPOTENT_REPLAYED_RESPONSE_HEADERS = {
+  'Idempotent-Replayed': {
+    description:
+      'Set to `true` when the server replays a stored response from a prior completed request with the same `Idempotency-Key`.',
+    schema: { type: 'string', enum: ['true'] },
+  },
+} as const;
+
+/** Response header reporting synchronous web-tool execution time in milliseconds. */
+export const PROCESSING_TIME_RESPONSE_HEADERS = {
+  'X-Processing-Time-Ms': {
+    description: 'Non-negative integer processing time of the synchronous tool run in milliseconds.',
+    schema: { type: 'integer', minimum: 0 },
+  },
+} as const;
+
 /** Response header listing what a document conversion left out (raw binary responses). */
 export const CONVERSION_WARNINGS_RESPONSE_HEADERS = {
   [CONVERSION_WARNINGS_HEADER]: {
@@ -271,7 +288,8 @@ export const IDEMPOTENCY_KEY_PARAMETER = {
   name: 'Idempotency-Key',
   in: 'header',
   required: false,
-  description: 'Optional 1-255 character printable ASCII idempotency key for safe retries.',
+  description:
+    'Optional 1-255 character printable ASCII idempotency key for safe retries. A replayed response returns `Idempotent-Replayed: true`.',
   schema: { $ref: '#/components/schemas/IdempotencyKeyHeader' },
 };
 

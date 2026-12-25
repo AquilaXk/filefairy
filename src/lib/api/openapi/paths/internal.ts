@@ -21,6 +21,7 @@ import {
   FRAME_RESPONSE_HEADERS,
   CONVERSION_WARNINGS_RESPONSE_HEADERS,
   DROPPED_STREAMS_RESPONSE_HEADERS,
+  IDEMPOTENT_REPLAYED_RESPONSE_HEADERS,
   CLIENT_CLOSED_DESCRIPTION,
   CONCURRENCY_LIMIT_NOTE,
   JOB_TIMEOUT_DESCRIPTION,
@@ -721,7 +722,12 @@ export const internalPaths = {
       responses: {
         '200': {
           ...binaryResponse('Converted file.'),
-          headers: { ...FRAME_RESPONSE_HEADERS, ...DROPPED_STREAMS_RESPONSE_HEADERS, ...CONVERSION_WARNINGS_RESPONSE_HEADERS },
+          headers: {
+            ...FRAME_RESPONSE_HEADERS,
+            ...DROPPED_STREAMS_RESPONSE_HEADERS,
+            ...CONVERSION_WARNINGS_RESPONSE_HEADERS,
+            ...IDEMPOTENT_REPLAYED_RESPONSE_HEADERS,
+          },
         },
         '400': createCodedErrorResponse('Invalid input, unsupported conversion, or spoofed file, or a body that is declared `multipart/form-data` but cannot be parsed ("multipart_required").', CONVERT_CODES[400]),
         '401': createProblemResponse('Authentication required.'),

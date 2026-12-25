@@ -466,7 +466,7 @@ async function convertOcrMarkupSource(
   baseName: string,
   originalFilename: string
 ): Promise<ConversionResult | null> {
-  const content = inputBuffer.toString('utf-8');
+  const content = decodeTextInput(inputBuffer);
   const ocrResult = src === 'hocr' ? parseHocr(content) : parseAlto(content);
   const ocrFields = { ocrExtractedText: ocrResult.text, ocrConfidence: ocrResult.confidence };
 
