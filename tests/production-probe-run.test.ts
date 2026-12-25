@@ -188,6 +188,57 @@ describe('a job that works', () => {
     const report = await runProbe({ ...OPTIONS, pairs: ['png->jpg'] }, { client: new ProbeClient(service.url, KEY), tools: NO_TOOLS, candidates, commit: 'abc', clock: fakeClock() });
     expect(report.jobs[0]).toMatchObject({ verdict: 'refused', httpStatus: 422 });
   });
+
+  it('completes a synchronous conversion in a single RTT with --raw-sync (Accept: application/octet-stream)', async () => {
+    const { report, service: seen } = await probe(undefined, { pairs: ['png->jpg', 'png->pdf'], rawSync: true });
+    expect(report.jobs.map((job) => [job.pair, job.verdict])).toEqual([['png->jpg', 'ok'], ['png->pdf', 'ok']]);
+    const [first] = report.jobs;
+    expect(first).toMatchObject({
+      httpStatus: 200,
+      transport: 'sync-raw',
+      attempts: 1,
+      deletion: 'not-attempted',
+      mimeType: 'image/jpeg',
+      family: 'image>image',
+    });
+    expect(first.timing!.convertMs).toBe(CONVERT_MS);
+    expect(first.timing!.downloadMs).toBe(0);
+    expect(first.timing!.uploadMs).toBeGreaterThanOrEqual(5);
+    expect(first.timing!.totalMs).toBeCloseTo(first.timing!.uploadMs + first.timing!.convertMs, 5);
+    expect(first.outputBytes).toBeGreaterThan(0);
+    const convertReqs = seen.requests.filter((request) => request.path === '/api/v1/convert');
+    expect(convertReqs).toHaveLength(2);
+    expect(convertReqs.every((request) => request.accept === 'application/octet-stream')).toBe(true);
+    expect(seen.requests.filter((request) => request.path.startsWith('/api/storage/file/'))).toHaveLength(0);
+    expect(seen.deleted).toHaveLength(0);
+  });
+
+  it('validates inline binary bytes identically in --raw-sync mode and rejects corrupt outputs', async () => {
+    const garbageRaw = (): FakeReply => ({
+      status: 200,
+      headers: { 'content-type': 'application/pdf; charset=binary', 'x-conversion-time-ms': '12' },
+      body: Buffer.from('not a pdf payload at all'),
+    });
+    const { report, service: seen } = await probe(garbageRaw, { pairs: ['png->pdf'], rawSync: true });
+    expect(report.jobs[0]).toMatchObject({ verdict: 'bad-output', transport: 'sync-raw', httpStatus: 200, mimeType: 'application/pdf', deletion: 'not-attempted' });
+    expect(report.jobs[0].validation?.problem).toMatch(/do not match pdf/);
+    expect(seen.requests.filter((request) => request.path.startsWith('/api/storage/file/'))).toHaveLength(0);
+  });
+
+  it('keeps JSON Accept when --async and --raw-sync are both set, and handles 202 fallback cleanly', async () => {
+    const bytes = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#000' } }).jpeg().toBuffer();
+    service = await startFakeService({
+      formats: FORMATS,
+      apiKey: KEY,
+      onConvert: () => ({ status: 202, headers: { location: '/api/v1/jobs/job_raw_202' }, json: { success: true, status: 'accepted', jobId: 'job_raw_202' } }),
+    });
+    service.stored.set('queued_raw', { bytes, mimeType: 'image/jpeg' });
+    service.jobs.set('job_raw_202', { status: 200, json: { status: 'completed', result: { downloadUrl: '/api/storage/file/queued_raw', size: bytes.length, mimeType: 'image/jpeg' } } });
+    const report = await runProbe({ ...OPTIONS, pairs: ['png->jpg'], rawSync: true }, { client: new ProbeClient(service.url, KEY), tools: NO_TOOLS, candidates, commit: 'abc', clock: fakeClock() });
+    expect(report.jobs[0]).toMatchObject({ verdict: 'ok', transport: 'async', httpStatus: 202, deletion: 'deleted' });
+    expect(service.requests.find((request) => request.method === 'POST')?.accept).toBe('application/octet-stream');
+    expect(service.deleted).toEqual(['queued_raw']);
+  });
 });
 
 describe('a service that refuses or fails', () => {

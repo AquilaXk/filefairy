@@ -31,6 +31,8 @@ export interface ProbeOptions {
   limit?: number;
   concurrency: number;
   forceAsync: boolean;
+  /** Request single-RTT inline binary bytes (`Accept: application/octet-stream`) for synchronous conversions; defaults to false (3-RTT JSON + download + delete). */
+  rawSync?: boolean;
   cacheDir: string;
   creditReserve: number;
   /** Optional hard ceiling on cumulative credits spent during one run. */
@@ -252,6 +254,7 @@ export async function runProbe(options: ProbeOptions, deps: ProbeDeps): Promise<
       categoryOf,
       family: familyOf(job.pair, catalogue),
       forceAsync: options.forceAsync,
+      rawSync: options.rawSync === true,
       clock: deps.clock,
       pollIntervalMs: options.pollIntervalMs,
     });

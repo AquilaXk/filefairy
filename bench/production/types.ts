@@ -71,7 +71,7 @@ export interface JobRecord {
   input: SampleRef;
   verdict: Verdict;
   httpStatus: number | null;
-  transport: 'sync' | 'async';
+  transport: 'sync' | 'sync-raw' | 'async';
   /** Requests sent for the conversion: 1, plus one for each wait on a 429 or 503. */
   attempts: number;
   timing: Timing | null;

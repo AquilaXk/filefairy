@@ -14,6 +14,7 @@ export interface FakeRequest {
   path: string;
   apiKey: string | null;
   prefer: string | null;
+  accept: string | null;
 }
 
 export interface ConvertContext {
@@ -113,14 +114,35 @@ export async function startFakeService(options: FakeOptions): Promise<FakeServic
     // The server's own time is measured by the handler, so the answer must not come back faster than it says it took.
     await new Promise((resolve) => setTimeout(resolve, CONVERT_MS + 10));
     const key = `conversions%2Fuser%2F${converts}_sample.${target}`;
-    stored.set(key, { bytes, mimeType: MIME[target] ?? 'application/octet-stream' });
-    send(res, { status: 200, headers: rate, json: { success: true, fileName: `sample.${target}`, mimeType: MIME[target], size: bytes.length, durationMs: CONVERT_MS, downloadUrl: `/api/storage/file/${key}` } });
+    const mimeType = MIME[target] ?? 'application/octet-stream';
+    stored.set(key, { bytes, mimeType });
+    if (req.headers.accept === 'application/octet-stream') {
+      send(res, {
+        status: 200,
+        headers: {
+          ...rate,
+          'content-type': mimeType,
+          'content-length': String(bytes.length),
+          'x-conversion-time-ms': String(CONVERT_MS),
+          'x-file-id': `file_${converts}`,
+        },
+        body: bytes,
+      });
+      return;
+    }
+    send(res, { status: 200, headers: rate, json: { success: true, fileName: `sample.${target}`, mimeType, size: bytes.length, durationMs: CONVERT_MS, downloadUrl: `/api/storage/file/${key}` } });
   };
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://fake');
     const apiKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'] : null;
-    requests.push({ method: req.method ?? 'GET', path: url.pathname, apiKey, prefer: typeof req.headers.prefer === 'string' ? req.headers.prefer : null });
+    requests.push({
+      method: req.method ?? 'GET',
+      path: url.pathname,
+      apiKey,
+      prefer: typeof req.headers.prefer === 'string' ? req.headers.prefer : null,
+      accept: typeof req.headers.accept === 'string' ? req.headers.accept : null,
+    });
     const handle = async (): Promise<void> => {
       if (url.pathname === '/api/formats') return send(res, { status: 200, json: { success: true, formats: options.formats.map((f) => ({ ...f, available: true })) } });
       if (url.pathname === '/api/health') {

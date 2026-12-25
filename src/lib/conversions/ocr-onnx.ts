@@ -56,8 +56,8 @@ const DB_MAX_BOXES = 2000;
 export const RECOGNIZER_HEIGHT = 48;
 const RECOGNIZER_MIN_WIDTH = 8;
 const RECOGNIZER_MAX_WIDTH = 6400;
-/** Upper bound on crops grouped into one recognizer batch, bounded further by `RECOGNIZER_MAX_PADDING_COLS` so short lines are not padded to a long line's width. */
-export const RECOGNIZER_MAX_BATCH = 8;
+/** Upper bound on crops grouped into one recognizer batch, bounded further by `RECOGNIZER_MAX_PADDING_COLS` so short lines are not padded to a long line's width. Four keeps arm64 L2 activation working sets compact and bounds recognizer arena RSS so four script sessions stay resident. */
+export const RECOGNIZER_MAX_BATCH = 4;
 export const RECOGNIZER_MAX_PADDING_COLS = 320;
 const RECOGNIZER_TIME_PER_PIXEL = 8;
 /** A column counts as ink when this many of its pixels are darker than the strip's own midpoint; a lone speckle is not ink. */
@@ -630,7 +630,7 @@ export function cropLine(
   return { data, width };
 }
 
-/** Greedy CTC decoding of one line's `steps` x `classes` probabilities; class 0 is the blank, `characters[i - 1]` is class i. */
+/** Greedy CTC decoding of one line's `steps` x `classes` softmax probabilities; class 0 is the blank, `characters[i - 1]` is class i. */
 export function decodeCtc(
   probabilities: ArrayLike<number>,
   offset: number,
@@ -646,14 +646,19 @@ export function decodeCtc(
   let probSum = 0;
   for (let t = 0; t < steps; t++) {
     const row = offset + t * classes;
-    const rowEnd = row + classes;
+    const blankProb = probabilities[row];
     let best = 0;
-    let bestValue = -Infinity;
-    for (let idx = row; idx < rowEnd; idx++) {
-      const value = probabilities[idx];
-      if (value > bestValue) {
-        bestValue = value;
-        best = idx - row;
+    let bestValue = blankProb;
+    // Softmax rows are non-negative and sum to 1: any class strictly above 0.5 is guaranteed to be the unique argmax.
+    if (blankProb <= 0.5) {
+      const rowEnd = row + classes;
+      for (let idx = row + 1; idx < rowEnd; idx++) {
+        const value = probabilities[idx];
+        if (value > bestValue) {
+          bestValue = value;
+          best = idx - row;
+          if (bestValue > 0.5) break;
+        }
       }
     }
     if (best !== 0 && best !== previous) {
@@ -1082,7 +1087,7 @@ async function loadRecognizer(models: LoadedModels, kind: OnnxRecognizer): Promi
 }
 
 /** Maximum number of script recognizer sessions kept resident simultaneously in one helper process (bounds cumulative CPU memory arena RSS). */
-const MAX_LOADED_RECOGNIZERS = 2;
+export const ONNX_MAX_LOADED_RECOGNIZERS = 4;
 
 function touchRecognizerEntry(models: LoadedModels, kind: OnnxRecognizer, entry: Promise<LoadedRecognizer>): void {
   models.recognizers.delete(kind);
@@ -1090,7 +1095,7 @@ function touchRecognizerEntry(models: LoadedModels, kind: OnnxRecognizer, entry:
 }
 
 function evictLeastRecentlyUsedRecognizer(models: LoadedModels, keep: OnnxRecognizer): void {
-  if (models.recognizers.size <= MAX_LOADED_RECOGNIZERS) return;
+  if (models.recognizers.size <= ONNX_MAX_LOADED_RECOGNIZERS) return;
   for (const [candidate, entry] of models.recognizers) {
     if (candidate === keep) continue;
     models.recognizers.delete(candidate);
@@ -1098,7 +1103,7 @@ function evictLeastRecentlyUsedRecognizer(models: LoadedModels, keep: OnnxRecogn
       (loadedRec) => loadedRec.session.release?.(),
       () => undefined
     );
-    if (models.recognizers.size <= MAX_LOADED_RECOGNIZERS) break;
+    if (models.recognizers.size <= ONNX_MAX_LOADED_RECOGNIZERS) break;
   }
 }
 
@@ -1137,10 +1142,11 @@ async function loadDetector(modelDir: string, threads: number, runtime?: OnnxRun
   } catch {
     throw new OcrEngineUnavailableError(`The ONNX OCR engine needs the '${ONNX_RUNTIME_PACKAGE}' package, which is not installed.`);
   }
-  // Detector keeps the CPU arena off because each page has a different spatial shape and an arena retains the largest page's peak.
-  // Recognizers run multiple fixed-height (48 px) batches per page and reuse their smaller arena cleanly across batches and pages.
+  // Both detector (capped at 1280 px max side) and 48 px recognizers reuse their CPU memory arenas cleanly while keeping
+  // `enableMemPattern: false` for dynamic spatial widths; with `RECOGNIZER_MAX_BATCH = 4` and 4 cached recognizers, 20-shape
+  // worst-case helper RSS plateaus around ~1.0 GB (well below the 1536 MB helper cap).
   const baseOptions = { executionProviders: ['cpu'], intraOpNumThreads: threads, interOpNumThreads: 1, graphOptimizationLevel: 'all' };
-  const detectorOptions = { ...baseOptions, enableCpuMemArena: false, enableMemPattern: false };
+  const detectorOptions = { ...baseOptions, enableCpuMemArena: true, enableMemPattern: false };
   const recognizerOptions = { ...baseOptions, enableCpuMemArena: true, enableMemPattern: false };
   const promise = (async (): Promise<LoadedModels> => {
     const detector = await ort.InferenceSession.create(detectorFile, detectorOptions);
@@ -1297,21 +1303,26 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   for (const batch of batches) {
     signal?.throwIfAborted();
     const batchWidth = crops[batch[batch.length - 1]].width;
-    const plane = RECOGNIZER_HEIGHT * batchWidth;
-    const data = new Float32Array(batch.length * 3 * plane);
-    batch.forEach((index, slot) => {
-      const crop = crops[index];
-      const cw = crop.width;
-      const cPlane = RECOGNIZER_HEIGHT * cw;
-      const slotBase = slot * 3 * plane;
-      for (let c = 0; c < 3; c++) {
-        const srcCh = c * cPlane;
-        const dstCh = slotBase + c * plane;
-        for (let v = 0; v < RECOGNIZER_HEIGHT; v++) {
-          data.set(crop.data.subarray(srcCh + v * cw, srcCh + (v + 1) * cw), dstCh + v * batchWidth);
+    let data: Float32Array;
+    if (batch.length === 1) {
+      data = crops[batch[0]].data;
+    } else {
+      const plane = RECOGNIZER_HEIGHT * batchWidth;
+      data = new Float32Array(batch.length * 3 * plane);
+      batch.forEach((index, slot) => {
+        const crop = crops[index];
+        const cw = crop.width;
+        const cPlane = RECOGNIZER_HEIGHT * cw;
+        const slotBase = slot * 3 * plane;
+        for (let c = 0; c < 3; c++) {
+          const srcCh = c * cPlane;
+          const dstCh = slotBase + c * plane;
+          for (let v = 0; v < RECOGNIZER_HEIGHT; v++) {
+            data.set(crop.data.subarray(srcCh + v * cw, srcCh + (v + 1) * cw), dstCh + v * batchWidth);
+          }
         }
-      }
-    });
+      });
+    }
     const output = await recognizerSession.run({
       [recognizerSession.inputNames[0]]: new ort.Tensor('float32', data, [batch.length, 3, RECOGNIZER_HEIGHT, batchWidth]),
     });

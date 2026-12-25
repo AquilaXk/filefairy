@@ -14,6 +14,7 @@ import {
   minAreaBox,
   normalizeVisualRtlLineBlock,
   normalizeVisualRtlWord,
+  ONNX_MAX_LOADED_RECOGNIZERS,
   ONNX_OCR_MODEL_DIR_ENV,
   ONNX_RECOGNIZER_FILES,
   onnxOcrAvailable,
@@ -815,7 +816,37 @@ describe('padding-bounded recognizer batching, deferred recognizer loading, and 
     }
     const uniform = Array.from({ length: 18 }, () => ({ width: 900 }));
     const uniformBatches = groupRecognizerBatches(uniform, RECOGNIZER_MAX_BATCH, RECOGNIZER_MAX_PADDING_COLS);
-    expect(uniformBatches.map((b) => b.length)).toEqual([8, 8, 2]);
+    expect(RECOGNIZER_MAX_BATCH).toBe(4);
+    expect(uniformBatches.map((b) => b.length)).toEqual([4, 4, 4, 4, 2]);
+  });
+
+  it('matches full-scan argmax across blank > 0.5, confident > 0.5, and ambiguous <= 0.5 softmax steps', () => {
+    const characters = ['가', '나', '다', ' '];
+    const classes = characters.length + 1;
+    const probabilities = new Float32Array(5 * classes);
+    const set = (t: number, cls: number, p: number) => {
+      probabilities[t * classes + cls] = p;
+    };
+    set(0, 1, 0.85);
+    set(0, 0, 0.1);
+    set(0, 4, 0.05);
+    set(1, 1, 0.6);
+    set(1, 4, 0.25);
+    set(2, 0, 0.65);
+    set(2, 4, 0.3);
+    set(3, 0, 0.2);
+    set(3, 1, 0.25);
+    set(3, 3, 0.45);
+    set(3, 4, 0.1);
+    set(4, 0, 0.99);
+
+    const decoded = decodeCtc(probabilities, 0, 5, classes, characters);
+    expect(decoded.text).toBe('가다');
+    expect(decoded.chars).toHaveLength(2);
+    expect(decoded.chars[0]).toMatchObject({ char: '가', step: 0 });
+    expect(decoded.chars[1]).toMatchObject({ char: '다', step: 3 });
+    expect(decoded.chars[1].spaceBefore).toBeCloseTo(0.3, 6);
+    expect(decoded.confidence).toBeCloseTo((0.85 + 0.45) / 2, 6);
   });
 
   it('skips loading the recognizer session when detection finds zero boxes on a full-size page', async () => {
@@ -855,20 +886,21 @@ describe('padding-bounded recognizer batching, deferred recognizer loading, and 
       expect(res.text).toBe('');
       expect(res.lineBlocks).toEqual([]);
       expect(loadedFiles).toEqual(['det.onnx']);
-      expect(seenSessionOptions['det.onnx']?.enableCpuMemArena).toBe(false);
+      expect(seenSessionOptions['det.onnx']?.enableCpuMemArena).toBe(true);
+      expect(seenSessionOptions['det.onnx']?.enableMemPattern).toBe(false);
     } finally {
       await releaseOnnxOcr();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it('enables CPU memory arena on recognizer sessions and evicts the least-recently-used recognizer past the cache limit', async () => {
+  it('enables CPU memory arena on detector and recognizer sessions and evicts the least-recently-used recognizer past the cache limit', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onnx-lru-'));
     const released: string[] = [];
     const createdOpts: Record<string, Record<string, unknown>> = {};
     try {
       fs.writeFileSync(path.join(tmpDir, 'det.onnx'), 'stub');
-      for (const rec of ['kor', 'eng', 'latin'] as const) {
+      for (const rec of ['kor', 'eng', 'latin', 'cjk', 'arabic'] as const) {
         fs.writeFileSync(path.join(tmpDir, ONNX_RECOGNIZER_FILES[rec].model), 'stub');
         fs.writeFileSync(path.join(tmpDir, ONNX_RECOGNIZER_FILES[rec].dictionary), 'A\n');
       }
@@ -911,12 +943,17 @@ describe('padding-bounded recognizer batching, deferred recognizer loading, and 
       await releaseOnnxOcr();
       const page = await sharp({ create: { width: 128, height: 128, channels: 3, background: '#fff' } }).png().toBuffer();
       const opts = { modelDir: tmpDir, runtime, threads: 2, detectorMinSide: 32, detectorMaxSide: 128 };
+      expect(ONNX_MAX_LOADED_RECOGNIZERS).toBe(4);
       await recognizePageOnnx(page, { ...opts, recognizer: 'kor' });
       await recognizePageOnnx(page, { ...opts, recognizer: 'eng' });
+      await recognizePageOnnx(page, { ...opts, recognizer: 'latin' });
+      await recognizePageOnnx(page, { ...opts, recognizer: 'cjk' });
+      expect(createdOpts['det.onnx']?.enableCpuMemArena).toBe(true);
+      expect(createdOpts['det.onnx']?.enableMemPattern).toBe(false);
       expect(createdOpts['rec.onnx']?.enableCpuMemArena).toBe(true);
       expect(createdOpts['rec.onnx']?.enableMemPattern).toBe(false);
       expect(released).toEqual([]);
-      await recognizePageOnnx(page, { ...opts, recognizer: 'latin' });
+      await recognizePageOnnx(page, { ...opts, recognizer: 'arabic' });
       // Allow microtask release promise to settle.
       await new Promise((resolve) => setImmediate(resolve));
       expect(released).toEqual(['rec.onnx']);
