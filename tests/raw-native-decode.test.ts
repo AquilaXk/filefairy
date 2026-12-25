@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp, { type Sharp } from 'sharp';
 import { dispatchConversion } from '../src/lib/conversions/dispatch';
+import { inspectNikonScannerRgbNef } from '../src/worker/raw-nikon-scanner-nef';
 import { EngineUnavailableError, RawDecodeError } from '../src/lib/types';
 import { OracleToolMissingError, getOracleToolPath } from './helpers/differential-oracle';
 import { withMissingBinary } from './helpers/native-tools';
@@ -78,7 +79,10 @@ describe.skipIf(!CHECKS_ENABLED)('native RAW sensor decode through the dispatche
       expect(meta.format).toBe(target === 'jpg' ? 'jpeg' : 'png');
       expect({ width: meta.width, height: meta.height }).toEqual(expectedOutputSize(format));
       // PNG keeps the sensor precision as 16 bits per sample; JPEG is 8-bit by definition.
-      expect(meta.depth).toBe(target === 'jpg' ? 'uchar' : 'ushort');
+      // Uncompressed 8-bit Nikon COOLSCAN scanner NEFs keep their native 8-bit precision (entry 622).
+      const scannerInspection = format === 'nef' ? inspectNikonScannerRgbNef(samplePath(format)) : null;
+      const scannerDepth = scannerInspection?.status === 'valid' ? scannerInspection.layout.bitsPerSample : undefined;
+      expect(meta.depth).toBe(target === 'jpg' || scannerDepth === 8 ? 'uchar' : 'ushort');
 
       const { channels } = await sharp(await toEightBit(result.buffer)).stats();
       expect(Math.max(...channels.map((channel) => channel.stdev))).toBeGreaterThan(0);
@@ -117,14 +121,24 @@ async function regionMeans(image: Sharp, width: number, height: number): Promise
   return means;
 }
 
-/** Largest per-region channel-mean difference between a decoded PNG and the downscaled -h reference decode. */
+/** Largest per-region channel-mean difference between a decoded PNG and the independent reference decode. */
 async function worstRegionDifference(format: string, decoded: Buffer): Promise<number> {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'raw-region-ref-'));
   try {
-    const referencePath = path.join(dir, 'half.tiff');
-    execFileSync(DCRAW_EMU!, [HALF_SIZE_FLAG, '-T', '-6', '-w', '-o', '1', '-Z', referencePath, samplePath(format)]);
     const { width, height } = await sharp(decoded).metadata();
-    const referencePng = await sharp(referencePath).resize(width, height, { kernel: 'lanczos3' }).removeAlpha().toColourspace('srgb').png().toBuffer();
+    let referenceInput: string | Buffer;
+    const scannerInspection = format === 'nef' ? inspectNikonScannerRgbNef(samplePath(format)) : null;
+    if (scannerInspection?.status === 'valid') {
+      // LibRaw clips 8-bit Nikon COOLSCAN scanner NEFs to white (entry 622); compare against Nikon's own embedded PreviewImage via ExifTool.
+      const exiftool = getOracleToolPath('exiftool');
+      if (!exiftool) throw new OracleToolMissingError('exiftool', 'exiftool is needed for Nikon scanner NEF reference');
+      referenceInput = execFileSync(exiftool, ['-b', '-PreviewImage', samplePath(format)], { maxBuffer: 32 * 1024 * 1024 });
+    } else {
+      const referencePath = path.join(dir, 'half.tiff');
+      execFileSync(DCRAW_EMU!, [HALF_SIZE_FLAG, '-T', '-6', '-w', '-o', '1', '-Z', referencePath, samplePath(format)]);
+      referenceInput = referencePath;
+    }
+    const referencePng = await sharp(referenceInput).resize(width, height, { kernel: 'lanczos3' }).removeAlpha().toColourspace('srgb').png().toBuffer();
     const referenceMeans = await regionMeans(sharp(referencePng), width!, height!);
     const decodedMeans = await regionMeans(sharp(await toEightBit(decoded)).removeAlpha(), width!, height!);
     return Math.max(...decodedMeans.map((mean, index) => Math.abs(mean - referenceMeans[index])));
