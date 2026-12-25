@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { supportsLandlockSignalScope } from './helpers/landlock-abi';
+import { supportsLandlockNetAccess, supportsLandlockSignalScope } from './helpers/landlock-abi';
 import { isProcessRunning, processesWithArgument, uniqueSleepInterval, waitUntilNoProcessWithArgument } from './helpers/process-state';
 import { skipUnless } from './helpers/strict-skip';
 
@@ -288,5 +288,50 @@ describe.skipIf(compilerMissing || namespacesMissing)('pid-init', () => {
         expect(lines).toEqual(['/proc/self/status ok', '/proc/thread-self/stat ok', '/proc/meminfo ok', '/proc/cpuinfo ok', '/proc/net/dev ok', '/proc/mounts ok', '/proc/uptime ok']);
       }, 40_000);
     });
+
+    // skip-ok: Landlock ABI v4 TCP rules require Linux 6.7+; skipUnless fails under ORACLE_STRICT_MODE=1 when absent.
+    describe.skipIf(skipUnless('Landlock ABI v4+ TCP access rules (Linux 6.7+)', supportsLandlockNetAccess()))('Landlock ABI v4+ TCP confinement', () => {
+      const TCP_BIND_SCRIPT = [
+        "const net = require('node:net');",
+        'const srv = net.createServer();',
+        "srv.once('error', (err) => { console.log(err.code || err.message); process.exit(0); });",
+        "srv.listen(0, '127.0.0.1', () => { console.log('BOUND'); srv.close(); });",
+      ].join('\n');
+
+      it('denies TCP bind by default under pid-init and permits it when --keep-network is passed', () => {
+        // Run with `unshare -r` (no `-n`) so host loopback exists and Landlock ABI v4+ is the sole TCP gate.
+        const denied = spawnSync('unshare', ['-r', '--', pidInit, '--', process.execPath, '-e', TCP_BIND_SCRIPT], {
+          encoding: 'utf8',
+          timeout: RUN_HANG_GUARD_MS,
+        });
+        expect({ status: denied.status, out: denied.stdout.trim() }).toEqual({ status: 0, out: 'EACCES' });
+
+        const allowed = spawnSync('unshare', ['-r', '--', pidInit, '--keep-network', '--', process.execPath, '-e', TCP_BIND_SCRIPT], {
+          encoding: 'utf8',
+          timeout: RUN_HANG_GUARD_MS,
+        });
+        expect({ status: allowed.status, out: allowed.stdout.trim() }).toEqual({ status: 0, out: 'BOUND' });
+      });
+    });
+  });
+});
+
+describe('Landlock ABI v4+ native source invariants', () => {
+  it('configures ABI v1/v4/v6 ruleset attr sizing, --keep-network flag, and excludes ABI v5 IOCTL_DEV', () => {
+    const landlockHeader = fs.readFileSync(path.join(process.cwd(), 'native', 'common', 'landlock.h'), 'utf8');
+    const pidInitSource = fs.readFileSync(path.join(process.cwd(), 'native', 'pid-init', 'pid-init.c'), 'utf8');
+    const qpdfRunnerSource = fs.readFileSync(path.join(process.cwd(), 'native', 'qpdf-runner', 'qpdf-runner.c'), 'utf8');
+
+    expect(landlockHeader).toContain('LANDLOCK_ACCESS_NET_BIND_TCP (1ULL << 0)');
+    expect(landlockHeader).toContain('LANDLOCK_ACCESS_NET_CONNECT_TCP (1ULL << 1)');
+    expect(landlockHeader).toContain('LANDLOCK_ACCESS_NET_ALL_V4');
+    expect(landlockHeader).toContain('offsetof(struct landlock_ruleset_attr_v6, scoped)');
+    expect(landlockHeader).not.toMatch(/#define\s+LANDLOCK_ACCESS_FS_IOCTL_DEV/);
+
+    expect(pidInitSource).toContain('"--keep-network"');
+    expect(pidInitSource).toContain('int block_tcp = 1;');
+    expect(pidInitSource).toContain('create_landlock_ruleset(confine != NULL, block_tcp)');
+
+    expect(qpdfRunnerSource).toContain('create_landlock_ruleset(confine != NULL, 1)');
   });
 });

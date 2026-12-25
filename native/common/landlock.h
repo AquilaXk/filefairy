@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,8 +33,13 @@
 #define LANDLOCK_ACCESS_FS_REFER (1ULL << 13)
 #define LANDLOCK_ACCESS_FS_TRUNCATE (1ULL << 14)
 
-/* Every file right of Landlock version 3 (bits 0 to 14: execute, write, read, list, remove, make, refer, truncate). */
+/* Every file right of Landlock version 3 (bits 0 to 14: execute, write, read, list, remove, make, refer, truncate).
+ * Intentionally excludes ABI v5 LANDLOCK_ACCESS_FS_IOCTL_DEV so GPU VA-API /dev/dri ioctls remain unaffected. */
 #define LANDLOCK_ACCESS_FS_ALL_V3 ((1ULL << 15) - 1)
+/* Landlock ABI v4 (Linux 6.7+) TCP network access flags (include/uapi/linux/landlock.h). */
+#define LANDLOCK_ACCESS_NET_BIND_TCP (1ULL << 0)
+#define LANDLOCK_ACCESS_NET_CONNECT_TCP (1ULL << 1)
+#define LANDLOCK_ACCESS_NET_ALL_V4 (LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP)
 /* Landlock ABI v6 (Linux 6.12+) IPC scope flags (include/uapi/linux/landlock.h). */
 #define LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET (1ULL << 0)
 #define LANDLOCK_SCOPE_SIGNAL (1ULL << 1)
@@ -132,8 +138,9 @@ static void release_pinned(void) {
 }
 
 /* Queries kernel Landlock ABI version, verifies minimum ABI for `confine_enabled`, and creates a ruleset
- * with ABI v6 IPC scoping (`LANDLOCK_SCOPE_SIGNAL | LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`) when available. */
-static int create_landlock_ruleset(int confine_enabled) {
+ * with ABI v4+ TCP bind/connect denial (when `block_tcp` is non-zero) and ABI v6 IPC scoping
+ * (`LANDLOCK_SCOPE_SIGNAL | LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`) when available. */
+static int create_landlock_ruleset(int confine_enabled, int block_tcp) {
   hide_failure = "";
   long abi = syscall(__NR_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
   if (abi < 1) {
@@ -153,10 +160,13 @@ static int create_landlock_ruleset(int confine_enabled) {
                             : (LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_REFER);
   struct landlock_ruleset_attr_v6 handled = {
       .handled_access_fs = everything,
-      .handled_access_net = 0,
+      .handled_access_net = (block_tcp && abi >= 4) ? LANDLOCK_ACCESS_NET_ALL_V4 : 0,
       .scoped = abi >= 6 ? LANDLOCK_SCOPE_ALL_V6 : 0,
   };
-  size_t attr_size = abi >= 6 ? sizeof handled : sizeof(struct landlock_ruleset_attr_v1);
+  size_t attr_size = abi >= 6
+                         ? sizeof handled
+                         : (abi >= 4 ? offsetof(struct landlock_ruleset_attr_v6, scoped)
+                                     : sizeof(struct landlock_ruleset_attr_v1));
   int ruleset = (int)syscall(__NR_landlock_create_ruleset, &handled, attr_size, 0);
   if (ruleset < 0) {
     hide_failure = "landlock_create_ruleset was refused";

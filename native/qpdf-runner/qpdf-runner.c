@@ -405,9 +405,9 @@ struct confinement {
   uint32_t read_count;
 };
 
-/* Makes the ruleset using the shared Landlock helpers in native/common/landlock.h (including ABI v6 IPC scoping). */
+/* Makes the ruleset using the shared Landlock helpers in native/common/landlock.h (ABI v4+ TCP denial & ABI v6 IPC scoping). */
 static int make_ruleset(const struct confinement *confine, int keep_proc) {
-  int ruleset = create_landlock_ruleset(confine != NULL);
+  int ruleset = create_landlock_ruleset(confine != NULL, 1);
   if (ruleset < 0) return -1;
   int failed = 0;
   if (confine == NULL) {
