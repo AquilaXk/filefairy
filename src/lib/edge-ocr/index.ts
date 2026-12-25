@@ -37,6 +37,95 @@ export const EDGE_OCR_WORKER_PATH = `${EDGE_OCR_ASSET_BASE_PATH}/worker.min.js`;
 export const EDGE_OCR_CORE_PATH = EDGE_OCR_ASSET_BASE_PATH;
 export const EDGE_OCR_LANG_PATH = `${EDGE_OCR_ASSET_BASE_PATH}/tessdata`;
 
+/** Idle lifetime for a warm browser OCR worker before automatic termination. */
+const WARM_WORKER_IDLE_MS = 60_000;
+
+interface EdgeOcrWorkerHandle {
+  recognize: (
+    image: unknown,
+    opts?: Record<string, unknown>,
+    output?: Record<string, unknown>
+  ) => Promise<{ data: { text?: string; blocks?: unknown[] | null } }>;
+  terminate: () => Promise<unknown>;
+}
+
+interface WarmEdgeOcrSlot {
+  language: string;
+  worker: EdgeOcrWorkerHandle;
+  onProgress?: (percent: number) => void;
+  onError?: (err: unknown) => void;
+}
+
+let warmWorkerSlot: WarmEdgeOcrSlot | null = null;
+let warmWorkerIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let browserCleanupBound = false;
+
+function canReuseBrowserWorker(): boolean {
+  return typeof window !== 'undefined';
+}
+
+function clearWarmWorkerTimer(): void {
+  if (warmWorkerIdleTimer !== null) {
+    clearTimeout(warmWorkerIdleTimer);
+    warmWorkerIdleTimer = null;
+  }
+}
+
+/** Terminates any cached browser OCR worker and clears its idle timer. */
+export async function terminateEdgeOcrWorker(): Promise<void> {
+  clearWarmWorkerTimer();
+  const slot = warmWorkerSlot;
+  warmWorkerSlot = null;
+  if (slot) {
+    slot.onProgress = undefined;
+    slot.onError = undefined;
+    await slot.worker.terminate().catch(() => undefined);
+  }
+}
+
+function bindBrowserCleanup(): void {
+  if (browserCleanupBound || typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return;
+  }
+  browserCleanupBound = true;
+  window.addEventListener('pagehide', () => {
+    void terminateEdgeOcrWorker();
+  });
+}
+
+async function checkoutWarmWorker(language: string): Promise<WarmEdgeOcrSlot | null> {
+  if (!canReuseBrowserWorker() || warmWorkerSlot === null) {
+    return null;
+  }
+  clearWarmWorkerTimer();
+  const slot = warmWorkerSlot;
+  warmWorkerSlot = null;
+  if (slot.language === language) {
+    return slot;
+  }
+  slot.onProgress = undefined;
+  slot.onError = undefined;
+  await slot.worker.terminate().catch(() => undefined);
+  return null;
+}
+
+async function releaseWarmWorker(slot: WarmEdgeOcrSlot): Promise<void> {
+  slot.onProgress = undefined;
+  slot.onError = undefined;
+  if (!canReuseBrowserWorker() || warmWorkerSlot !== null) {
+    await slot.worker.terminate().catch(() => undefined);
+    return;
+  }
+  warmWorkerSlot = slot;
+  bindBrowserCleanup();
+  warmWorkerIdleTimer = setTimeout(() => {
+    void terminateEdgeOcrWorker();
+  }, WARM_WORKER_IDLE_MS);
+  if (typeof warmWorkerIdleTimer === 'object' && typeof warmWorkerIdleTimer.unref === 'function') {
+    warmWorkerIdleTimer.unref();
+  }
+}
+
 /**
  * Returns true if the client environment supports in-browser WebAssembly & Web Worker execution.
  */
@@ -66,6 +155,46 @@ function hasSignature(bytes: Uint8Array, signature: readonly number[]): boolean 
   return signature.every((byte, i) => bytes[i] === byte);
 }
 
+async function createEdgeOcrSlot(
+  language: string,
+  callbacks: { onProgress?: (percent: number) => void; onError: (err: unknown) => void },
+  startFailed: Promise<never>
+): Promise<WarmEdgeOcrSlot> {
+  const Tesseract = await import('tesseract.js');
+  const slot: WarmEdgeOcrSlot = {
+    language,
+    worker: undefined as unknown as EdgeOcrWorkerHandle,
+    onProgress: callbacks.onProgress,
+    onError: callbacks.onError,
+  };
+  const started = Tesseract.createWorker(language, 1, {
+    workerPath: EDGE_OCR_WORKER_PATH,
+    corePath: EDGE_OCR_CORE_PATH,
+    langPath: EDGE_OCR_LANG_PATH,
+    gzip: false,
+    workerBlobURL: false,
+    cacheMethod: 'none',
+    errorHandler: (err: unknown) => {
+      slot.onError?.(err);
+    },
+    logger: (m) => {
+      if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+        slot.onProgress?.(Math.round(35 + m.progress * 45));
+      }
+    },
+  });
+  try {
+    slot.worker = (await Promise.race([started, startFailed])) as EdgeOcrWorkerHandle;
+    return slot;
+  } catch (err: unknown) {
+    void started.then(
+      (late) => late.terminate().catch(() => undefined),
+      () => undefined
+    );
+    throw err;
+  }
+}
+
 async function recognizeImage(
   file: File,
   arrayBuffer: ArrayBuffer,
@@ -77,7 +206,6 @@ async function recognizeImage(
   const language = resolveTesseractLanguage(options.ocrLanguage);
   let data: { text?: string; blocks?: unknown[] | null };
   try {
-    const Tesseract = await import('tesseract.js');
     let failStart: (reason: Error) => void = () => undefined;
     const startFailed = new Promise<never>((_, reject) => {
       failStart = reject;
@@ -85,44 +213,38 @@ async function recognizeImage(
     const onAbort = () => {
       failStart(signal?.reason instanceof Error ? signal.reason : new DOMException('Edge OCR aborted', 'AbortError'));
     };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    const started = Tesseract.createWorker(language, 1, {
-      workerPath: EDGE_OCR_WORKER_PATH,
-      corePath: EDGE_OCR_CORE_PATH,
-      langPath: EDGE_OCR_LANG_PATH,
-      gzip: false,
-      workerBlobURL: false,
-      cacheMethod: 'none',
-      errorHandler: (err: unknown) => {
-        failStart(
-          new EdgeOcrError(`Edge OCR worker for '${language}' failed: ${describeError(err)}`, {
-            cause: err,
-          })
-        );
-      },
-      logger: (m) => {
-        if (m.status === 'recognizing text' && typeof m.progress === 'number') {
-          onProgress?.(Math.round(35 + m.progress * 45));
-        }
-      },
-    });
-    let worker: Awaited<typeof started>;
-    try {
-      worker = await Promise.race([started, startFailed]);
-    } catch (err: unknown) {
-      signal?.removeEventListener('abort', onAbort);
-      void started.then(
-        (late) => late.terminate().catch(() => undefined),
-        () => undefined
+    const onWorkerError = (err: unknown) => {
+      failStart(
+        new EdgeOcrError(`Edge OCR worker for '${language}' failed: ${describeError(err)}`, {
+          cause: err,
+        })
       );
-      throw err;
-    }
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    let slot: WarmEdgeOcrSlot | null = null;
+    let workerHealthy = false;
     try {
+      slot = await checkoutWarmWorker(language);
+      if (slot) {
+        slot.onProgress = onProgress;
+        slot.onError = onWorkerError;
+      } else {
+        slot = await createEdgeOcrSlot(language, { onProgress, onError: onWorkerError }, startFailed);
+      }
       const input = typeof Buffer !== 'undefined' ? Buffer.from(arrayBuffer) : file;
-      ({ data } = await Promise.race([worker.recognize(input, {}, { blocks: true }), startFailed]));
+      ({ data } = await Promise.race([slot.worker.recognize(input, {}, { blocks: true }), startFailed]));
+      workerHealthy = true;
     } finally {
       signal?.removeEventListener('abort', onAbort);
-      await worker.terminate().catch(() => undefined);
+      if (slot) {
+        if (workerHealthy && !signal?.aborted) {
+          await releaseWarmWorker(slot);
+        } else {
+          slot.onProgress = undefined;
+          slot.onError = undefined;
+          await slot.worker.terminate().catch(() => undefined);
+        }
+      }
     }
   } catch (err: unknown) {
     if (signal?.aborted) throw err;

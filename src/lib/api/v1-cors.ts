@@ -66,6 +66,8 @@ export const V1_CORS_EXPOSE_HEADERS = [
   'X-Engine-Version',
   'X-Engine-Used',
   'X-Fallback-Reason',
+  'X-Ocr-Engine',
+  'X-Ocr-Confidence',
   'X-Conversion-Warnings',
   'X-Dropped-Streams',
   'X-Source-Frames',

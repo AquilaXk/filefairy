@@ -53,6 +53,7 @@ function DocumentAndSecurityGroup({ visible, options, onChange }: Readonly<Modal
           canConfigureLayout={visible.canConfigureLayout}
           canConfigureOcr={visible.canConfigureOcr}
           ocrAlwaysEnabled={visible.ocrAlwaysEnabled}
+          canConfigureOcrPdfOptions={visible.canConfigureOcrPdfOptions}
           canConfigurePdfOptimize={visible.canConfigurePdfOptimize}
           canConfigurePdfa={visible.canConfigurePdfa}
         />

@@ -170,6 +170,7 @@ function computeDocumentCaps({
   const isPdfInput = src === 'pdf' || src === 'pdfa';
   const canConfigureOcr = (isPdfInput || sourceCategory === 'image') && OCR_TARGETS.has(tgt);
   const ocrAlwaysEnabled = tgt === 'hocr' || tgt === 'alto';
+  const canConfigureOcrPdfOptions = canConfigureOcr && tgt === 'pdf';
   const canConfigurePdfOptimize = (src === 'pdf' || src === 'pdfa') && tgt === 'pdf' && operation === 'compress';
   const canConfigurePdfa = tgt === 'pdf' && operation === 'pdfa';
   const showDocument =
@@ -183,6 +184,7 @@ function computeDocumentCaps({
     canConfigureLayout,
     canConfigureOcr,
     ocrAlwaysEnabled,
+    canConfigureOcrPdfOptions,
     canConfigurePdfOptimize,
     canConfigurePdfa,
     showDocument,
@@ -261,6 +263,8 @@ function applySanitizedVectorizeOptions(
   if (vectorize) next.vectorize = vectorize;
 }
 
+const VALID_OCR_MODES: ReadonlySet<string> = new Set(['skip_text', 'skip-text', 'redo', 'force']);
+
 function applySanitizedOcrOptions(
   next: ConversionOptions,
   options: ConversionOptions,
@@ -269,11 +273,24 @@ function applySanitizedOcrOptions(
   if (!visible.canConfigureOcr) return;
   if (visible.ocrAlwaysEnabled) {
     if (options.ocrLanguage?.trim()) next.ocrLanguage = options.ocrLanguage;
+    if (typeof options.ocrDetectOrientation === 'boolean') {
+      next.ocrDetectOrientation = options.ocrDetectOrientation;
+    }
+    if (options.ocrMode && VALID_OCR_MODES.has(options.ocrMode)) {
+      next.ocrMode = options.ocrMode;
+    }
     return;
   }
   if (options.ocrEnabled === true) {
     next.ocrEnabled = true;
     next.ocrLanguage = options.ocrLanguage || 'eng';
+    if (options.ocrDeskew === true) next.ocrDeskew = true;
+    if (typeof options.ocrDetectOrientation === 'boolean') {
+      next.ocrDetectOrientation = options.ocrDetectOrientation;
+    }
+    if (options.ocrMode && VALID_OCR_MODES.has(options.ocrMode)) {
+      next.ocrMode = options.ocrMode;
+    }
   }
 }
 

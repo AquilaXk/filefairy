@@ -8,7 +8,16 @@ import { Worker } from '../src/lib/queue/bullmq-engine';
 import { conversionQueue, processConversionJob } from '../src/lib/queue/conversion-queue';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { userStore } from '../src/lib/auth/user-store';
-import { MAX_FALLBACK_REASON_CHARS, publicFallbackReason } from '../src/lib/api/engine-trace';
+import {
+  MAX_FALLBACK_REASON_CHARS,
+  OCR_CONFIDENCE_HEADER,
+  OCR_ENGINE_HEADER,
+  ocrTraceFields,
+  ocrTraceHeaders,
+  publicFallbackReason,
+  withoutEngineTrace,
+} from '../src/lib/api/engine-trace';
+import { buildJsonConversionResponse, buildRawConversionResponse } from '../src/lib/api/v1/convert-response';
 import { withMissingBinary } from './helpers/native-tools';
 import { oracleTest } from './helpers/oracle-test';
 
@@ -202,5 +211,105 @@ describe('OpenAPI document', () => {
     const headers = spec.paths['/api/v1/convert'].post.responses['200'].headers;
     expect(headers['X-Engine-Used'].schema.type).toBe('string');
     expect(headers['X-Fallback-Reason'].schema.maxLength).toBe(MAX_FALLBACK_REASON_CHARS);
+  });
+});
+
+describe('OCR engine and confidence observability', () => {
+  it('emits additive ocrEngine and ocrConfidence JSON fields and X-Ocr-* headers without changing engineUsed', async () => {
+    expect(ocrTraceFields({ ocrEngine: 'onnx-ppocrv5', ocrConfidence: 0.9412 })).toEqual({
+      ocrEngine: 'onnx-ppocrv5',
+      ocrConfidence: 0.9412,
+    });
+    expect(ocrTraceHeaders({ ocrEngine: 'tesseract-wasm', ocrConfidence: 0.875 })).toEqual({
+      [OCR_ENGINE_HEADER]: 'tesseract-wasm',
+      [OCR_CONFIDENCE_HEADER]: '0.8750',
+    });
+    expect(ocrTraceFields({ ocrEngine: 'bad\nheader', ocrConfidence: Number.NaN })).toEqual({});
+    expect(withoutEngineTrace({ filename: 'scan.pdf', engineUsed: 'internal-fallback', ocrEngine: 'onnx-ppocrv5', ocrConfidence: 0.9 })).toEqual({
+      filename: 'scan.pdf',
+      ocrConfidence: 0.9,
+    });
+
+    const answer = {
+      conversionResult: {
+        buffer: Buffer.from('%PDF-1.7\n'),
+        mimeType: 'application/pdf',
+        filename: 'scan.pdf',
+        size: 9,
+        engineUsed: 'internal-fallback' as const,
+        engine: 'easyconvert',
+        executionTimeMs: 12,
+        ocrEngine: 'tesseract-wasm',
+        ocrConfidence: 0.9125,
+      },
+      outFileName: 'scan.pdf',
+      durationMs: 12,
+      fileId: 'file_ocr_1',
+      downloadUrl: '/api/storage/file/scan.pdf',
+      sourceFormat: 'png',
+      targetFormat: 'pdf',
+      rateLimitHeaders: {},
+    };
+
+    const jsonRes = buildJsonConversionResponse(answer);
+    const jsonBody = await jsonRes.json();
+    expect(jsonBody.engineUsed).toBe('internal-fallback');
+    expect(jsonBody.ocrEngine).toBe('tesseract-wasm');
+    expect(jsonBody.ocrConfidence).toBe(0.9125);
+
+    const rawRes = buildRawConversionResponse(answer);
+    expect(rawRes.headers.get('X-Engine-Used')).toBe('internal-fallback');
+    expect(rawRes.headers.get(OCR_ENGINE_HEADER)).toBe('tesseract-wasm');
+    expect(rawRes.headers.get(OCR_CONFIDENCE_HEADER)).toBe('0.9125');
+  });
+
+  it('exposes ocrEngine and ocrConfidence on GET /api/v1/jobs/{id} when a queued OCR job completes', async () => {
+    const worker = new Worker(
+      conversionQueue,
+      async (job) => ({
+        jobId: job.id,
+        status: 'completed' as const,
+        resultKey: 'results/ocr/scan.pdf',
+        downloadUrl: '/api/storage/file/results%2Focr%2Fscan.pdf',
+        filename: 'scan.pdf',
+        mimeType: 'application/pdf',
+        size: 1024,
+        durationMs: 42,
+        ocrExtracted: true,
+        engineUsed: 'internal-fallback',
+        engine: 'easyconvert',
+        ocrEngine: 'onnx-ppocrv5',
+        ocrConfidence: 0.962,
+      }),
+      { concurrency: 1 }
+    );
+    const done = new Promise<void>((resolve) => {
+      worker.on('completed', () => resolve());
+      worker.on('failed', () => resolve());
+    });
+    const job = await conversionQueue.add('convert', {
+      jobId: '',
+      originalFilename: 'scan.png',
+      sourceFormat: 'png',
+      targetFormat: 'pdf',
+      fileSize: 64,
+      options: { ocrEnabled: true, ocrLanguage: 'kor' },
+      inputBufferBase64: Buffer.from('fake').toString('base64'),
+      userId,
+    });
+    await done;
+    await worker.close();
+
+    const res = await getV1JobRoute(
+      new NextRequest(`${BASE_URL}/api/v1/jobs/${job.id}`, { headers: { Authorization: `Bearer ${secretKey}` } }),
+      { params: Promise.resolve({ id: job.id }) }
+    );
+    expect(res.status).toBe(HTTP_OK);
+    const body = await res.json();
+    expect(body.engineUsed).toBe('internal-fallback');
+    expect(body.ocrEngine).toBe('onnx-ppocrv5');
+    expect(body.ocrConfidence).toBe(0.962);
+    expect(body.result.ocrEngine).toBe('onnx-ppocrv5');
+    expect(body.result.ocrConfidence).toBe(0.962);
   });
 });

@@ -25,6 +25,8 @@ export const dispatchEngine: ConversionEnginePort = {
       fallbackChain: res.fallbackChain,
       skippedLinks: res.skippedLinks,
       ocrExtractedText: res.ocrExtractedText,
+      ocrEngine: res.ocrEngine,
+      ocrConfidence: res.ocrConfidence,
       sourceFrameCount: res.sourceFrameCount,
       frameUsed: res.frameUsed,
     };

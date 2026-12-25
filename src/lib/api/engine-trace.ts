@@ -10,6 +10,10 @@ export const ENGINE_USED_HEADER = 'X-Engine-Used';
 export const ENGINE_HEADER = 'X-Engine';
 export const ENGINE_VERSION_HEADER = 'X-Engine-Version';
 export const FALLBACK_REASON_HEADER = 'X-Fallback-Reason';
+export const OCR_ENGINE_HEADER = 'X-Ocr-Engine';
+export const OCR_CONFIDENCE_HEADER = 'X-Ocr-Confidence';
+
+const OCR_ENGINE_TOKEN = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
 /** Longest `fallbackReason` an API surface carries, ellipsis included. */
 export const MAX_FALLBACK_REASON_CHARS = 200;
@@ -89,6 +93,40 @@ export function engineTraceHeaders(result: EngineTraceSource): Record<string, st
   return headers;
 }
 
+export interface OcrTrace {
+  ocrEngine?: string;
+  ocrConfidence?: number;
+}
+
+export interface OcrTraceSource {
+  ocrEngine?: string;
+  ocrConfidence?: number | null;
+}
+
+/** Public OCR observability fields: the OCR backend name and calibrated confidence score (0..1). */
+export function ocrTraceFields(result: OcrTraceSource): OcrTrace {
+  const fields: OcrTrace = {};
+  const engine = typeof result.ocrEngine === 'string' ? result.ocrEngine.trim() : '';
+  if (engine && OCR_ENGINE_TOKEN.test(engine)) {
+    fields.ocrEngine = engine;
+  }
+  if (typeof result.ocrConfidence === 'number' && Number.isFinite(result.ocrConfidence)) {
+    fields.ocrConfidence = result.ocrConfidence;
+  }
+  return fields;
+}
+
+/** Additive HTTP headers carrying OCR backend and calibrated confidence for raw binary responses. */
+export function ocrTraceHeaders(result: OcrTraceSource): Record<string, string> {
+  const fields = ocrTraceFields(result);
+  const headers: Record<string, string> = {};
+  if (fields.ocrEngine) headers[OCR_ENGINE_HEADER] = fields.ocrEngine;
+  if (fields.ocrConfidence !== undefined) {
+    headers[OCR_CONFIDENCE_HEADER] = fields.ocrConfidence.toFixed(4);
+  }
+  return headers;
+}
+
 /**
  * A conversion result as the web application's own routes (`/api/convert`, `/api/queue/jobs`) show it: without the engine
  * fields. They name the converters this deployment runs and why one fell back, which the application's pages do not use; only the
@@ -99,6 +137,6 @@ export function withoutEngineTrace<T>(result: T, nestedAt?: string): T {
   const record = result as Record<string, unknown>;
   // A telemetry event carries the result one level down (`data.result`).
   if (nestedAt !== undefined) return { ...record, [nestedAt]: withoutEngineTrace(record[nestedAt]) } as T;
-  const { engineUsed: _used, engine: _engine, engineVersion: _version, fallbackReason: _reason, ...rest } = record;
+  const { engineUsed: _used, engine: _engine, engineVersion: _version, fallbackReason: _reason, ocrEngine: _ocrEngine, ...rest } = record;
   return rest as T;
 }

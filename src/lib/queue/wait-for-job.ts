@@ -464,6 +464,8 @@ function buildSyncRouteResult(
     engine: jobResult.engine as WorkerConversionResult['engine'],
     engineVersion: jobResult.engineVersion,
     fallbackReason: jobResult.fallbackReason,
+    ocrEngine: jobResult.ocrEngine,
+    ocrConfidence: jobResult.ocrConfidence,
     sourceFrameCount: jobResult.sourceFrameCount,
     frameUsed: jobResult.frameUsed,
     ...(retainedStorageKey ? { retainedStorageKey } : {}),

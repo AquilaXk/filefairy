@@ -495,6 +495,22 @@ describe('Dockerfile.web', () => {
       expect(stage).toMatch(/^CMD \["node", "node_modules\/next\/dist\/bin\/next", "start", "--hostname", "0\.0\.0\.0", "--port", "3000", "--keepAliveTimeout", "65000"\]$/m);
     }
   });
+
+  it('installs the exact 36 Tesseract language packs plus osd in webslim without installing the tesseract binary', () => {
+    const extractLangPacks = (source: string): string[] =>
+      [...new Set([...source.matchAll(/\btesseract-ocr-([a-z0-9-]+)\b/g)].map((m) => m[1]))].sort();
+    const workerLangs = extractLangPacks(worker).filter((code) => code !== 'osd');
+    const webslimAll = extractLangPacks(webslimStage);
+    expect(workerLangs).toHaveLength(36);
+    expect(webslimAll).toContain('osd');
+    expect(webslimAll.filter((code) => code !== 'osd')).toEqual(workerLangs);
+    // Pure Architecture: all data packages only; never pull the native tesseract-ocr binary package.
+    expect(webslimStage).not.toMatch(/^\s*tesseract-ocr\s*\\?\s*$/m);
+    expect(webslimStage).toContain('test ! -e /usr/bin/tesseract');
+    expect(webslimStage).toContain('test -s /usr/share/tesseract-ocr/5/tessdata/eng.traineddata');
+    expect(webslimStage).toContain('test -s /usr/share/tesseract-ocr/5/tessdata/kor.traineddata');
+    expect(webslimStage).toContain('test -s /usr/share/tesseract-ocr/5/tessdata/osd.traineddata');
+  });
 });
 
 describe('nginx site file', () => {

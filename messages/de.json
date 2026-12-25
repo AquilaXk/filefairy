@@ -1977,6 +1977,14 @@
       "ocrEnable": "OCR-Texterkennung aktivieren",
       "ocrDeskew": "Schiefe Seiten begradigen",
       "ocrDeskewHelp": "Richtet schief gescannte Seiten vor dem Speichern aus, damit der Text in richtiger Reihenfolge lesbar bleibt.",
+      "ocrDetectOrientation": "Seitenausrichtung erkennen",
+      "ocrDetectOrientationHelp": "Erkennt gedrehte oder umgedrehte Scans und liest sie aufrecht.",
+      "ocrMode": "OCR-Modus",
+      "ocrModes": {
+        "skip_text": "Textseiten überspringen (Standard)",
+        "redo": "Vorhandene OCR wiederholen",
+        "force": "OCR auf allen Seiten erzwingen"
+      },
       "ocrLanguage": "OCR-Sprache",
       "ocrLanguages": {
         "eng": "Englisch",

@@ -1977,6 +1977,14 @@
       "ocrEnable": "Activar reconocimiento de texto OCR",
       "ocrDeskew": "Enderezar páginas inclinadas",
       "ocrDeskewHelp": "Nivela escaneos inclinados antes de guardar para que el texto mantenga el orden de lectura.",
+      "ocrDetectOrientation": "Detectar orientación de página",
+      "ocrDetectOrientationHelp": "Detecta escaneos girados o invertidos y los lee en posición vertical.",
+      "ocrMode": "Modo de OCR",
+      "ocrModes": {
+        "skip_text": "Omitir páginas con texto (predeterminado)",
+        "redo": "Rehacer OCR existente",
+        "force": "Forzar OCR en todas las páginas"
+      },
       "ocrLanguage": "Idioma de OCR",
       "ocrLanguages": {
         "eng": "Inglés",

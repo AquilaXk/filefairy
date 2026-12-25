@@ -1977,6 +1977,14 @@
       "ocrEnable": "OCR 문자 인식 사용",
       "ocrDeskew": "기울어진 페이지 바로 세우기",
       "ocrDeskewHelp": "기울어진 스캔을 수평으로 돌려 저장합니다. 텍스트 추출 순서가 바르게 됩니다.",
+      "ocrDetectOrientation": "페이지 방향 자동 감지",
+      "ocrDetectOrientationHelp": "회전되거나 뒤집힌 스캔의 방향을 찾아 바르게 읽습니다.",
+      "ocrMode": "OCR 모드",
+      "ocrModes": {
+        "skip_text": "텍스트 페이지 제외(기본값)",
+        "redo": "기존 OCR 다시 실행",
+        "force": "모든 페이지 OCR 실행"
+      },
       "ocrLanguage": "OCR 언어",
       "ocrLanguages": {
         "eng": "영어",

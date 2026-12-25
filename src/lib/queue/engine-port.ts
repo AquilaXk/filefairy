@@ -21,6 +21,8 @@ export interface EngineResult {
   fallbackChain?: string[];
   skippedLinks?: string[];
   ocrExtractedText?: string;
+  ocrEngine?: string;
+  ocrConfidence?: number | null;
   sourceFrameCount?: number;
   frameUsed?: number;
 }

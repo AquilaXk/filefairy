@@ -32,6 +32,8 @@ describe.skipIf(skipUnless('eng.traineddata (Tesseract English data)', hasTesser
     const pdf = await buildImageOnlyPdf();
     const result = await dispatchConversion(pdf, 'pdf', 'txt', { ocrEnabled: true }, 'scan.pdf');
     expect(result.engineUsed).toBe('internal-fallback');
+    expect(['tesseract-wasm', 'tesseract-cli', 'onnx-ppocrv5']).toContain(result.ocrEngine);
+    expect(typeof result.ocrConfidence).toBe('number');
     expect(result.buffer.toString('utf-8').toUpperCase()).toContain(WORD);
   }, OCR_TIMEOUT_MS);
 

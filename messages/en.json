@@ -1977,6 +1977,14 @@
       "ocrEnable": "Enable OCR text recognition",
       "ocrDeskew": "Straighten skewed pages",
       "ocrDeskewHelp": "Rotates tilted scans level before saving, so the text reads in the right order.",
+      "ocrDetectOrientation": "Detect page orientation",
+      "ocrDetectOrientationHelp": "Finds rotated or upside-down scans and reads them upright.",
+      "ocrMode": "OCR Mode",
+      "ocrModes": {
+        "skip_text": "Skip text pages (default)",
+        "redo": "Redo existing OCR",
+        "force": "Force OCR on all pages"
+      },
       "ocrLanguage": "OCR Language",
       "ocrLanguages": {
         "eng": "English",

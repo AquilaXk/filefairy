@@ -63,6 +63,9 @@ RUN ./node_modules/.bin/next build
 # ==============================================================================
 # Stage 2 (Production): Stateless control-plane Web runtime (`--target webslim`)
 # Pure Node.js + Next.js without native conversion engines for `WEB_EXECUTION_MODE=queue-only`.
+# Installs only Architecture: all Tesseract `.traineddata` data packages (no tesseract binary)
+# so `/api/v1/ocr/languages` and first-party `/_assets/ocr/*/tessdata/*.traineddata` serve all
+# 36 production languages + OSD while preserving the non-userns `easyconvert-web` security model.
 # ==============================================================================
 FROM ${NODE_IMAGE} AS webslim
 
@@ -86,9 +89,52 @@ ARG SECURITY_UPDATES=2026-12-17
 RUN echo "security updates of ${SECURITY_UPDATES}" \
     && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends tini ca-certificates \
+    && apt-get install -y --no-install-recommends \
+        tini \
+        ca-certificates \
+        tesseract-ocr-ara \
+        tesseract-ocr-ben \
+        tesseract-ocr-bul \
+        tesseract-ocr-ces \
+        tesseract-ocr-chi-sim \
+        tesseract-ocr-chi-tra \
+        tesseract-ocr-dan \
+        tesseract-ocr-deu \
+        tesseract-ocr-ell \
+        tesseract-ocr-eng \
+        tesseract-ocr-fas \
+        tesseract-ocr-fin \
+        tesseract-ocr-fra \
+        tesseract-ocr-heb \
+        tesseract-ocr-hin \
+        tesseract-ocr-hrv \
+        tesseract-ocr-hun \
+        tesseract-ocr-ind \
+        tesseract-ocr-ita \
+        tesseract-ocr-jpn \
+        tesseract-ocr-kor \
+        tesseract-ocr-msa \
+        tesseract-ocr-nld \
+        tesseract-ocr-nor \
+        tesseract-ocr-osd \
+        tesseract-ocr-pol \
+        tesseract-ocr-por \
+        tesseract-ocr-ron \
+        tesseract-ocr-rus \
+        tesseract-ocr-slk \
+        tesseract-ocr-spa \
+        tesseract-ocr-swe \
+        tesseract-ocr-tam \
+        tesseract-ocr-tha \
+        tesseract-ocr-tur \
+        tesseract-ocr-ukr \
+        tesseract-ocr-vie \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
+    && test ! -e /usr/bin/tesseract \
+    && test -s /usr/share/tesseract-ocr/5/tessdata/eng.traineddata \
+    && test -s /usr/share/tesseract-ocr/5/tessdata/kor.traineddata \
+    && test -s /usr/share/tesseract-ocr/5/tessdata/osd.traineddata \
     && groupadd -g 10001 -r easyconvert \
     && useradd -u 10001 -r -g easyconvert -m -d /home/easyconvert -s /sbin/nologin easyconvert \
     && mkdir -p /tmp /shared/storage /home/easyconvert \

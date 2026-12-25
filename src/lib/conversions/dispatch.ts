@@ -20,6 +20,9 @@ import { isCalibreOnlyPair } from './calibre-ebook-targets';
 import { requiresNativeEngine } from './native-engine-pairs';
 import { BUILT_IN_ENGINE, type EngineId } from './engine-ids';
 import { checkFfmpeg } from './media';
+import { resolveOcrLanguages } from './ocr-languages';
+import { onnxOcrUnavailableReason } from './ocr-onnx-helper';
+import { koreanOnnxLanguages } from './ocr-onnx-route';
 import { withBinaryOverrides } from '../runtime/binary-overrides';
 import { engineOfResult, installedEngineVersion, resolveEngineChoice } from '../../worker/engine-registry';
 import { OFFICE_SUITE_SOURCE_FORMATS } from './office/office-suite-sources';
@@ -36,6 +39,7 @@ import {
 } from '../../worker/engines';
 
 const PDF_FORMAT = 'pdf';
+const OCR_MARKUP_SOURCES: ReadonlySet<string> = new Set(['hocr', 'alto']);
 /** Sources of the office suite, PDF, PostScript, XPS, DjVu, plain-document and Calibre tools, whose time-limit failures are typed. */
 const TIMEOUT_TYPED_SOURCES: ReadonlySet<string> = new Set([
   'pdf', 'ps', 'eps', 'svg', 'ai', 'xps', 'oxps', 'djvu', 'djv', 'doc', 'docx', 'docm', 'dotx', 'dotm', 'rtf', 'odt', 'xls', 'xlsx', 'xlsm', 'xltx', 'xltm', 'ods', 'ppt', 'pptx', 'pptm', 'potx', 'potm', 'ppsx', 'ppsm', 'odp', 'txt', 'html', 'htm', 'md', 'rst', 'csv', 'tsv', 'json', 'parquet', 'hwp', 'hwpx',
@@ -176,16 +180,54 @@ function workerOptionsFor(src: string, tgt: string, options: WorkerEngineOptions
   return chosen === BUILT_IN_ENGINE ? { ...options, disableNativeEngine: true } : options;
 }
 
+function ocrFallbackTarget(raw: unknown): string | undefined {
+  const entry = Array.isArray(raw) ? raw.at(-1) : raw;
+  if (typeof entry !== 'object' || entry === null) return undefined;
+  const to = (entry as { to?: unknown }).to;
+  return typeof to === 'string' ? to : undefined;
+}
+
+/** Resolves the OCR engine backend that recognized the document, preserving `engineUsed` contracts. */
+function resolveOcrEngine(
+  result: WorkerConversionResult,
+  src: string,
+  options: WorkerEngineOptions
+): string | undefined {
+  if (result.ocrSkipped || OCR_MARKUP_SOURCES.has(src)) return undefined;
+  const rawExplicit = typeof result.ocrEngine === 'string' ? result.ocrEngine : result.metadata?.ocrEngine;
+  if (typeof rawExplicit === 'string' && rawExplicit.trim()) return rawExplicit.trim();
+  if (result.ocrExtractedText === undefined && typeof result.ocrConfidence !== 'number') {
+    return undefined;
+  }
+  const fallbackTo = ocrFallbackTarget(result.metadata?.engineFallback);
+  if (fallbackTo === 'cli') return 'tesseract-cli';
+  if (fallbackTo === 'wasm') return 'tesseract-wasm';
+  if (result.metadata?.ocrEngineMarkup !== undefined) return 'tesseract-cli';
+  try {
+    const resolved = resolveOcrLanguages(options.ocrLanguage);
+    if (koreanOnnxLanguages(resolved.traineddata) && onnxOcrUnavailableReason() === null) {
+      return 'onnx-ppocrv5';
+    }
+  } catch {
+    // Unknown language fails before recognition; default to the WASM label.
+  }
+  return 'tesseract-wasm';
+}
+
 /** Clones a result while preserving any lazy `buffer` getter on disk-backed outputs. */
 function cloneWithEngineFields(
   result: WorkerConversionResult,
   engine: EngineId,
-  engineVersion: string | undefined
+  engineVersion: string | undefined,
+  ocrEngine: string | undefined
 ): WorkerConversionResult {
   const descriptors = Object.getOwnPropertyDescriptors(result);
   descriptors.engine = { value: engine, writable: true, enumerable: true, configurable: true };
   if (engineVersion !== undefined) {
     descriptors.engineVersion = { value: engineVersion, writable: true, enumerable: true, configurable: true };
+  }
+  if (ocrEngine !== undefined) {
+    descriptors.ocrEngine = { value: ocrEngine, writable: true, enumerable: true, configurable: true };
   }
   return Object.create(Object.getPrototypeOf(result), descriptors) as WorkerConversionResult;
 }
@@ -202,7 +244,8 @@ async function withEngine(
   const ffmpegRanInProcess = !workerOptions.disableNativeEngine && checkFfmpeg();
   const engine = chosen ?? engineOfResult(src, tgt, result.engineUsed, ffmpegRanInProcess);
   const engineVersion = chosenVersion ?? (await installedEngineVersion(engine));
-  return cloneWithEngineFields(result, engine, engineVersion);
+  const ocrEngine = resolveOcrEngine(result, src, workerOptions);
+  return cloneWithEngineFields(result, engine, engineVersion, ocrEngine);
 }
 
 /**

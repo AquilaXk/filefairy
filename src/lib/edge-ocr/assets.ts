@@ -15,7 +15,7 @@ export const MAX_CACHED_ASSET_BYTES = 64 * 1024 * 1024;
 
 const TRAINEDDATA_SUFFIX = '.traineddata';
 const CANONICAL_LANG_PATTERN = /^[a-z0-9_]+$/;
-const MAX_CACHED_ASSETS = 32;
+const MAX_CACHED_ASSETS = 48;
 
 export type VerifiedOcrAssetSuccess = {
   status: 200;

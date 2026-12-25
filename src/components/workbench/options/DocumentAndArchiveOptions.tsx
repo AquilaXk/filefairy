@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { useTranslations } from '#intl';
+import { useLocale, useTranslations } from '#intl';
+import { OCR_LANGUAGES } from '@/lib/conversions/ocr-languages';
 import {
   HELP_TEXT_CLASS,
   INLINE_LABEL_CLASS,
@@ -17,8 +18,89 @@ import {
 } from './section-primitives';
 import { getPasswordValidationError, type PasswordMode } from './options-capabilities';
 
-/** OCR language codes; each one's name is `options.document.ocrLanguages.<code>` in the messages. */
-const OCR_LANGUAGE_CHOICES = ['eng', 'auto', 'kor', 'jpn', 'chi_sim', 'deu', 'fra', 'spa'] as const;
+/** Message-backed primary OCR language keys (`options.document.ocrLanguages.<code>`). */
+const MESSAGE_OCR_LANGUAGES = new Set(['eng', 'auto', 'kor', 'jpn', 'chi_sim', 'deu', 'fra', 'spa']);
+
+/** All 36 production-installed Tesseract languages (plus `auto`), primary choices first. */
+export const OCR_LANGUAGE_CHOICES = [
+  'eng',
+  'auto',
+  'kor',
+  'jpn',
+  'chi_sim',
+  'chi_tra',
+  'deu',
+  'fra',
+  'spa',
+  'ara',
+  'ben',
+  'bul',
+  'ces',
+  'dan',
+  'ell',
+  'fas',
+  'fin',
+  'heb',
+  'hin',
+  'hrv',
+  'hun',
+  'ind',
+  'ita',
+  'msa',
+  'nld',
+  'nor',
+  'pol',
+  'por',
+  'ron',
+  'rus',
+  'slk',
+  'swe',
+  'tam',
+  'tha',
+  'tur',
+  'ukr',
+  'vie',
+] as const;
+
+const OCR_BCP47_OVERRIDES: Readonly<Record<string, string>> = {
+  chi_sim: 'zh-Hans',
+  chi_tra: 'zh-Hant',
+};
+
+const OCR_LANGUAGE_BY_CODE = new Map(OCR_LANGUAGES.map((entry) => [entry.traineddata, entry]));
+const displayNamesCache = new Map<string, Intl.DisplayNames | null>();
+
+function getLanguageDisplayNames(locale: string): Intl.DisplayNames | null {
+  if (displayNamesCache.has(locale)) {
+    return displayNamesCache.get(locale) ?? null;
+  }
+  let resolved: Intl.DisplayNames | null = null;
+  if (typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function') {
+    try {
+      resolved = new Intl.DisplayNames([locale], { type: 'language' });
+    } catch {
+      resolved = null;
+    }
+  }
+  displayNamesCache.set(locale, resolved);
+  return resolved;
+}
+
+function formatOcrLanguageLabel(
+  code: (typeof OCR_LANGUAGE_CHOICES)[number],
+  locale: string,
+  t: ReturnType<typeof useTranslations<'options.document'>>
+): string {
+  if (MESSAGE_OCR_LANGUAGES.has(code)) {
+    return t(`ocrLanguages.${code as 'eng' | 'auto' | 'kor' | 'jpn' | 'chi_sim' | 'deu' | 'fra' | 'spa'}`);
+  }
+  const entry = OCR_LANGUAGE_BY_CODE.get(code);
+  const tag = OCR_BCP47_OVERRIDES[code] ?? entry?.iso639_1 ?? code;
+  const localized = getLanguageDisplayNames(locale)?.of(tag);
+  return localized || entry?.name || code;
+}
+
+const OCR_MODE_CHOICES = ['skip_text', 'redo', 'force'] as const;
 
 const DELIMITER_CHOICES: ReadonlyArray<{ value: string; key: 'comma' | 'semicolon' | 'tab' | 'pipe' }> = [
   { value: ',', key: 'comma' },
@@ -32,6 +114,7 @@ export interface DocumentOptionsSectionProps extends SectionProps {
   canConfigureLayout: boolean;
   canConfigureOcr: boolean;
   ocrAlwaysEnabled?: boolean;
+  canConfigureOcrPdfOptions?: boolean;
   canConfigurePdfOptimize?: boolean;
   canConfigurePdfa?: boolean;
 }
@@ -40,9 +123,15 @@ function OcrOptionsFields({
   options,
   onChange,
   ocrAlwaysEnabled,
-}: Readonly<SectionProps & { ocrAlwaysEnabled: boolean }>) {
+  canConfigureOcrPdfOptions,
+}: Readonly<SectionProps & { ocrAlwaysEnabled: boolean; canConfigureOcrPdfOptions: boolean }>) {
   const t = useTranslations('options.document');
+  const locale = useLocale();
   const ocrActive = Boolean(options.ocrEnabled);
+  const showDeskew = !ocrAlwaysEnabled && ocrActive;
+  const showPdfOcrExtras = canConfigureOcrPdfOptions && ocrActive;
+  const currentOcrMode = options.ocrMode === 'skip-text' ? 'skip_text' : (options.ocrMode ?? 'skip_text');
+
   return (
     <div className="space-y-3">
       {ocrAlwaysEnabled ? (
@@ -55,13 +144,19 @@ function OcrOptionsFields({
             id="opt-doc-ocr"
             type="checkbox"
             checked={ocrActive}
-            onChange={(e) =>
+            onChange={(e) => {
+              const checked = e.target.checked;
               onChange({
                 ...options,
-                ocrEnabled: e.target.checked ? true : undefined,
-                ocrLanguage: e.target.checked ? options.ocrLanguage || 'eng' : undefined,
-              })
-            }
+                ocrEnabled: checked ? true : undefined,
+                ocrLanguage: checked ? options.ocrLanguage || 'eng' : undefined,
+                ...(checked ? {} : {
+                  ...(options.ocrDeskew !== undefined ? { ocrDeskew: undefined } : {}),
+                  ...(options.ocrMode !== undefined ? { ocrMode: undefined } : {}),
+                  ...(options.ocrDetectOrientation !== undefined ? { ocrDetectOrientation: undefined } : {}),
+                }),
+              });
+            }}
             className="size-4 accent-accent cursor-pointer"
           />
           <label htmlFor="opt-doc-ocr" className="text-sm font-normal text-ink cursor-pointer select-none">
@@ -69,21 +164,40 @@ function OcrOptionsFields({
           </label>
         </div>
       )}
-      <div className="max-w-xs">
-        <label htmlFor="opt-doc-ocr-lang" className={LABEL_CLASS}>{t('ocrLanguage')}</label>
-        <select
-          id="opt-doc-ocr-lang"
-          disabled={!ocrAlwaysEnabled && !ocrActive}
-          value={options.ocrLanguage || 'eng'}
-          onChange={(e) => onChange({ ...options, ocrLanguage: e.target.value })}
-          className={`${SELECT_CLASS} disabled:opacity-50`}
-        >
-          {OCR_LANGUAGE_CHOICES.map((code) => (
-            <option key={code} value={code}>{t(`ocrLanguages.${code}`)}</option>
-          ))}
-        </select>
+      <div className={showPdfOcrExtras ? 'grid grid-cols-1 sm:grid-cols-2 gap-4' : 'max-w-xs'}>
+        <div>
+          <label htmlFor="opt-doc-ocr-lang" className={LABEL_CLASS}>{t('ocrLanguage')}</label>
+          <select
+            id="opt-doc-ocr-lang"
+            disabled={!ocrAlwaysEnabled && !ocrActive}
+            value={options.ocrLanguage || 'eng'}
+            onChange={(e) => onChange({ ...options, ocrLanguage: e.target.value })}
+            className={`${SELECT_CLASS} disabled:opacity-50`}
+          >
+            {OCR_LANGUAGE_CHOICES.map((code) => (
+              <option key={code} value={code}>{formatOcrLanguageLabel(code, locale, t)}</option>
+            ))}
+          </select>
+        </div>
+        {showPdfOcrExtras && (
+          <div>
+            <label htmlFor="opt-doc-ocr-mode" className={LABEL_CLASS}>{t('ocrMode')}</label>
+            <select
+              id="opt-doc-ocr-mode"
+              value={currentOcrMode}
+              onChange={(e) =>
+                onChange({ ...options, ocrMode: e.target.value as 'skip_text' | 'redo' | 'force' })
+              }
+              className={SELECT_CLASS}
+            >
+              {OCR_MODE_CHOICES.map((mode) => (
+                <option key={mode} value={mode}>{t(`ocrModes.${mode}`)}</option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
-      {(ocrAlwaysEnabled || ocrActive) && (
+      {showDeskew && (
         <div>
           <div className="flex items-center gap-3 min-h-[44px]">
             <input
@@ -100,6 +214,26 @@ function OcrOptionsFields({
           </div>
           <p id="opt-doc-ocr-deskew-help" className="text-xs font-normal leading-relaxed text-ink-3">
             {t('ocrDeskewHelp')}
+          </p>
+        </div>
+      )}
+      {showPdfOcrExtras && (
+        <div>
+          <div className="flex items-center gap-3 min-h-[44px]">
+            <input
+              id="opt-doc-ocr-orient"
+              type="checkbox"
+              checked={options.ocrDetectOrientation === true}
+              aria-describedby="opt-doc-ocr-orient-help"
+              onChange={(e) => onChange({ ...options, ocrDetectOrientation: e.target.checked ? true : undefined })}
+              className="size-4 accent-accent cursor-pointer"
+            />
+            <label htmlFor="opt-doc-ocr-orient" className="text-sm font-normal text-ink cursor-pointer select-none">
+              {t('ocrDetectOrientation')}
+            </label>
+          </div>
+          <p id="opt-doc-ocr-orient-help" className="text-xs font-normal leading-relaxed text-ink-3">
+            {t('ocrDetectOrientationHelp')}
           </p>
         </div>
       )}
@@ -169,6 +303,7 @@ export function DocumentOptionsSection({
   canConfigureLayout,
   canConfigureOcr,
   ocrAlwaysEnabled = false,
+  canConfigureOcrPdfOptions = false,
   canConfigurePdfOptimize,
   canConfigurePdfa,
 }: Readonly<DocumentOptionsSectionProps>) {
@@ -222,7 +357,12 @@ export function DocumentOptionsSection({
         />
       )}
       {canConfigureOcr && (
-        <OcrOptionsFields options={options} onChange={onChange} ocrAlwaysEnabled={ocrAlwaysEnabled} />
+        <OcrOptionsFields
+          options={options}
+          onChange={onChange}
+          ocrAlwaysEnabled={ocrAlwaysEnabled}
+          canConfigureOcrPdfOptions={canConfigureOcrPdfOptions}
+        />
       )}
     </section>
   );

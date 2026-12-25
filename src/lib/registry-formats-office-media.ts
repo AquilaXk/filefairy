@@ -433,7 +433,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Portable Network Graphics - Lossless raster format with alpha transparency support.',
     targetFormats: ['jpg', 'jpeg', 'webp', 'avif', 'tiff', 'gif', 'bmp', 'ico', 'pdf', 'zip', 'eps', 'icns', 'odd', 'png', 'ps', 'psd', 'xps', 'hocr', 'alto', 'svg'],
-    optionsSchema: { quality: true, fit: true, background: true, stripMetadata: true, dpi: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { quality: true, fit: true, background: true, stripMetadata: true, dpi: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   jpg: {
     id: 'jpg',
@@ -443,7 +443,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Joint Photographic Experts Group - Standard lossy image compression for photography.',
     targetFormats: ['png', 'webp', 'avif', 'tiff', 'gif', 'bmp', 'ico', 'pdf', 'zip', 'eps', 'jpg', 'odd', 'ps', 'psd', 'xps', 'hocr', 'alto', 'svg'],
-    optionsSchema: { quality: true, fit: true, background: true, stripMetadata: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { quality: true, fit: true, background: true, stripMetadata: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   jpeg: {
     id: 'jpeg',
@@ -453,7 +453,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Joint Photographic Experts Group standard image format.',
     targetFormats: ['png', 'webp', 'avif', 'tiff', 'gif', 'bmp', 'ico', 'pdf', 'zip', 'eps', 'jpg', 'odd', 'ps', 'psd', 'xps', 'hocr', 'alto', 'svg'],
-    optionsSchema: { quality: true, fit: true, background: true, stripMetadata: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { quality: true, fit: true, background: true, stripMetadata: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   jpe: {
     id: 'jpe',
@@ -481,7 +481,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Modern web image format providing superior lossless and lossy compression.',
     targetFormats: ['png', 'jpg', 'jpeg', 'avif', 'tiff', 'gif', 'bmp', 'ico', 'pdf', 'zip', 'eps', 'odd', 'ps', 'psd', 'webp', 'avi', 'flv', 'mkv', 'mov', 'mp4', 'webm', 'wmv', 'hocr', 'alto', 'svg'],
-    optionsSchema: { quality: true, fit: true, background: true, stripMetadata: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { quality: true, fit: true, background: true, stripMetadata: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   avif: {
     id: 'avif',
@@ -491,7 +491,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Next-generation AV1 Image File Format delivering state-of-the-art compression.',
     targetFormats: ['png', 'jpg', 'webp', 'tiff', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'hocr', 'alto', 'svg'],
-    optionsSchema: { quality: true, fit: true, background: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { quality: true, fit: true, background: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   tiff: {
     id: 'tiff',
@@ -501,7 +501,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Tagged Image File Format - High-depth raster format favored in publishing and printing.',
     targetFormats: ['png', 'jpg', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff', 'hocr', 'alto', 'svg'],
-    optionsSchema: { background: true, quality: true, dpi: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { background: true, quality: true, dpi: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   tif: {
     id: 'tif',
@@ -511,7 +511,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Short extension for Tagged Image File Format.',
     targetFormats: ['png', 'jpg', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff', 'hocr', 'alto', 'svg'],
-    optionsSchema: { background: true, quality: true, dpi: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { background: true, quality: true, dpi: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   gif: {
     id: 'gif',
@@ -521,7 +521,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Graphics Interchange Format with animated frame and transparency support.',
     targetFormats: ['png', 'webp', 'jpg', 'mp4', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff', 'avi', 'flv', 'mkv', 'mov', 'webm', 'wmv', 'hocr', 'alto', 'svg'],
-    optionsSchema: { background: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { background: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   bmp: {
     id: 'bmp',
@@ -531,7 +531,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Bitmap Image File - Uncompressed standard raster image.',
     targetFormats: ['png', 'jpg', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff', 'hocr', 'alto', 'svg'],
-    optionsSchema: { background: true, colorDepth: true, dither: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { background: true, colorDepth: true, dither: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   svg: {
     id: 'svg',
@@ -551,7 +551,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Icon format used for website favicons and application icons.',
     targetFormats: ['png', 'jpg', 'webp', 'pdf', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff', 'svg'],
-    optionsSchema: { background: true, ocrEnabled: true, ocrLanguage: true },
+    optionsSchema: { background: true, ocrEnabled: true, ocrLanguage: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   cur: {
     id: 'cur',
@@ -570,7 +570,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'High Efficiency Image Container format adopted by modern Apple iOS cameras.',
     targetFormats: ['jpg', 'png', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff', 'svg'],
-    optionsSchema: { background: true, quality: true, ocrEnabled: true, ocrLanguage: true },
+    optionsSchema: { background: true, quality: true, ocrEnabled: true, ocrLanguage: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   heif: {
     id: 'heif',
@@ -580,7 +580,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'High Efficiency Image File Format standardized by MPEG.',
     targetFormats: ['jpg', 'png', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff', 'svg'],
-    optionsSchema: { background: true, quality: true, ocrEnabled: true, ocrLanguage: true },
+    optionsSchema: { background: true, quality: true, ocrEnabled: true, ocrLanguage: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   hif: {
     id: 'hif',
@@ -590,7 +590,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'HEIF image stored with the alternative .hif file extension.',
     targetFormats: ['jpg', 'png', 'webp', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'tiff'],
-    optionsSchema: { background: true, quality: true, ocrEnabled: true, ocrLanguage: true },
+    optionsSchema: { background: true, quality: true, ocrEnabled: true, ocrLanguage: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   jxl: {
     id: 'jxl',
@@ -610,7 +610,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Adobe Photoshop layered raster graphics document.',
     targetFormats: ['png', 'jpg', 'webp', 'pdf', 'tiff', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'svg'],
-    optionsSchema: { background: true, ocrEnabled: true, ocrLanguage: true },
+    optionsSchema: { background: true, ocrEnabled: true, ocrLanguage: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   psb: {
     id: 'psb',
@@ -620,7 +620,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Photoshop Big format for large documents up to 300,000 pixels.',
     targetFormats: ['png', 'jpg', 'tiff', 'pdf', 'zip', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'webp'],
-    optionsSchema: { background: true, ocrEnabled: true, ocrLanguage: true },
+    optionsSchema: { background: true, ocrEnabled: true, ocrLanguage: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   raw: {
     id: 'raw',
@@ -630,7 +630,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     category: 'image',
     description: 'Minimally processed sensor data from digital cameras.',
     targetFormats: ['jpg', 'png', 'tiff', 'zip', 'pdf', 'avif', 'bmp', 'eps', 'gif', 'ico', 'odd', 'ps', 'psd', 'webp', 'exr', 'ultrahdr'],
-    optionsSchema: { background: true, ocrEnabled: true, ocrLanguage: true },
+    optionsSchema: { background: true, ocrEnabled: true, ocrLanguage: true, ocrDetectOrientation: true, ocrDeskew: true },
   },
   cr2: {
     id: 'cr2',

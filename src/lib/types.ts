@@ -274,6 +274,8 @@ export interface ConversionResult {
   ocrExtractedText?: string;
   /** The request asked for OCR, but every page already had text (skip_text), so the input was returned unchanged. */
   ocrSkipped?: boolean;
+  /** OCR recognition engine that read the document (for example `onnx-ppocrv5`, `tesseract-wasm`, or `tesseract-cli`). */
+  ocrEngine?: string;
   ocrConfidence?: number | null;
   isEmbeddedPreview?: boolean;
   parts?: { filename: string; buffer: Buffer }[];
@@ -407,6 +409,10 @@ export interface ConversionJobResult {
   size: number;
   durationMs: number;
   ocrExtracted?: boolean;
+  /** OCR recognition engine that read the document, when OCR ran. */
+  ocrEngine?: string;
+  /** Calibrated character-weighted OCR confidence (0..1), when OCR ran. */
+  ocrConfidence?: number | null;
   sourceFrameCount?: number;
   frameUsed?: number;
   /** Engine that produced the output (for example `native-ffmpeg` or `internal-fallback`). */

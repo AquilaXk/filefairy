@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { DOWNLOAD_SECURITY_HEADERS, attachmentContentDisposition } from '@/lib/api/content-disposition';
 import { frameMetadataFields, frameMetadataHeaders } from '@/lib/api/frame-headers';
-import { engineTraceFields, engineTraceHeaders } from '@/lib/api/engine-trace';
+import { engineTraceFields, engineTraceHeaders, ocrTraceFields, ocrTraceHeaders } from '@/lib/api/engine-trace';
 import { conversionWarningsFields, conversionWarningsHeaders } from '@/lib/api/conversion-warnings';
 import { droppedStreamsFields, droppedStreamsHeaders } from '@/lib/api/dropped-streams';
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
@@ -138,6 +138,7 @@ export function buildRawConversionResponse(a: ConversionAnswer): NextResponse {
       'X-File-Id': a.fileId,
       ...frameMetadataHeaders(conversionResult),
       ...engineTraceHeaders(conversionResult),
+      ...ocrTraceHeaders(conversionResult),
       ...droppedStreamsHeaders(conversionResult),
       ...conversionWarningsHeaders(conversionResult),
       ...rateLimitHeaders,
@@ -170,6 +171,7 @@ export function buildJsonConversionResponse(a: ConversionAnswer): NextResponse {
       expiresAt: a.expiresAt,
       ...frameMetadataFields(conversionResult),
       ...engineTraceFields(conversionResult),
+      ...ocrTraceFields(conversionResult),
       ...droppedStreamsFields(conversionResult),
       ...conversionWarningsFields(conversionResult),
     },

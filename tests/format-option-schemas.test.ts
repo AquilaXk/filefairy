@@ -3,6 +3,7 @@ import Ajv2020 from 'ajv/dist/2020';
 import { describe, expect, it } from 'vitest';
 import { GET as formatsGet } from '../src/app/api/formats/route';
 import { buildPublicOpenApiDocument } from '../src/lib/api/openapi';
+import { FORMAT_REGISTRY } from '../src/lib/registry';
 
 const BASE_URL = 'http://localhost:3000';
 
@@ -111,5 +112,50 @@ describe('GET /api/formats pair and engine option schemas', () => {
     expect(retry.responses?.['202']).toBeDefined();
     expect(retry.responses?.['409']).toBeDefined();
     expect(retry.responses?.['410']).toBeDefined();
+  });
+
+  it('exposes ocrDeskew, ocrDetectOrientation, ocrDensityThreshold, and ocrEngineMarkup in format optionsSchema and pair schemas', async () => {
+    expect(FORMAT_REGISTRY.pdf.optionsSchema).toMatchObject({
+      ocrEnabled: true,
+      ocrLanguage: true,
+      ocrMode: true,
+      ocrDetectOrientation: true,
+      ocrDeskew: true,
+      ocrDensityThreshold: true,
+      ocrEngineMarkup: true,
+    });
+    for (const xmlFmt of ['hocr', 'alto'] as const) {
+      expect(FORMAT_REGISTRY[xmlFmt].optionsSchema).toMatchObject({
+        ocrEnabled: true,
+        ocrLanguage: true,
+        ocrMode: true,
+        ocrDetectOrientation: true,
+        ocrDensityThreshold: true,
+        ocrEngineMarkup: true,
+      });
+      expect(FORMAT_REGISTRY[xmlFmt].optionsSchema?.ocrDeskew).toBeUndefined();
+    }
+    for (const imgFmt of ['png', 'jpg', 'jpeg', 'webp', 'avif', 'tiff', 'tif', 'gif', 'bmp'] as const) {
+      expect(FORMAT_REGISTRY[imgFmt].optionsSchema, imgFmt).toMatchObject({
+        ocrEnabled: true,
+        ocrLanguage: true,
+        ocrMode: true,
+        ocrDetectOrientation: true,
+        ocrDeskew: true,
+      });
+    }
+
+    const ocrPair = await getPair('png', 'pdf');
+    expect(Object.keys(ocrPair.optionsSchema.properties)).toEqual(
+      expect.arrayContaining([
+        'ocrEnabled',
+        'ocrLanguage',
+        'ocrMode',
+        'ocrDetectOrientation',
+        'ocrDeskew',
+        'ocrDensityThreshold',
+        'ocrEngineMarkup',
+      ])
+    );
   });
 });

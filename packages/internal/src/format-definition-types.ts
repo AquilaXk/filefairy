@@ -52,6 +52,10 @@ export interface FormatOptionsSchema {
   ocrEnabled?: boolean;
   ocrLanguage?: boolean;
   ocrMode?: boolean;
+  ocrDetectOrientation?: boolean;
+  ocrDeskew?: boolean;
+  ocrDensityThreshold?: boolean;
+  ocrEngineMarkup?: boolean;
   margin?: boolean;
   // Color quantization options
   colorDepth?: boolean;

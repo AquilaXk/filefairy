@@ -20,6 +20,7 @@ import {
 import {
   DataOptionsSection,
   DocumentOptionsSection,
+  OCR_LANGUAGE_CHOICES,
   PasswordOptionsSection,
 } from '../src/components/workbench/options/DocumentAndArchiveOptions';
 import { INPUT_CLASS as PRIMITIVE_INPUT_CLASS } from '../src/components/workbench/options/section-primitives';
@@ -913,5 +914,110 @@ describe('removing an item that is on its way to the server', () => {
     } finally {
       execSpy.mockRestore();
     }
+  });
+});
+
+describe('OCR options sanitization and modal controls', () => {
+  it('preserves ocrDeskew, ocrMode, and ocrDetectOrientation for PDF OCR while dropping ocrDeskew for hOCR/ALTO', () => {
+    const fullOcrOpts: ConversionOptions = {
+      ocrEnabled: true,
+      ocrLanguage: 'kor',
+      ocrDeskew: true,
+      ocrMode: 'redo',
+      ocrDetectOrientation: true,
+    };
+
+    expect(sanitizeOptionsForPair(fullOcrOpts, 'pdf', 'pdf')).toEqual({
+      ocrEnabled: true,
+      ocrLanguage: 'kor',
+      ocrDeskew: true,
+      ocrMode: 'redo',
+      ocrDetectOrientation: true,
+    });
+    expect(sanitizeOptionsForPair(fullOcrOpts, 'png', 'pdf')).toEqual({
+      ocrEnabled: true,
+      ocrLanguage: 'kor',
+      ocrDeskew: true,
+      ocrMode: 'redo',
+      ocrDetectOrientation: true,
+    });
+    expect(sanitizeOptionsForPair(fullOcrOpts, 'png', 'hocr')).toEqual({
+      ocrLanguage: 'kor',
+      ocrMode: 'redo',
+      ocrDetectOrientation: true,
+    });
+    expect(sanitizeOptionsForPair(fullOcrOpts, 'pdf', 'alto')).toEqual({
+      ocrLanguage: 'kor',
+      ocrMode: 'redo',
+      ocrDetectOrientation: true,
+    });
+    expect(
+      sanitizeOptionsForPair(
+        { ocrEnabled: false, ocrDeskew: true, ocrMode: 'force', ocrDetectOrientation: true },
+        'pdf',
+        'pdf'
+      )
+    ).toEqual({});
+  });
+
+  it('exposes all 36 production languages plus auto, hides deskew on hOCR/ALTO, and wires ocrMode and ocrDetectOrientation for PDF targets', () => {
+    expect(OCR_LANGUAGE_CHOICES).toHaveLength(37);
+    expect(new Set(OCR_LANGUAGE_CHOICES).size).toBe(37);
+    expect(OCR_LANGUAGE_CHOICES).toContain('auto');
+    expect(OCR_LANGUAGE_CHOICES).toContain('ara');
+    expect(OCR_LANGUAGE_CHOICES).toContain('chi_tra');
+    expect(OCR_LANGUAGE_CHOICES).toContain('vie');
+
+    const hocrDom = renderDom(
+      createElement(OptionsModal, {
+        filename: 'scan.png',
+        sourceFormat: 'png',
+        targetFormat: 'hocr',
+        initialOptions: { ocrLanguage: 'eng', ocrDeskew: true },
+        onSave: () => undefined,
+        onClose: () => undefined,
+      })
+    );
+    expect(select(hocrDom, 'input', 'id', 'opt-doc-ocr-deskew')).toHaveLength(0);
+    expect(select(hocrDom, 'select', 'id', 'opt-doc-ocr-mode')).toHaveLength(0);
+    expect(select(hocrDom, 'input', 'id', 'opt-doc-ocr-orient')).toHaveLength(0);
+    const hocrLangSelect = select(hocrDom, 'select', 'id', 'opt-doc-ocr-lang')[0];
+    expect(select(hocrLangSelect, 'option')).toHaveLength(37);
+
+    const pdfModalDom = renderDom(
+      createElement(OptionsModal, {
+        filename: 'scan.pdf',
+        sourceFormat: 'pdf',
+        targetFormat: 'pdf',
+        initialOptions: { ocrEnabled: true, ocrLanguage: 'eng', ocrDeskew: true, ocrMode: 'force', ocrDetectOrientation: true },
+        onSave: () => undefined,
+        onClose: () => undefined,
+      })
+    );
+    expect(select(pdfModalDom, 'input', 'id', 'opt-doc-ocr-deskew')).toHaveLength(1);
+    expect(select(pdfModalDom, 'select', 'id', 'opt-doc-ocr-mode')).toHaveLength(1);
+    expect(select(pdfModalDom, 'input', 'id', 'opt-doc-ocr-orient')).toHaveLength(1);
+    const modeOptions = select(select(pdfModalDom, 'select', 'id', 'opt-doc-ocr-mode')[0], 'option').map((o) =>
+      attrOf(o, 'value')
+    );
+    expect(modeOptions).toEqual(['skip_text', 'redo', 'force']);
+
+    let docOpts: ConversionOptions = { ocrEnabled: true, ocrLanguage: 'eng' };
+    const applyDoc = (next: ConversionOptions) => { docOpts = next; };
+    const renderPdfDoc = () =>
+      DocumentOptionsSection({
+        options: docOpts,
+        onChange: applyDoc,
+        canSelectPages: false,
+        canConfigureLayout: false,
+        canConfigureOcr: true,
+        canConfigureOcrPdfOptions: true,
+      });
+    findControlProps(renderPdfDoc(), 'opt-doc-ocr-mode')!.onChange!({ target: { value: 'redo' } });
+    expect(docOpts.ocrMode).toBe('redo');
+    findControlProps(renderPdfDoc(), 'opt-doc-ocr-orient')!.onChange!({ target: { value: '', checked: true } });
+    expect(docOpts.ocrDetectOrientation).toBe(true);
+    findControlProps(renderPdfDoc(), 'opt-doc-ocr-deskew')!.onChange!({ target: { value: '', checked: true } });
+    expect(docOpts.ocrDeskew).toBe(true);
   });
 });

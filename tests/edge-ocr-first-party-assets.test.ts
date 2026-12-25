@@ -22,6 +22,7 @@ import {
   EDGE_OCR_WORKER_PATH,
   EdgeOcrError,
   runClientEdgeOcr,
+  terminateEdgeOcrWorker,
 } from '../src/lib/edge-ocr';
 import {
   OCR_ASSET_CACHE_CONTROL,
@@ -350,6 +351,63 @@ describe('first-party Edge OCR assets and worker configuration', () => {
           destination: '/api/ocr-assets/:version/:asset+',
         },
       ]);
+    }
+  });
+
+  it('reuses a warm browser worker for sequential same-language images and terminates it on language switch, error, or unmount', async () => {
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    try {
+      const engWorker = {
+        recognize: vi.fn(async () => ({
+          data: { text: 'FIRST PARTY OCR', confidence: 93, blocks: RECOGNIZED_BLOCKS },
+        })),
+        terminate: vi.fn(async () => undefined),
+      };
+      const korWorker = {
+        recognize: vi.fn(async () => ({
+          data: { text: 'FIRST PARTY OCR', confidence: 93, blocks: RECOGNIZED_BLOCKS },
+        })),
+        terminate: vi.fn(async () => undefined),
+      };
+      const failingWorker = {
+        recognize: vi.fn(async () => {
+          throw new Error('wasm crashed');
+        }),
+        terminate: vi.fn(async () => undefined),
+      };
+      createWorker
+        .mockResolvedValueOnce(engWorker)
+        .mockResolvedValueOnce(korWorker)
+        .mockResolvedValueOnce(failingWorker);
+
+      const file = await makeScanFile();
+      await runClientEdgeOcr(file, { ocrEnabled: true, ocrLanguage: 'eng' });
+      await runClientEdgeOcr(file, { ocrEnabled: true, ocrLanguage: 'eng' });
+
+      expect(createWorker).toHaveBeenCalledTimes(1);
+      expect(engWorker.recognize).toHaveBeenCalledTimes(2);
+      expect(engWorker.terminate).not.toHaveBeenCalled();
+
+      // Language switch terminates the previous warm worker cleanly.
+      await runClientEdgeOcr(file, { ocrEnabled: true, ocrLanguage: 'kor' });
+      expect(engWorker.terminate).toHaveBeenCalledTimes(1);
+      expect(createWorker).toHaveBeenCalledTimes(2);
+      expect(korWorker.recognize).toHaveBeenCalledTimes(1);
+      expect(korWorker.terminate).not.toHaveBeenCalled();
+
+      // Explicit unmount cleanup terminates the active warm worker.
+      await terminateEdgeOcrWorker();
+      expect(korWorker.terminate).toHaveBeenCalledTimes(1);
+
+      // A failing recognition terminates the worker immediately instead of caching it.
+      await expect(runClientEdgeOcr(file, { ocrEnabled: true, ocrLanguage: 'eng' })).rejects.toThrow(/wasm crashed/);
+      expect(failingWorker.terminate).toHaveBeenCalledTimes(1);
+    } finally {
+      await terminateEdgeOcrWorker();
+      vi.unstubAllGlobals();
     }
   });
 });

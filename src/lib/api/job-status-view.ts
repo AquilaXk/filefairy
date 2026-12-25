@@ -9,7 +9,7 @@ import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { publicJobFailedReason } from '@/lib/api/typed-failure-response';
 import { redactForOutput } from '@/lib/security/redact';
 import { maskServerText } from '@/lib/security/server-paths';
-import { engineTraceFields } from '@/lib/api/engine-trace';
+import { engineTraceFields, ocrTraceFields } from '@/lib/api/engine-trace';
 import { conversionWarningsFields, publicConversionWarnings } from '@/lib/api/conversion-warnings';
 import { droppedStreamsFields } from '@/lib/api/dropped-streams';
 import type { ConversionJobResult } from '@/lib/types';
@@ -42,9 +42,17 @@ function publicResult(result: ConversionJobResult | undefined): ConversionJobRes
   delete view.engine;
   delete view.engineVersion;
   delete view.fallbackReason;
+  delete view.ocrEngine;
+  delete view.ocrConfidence;
   delete view.droppedStreams;
   delete view.warnings;
-  return { ...view, ...engineTraceFields(result), ...droppedStreamsFields(result), ...conversionWarningsFields(result) };
+  return {
+    ...view,
+    ...engineTraceFields(result),
+    ...ocrTraceFields(result),
+    ...droppedStreamsFields(result),
+    ...conversionWarningsFields(result),
+  };
 }
 
 export type JobStatusKind = 'job' | 'graph' | 'queue-graph';
@@ -143,6 +151,7 @@ async function buildQueueJobPayload(
     failedCode: job.failedCode,
     failedStatus: job.failedStatus,
     ...engineTraceFields(retVal),
+    ...ocrTraceFields(retVal),
     ...droppedStreamsFields(retVal),
     ...conversionWarningsFields({ warnings: combinedWarnings }),
     result: publicResult(job.returnvalue),

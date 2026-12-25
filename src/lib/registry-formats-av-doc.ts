@@ -539,7 +539,7 @@ export const AV_DOC_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
     category: 'document',
     description: 'Portable Document Format - Industry standard fixed-layout document.',
     targetFormats: ['docx', 'html', 'md', 'pdf', 'rtf', 'txt', 'epub', 'xlsx', 'png', 'pptx', 'svg', 'azw3', 'lrf', 'mobi', 'oeb', 'pdb', 'jpg', 'tiff', 'xls', 'hocr', 'alto', 'avif', 'bmp', 'gif', 'ico', 'psd', 'webp', 'eps', 'ps', 'dxf', 'odd', 'doc', 'ppt', 'emf', 'wmf'],
-    optionsSchema: { orientation: true, layout: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { orientation: true, layout: true, ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDeskew: true, ocrDensityThreshold: true, ocrEngineMarkup: true },
   },
   docx: {
     id: 'docx',
@@ -870,7 +870,7 @@ export const AV_DOC_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
     category: 'document',
     description: 'hOCR 1.2 open standard XHTML OCR output with spatial bounding boxes and word confidence.',
     targetFormats: ['txt', 'html', 'pdf', 'alto', 'hocr'],
-    optionsSchema: { ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDensityThreshold: true, ocrEngineMarkup: true },
   },
   alto: {
     id: 'alto',
@@ -880,7 +880,7 @@ export const AV_DOC_FORMAT_DEFINITIONS: Record<string, FormatDefinition> = {
     category: 'document',
     description: 'ALTO 4.x XML Library of Congress standard format for text layout and OCR geometry.',
     targetFormats: ['txt', 'html', 'pdf', 'hocr', 'alto'],
-    optionsSchema: { ocrEnabled: true, ocrLanguage: true, ocrMode: true },
+    optionsSchema: { ocrEnabled: true, ocrLanguage: true, ocrMode: true, ocrDetectOrientation: true, ocrDensityThreshold: true, ocrEngineMarkup: true },
   },
 
   // 4. EBOOK (18 formats)

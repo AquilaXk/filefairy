@@ -1,4 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GET as getOpenApiSpec } from '../src/app/api/openapi.json/route';
@@ -100,9 +103,37 @@ describe('GET /api/v1/ocr/languages', () => {
       const body = (await (await GET(request(readKey))).json()) as { languages: LanguageRow[] };
       for (const row of body.languages) expect(row.installed, row.traineddata).toBe(listed.has(row.traineddata));
       const installedNames = body.languages.filter((row) => row.installed).map((row) => row.traineddata);
-      expect(installedNames).toEqual(expect.arrayContaining(['eng', 'kor']));
+      const expectedMinimum = listed.has('kor') ? ['eng', 'kor'] : ['eng'];
+      expect(installedNames).toEqual(expect.arrayContaining(expectedMinimum));
     }
   );
+
+  it('reports all 36 production languages installed when their traineddata files exist in TESSDATA_PREFIX', async () => {
+    const prod36 = [
+      'ara', 'ben', 'bul', 'ces', 'chi_sim', 'chi_tra', 'dan', 'deu', 'ell', 'eng', 'fas', 'fin',
+      'fra', 'heb', 'hin', 'hrv', 'hun', 'ind', 'ita', 'jpn', 'kor', 'msa', 'nld', 'nor',
+      'pol', 'por', 'ron', 'rus', 'slk', 'spa', 'swe', 'tam', 'tha', 'tur', 'ukr', 'vie',
+    ];
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-ocr-langs-'));
+    const prevPrefix = process.env.TESSDATA_PREFIX;
+    try {
+      for (const code of prod36) {
+        fs.writeFileSync(path.join(tmpDir, `${code}.traineddata`), Buffer.alloc(16));
+      }
+      process.env.TESSDATA_PREFIX = tmpDir;
+      resetInstalledTraineddata();
+      const body = (await (await GET(request(readKey))).json()) as { languages: LanguageRow[] };
+      const byName = new Map(body.languages.map((row) => [row.traineddata, row]));
+      for (const code of prod36) {
+        expect(byName.get(code)?.installed, code).toBe(true);
+      }
+    } finally {
+      if (prevPrefix === undefined) delete process.env.TESSDATA_PREFIX;
+      else process.env.TESSDATA_PREFIX = prevPrefix;
+      resetInstalledTraineddata();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('the ocrLanguage option contract', () => {

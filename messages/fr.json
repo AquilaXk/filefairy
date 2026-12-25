@@ -1977,6 +1977,14 @@
       "ocrEnable": "Activer la reconnaissance de texte OCR",
       "ocrDeskew": "Redresser les pages inclinées",
       "ocrDeskewHelp": "Remet de niveau les numérisations inclinées avant enregistrement afin que le texte se lise dans le bon ordre.",
+      "ocrDetectOrientation": "Détecter l'orientation des pages",
+      "ocrDetectOrientationHelp": "Détecte les numérisations pivotées ou inversées et les lit à l'endroit.",
+      "ocrMode": "Mode OCR",
+      "ocrModes": {
+        "skip_text": "Ignorer les pages avec texte (par défaut)",
+        "redo": "Refaire l'OCR existant",
+        "force": "Forcer l'OCR sur toutes les pages"
+      },
       "ocrLanguage": "Langue OCR",
       "ocrLanguages": {
         "eng": "Anglais",

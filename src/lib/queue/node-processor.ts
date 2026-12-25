@@ -25,7 +25,7 @@ import type { ConversionEnginePort, EngineResult, VfsPayload } from './engine-po
 import { dispatchEngine } from './dispatch-engine';
 import { deadlineBoundEngine } from './job-deadline';
 import { frameMetadataFields } from '../api/frame-headers';
-import { engineTraceFields } from '../api/engine-trace';
+import { engineTraceFields, ocrTraceFields } from '../api/engine-trace';
 import { conversionWarningsFields } from '../api/conversion-warnings';
 import { droppedStreamsFields } from '../api/dropped-streams';
 import { assertConversionOptionsObject } from '../conversions/options-guard';
@@ -91,6 +91,8 @@ export const tsEngine: ConversionEnginePort = {
       engineUsed: 'ts-engine',
       executionTimeMs: Date.now() - startTime,
       ocrExtractedText: res.ocrExtractedText,
+      ocrEngine: res.ocrEngine,
+      ocrConfidence: res.ocrConfidence,
       sourceFrameCount: res.sourceFrameCount,
       frameUsed: res.frameUsed,
       metadata: res.metadata,
@@ -797,6 +799,7 @@ export async function processNodeJob(
       ocrExtracted: Boolean(finalResult.ocrExtractedText),
       ...frameMetadataFields(finalResult),
       ...engineTraceFields(finalResult),
+      ...ocrTraceFields(finalResult),
       ...droppedStreamsFields(finalResult),
       ...conversionWarningsFields(finalResult),
     };
