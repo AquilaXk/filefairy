@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authErrorHeaders, validateApiAccess } from '@/lib/api-keys/guard';
 import { getWebhookSecretStore, generateWebhookSecret } from '@/lib/api-keys/webhook-secret-store';
 import { webhookDispatcher } from '@/lib/api-keys/webhook-dispatcher';
-import { createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { createProblemDetailsResponse, RATE_LIMITED_PROBLEM_TYPE } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { redactUrl } from '@/lib/security/redact';
+import { maskFailure } from '@/lib/security/server-paths';
 import { subscriptionSecret, webhookSubscriptionStore, WebhookSubscriptionStoreUnavailableError } from '@/lib/webhooks';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +32,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!subscription) {
       return withRateLimitHeaders(
         createProblemDetailsResponse(404, `Webhook subscription "${id}" not found.`, instanceUri, 'Not Found'),
+        auth.rateLimit
+      );
+    }
+    const cooldown = await webhookSubscriptionStore.acquireTestCooldown(auth.user.id, subscription.id);
+    if (!cooldown.allowed) {
+      return withRateLimitHeaders(
+        createProblemDetailsResponse(
+          429,
+          `Wait ${cooldown.retryAfterSeconds} second${cooldown.retryAfterSeconds === 1 ? '' : 's'} before sending another test delivery to this subscription.`,
+          instanceUri,
+          'Too Many Requests',
+          RATE_LIMITED_PROBLEM_TYPE,
+          { 'Retry-After': String(cooldown.retryAfterSeconds) }
+        ),
         auth.rateLimit
       );
     }
@@ -75,7 +90,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         auth.rateLimit
       );
     }
-    console.error('[v1/webhooks/[id]/test]', err);
+    console.error('[v1/webhooks/[id]/test]', maskFailure(err));
     return withRateLimitHeaders(
       createProblemDetailsResponse(500, 'Failed to send test webhook.', instanceUri, 'Internal Server Error'),
       auth.rateLimit

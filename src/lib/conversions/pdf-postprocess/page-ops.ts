@@ -110,7 +110,11 @@ export async function extractPdfPages(pdf: Buffer, spec: string, access: PdfAcce
   const plain = await editablePdf(pdf, 'extract', access);
   return withMendedPageTree(plain, (pdf) =>
     withQpdfDocument(pdf, (workspace) =>
-      runQpdfToBuffer(workspace, { args: (output) => [...QPDF_COMPACT_OUTPUT_ARGS, workspace.inputPath, ...pagesSelection(range), output], action: 'Extracting the pages' })
+      runQpdfToBuffer(workspace, {
+        args: (output) => [...QPDF_COMPACT_OUTPUT_ARGS, workspace.inputPath, ...pagesSelection(range), output],
+        action: 'Extracting the pages',
+        signal: access.signal,
+      })
     )
   );
 }
@@ -169,7 +173,7 @@ export async function deletePdfPages(pdf: Buffer, spec: string, access: PdfAcces
   const tokens = tokensOf(assertPageSpec(spec, 'pages'));
   const selection = pagesSelection(['1-z', ...tokens.map((token) => `x${qpdfRangeOf(token)}`)].join(','));
   const plain = await editablePdf(pdf, 'delete', access);
-  return withMendedPageTree(plain, (pdf) => deleteSelection(pdf, tokens, selection));
+  return withMendedPageTree(plain, (pdf) => deleteSelection(pdf, tokens, selection, access.signal));
 }
 
 /** Whether a range of `tokens` includes page 1, the one page every document that has a page has. */
@@ -177,22 +181,38 @@ function namesFirstPage(tokens: readonly string[]): boolean {
   return tokens.map(pageTokenOf).some((range) => Math.min(range.start, range.end) <= 1);
 }
 
-async function deleteSelection(pdf: Buffer, tokens: readonly string[], selection: readonly string[]): Promise<Buffer> {
+async function deleteSelection(
+  pdf: Buffer,
+  tokens: readonly string[],
+  selection: readonly string[],
+  signal?: AbortSignal
+): Promise<Buffer> {
   return withQpdfDocument(pdf, async (workspace) => {
     const action = 'Deleting the pages';
     if (!namesFirstPage(tokens)) {
-      return runQpdfToBuffer(workspace, { args: (output) => [...QPDF_COMPACT_OUTPUT_ARGS, workspace.inputPath, ...selection, output], action });
+      return runQpdfToBuffer(workspace, {
+        args: (output) => [...QPDF_COMPACT_OUTPUT_ARGS, workspace.inputPath, ...selection, output],
+        action,
+        signal,
+      });
     }
     // Whichever run fails stops the other, which would otherwise read a file the failed job removes, for up to the run limit.
     const stop = new AbortController();
+    const combinedSignal = signal ? AbortSignal.any([stop.signal, signal]) : stop.signal;
     const stopOnFailure = <T>(run: Promise<T>): Promise<T> =>
       run.catch((error: unknown) => {
         stop.abort();
         throw error;
       });
     const [result, pages] = await Promise.all([
-      stopOnFailure(runQpdfToBuffer(workspace, { args: (output) => [...QPDF_COMPACT_OUTPUT_ARGS, workspace.inputPath, ...selection, output], action, signal: stop.signal })),
-      stopOnFailure(pageCountOf(workspace, action, stop.signal)),
+      stopOnFailure(
+        runQpdfToBuffer(workspace, {
+          args: (output) => [...QPDF_COMPACT_OUTPUT_ARGS, workspace.inputPath, ...selection, output],
+          action,
+          signal: combinedSignal,
+        })
+      ),
+      stopOnFailure(pageCountOf(workspace, action, combinedSignal)),
     ]);
     if (coversEveryPage(tokens, pages)) {
       throw new PdfPostprocessError('Deleting the pages failed: the specification names every page, and a PDF needs at least one.');
@@ -227,7 +247,11 @@ export async function reorderPdfPages(pdf: Buffer, options: PdfReorderOptions, a
   const plain = await editablePdf(pdf, 'reorder', access);
   return withMendedPageTree(plain, (pdf) =>
     withQpdfDocument(pdf, (workspace) =>
-      runQpdfToBuffer(workspace, { args: (output) => [...QPDF_COMPACT_OUTPUT_ARGS, workspace.inputPath, ...pagesSelection(range), output], action: 'Reordering the pages' })
+      runQpdfToBuffer(workspace, {
+        args: (output) => [...QPDF_COMPACT_OUTPUT_ARGS, workspace.inputPath, ...pagesSelection(range), output],
+        action: 'Reordering the pages',
+        signal: access.signal,
+      })
     )
   );
 }
@@ -311,10 +335,11 @@ function rotationArgsOf(groups: readonly PdfRotation[]): string[] {
  */
 export async function rotatePdfPages(pdf: Buffer, options: PdfRotateOptions, access: PdfAccess = {}, signal?: AbortSignal): Promise<Buffer> {
   const args = rotationArgsOf(rotationGroups(options));
+  const effectiveSignal = signal && access.signal ? AbortSignal.any([signal, access.signal]) : (signal ?? access.signal);
   const plain = await editablePdf(pdf, 'rotate', access);
   return withMendedPageTree(plain, (pdf) =>
     withQpdfDocument(pdf, (workspace) =>
-      runQpdfToBuffer(workspace, { args: (output) => [...QPDF_COMPACT_OUTPUT_ARGS, ...args, workspace.inputPath, output], action: 'Rotating the pages', signal })
+      runQpdfToBuffer(workspace, { args: (output) => [...QPDF_COMPACT_OUTPUT_ARGS, ...args, workspace.inputPath, output], action: 'Rotating the pages', signal: effectiveSignal })
     )
   );
 }
@@ -448,9 +473,10 @@ export async function splitPdfPages(
   // Validated before the document is opened, so a wrong request costs no decryption.
   if (split.ranges !== undefined) splitRangesOf(split);
   if (split.everyNPages !== undefined) splitEvery(split);
+  const effectiveSignal = signal && access.signal ? AbortSignal.any([signal, access.signal]) : (signal ?? access.signal);
   const plain = await editablePdf(pdf, 'split', access);
   const budget = Math.max(SPLIT_MIN_OUTPUT_BYTES, plain.length * SPLIT_OUTPUT_SIZE_FACTOR);
-  const parts = await withMendedPageTree(plain, (pdf) => withQpdfWorkspace(pdf, (workspace) => splitFiles(workspace, split, budget, pdf.length, signal)));
+  const parts = await withMendedPageTree(plain, (pdf) => withQpdfWorkspace(pdf, (workspace) => splitFiles(workspace, split, budget, pdf.length, effectiveSignal)));
   if (parts.length === 0) {
     throw new PdfPostprocessError('Splitting the PDF failed: qpdf wrote no part.');
   }

@@ -198,4 +198,106 @@ describe('Account webhook subscriptions API', () => {
     );
     expect(refused.status).toBe(409);
   });
+
+  it('enforces a per-subscription cooldown on /test and redacts unexpected test errors', async () => {
+    const owner = await createAccount('cooldown');
+    const subA = await webhookSubscriptionStore.create(owner.user.id, {
+      url: 'https://hooks.example.com/sub-a',
+      events: ['job.completed'],
+      paused: false,
+    });
+    const subB = await webhookSubscriptionStore.create(owner.user.id, {
+      url: 'https://hooks.example.com/sub-b',
+      events: ['job.completed'],
+      paused: false,
+    });
+
+    vi.spyOn(dns.promises, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never);
+    const dispatchSpy = vi.spyOn(webhookDispatcher, 'dispatch').mockResolvedValue({
+      id: 'dlv_1',
+      success: true,
+      finalStatusCode: 200,
+      totalAttempts: 1,
+      durationMs: 12,
+      attempts: [{ attempt: 1, statusCode: 200, durationMs: 12 }],
+    } as never);
+
+    const first = await testWebhook(
+      jsonRequest(`/api/v1/webhooks/${subA.id}/test`, 'POST', owner.apiKey),
+      { params: Promise.resolve({ id: subA.id }) }
+    );
+    expect(first.status).toBe(200);
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+
+    // Immediate repeat on the same subscription is rejected with 429 + Retry-After.
+    const repeat = await testWebhook(
+      jsonRequest(`/api/v1/webhooks/${subA.id}/test`, 'POST', owner.apiKey),
+      { params: Promise.resolve({ id: subA.id }) }
+    );
+    expect(repeat.status).toBe(429);
+    expect(Number(repeat.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+    const repeatBody = (await repeat.json()) as { type: string };
+    expect(repeatBody.type).toContain('rate-limited');
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+
+    // Different subscription is unaffected and unexpected dispatch error logs redacted text only.
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    dispatchSpy.mockRejectedValueOnce(new Error('POST https://user:secretpw@hooks.example.com/sub-b?sig=leak777 failed'));
+    const failed = await testWebhook(
+      jsonRequest(`/api/v1/webhooks/${subB.id}/test`, 'POST', owner.apiKey),
+      { params: Promise.resolve({ id: subB.id }) }
+    );
+    expect(failed.status).toBe(500);
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    const logged = errSpy.mock.calls[0]?.[1];
+    expect(typeof logged).toBe('string');
+    expect(String(logged)).not.toContain('secretpw');
+    expect(String(logged)).not.toContain('leak777');
+  });
+
+  it('logs Redis write errors in WebhookDeliveryLogStore.record before falling back to process memory', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const failingRedis = {
+      lpush: vi.fn().mockRejectedValue(new Error('ECONNREFUSED redis://:redispass@127.0.0.1:6379')),
+      ltrim: vi.fn(),
+      expire: vi.fn(),
+      lrange: vi.fn().mockRejectedValue(new Error('offline')),
+    };
+    webhookDeliveryLogStore.setRedisClient(failingRedis as never);
+
+    const recorded = await webhookDeliveryLogStore.record({
+      deliveryId: 'dlv_test_err_1',
+      ownerUserId: 'usr_log_err',
+      subscriptionId: 'whsub_1234567890abcdef',
+      event: 'webhook.test',
+      url: 'https://hooks.example.com/hook',
+      success: true,
+      statusCode: 200,
+      attempts: 1,
+      durationMs: 10,
+    });
+    expect(recorded.id).toMatch(/^dlv_/);
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    expect(String(errSpy.mock.calls[0]?.[0])).toContain('[WebhookDeliveryLogStore]');
+    expect(String(errSpy.mock.calls[0]?.[1])).not.toContain('redispass');
+
+    const page = await webhookDeliveryLogStore.list('usr_log_err');
+    expect(page.total).toBe(1);
+    expect(page.entries[0]?.id).toBe(recorded.id);
+  });
+
+  it('uses readyGatedRedis via hasConfiguredRedis in WebhookSubscriptionStore when REDIS_URL is set without a shared client', async () => {
+    const { WebhookSubscriptionStore, WebhookSubscriptionStoreUnavailableError } = await import('@/lib/webhooks/store');
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
+    const store = new WebhookSubscriptionStore();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await expect(store.list('usr_configured_redis')).rejects.toBeInstanceOf(WebhookSubscriptionStoreUnavailableError);
+      expect(errSpy).toHaveBeenCalled();
+    } finally {
+      // Disconnect any lazy client created by the test instance so open handles do not linger.
+      const configured = (store as unknown as { configuredRedis?: { disconnect?: () => void } | null }).configuredRedis;
+      configured?.disconnect?.();
+    }
+  });
 });

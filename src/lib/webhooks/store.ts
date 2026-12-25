@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { redisKeyStore } from '../api-keys/redis-key-store';
+import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { readyGatedRedis } from '../redis/when-ready';
+import { maskFailure } from '../security/server-paths';
 import {
   MAX_WEBHOOK_SUBSCRIPTIONS_PER_ACCOUNT,
   WEBHOOK_SUBSCRIPTION_ID_PATTERN,
@@ -10,6 +13,9 @@ import {
 } from './types';
 
 const CAS_MAX_ATTEMPTS = 8;
+/** Minimum interval between manual test deliveries for the same webhook subscription. */
+export const WEBHOOK_TEST_COOLDOWN_MS = 10_000;
+const MAX_COOLDOWN_MEMORY_ENTRIES = 1024;
 
 const CREATE_SUB_LUA = `
 local indexKey = KEYS[1]
@@ -56,6 +62,10 @@ function subscriptionItemKey(userId: string, id: string): string {
   return `${redisKeyStore.getPrefix()}webhook:sub:{${ownerTag(userId)}}:${id}`;
 }
 
+function testCooldownKey(userId: string, id: string): string {
+  return `${redisKeyStore.getPrefix()}webhook:test-cooldown:{${ownerTag(userId)}}:${id}`;
+}
+
 export class WebhookSubscriptionLimitError extends Error {
   readonly status = 409;
   readonly code = 'webhook_subscription_limit_reached';
@@ -76,7 +86,7 @@ export class WebhookSubscriptionStoreUnavailableError extends Error {
 }
 
 function failClosed(step: string, err: unknown): never {
-  console.error(`[WebhookSubscriptionStore] Redis ${step} failed:`, err);
+  console.error(`[WebhookSubscriptionStore] Redis ${step} failed:`, maskFailure(err));
   throw new WebhookSubscriptionStoreUnavailableError();
 }
 
@@ -104,7 +114,9 @@ function sortSubscriptions(records: WebhookSubscriptionRecord[]): WebhookSubscri
 export class WebhookSubscriptionStore {
   private readonly records = new Map<string, WebhookSubscriptionRecord>();
   private readonly userIndex = new Map<string, Set<string>>();
+  private readonly testCooldowns = new Map<string, number>();
   private redisOverride: Redis | null | undefined = undefined;
+  private configuredRedis: Redis | null = null;
 
   setRedisClient(client: Redis | null | undefined): void {
     this.redisOverride = client;
@@ -113,11 +125,58 @@ export class WebhookSubscriptionStore {
   resetStore(): void {
     this.records.clear();
     this.userIndex.clear();
+    this.testCooldowns.clear();
   }
 
   private getRedis(): Redis | null {
     if (this.redisOverride !== undefined) return this.redisOverride;
-    return redisKeyStore.getRedisClient();
+    const shared = redisKeyStore.getRedisClient();
+    if (shared) return shared;
+    if (hasConfiguredRedis()) {
+      this.configuredRedis ??= readyGatedRedis(
+        createConfiguredRedisClient({ maxRetriesPerRequest: 1, enableOfflineQueue: false })
+      );
+      return this.configuredRedis;
+    }
+    return null;
+  }
+
+  /** Enforces a per-subscription cooldown on manual test deliveries using Redis TTL or bounded process memory. */
+  async acquireTestCooldown(
+    userId: string,
+    subscriptionId: string,
+    cooldownMs = WEBHOOK_TEST_COOLDOWN_MS
+  ): Promise<{ allowed: true } | { allowed: false; retryAfterSeconds: number }> {
+    const redis = this.getRedis();
+    if (!redis) {
+      const now = Date.now();
+      if (this.testCooldowns.size >= MAX_COOLDOWN_MEMORY_ENTRIES) {
+        for (const [entryKey, expiresAt] of this.testCooldowns) {
+          if (expiresAt <= now) this.testCooldowns.delete(entryKey);
+        }
+        if (this.testCooldowns.size >= MAX_COOLDOWN_MEMORY_ENTRIES) {
+          const oldestKey = this.testCooldowns.keys().next().value;
+          if (oldestKey !== undefined) this.testCooldowns.delete(oldestKey);
+        }
+      }
+      const key = `${userId}:${subscriptionId}`;
+      const expiresAt = this.testCooldowns.get(key);
+      if (expiresAt !== undefined && expiresAt > now) {
+        return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((expiresAt - now) / 1000)) };
+      }
+      this.testCooldowns.set(key, now + cooldownMs);
+      return { allowed: true };
+    }
+    const key = testCooldownKey(userId, subscriptionId);
+    try {
+      const claimed = await redis.set(key, '1', 'PX', cooldownMs, 'NX');
+      if (claimed === 'OK') return { allowed: true };
+      const pttl = await redis.pttl(key);
+      const remainingMs = pttl > 0 ? pttl : cooldownMs;
+      return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)) };
+    } catch (err) {
+      failClosed('testCooldown', err);
+    }
   }
 
   async create(

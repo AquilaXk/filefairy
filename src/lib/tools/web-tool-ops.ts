@@ -26,8 +26,16 @@ import {
   MAX_REDACT_REGIONS,
   MAX_SIGN_TEXT_LENGTH,
 } from '../api/contracts/pdf-operation-schemas';
-import type { ConversionOptions, MediaPackagingOptions, PdfRedactOptions, PdfRedactRegion, PdfSignOptions, PdfWatermarkOptions } from '../types';
-import type { MetadataEditsMap, WebToolOptions } from './tool-names';
+import {
+  PayloadLimitError,
+  type ConversionOptions,
+  type MediaPackagingOptions,
+  type PdfRedactOptions,
+  type PdfRedactRegion,
+  type PdfSignOptions,
+  type PdfWatermarkOptions,
+} from '../types';
+import { MAX_TOOL_OUTPUT_BYTES, type MetadataEditsMap, type WebToolOptions } from './tool-names';
 
 export const MEDIA_PACKAGE_INPUT_EXTENSIONS: ReadonlySet<string> = new Set([
   'mp4',
@@ -116,6 +124,7 @@ const MAX_COORDINATE_VALUE = 100_000;
 const MIN_SIGN_FONT_SIZE = 4;
 const MAX_SIGN_FONT_SIZE = 72;
 const MAX_METADATA_FIELDS = 64;
+const MAX_METADATA_ARRAY_ITEMS = 64;
 const MAX_METADATA_KEY_CHARS = 128;
 const MAX_METADATA_VALUE_CHARS = 8192;
 
@@ -470,7 +479,13 @@ export function editMetadataOptionsOf(
       sanitized[key] = value;
     } else if (typeof value === 'number' && Number.isFinite(value)) {
       sanitized[key] = value;
-    } else if (Array.isArray(value) && value.every((item) => typeof item === 'string' && item.length <= MAX_METADATA_VALUE_CHARS)) {
+    } else if (Array.isArray(value)) {
+      if (value.length > MAX_METADATA_ARRAY_ITEMS) {
+        refuse(`Metadata field "${key}" exceeds maximum of ${MAX_METADATA_ARRAY_ITEMS} items.`);
+      }
+      if (!value.every((item) => typeof item === 'string' && item.length <= MAX_METADATA_VALUE_CHARS)) {
+        refuse(`Unsupported metadata value for "${key}".`);
+      }
       sanitized[key] = value;
     } else {
       refuse(`Unsupported metadata value for "${key}".`);
@@ -646,15 +661,45 @@ export function normalizeWebToolMetadataEdits(filename: string, edits: MetadataE
   return normalized;
 }
 
+/** Reads a tool conversion result into memory under `MAX_TOOL_OUTPUT_BYTES` and removes any temporary output file. */
+async function readToolOutputBuffer(result: { buffer: Buffer; filePath?: string }): Promise<Buffer> {
+  try {
+    if (result.buffer.length > 0) {
+      if (result.buffer.length > MAX_TOOL_OUTPUT_BYTES) {
+        throw new PayloadLimitError(
+          `The result is larger than the ${MAX_TOOL_OUTPUT_BYTES / (1024 * 1024)} MiB one answer carries.`
+        );
+      }
+      return result.buffer;
+    }
+    if (result.filePath) {
+      const stat = await fs.promises.stat(result.filePath);
+      if (stat.size > MAX_TOOL_OUTPUT_BYTES) {
+        throw new PayloadLimitError(
+          `The result is larger than the ${MAX_TOOL_OUTPUT_BYTES / (1024 * 1024)} MiB one answer carries.`
+        );
+      }
+      return await fs.promises.readFile(result.filePath);
+    }
+    return result.buffer;
+  } finally {
+    if (result.filePath) {
+      await fs.promises.rm(result.filePath, { force: true }).catch(() => undefined);
+    }
+  }
+}
+
 export async function runEditMetadataTool(
   buffer: Buffer,
   filename: string,
   options: WebToolOptions,
-  access: PdfAccess
+  access: PdfAccess,
+  signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   const edits = options.metadata?.set;
   if (!edits || Object.keys(edits).length === 0) throw new Error('Metadata fields are required.');
-  const written = await writeMetadata(buffer, filename, normalizeWebToolMetadataEdits(filename, edits), access);
+  const effectiveAccess = signal && !access.signal ? { ...access, signal } : access;
+  const written = await writeMetadata(buffer, filename, normalizeWebToolMetadataEdits(filename, edits), effectiveAccess);
   return { filename: written.filename, mimeType: written.mimeType, buffer: written.buffer };
 }
 
@@ -692,13 +737,7 @@ export async function runCreateThumbnailTool(
       { ...prepared.options, signal },
       outName
     );
-    let outBuf = result.buffer;
-    if (outBuf.length === 0 && result.filePath) {
-      outBuf = await fs.promises.readFile(result.filePath);
-    }
-    if (result.filePath) {
-      await fs.promises.rm(result.filePath, { force: true }).catch(() => undefined);
-    }
+    const outBuf = await readToolOutputBuffer(result);
     const mimeType = getFormatByExtension(targetFormat)?.mimeType ?? 'image/png';
     return { filename: outName, mimeType, buffer: outBuf };
   } finally {
@@ -785,13 +824,7 @@ export async function runMediaPackageTool(
   };
   const outName = `${base}-${packaging.format}.zip`;
   const result = await dispatchEngine.convert(buffer, srcExt, packaging.format, { packaging, signal }, outName);
-  let outBuf = result.buffer;
-  if (outBuf.length === 0 && result.filePath) {
-    outBuf = await fs.promises.readFile(result.filePath);
-  }
-  if (result.filePath) {
-    await fs.promises.rm(result.filePath, { force: true }).catch(() => undefined);
-  }
+  const outBuf = await readToolOutputBuffer(result);
   return { filename: outName, mimeType: 'application/zip', buffer: outBuf };
 }
 
@@ -914,17 +947,12 @@ async function convertToolBuffer(
   srcExt: string,
   targetFormat: string,
   conversionOptions: ConversionOptions,
-  outFilename: string
+  outFilename: string,
+  signal?: AbortSignal
 ): Promise<Buffer> {
-  const result = await dispatchEngine.convert(buffer, srcExt, targetFormat, conversionOptions, outFilename);
-  let outBuf = result.buffer;
-  if (outBuf.length === 0 && result.filePath) {
-    outBuf = await fs.promises.readFile(result.filePath);
-  }
-  if (result.filePath) {
-    await fs.promises.rm(result.filePath, { force: true }).catch(() => undefined);
-  }
-  return outBuf;
+  const optionsWithSignal = signal ? { ...conversionOptions, signal } : conversionOptions;
+  const result = await dispatchEngine.convert(buffer, srcExt, targetFormat, optionsWithSignal, outFilename);
+  return readToolOutputBuffer(result);
 }
 
 function toolMimeType(ext: string): string {
@@ -935,7 +963,8 @@ export async function runResizeImageTool(
   buffer: Buffer,
   filename: string,
   srcExt: string,
-  options: WebToolOptions
+  options: WebToolOptions,
+  signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   const base = path.parse(filename).name || 'image';
   const resize = options.resize ?? {};
@@ -948,7 +977,8 @@ export async function runResizeImageTool(
       ...(resize.height !== undefined ? { height: resize.height } : {}),
       fit: resize.fit ?? 'inside',
     },
-    `${base}-resized.${srcExt}`
+    `${base}-resized.${srcExt}`,
+    signal
   );
   return { filename: `${base}-resized.${srcExt}`, mimeType: toolMimeType(srcExt), buffer: outBuf };
 }
@@ -957,7 +987,8 @@ export async function runCropImageTool(
   buffer: Buffer,
   filename: string,
   srcExt: string,
-  options: WebToolOptions
+  options: WebToolOptions,
+  signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   const base = path.parse(filename).name || 'image';
   const crop = options.crop;
@@ -967,7 +998,8 @@ export async function runCropImageTool(
     srcExt,
     canonicalFormat(srcExt),
     { width: crop.width, height: crop.height, fit: 'cover' },
-    `${base}-cropped.${srcExt}`
+    `${base}-cropped.${srcExt}`,
+    signal
   );
   return { filename: `${base}-cropped.${srcExt}`, mimeType: toolMimeType(srcExt), buffer: outBuf };
 }
@@ -975,7 +1007,8 @@ export async function runCropImageTool(
 export async function runRemoveExifTool(
   buffer: Buffer,
   filename: string,
-  srcExt: string
+  srcExt: string,
+  signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   const base = path.parse(filename).name || 'image';
   const outBuf = await convertToolBuffer(
@@ -983,7 +1016,8 @@ export async function runRemoveExifTool(
     srcExt,
     canonicalFormat(srcExt),
     { stripMetadata: true },
-    `${base}-no-exif.${srcExt}`
+    `${base}-no-exif.${srcExt}`,
+    signal
   );
   return { filename: `${base}-no-exif.${srcExt}`, mimeType: toolMimeType(srcExt), buffer: outBuf };
 }
@@ -992,7 +1026,8 @@ export async function runTrimMediaTool(
   buffer: Buffer,
   filename: string,
   srcExt: string,
-  options: WebToolOptions
+  options: WebToolOptions,
+  signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   const base = path.parse(filename).name || 'media';
   const trim = options.trim ?? {};
@@ -1001,7 +1036,8 @@ export async function runTrimMediaTool(
     srcExt,
     canonicalFormat(srcExt),
     { trim: { ...(trim.start !== undefined ? { start: trim.start } : {}), ...(trim.end !== undefined ? { end: trim.end } : {}) } },
-    `${base}-trimmed.${srcExt}`
+    `${base}-trimmed.${srcExt}`,
+    signal
   );
   return { filename: `${base}-trimmed.${srcExt}`, mimeType: toolMimeType(srcExt), buffer: outBuf };
 }
@@ -1010,12 +1046,13 @@ export async function runExtractAudioTool(
   buffer: Buffer,
   filename: string,
   srcExt: string,
-  options: WebToolOptions
+  options: WebToolOptions,
+  signal?: AbortSignal
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   const base = path.parse(filename).name || 'media';
   const format = options.extractAudio?.format ?? 'mp3';
   const outName = `${base}.${format}`;
-  const outBuf = await convertToolBuffer(buffer, srcExt, format, {}, outName);
+  const outBuf = await convertToolBuffer(buffer, srcExt, format, {}, outName, signal);
   return { filename: outName, mimeType: toolMimeType(format), buffer: outBuf };
 }
 

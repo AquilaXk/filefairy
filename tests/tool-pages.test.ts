@@ -426,6 +426,92 @@ describe('a split by ranges with no range', () => {
     await vi.waitFor(() => expect(summary()).toBe(expectedStatus));
     expect(buttonNamed(actionName)!.disabled).toBe(true);
   });
+
+  it('aligns protect-pdf copy permission default with backend (unchecked) and submits explicit opt-in', async () => {
+    const host = await mountSlug(ConverterPageView, 'protect-pdf');
+    await inQueue(host, [pdf('secret.pdf')]);
+    buttons().find((button) => button.textContent?.trim() === 'Options')!.click();
+    const checkboxes = await vi.waitFor(() => {
+      const inputs = [...document.querySelectorAll<HTMLInputElement>('dialog input[type=checkbox]')];
+      expect(inputs).toHaveLength(3);
+      return inputs;
+    });
+    // print defaults to full (checked); copy/extract defaults to false (unchecked); modify defaults to none (unchecked).
+    expect(checkboxes[0].checked).toBe(true);
+    expect(checkboxes[1].checked).toBe(false);
+    expect(checkboxes[2].checked).toBe(false);
+
+    const userPass = document.querySelector<HTMLInputElement>('#tool-protect-user')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(userPass, 'pw123');
+    userPass.dispatchEvent(new Event('input', { bubbles: true }));
+    checkboxes[1].click();
+    [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) => b.textContent?.trim() === 'Apply Options')!.click();
+
+    await vi.waitFor(() => expect(buttonNamed('Protect')!.disabled).toBe(false));
+    buttonNamed('Protect')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const form = calls[0].body as FormData;
+    const sent = JSON.parse(String(form.get('options'))) as { protect?: { permissions?: { extract?: boolean } } };
+    expect(sent.protect?.permissions?.extract).toBe(true);
+  });
+
+  it('enables unlock-pdf when confirmEditRights is checked without a user password', async () => {
+    const host = await mountSlug(ConverterPageView, 'unlock-pdf');
+    await inQueue(host, [pdf('restricted.pdf')]);
+    expect(buttonNamed('Unlock')!.disabled).toBe(true);
+
+    buttons().find((button) => button.textContent?.trim() === 'Options')!.click();
+    const confirmBox = await vi.waitFor(() => {
+      const box = document.querySelector<HTMLInputElement>('dialog input[type=checkbox]');
+      expect(box).not.toBeNull();
+      return box!;
+    });
+    confirmBox.click();
+    [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) => b.textContent?.trim() === 'Apply Options')!.click();
+
+    await vi.waitFor(() => expect(buttonNamed('Unlock')!.disabled).toBe(false));
+    expect(summary()).toBe('1 file is ready');
+    buttonNamed('Unlock')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const form = calls[0].body as FormData;
+    const sent = JSON.parse(String(form.get('options'))) as { confirmEditRights?: boolean; unlock?: { password?: string; confirmEditRights?: boolean } };
+    expect(sent.confirmEditRights).toBe(true);
+    expect(sent.unlock?.confirmEditRights).toBe(true);
+    expect(sent.unlock?.password).toBeUndefined();
+  });
+
+  it('keeps watermark opacity and rotation undefined instead of 0 when cleared', async () => {
+    const host = await mountSlug(ConverterPageView, 'watermark-pdf');
+    await inQueue(host, [pdf('doc.pdf')]);
+    buttons().find((button) => button.textContent?.trim() === 'Options')!.click();
+    const textInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>('#tool-wm-text');
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    const setInputValue = (el: HTMLInputElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const opacityInput = document.querySelector<HTMLInputElement>('#tool-wm-opacity')!;
+    const rotationInput = document.querySelector<HTMLInputElement>('#tool-wm-rotation')!;
+
+    setInputValue(textInput, 'CONFIDENTIAL');
+    setInputValue(opacityInput, '0.5');
+    setInputValue(opacityInput, '');
+    setInputValue(rotationInput, '30');
+    setInputValue(rotationInput, '');
+
+    [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) => b.textContent?.trim() === 'Apply Options')!.click();
+    await vi.waitFor(() => expect(buttonNamed('Watermark')!.disabled).toBe(false));
+    buttonNamed('Watermark')!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const form = calls[0].body as FormData;
+    const sent = JSON.parse(String(form.get('options'))) as { watermark?: { opacity?: number; rotation?: number; text?: string } };
+    expect(sent.watermark?.text).toBe('CONFIDENTIAL');
+    expect(sent.watermark?.opacity).toBeUndefined();
+    expect(sent.watermark?.rotation).toBeUndefined();
+  });
 });
 
 describe('the archive format', () => {

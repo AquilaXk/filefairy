@@ -3,10 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getFfmpegPath, getFfprobePath } from '../src/lib/conversions/media';
+import * as metadataWrite from '../src/lib/jobs/metadata/write';
+import { dispatchEngine } from '../src/lib/queue/dispatch-engine';
 import { resultNameOf } from '../src/lib/tools/tool-client';
+import { MAX_TOOL_OUTPUT_BYTES } from '../src/lib/tools/tool-names';
+import { editMetadataOptionsOf, runMediaPackageTool, runResizeImageTool } from '../src/lib/tools/web-tool-ops';
 import { parseToolOptions, runWebTool } from '../src/lib/tools/web-tools';
+import { PayloadLimitError } from '../src/lib/types';
 import { oracleTest } from './helpers/oracle-test';
 
 async function samplePng(width = 8, height = 4): Promise<Buffer> {
@@ -191,5 +196,102 @@ describe('utility media tools run on the media pipeline', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('utility tool AbortSignal forwarding, bounded file reads, cleanup, and metadata array cap', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('threads AbortSignal through runWebTool into dispatchEngine.convert and writeMetadata for all 7 utility tools', async () => {
+    const controller = new AbortController();
+    const seenSignals: Array<AbortSignal | undefined> = [];
+    const png = await samplePng(4, 4);
+    vi.spyOn(dispatchEngine, 'convert').mockImplementation(async (_buf, _src, _tgt, opts, outFilename) => {
+      seenSignals.push(opts?.signal);
+      return { buffer: Buffer.from('ok'), mimeType: 'application/octet-stream', size: 2, filename: outFilename };
+    });
+    const writeSpy = vi.spyOn(metadataWrite, 'writeMetadata').mockImplementation(async (_buf, filename, _edits, access) => {
+      seenSignals.push(access?.signal);
+      return { buffer: Buffer.from('ok'), filename, mimeType: 'image/png' };
+    });
+
+    await runWebTool('resize-image', [{ name: 'a.png', buffer: png }], { resize: { width: 2 } }, controller.signal);
+    await runWebTool('crop-image', [{ name: 'a.png', buffer: png }], { crop: { width: 2, height: 2 } }, controller.signal);
+    await runWebTool('remove-exif', [{ name: 'a.png', buffer: png }], {}, controller.signal);
+    await runWebTool('trim-video', [{ name: 'a.mp4', buffer: Buffer.from('vid') }], { trim: { start: 0, end: 1 } }, controller.signal);
+    await runWebTool('trim-audio', [{ name: 'a.mp3', buffer: Buffer.from('aud') }], { trim: { start: 0, end: 1 } }, controller.signal);
+    await runWebTool('extract-audio', [{ name: 'a.mp4', buffer: Buffer.from('vid') }], { extractAudio: { format: 'mp3' } }, controller.signal);
+    await runWebTool('edit-metadata', [{ name: 'a.png', buffer: png }], { metadata: { set: { Artist: 'QA' } } }, controller.signal);
+
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+    expect(seenSignals).toHaveLength(7);
+    for (const sig of seenSignals) {
+      expect(sig).toBe(controller.signal);
+    }
+  });
+
+  it('refuses oversized filePath results before readFile and deletes the temp file in finally', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easyconvert-tool-oversize-'));
+    try {
+      const resizeTemp = path.join(dir, 'resize-oversize.png');
+      const pkgTemp = path.join(dir, 'pkg-oversize.zip');
+      const errTemp = path.join(dir, 'read-error.png');
+      fs.writeFileSync(resizeTemp, 'x');
+      fs.writeFileSync(pkgTemp, 'x');
+      fs.writeFileSync(errTemp, 'x');
+
+      const realStat = fs.promises.stat.bind(fs.promises);
+      vi.spyOn(fs.promises, 'stat').mockImplementation(async (targetPath, ...rest) => {
+        const s = await realStat(targetPath, ...rest);
+        if (String(targetPath) === resizeTemp || String(targetPath) === pkgTemp) {
+          return Object.assign(Object.create(Object.getPrototypeOf(s)), s, { size: MAX_TOOL_OUTPUT_BYTES + 1 });
+        }
+        return s;
+      });
+      const readSpy = vi.spyOn(fs.promises, 'readFile');
+
+      vi.spyOn(dispatchEngine, 'convert')
+        .mockResolvedValueOnce({ buffer: Buffer.alloc(0), filePath: resizeTemp, mimeType: 'image/png', size: MAX_TOOL_OUTPUT_BYTES + 1, filename: 'photo-resized.png' })
+        .mockResolvedValueOnce({ buffer: Buffer.alloc(0), filePath: pkgTemp, mimeType: 'application/zip', size: MAX_TOOL_OUTPUT_BYTES + 1, filename: 'clip-hls.zip' })
+        .mockResolvedValueOnce({ buffer: Buffer.alloc(0), filePath: errTemp, mimeType: 'image/png', size: 1, filename: 'photo-resized.png' });
+
+      await expect(runResizeImageTool(Buffer.from('in'), 'photo.png', 'png', { resize: { width: 10 } })).rejects.toBeInstanceOf(PayloadLimitError);
+      expect(fs.existsSync(resizeTemp)).toBe(false);
+
+      await expect(runMediaPackageTool(Buffer.from('in'), 'clip.mp4', 'mp4', { packaging: { format: 'hls' } })).rejects.toBeInstanceOf(PayloadLimitError);
+      expect(fs.existsSync(pkgTemp)).toBe(false);
+      expect(readSpy).not.toHaveBeenCalled();
+
+      readSpy.mockRejectedValueOnce(new Error('disk read fault'));
+      await expect(runResizeImageTool(Buffer.from('in'), 'photo.png', 'png', { resize: { width: 10 } })).rejects.toThrow('disk read fault');
+      expect(fs.existsSync(errTemp)).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('caps metadata array values to 64 items', () => {
+    const refused: string[] = [];
+    const refuse = (msg: string): never => {
+      refused.push(msg);
+      throw new Error(msg);
+    };
+    const ok = editMetadataOptionsOf(
+      { Keywords: Array.from({ length: 64 }, (_, i) => `k${i}`) },
+      { confirmEditRights: false },
+      refuse
+    );
+    expect(ok.metadata?.set?.Keywords).toHaveLength(64);
+
+    expect(() =>
+      editMetadataOptionsOf(
+        { Keywords: Array.from({ length: 65 }, (_, i) => `k${i}`) },
+        { confirmEditRights: false },
+        refuse
+      )
+    ).toThrow(/maximum of 64 items/);
+    expect(refused).toHaveLength(1);
   });
 });

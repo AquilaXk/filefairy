@@ -8,6 +8,7 @@ import { requireQpdfBinary, runQpdfToBuffer, withQpdfWorkspace, type QpdfWorkspa
 import { pageTreeLoops } from './mend-page-tree';
 import { openPdfForEditing, type PdfAccess } from '../pdf-access';
 import { PdfStructureError } from '../pdf-document';
+import { maskFailure } from '../../security/server-paths';
 import { repairPageTree } from './page-tree';
 
 export { getQpdfBinaryPath } from './qpdf-path';
@@ -144,8 +145,9 @@ export async function protectPdf(
         signal,
       });
     } catch (err) {
+      if (access.signal?.aborted) throw err;
       // The command line and stderr hold sandbox paths: log them here, keep them out of the response.
-      console.error('[protect] qpdf failed:', (err as Error)?.message ?? '');
+      console.error('[protect] qpdf failed:', maskFailure(err));
       throw new PdfPostprocessError('PDF protection failed: qpdf could not encrypt the document.');
     }
   };
@@ -155,16 +157,17 @@ export async function protectPdf(
   // the plain bytes go no further than the private (0700) directories of these runs.
   const { protectedPdf, loops } = await withQpdfWorkspace(plain, async (workspace) => {
     const stop = new AbortController();
+    const combinedSignal = access.signal ? AbortSignal.any([stop.signal, access.signal]) : stop.signal;
     const [protectedPdf, loops] = await Promise.all([
-      encrypt(workspace, stop.signal).catch((error: unknown) => {
+      encrypt(workspace, combinedSignal).catch((error: unknown) => {
         stop.abort();
         throw error;
       }),
-      pageTreeLoops(workspace, stop.signal),
+      pageTreeLoops(workspace, combinedSignal),
     ]);
     return { protectedPdf, loops };
   });
   if (!loops) return protectedPdf;
-  const mended = await repairPageTree(plain, { knownLooping: true });
-  return mended === plain ? protectedPdf : withQpdfWorkspace(mended, (workspace) => encrypt(workspace));
+  const mended = await repairPageTree(plain, { knownLooping: true, signal: access.signal });
+  return mended === plain ? protectedPdf : withQpdfWorkspace(mended, (workspace) => encrypt(workspace, access.signal));
 }

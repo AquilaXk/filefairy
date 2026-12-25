@@ -20,8 +20,8 @@ import { useViewerPlan, useViewerSessionSync } from '@/hooks/useViewerPlan';
 import { warnBrowserFailure } from '@/lib/browser-failure';
 import { downloadUrlsAsZipStream, requestPreparedServerBundle } from '@/lib/client-bundle';
 import type { ConversionFailure } from '@/lib/conversion-failure';
-import { maxFileBytes, SINGLE_REQUEST_FILE_MAX_BYTES } from '@/lib/plan-limits';
-import { toolInputProblem, type ToolResult, type ToolResultFile } from '@/lib/tools/tool-client';
+import { maxFileBytes } from '@/lib/plan-limits';
+import { toolInputProblem, type ToolInputProblem, type ToolResult, type ToolResultFile } from '@/lib/tools/tool-client';
 import { MAX_TOOL_FILES, MIN_MERGE_FILES, TOOLS_WITH_OPTIONS, type WebTool, type WebToolOptions } from '@/lib/tools/tool-names';
 import ToolOptionsModal from './ToolOptionsModal';
 
@@ -293,8 +293,11 @@ const MISSING_OPTION_CHECKERS: Partial<Record<WebTool, MissingOptionChecker>> = 
     options.split?.ranges !== undefined && options.split.ranges.trim() === '' ? 'needRanges' : null,
   protect: (options) =>
     options.protect?.userPassword?.trim() || options.protect?.ownerPassword?.trim() ? null : 'needPassword',
-  unlock: (options) =>
-    (options.unlock?.password ?? options.password)?.trim() ? null : 'needUnlockPassword',
+  unlock: (options) => {
+    const hasPassword = Boolean((options.unlock?.password ?? options.password)?.trim());
+    const confirmed = options.unlock?.confirmEditRights === true || options.confirmEditRights === true;
+    return hasPassword || confirmed ? null : 'needUnlockPassword';
+  },
   watermark: (options) => {
     if (options.watermark?.type === 'image') {
       return options.watermark.image ? null : 'needWatermarkImage';
@@ -360,21 +363,19 @@ interface SummaryParams {
   done: boolean;
   needsMore: boolean;
   oversize: boolean;
-  problem: string | null;
+  problem: ToolInputProblem | null;
   missingOption: MissingOptionKey | null;
   leftOut: string;
   count: number;
   t: ReturnType<typeof useTranslations<'tools'>>;
-  formatBytes: (bytes: number) => string;
 }
 
-function resolveSummary({ running, done, needsMore, oversize, problem, missingOption, leftOut, count, t, formatBytes }: SummaryParams): string {
+function resolveSummary({ running, done, needsMore, oversize, problem, missingOption, leftOut, count, t }: SummaryParams): string {
   if (running) return t('running');
   if (done) return t('status.done');
   if (needsMore) return t('status.needTwo');
   if (oversize) return t('status.oversize');
   if (problem === 'tooMany') return t('status.tooMany', { max: MAX_TOOL_FILES });
-  if (problem === 'tooLarge') return t('status.tooLarge', { size: formatBytes(SINGLE_REQUEST_FILE_MAX_BYTES) });
   if (problem === 'empty') return t('status.empty');
   if (missingOption) return t(`status.${missingOption}`);
   if (leftOut) return leftOut;
@@ -388,7 +389,6 @@ export default function ToolPageView({ tool, operation, title, description, dail
   const upload = useHeroUpload((files) => run.add(files), undefined, operation, !isSingleFileTool(tool));
   useViewerSessionSync();
   const plan = useViewerPlan();
-  const formatBytes = useFormatBytes();
   const fileTooLarge = useFileTooLargeMessage();
   const failureWording = useConversionFailureWording();
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -412,7 +412,7 @@ export default function ToolPageView({ tool, operation, title, description, dail
   const leftOut = [run.skipped > 0 ? t('status.skipped', { count: run.skipped }) : null, run.surplus > 0 ? t('status.surplus', { count: run.surplus }) : null].filter(Boolean).join(' ');
   const summary = resolveSummary({
     running, done, needsMore, oversize, problem, missingOption, leftOut,
-    count: run.items.length, t, formatBytes,
+    count: run.items.length, t,
   });
 
   return (

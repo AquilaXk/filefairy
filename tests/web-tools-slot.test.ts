@@ -9,10 +9,12 @@ vi.mock('../src/lib/tools/web-tools', async (importOriginal) => {
 });
 
 import { POST as mergeRoute } from '../src/app/api/tools/merge/route';
+import { POST as inspectRoute } from '../src/app/api/tools/edit-metadata/inspect/route';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { redisUserStore } from '../src/lib/auth/redis-user-store';
 import { anonymousUserId } from '../src/lib/auth/anonymous-identity';
 import { acquireSyncSlot, type ConversionSlot } from '../src/lib/queue/concurrency-limit';
+import * as waitForJob from '../src/lib/queue/wait-for-job';
 import { ANONYMOUS_DAILY_CREDITS } from '../src/lib/plan-limits';
 import { runWebTool } from '../src/lib/tools/web-tools';
 
@@ -81,5 +83,71 @@ describe('a run stopped before its work ends', () => {
       if (freed.granted) freed.release();
     });
     held.forEach((slot) => slot.granted && slot.release());
+  });
+
+  it('keeps the sync slot held on edit-metadata/inspect until in-flight inspection settles and redacts error logs', async () => {
+    const ip = '198.51.100.201';
+    const userId = anonymousUserId(ip);
+    let finish: () => void = () => undefined;
+    let started: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    const inspectSpy = vi.spyOn(waitForJob, 'dispatchSyncMetadataInspection').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          started();
+          finish = () => resolve({ schemaVersion: 1, File: { FileTypeExtension: 'pdf' } });
+        })
+    );
+    const held: ConversionSlot[] = [];
+    for (let i = 0; i < SLOTS - 1; i++) held.push(await acquireSyncSlot(userId, 'anonymous'));
+
+    const abort = new AbortController();
+    const form = new FormData();
+    form.append('file', new File([new Uint8Array(await pdf())], 'doc.pdf'));
+    const answer = inspectRoute(
+      new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': ip },
+        body: form,
+        signal: abort.signal,
+      })
+    );
+    await running;
+    abort.abort();
+    const res = await answer;
+
+    expect(res.status).toBe(HTTP_CLIENT_CLOSED_REQUEST);
+    const blocked = await acquireSyncSlot(userId, 'anonymous');
+    expect(blocked.granted).toBe(false);
+
+    finish();
+    await vi.waitFor(async () => {
+      const freed = await acquireSyncSlot(userId, 'anonymous');
+      expect(freed.granted).toBe(true);
+      if (freed.granted) freed.release();
+    });
+    held.forEach((slot) => slot.granted && slot.release());
+
+    // Unexpected failure logs redacted message without raw secret tokens or raw Error objects.
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    inspectSpy.mockRejectedValueOnce(new Error('backend failed https://admin:topsecret@internal.example/inspect?api_key=leak999 /tmp/sandbox-42'));
+    const form2 = new FormData();
+    form2.append('file', new File([new Uint8Array(await pdf())], 'doc.pdf'));
+    const failRes = await inspectRoute(
+      new NextRequest('http://localhost/api/tools/edit-metadata/inspect', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': ip },
+        body: form2,
+      })
+    );
+    expect(failRes.status).toBe(500);
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    const logged = errSpy.mock.calls[0]?.[1];
+    expect(typeof logged).toBe('string');
+    expect(String(logged)).not.toContain('topsecret');
+    expect(String(logged)).not.toContain('leak999');
+    expect(String(logged)).not.toContain('/tmp/sandbox-42');
+    errSpy.mockRestore();
+    inspectSpy.mockRestore();
   });
 });

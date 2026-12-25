@@ -11,6 +11,7 @@ import { acquireSyncSlot, concurrencyLimitResponse } from '@/lib/queue/concurren
 import { dispatchSyncMetadataInspection } from '@/lib/queue/wait-for-job';
 import { extractPrefillMetadataFields } from '@/lib/tools/web-tool-ops';
 import { assertToolInput, WebToolRefusal } from '@/lib/tools/web-tools';
+import { maskFailure } from '@/lib/security/server-paths';
 import { EngineMissingError } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -47,6 +48,8 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
   if (!slot.granted) {
     return withRateLimitHeaders(concurrencyLimitResponse(slot.limit, instanceUri), auth.rateLimit);
   }
+  const releaseSlot = slot.release;
+  let running: Promise<unknown> = Promise.resolve();
 
   try {
     const body = await readMultipartForm(req);
@@ -70,16 +73,19 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
     const buffer = Buffer.from(await rawFile.arrayBuffer());
     assertToolInput('edit-metadata', [{ name: filename, buffer }]);
 
-    const report = await runUnderDeadline(req, INSPECT_DEADLINE_MS, (limits) =>
-      dispatchSyncMetadataInspection({
+    const report = await runUnderDeadline(req, INSPECT_DEADLINE_MS, (limits) => {
+      limits.signal.throwIfAborted();
+      const work = dispatchSyncMetadataInspection({
         buffer,
         filename,
         userId: caller.id,
         tier: caller.tier,
         signal: limits.signal,
         deadlineAt: limits.deadlineAt,
-      })
-    );
+      });
+      running = work.catch(() => undefined);
+      return work;
+    });
     const fields = extractPrefillMetadataFields(report);
     return withRateLimitHeaders(NextResponse.json({ success: true, fields }), auth.rateLimit);
   } catch (error: unknown) {
@@ -95,13 +101,13 @@ export const POST = withinSingleRequest(async function POST(req: NextRequest) {
     if (error instanceof EngineMissingError) {
       return withRateLimitHeaders(createEngineUnavailableResponse(error, instanceUri), auth.rateLimit);
     }
-    console.error('[tools/edit-metadata/inspect]', error);
+    console.error('[tools/edit-metadata/inspect]', maskFailure(error));
     return withRateLimitHeaders(
       createProblemDetailsResponse(500, 'Failed to read metadata from the file.', instanceUri, 'Internal Server Error'),
       auth.rateLimit
     );
   } finally {
-    slot.release();
+    void running.then(releaseSlot);
     await releaseMultipartForm(req);
   }
 });

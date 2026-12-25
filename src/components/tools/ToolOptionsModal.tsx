@@ -24,6 +24,12 @@ const ARCHIVE_FORMATS = [['zip', 'zip'], ['7z', '7z'], ['tar', 'tar'], ['tar.gz'
 const ROTATIONS = [90, 180, 270] as const;
 const RADIO_ROW = 'flex items-center gap-3 min-h-[44px] text-sm font-normal text-ink cursor-pointer';
 
+function parseOptionalNumberInput(raw: string): number | undefined {
+  if (raw.trim() === '') return undefined;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 type Rotation = (typeof ROTATIONS)[number];
 type OptionsTranslator = ReturnType<typeof useTranslations<'tools.options'>>;
 
@@ -165,7 +171,7 @@ function ProtectSection({ options, onChange, t }: Readonly<SectionProps>) {
           <span className="select-none">{t('protect.permPrint')}</span>
         </label>
         <label className={RADIO_ROW}>
-          <input type="checkbox" checked={perms.extract !== false} onChange={(e) => setPerm({ extract: e.target.checked })} className="size-4 accent-accent cursor-pointer" />
+          <input type="checkbox" checked={perms.extract === true} onChange={(e) => setPerm({ extract: e.target.checked })} className="size-4 accent-accent cursor-pointer" />
           <span className="select-none">{t('protect.permCopy')}</span>
         </label>
         <label className={RADIO_ROW}>
@@ -331,7 +337,7 @@ function WatermarkSection({
               max={5}
               step={0.05}
               value={watermark.scale ?? 1}
-              onChange={(e) => setWatermark({ scale: Number(e.target.value) })}
+              onChange={(e) => setWatermark({ scale: parseOptionalNumberInput(e.target.value) })}
               className={INPUT_CLASS}
             />
           </div>
@@ -357,7 +363,7 @@ function WatermarkSection({
           <label htmlFor="tool-wm-opacity" className={LABEL_CLASS}>{t('watermark.opacity')}</label>
           <input
             id="tool-wm-opacity" type="number" min={0.05} max={1} step={0.05} value={watermark.opacity ?? 0.3}
-            onChange={(e) => setWatermark({ opacity: Number(e.target.value) })}
+            onChange={(e) => setWatermark({ opacity: parseOptionalNumberInput(e.target.value) })}
             className={INPUT_CLASS}
           />
         </div>
@@ -367,7 +373,7 @@ function WatermarkSection({
           <label htmlFor="tool-wm-rotation" className={LABEL_CLASS}>{t('watermark.rotation')}</label>
           <input
             id="tool-wm-rotation" type="number" min={-180} max={180} step={15} value={watermark.rotation ?? (mode === 'image' ? 0 : -45)}
-            onChange={(e) => setWatermark({ rotation: Number(e.target.value) })}
+            onChange={(e) => setWatermark({ rotation: parseOptionalNumberInput(e.target.value) })}
             className={INPUT_CLASS}
           />
         </div>

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { redisKeyStore } from '../api-keys/redis-key-store';
 import { redactText, redactUrl } from '../security/redact';
+import { maskFailure } from '../security/server-paths';
 import {
   MAX_WEBHOOK_DELIVERY_LOG_ENTRIES,
   type WebhookDeliveryLogEntry,
@@ -72,8 +73,11 @@ export class WebhookDeliveryLogStore {
         await redis.ltrim(ownerKey(entry.ownerUserId), 0, MAX_WEBHOOK_DELIVERY_LOG_ENTRIES - 1);
         await redis.expire(ownerKey(entry.ownerUserId), DELIVERY_TTL_SECONDS);
         return entry;
-      } catch {
-        // Fall back to process memory
+      } catch (err) {
+        console.error(
+          '[WebhookDeliveryLogStore] Redis record failed; falling back to process memory:',
+          maskFailure(err)
+        );
       }
     }
     const list = this.memory.get(entry.ownerUserId) ?? [];
@@ -107,8 +111,11 @@ export class WebhookDeliveryLogStore {
           if (parsed && parsed.ownerUserId === userId) entries.push(parsed);
         }
         return entries;
-      } catch {
-        // Fall back to process memory
+      } catch (err) {
+        console.error(
+          '[WebhookDeliveryLogStore] Redis record failed; falling back to process memory:',
+          maskFailure(err)
+        );
       }
     }
     return [...(this.memory.get(userId) ?? [])];
