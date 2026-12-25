@@ -20,6 +20,8 @@ export interface GraphNodeCommon {
   inputFormat?: string;
   /** Ordering-only upstream dependencies (waited on before running without forwarding artifacts as inputs). */
   dependsOn?: NodeId | NodeId[];
+  /** When true, a failure of this node skips only its data `input` descendants instead of failing the graph. */
+  ignoreError?: boolean;
 }
 
 export interface ImportUploadNode extends GraphNodeCommon {

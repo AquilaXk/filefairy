@@ -32,6 +32,8 @@ export interface GraphNodeState {
   error?: string;
   /** The refusal code of the failure that ended the node (`refusalCodeOf`), when it names one; set with `error`. */
   errorCode?: string;
+  /** True when a failure of this node does not fail the graph (skips only data `input` descendants). */
+  ignoreError?: boolean;
   startedAt?: number;
   finishedAt?: number;
 }
@@ -131,7 +133,50 @@ export interface NodeFailureResult {
   graphStatus: GraphStatus;
   cancelledJobIds: string[];
   skippedNodeIds: NodeId[];
+  /** Ordering-only (`dependsOn`) downstream nodes unblocked when an `ignoreError` node failed. */
+  readyNodeIds?: NodeId[];
 }
+
+export interface GraphTerminalEvent {
+  graphId: string;
+  status: string;
+}
+
+export type CancelNodeResult =
+  | {
+      applied: true;
+      graphStatus: GraphStatus;
+      graphFinished: boolean;
+      nodeStatus: 'cancelled';
+      skippedNodeIds: NodeId[];
+      readyNodeIds: NodeId[];
+    }
+  | {
+      applied: false;
+      reason: 'graph_not_found' | 'node_not_found' | 'graph_not_running' | 'node_not_cancellable';
+      graphStatus?: GraphStatus;
+      nodeStatus?: NodeExecutionStatus;
+    };
+
+export type RetryNodeResult =
+  | {
+      applied: true;
+      graphStatus: 'running';
+      nodeStatus: 'waiting';
+      restoredNodeIds: NodeId[];
+    }
+  | {
+      applied: false;
+      reason:
+        | 'graph_not_found'
+        | 'node_not_found'
+        | 'graph_terminal'
+        | 'node_not_retryable'
+        | 'upstream_not_completed';
+      graphStatus?: GraphStatus;
+      nodeStatus?: NodeExecutionStatus;
+      missingUpstreamIds?: NodeId[];
+    };
 
 declare const sealedGraph: unique symbol;
 
@@ -215,4 +260,10 @@ export interface IGraphScheduler {
   ): Promise<GraphExecutionState[]>;
   /** Removes every stored record of `graphId`. */
   deleteGraph(graphId: string): Promise<boolean>;
+  /** Subscribes to terminal status events for `graphId`; returns an idempotent unsubscribe function. */
+  subscribeToGraphEvents?(graphId: string, cb: (event: GraphTerminalEvent) => void): () => void;
+  /** Cancels one open (`pending|waiting|active`) node of a running graph and skips its data `input` descendants. */
+  cancelGraphNode?(graphId: string, nodeId: NodeId, reason?: string): Promise<CancelNodeResult>;
+  /** Retries one `failed|cancelled` node of a running graph, restoring `skipped` descendants and re-enqueueing it. */
+  retryGraphNode?(graphId: string, nodeId: NodeId): Promise<RetryNodeResult>;
 }

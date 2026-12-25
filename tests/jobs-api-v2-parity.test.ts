@@ -5,6 +5,8 @@ import type { JobGraph } from '@/lib/queue/graph/types';
 import { POST as createJobHandler, GET as listJobsHandler } from '@/app/api/v1/jobs/route';
 import { GET as getJobHandler, DELETE as deleteJobHandler } from '@/app/api/v1/jobs/[id]/route';
 import { GET as waitJobHandler } from '@/app/api/v1/jobs/[id]/wait/route';
+import { POST as cancelNodeHandler } from '@/app/api/v1/jobs/[id]/nodes/[nodeId]/cancel/route';
+import { POST as retryNodeHandler } from '@/app/api/v1/jobs/[id]/nodes/[nodeId]/retry/route';
 import { GET as storageDownloadHandler } from '@/app/api/storage/file/[...key]/route';
 import { conversionQueue } from '@/lib/queue/conversion-queue';
 import { graphScheduler } from '@/lib/queue/graph';
@@ -22,6 +24,7 @@ import {
   releaseResultHold,
   resultAvailability,
   saveRetainedResult,
+  setDiskProbe,
 } from '@/lib/storage/retention-service';
 import { extractZipArchive } from '@/lib/conversions/archive';
 import { inlineContentDisposition, isSafeInlineMimeType } from '@/lib/api/content-disposition';
@@ -311,7 +314,7 @@ describe('Jobs API v2 parity', () => {
     expect((await atCap.json()).status).toBe('completed');
   });
 
-  it('wakes GET /api/v1/jobs/{id}/wait on terminal telemetry and falls back to a coarse 2 s poll when telemetry is missed', async () => {
+  it('wakes GET /api/v1/jobs/{id}/wait on terminal telemetry and falls back to a coarse 5 s poll when telemetry is missed', async () => {
     const { user, key } = await createTestUserWithKey({
       userId: 'user_wait_wakeup',
       tier: 'paid',
@@ -402,7 +405,7 @@ describe('Jobs API v2 parity', () => {
       fallbackJob.progress = 100;
       fallbackJob.finishedOn = Date.now();
 
-      await vi.advanceTimersByTimeAsync(1_999);
+      await vi.advanceTimersByTimeAsync(4_999);
       expect(fellBack).toBe(false);
       expect(fallbackSpy).toHaveBeenCalledTimes(1);
 
@@ -419,6 +422,56 @@ describe('Jobs API v2 parity', () => {
       vi.restoreAllMocks();
     }
   }, 15_000);
+
+  it('wakes GET /api/v1/jobs/{id}/wait instantaneously for DAG graphs via graph events without waiting for fallback poll', async () => {
+    const { user, key } = await createTestUserWithKey({
+      userId: 'user_wait_graph_instant',
+      tier: 'paid',
+      scopes: ['convert:read', 'convert:write'],
+    });
+    const graphId = `graph_wait_instant_${Date.now()}`;
+    const graph: JobGraph = {
+      failurePolicy: 'fail_fast',
+      nodes: {
+        imp: { op: 'import.upload', storageKey: 'uploads/instant.txt' },
+        exp: { op: 'export.internal', input: 'imp' },
+      },
+    };
+    await graphScheduler.initGraph(graphId, sealGraph(graphId, graph), { ownerUserId: user.id });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let resolved = false;
+      const waitPromise = waitJobHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/wait?timeout=30`, {
+          headers: { Authorization: `Bearer ${key.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId }) }
+      ).then((res) => {
+        resolved = true;
+        return res;
+      });
+
+      // Let initial status read settle and subscribe
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      expect(resolved).toBe(false);
+
+      // Complete both graph nodes -> instant Pub/Sub wakeup with 0ms fake timer advance!
+      await graphScheduler.onNodeCompleted(graphId, 'imp', ['intermediate/a.txt'], 0);
+      await graphScheduler.onNodeCompleted(graphId, 'exp', ['results/a.txt'], 0);
+
+      for (let i = 0; i < 40 && !resolved; i++) await Promise.resolve();
+      expect(resolved).toBe(true);
+
+      const res = await waitPromise;
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.status).toBe('completed');
+    } finally {
+      vi.useRealTimers();
+      await graphScheduler.deleteGraph(graphId).catch(() => false);
+    }
+  });
 
   it('supports DELETE /api/v1/jobs/{id} for terminal failed/cancelled/completed jobs and terminal graphs with strict ownership checks', async () => {
     const { user: owner, key: ownerKey } = await createTestUserWithKey({
@@ -804,5 +857,242 @@ describe('Jobs API v2 parity', () => {
     const protRes = await runNode('prot', [impRes.resultKey]);
     expect(protRes.filename).toBe('locked-report.pdf');
     expect(protRes.resultKey).not.toContain('..');
+  });
+
+  it('exposes waiting_reason/waiting_on on GET /api/v1/jobs/{id} and enforces per-node /cancel and /retry contracts', async () => {
+    const { user: owner, key: writeKey } = await createTestUserWithKey({
+      userId: 'user_node_ctrl_owner',
+      tier: 'paid',
+      scopes: ['convert:read', 'convert:write'],
+    });
+    const readOnlyKey = await redisKeyStore.generateApiKey(owner.id, 'Read only', {
+      scopes: ['convert:read'],
+    });
+    const sandboxKey = await redisKeyStore.generateApiKey(owner.id, 'Sandbox key', {
+      scopes: ['convert:read', 'convert:write'],
+      sandbox: true,
+    });
+    const { key: foreignKey } = await createTestUserWithKey({
+      userId: 'user_node_ctrl_foreign',
+      tier: 'paid',
+      scopes: ['convert:read', 'convert:write'],
+    });
+
+    const graphId = `g_ctrl_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const upKey = `intermediate/${graphId}/imp/0/doc.txt`;
+    await storageProvider.saveObject(upKey, Buffer.from('hello'), 'text/plain', 'doc.txt');
+
+    const graph: JobGraph = {
+      failurePolicy: 'continue',
+      nodes: {
+        imp: { op: 'import.upload', storageKey: upKey },
+        branch_a: { op: 'convert', input: 'imp', targetFormat: 'pdf' },
+        branch_a_exp: { op: 'export.internal', input: 'branch_a' },
+        branch_b: { op: 'convert', input: 'imp', targetFormat: 'html' },
+        branch_b_exp: { op: 'export.internal', input: 'branch_b' },
+      },
+    };
+    await graphScheduler.initGraph(graphId, sealGraph(graphId, graph), {
+      ownerUserId: owner.id,
+      namedTasks: true,
+    });
+
+    try {
+      // 1. GET /api/v1/jobs/{id} derives waiting_reason & waiting_on on both `nodes` and `tasks`
+      const statusRes = await getJobHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}`, {
+          headers: { Authorization: `Bearer ${readOnlyKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId }) }
+      );
+      expect(statusRes.status).toBe(200);
+      const statusBody = await statusRes.json();
+      expect(statusBody.nodes.imp.waiting_reason).toBe('queue');
+      expect(statusBody.nodes.imp.waiting_on).toBeUndefined();
+      expect(statusBody.nodes.branch_a.waiting_reason).toBe('dependencies');
+      expect(statusBody.nodes.branch_a.waiting_on).toEqual(['imp']);
+      expect(statusBody.tasks.imp.waiting_reason).toBe('queue');
+      expect(statusBody.tasks.branch_a.waiting_reason).toBe('dependencies');
+      expect(statusBody.tasks.branch_a.waiting_on).toEqual(['imp']);
+
+      // Complete imp so branch_a and branch_b are waiting
+      await graphScheduler.onNodeCompleted(graphId, 'imp', [upKey], 0);
+
+      // 2. Existing DELETE /api/v1/jobs/{graphId}:{nodeId} 409 contract stays intact
+      const delNodeJobRes = await deleteJobHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}:branch_a`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${writeKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: `${graphId}:branch_a` }) }
+      );
+      expect(delNodeJobRes.status).toBe(409);
+
+      // 3. Scope enforcement (403 on read-only key) & tenant isolation (404 for foreign tenant)
+      const cancelForbidden = await cancelNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/cancel`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${readOnlyKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+      );
+      expect(cancelForbidden.status).toBe(403);
+
+      const cancelForeign = await cancelNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/cancel`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${foreignKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+      );
+      expect(cancelForeign.status).toBe(404);
+
+      const cancelMissingNode = await cancelNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/no_such_node/cancel`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${writeKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'no_such_node' }) }
+      );
+      expect(cancelMissingNode.status).toBe(404);
+
+      // 4. Cancel branch_a -> 200, skips branch_a_exp, keeps branch_b running
+      const cancelOk = await cancelNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/cancel`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${writeKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+      );
+      expect(cancelOk.status).toBe(200);
+      const cancelBody = await cancelOk.json();
+      expect(cancelBody).toMatchObject({
+        success: true,
+        jobId: graphId,
+        nodeId: 'branch_a',
+        status: 'cancelled',
+        graphStatus: 'running',
+        graphFinished: false,
+        skippedNodes: ['branch_a_exp'],
+      });
+
+      // Repeating cancel on already-cancelled node -> 409
+      const cancelAgain = await cancelNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/cancel`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${writeKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+      );
+      expect(cancelAgain.status).toBe(409);
+
+      // 5. Retry controls: read-only -> 403, foreign -> 404, sandbox mismatch -> 409, disk full -> 503
+      const retryForbidden = await retryNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/retry`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${readOnlyKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+      );
+      expect(retryForbidden.status).toBe(403);
+
+      const retryForeign = await retryNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/retry`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${foreignKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+      );
+      expect(retryForeign.status).toBe(404);
+
+      const retrySandboxMismatch = await retryNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/retry`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${sandboxKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+      );
+      expect(retrySandboxMismatch.status).toBe(409);
+      expect((await retrySandboxMismatch.json()).code).toBe('sandbox_mode_mismatch');
+
+      setDiskProbe(async () => 99);
+      try {
+        const retryDiskFull = await retryNodeHandler(
+          new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/retry`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${writeKey.secretKey}` },
+          }),
+          { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+        );
+        expect(retryDiskFull.status).toBe(503);
+      } finally {
+        setDiskProbe(undefined);
+      }
+
+      // 6. Retry branch_a with valid upstream output -> 202 Accepted, restores branch_a_exp & re-enqueues fresh queue job
+      const retryOk = await retryNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/retry`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${writeKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+      );
+      expect(retryOk.status).toBe(202);
+      expect(retryOk.headers.get('location')).toBe(`/api/v1/jobs/${graphId}`);
+      const retryBody = await retryOk.json();
+      expect(retryBody).toMatchObject({
+        success: true,
+        jobId: graphId,
+        nodeId: 'branch_a',
+        status: 'waiting',
+        graphStatus: 'running',
+        restoredNodes: ['branch_a_exp'],
+        statusUrl: `/api/v1/jobs/${graphId}`,
+      });
+
+      // Verify the old cancelled queue job was replaced with a fresh waiting job!
+      const requeuedJob = await conversionQueue.getJob(`${graphId}:branch_a`);
+      expect(requeuedJob).toBeDefined();
+      expect(requeuedJob?.state).toBe('waiting');
+
+      // 7. Fail branch_b and delete upstream object -> retry returns 410 Gone
+      await graphScheduler.onNodeFailed(graphId, 'branch_b', 'transient fail');
+      await storageProvider.deleteObject(upKey);
+      const retryGone = await retryNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_b/retry`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${writeKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_b' }) }
+      );
+      expect(retryGone.status).toBe(410);
+      expect((await retryGone.json()).code).toBe('input_unavailable');
+
+      // 8. Finish graph (cancel remaining branch_a) -> retry on terminal graph returns 409 graph_terminal + retryUrl
+      const cancelFinish = await cancelNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/cancel`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${writeKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+      );
+      expect(cancelFinish.status).toBe(200);
+      expect((await cancelFinish.json()).graphStatus).toBe('completed');
+
+      const retryTerminal = await retryNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_b/retry`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${writeKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_b' }) }
+      );
+      expect(retryTerminal.status).toBe(409);
+      const terminalBody = await retryTerminal.json();
+      expect(terminalBody.code).toBe('graph_terminal');
+      expect(terminalBody.retryUrl).toBe(`/api/v1/jobs/${graphId}/retry`);
+    } finally {
+      await graphScheduler.deleteGraph(graphId).catch(() => false);
+      await Promise.resolve(storageProvider.deleteObject(upKey)).catch(() => false);
+    }
   });
 });

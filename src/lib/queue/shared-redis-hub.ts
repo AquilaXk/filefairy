@@ -3,6 +3,29 @@ import { createConfiguredRedisClientForRole } from '../redis/client-factory';
 
 export type QueueChannelMessageHandler = (message: string) => void;
 
+export interface GraphTerminalEvent {
+  graphId: string;
+  status: string;
+}
+
+export type GraphEventListener = (event: GraphTerminalEvent) => void;
+
+interface GraphEventChannelEntry {
+  readonly byGraphId: Map<string, Set<GraphEventListener>>;
+  readonly handle: SharedQueueRedisHandle;
+  readonly handler: QueueChannelMessageHandler;
+}
+
+function parseGraphTerminalEvent(message: string): GraphTerminalEvent | null {
+  try {
+    const parsed = JSON.parse(message) as { graphId?: unknown; status?: unknown };
+    if (typeof parsed.graphId !== 'string' || typeof parsed.status !== 'string') return null;
+    return { graphId: parsed.graphId, status: parsed.status };
+  } catch {
+    return null;
+  }
+}
+
 export interface SharedQueueRedisHandle {
   readonly client: Redis;
   subscribe(channel: string, handler: QueueChannelMessageHandler): void;
@@ -12,14 +35,15 @@ export interface SharedQueueRedisHandle {
 
 /**
  * Process-wide shared Redis command client + single multi-channel Pub/Sub subscriber for default-configured
- * queue adapters (`conversionQueue` + `resourceQueues.*`). Collapses 5 queues x 2 connections (10 TCP sockets)
- * down to 2 TCP sockets while routing Pub/Sub messages in O(1) by channel name.
+ * queue adapters (`conversionQueue` + `resourceQueues.*`) and graph terminal event channels. Collapses
+ * multi-queue and graph Pub/Sub sockets down to 2 TCP sockets while routing messages in O(1).
  */
 export class SharedQueueRedisHub {
   private client: Redis | null = null;
   private subClient: Redis | null = null;
   private refCount = 0;
   private readonly channels = new Map<string, Set<QueueChannelMessageHandler>>();
+  private readonly graphChannels = new Map<string, GraphEventChannelEntry>();
   private readonly createClient: () => Redis;
 
   constructor(createClient?: () => Redis) {
@@ -162,12 +186,64 @@ export class SharedQueueRedisHub {
     }
   }
 
+  /**
+   * Subscribes to terminal graph events on `channel` (e.g. `${keyPrefix}graph:events`) routed in O(1) by `graphId`,
+   * reusing the single shared Pub/Sub socket (0 extra TCP connections). Attaches lazily on the first listener and
+   * detaches + releases the shared handle when the last listener for `channel` unsubscribes.
+   */
+  subscribeGraphEvent(channel: string, graphId: string, listener: GraphEventListener): () => void {
+    let entry = this.graphChannels.get(channel);
+    if (!entry) {
+      const byGraphId = new Map<string, Set<GraphEventListener>>();
+      const handle = this.acquire();
+      const handler: QueueChannelMessageHandler = (message) => {
+        const event = parseGraphTerminalEvent(message);
+        if (!event) return;
+        const listeners = byGraphId.get(event.graphId);
+        if (!listeners || listeners.size === 0) return;
+        for (const fn of [...listeners]) {
+          fn(event);
+        }
+      };
+      entry = { byGraphId, handle, handler };
+      this.graphChannels.set(channel, entry);
+      handle.subscribe(channel, handler);
+    }
+
+    let listeners = entry.byGraphId.get(graphId);
+    if (!listeners) {
+      listeners = new Set();
+      entry.byGraphId.set(graphId, listeners);
+    }
+    listeners.add(listener);
+
+    let active = true;
+    const capturedEntry = entry;
+    return () => {
+      if (!active) return;
+      active = false;
+      const current = capturedEntry.byGraphId.get(graphId);
+      if (current) {
+        current.delete(listener);
+        if (current.size === 0) {
+          capturedEntry.byGraphId.delete(graphId);
+        }
+      }
+      if (capturedEntry.byGraphId.size === 0 && this.graphChannels.get(channel) === capturedEntry) {
+        this.graphChannels.delete(channel);
+        capturedEntry.handle.unsubscribe(channel, capturedEntry.handler);
+        void capturedEntry.handle.release().catch(() => undefined);
+      }
+    };
+  }
+
   private async shutdown(): Promise<void> {
     const sub = this.subClient;
     const cmd = this.client;
     this.subClient = null;
     this.client = null;
     this.channels.clear();
+    this.graphChannels.clear();
     await this.closeClient(sub);
     await this.closeClient(cmd);
   }
@@ -177,4 +253,12 @@ const defaultSharedQueueRedisHub = new SharedQueueRedisHub();
 
 export function acquireSharedQueueRedis(): SharedQueueRedisHandle {
   return defaultSharedQueueRedisHub.acquire();
+}
+
+export function subscribeSharedGraphEvents(
+  channel: string,
+  graphId: string,
+  listener: GraphEventListener
+): () => void {
+  return defaultSharedQueueRedisHub.subscribeGraphEvent(channel, graphId, listener);
 }

@@ -376,6 +376,9 @@ export function parseNodeState(graphId: string, nodeId: string, text: string | u
   if (parsed.errorCode !== undefined && typeof parsed.errorCode !== 'string') {
     throw corrupt(graphId, `node "${nodeId}" field "errorCode" is not a string`);
   }
+  if (parsed.ignoreError !== undefined && typeof parsed.ignoreError !== 'boolean') {
+    throw corrupt(graphId, `node "${nodeId}" field "ignoreError" is not a boolean`);
+  }
   const warnings = parseNodeWarnings(graphId, nodeId, parsed.warnings);
 
   return {
@@ -388,6 +391,7 @@ export function parseNodeState(graphId: string, nodeId: string, text: string | u
     ...(warnings !== undefined && warnings.length > 0 ? { warnings } : {}),
     error: parsed.error,
     ...(parsed.errorCode !== undefined ? { errorCode: parsed.errorCode } : {}),
+    ...(parsed.ignoreError === true ? { ignoreError: true } : {}),
     startedAt: optionalTimestamp(graphId, nodeId, parsed.startedAt, 'startedAt'),
     finishedAt: optionalTimestamp(graphId, nodeId, parsed.finishedAt, 'finishedAt'),
   };

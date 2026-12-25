@@ -47,9 +47,13 @@ for _, n in ipairs(nodes) do
   redis.call('HSET', KEYS[2], n.id, tostring(n.inDegree))
   redis.call('HSET', KEYS[3], n.id, cjson.encode(n.children or {}))
   local initialStatus = (n.inDegree == 0) and 'waiting' or 'pending'
-  redis.call('HSET', KEYS[4], n.id, cjson.encode({
+  local nodeDoc = {
     id = n.id, op = n.op, status = initialStatus, outputs = {}, createdAt = tonumber(ARGV[4])
-  }))
+  }
+  if n.ignoreError == true then
+    nodeDoc.ignoreError = true
+  end
+  redis.call('HSET', KEYS[4], n.id, cjson.encode(nodeDoc))
   redis.call('SADD', openKey, n.id)
   if n.inDegree == 0 then
     redis.call('RPUSH', KEYS[6], n.id)
@@ -166,6 +170,87 @@ local function allTerminal(nodesKey)
 end
 `;
 
+/** Shared graph-edge decoder: separates data \`input\` edges from ordering-only \`dependsOn\` edges. */
+const GRAPH_EDGE_HELPERS_LUA = `
+local function pushUnique(list, seen, value)
+  if type(value) ~= 'string' or value == '' or seen[value] then
+    return
+  end
+  seen[value] = true
+  table.insert(list, value)
+end
+
+local function collectIdField(field)
+  local out = {}
+  local seen = {}
+  if type(field) == 'string' then
+    pushUnique(out, seen, field)
+  elseif type(field) == 'table' then
+    for _, v in ipairs(field) do
+      pushUnique(out, seen, v)
+    end
+  end
+  return out, seen
+end
+
+local function loadGraphTopology(graphKey, childrenKey)
+  local dataChildren = {}
+  local orderOnlyChildren = {}
+  local allChildren = {}
+  local dataParents = {}
+  local orderOnlyParents = {}
+  local rawGraph = redis.call('HGET', graphKey, 'graph')
+  if rawGraph and rawGraph ~= '' then
+    local ok, decoded = pcall(cjson.decode, rawGraph)
+    if ok and type(decoded) == 'table' and type(decoded.nodes) == 'table' then
+      for nid, node in pairs(decoded.nodes) do
+        dataChildren[nid] = dataChildren[nid] or {}
+        orderOnlyChildren[nid] = orderOnlyChildren[nid] or {}
+        allChildren[nid] = allChildren[nid] or {}
+        local inputs, inputSet = collectIdField(node.input)
+        local deps = collectIdField(node.dependsOn or node.depends_on)
+        dataParents[nid] = inputs
+        local orderOnly = {}
+        local orderSeen = {}
+        for _, p in ipairs(deps) do
+          if not inputSet[p] then
+            pushUnique(orderOnly, orderSeen, p)
+          end
+        end
+        orderOnlyParents[nid] = orderOnly
+        for _, p in ipairs(inputs) do
+          dataChildren[p] = dataChildren[p] or {}
+          allChildren[p] = allChildren[p] or {}
+          table.insert(dataChildren[p], nid)
+          table.insert(allChildren[p], nid)
+        end
+        for _, p in ipairs(orderOnly) do
+          orderOnlyChildren[p] = orderOnlyChildren[p] or {}
+          allChildren[p] = allChildren[p] or {}
+          table.insert(orderOnlyChildren[p], nid)
+          table.insert(allChildren[p], nid)
+        end
+      end
+      return dataChildren, orderOnlyChildren, allChildren, dataParents, orderOnlyParents
+    end
+  end
+  local rawChildren = redis.call('HGETALL', childrenKey)
+  for i = 1, #rawChildren, 2 do
+    local nid = rawChildren[i]
+    local kids = cjson.decode(rawChildren[i + 1] or '[]')
+    dataChildren[nid] = kids
+    allChildren[nid] = kids
+    orderOnlyChildren[nid] = {}
+    for _, c in ipairs(kids) do
+      dataParents[c] = dataParents[c] or {}
+      table.insert(dataParents[c], nid)
+      orderOnlyParents[c] = orderOnlyParents[c] or {}
+    end
+  end
+  return dataChildren, orderOnlyChildren, allChildren, dataParents, orderOnlyParents
+end
+`;
+
 export const NODE_COMPLETED_LUA_SCRIPT = `
 -- KEYS[1]: graphKey    KEYS[2]: depsKey    KEYS[3]: childrenKey
 -- KEYS[4]: nodesKey    KEYS[5]: outputsKey KEYS[6]: outboxKey
@@ -242,11 +327,12 @@ return { 1, status, cjson.encode(ready), tostring(units), redis.call('HGET', KEY
 `;
 
 export const NODE_FAILED_LUA_SCRIPT = `
--- KEYS[1]: graphKey  KEYS[2]: childrenKey  KEYS[3]: nodesKey  KEYS[4]: outboxKey
+-- KEYS[1]: graphKey  KEYS[2]: childrenKey  KEYS[3]: nodesKey  KEYS[4]: outboxKey  [KEYS[5]: depsKey]
 -- ARGV[1]: nodeId  ARGV[2]: error message  ARGV[3]: finishedAt ms  ARGV[4]: refusal code of the failure ('' for none)
--- Returns { applied(0|1), graphStatus, cancelledNodeIds JSON, skippedNodeIds JSON, accumulatedUnits, reservationId, inputKeys JSON }
+-- Returns { applied(0|1), graphStatus, cancelledNodeIds JSON, skippedNodeIds JSON, accumulatedUnits, reservationId, inputKeys JSON, hasExported, readyNodeIds JSON }
 ${COMPLETE_WHEN_ALL_TERMINAL}
 ${GRAPH_WEBHOOK_OUTBOX_LUA}
+${GRAPH_EDGE_HELPERS_LUA}
 local graphStatus = redis.call('HGET', KEYS[1], 'status')
 if graphStatus ~= 'running' then
   return { 0, graphStatus or 'missing', '[]', '[]' }
@@ -268,8 +354,78 @@ end
 nodeState.finishedAt = tonumber(ARGV[3])
 redis.call('HSET', KEYS[3], ARGV[1], cjson.encode(nodeState))
 local openKey = KEYS[1] .. ':open'
+local depsKey = KEYS[5] or (KEYS[1] .. ':deps')
 redis.call('SREM', openKey, ARGV[1])
 redis.call('HINCRBY', KEYS[1], 'failedNodes', 1)
+
+if nodeState.ignoreError == true then
+  local dataChildren, orderOnlyChildren = loadGraphTopology(KEYS[1], KEYS[2])
+  local skipped = {}
+  local terminalDelta = 1
+  local queue = { ARGV[1] }
+  local visited = { [ARGV[1]] = true }
+  local head = 1
+  while head <= #queue do
+    local curr = queue[head]
+    head = head + 1
+    for _, childId in ipairs(dataChildren[curr] or {}) do
+      if not visited[childId] then
+        visited[childId] = true
+        table.insert(queue, childId)
+        local rawChild = redis.call('HGET', KEYS[3], childId)
+        if rawChild then
+          local s = cjson.decode(rawChild)
+          if s.status == 'pending' or s.status == 'waiting' then
+            s.status = 'skipped'
+            s.finishedAt = tonumber(ARGV[3])
+            redis.call('HSET', KEYS[3], childId, cjson.encode(s))
+            redis.call('SREM', openKey, childId)
+            redis.call('LREM', KEYS[4], 0, childId)
+            table.insert(skipped, childId)
+            terminalDelta = terminalDelta + 1
+          end
+        end
+      end
+    end
+  end
+
+  local ready = {}
+  local sources = { ARGV[1] }
+  for _, sid in ipairs(skipped) do
+    table.insert(sources, sid)
+  end
+  for _, src in ipairs(sources) do
+    for _, childId in ipairs(orderOnlyChildren[src] or {}) do
+      local rawChild = redis.call('HGET', KEYS[3], childId)
+      if rawChild then
+        local childState = cjson.decode(rawChild)
+        if childState.status == 'pending' then
+          local remaining = redis.call('HINCRBY', depsKey, childId, -1)
+          if remaining <= 0 then
+            childState.status = 'waiting'
+            redis.call('HSET', KEYS[3], childId, cjson.encode(childState))
+            redis.call('RPUSH', KEYS[4], childId)
+            table.insert(ready, childId)
+          end
+        end
+      end
+    end
+  end
+
+  local status = 'running'
+  local terminal = false
+  if redis.call('HGET', KEYS[1], 'remainingNodes') then
+    terminal = redis.call('HINCRBY', KEYS[1], 'remainingNodes', -terminalDelta) <= 0
+  else
+    terminal = allTerminal(KEYS[3])
+  end
+  if terminal then
+    status = 'completed'
+    redis.call('HSET', KEYS[1], 'status', status, 'finishedOn', ARGV[3])
+    recordGraphWebhook(KEYS[1], 'graph.completed', ARGV[3])
+  end
+  return { 1, status, '[]', cjson.encode(skipped), redis.call('HGET', KEYS[1], 'accumulatedUnits') or '0', redis.call('HGET', KEYS[1], 'reservationId') or '', redis.call('HGET', KEYS[1], 'inputKeys') or '[]', '0', cjson.encode(ready) }
+end
 
 if (redis.call('HGET', KEYS[1], 'policy') or 'fail_fast') == 'fail_fast' then
   redis.call('HSET', KEYS[1], 'status', 'failed', 'failedReason', ARGV[2], 'finishedOn', ARGV[3], 'remainingNodes', '0')
@@ -315,7 +471,7 @@ if (redis.call('HGET', KEYS[1], 'policy') or 'fail_fast') == 'fail_fast' then
     end
   end
   local units = exported and (redis.call('HGET', KEYS[1], 'accumulatedUnits') or '0') or '0'
-  return { 1, 'failed', cjson.encode(cancelled), '[]', units, redis.call('HGET', KEYS[1], 'reservationId') or '', redis.call('HGET', KEYS[1], 'inputKeys') or '[]', exported and '1' or '0' }
+  return { 1, 'failed', cjson.encode(cancelled), '[]', units, redis.call('HGET', KEYS[1], 'reservationId') or '', redis.call('HGET', KEYS[1], 'inputKeys') or '[]', exported and '1' or '0', '[]' }
 end
 
 -- continue policy: skip every descendant that has not run yet.
@@ -356,7 +512,288 @@ if terminal then
   redis.call('HSET', KEYS[1], 'status', status, 'finishedOn', ARGV[3])
   recordGraphWebhook(KEYS[1], 'graph.completed', ARGV[3])
 end
-return { 1, status, '[]', cjson.encode(skipped), redis.call('HGET', KEYS[1], 'accumulatedUnits') or '0', redis.call('HGET', KEYS[1], 'reservationId') or '', redis.call('HGET', KEYS[1], 'inputKeys') or '[]' }
+return { 1, status, '[]', cjson.encode(skipped), redis.call('HGET', KEYS[1], 'accumulatedUnits') or '0', redis.call('HGET', KEYS[1], 'reservationId') or '', redis.call('HGET', KEYS[1], 'inputKeys') or '[]', '0', '[]' }
+`;
+
+export const CANCEL_NODE_LUA_SCRIPT = `
+-- KEYS[1]: graphKey  KEYS[2]: depsKey  KEYS[3]: childrenKey  KEYS[4]: nodesKey  KEYS[5]: outboxKey  KEYS[6]: openKey
+-- ARGV[1]: nodeId  ARGV[2]: reason  ARGV[3]: nowMs
+-- Returns:
+--   on refusal: { 0, reasonCode, graphStatus, nodeStatus }
+--   on success: { 1, finalGraphStatus, skippedNodeIds JSON, readyNodeIds JSON, accumulatedUnits, reservationId, inputKeys JSON, hasExported }
+${COMPLETE_WHEN_ALL_TERMINAL}
+${GRAPH_WEBHOOK_OUTBOX_LUA}
+${GRAPH_EDGE_HELPERS_LUA}
+local graphStatus = redis.call('HGET', KEYS[1], 'status')
+if not graphStatus then
+  return { 0, 'graph_not_found', '', '' }
+end
+if graphStatus ~= 'running' then
+  return { 0, 'graph_not_running', graphStatus, '' }
+end
+local rawNode = redis.call('HGET', KEYS[4], ARGV[1])
+if not rawNode then
+  return { 0, 'node_not_found', graphStatus, '' }
+end
+local nodeState = cjson.decode(rawNode)
+if nodeState.status ~= 'pending' and nodeState.status ~= 'waiting' and nodeState.status ~= 'active' then
+  return { 0, 'node_not_cancellable', graphStatus, nodeState.status }
+end
+
+nodeState.status = 'cancelled'
+nodeState.finishedAt = tonumber(ARGV[3])
+redis.call('HSET', KEYS[4], ARGV[1], cjson.encode(nodeState))
+redis.call('SREM', KEYS[6], ARGV[1])
+redis.call('LREM', KEYS[5], 0, ARGV[1])
+
+local dataChildren, orderOnlyChildren = loadGraphTopology(KEYS[1], KEYS[3])
+local skipped = {}
+local terminalDelta = 1
+local queue = { ARGV[1] }
+local visited = { [ARGV[1]] = true }
+local head = 1
+while head <= #queue do
+  local curr = queue[head]
+  head = head + 1
+  for _, childId in ipairs(dataChildren[curr] or {}) do
+    if not visited[childId] then
+      visited[childId] = true
+      table.insert(queue, childId)
+      local rawChild = redis.call('HGET', KEYS[4], childId)
+      if rawChild then
+        local s = cjson.decode(rawChild)
+        if s.status == 'pending' or s.status == 'waiting' or s.status == 'active' then
+          s.status = 'skipped'
+          s.finishedAt = tonumber(ARGV[3])
+          redis.call('HSET', KEYS[4], childId, cjson.encode(s))
+          redis.call('SREM', KEYS[6], childId)
+          redis.call('LREM', KEYS[5], 0, childId)
+          table.insert(skipped, childId)
+          terminalDelta = terminalDelta + 1
+        end
+      end
+    end
+  end
+end
+
+local ready = {}
+local sources = { ARGV[1] }
+for _, sid in ipairs(skipped) do
+  table.insert(sources, sid)
+end
+for _, src in ipairs(sources) do
+  for _, childId in ipairs(orderOnlyChildren[src] or {}) do
+    local rawChild = redis.call('HGET', KEYS[4], childId)
+    if rawChild then
+      local childState = cjson.decode(rawChild)
+      if childState.status == 'pending' then
+        local remaining = redis.call('HINCRBY', KEYS[2], childId, -1)
+        if remaining <= 0 then
+          childState.status = 'waiting'
+          redis.call('HSET', KEYS[4], childId, cjson.encode(childState))
+          redis.call('RPUSH', KEYS[5], childId)
+          table.insert(ready, childId)
+        end
+      end
+    end
+  end
+end
+
+local finalStatus = 'running'
+local terminal = false
+if redis.call('HGET', KEYS[1], 'remainingNodes') then
+  terminal = redis.call('HINCRBY', KEYS[1], 'remainingNodes', -terminalDelta) <= 0
+else
+  terminal = allTerminal(KEYS[4])
+end
+if terminal then
+  local completedNodes = tonumber(redis.call('HGET', KEYS[1], 'completedNodes') or '0')
+  if completedNodes >= 1 then
+    finalStatus = 'completed'
+    redis.call('HSET', KEYS[1], 'status', 'completed', 'finishedOn', ARGV[3])
+    recordGraphWebhook(KEYS[1], 'graph.completed', ARGV[3])
+  else
+    finalStatus = 'cancelled'
+    redis.call('HSET', KEYS[1], 'status', 'cancelled', 'failedReason', ARGV[2], 'finishedOn', ARGV[3])
+  end
+end
+return {
+  1,
+  finalStatus,
+  cjson.encode(skipped),
+  cjson.encode(ready),
+  redis.call('HGET', KEYS[1], 'accumulatedUnits') or '0',
+  redis.call('HGET', KEYS[1], 'reservationId') or '',
+  redis.call('HGET', KEYS[1], 'inputKeys') or '[]',
+  redis.call('HGET', KEYS[1], 'hasExported') or '0'
+}
+`;
+
+export const RETRY_NODE_LUA_SCRIPT = `
+-- KEYS[1]: graphKey  KEYS[2]: depsKey  KEYS[3]: childrenKey  KEYS[4]: nodesKey  KEYS[5]: outboxKey  KEYS[6]: openKey
+-- ARGV[1]: nodeId  ARGV[2]: nowMs
+-- Returns:
+--   on refusal: { 0, reasonCode, graphStatus, nodeStatus, extraJson }
+--   on success: { 1, 'running', restoredNodeIds JSON }
+${GRAPH_EDGE_HELPERS_LUA}
+local graphStatus = redis.call('HGET', KEYS[1], 'status')
+if not graphStatus then
+  return { 0, 'graph_not_found', '', '', '[]' }
+end
+if graphStatus ~= 'running' then
+  return { 0, 'graph_terminal', graphStatus, '', '[]' }
+end
+local rawNode = redis.call('HGET', KEYS[4], ARGV[1])
+if not rawNode then
+  return { 0, 'node_not_found', graphStatus, '', '[]' }
+end
+local nodeState = cjson.decode(rawNode)
+if nodeState.status ~= 'failed' and nodeState.status ~= 'cancelled' then
+  return { 0, 'node_not_retryable', graphStatus, nodeState.status, '[]' }
+end
+
+local _, orderOnlyChildren, allChildren, dataParents, orderOnlyParents = loadGraphTopology(KEYS[1], KEYS[3])
+local allRaw = redis.call('HGETALL', KEYS[4])
+local states = {}
+for i = 1, #allRaw, 2 do
+  states[allRaw[i]] = cjson.decode(allRaw[i + 1])
+end
+
+local missingUpstream = {}
+for _, p in ipairs(dataParents[ARGV[1]] or {}) do
+  local ps = states[p]
+  if not ps or ps.status ~= 'completed' then
+    table.insert(missingUpstream, p)
+  end
+end
+for _, p in ipairs(orderOnlyParents[ARGV[1]] or {}) do
+  local ps = states[p]
+  if ps and (ps.status == 'pending' or ps.status == 'waiting' or ps.status == 'active') then
+    table.insert(missingUpstream, p)
+  end
+end
+if #missingUpstream > 0 then
+  return { 0, 'upstream_not_completed', graphStatus, nodeState.status, cjson.encode(missingUpstream) }
+end
+
+if nodeState.status == 'failed' then
+  local failedCount = tonumber(redis.call('HGET', KEYS[1], 'failedNodes') or '0')
+  if failedCount > 0 then
+    redis.call('HSET', KEYS[1], 'failedNodes', tostring(failedCount - 1))
+  end
+end
+
+nodeState.status = 'waiting'
+nodeState.error = nil
+nodeState.errorCode = nil
+nodeState.startedAt = nil
+nodeState.finishedAt = nil
+nodeState.outputs = {}
+states[ARGV[1]] = nodeState
+redis.call('HSET', KEYS[4], ARGV[1], cjson.encode(nodeState))
+redis.call('HSET', KEYS[2], ARGV[1], '0')
+redis.call('SADD', KEYS[6], ARGV[1])
+redis.call('LREM', KEYS[5], 0, ARGV[1])
+redis.call('RPUSH', KEYS[5], ARGV[1])
+local reopenedDelta = 1
+
+-- Collect skipped descendants reachable from ARGV[1].
+local skippedCandidates = {}
+local seen = { [ARGV[1]] = true }
+local queue = { ARGV[1] }
+local head = 1
+while head <= #queue do
+  local curr = queue[head]
+  head = head + 1
+  for _, childId in ipairs(allChildren[curr] or {}) do
+    if not seen[childId] then
+      seen[childId] = true
+      table.insert(queue, childId)
+      local cs = states[childId]
+      if cs and cs.status == 'skipped' then
+        table.insert(skippedCandidates, childId)
+      end
+    end
+  end
+end
+
+-- Restore skipped descendants whose data inputs are all completed or reopened (not failed/cancelled/skipped).
+local restored = {}
+local restoredSet = {}
+local changed = true
+while changed do
+  changed = false
+  for _, cid in ipairs(skippedCandidates) do
+    if not restoredSet[cid] then
+      local canRestore = true
+      for _, p in ipairs(dataParents[cid] or {}) do
+        local ps = states[p]
+        if not ps or ps.status == 'failed' or ps.status == 'cancelled' or ps.status == 'skipped' then
+          canRestore = false
+          break
+        end
+      end
+      if canRestore then
+        local cs = states[cid]
+        cs.status = 'pending'
+        cs.error = nil
+        cs.errorCode = nil
+        cs.startedAt = nil
+        cs.finishedAt = nil
+        cs.outputs = {}
+        restoredSet[cid] = true
+        table.insert(restored, cid)
+        reopenedDelta = reopenedDelta + 1
+        changed = true
+      end
+    end
+  end
+end
+
+local function computeInDegree(nid)
+  local deg = 0
+  for _, p in ipairs(dataParents[nid] or {}) do
+    local ps = states[p]
+    if not ps or ps.status ~= 'completed' then
+      deg = deg + 1
+    end
+  end
+  for _, p in ipairs(orderOnlyParents[nid] or {}) do
+    local ps = states[p]
+    if ps and (ps.status == 'pending' or ps.status == 'waiting' or ps.status == 'active') then
+      deg = deg + 1
+    end
+  end
+  return deg
+end
+
+for _, cid in ipairs(restored) do
+  local deg = computeInDegree(cid)
+  redis.call('HSET', KEYS[4], cid, cjson.encode(states[cid]))
+  redis.call('HSET', KEYS[2], cid, tostring(deg))
+  redis.call('SADD', KEYS[6], cid)
+end
+
+-- Recompute inDegree for still-pending ordering-only children of reopened nodes so they wait cleanly.
+local reopenedList = { ARGV[1] }
+for _, cid in ipairs(restored) do
+  table.insert(reopenedList, cid)
+end
+local recomputedPending = {}
+for _, src in ipairs(reopenedList) do
+  for _, childId in ipairs(orderOnlyChildren[src] or {}) do
+    local cs = states[childId]
+    if cs and cs.status == 'pending' and not restoredSet[childId] and not recomputedPending[childId] then
+      recomputedPending[childId] = true
+      redis.call('HSET', KEYS[2], childId, tostring(computeInDegree(childId)))
+    end
+  end
+end
+
+if redis.call('HGET', KEYS[1], 'remainingNodes') then
+  redis.call('HINCRBY', KEYS[1], 'remainingNodes', reopenedDelta)
+end
+return { 1, 'running', cjson.encode(restored) }
 `;
 
 export const CANCEL_GRAPH_LUA_SCRIPT = `

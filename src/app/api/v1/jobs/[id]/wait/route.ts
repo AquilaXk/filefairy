@@ -5,6 +5,7 @@ import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { withQueueErrors } from '@/lib/api/queue-error-response';
 import { isTerminalJobStatus, jobNotFoundResponse, pollAuthorizedJobStatus, readAuthorizedJobStatus } from '@/lib/api/job-status-view';
 import { conversionQueue } from '@/lib/queue/conversion-queue';
+import { graphScheduler } from '@/lib/queue/graph';
 import { createJobTelemetryWakeup } from '@/lib/queue/job-telemetry';
 
 export const dynamic = 'force-dynamic';
@@ -13,8 +14,8 @@ const DEFAULT_WAIT_TIMEOUT_SECONDS = 30;
 const MIN_WAIT_TIMEOUT_SECONDS = 0.05;
 /** Below the CDN's 100 s first-byte timeout, with headroom for edge and origin latency. */
 const MAX_WAIT_TIMEOUT_SECONDS = 90;
-/** Terminal telemetry wakes the waiter; this coarse poll only catches missed events and graph jobs. */
-const FALLBACK_POLL_INTERVAL_MS = 2_000;
+/** Both queue telemetry and graph Pub/Sub wake the waiter immediately; this coarse poll only catches missed events. */
+const FALLBACK_POLL_INTERVAL_MS = 5_000;
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -68,7 +69,8 @@ async function waitForJob(req: NextRequest, context: RouteContext): Promise<Next
 
   const timeoutMs = Math.round(parsedTimeout.seconds * 1000);
   const deadlineAt = Date.now() + timeoutMs;
-  const wakeup = createJobTelemetryWakeup(conversionQueue, jobId);
+  // Subscribe to BOTH queue telemetry and graph terminal events BEFORE the initial status read.
+  const wakeup = createJobTelemetryWakeup(conversionQueue, jobId, graphScheduler);
 
   try {
     let lastView = await readAuthorizedJobStatus(jobId, auth.user.id, instanceUri);

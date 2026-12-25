@@ -5,15 +5,19 @@ import { getNodeAllDependencies, getNodeInputs } from './validate-graph';
 import {
   MAX_INDEXED_GRAPHS_PER_USER,
   normalizeNodeCompletionEngine,
+  type CancelNodeResult,
   type GraphExecutionState,
   type GraphListOptions,
   type GraphMetadata,
   type GraphStatus,
+  type GraphTerminalEvent,
   type GraphWaitSnapshot,
   type IGraphScheduler,
   type NodeCompletionMetadata,
   type NodeCompletionResult,
+  type NodeExecutionStatus,
   type NodeFailureResult,
+  type RetryNodeResult,
   type SealedJobGraph,
 } from './scheduler-types';
 import {
@@ -22,6 +26,8 @@ import {
   NODE_COMPLETED_LUA_SCRIPT,
   NODE_FAILED_LUA_SCRIPT,
   CANCEL_GRAPH_LUA_SCRIPT,
+  CANCEL_NODE_LUA_SCRIPT,
+  RETRY_NODE_LUA_SCRIPT,
   FORGET_ENDED_GRAPH_LUA_SCRIPT,
   INDEX_USER_GRAPH_LUA_SCRIPT,
   PATCH_GRAPH_WEBHOOK_OUTBOX_LUA_SCRIPT,
@@ -29,7 +35,18 @@ import {
 import { endedJobRetentionMs } from '../enqueue';
 import { JOB_DEADLINE_CEILING_MS } from '../../config/schema';
 import { isAnonymousUserId } from '../../auth/anonymous-identity';
-import { assertSealedFor, cancelGraphNodeJob, cancelGraphNodeJobOrLog, enqueueGraphNodeJob, graphNodeJobId, graphNodeJobMetadata, queueReadyNodesOrCancel, type StartingGraphScheduler } from './node-jobs';
+import {
+  assertSealedFor,
+  cancelGraphNodeJob,
+  cancelGraphNodeJobOrLog,
+  enqueueGraphNodeJob,
+  graphNodeJobId,
+  graphNodeJobMetadata,
+  queueReadyNodesOrCancel,
+  removeGraphNodeJob,
+  type StartingGraphScheduler,
+} from './node-jobs';
+import { subscribeSharedGraphEvents, type GraphEventListener } from '../shared-redis-hub';
 import { graphInputKeys } from './input-cleanup';
 import { maskTaskRecords } from './sealed-nodes';
 import { maskServerText } from '../../security/server-paths';
@@ -71,6 +88,10 @@ export interface RedisGraphSchedulerOptions {
   enqueueNode?: GraphNodeEnqueuer;
   /** Cancels a node's queue job. Defaults to the node's resource-class queue. */
   cancelNode?: typeof cancelGraphNodeJob;
+  /** Removes a stored terminal queue job before retrying a node. */
+  removeNode?: typeof removeGraphNodeJob;
+  /** Reuses the process-wide `SharedQueueRedisHub` Pub/Sub socket for `${keyPrefix}graph:events` when true. */
+  useSharedPubSub?: boolean;
 }
 
 /** The Redis commands this scheduler sends. */
@@ -130,7 +151,7 @@ function resolveInitialReadyNodes(
 function buildInitialGraphExecutionState(
   graphId: string,
   fields: Record<string, string>,
-  nodes: ReadonlyArray<{ id: NodeId; op: GraphNode['op']; inDegree: number }>
+  nodes: ReadonlyArray<{ id: NodeId; op: GraphNode['op']; inDegree: number; ignoreError?: boolean }>
 ): { initialMeta: ReturnType<typeof parseGraphMeta>; initialState: GraphExecutionState } {
   const initialMeta = parseGraphMeta(graphId, {
     ...fields,
@@ -147,22 +168,33 @@ function buildInitialGraphExecutionState(
       op: node.op,
       status: node.inDegree === 0 ? 'waiting' : 'pending',
       outputs: [],
+      ...(node.ignoreError === true ? { ignoreError: true } : {}),
     };
   }
   return { initialMeta, initialState: { ...initialMeta, nodes: initialNodes } };
 }
 
 export class RedisGraphScheduler implements IGraphScheduler, StartingGraphScheduler {
+  private readonly rawRedisClient: Redis;
   private readonly redisClient: Redis;
   private readonly keyPrefix: string;
+  private readonly graphEventsChannel: string;
+  private readonly useSharedPubSub: boolean;
   private readonly enqueueNode: GraphNodeEnqueuer;
   readonly cancelNode: typeof cancelGraphNodeJob;
+  private readonly removeNode: typeof removeGraphNodeJob;
+  private localSubClient: Redis | null = null;
+  private readonly localGraphListeners = new Map<string, Set<GraphEventListener>>();
 
   constructor(options: RedisGraphSchedulerOptions) {
+    this.rawRedisClient = options.redisClient;
     this.redisClient = failClosedRedis(options.redisClient);
     this.keyPrefix = options.keyPrefix ?? DEFAULT_QUEUE_KEY_PREFIX;
+    this.graphEventsChannel = `${this.keyPrefix}graph:events`;
+    this.useSharedPubSub = Boolean(options.useSharedPubSub);
     this.enqueueNode = options.enqueueNode ?? enqueueGraphNodeJob;
     this.cancelNode = options.cancelNode ?? cancelGraphNodeJob;
+    this.removeNode = options.removeNode ?? removeGraphNodeJob;
   }
 
   /** Keys of one graph; all carry the `{gid}` hash tag so a script stays in one cluster slot. */
@@ -218,6 +250,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       op: node.op,
       inDegree: getNodeAllDependencies(node).length,
       children: children.get(id) ?? [],
+      ...(node.ignoreError === true ? { ignoreError: true } : {}),
     }));
     const createdAt = meta.createdAt ?? Date.now();
     const fields: Record<string, string> = {
@@ -444,6 +477,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     // node is done, and the answer is what the script recorded: a completed graph readies no node. Any other completion
     // fails with it, so the node job is tried again and the outbox drained then.
     if (!graphCompleted) return proceed();
+    this.publishGraphEvent(graphId, 'completed');
     const end: GraphEnd = { outcome: { status: 'completed' }, reservation: reservationEnd(graphId, raw[3]) };
     return (await finishGraph(this.endedGraph(graphId, raw[4], raw[5]), end, proceed)) ?? { graphCompleted, graphStatus: 'completed', readyNodeIds: [] };
   }
@@ -540,20 +574,25 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     const raw = (await evalQueueLua(
       this.redisClient,
       NODE_FAILED_LUA_SCRIPT,
-      4,
+      5,
       k.graph,
       k.children,
       k.nodes,
       k.outbox,
+      k.deps,
       nodeId,
       error,
       String(Date.now()),
       errorCode
-    )) as [number, string, string, string, string?, string?, string?, string?];
+    )) as [number, string, string, string, string?, string?, string?, string?, string?];
 
     const graphStatus = parseGraphStatus(graphId, raw[1]);
     const cancelledNodeIds = parseStoredList<NodeId>(graphId, 'the cancelled node list', raw[2]);
     const skippedNodeIds = parseStoredList<NodeId>(graphId, 'the skipped node list', raw[3]);
+    const readyNodeIds =
+      typeof raw[8] === 'string' && raw[8].length > 0
+        ? parseStoredList<NodeId>(graphId, 'the ready node list', raw[8])
+        : [];
     const stoppedNodeIds = [...cancelledNodeIds, ...skippedNodeIds];
     /** Cancels the node jobs the script cancelled or skipped, with their nodes read from `state`, and answers what it did. */
     const stopNodes = async (state: GraphExecutionState | undefined): Promise<Omit<NodeFailureResult, 'graphFailed'>> => {
@@ -571,10 +610,14 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
           if (cancelled && cancelledSet.has(nid)) cancelledJobIds.push(graphNodeJobId(graphId, nid));
         });
       }
-      return { graphStatus, cancelledJobIds, skippedNodeIds };
+      if (readyNodeIds.length > 0 && graphStatus === 'running') {
+        await this.drainOutbox(graphId);
+      }
+      return { graphStatus, cancelledJobIds, skippedNodeIds, ...(readyNodeIds.length > 0 ? { readyNodeIds } : {}) };
     };
     const end = recordedFailureEnd(graphId, raw, error);
     if (!end) return { graphFailed: false, ...(await stopNodes(stoppedNodeIds.length > 0 ? await this.getGraphState(graphId) : undefined)) };
+    this.publishGraphEvent(graphId, end.outcome.status);
     // A graph whose end this call recorded has no stopped nodes to report when stopping them failed (`finishGraph` logs it).
     const stopped = await finishGraph(this.endedGraph(graphId, raw[5], raw[6]), end, stopNodes);
     return { graphFailed: end.outcome.status === 'failed', ...(stopped ?? { graphStatus: end.outcome.status, cancelledJobIds: [], skippedNodeIds: [] }) };
@@ -652,6 +695,7 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
     if (Number(raw[0]) !== 1) {
       return false;
     }
+    this.publishGraphEvent(graphId, 'cancelled');
     const reservation = raw[6] === '1' ? reservationEnd(graphId, raw[5]) : { kind: 'rollback' as const };
     await finishGraph(this.endedGraph(graphId, raw[3], raw[4]), { outcome: { status: 'cancelled' }, reservation }, async (state) => {
       const ids = parseStoredList<NodeId>(graphId, 'the cancelled node list', raw[2]);
@@ -1025,6 +1069,235 @@ export class RedisGraphScheduler implements IGraphScheduler, StartingGraphSchedu
       await this.redisClient.zrem(this.userGraphsKey(owner), graphId).catch(() => undefined);
     }
     return deleted;
+  }
+
+  subscribeToGraphEvents(graphId: string, cb: (event: GraphTerminalEvent) => void): () => void {
+    if (this.useSharedPubSub) {
+      return subscribeSharedGraphEvents(this.graphEventsChannel, graphId, cb);
+    }
+    return this.subscribeLocalGraphEvent(graphId, cb);
+  }
+
+  async cancelGraphNode(graphId: string, nodeId: NodeId, reason: string = 'Cancelled by user'): Promise<CancelNodeResult> {
+    const k = this.graphKeys(graphId);
+    const raw = (await evalQueueLua(
+      this.redisClient,
+      CANCEL_NODE_LUA_SCRIPT,
+      6,
+      k.graph,
+      k.deps,
+      k.children,
+      k.nodes,
+      k.outbox,
+      k.open,
+      nodeId,
+      reason,
+      String(Date.now())
+    )) as [number, string, string, string, string?, string?, string?, string?];
+
+    if (Number(raw[0]) !== 1) {
+      return {
+        applied: false,
+        reason: raw[1] as Extract<CancelNodeResult, { applied: false }>['reason'],
+        ...(raw[2] ? { graphStatus: parseGraphStatus(graphId, raw[2]) } : {}),
+        ...(raw[3] ? { nodeStatus: raw[3] as NodeExecutionStatus } : {}),
+      };
+    }
+
+    const graphStatus = parseGraphStatus(graphId, raw[1]);
+    const skippedNodeIds = parseStoredList<NodeId>(graphId, 'the skipped node list', raw[2]);
+    const readyNodeIds = parseStoredList<NodeId>(graphId, 'the ready node list', raw[3]);
+    const graphFinished = graphStatus === 'completed' || graphStatus === 'cancelled';
+    const cancelTargets = [nodeId, ...skippedNodeIds];
+
+    const cancelNodeJobs = async (state: GraphExecutionState | undefined): Promise<void> => {
+      const concurrency = 16;
+      for (let i = 0; i < cancelTargets.length; i += concurrency) {
+        const batch = cancelTargets.slice(i, i + concurrency);
+        await Promise.all(
+          batch.map((nid) =>
+            cancelGraphNodeJobOrLog(
+              graphId,
+              nid,
+              state?.graph.nodes[nid] as GraphNode | undefined,
+              nid === nodeId ? reason : `Skipped because upstream node ${nodeId} was cancelled`,
+              this.cancelNode
+            )
+          )
+        );
+      }
+    };
+
+    if (graphFinished) {
+      this.publishGraphEvent(graphId, graphStatus);
+      const reservation: ReservationEnd =
+        graphStatus === 'completed'
+          ? reservationEnd(graphId, raw[4])
+          : { kind: 'rollback' };
+      const outcome =
+        graphStatus === 'completed'
+          ? ({ status: 'completed' } as const)
+          : ({ status: 'cancelled' } as const);
+      await finishGraph(this.endedGraph(graphId, raw[5], raw[6]), { outcome, reservation }, cancelNodeJobs);
+    } else {
+      const state = await this.getGraphState(graphId);
+      await cancelNodeJobs(state);
+      if (readyNodeIds.length > 0) {
+        await this.drainOutbox(graphId);
+      }
+    }
+
+    return {
+      applied: true,
+      graphStatus,
+      graphFinished,
+      nodeStatus: 'cancelled',
+      skippedNodeIds,
+      readyNodeIds,
+    };
+  }
+
+  async retryGraphNode(graphId: string, nodeId: NodeId): Promise<RetryNodeResult> {
+    const k = this.graphKeys(graphId);
+    const raw = (await evalQueueLua(
+      this.redisClient,
+      RETRY_NODE_LUA_SCRIPT,
+      6,
+      k.graph,
+      k.deps,
+      k.children,
+      k.nodes,
+      k.outbox,
+      k.open,
+      nodeId,
+      String(Date.now())
+    )) as [number, string, string, string?, string?];
+
+    if (Number(raw[0]) !== 1) {
+      const missingUpstreamIds =
+        raw[1] === 'upstream_not_completed' && raw[4]
+          ? parseStoredList<NodeId>(graphId, 'the missing upstream list', raw[4])
+          : undefined;
+      return {
+        applied: false,
+        reason: raw[1] as Extract<RetryNodeResult, { applied: false }>['reason'],
+        ...(raw[2] ? { graphStatus: parseGraphStatus(graphId, raw[2]) } : {}),
+        ...(raw[3] ? { nodeStatus: raw[3] as NodeExecutionStatus } : {}),
+        ...(missingUpstreamIds ? { missingUpstreamIds } : {}),
+      };
+    }
+
+    const restoredNodeIds = parseStoredList<NodeId>(graphId, 'the restored node list', raw[2]);
+    const state = await this.getGraphState(graphId);
+    const removeTargets = [nodeId, ...restoredNodeIds];
+    await Promise.all(
+      removeTargets.map((nid) =>
+        this.removeNode(graphId, nid, state?.graph.nodes[nid] as GraphNode | undefined).catch(() => false)
+      )
+    );
+    await this.drainOutbox(graphId);
+    return {
+      applied: true,
+      graphStatus: 'running',
+      nodeStatus: 'waiting',
+      restoredNodeIds,
+    };
+  }
+
+  /** Best-effort Pub/Sub terminal wakeup on `${keyPrefix}graph:events`; never throws. */
+  private publishGraphEvent(graphId: string, status: GraphStatus): void {
+    const raw = this.rawRedisClient as { publish?: (channel: string, message: string) => unknown };
+    if (typeof raw.publish !== 'function') return;
+    const payload = JSON.stringify({ graphId, status });
+    try {
+      void Promise.resolve(raw.publish(this.graphEventsChannel, payload)).catch(() => undefined);
+    } catch {
+      // Best-effort wakeup signal; fallback poll still guarantees delivery.
+    }
+  }
+
+  /** Lazy per-instance subscriber used only when constructed with an explicit custom `redisClient`. */
+  private subscribeLocalGraphEvent(graphId: string, cb: GraphEventListener): () => void {
+    let listeners = this.localGraphListeners.get(graphId);
+    if (!listeners) {
+      listeners = new Set();
+      this.localGraphListeners.set(graphId, listeners);
+    }
+    listeners.add(cb);
+    this.ensureLocalSubClient();
+
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      const current = this.localGraphListeners.get(graphId);
+      if (current) {
+        current.delete(cb);
+        if (current.size === 0) {
+          this.localGraphListeners.delete(graphId);
+        }
+      }
+      if (this.localGraphListeners.size === 0) {
+        this.detachLocalSubClient();
+      }
+    };
+  }
+
+  private ensureLocalSubClient(): void {
+    const existingStatus = (this.localSubClient as { status?: string } | null)?.status;
+    if (this.localSubClient && existingStatus !== 'end') return;
+    if (typeof this.rawRedisClient.duplicate !== 'function') return;
+    try {
+      const sub = this.rawRedisClient.duplicate();
+      this.localSubClient = sub;
+      sub.on?.('error', () => undefined);
+      const subscribeChannel = () => {
+        if (this.localSubClient !== sub || this.localGraphListeners.size === 0) return;
+        sub.subscribe(this.graphEventsChannel).catch(() => undefined);
+      };
+      sub.on?.('ready', subscribeChannel);
+      sub.on('message', (channel: string, message: string) => {
+        if (this.localSubClient !== sub || channel !== this.graphEventsChannel) return;
+        let parsed: { graphId?: unknown; status?: unknown };
+        try {
+          parsed = JSON.parse(message) as { graphId?: unknown; status?: unknown };
+        } catch {
+          return;
+        }
+        if (typeof parsed.graphId !== 'string' || typeof parsed.status !== 'string') return;
+        const listeners = this.localGraphListeners.get(parsed.graphId);
+        if (!listeners || listeners.size === 0) return;
+        const event: GraphTerminalEvent = { graphId: parsed.graphId, status: parsed.status };
+        for (const fn of [...listeners]) {
+          fn(event);
+        }
+      });
+      const status = (sub as { status?: string }).status;
+      if (status === 'wait' && typeof (sub as { connect?: unknown }).connect === 'function') {
+        sub.connect().catch(() => undefined);
+      } else if (status === 'ready' || status === undefined) {
+        subscribeChannel();
+      }
+    } catch {
+      this.localSubClient = null;
+    }
+  }
+
+  private detachLocalSubClient(): void {
+    const sub = this.localSubClient;
+    this.localSubClient = null;
+    if (!sub) return;
+    const status = (sub as { status?: string }).status;
+    if (status === 'ready' || status === undefined) {
+      sub.unsubscribe(this.graphEventsChannel).catch(() => undefined);
+    }
+    if (typeof (sub as { disconnect?: unknown }).disconnect === 'function') {
+      try {
+        (sub as { disconnect: (reconnect?: boolean) => void }).disconnect(false);
+      } catch {
+        // Already closed.
+      }
+    }
   }
 }
 

@@ -27,6 +27,7 @@ export function createGraphScheduler(options?: {
     return new RedisGraphScheduler({
       redisClient: options?.redisClient || connectFromEnvironment(),
       keyPrefix: options?.keyPrefix,
+      useSharedPubSub: !options?.redisClient,
     });
   }
 

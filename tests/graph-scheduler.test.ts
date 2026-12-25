@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Redis from 'ioredis';
 import { NextRequest } from 'next/server';
 import {
@@ -413,6 +413,300 @@ describe('JobGraph Scheduler: Atomic DAG Orchestration', () => {
 
       const state2 = await scheduler.getGraphState(graphId2);
       expect(state2?.status).toBe('cancelled');
+    });
+
+    it('emits terminal graph events via subscribeToGraphEvents on completion, failure, and cancel', async () => {
+      const gidComplete = `evt_comp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const gidFail = `evt_fail_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const gidCancel = `evt_canc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const oneNodeGraph: JobGraph = {
+        failurePolicy: 'fail_fast',
+        nodes: { a: { op: 'import.upload', storageKey: 'in.bin' } },
+      };
+
+      const received: Array<{ graphId: string; status: string }> = [];
+      const unsub1 = scheduler.subscribeToGraphEvents!(gidComplete, (e) => received.push(e));
+      const unsub2 = scheduler.subscribeToGraphEvents!(gidFail, (e) => received.push(e));
+      const unsub3 = scheduler.subscribeToGraphEvents!(gidCancel, (e) => received.push(e));
+
+      try {
+        if (requiresRedis) {
+          // Give lazy Pub/Sub subscriber a brief moment to complete SUBSCRIBE handshake against Redis.
+          await new Promise((r) => setTimeout(r, 80));
+        }
+
+        await scheduler.initGraph(gidComplete, sealGraph(gidComplete, oneNodeGraph));
+        await scheduler.onNodeCompleted(gidComplete, 'a', ['in.bin'], 0);
+
+        await scheduler.initGraph(gidFail, sealGraph(gidFail, oneNodeGraph));
+        await scheduler.onNodeFailed(gidFail, 'a', 'boom');
+
+        await scheduler.initGraph(gidCancel, sealGraph(gidCancel, oneNodeGraph));
+        await scheduler.cancelGraph(gidCancel, 'stop');
+
+        await vi.waitFor(
+          () => {
+            expect(received).toEqual(
+              expect.arrayContaining([
+                { graphId: gidComplete, status: 'completed' },
+                { graphId: gidFail, status: 'failed' },
+                { graphId: gidCancel, status: 'cancelled' },
+              ])
+            );
+          },
+          { timeout: 3000, interval: 20 }
+        );
+      } finally {
+        unsub1();
+        unsub2();
+        unsub3();
+      }
+    });
+
+    it('honors per-node ignoreError under fail_fast: skips only data input descendants, unblocks dependsOn-only children, and charges 0 credits for failed node', async () => {
+      const userEmail = `usr_ignore_${Date.now()}_${Math.random().toString(36).slice(2, 6)}@example.com`;
+      const createdUser = await redisUserStore.createUser({
+        email: userEmail,
+        name: 'Ignore Error User',
+        tier: 'paid',
+        provider: 'email',
+        passwordHash: 'h',
+        salt: 's',
+      });
+      const userId = createdUser.id;
+      const reservation = await redisKeyStore.reserveQuota(userId, 5);
+
+      const gid = `ignore_err_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const graph: JobGraph = {
+        failurePolicy: 'fail_fast',
+        nodes: {
+          imp: { op: 'import.upload', storageKey: 'in.txt' },
+          // Optional branch with ignoreError: true
+          opt: { op: 'convert', input: 'imp', targetFormat: 'pdf', ignoreError: true },
+          // Direct & transitive data descendants of opt -> MUST be skipped
+          opt_exp: { op: 'export.internal', input: 'opt' },
+          // Diamond node having BOTH dependsOn: opt AND input: opt_exp -> MUST be skipped (not woken!)
+          opt_both: { op: 'export.internal', input: 'opt_exp', dependsOn: 'opt' },
+          // Ordering-only dependent of opt -> MUST proceed when opt fails
+          after_opt: { op: 'convert', input: 'imp', dependsOn: 'opt', targetFormat: 'md' },
+          // Ordering-only dependent of opt AND sibling main_conv -> waits for BOTH
+          after_both: { op: 'export.internal', input: 'after_opt', dependsOn: 'main_conv' },
+          // Independent sibling branch
+          main_conv: { op: 'convert', input: 'imp', targetFormat: 'html' },
+        },
+      };
+
+      const init = await scheduler.initGraph(gid, sealGraph(gid, graph), {
+        ownerUserId: userId,
+        reservationId: reservation.reservationId,
+      });
+      expect(init.nodes.opt.ignoreError).toBe(true);
+
+      await scheduler.onNodeCompleted(gid, 'imp', ['intermediate/in.txt'], 0);
+      await scheduler.onNodeStarted(gid, 'opt');
+      const failRes = await scheduler.onNodeFailed(gid, 'opt', 'optional codec failed', 'unsupported_pair');
+
+      expect(failRes.graphFailed).toBe(false);
+      expect(failRes.graphStatus).toBe('running');
+      expect(failRes.skippedNodeIds.sort()).toEqual(['opt_both', 'opt_exp']);
+      expect(failRes.readyNodeIds).toEqual(['after_opt']);
+
+      const mid = await scheduler.getGraphState(gid);
+      expect(mid?.status).toBe('running');
+      expect(mid?.nodes.opt.status).toBe('failed');
+      expect(mid?.nodes.opt.errorCode).toBe('unsupported_pair');
+      expect(mid?.nodes.opt_exp.status).toBe('skipped');
+      expect(mid?.nodes.opt_both.status).toBe('skipped');
+      expect(mid?.nodes.after_opt.status).toBe('waiting');
+      expect(mid?.nodes.main_conv.status).toBe('waiting');
+      expect(mid?.nodes.after_both.status).toBe('pending');
+
+      // Complete after_opt first: after_both still waits for main_conv
+      const afterOptComp = await scheduler.onNodeCompleted(gid, 'after_opt', ['intermediate/a.md'], 1);
+      expect(afterOptComp.readyNodeIds).toEqual([]);
+      expect(afterOptComp.graphCompleted).toBe(false);
+
+      // Complete main_conv: after_both now becomes waiting
+      const mainComp = await scheduler.onNodeCompleted(gid, 'main_conv', ['intermediate/m.html'], 2);
+      expect(mainComp.readyNodeIds).toEqual(['after_both']);
+      expect(mainComp.graphCompleted).toBe(false);
+
+      // Complete after_both -> graph completes cleanly, charging only 1 + 2 = 3 (0 for failed opt)
+      const finalComp = await scheduler.onNodeCompleted(gid, 'after_both', ['results/a.md'], 0);
+      expect(finalComp.graphCompleted).toBe(true);
+      expect(finalComp.graphStatus).toBe('completed');
+
+      const usage = await redisKeyStore.getQuotaUsage(userId);
+      expect(usage.usedToday).toBe(3);
+    });
+
+    it('supports cancelGraphNode for partial branch cancellation and graph finalization (completed vs cancelled)', async () => {
+      // Case 1: cancel branch B while branch C stays alive; then cancel C to finish graph as completed (since imp succeeded)
+      const gid = `cancel_node_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const graph: JobGraph = {
+        failurePolicy: 'fail_fast',
+        nodes: {
+          imp: { op: 'import.upload', storageKey: 'in.txt' },
+          b: { op: 'convert', input: 'imp', targetFormat: 'pdf' },
+          b_exp: { op: 'export.internal', input: 'b' },
+          c: { op: 'convert', input: 'imp', targetFormat: 'html' },
+          after_b: { op: 'export.internal', input: 'c', dependsOn: 'b' },
+        },
+      };
+
+      await scheduler.initGraph(gid, sealGraph(gid, graph));
+      await scheduler.onNodeCompleted(gid, 'imp', ['in.txt'], 0);
+
+      // Cannot cancel already-completed node
+      const badCancel = await scheduler.cancelGraphNode!(gid, 'imp');
+      expect(badCancel).toEqual({
+        applied: false,
+        reason: 'node_not_cancellable',
+        graphStatus: 'running',
+        nodeStatus: 'completed',
+      });
+
+      // Cancel waiting node b -> skips b_exp, keeps c running, does not finish graph
+      const cancelB = await scheduler.cancelGraphNode!(gid, 'b', 'Skip PDF');
+      expect(cancelB).toEqual({
+        applied: true,
+        graphStatus: 'running',
+        graphFinished: false,
+        nodeStatus: 'cancelled',
+        skippedNodeIds: ['b_exp'],
+        readyNodeIds: [],
+      });
+
+      // Completing c now unblocks after_b immediately (because b already decremented after_b's dependsOn)
+      const compC = await scheduler.onNodeCompleted(gid, 'c', ['c.html'], 1);
+      expect(compC.readyNodeIds).toEqual(['after_b']);
+
+      // Cancelling the last open node (after_b) finishes graph as 'completed' because >=1 node succeeded
+      const terminalEvents: Array<{ graphId: string; status: string }> = [];
+      const unsub = scheduler.subscribeToGraphEvents!(gid, (e) => terminalEvents.push(e));
+      try {
+        if (requiresRedis) await new Promise((r) => setTimeout(r, 60));
+        const cancelLast = await scheduler.cancelGraphNode!(gid, 'after_b');
+        expect(cancelLast).toEqual({
+          applied: true,
+          graphStatus: 'completed',
+          graphFinished: true,
+          nodeStatus: 'cancelled',
+          skippedNodeIds: [],
+          readyNodeIds: [],
+        });
+        await vi.waitFor(() => expect(terminalEvents).toContainEqual({ graphId: gid, status: 'completed' }), {
+          timeout: 3000,
+          interval: 20,
+        });
+      } finally {
+        unsub();
+      }
+
+      // Case 2: cancel the root node before any node succeeds -> graph finishes as 'cancelled'
+      const gidZero = `cancel_zero_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await scheduler.initGraph(gidZero, sealGraph(gidZero, {
+        failurePolicy: 'fail_fast',
+        nodes: {
+          root: { op: 'import.upload', storageKey: 'in.txt' },
+          child: { op: 'export.internal', input: 'root' },
+        },
+      }));
+      const cancelRoot = await scheduler.cancelGraphNode!(gidZero, 'root');
+      expect(cancelRoot).toEqual({
+        applied: true,
+        graphStatus: 'cancelled',
+        graphFinished: true,
+        nodeStatus: 'cancelled',
+        skippedNodeIds: ['child'],
+        readyNodeIds: [],
+      });
+
+      // Subsequent cancel on terminal graph is rejected
+      const afterEnd = await scheduler.cancelGraphNode!(gidZero, 'child');
+      expect(afterEnd).toEqual({
+        applied: false,
+        reason: 'graph_not_running',
+        graphStatus: 'cancelled',
+      });
+    });
+
+    it('supports retryGraphNode: restores skipped descendants with recomputed inDegree and guards terminal/incomplete states', async () => {
+      const gid = `retry_node_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const graph: JobGraph = {
+        failurePolicy: 'continue',
+        nodes: {
+          imp: { op: 'import.upload', storageKey: 'in.txt' },
+          b: { op: 'convert', input: 'imp', targetFormat: 'pdf' },
+          c: { op: 'convert', input: 'imp', targetFormat: 'html' },
+          join: { op: 'archive.create', input: ['b', 'c'], targetFormat: 'zip' },
+          exp: { op: 'export.internal', input: 'join' },
+          keepalive: { op: 'convert', input: 'imp', targetFormat: 'txt' },
+        },
+      };
+
+      await scheduler.initGraph(gid, sealGraph(gid, graph));
+      await scheduler.onNodeCompleted(gid, 'imp', ['in.txt'], 0);
+
+      // Fail BOTH b and c -> join and exp are skipped, graph still running (keepalive open)
+      await scheduler.onNodeFailed(gid, 'b', 'transient b error', 'timeout');
+      await scheduler.onNodeFailed(gid, 'c', 'transient c error', 'timeout');
+
+      const mid = await scheduler.getGraphState(gid);
+      expect(mid?.status).toBe('running');
+      expect(mid?.nodes.b.status).toBe('failed');
+      expect(mid?.nodes.c.status).toBe('failed');
+      expect(mid?.nodes.join.status).toBe('skipped');
+      expect(mid?.nodes.exp.status).toBe('skipped');
+      expect(mid?.failedNodes).toBe(2);
+
+      // Retrying b alone keeps join & exp skipped because c is still failed!
+      const retryB = await scheduler.retryGraphNode!(gid, 'b');
+      expect(retryB).toEqual({
+        applied: true,
+        graphStatus: 'running',
+        nodeStatus: 'waiting',
+        restoredNodeIds: [],
+      });
+
+      // Now retrying c restores BOTH join and exp to pending with exact recomputed inDegree
+      const retryC = await scheduler.retryGraphNode!(gid, 'c');
+      expect(retryC.applied).toBe(true);
+      if (retryC.applied) {
+        expect(retryC.restoredNodeIds.sort()).toEqual(['exp', 'join']);
+      }
+
+      const afterRetries = await scheduler.getGraphState(gid);
+      expect(afterRetries?.failedNodes).toBe(0);
+      expect(afterRetries?.nodes.b.status).toBe('waiting');
+      expect(afterRetries?.nodes.b.error).toBeUndefined();
+      expect(afterRetries?.nodes.c.status).toBe('waiting');
+      expect(afterRetries?.nodes.join.status).toBe('pending');
+      expect(afterRetries?.nodes.exp.status).toBe('pending');
+
+      // Completing b must NOT wake join yet (inDegree of join is 2: b and c)
+      const compB = await scheduler.onNodeCompleted(gid, 'b', ['b.pdf'], 1);
+      expect(compB.readyNodeIds).toEqual([]);
+
+      // Completing c wakes join!
+      const compC = await scheduler.onNodeCompleted(gid, 'c', ['c.html'], 1);
+      expect(compC.readyNodeIds).toEqual(['join']);
+
+      // Complete join, exp, keepalive -> graph finishes cleanly
+      const compJoin = await scheduler.onNodeCompleted(gid, 'join', ['join.zip'], 1);
+      expect(compJoin.readyNodeIds).toEqual(['exp']);
+      await scheduler.onNodeCompleted(gid, 'exp', ['results/join.zip'], 0);
+      const compLast = await scheduler.onNodeCompleted(gid, 'keepalive', ['k.txt'], 1);
+      expect(compLast.graphCompleted).toBe(true);
+      expect(compLast.graphStatus).toBe('completed');
+
+      // Retrying any node after graph is terminal returns graph_terminal
+      const terminalRetry = await scheduler.retryGraphNode!(gid, 'b');
+      expect(terminalRetry).toEqual({
+        applied: false,
+        reason: 'graph_terminal',
+        graphStatus: 'completed',
+      });
     });
   });
 

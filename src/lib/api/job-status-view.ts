@@ -4,7 +4,7 @@ import { graphScheduler, type GraphExecutionState } from '@/lib/queue/graph';
 import { normalizeNodeCompletionEngine } from '@/lib/queue/graph/scheduler-types';
 import { graphProgress } from '@/lib/queue/graph/graph-progress';
 import { graphJobResult, graphJobWarnings } from '@/lib/queue/graph/graph-result';
-import { namedJobFields } from '@/lib/jobs/named-task-report';
+import { deriveNodeWaitingFields, namedJobFields } from '@/lib/jobs/named-task-report';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { publicJobFailedReason } from '@/lib/api/typed-failure-response';
 import { redactForOutput } from '@/lib/security/redact';
@@ -67,10 +67,12 @@ function formatGraphNodesStatus(graphState: GraphExecutionState | null | undefin
     Object.entries(graphState.nodes).map(([nid, ns]) => {
       const normalizedEngine = normalizeNodeCompletionEngine(ns);
       const warnings = publicConversionWarnings(ns.warnings);
+      const waitingFields = deriveNodeWaitingFields(graphState, nid);
       return [
         nid,
         {
           status: ns.status,
+          ...waitingFields,
           outputs: ns.outputs || [],
           error: maskedText(ns.error),
           ...(normalizedEngine ? engineTraceFields(normalizedEngine) : {}),

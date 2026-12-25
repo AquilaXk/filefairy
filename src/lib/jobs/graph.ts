@@ -64,6 +64,7 @@ export interface TaskNode {
   dependsOn?: string | string[];
   inline?: boolean;
   archiveMultipleFiles?: boolean;
+  ignoreError?: boolean;
   [key: string]: unknown;
 }
 
@@ -195,7 +196,7 @@ function uploadNodeFormat(storageKey: string | undefined, options: GraphValidati
  * a node without any operation keeps `op` undefined.
  */
 function normalizeNodeEntry(id: string, raw: Record<string, unknown>): TaskNode {
-  const { operation, input_format, depends_on, archive_multiple_files, ...rest } = raw;
+  const { operation, input_format, depends_on, archive_multiple_files, ignore_error, ...rest } = raw;
   let named: string | undefined;
   if (typeof raw.op === 'string') named = raw.op;
   else if (typeof operation === 'string') named = operation;
@@ -205,6 +206,7 @@ function normalizeNodeEntry(id: string, raw: Record<string, unknown>): TaskNode 
   ) as TaskNode['inputFormat'];
   const dependsOn = (raw.dependsOn ?? depends_on) as TaskNode['dependsOn'];
   const archiveMultipleFiles = (raw.archiveMultipleFiles ?? archive_multiple_files) as TaskNode['archiveMultipleFiles'];
+  const ignoreError = (raw.ignoreError ?? ignore_error) as TaskNode['ignoreError'];
   let input = raw.input as string | string[] | undefined;
   if (input === undefined && raw.inputs !== undefined) {
     if (Array.isArray(raw.inputs)) {
@@ -232,6 +234,7 @@ function normalizeNodeEntry(id: string, raw: Record<string, unknown>): TaskNode 
     ...(inputFormat !== undefined ? { inputFormat } : {}),
     ...(dependsOn !== undefined ? { dependsOn } : {}),
     ...(archiveMultipleFiles !== undefined ? { archiveMultipleFiles } : {}),
+    ...(ignoreError !== undefined ? { ignoreError } : {}),
     id,
     op: canonicalGraphOperation(named) ?? named,
   };
@@ -376,6 +379,13 @@ function commonNodeProblems(nodeId: string, node: TaskNode): GraphValidationErro
     errors.push({
       path: `nodes.${nodeId}.archiveMultipleFiles`,
       message: `Node "${nodeId}" archiveMultipleFiles must be a boolean.`,
+      code: 'INVALID_NODE_OPTIONS',
+    });
+  }
+  if (node.ignoreError !== undefined && typeof node.ignoreError !== 'boolean') {
+    errors.push({
+      path: `nodes.${nodeId}.ignoreError`,
+      message: `Node "${nodeId}" ignoreError must be a boolean.`,
       code: 'INVALID_NODE_OPTIONS',
     });
   }

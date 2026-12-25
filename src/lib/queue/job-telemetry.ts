@@ -38,13 +38,19 @@ export interface JobTelemetryWakeup {
   unsubscribe(): void;
 }
 
+export interface GraphEventSubscriber {
+  subscribeToGraphEvents?(graphId: string, cb: (event: { graphId: string; status: string }) => void): () => void;
+}
+
 /**
- * Wakes a waiter on the terminal telemetry events of `jobId`. Subscribe before reading the job state, so a terminal
- * event emitted while that read is in flight still wakes the next wait.
+ * Wakes a waiter on the terminal telemetry events of `jobId` (and optionally graph terminal events).
+ * Subscribe before reading the job state, so a terminal event emitted while that read is in flight
+ * still wakes the next wait.
  */
 export function createJobTelemetryWakeup<T = unknown, R = unknown>(
   queue: IQueueEngine<T, R>,
-  jobId: string
+  jobId: string,
+  graphEvents?: GraphEventSubscriber
 ): JobTelemetryWakeup {
   let pendingWake = false;
   let wake: (() => void) | null = null;
@@ -57,9 +63,22 @@ export function createJobTelemetryWakeup<T = unknown, R = unknown>(
     }
     pendingWake = true;
   };
-  const unsubscribe = subscribeToJobTelemetry(queue, jobId, (event) => {
+  const unsubscribeQueue = subscribeToJobTelemetry(queue, jobId, (event) => {
     if (TERMINAL_TELEMETRY_EVENTS.has(event.event)) notify();
   });
+  const unsubscribeGraph =
+    typeof graphEvents?.subscribeToGraphEvents === 'function'
+      ? graphEvents.subscribeToGraphEvents(jobId, () => {
+          notify();
+        })
+      : undefined;
+  let unsubscribed = false;
+  const unsubscribe = (): void => {
+    if (unsubscribed) return;
+    unsubscribed = true;
+    unsubscribeQueue();
+    unsubscribeGraph?.();
+  };
   const waitForChange = (ms: number, signal: AbortSignal): Promise<void> => {
     if (signal.aborted) return Promise.resolve();
     if (pendingWake) {

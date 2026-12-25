@@ -8,6 +8,7 @@ import { automationPaths } from './paths/automation';
 import { billingPaths } from './paths/billing';
 import { conversionPaths } from './paths/conversion';
 import { internalPaths } from './paths/internal';
+import { jobNodePaths } from './paths/jobs';
 import { keyPaths } from './paths/keys';
 import { storagePaths } from './paths/storage';
 import { signedUrlPaths } from './paths/signed-urls';
@@ -63,6 +64,7 @@ function createRawOpenApiDocument(origin: string) {
     security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }],
     paths: mergePaths(
       conversionPaths,
+      jobNodePaths,
       automationPaths,
       uploadPaths,
       storagePaths,

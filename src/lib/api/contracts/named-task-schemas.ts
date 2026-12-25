@@ -116,6 +116,10 @@ export const NamedTaskSchema = {
       type: 'boolean',
       description: '`export/url`: bundle multiple input files into a single ZIP archive before keeping or uploading.',
     },
+    ignore_error: {
+      type: 'boolean',
+      description: 'When true, a failure of this task does not fail the job: only tasks consuming its output via `input` are skipped, while `depends_on`-only dependents and sibling branches continue.',
+    },
   },
 } as const;
 
@@ -139,6 +143,16 @@ export const TaskReportSchema = {
       enum: ['waiting', 'active', 'completed', 'failed', 'cancelled'],
       description:
         '`waiting` until the tasks it reads have completed, then `active`, then `completed` or `failed`. A task that did not run because a task it reads failed is `failed` too, with the code `dependency_failed`; a task the job stopped (after a failure elsewhere, or a cancel) that reads no failed task is `cancelled`.',
+    },
+    waiting_reason: {
+      type: 'string',
+      enum: ['dependencies', 'queue'],
+      description: 'Derived wait reason while the task is waiting: `dependencies` while blocked on upstream tasks, or `queue` while ready for a worker slot.',
+    },
+    waiting_on: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Incomplete upstream task names blocking this task when `waiting_reason` is `dependencies`.',
     },
     input: { type: 'array', items: { type: 'string' }, description: 'The names of the tasks it reads.' },
     engine: EngineTraceProperties.engine,
@@ -193,6 +207,16 @@ export const GraphNodeReportSchema = {
       type: 'string',
       enum: ['pending', 'waiting', 'active', 'completed', 'failed', 'cancelled', 'skipped'],
       description: 'Current execution state of the graph node.',
+    },
+    waiting_reason: {
+      type: 'string',
+      enum: ['dependencies', 'queue'],
+      description: 'Derived wait reason: `dependencies` when `pending` on upstream nodes, or `queue` when `waiting` for a worker slot.',
+    },
+    waiting_on: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Incomplete predecessor node IDs blocking this node when `waiting_reason` is `dependencies`.',
     },
     outputs: {
       type: 'array',
