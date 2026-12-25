@@ -3,7 +3,7 @@ import type Redis from 'ioredis';
 import { MAX_STORAGE_CREDENTIALS_PER_ACCOUNT } from '../api/field-limits';
 import { ConfigurationError, readConfigVar } from '../config';
 import { currentEnv } from '../config/env-parse';
-import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole } from '../redis/client-factory';
 import { isClusterRedis, scanClusterSafe } from '../redis/cluster-ops';
 import { pipelineReplies } from '../redis/pipeline-replies';
 import { readyGatedRedis, whenReady } from '../redis/when-ready';
@@ -365,10 +365,10 @@ export class CredentialsVault {
   constructor(redisClient?: Redis) {
     if (redisClient) {
       this.redisClient = redisClient;
-    } else if (hasConfiguredRedis()) {
+    } else if (hasConfiguredRedisForRole('state')) {
       // Failures surface on the operation that needs Redis (as a CredentialsVaultPersistenceError).
       this.redisClient = readyGatedRedis(
-        createConfiguredRedisClient({ maxRetriesPerRequest: 1, enableOfflineQueue: false })
+        createConfiguredRedisClientForRole('state', { maxRetriesPerRequest: 1, enableOfflineQueue: false })
       );
     }
   }

@@ -97,6 +97,12 @@ x-app-environment: &app-environment
   # No `:?` inside the default: some Compose releases evaluate it even when REDIS_URL is set. deploy.sh refuses an env secret
   # with neither, and the Redis of the stack refuses to start without a password.
   REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD}@redis:6379}
+  # Optional dual-role Redis URLs: when unset, both state and queue workloads fall back to REDIS_URL.
+  REDIS_STATE_URL:
+  REDIS_QUEUE_URL:
+  # Optional deployment region identifier and versioned engine manifest root.
+  DEPLOYMENT_REGION:
+  ENGINE_VERSIONS_ROOT:
   # How long a stored result lives before and after it is downloaded, and the disk use (percent) above which results are deleted
   # early, where that stops, and above which new uploads are refused. No default here: the application's schema holds them.
   RESULT_UNDELIVERED_TTL_SECONDS:
@@ -139,6 +145,9 @@ x-worker: &worker
   stop_grace_period: 120s
   depends_on:
     redis:
+      condition: service_healthy
+      required: false
+    redis-queue:
       condition: service_healthy
       required: false
   volumes:
@@ -194,7 +203,7 @@ services:
         case "$$REDIS_MAXMEMORY" in '' | *[!0-9kmgtKMGTbB]*) echo "REDIS_MAXMEMORY is invalid" >&2; exit 1 ;; esac;
         { printf 'requirepass "'; printf '%s' "$$REDIS_PASSWORD" | sed 's/[\\"]/\\&/g'; printf '"\n'; } > /tmp/redis.conf;
         exec redis-server /tmp/redis.conf --maxmemory "$$REDIS_MAXMEMORY" --maxmemory-policy noeviction
-        --appendonly yes --appendfsync everysec --no-appendfsync-on-rewrite yes
+        --appendonly yes --appendfsync everysec --no-appendfsync-on-rewrite no
         --auto-aof-rewrite-percentage 100 --auto-aof-rewrite-min-size 16mb
         --save "" --protected-mode yes
     environment:
@@ -212,12 +221,62 @@ services:
       timeout: 5s
       retries: 5
 
+  # Optional volatile queue/coordination Redis under `--profile redis-queue`. Keeps durable control-plane state on `redis`
+  # isolated from bursty BullMQ queues, DAG scheduler state, TUS staging and idempotency keys. Runs with `noeviction`
+  # (required by BullMQ) and `--appendonly no --save ""` (excluded from off-host backups). Pair with
+  # `REDIS_QUEUE_URL=redis://:<password>@redis-queue:6379` (and e.g. `EASYCONVERT_WEB_MEMORY=5120m` within a 20 GiB budget).
+  redis-queue:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    container_name: easyconvert-redis-queue
+    profiles:
+      - redis-queue
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "999:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    oom_score_adj: 500
+    cpus: ${EASYCONVERT_REDIS_QUEUE_CPUS:-0.2}
+    cpu_shares: 512
+    mem_limit: ${EASYCONVERT_REDIS_QUEUE_MEMORY:-768m}
+    memswap_limit: ${EASYCONVERT_REDIS_QUEUE_MEMORY:-768m}
+    logging: *logging
+    networks:
+      - backend
+    command:
+      - sh
+      - -c
+      - >-
+        umask 077;
+        test -n "$$REDIS_PASSWORD" || { echo "REDIS_PASSWORD is empty: refusing to start Redis without a password" >&2; exit 1; };
+        case "$$REDIS_MAXMEMORY" in '' | *[!0-9kmgtKMGTbB]*) echo "REDIS_MAXMEMORY is invalid" >&2; exit 1 ;; esac;
+        { printf 'requirepass "'; printf '%s' "$$REDIS_PASSWORD" | sed 's/[\\"]/\\&/g'; printf '"\n'; } > /tmp/redis.conf;
+        exec redis-server /tmp/redis.conf --maxmemory "$$REDIS_MAXMEMORY" --maxmemory-policy noeviction
+        --appendonly no --save "" --protected-mode yes
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_MAXMEMORY: ${EASYCONVERT_REDIS_QUEUE_MAXMEMORY:-512mb}
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev,uid=999,gid=1000,mode=0700
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
   web:
     <<: *app
     image: ${EASYCONVERT_WEB_IMAGE:?set by the deploy job to the digest-pinned web image}
     container_name: easyconvert-web
     depends_on:
       redis:
+        condition: service_healthy
+        required: false
+      redis-queue:
         condition: service_healthy
         required: false
     ports:

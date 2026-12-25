@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import Redis from 'ioredis';
-import { createConfiguredRedisClient, hasConfiguredRedis, resolveRedisPort } from '../redis/client-factory';
+import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole, resolveRedisPort } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import { scanClusterSafe } from '../redis/cluster-ops';
 import { isEmailVerified } from './email-verified';
@@ -378,8 +378,8 @@ export class RedisUserStore {
         } else if (options.redisHost) {
           this.redisClient = readyGatedRedis(new Redis({ host: options.redisHost, port, ...failFast }));
           this.isConnectedToRedis = true;
-        } else if (hasConfiguredRedis()) {
-          this.redisClient = readyGatedRedis(createConfiguredRedisClient(failFast));
+        } else if (hasConfiguredRedisForRole('state')) {
+          this.redisClient = readyGatedRedis(createConfiguredRedisClientForRole('state', failFast));
           this.isConnectedToRedis = true;
         }
       } catch {

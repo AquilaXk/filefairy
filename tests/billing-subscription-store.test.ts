@@ -195,11 +195,211 @@ describe('the lock of a job', () => {
   });
 });
 
+describe('subscription reverse-index state invariants', () => {
+  it('invariant 1 & 2: replacing sub_1 with sub_2 cleans up sub_1 index and preserves bijection (in-memory / real Redis)', async () => {
+    const userId = await account();
+    expect(await subscriptionStore.apply(change(userId, { eventAt: NOW, subscription: { providerSubscriptionId: 'sub_inv_1' } }))).toBe('applied');
+    expect(await subscriptionStore.userOfSubscription('sub_inv_1')).toBe(userId);
+
+    expect(await subscriptionStore.apply(change(userId, { eventAt: NOW + 1000, subscription: { providerSubscriptionId: 'sub_inv_2', credits: 2500 } }))).toBe('applied');
+    expect((await subscriptionStore.findByUser(userId))?.providerSubscriptionId).toBe('sub_inv_2');
+    expect(await subscriptionStore.userOfSubscription('sub_inv_2')).toBe(userId);
+    expect(await subscriptionStore.userOfSubscription('sub_inv_1')).toBeNull();
+  });
+
+  it('invariant 4: replacing a subscription or forgetting a user never deletes a subindex owned by another user', async () => {
+    const userA = await account();
+    const userB = await account();
+    expect(await subscriptionStore.apply(change(userA, { eventAt: NOW, subscription: { providerSubscriptionId: 'sub_shared_1' } }))).toBe('applied');
+    // Reassign sub_shared_1 index to userB before userA moves to sub_next_A
+    expect(await subscriptionStore.apply(change(userB, { eventAt: NOW + 500, subscription: { providerSubscriptionId: 'sub_shared_1' } }))).toBe('applied');
+    expect(await subscriptionStore.userOfSubscription('sub_shared_1')).toBe(userB);
+
+    expect(await subscriptionStore.apply(change(userA, { eventAt: NOW + 1000, subscription: { providerSubscriptionId: 'sub_next_A' } }))).toBe('applied');
+    expect(await subscriptionStore.userOfSubscription('sub_shared_1')).toBe(userB);
+    expect(await subscriptionStore.userOfSubscription('sub_next_A')).toBe(userA);
+
+    // Same protection for forgetUser: if userB owns sub_next_A, forgetting userA must not delete userB's subindex
+    expect(await subscriptionStore.apply(change(userB, { eventAt: NOW + 1500, subscription: { providerSubscriptionId: 'sub_next_A' } }))).toBe('applied');
+    await subscriptionStore.forgetUser(userA);
+    expect(await subscriptionStore.findByUser(userA)).toBeNull();
+    expect(await subscriptionStore.userOfSubscription('sub_next_A')).toBe(userB);
+  });
+
+  it('invariant 2, 3, 4 & 5 (Redis atomic Lua CAS contract): single atomic commit, concurrent sub_1->sub_2->sub_3 retry without consuming eventId, ownership guard, and atomic forgetUser retry', async () => {
+    const originalClient = redisUserStore.getRedisClient();
+    const prefix = redisUserStore.getKeyPrefix();
+    const kv = new Map<string, string>();
+    const userA = 'usr_atomic_A';
+    const userB = 'usr_atomic_B';
+    kv.set(`${prefix}${userA}`, JSON.stringify({ id: userA, tier: 'free', updatedAt: NOW }));
+    kv.set(`${prefix}${userB}`, JSON.stringify({ id: userB, tier: 'free', updatedAt: NOW }));
+
+    const evalCalls: Array<{ script: string; numKeys: number; keys: string[]; argv: string[] }> = [];
+    let onBeforeEval: ((callIndex: number) => void) | undefined;
+
+    // Stateful Lua contract harness executing the exact key/argv protocol of APPLY_LUA and FORGET_USER_SUB_LUA.
+    const fakeRedis = {
+      get: vi.fn(async (key: string) => kv.get(key) ?? null),
+      del: vi.fn(async () => {
+        throw new Error('forgetUser must use FORGET_USER_SUB_LUA, not raw DEL');
+      }),
+      eval: vi.fn(async (script: string, numKeys: number, ...rest: string[]) => {
+        const keys = rest.slice(0, numKeys);
+        const argv = rest.slice(numKeys);
+        const callIndex = evalCalls.length;
+        evalCalls.push({ script, numKeys, keys, argv });
+        onBeforeEval?.(callIndex);
+
+        if (script.includes('need_old_subindex')) {
+          expect(script).toContain("redis.call('DEL', KEYS[5])");
+          const [eventKey, subKey, userKey, newSubIndexKey, oldSubIndexKey] = keys;
+          const [, subJson, eventAtStr, newSubId, holdsPlan, tier, tierUntilStr, userId, nowStr, , , expectedOldSubId] = argv;
+          const rawUser = kv.get(userKey);
+          if (!rawUser) return 'unknown_user';
+          const user = JSON.parse(rawUser) as Record<string, unknown>;
+          if (user.erasingAt != null) return 'unknown_user';
+          if (kv.has(eventKey)) return 'duplicate';
+
+          const rawSub = kv.get(subKey);
+          let oldSubId: string | null = null;
+          let existing: Record<string, unknown> | null = null;
+          let existingAt = 0;
+          const incomingAt = Number(eventAtStr) || 0;
+          if (rawSub) {
+            existing = JSON.parse(rawSub) as Record<string, unknown>;
+            existingAt = Number(existing.eventAt) || 0;
+            if (existingAt <= incomingAt && existing.providerSubscriptionId !== newSubId && holdsPlan === '1') {
+              oldSubId = String(existing.providerSubscriptionId ?? '');
+              if (oldSubId && (oldSubId !== expectedOldSubId || !oldSubIndexKey)) {
+                // Must NOT consume eventKey before returning need_old_subindex
+                return ['need_old_subindex', oldSubId];
+              }
+            }
+          }
+          if (kv.has(eventKey)) return 'duplicate';
+          kv.set(eventKey, '1');
+          if (existing) {
+            if (existingAt > incomingAt) return 'stale';
+            if (existing.providerSubscriptionId !== newSubId && holdsPlan !== '1') return 'other_subscription';
+          }
+          kv.set(subKey, subJson);
+          kv.set(newSubIndexKey, userId);
+          if (oldSubId && oldSubIndexKey && kv.get(oldSubIndexKey) === userId) {
+            kv.delete(oldSubIndexKey);
+          }
+          user.tier = tier;
+          if (tierUntilStr === '') delete user.tierUntil;
+          else user.tierUntil = Number(tierUntilStr);
+          user.updatedAt = Number(nowStr);
+          kv.set(userKey, JSON.stringify(user));
+          return 'applied';
+        }
+
+        if (script.includes('need_subindex')) {
+          const [subKey, subIndexKey] = keys;
+          const [userId, expectedSubId] = argv;
+          const rawSub = kv.get(subKey);
+          if (!rawSub) return 'empty';
+          const existing = JSON.parse(rawSub) as { providerSubscriptionId?: string };
+          const currentSubId = existing.providerSubscriptionId ?? '';
+          if (currentSubId && (currentSubId !== expectedSubId || !subIndexKey)) {
+            return ['need_subindex', currentSubId];
+          }
+          kv.delete(subKey);
+          if (currentSubId && subIndexKey && kv.get(subIndexKey) === userId) {
+            kv.delete(subIndexKey);
+          }
+          return 'deleted';
+        }
+
+        throw new Error('Unexpected non-atomic Lua script invocation');
+      }),
+    };
+
+    const assertBijection = (userId: string, expectedSubId: string | null) => {
+      const raw = kv.get(`${prefix}billing:sub:${userId}`);
+      const subId = raw ? (JSON.parse(raw) as { providerSubscriptionId: string }).providerSubscriptionId : null;
+      expect(subId).toBe(expectedSubId);
+      const pointingToUser = [...kv.entries()]
+        .filter(([k, v]) => k.startsWith(`${prefix}billing:subindex:`) && v === userId)
+        .map(([k]) => k.slice(`${prefix}billing:subindex:`.length));
+      expect(pointingToUser).toEqual(expectedSubId ? [expectedSubId] : []);
+    };
+
+    redisUserStore.setRedisClient(fakeRedis as never);
+    try {
+      // Initial subscription sub_1 -> single EVAL with 4 keys
+      expect(await subscriptionStore.apply(change(userA, { eventId: 'evt_1', eventAt: NOW, subscription: { providerSubscriptionId: 'sub_1' } }))).toBe('applied');
+      expect(evalCalls).toHaveLength(1);
+      expect(evalCalls[0].numKeys).toBe(4);
+      assertBijection(userA, 'sub_1');
+
+      // Clean replacement sub_1 -> sub_2: single atomic EVAL with 5 keys (no second DELETE_SUBINDEX_IF_OWNED_LUA call)
+      expect(await subscriptionStore.apply(change(userA, { eventId: 'evt_2', eventAt: NOW + 1000, subscription: { providerSubscriptionId: 'sub_2' } }))).toBe('applied');
+      expect(evalCalls).toHaveLength(2);
+      expect(evalCalls[1].numKeys).toBe(5);
+      expect(evalCalls[1].keys[4]).toBe(`${prefix}billing:subindex:sub_1`);
+      expect(evalCalls[1].argv[11]).toBe('sub_1');
+      assertBijection(userA, 'sub_2');
+
+      // Invariant 3: Concurrent replacement between pre-read (sees sub_2) and APPLY_LUA (Redis moved to sub_2b) -> retry without consuming evt_3
+      const beforeRace = evalCalls.length;
+      onBeforeEval = (callIdx) => {
+        if (callIdx === beforeRace) {
+          kv.set(
+            `${prefix}billing:sub:${userA}`,
+            JSON.stringify({ provider: 'paddle', providerSubscriptionId: 'sub_2b', providerCustomerId: 'ctm_A', status: 'active', credits: 1000, userId: userA, eventAt: NOW + 1500, eventId: 'evt_2b' })
+          );
+          kv.delete(`${prefix}billing:subindex:sub_2`);
+          kv.set(`${prefix}billing:subindex:sub_2b`, userA);
+        }
+      };
+      expect(await subscriptionStore.apply(change(userA, { eventId: 'evt_3', eventAt: NOW + 2000, subscription: { providerSubscriptionId: 'sub_3' } }))).toBe('applied');
+      onBeforeEval = undefined;
+      expect(evalCalls.length - beforeRace).toBe(2);
+      expect(evalCalls[beforeRace].argv[11]).toBe('sub_2');
+      expect(evalCalls[beforeRace + 1].argv[11]).toBe('sub_2b');
+      expect(evalCalls[beforeRace + 1].keys[4]).toBe(`${prefix}billing:subindex:sub_2b`);
+      expect(kv.has(`${prefix}billing:event:evt_3`)).toBe(true);
+      assertBijection(userA, 'sub_3');
+
+      // Invariant 4: subindex[sub_3] now owned by userB -> replacing userA to sub_4 keeps userB's index intact
+      kv.set(`${prefix}billing:subindex:sub_3`, userB);
+      expect(await subscriptionStore.apply(change(userA, { eventId: 'evt_4', eventAt: NOW + 3000, subscription: { providerSubscriptionId: 'sub_4' } }))).toBe('applied');
+      expect(kv.get(`${prefix}billing:subindex:sub_3`)).toBe(userB);
+      assertBijection(userA, 'sub_4');
+
+      // Invariant 5: forgetUser races with concurrent apply (sub_4 -> sub_5 between pre-read and FORGET_USER_SUB_LUA) -> retries and leaves zero orphans
+      const beforeForget = evalCalls.length;
+      onBeforeEval = (callIdx) => {
+        if (callIdx === beforeForget) {
+          kv.set(
+            `${prefix}billing:sub:${userA}`,
+            JSON.stringify({ provider: 'paddle', providerSubscriptionId: 'sub_5', providerCustomerId: 'ctm_A', status: 'active', credits: 1000, userId: userA, eventAt: NOW + 4000, eventId: 'evt_5' })
+          );
+          kv.delete(`${prefix}billing:subindex:sub_4`);
+          kv.set(`${prefix}billing:subindex:sub_5`, userA);
+        }
+      };
+      await subscriptionStore.forgetUser(userA);
+      onBeforeEval = undefined;
+      expect(evalCalls.length - beforeForget).toBe(2);
+      expect(evalCalls[beforeForget + 1].keys[1]).toBe(`${prefix}billing:subindex:sub_5`);
+      assertBijection(userA, null);
+      expect(fakeRedis.del).not.toHaveBeenCalled();
+    } finally {
+      redisUserStore.setRedisClient(originalClient);
+    }
+  });
+});
+
 describe('a store that cannot answer', () => {
   it('refuses instead of answering from this process', async () => {
     const client = redisUserStore.getRedisClient();
     const down = () => vi.fn().mockRejectedValue(new Error('down'));
     const broken = { eval: down(), get: down(), del: down(), scan: down(), set: down() };
+    const evalOnlyBroken = { eval: down(), get: vi.fn().mockResolvedValue(null), del: down(), scan: down(), set: down() };
     const userId = await account();
     redisUserStore.setRedisClient(broken as never);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -208,7 +408,12 @@ describe('a store that cannot answer', () => {
       await expect(subscriptionStore.findByUser(userId)).rejects.toBeInstanceOf(AuthStoreUnavailableError);
       await expect(subscriptionStore.listRecords()).rejects.toBeInstanceOf(AuthStoreUnavailableError);
       await expect(subscriptionStore.acquireLock('reconcile', 1000)).rejects.toBeInstanceOf(AuthStoreUnavailableError);
-      expect(broken.eval).toHaveBeenCalledTimes(1);
+      expect(broken.get).toHaveBeenCalledTimes(2);
+
+      redisUserStore.setRedisClient(evalOnlyBroken as never);
+      await expect(subscriptionStore.apply(change(userId))).rejects.toBeInstanceOf(AuthStoreUnavailableError);
+      await expect(subscriptionStore.forgetUser(userId)).rejects.toBeInstanceOf(AuthStoreUnavailableError);
+      expect(evalOnlyBroken.eval).toHaveBeenCalledTimes(2);
     } finally {
       redisUserStore.setRedisClient(client);
       vi.restoreAllMocks();

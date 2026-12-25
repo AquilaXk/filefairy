@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import Redis from 'ioredis';
-import { hasConfiguredRedis, resolveRedisPort } from '../redis/client-factory';
+import { hasConfiguredRedisForRole, resolveRedisPort } from '../redis/client-factory';
 import { acquireSharedQueueRedis, type SharedQueueRedisHandle } from './shared-redis-hub';
 import { redactForOutput, redactText } from '../security/redact';
 import { maskFailure, maskServerText } from '../security/server-paths';
@@ -300,7 +300,7 @@ export class DistributedBullMQAdapter<T = unknown, R = unknown> extends EventEmi
       };
       if (connectionOpts?.url) initClient(() => new Redis(connectionOpts.url!, baseOpts));
       else if (connectionOpts?.host) initClient(() => new Redis({ host: connectionOpts.host, port, ...baseOpts }));
-      else if (hasConfiguredRedis()) {
+      else if (hasConfiguredRedisForRole('queue')) {
         try {
           const handle = acquireSharedQueueRedis();
           this.sharedRedisHandle = handle;
@@ -1482,7 +1482,7 @@ export function createQueueEngine<T = unknown, R = unknown>(
 ): IQueueEngine<T, R> {
   const shouldUseDistributed =
     options?.distributed ??
-    Boolean(hasConfiguredRedis() || options?.redis?.url || options?.redis?.host || options?.redis?.redisClient);
+    Boolean(hasConfiguredRedisForRole('queue') || options?.redis?.url || options?.redis?.host || options?.redis?.redisClient);
 
   if (shouldUseDistributed) {
     return new DistributedBullMQAdapter<T, R>(name, options?.redis);

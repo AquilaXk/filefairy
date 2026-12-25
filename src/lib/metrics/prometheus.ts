@@ -198,6 +198,11 @@ export class Gauge<TLabel extends string = never> implements MetricCollector {
     this.series.set(key, { labels, value: nextValue });
   }
 
+  remove(labels: LabelMap<TLabel>): void {
+    const { key } = canonicalizeLabels(this.labelNames, labels as Record<string, string>);
+    this.series.delete(key);
+  }
+
   reset(): void {
     this.series.clear();
   }

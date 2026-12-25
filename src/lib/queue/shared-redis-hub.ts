@@ -1,5 +1,5 @@
 import type Redis from 'ioredis';
-import { createConfiguredRedisClient } from '../redis/client-factory';
+import { createConfiguredRedisClientForRole } from '../redis/client-factory';
 
 export type QueueChannelMessageHandler = (message: string) => void;
 
@@ -25,7 +25,7 @@ export class SharedQueueRedisHub {
   constructor(createClient?: () => Redis) {
     this.createClient =
       createClient ??
-      (() => createConfiguredRedisClient({ lazyConnect: true, enableOfflineQueue: false, maxRetriesPerRequest: 1 }));
+      (() => createConfiguredRedisClientForRole('queue', { lazyConnect: true, enableOfflineQueue: false, maxRetriesPerRequest: 1 }));
   }
 
   acquire(): SharedQueueRedisHandle {

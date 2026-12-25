@@ -253,6 +253,51 @@ describe('the end of a graph, in this process', () => {
     }
   });
 
+  it('splits capture.website duration surcharge out of base credits in graphChargeNote', async () => {
+    const settled = vi.spyOn(redisKeyStore, 'settleQuota').mockResolvedValue({ success: true, difference: 0 });
+    const removed = vi.spyOn(storageProvider, 'deleteByPrefix').mockResolvedValue(undefined as never);
+    const now = Date.parse('2026-12-17T00:00:00.000Z');
+    vi.useFakeTimers({ toFake: ['Date'], now });
+    try {
+      const scheduler = new InMemoryGraphScheduler();
+      const graphId = `graph_capture_note_${Date.now()}`;
+      await scheduler.initGraph(
+        graphId,
+        sealGraph(graphId, {
+          failurePolicy: 'fail_fast',
+          nodes: {
+            shot: { op: 'capture.website', url: 'https://example.com', targetFormat: 'pdf' },
+          },
+        }),
+        {
+          ownerUserId: 'user_capture_note',
+          reservationId: 'res_capture_note',
+          sourceFormat: 'html',
+          targetFormat: 'pdf',
+        }
+      );
+
+      await scheduler.onNodeStarted(graphId, 'shot');
+      vi.setSystemTime(now + 125_000);
+      await scheduler.onNodeCompleted(graphId, 'shot', [`intermediate/${graphId}/shot/0/page.pdf`], 4);
+
+      expect(settled).toHaveBeenCalledWith('res_capture_note', 4, {
+        note: {
+          kind: 'graph',
+          from: 'html',
+          to: 'pdf',
+          base: 2,
+          surcharge: 2,
+          processingMs: 125_000,
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+      settled.mockRestore();
+      removed.mockRestore();
+    }
+  });
+
   it('cancels every node job of a failed graph, trying a cancel that failed again', async () => {
     const cancelled: string[] = [];
     const spies = allConversionQueues.map((queue) =>

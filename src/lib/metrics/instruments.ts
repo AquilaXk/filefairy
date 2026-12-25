@@ -8,6 +8,7 @@ import {
   OUTCOMES,
   QUEUE_DEPTH_STATES,
   QUEUE_NAMES,
+  REDIS_ROLES,
   REQUEST_ROUTES,
   SPAWN_FAILURE_REASONS,
   onList,
@@ -16,6 +17,7 @@ import {
   type BillingSource,
   type ClientErrorKind,
   type Family,
+  type MetricRedisRole,
   type Outcome,
   type QueueDepthState,
   type QueueName,
@@ -48,9 +50,11 @@ export interface Instruments {
   readonly billingEvents: Counter<'source' | 'result'>;
   readonly authMailBudgetEvents: Counter<'level'>;
   readonly clientErrors: Counter<'kind'>;
-  readonly redisUp: Gauge;
-  readonly redisUsedMemoryBytes: Gauge;
-  readonly redisMaxmemoryBytes: Gauge;
+  readonly redisUp: Gauge<'role'>;
+  readonly redisUsedMemoryBytes: Gauge<'role'>;
+  readonly redisMaxmemoryBytes: Gauge<'role'>;
+  readonly redisAofLastWriteOk: Gauge<'role'>;
+  readonly redisAofLastBgrewriteOk: Gauge<'role'>;
 }
 
 function createInstruments(): Instruments {
@@ -133,17 +137,32 @@ function createInstruments(): Instruments {
     }),
     redisUp: new Gauge({
       name: 'easyconvert_redis_up',
-      help: 'Whether the process answered PING from the configured Redis when scraped (1) or not (0).',
+      help: 'Whether the process answered PING from the configured Redis for each role when scraped (1) or not (0).',
+      labelNames: ['role'] as const,
       registers: [registry],
     }),
     redisUsedMemoryBytes: new Gauge({
       name: 'easyconvert_redis_used_memory_bytes',
-      help: 'used_memory of the configured Redis in bytes when scraped.',
+      help: 'used_memory of the configured Redis in bytes for each role when scraped.',
+      labelNames: ['role'] as const,
       registers: [registry],
     }),
     redisMaxmemoryBytes: new Gauge({
       name: 'easyconvert_redis_maxmemory_bytes',
-      help: 'maxmemory of the configured Redis in bytes when scraped; 0 means unlimited.',
+      help: 'maxmemory of the configured Redis in bytes for each role when scraped; 0 means unlimited.',
+      labelNames: ['role'] as const,
+      registers: [registry],
+    }),
+    redisAofLastWriteOk: new Gauge({
+      name: 'easyconvert_redis_aof_last_write_ok',
+      help: 'Whether Redis reported aof_last_write_status:ok when AOF is enabled for each role (1) or err (0).',
+      labelNames: ['role'] as const,
+      registers: [registry],
+    }),
+    redisAofLastBgrewriteOk: new Gauge({
+      name: 'easyconvert_redis_aof_last_bgrewrite_ok',
+      help: 'Whether Redis reported aof_last_bgrewrite_status:ok when AOF is enabled for each role (1) or err (0).',
+      labelNames: ['role'] as const,
       registers: [registry],
     }),
   };
@@ -207,17 +226,52 @@ export function observeClientError(kind: string): void {
   } catch {}
 }
 
-/** Records the Redis reachability and memory reading of a scrape; a failed reading drops the memory gauges so no old value stays. */
-export function setRedisHealth(up: boolean, usedMemoryBytes = 0, maxmemoryBytes = 0): void {
-  const { redisUp, redisUsedMemoryBytes, redisMaxmemoryBytes } = instruments();
-  redisUp.set(up ? 1 : 0);
+export interface RedisHealthOptions {
+  readonly role?: MetricRedisRole;
+  readonly aofLastWriteOk?: boolean;
+  readonly aofLastBgrewriteOk?: boolean;
+}
+
+/** Records the Redis reachability, memory, and AOF status reading of a scrape for `role`; a failed reading drops the detail gauges so no old value stays. */
+export function setRedisHealth(
+  up: boolean,
+  usedMemoryBytes = 0,
+  maxmemoryBytes = 0,
+  options: RedisHealthOptions = {}
+): void {
+  const { redisUp, redisUsedMemoryBytes, redisMaxmemoryBytes, redisAofLastWriteOk, redisAofLastBgrewriteOk } = instruments();
+  const role = onList(REDIS_ROLES, options.role, 'state');
+  redisUp.set({ role }, up ? 1 : 0);
   if (!up) {
-    redisUsedMemoryBytes.reset();
-    redisMaxmemoryBytes.reset();
+    redisUsedMemoryBytes.remove({ role });
+    redisMaxmemoryBytes.remove({ role });
+    redisAofLastWriteOk.remove({ role });
+    redisAofLastBgrewriteOk.remove({ role });
     return;
   }
-  redisUsedMemoryBytes.set(Math.max(0, Number.isFinite(usedMemoryBytes) ? usedMemoryBytes : 0));
-  redisMaxmemoryBytes.set(Math.max(0, Number.isFinite(maxmemoryBytes) ? maxmemoryBytes : 0));
+  redisUsedMemoryBytes.set({ role }, Math.max(0, Number.isFinite(usedMemoryBytes) ? usedMemoryBytes : 0));
+  redisMaxmemoryBytes.set({ role }, Math.max(0, Number.isFinite(maxmemoryBytes) ? maxmemoryBytes : 0));
+  if (options.aofLastWriteOk === undefined) {
+    redisAofLastWriteOk.remove({ role });
+  } else {
+    redisAofLastWriteOk.set({ role }, options.aofLastWriteOk ? 1 : 0);
+  }
+  if (options.aofLastBgrewriteOk === undefined) {
+    redisAofLastBgrewriteOk.remove({ role });
+  } else {
+    redisAofLastBgrewriteOk.set({ role }, options.aofLastBgrewriteOk ? 1 : 0);
+  }
+}
+
+/** Removes all Redis health series for `role` (used when dual-role Redis is not active so no stale `queue` series lingers). */
+export function clearRedisRoleHealth(role: MetricRedisRole): void {
+  const { redisUp, redisUsedMemoryBytes, redisMaxmemoryBytes, redisAofLastWriteOk, redisAofLastBgrewriteOk } = instruments();
+  const resolved = onList(REDIS_ROLES, role, 'state');
+  redisUp.remove({ role: resolved });
+  redisUsedMemoryBytes.remove({ role: resolved });
+  redisMaxmemoryBytes.remove({ role: resolved });
+  redisAofLastWriteOk.remove({ role: resolved });
+  redisAofLastBgrewriteOk.remove({ role: resolved });
 }
 
 /** Sets the gauges of one queue from a reading. */

@@ -755,6 +755,13 @@ const SCHEMA_ENTRIES = [
     roles: WEB,
   },
   stringVar(
+    'DEPLOYMENT_REGION',
+    'network',
+    'Optional region identifier for this deployment (for example `us-east-1` or `eu-frankfurt-1`). Exposed via `X-FileFairy-Region` and checked fail-closed when callers declare a target region.',
+    64,
+    BOTH
+  ),
+  stringVar(
     'NEXT_PUBLIC_RELEASE_SHA',
     'runtime',
     'Commit the build was made from, which a crash report of a page names (docs/policy-decisions.md, entry 384). Next.js writes it into the scripts of the page when it builds, so it is set at build time (the `RELEASE_SHA` build argument of `Dockerfile.web`); a value set on the running server changes nothing. Without it a report names no release.',
@@ -1061,7 +1068,27 @@ const SCHEMA_ENTRIES = [
     name: 'REDIS_URL',
     area: 'queue',
     description:
-      'Redis connection URL (`redis://` or `rediss://`, may carry a password). With neither REDIS_URL nor REDIS_HOST set, the queue and stores run in memory (development only).',
+      'Redis connection URL (`redis://` or `rediss://`, may carry a password). With neither REDIS_URL, REDIS_STATE_URL, REDIS_QUEUE_URL nor REDIS_HOST set, the queue and stores run in memory (development only).',
+    kind: { type: 'url', schemes: REDIS_SCHEMES },
+    requiredInProduction: false,
+    secret: true,
+    roles: BOTH,
+  },
+  {
+    name: 'REDIS_STATE_URL',
+    area: 'queue',
+    description:
+      'Optional Redis connection URL (`redis://` or `rediss://`) dedicated to persistent control-plane state (users, subscriptions, API keys, credit ledger, credentials vault, webhooks, presets, signed URLs, watched sources, retention ledger). Falls back to REDIS_URL when unset.',
+    kind: { type: 'url', schemes: REDIS_SCHEMES },
+    requiredInProduction: false,
+    secret: true,
+    roles: BOTH,
+  },
+  {
+    name: 'REDIS_QUEUE_URL',
+    area: 'queue',
+    description:
+      'Optional Redis connection URL (`redis://` or `rediss://`) dedicated to volatile queue and coordination workloads (BullMQ queues, DAG graph scheduler, idempotency locks, TUS upload sessions and staging). Falls back to REDIS_URL when unset.',
     kind: { type: 'url', schemes: REDIS_SCHEMES },
     requiredInProduction: false,
     secret: true,
@@ -1332,6 +1359,11 @@ const SCHEMA_ENTRIES = [
   toolPath('QPDF_PATH', 'Path of the `qpdf` executable that encrypts PDF output.', BOTH),
   toolPath('FC_LIST_PATH', 'Path of the fontconfig `fc-list` executable.', BOTH),
   toolResourcePath('JAVA_HOME', 'Java installation handed to LibreOffice for PDF/A export.', BOTH),
+  toolResourcePath(
+    'ENGINE_VERSIONS_ROOT',
+    'Optional directory holding versioned engine manifests or pinned tool shims for deployment inspection; unused when unset.',
+    BOTH
+  ),
 ] as const satisfies readonly VariableSpec[];
 
 /** The schema as data, for the loader and the documentation generator. */

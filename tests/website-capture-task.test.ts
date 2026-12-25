@@ -90,9 +90,9 @@ describe('the capture task in the graph engine', () => {
   it('takes no input, counts as one conversion, runs on the memory class, and is spelled capture/website by a named task', () => {
     expect(NAMED_TASK_OPERATIONS).toContain('capture/website');
     expect(publicOperationName('capture.website')).toBe('capture/website');
-    expect(graphNodeCharge('capture.website', { outputs: 1, optimizations: [] })).toBe(1);
+    expect(graphNodeCharge('capture.website', { outputs: 1, optimizations: [] })).toBe(2);
     expect(graphNodeCharge('capture.website', { outputs: 0, optimizations: [] })).toBe(0);
-    expect(graphReservationUnits({ shot: { op: 'capture.website' }, out: { op: 'export.internal', input: 'shot' } })).toBe(1);
+    expect(graphReservationUnits({ shot: { op: 'capture.website' }, out: { op: 'export.internal', input: 'shot' } })).toBe(2);
     expect(resolveNodeResourceClass({ op: 'capture.website', targetFormat: 'png' })).toBe('memory');
   });
 
@@ -151,7 +151,7 @@ describe.skipIf(skipUnless('a Python 3 interpreter for the stand-in driver', PYT
     expect(file.filename).toBe('news.example-today.pdf');
     const stored = s3Storage.getObject(decodeURIComponent(file.downloadUrl.slice('/api/storage/file/'.length)));
     expect(stored?.buffer.toString('latin1')).toBe('%PDF-1.7 captured https://news.example/today?token=s3cret');
-    await vi.waitFor(async () => expect(await who.usedToday()).toBe(1), WAIT);
+    await vi.waitFor(async () => expect(await who.usedToday()).toBe(2), WAIT);
   }, 40_000);
 
   it('accepts the capture node of a graph the same way, and refuses an address that cannot be captured before a unit is reserved', async () => {

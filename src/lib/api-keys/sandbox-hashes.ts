@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type Redis from 'ioredis';
 import { AuthStoreUnavailableError, failClosed } from '../auth/store-unavailable';
-import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import type { IStorageBackend } from '../storage/types';
 import { EXPORT_OPERATIONS, IMPORT_OPERATIONS, type GraphOperation } from '../jobs/graph-operations';
@@ -112,8 +112,8 @@ export class SandboxHashStore {
     this.isolated = Boolean(options.isolated);
     if (options.redisClient) {
       this.redisClient = readyGatedRedis(options.redisClient);
-    } else if (!this.isolated && hasConfiguredRedis()) {
-      const client = createConfiguredRedisClient({
+    } else if (!this.isolated && hasConfiguredRedisForRole('state')) {
+      const client = createConfiguredRedisClientForRole('state', {
         lazyConnect: false,
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,

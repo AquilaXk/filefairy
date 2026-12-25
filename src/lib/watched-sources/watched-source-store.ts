@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type Redis from 'ioredis';
 import { redisKeyStore } from '../api-keys/redis-key-store';
 import { encryptWebhookSecret } from '../api-keys/webhook-secret-store';
-import { createConfiguredRedisClient, hasConfiguredRedis } from '../redis/client-factory';
+import { createConfiguredRedisClientForRole, hasConfiguredRedisForRole } from '../redis/client-factory';
 import { readyGatedRedis } from '../redis/when-ready';
 import {
   MAX_CONSECUTIVE_FAILURES,
@@ -217,9 +217,9 @@ export class WatchedSourceStore {
     if (this.redisOverride !== undefined) return this.redisOverride;
     const shared = redisKeyStore.getRedisClient();
     if (shared) return shared;
-    if (hasConfiguredRedis()) {
+    if (hasConfiguredRedisForRole('state')) {
       this.configuredRedis ??= readyGatedRedis(
-        createConfiguredRedisClient({ maxRetriesPerRequest: 1, enableOfflineQueue: false })
+        createConfiguredRedisClientForRole('state', { maxRetriesPerRequest: 1, enableOfflineQueue: false })
       );
       return this.configuredRedis;
     }

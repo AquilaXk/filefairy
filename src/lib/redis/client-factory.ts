@@ -10,6 +10,7 @@ import { readConfigVar } from '../config';
  */
 
 export type RedisTopologyMode = 'standalone' | 'sentinel' | 'cluster';
+export type RedisRole = 'state' | 'queue';
 
 export interface HostPortEndpoint {
   host: string;
@@ -50,10 +51,39 @@ export function resolveRedisMode(env: Env = process.env): RedisTopologyMode {
   throw new Error(`Unsupported REDIS_MODE "${raw}"; expected standalone, sentinel, or cluster.`);
 }
 
+export function resolveRedisUrlForRole(role: RedisRole, env: Env = process.env): string | undefined {
+  const roleSpecific = role === 'state' ? env.REDIS_STATE_URL?.trim() : env.REDIS_QUEUE_URL?.trim();
+  return roleSpecific || env.REDIS_URL?.trim() || undefined;
+}
+
+export function hasConfiguredRedisForRole(role: RedisRole, env: Env = process.env): boolean {
+  const mode = resolveRedisMode(env);
+  if (mode === 'sentinel' || mode === 'cluster') return true;
+  return Boolean(resolveRedisUrlForRole(role, env) || env.REDIS_HOST?.trim());
+}
+
 export function hasConfiguredRedis(env: Env = process.env): boolean {
   const mode = resolveRedisMode(env);
   if (mode === 'sentinel' || mode === 'cluster') return true;
-  return Boolean(env.REDIS_URL?.trim() || env.REDIS_HOST?.trim());
+  return Boolean(
+    env.REDIS_STATE_URL?.trim() ||
+      env.REDIS_QUEUE_URL?.trim() ||
+      env.REDIS_URL?.trim() ||
+      env.REDIS_HOST?.trim()
+  );
+}
+
+/**
+ * Returns true when `state` and `queue` resolve to distinct standalone endpoints (for example
+ * `REDIS_STATE_URL` and `REDIS_QUEUE_URL` differ, or one is set alongside a different `REDIS_URL`/`REDIS_HOST`).
+ */
+export function hasDistinctRedisRoles(env: Env = process.env): boolean {
+  const mode = resolveRedisMode(env);
+  if (mode !== 'standalone') return false;
+  const stateUrl = resolveRedisUrlForRole('state', env);
+  const queueUrl = resolveRedisUrlForRole('queue', env);
+  if (stateUrl && queueUrl) return stateUrl !== queueUrl;
+  return Boolean((stateUrl || queueUrl) && env.REDIS_HOST?.trim());
 }
 
 function createSentinelRedisClient(
@@ -115,7 +145,11 @@ export function resolveRedisPort(env: Env = process.env): number {
   return readConfigVar('REDIS_PORT', env) ?? 6379;
 }
 
-export function createConfiguredRedisClient(baseOptions: RedisOptions = {}, env: Env = process.env): Redis {
+function createRedisClientWithUrl(
+  url: string | undefined,
+  baseOptions: RedisOptions,
+  env: Env
+): Redis {
   const mode = resolveRedisMode(env);
   const password = env.REDIS_PASSWORD?.trim() || undefined;
   const tlsEnabled = readConfigVar('REDIS_TLS', env) ?? false;
@@ -123,7 +157,6 @@ export function createConfiguredRedisClient(baseOptions: RedisOptions = {}, env:
   if (mode === 'sentinel') return createSentinelRedisClient(baseOptions, env, password, tlsEnabled);
   if (mode === 'cluster') return createClusterRedisClient(baseOptions, env, password, tlsEnabled);
 
-  const url = env.REDIS_URL?.trim();
   if (url) {
     return new Redis(url, baseOptions);
   }
@@ -137,4 +170,16 @@ export function createConfiguredRedisClient(baseOptions: RedisOptions = {}, env:
     ...(password !== undefined ? { password } : {}),
     ...(tlsEnabled ? { tls: {} } : {}),
   });
+}
+
+export function createConfiguredRedisClientForRole(
+  role: RedisRole,
+  baseOptions: RedisOptions = {},
+  env: Env = process.env
+): Redis {
+  return createRedisClientWithUrl(resolveRedisUrlForRole(role, env), baseOptions, env);
+}
+
+export function createConfiguredRedisClient(baseOptions: RedisOptions = {}, env: Env = process.env): Redis {
+  return createRedisClientWithUrl(env.REDIS_URL?.trim(), baseOptions, env);
 }

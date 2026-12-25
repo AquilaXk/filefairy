@@ -1,7 +1,7 @@
 import { redisKeyStore } from '../../api-keys/redis-key-store';
 import type { ChargeNote } from '../../api-keys/types';
 import { minuteSurcharge } from '../../billing/credits';
-import { EXPORT_OPERATIONS, SOURCE_OPERATIONS, STORAGE_IMPORT_OPERATIONS } from '../../jobs/graph-operations';
+import { STORAGE_IMPORT_OPERATIONS, isSurchargeEligibleOperation } from '../../jobs/graph-operations';
 import {
   buildGraphWebhookRecord,
   drainMemoryWebhookOutbox,
@@ -115,7 +115,7 @@ function graphChargeNote(state: GraphExecutionState | undefined, units: number):
     if (node.status !== 'completed' || node.startedAt === undefined || node.finishedAt === undefined || node.finishedAt <= node.startedAt) continue;
     const durationMs = node.finishedAt - node.startedAt;
     processingMs += durationMs;
-    if (node.outputs.length > 0 && !SOURCE_OPERATIONS.has(node.op) && !EXPORT_OPERATIONS.has(node.op)) surcharge += minuteSurcharge(durationMs);
+    if (node.outputs.length > 0 && isSurchargeEligibleOperation(node.op)) surcharge += minuteSurcharge(durationMs);
   }
   const chargedSurcharge = Math.min(surcharge, units);
   const from = graphSourceFormat(state);

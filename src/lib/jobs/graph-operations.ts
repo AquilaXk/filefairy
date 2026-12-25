@@ -119,56 +119,72 @@ export function isGraphOperation(value: string): value is GraphOperation {
  * first input, an archive made or unpacked) charges `once`. `free` never charges, since the node only moves files in or
  * out. A node that produced nothing charges nothing.
  */
-type ChargeRule = 'per-output' | 'per-gained-output' | 'once' | 'free';
+export type ChargeRule = 'per-output' | 'per-gained-output' | 'once' | 'free';
 
-const CHARGE_RULES: Readonly<Record<GraphOperation, ChargeRule>> = {
-  'import.upload': 'free',
-  'import.url': 'free',
-  'import.base64': 'free',
-  'import.raw': 'free',
-  'import.s3': 'free',
-  'import.gcs': 'free',
-  'import.azure-blob': 'free',
-  'import.sftp': 'free',
-  'import.webdav': 'free',
-  'import.swift': 'free',
-  convert: 'per-output',
-  ocr: 'per-output',
-  optimize: 'per-gained-output',
-  thumbnail: 'per-output',
-  'media.package': 'per-output',
-  watermark: 'per-output',
-  'pdf.watermark': 'per-output',
-  'pdf.protect': 'per-output',
-  'pdf.unlock': 'per-output',
-  'pdf.split-pages': 'per-output',
-  'pdf.extract-pages': 'per-output',
-  'pdf.delete-pages': 'per-output',
-  'pdf.reorder-pages': 'per-output',
-  'pdf.rotate-pages': 'per-output',
-  'pdf.sign': 'per-output',
-  'pdf.redact': 'per-output',
-  merge: 'once',
-  metadata: 'once',
-  'metadata.write': 'per-output',
-  'capture.website': 'once',
-  'archive.create': 'once',
-  'archive.extract': 'once',
-  'export.url': 'free',
-  'export.s3': 'free',
-  'export.gcs': 'free',
-  'export.azure-blob': 'free',
-  'export.sftp': 'free',
-  'export.webdav': 'free',
-  'export.swift': 'free',
-  'export.internal': 'free',
+export interface ChargeSpec {
+  readonly rule: ChargeRule;
+  readonly baseWeight: number;
+  readonly surchargeEligible: boolean;
+}
+
+const CHARGE_RULES: Readonly<Record<GraphOperation, ChargeSpec>> = {
+  'import.upload': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'import.url': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'import.base64': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'import.raw': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'import.s3': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'import.gcs': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'import.azure-blob': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'import.sftp': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'import.webdav': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'import.swift': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  convert: { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  ocr: { rule: 'per-output', baseWeight: 2, surchargeEligible: true },
+  optimize: { rule: 'per-gained-output', baseWeight: 1, surchargeEligible: true },
+  thumbnail: { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'media.package': { rule: 'per-output', baseWeight: 4, surchargeEligible: true },
+  watermark: { rule: 'per-output', baseWeight: 2, surchargeEligible: true },
+  'pdf.watermark': { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'pdf.protect': { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'pdf.unlock': { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'pdf.split-pages': { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'pdf.extract-pages': { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'pdf.delete-pages': { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'pdf.reorder-pages': { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'pdf.rotate-pages': { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'pdf.sign': { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'pdf.redact': { rule: 'per-output', baseWeight: 2, surchargeEligible: true },
+  merge: { rule: 'once', baseWeight: 1, surchargeEligible: true },
+  metadata: { rule: 'once', baseWeight: 1, surchargeEligible: true },
+  'metadata.write': { rule: 'per-output', baseWeight: 1, surchargeEligible: true },
+  'capture.website': { rule: 'once', baseWeight: 2, surchargeEligible: true },
+  'archive.create': { rule: 'once', baseWeight: 1, surchargeEligible: true },
+  'archive.extract': { rule: 'once', baseWeight: 1, surchargeEligible: true },
+  'export.url': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'export.s3': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'export.gcs': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'export.azure-blob': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'export.sftp': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'export.webdav': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'export.swift': { rule: 'free', baseWeight: 0, surchargeEligible: false },
+  'export.internal': { rule: 'free', baseWeight: 0, surchargeEligible: false },
 };
 
-function chargeRuleOf(op: string | undefined): ChargeRule {
+export function chargeSpecOf(op: string | undefined): ChargeSpec {
   if (op === undefined || !isGraphOperation(op)) {
     throw new TypeError(`Graph operation "${op}" has no charge rule.`);
   }
   return CHARGE_RULES[op];
+}
+
+/** Whether completed processing time for `op` is eligible for per-minute duration surcharges. */
+export function isSurchargeEligibleOperation(op: string | undefined): boolean {
+  return op !== undefined && isGraphOperation(op) && CHARGE_RULES[op].surchargeEligible;
+}
+
+/** Per-output (or flat `once`) base credit weight for `op`. */
+export function baseWeightOfOperation(op: string | undefined): number {
+  return chargeSpecOf(op).baseWeight;
 }
 
 /** What a node produced when it ended: its outputs, and for an optimize node whether each artifact was made smaller. */
@@ -179,30 +195,51 @@ export interface GraphNodeProduct {
 
 /**
  * What a node's charge is made of besides the number of outputs: the credits of the class of each input of a `convert` node, in input
- * order (a `convert` node makes one output of each input), and how long the node ran.
+ * order (a `convert` node makes one output of each input), and how long the node (or each file it processed) ran.
  */
 export interface GraphNodeCredits {
   inputClassCredits: readonly number[];
   processingMs: number;
+  perFileDurationsMs?: readonly number[];
 }
 
 /**
- * The credits a node of `op` charges once it completed with `product`: a node charged per output charges one credit for each output,
- * a `convert` node the credits of the class of each of its inputs, and a `convert` node that made outputs adds one credit for every
- * started minute it ran beyond the first (docs/policy-decisions.md, entry 285).
+ * The credits a node of `op` charges once it completed with `product`: a `convert` node charges the class cost of each input,
+ * other billable operations charge `baseWeight` according to their rule (`per-output`, `per-gained-output`, or `once`), and
+ * `minuteSurcharge` is added only when `baseCharge > 0 && spec.surchargeEligible` so free imports/exports, zero-output nodes,
+ * and zero-gain `optimize` runs never incur duration surcharges.
  */
-export function graphNodeCharge(op: string | undefined, product: GraphNodeProduct, credits: GraphNodeCredits = { inputClassCredits: [], processingMs: 0 }): number {
-  switch (chargeRuleOf(op)) {
+export function graphNodeCharge(
+  op: string | undefined,
+  product: GraphNodeProduct,
+  credits: GraphNodeCredits = { inputClassCredits: [], processingMs: 0 }
+): number {
+  const spec = chargeSpecOf(op);
+  let baseCharge = 0;
+  switch (spec.rule) {
     case 'per-output':
-      if (op !== 'convert') return product.outputs;
-      return product.outputs > 0 ? credits.inputClassCredits.reduce((sum, each) => sum + each, 0) + minuteSurcharge(credits.processingMs) : 0;
+      if (op === 'convert') {
+        baseCharge = product.outputs > 0 ? credits.inputClassCredits.reduce((sum, each) => sum + each, 0) : 0;
+      } else {
+        baseCharge = product.outputs * spec.baseWeight;
+      }
+      break;
     case 'per-gained-output':
-      return product.optimizations.filter((o) => o.optimized).length;
+      baseCharge = product.optimizations.filter((o) => o.optimized).length * spec.baseWeight;
+      break;
     case 'once':
-      return product.outputs > 0 ? 1 : 0;
+      baseCharge = product.outputs > 0 ? spec.baseWeight : 0;
+      break;
     case 'free':
       return 0;
   }
+  if (baseCharge <= 0 || !spec.surchargeEligible) return baseCharge;
+  const durations =
+    credits.perFileDurationsMs && credits.perFileDurationsMs.length > 0
+      ? credits.perFileDurationsMs
+      : [credits.processingMs];
+  const surcharge = durations.reduce((sum, ms) => sum + minuteSurcharge(ms), 0);
+  return baseCharge + surcharge;
 }
 
 /** The inputs a node names. */
@@ -270,14 +307,14 @@ export function graphNodeReservedUnits(
   node: { op?: string; input?: string | string[]; targetFormat?: string; [key: string]: unknown },
   allNodes?: Readonly<Record<string, Record<string, unknown>>>
 ): number {
-  const rule = chargeRuleOf(node.op);
-  if (rule === 'per-output' || rule === 'per-gained-output') {
+  const spec = chargeSpecOf(node.op);
+  if (spec.rule === 'per-output' || spec.rule === 'per-gained-output') {
     if (node.op === 'convert' && allNodes) {
       return convertNodeReservedUnits(node, allNodes);
     }
-    return declaredInputCount(node.input);
+    return declaredInputCount(node.input) * spec.baseWeight;
   }
-  return rule === 'once' ? 1 : 0;
+  return spec.rule === 'once' ? spec.baseWeight : 0;
 }
 
 /**
@@ -285,7 +322,7 @@ export function graphNodeReservedUnits(
  * it charge more than it reserved.
  */
 export function isChargedPerOutput(op: string | undefined): boolean {
-  const rule = chargeRuleOf(op);
+  const { rule } = chargeSpecOf(op);
   return rule === 'per-output' || rule === 'per-gained-output';
 }
 

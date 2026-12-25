@@ -36,7 +36,7 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
   const group = doc.groups.find((entry) => entry.name === 'easyconvert');
   const rulesByName = new Map((group?.rules ?? []).map((rule) => [rule.alert, rule]));
 
-  it('defines the easyconvert rule group with the fourteen paging alerts', () => {
+  it('defines the easyconvert rule group with the fifteen paging alerts', () => {
     expect(group).toBeDefined();
     expect(group?.rules.map((rule) => rule.alert)).toEqual([
       'EasyConvertErrorBudgetBurn',
@@ -51,6 +51,7 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
       'EasyConvertWebRestarts',
       'EasyConvertRedisDown',
       'EasyConvertRedisMemoryHigh',
+      'EasyConvertRedisAofError',
       'EasyConvertHostDiskHigh',
       'EasyConvertClientErrorSpike',
     ]);
@@ -223,12 +224,24 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
     expect(normalizePromql(memory?.expr ?? '')).toBe(
       normalizePromql(`
         (
-          max(easyconvert_redis_used_memory_bytes{job=~"easyconvert-web|easyconvert-worker"})
+          max by (role) (easyconvert_redis_used_memory_bytes{job=~"easyconvert-web|easyconvert-worker"})
           /
-          clamp_min(max(easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}), 1)
+          clamp_min(max by (role) (easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}), 1)
         ) > 0.85
         and
-        max(easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}) > 0
+        max by (role) (easyconvert_redis_maxmemory_bytes{job=~"easyconvert-web|easyconvert-worker"}) > 0
+      `)
+    );
+
+    const aof = rulesByName.get('EasyConvertRedisAofError');
+    expect(aof).toBeDefined();
+    expect(aof?.for).toBe('1m');
+    expect(aof?.annotations.runbook).toBe('docs/operations/alerts.md#alert-redis-aof-error');
+    expect(normalizePromql(aof?.expr ?? '')).toBe(
+      normalizePromql(`
+        min by (role) (easyconvert_redis_aof_last_write_ok{job=~"easyconvert-web|easyconvert-worker"}) == 0
+        or
+        min by (role) (easyconvert_redis_aof_last_bgrewrite_ok{job=~"easyconvert-web|easyconvert-worker"}) == 0
       `)
     );
   });
@@ -267,6 +280,8 @@ describe('deploy/oci/prometheus-alerts.yml and runbook links', () => {
       'easyconvert_http_requests_total',
       'easyconvert_jobs_total',
       'easyconvert_queue_oldest_waiting_age_seconds',
+      'easyconvert_redis_aof_last_bgrewrite_ok',
+      'easyconvert_redis_aof_last_write_ok',
       'easyconvert_redis_backup_last_run_success',
       'easyconvert_redis_backup_last_success_timestamp_seconds',
       'easyconvert_redis_maxmemory_bytes',
