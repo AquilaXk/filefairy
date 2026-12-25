@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
+import { getSanitizedEnvironment } from '../lib/security/process-sandbox';
 import { EngineUnavailableError, RawDecodeError } from '../lib/types';
 import { olderThanSource } from '../lib/workers/compiled-worker';
 
@@ -86,9 +87,10 @@ export function decodeRawInThread(
   } catch (err) {
     return Promise.reject(err);
   }
+  const env = getSanitizedEnvironment();
   const worker = entry.kind === 'compiled'
-    ? new Worker(entry.file, { workerData, transferList: [bytes.buffer], resourceLimits, execArgv: [] })
-    : new Worker(entry.bootstrap, { eval: true, workerData, transferList: [bytes.buffer], resourceLimits });
+    ? new Worker(entry.file, { workerData, transferList: [bytes.buffer], resourceLimits, execArgv: [], env })
+    : new Worker(entry.bootstrap, { eval: true, workerData, transferList: [bytes.buffer], resourceLimits, env });
 
   return new Promise<InProcessDecoded>((resolve, reject) => {
     let settled = false;

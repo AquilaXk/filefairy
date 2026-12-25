@@ -69,7 +69,7 @@ vi.mock('node:v8', async (importOriginal) => {
 });
 
 import { convertFile } from '../src/lib/conversions/index';
-import { runPdfTextJobInThread, shutdownPdfTextThreads } from '../src/lib/conversions/pdf-text-host';
+import { defaultPdfTextPoolLimit, runPdfTextJobInThread, shutdownPdfTextThreads } from '../src/lib/conversions/pdf-text-host';
 import type { PdfTextJob } from '../src/lib/conversions/pdf-text-types';
 import { inspectPdfPagesTextDensity } from '../src/lib/conversions/ocr';
 import { extractPdfTextLayerPages, PdfTextGeometryError } from '../src/lib/conversions/pdf-text-geometry';
@@ -222,10 +222,12 @@ describe('a job that ends before its thread replies', () => {
 
 describe('the jobs that wait for a thread', () => {
   it(`refuses a job past ${WAITING_JOBS_LIMIT} waiting with an unavailable engine, and keeps the others`, async () => {
+    const poolCap = defaultPdfTextPoolLimit();
+    const totalSubmitted = poolCap + WAITING_JOBS_LIMIT + 1;
     const jobs: Array<Promise<unknown>> = [];
-    for (let at = 0; at < WAITING_JOBS_LIMIT + 5; at++) jobs.push(failure(runPdfTextJobInThread(pdf(), { geometry: [1] })));
+    for (let at = 0; at < totalSubmitted; at++) jobs.push(failure(runPdfTextJobInThread(pdf(), { geometry: [1] })));
     const threads = fake.state.instances.length;
-    const refused = WAITING_JOBS_LIMIT + 5 - threads - WAITING_JOBS_LIMIT;
+    const refused = totalSubmitted - threads - WAITING_JOBS_LIMIT;
     const early = await Promise.race([Promise.all(jobs.slice(-refused)), new Promise((resolve) => setTimeout(() => resolve('pending'), THREAD_STARTED_TIMEOUT_MS))]);
     expect(early).not.toBe('pending');
     for (const err of early as unknown[]) {
@@ -253,8 +255,9 @@ describe('the jobs that wait for a thread', () => {
 
   it('removes a waiting job whose signal aborts, and never gives it a thread', async () => {
     const controller = new AbortController();
+    const poolCap = defaultPdfTextPoolLimit();
     const filler: Array<Promise<unknown>> = [];
-    for (let at = 0; at < 4; at++) filler.push(failure(runPdfTextJobInThread(pdf(), { geometry: [1] })));
+    for (let at = 0; at < poolCap; at++) filler.push(failure(runPdfTextJobInThread(pdf(), { geometry: [1] })));
     const threads = fake.state.instances.length;
     const waiting = failure(runPdfTextJobInThread(pdf(), { geometry: [1] }, controller.signal));
     const reason = new Error('the caller gave up');
@@ -263,7 +266,7 @@ describe('the jobs that wait for a thread', () => {
     // A thread that finishes now takes the next job, not the aborted one.
     fake.state.instances[0].emit('message', OK_REPLY);
     await vi.waitFor(() => expect(fake.state.instances[0].posted.length).toBeGreaterThanOrEqual(1));
-    expect(fake.state.instances.flatMap((instance) => instance.posted)).toHaveLength(Math.min(threads + (4 > threads ? 1 : 0), 5));
+    expect(fake.state.instances.flatMap((instance) => instance.posted)).toHaveLength(threads);
     shutdownPdfTextThreads();
     await Promise.all(filler);
   });
@@ -514,5 +517,29 @@ describe('replacing a thread that has read many documents', () => {
     shutdownPdfTextThreads();
     expect(replacement.terminated).toBe(true);
     expect(old.terminated).toBe(true);
+  });
+
+  it('scrubs secret environment variables from spawned PDF text worker threads while preserving runtime vars', async () => {
+    vi.stubEnv('JOB_SECRET_KEK', 'test-job-kek-placeholder');
+    vi.stubEnv('WEBHOOK_SECRET_KEK', 'test-webhook-kek-placeholder');
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:6379/0');
+    vi.stubEnv('STORAGE_SIGNING_SECRET', 'test-storage-signing-placeholder');
+    try {
+      const pending = runPdfTextJobInThread(pdf(), textJob);
+      const thread = await startedThread();
+      const [, options] = fake.state.calls[0] as [string, { env?: Record<string, string | undefined> }];
+      expect(options.env).toBeDefined();
+      expect(options.env).not.toHaveProperty('JOB_SECRET_KEK');
+      expect(options.env).not.toHaveProperty('WEBHOOK_SECRET_KEK');
+      expect(options.env).not.toHaveProperty('REDIS_URL');
+      expect(options.env).not.toHaveProperty('STORAGE_SIGNING_SECRET');
+      expect(options.env?.NODE_ENV).toBeTruthy();
+      expect(options.env?.PATH).toBeTruthy();
+      expect(options.env?.TMPDIR).toBeTruthy();
+      thread.emit('message', reply);
+      await pending;
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

@@ -38,10 +38,34 @@ import { decodeRawInThread } from '../src/worker/raw-decode-host';
 
 afterEach(() => {
   fake.state.calls.length = 0;
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
-type Options = { execArgv?: string[]; eval?: boolean };
+type Options = { execArgv?: string[]; eval?: boolean; env?: Record<string, string | undefined> };
+
+const SECRET_ENV_VARS = {
+  JOB_SECRET_KEK: 'test-job-kek-placeholder',
+  WEBHOOK_SECRET_KEK: 'test-webhook-kek-placeholder',
+  REDIS_URL: 'redis://127.0.0.1:6379/0',
+  STORAGE_SIGNING_SECRET: 'test-storage-signing-placeholder',
+} as const;
+
+function stubSecretEnv(): void {
+  for (const [k, v] of Object.entries(SECRET_ENV_VARS)) {
+    vi.stubEnv(k, v);
+  }
+}
+
+function assertSanitizedWorkerEnv(env: Record<string, string | undefined> | undefined): void {
+  expect(env).toBeDefined();
+  for (const secretKey of Object.keys(SECRET_ENV_VARS)) {
+    expect(env).not.toHaveProperty(secretKey);
+  }
+  expect(env?.NODE_ENV).toBeTruthy();
+  expect(env?.PATH).toBeTruthy();
+  expect(env?.TMPDIR).toBeTruthy();
+}
 
 describe('the CPU pool thread', () => {
   it('starts a bundle without the execArgv of its parent', () => {
@@ -56,6 +80,16 @@ describe('the CPU pool thread', () => {
     const [, options] = fake.state.calls[0] as [string, Options];
     expect(options.eval).toBe(true);
     expect(options).not.toHaveProperty('execArgv');
+  });
+
+  it('scrubs secret environment variables from spawned CPU pool workers while preserving runtime vars', () => {
+    stubSecretEnv();
+    spawnCpuWorker({ kind: 'compiled', file: '/app/dist/cpu-worker.js' });
+    spawnCpuWorker({ kind: 'source', bootstrap: 'require("tsx").register();' });
+    const [, compiledOptions] = fake.state.calls[0] as [string, Options];
+    const [, sourceOptions] = fake.state.calls[1] as [string, Options];
+    assertSanitizedWorkerEnv(compiledOptions.env);
+    assertSanitizedWorkerEnv(sourceOptions.env);
   });
 });
 
@@ -75,5 +109,11 @@ describe('the RAW decode thread', () => {
     const [entry, options] = startedWithBundleOnly();
     expect(entry).toMatch(/raw-decode-worker\.js$/);
     expect(options.execArgv).toEqual([]);
+  });
+
+  it('scrubs secret environment variables from spawned RAW decode workers while preserving runtime vars', () => {
+    stubSecretEnv();
+    const [, options] = startedWithBundleOnly();
+    assertSanitizedWorkerEnv(options.env);
   });
 });

@@ -28,7 +28,16 @@ export const OCR_POOL_IDLE_TTL_MS = 60_000;
 /** Jobs allowed to queue for a free worker before further requests are rejected. */
 export const OCR_POOL_MAX_WAITERS = 64;
 /** A worker is replaced after this many jobs to bound WebAssembly heap growth. */
-export const OCR_POOL_MAX_JOBS_PER_WORKER = 100;
+export const OCR_POOL_MAX_JOBS_PER_WORKER = 50;
+/** Process RSS ceiling (MiB) above which a completed OCR worker is recycled on release to reclaim WASM linear memory. */
+export const OCR_POOL_DEFAULT_MAX_RSS_MB = 1536;
+
+export function resolveOcrPoolMaxRssMb(env: Readonly<Record<string, string | undefined>> = process.env): number {
+  const raw = env.OCR_POOL_MAX_RSS_MB?.trim();
+  if (!raw) return OCR_POOL_DEFAULT_MAX_RSS_MB;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : OCR_POOL_DEFAULT_MAX_RSS_MB;
+}
 /** A job that has not finished in this time is failed and its worker discarded. */
 export const OCR_POOL_JOB_TIMEOUT_MS = 120_000;
 
@@ -129,6 +138,8 @@ export interface OcrWorkerPoolOptions {
   idleTtlMs?: number;
   maxWaiters?: number;
   maxJobsPerWorker?: number;
+  maxRssMb?: number;
+  readRssMb?: () => number;
   jobTimeoutMs?: number;
   createTimeoutMs?: number;
   shutdownTimeoutMs?: number;
@@ -202,8 +213,13 @@ interface QueuedWaiter {
   wake: () => void;
 }
 
+export type OcrWorkerPoolLimits = Required<Omit<OcrWorkerPoolOptions, 'readRssMb'>>;
+
+const defaultReadRssMb = (): number => process.memoryUsage().rss / (1024 * 1024);
+
 export class OcrWorkerPool {
-  readonly limits: Required<OcrWorkerPoolOptions>;
+  readonly limits: OcrWorkerPoolLimits;
+  private readonly readRssMb: () => number;
   private readonly entries = new Set<PoolEntry>();
   private readonly creating = new Map<string, number>();
   private readonly pendingStarts = new Set<(reason: Error) => void>();
@@ -217,10 +233,12 @@ export class OcrWorkerPool {
       idleTtlMs: options.idleTtlMs ?? OCR_POOL_IDLE_TTL_MS,
       maxWaiters: options.maxWaiters ?? OCR_POOL_MAX_WAITERS,
       maxJobsPerWorker: options.maxJobsPerWorker ?? OCR_POOL_MAX_JOBS_PER_WORKER,
+      maxRssMb: options.maxRssMb ?? resolveOcrPoolMaxRssMb(),
       jobTimeoutMs: options.jobTimeoutMs ?? OCR_POOL_JOB_TIMEOUT_MS,
       createTimeoutMs: options.createTimeoutMs ?? OCR_POOL_CREATE_TIMEOUT_MS,
       shutdownTimeoutMs: options.shutdownTimeoutMs ?? OCR_POOL_SHUTDOWN_TIMEOUT_MS,
     };
+    this.readRssMb = options.readRssMb ?? defaultReadRssMb;
   }
 
   /** Live workers, including those still starting. */
@@ -556,7 +574,8 @@ export class OcrWorkerPool {
 
   private release(entry: PoolEntry): void {
     entry.jobs++;
-    if (entry.health.failed || entry.jobs >= this.limits.maxJobsPerWorker || this.closing) {
+    const rssExceeded = this.limits.maxRssMb > 0 && this.readRssMb() >= this.limits.maxRssMb;
+    if (entry.health.failed || entry.jobs >= this.limits.maxJobsPerWorker || rssExceeded || this.closing) {
       void this.discard(entry);
       return;
     }
