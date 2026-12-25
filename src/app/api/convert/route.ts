@@ -1,19 +1,30 @@
+import fs from 'node:fs';
+import type { Readable } from 'node:stream';
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
-import { dispatchSyncRouteConversion } from '@/lib/queue/wait-for-job';
+import { dispatchSyncRouteConversion, type SyncRouteConversionResult } from '@/lib/queue/wait-for-job';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
 import { conversionDeadlineMs, syncDeadlineMs } from '@/lib/queue/job-deadline';
 import { acquireSyncSlot, concurrencyLimitResponse } from '@/lib/queue/concurrency-limit';
 import { bindJobLimits } from '@/lib/conversions/job-time';
 import { deadlineErrorResponse, runUnderDeadline } from '@/lib/api/sync-deadline';
 import { payloadLimitStatus } from '@/lib/api/payload-limit';
-import { withinSingleRequest } from '@/lib/api/file-size-limit';
+import { DATA_URI_MAX_BYTES, withinSingleRequest } from '@/lib/api/file-size-limit';
+import { bufferToBodyInit } from '@/lib/api/http-compression';
+import {
+  compressConversionResponse,
+  createStreamedBinaryResponse,
+  isStreamedRawResponse,
+} from '@/lib/api/v1/convert-response';
+import { storageProvider } from '@/lib/storage';
+import { eraseOwnedFile } from '@/lib/storage/retention-service';
 import { getFormatByExtension, getAvailableTargetFormats, unsupportedPairGuidance } from '@/lib/registry';
 import { canConvertPair, resolveTaskDrivenTargetDef } from '@/lib/conversions/route-formats';
 import { detectUploadedSourceFormat } from '@/lib/uploaded-source-format';
 import { ALTO_SNIFF_BYTES, promoteAltoXmlSource } from '@/lib/conversions/ocr-alto-sniff';
 import { assertNotSpoofedFile, spoofCheckStatus } from '@/lib/security/file-guard';
 import {
+  ConversionFailedError,
   ConversionOptions,
   EngineMissingError,
   type FormatDefinition,
@@ -211,7 +222,8 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
       })
     );
     const replied = await replyUnderKey(idempotencyCtx, response, instanceUri);
-    return withRateLimitHeaders(replied, auth.rateLimit);
+    const finalResponse = isStreamedRawResponse(replied) ? await compressConversionResponse(replied, req) : replied;
+    return withRateLimitHeaders(finalResponse, auth.rateLimit);
   } catch (error) {
     await releaseKey(idempotencyCtx, instanceUri);
     throw error;
@@ -263,6 +275,45 @@ interface ConvertFileMeta {
 
 function assertIdempotencyLockHeld(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new RequestAbortedError();
+}
+
+function cleanupTransientSyncOutput(result: SyncRouteConversionResult): Promise<void> {
+  const tasks: Array<Promise<unknown>> = [];
+  if (result.transientResultKey) {
+    tasks.push(eraseOwnedFile(storageProvider, result.transientResultKey).catch(() => undefined));
+  }
+  if (result.filePath) {
+    tasks.push(fs.promises.rm(result.filePath, { force: true }).catch(() => undefined));
+  }
+  return Promise.all(tasks).then(() => undefined);
+}
+
+async function openLargeConvertStream(
+  result: SyncRouteConversionResult
+): Promise<{ source: Readable; onCleanup: () => Promise<void> } | null> {
+  if (result.transientResultKey) {
+    const key = result.transientResultKey;
+    const stream =
+      typeof storageProvider.openReadStream === 'function'
+        ? ((await storageProvider.openReadStream(key)) as Readable | null)
+        : null;
+    if (!stream) {
+      await eraseOwnedFile(storageProvider, key).catch(() => undefined);
+      throw new ConversionFailedError('Worker completed conversion without a readable output stream.');
+    }
+    return {
+      source: stream,
+      onCleanup: () => eraseOwnedFile(storageProvider, key).catch(() => undefined),
+    };
+  }
+  if (result.filePath && result.size > DATA_URI_MAX_BYTES) {
+    const filePath = result.filePath;
+    return {
+      source: fs.createReadStream(filePath),
+      onCleanup: () => fs.promises.rm(filePath, { force: true }).catch(() => undefined),
+    };
+  }
+  return null;
 }
 
 /** Converts the file of an authenticated request whose unit is reserved; the unit is charged only once the conversion succeeded. */
@@ -380,6 +431,8 @@ async function convertFile(
           originalFilename: inboundFilename,
           userId: caller.id,
           tier: caller.tier,
+          keepFileBacked: true,
+          deferOutputRead: 'above-data-uri',
         })
       );
     } catch (error: unknown) {
@@ -387,25 +440,48 @@ async function convertFile(
       return conversionErrorResponse(error, instanceUri);
     }
 
-    assertIdempotencyLockHeld(lockLostSignal);
+    let openedStream: { source: Readable; onCleanup: () => Promise<void> } | null = null;
+    try {
+      assertIdempotencyLockHeld(lockLostSignal);
 
-    // Past the conversion every error is a fault of the server, whatever its words say. The answer is built before the unit is
-    // committed, so an answer that cannot be built is not charged.
-    const answer = new NextResponse(new Uint8Array(result.buffer), {
-      status: 200,
-      headers: {
+      const responseHeaders: Record<string, string> = {
         'Content-Type': result.mimeType,
         ...DOWNLOAD_SECURITY_HEADERS,
         'Content-Disposition': attachmentContentDisposition(result.filename),
-        'Content-Length': result.size.toString(),
         'X-Conversion-Time-Ms': (Date.now() - startTime).toString(),
         ...frameMetadataHeaders(result),
         ...droppedStreamsHeaders(result),
         ...conversionWarningsHeaders(result),
-      },
-    });
-    await unit.commit({ from: detectedDef.id, to: targetId, base, processingMs: Date.now() - conversionStartedAt, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
-    return answer;
+      };
+
+      // Past the conversion every error is a fault of the server, whatever its words say. The answer is built before the unit is
+      // committed, so an answer that cannot be built is not charged.
+      openedStream = await openLargeConvertStream(result);
+      const answer = openedStream
+        ? createStreamedBinaryResponse({
+            source: openedStream.source,
+            size: result.size,
+            headers: responseHeaders,
+            onCleanup: openedStream.onCleanup,
+          })
+        : new NextResponse(bufferToBodyInit(result.buffer), {
+            status: 200,
+            headers: {
+              ...responseHeaders,
+              'Content-Length': result.size.toString(),
+            },
+          });
+      await unit.commit({ from: detectedDef.id, to: targetId, base, processingMs: Date.now() - conversionStartedAt, apiKeyId: trace.apiKeyId, requestId: trace.requestId });
+      return answer;
+    } catch (err) {
+      if (openedStream) {
+        if (!openedStream.source.destroyed) openedStream.source.destroy();
+        await openedStream.onCleanup();
+      } else {
+        await cleanupTransientSyncOutput(result);
+      }
+      throw err;
+    }
   } catch (error: unknown) {
     trace.cause = error;
     return outerConvertErrorResponse(error, instanceUri);

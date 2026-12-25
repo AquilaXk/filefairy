@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type { Readable } from 'node:stream';
 import { NextRequest, NextResponse } from 'next/server';
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
@@ -6,25 +8,36 @@ import { isUnknownHandOffError } from '@/lib/api-keys/hand-off';
 import type { ConversionTrace } from '@/lib/api/conversion-outcome-log';
 import type { User } from '@/lib/auth/types';
 import { redisKeyStore } from '@/lib/api-keys/redis-key-store';
-import { getQueueForResourceClass } from '@/lib/queue/conversion-queue';
+import { resolveTargetQueueForConversion } from '@/lib/queue/conversion-queue';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
 import { DEFAULT_JOB_RETRY_OPTIONS, handOffConversionJob, trustedInputBytes } from '@/lib/queue/enqueue';
 import { resolveResourceClass, tierToPriority } from '@/lib/queue/resource-class';
 import { bindJobLimits, stripEngineControls } from '@/lib/conversions/job-time';
 import { conversionDeadlineMs, syncDeadlineMs } from '@/lib/queue/job-deadline';
 import { runUnderDeadline } from '@/lib/api/sync-deadline';
-import { assertLiveQueueWorker, dispatchSyncRouteConversion } from '@/lib/queue/wait-for-job';
+import {
+  assertLiveQueueWorker,
+  dispatchSyncRouteConversion,
+  type SyncRouteConversionResult,
+} from '@/lib/queue/wait-for-job';
 import { isQueueOnlyWebMode } from '@/lib/queue/worker-presence';
 import { assertNotSpoofedFile } from '@/lib/security/file-guard';
 import { wantsRawResponse } from '@/lib/api/idempotency';
+import { DATA_URI_MAX_BYTES } from '@/lib/api/file-size-limit';
 import { storageProvider } from '@/lib/storage';
-import { eraseOwnedFile, saveRetainedResult } from '@/lib/storage/retention-service';
+import {
+  eraseOwnedFile,
+  registerStoredResult,
+  saveRetainedResult,
+  saveStoredObjectFromFile,
+} from '@/lib/storage/retention-service';
+import { resolveRetentionPolicy } from '@/lib/storage/result-retention';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { describeStorageError } from '@/lib/api/storage-error-response';
 import { pipeStreamToStorageMultipart } from '@/lib/streaming/large-payload-streamer';
 import { recordCompletedUpload } from '@/lib/api/completed-upload';
 import { spoofRefusalProblem } from '@/lib/api/typed-failure-response';
-import { RequestAbortedError } from '@/lib/types';
+import { ConversionFailedError, RequestAbortedError } from '@/lib/types';
 import type { ValidatedConvertInput } from './convert-validation';
 import { buildAsyncAcceptedResponse, type ConversionAnswer } from './convert-response';
 
@@ -99,13 +112,13 @@ export async function queueReservedConversion(c: ReservedConversion, unit: Reser
   const cleanOptions = stripEngineControls(options);
   let inputBytes: number | undefined;
   let resClass: ReturnType<typeof resolveResourceClass>;
-  let targetQueue: ReturnType<typeof getQueueForResourceClass>;
+  let targetQueue: Awaited<ReturnType<typeof resolveTargetQueueForConversion>>;
   let job: Awaited<ReturnType<typeof handOffConversionJob>>;
   try {
     inputBytes = await trustedInputBytes({ storageKey: uploadedStorageKey }, storageProvider);
     const routedBytes = inputBytes ?? file.size;
     resClass = resolveResourceClass(sourceDef.id, targetDef.id, routedBytes, cleanOptions);
-    targetQueue = getQueueForResourceClass(resClass);
+    targetQueue = await resolveTargetQueueForConversion(resClass, cleanOptions);
 
     if (isQueueOnlyWebMode()) {
       const waitSignal = c.lockLostSignal ? AbortSignal.any([c.req.signal, c.lockLostSignal]) : c.req.signal;
@@ -165,6 +178,65 @@ export async function queueReservedConversion(c: ReservedConversion, unit: Reser
   );
 }
 
+async function persistSyncConversionOutput(
+  conversionResult: SyncRouteConversionResult,
+  userId: string,
+  outFileName: string,
+  signal?: AbortSignal
+): Promise<{ storageKey: string; savedLocally: boolean }> {
+  if (conversionResult.retainedStorageKey) {
+    return { storageKey: conversionResult.retainedStorageKey, savedLocally: false };
+  }
+  const storageKey = `conversions/${userId}/${Date.now()}_${crypto.randomBytes(6).toString('hex')}_${outFileName}`;
+  if (conversionResult.filePath && typeof storageProvider.saveObjectFromFile === 'function') {
+    try {
+      await saveStoredObjectFromFile(
+        storageProvider,
+        {
+          sourceFilePath: conversionResult.filePath,
+          targetKey: storageKey,
+          mimeType: conversionResult.mimeType,
+          filename: outFileName,
+          ttlMs: resolveRetentionPolicy().undeliveredTtlMs,
+        },
+        signal
+      );
+      await registerStoredResult(storageProvider, storageKey);
+    } finally {
+      await fs.promises.rm(conversionResult.filePath, { force: true }).catch(() => undefined);
+    }
+    return { storageKey, savedLocally: true };
+  }
+  await saveRetainedResult(storageProvider, storageKey, conversionResult.buffer, conversionResult.mimeType, outFileName);
+  if (conversionResult.filePath) {
+    await fs.promises.rm(conversionResult.filePath, { force: true }).catch(() => undefined);
+  }
+  return { storageKey, savedLocally: true };
+}
+
+async function openLargeRawStreamIfNeeded(
+  wantsRaw: boolean,
+  outputSize: number,
+  storageKey: string,
+  conversionResult: SyncRouteConversionResult
+): Promise<Readable | undefined> {
+  if (!wantsRaw || outputSize <= DATA_URI_MAX_BYTES) return undefined;
+  if (typeof storageProvider.openReadStream !== 'function') {
+    if (conversionResult.retainedStorageKey && conversionResult.buffer.byteLength !== outputSize) {
+      throw new ConversionFailedError('Converted output stream is unavailable.');
+    }
+    return undefined;
+  }
+  const opened = (await storageProvider.openReadStream(storageKey)) as Readable | null;
+  if (!opened) {
+    if (conversionResult.retainedStorageKey || conversionResult.filePath) {
+      throw new ConversionFailedError('Worker completed conversion without a readable output stream.');
+    }
+    return undefined;
+  }
+  return opened;
+}
+
 /**
  * Runs a synchronous conversion, stores and records its result, formats the answer, and commits the reserved unit.
  */
@@ -208,6 +280,7 @@ export async function executeSyncConversion(
   );
   const baseName = safeFilename.replace(/\.[^/.]+$/, '');
   const defaultExtension = targetDef.extension || targetDef.id;
+  const wantsRaw = wantsRawResponse(req);
   const conversionStartedAt = Date.now();
   const deadlineRequest = c.lockLostSignal
     ? { signal: AbortSignal.any([req.signal, c.lockLostSignal]) }
@@ -221,10 +294,11 @@ export async function executeSyncConversion(
       originalFilename: safeFilename,
       userId: user.id,
       tier: user.tier,
+      keepFileBacked: wantsRaw,
       retainOutput: {
         baseName,
         defaultExtension,
-        needBuffer: wantsRawResponse(req) ? 'always' : 'within-data-uri',
+        needBuffer: 'within-data-uri',
       },
     })
   );
@@ -233,12 +307,14 @@ export async function executeSyncConversion(
     if (conversionResult.retainedStorageKey) {
       await eraseOwnedFile(storageProvider, conversionResult.retainedStorageKey).catch(() => undefined);
     }
+    if (conversionResult.filePath) {
+      await fs.promises.rm(conversionResult.filePath, { force: true }).catch(() => undefined);
+    }
     throw new RequestAbortedError();
   }
 
   const durationMs = Date.now() - startTime;
   const processingMs = Date.now() - conversionStartedAt;
-  const outputBuffer = conversionResult.buffer;
   const outputSize = conversionResult.size;
 
   // Multi-page results (one image per page) come back as a ZIP whatever the requested target is.
@@ -249,18 +325,16 @@ export async function executeSyncConversion(
   // Store the result before the quota unit is committed: a storage outage fails the request and
   // rolls the reservation back, so the user is not charged for a result they cannot download.
   // In queue-only mode the worker may have already written and registered the final retained key.
-  let storageKey: string;
-  let savedRetainedLocally = false;
-  if (conversionResult.retainedStorageKey) {
-    storageKey = conversionResult.retainedStorageKey;
-  } else {
-    storageKey = `conversions/${user.id}/${Date.now()}_${crypto.randomBytes(6).toString('hex')}_${outFileName}`;
-    await saveRetainedResult(storageProvider, storageKey, outputBuffer, conversionResult.mimeType, outFileName);
-    savedRetainedLocally = true;
-  }
+  const { storageKey, savedLocally: savedRetainedLocally } = await persistSyncConversionOutput(
+    conversionResult,
+    user.id,
+    outFileName,
+    deadlineRequest.signal
+  );
 
   let committed = false;
   let recordedFileId: string | undefined;
+  let openedRawStream: Readable | undefined;
   try {
     if (c.lockLostSignal?.aborted) {
       throw new RequestAbortedError();
@@ -278,6 +352,7 @@ export async function executeSyncConversion(
     });
     recordedFileId = userFile.id;
 
+    openedRawStream = await openLargeRawStreamIfNeeded(wantsRaw, outputSize, storageKey, conversionResult);
     const answer = formatAnswer(req, {
       conversionResult,
       outFileName,
@@ -288,6 +363,7 @@ export async function executeSyncConversion(
       sourceFormat: sourceDef.id,
       targetFormat: targetDef.id,
       rateLimitHeaders,
+      rawStream: openedRawStream,
     });
     if (c.lockLostSignal?.aborted) {
       throw new RequestAbortedError();
@@ -298,6 +374,9 @@ export async function executeSyncConversion(
     return reply(answer);
   } catch (err) {
     if (!committed) {
+      if (openedRawStream && !openedRawStream.destroyed) {
+        openedRawStream.destroy();
+      }
       if (recordedFileId) {
         await redisKeyStore.deleteUserFile(user.id, recordedFileId).catch(() => undefined);
       }

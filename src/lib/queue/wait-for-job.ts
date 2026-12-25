@@ -30,7 +30,7 @@ import {
 } from '../types';
 import type { Job, JobState } from './bullmq-engine';
 import { sanitizeNodeOutputFilename } from './graph/node-jobs';
-import { conversionQueue, getQueueForResourceClass } from './conversion-queue';
+import { conversionQueue, getQueueForResourceClass, resolveTargetQueueForConversion } from './conversion-queue';
 import {
   extractFormatFromFilename,
   resolveResourceClass,
@@ -429,9 +429,15 @@ export interface SyncConversionDispatchParams {
   };
   /**
    * When true in `WEB_EXECUTION_MODE=queue-only`, leaves the completed worker output in storage and returns its
-   * `transientResultKey` with an empty buffer. The caller must delete `transientResultKey` once consumed.
+   * `transientResultKey` with an empty buffer. When `'above-data-uri'`, only defers outputs larger than
+   * `DATA_URI_MAX_BYTES`. The caller must delete `transientResultKey` once consumed.
    */
-  deferOutputRead?: boolean;
+  deferOutputRead?: boolean | 'above-data-uri';
+  /**
+   * When true in hybrid mode, keeps large file-backed outputs (`> DATA_URI_MAX_BYTES`) on disk instead of
+   * materializing them into RAM. The caller owns cleanup of `result.filePath`.
+   */
+  keepFileBacked?: boolean;
 }
 
 export type SyncRouteConversionResult = WorkerConversionResult & {
@@ -496,7 +502,8 @@ export async function dispatchSyncRouteConversion(
       params.sourceFormat,
       params.targetFormat,
       params.options,
-      params.originalFilename
+      params.originalFilename,
+      params.keepFileBacked ? { keepFileBacked: true } : undefined
     );
   }
 
@@ -508,7 +515,7 @@ export async function dispatchSyncRouteConversion(
     params.inputBuffer.length,
     serializableOptions
   );
-  const targetQueue = getQueueForResourceClass(resourceClass);
+  const targetQueue = await resolveTargetQueueForConversion(resourceClass, serializableOptions);
   await assertLiveQueueWorker({
     signal,
     deadlineAt: effectiveDeadlineAt,
@@ -563,7 +570,11 @@ export async function dispatchSyncRouteConversion(
     jobCompleted = true;
     resultKeyToErase = jobResult.resultKey;
     const retainedDirectly = Boolean(retainedPrefix && jobResult.resultKey.startsWith(retainedPrefix));
-    if (params.deferOutputRead && !retainedDirectly) {
+    const deferRead =
+      !retainedDirectly &&
+      (params.deferOutputRead === true ||
+        (params.deferOutputRead === 'above-data-uri' && jobResult.size > DATA_URI_MAX_BYTES));
+    if (deferRead) {
       signal?.throwIfAborted();
       retainCompletedResult = true;
       return buildSyncRouteResult(jobResult, Buffer.alloc(0), jobResult.size, undefined, jobResult.resultKey);
