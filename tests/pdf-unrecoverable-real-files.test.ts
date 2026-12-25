@@ -28,12 +28,12 @@ const MISSING_HEADER = 'CorruptStreamError: Invalid PDF document: missing %PDF- 
 
 /** Each file with the targets the nightly run asked for and the refusal each gets. */
 const REFUSALS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  'qpdf-issue-263.pdf': { docx: MISSING_HEADER, html: MISSING_HEADER, md: MISSING_HEADER },
-  'qpdf-issue-101.pdf': { gif: NO_PAGE_COUNT, ico: NO_PAGE_COUNT, psd: NO_PAGE_COUNT },
-  'pdfjs-bug1020226.pdf': { tiff: NO_PAGE_COUNT, xls: INVALID_STRUCTURE, hocr: INVALID_STRUCTURE },
-  'qpdf-issue-99.pdf': { alto: INVALID_STRUCTURE, avif: NO_PAGE_COUNT, bmp: NO_PAGE_COUNT },
-  'qpdf-issue-120.pdf': { webp: NO_PAGE_COUNT, eps: NO_PAGE_COUNT, ps: NO_PAGE_COUNT },
-  'qpdf-issue-141b.pdf': { dxf: NO_PAGE_COUNT, odd: NO_PAGE_COUNT, doc: INVALID_ROOT },
+  'qpdf-issue-263.pdf': { pdf: MISSING_HEADER, rtf: MISSING_HEADER, txt: MISSING_HEADER },
+  'qpdf-issue-101.pdf': { webp: NO_PAGE_COUNT, eps: NO_PAGE_COUNT, ps: NO_PAGE_COUNT },
+  'pdfjs-bug1020226.pdf': { json: INVALID_STRUCTURE, avif: NO_PAGE_COUNT, bmp: NO_PAGE_COUNT },
+  'qpdf-issue-99.pdf': { gif: NO_PAGE_COUNT, ico: NO_PAGE_COUNT, psd: NO_PAGE_COUNT },
+  'qpdf-issue-120.pdf': { dxf: NO_PAGE_COUNT, odd: NO_PAGE_COUNT, doc: INVALID_ROOT },
+  'qpdf-issue-141b.pdf': { ppt: INVALID_ROOT, emf: NO_PAGE_COUNT, wmf: NO_PAGE_COUNT },
 };
 
 /** The e-book writers run in calibre, which a machine without it answers before the text layer is read; the worker image and the nightly run have it. */
