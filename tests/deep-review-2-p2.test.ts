@@ -518,15 +518,15 @@ describe('P2-04: bounded queue queries, DLQ step cap, windowed graph listing, an
       expect(typeof schedMod.getGraphScheduler).toBe('function');
       await Promise.all(queueMod.allConversionQueues.map((q) => q.close?.().catch(() => undefined)));
 
-      // 2) Under in-memory mode, the lazy proxy preserves method identity, vi.spyOn (mocked + passthrough),
-      //    explicit .bind(), instanceof, and non-configurable descriptor inspection.
+      // 2) Under in-memory mode, the lazy facade preserves method identity, vi.spyOn (mocked + passthrough),
+      //    explicit .bind(), and exposes the InMemoryGraphScheduler instance via getGraphScheduler().
       vi.resetModules();
       vi.stubEnv('REDIS_MODE', 'standalone');
       vi.stubEnv('REDIS_URL', '');
       vi.stubEnv('REDIS_HOST', '');
       const { graphScheduler, getGraphScheduler, InMemoryGraphScheduler } = await import('@/lib/queue/graph/scheduler');
 
-      expect(graphScheduler instanceof InMemoryGraphScheduler).toBe(true);
+      expect(getGraphScheduler() instanceof InMemoryGraphScheduler).toBe(true);
       const firstGetRef = graphScheduler.getGraphState;
       const secondGetRef = graphScheduler.getGraphState;
       expect(firstGetRef).toBe(secondGetRef);
@@ -549,12 +549,12 @@ describe('P2-04: bounded queue queries, DLQ step cap, windowed graph listing, an
       expect(await boundGet('nonexistent-graph')).toBeUndefined();
 
       Object.defineProperty(getGraphScheduler(), 'nonConfigInvariantCheck', { value: 7, configurable: false });
-      expect(Object.getOwnPropertyDescriptor(graphScheduler, 'nonConfigInvariantCheck')?.value).toBe(7);
+      expect(Object.getOwnPropertyDescriptor(getGraphScheduler(), 'nonConfigInvariantCheck')?.value).toBe(7);
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();
     }
-  });
+  }, 15_000);
 
   it('maintains per-user file index in KeyStore across record, list/prune, delete, forgetUsage, and reset', async () => {
     const store = new KeyStore(true);

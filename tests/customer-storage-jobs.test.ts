@@ -7,7 +7,7 @@ import { POST as saveCredentials } from '../src/app/api/v1/storage/credentials/r
 import { userStore } from '../src/lib/auth/user-store';
 import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
 import { webhookDispatcher } from '../src/lib/api-keys/webhook-dispatcher';
-import { graphScheduler, InMemoryGraphScheduler } from '../src/lib/queue/graph';
+import { getGraphScheduler, graphScheduler, InMemoryGraphScheduler } from '../src/lib/queue/graph';
 import { Worker } from '../src/lib/queue/bullmq-engine';
 import { allConversionQueues, attachJobLifecycleListeners, processConversionJob } from '../src/lib/queue/conversion-queue';
 import { S3_DEV_ENDPOINT_ALLOWLIST_ENV } from '../src/lib/storage/adapters/s3';
@@ -452,6 +452,6 @@ describe('jobs that read from and write to the customer store', () => {
 describe('the scheduler of these tests', () => {
   it('is the in-memory scheduler', () => {
     // skip-ok: mode guard; the shards run without REDIS_URL, which is the mode this file covers.
-    expect(process.env.REDIS_URL ? true : graphScheduler instanceof InMemoryGraphScheduler).toBe(true);
+    expect(process.env.REDIS_URL ? true : getGraphScheduler() instanceof InMemoryGraphScheduler).toBe(true);
   });
 });

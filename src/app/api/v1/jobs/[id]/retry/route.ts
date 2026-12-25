@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { validateApiAccess, authErrorHeaders, reserveConversionUnit, withReservedUnit } from '@/lib/api-keys/guard';
+import { mayUseStorageKeyAsJobInput, STORAGE_OBJECT_NOT_FOUND } from '@/lib/api-keys/owner-access';
 import { withSandboxHeader } from '@/lib/api-keys/sandbox-hashes';
+import { collectCustomFontStorageKeys } from '@/lib/conversions/custom-fonts';
 import { baseCredits } from '@/lib/billing/credits';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
 import { MAX_WEBHOOK_SECRET_LENGTH } from '@/lib/api/field-limits';
@@ -237,6 +239,14 @@ async function retryAuthorizedJob(
     return conflictResponse(instanceUri, `Job "${jobId}" names a format this deployment no longer offers.`);
   }
 
+  const customFontKeys = collectCustomFontStorageKeys(options);
+  if (customFontKeys.length > 0) {
+    const allowed = await Promise.all(customFontKeys.map((key) => mayUseStorageKeyAsJobInput(key, auth.user.id)));
+    if (allowed.some((ok) => !ok)) {
+      return createProblemDetailsResponse(404, STORAGE_OBJECT_NOT_FOUND, instanceUri, 'Not Found');
+    }
+  }
+
   if (auth.sandbox) {
     const sandboxRefusal = await verifySandboxJobOrRefusal({
       userId: auth.user.id,
@@ -244,7 +254,7 @@ async function retryAuthorizedJob(
       uploadedBuffer: null,
       inputBufferBase64: undefined,
       graph: undefined,
-      storedKeys: [storageKey],
+      storedKeys: Array.from(new Set([storageKey, ...customFontKeys])),
       instanceUri,
       rateLimit: auth.rateLimit,
     });
@@ -417,6 +427,14 @@ async function retryFailedGraph(
     return goneResponse(instanceUri, `The input of job "${graphId}" has expired; upload the input again.`);
   }
 
+  const customFontKeys = collectCustomFontStorageKeys(undefined, graph);
+  if (customFontKeys.length > 0) {
+    const allowed = await Promise.all(customFontKeys.map((key) => mayUseStorageKeyAsJobInput(key, auth.user.id)));
+    if (allowed.some((ok) => !ok)) {
+      return createProblemDetailsResponse(404, STORAGE_OBJECT_NOT_FOUND, instanceUri, 'Not Found');
+    }
+  }
+
   if (auth.sandbox) {
     const maxInputSize = stats.reduce((max, info) => Math.max(max, info?.size ?? 0), 0);
     const sandboxRefusal = await verifySandboxJobOrRefusal({
@@ -425,7 +443,7 @@ async function retryFailedGraph(
       uploadedBuffer: null,
       inputBufferBase64: undefined,
       graph: graph as unknown as JobGraph,
-      storedKeys: inputKeys,
+      storedKeys: Array.from(new Set([...inputKeys, ...customFontKeys])),
       instanceUri,
       rateLimit: auth.rateLimit,
     });

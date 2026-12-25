@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { validateApiAccess, authErrorHeaders } from '@/lib/api-keys/guard';
-import { withSandboxHeader } from '@/lib/api-keys/sandbox-hashes';
+import { mayUseStorageKeyAsJobInput, STORAGE_OBJECT_NOT_FOUND } from '@/lib/api-keys/owner-access';
+import {
+  assertSandboxStoredObjectAllowed,
+  SandboxFileRejectedError,
+  withSandboxHeader,
+} from '@/lib/api-keys/sandbox-hashes';
+import { collectCustomFontStorageKeys } from '@/lib/conversions/custom-fonts';
 import { createProblemDetailsResponse } from '@/lib/api/problem-details';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { withQueueErrors } from '@/lib/api/queue-error-response';
@@ -115,6 +121,44 @@ async function retryNodeRequest(req: NextRequest, context: RouteContext): Promis
   return withRateLimitHeaders(withSandboxHeader(response, auth.sandbox), auth.rateLimit);
 }
 
+async function authorizeNodeCustomFonts(
+  state: GraphExecutionState,
+  nodeId: string,
+  userId: string,
+  callerSandbox: boolean,
+  instanceUri: string
+): Promise<NextResponse | undefined> {
+  const node = state.graph.nodes[nodeId];
+  const nodeOptions = node && 'options' in node ? node.options : undefined;
+  const fontKeys = collectCustomFontStorageKeys(nodeOptions);
+  if (fontKeys.length === 0) return undefined;
+  const allowed = await Promise.all(fontKeys.map((key) => mayUseStorageKeyAsJobInput(key, userId)));
+  if (allowed.some((ok) => !ok)) {
+    return createProblemDetailsResponse(404, STORAGE_OBJECT_NOT_FOUND, instanceUri, 'Not Found');
+  }
+  if (!callerSandbox) return undefined;
+  try {
+    for (const key of fontKeys) {
+      await assertSandboxStoredObjectAllowed(s3Storage, key, userId);
+    }
+    return undefined;
+  } catch (err) {
+    if (err instanceof SandboxFileRejectedError) {
+      return createProblemDetailsResponse(
+        err.status,
+        err.message,
+        instanceUri,
+        err.status === 413 ? 'Payload Too Large' : 'Forbidden',
+        undefined,
+        undefined,
+        undefined,
+        { code: err.code }
+      );
+    }
+    throw err;
+  }
+}
+
 async function retryAuthorizedNode(
   jobId: string,
   nodeId: string,
@@ -184,6 +228,9 @@ async function retryAuthorizedNode(
       );
     }
   }
+
+  const fontRefusal = await authorizeNodeCustomFonts(state, nodeId, userId, callerSandbox, instanceUri);
+  if (fontRefusal) return fontRefusal;
 
   if (typeof graphScheduler.retryGraphNode !== 'function') {
     return createProblemDetailsResponse(501, 'Per-node retry is not supported by this scheduler.', instanceUri, 'Not Implemented');

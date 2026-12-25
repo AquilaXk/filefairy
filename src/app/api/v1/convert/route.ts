@@ -3,10 +3,14 @@ import { admittingNewFiles } from '@/lib/api/storage-full-response';
 import { validateApiAccess, authErrorHeaders, reserveConversionUnit, withReservedUnit } from '@/lib/api-keys/guard';
 import {
   assertSandboxBufferAllowed,
+  assertSandboxStoredObjectAllowed,
   MAX_SANDBOX_FILE_BYTES,
   SandboxFileRejectedError,
   withSandboxHeader,
 } from '@/lib/api-keys/sandbox-hashes';
+import { mayUseStorageKeyAsJobInput, STORAGE_OBJECT_NOT_FOUND } from '@/lib/api-keys/owner-access';
+import { collectCustomFontStorageKeys } from '@/lib/conversions/custom-fonts';
+import { storageProvider } from '@/lib/storage';
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
@@ -179,6 +183,42 @@ function validateConvertOptionsSchema(
   return optionsValidation.response;
 }
 
+async function authorizeCustomFontsForConvert(
+  options: ConversionOptions,
+  userId: string,
+  sandbox: boolean,
+  instanceUri: string,
+  rateLimitHeaders: Record<string, string>
+): Promise<NextResponse | undefined> {
+  const fontKeys = collectCustomFontStorageKeys(options);
+  if (fontKeys.length === 0) return undefined;
+  const allowed = await Promise.all(fontKeys.map((key) => mayUseStorageKeyAsJobInput(key, userId)));
+  if (allowed.some((ok) => !ok)) {
+    return createProblemDetailsResponse(404, STORAGE_OBJECT_NOT_FOUND, instanceUri, 'Not Found', undefined, rateLimitHeaders);
+  }
+  if (!sandbox) return undefined;
+  try {
+    for (const key of fontKeys) {
+      await assertSandboxStoredObjectAllowed(storageProvider, key, userId);
+    }
+    return undefined;
+  } catch (err) {
+    if (err instanceof SandboxFileRejectedError) {
+      return createProblemDetailsResponse(
+        err.status,
+        err.message,
+        instanceUri,
+        err.status === 413 ? 'Payload Too Large' : 'Forbidden',
+        undefined,
+        rateLimitHeaders,
+        undefined,
+        { code: err.code }
+      );
+    }
+    throw err;
+  }
+}
+
 async function resolveValidatedEngineChoice(
   sourceId: string,
   targetId: string,
@@ -247,6 +287,15 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('v1/co
 
     // An engine the pair does not list, or a version that is not installed, is refused before anything is reserved.
     await resolveValidatedEngineChoice(sourceDef.id, targetDef.id, options);
+
+    const fontRefusal = await authorizeCustomFontsForConvert(
+      options,
+      auth.user.id,
+      Boolean(auth.sandbox),
+      instanceUri,
+      rateLimitHeaders
+    );
+    if (fontRefusal) return reply(fontRefusal);
 
     trace.keepPrivate(sanitizeNodeOutputFilename(file.name, 'upload'), options);
 

@@ -312,12 +312,14 @@ export async function compressConversionResponse(res: NextResponse | Response, r
 /** Builds a JSON response for a finished synchronous conversion, including a data URI for small outputs. */
 export function buildJsonConversionResponse(a: ConversionAnswer): NextResponse {
   const { conversionResult, rateLimitHeaders } = a;
-  const outputBuffer = conversionResult.buffer;
-  const outputSize = conversionResult.size ?? outputBuffer.length;
-  const dataUri =
-    outputSize <= DATA_URI_MAX_BYTES && outputBuffer.length === outputSize
-      ? `data:${conversionResult.mimeType};base64,${outputBuffer.toString('base64')}`
-      : undefined;
+  const outputSize = conversionResult.size ?? conversionResult.buffer.length;
+  let dataUri: string | undefined;
+  if (outputSize <= DATA_URI_MAX_BYTES) {
+    const outputBuffer = conversionResult.buffer;
+    if (outputBuffer.length === outputSize) {
+      dataUri = `data:${conversionResult.mimeType};base64,${outputBuffer.toString('base64')}`;
+    }
+  }
 
   return NextResponse.json(
     {

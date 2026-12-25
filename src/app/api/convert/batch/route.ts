@@ -37,6 +37,8 @@ import {
   typedFailureOf,
 } from '@/lib/types';
 import { validateApiAccess, authErrorHeaders, reserveConversionUnit, withReservedUnit } from '@/lib/api-keys/guard';
+import { mayUseStorageKeyAsJobInput, STORAGE_OBJECT_NOT_FOUND } from '@/lib/api-keys/owner-access';
+import { collectCustomFontStorageKeys } from '@/lib/conversions/custom-fonts';
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
@@ -353,6 +355,15 @@ export const POST = withinSingleRequest(admittingNewFiles(loggingOutcomes('conve
     }
     const defaultOptions = parsedOptions.options;
     trace.keepPrivate(files.map((f) => f.name), defaultOptions);
+
+    const fontKeys = collectCustomFontStorageKeys(defaultOptions);
+    if (fontKeys.length > 0) {
+      const callerUserId = auth.user.id;
+      const allowed = await Promise.all(fontKeys.map((key) => mayUseStorageKeyAsJobInput(key, callerUserId)));
+      if (allowed.some((ok) => !ok)) {
+        return await reply(createProblemDetailsResponse(404, STORAGE_OBJECT_NOT_FOUND, instanceUri, 'Not Found'));
+      }
+    }
 
     const { planned, planningFailures, skippedCount } = planBatchFiles(files, parsedTargets.map, defaultOptions, onError);
     if (planned.length === 0) {

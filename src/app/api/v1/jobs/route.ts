@@ -23,6 +23,7 @@ import {
 } from '@/lib/api/v1/jobs-validation';
 import { queueReservedJob, type ReservedSubmission } from '@/lib/api/v1/jobs-service';
 import { formatVisibleWorkList, mapPostJobError } from '@/lib/api/v1/jobs-response';
+import { collectCustomFontStorageKeys } from '@/lib/conversions/custom-fonts';
 
 export const dynamic = 'force-dynamic';
 
@@ -124,7 +125,12 @@ export const POST = withinSingleRequest(admittingNewFiles(withMultipartRelease(a
       inputBufferBase64: payload.inputBufferBase64,
       graph,
       submittedGraph,
-      storedKeys: collectStoredInputChecks({ storageKey, graph, sourceDef, originalFilename }).map((c) => c.key),
+      storedKeys: Array.from(
+        new Set([
+          ...collectStoredInputChecks({ storageKey, graph, sourceDef, originalFilename }).map((c) => c.key),
+          ...collectCustomFontStorageKeys(payload.options, graph, payload.tasks),
+        ])
+      ),
       sourceFormat: sourceDef.id,
       targetFormat: targetDef.id,
       options: payload.options,

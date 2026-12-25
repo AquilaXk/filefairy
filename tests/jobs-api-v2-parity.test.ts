@@ -956,6 +956,16 @@ describe('Jobs API v2 parity', () => {
       );
       expect(cancelMissingNode.status).toBe(404);
 
+      const cancelSandboxMismatch = await cancelNodeHandler(
+        new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/cancel`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${sandboxKey.secretKey}` },
+        }),
+        { params: Promise.resolve({ id: graphId, nodeId: 'branch_a' }) }
+      );
+      expect(cancelSandboxMismatch.status).toBe(409);
+      expect((await cancelSandboxMismatch.json()).code).toBe('sandbox_mode_mismatch');
+
       // 4. Cancel branch_a -> 200, skips branch_a_exp, keeps branch_b running
       const cancelOk = await cancelNodeHandler(
         new NextRequest(`https://easyconvert.app/api/v1/jobs/${graphId}/nodes/branch_a/cancel`, {

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { NextRequest, NextResponse } from 'next/server';
 import { baseCredits } from '@/lib/billing/credits';
@@ -37,7 +38,7 @@ import { describeStorageError } from '@/lib/api/storage-error-response';
 import { pipeStreamToStorageMultipart } from '@/lib/streaming/large-payload-streamer';
 import { recordCompletedUpload } from '@/lib/api/completed-upload';
 import { spoofRefusalProblem } from '@/lib/api/typed-failure-response';
-import { ConversionFailedError, RequestAbortedError } from '@/lib/types';
+import { ConversionFailedError, RequestAbortedError, WorkerOutputMissingError } from '@/lib/types';
 import type { ValidatedConvertInput } from './convert-validation';
 import { buildAsyncAcceptedResponse, type ConversionAnswer } from './convert-response';
 
@@ -188,7 +189,11 @@ async function persistSyncConversionOutput(
     return { storageKey: conversionResult.retainedStorageKey, savedLocally: false };
   }
   const storageKey = `conversions/${userId}/${Date.now()}_${crypto.randomBytes(6).toString('hex')}_${outFileName}`;
-  if (conversionResult.filePath && typeof storageProvider.saveObjectFromFile === 'function') {
+  if (
+    conversionResult.filePath &&
+    conversionResult.size > DATA_URI_MAX_BYTES &&
+    typeof storageProvider.saveObjectFromFile === 'function'
+  ) {
     try {
       await saveStoredObjectFromFile(
         storageProvider,
@@ -202,14 +207,23 @@ async function persistSyncConversionOutput(
         signal
       );
       await registerStoredResult(storageProvider, storageKey);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if ((code === 'ENOENT' || code === 'ENOTDIR') && !fs.existsSync(conversionResult.filePath)) {
+        throw new WorkerOutputMissingError(path.basename(conversionResult.filePath));
+      }
+      throw err;
     } finally {
       await fs.promises.rm(conversionResult.filePath, { force: true }).catch(() => undefined);
     }
     return { storageKey, savedLocally: true };
   }
-  await saveRetainedResult(storageProvider, storageKey, conversionResult.buffer, conversionResult.mimeType, outFileName);
-  if (conversionResult.filePath) {
-    await fs.promises.rm(conversionResult.filePath, { force: true }).catch(() => undefined);
+  try {
+    await saveRetainedResult(storageProvider, storageKey, conversionResult.buffer, conversionResult.mimeType, outFileName);
+  } finally {
+    if (conversionResult.filePath) {
+      await fs.promises.rm(conversionResult.filePath, { force: true }).catch(() => undefined);
+    }
   }
   return { storageKey, savedLocally: true };
 }

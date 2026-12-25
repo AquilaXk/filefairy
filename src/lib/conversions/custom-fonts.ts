@@ -175,6 +175,56 @@ export function assertValidCustomFontRefs(raw: unknown): NormalizedCustomFontRef
   });
 }
 
+export interface CustomFontsOptionsCarrier {
+  options?: { customFonts?: unknown };
+}
+
+export interface CustomFontsGraphLike {
+  nodes?: Record<string, object | undefined>;
+}
+
+function collectKeysFromRawCustomFonts(raw: unknown, out: Set<string>): void {
+  if (raw === undefined) return;
+  for (const ref of assertValidCustomFontRefs(raw)) {
+    out.add(ref.storageKey);
+  }
+}
+
+function customFontsFromCarrier(carrier: object | undefined): unknown {
+  if (!carrier || !('options' in carrier)) return undefined;
+  const options = (carrier as { options?: unknown }).options;
+  if (!options || typeof options !== 'object' || !('customFonts' in options)) return undefined;
+  return (options as { customFonts?: unknown }).customFonts;
+}
+
+/**
+ * Collects every unique validated `storageKey` referenced by `options.customFonts` across top-level options,
+ * graph nodes, and task definitions. Throws `CustomFontError` fail-closed on malformed `customFonts` entries.
+ */
+export function collectCustomFontStorageKeys(
+  options?: { customFonts?: unknown },
+  graph?: CustomFontsGraphLike,
+  tasks?: readonly (object | undefined)[] | Record<string, object | undefined>
+): string[] {
+  const keys = new Set<string>();
+  collectKeysFromRawCustomFonts(options?.customFonts, keys);
+  if (graph?.nodes && typeof graph.nodes === 'object') {
+    for (const node of Object.values(graph.nodes)) {
+      collectKeysFromRawCustomFonts(customFontsFromCarrier(node), keys);
+    }
+  }
+  if (Array.isArray(tasks)) {
+    for (const task of tasks) {
+      collectKeysFromRawCustomFonts(customFontsFromCarrier(task), keys);
+    }
+  } else if (tasks && typeof tasks === 'object') {
+    for (const task of Object.values(tasks)) {
+      collectKeysFromRawCustomFonts(customFontsFromCarrier(task), keys);
+    }
+  }
+  return [...keys];
+}
+
 function isPrintableTag(tag: string): boolean {
   if (tag.length !== 4) return false;
   for (let i = 0; i < 4; i++) {

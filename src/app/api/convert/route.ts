@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { NextRequest, NextResponse } from 'next/server';
 import { admittingNewFiles } from '@/lib/api/storage-full-response';
@@ -36,6 +37,8 @@ import {
   WORKER_OUTPUT_MISSING_DETAIL,
 } from '@/lib/types';
 import { validateApiAccess, authErrorHeaders, holdBaseCredits, reserveConversionUnit, withReservedUnit, type ConversionRefusal } from '@/lib/api-keys/guard';
+import { mayUseStorageKeyAsJobInput, STORAGE_OBJECT_NOT_FOUND } from '@/lib/api-keys/owner-access';
+import { collectCustomFontStorageKeys } from '@/lib/conversions/custom-fonts';
 import { baseCredits } from '@/lib/billing/credits';
 import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
@@ -94,6 +97,9 @@ function payloadLimitProblemResponse(error: unknown, instanceUri: string): NextR
 }
 
 function outerConvertErrorResponse(error: unknown, instanceUri: string): NextResponse {
+  if (error instanceof WorkerOutputMissingError) {
+    return NextResponse.json({ success: false, error: WORKER_OUTPUT_MISSING_DETAIL }, { status: error.status });
+  }
   return (
     queueErrorResponse(error, instanceUri) ??
     deadlineErrorResponse(error, instanceUri) ??
@@ -308,12 +314,35 @@ async function openLargeConvertStream(
   }
   if (result.filePath && result.size > DATA_URI_MAX_BYTES) {
     const filePath = result.filePath;
+    try {
+      await fs.promises.access(filePath, fs.constants.R_OK);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        throw new WorkerOutputMissingError(path.basename(filePath));
+      }
+      throw err;
+    }
     return {
       source: fs.createReadStream(filePath),
       onCleanup: () => fs.promises.rm(filePath, { force: true }).catch(() => undefined),
     };
   }
   return null;
+}
+
+async function customFontsOwnershipRefusal(
+  options: ConversionOptions,
+  userId: string,
+  instanceUri: string
+): Promise<NextResponse | undefined> {
+  const fontKeys = collectCustomFontStorageKeys(options);
+  if (fontKeys.length === 0) return undefined;
+  const allowed = await Promise.all(fontKeys.map((key) => mayUseStorageKeyAsJobInput(key, userId)));
+  if (allowed.some((ok) => !ok)) {
+    return createProblemDetailsResponse(404, STORAGE_OBJECT_NOT_FOUND, instanceUri, 'Not Found');
+  }
+  return undefined;
 }
 
 function normalizeAndValidatePages(options: ConversionOptions, trace: ConversionTrace): NextResponse | undefined {
@@ -445,6 +474,9 @@ async function convertFile(
     }
     const { detectedDef, targetId } = resolved;
     trace.source = detectedDef.id;
+
+    const fontRefusal = await customFontsOwnershipRefusal(options, caller.id, instanceUri);
+    if (fontRefusal) return fontRefusal;
 
     // The unit was reserved for one credit before the formats were known; the rest of the cost of this pair is held now.
     const base = baseCredits(detectedDef.id, targetId);

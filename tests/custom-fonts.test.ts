@@ -1,10 +1,13 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   assertSafeCustomFontKey,
   assertValidCustomFontRefs,
+  collectCustomFontStorageKeys,
   CustomFontError,
   MAX_CUSTOM_FONT_FACES,
   MAX_CUSTOM_FONT_FILE_BYTES,
@@ -21,6 +24,14 @@ import { ConversionOptionsSchema } from '../src/lib/api/contracts/schemas';
 import { validateOrProblem } from '../src/lib/api/contracts/validate';
 import { storageProvider } from '../src/lib/storage';
 import { LibreOfficePoolManager } from '../src/worker/libreoffice-pool';
+import { userStore } from '../src/lib/auth/user-store';
+import { redisKeyStore } from '../src/lib/api-keys/redis-key-store';
+import { sandboxHashStore } from '../src/lib/api-keys/sandbox-hashes';
+import { STORAGE_OBJECT_NOT_FOUND } from '../src/lib/api-keys/owner-access';
+import { POST as v1ConvertPost } from '../src/app/api/v1/convert/route';
+import { POST as webConvertPost } from '../src/app/api/convert/route';
+import { POST as v1JobsPost } from '../src/app/api/v1/jobs/route';
+import { POST as queueJobsPost } from '../src/app/api/queue/jobs/route';
 
 const FIXTURES_DIR = path.join(__dirname, 'fixtures', 'woff2');
 const readFixture = (name: string): Buffer => fs.readFileSync(path.join(FIXTURES_DIR, name));
@@ -300,5 +311,195 @@ describe('custom-fonts validation & staging', () => {
     } finally {
       await pool.shutdown();
     }
+  });
+
+  it('collectCustomFontStorageKeys deduplicates keys across top-level options, graph nodes, and tasks', () => {
+    const keys = collectCustomFontStorageKeys(
+      { customFonts: ['uploads/u1/a.ttf', { storageKey: 'uploads/u1/b.woff2', filename: 'b.woff2' }] },
+      {
+        nodes: {
+          n1: { options: { customFonts: ['uploads/u1/b.woff2', 'uploads/u1/c.otf'] } },
+        },
+      },
+      [{ options: { customFonts: ['uploads/u1/d.ttf'] } }]
+    );
+    expect(keys).toEqual(['uploads/u1/a.ttf', 'uploads/u1/b.woff2', 'uploads/u1/c.otf', 'uploads/u1/d.ttf']);
+  });
+
+  it('rejects foreign-tenant customFonts with uniform 404 across convert, queue/jobs, and v1/jobs (top-level and graph)', async () => {
+    const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const victim = await userStore.createUser({
+      name: 'Font Victim',
+      email: `font_victim_${suffix}@easyconvert.local`,
+      tier: 'paid',
+    });
+    const attacker = await userStore.createUser({
+      name: 'Font Attacker',
+      email: `font_attacker_${suffix}@easyconvert.local`,
+      tier: 'paid',
+    });
+    const attackerKey = (
+      await redisKeyStore.generateApiKey(attacker.id, 'Attacker Key', { scopes: ['convert:read', 'convert:write'] })
+    ).secretKey;
+
+    const victimFontKey = `uploads/${victim.id}/secret-brand-${suffix}.ttf`;
+    const attackerInputKey = `uploads/${attacker.id}/doc-${suffix}.txt`;
+    savedKeys.push(victimFontKey, attackerInputKey);
+    await storageProvider.saveObject(victimFontKey, TTF_FIXTURE, 'font/ttf', 'secret-brand.ttf');
+    await storageProvider.saveObject(attackerInputKey, Buffer.from('hello world'), 'text/plain', 'doc.txt');
+
+    // 1. POST /api/v1/convert with foreign customFonts -> uniform 404
+    const v1Form = new FormData();
+    v1Form.append('file', new Blob(['hello world'], { type: 'text/plain' }), 'doc.txt');
+    v1Form.append('targetFormat', 'pdf');
+    v1Form.append('options', JSON.stringify({ customFonts: [{ storageKey: victimFontKey }] }));
+    const v1Res = await v1ConvertPost(
+      new NextRequest('http://localhost:3000/api/v1/convert', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${attackerKey}` },
+        body: v1Form,
+      })
+    );
+    expect(v1Res.status).toBe(404);
+    expect((await v1Res.json()).detail).toBe(STORAGE_OBJECT_NOT_FOUND);
+
+    // 2. POST /api/convert with foreign customFonts -> uniform 404
+    const webForm = new FormData();
+    webForm.append('file', new Blob(['hello world'], { type: 'text/plain' }), 'doc.txt');
+    webForm.append('targetFormat', 'pdf');
+    webForm.append('options', JSON.stringify({ customFonts: [{ storageKey: victimFontKey }] }));
+    const webRes = await webConvertPost(
+      new NextRequest('http://localhost:3000/api/convert', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${attackerKey}` },
+        body: webForm,
+      })
+    );
+    expect(webRes.status).toBe(404);
+    expect((await webRes.json()).detail).toBe(STORAGE_OBJECT_NOT_FOUND);
+
+    // 3. POST /api/queue/jobs with foreign customFonts -> uniform 404
+    const queueRes = await queueJobsPost(
+      new NextRequest('http://localhost:3000/api/queue/jobs', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${attackerKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          storageKey: attackerInputKey,
+          originalFilename: 'doc.txt',
+          targetFormat: 'pdf',
+          options: { customFonts: [{ storageKey: victimFontKey }] },
+        }),
+      })
+    );
+    expect(queueRes.status).toBe(404);
+    expect((await queueRes.json()).error).toBe(STORAGE_OBJECT_NOT_FOUND);
+
+    // 4. POST /api/v1/jobs top-level options.customFonts -> uniform 404
+    const jobsTopRes = await v1JobsPost(
+      new NextRequest('http://localhost:3000/api/v1/jobs', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${attackerKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          storageKey: attackerInputKey,
+          originalFilename: 'doc.txt',
+          targetFormat: 'pdf',
+          options: { customFonts: [{ storageKey: victimFontKey }] },
+        }),
+      })
+    );
+    expect(jobsTopRes.status).toBe(404);
+    expect((await jobsTopRes.json()).detail).toBe(STORAGE_OBJECT_NOT_FOUND);
+
+    // 5. POST /api/v1/jobs inside graph.nodes[*].options.customFonts -> uniform 404
+    const jobsGraphRes = await v1JobsPost(
+      new NextRequest('http://localhost:3000/api/v1/jobs', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${attackerKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          graph: {
+            nodes: {
+              imp: { op: 'import.upload', storageKey: attackerInputKey, filename: 'doc.txt' },
+              conv: {
+                op: 'convert',
+                input: 'imp',
+                targetFormat: 'pdf',
+                options: { customFonts: [{ storageKey: victimFontKey }] },
+              },
+              exp: { op: 'export.internal', input: 'conv' },
+            },
+          },
+        }),
+      })
+    );
+    expect(jobsGraphRes.status).toBe(404);
+    expect((await jobsGraphRes.json()).detail).toBe(STORAGE_OBJECT_NOT_FOUND);
+  });
+
+  it('blocks sandbox API keys from bypassing hash allowlist via options.customFonts on /api/v1/convert and /api/v1/jobs', async () => {
+    const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const user = await userStore.createUser({
+      name: 'Sandbox Font Tester',
+      email: `sandbox_font_${suffix}@easyconvert.local`,
+      tier: 'paid',
+    });
+    const sandboxKey = (
+      await redisKeyStore.generateApiKey(user.id, 'Sandbox Key', {
+        scopes: ['convert:read', 'convert:write'],
+        sandbox: true,
+      })
+    ).secretKey;
+
+    const docBytes = Buffer.from(`sandbox-allowed-doc-${suffix}`);
+    const docHash = crypto.createHash('sha256').update(docBytes).digest('hex');
+    await sandboxHashStore.registerHash(user.id, docHash, 'allowed-doc');
+
+    const ownDocKey = `uploads/${user.id}/allowed-doc-${suffix}.txt`;
+    const unallowedFontKey = `uploads/${user.id}/unallowed-font-${suffix}.ttf`;
+    savedKeys.push(ownDocKey, unallowedFontKey);
+    await storageProvider.saveObject(ownDocKey, docBytes, 'text/plain', 'doc.txt');
+    await storageProvider.saveObject(unallowedFontKey, TTF_FIXTURE, 'font/ttf', 'unallowed.ttf');
+
+    // 1. POST /api/v1/convert with allowlisted document + un-allowlisted own customFonts -> 403 sandbox_file_not_allowed
+    const form = new FormData();
+    form.append('file', new Blob([docBytes], { type: 'text/plain' }), 'doc.txt');
+    form.append('targetFormat', 'pdf');
+    form.append('options', JSON.stringify({ customFonts: [{ storageKey: unallowedFontKey }] }));
+    const convRes = await v1ConvertPost(
+      new NextRequest('http://localhost:3000/api/v1/convert', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${sandboxKey}` },
+        body: form,
+      })
+    );
+    expect(convRes.status).toBe(403);
+    expect((await convRes.json()).code).toBe('sandbox_file_not_allowed');
+
+    // 2. POST /api/v1/jobs with allowlisted document + un-allowlisted own customFonts -> 403 sandbox_file_not_allowed
+    const jobRes = await v1JobsPost(
+      new NextRequest('http://localhost:3000/api/v1/jobs', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${sandboxKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          storageKey: ownDocKey,
+          originalFilename: 'doc.txt',
+          targetFormat: 'pdf',
+          options: { customFonts: [{ storageKey: unallowedFontKey }] },
+        }),
+      })
+    );
+    expect(jobRes.status).toBe(403);
+    expect((await jobRes.json()).code).toBe('sandbox_file_not_allowed');
   });
 });

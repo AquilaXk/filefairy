@@ -6,6 +6,7 @@ import {
   resolveRedisUrlForRole,
   type RedisRole,
 } from '../redis/client-factory';
+import { readyGatedRedis } from '../redis/when-ready';
 import { clearRedisRoleHealth, setRedisHealth } from './instruments';
 
 const DEFAULT_TIMEOUT_MS = 1_500;
@@ -44,12 +45,13 @@ function getQueueSamplerClient(): RedisHealthClient | null {
   }
   disconnectCachedQueueSamplerClient();
   try {
-    const client = createConfiguredRedisClientForRole('queue', {
-      lazyConnect: true,
-      enableOfflineQueue: false,
-      maxRetriesPerRequest: 1,
-    });
-    client.on('error', () => undefined);
+    const client = readyGatedRedis(
+      createConfiguredRedisClientForRole('queue', {
+        lazyConnect: true,
+        enableOfflineQueue: false,
+        maxRetriesPerRequest: 1,
+      })
+    );
     cachedQueueSamplerClient = { key, client };
     return client as unknown as RedisHealthClient;
   } catch {

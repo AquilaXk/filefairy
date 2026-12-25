@@ -5,6 +5,7 @@ import type { User } from '@/lib/auth/types';
 import { isBillingConfigured } from '@/lib/billing/config';
 import { baseCredits } from '@/lib/billing/credits';
 import { mayUseStorageKeyAsJobInput, STORAGE_OBJECT_NOT_FOUND } from '@/lib/api-keys/owner-access';
+import { collectCustomFontStorageKeys, CustomFontError } from '@/lib/conversions/custom-fonts';
 import { graphInputKeys } from '@/lib/queue/graph/input-cleanup';
 import { sanitizeNodeOutputFilename } from '@/lib/queue/graph/node-jobs';
 import { resolveJobPreset, type JobPresetExportSpec, type JobPresetInputSpec } from '@/lib/presets';
@@ -178,10 +179,13 @@ async function storedInputRefusal(
   storageKey: string | undefined,
   graph: JobGraph | undefined,
   caller: PlanCaller & { id: string },
-  statKey: StatFn = (key) => s3Storage.stat(key)
+  statKey: StatFn = (key) => s3Storage.stat(key),
+  customFontKeys: readonly string[] = []
 ): Promise<{ status: number; message: string; title: string } | undefined> {
   const graphKeys = graph ? graphInputKeys(normalizeGraphNodes(graph)) : [];
-  const keys = Array.from(new Set(storageKey ? [...graphKeys, storageKey] : graphKeys)).filter((key) => !isInlineInputKey(key));
+  const keys = Array.from(
+    new Set([...(storageKey ? [storageKey] : []), ...graphKeys, ...customFontKeys])
+  ).filter((key) => !isInlineInputKey(key));
   if (keys.length > 0) {
     const allowed = await Promise.all(keys.map((key) => mayUseStorageKeyAsJobInput(key, caller.id, statKey)));
     if (allowed.some((ok) => !ok)) {
@@ -1206,8 +1210,18 @@ export async function verifyJobSourceAndInputs(
     };
   }
 
+  let customFontKeys: string[];
+  try {
+    customFontKeys = collectCustomFontStorageKeys(payload.options, graph, payload.tasks);
+  } catch (err) {
+    if (err instanceof CustomFontError) {
+      return { response: createProblemDetailsResponse(400, err.message, instanceUri, 'Bad Request') };
+    }
+    throw err;
+  }
+
   const statKey = createStatMemo();
-  const inputRefusal = await storedInputRefusal(storageKey, graph, user, statKey);
+  const inputRefusal = await storedInputRefusal(storageKey, graph, user, statKey, customFontKeys);
   if (inputRefusal) {
     return { response: createProblemDetailsResponse(inputRefusal.status, inputRefusal.message, instanceUri, inputRefusal.title) };
   }

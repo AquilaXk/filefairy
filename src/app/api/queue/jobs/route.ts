@@ -29,6 +29,7 @@ import type { ReservedUnit } from '@/lib/api-keys/hand-off';
 import { conversionRefusalResponse } from '@/lib/api/conversion-refusal-response';
 import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { mayUseStorageKeyAsJobInput, STORAGE_OBJECT_NOT_FOUND } from '@/lib/api-keys/owner-access';
+import { collectCustomFontStorageKeys, CustomFontError } from '@/lib/conversions/custom-fonts';
 import { createStatMemo } from '@/lib/api/v1/jobs-validation';
 import type { JobState } from '@/lib/queue/bullmq-engine';
 import { storageErrorResponse } from '@/lib/api/storage-error-response';
@@ -355,9 +356,22 @@ async function resolveInlineBuffer(request: JobRequest, instanceUri: string): Pr
 /** Authorizes the stored key, validates the format pair, enforces the plan size limit, and runs the spoof check. */
 async function prepareJobInput(user: User, request: JobRequest, instanceUri: string): Promise<PreparedJobInput> {
   const { storageKey, inputBufferBase64 } = request;
+  let customFontKeys: string[];
+  try {
+    customFontKeys = collectCustomFontStorageKeys(request.options);
+  } catch (err) {
+    if (err instanceof CustomFontError) {
+      return { refusal: failJson(400, err.message) };
+    }
+    throw err;
+  }
   const statKey = createStatMemo((key) => storageProvider.stat(key));
-  if (storageKey && !(await mayUseStorageKeyAsJobInput(storageKey, user.id, statKey))) {
-    return { refusal: failJson(404, STORAGE_OBJECT_NOT_FOUND) };
+  const keysToAuthorize = Array.from(new Set([...(storageKey ? [storageKey] : []), ...customFontKeys]));
+  if (keysToAuthorize.length > 0) {
+    const allowed = await Promise.all(keysToAuthorize.map((key) => mayUseStorageKeyAsJobInput(key, user.id, statKey)));
+    if (allowed.some((ok) => !ok)) {
+      return { refusal: failJson(404, STORAGE_OBJECT_NOT_FOUND) };
+    }
   }
   if (!request.originalFilename && storageKey) {
     request.originalFilename = storageKey.split('/').pop() || 'file';

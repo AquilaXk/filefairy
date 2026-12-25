@@ -32,6 +32,21 @@ function nodeNotFoundResponse(jobId: string, nodeId: string, instanceUri: string
   );
 }
 
+function sandboxModeMismatchResponse(
+  originalSandbox: boolean,
+  callerSandbox: boolean,
+  jobId: string,
+  instanceUri: string
+): NextResponse | undefined {
+  if (originalSandbox === callerSandbox) return undefined;
+  const detail = originalSandbox
+    ? `Job "${jobId}" was created in sandbox mode and its nodes can only be cancelled with a sandbox API key.`
+    : `Job "${jobId}" was created in live mode and its nodes cannot be cancelled with a sandbox API key.`;
+  return createProblemDetailsResponse(409, detail, instanceUri, 'Conflict', undefined, undefined, undefined, {
+    code: 'sandbox_mode_mismatch',
+  });
+}
+
 async function cancelNodeRequest(req: NextRequest, context: RouteContext): Promise<NextResponse> {
   const { id: jobId, nodeId } = await Promise.resolve(context.params);
   const instanceUri = req.nextUrl?.pathname || `/api/v1/jobs/${jobId || ''}/nodes/${nodeId || ''}/cancel`;
@@ -51,7 +66,7 @@ async function cancelNodeRequest(req: NextRequest, context: RouteContext): Promi
     );
   }
 
-  const response = await cancelAuthorizedNode(jobId, nodeId, auth.user.id, instanceUri);
+  const response = await cancelAuthorizedNode(jobId, nodeId, auth.user.id, Boolean(auth.sandbox), instanceUri);
   return withRateLimitHeaders(withSandboxHeader(response, auth.sandbox), auth.rateLimit);
 }
 
@@ -59,6 +74,7 @@ async function cancelAuthorizedNode(
   jobId: string,
   nodeId: string,
   userId: string,
+  callerSandbox: boolean,
   instanceUri: string
 ): Promise<NextResponse> {
   if (!jobId || !nodeId) {
@@ -69,6 +85,8 @@ async function cancelAuthorizedNode(
   if (!state || state.ownerUserId !== userId) {
     return jobNotFoundResponse(jobId, instanceUri);
   }
+  const modeMismatch = sandboxModeMismatchResponse(Boolean(state.sandbox), callerSandbox, jobId, instanceUri);
+  if (modeMismatch) return modeMismatch;
   if (!Object.hasOwn(state.nodes, nodeId)) {
     return nodeNotFoundResponse(jobId, nodeId, instanceUri);
   }
