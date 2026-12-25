@@ -58,7 +58,8 @@ describe('OpenAPI document lists the 413 answer of the conversion routes', () =>
     const spec = await (await getOpenApiSpec()).json();
     const response = spec.paths[route].post.responses['413'];
     expect(response.description).toContain('100 megapixels');
-    expect(response.description).toContain('EASYCONVERT_MAX_INPUT_PIXELS');
+    expect(response.description).toContain('Deployment configuration can adjust the default up to 268402689 pixels.');
+    expect(response.description).not.toContain('EASYCONVERT_MAX_INPUT_PIXELS');
     expect(response.content['application/problem+json'].schema.$ref).toBe('#/components/schemas/ProblemDetails');
   });
 
