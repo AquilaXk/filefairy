@@ -161,8 +161,14 @@ describe.skipIf(skipUnless('a Python 3 interpreter for the stand-in driver', PYT
     const afterGateDirs = readdirSync(os.tmpdir()).filter((entry) => entry.startsWith('easyconvert-gate-') && !beforeGateDirs.has(entry));
     expect(afterGateDirs).toEqual([]);
     expect(execSpy).toHaveBeenCalledTimes(1);
-    const sandboxArg = execSpy.mock.calls[0]?.[2] as { networkIsolated?: boolean; sandboxOptions?: { keepNetwork?: boolean }; rlimits?: { asBytes?: number; coreBytes?: number } };
+    const sandboxArg = execSpy.mock.calls[0]?.[2] as {
+      networkIsolated?: boolean;
+      allowLoopbackTcp?: boolean;
+      sandboxOptions?: { keepNetwork?: boolean };
+      rlimits?: { asBytes?: number; coreBytes?: number };
+    };
     expect(sandboxArg.networkIsolated).toBe(true);
+    expect(sandboxArg.allowLoopbackTcp).toBe(true);
     expect(sandboxArg.sandboxOptions?.keepNetwork).toBeUndefined();
     expect(sandboxArg.rlimits).toEqual({ asBytes: 2048 * 1024 * 1024 * 1024, coreBytes: 1 });
     expect(result.finalUrl).toBe('https://example.org/final');

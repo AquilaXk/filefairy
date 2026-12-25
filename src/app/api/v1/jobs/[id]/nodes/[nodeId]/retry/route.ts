@@ -111,7 +111,9 @@ async function retryNodeRequest(req: NextRequest, context: RouteContext): Promis
         instanceUri,
         undefined,
         auth.problemType,
-        authErrorHeaders(auth)
+        authErrorHeaders(auth),
+        undefined,
+        auth.problemExtensions
       ),
       auth.rateLimit
     );

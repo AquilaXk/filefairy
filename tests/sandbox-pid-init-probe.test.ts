@@ -359,6 +359,33 @@ describe('the launcher that makes the namespaces and sets the limits itself', ()
     expect(resolveSandboxedCommand('/usr/bin/tool', [], { networkIsolated: false, sandboxOptions: { keepNetwork: true } }).binary).toBe('/usr/bin/unshare');
   });
 
+  it('keeps CLONE_NEWNET while passing --keep-network to pid-init when allowLoopbackTcp is true', () => {
+    probe.pidInitWorks = true;
+    probe.foldWorks = true;
+    const folded = resolveSandboxedCommand('/usr/bin/python3', ['-I', '/opt/capture.py'], {
+      networkIsolated: true,
+      allowLoopbackTcp: true,
+      workDir: '/jobs/capture-1',
+    });
+    expect(folded.binary).toBe(PID_INIT);
+    expect(folded.args).toContain('--userns-net');
+    expect(folded.args).toContain('--keep-network');
+    expect(folded.args).toContain('--confine');
+
+    probe.foldWorks = false;
+    resetUnshareCapabilityCache();
+    const chained = resolveSandboxedCommand('/usr/bin/python3', ['-I', '/opt/capture.py'], {
+      networkIsolated: true,
+      allowLoopbackTcp: true,
+      workDir: '/jobs/capture-1',
+    });
+    expect(chained.binary).toBe('/usr/bin/unshare');
+    expect(chained.args.slice(0, 2)).toEqual(['-r', '-n']);
+    expect(chained.args).toContain(PID_INIT);
+    expect(chained.args).toContain('--keep-network');
+    expect(chained.args).toContain('--confine');
+  });
+
   it('is not asked of a host whose unshare takes -n only (no user namespace), which keeps the chain', () => {
     probe.pidInitWorks = true;
     probe.foldWorks = true;

@@ -46,7 +46,9 @@ export async function POST(req: NextRequest): Promise<Response> {
         instanceUri,
         undefined,
         auth.problemType,
-        authErrorHeaders(auth)
+        authErrorHeaders(auth),
+        undefined,
+        auth.problemExtensions
       ),
       auth.rateLimit
     );

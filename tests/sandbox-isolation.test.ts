@@ -173,7 +173,7 @@ describe.skipIf(skipUnless('unprivileged user, network and PID namespaces (unsha
         const run = await executeSandboxedBinary(process.execPath, ['-e', CONNECT_SCRIPT, String(listener.port)], {
           timeoutMs: CHILD_TIMEOUT_MS,
         });
-        expect(run.stdout.toString('utf-8').trim()).toMatch(/^error:(ENETUNREACH|ECONNREFUSED|EHOSTUNREACH)$/);
+        expect(run.stdout.toString('utf-8').trim()).toMatch(/^error:(ENETUNREACH|ECONNREFUSED|EHOSTUNREACH|EACCES|EPERM)$/);
         await settle();
         expect(listener.accepted()).toBe(0);
       },

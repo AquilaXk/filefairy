@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildUnshareIsolationArgs, resetUnshareCapabilityCache, resolveSandboxedCommand } from '../src/lib/security/process-sandbox';
 import { supportsLandlockNetAccess, supportsLandlockSignalScope } from './helpers/landlock-abi';
 import { isProcessRunning, processesWithArgument, uniqueSleepInterval, waitUntilNoProcessWithArgument } from './helpers/process-state';
 import { skipUnless } from './helpers/strict-skip';
@@ -312,11 +313,41 @@ describe.skipIf(compilerMissing || namespacesMissing)('pid-init', () => {
         });
         expect({ status: allowed.status, out: allowed.stdout.trim() }).toEqual({ status: 0, out: 'BOUND' });
       });
+
+      it('resolveSandboxedCommand with allowLoopbackTcp keeps CLONE_NEWNET while passing --keep-network to pid-init', () => {
+        const previousPidInitPath = process.env.PID_INIT_PATH;
+        process.env.PID_INIT_PATH = pidInit;
+        resetUnshareCapabilityCache();
+        try {
+          const resolved = resolveSandboxedCommand(process.execPath, ['-e', TCP_BIND_SCRIPT], {
+            networkIsolated: true,
+            allowLoopbackTcp: true,
+          });
+          expect(resolved.wrapped).toBe(true);
+          expect(resolved.args).toContain('--keep-network');
+          if (resolved.binary === pidInit) {
+            expect(resolved.args).toContain('--userns-net');
+          } else {
+            expect(resolved.args).toContain('-n');
+            expect(resolved.args).toContain(pidInit);
+          }
+        } finally {
+          if (previousPidInitPath === undefined) delete process.env.PID_INIT_PATH;
+          else process.env.PID_INIT_PATH = previousPidInitPath;
+          resetUnshareCapabilityCache();
+        }
+      });
     });
   });
 });
 
 describe('Landlock ABI v4+ native source invariants', () => {
+  it('keeps CLONE_NEWNET (-n) in buildUnshareIsolationArgs when allowLoopbackTcp is enabled', () => {
+    const probed = { available: true, path: '/usr/bin/unshare', args: ['-r', '-n'] };
+    expect(buildUnshareIsolationArgs(probed, { allowLoopbackTcp: true })).toEqual(['-r', '-n']);
+    expect(buildUnshareIsolationArgs(probed, { keepNetwork: true })).toEqual(['-r']);
+  });
+
   it('configures ABI v1/v4/v6 ruleset attr sizing, --keep-network flag, and excludes ABI v5 IOCTL_DEV', () => {
     const landlockHeader = fs.readFileSync(path.join(process.cwd(), 'native', 'common', 'landlock.h'), 'utf8');
     const pidInitSource = fs.readFileSync(path.join(process.cwd(), 'native', 'pid-init', 'pid-init.c'), 'utf8');

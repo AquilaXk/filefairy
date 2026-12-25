@@ -1052,7 +1052,7 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
         })
       );
       expect(readOnlyList.status).toBe(403);
-      expect((await readOnlyList.json()).detail).toContain('convert:write');
+      expect((await readOnlyList.json()).detail).toContain('credentials:read');
 
       const readOnlyImport = await byosImportPost(
         new NextRequest('http://localhost/api/storage/byos/import', {
@@ -1062,7 +1062,7 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
         })
       );
       expect(readOnlyImport.status).toBe(403);
-      expect((await readOnlyImport.json()).detail).toContain('convert:write');
+      expect((await readOnlyImport.json()).detail).toContain('credentials:read');
 
       const listRes = await byosListPost(
         new NextRequest('http://localhost/api/storage/byos/list', {

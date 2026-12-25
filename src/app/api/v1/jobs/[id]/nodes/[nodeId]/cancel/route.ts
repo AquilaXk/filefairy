@@ -60,7 +60,9 @@ async function cancelNodeRequest(req: NextRequest, context: RouteContext): Promi
         instanceUri,
         undefined,
         auth.problemType,
-        authErrorHeaders(auth)
+        authErrorHeaders(auth),
+        undefined,
+        auth.problemExtensions
       ),
       auth.rateLimit
     );

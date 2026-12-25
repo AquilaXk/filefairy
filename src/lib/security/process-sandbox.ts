@@ -118,6 +118,11 @@ export interface SandboxedExecutionOptions extends SandboxFileScope {
   env?: Record<string, string>;
   cwd?: string;
   networkIsolated?: boolean;
+  /**
+   * Keeps the isolated network namespace (`CLONE_NEWNET`, loopback-only) intact while telling `pid-init` (`--keep-network`)
+   * to skip Landlock ABI v4+ TCP rules so in-namespace loopback relays (e.g. website capture's `127.0.0.1:0` -> `AF_UNIX` bridge) can bind and connect.
+   */
+  allowLoopbackTcp?: boolean;
   strictIsolation?: boolean;
   sandboxOptions?: UnshareIsolationOptions;
   memoryLimitMb?: number;
@@ -726,6 +731,11 @@ export interface UnshareIsolationOptions {
    * of the worker on the loopback interface, the browser of a website capture; every other run is network isolated.
    */
   keepNetwork?: boolean;
+  /**
+   * Keeps `CLONE_NEWNET` (`-n` / `--userns-net`) intact while passing `--keep-network` to `pid-init` so Landlock skips TCP rules
+   * for in-namespace loopback relays without exposing any external network interface.
+   */
+  allowLoopbackTcp?: boolean;
   /** `false` starts the program with the /proc entries of the other runs readable (pid-init `--keep-proc`), for a program whose own children must read their /proc entries. On by default; SANDBOX_HIDE_PROC=false turns it off for every run. */
   hideProc?: boolean;
 }
@@ -856,7 +866,7 @@ function pidIsolationOf(
     const flags = [
       ...launcher,
       ...(options.hideProc === false || procHidingDisabled() ? ['--keep-proc'] : []),
-      ...(options.keepNetwork === true ? ['--keep-network'] : []),
+      ...(options.keepNetwork === true || options.allowLoopbackTcp === true ? ['--keep-network'] : []),
       ...confinement,
     ];
     // `pidNamespace: false` still hides the /proc entries of the other runs: pid-init applies the ruleset and becomes the program (no process in between).
@@ -940,6 +950,7 @@ function confinementOf(
 
 type ResolveSandboxOptions = {
   networkIsolated?: boolean;
+  allowLoopbackTcp?: boolean;
   sandboxOptions?: UnshareIsolationOptions;
   strictIsolation?: boolean;
   memoryLimitMb?: number;
@@ -950,7 +961,10 @@ type ResolveSandboxOptions = {
 function parseResolveSandboxOptions(networkIsolatedOrOptions?: boolean | ResolveSandboxOptions) {
   const opts = typeof networkIsolatedOrOptions === 'object' && networkIsolatedOrOptions ? networkIsolatedOrOptions : undefined;
   const networkIsolated = typeof networkIsolatedOrOptions === 'boolean' ? networkIsolatedOrOptions : (opts?.networkIsolated ?? true);
-  const sandboxOptions = opts?.sandboxOptions ?? {};
+  const rawSandboxOptions = opts?.sandboxOptions ?? {};
+  const allowLoopbackTcp = opts?.allowLoopbackTcp ?? rawSandboxOptions.allowLoopbackTcp;
+  const sandboxOptions: UnshareIsolationOptions =
+    allowLoopbackTcp !== undefined ? { ...rawSandboxOptions, allowLoopbackTcp } : rawSandboxOptions;
   const strictIsolation = opts?.strictIsolation ?? strictSandboxEnabled();
   const effectiveRlimits = effectiveRlimitsOf(opts?.rlimits, opts?.memoryLimitMb, opts?.maxFileSize);
   return { networkIsolated, sandboxOptions, strictIsolation, effectiveRlimits, scope: opts ? fileScopeOf(opts) : {} };
@@ -1323,6 +1337,7 @@ export async function executeSandboxedBinary(
     // Resolve unshare network namespace and prlimit wrapper if requested and available
     const resolvedCmd = resolveSandboxedCommand(binaryPath, args, {
       networkIsolated,
+      allowLoopbackTcp: options.allowLoopbackTcp,
       sandboxOptions: options.sandboxOptions,
       strictIsolation: options.strictIsolation,
       memoryLimitMb,

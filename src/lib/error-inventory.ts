@@ -26,6 +26,7 @@ export const PROBLEM_TYPE_STATUSES = {
   'payload-too-large': 413,
   'unsupported-media-type': 415,
   'unprocessable-entity': 422,
+  'region-mismatch': 422,
   'option-not-supported': 422,
   'unknown-format': 400,
   'invalid-archive': 422,

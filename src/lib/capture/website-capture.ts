@@ -226,6 +226,7 @@ export async function runCapture(url: URL, request: WebsiteCaptureRequest): Prom
             rlimits: { asBytes: ADDRESS_SPACE_BYTES, coreBytes: CORE_LIMIT_BYTES },
             env: browserEnvironment(sandbox.sandboxDir),
             readDirs: [driver],
+            allowLoopbackTcp: true,
             signal: request.signal,
           });
           stdout = run.stdout.toString('utf-8');

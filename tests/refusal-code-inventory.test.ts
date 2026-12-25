@@ -84,6 +84,7 @@ const EXPECTED_CODES: Record<string, ConversionRefusalCode> = {
   SvgPathDataError: 'conversion_failed',
   SandboxOutputKindError: 'conversion_failed',
   SandboxOutputMissingError: 'conversion_failed',
+  SharpSandboxFailedError: 'conversion_failed',
   SvgSanitizationError: 'conversion_failed',
   TooManyMediaStreamsError: 'conversion_failed',
   UnknownArtifactFormatError: 'conversion_failed',
@@ -166,6 +167,7 @@ const EXPECTED_CODES: Record<string, ConversionRefusalCode> = {
 
   MissingVolumeError: 'missing_volume',
 
+  CustomFontError: 'option_not_supported',
   InvalidMediaOptionError: 'option_not_supported',
   OcrLanguageUnknownError: 'option_not_supported',
   UnsupportedOptionError: 'option_not_supported',

@@ -1157,6 +1157,7 @@ describe('FileFairy MCP Streamable HTTP transport', () => {
       body: oversized,
     });
     expect(tooLargeRes.status).toBe(413);
+    expect(tooLargeRes.headers.get('connection')?.toLowerCase()).toBe('close');
   });
 
   it('runs --transport http through runCli and shuts down cleanly via AbortSignal', async () => {

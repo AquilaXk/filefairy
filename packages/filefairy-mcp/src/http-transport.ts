@@ -410,7 +410,7 @@ async function handlePostRequest(
     bodyBytes = await readBoundedBody(req, runtime.maxBodyBytes);
   } catch (err) {
     if (err instanceof PayloadTooLargeError) {
-      sendJson(res, 413, { error: err.message });
+      sendJson(res, 413, { error: err.message }, { Connection: 'close' });
       return;
     }
     throw err;

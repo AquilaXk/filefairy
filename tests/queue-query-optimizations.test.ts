@@ -436,13 +436,13 @@ describe('Q-3b: graph O(1) remainingNodes Lua transitions & drainOutbox batching
       NODE_FAILED_LUA_SCRIPT,
       CANCEL_GRAPH_LUA_SCRIPT,
     ]);
-    expect(evalCalls.filter((c) => lifecycleScripts.has(c.script)).map((c) => c.numKeys)).toEqual([6, 6, 4, 3]);
+    expect(evalCalls.filter((c) => lifecycleScripts.has(c.script)).map((c) => c.numKeys)).toEqual([6, 6, 5, 3]);
     expect(INIT_GRAPH_LUA_SCRIPT.match(/'remainingNodes',\s*tostring\(#nodes\)/g)).toHaveLength(1);
     expect(NODE_COMPLETED_LUA_SCRIPT.match(/HINCRBY',\s*KEYS\[1\],\s*'remainingNodes',\s*-1/g)).toHaveLength(1);
     expect(NODE_COMPLETED_LUA_SCRIPT.match(/allTerminal\(KEYS\[4\]\)/g)).toHaveLength(1);
     expect(NODE_FAILED_LUA_SCRIPT.match(/'remainingNodes',\s*'0'/g)).toHaveLength(1);
-    expect(NODE_FAILED_LUA_SCRIPT.match(/HINCRBY',\s*KEYS\[1\],\s*'remainingNodes',\s*-terminalDelta/g)).toHaveLength(1);
-    expect(NODE_FAILED_LUA_SCRIPT.match(/allTerminal\(KEYS\[3\]\)/g)).toHaveLength(1);
+    expect(NODE_FAILED_LUA_SCRIPT.match(/HINCRBY',\s*KEYS\[1\],\s*'remainingNodes',\s*-terminalDelta/g)).toHaveLength(2);
+    expect(NODE_FAILED_LUA_SCRIPT.match(/allTerminal\(KEYS\[3\]\)/g)).toHaveLength(2);
     expect(CANCEL_GRAPH_LUA_SCRIPT.match(/'remainingNodes',\s*'0'/g)).toHaveLength(1);
   });
 

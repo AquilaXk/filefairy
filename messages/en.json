@@ -2808,6 +2808,7 @@
       "service-unavailable": "The service is temporarily unavailable. Try again shortly.",
       "internal-server-error": "Something went wrong on our side. Try again.",
       "unprocessable-entity": "This file cannot be converted with these settings.",
+      "region-mismatch": "The requested deployment region is not served by this endpoint. Use a supported region or omit the region header.",
       "engine-unavailable": "The program this conversion needs is not available right now. Try again later.",
       "job-timeout": "The conversion did not finish in time. Try again.",
       "client-closed-request": "The conversion stopped because the connection closed. Try again.",

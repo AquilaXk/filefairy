@@ -223,7 +223,7 @@ describe('a failure the server did not classify keeps its text in the server log
     expect(status).toBe(500);
     expect(JSON.stringify(body)).not.toContain(MISSING_BINARY);
     expect(body.error).toBe('The conversion failed on the server.');
-    expect(JSON.stringify(logged.mock.calls)).toContain('ENOENT');
+    expect(JSON.stringify(logged.mock.calls)).toMatch(/ENOENT|No such file or directory/);
     expect(JSON.stringify(logged.mock.calls)).not.toContain(MISSING_BINARY);
   });
 

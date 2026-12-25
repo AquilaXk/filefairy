@@ -183,4 +183,22 @@ describe('structured JSON logger', () => {
     expect(serialized).not.toContain('/tmp/internal.sock');
     expect(serialized).not.toContain('edge_secret_123');
   });
+
+  it('does not let caller-supplied fields override envelope timestamp, level, or msg', () => {
+    const captured = captureStreams();
+    const log = createLogger('audit');
+    log.error('real failure', {
+      timestamp: '1970-01-01T00:00:00.000Z',
+      level: 'debug',
+      msg: 'forged message',
+      requestId: 'req_safe',
+    });
+    captured.restore();
+
+    expect(captured.stderrLines).toHaveLength(1);
+    expect(captured.stderrLines[0].level).toBe('error');
+    expect(captured.stderrLines[0].msg).toBe('real failure');
+    expect(captured.stderrLines[0].timestamp).not.toBe('1970-01-01T00:00:00.000Z');
+    expect(captured.stderrLines[0].requestId).toBe('req_safe');
+  });
 });

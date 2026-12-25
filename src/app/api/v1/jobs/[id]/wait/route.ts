@@ -53,7 +53,9 @@ async function waitForJob(req: NextRequest, context: RouteContext): Promise<Next
         instanceUri,
         undefined,
         auth.problemType,
-        authErrorHeaders(auth)
+        authErrorHeaders(auth),
+        undefined,
+        auth.problemExtensions
       ),
       auth.rateLimit
     );

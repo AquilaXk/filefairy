@@ -185,9 +185,9 @@ export function createLoggerWithRuntime(runtime: LoggerRuntime, bindings: LogFie
 
     const safeFields = Object.keys(merged).length > 0 ? sanitizeFields(merged, maskText) : {};
     const record: LogRecord = {
+      ...safeFields,
       timestamp: new Date().toISOString(),
       level,
-      ...safeFields,
       msg: maskText(message),
     };
     const line = serializeRecord(record);
