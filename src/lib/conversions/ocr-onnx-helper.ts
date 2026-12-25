@@ -579,7 +579,6 @@ class OnnxHelper {
     this.idleTimer = null;
     const id = this.nextId++;
     const request: OnnxRunRequest = { type: 'run', id, width: input.width, height: input.height, detector: { width: input.detector.width, height: input.detector.height }, language, recognizer, recoverSpaces };
-    const payload = Buffer.concat([input.rgb, input.detector.rgb]);
     let onAbort: (() => void) | undefined;
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -597,7 +596,12 @@ class OnnxHelper {
           const rssMb = getProcessRssMb(memoryWatchPid(pid, this.levelsAboveProgram));
           if (rssMb !== null && rssMb > ONNX_HELPER_RSS_LIMIT_MB) this.kill(new OnnxOcrFailedError('memory', `The OCR helper used more than ${ONNX_HELPER_RSS_LIMIT_MB} MB.`));
         }, MEMORY_POLL_MS);
-        for (const part of encodeFrame(request, payload)) this.process.stdin?.write(part);
+        const stdin = this.process.stdin;
+        if (stdin) {
+          stdin.cork();
+          for (const part of encodeFrame(request, [input.rgb, input.detector.rgb])) stdin.write(part);
+          stdin.uncork();
+        }
       });
     } finally {
       if (timer) clearTimeout(timer);

@@ -33,12 +33,32 @@ export type OnnxReply =
   | { type: 'result'; id: number; result: OcrResult }
   | { type: 'error'; id: number; kind: OnnxFailureKind; message: string };
 
-export function encodeFrame<T extends object>(header: T, payload?: Buffer): Buffer[] {
+export function encodeFrame<T extends object>(
+  header: T,
+  payload?: Buffer | Uint8Array | readonly Uint8Array[]
+): Buffer[] {
   const json = Buffer.from(JSON.stringify(header), 'utf8');
   const prefix = Buffer.alloc(FRAME_PREFIX_BYTES);
   prefix.writeUInt32BE(json.length, 0);
-  prefix.writeUInt32BE(payload?.length ?? 0, 4);
-  return payload ? [prefix, json, payload] : [prefix, json];
+  if (payload === undefined) {
+    prefix.writeUInt32BE(0, 4);
+    return [prefix, json];
+  }
+  if (!(payload instanceof Uint8Array)) {
+    let totalPayload = 0;
+    const parts: Buffer[] = [prefix, json];
+    for (const part of payload) {
+      totalPayload += part.byteLength;
+      if (part.byteLength > 0) {
+        parts.push(Buffer.isBuffer(part) ? part : Buffer.from(part.buffer, part.byteOffset, part.byteLength));
+      }
+    }
+    prefix.writeUInt32BE(totalPayload, 4);
+    return parts;
+  }
+  const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
+  prefix.writeUInt32BE(buf.byteLength, 4);
+  return [prefix, json, buf];
 }
 
 export class OnnxProtocolError extends Error {}
@@ -50,36 +70,68 @@ export interface Frame<T> {
 
 /** Reassembles frames from the chunks of a pipe; throws OnnxProtocolError for a length past the limits or a header that is not JSON. */
 export class FrameReader<T> {
-  private chunks: Buffer[] = [];
-  private buffered = 0;
+  private readonly prefix = Buffer.allocUnsafe(FRAME_PREFIX_BYTES);
+  private prefixFilled = 0;
+  private headerBytes = 0;
+  private payloadBytes = 0;
+  private body: Buffer | null = null;
+  private bodyFilled = 0;
 
   constructor(private readonly maxPayload: number = MAX_PAYLOAD_BYTES) {}
 
+  private decodeBody(): Frame<T> {
+    const body = this.body as Buffer;
+    let header: T;
+    try {
+      header = JSON.parse(body.toString('utf8', 0, this.headerBytes)) as T;
+    } catch {
+      throw new OnnxProtocolError('A frame header is not JSON.');
+    }
+    const payload = body.subarray(this.headerBytes, this.headerBytes + this.payloadBytes);
+    this.prefixFilled = 0;
+    this.headerBytes = 0;
+    this.payloadBytes = 0;
+    this.body = null;
+    this.bodyFilled = 0;
+    return { header, payload };
+  }
+
   push(chunk: Buffer): Frame<T>[] {
-    this.chunks.push(chunk);
-    this.buffered += chunk.length;
     const frames: Frame<T>[] = [];
-    for (;;) {
-      if (this.buffered < FRAME_PREFIX_BYTES) break;
-      // The lengths are read from the first bytes without joining the chunks: a page arrives in many small ones, and joining them at
-      // every push would copy the page over and over.
-      const prefix = this.chunks[0].length >= FRAME_PREFIX_BYTES ? this.chunks[0] : Buffer.concat(this.chunks, this.buffered).subarray(0, FRAME_PREFIX_BYTES);
-      const headerBytes = prefix.readUInt32BE(0);
-      const payloadBytes = prefix.readUInt32BE(4);
-      if (headerBytes > MAX_HEADER_BYTES || payloadBytes > this.maxPayload) throw new OnnxProtocolError('A frame is longer than the protocol allows.');
-      const total = FRAME_PREFIX_BYTES + headerBytes + payloadBytes;
-      if (this.buffered < total) break;
-      const all = this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks, this.buffered);
-      let header: T;
-      try {
-        header = JSON.parse(all.toString('utf8', FRAME_PREFIX_BYTES, FRAME_PREFIX_BYTES + headerBytes)) as T;
-      } catch {
-        throw new OnnxProtocolError('A frame header is not JSON.');
+    let offset = 0;
+    while (offset < chunk.length) {
+      if (this.body === null) {
+        const take = Math.min(FRAME_PREFIX_BYTES - this.prefixFilled, chunk.length - offset);
+        chunk.copy(this.prefix, this.prefixFilled, offset, offset + take);
+        this.prefixFilled += take;
+        offset += take;
+        if (this.prefixFilled < FRAME_PREFIX_BYTES) break;
+        const headerBytes = this.prefix.readUInt32BE(0);
+        const payloadBytes = this.prefix.readUInt32BE(4);
+        if (headerBytes > MAX_HEADER_BYTES || payloadBytes > this.maxPayload) {
+          throw new OnnxProtocolError('A frame is longer than the protocol allows.');
+        }
+        this.headerBytes = headerBytes;
+        this.payloadBytes = payloadBytes;
+        const bodyLen = headerBytes + payloadBytes;
+        // Fast path: when the whole frame sits inside the current chunk, decode directly without copying.
+        if (chunk.length - offset >= bodyLen) {
+          this.body = chunk.subarray(offset, offset + bodyLen);
+          offset += bodyLen;
+          frames.push(this.decodeBody());
+          continue;
+        }
+        this.body = Buffer.allocUnsafe(bodyLen);
+        this.bodyFilled = 0;
       }
-      frames.push({ header, payload: all.subarray(FRAME_PREFIX_BYTES + headerBytes, total) });
-      const rest = all.subarray(total);
-      this.chunks = rest.length > 0 ? [rest] : [];
-      this.buffered = rest.length;
+      const need = this.body.length - this.bodyFilled;
+      const take = Math.min(need, chunk.length - offset);
+      chunk.copy(this.body, this.bodyFilled, offset, offset + take);
+      this.bodyFilled += take;
+      offset += take;
+      if (this.bodyFilled === this.body.length) {
+        frames.push(this.decodeBody());
+      }
     }
     return frames;
   }

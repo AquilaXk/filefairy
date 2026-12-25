@@ -56,7 +56,9 @@ const DB_MAX_BOXES = 2000;
 export const RECOGNIZER_HEIGHT = 48;
 const RECOGNIZER_MIN_WIDTH = 8;
 const RECOGNIZER_MAX_WIDTH = 6400;
-const RECOGNIZER_BATCH = 6;
+/** Upper bound on crops grouped into one recognizer batch, bounded further by `RECOGNIZER_MAX_PADDING_COLS` so short lines are not padded to a long line's width. */
+export const RECOGNIZER_MAX_BATCH = 8;
+export const RECOGNIZER_MAX_PADDING_COLS = 320;
 const RECOGNIZER_TIME_PER_PIXEL = 8;
 /** A column counts as ink when this many of its pixels are darker than the strip's own midpoint; a lone speckle is not ink. */
 const GAP_INK_COLUMN_PIXELS = 2;
@@ -144,13 +146,26 @@ export function planDetectorSize(
   return { width: round(width), height: round(height) };
 }
 
-function normalizedPlanes(rgb: Uint8Array, count: number, mean: readonly number[], std: readonly number[]): Float32Array {
+function buildNormLut(mean: number, std: number): Float32Array {
+  const lut = new Float32Array(256);
+  const scale = 1 / (255 * std);
+  const offset = mean / std;
+  for (let v = 0; v < 256; v++) lut[v] = v * scale - offset;
+  return lut;
+}
+
+const DETECTOR_LUT_R = buildNormLut(DETECTOR_MEAN[0], DETECTOR_STD[0]);
+const DETECTOR_LUT_G = buildNormLut(DETECTOR_MEAN[1], DETECTOR_STD[1]);
+const DETECTOR_LUT_B = buildNormLut(DETECTOR_MEAN[2], DETECTOR_STD[2]);
+
+function normalizedPlanes(rgb: Uint8Array, count: number): Float32Array {
   const out = new Float32Array(3 * count);
-  for (let c = 0; c < 3; c++) {
-    const scale = 1 / (255 * std[c]);
-    const offset = mean[c] / std[c];
-    const base = c * count;
-    for (let i = 0; i < count; i++) out[base + i] = rgb[i * 3 + c] * scale - offset;
+  const baseG = count;
+  const baseB = count * 2;
+  for (let i = 0, p = 0; i < count; i++, p += 3) {
+    out[i] = DETECTOR_LUT_R[rgb[p]];
+    out[baseG + i] = DETECTOR_LUT_G[rgb[p + 1]];
+    out[baseB + i] = DETECTOR_LUT_B[rgb[p + 2]];
   }
   return out;
 }
@@ -271,6 +286,140 @@ function boxCorners(box: Omit<RotatedBox, 'score'>): [number, number][] {
   ].map(([x, y]) => [box.cx + x * cos - y * sin, box.cy + x * sin + y * cos] as [number, number]);
 }
 
+const MAX_SCRATCH_DETECTOR_PIXELS = 2048 * 2048;
+
+interface DetectorScratch {
+  size: number;
+  width: number;
+  visited: Uint8Array;
+  stackX: Int32Array;
+  stackY: Int32Array;
+  colMinY: Int32Array;
+  colMaxY: Int32Array;
+}
+
+let detectorScratch: DetectorScratch | null = null;
+
+function acquireDetectorScratch(width: number, height: number): DetectorScratch {
+  const size = width * height;
+  if (detectorScratch && detectorScratch.size >= size && detectorScratch.width >= width) {
+    detectorScratch.visited.fill(0, 0, size);
+    return detectorScratch;
+  }
+  const fresh: DetectorScratch = {
+    size,
+    width,
+    visited: new Uint8Array(size),
+    stackX: new Int32Array(size),
+    stackY: new Int32Array(size),
+    colMinY: new Int32Array(width),
+    colMaxY: new Int32Array(width),
+  };
+  if (size <= MAX_SCRATCH_DETECTOR_PIXELS) detectorScratch = fresh;
+  return fresh;
+}
+
+/**
+ * Builds the exact convex hull of a pixel component directly from per-column `(minY, maxY)` extrema in O(compWidth)
+ * without sorting or per-pixel tuple allocation, then returns its minimum-area rotated bounding box.
+ */
+function minAreaBoxFromColumnExtrema(
+  colMinY: Int32Array,
+  colMaxY: Int32Array,
+  minX: number,
+  maxX: number,
+  sentinel: number
+): Omit<RotatedBox, 'score'> | null {
+  const cross = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number =>
+    (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  const hullX: number[] = [];
+  const hullY: number[] = [];
+  // Lower hull: left to right using each column's smallest y (plus maxY on rightmost column when distinct).
+  for (let x = minX; x <= maxX; x++) {
+    const y = colMinY[x];
+    if (y === sentinel) continue;
+    while (hullX.length >= 2 && cross(hullX[hullX.length - 2], hullY[hullX.length - 2], hullX[hullX.length - 1], hullY[hullX.length - 1], x, y) <= 0) {
+      hullX.pop();
+      hullY.pop();
+    }
+    hullX.push(x);
+    hullY.push(y);
+  }
+  const lowerLen = hullX.length;
+  // Upper hull: right to left using each column's largest y.
+  for (let x = maxX; x >= minX; x--) {
+    const y = colMaxY[x];
+    if (y < 0) continue;
+    if (x === maxX && hullX.length > 0 && hullX[hullX.length - 1] === x && hullY[hullX.length - 1] === y) continue;
+    while (hullX.length > lowerLen && cross(hullX[hullX.length - 2], hullY[hullX.length - 2], hullX[hullX.length - 1], hullY[hullX.length - 1], x, y) <= 0) {
+      hullX.pop();
+      hullY.pop();
+    }
+    hullX.push(x);
+    hullY.push(y);
+  }
+  if (hullX.length > 1 && hullX[hullX.length - 1] === hullX[0] && hullY[hullX.length - 1] === hullY[0]) {
+    hullX.pop();
+    hullY.pop();
+  }
+  const n = hullX.length;
+  if (n < 3) return null;
+  let bestArea = Infinity;
+  let bestAngle = 0;
+  let bestMinX = 0;
+  let bestMaxX = 0;
+  let bestMinY = 0;
+  let bestMaxY = 0;
+  for (let i = 0; i < n; i++) {
+    const j = i + 1 === n ? 0 : i + 1;
+    const angle = Math.atan2(hullY[j] - hullY[i], hullX[j] - hullX[i]);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    let rMinX = Infinity;
+    let rMaxX = -Infinity;
+    let rMinY = Infinity;
+    let rMaxY = -Infinity;
+    for (let k = 0; k < n; k++) {
+      const px = hullX[k];
+      const py = hullY[k];
+      const u = px * cos + py * sin;
+      const v = -px * sin + py * cos;
+      if (u < rMinX) rMinX = u;
+      if (u > rMaxX) rMaxX = u;
+      if (v < rMinY) rMinY = v;
+      if (v > rMaxY) rMaxY = v;
+    }
+    const area = (rMaxX - rMinX) * (rMaxY - rMinY);
+    if (area < bestArea) {
+      bestArea = area;
+      bestAngle = angle;
+      bestMinX = rMinX;
+      bestMaxX = rMaxX;
+      bestMinY = rMinY;
+      bestMaxY = rMaxY;
+    }
+  }
+  let angle = bestAngle;
+  let boxW = bestMaxX - bestMinX;
+  let boxH = bestMaxY - bestMinY;
+  const u = (bestMinX + bestMaxX) * 0.5;
+  const v = (bestMinY + bestMaxY) * 0.5;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  // Shift by (+0.5, +0.5) to match pixel-centre coordinates (x + 0.5, y + 0.5).
+  const cx = u * cos - v * sin + 0.5;
+  const cy = u * sin + v * cos + 0.5;
+  while (angle > Math.PI / 4) {
+    angle -= Math.PI / 2;
+    [boxW, boxH] = [boxH, boxW];
+  }
+  while (angle <= -Math.PI / 4) {
+    angle += Math.PI / 2;
+    [boxW, boxH] = [boxH, boxW];
+  }
+  return { cx, cy, width: boxW, height: boxH, angle };
+}
+
 /**
  * Text boxes of a detector probability map (`width` x `height`, row-major): connected regions above the threshold, kept
  * when their rectangle has sides of at least 3 pixels and a mean probability of at least the score threshold, then
@@ -285,79 +434,125 @@ export function extractTextBoxes(
   const threshold = options.threshold ?? DB_BINARY_THRESHOLD;
   const scoreThreshold = options.scoreThreshold ?? DB_BOX_SCORE_THRESHOLD;
   const size = width * height;
-  const label = new Int32Array(size);
-  const stack = new Int32Array(size);
+  const scratch = acquireDetectorScratch(width, height);
+  const { visited, stackX, stackY, colMinY, colMaxY } = scratch;
+  const sentinel = height + 1;
+  colMinY.fill(sentinel, 0, width);
+  colMaxY.fill(-1, 0, width);
   const boxes: RotatedBox[] = [];
-  let next = 0;
-  for (let start = 0; start < size; start++) {
-    if (label[start] !== 0 || map[start] <= threshold) continue;
-    next++;
-    const boundary: [number, number][] = [];
-    let top = 0;
-    let sum = 0;
-    let count = 0;
-    stack[top++] = start;
-    label[start] = next;
-    while (top > 0) {
-      const at = stack[--top];
-      const x = at % width;
-      const y = (at - x) / width;
-      sum += map[at];
-      count++;
-      let edge = false;
-      const visit = (nx: number, ny: number): void => {
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) {
-          edge = true;
-          return;
+  const lastX = width - 1;
+  const lastY = height - 1;
+  for (let startY = 0; startY < height; startY++) {
+    const rowStart = startY * width;
+    for (let startX = 0; startX < width; startX++) {
+      const start = rowStart + startX;
+      if (visited[start] !== 0 || map[start] <= threshold) continue;
+      let top = 1;
+      let count = 0;
+      let minX = startX;
+      let maxX = startX;
+      stackX[0] = startX;
+      stackY[0] = startY;
+      visited[start] = 1;
+      while (top > 0) {
+        top--;
+        const x = stackX[top];
+        const y = stackY[top];
+        const at = y * width + x;
+        count++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < colMinY[x]) colMinY[x] = y;
+        if (y > colMaxY[x]) colMaxY[x] = y;
+        if (x > 0) {
+          const to = at - 1;
+          if (visited[to] === 0 && map[to] > threshold) {
+            visited[to] = 1;
+            stackX[top] = x - 1;
+            stackY[top] = y;
+            top++;
+          }
         }
-        const to = ny * width + nx;
-        if (map[to] <= threshold) {
-          edge = true;
-          return;
+        if (x < lastX) {
+          const to = at + 1;
+          if (visited[to] === 0 && map[to] > threshold) {
+            visited[to] = 1;
+            stackX[top] = x + 1;
+            stackY[top] = y;
+            top++;
+          }
         }
-        if (label[to] === 0) {
-          label[to] = next;
-          stack[top++] = to;
+        if (y > 0) {
+          const to = at - width;
+          if (visited[to] === 0 && map[to] > threshold) {
+            visited[to] = 1;
+            stackX[top] = x;
+            stackY[top] = y - 1;
+            top++;
+          }
         }
-      };
-      visit(x - 1, y);
-      visit(x + 1, y);
-      visit(x, y - 1);
-      visit(x, y + 1);
-      if (edge) boundary.push([x + 0.5, y + 0.5]);
+        if (y < lastY) {
+          const to = at + width;
+          if (visited[to] === 0 && map[to] > threshold) {
+            visited[to] = 1;
+            stackX[top] = x;
+            stackY[top] = y + 1;
+            top++;
+          }
+        }
+      }
+      const tight = count >= DB_MIN_BOX_SIDE * DB_MIN_BOX_SIDE ? minAreaBoxFromColumnExtrema(colMinY, colMaxY, minX, maxX, sentinel) : null;
+      colMinY.fill(sentinel, minX, maxX + 1);
+      colMaxY.fill(-1, minX, maxX + 1);
+      if (!tight || Math.min(tight.width, tight.height) < DB_MIN_BOX_SIDE) continue;
+      // The score is the mean probability inside the rectangle, as the reference's box_score_fast.
+      const score = meanInside(map, width, height, tight);
+      if (score < scoreThreshold) continue;
+      boxes.push({ ...unclipBox(tight, options.unclipRatio), score });
+      if (boxes.length >= DB_MAX_BOXES) return boxes;
     }
-    if (count < DB_MIN_BOX_SIDE * DB_MIN_BOX_SIDE) continue;
-    const tight = minAreaBox(boundary);
-    if (!tight || Math.min(tight.width, tight.height) < DB_MIN_BOX_SIDE) continue;
-    // The score is the mean probability inside the rectangle, as the reference's box_score_fast.
-    const score = meanInside(map, width, height, tight);
-    if (score < scoreThreshold) continue;
-    boxes.push({ ...unclipBox(tight, options.unclipRatio), score });
-    if (boxes.length >= DB_MAX_BOXES) break;
   }
   return boxes;
 }
 
 function meanInside(map: ArrayLike<number>, width: number, height: number, box: Omit<RotatedBox, 'score'>): number {
-  const corners = boxCorners(box);
-  const xs = corners.map((c) => c[0]);
-  const ys = corners.map((c) => c[1]);
-  const x0 = Math.max(0, Math.floor(Math.min(...xs)));
-  const x1 = Math.min(width - 1, Math.ceil(Math.max(...xs)));
-  const y0 = Math.max(0, Math.floor(Math.min(...ys)));
-  const y1 = Math.min(height - 1, Math.ceil(Math.max(...ys)));
+  const halfW = box.width * 0.5;
+  const halfH = box.height * 0.5;
+  if (Math.abs(box.angle) < 1e-6) {
+    const x0 = Math.max(0, Math.ceil(box.cx - halfW - 0.5));
+    const x1 = Math.min(width - 1, Math.floor(box.cx + halfW - 0.5));
+    const y0 = Math.max(0, Math.ceil(box.cy - halfH - 0.5));
+    const y1 = Math.min(height - 1, Math.floor(box.cy + halfH - 0.5));
+    if (x0 > x1 || y0 > y1) return 0;
+    let sum = 0;
+    const cols = x1 - x0 + 1;
+    for (let y = y0; y <= y1; y++) {
+      const row = y * width;
+      for (let x = x0; x <= x1; x++) sum += map[row + x];
+    }
+    return sum / (cols * (y1 - y0 + 1));
+  }
   const cos = Math.cos(box.angle);
   const sin = Math.sin(box.angle);
+  const extX = Math.abs(halfW * cos) + Math.abs(halfH * sin);
+  const extY = Math.abs(halfW * sin) + Math.abs(halfH * cos);
+  const x0 = Math.max(0, Math.floor(box.cx - extX));
+  const x1 = Math.min(width - 1, Math.ceil(box.cx + extX));
+  const y0 = Math.max(0, Math.floor(box.cy - extY));
+  const y1 = Math.min(height - 1, Math.ceil(box.cy + extY));
   let sum = 0;
   let count = 0;
   for (let y = y0; y <= y1; y++) {
+    const dy = y + 0.5 - box.cy;
+    const dySin = dy * sin;
+    const dyCos = dy * cos;
+    const row = y * width;
     for (let x = x0; x <= x1; x++) {
       const dx = x + 0.5 - box.cx;
-      const dy = y + 0.5 - box.cy;
-      const u = dx * cos + dy * sin;
-      const v = -dx * sin + dy * cos;
-      if (Math.abs(u) <= box.width / 2 && Math.abs(v) <= box.height / 2) {
-        sum += map[y * width + x];
+      const u = dx * cos + dySin;
+      const v = -dx * sin + dyCos;
+      if (Math.abs(u) <= halfW && Math.abs(v) <= halfH) {
+        sum += map[row + x];
         count++;
       }
     }
@@ -371,6 +566,8 @@ function meanInside(map: ArrayLike<number>, width: number, height: number, box: 
  * The text line under a rotated box, straightened and scaled to RECOGNIZER_HEIGHT, as planar floats in [-1, 1]
  * (bilinear sampling). `width` is the sampled width; a box whose length would be beyond the model's range is squeezed.
  */
+const CROP_NORM_SCALE = 2 / 255;
+
 export function cropLine(
   rgb: Uint8Array,
   imageWidth: number,
@@ -380,26 +577,50 @@ export function cropLine(
   const oriented = orientCropBox(box);
   const width = Math.min(RECOGNIZER_MAX_WIDTH, Math.max(RECOGNIZER_MIN_WIDTH, Math.ceil((RECOGNIZER_HEIGHT * oriented.width) / oriented.height)));
   const plane = RECOGNIZER_HEIGHT * width;
+  const plane2 = plane * 2;
   const data = new Float32Array(3 * plane);
   const cos = Math.cos(oriented.angle);
   const sin = Math.sin(oriented.angle);
+  const maxX = imageWidth - 1;
+  const maxY = imageHeight - 1;
+  const stepX = oriented.width / width;
+  const stepUx = stepX * cos;
+  const stepUy = stepX * sin;
+  const lx0 = (0.5 / width - 0.5) * oriented.width;
+  const baseX = oriented.cx + lx0 * cos - 0.5;
+  const baseY = oriented.cy + lx0 * sin - 0.5;
   for (let v = 0; v < RECOGNIZER_HEIGHT; v++) {
     const ly = ((v + 0.5) / RECOGNIZER_HEIGHT - 0.5) * oriented.height;
+    let rawSx = baseX - ly * sin;
+    let rawSy = baseY + ly * cos;
+    const rowDst = v * width;
     for (let u = 0; u < width; u++) {
-      const lx = ((u + 0.5) / width - 0.5) * oriented.width;
-      const sx = Math.min(imageWidth - 1, Math.max(0, oriented.cx + lx * cos - ly * sin - 0.5));
-      const sy = Math.min(imageHeight - 1, Math.max(0, oriented.cy + lx * sin + ly * cos - 0.5));
-      const x0 = Math.floor(sx);
-      const y0 = Math.floor(sy);
-      const x1 = Math.min(imageWidth - 1, x0 + 1);
-      const y1 = Math.min(imageHeight - 1, y0 + 1);
+      const sx = rawSx < 0 ? 0 : rawSx > maxX ? maxX : rawSx;
+      const sy = rawSy < 0 ? 0 : rawSy > maxY ? maxY : rawSy;
+      rawSx += stepUx;
+      rawSy += stepUy;
+      const x0 = sx | 0;
+      const y0 = sy | 0;
+      const x1 = x0 < maxX ? x0 + 1 : maxX;
+      const y1 = y0 < maxY ? y0 + 1 : maxY;
       const fx = sx - x0;
       const fy = sy - y0;
-      for (let c = 0; c < 3; c++) {
-        const top = rgb[(y0 * imageWidth + x0) * 3 + c] * (1 - fx) + rgb[(y0 * imageWidth + x1) * 3 + c] * fx;
-        const bottom = rgb[(y1 * imageWidth + x0) * 3 + c] * (1 - fx) + rgb[(y1 * imageWidth + x1) * 3 + c] * fx;
-        data[c * plane + v * width + u] = ((top * (1 - fy) + bottom * fy) / 255 - 0.5) / 0.5;
-      }
+      const ifx = 1 - fx;
+      const ify = 1 - fy;
+      const w00 = ifx * ify * CROP_NORM_SCALE;
+      const w10 = fx * ify * CROP_NORM_SCALE;
+      const w01 = ifx * fy * CROP_NORM_SCALE;
+      const w11 = fx * fy * CROP_NORM_SCALE;
+      const row0 = y0 * imageWidth;
+      const row1 = y1 * imageWidth;
+      const p00 = (row0 + x0) * 3;
+      const p10 = (row0 + x1) * 3;
+      const p01 = (row1 + x0) * 3;
+      const p11 = (row1 + x1) * 3;
+      const dst = rowDst + u;
+      data[dst] = rgb[p00] * w00 + rgb[p10] * w10 + rgb[p01] * w01 + rgb[p11] * w11 - 1;
+      data[plane + dst] = rgb[p00 + 1] * w00 + rgb[p10 + 1] * w10 + rgb[p01 + 1] * w01 + rgb[p11 + 1] * w11 - 1;
+      data[plane2 + dst] = rgb[p00 + 2] * w00 + rgb[p10 + 2] * w10 + rgb[p01 + 2] * w01 + rgb[p11 + 2] * w11 - 1;
     }
   }
   return { data, width };
@@ -411,60 +632,76 @@ export function decodeCtc(
   offset: number,
   steps: number,
   classes: number,
-  characters: readonly string[]
+  characters: readonly string[],
+  precomputedSpaceClass?: number
 ): DecodedLine {
   const chars: DecodedLine['chars'] = [];
-  const spaceClass = characters.lastIndexOf(' ') + 1;
+  const spaceClass = precomputedSpaceClass ?? characters.lastIndexOf(' ') + 1;
   let previous = 0;
   let space = 0;
+  let probSum = 0;
   for (let t = 0; t < steps; t++) {
     const row = offset + t * classes;
+    const rowEnd = row + classes;
     let best = 0;
     let bestValue = -Infinity;
-    for (let k = 0; k < classes; k++) {
-      if (probabilities[row + k] > bestValue) {
-        bestValue = probabilities[row + k];
-        best = k;
+    for (let idx = row; idx < rowEnd; idx++) {
+      const value = probabilities[idx];
+      if (value > bestValue) {
+        bestValue = value;
+        best = idx - row;
       }
     }
     if (best !== 0 && best !== previous) {
       chars.push({ char: characters[best - 1] ?? '', step: t, probability: bestValue, spaceBefore: space });
+      probSum += bestValue;
       space = 0;
     } else if (spaceClass > 0 && best !== spaceClass) {
-      space = Math.max(space, probabilities[row + spaceClass]);
+      const spaceProb = probabilities[row + spaceClass];
+      if (spaceProb > space) space = spaceProb;
     }
     previous = best;
   }
-  const confidence = chars.length === 0 ? 0 : chars.reduce((sum, c) => sum + c.probability, 0) / chars.length;
+  const confidence = chars.length === 0 ? 0 : probSum / chars.length;
   return { text: chars.map((c) => c.char).join(''), confidence, chars, steps };
 }
 
 /** Number of ink pixels in each column of a planar strip, adapting automatically to dark-on-light and light-on-dark polarity. */
-function darkPixelsPerColumn(strip: Float32Array, width: number): number[] {
+function darkPixelsPerColumn(strip: Float32Array, width: number): Int32Array {
   const plane = RECOGNIZER_HEIGHT * width;
+  const plane2 = plane * 2;
   const grey = new Float32Array(plane);
+  const sampleLen = Math.ceil(plane / 7);
+  const sample = new Float32Array(sampleLen);
   let low = Infinity;
   let high = -Infinity;
-  const sample: number[] = [];
+  let sIdx = 0;
   for (let i = 0; i < plane; i++) {
-    const value = (strip[i] + strip[plane + i] + strip[2 * plane + i]) / 3;
+    const value = (strip[i] + strip[plane + i] + strip[plane2 + i]) * (1 / 3);
     grey[i] = value;
     if (value < low) low = value;
     if (value > high) high = value;
-    if (i % 7 === 0) sample.push(value);
+    if (i % 7 === 0) sample[sIdx++] = value;
   }
-  sample.sort((a, b) => a - b);
-  const paperMedian = sample[sample.length >> 1] ?? high;
-  const isDarkBackground = paperMedian < (low + high) / 2;
+  sample.subarray(0, sIdx).sort();
+  const paperMedian = sIdx > 0 ? sample[sIdx >> 1] : high;
+  const isDarkBackground = paperMedian < (low + high) * 0.5;
   const threshold = isDarkBackground ? low + GAP_INK_LEVEL * (high - low) : high - GAP_INK_LEVEL * (high - low);
-  const counts: number[] = [];
-  for (let x = 0; x < width; x++) {
-    let ink = 0;
+  const counts = new Int32Array(width);
+  if (isDarkBackground) {
     for (let y = 0; y < RECOGNIZER_HEIGHT; y++) {
-      const value = grey[y * width + x];
-      if (isDarkBackground ? value > threshold : value < threshold) ink++;
+      const row = y * width;
+      for (let x = 0; x < width; x++) {
+        if (grey[row + x] > threshold) counts[x]++;
+      }
     }
-    counts.push(ink);
+  } else {
+    for (let y = 0; y < RECOGNIZER_HEIGHT; y++) {
+      const row = y * width;
+      for (let x = 0; x < width; x++) {
+        if (grey[row + x] < threshold) counts[x]++;
+      }
+    }
   }
   return counts;
 }
@@ -473,33 +710,45 @@ function darkPixelsPerColumn(strip: Float32Array, width: number): number[] {
 const RULE_COLUMN_SHARE = 0.8;
 
 /**
+ * Blanks the strip in place beyond any margin rules and returns the column ink counts when the strip was not modified,
+ * allowing `recoverSpaces` to reuse the exact column profile without a second pass over the strip.
+ */
+function blankBeyondRulesAndMeasure(strip: Float32Array, width: number): Int32Array | null {
+  const margin = Math.round(ONNX_LINE_END_MARGIN_SHARE * RECOGNIZER_HEIGHT);
+  if (margin < 1 || width <= 2 * margin) return null;
+  const counts = darkPixelsPerColumn(strip, width);
+  const ruleThreshold = RULE_COLUMN_SHARE * RECOGNIZER_HEIGHT;
+  let leftRule = -1;
+  for (let x = margin - 1; x >= 0 && leftRule < 0; x--) if (counts[x] >= ruleThreshold) leftRule = x;
+  let rightRule = -1;
+  for (let x = width - margin; x < width && rightRule < 0; x++) if (counts[x] >= ruleThreshold) rightRule = x;
+  if (leftRule < 0 && rightRule < 0) return counts;
+  const plane = RECOGNIZER_HEIGHT * width;
+  const sampleLen = Math.ceil(plane / 7);
+  const sample = new Float32Array(sampleLen);
+  for (let channel = 0; channel < 3; channel++) {
+    const chBase = channel * plane;
+    let sIdx = 0;
+    for (let i = 0; i < plane; i += 7) sample[sIdx++] = strip[chBase + i];
+    sample.subarray(0, sIdx).sort();
+    const paper = sample[sIdx >> 1];
+    for (let y = 0; y < RECOGNIZER_HEIGHT; y++) {
+      const row = chBase + y * width;
+      if (leftRule >= 0) strip.fill(paper, row, row + leftRule + 1);
+      if (rightRule >= 0) strip.fill(paper, row + rightRule, row + width);
+    }
+  }
+  return null;
+}
+
+/**
  * Blanks the strip, in place, from the first rule in each of its two end margins (the ONNX_LINE_END_MARGIN_SHARE of the strip height that
  * `widenLineEnds` added) to the strip's end, to the strip's paper level. The margin exists to show the recognizer the background after a full stop;
  * where the neighbouring cell's border stands in it the recognizer read the border as a character (`|`), and a bordered table lost 13% on one page.
  * A full stop, a comma or a bracket is not a rule: a rule is ink over four fifths of the strip's height.
  */
 export function blankBeyondRules(strip: Float32Array, width: number): void {
-  const margin = Math.round(ONNX_LINE_END_MARGIN_SHARE * RECOGNIZER_HEIGHT);
-  if (margin < 1 || width <= 2 * margin) return;
-  const counts = darkPixelsPerColumn(strip, width);
-  const isRule = (x: number): boolean => counts[x] >= RULE_COLUMN_SHARE * RECOGNIZER_HEIGHT;
-  let leftRule = -1;
-  for (let x = margin - 1; x >= 0 && leftRule < 0; x--) if (isRule(x)) leftRule = x;
-  let rightRule = -1;
-  for (let x = width - margin; x < width && rightRule < 0; x++) if (isRule(x)) rightRule = x;
-  if (leftRule < 0 && rightRule < 0) return;
-  const plane = RECOGNIZER_HEIGHT * width;
-  for (let channel = 0; channel < 3; channel++) {
-    // The paper level of the channel: the median of every seventh pixel.
-    const sample: number[] = [];
-    for (let i = 0; i < plane; i += 7) sample.push(strip[channel * plane + i]);
-    const paper = sample.sort((a, b) => a - b)[sample.length >> 1];
-    for (let y = 0; y < RECOGNIZER_HEIGHT; y++) {
-      const row = channel * plane + y * width;
-      if (leftRule >= 0) strip.fill(paper, row, row + leftRule + 1);
-      if (rightRule >= 0) strip.fill(paper, row + rightRule, row + width);
-    }
-  }
+  blankBeyondRulesAndMeasure(strip, width);
 }
 
 /**
@@ -509,12 +758,12 @@ export function blankBeyondRules(strip: Float32Array, width: number): void {
  * `strip` is the planar strip `cropLine` made; a column is ink when two of its pixels are, so a lone speckle does not
  * close a gap. The two levels were chosen on the measurement set (see the policy entry), not on the test pages.
  */
-export function recoverSpaces(line: DecodedLine, strip: Float32Array, width: number): DecodedLine {
+export function recoverSpaces(line: DecodedLine, strip: Float32Array, width: number, precomputedCounts?: Int32Array | null): DecodedLine {
   if (line.chars.length < 2) return line;
-  const ink = darkPixelsPerColumn(strip, width).map((dark) => dark >= GAP_INK_COLUMN_PIXELS);
+  const counts = precomputedCounts ?? darkPixelsPerColumn(strip, width);
   const runs: { start: number; end: number }[] = [];
   for (let x = 0, start = -1; x <= width; x++) {
-    const blank = x < width && !ink[x];
+    const blank = x < width && counts[x] < GAP_INK_COLUMN_PIXELS;
     if (blank && start < 0) start = x;
     if (!blank && start >= 0) {
       if (start > 0 && x < width) runs.push({ start, end: x });
@@ -795,6 +1044,7 @@ export function setInColumns(boxes: RotatedBox[], pageWidth: number): boolean {
 interface LoadedRecognizer {
   session: OrtSession;
   characters: string[];
+  spaceClass: number;
 }
 
 interface LoadedModels {
@@ -802,7 +1052,7 @@ interface LoadedModels {
   detector: OrtSession;
   /** Recognizers are loaded when a page first asks for one: a helper that reads Korean never pays for the English model. */
   recognizers: Map<OnnxRecognizer, Promise<LoadedRecognizer>>;
-  options: Record<string, unknown>;
+  recognizerOptions: Record<string, unknown>;
   modelDir: string;
   key: string;
 }
@@ -819,20 +1069,47 @@ async function loadRecognizer(models: LoadedModels, kind: OnnxRecognizer): Promi
   const files = ONNX_RECOGNIZER_FILES[kind];
   const model = modelFile(models.modelDir, files.model);
   const dictionaryFile = modelFile(models.modelDir, files.dictionary);
-  const session = await models.ort.InferenceSession.create(model, models.options);
+  const session = await models.ort.InferenceSession.create(model, models.recognizerOptions);
   const dictionary = fs.readFileSync(dictionaryFile, 'utf8').split('\n');
   if (dictionary[dictionary.length - 1] === '') dictionary.pop();
   // The recognizer's last class is the space the reference appends to the dictionary.
-  return { session, characters: [...dictionary, ' '] };
+  const characters = [...dictionary, ' '];
+  return { session, characters, spaceClass: characters.lastIndexOf(' ') + 1 };
+}
+
+/** Maximum number of script recognizer sessions kept resident simultaneously in one helper process (bounds cumulative CPU memory arena RSS). */
+const MAX_LOADED_RECOGNIZERS = 2;
+
+function touchRecognizerEntry(models: LoadedModels, kind: OnnxRecognizer, entry: Promise<LoadedRecognizer>): void {
+  models.recognizers.delete(kind);
+  models.recognizers.set(kind, entry);
+}
+
+function evictLeastRecentlyUsedRecognizer(models: LoadedModels, keep: OnnxRecognizer): void {
+  if (models.recognizers.size <= MAX_LOADED_RECOGNIZERS) return;
+  for (const [candidate, entry] of models.recognizers) {
+    if (candidate === keep) continue;
+    models.recognizers.delete(candidate);
+    void entry.then(
+      (loadedRec) => loadedRec.session.release?.(),
+      () => undefined
+    );
+    if (models.recognizers.size <= MAX_LOADED_RECOGNIZERS) break;
+  }
 }
 
 /** The recognizer of `kind`, loaded on first use; a failed load is not kept, so a file that appears later is found. */
 async function recognizerOf(models: LoadedModels, kind: OnnxRecognizer): Promise<LoadedRecognizer> {
   let entry = models.recognizers.get(kind);
-  if (!entry) {
+  if (entry) {
+    touchRecognizerEntry(models, kind, entry);
+  } else {
     entry = loadRecognizer(models, kind);
     models.recognizers.set(kind, entry);
-    entry.catch(() => models.recognizers.delete(kind));
+    entry.catch(() => {
+      if (models.recognizers.get(kind) === entry) models.recognizers.delete(kind);
+    });
+    evictLeastRecentlyUsedRecognizer(models, kind);
   }
   try {
     return await entry;
@@ -856,12 +1133,14 @@ async function loadDetector(modelDir: string, threads: number, runtime?: OnnxRun
   } catch {
     throw new OcrEngineUnavailableError(`The ONNX OCR engine needs the '${ONNX_RUNTIME_PACKAGE}' package, which is not installed.`);
   }
-  // The arena and the memory pattern are off: a page changes the detector's input shape, so a pattern is never reused, and the
-  // arena kept the peak of one page (about 1.45 GB against 0.9 GB for a 2000 x 1460 page on the measurement set).
-  const options = { executionProviders: ['cpu'], intraOpNumThreads: threads, interOpNumThreads: 1, graphOptimizationLevel: 'all', enableCpuMemArena: false, enableMemPattern: false };
+  // Detector keeps the CPU arena off because each page has a different spatial shape and an arena retains the largest page's peak.
+  // Recognizers run multiple fixed-height (48 px) batches per page and reuse their smaller arena cleanly across batches and pages.
+  const baseOptions = { executionProviders: ['cpu'], intraOpNumThreads: threads, interOpNumThreads: 1, graphOptimizationLevel: 'all' };
+  const detectorOptions = { ...baseOptions, enableCpuMemArena: false, enableMemPattern: false };
+  const recognizerOptions = { ...baseOptions, enableCpuMemArena: true, enableMemPattern: false };
   const promise = (async (): Promise<LoadedModels> => {
-    const detector = await ort.InferenceSession.create(detectorFile, options);
-    return { ort, detector, recognizers: new Map(), options, modelDir, key };
+    const detector = await ort.InferenceSession.create(detectorFile, detectorOptions);
+    return { ort, detector, recognizers: new Map(), recognizerOptions, modelDir, key };
   })();
   loaded = promise;
   try {
@@ -880,6 +1159,7 @@ async function loadModels(modelDir: string, threads: number, runtime?: OnnxRunti
 
 /** Releases the sessions; the next call loads them again. */
 export async function releaseOnnxOcr(): Promise<void> {
+  detectorScratch = null;
   const current = loaded;
   loaded = null;
   if (!current) return;
@@ -890,6 +1170,37 @@ export async function releaseOnnxOcr(): Promise<void> {
   } catch {
     // a load that failed holds nothing to release
   }
+}
+
+/**
+ * Groups crop indices sorted by width into mini-batches of at most `maxBatch` crops, starting a new batch whenever
+ * adding the next wider crop would add more than `maxPaddingCols` columns of zero padding to the crops already in the batch.
+ */
+export function groupRecognizerBatches(
+  crops: readonly { width: number }[],
+  maxBatch: number = RECOGNIZER_MAX_BATCH,
+  maxPaddingCols: number = RECOGNIZER_MAX_PADDING_COLS
+): number[][] {
+  if (crops.length === 0) return [];
+  const order = crops.map((_, i) => i).sort((a, b) => crops[a].width - crops[b].width);
+  const batches: number[][] = [];
+  let current: number[] = [];
+  for (const idx of order) {
+    if (current.length === 0) {
+      current.push(idx);
+      continue;
+    }
+    const currentMax = crops[current[current.length - 1]].width;
+    const nextWidth = crops[idx].width;
+    if (current.length >= maxBatch || current.length * (nextWidth - currentMax) > maxPaddingCols) {
+      batches.push(current);
+      current = [idx];
+    } else {
+      current.push(idx);
+    }
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
 }
 
 /**
@@ -931,14 +1242,17 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   const { signal } = options;
   const { rgb, width, height } = input;
   const recognizerKind: OnnxRecognizer = options.recognizer ?? 'kor';
-  const models = await loadModels(modelDir, options.threads ?? availableCpus(), options.runtime, recognizerKind);
+  // Fail closed upfront when the requested recognizer's files are missing, before running detection.
+  const recFiles = ONNX_RECOGNIZER_FILES[recognizerKind];
+  modelFile(modelDir, recFiles.model);
+  modelFile(modelDir, recFiles.dictionary);
+  const models = await loadDetector(modelDir, options.threads ?? availableCpus(), options.runtime);
   const isRtlRecognizer = onnxRecognizerIsRtl(recognizerKind);
   const { ort } = models;
-  const { session: recognizerSession, characters: alphabet } = models.recognizer;
 
   // Detector: the page scaled to the detector's size, then one probability map of the same size.
   const plan = input.detector;
-  const tensor = new ort.Tensor('float32', normalizedPlanes(input.detector.rgb, plan.width * plan.height, DETECTOR_MEAN, DETECTOR_STD), [1, 3, plan.height, plan.width]);
+  const tensor = new ort.Tensor('float32', normalizedPlanes(input.detector.rgb, plan.width * plan.height), [1, 3, plan.height, plan.width]);
   signal?.throwIfAborted();
   const detection = await models.detector.run({ [models.detector.inputNames[0]]: tensor });
   const map = Object.values(detection)[0].data;
@@ -950,27 +1264,47 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
   if (boxes.length === 0 && height <= OCR_SMALL_CROP_MAX_HEIGHT_PX && width >= height) {
     boxes = [{ cx: width / 2, cy: height / 2, width, height, angle: 0, score: 1 }];
   }
+  // Zero text boxes on a full-size page: skip loading and running the recognizer session completely.
+  if (boxes.length === 0) {
+    return {
+      text: '',
+      confidence: null,
+      confidenceCalibrated: false,
+      wordCount: 0,
+      lines: [],
+      lineBlocks: [],
+      imageWidth: width,
+      imageHeight: height,
+      language: options.language ?? 'kor',
+    };
+  }
 
-  // Recognizer: lines grouped by width so that a batch pads little.
+  const { session: recognizerSession, characters: alphabet, spaceClass } = await recognizerOf(models, recognizerKind);
+
+  // Recognizer: lines grouped by width with bounded padding waste.
   const reads = boxes.map(widenLineEnds);
   const crops = reads.map((box) => {
     const crop = cropLine(rgb, width, height, box);
-    blankBeyondRules(crop.data, crop.width);
-    return crop;
+    const columnInk = blankBeyondRulesAndMeasure(crop.data, crop.width);
+    return { data: crop.data, width: crop.width, columnInk };
   });
-  const order = crops.map((_, i) => i).sort((a, b) => crops[a].width - crops[b].width);
+  const batches = groupRecognizerBatches(crops);
   const lines = new Map<number, DecodedLine>();
-  for (let start = 0; start < order.length; start += RECOGNIZER_BATCH) {
+  for (const batch of batches) {
     signal?.throwIfAborted();
-    const batch = order.slice(start, start + RECOGNIZER_BATCH);
-    const batchWidth = Math.max(...batch.map((i) => crops[i].width));
+    const batchWidth = crops[batch[batch.length - 1]].width;
     const plane = RECOGNIZER_HEIGHT * batchWidth;
     const data = new Float32Array(batch.length * 3 * plane);
     batch.forEach((index, slot) => {
       const crop = crops[index];
+      const cw = crop.width;
+      const cPlane = RECOGNIZER_HEIGHT * cw;
+      const slotBase = slot * 3 * plane;
       for (let c = 0; c < 3; c++) {
+        const srcCh = c * cPlane;
+        const dstCh = slotBase + c * plane;
         for (let v = 0; v < RECOGNIZER_HEIGHT; v++) {
-          data.set(crop.data.subarray(c * RECOGNIZER_HEIGHT * crop.width + v * crop.width, c * RECOGNIZER_HEIGHT * crop.width + (v + 1) * crop.width), slot * 3 * plane + c * plane + v * batchWidth);
+          data.set(crop.data.subarray(srcCh + v * cw, srcCh + (v + 1) * cw), dstCh + v * batchWidth);
         }
       }
     });
@@ -981,9 +1315,10 @@ export async function recognizeOnnxInput(input: OnnxPageInput, options: OnnxOcrO
     const [, steps, classes] = logits.dims;
     batch.forEach((index, slot) => {
       // Only the steps of the line's own width are read; the zero padding after it would decode to blanks anyway.
-      const own = Math.max(1, Math.min(steps, Math.ceil((crops[index].width / batchWidth) * steps)));
-      const decoded = decodeCtc(logits.data, slot * steps * classes, own, classes, alphabet);
-      lines.set(index, options.recoverSpaces === false ? decoded : recoverSpaces(decoded, crops[index].data, crops[index].width));
+      const crop = crops[index];
+      const own = Math.max(1, Math.min(steps, Math.ceil((crop.width / batchWidth) * steps)));
+      const decoded = decodeCtc(logits.data, slot * steps * classes, own, classes, alphabet, spaceClass);
+      lines.set(index, options.recoverSpaces === false ? decoded : recoverSpaces(decoded, crop.data, crop.width, crop.columnInk));
     });
   }
 

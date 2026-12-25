@@ -1,3 +1,4 @@
+import type { Metadata } from 'sharp';
 import { readConfigVar } from '../config';
 import { ConversionFailedError, OcrEngineUnavailableError } from '../types';
 import { assertEncodedImageWithinLimit, openLimitedSharp, rethrowInputPixelLimit } from './image-input-limits';
@@ -26,6 +27,8 @@ export interface OnnxPrepareOptions {
   /** Clockwise turn in degrees given to the page after its EXIF turn. */
   quarterTurn?: 0 | 90 | 180 | 270;
   maxPixels?: number;
+  /** Encoded image metadata already verified against input pixel limits by the caller. */
+  precheckedHeader?: Metadata;
 }
 
 /**
@@ -82,7 +85,9 @@ function flattenToRgb(data: Buffer, width: number, height: number, channels: num
  */
 export async function prepareOnnxInput(imageBuffer: Buffer, options: OnnxPrepareOptions = {}): Promise<OnnxPageInput> {
   try {
-    await assertEncodedImageWithinLimit(imageBuffer);
+    if (options.precheckedHeader === undefined) {
+      await assertEncodedImageWithinLimit(imageBuffer);
+    }
     let pipeline = openLimitedSharp(imageBuffer).autoOrient();
     if (options.quarterTurn) pipeline = pipeline.rotate(options.quarterTurn);
     const { data, info } = await pipeline.toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });

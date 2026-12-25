@@ -64,6 +64,23 @@ describe('the ONNX OCR helper protocol', () => {
     expect(frames[0].payload).toEqual(Buffer.alloc(24, 7));
   });
 
+  it('encodes multi-segment zero-copy payloads identically to a concatenated buffer and decodes 1-byte chunks', () => {
+    const partA = new Uint8Array(12).fill(3);
+    const partB = new Uint8Array(12).fill(9);
+    const vectored = encodeFrame(request, [partA, partB]);
+    const joined = Buffer.concat(vectored);
+    const legacy = Buffer.concat(encodeFrame(request, Buffer.concat([partA, partB])));
+    expect(joined.equals(legacy)).toBe(true);
+    const reader = new FrameReader<OnnxRunRequest>();
+    const out: Array<{ header: OnnxRunRequest; payload: Buffer }> = [];
+    for (let i = 0; i < joined.length; i++) {
+      out.push(...reader.push(joined.subarray(i, i + 1)));
+    }
+    expect(out).toHaveLength(1);
+    expect(out[0].header).toEqual(request);
+    expect(out[0].payload).toEqual(Buffer.concat([partA, partB]));
+  });
+
   it('refuses a length past the limits and a header that is not JSON', () => {
     const prefix = Buffer.alloc(8);
     prefix.writeUInt32BE(64 * 1024 * 1024, 0);

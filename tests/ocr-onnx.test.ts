@@ -9,6 +9,7 @@ import {
   cropLine,
   decodeCtc,
   extractTextBoxes,
+  groupRecognizerBatches,
   groupRows,
   minAreaBox,
   normalizeVisualRtlLineBlock,
@@ -18,6 +19,8 @@ import {
   onnxOcrAvailable,
   onnxRecognizerIsRtl,
   planDetectorSize,
+  RECOGNIZER_MAX_BATCH,
+  RECOGNIZER_MAX_PADDING_COLS,
   recoverSpaces,
   setInColumns,
   releaseOnnxOcr,
@@ -792,6 +795,131 @@ describe('ONNX Arabic RTL visual-to-logical normalization (pred_reverse)', () =>
       expect(res.text).toBe('مرحبا 2026');
       expect(res.lineBlocks![0].words.map((w) => w.text)).toEqual(['مرحبا', '2026']);
       expect(res.lineBlocks![0].words[0].bbox.x).toBeGreaterThan(res.lineBlocks![0].words[1].bbox.x);
+    } finally {
+      await releaseOnnxOcr();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('padding-bounded recognizer batching, deferred recognizer loading, and LRU eviction', () => {
+  it('splits short crops away from long crops when padding exceeds the budget and caps batches at RECOGNIZER_MAX_BATCH', () => {
+    expect(groupRecognizerBatches([])).toEqual([]);
+    const mixed = [1238, 97, 1341, 98, 278, 97, 688, 1265, 1350].map((width) => ({ width }));
+    const batches = groupRecognizerBatches(mixed, RECOGNIZER_MAX_BATCH, RECOGNIZER_MAX_PADDING_COLS);
+    expect(batches.flat().sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    // Short crops (~97 px) must not be padded up to the 1238 px lines.
+    expect(Math.max(...batches[0].map((i) => mixed[i].width))).toBeLessThan(300);
+    for (const batch of batches) {
+      expect(batch.length).toBeLessThanOrEqual(RECOGNIZER_MAX_BATCH);
+    }
+    const uniform = Array.from({ length: 18 }, () => ({ width: 900 }));
+    const uniformBatches = groupRecognizerBatches(uniform, RECOGNIZER_MAX_BATCH, RECOGNIZER_MAX_PADDING_COLS);
+    expect(uniformBatches.map((b) => b.length)).toEqual([8, 8, 2]);
+  });
+
+  it('skips loading the recognizer session when detection finds zero boxes on a full-size page', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onnx-zero-box-'));
+    const loadedFiles: string[] = [];
+    const seenSessionOptions: Record<string, Record<string, unknown>> = {};
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'det.onnx'), 'stub');
+      fs.writeFileSync(path.join(tmpDir, 'rec.onnx'), 'stub');
+      fs.writeFileSync(path.join(tmpDir, 'dict.txt'), 'a\n');
+      const runtime: OnnxRuntime = {
+        Tensor: class {
+          constructor(
+            _type: 'float32',
+            readonly data: Float32Array,
+            readonly dims: number[]
+          ) {}
+        },
+        InferenceSession: {
+          async create(file: string, opts: Record<string, unknown>) {
+            const base = path.basename(file);
+            loadedFiles.push(base);
+            seenSessionOptions[base] = opts;
+            return {
+              inputNames: ['x'],
+              async run(feeds) {
+                const dims = feeds.x.dims;
+                return { y: { data: new Float32Array(dims[2] * dims[3]), dims: [1, 1, dims[2], dims[3]] } };
+              },
+            };
+          },
+        },
+      };
+      await releaseOnnxOcr();
+      const page = await sharp({ create: { width: 256, height: 256, channels: 3, background: '#fff' } }).png().toBuffer();
+      const res = await recognizePageOnnx(page, { modelDir: tmpDir, runtime, recognizer: 'kor', threads: 2, detectorMinSide: 32, detectorMaxSide: 256 });
+      expect(res.text).toBe('');
+      expect(res.lineBlocks).toEqual([]);
+      expect(loadedFiles).toEqual(['det.onnx']);
+      expect(seenSessionOptions['det.onnx']?.enableCpuMemArena).toBe(false);
+    } finally {
+      await releaseOnnxOcr();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enables CPU memory arena on recognizer sessions and evicts the least-recently-used recognizer past the cache limit', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onnx-lru-'));
+    const released: string[] = [];
+    const createdOpts: Record<string, Record<string, unknown>> = {};
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'det.onnx'), 'stub');
+      for (const rec of ['kor', 'eng', 'latin'] as const) {
+        fs.writeFileSync(path.join(tmpDir, ONNX_RECOGNIZER_FILES[rec].model), 'stub');
+        fs.writeFileSync(path.join(tmpDir, ONNX_RECOGNIZER_FILES[rec].dictionary), 'A\n');
+      }
+      const runtime: OnnxRuntime = {
+        Tensor: class {
+          constructor(
+            _type: 'float32',
+            readonly data: Float32Array,
+            readonly dims: number[]
+          ) {}
+        },
+        InferenceSession: {
+          async create(file: string, opts: Record<string, unknown>) {
+            const base = path.basename(file);
+            createdOpts[base] = opts;
+            return {
+              inputNames: ['x'],
+              async run(feeds) {
+                if (base === 'det.onnx') {
+                  const [, , h, w] = feeds.x.dims;
+                  const map = new Float32Array(h * w);
+                  for (let y = 10; y < 24; y++) for (let x = 10; x < 60; x++) map[y * w + x] = 0.95;
+                  return { y: { data: map, dims: [1, 1, h, w] } };
+                }
+                const batch = feeds.x.dims[0];
+                const logits = new Float32Array(batch * 2 * 3);
+                for (let b = 0; b < batch; b++) {
+                  logits[b * 6 + 1] = 0.99;
+                  logits[b * 6 + 3] = 0.99;
+                }
+                return { y: { data: logits, dims: [batch, 2, 3] } };
+              },
+              async release() {
+                released.push(base);
+              },
+            };
+          },
+        },
+      };
+      await releaseOnnxOcr();
+      const page = await sharp({ create: { width: 128, height: 128, channels: 3, background: '#fff' } }).png().toBuffer();
+      const opts = { modelDir: tmpDir, runtime, threads: 2, detectorMinSide: 32, detectorMaxSide: 128 };
+      await recognizePageOnnx(page, { ...opts, recognizer: 'kor' });
+      await recognizePageOnnx(page, { ...opts, recognizer: 'eng' });
+      expect(createdOpts['rec.onnx']?.enableCpuMemArena).toBe(true);
+      expect(createdOpts['rec.onnx']?.enableMemPattern).toBe(false);
+      expect(released).toEqual([]);
+      await recognizePageOnnx(page, { ...opts, recognizer: 'latin' });
+      // Allow microtask release promise to settle.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(released).toEqual(['rec.onnx']);
     } finally {
       await releaseOnnxOcr();
       fs.rmSync(tmpDir, { recursive: true, force: true });

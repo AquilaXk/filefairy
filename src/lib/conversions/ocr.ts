@@ -398,6 +398,8 @@ export interface RecognizedPage {
   tesseractResult?: OcrResult;
   /** True when `preferOnnx` was requested for this page and the ONNX helper was unavailable or failed, so Tesseract read it instead. */
   onnxDeclined?: boolean;
+  /** True when the rotation-invariant ONNX text detector confirmed zero text boxes on a full-size page, allowing lazy OSD to exit early. */
+  noTextDetected?: boolean;
   /** How the page was prepared for the reading that was kept. */
   preparation?: {
     binarized: boolean;
@@ -583,9 +585,7 @@ export async function recognizePage(
   let located: LanguageData | undefined;
   const requestedData = (): LanguageData => (located ??= locateLanguagesData(language || OCR_AUTO_LANGUAGE, requested.traineddata));
 
-  if (precheckedHeader === undefined) {
-    await assertEncodedImageWithinLimit(imageBuffer);
-  }
+  const checkedHeader = precheckedHeader ?? (await assertEncodedImageWithinLimit(imageBuffer));
   if (detectOrientation === true) assertOrientationDetectable();
   // What the page declares about its size, for the searchable PDF; undeclared is recorded as assumed.
   const imageDpi = resolveImageDpi(imageBuffer);
@@ -612,7 +612,7 @@ export async function recognizePage(
     const plan = resolveAttemptOnnxPlan(tesseractLang, enginePath, preferOnnx, failedRecognizers);
     if (plan.primary !== null) {
       try {
-        const read = await recognizeOnnxAttempt(imageBuffer, tesseractLang, plan.primary, quarterTurn, signal);
+        const read = await recognizeOnnxAttempt(imageBuffer, tesseractLang, plan.primary, quarterTurn, signal, checkedHeader);
         // A label or a cropped line in which the engine found no text (a bitmap font, a few pixels of text) is read by Tesseract, which has
         // a mode for it; a blank page of any other size is left empty.
         const emptyCrop = (read.result.lineBlocks ?? []).length === 0 && (read.result.imageHeight ?? Infinity) <= OCR_SMALL_CROP_MAX_HEIGHT_PX;
@@ -637,11 +637,13 @@ export async function recognizePage(
             // A page without ink (a blank page) holds no text for the detector either: starting the engine would only cost its load. The
             // check decodes the page, so it runs after the gate: a document that has no second reading to spare does not pay it for each page.
             const read = async (): Promise<RecognizedPage | null> =>
-              (await imageHasInk(imageBuffer)) ? recognizeOnnxAttempt(imageBuffer, tesseractLang, secondRecognizer, quarterTurn, signal) : null;
+              (await imageHasInk(imageBuffer))
+                ? recognizeOnnxAttempt(imageBuffer, tesseractLang, secondRecognizer, quarterTurn, signal, checkedHeader)
+                : null;
             return rescue ? rescue.run(read) : read();
           }
         : undefined;
-    return recognizeAttempt({ imageBuffer, steps, quarterTurn, tesseractLang, languageData: languageData(), enginePath: enginePath === 'onnx' ? undefined : enginePath, language, parallelBands, onnxSecondReading, signal, precheckedHeader });
+    return recognizeAttempt({ imageBuffer, steps, quarterTurn, tesseractLang, languageData: languageData(), enginePath: enginePath === 'onnx' ? undefined : enginePath, language, parallelBands, onnxSecondReading, signal, precheckedHeader: checkedHeader });
   };
 
   // Explicit orientation detection runs upfront so 90/270-degree scans are rotated before recognition even if Tesseract reads sideways text.
@@ -658,6 +660,10 @@ export async function recognizePage(
 
   const first = await attempt(0, requestedLanguage, requestedData);
   if (detectOrientation === false) return finish(first, { status: 'disabled', rotationApplied: 0 });
+  // When the rotation-invariant ONNX detector confirmed zero text boxes on a full-size page, skip lazy OSD to avoid wasted passes on non-text images.
+  if (first.noTextDetected === true || (first.enginePath === 'onnx' && isConfirmedEmptyOnnxReading(first))) {
+    return finish(first, { status: 'too-little-text', rotationApplied: 0 });
+  }
   const sideways = isPredominantlySideways(first.result, requestedLanguage);
   if (!sideways && !looksMisread(first.result)) return finish(first, { status: 'not-needed', rotationApplied: 0 });
 
@@ -726,16 +732,33 @@ interface LanguageData {
 }
 
 /** Reads the page with the ONNX engine in its helper process, as submitted (EXIF turn applied, then `quarterTurn`). */
-async function recognizeOnnxAttempt(imageBuffer: Buffer, language: string, recognizer: OnnxRecognizer, quarterTurn: OcrQuarterTurn, signal?: AbortSignal): Promise<RecognizedPage> {
+async function recognizeOnnxAttempt(
+  imageBuffer: Buffer,
+  language: string,
+  recognizer: OnnxRecognizer,
+  quarterTurn: OcrQuarterTurn,
+  signal?: AbortSignal,
+  precheckedHeader?: Metadata
+): Promise<RecognizedPage> {
   const result = await recognizePageWithOnnxHelper(imageBuffer, {
     language,
     recognizer,
     quarterTurn,
     recoverSpaces: onnxRecognizerRecoverSpaces(recognizer),
     detectorMaxSide: ONNX_PRODUCT_DETECTOR_MAX_SIDE,
+    precheckedHeader,
     signal,
   });
   return { result, enginePath: 'onnx' };
+}
+
+/** True when the rotation-invariant ONNX detector found zero text boxes on a full-size page (not a small crop). */
+function isConfirmedEmptyOnnxReading(page: RecognizedPage | null): boolean {
+  return (
+    page !== null &&
+    (page.result.lineBlocks ?? []).length === 0 &&
+    (page.result.imageHeight ?? Infinity) > OCR_SMALL_CROP_MAX_HEIGHT_PX
+  );
 }
 
 /** How well a page was read, 0..1: the mean raw word score weighted by characters; 0 when no word was read. */
@@ -832,6 +855,17 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
     }
     return { ...plain.page, tesseractQuality };
   }
+  // When plain Tesseract (PSM 3 + PSM 6) found zero words on a full-size page and ONNX is available, probe the
+  // rotation-invariant detector before running expensive binarized alternatives so pure photo/graphic pages exit fast.
+  let cachedOnnx: RecognizedPage | null = null;
+  let onnxProbed = false;
+  if (plain.page.result.wordCount === 0 && attempt.onnxSecondReading) {
+    cachedOnnx = await probeOnnxSecondReading(attempt.onnxSecondReading, signal);
+    onnxProbed = true;
+    if (isConfirmedEmptyOnnxReading(cachedOnnx)) {
+      return { ...plain.page, tesseractQuality: tesseractPageQuality(plain), noTextDetected: true };
+    }
+  }
   const alternatives: OcrPreprocessSteps[] = [];
   if (plain.prepared.applied.rescale) alternatives.push({ ...steps, rescale: false, binarize: false });
   if (steps.binarize && plain.prepared.binarizable) alternatives.push(steps);
@@ -860,23 +894,23 @@ async function recognizeAttempt(attempt: RecognitionAttempt): Promise<Recognized
     attempt.onnxSecondReading &&
     (readingQuality(best.page.result) < OCR_ONNX_RESCUE_QUALITY || best.uncoveredRuledTable)
   ) {
-    const onnxPage = await readSecondTimeWithOnnx(attempt.onnxSecondReading, best.page, signal);
+    const onnxPage = onnxProbed
+      ? selectBetterOnnxReading(cachedOnnx, best.page)
+      : await readSecondTimeWithOnnx(attempt.onnxSecondReading, best.page, signal);
     if (onnxPage) return { ...onnxPage, tesseractQuality, tesseractResult: best.page.result };
   }
   return { ...best.page, tesseractQuality };
 }
 
-/**
- * The ONNX reading of a page that Tesseract read poorly, or null when it is not better or the engine cannot be used. The ONNX engine reads
- * noisy pages, tables and low-resolution scans that Tesseract reads badly, and its reading is kept only when it recognizes at least as much
- * confident text as Tesseract's.
- */
-async function readSecondTimeWithOnnx(read: () => Promise<RecognizedPage | null>, tesseract: RecognizedPage, signal?: AbortSignal): Promise<RecognizedPage | null> {
+function selectBetterOnnxReading(onnx: RecognizedPage | null, tesseract: RecognizedPage): RecognizedPage | null {
+  if (onnx === null) return null;
+  return readingEvidence(onnx.result) >= readingEvidence(tesseract.result) * OCR_ALTERNATIVE_MIN_EVIDENCE_GAIN ? onnx : null;
+}
+
+async function probeOnnxSecondReading(read: () => Promise<RecognizedPage | null>, signal?: AbortSignal): Promise<RecognizedPage | null> {
   signal?.throwIfAborted();
   try {
-    const onnx = await read();
-    if (onnx === null) return null;
-    return readingEvidence(onnx.result) >= readingEvidence(tesseract.result) * OCR_ALTERNATIVE_MIN_EVIDENCE_GAIN ? onnx : null;
+    return await read();
   } catch (err) {
     rethrowSandboxUnavailable(err);
     // The second reading is an extra: whatever the engine could not do (it is not installed, the helper was lost, its queue is full), the
@@ -885,6 +919,15 @@ async function readSecondTimeWithOnnx(read: () => Promise<RecognizedPage | null>
     if (err instanceof OnnxOcrUnavailableError || err instanceof OnnxOcrFailedError) sayOnnxFallbackOnce(err);
     return null;
   }
+}
+
+/**
+ * The ONNX reading of a page that Tesseract read poorly, or null when it is not better or the engine cannot be used. The ONNX engine reads
+ * noisy pages, tables and low-resolution scans that Tesseract reads badly, and its reading is kept only when it recognizes at least as much
+ * confident text as Tesseract's.
+ */
+async function readSecondTimeWithOnnx(read: () => Promise<RecognizedPage | null>, tesseract: RecognizedPage, signal?: AbortSignal): Promise<RecognizedPage | null> {
+  return selectBetterOnnxReading(await probeOnnxSecondReading(read, signal), tesseract);
 }
 
 /** How much of a page was read, and how well: confident characters recognized (see confidenceWeightedCharacters). */
