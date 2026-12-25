@@ -27,7 +27,8 @@ export default defineConfig({
   },
   // lightningcss merges animation-timeline into the `animation` shorthand,
   // which Chrome cannot parse, so the scroll-driven animations die silently.
-  vite: { build: { cssMinify: "esbuild" } },
+  // Inline an empty PostCSS plugin list so Vite does not walk up to the repo root postcss.config.mjs.
+  vite: { build: { cssMinify: "esbuild" }, css: { postcss: { plugins: [] } } },
   integrations: [
     starlight({
       title: "FileFairy",
