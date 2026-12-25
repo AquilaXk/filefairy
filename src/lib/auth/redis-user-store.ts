@@ -147,7 +147,7 @@ if not raw then
   return 0
 end
 local user = cjson.decode(raw)
-if user["provider"] == "google" or user["emailVerified"] == true then
+if user["emailVerified"] == true or (user["provider"] == "google" and user["emailVerified"] ~= false) then
   return 0
 end
 local unverifiedSince = math.max(tonumber(user["createdAt"]) or 0, tonumber(user["unverifiedSince"]) or 0)

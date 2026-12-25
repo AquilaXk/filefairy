@@ -190,7 +190,9 @@ describe('two-factor authentication routes', () => {
     expect(answer.requiresTwoFactor).toBeUndefined();
   });
 
-  it('refuses enabling without a pending setup and allows an OAuth account to disable with a code', async () => {
+  it('refuses enabling without a pending setup and allows an OAuth account to disable with a fresh code only', async () => {
+    const baseNow = 1_800_000_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
     const passwordUser = await createUser('nosetup');
     const noSetup = await enableTwoFactor(
       jsonPost('/api/auth/2fa/enable', { code: '123456', currentPassword: PASSWORD }, { cookie: cookieOf(passwordUser) })
@@ -202,10 +204,21 @@ describe('two-factor authentication routes', () => {
     const cookie = cookieOf(oauthUser);
     const started = await setupTwoFactor(jsonPost('/api/auth/2fa/setup', {}, { cookie }));
     const { secret } = (await started.json()) as { secret: string };
-    expect((await enableTwoFactor(jsonPost('/api/auth/2fa/enable', { code: totpCode(secret) }, { cookie }))).status).toBe(200);
+    const enableCode = totpCode(secret, baseNow);
+    expect((await enableTwoFactor(jsonPost('/api/auth/2fa/enable', { code: enableCode }, { cookie }))).status).toBe(200);
+
+    // Replaying the already-used enable code within the same TOTP step must not disable 2FA.
+    const replayedDisable = await disableTwoFactor(jsonPost('/api/auth/2fa/disable', { code: enableCode }, { cookie }));
+    expect(replayedDisable.status).toBe(401);
+    expect((await replayedDisable.json()).code).toBe('invalid_code');
+    expect((await redisUserStore.findById(oauthUser.id))?.twoFactorEnabled).toBe(true);
+
+    nowSpy.mockReturnValue(baseNow + 30_000);
     const wrongCode = await disableTwoFactor(jsonPost('/api/auth/2fa/disable', { code: '000000' }, { cookie }));
     expect(wrongCode.status).toBe(401);
-    const disabled = await disableTwoFactor(jsonPost('/api/auth/2fa/disable', { code: totpCode(secret) }, { cookie }));
+    const disabled = await disableTwoFactor(
+      jsonPost('/api/auth/2fa/disable', { code: totpCode(secret, baseNow + 30_000) }, { cookie })
+    );
     expect(disabled.status).toBe(200);
   });
 });

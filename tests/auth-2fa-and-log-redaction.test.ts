@@ -22,6 +22,7 @@ import {
 import * as accountMail from '../src/lib/auth/account-mail';
 import { createOAuthSession, OAUTH_STATE_COOKIE_NAME } from '../src/lib/auth/oauth';
 import {
+  CLAIM_UNVERIFIED_FOR_PURGE_LUA_SCRIPT,
   CONSUME_TOTP_STEP_LUA_SCRIPT,
   CONSUME_TWO_FACTOR_CHALLENGE_LUA_SCRIPT,
   redisUserStore,
@@ -290,6 +291,34 @@ describe('P1-2: Email change rate limit, pre-reauth enumeration, Google reauth, 
     expect(resendRes.status).toBe(202);
     expect(queueMailSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('aligns CLAIM_UNVERIFIED_FOR_PURGE_LUA_SCRIPT and in-memory claimUnverifiedForPurge on Google accounts with emailVerified false vs true/absent', async () => {
+    const oldTs = 1_700_000_000_000;
+    const cutoff = oldTs + 60_000;
+    vi.spyOn(Date, 'now').mockReturnValue(oldTs);
+
+    // Lua script structure must treat provider=="google" with emailVerified==false as claimable,
+    // while keeping emailVerified==true and legacy absent emailVerified protected.
+    expect(CLAIM_UNVERIFIED_FOR_PURGE_LUA_SCRIPT).toContain(
+      'if user["emailVerified"] == true or (user["provider"] == "google" and user["emailVerified"] ~= false) then'
+    );
+
+    const googleUnverified = await createUser({ email: 'g_unverified@fixture.test', provider: 'google', emailVerified: false });
+    const googleVerified = await createUser({ email: 'g_verified@fixture.test', provider: 'google', emailVerified: true });
+    const googleLegacy = await redisUserStore.createUser({
+      email: 'g_legacy@fixture.test',
+      name: 'Legacy Google',
+      provider: 'google',
+    });
+
+    expect(isEmailVerified(googleUnverified)).toBe(false);
+    expect(isEmailVerified(googleVerified)).toBe(true);
+    expect(isEmailVerified(googleLegacy)).toBe(true);
+
+    expect(await redisUserStore.claimUnverifiedForPurge(googleUnverified.id, cutoff)).toBe(true);
+    expect(await redisUserStore.claimUnverifiedForPurge(googleVerified.id, cutoff)).toBe(false);
+    expect(await redisUserStore.claimUnverifiedForPurge(googleLegacy.id, cutoff)).toBe(false);
+  });
 });
 
 describe('P1-3: Encrypted TOTP secrets at rest and legacy plaintext compatibility', () => {
@@ -409,6 +438,44 @@ describe('P1-4: Atomic 2FA challenge consumption and concurrent verify race prot
     ]);
     expect(crossChallengeResponses.filter((r) => r.status === 200)).toHaveLength(1);
     expect(crossChallengeResponses.filter((r) => r.status === 401)).toHaveLength(1);
+  });
+
+  it('rejects replaying a recently used TOTP code against POST /api/auth/2fa/disable', async () => {
+    const baseNow = 1_800_000_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
+    const googleUser = await createUser({ email: SANDBOX_GOOGLE_EMAIL, provider: 'google', emailVerified: true });
+    const cookie = sessionCookieHeader(googleUser);
+
+    const started = await setupTwoFactor(jsonPost('/api/auth/2fa/setup', {}, { cookie }));
+    const { secret } = (await started.json()) as { secret: string };
+    expect(
+      (await enableTwoFactor(jsonPost('/api/auth/2fa/enable', { code: totpCode(secret, baseNow) }, { cookie }))).status
+    ).toBe(200);
+
+    // Sign in on the next step via Google OAuth + 2FA verify.
+    nowSpy.mockReturnValue(baseNow + 30_000);
+    const oauthRes = await signInWithGoogle();
+    const challengeCookiePair = findSetCookie(oauthRes, TWO_FACTOR_CHALLENGE_COOKIE_NAME)!.split(';')[0];
+    const signInCode = totpCode(secret, baseNow + 30_000);
+    expect(
+      (await verifyTwoFactor(jsonPost('/api/auth/2fa/verify', { code: signInCode }, { cookie: challengeCookiePair }))).status
+    ).toBe(200);
+
+    // Replaying that sign-in code against 2fa/disable must be rejected with 401 invalid_code.
+    const replayDisable = await disableTwoFactor(
+      jsonPost('/api/auth/2fa/disable', { code: signInCode }, { cookie })
+    );
+    expect(replayDisable.status).toBe(401);
+    expect((await replayDisable.json()).code).toBe('invalid_code');
+    expect((await redisUserStore.findById(googleUser.id))?.twoFactorEnabled).toBe(true);
+
+    // A code from the next time step succeeds.
+    nowSpy.mockReturnValue(baseNow + 60_000);
+    const validDisable = await disableTwoFactor(
+      jsonPost('/api/auth/2fa/disable', { code: totpCode(secret, baseNow + 60_000) }, { cookie })
+    );
+    expect(validDisable.status).toBe(200);
+    expect((await redisUserStore.findById(googleUser.id))?.twoFactorEnabled).toBeUndefined();
   });
 
   it('uses atomic Redis Lua scripts for consumeTwoFactorChallenge and consumeTotpStep when Redis is attached', async () => {

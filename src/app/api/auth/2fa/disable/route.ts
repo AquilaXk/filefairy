@@ -56,7 +56,13 @@ export async function POST(req: NextRequest) {
     } else {
       if (!code) return refusal(400, 'missing_fields', 'Enter the 6-digit code from your authenticator app.');
       const plainSecret = unsealTotpSecret(record.twoFactorSecret, record.id);
-      if (!verifyTotpCode(plainSecret, code).valid) {
+      const verification = verifyTotpCode(plainSecret, code);
+      if (!verification.valid || typeof verification.step !== 'number') {
+        await recordFailedLogin(clientIp, record.email);
+        return refusal(401, 'invalid_code', 'The verification code is incorrect.');
+      }
+      const consumed = await redisUserStore.consumeTotpStep(record.id, verification.step);
+      if (consumed !== 'ok') {
         await recordFailedLogin(clientIp, record.email);
         return refusal(401, 'invalid_code', 'The verification code is incorrect.');
       }
