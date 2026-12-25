@@ -226,26 +226,54 @@ export async function GET(
     return withLimits(notFound());
   }
 
-  const first = range.kind === 'partial' ? range.start : 0;
-  const length = range.kind === 'partial' ? range.end - range.start + 1 : stored.size;
   if (range.kind === 'partial') {
-    const webStream: ReadableStream<Uint8Array> = isRetainedKey(resolvedKey)
-      ? deliveryTrackedStream(nodeStream as Readable, length, (sent) =>
-          sent > 0 || sent === length ? noteDelivery(resolvedKey, { first, last: first + sent - 1, size: stored.size }) : Promise.resolve()
-        )
-      : (Readable.toWeb(nodeStream as Readable) as ReadableStream<Uint8Array>);
-    return withLimits(
-      new NextResponse(webStream, {
-        status: 206,
-        headers: {
-          ...contentHeaders,
-          'Content-Range': satisfiedContentRange(range.start, range.end, stored.size),
-          'Content-Length': String(range.end - range.start + 1),
-        },
-      })
-    );
+    return withLimits(buildPartialDownloadResponse(nodeStream as Readable, resolvedKey, stored.size, range, contentHeaders));
   }
 
+  return withLimits(buildFullDownloadResponse(req, nodeStream as Readable, resolvedKey, stored, contentHeaders));
+}
+
+function wrapDownloadStream(
+  nodeStream: Readable,
+  resolvedKey: string,
+  first: number,
+  length: number,
+  totalSize: number
+): ReadableStream<Uint8Array> {
+  if (!isRetainedKey(resolvedKey)) {
+    return Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
+  }
+  return deliveryTrackedStream(nodeStream, length, (sent) =>
+    sent > 0 || sent === length ? noteDelivery(resolvedKey, { first, last: first + sent - 1, size: totalSize }) : Promise.resolve()
+  );
+}
+
+function buildPartialDownloadResponse(
+  nodeStream: Readable,
+  resolvedKey: string,
+  totalSize: number,
+  range: { start: number; end: number },
+  contentHeaders: Record<string, string>
+): NextResponse {
+  const length = range.end - range.start + 1;
+  const webStream = wrapDownloadStream(nodeStream, resolvedKey, range.start, length, totalSize);
+  return new NextResponse(webStream, {
+    status: 206,
+    headers: {
+      ...contentHeaders,
+      'Content-Range': satisfiedContentRange(range.start, range.end, totalSize),
+      'Content-Length': String(length),
+    },
+  });
+}
+
+function buildFullDownloadResponse(
+  req: NextRequest,
+  nodeStream: Readable,
+  resolvedKey: string,
+  stored: { size: number; mimeType: string; etag: string },
+  contentHeaders: Record<string, string>
+): NextResponse {
   const compressibleFull =
     stored.size >= MIN_COMPRESS_BYTES &&
     isCompressibleMimeType(stored.mimeType) &&
@@ -260,39 +288,30 @@ export async function GET(
       : null;
 
   if (encoding) {
-    const compressedStream = compressReadableStream(nodeStream as Readable, encoding, {
+    const compressedStream = compressReadableStream(nodeStream, encoding, {
       sizeHint: stored.size,
       onComplete: isRetainedKey(resolvedKey)
         ? () => noteDelivery(resolvedKey, { first: 0, last: stored.size - 1, size: stored.size })
         : undefined,
     });
-    return withLimits(
-      new NextResponse(compressedStream, {
-        status: 200,
-        headers: {
-          ...contentHeaders,
-          'Content-Encoding': encoding,
-          'ETag': weakEncodingEtag(stored.etag, encoding),
-        },
-      })
-    );
-  }
-
-  const webStream: ReadableStream<Uint8Array> = isRetainedKey(resolvedKey)
-    ? deliveryTrackedStream(nodeStream as Readable, length, (sent) =>
-        sent > 0 || sent === length ? noteDelivery(resolvedKey, { first, last: first + sent - 1, size: stored.size }) : Promise.resolve()
-      )
-    : (Readable.toWeb(nodeStream as Readable) as ReadableStream<Uint8Array>);
-
-  return withLimits(
-    new NextResponse(webStream, {
+    return new NextResponse(compressedStream, {
       status: 200,
       headers: {
         ...contentHeaders,
-        'Content-Length': stored.size.toString(),
+        'Content-Encoding': encoding,
+        'ETag': weakEncodingEtag(stored.etag, encoding),
       },
-    })
-  );
+    });
+  }
+
+  const webStream = wrapDownloadStream(nodeStream, resolvedKey, 0, stored.size, stored.size);
+  return new NextResponse(webStream, {
+    status: 200,
+    headers: {
+      ...contentHeaders,
+      'Content-Length': stored.size.toString(),
+    },
+  });
 }
 
 /** Bytes `[first, last]` that were handed to the client; a result whose delivery cannot be recorded is deleted when its undelivered time ends, so the download itself is not failed. */

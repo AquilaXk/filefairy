@@ -595,8 +595,12 @@ export function cropLine(
     let rawSy = baseY + ly * cos;
     const rowDst = v * width;
     for (let u = 0; u < width; u++) {
-      const sx = rawSx < 0 ? 0 : rawSx > maxX ? maxX : rawSx;
-      const sy = rawSy < 0 ? 0 : rawSy > maxY ? maxY : rawSy;
+      let sx = rawSx;
+      if (sx < 0) sx = 0;
+      else if (sx > maxX) sx = maxX;
+      let sy = rawSy;
+      if (sy < 0) sy = 0;
+      else if (sy > maxY) sy = maxY;
       rawSx += stepUx;
       rawSy += stepUy;
       const x0 = sx | 0;
