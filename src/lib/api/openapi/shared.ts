@@ -11,7 +11,6 @@ import { QUOTA_EXCEEDED_PROBLEM_TYPE, type ConversionRefusalCode, PROBLEM_TYPE_B
 import {
   DEFAULT_MAX_INPUT_PIXELS,
   MAX_INPUT_PIXELS_CEILING,
-  MAX_INPUT_PIXELS_ENV,
 } from '@/lib/conversions/image-input-limit-config';
 
 /** Assignable API key scopes, including the admin wildcard. */
@@ -219,7 +218,7 @@ export const DECODE_LIMIT_DESCRIPTION =
 /** Description of the 413 answer for a picture that declares more pixels than the input limit. */
 export const INPUT_PIXEL_LIMIT_DESCRIPTION = `Payload Too Large: an image (or an image inside the document) declares more than ${
   DEFAULT_MAX_INPUT_PIXELS / PIXELS_PER_MEGAPIXEL
-} megapixels by default, or a lower limit of a conversion path that holds the whole picture in memory. The detail states the limit. Operators can change the default with ${MAX_INPUT_PIXELS_ENV} (at most ${MAX_INPUT_PIXELS_CEILING} pixels).`;
+} megapixels by default, or a lower limit of a conversion path that holds the whole picture in memory. The detail states the limit. Deployment configuration can adjust the default up to ${MAX_INPUT_PIXELS_CEILING} pixels.`;
 
 /** Plain `{ success: false, error }` response used by routes that predate problem details. */
 export const createErrorResponse = (description: string) => ({

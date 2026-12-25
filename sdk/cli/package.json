@@ -10,14 +10,18 @@
   "exports": {
     ".": "./src/cli.mjs"
   },
+  "sideEffects": [
+    "./bin/filefairy.mjs"
+  ],
   "files": [
     "bin",
     "src",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=20.0.0"
   },
   "keywords": [
     "filefairy",

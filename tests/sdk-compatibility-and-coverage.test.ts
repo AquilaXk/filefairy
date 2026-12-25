@@ -97,22 +97,83 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
         main: string;
         module: string;
         types: string;
+        sideEffects?: boolean | string[];
+        engines?: { node?: string };
         files?: string[];
         scripts: { build: string };
         exports?: { '.': { import: { default: string; types: string }; require: { default: string; types: string } } };
       };
       expect(pkg.name).toBe('filefairy-sdk');
+      expect(pkg.engines?.node).toBe('>=20.0.0');
+      expect(pkg.sideEffects).toBe(false);
+      expect(pkg.scripts.build).toContain('--target=es2022');
       execFileSync('/bin/sh', ['-c', pkg.scripts.build], { cwd: sdkCopy, stdio: 'pipe', env: buildEnv });
 
       // Verify package.json build script produces dist/index.d.mts and every declared entrypoint exists.
       expect(pkg.scripts.build).toContain('dist/index.d.mts');
       expect(pkg.exports?.['.'].import.types).toBe('./dist/index.d.mts');
-      expect(pkg.files).toEqual(expect.arrayContaining(['dist', 'README.md']));
+      expect(pkg.files).toEqual(expect.arrayContaining(['dist', 'README.md', 'CHANGELOG.md', 'LICENSE']));
       expect(fs.existsSync(path.join(sdkCopy, 'README.md'))).toBe(true);
+      expect(fs.existsSync(path.join(sdkCopy, 'CHANGELOG.md'))).toBe(true);
       const tsReadme = fs.readFileSync(path.join(sdkCopy, 'README.md'), 'utf8');
+      expect(tsReadme).toContain('Node.js 20 or newer.');
       expect(tsReadme).toContain('npm install filefairy-sdk');
       expect(tsReadme).toContain('client.api');
       expect(tsReadme).not.toContain('client.generated');
+
+      // Verify emitted declarations carry @deprecated JSDoc on legacy aliases and OpenAPI headers, and expose X-Storage-Key.
+      const clientDts = fs.readFileSync(path.join(sdkCopy, 'dist', 'client.d.ts'), 'utf8');
+      const indexDmts = fs.readFileSync(path.join(sdkCopy, 'dist', 'index.d.mts'), 'utf8');
+      const schemaDts = fs.readFileSync(path.join(sdkCopy, 'dist', 'generated', 'schema.d.ts'), 'utf8');
+      expect(indexDmts).toContain("export * from './client.js';");
+      expect(clientDts).toMatch(/@deprecated[^\n]*FileFairyClientConfig[^\n]*v2\.0\.0[\s\S]*?export type EasyConvertClientConfig = FileFairyClientConfig;/);
+      expect(clientDts).toMatch(/@deprecated[^\n]*FileFairyApiError[^\n]*v2\.0\.0[\s\S]*?export type EasyConvertApiError = FileFairyApiError;/);
+      expect(clientDts).toMatch(/@deprecated[^\n]*FileFairyApiError[^\n]*v2\.0\.0[\s\S]*?export declare const EasyConvertApiError: typeof FileFairyApiError;/);
+      expect(clientDts).toMatch(/@deprecated[^\n]*FileFairyClient[^\n]*v2\.0\.0[\s\S]*?export type EasyConvertClient = FileFairyClient;/);
+      expect(clientDts).toMatch(/@deprecated[^\n]*FileFairyClient[^\n]*v2\.0\.0[\s\S]*?export declare const EasyConvertClient: typeof FileFairyClient;/);
+
+      expect(schemaDts).toContain('"X-Storage-Key"?: string;');
+      expect(schemaDts).toMatch(/@deprecated[\s\S]{0,200}"EasyConvert-Storage-Key"\?: string;/);
+      for (const legacyHeader of [
+        'X-EasyConvert-Signature',
+        'X-EasyConvert-Timestamp',
+        'X-EasyConvert-Event',
+        'X-EasyConvert-Delivery',
+      ]) {
+        expect(schemaDts, `schema.d.ts missing @deprecated on ${legacyHeader}`).toMatch(
+          new RegExp(`@deprecated[\\s\\S]{0,260}"${legacyHeader}": string;`),
+        );
+      }
+      expect(schemaDts).not.toContain('EASYCONVERT_MAX_INPUT_PIXELS');
+
+      // Verify packed filefairy-sdk tarball includes CHANGELOG.md, engines.node >=20.0.0, and sideEffects === false.
+      const packDir = path.join(scratch, 'pack');
+      fs.mkdirSync(packDir, { recursive: true });
+      const packOut = execFileSync('npm', ['pack', sdkCopy, '--ignore-scripts', '--pack-destination', packDir], {
+        cwd: scratch,
+        encoding: 'utf8',
+        env: buildEnv,
+      });
+      const tgzName = packOut
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.endsWith('.tgz'));
+      expect(tgzName, `npm pack failed to report tarball: ${packOut}`).toBeTruthy();
+      const extractDir = path.join(scratch, 'packed-sdk');
+      fs.mkdirSync(extractDir, { recursive: true });
+      execFileSync('tar', ['-xzf', path.join(packDir, tgzName!), '-C', extractDir], { stdio: 'pipe' });
+      const packedPkgDir = path.join(extractDir, 'package');
+      expect(fs.existsSync(path.join(packedPkgDir, 'CHANGELOG.md'))).toBe(true);
+      const packedChangelog = fs.readFileSync(path.join(packedPkgDir, 'CHANGELOG.md'), 'utf8');
+      expect(packedChangelog).toContain('## [Unreleased]');
+      expect(packedChangelog).toContain('## [1.0.1] - 2026-12-21');
+      const packedManifest = JSON.parse(fs.readFileSync(path.join(packedPkgDir, 'package.json'), 'utf8')) as {
+        engines?: { node?: string };
+        sideEffects?: boolean;
+      };
+      expect(packedManifest.engines?.node).toBe('>=20.0.0');
+      expect(packedManifest.sideEffects).toBe(false);
       const readmeTsMatch = /```ts\n([\s\S]*?)```/.exec(tsReadme);
       expect(readmeTsMatch, 'sdk/typescript/README.md must include a ```ts usage snippet').not.toBeNull();
       for (const rel of [
@@ -204,7 +265,7 @@ describe('SDK packaging compatibility (dual CJS + ESM build, exports map, Python
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(scratch, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 
   it('maintains ergonomic method parity between TypeScript and Python SDKs and valid pyproject.toml metadata', () => {
     const tsSource = fs.readFileSync(path.join(TS_SDK_DIR, 'src', 'client.ts'), 'utf8');
@@ -418,5 +479,57 @@ describe('TypeScript SDK live route-handler compatibility coverage', () => {
     expect(caught).toBeInstanceOf(EasyConvertApiError);
     expect((caught as EasyConvertApiError).status).toBe(429);
     expect((caught as EasyConvertApiError).problem?.detail).toBe('Rate limit exceeded');
+  });
+
+  it('prefers X-Storage-Key over deprecated EasyConvert-Storage-Key in uploadTus and falls back cleanly', async () => {
+    const runTusWithHeaders = async (patchHeaders: Record<string, string>) => {
+      const mockFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        if (method === 'POST') {
+          return new Response(null, {
+            status: 201,
+            headers: {
+              Location: '/api/v1/uploads/tus_hdr_1',
+              'Tus-Resumable': '1.0.0',
+              'Upload-Offset': '0',
+            },
+          });
+        }
+        if (method === 'PATCH') {
+          return new Response(null, {
+            status: 204,
+            headers: {
+              'Tus-Resumable': '1.0.0',
+              'Upload-Offset': '5',
+              ...patchHeaders,
+            },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = new FileFairyClient({
+        apiKey,
+        baseUrl: 'http://127.0.0.1:3000',
+        fetch: mockFetch,
+      });
+      return client.uploadTus(new Blob(['hello'], { type: 'text/plain' }), { filename: 'hello.txt', chunkSize: 1024 });
+    };
+
+    const both = await runTusWithHeaders({
+      'X-Storage-Key': 'uploads/u/preferred.txt',
+      'EasyConvert-Storage-Key': 'uploads/u/legacy.txt',
+    });
+    expect(both.storageKey).toBe('uploads/u/preferred.txt');
+
+    const modernOnly = await runTusWithHeaders({
+      'X-Storage-Key': 'uploads/u/modern-only.txt',
+    });
+    expect(modernOnly.storageKey).toBe('uploads/u/modern-only.txt');
+
+    const legacyOnly = await runTusWithHeaders({
+      'EasyConvert-Storage-Key': 'uploads/u/legacy-only.txt',
+    });
+    expect(legacyOnly.storageKey).toBe('uploads/u/legacy-only.txt');
   });
 });

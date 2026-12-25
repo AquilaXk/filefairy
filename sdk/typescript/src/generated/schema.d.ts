@@ -3658,7 +3658,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Payload Too Large: the request body is over 64 MiB of file and form fields. A larger file is uploaded in parts through `/api/v1/uploads` and converted by `POST /api/v1/jobs` on the stored file. Or: the file would decode past a size limit: a compressed stream or table larger than 64 MiB, more than 256 MiB of decoded data in one document, or more text blocks or character mappings than the engine allows. The quota reservation is rolled back. Or: Payload Too Large: an image (or an image inside the document) declares more than 100 megapixels by default, or a lower limit of a conversion path that holds the whole picture in memory. The detail states the limit. Operators can change the default with EASYCONVERT_MAX_INPUT_PIXELS (at most 268402689 pixels). */
+            /** @description Payload Too Large: the request body is over 64 MiB of file and form fields. A larger file is uploaded in parts through `/api/v1/uploads` and converted by `POST /api/v1/jobs` on the stored file. Or: the file would decode past a size limit: a compressed stream or table larger than 64 MiB, more than 256 MiB of decoded data in one document, or more text blocks or character mappings than the engine allows. The quota reservation is rolled back. Or: Payload Too Large: an image (or an image inside the document) declares more than 100 megapixels by default, or a lower limit of a conversion path that holds the whole picture in memory. The detail states the limit. Deployment configuration can adjust the default up to 268402689 pixels. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -5387,6 +5387,11 @@ export interface operations {
                     /** @description RFC 9110 date after which the session expires. */
                     "Upload-Expires"?: string;
                     /** @description Storage key, present once the upload is complete. */
+                    "X-Storage-Key"?: string;
+                    /**
+                     * @deprecated
+                     * @description Deprecated legacy alias for `X-Storage-Key`. Read `X-Storage-Key` instead; scheduled for removal in API v2.
+                     */
                     "EasyConvert-Storage-Key"?: string;
                     [name: string]: unknown;
                 };
@@ -5633,6 +5638,11 @@ export interface operations {
                     /** @description RFC 9110 date after which the session expires. */
                     "Upload-Expires"?: string;
                     /** @description Storage key, present once the upload is complete. */
+                    "X-Storage-Key"?: string;
+                    /**
+                     * @deprecated
+                     * @description Deprecated legacy alias for `X-Storage-Key`. Read `X-Storage-Key` instead; scheduled for removal in API v2.
+                     */
                     "EasyConvert-Storage-Key"?: string;
                     [name: string]: unknown;
                 };
@@ -8178,14 +8188,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;
@@ -8250,14 +8269,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;
@@ -8355,14 +8383,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;
@@ -8421,14 +8458,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;
@@ -8501,14 +8547,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;
@@ -8581,14 +8636,23 @@ export interface operations {
                 "Webhook-Signature": string;
                 /**
                  * @deprecated
-                 * @description Legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret.
+                 * @description Deprecated legacy `sha256=<hex>` HMAC-SHA256 over `{X-EasyConvert-Timestamp}.{body}` with the primary secret. Read `Webhook-Signature` instead; scheduled for removal in API v2.
                  */
                 "X-EasyConvert-Signature": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy Unix signing timestamp in seconds. Read `Webhook-Timestamp` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Timestamp": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy event type header. Read `event` from the JSON payload instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Event": string;
-                /** @deprecated */
+                /**
+                 * @deprecated
+                 * @description Deprecated legacy delivery identifier. Read `Webhook-Id` instead; scheduled for removal in API v2.
+                 */
                 "X-EasyConvert-Delivery": string;
             };
             path?: never;

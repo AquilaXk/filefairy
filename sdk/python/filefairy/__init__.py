@@ -1,4 +1,8 @@
-"""FileFairy Official Python SDK."""
+"""FileFairy Official Python SDK.
+
+Legacy aliases ``EasyConvertClient`` and ``EasyConvertApiError`` are deprecated in favor of
+``FileFairyClient`` and ``FileFairyApiError`` and are scheduled for removal in v2.0.0.
+"""
 
 from .client import (
     EasyConvertApiError,
