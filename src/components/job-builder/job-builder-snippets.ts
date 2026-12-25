@@ -1,4 +1,5 @@
 import type { NamedTask, NamedTaskMap } from '@/lib/jobs/named-tasks';
+import { PUBLIC_DEFAULT_ORIGIN } from '@/lib/public-origin';
 
 export type BuilderOperationGroup = 'import' | 'process' | 'export';
 
@@ -340,7 +341,7 @@ export function buildJobSnippet(
   payload: { tasks: NamedTaskMap; tag?: string },
   origin: string
 ): string {
-  const cleanOrigin = origin.replace(/\/+$/, '') || 'https://convert.aquilaxk.site';
+  const cleanOrigin = origin.replace(/\/+$/, '') || PUBLIC_DEFAULT_ORIGIN;
   const prettyJson = JSON.stringify(payload, null, 2);
 
   if (language === 'curl') {

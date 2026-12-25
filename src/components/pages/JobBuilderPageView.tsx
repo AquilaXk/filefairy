@@ -8,6 +8,7 @@ import Footer from '@/components/Footer';
 import { useProblemWording } from '@/components/i18n/error-wording';
 import { fetchJsonSafe, reportClientFetchError } from '@/lib/client-fetch';
 import { pollJobUntilSettled } from '@/lib/client-job-poll';
+import { PUBLIC_DEFAULT_ORIGIN } from '@/lib/public-origin';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useViewerAccount } from '@/hooks/useViewerPlan';
 import { Link } from '@/i18n/navigation';
@@ -39,7 +40,7 @@ interface JobRunState {
 const subscribeToNothing = () => () => undefined;
 
 function useSiteOrigin(): string {
-  return useSyncExternalStore(subscribeToNothing, () => window.location.origin, () => 'https://convert.aquilaxk.site');
+  return useSyncExternalStore(subscribeToNothing, () => window.location.origin, () => PUBLIC_DEFAULT_ORIGIN);
 }
 
 function extractCreatedJobId(data: Record<string, unknown> | null): string | null {
