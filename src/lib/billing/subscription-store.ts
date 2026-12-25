@@ -29,29 +29,40 @@ export const EVENT_ID_TTL_SECONDS = 7 * 24 * 60 * 60;
 export type ApplyResult = 'applied' | 'duplicate' | 'stale' | 'other_subscription' | 'unknown_user';
 
 const APPLY_LUA = `
--- KEYS[1]: event marker, KEYS[2]: the account's subscription, KEYS[3]: the account's record, KEYS[4]: the subscription index
+-- KEYS[1]: event marker, KEYS[2]: the account's subscription, KEYS[3]: the account's record,
+-- KEYS[4]: the new subscription index, KEYS[5] (optional): the expected old subscription index
 -- ARGV[1]: marker ttl seconds, ARGV[2]: subscription JSON, ARGV[3]: event time, ARGV[4]: new subscription id,
 -- ARGV[5]: whether the new status can hold a plan (1 or 0), ARGV[6]: the tier, ARGV[7]: when the tier ends ('' for never),
--- ARGV[8]: user id, ARGV[9]: now, ARGV[10]: event id, ARGV[11]: new status
+-- ARGV[8]: user id, ARGV[9]: now, ARGV[10]: event id, ARGV[11]: new status, ARGV[12]: expected old subscription id ('' if none)
 local rawUser = redis.call('GET', KEYS[3])
 if not rawUser then return 'unknown_user' end
 local user = cjson.decode(rawUser)
 if user.erasingAt ~= nil and user.erasingAt ~= cjson.null then return 'unknown_user' end
-if not redis.call('SET', KEYS[1], '1', 'NX', 'EX', ARGV[1]) then return 'duplicate' end
+if redis.call('EXISTS', KEYS[1]) == 1 then return 'duplicate' end
 local statusRank = { trialing = 1, active = 2, past_due = 3, paused = 4, canceled = 5 }
 local function isPaddleUlidEvent(id)
   return type(id) == 'string' and #id == 30 and string.match(id, '^evt_[0-9a-hjkmnp-tv-z]+$') ~= nil
 end
 local oldSubId = nil
 local rawSub = redis.call('GET', KEYS[2])
+local existing = nil
+local existingAt = 0
+local incomingAt = tonumber(ARGV[3]) or 0
 if rawSub then
-  local existing = cjson.decode(rawSub)
-  local existingAt = tonumber(existing.eventAt) or 0
-  local incomingAt = tonumber(ARGV[3]) or 0
+  existing = cjson.decode(rawSub)
+  existingAt = tonumber(existing.eventAt) or 0
+  if existingAt <= incomingAt and existing.providerSubscriptionId ~= ARGV[4] and ARGV[5] == '1' then
+    oldSubId = existing.providerSubscriptionId
+    if oldSubId and oldSubId ~= '' and (oldSubId ~= ARGV[12] or not KEYS[5]) then
+      return {'need_old_subindex', oldSubId}
+    end
+  end
+end
+if not redis.call('SET', KEYS[1], '1', 'NX', 'EX', ARGV[1]) then return 'duplicate' end
+if existing then
   if existingAt > incomingAt then return 'stale' end
   if existing.providerSubscriptionId ~= ARGV[4] then
     if ARGV[5] ~= '1' then return 'other_subscription' end
-    oldSubId = existing.providerSubscriptionId
   elseif existingAt == incomingAt then
     local existingRank = statusRank[existing.status] or 0
     local incomingRank = statusRank[ARGV[11]] or 0
@@ -63,23 +74,36 @@ if rawSub then
 end
 redis.call('SET', KEYS[2], ARGV[2])
 redis.call('SET', KEYS[4], ARGV[8])
+if oldSubId and oldSubId ~= '' and KEYS[5] and redis.call('GET', KEYS[5]) == ARGV[8] then
+  redis.call('DEL', KEYS[5])
+end
 user.tier = ARGV[6]
 if ARGV[7] == '' then user.tierUntil = nil else user.tierUntil = tonumber(ARGV[7]) end
 user.updatedAt = tonumber(ARGV[9])
 redis.call('SET', KEYS[3], cjson.encode(user))
-if oldSubId and oldSubId ~= '' then
-  return {'applied', oldSubId}
-end
 return 'applied'
 `;
 
-/** Removes a superseded subscription index entry only when it still points to the same user. */
-const DELETE_SUBINDEX_IF_OWNED_LUA = `
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-  return redis.call('DEL', KEYS[1])
+/** Atomically deletes a user's subscription and its reverse index when still owned by that user, retrying on concurrent change. */
+const FORGET_USER_SUB_LUA = `
+-- KEYS[1]: the account's subscription, KEYS[2] (optional): the expected subscription index
+-- ARGV[1]: user id, ARGV[2]: expected subscription id ('' if none)
+local rawSub = redis.call('GET', KEYS[1])
+if not rawSub then return 'empty' end
+local existing = cjson.decode(rawSub)
+local currentSubId = existing.providerSubscriptionId or ''
+if currentSubId ~= '' and (currentSubId ~= ARGV[2] or not KEYS[2]) then
+  return {'need_subindex', currentSubId}
 end
-return 0
+redis.call('DEL', KEYS[1])
+if currentSubId ~= '' and KEYS[2] and redis.call('GET', KEYS[2]) == ARGV[1] then
+  redis.call('DEL', KEYS[2])
+end
+return 'deleted'
 `;
+
+/** Maximum CAS retry rounds when a concurrent subscription update changes the old subscription id between pre-read and EVAL. */
+const MAX_SUBINDEX_CAS_RETRIES = 3;
 
 /** Releases a lock only for the process that holds it: deletes it, or (ARGV[2] above 0) keeps it for that many more milliseconds. */
 const RELEASE_LOCK_LUA = `
@@ -154,35 +178,40 @@ export class SubscriptionStore {
     const client = this.users.getRedisClient();
     if (client) {
       try {
-        const result = await client.eval(
-          APPLY_LUA,
-          4,
-          this.key('billing', 'event', change.eventId),
-          this.key('billing', 'sub', change.userId),
-          this.key(change.userId),
-          this.key('billing', 'subindex', record.providerSubscriptionId),
-          String(EVENT_ID_TTL_SECONDS),
-          JSON.stringify(record),
-          String(change.eventAt),
-          record.providerSubscriptionId,
-          holdsPlan ? '1' : '0',
-          tier,
-          until === undefined ? '' : String(until),
-          change.userId,
-          String(now),
-          change.eventId,
-          record.status
-        );
-        if (Array.isArray(result)) {
-          const [status, oldSubId] = result as [unknown, unknown];
-          if (typeof oldSubId === 'string' && oldSubId.length > 0 && oldSubId !== record.providerSubscriptionId) {
-            await client
-              .eval(DELETE_SUBINDEX_IF_OWNED_LUA, 1, this.key('billing', 'subindex', oldSubId), change.userId)
-              .catch(() => undefined);
+        let expectedOldSubId = (await this.findByUser(change.userId))?.providerSubscriptionId ?? '';
+        for (let attempt = 0; attempt <= MAX_SUBINDEX_CAS_RETRIES; attempt++) {
+          const includeOldSubIndex = expectedOldSubId.length > 0 && expectedOldSubId !== record.providerSubscriptionId;
+          const keys = [
+            this.key('billing', 'event', change.eventId),
+            this.key('billing', 'sub', change.userId),
+            this.key(change.userId),
+            this.key('billing', 'subindex', record.providerSubscriptionId),
+            ...(includeOldSubIndex ? [this.key('billing', 'subindex', expectedOldSubId)] : []),
+          ];
+          const result = await client.eval(
+            APPLY_LUA,
+            keys.length,
+            ...keys,
+            String(EVENT_ID_TTL_SECONDS),
+            JSON.stringify(record),
+            String(change.eventAt),
+            record.providerSubscriptionId,
+            holdsPlan ? '1' : '0',
+            tier,
+            until === undefined ? '' : String(until),
+            change.userId,
+            String(now),
+            change.eventId,
+            record.status,
+            includeOldSubIndex ? expectedOldSubId : ''
+          );
+          if (Array.isArray(result) && result[0] === 'need_old_subindex' && typeof result[1] === 'string') {
+            expectedOldSubId = result[1];
+            continue;
           }
-          return String(status) as ApplyResult;
+          return String(result) as ApplyResult;
         }
-        return String(result) as ApplyResult;
+        throw new Error('SubscriptionStore.apply exceeded concurrent subscription-change CAS retries');
       } catch (error) {
         return failClosed('SubscriptionStore', 'apply', error);
       }
@@ -325,19 +354,38 @@ export class SubscriptionStore {
     }
   }
 
-  /** Deletes the account's subscription and its index entry; the erasure of an account calls it before the account goes. */
+  /** Deletes the account's subscription and its index entry atomically; the erasure of an account calls it before the account goes. */
   async forgetUser(userId: string): Promise<void> {
-    const record = await this.findByUser(userId);
     const client = this.users.getRedisClient();
     if (client) {
       try {
-        await client.del(this.key('billing', 'sub', userId), ...(record ? [this.key('billing', 'subindex', record.providerSubscriptionId)] : []));
+        let expectedSubId = (await this.findByUser(userId))?.providerSubscriptionId ?? '';
+        let completed = false;
+        for (let attempt = 0; attempt <= MAX_SUBINDEX_CAS_RETRIES; attempt++) {
+          const keys = [
+            this.key('billing', 'sub', userId),
+            ...(expectedSubId.length > 0 ? [this.key('billing', 'subindex', expectedSubId)] : []),
+          ];
+          const result = await client.eval(FORGET_USER_SUB_LUA, keys.length, ...keys, userId, expectedSubId);
+          if (Array.isArray(result) && result[0] === 'need_subindex' && typeof result[1] === 'string') {
+            expectedSubId = result[1];
+            continue;
+          }
+          completed = true;
+          break;
+        }
+        if (!completed) {
+          throw new Error('SubscriptionStore.forgetUser exceeded concurrent subscription-change CAS retries');
+        }
       } catch (error) {
         return failClosed('SubscriptionStore', 'forgetUser', error);
       }
     }
+    const existing = this.byUser.get(userId);
     this.byUser.delete(userId);
-    if (record) this.bySubscription.delete(record.providerSubscriptionId);
+    if (existing && this.bySubscription.get(existing.providerSubscriptionId) === userId) {
+      this.bySubscription.delete(existing.providerSubscriptionId);
+    }
   }
 
   /** Forgets every record held in this process; for tests. */
