@@ -5,9 +5,10 @@
 <h1 align="center">FileFairy</h1>
 
 <p align="center">
-  웹 앱과 HTTP API를 함께 제공하는 오픈소스 파일 변환 서비스입니다.
+  직접 구축해 운영하는 오픈소스 파일 변환 서버입니다. 웹 앱, HTTP API, 공식 SDK, MCP를 함께 제공합니다.
   <br>
-  <a href="https://convert.aquilaxk.site/ko"><b>convert.aquilaxk.site에서 바로 쓰기 ↗</b></a>
+  <a href="https://convert.aquilaxk.site/ko"><b>convert.aquilaxk.site에서 바로 쓰기 ↗</b></a> ·
+  <a href="#빠른-시작"><b>Docker로 직접 운영하기</b></a>
 </p>
 
 <p align="center">
@@ -29,6 +30,7 @@
 </p>
 
 <p align="center">
+  <a href="#빠른-시작"><b>Docker로 직접 운영하기</b></a> ·
   <a href="https://convert.aquilaxk.site/ko"><b>서비스 바로가기</b></a> ·
   <a href="https://convert.aquilaxk.site/ko/api-docs"><b>API 문서</b></a> ·
   <a href="https://aquilaxk.github.io/filefairy/ko/"><b>프로젝트 페이지</b></a> ·
@@ -36,7 +38,7 @@
   <a href="README.md">English</a> | 한국어
 </p>
 
-**13개 카테고리**, **333개 포맷**, **3,152개 변환 쌍**을 지원합니다. 운영 중인 서비스는 <https://convert.aquilaxk.site>에서 바로 쓸 수 있습니다.
+**13개 카테고리**, **333개 포맷**, **3,152개 변환 쌍**을 지원합니다. Docker Compose로 자체 인프라에 직접 배포하거나 <https://convert.aquilaxk.site>에서 바로 사용할 수 있습니다.
 
 ## 주요 기능
 
@@ -91,9 +93,23 @@ docker compose up -d   # Redis와 워커 1개, 로컬 스토리지, 클라우드
 npm run dev            # 웹 앱: http://localhost:3000
 ```
 
-`docker compose up`은 Redis와 모든 큐를 처리하는 워커를 띄웁니다. 리소스 등급별 워커를 따로 쓰려면 `docker compose --profile split up -d --scale worker=0`을 실행하세요. 프로덕션 환경에서는 `npm run build`로 빌드하고 `npm start`로 실행합니다.
+`docker compose up`은 Redis와 모든 큐를 처리하는 워커 1개를 띄웁니다. 리소스 등급별 워커를 따로 운영하려면 `docker compose --profile split up -d --scale worker=0`을 실행하세요. 프로덕션 빌드는 `npm run build` 뒤 `npm start`로 실행합니다.
 
-프로덕션 스택(웹, 워커, Redis, 리소스 한도)은 `docker-compose.prod.yml`입니다. 자세한 내용은 [docs/deploy-oci.md](docs/deploy-oci.md)를 참고하세요.
+### 리소스별 워커 분리와 사이징 (`--profile split`)
+
+| 서비스 | 큐 / 프로필 | 동시성 | CPU / RAM | 담당 작업 |
+| :--- | :--- | :--- | :--- | :--- |
+| `worker` | 전체 큐 (기본값) | 로컬 `3` / 프로덕션 `4` | 로컬 `2.5` CPU / `10 GB`, 프로덕션 `2.1` CPU / `14 GB` | 단일 컨테이너로 모든 리소스 등급 처리 |
+| `worker-light` | `WORKER_QUEUES=light` (`--profile split`) | `6` | `2.0` CPU / `4 GB` | 텍스트·마크업, 데이터, 자막, 글꼴, 소형 웹 이미지, SVG (`<= 10 MB`) |
+| `worker-cpu` | `WORKER_QUEUES=cpu` (`--profile split`) | `3` | 로컬 `2.5` CPU / `10 GB`, 프로덕션 `12 GB` | 동영상, 오디오, Office·PDF·HWP, 전자책, 압축 파일, 대형 이미지, 래스터→SVG 또는 `> 10 MB` |
+| `worker-memory` | `WORKER_QUEUES=memory` (`--profile split`) | `1` (`WORKER_MAX_RSS_MB=12288`) | `2.0` CPU / `14 GB` | OCR, 고DPI 렌더링·교정, CAD·3D, 카메라 RAW 또는 `> 50 MB` |
+| `worker-gpu` | `WORKER_QUEUES=gpu` (`--profile gpu` 또는 `--profile split`, `/dev/dri`) | `3` | `4.0` CPU / `12 GB` | 명시적 `hwaccel` VA-API 작업 (소프트웨어 동영상은 `cpu` 큐로 라우팅) |
+
+### 에어갭·폐쇄망 운영 모드
+
+외부 인터넷 통신 없이 운영하려면 `HTML_IMAGE_FETCH=off`, `CAPTURE_WEBSITE_ENABLED=false`, `STRICT_SANDBOX=true`를 설정하세요. 워커 컨테이너는 읽기 전용 루트 파일시스템, `cap_drop: ALL`, `docker/seccomp-worker.json` 프로파일로 실행합니다. Kubernetes 환경에서는 Redis와 스토리지 트래픽만 허용하는 `NetworkPolicy`로 워커 외부 통신을 차단할 수 있습니다. 자세한 보안 설정과 매니페스트는 [docker/AIRGAP.md](docker/AIRGAP.md)를 참고하세요.
+
+프로덕션 스택(웹, 워커, Redis, 리소스 한도)은 `docker-compose.prod.yml`을 사용합니다. 전체 배포 절차는 프로젝트 페이지의 [셀프 호스팅 가이드](https://aquilaxk.github.io/filefairy/ko/getting-started/self-hosting/)와 [docs/deploy-oci.md](docs/deploy-oci.md)를 참고하세요.
 
 ## 클라이언트와 패키지
 
@@ -268,6 +284,8 @@ npm run bench:quality      # 변환 품질 벤치마크
 ## 문서
 
 - [프로젝트 페이지](https://aquilaxk.github.io/filefairy/ko/)([docs-site/](docs-site)에서 빌드)
+- [셀프 호스팅 가이드](https://aquilaxk.github.io/filefairy/ko/getting-started/self-hosting/)
+- [에어갭 컨테이너 강화](docker/AIRGAP.md)
 - [SDK와 CLI](sdk/README.md)
 - [설정](docs/configuration.md)
 - [OCI 배포](docs/deploy-oci.md)

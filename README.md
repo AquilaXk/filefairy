@@ -5,9 +5,10 @@
 <h1 align="center">FileFairy</h1>
 
 <p align="center">
-  The open-source file conversion service with a web app and an HTTP API.
+  Self-hostable open-source file conversion server with a web app, HTTP API, SDKs, and MCP.
   <br>
-  <a href="https://convert.aquilaxk.site"><b>Try it at convert.aquilaxk.site ↗</b></a>
+  <a href="https://convert.aquilaxk.site"><b>Try it at convert.aquilaxk.site ↗</b></a> ·
+  <a href="#quick-start"><b>Self-host with Docker</b></a>
 </p>
 
 <p align="center">
@@ -29,6 +30,7 @@
 </p>
 
 <p align="center">
+  <a href="#quick-start"><b>Self-host with Docker</b></a> ·
   <a href="https://convert.aquilaxk.site"><b>Live service</b></a> ·
   <a href="https://convert.aquilaxk.site/api-docs"><b>API reference</b></a> ·
   <a href="https://aquilaxk.github.io/filefairy/"><b>Project page</b></a> ·
@@ -36,7 +38,7 @@
   English | <a href="README.ko.md">한국어</a>
 </p>
 
-FileFairy converts files across **333 file formats** and **3,152 conversion pairs** in **13 categories**. Production runs at <https://convert.aquilaxk.site>.
+FileFairy converts files across **333 file formats** and **3,152 conversion pairs** in **13 categories**. Deploy it on your own infrastructure with Docker Compose, or try the hosted service at <https://convert.aquilaxk.site>.
 
 ## Highlights
 
@@ -91,9 +93,23 @@ docker compose up -d   # Redis and one worker, local storage, no cloud setting o
 npm run dev            # web app at http://localhost:3000
 ```
 
-`docker compose up` starts Redis and a worker that subscribes to every queue. `docker compose --profile split up -d --scale worker=0` starts one worker per resource class instead. For a production build, run `npm run build` and `npm start`.
+`docker compose up` starts Redis and one worker subscribed to every queue. Run `docker compose --profile split up -d --scale worker=0` to isolate each resource class on its own worker. For a production build, run `npm run build` and `npm start`.
 
-The production stack (web, worker, Redis, hard limits) is `docker-compose.prod.yml`. See [docs/deploy-oci.md](docs/deploy-oci.md).
+### Split workers and sizing (`--profile split`)
+
+| Service | Queue / Profile | Concurrency | CPU / RAM | Workloads |
+| :--- | :--- | :--- | :--- | :--- |
+| `worker` | All queues (default) | `3` local / `4` prod | `2.5` CPU / `10 GB` (local), `2.1` CPU / `14 GB` (prod) | All resource classes in one container |
+| `worker-light` | `WORKER_QUEUES=light` (`--profile split`) | `6` | `2.0` CPU / `4 GB` | Text/markup, data, subtitles, fonts, small web images, SVG (`<= 10 MB`) |
+| `worker-cpu` | `WORKER_QUEUES=cpu` (`--profile split`) | `3` | `2.5` CPU / `10 GB` (local), `12 GB` (prod) | Video, audio, Office/PDF/HWP, ebooks, archives, heavy images, raster-to-SVG, or `> 10 MB` |
+| `worker-memory` | `WORKER_QUEUES=memory` (`--profile split`) | `1` (`WORKER_MAX_RSS_MB=12288`) | `2.0` CPU / `14 GB` | OCR, high-DPI rendering/redaction, CAD/3D, camera RAW, or `> 50 MB` |
+| `worker-gpu` | `WORKER_QUEUES=gpu` (`--profile gpu` or `--profile split`, `/dev/dri`) | `3` | `4.0` CPU / `12 GB` | Explicit `hwaccel` VA-API jobs (software video routes to `cpu`) |
+
+### Air-gapped and internal network mode
+
+Run FileFairy without internet egress by setting `HTML_IMAGE_FETCH=off`, `CAPTURE_WEBSITE_ENABLED=false`, and `STRICT_SANDBOX=true`. Workers run with a read-only root filesystem, `cap_drop: ALL`, and `docker/seccomp-worker.json`. For Kubernetes deployments, apply a `NetworkPolicy` that allows egress only to Redis and storage. See [docker/AIRGAP.md](docker/AIRGAP.md) for the hardening guide and manifest.
+
+The production stack (web, worker, Redis, hard limits) uses `docker-compose.prod.yml`. Read the [Self-hosting guide](https://aquilaxk.github.io/filefairy/getting-started/self-hosting/) and [docs/deploy-oci.md](docs/deploy-oci.md) for production deployment details.
 
 ## Clients and Packages
 
@@ -268,6 +284,8 @@ One maintainer works on this project. Changes go straight to `main` and CI runs 
 ## Documentation
 
 - [Project page](https://aquilaxk.github.io/filefairy/) (built from [docs-site/](docs-site))
+- [Self-hosting guide](https://aquilaxk.github.io/filefairy/getting-started/self-hosting/)
+- [Air-gap hardening](docker/AIRGAP.md)
 - [SDKs and CLI](sdk/README.md)
 - [Configuration](docs/configuration.md)
 - [Deploy on OCI](docs/deploy-oci.md)
