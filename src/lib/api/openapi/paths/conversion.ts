@@ -21,6 +21,7 @@ import {
   requireScope,
   FRAME_RESPONSE_HEADERS,
   ENGINE_RESPONSE_HEADERS,
+  CONVERSION_TIME_RESPONSE_HEADERS,
   CONVERSION_WARNINGS_RESPONSE_HEADERS,
   DROPPED_STREAMS_RESPONSE_HEADERS,
   CLIENT_CLOSED_DESCRIPTION,
@@ -155,6 +156,7 @@ export const conversionPaths = {
         '200': {
           description: 'Successful conversion returning file metadata or raw binary stream.',
           headers: {
+            ...CONVERSION_TIME_RESPONSE_HEADERS,
             ...FRAME_RESPONSE_HEADERS,
             ...ENGINE_RESPONSE_HEADERS,
             ...DROPPED_STREAMS_RESPONSE_HEADERS,

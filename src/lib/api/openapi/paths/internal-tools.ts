@@ -186,7 +186,7 @@ const TOOL_DOCS: Record<WebTool, { summary: string; operationId: string; descrip
     operationId: 'toolMediaPackageInternal',
     description: `Packages one video or audio file into HLS or MPEG-DASH segments and playlists inside a ZIP archive. Runs \`media.package\`. ${TOOL_RUN_NOTE}`,
     files: 'One supported video or audio file.',
-    options: 'JSON under `packaging` with `format` (`hls` or `dash`), optional `segmentSeconds`, `segmentType`, `videoCodec`, and `audioCodec`.',
+    options: 'JSON under `packaging` with `format` (`hls` or `dash`), optional `segmentSeconds` (integer 2..10), `segmentType`, `videoCodec`, and `audioCodec`.',
     answer: { description: 'A ZIP archive holding the playlist or manifest and segments.', mediaTypes: ['application/zip'] },
   },
   'resize-image': {

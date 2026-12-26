@@ -164,6 +164,60 @@ describe('utility media tools run on the media pipeline', () => {
     }
   });
 
+  oracleTest('uses lossless copy at start=0 and frame-accurate A/V-synced re-encode at non-keyframe cuts', ['ffmpeg', 'ffprobe'], async () => {
+    const ffmpeg = getFfmpegPath()!;
+    const ffprobe = getFfprobePath()!;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easyconvert-tool-video-accurate-'));
+    try {
+      const inputPath = path.join(dir, 'gop60.mp4');
+      execFileSync(
+        ffmpeg,
+        [
+          '-y',
+          '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=30:duration=4',
+          '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=4',
+          '-c:v', 'libx264', '-preset', 'veryfast', '-g', '60', '-keyint_min', '60', '-sc_threshold', '0', '-bf', '2',
+          '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
+          inputPath,
+        ],
+        { stdio: 'ignore' }
+      );
+      const srcBuf = fs.readFileSync(inputPath);
+
+      const headTrim = fileOutput(await runWebTool('trim-video', [{ name: 'gop60.mp4', buffer: srcBuf }], {
+        trim: { start: 0, end: 2 },
+      }));
+      const headPath = path.join(dir, 'head.mp4');
+      fs.writeFileSync(headPath, headTrim.buffer);
+      const headProbe = JSON.parse(
+        execFileSync(ffprobe, ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', headPath], { encoding: 'utf8' })
+      ) as { format: { duration: string }; streams: Array<{ codec_type: string; codec_name: string; start_time?: string; duration?: string }> };
+      expect(Number.parseFloat(headProbe.format.duration)).toBeGreaterThanOrEqual(1.9);
+      expect(Number.parseFloat(headProbe.format.duration)).toBeLessThanOrEqual(2.15);
+      expect(headProbe.streams.some((s) => s.codec_type === 'video' && s.codec_name === 'h264')).toBe(true);
+      expect(headProbe.streams.some((s) => s.codec_type === 'audio' && s.codec_name === 'aac')).toBe(true);
+
+      // Non-keyframe cut (keyframes are at 0s and 2s): must not drift to 0s or 2s, and A/V must match duration tightly.
+      const midTrim = fileOutput(await runWebTool('trim-video', [{ name: 'gop60.mp4', buffer: srcBuf }], {
+        trim: { start: 0.75, end: 2.75 },
+      }));
+      const midPath = path.join(dir, 'mid.mp4');
+      fs.writeFileSync(midPath, midTrim.buffer);
+      const midProbe = JSON.parse(
+        execFileSync(ffprobe, ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', midPath], { encoding: 'utf8' })
+      ) as { format: { duration: string }; streams: Array<{ codec_type: string; start_time?: string; duration?: string }> };
+      const videoStream = midProbe.streams.find((s) => s.codec_type === 'video');
+      const audioStream = midProbe.streams.find((s) => s.codec_type === 'audio');
+      expect(Number.parseFloat(midProbe.format.duration)).toBeCloseTo(2.0, 1);
+      expect(Number.parseFloat(videoStream?.duration ?? '0')).toBeCloseTo(2.0, 1);
+      expect(Number.parseFloat(audioStream?.duration ?? '0')).toBeCloseTo(2.0, 1);
+      expect(Math.abs(Number.parseFloat(videoStream?.start_time ?? '0'))).toBeLessThan(0.05);
+      expect(Math.abs(Number.parseFloat(audioStream?.start_time ?? '0'))).toBeLessThan(0.05);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   oracleTest('extracts the audio track of a video as MP3', ['ffmpeg', 'ffprobe'], async () => {
     const ffmpeg = getFfmpegPath()!;
     const ffprobe = getFfprobePath()!;

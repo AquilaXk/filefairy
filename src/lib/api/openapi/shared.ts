@@ -76,6 +76,14 @@ export const PROCESSING_TIME_RESPONSE_HEADERS = {
   },
 } as const;
 
+/** Response header reporting synchronous conversion duration in milliseconds. */
+export const CONVERSION_TIME_RESPONSE_HEADERS = {
+  'X-Conversion-Time-Ms': {
+    description: 'Non-negative integer duration of the synchronous conversion in milliseconds.',
+    schema: { type: 'integer', minimum: 0 },
+  },
+} as const;
+
 /** Response header listing what a document conversion left out (raw binary responses). */
 export const CONVERSION_WARNINGS_RESPONSE_HEADERS = {
   [CONVERSION_WARNINGS_HEADER]: {

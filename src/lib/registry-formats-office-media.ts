@@ -9,7 +9,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     mimeType: 'text/csv',
     category: 'data',
     description: 'Comma-Separated Values tabular structured spreadsheet format.',
-    targetFormats: ['xlsx', 'json', 'tsv', 'parquet', 'html', 'yaml', 'pdf', 'ods', 'xls', 'zip', 'jpg', 'png'],
+    targetFormats: ['xlsx', 'json', 'ndjson', 'tsv', 'parquet', 'html', 'yaml', 'pdf', 'ods', 'xls', 'zip', 'jpg', 'png'],
     optionsSchema: { delimiter: true, preserveTables: true },
   },
   tsv: {
@@ -66,7 +66,7 @@ export const OFFICE_MEDIA_FORMAT_DEFINITIONS: Record<string, FormatDefinition> =
     mimeType: 'application/toml',
     category: 'data',
     description: 'TOML v1.0.0 configuration format with typed tables, arrays and datetimes.',
-    targetFormats: ['json', 'yaml', 'xml', 'txt', 'zip'],
+    targetFormats: ['json', 'yaml', 'xml', 'csv', 'txt', 'zip'],
   },
   xlsx: {
     id: 'xlsx',

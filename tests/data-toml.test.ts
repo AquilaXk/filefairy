@@ -199,7 +199,7 @@ describe('TOML registry entry', () => {
   it('registers TOML as a data format with JSON, YAML, XML and text targets', () => {
     const toml = FORMAT_REGISTRY.toml;
     expect(toml).toMatchObject({ id: 'toml', extension: 'toml', mimeType: 'application/toml', category: 'data' });
-    expect([...toml.targetFormats].sort()).toEqual(['json', 'txt', 'xml', 'yaml', 'zip']);
+    expect([...toml.targetFormats].sort()).toEqual(['csv', 'json', 'txt', 'xml', 'yaml', 'zip']);
     for (const source of ['json', 'yaml', 'yml']) {
       expect(FORMAT_REGISTRY[source].targetFormats).toContain('toml');
     }
@@ -464,6 +464,41 @@ describe('TOML output', () => {
       expect(check.stdout).toBe('Lance Uppercut\n');
     } finally {
       rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('converts tabular TOML array-of-tables and flat tables to CSV and refuses nested TOML fail-closed', async () => {
+    const arrayOfTables = [
+      '[[users]]',
+      'name = "Alice"',
+      'age = 30',
+      'note = "=SUM(A1:A2)"',
+      '',
+      '[[users]]',
+      'name = "Bob"',
+      'age = 25',
+      'role = "eng"',
+      '',
+    ].join('\n');
+    const csvRows = await convertFile(Buffer.from(arrayOfTables, 'utf-8'), 'toml', 'csv', { bom: false }, 'users.toml');
+    expect(csvRows.mimeType).toBe('text/csv');
+    expect(csvRows.filename).toBe('users.csv');
+    expect(csvRows.buffer.toString('utf-8')).toBe('name,age,note,role\r\nAlice,30,"\'=SUM(A1:A2)",\r\nBob,25,,eng');
+
+    const flatTable = 'name = "alpha"\ncount = 42\ntags = ["a", "b"]\n';
+    const csvFlat = await convertFile(Buffer.from(flatTable, 'utf-8'), 'toml', 'csv', { bom: false }, 'config.toml');
+    expect(csvFlat.buffer.toString('utf-8')).toBe('name,count,tags\r\nalpha,42,"[""a"",""b""]"');
+
+    const nonTabularCases = [
+      '# empty comment-only table\n',
+      '[database]\nhost = "localhost"\nport = 5432\n',
+      'title = "cfg"\n[[items]]\nid = 1\n',
+      '[[items]]\nid = 1\n[items.meta]\ntag = "nested"\n',
+      '[[a]]\nx = 1\n[[b]]\ny = 2\n',
+    ];
+    for (const input of nonTabularCases) {
+      const err = await rejection(convertFile(Buffer.from(input, 'utf-8'), 'toml', 'csv', {}, 'nested.toml'));
+      expect(err).toBeInstanceOf(DataRepresentationError);
     }
   });
 });

@@ -801,11 +801,49 @@ describe('P2 Expansion: 39 Named-Task Builder Parity, New Web Tools, Metadata Pr
     // Fail-closed option bounds
     expect(() => parseToolOptions('reorder-pages', JSON.stringify({}))).toThrow(WebToolRefusal);
     expect(() => parseToolOptions('media-package', JSON.stringify({ format: 'rtmp' }))).toThrow(WebToolRefusal);
+    expect(() => parseToolOptions('media-package', JSON.stringify({ format: 'hls', segmentSeconds: 1 }))).toThrow(
+      WebToolRefusal
+    );
+    expect(() => parseToolOptions('media-package', JSON.stringify({ format: 'hls', segmentSeconds: 11 }))).toThrow(
+      WebToolRefusal
+    );
+    expect(() => parseToolOptions('media-package', JSON.stringify({ format: 'hls', segmentSeconds: 3.5 }))).toThrow(
+      WebToolRefusal
+    );
     expect(() => parseToolOptions('media-package', JSON.stringify({ format: 'hls', segmentSeconds: 999 }))).toThrow(
       WebToolRefusal
     );
+    expect(parseToolOptions('media-package', JSON.stringify({ format: 'hls', segmentSeconds: 2 })).packaging).toEqual({
+      format: 'hls',
+      segmentSeconds: 2,
+    });
+    expect(parseToolOptions('media-package', JSON.stringify({ format: 'hls', segmentSeconds: 10 })).packaging).toEqual({
+      format: 'hls',
+      segmentSeconds: 10,
+    });
     const dashOpts = parseToolOptions('media-package', JSON.stringify({ format: 'dash', segmentType: 'ts', segmentSeconds: 4 }));
     expect(dashOpts.packaging).toEqual({ format: 'dash', segmentType: 'fmp4', segmentSeconds: 4 });
+
+    // API ingress fast-fails segmentSeconds=1 with HTTP 400 invalid_options and emits RateLimit headers
+    vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8');
+    try {
+      const badPkgForm = new FormData();
+      badPkgForm.append('files', new File([new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70])], 'clip.mp4'));
+      badPkgForm.append('options', JSON.stringify({ packaging: { format: 'hls', segmentSeconds: 1 } }));
+      const badPkgRes = await mediaPackagePost(
+        new NextRequest('http://localhost/api/tools/media-package', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.244' },
+          body: badPkgForm,
+        })
+      );
+      expect(badPkgRes.status).toBe(400);
+      expect((await badPkgRes.json()).code).toBe('invalid_options');
+      expect(badPkgRes.headers.get('ratelimit-limit')).toMatch(/^\d+$/);
+      expect(badPkgRes.headers.get('x-ratelimit-remaining')).toMatch(/^\d+$/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
 
     // Real 3-page PDF reorder execution
     const doc = await PDFDocument.create();

@@ -226,7 +226,7 @@ export function buildRawConversionResponse(a: ConversionAnswer): NextResponse {
     'Content-Type': conversionResult.mimeType,
     ...DOWNLOAD_SECURITY_HEADERS,
     'Content-Disposition': attachmentContentDisposition(a.outFileName),
-    'X-Conversion-Time-Ms': a.durationMs.toString(),
+    'X-Conversion-Time-Ms': String(Math.max(0, Math.round(a.durationMs))),
     'X-File-Id': a.fileId,
     ...frameMetadataHeaders(conversionResult),
     ...engineTraceHeaders(conversionResult),
@@ -286,7 +286,10 @@ export function buildJsonConversionResponse(a: ConversionAnswer): NextResponse {
     },
     {
       status: 200,
-      headers: rateLimitHeaders,
+      headers: {
+        'X-Conversion-Time-Ms': String(Math.max(0, Math.round(a.durationMs))),
+        ...rateLimitHeaders,
+      },
     }
   );
 }

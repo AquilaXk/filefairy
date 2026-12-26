@@ -1261,6 +1261,7 @@ describe('every advertised registry pair has an engine path', () => {
     const tomlPairs = allPairsFor(() => true).filter(([source, target]) => source === 'toml' || target === 'toml');
     expect(tomlPairs.map(([source, target]) => `${source}->${target}`).sort()).toEqual([
       'json->toml',
+      'toml->csv',
       'toml->json',
       'toml->txt',
       'toml->xml',

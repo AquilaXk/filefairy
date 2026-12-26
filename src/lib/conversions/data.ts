@@ -492,6 +492,57 @@ function tabularRecords(records: DataValue[], shapes: ReadonlyMap<string, CellSh
   });
 }
 
+function isScalarValue(value: DataValue): boolean {
+  return !isDataObject(value) && !Array.isArray(value);
+}
+
+function isFlatTomlRow(value: DataValue): value is DataObject {
+  if (!isDataObject(value)) return false;
+  for (const key of dataObjectKeys(value)) {
+    const cell = value[key];
+    if (isDataObject(cell)) return false;
+    if (Array.isArray(cell) && !cell.every(isScalarValue)) return false;
+  }
+  return true;
+}
+
+/**
+ * Extracts tabular rows from a parsed TOML root table for CSV output.
+ * Accepts either a single top-level array of flat tables (`[[rows]]`) or one flat key-value table.
+ * Refuses empty or nested TOML documents fail-closed with `DataRepresentationError`.
+ */
+function tomlRecordsForTable(value: DataValue): DataValue[] {
+  if (!isDataObject(value)) {
+    throw new DataRepresentationError('TOML document root must be a table to convert to CSV.');
+  }
+  const keys = dataObjectKeys(value);
+  if (keys.length === 0) {
+    throw new DataRepresentationError('TOML document is empty; at least one table entry is required for CSV.');
+  }
+  if (keys.length === 1) {
+    const only = value[keys[0]];
+    if (Array.isArray(only)) {
+      if (only.length === 0) {
+        throw new DataRepresentationError('TOML array of tables is empty; at least one row is required for CSV.');
+      }
+      if (only.every(isDataObject)) {
+        if (only.every(isFlatTomlRow)) return only;
+        throw new DataRepresentationError(
+          'TOML array of tables contains nested tables or nested arrays that cannot be written as flat CSV rows. Convert to JSON or YAML instead.'
+        );
+      }
+      if (only.every(isScalarValue)) return [value];
+      throw new DataRepresentationError(
+        'TOML array contains nested structures that cannot be written as flat CSV rows. Convert to JSON or YAML instead.'
+      );
+    }
+  }
+  if (isFlatTomlRow(value)) return [value];
+  throw new DataRepresentationError(
+    'TOML document contains nested or multiple tables that cannot be represented as a single flat CSV table. Convert to JSON or YAML instead.'
+  );
+}
+
 function asRecords(value: DataValue): DataValue[] {
   return Array.isArray(value) ? value : [value];
 }
@@ -521,7 +572,7 @@ function readStructuredSource(inputBuffer: Buffer, src: string, tgt: string, opt
   if (src === 'toml') {
     const text = decodeCheckedText(inputBuffer, 'toml', 'TOML');
     const value = parseTomlText(text);
-    return { value, records: () => [value], text: () => text };
+    return { value, records: () => tomlRecordsForTable(value), text: () => text };
   }
   if (src === 'xml') {
     assertDataInputBytes('xml', inputBuffer.length, 'XML');

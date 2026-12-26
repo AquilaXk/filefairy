@@ -24,8 +24,8 @@ export const PACKAGING_AUDIO_ENCODERS: Record<string, string> = {
 };
 
 const DEFAULT_SEGMENT_SECONDS = 4;
-const MIN_SEGMENT_SECONDS = 2;
-const MAX_SEGMENT_SECONDS = 10;
+export const MIN_SEGMENT_SECONDS = 2;
+export const MAX_SEGMENT_SECONDS = 10;
 const MIN_RUNG_HEIGHT = 144;
 const MAX_RUNG_HEIGHT = 4320;
 const MAX_RUNG_BITRATE_K = 50_000;

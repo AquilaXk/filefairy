@@ -19,6 +19,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import sharp from 'sharp';
 import { isPlainRecord } from '../../type-guards';
 import { escapeHtmlQuoted } from '../../text/escape';
@@ -94,7 +96,13 @@ const VERIFY_OVERLAP_FRACTION = 0.25;
 const PATTERN_COVER_FRACTION = 0.5;
 const RENDER_TIMEOUT_MS = 60_000;
 const RENDER_DIAGNOSTIC_BUFFER = 1024 * 1024;
+/** Maximum contiguous pages rendered in one `pdftoppm` invocation to amortize Poppler startup while bounding per-call runtime. */
+const MAX_PDFTOPPM_BATCH_PAGES = 16;
+const RASTER_RGB_CHANNELS = 3;
+const RASTER_BITS_PER_COMPONENT = 8;
+const RASTER_FLATE_LEVEL = 6;
 const PDFTOPPM_CANDIDATES = ['/usr/bin/pdftoppm', '/usr/local/bin/pdftoppm', '/opt/homebrew/bin/pdftoppm'];
+const deflateAsync = promisify(zlib.deflate);
 
 const ALLOWED_REDACT_KEYS = new Set([
   'regions',
@@ -807,40 +815,154 @@ function paintRgbRects(
   }
 }
 
-async function encodeRasterRedactedPng(params: {
+async function prepareRasterRedactedRgb(params: {
   rgbPixels: Buffer;
   width: number;
   height: number;
-  dpi: number;
   pixelBoxes: ReadonlyArray<{ px0: number; py0: number; px1: number; py1: number }>;
   color: ParsedPdfColor;
   overlayText?: string;
 }): Promise<Buffer> {
-  const { rgbPixels, width, height, dpi, pixelBoxes, color, overlayText } = params;
+  const { rgbPixels, width, height, pixelBoxes, color, overlayText } = params;
   paintRgbRects(rgbPixels, width, height, pixelBoxes, color);
-  let pipeline = sharp(rgbPixels, { raw: { width, height, channels: 3 } }).withMetadata({ density: dpi });
-  if (overlayText && overlayText.length > 0 && pixelBoxes.length > 0) {
-    const luminance = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b;
-    const textFill = luminance < 0.5 ? '#FFFFFF' : '#000000';
-    const escaped = escapeHtmlQuoted(overlayText);
-    const labelNodes = pixelBoxes
-      .map((box, index) => {
-        const bw = Math.max(1, box.px1 - box.px0);
-        const bh = Math.max(1, box.py1 - box.py0);
-        const fontPx = Math.max(6, Math.min(Math.round(bh * 0.65), 36));
-        const cx = box.px0 + bw / 2;
-        const cy = box.py0 + bh / 2 + fontPx * 0.35;
-        return (
-          `<clipPath id="r${index}"><rect x="${box.px0}" y="${box.py0}" width="${bw}" height="${bh}"/></clipPath>` +
-          `<text x="${cx}" y="${cy}" clip-path="url(#r${index})" font-family="sans-serif" font-size="${fontPx}" ` +
-          `fill="${textFill}" text-anchor="middle">${escaped}</text>`
-        );
-      })
-      .join('');
-    const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${labelNodes}</svg>`);
-    pipeline = pipeline.composite([{ input: svg }]);
+  if (!overlayText || overlayText.length === 0 || pixelBoxes.length === 0) {
+    return rgbPixels;
   }
-  return pipeline.png({ compressionLevel: 6 }).toBuffer();
+  const luminance = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b;
+  const textFill = luminance < 0.5 ? '#FFFFFF' : '#000000';
+  const escaped = escapeHtmlQuoted(overlayText);
+  const labelNodes = pixelBoxes
+    .map((box, index) => {
+      const bw = Math.max(1, box.px1 - box.px0);
+      const bh = Math.max(1, box.py1 - box.py0);
+      const fontPx = Math.max(6, Math.min(Math.round(bh * 0.65), 36));
+      const cx = box.px0 + bw / 2;
+      const cy = box.py0 + bh / 2 + fontPx * 0.35;
+      return (
+        `<clipPath id="r${index}"><rect x="${box.px0}" y="${box.py0}" width="${bw}" height="${bh}"/></clipPath>` +
+        `<text x="${cx}" y="${cy}" clip-path="url(#r${index})" font-family="sans-serif" font-size="${fontPx}" ` +
+        `fill="${textFill}" text-anchor="middle">${escaped}</text>`
+      );
+    })
+    .join('');
+  const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${labelNodes}</svg>`);
+  return sharp(rgbPixels, { raw: { width, height, channels: RASTER_RGB_CHANNELS } })
+    .composite([{ input: svg }])
+    .removeAlpha()
+    .raw()
+    .toBuffer();
+}
+
+interface PageRangeBatch {
+  first: number;
+  last: number;
+}
+
+/** Groups sorted 1-based page numbers into contiguous `pdftoppm` batches capped at `MAX_PDFTOPPM_BATCH_PAGES`. */
+function groupContiguousPageBatches(pages: readonly number[]): PageRangeBatch[] {
+  const batches: PageRangeBatch[] = [];
+  for (const page of pages) {
+    const current = batches[batches.length - 1];
+    if (current && page === current.last + 1 && current.last - current.first + 1 < MAX_PDFTOPPM_BATCH_PAGES) {
+      current.last = page;
+    } else {
+      batches.push({ first: page, last: page });
+    }
+  }
+  return batches;
+}
+
+function resolveBatchPpmPath(prefix: string, pageNumber: number, singleFile: boolean, pageDigits: number): string {
+  if (singleFile) return `${prefix}.ppm`;
+  const padded = `${prefix}-${String(pageNumber).padStart(pageDigits, '0')}.ppm`;
+  if (fs.existsSync(padded)) return padded;
+  return `${prefix}-${pageNumber}.ppm`;
+}
+
+async function runPdftoppmBatch(params: {
+  pdftoppmBin: string;
+  inputPath: string;
+  sandboxDir: string;
+  prefix: string;
+  batch: PageRangeBatch;
+  dpi: number;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const { pdftoppmBin, inputPath, sandboxDir, prefix, batch, dpi, signal } = params;
+  const singleFile = batch.first === batch.last;
+  const args = [
+    '-r', String(dpi),
+    '-f', String(batch.first),
+    '-l', String(batch.last),
+    '-cropbox',
+    ...(singleFile ? ['-singlefile'] : []),
+    inputPath,
+    prefix,
+  ];
+  try {
+    await launchSandboxedBinary(pdftoppmBin, args, {
+      cwd: sandboxDir,
+      workDir: sandboxDir,
+      readDirs: [sandboxDir],
+      writeDirs: [sandboxDir],
+      timeoutMs: RENDER_TIMEOUT_MS,
+      maxBuffer: RENDER_DIAGNOSTIC_BUFFER,
+      maxFileSize: PPM_PAGE_MAX_BYTES,
+      memoryLimitMb: POPPLER_MEMORY_LIMIT_MB,
+      networkIsolated: true,
+      expectedOutputBytes: 0,
+      autoStart: false,
+      signal,
+    });
+  } catch (err) {
+    rethrowSandboxUnavailable(err);
+    if (signal?.aborted) throw signal.reason ?? err;
+    if (err instanceof SandboxedTimeoutError) throw new PdfPostprocessError('PDF redaction failed: rasterizer timed out.');
+    if (err instanceof SandboxedMemoryLimitError) throw new PdfPostprocessError('PDF redaction failed: rasterizer exceeded memory limit.');
+    if (err instanceof SandboxedBufferLimitError) throw new PdfPostprocessError('PDF redaction failed: rasterizer exceeded output limit.');
+    if (err instanceof SandboxedProcessError) throw new PdfPostprocessError(`PDF redaction failed: rasterizer exited ${err.exitCode}.`);
+    throw err;
+  }
+}
+
+/**
+ * Replaces `pageNumber` with a lossless DeviceRGB FlateDecode Image XObject compressed with native zlib,
+ * avoiding `pdf-lib`'s pure-JS PNG decode and pako re-deflate overhead.
+ */
+async function replacePageWithRasterRgb(params: {
+  pdfDoc: PDFDocument;
+  pageNumber: number;
+  frame: PdfPageFrame;
+  rgbPixels: Buffer;
+  width: number;
+  height: number;
+  removedWidgetRefs: Set<string>;
+  removedWidgetDicts: Set<PDFDict>;
+  removedPageRefs: Set<string>;
+}): Promise<void> {
+  const { pdfDoc, pageNumber, frame, rgbPixels, width, height, removedWidgetRefs, removedWidgetDicts, removedPageRefs } = params;
+  const compressed = await deflateAsync(rgbPixels, { level: RASTER_FLATE_LEVEL });
+  const imageStream = pdfDoc.context.stream(compressed, {
+    Type: 'XObject',
+    Subtype: 'Image',
+    Width: width,
+    Height: height,
+    ColorSpace: 'DeviceRGB',
+    BitsPerComponent: RASTER_BITS_PER_COMPONENT,
+    Filter: 'FlateDecode',
+  });
+  const imageRef = pdfDoc.context.register(imageStream);
+
+  const oldPage = pdfDoc.getPage(pageNumber - 1);
+  removedPageRefs.add(oldPage.ref.toString());
+  collectAnnotRefsFromPage(pdfDoc, oldPage.node, removedWidgetRefs, removedWidgetDicts);
+
+  const disp = displayedSizePoints(frame);
+  pdfDoc.removePage(pageNumber - 1);
+  const cleanPage = pdfDoc.insertPage(pageNumber - 1, [disp.width, disp.height]);
+  const xObjKey = cleanPage.node.newXObject('Im', imageRef);
+  const contentStream = pdfDoc.context.flateStream(`q ${disp.width} 0 0 ${disp.height} 0 0 cm ${xObjKey.toString()} Do Q`);
+  cleanPage.node.set(PDFName.of('Contents'), pdfDoc.context.register(contentStream));
 }
 
 async function rasterizePagesIntoDoc(params: {
@@ -877,88 +999,72 @@ async function rasterizePagesIntoDoc(params: {
   assertPdfRasterPageBudget(frames, rasterPages, opts.dpi);
   await checkOpenedPdfRasterPageBudget(sourcePdf, () => rasterPages, opts.dpi);
 
+  for (const pageNumber of rasterPages) {
+    const frame = frames[pageNumber - 1];
+    if (!frame) continue;
+    const expectedPx = renderedSizePixels(frame, opts.dpi);
+    assertInputPixels(expectedPx.width, expectedPx.height);
+  }
+
+  const pageDigits = String(frames.length).length;
+  const batches = groupContiguousPageBatches(rasterPages);
   const sandboxDir = createWorkerSandboxDir('ec-pdf-redact-');
   try {
     const inputPath = path.join(sandboxDir, 'input.pdf');
     fs.writeFileSync(inputPath, sourcePdf, { mode: 0o600 });
 
-    for (const pageNumber of rasterPages) {
-      const frame = frames[pageNumber - 1];
-      if (!frame) continue;
-      const expectedPx = renderedSizePixels(frame, opts.dpi);
-      assertInputPixels(expectedPx.width, expectedPx.height);
+    for (const batch of batches) {
+      const singleFile = batch.first === batch.last;
+      const prefix = path.join(sandboxDir, `batch-${batch.first}-${batch.last}`);
+      await runPdftoppmBatch({ pdftoppmBin, inputPath, sandboxDir, prefix, batch, dpi: opts.dpi, signal });
 
-      const prefix = path.join(sandboxDir, `page-${pageNumber}`);
-      const ppmPath = `${prefix}.ppm`;
-      try {
-        await launchSandboxedBinary(
-          pdftoppmBin,
-          ['-r', String(opts.dpi), '-f', String(pageNumber), '-l', String(pageNumber), '-cropbox', '-singlefile', inputPath, prefix],
-          {
-            cwd: sandboxDir,
-            workDir: sandboxDir,
-            readDirs: [sandboxDir],
-            writeDirs: [sandboxDir],
-            timeoutMs: RENDER_TIMEOUT_MS,
-            maxBuffer: RENDER_DIAGNOSTIC_BUFFER,
-            maxFileSize: PPM_PAGE_MAX_BYTES,
-            memoryLimitMb: POPPLER_MEMORY_LIMIT_MB,
-            networkIsolated: true,
-            expectedOutputBytes: 0,
-            autoStart: false,
-            signal,
+      for (let pageNumber = batch.first; pageNumber <= batch.last; pageNumber++) {
+        const frame = frames[pageNumber - 1];
+        if (!frame) continue;
+        const ppmPath = resolveBatchPpmPath(prefix, pageNumber, singleFile, pageDigits);
+        let ppmBytes: Buffer;
+        try {
+          ppmBytes = await fs.promises.readFile(ppmPath);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+            throw new PdfPostprocessError(`PDF redaction failed: rasterizer produced no output for page ${pageNumber}.`);
           }
-        );
-      } catch (err) {
-        rethrowSandboxUnavailable(err);
-        if (signal?.aborted) throw signal.reason ?? err;
-        if (err instanceof SandboxedTimeoutError) throw new PdfPostprocessError('PDF redaction failed: rasterizer timed out.');
-        if (err instanceof SandboxedMemoryLimitError) throw new PdfPostprocessError('PDF redaction failed: rasterizer exceeded memory limit.');
-        if (err instanceof SandboxedBufferLimitError) throw new PdfPostprocessError('PDF redaction failed: rasterizer exceeded output limit.');
-        if (err instanceof SandboxedProcessError) throw new PdfPostprocessError(`PDF redaction failed: rasterizer exited ${err.exitCode}.`);
-        throw err;
-      }
-
-      let ppmBytes: Buffer;
-      try {
-        ppmBytes = await fs.promises.readFile(ppmPath);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-          throw new PdfPostprocessError(`PDF redaction failed: rasterizer produced no output for page ${pageNumber}.`);
+          throw err;
+        } finally {
+          await fs.promises.unlink(ppmPath).catch(() => undefined);
         }
-        throw err;
+        const header = parsePpmHeader(ppmBytes);
+        if (!header) {
+          throw new PdfPostprocessError(`PDF redaction failed: unreadable raster output for page ${pageNumber}.`);
+        }
+        assertInputPixels(header.width, header.height);
+
+        const rawRgb = Buffer.from(
+          ppmBytes.buffer,
+          ppmBytes.byteOffset + header.dataOffset,
+          header.width * header.height * RASTER_RGB_CHANNELS
+        );
+        const pixelBoxes = (rectsByPage.get(pageNumber) ?? []).map((r) => userRectToPixelBox(r, frame, header.width, header.height));
+        const rgbPixels = await prepareRasterRedactedRgb({
+          rgbPixels: rawRgb,
+          width: header.width,
+          height: header.height,
+          pixelBoxes,
+          color: opts.color,
+          overlayText: opts.overlayText,
+        });
+        await replacePageWithRasterRgb({
+          pdfDoc,
+          pageNumber,
+          frame,
+          rgbPixels,
+          width: header.width,
+          height: header.height,
+          removedWidgetRefs,
+          removedWidgetDicts,
+          removedPageRefs,
+        });
       }
-      const header = parsePpmHeader(ppmBytes);
-      if (!header) {
-        throw new PdfPostprocessError(`PDF redaction failed: unreadable raster output for page ${pageNumber}.`);
-      }
-      assertInputPixels(header.width, header.height);
-
-      const rgbPixels = Buffer.from(
-        ppmBytes.buffer,
-        ppmBytes.byteOffset + header.dataOffset,
-        header.width * header.height * 3
-      );
-      const pixelBoxes = (rectsByPage.get(pageNumber) ?? []).map((r) => userRectToPixelBox(r, frame, header.width, header.height));
-      const pngBuffer = await encodeRasterRedactedPng({
-        rgbPixels,
-        width: header.width,
-        height: header.height,
-        dpi: opts.dpi,
-        pixelBoxes,
-        color: opts.color,
-        overlayText: opts.overlayText,
-      });
-
-      const oldPage = pdfDoc.getPage(pageNumber - 1);
-      removedPageRefs.add(oldPage.ref.toString());
-      collectAnnotRefsFromPage(pdfDoc, oldPage.node, removedWidgetRefs, removedWidgetDicts);
-
-      const embeddedPng = await pdfDoc.embedPng(pngBuffer);
-      const disp = displayedSizePoints(frame);
-      pdfDoc.removePage(pageNumber - 1);
-      const cleanPage = pdfDoc.insertPage(pageNumber - 1, [disp.width, disp.height]);
-      cleanPage.drawImage(embeddedPng, { x: 0, y: 0, width: disp.width, height: disp.height });
     }
   } finally {
     cleanupWorkerSandboxDir(sandboxDir);

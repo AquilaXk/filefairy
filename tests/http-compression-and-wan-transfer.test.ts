@@ -198,10 +198,18 @@ describe('v1/convert zero-copy response, idempotency safety, and edge nginx gzip
 
     const jsonAns = buildJsonConversionResponse(makeConversionAnswer(csv, 'text/csv', 'report.csv'));
     expect(jsonAns.headers.get('content-encoding')).toBeNull();
-    const parsed = (await jsonAns.json()) as { success: boolean; fileName: string; size: number };
+    expect(jsonAns.headers.get('x-conversion-time-ms')).toBe(rawAns.headers.get('x-conversion-time-ms'));
+    expect(jsonAns.headers.get('x-conversion-time-ms')).toMatch(/^\d+$/);
+    const parsed = (await jsonAns.json()) as { success: boolean; fileName: string; size: number; durationMs: number };
     expect(parsed.success).toBe(true);
     expect(parsed.fileName).toBe('report.csv');
     expect(parsed.size).toBe(csv.byteLength);
+    expect(jsonAns.headers.get('x-conversion-time-ms')).toBe(String(Math.max(0, Math.round(parsed.durationMs))));
+
+    const clamped = buildJsonConversionResponse({ ...makeConversionAnswer(csv, 'text/csv', 'report.csv'), durationMs: -4.2 });
+    expect(clamped.headers.get('x-conversion-time-ms')).toBe('0');
+    const rounded = buildJsonConversionResponse({ ...makeConversionAnswer(csv, 'text/csv', 'report.csv'), durationMs: 12.6 });
+    expect(rounded.headers.get('x-conversion-time-ms')).toBe('13');
   });
 
   it('keeps idempotency storage binary-safe when Content-Encoding is present and replays uncompressed bodies cleanly', async () => {

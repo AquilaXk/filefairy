@@ -87,6 +87,10 @@ describe('the web tool routes in the OpenAPI document', () => {
       type: 'string',
       enum: ['true'],
     });
+    expect(spec.paths['/api/v1/convert']?.post?.responses['200']?.headers?.['X-Conversion-Time-Ms']?.schema).toEqual({
+      type: 'integer',
+      minimum: 0,
+    });
     expect(spec.paths['/api/v1/convert']?.post?.responses['202']?.headers?.['Idempotent-Replayed']?.schema).toEqual({
       type: 'string',
       enum: ['true'],

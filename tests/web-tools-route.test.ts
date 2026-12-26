@@ -818,11 +818,21 @@ describe('who may run a tool, and how often', () => {
     const firstTiming = first.headers.get('x-processing-time-ms');
     expect(firstTiming).toMatch(/^\d+$/);
     expect(first.headers.get('idempotent-replayed')).toBeNull();
+    expect(first.headers.get('ratelimit')).toContain('limit=');
+    expect(first.headers.get('ratelimit-limit')).toMatch(/^\d+$/);
+    expect(first.headers.get('ratelimit-remaining')).toMatch(/^\d+$/);
+    expect(first.headers.get('ratelimit-reset')).toMatch(/^\d+$/);
+    expect(first.headers.get('ratelimit-policy')).toContain('w=');
+    expect(first.headers.get('x-ratelimit-limit')).toBe(first.headers.get('ratelimit-limit'));
+    expect(first.headers.get('x-ratelimit-remaining')).toBe(first.headers.get('ratelimit-remaining'));
+    expect(first.headers.get('x-ratelimit-reset')).toBe(first.headers.get('ratelimit-reset'));
 
     const replay = await mergeRoute(makeMergeReq());
     expect(replay.status).toBe(200);
     expect(replay.headers.get('idempotent-replayed')).toBe('true');
     expect(replay.headers.get('x-processing-time-ms')).toBe(firstTiming);
+    expect(replay.headers.get('ratelimit')).toContain('limit=');
+    expect(replay.headers.get('x-ratelimit-remaining')).toMatch(/^\d+$/);
 
     const inspectForm = new FormData();
     inspectForm.append('file', new File([new Uint8Array(pdfA)], 'sample.pdf', { type: 'application/pdf' }));
@@ -835,5 +845,25 @@ describe('who may run a tool, and how often', () => {
     );
     expect(inspectRes.status).toBe(200);
     expect(inspectRes.headers.get('x-processing-time-ms')).toMatch(/^\d+$/);
+  });
+
+  it('emits RateLimit and X-RateLimit headers across toolPost refusals and concurrency limits without clobbering Retry-After', async () => {
+    const client = visitor();
+    const badRes = await run(client, 'merge', [{ name: 'only.pdf', content: await pdfWith(1) }]);
+    expect(badRes.status).toBe(400);
+    expect(badRes.headers.get('ratelimit-limit')).toMatch(/^\d+$/);
+    expect(badRes.headers.get('x-ratelimit-remaining')).toMatch(/^\d+$/);
+
+    const held: ConversionSlot[] = [];
+    for (let i = 0; i < FREE_CONCURRENCY; i++) held.push(await acquireSyncSlot(client.userId, 'anonymous'));
+    const limited = await run(client, 'merge', [
+      { name: 'a.pdf', content: await pdfWith(1) },
+      { name: 'b.pdf', content: await pdfWith(1) },
+    ]);
+    held.forEach((slot) => slot.granted && slot.release());
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('5');
+    expect(limited.headers.get('ratelimit')).toContain('limit=');
+    expect(limited.headers.get('x-ratelimit-limit')).toMatch(/^\d+$/);
   });
 });

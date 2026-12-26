@@ -16,6 +16,7 @@ import {
 import type { MetadataReport } from '../jobs/metadata/read';
 import { MetadataFieldError } from '../jobs/metadata/errors';
 import { writeMetadata } from '../jobs/metadata/write';
+import { MAX_SEGMENT_SECONDS, MIN_SEGMENT_SECONDS } from '../conversions/media-ffmpeg-packaging-args';
 import { dispatchEngine } from '../queue/dispatch-engine';
 import { thumbnailPlan } from '../queue/graph/thumbnail-node';
 import { getFormatByExtension } from '../registry';
@@ -70,6 +71,7 @@ export const IMAGE_UTILITY_EXTENSIONS: ReadonlySet<string> = new Set([
 export const REMOVE_EXIF_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'webp', 'tiff', 'tif']);
 
 export const TRIM_VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v', 'flv', 'wmv']);
+const X26X_TRIM_CONTAINERS: ReadonlySet<string> = new Set(['mp4', 'mov', 'mkv', 'm4v']);
 export const TRIM_AUDIO_EXTENSIONS: ReadonlySet<string> = new Set(['mp3', 'aac', 'wav', 'flac', 'm4a', 'ogg', 'opus', 'wma', 'aiff']);
 export const EXTRACT_AUDIO_INPUT_EXTENSIONS: ReadonlySet<string> = new Set([
   ...TRIM_VIDEO_EXTENSIONS,
@@ -779,10 +781,10 @@ export function mediaPackageOptionsOf(target: Record<string, unknown>, refuse: R
     if (
       typeof target.segmentSeconds !== 'number' ||
       !Number.isInteger(target.segmentSeconds) ||
-      target.segmentSeconds < 1 ||
-      target.segmentSeconds > 60
+      target.segmentSeconds < MIN_SEGMENT_SECONDS ||
+      target.segmentSeconds > MAX_SEGMENT_SECONDS
     ) {
-      refuse('"packaging.segmentSeconds" must be an integer between 1 and 60.');
+      refuse(`"packaging.segmentSeconds" must be an integer between ${MIN_SEGMENT_SECONDS} and ${MAX_SEGMENT_SECONDS}.`);
     }
     result.segmentSeconds = target.segmentSeconds;
   }
@@ -1031,11 +1033,19 @@ export async function runTrimMediaTool(
 ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
   const base = path.parse(filename).name || 'media';
   const trim = options.trim ?? {};
+  const startSec = parseTrimSeconds(trim.start);
+  const needsFrameAccurateReencode = startSec !== undefined && Number.isFinite(startSec) && startSec > 0;
+  // Use the veryfast x264/x265 preset for non-zero video cuts that must re-encode for frame accuracy.
+  // Keep video options unset when start is 0 so copy-safe containers take the lossless rewrap path.
+  const conversionOptions: ConversionOptions = {
+    trim: { ...(trim.start !== undefined ? { start: trim.start } : {}), ...(trim.end !== undefined ? { end: trim.end } : {}) },
+    ...(needsFrameAccurateReencode && X26X_TRIM_CONTAINERS.has(srcExt) ? { video: { preset: 'veryfast' } } : {}),
+  };
   const outBuf = await convertToolBuffer(
     buffer,
     srcExt,
     canonicalFormat(srcExt),
-    { trim: { ...(trim.start !== undefined ? { start: trim.start } : {}), ...(trim.end !== undefined ? { end: trim.end } : {}) } },
+    conversionOptions,
     `${base}-trimmed.${srcExt}`,
     signal
   );

@@ -335,5 +335,16 @@ describe('Conversion Engine Integration Tests', () => {
         convertFile(badJson, 'json', 'csv', {}, 'bad.json')
       ).rejects.toThrow(/JSON parsing failed/i);
     });
+
+    it('converts CSV to NDJSON with one JSON record per line and valid MIME type', async () => {
+      const csv = Buffer.from('name,score,note\n"Alice, A.",98,"hello ""world"""\nBob,75,plain\n', 'utf-8');
+      const result = await convertFile(csv, 'csv', 'ndjson', {}, 'scores.csv');
+      expect(result.mimeType).toBe('application/x-ndjson');
+      expect(result.filename).toBe('scores.ndjson');
+      const lines = result.buffer.toString('utf-8').split('\n');
+      expect(lines).toHaveLength(2);
+      expect(JSON.parse(lines[0])).toEqual({ name: 'Alice, A.', score: '98', note: 'hello "world"' });
+      expect(JSON.parse(lines[1])).toEqual({ name: 'Bob', score: '75', note: 'plain' });
+    });
   });
 });

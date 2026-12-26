@@ -665,4 +665,38 @@ describe('pdf.redact permanent destruction engine', () => {
       })
     ).rejects.toThrow(PdfPostprocessError);
   });
+
+  it('rasterizes multi-page PDFs with batched pdftoppm and direct FlateDecode XObjects cleanly with and without overlayText', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    for (let i = 1; i <= 3; i++) {
+      const page = doc.addPage([612, 792]);
+      page.drawText(`Page ${i} public header`, { x: 50, y: 720, size: 14, font });
+      page.drawText(`Secret email: user${i}@secret.example.com`, { x: 50, y: 680, size: 12, font });
+    }
+    const threePagePdf = Buffer.from(await doc.save());
+
+    for (const overlayText of [undefined, 'REDACTED'] as const) {
+      const out = await redactPdf(threePagePdf, {
+        preset: 'pii',
+        mode: 'rasterize',
+        dpi: 150,
+        ...(overlayText ? { overlayText } : {}),
+      });
+      const label = overlayText ? 'redact-raster-3p-overlay.pdf' : 'redact-raster-3p-plain.pdf';
+      verifyQpdfCheck(workDir, label, out);
+      const reloaded = await PDFDocument.load(out);
+      expect(reloaded.getPageCount()).toBe(3);
+      for (const page of reloaded.getPages()) {
+        expect(page.getWidth()).toBeCloseTo(612, 0);
+        expect(page.getHeight()).toBeCloseTo(792, 0);
+      }
+      const extracted = extractTextWithPdftotext(workDir, label, out);
+      const qdfText = decompressPdfWithQpdf(workDir, label, out);
+      for (let i = 1; i <= 3; i++) {
+        expect(extracted).not.toContain(`user${i}@secret.example.com`);
+        expect(qdfText).not.toContain(`user${i}@secret.example.com`);
+      }
+    }
+  });
 });

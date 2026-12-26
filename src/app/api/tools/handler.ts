@@ -15,6 +15,7 @@ import { formText, isMultipartBody, readMultipartForm, releaseMultipartForm } fr
 import { refusalCodeOf } from '@/lib/refusal-codes';
 import { typedFailureProblem } from '@/lib/api/typed-failure-response';
 import { codedRefusal, createProblemDetailsResponse } from '@/lib/api/problem-details';
+import { withRateLimitHeaders } from '@/lib/api/rate-limit';
 import { queueErrorResponse } from '@/lib/api/queue-error-response';
 import type { User } from '@/lib/auth/types';
 import { storageProvider as s3Storage } from '@/lib/storage';
@@ -178,7 +179,10 @@ export function toolPost(tool: WebTool) {
       // The caller is authenticated before the body is read: an anonymous one meets the rate limit, as on /api/convert.
       const auth = await validateApiAccess(request, { requiredUnits: 0, requiredScope: 'convert:write', allowAnonymous: true });
       if (!auth.authorized || !auth.user) {
-        return createProblemDetailsResponse(auth.status ?? 401, auth.error ?? 'Unauthorized', instanceUri, undefined, auth.problemType, authErrorHeaders(auth));
+        return withRateLimitHeaders(
+          createProblemDetailsResponse(auth.status ?? 401, auth.error ?? 'Unauthorized', instanceUri, undefined, auth.problemType, authErrorHeaders(auth)),
+          auth.rateLimit
+        );
       }
       const caller = auth.user;
       trace.apiKeyId = auth.apiKey?.id;
@@ -191,7 +195,7 @@ export function toolPost(tool: WebTool) {
             lockTtlMs: Math.max(150_000, currentJobDeadlineSettings().syncMaxMs + 30_000),
           });
           if (!idempotency.context) {
-            return idempotency.response as NextResponse;
+            return withRateLimitHeaders(idempotency.response as NextResponse, auth.rateLimit);
           }
           idempotencyContext = idempotency.context;
         }
@@ -199,12 +203,14 @@ export function toolPost(tool: WebTool) {
         const unit = await reserveConversionUnit(caller, 1, { rateLimit: auth.rateLimit });
         if (!unit.reserved) {
           await releaseKey(idempotencyContext, instanceUri);
-          return conversionRefusalResponse(unit.refusal, instanceUri);
+          const quota = unit.refusal.reason === 'used-up' ? unit.refusal.usage : auth.rateLimit;
+          return withRateLimitHeaders(conversionRefusalResponse(unit.refusal, instanceUri), quota);
         }
         const response = await withReservedUnit(unit.reservationId, (reserved) =>
           runTool(request, caller, tool, reserved, instanceUri, trace)
         );
-        return (await replyUnderKey(idempotencyContext, response, instanceUri)) as NextResponse;
+        const reply = (await replyUnderKey(idempotencyContext, response, instanceUri)) as NextResponse;
+        return withRateLimitHeaders(reply, auth.rateLimit);
       } catch (err: unknown) {
         await releaseKey(idempotencyContext, instanceUri);
         throw err;
