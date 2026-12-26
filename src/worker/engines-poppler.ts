@@ -28,7 +28,7 @@ import { rethrowSandboxUnavailable } from './sandbox';
 import { runWithDirectoryGrowthWatch } from './directory-growth-watch';
 import { createConversionResult, getMimeType, handOffOutput, preserveOutput, resolveInputContext, withPageNumbers, withSandboxDir, writeOutputSegments } from './worker-output';
 import { DIRECT_RENDER_BATCH_PAGES, POPPLER_MAX_FILE_SIZE, POPPLER_MEMORY_LIMIT_MB, assertPdfBmpOutputWithinLimit, assertRasterOutputWithinLimit, ppmBatchPages, renderPngBatch, renderScratchPngBatch, resolvePdfRasterDpi, runBounded, runPdfinfo, runPdftoppm, selectsPages, splitIntoBatches, withPageRenderLanes, type PageBatch } from './poppler-ppm';
-import { buildPdftotextArgs, popplerTextPages } from './poppler-text';
+import { buildPdftotextArgs, popplerTextPages, replaceVisualRtlPopplerText } from './poppler-text';
 import { PDF_PASSWORD_REJECTED_MESSAGE, toPopplerDamageSignal, toPopplerOutputLimitError, toPopplerPasswordError, withDecryptedPdf } from './pdf-decrypt';
 import { KNOWN_PDF_PAGE_COUNT, type WorkerConversionResult, type WorkerEngineOptions, type WorkerVfsPayload } from './worker-types';
 import { resolveBinaryFor, validateFormat } from './engines-binary';
@@ -162,7 +162,10 @@ async function convertPdfToTextWithPoppler(
           } catch (err) {
             throw toPopplerPasswordError(err) ?? toPopplerOutputLimitError(err) ?? toPopplerDamageSignal(err, options.inProcessFallback) ?? err;
           }
-          if (sandboxOutputSize(tempOutputPath) !== null) pages.keepSelected(tempOutputPath);
+          if (sandboxOutputSize(tempOutputPath) !== null) {
+            pages.keepSelected(tempOutputPath);
+            await replaceVisualRtlPopplerText(readablePath, tempOutputPath, options);
+          }
         }
       );
 

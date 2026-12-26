@@ -83,11 +83,20 @@ const REPLACEMENT_LEAD_JOBS = 20;
 const RECYCLE_LIMIT_JOBS = 2 * RECYCLE_AFTER_JOBS;
 /** A thread idle this long is stopped (aligned with helper-process and edge-ocr warm retention). */
 const IDLE_MS = 60_000;
+/** Maximum consecutive crash respawns for the resident warm thread before stopping automatic respawn. */
+export const PDF_TEXT_MAX_RESIDENT_RESPAWNS = 3;
 /**
  * Jobs that may wait for a thread. Every thread is busy when a job waits, so a queue that grows is a service that is behind; a job past
  * this many is refused at once with an unavailable engine (503), which a caller or a queue worker retries, instead of holding its document.
  */
 export const PDF_TEXT_MAX_QUEUED_JOBS = 64;
+
+export interface WarmPdfTextHostOptions {
+  /** Keeps one warmed thread resident across idle periods instead of retiring it after IDLE_MS. Default true. */
+  resident?: boolean;
+  /** Preloads the embedded-image reader (pdf-lib) during warm-up. Default true. */
+  images?: boolean;
+}
 
 type WorkerEntry = { kind: 'compiled'; file: string } | { kind: 'source'; bootstrap: string };
 
@@ -116,6 +125,8 @@ interface PooledThread {
   replacement: PooledThread | null;
   /** Whether the thread has read a document that asks for images, so that its replacement loads the image reader too. */
   readImages: boolean;
+  /** Callers waiting for this warming thread to report ready or terminate. */
+  readyWaiters: Array<(ready: boolean) => void>;
 }
 
 interface QueuedJob {
@@ -210,15 +221,25 @@ const idleThreads: PooledThread[] = [];
 /** Replacements that are still warming up: they take no job, and do not count against the pool limit. */
 const warming = new Set<PooledThread>();
 const queue: QueuedJob[] = [];
+let residentEnabled = false;
+let residentImages = true;
+let residentCrashRespawns = 0;
 
-function retire(thread: PooledThread): void {
+function resolveReadyWaiters(thread: PooledThread, ready: boolean): void {
+  const waiters = thread.readyWaiters.splice(0);
+  for (const notify of waiters) notify(ready);
+}
+
+function retire(thread: PooledThread): boolean {
   if (thread.idleTimer) clearTimeout(thread.idleTimer);
   thread.idleTimer = null;
-  threads.delete(thread);
+  const wasTracked = threads.delete(thread);
   warming.delete(thread);
   const at = idleThreads.indexOf(thread);
   if (at >= 0) idleThreads.splice(at, 1);
+  resolveReadyWaiters(thread, false);
   void thread.worker.terminate();
+  return wasTracked;
 }
 
 function settle(thread: PooledThread, action: (job: ActiveJob) => void): void {
@@ -230,9 +251,40 @@ function settle(thread: PooledThread, action: (job: ActiveJob) => void): void {
   action(job);
 }
 
-/** An idle thread must not keep the process alive, and is stopped after IDLE_MS without a job. */
+function hasResidentIdleThread(excluding?: PooledThread): boolean {
+  return idleThreads.some((candidate) => candidate !== excluding && candidate.idleTimer === null);
+}
+
+function promoteIdleToResident(): boolean {
+  if (!residentEnabled || hasResidentIdleThread()) return false;
+  const candidate = idleThreads[0];
+  if (!candidate) return false;
+  if (candidate.idleTimer) clearTimeout(candidate.idleTimer);
+  candidate.idleTimer = null;
+  return true;
+}
+
+function ensureResidentThread(fromCrash: boolean): void {
+  if (!residentEnabled || queue.length > 0) return;
+  if (promoteIdleToResident() || threads.size > 0) return;
+  if (fromCrash) {
+    if (residentCrashRespawns >= PDF_TEXT_MAX_RESIDENT_RESPAWNS) return;
+    residentCrashRespawns++;
+  }
+  try {
+    createThread(true, residentImages);
+  } catch {
+    // A thread that cannot start is reported by the job that needs it.
+  }
+}
+
+/** An idle thread must not keep the process alive; non-resident threads stop after IDLE_MS without a job. */
 function markIdle(thread: PooledThread): void {
   thread.worker.unref?.();
+  if (residentEnabled && !hasResidentIdleThread(thread)) {
+    thread.idleTimer = null;
+    return;
+  }
   thread.idleTimer = setTimeout(() => retire(thread), IDLE_MS);
   thread.idleTimer.unref?.();
 }
@@ -256,6 +308,7 @@ function startReplacement(thread: PooledThread): void {
 function release(thread: PooledThread): void {
   // A thread that was retired (its job overran, or it was stopped) is ending: a reply that still reaches here must not put it back.
   if (!threads.has(thread)) return;
+  residentCrashRespawns = 0;
   thread.jobs++;
   if (thread.jobs >= RECYCLE_AFTER_JOBS - REPLACEMENT_LEAD_JOBS) startReplacement(thread);
   const due = thread.jobs >= RECYCLE_LIMIT_JOBS || (thread.jobs >= RECYCLE_AFTER_JOBS && !awaitsReplacement(thread));
@@ -266,30 +319,35 @@ function release(thread: PooledThread): void {
     idleThreads.push(thread);
   }
   startQueued();
+  if (due) ensureResidentThread(false);
 }
 
 /** A warm replacement joins the pool behind the idle threads, so the thread it replaces keeps the jobs until it is retired. */
 function joinPool(thread: PooledThread): void {
   if (!threads.has(thread)) return;
+  residentCrashRespawns = 0;
   warming.delete(thread);
   markIdle(thread);
   idleThreads.unshift(thread);
+  resolveReadyWaiters(thread, true);
   startQueued();
 }
 
 function createThread(replacement = false, loadImageReader = false): PooledThread {
   const worker = startWorker(resolveWorkerEntry(), replacement, loadImageReader);
-  const thread: PooledThread = { worker, active: null, jobs: 0, idleTimer: null, replacement: null, readImages: false };
+  const thread: PooledThread = { worker, active: null, jobs: 0, idleTimer: null, replacement: null, readImages: loadImageReader, readyWaiters: [] };
   worker.once('error', (error: Error & { code?: string }) => {
     const failure = threadFailure(error);
-    retire(thread);
+    const removed = retire(thread);
     settle(thread, (job) => job.reject(failure));
     startQueued();
+    if (removed) ensureResidentThread(true);
   });
   worker.once('exit', (code) => {
-    retire(thread);
+    const removed = retire(thread);
     settle(thread, (job) => job.reject(new EngineUnavailableError(ENGINE_NAME, `the thread exited without a result (code ${code})`)));
     startQueued();
+    if (removed) ensureResidentThread(true);
   });
   threads.add(thread);
   if (replacement) {
@@ -305,9 +363,10 @@ function dispatch(thread: PooledThread, queued: QueuedJob): void {
   thread.idleTimer = null;
   const deadlineMs = Math.min(pdfTextDeadlineMs(), queued.job.deadlineMs ?? Infinity);
   const timer = setTimeout(() => {
-    retire(thread);
+    const removed = retire(thread);
     settle(thread, (job) => job.reject(new PdfTextGeometryError(`PDF text extraction exceeded its ${deadlineMs} ms limit.`)));
     startQueued();
+    if (removed) ensureResidentThread(true);
   }, deadlineMs);
   const onReply = (reply: WorkerReply): void => {
     settle(thread, (job) => {
@@ -346,8 +405,42 @@ function startQueued(): void {
   }
 }
 
+function awaitThreadReady(thread: PooledThread): Promise<boolean> {
+  if (!warming.has(thread)) return Promise.resolve(threads.has(thread));
+  return new Promise<boolean>((resolve) => {
+    thread.readyWaiters.push(resolve);
+  });
+}
+
+/**
+ * Starts one warm PDF text worker thread ahead of the first request and optionally keeps one
+ * idle thread resident for long-lived worker daemons. The warming and idle thread stays unrefed
+ * so CLI scripts and test runners can exit without waiting, and `shutdownPdfTextThreads` stops it.
+ */
+export function warmPdfTextHost(options: WarmPdfTextHostOptions = {}): Promise<boolean> {
+  const resident = options.resident !== false;
+  const images = options.images !== false;
+  residentEnabled = resident;
+  residentImages = images;
+  residentCrashRespawns = 0;
+  if (resident) promoteIdleToResident();
+  if (idleThreads.length > 0) return Promise.resolve(true);
+  const existingWarming = [...warming][0];
+  if (existingWarming) return awaitThreadReady(existingWarming);
+  if (threads.size > 0) return Promise.resolve(true);
+  let thread: PooledThread;
+  try {
+    thread = createThread(true, images);
+  } catch {
+    return Promise.resolve(false);
+  }
+  return awaitThreadReady(thread);
+}
+
 /** Stops every thread, idle or busy; a busy thread's job fails. Used when the process shuts down and between tests. */
 export function shutdownPdfTextThreads(): void {
+  residentEnabled = false;
+  residentCrashRespawns = 0;
   for (const thread of [...threads]) {
     retire(thread);
     settle(thread, (job) => job.reject(new EngineUnavailableError(ENGINE_NAME, 'the thread was stopped')));
@@ -365,9 +458,10 @@ function abortJob(queued: QueuedJob, reason: unknown): void {
   }
   const running = [...threads].find((thread) => thread.active?.queued === queued);
   if (!running) return;
-  retire(running);
+  const removed = retire(running);
   settle(running, (job) => job.reject(reason));
   startQueued();
+  if (removed) ensureResidentThread(false);
 }
 
 /**

@@ -36,8 +36,14 @@ const fake = vi.hoisted(() => {
     postMessage(message: unknown): void {
       this.posted.push(message);
     }
-    ref(): void {}
-    unref(): void {}
+    ref(): void {
+      this.refCount++;
+    }
+    unref(): void {
+      this.unrefCount++;
+    }
+    refCount = 0;
+    unrefCount = 0;
     terminate(): Promise<number> {
       this.terminated = true;
       // A stopped thread ends with an `exit` event, a moment later (or when the test says, to put a reply before it).
@@ -69,7 +75,13 @@ vi.mock('node:v8', async (importOriginal) => {
 });
 
 import { convertFile } from '../src/lib/conversions/index';
-import { defaultPdfTextPoolLimit, runPdfTextJobInThread, shutdownPdfTextThreads } from '../src/lib/conversions/pdf-text-host';
+import {
+  defaultPdfTextPoolLimit,
+  PDF_TEXT_MAX_RESIDENT_RESPAWNS,
+  runPdfTextJobInThread,
+  shutdownPdfTextThreads,
+  warmPdfTextHost,
+} from '../src/lib/conversions/pdf-text-host';
 import type { PdfTextJob } from '../src/lib/conversions/pdf-text-types';
 import { inspectPdfPagesTextDensity } from '../src/lib/conversions/ocr';
 import { extractPdfTextLayerPages, PdfTextGeometryError } from '../src/lib/conversions/pdf-text-geometry';
@@ -541,5 +553,86 @@ describe('replacing a thread that has read many documents', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe('warmPdfTextHost resident pre-warm (P1-2)', () => {
+  const reply = { ok: true, result: { analyses: [], geometry: new Map(), content: [], fonts: [] } };
+  const textJob = { geometry: 'none', content: true } as const;
+
+  it('starts one unrefed warm thread with image reader preloaded and resolves true when ready', async () => {
+    const warming = warmPdfTextHost();
+    expect(fake.state.instances).toHaveLength(1);
+    const thread = fake.state.instances[0];
+    expect(thread.unrefCount).toBeGreaterThanOrEqual(1);
+    const options = fake.state.calls[0][1] as { workerData: { warmUp: boolean; images: boolean } };
+    expect(options.workerData).toEqual({ warmUp: true, images: true });
+
+    thread.emit('message', { ready: true });
+    await expect(warming).resolves.toBe(true);
+    expect(thread.terminated).toBe(false);
+  });
+
+  it('keeps the resident idle thread past IDLE_MS while still expiring extra burst threads', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(os, 'availableParallelism').mockReturnValue(4);
+      const warming = warmPdfTextHost({ resident: true });
+      const resident = fake.state.instances[0];
+      resident.emit('message', { ready: true });
+      await expect(warming).resolves.toBe(true);
+
+      // Two concurrent jobs use the resident thread plus one extra burst thread.
+      const job1 = runPdfTextJobInThread(pdf(), textJob);
+      const job2 = runPdfTextJobInThread(pdf(), textJob);
+      expect(fake.state.instances).toHaveLength(2);
+      const burst = fake.state.instances[1];
+
+      resident.emit('message', reply);
+      burst.emit('message', reply);
+      await Promise.all([job1, job2]);
+
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(resident.terminated).toBe(false);
+      expect(burst.terminated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('expires the warmed thread after IDLE_MS when resident mode is disabled', async () => {
+    vi.useFakeTimers();
+    try {
+      const warming = warmPdfTextHost({ resident: false });
+      const thread = fake.state.instances[0];
+      thread.emit('message', { ready: true });
+      await expect(warming).resolves.toBe(true);
+
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(thread.terminated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds consecutive crash respawns and stops respawning after shutdown', async () => {
+    const warming = warmPdfTextHost({ resident: true });
+    const first = fake.state.instances[0];
+    first.emit('exit', 1);
+    await expect(warming).resolves.toBe(false);
+
+    // Crash each respawn until the cap is hit; the pool must not spin-loop.
+    for (let attempt = 1; attempt <= PDF_TEXT_MAX_RESIDENT_RESPAWNS; attempt++) {
+      expect(fake.state.instances).toHaveLength(attempt + 1);
+      fake.state.instances[attempt].emit('exit', 1);
+    }
+    expect(fake.state.instances).toHaveLength(PDF_TEXT_MAX_RESIDENT_RESPAWNS + 1);
+
+    // Shutdown resets resident mode and terminates any active warm-up without respawning.
+    const nextWarm = warmPdfTextHost({ resident: true });
+    const beforeShutdown = fake.state.instances.length;
+    shutdownPdfTextThreads();
+    await expect(nextWarm).resolves.toBe(false);
+    expect(fake.state.instances).toHaveLength(beforeShutdown);
   });
 });

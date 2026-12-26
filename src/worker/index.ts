@@ -50,7 +50,7 @@ import { startSandboxLauncher, stopSandboxLauncher } from '../lib/security/sandb
 import { libreOfficePool, probeNativeEngines } from './engines';
 import { startWorkerSandboxSweep, stopWorkerSandboxSweep } from './sandbox-sweep';
 import { startQpdfRunner, stopQpdfRunner } from '../lib/conversions/pdf-postprocess/qpdf-runner';
-import { shutdownPdfTextThreads } from '../lib/conversions/pdf-text-host';
+import { shutdownPdfTextThreads, warmPdfTextHost } from '../lib/conversions/pdf-text-host';
 import { assertSealingKeyConfigured } from '../lib/security/job-secret-seal';
 import { getFfmpegPath } from '../lib/conversions/media';
 import { enforceFfmpegMinimumVersion } from '../lib/conversions/media-process';
@@ -502,6 +502,8 @@ export async function drainWorker(
 if (readConfigVar('NODE_ENV') !== 'test') {
   // Boot and pin the small sandbox-launcher helper while the worker RSS is low, before heavy jobs inflate memory.
   void startSandboxLauncher({ idleMs: 0 }).catch(() => false);
+  // Keep one pre-warmed PDF text thread resident so the first pdf -> docx or RTL pdf -> txt avoids cold pdfjs startup.
+  void warmPdfTextHost();
   // Start local heartbeat monitoring; initial engine publication is handled by the bounded startup probe below.
   startHeartbeat(undefined, undefined, { publishEnginesImmediately: false });
   // Warm the engine version cache and log installed engine versions without blocking job consumption.

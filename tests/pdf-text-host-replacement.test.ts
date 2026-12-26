@@ -24,7 +24,7 @@ vi.mock('node:worker_threads', async (importOriginal) => {
   return { ...actual, Worker: RecordingWorker };
 });
 
-import { runPdfTextJobInThread, shutdownPdfTextThreads } from '../src/lib/conversions/pdf-text-host';
+import { runPdfTextJobInThread, shutdownPdfTextThreads, warmPdfTextHost } from '../src/lib/conversions/pdf-text-host';
 import { warmupPdf } from '../src/lib/conversions/pdf-text-warmup';
 import { requireOracleTool } from './helpers/differential-oracle';
 import { skipWithoutTools } from './helpers/strict-skip';
@@ -81,5 +81,20 @@ describe('text threads on real worker threads', () => {
     ]);
     await vi.waitFor(() => expect(started.workers[0].worker.threadId).toBe(-1));
     expect(started.workers[1].worker.threadId).toBeGreaterThan(0);
+  });
+
+  it('pre-warms one resident thread with warmPdfTextHost and serves the first document without starting a second thread', async () => {
+    shutdownPdfTextThreads();
+    const beforeCount = started.workers.length;
+    const warmed = await warmPdfTextHost({ resident: true, images: true });
+    expect(warmed).toBe(true);
+    expect(started.workers.length).toBe(beforeCount + 1);
+    expect(started.workers[beforeCount].workerData).toEqual({ warmUp: true, images: true });
+
+    const pdf = fs.readFileSync(FIXTURE);
+    const result = await runPdfTextJobInThread(pdf, { geometry: 'none', content: true, images: true });
+    expect(textOf(result.content).length).toBeGreaterThan(0);
+    // Served by the already-warmed thread without spawning another worker.
+    expect(started.workers.length).toBe(beforeCount + 1);
   });
 });

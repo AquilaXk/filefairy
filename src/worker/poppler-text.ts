@@ -1,8 +1,66 @@
+import fs from 'node:fs';
 import { UnsupportedOptionError } from '../lib/types';
 import { readSandboxOutput, writeSandboxOutput } from '../lib/security/sandbox-output';
 import { pageOutOfBounds, pageSelectionOf, resolvePageIntervals } from '../lib/conversions/page-range';
 import type { PageInterval } from '../lib/conversions/page-intervals';
+import { readPdfDocument } from '../lib/conversions/pdf-text-document';
 import type { WorkerEngineOptions } from './worker-types';
+
+/** Fast check for Arabic or Hebrew script characters before counting letters. */
+const RTL_SCRIPT_PRESENT = /[\p{Script=Arabic}\p{Script=Hebrew}]/u;
+const RTL_LETTER_RUN = /(?:(?=\p{L})[\p{Script=Arabic}\p{Script=Hebrew}])+/gu;
+const ANY_LETTER_RUN = /\p{L}+/gu;
+/** Minimum Arabic/Hebrew letter count and share needed before re-extracting in logical order. */
+const MIN_RTL_LETTERS = 4;
+const MIN_RTL_LETTER_SHARE = 0.1;
+
+/**
+ * Reports whether extracted text contains enough Arabic or Hebrew letters that Poppler's
+ * visual-order layout risks scrambling lines or wrapping runs in BiDi control markers.
+ */
+export function hasSubstantialRtlText(text: string): boolean {
+  if (!RTL_SCRIPT_PRESENT.test(text)) return false;
+  let rtl = 0;
+  RTL_LETTER_RUN.lastIndex = 0;
+  for (let match = RTL_LETTER_RUN.exec(text); match !== null; match = RTL_LETTER_RUN.exec(text)) {
+    rtl += match[0].length;
+  }
+  if (rtl < MIN_RTL_LETTERS) return false;
+  let total = 0;
+  ANY_LETTER_RUN.lastIndex = 0;
+  for (let match = ANY_LETTER_RUN.exec(text); match !== null; match = ANY_LETTER_RUN.exec(text)) {
+    total += match[0].length;
+  }
+  return total > 0 && rtl / total >= MIN_RTL_LETTER_SHARE;
+}
+
+/**
+ * Replaces non-layout Poppler text with logical Unicode text from `pdf-text-host` when the
+ * extracted text contains substantial Arabic or Hebrew script. Keeps `layout: true`, explicit
+ * `engine: 'poppler'`, and pure LTR documents on Poppler's output.
+ */
+export async function replaceVisualRtlPopplerText(
+  readablePath: string,
+  outputPath: string,
+  options: WorkerEngineOptions
+): Promise<boolean> {
+  if (options.layout === true || options.engine === 'poppler') return false;
+  const popplerText = readSandboxOutput(outputPath).toString('utf-8');
+  if (!hasSubstantialRtlText(popplerText)) return false;
+  try {
+    const pdfBytes = fs.readFileSync(readablePath);
+    const read = await readPdfDocument(pdfBytes, {
+      select: pageSelectionOf(options),
+      signal: options.signal,
+    });
+    if (read.extracted.text.trim() === '') return false;
+    writeSandboxOutput(outputPath, Buffer.from(read.extracted.text, 'utf-8'));
+    return true;
+  } catch (err) {
+    if (options.signal?.aborted) throw err;
+    return false;
+  }
+}
 
 /**
  * pdftotext flags for a text export. The default is poppler's reading-order mode, which follows
