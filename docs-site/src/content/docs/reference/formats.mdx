@@ -9,8 +9,8 @@ import { formatCount, pairCount, categoryCount, group } from '../../../data/regi
 
 FileFairy converts files across **{group(formatCount)} file formats** and **{group(pairCount)} conversion pairs** in **{categoryCount} categories**.
 
-FileFairy reads and writes the formats below. The `GET /api/formats` endpoint lists them with the pairs each one supports.
+Query `GET /api/formats` with optional `category`, `source`, `target`, or `engine` filters to inspect live pairs and deployment engines.
 
 <FormatMatrix />
 
-This list is generated from `docs/generated/registry-stats.json`, which `npm run docs:generate` rebuilds from `src/lib/registry.ts`.
+This list is generated from `docs/generated/registry-stats.json`, rebuilt from `src/lib/registry.ts` with `npm run docs:generate`.

@@ -61,8 +61,10 @@ export default defineConfig({
         { tag: "meta", attrs: { property: "og:image", content: `${SITE_URL}/og.png` } },
         { tag: "meta", attrs: { property: "og:image:width", content: "1200" } },
         { tag: "meta", attrs: { property: "og:image:height", content: "630" } },
+        { tag: "meta", attrs: { property: "og:image:alt", content: "FileFairy open-source file conversion service with a web app and HTTP API" } },
         { tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
         { tag: "meta", attrs: { name: "twitter:image", content: `${SITE_URL}/og.png` } },
+        { tag: "meta", attrs: { name: "twitter:image:alt", content: "FileFairy open-source file conversion service with a web app and HTTP API" } },
         { tag: "meta", attrs: { name: "color-scheme", content: "light dark" } },
         { tag: "meta", attrs: { name: "theme-color", media: "(prefers-color-scheme: light)", content: "#faf9fe" } },
         { tag: "meta", attrs: { name: "theme-color", media: "(prefers-color-scheme: dark)", content: "#13121a" } },
@@ -75,7 +77,8 @@ export default defineConfig({
       },
       lastUpdated: true,
       expressiveCode: { getBlockLocale: ({ file }) => codeBlockLocale(file) },
-      // English at the site root, Korean under /ko: the two UI locales of the app.
+      // Documentation locales: English at the site root and Korean under /ko.
+      // The live web application supports five UI locales (en, ko, es, de, fr).
       defaultLocale: "root",
       locales: {
         root: { label: "English", lang: "en" },
@@ -87,6 +90,7 @@ export default defineConfig({
           translations: { ko: "시작하기" },
           items: [
             { label: "API", translations: { ko: "API" }, slug: "getting-started/api" },
+            { label: "SDKs, CLI & MCP", translations: { ko: "SDK, CLI 및 MCP" }, slug: "getting-started/sdks-and-mcp" },
             { label: "Self-hosting", translations: { ko: "직접 운영하기" }, slug: "getting-started/self-hosting" },
           ],
         },

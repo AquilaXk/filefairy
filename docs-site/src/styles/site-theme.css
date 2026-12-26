@@ -177,13 +177,8 @@ html[data-theme-vt] *::after {
 }
 html[data-theme-vt] header.header > .header::before { background: var(--cl-bg); }
 html[data-theme-vt] mobile-starlight-toc nav { background: var(--cl-bg); }
-body::before { display: none; }
 
-/* ---- header: docking nav with a floating rounded bar --------------------
-   Docked (every docs page, and the landing once the hero is gone): a
-   rounded glass bar floating a few pixels inside the viewport edges.
-   Landing at the top: the same row sits transparent inside the hero card
-   and scrolls away with it; the floating bar then drops in from the top. */
+/* ---- header: floating rounded glass bar --------------------------------- */
 :root { --sl-nav-height: 4.25rem; }
 header.header {
   padding: 0.5rem clamp(0.5rem, 1.5vw, 1rem) 0;
@@ -201,7 +196,6 @@ header.header::before {
   pointer-events: none;
   background: linear-gradient(180deg, var(--cl-bg) 45%, transparent 100%);
 }
-:root[data-nav-splash]:not([data-nav-docked]) header.header::before,
 html[data-theme-vt] header.header::before {
   display: none;
 }
@@ -245,7 +239,6 @@ header.header > .header::before {
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 16px 40px -16px rgba(0, 0, 0, 0.78);
 }
-:root[data-nav-splash]:not([data-nav-docked]) header.header > .header::before { display: none; }
 header.header .site-title,
 header.header .github-link { color: var(--cl-fg); }
 header.header .site-title { font-weight: 600; letter-spacing: -0.01em; }
@@ -256,61 +249,10 @@ header.header .language-menu {
   border-color: var(--cl-hair);
   box-shadow: 0 12px 40px -16px rgba(47, 30, 105, 0.24);
 }
-
-:root[data-nav-splash]:not([data-nav-docked]) header.header {
-  position: absolute;
-  height: calc(var(--sl-nav-height) + 1rem);
-  padding: 1rem 1rem 0;
-  background: transparent;
-  border-bottom-color: transparent;
-  /* the bar reads light-on-dusk over the hero photo in both themes */
-  color-scheme: dark;
-  --cl-fg: #f7f5f2;
-  --cl-bg: rgba(255, 255, 255, 0.1);
-  --cl-border: rgba(255, 255, 255, 0.2);
-  --cl-hair: rgba(255, 255, 255, 0.16);
-  --sl-color-white: #f7f5f2;
-  --sl-color-gray-1: #ececec;
-  --sl-color-gray-2: #e5e5e5;
-  --sl-color-gray-3: rgba(247, 245, 242, 0.7);
-  --sl-color-gray-4: rgba(247, 245, 242, 0.55);
-  --sl-color-gray-5: rgba(255, 255, 255, 0.18);
-  --sl-color-gray-6: rgba(255, 255, 255, 0.08);
-  --sl-color-black: #13121a;
-  --ecv-glass-panel: rgba(19, 18, 26, 0.82);
-}
-:root[data-nav-splash]:not([data-nav-docked]) header.header > .header {
-  max-width: calc(var(--cl-rail) - 2rem);
-  padding-inline: clamp(0.75rem, 2vw, 1.5rem);
-}
 @media (max-width: 24rem) {
-  :root[data-nav-splash]:not([data-nav-docked]) header.header {
-    padding-inline: 0.5rem;
-  }
-  header.header > .header,
-  :root[data-nav-splash]:not([data-nav-docked]) header.header > .header {
+  header.header > .header {
     padding-inline: 0.375rem;
   }
-}
-/* over the dusk photo the bar always wears the white (dark-mode) mark */
-:root[data-nav-splash]:not([data-nav-docked]) header.header .site-title img.light\:sl-hidden { display: block; }
-:root[data-nav-splash]:not([data-nav-docked]) header.header .site-title img.dark\:sl-hidden { display: none; }
-:root[data-nav-splash]:not([data-nav-docked]) header.header button[data-open-modal] {
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-/* no fill mode: a lingering transform would make the header the containing
-   block of the fixed full-screen menu and clip it to the bar */
-:root[data-nav-splash][data-nav-docked] header.header {
-  animation: cl-dock-in 0.4s cubic-bezier(0.22, 1, 0.36, 1);
-}
-:root:has(.lp-menu-btn[aria-expanded='true']) header.header { animation: none; }
-@keyframes cl-dock-in {
-  from { transform: translateY(-110%) scale(0.98); opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  :root[data-nav-splash][data-nav-docked] header.header { animation: cl-fade-in 0.15s backwards; }
-  @keyframes cl-fade-in { from { opacity: 0; } }
 }
 
 /* ---- docs chrome --------------------------------------------------------- */
@@ -432,20 +374,20 @@ dialog[aria-label] { border-radius: 1rem; border-color: var(--cl-hair); }
   font-weight: var(--cl-display-weight);
   letter-spacing: var(--cl-display-tracking);
 }
-.sl-markdown-content h2:not(:where(.lp *, .td-root *, .tl-root *)) {
+.sl-markdown-content h2:not(:where(.lp *)) {
   font-size: clamp(1.375rem, 1.15rem + 0.6vw, 1.625rem);
   line-height: 1.25;
   margin-top: 2.5rem;
   padding-top: 1.5rem;
   border-top: 1px solid var(--sl-color-hairline);
 }
-.sl-markdown-content > h2:first-child:not(:where(.lp *, .td-root *, .tl-root *)),
+.sl-markdown-content > h2:first-child:not(:where(.lp *)),
 .sl-markdown-content > .sl-heading-wrapper:first-child > h2 {
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
 }
-.sl-markdown-content .sl-heading-wrapper:has(> h2):not(:where(.lp *, .td-root *, .tl-root *, .starlight-aside *, article.card *)) {
+.sl-markdown-content .sl-heading-wrapper:has(> h2):not(:where(.lp *, .starlight-aside *, article.card *)) {
   margin-top: 2.5rem;
   padding-top: 1.5rem;
   border-top: 1px solid var(--sl-color-hairline);
@@ -460,17 +402,17 @@ dialog[aria-label] { border-radius: 1rem; border-color: var(--cl-hair); }
   padding-top: 0;
   border-top: 0;
 }
-.sl-markdown-content h3:not(:where(.lp *, .td-root *, .tl-root *)) {
+.sl-markdown-content h3:not(:where(.lp *)) {
   font-size: 1.1875rem;
   line-height: 1.35;
 }
-.sl-markdown-content a:not(:where(.lp *, .td-root *, .tl-root *, .sl-anchor-link)) {
+.sl-markdown-content a:not(:where(.lp *, .sl-anchor-link)) {
   text-underline-offset: 3px;
   text-decoration-thickness: 1.5px;
   text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
   transition: text-decoration-color 0.15s ease, color 0.15s ease;
 }
-.sl-markdown-content a:not(:where(.lp *, .td-root *, .tl-root *, .sl-anchor-link)):hover {
+.sl-markdown-content a:not(:where(.lp *, .sl-anchor-link)):hover {
   text-decoration-color: currentColor;
   text-decoration-thickness: 2px;
 }
@@ -616,7 +558,7 @@ article.card,
   font-variant-numeric: tabular-nums;
   background: transparent;
 }
-.sl-markdown-content th:not(:where(.td-root *, .tl-root *)) {
+.sl-markdown-content th {
   background-color: var(--cl-muted);
   color: var(--cl-fg);
   font-size: 0.8125rem;
@@ -626,13 +568,13 @@ article.card,
   padding: 0.65rem 0.9rem;
   border-bottom: 1px solid var(--cl-border);
 }
-.sl-markdown-content td:not(:where(.td-root *, .tl-root *)) {
+.sl-markdown-content td {
   padding: 0.65rem 0.9rem;
   vertical-align: top;
   border-bottom: 1px solid var(--sl-color-hairline);
 }
-.sl-markdown-content tbody tr:last-child td:not(:where(.td-root *, .tl-root *)) { border-bottom: 0; }
-.sl-markdown-content tbody tr:hover td:not(:where(.td-root *, .tl-root *)) { background-color: var(--ecv-hover); }
+.sl-markdown-content tbody tr:last-child td { border-bottom: 0; }
+.sl-markdown-content tbody tr:hover td { background-color: var(--ecv-hover); }
 .sl-markdown-content td.ecv-col-nowrap { white-space: nowrap; }
 .sl-markdown-content td.ecv-col-prose { min-width: 15rem; }
 @media (min-width: 48rem) {

@@ -7,6 +7,18 @@ export const SERVICE_URL = 'https://convert.aquilaxk.site';
 export const API_DOCS_URL = `${SERVICE_URL}/api-docs`;
 export const API_QUICKSTART_URL = `${API_DOCS_URL}/quickstart`;
 
+/** Build a localized live-service URL (`/ko` prefix for Korean, root for English). */
+export function serviceUrl(locale?: string, path = ''): string {
+	const cleanPath = path ? (path.startsWith('/') ? path : `/${path}`) : '';
+	return locale === 'ko' ? `${SERVICE_URL}/ko${cleanPath}` : `${SERVICE_URL}${cleanPath}`;
+}
+
+/** Build a localized live API reference URL. */
+export function apiDocsUrl(locale?: string, slug = ''): string {
+	const suffix = slug ? `/${slug.replace(/^\/+/, '')}` : '';
+	return serviceUrl(locale, `/api-docs${suffix}`);
+}
+
 export interface Category {
 	id: string;
 	label: string;

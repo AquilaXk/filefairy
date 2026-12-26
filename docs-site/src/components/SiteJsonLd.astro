@@ -8,7 +8,7 @@
 //     each with a single `inLanguage` value and its own `url`/`@id`.
 // Emitting one shared entity across every page and locale is what makes Google
 // fall back to the bare domain, so this component is home-page scoped by design.
-import { SERVICE_URL } from '../data/registry-stats';
+import { serviceUrl } from '../data/registry-stats';
 
 const SITE_URL = 'https://aquilaxk.github.io/filefairy';
 
@@ -40,20 +40,24 @@ const graph: GraphNode[] = [
 		description: descriptions[inLanguage],
 		inLanguage,
 	},
-];
-
-// The software entity is site-wide truth, so it stays anchored to the English
-// root and is emitted exactly once, from the English home page.
-if (!locale) {
-	graph.push({
+	{
 		'@type': 'WebApplication',
-		'@id': `${SITE_URL}/#software`,
+		'@id': `${homeUrl}#software`,
 		name: 'FileFairy',
-		description: descriptions.en,
-		url: SERVICE_URL,
+		description: descriptions[inLanguage],
+		url: serviceUrl(locale),
+		inLanguage,
+		applicationCategory: 'UtilitiesApplication',
+		operatingSystem: 'Any',
+		license: 'https://www.apache.org/licenses/LICENSE-2.0',
+		offers: {
+			'@type': 'Offer',
+			price: '0',
+			priceCurrency: 'USD',
+		},
 		sameAs: 'https://github.com/AquilaXk/filefairy',
-	});
-}
+	},
+];
 
 const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph });
 ---

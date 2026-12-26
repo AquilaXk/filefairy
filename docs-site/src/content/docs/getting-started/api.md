@@ -1,11 +1,11 @@
 ---
 title: API
-description: Convert a file with one HTTP request, queue jobs and pipelines, and upload large files. Endpoint overview with links to the live API reference.
+description: Convert files with one HTTP request, run DAG pipelines, manage webhooks and presets, and use utility tools or website capture.
 ---
 
-The written reference is served at [`/api-docs`](https://convert.aquilaxk.site/api-docs) on the live service, starting at [`/api-docs/quickstart`](https://convert.aquilaxk.site/api-docs/quickstart). The topic pages are `quickstart`, `convert`, `jobs`, `presets`, `watched-sources`, `storage-credentials`, `signed-urls`, `sandbox`, `webhooks`, `uploads`, `downloads`, `formats`, `ocr-languages`, `archives`, `usage`, and `errors`. You can also compose and run named-task workflows interactively at [`/job-builder`](https://convert.aquilaxk.site/job-builder).
+Read the full interactive reference at [`/api-docs`](https://convert.aquilaxk.site/api-docs), starting with [`/api-docs/quickstart`](https://convert.aquilaxk.site/api-docs/quickstart). Topic pages cover `quickstart`, `convert`, `jobs`, `presets`, `watched-sources`, `storage-credentials`, `signed-urls`, `sandbox`, `webhooks`, `uploads`, `downloads`, `formats`, `ocr-languages`, `archives`, `usage`, and `errors`. Build and run named-task workflows visually at [`/job-builder`](https://convert.aquilaxk.site/job-builder).
 
-The OpenAPI 3.1 document is at `GET /api/v1/openapi.json` (alias `GET /api/openapi.json`). TypeScript, Python, and zero-dependency CLI (`sdk/cli`, `filefairy-cli`) clients are in [sdk/](https://github.com/AquilaXk/filefairy/tree/main/sdk).
+Fetch the OpenAPI 3.1 schema at `GET /api/v1/openapi.json` (alias `GET /api/openapi.json`). Seven official language SDKs, the zero-dependency CLI (`filefairy-cli`), and the `filefairy-mcp` server are documented in [SDKs, CLI & MCP](/getting-started/sdks-and-mcp/).
 
 ## Convert a file synchronously
 
@@ -17,7 +17,9 @@ curl -X POST https://convert.aquilaxk.site/api/v1/convert \
   -o response.json
 ```
 
-The key can also be sent in an `x-api-key` header. The response is JSON with `fileId`, `fileName`, `mimeType`, `size`, `downloadUrl`, `expiresAt`, and a `dataUri` for small results. Send `Accept: application/octet-stream` (or `?raw=true`) to receive the converted bytes directly:
+You can also pass the key in an `x-api-key` header. JSON responses return `fileId`, `fileName`, `mimeType`, `size`, `downloadUrl`, `expiresAt`, and an inline `dataUri` for small results.
+
+Send `Accept: application/octet-stream` or `?raw=true` to stream converted bytes directly without buffering large outputs in heap memory:
 
 ```bash
 curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
@@ -25,32 +27,37 @@ curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
   -F "file=@photo.png" -F "targetFormat=webp" -o photo.webp
 ```
 
-Callers without an account have a daily limit (policy decision 16 in [docs/policy-decisions.md](https://github.com/AquilaXk/filefairy/blob/main/docs/policy-decisions.md)).
+Send `Prefer: respond-async` to hand a synchronous conversion request to the job queue and receive HTTP `202` with a job location. Callers without an account have a daily limit (policy decision 16 in [docs/policy-decisions/001-199.md](https://github.com/AquilaXk/filefairy/blob/main/docs/policy-decisions/001-199.md#16-free-and-anonymous-limits)).
 
 ## Public v1 endpoints
 
-These endpoints live under `/api/v1/*`.
+These routes live under `/api/v1/*` and `/api/keys/*`.
 
-- **Synchronous conversion**: `POST /api/v1/convert` (`multipart/form-data` with `file`, `targetFormat`, optional `options`, and an optional `Idempotency-Key` header).
-  - `layout` (PDF to TXT): `true` keeps the physical page layout so table rows stay on one line. The default reads text in reading order, column after column.
-  - `imageDpi` (72-1200) and `jpegQuality` (1-100) (Office to PDF): opt into a compression profile. By default the embedded JPEG streams, the outline, and the links pass through unchanged.
-  - `pdfa` (`{"conformance": "pdfa-1b" | "pdfa-2b" | "pdfa-3b"}`) or `pdfStandard`: request PDF/A output. A request that names no level (`{}` or `"pdfa"`) is answered at PDF/A-2b. A missing veraPDF answers `503`. A file that fails validation answers `422` with the failed rule IDs (`failedRules`) and the requested `profile`.
-- **Jobs and pipelines**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/wait`, `DELETE /api/v1/jobs/:id`. Single-step conversions, sequential `tasks` pipelines, and multi-node `graph` DAGs, with two-phase quota reservation, server-side wait polling, and optional HMAC-SHA256 webhook callbacks.
-- **tus 1.0.0 uploads**: `OPTIONS` and `POST /api/v1/uploads`, `HEAD`, `PATCH`, and `DELETE /api/v1/uploads/:id`.
-- **Direct multipart uploads**: `POST /api/v1/uploads/direct`, `PUT /api/v1/uploads/direct/part`, `POST /api/v1/uploads/direct/complete`, `DELETE /api/v1/uploads/direct/:id`.
-- **Archive inspection**: `POST /api/v1/archives/inspect` lists entries and encryption status without extracting payloads.
+- **Synchronous conversion**: `POST /api/v1/convert` (`multipart/form-data` with `file`, `targetFormat`, optional `options`, `Idempotency-Key`, streaming `?raw=true`, and `Prefer: respond-async`).
+  - `layout` (PDF to TXT): set `true` to keep physical page layout so table rows stay on one line. The default extracts text in reading order.
+  - `imageDpi` (72-1200) and `jpegQuality` (1-100) (Office to PDF): select a compression profile. By default embedded JPEG streams, outlines, and links pass through unchanged.
+  - `customFonts`: pass uploaded font `storageKey` references to stage per-job font bundles for LibreOffice conversions.
+  - `pdfa` (`{"conformance": "pdfa-1b" | "pdfa-2b" | "pdfa-3b"}`) or `pdfStandard`: request veraPDF-validated PDF/A output (defaults to PDF/A-2b). Missing veraPDF returns `503`, and failed validation returns `422` with `failedRules` and `profile`.
+  - **Structured OCR**: export `pdf -> json` (OCR JSON v1.0), `hOCR`, `ALTO`, or searchable PDF using PP-OCRv5 mobile ONNX models and Tesseract. Responses include `X-Ocr-Engine` and `X-Ocr-Confidence` headers.
+- **Operations catalog**: `GET /api/v1/operations` lists all 40 DAG graph operations with availability, credit rules, and optional `operation`, `input_format`, `output_format`, `engine`, and `include=options_schema,engine_versions` filters. Enforces the fail-closed `X-FileFairy-Region` guard when `DEPLOYMENT_REGION` is configured.
+- **Jobs and DAG pipelines**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/wait`, `DELETE /api/v1/jobs/:id`, `POST /api/v1/jobs/:id/retry`, `POST /api/v1/jobs/:id/nodes/:nodeId/cancel`, and `POST /api/v1/jobs/:id/nodes/:nodeId/retry`. Supports single conversions, sequential `tasks`, and `graph` DAGs with `ignore_error`, `waiting_reason`, Redis pub/sub wait wakeup, two-phase quota reservation, and HMAC-SHA256 webhooks.
+- **Granular v2 scopes and usage**: API keys support `scopeVersion: 2` least-privilege scopes (`credentials`, `webhooks`, `presets`, `signed_urls`, `watched_sources` read/write alongside `convert:read`, `convert:write`, `storage:download`, and admin `*`). Check allowance at `GET /api/keys/usage`.
+- **Presets and watched sources**: manage reusable option templates at `/api/v1/presets` (`POST`, `GET`, `GET/:id`, `PATCH/:id`, `DELETE/:id`) and automated polling sources at `/api/v1/watched-sources` (including `POST /api/v1/watched-sources/:id/poll`).
+- **BYOS storage credentials and signed URLs**: manage Bring Your Own Storage credentials at `/api/v1/storage/credentials` (`POST`, `GET`, `DELETE/:id`). Manage pre-authorized conversion links at `/api/v1/signed-urls` (`GET`, `POST`, `GET/:id`, `DELETE/:id`, `GET` and `HEAD /:id/run`).
+- **Sandbox hashes**: manage allowlisted sandbox file hashes at `/api/v1/sandbox/hashes` (`GET`, `POST`, `DELETE/:hash`).
+- **Webhooks and DLQ**: manage subscriptions at `/api/v1/webhooks` (CRUD, `/:id/test`, `/:id/deliveries`, `secrets/rotate`). Inspect deliveries at `GET /api/webhooks/deliveries`, and replay failures via `/api/webhooks/dlq` (`GET`, `DELETE`, `/:id`, `/:id/replay`).
+- **tus 1.0.0 uploads**: `OPTIONS` and `POST /api/v1/uploads`, plus `HEAD`, `PATCH`, and `DELETE /api/v1/uploads/:id`.
+- **Direct multipart uploads**: `POST /api/v1/uploads/direct`, `PUT /api/v1/uploads/direct/part`, `POST /api/v1/uploads/direct/complete`, and `DELETE /api/v1/uploads/direct/:id`.
+- **Archive inspection**: `POST /api/v1/archives/inspect` lists archive entries and encryption status without extracting payloads.
 - **OCR languages**: `GET /api/v1/ocr/languages` lists installed language packs and script metadata.
 
 ## Web application endpoints
 
-- `POST /api/convert` and `POST /api/convert/batch` (ZIP bundling): synchronous conversion.
-- `GET /api/formats`: format registry, with optional `category` and `search` query parameters.
-- `POST /api/fetch-url`: remote ingestion, body `{"url": "https://example.com/asset.png"}`.
-- `POST /api/queue/jobs` with `{"filename": "model.step", "targetFormat": "stl", "storageKey": "...", "fileSize": 1048576, "options": {}}`: submit a job. `GET /api/queue/jobs/:id` polls it (`?stream=true` streams Server-Sent Events), `DELETE /api/queue/jobs/:id` cancels it, and `GET /api/queue/stats` reports queue metrics (the loopback port of the web service only; the proxy does not forward it).
-- `POST /api/storage/multipart` with `action` set to:
-  - `initiate`: JSON body `{"filename": "archive.zip", "mimeType": "application/zip", "totalSize": 104857600}` (optional `partSize`, or `contentType` and `fileSize` on job handoff). Returns `uploadId`, `key`, `partSize`, `totalParts`, and `expiresAt`.
-  - `chunk`: `?action=chunk&uploadId=...&partNumber=1` with a raw `application/octet-stream` body and `Content-Length`.
-  - `complete`: `{"uploadId": "...", "parts": [{"partNumber": 1, "etag": "..."}]}`.
-  - `abort`: `{"uploadId": "..."}`.
-  - `GET /api/storage/file/[...key]` downloads the stored file.
-- `GET /api/health`: `{"status": "healthy" | "unhealthy"}` with HTTP `200` or `503`, from live `redis` (when configured) and `storage` probes. The native binaries (`soffice`, `ffmpeg`, `ffprobe`, `pdftoppm`, `pdftotext`, `tesseract`, `7z`, `dcraw_emu`, `ebook-convert`) are advisory components. A request with a wildcard (`*`) scope API key also gets `components`.
+- `POST /api/convert` and `POST /api/convert/batch` (ZIP bundling): synchronous browser conversions.
+- `GET /api/formats`: format registry with optional `category`, `source`, `target`, and `engine` query parameters. Returns `formats`, `engines`, `capture`, and conditional `pairs`.
+- `/api/tools/*`: 26 utility routes for PDF editing (merge, split, rotate, extract, delete, reorder, protect, unlock, watermark, sign, redact, metadata). Also covers image edits (resize, crop, remove-exif, thumbnail, watermark), audio/video trimming and `media-package`, and archive creation or extraction.
+- `POST /api/capture/jobs`: capture public web pages as PDF, PNG, or JPG inside a relay-only network namespace with Landlock confinement.
+- `POST /api/fetch-url`: remote URL ingestion with JSON body `{"url": "https://example.com/asset.png"}`.
+- `POST /api/queue/jobs`: submit a queued web job. Poll with `GET /api/queue/jobs/:id` (`?stream=true` streams Server-Sent Events), cancel with `DELETE /api/queue/jobs/:id`, and read metrics on the loopback port with `GET /api/queue/stats`.
+- `POST /api/storage/multipart`: chunked uploads with `action` set to `initiate`, `chunk`, `complete`, or `abort`. Download stored results at `GET /api/storage/file/[...key]`.
+- `GET /api/health`: returns `{"status": "healthy" | "unhealthy"}` (plus `region` when `DEPLOYMENT_REGION` is set) with HTTP `200` or `503` from live `redis` and `storage` probes. Ten native binaries (`soffice`, `ffmpeg`, `ffprobe`, `pdftoppm`, `pdftotext`, `tesseract`, `7z`, `dcraw_emu`, `ebook-convert`, `pandoc`) are advisory components. Detailed `components` requires an admin wildcard (`*`) API key and, in production, a loopback caller without external proxy forwarding headers (`403` otherwise). Liveness and conversion probes are also served at `GET /api/health/live` and `GET /api/health/conversion`.

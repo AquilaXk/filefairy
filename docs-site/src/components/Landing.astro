@@ -12,13 +12,13 @@ import type { LucideName } from '../data/lucide';
 import '../styles/landing.css';
 import { GITHUB_URL, getStarCount, formatStarCount } from '../data/github-stars';
 import {
-	API_DOCS_URL,
-	SERVICE_URL,
+	apiDocsUrl,
 	categoryCount,
 	formatCount,
 	getCategories,
 	group,
 	pairCount,
+	serviceUrl,
 } from '../data/registry-stats';
 
 interface Props {
@@ -28,6 +28,8 @@ const { locale } = Astro.props;
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const prefix = locale ? `${base}${locale}/` : base;
+const liveServiceUrl = serviceUrl(locale);
+const liveApiDocsUrl = apiDocsUrl(locale);
 
 /** Select copy: English at the root, Korean under /ko. */
 const t = (en: string, ko: string): string => (locale === 'ko' ? ko : en);
@@ -60,40 +62,44 @@ const shots = [
 	{
 		name: 'workspace-picker',
 		alt: t(
-			'FileFairy workspace with five uploaded files and the target format list open on the video file, showing the Images, Archives, Video and Audio categories',
-			'파일 5개를 올리고 동영상 파일의 변환 형식 목록을 연 FileFairy 작업 화면. 이미지, 압축 파일, 동영상, 오디오 분류가 보입니다',
+			'FileFairy workspace with five uploaded files, Job Builder in the top navigation bar, and the target format list open cleanly above the bottom action bar',
+			'상단 메뉴에 Job Builder가 있고 파일 5개를 올린 뒤 하단 막대와 겹치지 않게 변환 형식 목록을 연 FileFairy 작업 화면',
 		),
 		caption: t('Choose a target format for each file', '파일마다 변환할 형식 선택'),
 	},
 	{
 		name: 'workspace-converting',
 		alt: t(
-			'FileFairy workspace while converting: some files are done with sizes and Download buttons, one shows a progress bar',
-			'변환 중인 FileFairy 작업 화면. 완료된 파일은 크기와 다운로드 버튼이 보이고 한 파일은 진행률 막대가 보입니다',
+			'FileFairy workspace during conversion: finished files show output size, Show preview button, and Download button while remaining files show progress bars',
+			'변환 중인 FileFairy 작업 화면. 완료된 파일은 크기와 Show 미리보기·다운로드 버튼이 보이고 진행 중인 파일은 진행률 막대가 보입니다',
 		),
 		caption: t('Convert all files at once', '모든 파일을 한 번에 변환'),
 	},
 	{
 		name: 'workspace-done',
 		alt: t(
-			'FileFairy workspace with five finished conversions, each with its output size and a Download button, and a Download All button',
-			'변환 5건이 끝나 파일마다 결과 크기와 다운로드 버튼이 보이고 전체 다운로드 버튼이 있는 FileFairy 작업 화면',
+			'FileFairy workspace with Job Builder in the header and five finished conversions, each with output size, Show preview button, and Download button above Download All',
+			'상단에 Job Builder가 있고 변환 5건이 끝나 파일마다 결과 크기, Show 미리보기 버튼, 다운로드 버튼과 전체 다운로드 버튼이 보이는 FileFairy 작업 화면',
 		),
-		caption: t('Download each result or all as a zip', '결과를 하나씩 또는 zip으로 다운로드'),
+		caption: t('Preview or download each result, or all as a zip', '결과를 미리 보거나 하나씩 또는 zip으로 다운로드'),
 	},
 ];
 const mobileShot = {
 	name: 'workspace-done-mobile',
 	alt: t(
-		'FileFairy on a phone: finished conversions with Download buttons and a Download All button',
-		'휴대폰에서 본 FileFairy. 변환이 끝난 파일의 다운로드 버튼과 전체 다운로드 버튼이 보입니다',
+		'FileFairy on a phone: finished conversions with Show preview buttons, Download buttons, and a Download All button',
+		'휴대폰에서 본 FileFairy. 변환이 끝난 파일마다 Show 미리보기 버튼, 다운로드 버튼, 전체 다운로드 버튼이 보입니다',
 	),
 	caption: t('The same flow on a phone', '휴대폰에서도 같은 흐름'),
 };
 const demoLabel = t(
-	'Screen recording: add five files, choose a target format for each, convert them all, and download the results',
-	'화면 녹화: 파일 5개를 올리고 파일마다 변환 형식을 골라 한 번에 변환한 뒤 결과를 다운로드',
+	'Screen recording: add five files, choose a target format for each, convert them all, and view finished rows with Show and Download buttons',
+	'화면 녹화: 파일 5개를 올리고 변환 형식을 골라 한 번에 변환한 뒤 Show 미리보기와 다운로드 버튼이 표시되는 과정',
 );
+const demoPauseText = t('Pause', '일시정지');
+const demoPlayText = t('Play', '재생');
+const demoPauseAria = t('Pause demo video', '데모 동영상 일시정지');
+const demoPlayAria = t('Play demo video', '데모 동영상 재생');
 
 // README "Quick start / API": the synchronous convert call.
 const curlCommand = [
@@ -104,13 +110,13 @@ const curlCommand = [
 	'  -o response.json',
 ].join('\n');
 
-// The conversion flow, from the README sections "Highlights", "API" and "Architecture".
+// The conversion flow, aligned with API and Architecture capabilities.
 const flow: { icon: LucideName; title: string; body: string }[] = [
 	{
 		icon: 'upload',
 		title: t('Upload', '업로드'),
 		body: t(
-			'Send the file and the targetFormat in a multipart request. Large files go through tus 1.0.0 resumable uploads or presigned direct multipart uploads.',
+			'Send the file and targetFormat in a multipart request. Large files use tus 1.0.0 resumable or presigned direct multipart uploads.',
 			'파일과 targetFormat을 멀티파트 요청으로 보냅니다. 큰 파일은 tus 1.0.0 이어올리기나 사전 서명 직접 멀티파트 업로드를 씁니다.',
 		),
 	},
@@ -118,97 +124,121 @@ const flow: { icon: LucideName; title: string; body: string }[] = [
 		icon: 'arrow-right-left',
 		title: t('Convert', '변환'),
 		body: t(
-			'The web app checks quota and queues the work in Redis. Workers run each conversion in a sandboxed child process.',
-			'웹 앱이 쿼터를 확인하고 작업을 Redis에 쌓습니다. 워커가 변환마다 샌드박스 자식 프로세스를 띄워 처리합니다.',
+			'The web app checks quota and queues work in Redis. Workers run each job inside a namespace and Landlock sandbox.',
+			'웹 앱이 쿼터를 확인하고 작업을 Redis에 쌓습니다. 워커는 작업마다 네임스페이스와 Landlock 샌드박스에서 변환을 실행합니다.',
 		),
 	},
 	{
 		icon: 'download',
 		title: t('Download', '다운로드'),
 		body: t(
-			'The response carries a downloadUrl, or the converted bytes with ?raw=true. A result is deleted 10 minutes after its first complete download or 1 hour after conversion.',
-			'응답에 downloadUrl이 담기고, ?raw=true를 보내면 변환된 바이트를 바로 받습니다. 변환 결과는 처음 끝까지 내려받은 뒤 10분 또는 변환 1시간 뒤에 삭제합니다.',
+			'Responses return a downloadUrl, or stream converted bytes directly with ?raw=true. Results expire 10 minutes after download or 1 hour after conversion.',
+			'응답에 downloadUrl이 담기며, ?raw=true를 보내면 변환된 바이트를 바로 스트리밍합니다. 결과는 첫 다운로드 10분 뒤 또는 변환 1시간 뒤에 삭제합니다.',
 		),
 	},
 ];
 const flowApi = t(
-	'POST /api/v1/convert answers in the request. POST /api/v1/jobs queues single conversions, tasks pipelines, and graph DAGs, with retries, progress, and HMAC-SHA256 signed webhooks.',
-	'POST /api/v1/convert는 요청 안에서 바로 응답합니다. POST /api/v1/jobs는 단일 변환, tasks 파이프라인, graph DAG를 큐에 넣고, 재시도, 진행률, HMAC-SHA256 서명 웹훅을 지원합니다.',
+	'POST /api/v1/convert answers synchronously or asynchronously with Prefer: respond-async. POST /api/v1/jobs queues single conversions, tasks pipelines, and graph DAGs with per-node retry, cancel, and signed webhooks.',
+	'POST /api/v1/convert는 동기 응답과 Prefer: respond-async 비동기 전환을 지원합니다. POST /api/v1/jobs는 단일 변환, tasks 파이프라인, graph DAG를 큐에 넣고 노드별 재시도·취소와 서명 웹훅을 제공합니다.',
 );
 
-// README "Highlights", in README order.
+// Highlights in a balanced 12-item grid (4x3 desktop, 6x2 tablet).
 const features = [
 	{
 		title: t('Formats and categories', '포맷과 카테고리'),
 		body: t(
-			`${formats} formats across ${categoryCount} categories (${pairs} source-to-target pairs), one API. Images (including camera RAW), documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data files, vector graphics, fonts, and CAD and 3D.`,
-			`${categoryCount}개 카테고리 ${formats}개 포맷 지원. 하나의 API로 이미지(카메라 RAW 포함), 문서, 압축 파일, 영상, 오디오, 자막, 전자책, 스프레드시트, 프레젠테이션, 데이터 파일, 벡터 그래픽, 폰트, CAD·3D 사이의 ${pairs}개 변환 쌍을 지원합니다.`,
+			`Convert ${formats} formats across ${categoryCount} categories and ${pairs} pairs through one API. Covers images, camera RAW, documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data, vectors, fonts, and CAD/3D.`,
+			`하나의 API로 ${categoryCount}개 카테고리, ${formats}개 포맷, ${pairs}개 변환 쌍을 지원합니다. 이미지(카메라 RAW 포함), 문서, 압축 파일, 동영상, 오디오, 자막, 전자책, 스프레드시트, 프레젠테이션, 데이터·표, 벡터, 글꼴, CAD·3D를 다룹니다.`,
 		),
 		href: `${prefix}reference/formats/`,
 	},
 	{
 		title: t('Sandboxed engines', '샌드박스 엔진'),
 		body: t(
-			'LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, and veraPDF run as external tools inside a per-job sandbox. Some formats use in-process TypeScript engines.',
-			'LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, veraPDF는 작업마다 격리된 샌드박스에서 외부 도구로 실행합니다. 일부 포맷은 프로세스 안의 TypeScript 엔진이 처리합니다.',
+			'CLI tools run inside user, PID, and network namespaces with Linux Landlock confinement. libvips uses sharp-sandbox-helper in production containers, and cpu-pool isolates heavy TypeScript codecs.',
+			'CLI 엔진은 사용자·PID·네트워크 네임스페이스와 Linux Landlock 격리 안에서 실행합니다. 프로덕션 컨테이너의 libvips는 sharp-sandbox-helper로, 무거운 TypeScript 코덱은 cpu-pool로 분리합니다.',
 		),
 		href: `${prefix}reference/architecture/`,
 	},
 	{
-		title: t('Searchable OCR', '검색 가능한 OCR'),
+		title: t('OCR and structured output', 'OCR과 구조화 출력'),
 		body: t(
-			'Scanned input becomes a PDF with a searchable text layer.',
-			'스캔한 입력을 텍스트 레이어가 있는 PDF로 바꿉니다.',
+			'PP-OCRv5 mobile ONNX models and Tesseract cover 36 languages with automatic script detection. Export searchable PDFs, hOCR, ALTO, or structured OCR JSON.',
+			'PP-OCRv5 모바일 ONNX 모델과 Tesseract로 36개 언어와 자동 문자 감지를 지원합니다. 검색 가능한 PDF, hOCR, ALTO, 구조화 JSON으로 내보냅니다.',
 		),
 		href: `${prefix}getting-started/api/`,
 	},
 	{
-		title: t('PDF/A output', 'PDF/A 출력'),
+		title: t('Validated PDF/A output', '검증된 PDF/A 출력'),
 		body: t(
-			'Every PDF/A result is validated with veraPDF against the requested level.',
-			'모든 PDF/A 결과를 요청한 수준에 맞춰 veraPDF로 검증합니다.',
+			'Every PDF/A-1b, PDF/A-2b, and PDF/A-3b result passes veraPDF validation against the requested level before delivery.',
+			'모든 PDF/A-1b, PDF/A-2b, PDF/A-3b 결과는 전달 전에 요청한 수준에 맞춰 veraPDF로 검증합니다.',
 		),
 		href: `${prefix}getting-started/api/`,
 	},
 	{
-		title: t('Synchronous and queued conversion', '동기 변환과 큐 변환'),
+		title: t('Utility tools and website capture', '유틸리티 도구와 웹페이지 캡처'),
 		body: t(
-			'POST /api/v1/convert answers in the request. POST /api/v1/jobs queues single conversions, tasks pipelines, and graph DAGs on a Redis-backed queue with retries, progress, and HMAC-SHA256 signed webhooks.',
-			'POST /api/v1/convert는 요청 안에서 바로 응답합니다. POST /api/v1/jobs는 단일 변환, tasks 파이프라인, graph DAG를 Redis 기반 큐에 넣습니다. 재시도, 진행률, HMAC-SHA256 서명 웹훅을 지원합니다.',
+			'Use 26 web tool endpoints for PDF, image, audio, video, and archive editing. Capture public web pages to PDF, PNG, or JPEG inside a relay-only network sandbox.',
+			'PDF, 이미지, 오디오, 동영상, 압축 파일 편집용 웹 도구 엔드포인트 26개를 제공합니다. 공개 웹페이지는 릴레이 전용 네트워크 샌드박스에서 PDF, PNG, JPEG로 캡처합니다.',
 		),
 		href: `${prefix}getting-started/api/`,
 	},
 	{
-		title: t('Large uploads', '큰 파일 업로드'),
+		title: t('Queued DAGs and Job Builder', 'DAG 큐와 Job Builder'),
 		body: t(
-			'tus 1.0.0 resumable uploads and presigned direct multipart uploads, with S3, OCI, or local storage behind them.',
-			'tus 1.0.0 이어올리기와 사전 서명 직접 멀티파트 업로드를 지원합니다. 저장소는 S3, OCI, 로컬 디스크 중에서 고릅니다.',
+			'Run multi-step tasks pipelines and graph DAGs with ignore_error, per-node cancel and retry, and pub/sub wait polling. Compose workflows visually in /job-builder.',
+			'ignore_error, 노드별 취소·재시도, pub/sub 완료 대기를 지원하는 다단계 tasks 파이프라인과 graph DAG를 실행합니다. /job-builder에서 워크플로를 시각적으로 구성하세요.',
 		),
 		href: `${prefix}getting-started/api/`,
 	},
 	{
-		title: t('Fails closed', '잘못된 입력은 거부'),
+		title: t('SDKs, CLI, and MCP server', 'SDK, CLI 및 MCP 서버'),
 		body: t(
-			'Zero-byte files, spoofed magic bytes, corrupt headers, and unsupported pairs are refused with HTTP 400 or 422. There is no silent fallback.',
+			'Integrate with 7 official language SDKs, zero-dependency filefairy-cli, and the filefairy-mcp server over stdio or Streamable HTTP. Standalone npm packages expose archive, signature, and subtitle codecs.',
+			'공식 언어 SDK 7종, 무의존 filefairy-cli, stdio 및 Streamable HTTP를 지원하는 filefairy-mcp 서버로 바로 연동하세요. 압축·시그니처·자막 코덱은 독립 npm 패키지로도 제공합니다.',
+		),
+		href: `${prefix}getting-started/sdks-and-mcp/`,
+	},
+	{
+		title: t('Large uploads and BYOS', '대용량 업로드와 BYOS'),
+		body: t(
+			'Upload large files via tus 1.0.0 resumable sessions or presigned direct multipart transfers. Store objects on local disk, S3, OCI, or Bring Your Own Storage credentials.',
+			'큰 파일은 tus 1.0.0 이어올리기나 사전 서명 직접 멀티파트 업로드로 전송합니다. 로컬 디스크, S3, OCI 또는 사용자 직접 연결 스토리지(BYOS)를 지원합니다.',
+		),
+		href: `${prefix}getting-started/api/`,
+	},
+	{
+		title: t('Fail-closed validation', '잘못된 입력 거부'),
+		body: t(
+			'Zero-byte files, spoofed magic bytes, corrupt headers, and unsupported pairs fail with HTTP 400 or 422. The service never falls back silently.',
 			'0바이트 파일, 위조된 매직 바이트, 손상된 헤더, 지원하지 않는 변환 쌍은 HTTP 400 또는 422로 거부합니다. 조용한 대체 처리는 없습니다.',
 		),
 		href: `${prefix}project/security/`,
 	},
 	{
-		title: t('Scheduled deletion', '정해진 시점에 삭제'),
+		title: t('Scheduled deletion', '예약 삭제'),
 		body: t(
-			'A result is deleted 10 minutes after its first complete download or 1 hour after conversion. An upload is deleted 10 minutes after the last job that reads it.',
-			'변환 결과는 처음 끝까지 내려받은 뒤 10분 또는 변환 1시간 뒤에 삭제합니다. 업로드는 그 파일을 읽는 마지막 작업이 끝나고 10분 뒤에 삭제합니다.',
+			'Results are deleted 10 minutes after first complete download or 1 hour after conversion. Uploads are deleted 10 minutes after the last job that reads them ends.',
+			'변환 결과는 첫 완료 다운로드 10분 뒤 또는 변환 1시간 뒤에 삭제합니다. 업로드는 그 파일을 읽는 마지막 작업이 끝난 지 10분 뒤에 삭제합니다.',
 		),
 		href: `${prefix}project/security/`,
 	},
 	{
-		title: t('Localized UI and pair pages', '다국어 화면과 포맷 쌍 페이지'),
+		title: t('Account security and scopes', '계정 보안과 세부 스코프'),
 		body: t(
-			'Pages such as /pdf-to-docx, /png-to-webp, and /mp4-to-mp3, and API reference pages generated from the OpenAPI 3.1 document.',
-			'/pdf-to-docx, /png-to-webp, /mp4-to-mp3 같은 페이지와 OpenAPI 3.1 문서에서 만든 API 문서 페이지를 제공합니다.',
+			'Protect accounts with TOTP 2FA and least-privilege v2 API key scopes. Verify HMAC-SHA256 webhook deliveries and replay failures from the dead-letter queue.',
+			'TOTP 2단계 인증과 최소 권한 v2 API 키 스코프로 계정을 보호합니다. HMAC-SHA256 웹훅 서명 검증과 실패 전송 재처리용 DLQ를 지원합니다.',
 		),
-		href: SERVICE_URL,
+		href: `${prefix}project/security/`,
+	},
+	{
+		title: t('Multilingual web app', '다국어 웹 앱'),
+		body: t(
+			'Browse the web app in five locales (English, Korean, Spanish, German, and French). Includes format pair pages, a live /status page, and OpenAPI 3.1 docs.',
+			'웹 앱은 한국어, 영어, 스페인어, 독일어, 프랑스어 5개 언어를 지원합니다. 포맷 쌍 페이지, 실시간 /status 페이지, OpenAPI 3.1 문서를 함께 제공합니다.',
+		),
+		href: liveServiceUrl,
 	},
 ];
 
@@ -218,6 +248,7 @@ const docsMap = [
 		label: t('Getting Started', '시작하기'),
 		links: [
 			{ label: 'API', href: `${prefix}getting-started/api/` },
+			{ label: t('SDKs, CLI & MCP', 'SDK, CLI 및 MCP'), href: `${prefix}getting-started/sdks-and-mcp/` },
 			{ label: t('Self-hosting', '직접 운영하기'), href: `${prefix}getting-started/self-hosting/` },
 		],
 	},
@@ -233,8 +264,8 @@ const docsMap = [
 		links: [
 			{ label: t('Security and Privacy', '보안과 개인정보'), href: `${prefix}project/security/` },
 			{ label: t('License', '라이선스'), href: `${prefix}project/license/` },
-			{ label: t('Live service', '서비스 바로가기'), href: SERVICE_URL },
-			{ label: t('API reference', 'API 문서'), href: API_DOCS_URL },
+			{ label: t('Live service', '서비스 바로가기'), href: liveServiceUrl },
+			{ label: t('API reference', 'API 문서'), href: liveApiDocsUrl },
 			{ label: 'GitHub', href: GITHUB_URL },
 		],
 	},
@@ -250,15 +281,15 @@ const docsMap = [
 		<div class="lp-hero-copy">
 			<h1 id="_top">{t('The open-source file conversion service', '오픈소스 파일 변환 서비스')}</h1>
 			<p class="lp-sub">{t(
-				`With a web app and an HTTP API. FileFairy converts files across ${formats} file formats and ${pairs} conversion pairs in ${categoryCount} categories.`,
-				`웹 앱과 HTTP API를 함께 제공합니다. ${categoryCount}개 카테고리, ${formats}개 포맷, ${pairs}개 변환 쌍을 지원합니다.`,
+				`FileFairy pairs a web app with an HTTP API, official SDKs, and an MCP server. Convert across ${formats} file formats and ${pairs} pairs in ${categoryCount} categories.`,
+				`웹 앱, HTTP API, 공식 SDK, MCP 서버를 함께 제공합니다. ${categoryCount}개 카테고리, ${formats}개 포맷, ${pairs}개 변환 쌍을 지원합니다.`,
 			)}</p>
 			<div class="lp-cta">
-				<a class="lp-btn-primary" href={SERVICE_URL}>
+				<a class="lp-btn-primary" href={liveServiceUrl}>
 					<span>{t('Live service', '서비스 바로가기')}</span>
 					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				</a>
-				<a class="lp-btn-ghost" href={API_DOCS_URL}>{t('API reference', 'API 문서')}</a>
+				<a class="lp-btn-ghost" href={liveApiDocsUrl}>{t('API reference', 'API 문서')}</a>
 			</div>
 			<ul class="lp-chips" aria-label={t('At a glance', '한눈에 보기')}>
 				<li>{t(`${formats} formats`, `포맷 ${formats}개`)}</li>
@@ -273,6 +304,21 @@ const docsMap = [
 		<div class="lp-window lp-demo-frame" style={`--poster-light:url(${media}demo-poster-light.webp);--poster-dark:url(${media}demo-poster-dark.webp)`}>
 			<video class="lp-demo" autoplay muted loop playsinline preload="metadata" width="1280" height="728" aria-label={demoLabel}
 				data-src={media} data-light="demo-light" data-dark="demo-dark"></video>
+			<button
+				type="button"
+				class="lp-demo-toggle"
+				aria-pressed="false"
+				aria-label={demoPauseAria}
+				data-label-pause={demoPauseText}
+				data-label-play={demoPlayText}
+				data-aria-pause={demoPauseAria}
+				data-aria-play={demoPlayAria}
+				hidden
+			>
+				<svg class="lp-demo-ico lp-demo-ico-pause" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="3" y="2.5" width="3.5" height="11" rx="1" /><rect x="9.5" y="2.5" width="3.5" height="11" rx="1" /></svg>
+				<svg class="lp-demo-ico lp-demo-ico-play" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M4 2.75a.75.75 0 0 1 1.13-.65l8.5 5.25a.75.75 0 0 1 0 1.3l-8.5 5.25A.75.75 0 0 1 4 13.25V2.75Z" /></svg>
+				<span class="lp-demo-toggle-label">{demoPauseText}</span>
+			</button>
 		</div>
 	</section>
 
@@ -334,7 +380,8 @@ const docsMap = [
 		</div>
 		<div class="lp-quick-links">
 			<a class="lp-inline-link" href={`${prefix}getting-started/api/`}>{t('API guide', 'API 안내')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
-			<a class="lp-inline-link" href={API_DOCS_URL}>{t('API reference', 'API 문서')} <span class="lp-link-arrow" aria-hidden="true">↗</span></a>
+			<a class="lp-inline-link" href={`${prefix}getting-started/sdks-and-mcp/`}>{t('SDKs, CLI & MCP', 'SDK, CLI 및 MCP')} <span class="lp-link-arrow" aria-hidden="true">→</span></a>
+			<a class="lp-inline-link" href={liveApiDocsUrl}>{t('API reference', 'API 문서')} <span class="lp-link-arrow" aria-hidden="true">↗</span></a>
 		</div>
 	</section>
 
@@ -393,12 +440,27 @@ const docsMap = [
 </div>
 
 <script>
-	// Demo video: pick the light or dark recording from the site theme and follow later
-	// theme changes. With `prefers-reduced-motion` no source is attached, so the CSS
-	// poster stays and nothing plays.
+	// Demo video: pick the light or dark recording from the site theme, follow theme
+	// changes, and expose a WCAG 2.2.2 Pause/Play toggle. Under `prefers-reduced-motion`
+	// no video source is attached so the static CSS poster stays and the toggle stays hidden.
 	const demo = document.querySelector<HTMLVideoElement>('.lp-demo');
-	if (demo && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+	const demoToggle = document.querySelector<HTMLButtonElement>('.lp-demo-toggle');
+	const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+	if (demo && !reduceMotion.matches) {
 		let current = '';
+		let userPaused = false;
+		const syncToggle = (paused: boolean) => {
+			if (!demoToggle) return;
+			demoToggle.setAttribute('aria-pressed', paused ? 'true' : 'false');
+			demoToggle.setAttribute(
+				'aria-label',
+				paused ? (demoToggle.dataset.ariaPlay ?? 'Play demo video') : (demoToggle.dataset.ariaPause ?? 'Pause demo video'),
+			);
+			const label = demoToggle.querySelector<HTMLElement>('.lp-demo-toggle-label');
+			if (label) {
+				label.textContent = paused ? (demoToggle.dataset.labelPlay ?? 'Play') : (demoToggle.dataset.labelPause ?? 'Pause');
+			}
+		};
 		const attach = () => {
 			const variant = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 			if (variant === current) return;
@@ -409,8 +471,37 @@ const docsMap = [
 				Object.assign(document.createElement('source'), { src: `${stem}.mp4`, type: 'video/mp4' }),
 			);
 			demo.load();
-			void demo.play().catch(() => {});
+			if (!userPaused) {
+				void demo.play().catch(() => {
+					syncToggle(true);
+				});
+			}
 		};
+		if (demoToggle) {
+			demoToggle.hidden = false;
+			demoToggle.addEventListener('click', () => {
+				if (demo.paused) {
+					userPaused = false;
+					syncToggle(false);
+					void demo.play().catch(() => {
+						userPaused = true;
+						syncToggle(true);
+					});
+				} else {
+					userPaused = true;
+					demo.pause();
+					syncToggle(true);
+				}
+			});
+			demo.addEventListener('pause', () => syncToggle(true));
+			demo.addEventListener('play', () => syncToggle(false));
+		}
+		reduceMotion.addEventListener('change', (event) => {
+			if (!event.matches) return;
+			userPaused = true;
+			demo.pause();
+			if (demoToggle) demoToggle.hidden = true;
+		});
 		attach();
 		new MutationObserver(attach).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 	}

@@ -99,9 +99,23 @@ function hasClass(node, target) {
   return false;
 }
 
+/** @param {any} file */
+function isKoreanFile(file) {
+  const candidates = [file?.path, ...(Array.isArray(file?.history) ? file.history : [])];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string" || !candidate) continue;
+    const normalized = candidate.replaceAll("\\", "/");
+    if (normalized.includes("/src/content/docs/ko/") || /^ko\//.test(normalized)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export default function rehypeTableWrap() {
-  /** @param {any} tree */
-  return (tree) => {
+  /** @param {any} tree @param {any} file */
+  return (tree, file) => {
+    const fallbackTableLabel = isKoreanFile(file) ? "데이터 표" : "Data table";
     /** @type {{ id: string; text: string }} */
     let lastHeading = { id: "", text: "" };
     /** @type {{ parent: any; index: number }[]} */
@@ -142,7 +156,7 @@ export default function rehypeTableWrap() {
         } else if (lastHeading.text) {
           wrapProps.ariaLabel = lastHeading.text;
         } else {
-          wrapProps.ariaLabel = "Data table";
+          wrapProps.ariaLabel = fallbackTableLabel;
         }
         if (colCount > 0) {
           wrapProps["data-cols"] = String(colCount);

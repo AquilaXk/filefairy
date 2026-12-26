@@ -131,6 +131,20 @@
 }
 html:lang(ko) .fm-title { word-break: keep-all; }
 
+@media (max-width: 48rem) {
+  .fm-input {
+    min-height: 44px;
+    height: auto;
+  }
+  .fm-toggle,
+  .fm-clear {
+    min-width: 44px;
+    min-height: 44px;
+    height: auto;
+    padding-inline: 0.75rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fm-input, .fm-toggle, .fm-clear { transition: none; }
 }

@@ -1,9 +1,9 @@
 ---
 title: 직접 운영하기
-description: Docker Compose로 FileFairy를 로컬에서 실행하고, 프로덕션 스택과 프로덕션에서 특히 중요한 설정을 확인합니다.
+description: Docker Compose로 FileFairy를 로컬에서 실행하고, 프로덕션 스택과 보안·Redis·샌드박스 설정을 확인합니다.
 ---
 
-필요한 것은 Node.js 24 이상, npm 10 이상, 워커를 띄울 Docker(Compose 포함)입니다.
+Node.js 24 이상, npm 10 이상, 워커 실행용 Docker(Compose 포함)가 필요합니다.
 
 ## 빠른 시작
 
@@ -15,25 +15,37 @@ docker compose up -d   # Redis와 워커 1개, 로컬 스토리지, 클라우드
 npm run dev            # 웹 앱: http://localhost:3000
 ```
 
-`docker compose up`은 Redis와 모든 큐를 처리하는 워커를 띄웁니다. 리소스 등급별 워커를 따로 쓰려면 `docker compose --profile split up -d --scale worker=0`을 실행합니다. 프로덕션 빌드는 `npm run build`와 `npm start`로 만듭니다.
+`docker compose up`은 Redis와 모든 큐를 처리하는 워커 1개를 띄웁니다. 리소스 등급별 워커를 분리하려면 `docker compose --profile split up -d --scale worker=0`을 실행하세요. 프로덕션 환경에서는 `npm run build`로 빌드하고 `npm start`로 실행합니다.
 
-프로덕션 스택(웹, 워커, Redis, 리소스 한도)은 `docker-compose.prod.yml`입니다. 자세한 내용은 [docs/deploy-oci.md](https://github.com/AquilaXk/filefairy/blob/main/docs/deploy-oci.md)를 참고하십시오.
+프로덕션 스택(웹, 워커, Redis, 리소스 한도)은 `docker-compose.prod.yml`에 있습니다. 자세한 배포 절차는 [docs/deploy-oci.md](https://github.com/AquilaXk/filefairy/blob/main/docs/deploy-oci.md)를 참고하세요.
 
 ## 설정
 
-서버와 워커는 시작할 때 환경 변수 전체를 검증하며, 형식이 잘못된 값이 있으면 실행하지 않습니다. 변수 전체는 [docs/configuration.md](https://github.com/AquilaXk/filefairy/blob/main/docs/configuration.md)에 있고, 시작용 파일은 [docs/configuration.example.env](https://github.com/AquilaXk/filefairy/blob/main/docs/configuration.example.env)입니다.
+웹 서버와 워커는 시작할 때 환경 변수 전체를 검증하며, 형식이 잘못된 값이 하나라도 있으면 실행을 중단합니다. 전체 변수 목록은 [docs/configuration.md](https://github.com/AquilaXk/filefairy/blob/main/docs/configuration.md)에 있고, 기본 템플릿은 [docs/configuration.example.env](https://github.com/AquilaXk/filefairy/blob/main/docs/configuration.example.env)입니다.
 
-### 프로덕션에서 특히 중요한 설정
+### 시크릿과 키 교체
 
-- `KEY_HASH_PEPPER`: API 키 해시를 일반 SHA-256 대신 HMAC-SHA256으로 저장하는 서버 측 비밀 값입니다. 32바이트 이상의 무작위 값을 쓰십시오. 무중단으로 교체하려면 새 값을 설정하고 이전 값을 `KEY_HASH_PEPPER_PREVIOUS`에 넣습니다. 이전 값에만 맞는 키는 첫 인증 때 검증한 뒤 새 값으로 다시 해시합니다. `KEY_HASH_PEPPER_PREVIOUS` 없이 교체하면 기존 키가 무효가 됩니다.
-- `JOB_SECRET_KEK`: 큐에 저장되는 작업 데이터의 서명 URL과 요청 헤더를 봉인하는 전용 비밀 값입니다(AES-256-GCM, 작업 ID에 결합). 프로덕션에서는 웹 앱과 모든 워커에 필요합니다. `openssl rand -hex 32` 같은 값을 쓰고, JWT·보관소·암호화 비밀 값은 재사용하지 마십시오. 이 값이 없으면 `docker-compose.prod.yml`은 워커를 시작하지 않습니다. 프로덕션이 아니면 개발용 키를 씁니다.
-- `JOB_SECRET_KEK_PREVIOUS`: 선택 사항입니다. 교체할 때 이전 `JOB_SECRET_KEK` 값을 넣으면 교체 전에 큐에 들어간 작업을 계속 열 수 있습니다. 그 작업이 끝나면 지웁니다. 설정하지 않은 키로 봉인된 작업은 알 수 없는 키 오류로 실패합니다.
-- `EASYCONVERT_MAX_INPUT_PIXELS`: 정지 이미지(또는 문서 안의 이미지)가 선언할 수 있는 최대 픽셀 수입니다. 이보다 큰 이미지는 픽셀을 디코딩하기 전에 컨테이너 헤더만 읽고 HTTP 413으로 거부합니다. 기본값은 100000000(100메가픽셀)이며 십진수만 허용합니다. 268402689(16383 x 16383)보다 크게 지정하면 이 값으로 낮춥니다. 잘못된 값은 로그에 한 번 남기고 무시합니다. 프로세스 안에서 픽셀 단위로 처리하는 경로(Oklab·Riemersma 팔레트 양자화, 카메라 RAW 센서, Ultra HDR)에는 더 엄격한 내장 한도가 있습니다.
-- `TRUSTED_PROXIES`: 클라이언트 IP 신뢰 모드입니다. `NODE_ENV=production`에서는 반드시 설정해야 합니다. 서버 앞 프록시 홉의 CIDR 목록을 넣으며, 서버가 직접 노출되면 `none`을 넣습니다(이때는 모든 클라이언트가 속도 제한 버킷 하나를 공유합니다). 설정하지 않으면 엣지가 API 요청에 503을 돌려줍니다.
-- `TRUSTED_CDN`: 검증된 Cloudflare 엣지 홉의 `CF-Connecting-IP`를 신뢰하려면 `cloudflare`로 설정합니다.
-- `TRUSTED_PROXY_HEADER`: 프록시가 관리하는 전달 헤더 하나입니다. `x-forwarded-for`(기본값) 또는 `forwarded`입니다.
+- `KEY_HASH_PEPPER`: API 키 해시를 일반 SHA-256 대신 HMAC-SHA256으로 저장하는 서버 측 비밀 값입니다. 32바이트 이상의 무작위 값을 사용하세요. 무중단으로 교체하려면 새 값을 넣고 이전 값을 `KEY_HASH_PEPPER_PREVIOUS`에 둡니다. 이전 값과 일치하는 키는 첫 인증 시 새 값으로 다시 해시합니다. `KEY_HASH_PEPPER_PREVIOUS` 없이 교체하면 기존 키가 모두 만료됩니다.
+- `JOB_SECRET_KEK`: 큐에 저장되는 작업 데이터의 서명 URL과 요청 헤더를 작업 ID에 결합해 AES-256-GCM으로 봉인하는 전용 키입니다. 프로덕션에서는 웹 앱과 모든 워커에 필수입니다. `openssl rand -hex 32` 등으로 새 값을 만들고 JWT·보관소·암호화 시크릿과 재사용하지 마세요. 값이 없으면 `docker-compose.prod.yml`이 워커를 시작하지 않습니다.
+- `JOB_SECRET_KEK_PREVIOUS`: 키 교체 중 이전 키로 봉인된 대기 작업을 완료할 때 쓰는 선택 키입니다. 기존 작업이 모두 끝나면 제거하세요.
 
-[docs/client-ip-trust.md](https://github.com/AquilaXk/filefairy/blob/main/docs/client-ip-trust.md)도 함께 참고하십시오.
+### Redis 분리와 로깅
+
+- `REDIS_STATE_URL`: 영구 제어 평면 상태(계정, 구독, API 키, 크레딧, 자격 증명 보관소, 웹훅, 프리셋, 서명 URL, 감시 소스, 보존 원장) 전용 Redis URL(`redis://` 또는 `rediss://`)입니다. 비워 두면 `REDIS_URL`을 사용합니다.
+- `REDIS_QUEUE_URL`: 휘발성 작업 큐, DAG 스케줄러, 멱등성 잠금, tus 업로드 스테이징 전용 Redis URL(`redis://` 또는 `rediss://`)입니다. 비워 두면 `REDIS_URL`을 사용합니다.
+- `LOG_LEVEL`: 구조화 JSON 서버 로거의 최소 출력 수준입니다(`debug`, `info`, `warn`, `error`, `silent`, 기본값 `info`). `debug`와 `info`는 stdout으로, `warn`과 `error`는 stderr로 출력합니다.
+
+### 샌드박스, 한도, 프록시 신뢰
+
+- `STRICT_SANDBOX`: `true`로 설정하면 사용자·PID·네트워크 네임스페이스와 `pid-init` Landlock 파일·`/proc` 격리 없이 네이티브 CLI 도구를 실행하지 않습니다. 호스트가 격리를 적용할 수 없으면 HTTP `503`으로 실패 차단합니다.
+- `PID_INIT_PATH`: 각 네이티브 도구를 별도 PID 네임스페이스와 Linux Landlock 규칙 안에서 실행하는 `pid-init`(`native/pid-init`) 실행 파일 경로입니다. 비워 두면 표준 경로에서 탐색합니다.
+- `CAPTURE_WEBSITE_ENABLED`: `capture.website` 기능 활성화 여부입니다(기본값 `true`). 웹페이지 캡처를 끄려면 웹 앱과 워커 모두에 `false`를 설정하세요(요청 시 `422 capture_unavailable`).
+- `DEPLOYMENT_REGION`: 배포 리전 식별자입니다(예: `us-east-1`, `eu-frankfurt-1`). `X-FileFairy-Region` 헤더와 `/api/health`에 노출하며, 호출자가 다른 리전을 지정하면 실패 차단으로 거부합니다.
+- `EASYCONVERT_MAX_INPUT_PIXELS`: 정지 이미지(또는 문서 안 이미지)가 선언할 수 있는 최대 픽셀 수입니다. 초과 이미지는 디코딩 전에 헤더만 읽고 HTTP `413`으로 거부합니다. 기본값은 `100000000`(100메가픽셀, 십진 정수)이며 `268402689`(`16383 x 16383`)보다 큰 값은 이 상한으로 낮춥니다. 형식이 잘못된 값은 시작 시 스키마 검증에서 `ConfigurationError`로 실행을 거부합니다.
+- `TRUSTED_PROXIES` 또는 `TRUSTED_CDN`: 프로덕션에서는 둘 중 하나 이상을 반드시 설정해야 하며, 둘 다 비어 있으면 엣지 미들웨어가 API 요청에 `503`을 돌려줍니다. `TRUSTED_PROXIES`에는 리버스 프록시 CIDR 목록(직접 노출 시 `none`)을 넣고, 검증된 Cloudflare 엣지의 `CF-Connecting-IP`를 신뢰하려면 `TRUSTED_CDN=cloudflare`를 설정하세요.
+- `TRUSTED_PROXY_HEADER`: 프록시가 유지하는 단일 전달 헤더입니다(`x-forwarded-for` 기본값 또는 `forwarded`).
+
+프록시 설정 예시는 [docs/client-ip-trust.md](https://github.com/AquilaXk/filefairy/blob/main/docs/client-ip-trust.md)를 참고하세요.
 
 ## 저장소의 관련 문서
 
