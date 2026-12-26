@@ -156,6 +156,8 @@ export const DAMAGED_PROBE_SAMPLES: ReadonlyMap<string, string> = new Map([
   ['fate-1242-small.mkv', '100 KB fragment of a 22 min film whose header states 1331 s while only a fragment exists'],
   ['tika-testmkv.mkv', 'one-second clip whose 1.09 s of audio sits in a 1.17 s container; the audio-target probe uses tests/fixtures/golden/media/golden-clip.mkv'],
   ['fate-embedded-small.mp3', '0.54 s MP3 with an embedded cover picture; the duration gate uses the longer wc-chest-in-chak-language.mp3'],
+  ['tika-testvorbis.ogg', '21.8 ms Vorbis metadata clip shorter than one MP3 frame (duration-ratio 0.6522); the probe uses wc-en-au-reach-around.ogg'],
+  ['tika-testvorbis_coverart.ogg', '21.8 ms Vorbis cover-art metadata clip shorter than one MP3 frame (duration-ratio 0.6522); the probe uses wc-en-au-reach-around.ogg'],
 ]);
 
 export function corpusCandidates(manifest: CorpusManifest, excludeIds?: ReadonlySet<string>): SampleCandidate[] {

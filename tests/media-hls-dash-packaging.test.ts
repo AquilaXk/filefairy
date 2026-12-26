@@ -86,6 +86,27 @@ describe('WP-44c: Media HLS/DASH Adaptive Bitrate Packaging Engine (media.packag
       }
     });
 
+    it('sets preset veryfast on libx264 and libx265 ABR rungs without adding preset to vp9', async () => {
+      const h264Args = await buildHlsDashArguments(openMediaInput('/nonexistent/in.mp4', 'mp4'), '/tmp/out', {
+        format: 'hls',
+        videoCodec: 'h264',
+      }, null, SOURCE_1080P_30FPS);
+      expect(h264Args[h264Args.indexOf('-preset:v:0') + 1]).toBe('veryfast');
+      expect(h264Args[h264Args.indexOf('-preset:v:1') + 1]).toBe('veryfast');
+
+      const hevcArgs = await buildHlsDashArguments(openMediaInput('/nonexistent/in.mp4', 'mp4'), '/tmp/out', {
+        format: 'hls',
+        videoCodec: 'hevc',
+      }, null, SOURCE_1080P_30FPS);
+      expect(hevcArgs[hevcArgs.indexOf('-preset:v:0') + 1]).toBe('veryfast');
+
+      const vp9Args = await buildHlsDashArguments(openMediaInput('/nonexistent/in.mp4', 'mp4'), '/tmp/out', {
+        format: 'dash',
+        videoCodec: 'vp9',
+      }, null, SOURCE_1080P_30FPS);
+      expect(vp9Args.some((arg) => arg.startsWith('-preset'))).toBe(false);
+    });
+
     it('rejects empty ladder array', async () => {
       await expect(async () => {
         await buildHlsDashArguments(openMediaInput('/nonexistent/in.mp4', 'mp4'), '/tmp/out', {

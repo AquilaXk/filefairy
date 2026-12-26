@@ -271,6 +271,8 @@ describe('the choice of sample', () => {
       'fate-1242-small.mkv',
       'tika-testmkv.mkv',
       'fate-embedded-small.mp3',
+      'tika-testvorbis.ogg',
+      'tika-testvorbis_coverart.ogg',
     ]) expect(DAMAGED_PROBE_SAMPLES.has(id), id).toBe(true);
     expect(index.get('rmvb')?.[0]?.id).toBe('tests/fixtures/golden/media/golden-clip.rmvb');
     expect(index.get('flv')?.some((entry) => entry.id === 'tests/fixtures/golden/media/golden-clip.flv')).toBe(true);
@@ -279,6 +281,7 @@ describe('the choice of sample', () => {
     expect(index.get('mpg')?.some((entry) => entry.id === 'fate-t.mpg')).toBe(true);
     expect(index.get('m4a')?.[0]?.id).toBe('fate-102400samples_qt-lc-aac.m4a');
     expect(index.get('mp3')?.[0]?.id).toBe('wc-chest-in-chak-language.mp3');
+    expect(index.get('ogg')?.[0]?.id).toBe('wc-en-au-reach-around.ogg');
     expect(index.get('webm')?.some((entry) => entry.id === 'wc-urmia_lake_drought.webm')).toBe(true);
     expect(index.get('vob')?.some((entry) => entry.id === 'ffs-title01-angle1.vob')).toBe(true);
   });
