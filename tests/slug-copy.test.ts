@@ -46,7 +46,7 @@ describe('the intro of a converter page', () => {
     ['mp4-to-mp3', 'en', 'Extract the sound of MP4 files as MP3 files online. Other targets include WEBM, MKV, AVI, and MOV. Options include bitrate, sample rate, and audio channels.'],
     ['docx-to-pdf', 'en', 'Convert DOCX files to PDF online. Other targets include HTML, TXT, MD, EPUB, and ODT.'],
     ['pdf-to-docx', 'en', 'Convert PDF files to DOCX online. Other targets include HTML, MD, RTF, TXT, and EPUB.'],
-    ['csv-to-xlsx', 'en', 'Convert CSV files to XLSX online. Other targets include JSON, TSV, PARQUET, HTML, and YAML.'],
+    ['csv-to-xlsx', 'en', 'Convert CSV files to XLSX online. Other targets include JSON, NDJSON, TSV, PARQUET, and HTML.'],
     ['jpeg-to-png', 'en', 'Convert JPEG files to PNG online. Other targets include WEBP, AVIF, TIFF, GIF, and BMP. Options include image size, quality, and metadata removal.'],
     ['video-converter', 'en', 'Convert videos online. Targets include WEBM, MKV, AVI, MOV, and MP3.'],
     ['video-converter', 'ko', '동영상 파일을 온라인에서 변환합니다. WEBM, MKV, AVI, MOV, MP3 등으로 바꿀 수 있습니다.'],

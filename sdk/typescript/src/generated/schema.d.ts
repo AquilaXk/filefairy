@@ -3666,6 +3666,8 @@ export interface operations {
             /** @description Successful conversion returning file metadata or raw binary stream. */
             200: {
                 headers: {
+                    /** @description Non-negative integer duration of the synchronous conversion in milliseconds. */
+                    "X-Conversion-Time-Ms"?: number;
                     /** @description Number of frames or pages the source image holds. Sent only when the source has more than one. A still output of an animated source uses frame 1 unless `page` selects another; a multi-page source converted to a still target is packaged as a ZIP with one image per page. */
                     "X-Source-Frames"?: number;
                     /** @description 1-based frame or page a single-image output was taken from. Sent only when one frame was chosen. */

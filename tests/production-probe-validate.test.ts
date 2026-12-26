@@ -59,11 +59,16 @@ describe.skipIf(noTools)('scoreOutput', () => {
     const sharp = (await import('sharp')).default;
     const png1x1 = fs.readFileSync(path.resolve(__dirname, '..', 'bench', 'corpus', 'diversity', 'image', 'png-boundary-1x1.png'));
     const bmp1x1Path = path.join(dir, 'micro-1x1.bmp');
+    const blackPng1x1Path = path.join(dir, 'micro-1x1-black.png');
     const blackBmp1x1Path = path.join(dir, 'micro-1x1-black.bmp');
     const src1x1Path = path.join(dir, 'micro-1x1.png');
     fs.writeFileSync(src1x1Path, png1x1);
+    fs.writeFileSync(
+      blackPng1x1Path,
+      await sharp({ create: { width: 1, height: 1, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer()
+    );
     ffmpeg('-i', src1x1Path, bmp1x1Path);
-    ffmpeg('-f', 'lavfi', '-i', 'color=c=black:s=1x1:d=0.04', '-frames:v', '1', blackBmp1x1Path);
+    ffmpeg('-i', blackPng1x1Path, blackBmp1x1Path);
 
     const baseFacts = {
       source: 'png',
