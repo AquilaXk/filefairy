@@ -306,5 +306,78 @@ describe('Registry stats, CATEGORIES, and README drift guard (#467)', () => {
       expect(srcPaths.filter((relPath) => !fs.existsSync(path.join(ROOT_DIR, relPath))), name).toEqual([]);
     }
   });
+
+  it('keeps README.md, README.ko.md, and sdk/README.md aligned with public workspace packages, SDKs, CLI, and TypeScript Node runtime', () => {
+    const packagesDir = path.join(ROOT_DIR, 'packages');
+    const publicPackageNames = fs
+      .readdirSync(packagesDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name !== 'internal')
+      .map((entry) => {
+        const pkgPath = path.join(packagesDir, entry.name, 'package.json');
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { name: string; private?: boolean };
+        return pkg.private ? null : pkg.name;
+      })
+      .filter((name): name is string => Boolean(name))
+      .sort();
+    expect(publicPackageNames).toEqual([
+      'filefairy-archive',
+      'filefairy-format-signatures',
+      'filefairy-mcp',
+      'filefairy-subtitles',
+    ]);
+
+    const sdkDir = path.join(ROOT_DIR, 'sdk');
+    const sdkSubdirs = fs
+      .readdirSync(sdkDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    expect(sdkSubdirs).toEqual(['cli', 'dotnet', 'go', 'java', 'php', 'python', 'ruby', 'typescript']);
+
+    const sdkReadme = fs.readFileSync(path.join(sdkDir, 'README.md'), 'utf8');
+    for (const dirName of sdkSubdirs) {
+      expect(sdkReadme, `sdk/README.md missing sdk/${dirName}`).toContain(`sdk/${dirName}`);
+    }
+
+    const tsSdkPkg = JSON.parse(
+      fs.readFileSync(path.join(sdkDir, 'typescript', 'package.json'), 'utf8')
+    ) as { engines?: { node?: string } };
+    const nodeRange = tsSdkPkg.engines?.node ?? '';
+    const nodeMajorMatch = /^>=(\d+)\./.exec(nodeRange);
+    expect(nodeMajorMatch, `Unexpected sdk/typescript engines.node: ${nodeRange}`).not.toBeNull();
+    const expectedTsNodeRuntime = `Node.js ${nodeMajorMatch![1]}+`;
+    const tsSdkRow = sdkReadme
+      .split('\n')
+      .find((line) => line.includes('`sdk/typescript`'));
+    expect(tsSdkRow, 'sdk/README.md missing sdk/typescript row').toBeDefined();
+    expect(tsSdkRow, 'sdk/README.md TypeScript runtime drift').toContain(expectedTsNodeRuntime);
+
+    const requiredSdkTokens = [
+      'TypeScript',
+      'Python',
+      'Go',
+      'PHP',
+      'Java',
+      'Ruby',
+      '.NET',
+      'filefairy-cli',
+    ];
+
+    for (const [name, filePath] of [
+      ['README.md', README_EN_PATH],
+      ['README.ko.md', README_KO_PATH],
+    ] as const) {
+      const text = fs.readFileSync(filePath, 'utf8');
+      for (const pkgName of publicPackageNames) {
+        expect(text, `${name} missing workspace package ${pkgName}`).toContain(pkgName);
+      }
+      for (const token of requiredSdkTokens) {
+        expect(text, `${name} missing SDK/CLI token ${token}`).toContain(token);
+      }
+      for (const dirName of sdkSubdirs) {
+        expect(text, `${name} missing sdk/${dirName}`).toContain(`sdk/${dirName}`);
+      }
+    }
+  });
 });
 

@@ -436,7 +436,7 @@ describe('Official multi-language SDKs (Go, PHP, Java, Ruby, .NET)', () => {
   it('ships valid manifests, READMEs, Apache-2.0 licenses, zero external dependencies, and full method parity across all 5 languages', () => {
     const sdkReadme = fs.readFileSync(path.join(SDK_ROOT, 'README.md'), 'utf8');
     expect(sdkReadme).toContain('sdk/go');
-    expect(sdkReadme).toContain('all 8 SDKs and the CLI');
+    expect(sdkReadme).toContain('all 7 language SDKs and the CLI');
 
     // Go
     const goMod = fs.readFileSync(path.join(SDK_ROOT, 'go', 'go.mod'), 'utf8');

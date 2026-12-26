@@ -20,8 +20,8 @@
 <p align="center">
   <a href="https://aquilaxk.github.io/filefairy/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AquilaXk/filefairy/main/docs-site/public/media/workspace-done-dark.webp">
-      <img src="https://raw.githubusercontent.com/AquilaXk/filefairy/main/docs-site/public/media/workspace-done-light.webp" width="720" alt="FileFairy web app with five finished conversions, each with a Download button">
+      <source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/workspace-done-dark.webp">
+      <img src="docs-site/public/media/workspace-done-light.webp" width="720" alt="FileFairy web app with five finished conversions, each with Show preview and Download buttons">
     </picture>
   </a>
   <br>
@@ -40,19 +40,20 @@ FileFairy converts files across **333 file formats** and **3,152 conversion pair
 
 ## Highlights
 
-- **333 Formats Across 13 Categories** (`3,152` source-to-target pairs), one API. Images (including camera RAW), documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data files, vector graphics, fonts, and CAD and 3D. See the [format matrix](#supported-format-matrix-13-categories).
-- **Sandboxed engines.** LibreOffice, FFmpeg, libvips, Poppler, Tesseract, 7-Zip, Calibre, and veraPDF run as external tools inside a per-job sandbox. Some formats use in-process TypeScript engines: HWP 5.0 (OLE2 CFBF), BZip2, TrueType/OpenType font tables, B-spline and Bézier path flattening, and Oklab and NeuQuant palette quantization.
-- **Searchable OCR.** Scanned input becomes a PDF with a searchable text layer.
-- **PDF/A output.** Every PDF/A result is validated with veraPDF against the requested level.
-- **Synchronous and queued conversion.** `POST /api/v1/convert` answers in the request. `POST /api/v1/jobs` queues single conversions, `tasks` pipelines, and `graph` DAGs on a Redis-backed queue with retries, progress, and HMAC-SHA256 signed webhooks.
-- **Large uploads.** tus 1.0.0 resumable uploads and presigned direct multipart uploads, with S3, OCI, or local storage behind them.
-- **Fails closed.** Zero-byte files, spoofed magic bytes, corrupt headers, and unsupported pairs are refused with HTTP 400 or 422. There is no silent fallback.
-- **Scheduled deletion.** A result is deleted 10 minutes after its first complete download or 1 hour after conversion. An upload is deleted 10 minutes after the last job that reads it (policy decision 125 in [docs/policy-decisions.md](docs/policy-decisions.md)).
-- **Localized UI and pair pages.** Pages such as `/pdf-to-docx`, `/png-to-webp`, and `/mp4-to-mp3`, and API reference pages generated from the OpenAPI 3.1 document.
+- **333 Formats Across 13 Categories** (`3,152` source-to-target pairs), one API. Covers images (including camera RAW), documents, archives, video, audio, subtitles, ebooks, spreadsheets, presentations, data, vector graphics, fonts, and CAD and 3D. See the [format matrix](#supported-format-matrix-13-categories).
+- **Sandboxed engines.** CLI tools (LibreOffice, FFmpeg, Poppler, Tesseract, 7-Zip, Calibre, veraPDF, Pandoc, qpdf, dcraw_emu) run inside per-job Linux namespace and Landlock ABI v4+/v6 child sandboxes. `sharp`/libvips runs in-process or in `sharp-sandbox-helper` on Linux production containers. `cpu-pool` isolates pure-TypeScript binary codecs (HWP 5.0, BZip2, font tables, vector paths, palette quantization).
+- **Multilingual and structured OCR.** PP-OCRv5 mobile ONNX models recognize 36 languages plus `auto` script detection. Produce searchable PDFs, structured `hOCR`, `ALTO`, and `JSON` outputs, or run browser Edge OCR.
+- **PDF/A output.** veraPDF validates every PDF/A result against the requested conformance level.
+- **Synchronous and queued conversion.** `POST /api/v1/convert` answers inline or queues work with `Prefer: respond-async`. `POST /api/v1/jobs` runs single jobs, `tasks` pipelines, and `graph` DAGs on Redis with node controls and HMAC-SHA256 webhooks.
+- **Utility tools and website capture.** Built-in `/api/tools/*` routes edit PDFs, images, audio, video, and archives. `/api/capture/jobs` renders web pages to PDF, PNG, or JPG.
+- **Large uploads.** Supports tus 1.0.0 resumable uploads and presigned direct multipart uploads on S3, OCI, or local storage.
+- **Fail-closed validation.** The server rejects zero-byte files, spoofed magic bytes, corrupt headers, and unsupported pairs with HTTP 400 or 422. No silent fallback exists.
+- **Scheduled deletion.** Results expire 10 minutes after their first complete download or 1 hour after conversion. Uploads expire 10 minutes after the last job reading them finishes (policy decision 125 in the [docs/policy-decisions.md](docs/policy-decisions.md) index).
+- **Localized web app and status page.** Ships 5 UI locales (`en`, `ko`, `es`, `de`, `fr`), pair pages (`/pdf-to-docx`, `/png-to-webp`, `/mp4-to-mp3`), interactive [`/job-builder`](https://convert.aquilaxk.site/job-builder), public [`/status`](https://convert.aquilaxk.site/status), and OpenAPI 3.1 docs.
 
 ## Supported Format Matrix (13 Categories)
 
-FileFairy reads and writes the formats below. The `GET /api/formats` endpoint lists them with the pairs each one supports.
+FileFairy reads and writes the formats below. `GET /api/formats` lists them with the pairs and engines each deployment supports.
 
 <!-- registry-stats:start -->
 | Category | Format Count | Supported Extensions |
@@ -94,9 +95,35 @@ npm run dev            # web app at http://localhost:3000
 
 The production stack (web, worker, Redis, hard limits) is `docker-compose.prod.yml`. See [docs/deploy-oci.md](docs/deploy-oci.md).
 
+## Clients and Packages
+
+### Official SDKs and CLI
+
+Eight clients live in [sdk/](sdk): 7 language SDKs (**TypeScript**, **Python**, **Go**, **PHP**, **Java**, **Ruby**, and **.NET**) plus the zero-dependency CLI (**`filefairy-cli`** in `sdk/cli`). See [sdk/README.md](sdk/README.md) for install commands and runtime versions.
+
+| Client | Directory | Package |
+| :--- | :--- | :--- |
+| TypeScript / JavaScript | `sdk/typescript` | `filefairy-sdk` (npm) |
+| Python | `sdk/python` | `filefairy-sdk` (PyPI) |
+| Go | `sdk/go` | `github.com/AquilaXk/filefairy/sdk/go` |
+| PHP | `sdk/php` | `filefairy/sdk` (Packagist) |
+| Java | `sdk/java` | `io.filefairy:filefairy-sdk` (Maven) |
+| Ruby | `sdk/ruby` | `filefairy-sdk` (RubyGems) |
+| .NET (C#) | `sdk/dotnet` | `FileFairy.Sdk` (NuGet) |
+| CLI | `sdk/cli` | `filefairy-cli` (npm) |
+
+### Standalone Workspace Packages
+
+Four standalone npm packages live in `packages/` (all Apache-2.0, Node.js 20+):
+
+- **`filefairy-mcp`** (`packages/filefairy-mcp`): zero-dependency MCP server supporting stdio JSON-RPC and Streamable HTTP (`POST`/`DELETE` `/mcp`).
+- **`filefairy-archive`** (`packages/filefairy-archive`): fail-closed readers for ACE, ALZ, ARC, Classic HFS, RZIP, and stored RAR 4.x archives.
+- **`filefairy-format-signatures`** (`packages/filefairy-format-signatures`): zero-dependency magic-byte MIME sniffer, OLE2 inspector, and extension-spoof detector.
+- **`filefairy-subtitles`** (`packages/filefairy-subtitles`): zero-dependency subtitle parser and metadata inspector for SRT, WebVTT, ASS, SSA, and MicroDVD.
+
 ## API
 
-The written reference is served at `/api-docs`, starting at [`/api-docs/quickstart`](https://convert.aquilaxk.site/api-docs/quickstart) (topic pages `quickstart`, `convert`, `jobs`, `presets`, `watched-sources`, `storage-credentials`, `signed-urls`, `sandbox`, `webhooks`, `uploads`, `downloads`, `formats`, `ocr-languages`, `archives`, `usage`, `errors`). Build and run named-task workflows interactively at [`/job-builder`](https://convert.aquilaxk.site/job-builder). The OpenAPI 3.1 document is at `GET /api/v1/openapi.json` (alias `GET /api/openapi.json`). TypeScript, Python, and zero-dependency CLI (`sdk/cli`, `filefairy-cli`) clients are in [sdk/](sdk).
+Read the API guide at `/api-docs`, starting with [`/api-docs/quickstart`](https://convert.aquilaxk.site/api-docs/quickstart). Topic pages cover `quickstart`, `convert`, `jobs`, `presets`, `watched-sources`, `storage-credentials`, `signed-urls`, `sandbox`, `webhooks`, `uploads`, `downloads`, `formats`, `ocr-languages`, `archives`, `usage`, and `errors`. Build and run named-task workflows interactively at [`/job-builder`](https://convert.aquilaxk.site/job-builder). Fetch the OpenAPI 3.1 document at `GET /api/v1/openapi.json` (alias `GET /api/openapi.json`).
 
 Convert a file synchronously:
 
@@ -108,7 +135,7 @@ curl -X POST https://convert.aquilaxk.site/api/v1/convert \
   -o response.json
 ```
 
-The key can also be sent in an `x-api-key` header. The response is JSON with `fileId`, `fileName`, `mimeType`, `size`, `downloadUrl`, `expiresAt`, and a `dataUri` for small results. Send `Accept: application/octet-stream` (or `?raw=true`) to receive the converted bytes directly:
+You can also pass the key in an `x-api-key` header. API keys support granular v2 scopes, IP/CIDR allowlists, and expiration dates. The response returns JSON with `fileId`, `fileName`, `mimeType`, `size`, `downloadUrl`, `expiresAt`, and a `dataUri` for small results. Send `Accept: application/octet-stream` (or `?raw=true`) to stream the converted bytes directly:
 
 ```bash
 curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
@@ -116,18 +143,26 @@ curl -X POST "https://convert.aquilaxk.site/api/v1/convert?raw=true" \
   -F "file=@photo.png" -F "targetFormat=webp" -o photo.webp
 ```
 
-Callers without an account have a daily limit (policy decision 16 in [docs/policy-decisions.md](docs/policy-decisions.md)).
+Callers without an account have a daily limit (policy decision 16 in the [docs/policy-decisions.md](docs/policy-decisions.md) index).
 
 <details>
 <summary>Public v1 endpoints (<code>/api/v1/*</code>)</summary>
 
-- **Synchronous conversion**: `POST /api/v1/convert` (`multipart/form-data` with `file`, `targetFormat`, optional `options`, and an optional `Idempotency-Key` header).
-  - `layout` (PDF to TXT): `true` keeps the physical page layout so table rows stay on one line. The default reads text in reading order, column after column.
-  - `imageDpi` (72-1200) and `jpegQuality` (1-100) (Office to PDF): opt into a compression profile. By default the embedded JPEG streams, the outline, and the links pass through unchanged.
-  - `pdfa` (`{"conformance": "pdfa-1b" | "pdfa-2b" | "pdfa-3b"}`) or `pdfStandard`: request PDF/A output. A request that names no level (`{}` or `"pdfa"`) is answered at PDF/A-2b. A missing veraPDF answers `503`. A file that fails validation answers `422` with the failed rule IDs (`failedRules`) and the requested `profile`.
-- **Jobs and pipelines**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/wait`, `DELETE /api/v1/jobs/:id`. Single-step conversions, sequential `tasks` pipelines, and multi-node `graph` DAGs, with two-phase quota reservation, server-side wait polling, and optional HMAC-SHA256 webhook callbacks.
-- **tus 1.0.0 uploads**: `OPTIONS` and `POST /api/v1/uploads`, `HEAD`, `PATCH`, and `DELETE /api/v1/uploads/:id`.
-- **Direct multipart uploads**: `POST /api/v1/uploads/direct`, `PUT /api/v1/uploads/direct/part`, `POST /api/v1/uploads/direct/complete`, `DELETE /api/v1/uploads/direct/:id`.
+- **Synchronous conversion**: `POST /api/v1/convert` (`multipart/form-data` with `file`, `targetFormat`, optional `options`, and optional `Idempotency-Key`). Supports streaming raw sync responses, `Prefer: respond-async` (`202`), `pdf` to `json` structured OCR JSON, `customFonts` bundles, and engine selection.
+  - `layout` (PDF to TXT): `true` keeps the physical page layout so table rows stay on one line. The default reads text in reading order, column by column.
+  - `imageDpi` (72-1200) and `jpegQuality` (1-100) (Office to PDF): opt into a compression profile. By default, embedded JPEG streams, outlines, and links pass through unchanged.
+  - `pdfa` (`{"conformance": "pdfa-1b" | "pdfa-2b" | "pdfa-3b"}`) or `pdfStandard`: request PDF/A output. A request without a level (`{}` or `"pdfa"`) defaults to PDF/A-2b. Missing veraPDF returns `503`. Validation failure returns `422` with `failedRules` and the requested `profile`.
+- **Jobs and DAG pipelines**: `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/:id`, `GET /api/v1/jobs/:id/wait`, `DELETE /api/v1/jobs/:id`, `POST /api/v1/jobs/:id/retry`, `POST /api/v1/jobs/:id/nodes/:nodeId/cancel`, and `POST /api/v1/jobs/:id/nodes/:nodeId/retry`. Supports single conversions, sequential `tasks` pipelines, and multi-node `graph` DAGs with `ignore_error`, `waiting_reason`, pub/sub wait wakeup, two-phase quota reservation, and HMAC-SHA256 webhooks.
+- **Operations catalog**: `GET /api/v1/operations` lists supported conversion operations, installed engines, and region guard metadata.
+- **Presets**: `POST /api/v1/presets`, `GET /api/v1/presets`, `GET /api/v1/presets/:id`, `PATCH /api/v1/presets/:id`, and `DELETE /api/v1/presets/:id` manage reusable conversion options and workflow templates.
+- **Watched sources**: `POST /api/v1/watched-sources`, `GET /api/v1/watched-sources`, `GET /api/v1/watched-sources/:id`, `PATCH /api/v1/watched-sources/:id`, `DELETE /api/v1/watched-sources/:id`, and `POST /api/v1/watched-sources/:id/poll` automate remote storage polling.
+- **BYOS storage credentials**: `POST /api/v1/storage/credentials`, `GET /api/v1/storage/credentials`, and `DELETE /api/v1/storage/credentials/:id` store encrypted customer storage credentials.
+- **Signed URLs**: `POST /api/v1/signed-urls`, `GET /api/v1/signed-urls`, `GET /api/v1/signed-urls/:id`, `DELETE /api/v1/signed-urls/:id`, and `GET`/`HEAD /api/v1/signed-urls/:id/run` manage on-demand HMAC-signed conversion links.
+- **Sandbox hashes**: `POST /api/v1/sandbox/hashes`, `GET /api/v1/sandbox/hashes`, and `DELETE /api/v1/sandbox/hashes/:hash` register zero-credit test files for sandbox API keys.
+- **Webhooks and DLQ**: `POST /api/v1/webhooks`, `GET /api/v1/webhooks`, `GET /api/v1/webhooks/:id`, `PATCH /api/v1/webhooks/:id`, `DELETE /api/v1/webhooks/:id`, `POST /api/v1/webhooks/:id/test`, `GET /api/v1/webhooks/:id/deliveries`, and `POST /api/v1/webhooks/secrets/rotate`. Delivery logs live at `GET /api/webhooks/deliveries`, and dead-letter queue operations live at `/api/webhooks/dlq` (`GET`, `DELETE`, and `POST /api/webhooks/dlq/:id/replay`).
+- **Usage**: `GET /api/keys/usage` reports credit usage and remaining allowance for the current key.
+- **tus 1.0.0 uploads**: `OPTIONS` and `POST /api/v1/uploads`, plus `HEAD`, `PATCH`, and `DELETE /api/v1/uploads/:id`.
+- **Direct multipart uploads**: `POST /api/v1/uploads/direct`, `PUT /api/v1/uploads/direct/part`, `POST /api/v1/uploads/direct/complete`, and `DELETE /api/v1/uploads/direct/:id`.
 - **Archive inspection**: `POST /api/v1/archives/inspect` lists entries and encryption status without extracting payloads.
 - **OCR languages**: `GET /api/v1/ocr/languages` lists installed language packs and script metadata.
 
@@ -137,33 +172,37 @@ Callers without an account have a daily limit (policy decision 16 in [docs/polic
 <summary>Web application endpoints</summary>
 
 - `POST /api/convert` and `POST /api/convert/batch` (ZIP bundling): synchronous conversion.
-- `GET /api/formats`: format registry, with optional `category` and `search` query parameters.
-- `POST /api/fetch-url`: remote ingestion, body `{"url": "https://example.com/asset.png"}`.
-- `POST /api/queue/jobs` with `{"filename": "model.step", "targetFormat": "stl", "storageKey": "...", "fileSize": 1048576, "options": {}}`: submit a job. `GET /api/queue/jobs/:id` polls it (`?stream=true` streams Server-Sent Events), `DELETE /api/queue/jobs/:id` cancels it, and `GET /api/queue/stats` reports queue metrics (the loopback port of the web service only; the proxy does not forward it).
+- `GET /api/formats`: format registry with optional `category`, `source`, `target`, and `engine` query parameters.
+- `POST /api/tools/*`: utility routes for PDF (merge, split, rotate, delete, extract, reorder, protect, unlock, watermark, sign, redact, metadata), images (resize, crop, EXIF strip, thumbnail, watermark), audio and video (trim, extract, watermark, media package), and archives (create, extract).
+- `POST /api/capture/jobs`: website capture to PDF, PNG, or JPG.
+- `POST /api/fetch-url`: remote ingestion with body `{"url": "https://example.com/asset.png"}`.
+- `POST /api/queue/jobs` with `{"filename": "model.step", "targetFormat": "stl", "storageKey": "...", "fileSize": 1048576, "options": {}}`: submit a job. `GET /api/queue/jobs/:id` polls status (`?stream=true` streams Server-Sent Events), `DELETE /api/queue/jobs/:id` cancels it, and `GET /api/queue/stats` reports queue metrics (loopback port only; the proxy does not forward it).
 - `POST /api/storage/multipart` with `action` set to:
   - `initiate`: JSON body `{"filename": "archive.zip", "mimeType": "application/zip", "totalSize": 104857600}` (optional `partSize`, or `contentType` and `fileSize` on job handoff). Returns `uploadId`, `key`, `partSize`, `totalParts`, and `expiresAt`.
   - `chunk`: `?action=chunk&uploadId=...&partNumber=1` with a raw `application/octet-stream` body and `Content-Length`.
   - `complete`: `{"uploadId": "...", "parts": [{"partNumber": 1, "etag": "..."}]}`.
   - `abort`: `{"uploadId": "..."}`.
   - `GET /api/storage/file/[...key]` downloads the stored file.
-- `GET /api/health`: `{"status": "healthy" | "unhealthy"}` with HTTP `200` or `503`, from live `redis` (when configured) and `storage` probes. The native binaries (`soffice`, `ffmpeg`, `ffprobe`, `pdftoppm`, `pdftotext`, `tesseract`, `7z`, `dcraw_emu`, `ebook-convert`) are advisory components. A request with a wildcard (`*`) scope API key also gets `components`.
+- `GET /api/health`: returns `{"status": "healthy" | "unhealthy"}` (plus optional `region` when `DEPLOYMENT_REGION` is set) with HTTP `200` or `503` from live `redis` and `storage` probes. Advisory binaries check 10 tools (`soffice`, `ffmpeg`, `ffprobe`, `pdftoppm`, `pdftotext`, `tesseract`, `7z`, `dcraw_emu`, `ebook-convert`, `pandoc`). A wildcard (`*`) scope API key also returns `components`, restricted to loopback callers in production. Use `GET /api/health/live` for process liveness and `GET /api/health/conversion` for loopback-only smoke conversions.
 
 </details>
 
 ## Configuration
 
-The server and the worker validate the whole environment at start-up and refuse to run on a malformed value. [docs/configuration.md](docs/configuration.md) lists all variables, and [docs/configuration.example.env](docs/configuration.example.env) is a starting file.
+The server and worker validate the full environment at startup and refuse to run on any malformed value. [docs/configuration.md](docs/configuration.md) lists all variables, and [docs/configuration.example.env](docs/configuration.example.env) provides a starting file.
 
 <details>
 <summary>Settings that matter most in production</summary>
 
-- `KEY_HASH_PEPPER`: server-side secret that stores API key hashes as HMAC-SHA256 instead of plain SHA-256. Use a random value of at least 32 bytes. To rotate without downtime, set the new value and put the old one in `KEY_HASH_PEPPER_PREVIOUS`. A key that matches only the old value is verified and rehashed on first use. Rotating without `KEY_HASH_PEPPER_PREVIOUS` invalidates the existing keys.
-- `JOB_SECRET_KEK`: secret that seals the signed URLs and request headers stored in queued job data (AES-256-GCM, bound to the job id). It is required in production for the web app and every worker. Use a value such as `openssl rand -hex 32`, and do not reuse the JWT, vault, or encryption secrets. `docker-compose.prod.yml` refuses to start the workers until it is set. Outside production, a development key is used when it is unset.
-- `JOB_SECRET_KEK_PREVIOUS`: optional. During a rotation, set it to the old `JOB_SECRET_KEK` so jobs queued before the change can still be opened, and remove it when those jobs finish. A job sealed under a key that is not configured fails with an unknown-key error.
-- `EASYCONVERT_MAX_INPUT_PIXELS`: most pixels a still image (or an image inside a document) may declare. Larger pictures are refused with HTTP 413 from the container header, before any pixel is decoded. The default is 100000000 (100 megapixels), a plain decimal number, and a larger value is lowered to 268402689 (16383 x 16383). A malformed value is reported once in the log and ignored. Tighter built-in budgets apply to in-process per-pixel paths (Oklab and Riemersma palette quantization, camera RAW sensors, Ultra HDR).
-- `TRUSTED_PROXIES`: client-IP trust mode, required when `NODE_ENV=production`. Set it to the CIDR list of the proxy hops in front of the server, or to `none` when the server is exposed directly (every client then shares one rate-limit bucket). Without it the edge answers API routes with 503.
-- `TRUSTED_CDN`: set to `cloudflare` to honour `CF-Connecting-IP` from verified Cloudflare edge hops.
+- `KEY_HASH_PEPPER`: server-side secret that stores API key hashes as HMAC-SHA256 instead of plain SHA-256. Use a random value of at least 32 bytes. To rotate without downtime, set the new value and put the old one in `KEY_HASH_PEPPER_PREVIOUS`. The server verifies a key matching only the old value and rehashes it on first use. Rotating without `KEY_HASH_PEPPER_PREVIOUS` invalidates existing keys.
+- `JOB_SECRET_KEK`: secret that seals signed URLs and request headers in queued job data (AES-256-GCM, bound to the job id). Production requires it on the web app and every worker. Use a value such as `openssl rand -hex 32`, and do not reuse JWT, vault, or encryption secrets. `docker-compose.prod.yml` refuses to start workers until you set it. Outside production, an unset value uses a development key.
+- `JOB_SECRET_KEK_PREVIOUS`: optional. During rotation, set it to the old `JOB_SECRET_KEK` so workers can still open earlier jobs, then remove it when those jobs finish. A job sealed under an unknown key fails closed.
+- `EASYCONVERT_MAX_INPUT_PIXELS`: maximum pixels a still image (or an image inside a document) may declare. The server rejects larger images with HTTP 413 from the container header before decoding pixels. The default is 100000000 (100 megapixels) as a plain decimal integer, and values above 268402689 (16383 x 16383) clamp to 268402689. Startup schema validation fails closed and refuses to run on malformed values. Tighter built-in budgets apply to in-process per-pixel paths (Oklab and Riemersma palette quantization, camera RAW sensors, Ultra HDR).
+- `TRUSTED_PROXIES`: client-IP trust mode. Production edge middleware requires either `TRUSTED_PROXIES` or `TRUSTED_CDN`; without either, the edge answers API routes with 503. Set `TRUSTED_PROXIES` to the CIDR list of proxy hops in front of the server, or `none` when exposed directly (every client then shares one rate-limit bucket).
+- `TRUSTED_CDN`: set to `cloudflare` to honor `CF-Connecting-IP` from verified Cloudflare edge hops. Satisfies production edge middleware on its own when configured.
 - `TRUSTED_PROXY_HEADER`: the single forwarding header your proxy maintains, `x-forwarded-for` (default) or `forwarded`.
+- `REDIS_STATE_URL` and `REDIS_QUEUE_URL`: optional split Redis connections that separate auth/quota state from job queues (both fall back to `REDIS_URL`).
+- `LOG_LEVEL`: controls structured JSON log verbosity (`debug`, `info`, `warn`, `error`, `silent`).
 
 See also [docs/client-ip-trust.md](docs/client-ip-trust.md).
 
@@ -171,7 +210,7 @@ See also [docs/client-ip-trust.md](docs/client-ip-trust.md).
 
 ## Architecture
 
-The web app (Next.js 15 App Router, TypeScript) accepts a request and checks quota. Work is queued in Redis (Lua scripts), and workers run each conversion in a sandboxed child process. Objects live on local disk, S3, or OCI object storage.
+The web app (Next.js 15 App Router, TypeScript) accepts requests, enforces quotas, and emits structured JSON logs (`LOG_LEVEL`). Redis stores state and queues via Lua scripts, with optional split `REDIS_STATE_URL` and `REDIS_QUEUE_URL` connections. Workers isolate CLI tools in Linux namespace and Landlock ABI v4+/v6 child sandboxes. `sharp`/libvips runs in-process or in `sharp-sandbox-helper` on Linux production containers, while `cpu-pool` isolates pure-TypeScript binary codecs. Objects live on local disk, S3, or OCI object storage.
 
 <details>
 <summary>Repository layout</summary>
@@ -180,20 +219,25 @@ The web app (Next.js 15 App Router, TypeScript) accepts a request and checks quo
 filefairy/
 ├── src/
 │   ├── app/                 # Next.js pages and API routes
-│   │   ├── [locale]/        # Localized UI (converter, /[slug], /api-docs)
-│   │   └── api/             # convert, formats, queue, storage, keys, health, v1/*
+│   │   ├── [locale]/        # 5-locale UI (en, ko, es, de, fr): converter, /[slug], /api-docs, /job-builder, /status, /dashboard, /pricing
+│   │   └── api/             # convert, formats, tools, capture, queue, storage, keys, webhooks, health, v1/*
 │   ├── components/          # UI and API documentation components
 │   ├── lib/
 │   │   ├── api/openapi/     # OpenAPI 3.1 schema and paths
-│   │   ├── conversions/     # Conversion engines and dispatchers
-│   │   ├── queue/           # Redis queue (bullmq-engine.ts, conversion-queue.ts)
+│   │   ├── conversions/     # Conversion engines, sharp-sandbox-helper, cpu-pool, dispatchers
+│   │   ├── queue/           # Redis Lua queue, DAG scheduler, worker presence
 │   │   ├── storage/         # Local, S3, and OCI storage backends
 │   │   ├── registry.ts      # 333 canonical format definitions & options
 │   │   └── slug-parser.ts   # [source]-to-[target] route parser
 │   └── worker/              # Queue worker entry point
-├── sdk/                     # TypeScript, Python, and CLI (filefairy-cli) clients
+├── sdk/                     # 7 language SDKs (TS, Python, Go, PHP, Java, Ruby, .NET) and CLI (filefairy-cli)
+├── packages/                # Standalone npm packages (filefairy-mcp, filefairy-archive, filefairy-format-signatures, filefairy-subtitles)
+├── native/                  # Native helpers (pid-init, qpdf-runner, cad-convert, capture-website)
+├── docs-site/               # Astro + Starlight project showcase site
+├── deploy/                  # OCI deployment configs, Nginx, systemd, deploy scripts
+├── e2e/                     # Playwright end-to-end and accessibility tests
 ├── bench/                   # Quality and speed benchmarks
-├── docs/                    # Policy decisions, deployment, configuration, generated stats
+├── docs/                    # Policy decisions index & shards, deployment, configuration, generated stats
 ├── scripts/                 # Build, verification, and doc generation scripts
 ├── tests/                   # Vitest unit, integration, and drift tests
 ├── Dockerfile.web, Dockerfile.worker
@@ -206,17 +250,17 @@ filefairy/
 
 ```bash
 npm test                   # Vitest (single-file: npm test -- tests/<file>.test.ts)
-npm run check              # typecheck + lint + guard:anti-cheat + guard:code-smells + CI local check
+npm run check              # 9 parallel static gates (typecheck, lint, ci:local-check, 6 guards)
 npm run ci:local-check     # CI workflow/action static checks and isolated setup check (changed paths only)
-npm run guard:code-smells  # no new code smell in src
+npm run guard:code-smells  # strict ESLint smell ratchet in src
 npm run bench:quality      # conversion quality benchmark
 ```
 
-- **CI local gate.** `npm run ci:local-check` validates workflow/action YAML and runs `.github/actions/ci-setup/install-tools.sh` in a container (or a bash 4 host fallback) for task limits, download bounds, retries and digest checks. `--changed` runs it only when `.github/`, `scripts/ci-*` or `scripts/install-*` changed; `--all` forces it, and `--live` also probes the pinned download endpoint. `npm run check` includes the changed-path check, so a round that touches CI files must pass it before push.
-
-- **Code smell ratchet.** `npm run guard:code-smells` runs ESLint over `src/**/*.{ts,tsx}` with strict ratchet rules `complexity` 30, `max-depth` 5, `max-params` 6, `no-nested-ternary`, and `no-explicit-any` (no file-level `max-lines` or function-level `max-lines-per-function` line-count limits). Inline `eslint-disable` comments are ignored. Existing violations are in `.github/code-smell-baseline.json`, keyed by file, rule, and function name. The baseline only shrinks: fix a `NEW` or `GREW` line, and run `npm run guard:code-smells -- --update` to commit a smaller baseline.
-- **Policy decisions.** Output defaults, limits, engines, and the quality gate are recorded with their rationale in [docs/policy-decisions.md](docs/policy-decisions.md). Update it in the commit that changes a policy.
-- **Operations.** [docs/operations/README.md](docs/operations/README.md), [docs/deploy-oci.md](docs/deploy-oci.md), and [docs/slo.md](docs/slo.md).
+- **Parallel check gates.** `npm run check` runs 9 gates concurrently: `typecheck`, `lint`, `ci:local-check`, `guard:anti-cheat`, `guard:code-smells`, `guard:policy-decisions`, `guard:lockfile`, `guard:test-durations`, and `guard:api-surface`.
+- **CI local gate.** `npm run ci:local-check` validates workflow and action YAML files. It also runs `.github/actions/ci-setup/install-tools.sh` in a container (or a bash 4+ host fallback) to verify task limits, download bounds, retries, and digests. `--changed` runs only when `.github/`, `scripts/ci-*`, or `scripts/install-*` changed. `--all` forces a full run, and `--live` probes pinned download URLs.
+- **Code smell ratchet.** `npm run guard:code-smells` runs ESLint over `src/**/*.{ts,tsx}` with 6 strict rules: `complexity` 30, `max-depth` 5, `max-params` 6, `no-nested-ternary`, `no-console`, and `no-explicit-any` (no file or function line-count limits). The check ignores inline `eslint-disable` comments. The baseline in `.github/code-smell-baseline.json` is zero (`[]`), so any new violation fails the gate.
+- **Policy decisions.** Output defaults, limits, engines, and the quality gate live under `docs/policy-decisions/*.md`, indexed by [docs/policy-decisions.md](docs/policy-decisions.md). Update the matching shard and index in any commit that changes a policy.
+- **Operations.** See [docs/operations/README.md](docs/operations/README.md), [docs/deploy-oci.md](docs/deploy-oci.md), and [docs/slo.md](docs/slo.md).
 - **Static analysis.** SonarCloud, configured in `sonar-project.properties`.
 
 One maintainer works on this project. Changes go straight to `main` and CI runs on every push. Remaining work is tracked in a local, untracked `TODO.md`. A release is tagged per deploy with a short hand-written note (see [docs/deploy-oci.md](docs/deploy-oci.md), "Releases", and [CHANGELOG.md](CHANGELOG.md)).
@@ -224,6 +268,7 @@ One maintainer works on this project. Changes go straight to `main` and CI runs 
 ## Documentation
 
 - [Project page](https://aquilaxk.github.io/filefairy/) (built from [docs-site/](docs-site))
+- [SDKs and CLI](sdk/README.md)
 - [Configuration](docs/configuration.md)
 - [Deploy on OCI](docs/deploy-oci.md)
 - [Policy decisions](docs/policy-decisions.md)
@@ -236,15 +281,15 @@ One maintainer works on this project. Changes go straight to `main` and CI runs 
 
 ## Feedback
 
-Found a bug or missing a format? [Open an issue](https://github.com/AquilaXk/filefairy/issues/new/choose). Questions, ideas and what you built go to [Discussions](https://github.com/AquilaXk/filefairy/discussions). If FileFairy saves you time, a star helps others find it.
+Found a bug or missing a format? [Open an issue](https://github.com/AquilaXk/filefairy/issues/new/choose). Share questions, ideas, and projects in [Discussions](https://github.com/AquilaXk/filefairy/discussions). If FileFairy saves you time, a star helps others find it.
 
 ## Sponsor
 
-FileFairy is free and open source. Sponsorship pays for development time and the servers that run the conversions: [github.com/sponsors/AquilaXk](https://github.com/sponsors/AquilaXk).
+FileFairy is free and open source. Sponsorship funds development time and the servers that run conversions: [github.com/sponsors/AquilaXk](https://github.com/sponsors/AquilaXk).
 
 ### Supporters
 
-Your name here — [become a sponsor](https://github.com/sponsors/AquilaXk).
+Your name here. [Become a sponsor](https://github.com/sponsors/AquilaXk).
 
 ## Security
 
@@ -252,7 +297,7 @@ Report a vulnerability privately as described in [SECURITY.md](SECURITY.md). Do 
 
 ## License
 
-FileFairy is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the parts that keep their own licences. Versions published before 2026-11-12 were released under the MIT License.
+FileFairy is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for parts that keep their own licenses. Versions published before 2026-11-12 used the MIT License.
 
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): attribution, copyright, and licence terms for all production dependencies.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): attribution, copyright, and license terms for all production dependencies.
 - [docs/licensing.md](docs/licensing.md): external CLI tools (FFmpeg, Poppler, veraPDF), LGPL relinking, unRAR restrictions, and codec patent considerations.
