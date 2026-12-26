@@ -27,18 +27,20 @@ The default `worker` service subscribes to all four queues (`light`, `cpu`, `mem
 docker compose --profile split up -d --scale worker=0
 ```
 
-Add `--profile gpu` on hosts that expose `/dev/dri` for VA-API hardware transcoding.
+Add `--profile gpu` on hosts that expose `/dev/dri` for VA-API hardware transcoding. Local limits come from `docker-compose.yml` and production defaults come from `docker-compose.prod.yml`.
 
-| Service | `WORKER_QUEUES` / role | Concurrency (local / prod) | Local limits (`docker-compose.yml`) | Production limits (`docker-compose.prod.yml`) |
+| Service | `WORKER_QUEUES` / role | Jobs (L / P) | Local limit | Prod limit |
 | --- | --- | --- | --- | --- |
-| `worker` | All queues (default) | `3` / `4` | `2.5` CPU, `10G` RAM | `2.1` CPU, `14g` RAM (`WORKER_MAX_RSS_MB=4096`) |
-| `worker-light` (`split`) | `light` | `6` / `6` | `2.0` CPU, `4G` RAM | `2.0` CPU, `4g` RAM |
-| `worker-cpu` (`split`) | `cpu` | `3` / `3` | `2.5` CPU, `10G` RAM | `2.5` CPU, `12g` RAM |
-| `worker-memory` (`split`) | `memory` | `1` / `1` | `2.0` CPU, `14G` RAM (`WORKER_MAX_RSS_MB=12288`) | `2.0` CPU, `14g` RAM (`WORKER_MAX_RSS_MB=12288`) |
-| `worker-gpu` (`gpu`, `split` local) | `gpu` (`/dev/dri`) | `3` / `3` | `4.0` CPU, `12G` RAM | `4.0` CPU, `12g` RAM |
-| `web` (prod) | `WEB_EXECUTION_MODE=queue-only` | N/A | Host `npm run dev` | `1.2` CPU, `5632m` RAM (`127.0.0.1:8090`) |
-| `redis` (prod `redis`) | Durable state and default queue | N/A | `0.5` CPU, `512M` RAM | `0.2` CPU, `512m` RAM (`maxmemory 256mb`, AOF) |
-| `redis-queue` (prod `redis-queue`) | Volatile queue and staging | N/A | Optional | `0.2` CPU, `768m` RAM (`maxmemory 512mb`, no AOF) |
+| `worker` | All queues (default) | `3` / `4` | `2.5` CPU, `10G` | `2.1` CPU, `14g` |
+| `worker-light` | `light` (`split`) | `6` / `6` | `2.0` CPU, `4G` | `2.0` CPU, `4g` |
+| `worker-cpu` | `cpu` (`split`) | `3` / `3` | `2.5` CPU, `10G` | `2.5` CPU, `12g` |
+| `worker-memory` | `memory` (`split`) | `1` / `1` | `2.0` CPU, `14G` | `2.0` CPU, `14g` |
+| `worker-gpu` | `gpu` (`/dev/dri`) | `3` / `3` | `4.0` CPU, `12G` | `4.0` CPU, `12g` |
+| `web` | `queue-only` (prod) | N/A | `npm run dev` | `1.2` CPU, `5632m` |
+| `redis` | Durable state (`redis`) | N/A | `0.5` CPU, `512M` | `0.2` CPU, `512m` |
+| `redis-queue` | Volatile (`redis-queue`) | N/A | Optional | `0.2` CPU, `768m` |
+
+In production, `worker` recycles at `WORKER_MAX_RSS_MB=4096` and `worker-memory` recycles at `12288`. `web` binds `127.0.0.1:8090`, `redis` runs AOF with `maxmemory 256mb`, and `redis-queue` disables AOF with `maxmemory 512mb`.
 
 ### Queue routing rules
 

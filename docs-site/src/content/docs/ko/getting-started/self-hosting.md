@@ -27,18 +27,20 @@ npm run dev            # 웹 앱: http://localhost:3000
 docker compose --profile split up -d --scale worker=0
 ```
 
-`/dev/dri` 장치가 있는 호스트에서 VA-API 하드웨어 가속을 쓰려면 `--profile gpu` 프로필을 함께 실행하세요.
+`/dev/dri` 장치가 있는 호스트에서 VA-API 하드웨어 가속을 쓰려면 `--profile gpu` 프로필을 함께 실행하세요. 로컬 한도는 `docker-compose.yml`, 프로덕션 기본값은 `docker-compose.prod.yml` 기준입니다.
 
-| 서비스 | `WORKER_QUEUES` / 역할 | 동시성 (로컬 / 프로덕션) | 로컬 한도 (`docker-compose.yml`) | 프로덕션 한도 (`docker-compose.prod.yml`) |
+| 서비스 | `WORKER_QUEUES` / 역할 | 동시성 (로컬/운영) | 로컬 한도 | 프로덕션 한도 |
 | --- | --- | --- | --- | --- |
-| `worker` | 전체 큐 (기본값) | `3` / `4` | CPU `2.5`, RAM `10G` | CPU `2.1`, RAM `14g` (`WORKER_MAX_RSS_MB=4096`) |
-| `worker-light` (`split`) | `light` | `6` / `6` | CPU `2.0`, RAM `4G` | CPU `2.0`, RAM `4g` |
-| `worker-cpu` (`split`) | `cpu` | `3` / `3` | CPU `2.5`, RAM `10G` | CPU `2.5`, RAM `12g` |
-| `worker-memory` (`split`) | `memory` | `1` / `1` | CPU `2.0`, RAM `14G` (`WORKER_MAX_RSS_MB=12288`) | CPU `2.0`, RAM `14g` (`WORKER_MAX_RSS_MB=12288`) |
-| `worker-gpu` (`gpu`, 로컬 `split`) | `gpu` (`/dev/dri`) | `3` / `3` | CPU `4.0`, RAM `12G` | CPU `4.0`, RAM `12g` |
-| `web` (프로덕션) | `WEB_EXECUTION_MODE=queue-only` | 해당 없음 | 호스트 `npm run dev` | CPU `1.2`, RAM `5632m` (`127.0.0.1:8090`) |
-| `redis` (프로덕션 `redis`) | 영구 상태 및 기본 큐 | 해당 없음 | CPU `0.5`, RAM `512M` | CPU `0.2`, RAM `512m` (`maxmemory 256mb`, AOF) |
-| `redis-queue` (프로덕션 `redis-queue`) | 휘발성 큐 및 스테이징 | 해당 없음 | 선택 사항 | CPU `0.2`, RAM `768m` (`maxmemory 512mb`, AOF 미사용) |
+| `worker` | 전체 큐 (기본) | `3` / `4` | CPU `2.5`, `10G` | CPU `2.1`, `14g` |
+| `worker-light` | `light` (`split`) | `6` / `6` | CPU `2.0`, `4G` | CPU `2.0`, `4g` |
+| `worker-cpu` | `cpu` (`split`) | `3` / `3` | CPU `2.5`, `10G` | CPU `2.5`, `12g` |
+| `worker-memory` | `memory` (`split`) | `1` / `1` | CPU `2.0`, `14G` | CPU `2.0`, `14g` |
+| `worker-gpu` | `gpu` (`/dev/dri`) | `3` / `3` | CPU `4.0`, `12G` | CPU `4.0`, `12g` |
+| `web` | `queue-only` (운영) | 해당 없음 | `npm run dev` | CPU `1.2`, `5632m` |
+| `redis` | 영구 상태 (`redis`) | 해당 없음 | CPU `0.5`, `512M` | CPU `0.2`, `512m` |
+| `redis-queue` | 휘발성 (`redis-queue`) | 해당 없음 | 선택 사항 | CPU `0.2`, `768m` |
+
+프로덕션에서 `worker`는 `WORKER_MAX_RSS_MB=4096`, `worker-memory`는 `12288` 기준으로 재시작합니다. `web`은 `127.0.0.1:8090`에 바인딩하며, `redis`는 AOF와 `maxmemory 256mb`, `redis-queue`는 AOF 없이 `maxmemory 512mb`로 동작합니다.
 
 ### 작업 라우팅 규칙
 
